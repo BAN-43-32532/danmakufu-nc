@@ -1,5 +1,6 @@
 module dnc.engine.session.dx;
 import std;
+import dnc.engine.core.type;
 import dnc.engine.core.vfs;
 import dnc.engine.core.utility;
 import dnc.engine.script.vm;
@@ -34,15 +35,15 @@ std::shared_ptr<Mesh> dx_mesh(Ports const& ports, bool skinned) {
   return result;
 }
 
-bool dx_directory(Ports const&, std::wstring const& path) {
+bool dx_directory(Ports const&, std::string const& path) {
   auto dir = utility::PathProperty::get_file_directory(path);
-  return dir.empty() || vfs::create_directories(engine::io::utf8_path(dir));
+  return dir.empty() || vfs::create_directories(dir);
 }
 
-int dx_text_width(Ports const& ports, std::wstring const& text) {
+int dx_text_width(Ports const& ports, std::string const& text) {
   if (ports.fonts && ports.fonts->units) return (*ports.fonts->units)(text);
   int count{};
-  for (auto c: text) {
+  for (auto c: script::to_script_text(text)) {
     if (count > std::numeric_limits<int>::max() - 2) break;
     count += c < 128 || (c >= 0xff61 && c <= 0xff9f) ? 1 : 2;
   }

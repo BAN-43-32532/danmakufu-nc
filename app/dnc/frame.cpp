@@ -222,7 +222,7 @@ bool Application::iterate() {
     bool ended  = !running || (tracking && data->is_end());
     bool failed = info == nullptr || info->is_error();
     if (failed && info != nullptr) {
-      auto problem = engine::text::to_utf8(info->error_message_text()).value_or("Script failure");
+      auto problem = info->error_message_text();
       journal.write(problem, Level::error);
       engine::io::diagnostic(
         std::format("script failure: {}\n", problem)
@@ -338,7 +338,7 @@ bool Application::iterate() {
     if (replay && package) {
       auto pack      = package->get_package_information();
       auto recording = pack ? pack->get_replay_information() : nullptr;
-      if (recording != nullptr) summary += " replay_file=" + PathProperty::get_file_name(engine::io::utf8_path(recording->get_path()));
+      if (recording != nullptr) summary += " replay_file=" + PathProperty::get_file_name(recording->get_path());
     }
     if (tracking && data) {
       auto rng = data->get_mersenne_twister();

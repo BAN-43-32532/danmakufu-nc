@@ -406,7 +406,7 @@ struct EnemyCore {
 };
 
 struct BossStepData {
-  std::wstring        path;
+  std::string        path;
   std::int64_t        script_id{}, score{};
   std::vector<double> max_life;
   int                 timer{-1}, original_timer{-1}, misses{}, spells{};

@@ -1,6 +1,7 @@
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_process.h>
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.platform;
 import dnc.engine.core.config;
 import dnc.engine.core.record;
@@ -220,16 +221,16 @@ void theme_options(std::string_view program) {
   command("--get-ui-theme", 0, "ui_theme=auto\n");
   auto const           file = (dir / "dnc_config.dat").wstring();
   record::RecordBuffer legacy;
-  check(legacy.read_from_file(file) && !legacy.is_exists("gpu_boost") && legacy.get_record_as_boolean("bLogFile"));
+  check(legacy.read_from_file(engine::io::utf8_path(file)) && !legacy.is_exists("gpu_boost") && legacy.get_record_as_boolean("bLogFile"));
   check(legacy.set_record_as_boolean("gpu_boost", true) && legacy.set_record_as_integer("padIndex", -2));
   check(legacy.set_record_as_boolean("bLogFile", false) && legacy.set_record_as_boolean("pause_on_blur", false));
-  check(legacy.write_to_file(file) && cfg.load_config_file());
+  check(legacy.write_to_file(engine::io::utf8_path(file)) && cfg.load_config_file());
   check(!cfg.graphics.contains("gpu_boost") && !cfg.is_log_file() && cfg.graphics.at("pause_on_blur") == "0");
   auto aligned = [](auto const& keys, int pad) {
     return std::ranges::all_of(keys, [&](auto const& key) { return key.get_pad_index() == pad; });
   };
   check(!cfg.get_pad_index() && aligned(cfg.keys(), 0));
-  check(cfg.save_config_file(true) && legacy.read_from_file(file) && !legacy.is_exists("gpu_boost"));
+  check(cfg.save_config_file(true) && legacy.read_from_file(engine::io::utf8_path(file)) && !legacy.is_exists("gpu_boost"));
   check(legacy.get_record_as_integer("padIndex") == 0 && !legacy.get_record_as_boolean("bLogFile"));
   draft = config_ui::ConfigModel::from_configuration(cfg);
   draft.set_pad_index(2);

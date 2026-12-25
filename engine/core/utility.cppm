@@ -1,5 +1,6 @@
 export module dnc.engine.core.utility;
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.asset.unicode;
 import dnc.engine.core.log;
 import dnc.engine.core.vfs;
@@ -14,7 +15,7 @@ struct ReplaceBytes {
 };
 
 [[nodiscard]] std::string  replace(ReplaceBytes spec);
-[[nodiscard]] std::wstring ascii_case(std::wstring_view value, bool upper);
+[[nodiscard]] std::string ascii_case(std::string_view value, bool upper);
 
 [[nodiscard]] constexpr bool lead(unsigned char ch) noexcept {
   return (ch >= 0x81 && ch <= 0x9f) || (ch >= 0xe0 && ch <= 0xfc);
@@ -48,8 +49,7 @@ template<class T>
   return number<T>(ascii);
 }
 
-[[nodiscard]] std::wstring error(int code);
-[[nodiscard]] std::wstring parse_error(std::wstring_view path, int line, std::wstring_view detail);
+[[nodiscard]] std::string parse_error(std::string_view path, int line, std::string_view detail);
 
 class PathProperty {
  public:
@@ -106,47 +106,19 @@ class PathProperty {
     return replace_yen_to_slash(canonicalize(normalized));
   }
 
-  // UTF-8 batch 2: script and stage APIs still use UTF-16.
+  // Adapters for script paths and native filesystem calls.
   [[nodiscard]] static auto get_module_directory() -> std::wstring { return io::native_path(module_directory()); }
-  [[nodiscard]] static auto get_module_name() -> std::wstring { return io::native_path(module_name()); }
-  [[nodiscard]] static auto get_relative_directory(std::wstring_view from, std::wstring_view to) -> std::wstring {
-    return io::native_path(get_relative_directory(io::utf8_path(from), io::utf8_path(to)));
-  }
   [[nodiscard]] static auto get_file_directory(std::wstring_view path) -> std::wstring {
     return io::native_path(get_file_directory(io::utf8_path(path)));
-  }
-  [[nodiscard]] static auto get_directory_name(std::wstring_view path) -> std::wstring {
-    return io::native_path(get_directory_name(io::utf8_path(path)));
   }
   [[nodiscard]] static auto get_file_name(std::wstring_view path) -> std::wstring {
     return io::native_path(get_file_name(io::utf8_path(path)));
   }
-  [[nodiscard]] static auto get_drive_name(std::wstring_view path) -> std::wstring {
-    return io::native_path(get_drive_name(io::utf8_path(path)));
-  }
-  [[nodiscard]] static auto get_file_name_without_extension(std::wstring_view path) -> std::wstring {
-    return io::native_path(get_file_name_without_extension(io::utf8_path(path)));
-  }
-  [[nodiscard]] static auto get_file_extension(std::wstring_view path) -> std::wstring {
-    return io::native_path(get_file_extension(io::utf8_path(path)));
-  }
   [[nodiscard]] static auto reduce_module_directory(std::wstring_view path) -> std::wstring {
     return io::native_path(reduce_module_directory(io::utf8_path(path)));
   }
-  [[nodiscard]] static auto get_directory_without_module_directory(std::wstring_view path) -> std::wstring {
-    return io::native_path(get_directory_without_module_directory(io::utf8_path(path)));
-  }
-  [[nodiscard]] static auto get_path_without_module_directory(std::wstring_view path) -> std::wstring {
-    return io::native_path(get_path_without_module_directory(io::utf8_path(path)));
-  }
-  [[nodiscard]] static auto canonicalize(std::wstring_view path) -> std::wstring {
-    return io::native_path(canonicalize(io::utf8_path(path)));
-  }
   [[nodiscard]] static auto get_unique(std::wstring_view path) -> std::wstring {
     return io::native_path(get_unique(io::utf8_path(path)));
-  }
-  [[nodiscard]] static auto replace_yen_to_slash(std::wstring_view path) -> std::wstring {
-    return io::native_path(replace_yen_to_slash(io::utf8_path(path)));
   }
 };
 class Scanner;

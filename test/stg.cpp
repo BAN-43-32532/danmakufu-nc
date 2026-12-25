@@ -242,14 +242,14 @@ ShotData /* two */ {id=3 rect=(0,0,30,60) angular_velocity=-1.5 delay_color=(4,5
 )";
   ShotDataTable          shots;
   int                    calls{};
-  auto                   resolve = [&](std::wstring const& image) {
+  auto                   resolve = [&](std::string const& image) {
     ++calls;
-    check(image == L"assets/s.png");
+    check(image == "assets/s.png");
     return 0;
   };
-  auto parse = [&](std::string_view bytes) { return parse_shot_data(bytes, L"assets/test.txt", shots, resolve); };
+  auto parse = [&](std::string_view bytes) { return parse_shot_data(bytes, "assets/test.txt", shots, resolve); };
   check(parse(source).has_value());
-  check(shots.entries.size() == 4 && !shots.entries[2] && shots.textures[0] == L"assets/s.png");
+  check(shots.entries.size() == 4 && !shots.entries[2] && shots.textures[0] == "assets/s.png");
   auto const one = shots.entries[1];
   check(one->rect == RectI{0, 0, 30, 60} && one->delay_rect == RectI{2, 3, 4, 5} && one->delay_color == 0xff010203u);
   check(
@@ -273,7 +273,7 @@ ShotData /* two */ {id=3 rect=(0,0,30,60) angular_velocity=-1.5 delay_color=(4,5
   check(three.collisions[0].radius == 7 && three.rect_at(100) == three.rect);
   check(three.delay_color == 0xff040506u && three.angular_velocity == -1.5 && !three.is_alpha_set);
   auto bad = parse("shot_image=\"./s.png\"\nShotData {id=1 rect=(1,2)}");
-  check(!bad && bad.error() == L"Invalid argument count" && shots.error_line == 2);
+  check(!bad && bad.error() == "Invalid argument count" && shots.error_line == 2);
   check(!parse("ShotData { id=1") && !parse("ShotData {id=3}") && calls == 1 && shots.entries[1] == one);
   check(parse("shot_image=\"./s.png\"\nShotData {id=1 collision=6}").has_value());
   check(
@@ -303,8 +303,8 @@ ItemData {id=2 type=5 out=(1,2,3,4) rect=(1,1,20,20) render=ADD alpha=80
 AnimationData {animation_data=(1,1,2,3,4) animation_data=(3,5,6,7,8)}}
 ItemData {id=7}
 )";
-  check(parse_item_data(text, L"root/sub/defs.txt", items, [](auto const& path) {
-    check(path == L"root/sub/../../img/file.png");
+  check(parse_item_data(text, "root/sub/defs.txt", items, [](auto const& path) {
+    check(path == "root/sub/../../img/file.png");
     return 0;
   }).has_value());
   auto const& item = *items.entries[2];
@@ -315,13 +315,13 @@ ItemData {id=7}
     && item.rect_at(4).left == 1
     && items.entries[7]->type_item == 7
   );
-  check(!parse_item_data(text, L"defs.txt", items, [](auto const&) { return -1; }));
-  check(parse_item_data("item_image=\".\\a.png\"\nItemData {id=1}", L"root/sub/defs.txt", items, [](auto const& path) {
-    check(path == L"root/sub/a.png");
+  check(!parse_item_data(text, "defs.txt", items, [](auto const&) { return -1; }));
+  check(parse_item_data("item_image=\".\\a.png\"\nItemData {id=1}", "root/sub/defs.txt", items, [](auto const& path) {
+    check(path == "root/sub/a.png");
     return 0;
   }).has_value());
-  check(parse_item_data("item_image=\"dir./a.png\"\nItemData {id=1}", L"root/sub/defs.txt", items, [](auto const& path) {
-    check(path == L"dir./a.png");
+  check(parse_item_data("item_image=\"dir./a.png\"\nItemData {id=1}", "root/sub/defs.txt", items, [](auto const& path) {
+    check(path == "dir./a.png");
     return 0;
   }).has_value());
 }
@@ -683,11 +683,11 @@ void replay_codec() {
   namespace fs = std::filesystem;
   ReplayData data;
   data.date = {2026, 3, 6, 4, 5, 6, 7, 890};
-  check(data.date.format() == L"2026/03/04 05:06");
-  data.comment        = L"字幕";
+  check(data.date.format() == "2026/03/04 05:06");
+  data.comment        = "字幕";
   data.total_score    = 9876543210LL;
   auto& stage         = data.stages[4];
-  stage.main_id       = L"Main";
+  stage.main_id       = "Main";
   stage.rand_seed     = -1;
   stage.player_life   = 4.5;
   stage.player_bombs  = 1.5;
@@ -707,6 +707,14 @@ void replay_codec() {
   auto raw                 = encode_replay(data);
   check(raw.has_value());
   auto result = decode_replay(*raw);
+  auto multilingual = data;
+  multilingual.comment = "字幕\U0001f31f";
+  auto encoded = encode_replay(multilingual);
+  check(encoded.has_value());
+  auto decoded = decode_replay(*encoded);
+  check(decoded && decoded->comment == multilingual.comment && encode_replay(*decoded) == encoded);
+  multilingual.comment = "\xff";
+  check(!encode_replay(multilingual));
   check(result && result->comment == data.comment && result->stages.begin()->first == 1);
   check(result->stages.at(4).key_record.back().state == 3 && encode_replay(*result) == raw);
   for (std::size_t n = 0; n < raw->size(); ++n) check(!decode_replay(std::span(*raw).first(n)));
@@ -744,20 +752,20 @@ void replay_codec() {
   auto root = fs::temp_directory_path()
             / ("dnc-stg-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
   check(fs::create_directory(root));
-  ReplayCatalog catalog((root / "Example.txt").wstring());
-  check(catalog.path(0).empty() && catalog.path(1).ends_with(L"Example_replay01.dat"));
+  ReplayCatalog catalog(engine::io::utf8_path((root / "Example.txt").native()));
+  check(catalog.path(0).empty() && catalog.path(1).ends_with("Example_replay01.dat"));
   check(save_replay(catalog.path(1), data));
-  data.comment = L"replacement";
-  check(!save_replay(catalog.path(1), data, [](std::wstring const& path) {
+  data.comment = "replacement";
+  check(!save_replay(catalog.path(1), data, [](std::string const& path) {
     check(load_replay(path).has_value());
     return false;
   }));
   check(save_replay(catalog.path(100), data));
-  for (auto name: {L"1.dat", L"A.dat", L"z.DAT", L"0001.dat", L"3999999999.dat"})
+  for (auto name: {"1.dat", "A.dat", "z.DAT", "0001.dat", "3999999999.dat"})
     check(save_replay(catalog.directory + catalog.prefix + name, data));
   auto slots = catalog.scan();
-  check(slots.size() == 4 && slots.at(1).comment == L"字幕" && slots.at(100).comment == data.comment);
-  check(slots.at(101).path.ends_with(L"A.dat") && slots.at(102).path.ends_with(L"z.DAT"));
+  check(slots.size() == 4 && slots.at(1).comment == "字幕" && slots.at(100).comment == data.comment);
+  check(slots.at(101).path.ends_with("A.dat") && slots.at(102).path.ends_with("z.DAT"));
   check(std::ranges::distance(fs::directory_iterator(catalog.directory)) == 7);
   check(fs::remove_all(root) == 9);
 }
@@ -956,12 +964,12 @@ void session_flow() {
   std::vector<std::jthread> writers;
   for (int i = 0; i < 4; ++i)
     writers.emplace_back([&] {
-      for (int j = 0; j < 100; ++j) system.errors.push(L"x");
+      for (int j = 0; j < 100; ++j) system.errors.push("x");
     });
   auto snapshot = system.errors.text();
   check(snapshot.size() % 5 == 0);
   writers.clear();
-  system.errors.push(L"Retry");
+  system.errors.push("Retry");
   check(system.errors.pending() && system.errors.text().size() == 2000);
   system.reset_retry();
   check(!system.errors.pending() && system.errors.text().empty());

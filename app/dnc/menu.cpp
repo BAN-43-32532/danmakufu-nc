@@ -1,5 +1,6 @@
 module dnc.app;
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.platform.desktop;
 import dnc.app.diagnostic;
 import dnc.engine.stg.game;
@@ -78,7 +79,7 @@ struct Label {
 void draw(Application& app, std::string const& text, Label pos, int selected = -1, unsigned color = white) {
   engine::text::LayoutOptions o;
   auto&                       f = o.font;
-  f.family                      = engine::text::from_utf8("ＭＳ ゴシック").value_or(L"");
+  f.family                      = engine::text::from_utf8("ＭＳ ゴシック").value_or(std::wstring{});
   f.height                      = pos.size;
   f.weight                      = engine::platform::desktop::bold;
   f.charset                     = engine::platform::desktop::default_charset;
@@ -137,11 +138,11 @@ struct Menu {
       };
       fs::recursive_directory_iterator it(directory, fs::directory_options::skip_permission_denied, ec);
       for (; !ec && it != fs::recursive_directory_iterator{} && !stop.stop_requested(); it.increment(ec)) {
-        auto name = it->path().generic_wstring();
+        auto name = engine::io::utf8_path(it->path().generic_wstring());
         if (it->is_directory(ec)) {
           if (category == 5) {
             it.disable_recursion_pending();
-            add({.path = engine::io::utf8_path(name), .info = {}});
+            add({.path = name, .info = {}});
           }
           continue;
         }
@@ -151,7 +152,7 @@ struct Menu {
             && info->type_code() != ScriptInformation::TYPE_PLAYER
             && (!types[category] || types[category] == info->type_code())
           )
-            add({.path = engine::io::utf8_path(info->get_script_path()), .info = info});
+            add({.path = info->get_script_path(), .info = info});
         }
       }
       std::scoped_lock lock(gate);
@@ -189,7 +190,7 @@ struct Menu {
       loading = false;
     }
     background = app.image(
-      engine::io::utf8_path(Paths::get_system_image_directory())
+      Paths::get_system_image_directory()
         + (mode == Screen::title ? "System_Title_Background.png" : "System_ScriptSelect_Background.png"),
       Request::file
     );
@@ -233,7 +234,7 @@ struct Menu {
       } else if (mode == Screen::files) {
         if (
           category == 5
-          && directory / "" != fs::path(Paths::get_stg_script_root_directory()).lexically_normal() / ""
+          && directory / "" != fs::path(engine::io::native_path(Paths::get_stg_script_root_directory())).lexically_normal() / ""
           && directory.has_filename()
         )
           browse(app, directory.parent_path());
@@ -247,7 +248,7 @@ struct Menu {
         app.running = false;
         return;
       }
-      browse(app, Paths::get_stg_script_root_directory());
+      browse(app, engine::io::native_path(Paths::get_stg_script_root_directory()));
       return;
     }
     if (file >= entries.size()) return;
@@ -256,13 +257,13 @@ struct Menu {
       browse(app, engine::io::native_path(entries[file].path));
       return;
     }
-    chosen = engine::io::utf8_path(info->get_script_path());
+    chosen = info->get_script_path();
     if (mode == Screen::files) {
       play = 0;
       slots.clear();
       if (info->type_code() != ScriptInformation::TYPE_PACKAGE) {
         engine::stg::ReplayInformationManager replay;
-        replay.update_information_list(engine::io::native_path(chosen));
+        replay.update_information_list(chosen);
         for (auto id: replay.get_index_list())
           if (auto slot = replay.get_information(id)) slots.emplace_back(id, slot);
       }
@@ -286,7 +287,7 @@ struct Menu {
             app.launch(info, p, replay, false);
             return;
           }
-        auto error = "Player script not found: [" + engine::text::to_utf8(replay->get_player_script_id()).value_or("") + "]";
+        auto error = "Player script not found: [" + replay->get_player_script_id() + "]";
         warn(error);
         journal.dialog(error);
       }
@@ -305,10 +306,10 @@ struct Menu {
         );
       return;
     }
-    auto path = [](std::wstring_view p) { return PathProperty::reduce_module_directory(engine::io::utf8_path(p)); };
+    auto path = [](std::string_view p) { return PathProperty::reduce_module_directory(p); };
     auto show = [&](Info const& entry, bool top) {
       if (!entry) return;
-      auto const name = engine::io::utf8_path(entry->get_image_path());
+      auto const name = entry->get_image_path();
       if (name != preview_name) {
         preview_name = name;
         preview      = name.empty() ? nullptr : app.image(name, Request::background);
@@ -326,7 +327,7 @@ struct Menu {
           + (entry->get_archive_path().empty() ? "" : " [" + path(entry->get_archive_path()) + "]"),
         {top ? 40 : 16, top ? 32 : 240, 14, red}
       );
-      draw(app, engine::text::to_utf8(entry->get_text()).value_or(""), {top ? 320 : 24, top ? 240 : 288, 16, blue, 0xff8080ff, white, 320});
+      draw(app, entry->get_text(), {top ? 320 : 24, top ? 240 : 288, 16, blue, 0xff8080ff, white, 320});
     };
     if (mode == Screen::player) {
       draw(
@@ -341,7 +342,7 @@ struct Menu {
       );
       for (auto i = player / 5 * 5; i < players.size() && i < player / 5 * 5 + 5; ++i)
         if (players[i])
-          draw(app, engine::text::to_utf8(players[i]->get_title()).value_or(""), {320, 48 + 18 * static_cast<int>(i % 5), 16}, i == player ? pulse : -1);
+          draw(app, players[i]->get_title(), {320, 48 + 18 * static_cast<int>(i % 5), 16}, i == player ? pulse : -1);
       if (player < players.size()) show(players[player], true);
       return;
     }
@@ -356,12 +357,12 @@ struct Menu {
       ),
       {32, 8, 20}
     );
-    if (category == 5) draw(app, path(directory.generic_wstring()), {40, 32, 14, red});
+    if (category == 5) draw(app, path(engine::io::utf8_path(directory.generic_wstring())), {40, 32, 14, red});
     for (auto i = file / 10 * 10; i < entries.size() && i < file / 10 * 10 + 10; ++i) {
       auto const& e = entries[i];
       draw(
         app,
-        e.info ? engine::text::to_utf8(e.info->get_title()).value_or("") : "[DIR.] " + PathProperty::get_file_name(e.path),
+        e.info ? e.info->get_title() : "[DIR.] " + PathProperty::get_file_name(e.path),
         {32, 48 + 18 * static_cast<int>(i % 10), 16, e.info ? blue : red},
         i == file && mode == Screen::files ? pulse : -1,
         mode == Screen::play ? 0xff808080 : white
@@ -375,11 +376,11 @@ struct Menu {
           row             = std::format(
             "No.{:02} {:8} {:012} {:8} ({:.2f}fps) <{}>",
             id,
-            engine::text::to_utf8(rec->get_user_name()).value_or(""),
+            rec->get_user_name(),
             rec->get_total_score(),
-            engine::text::to_utf8(rec->get_player_script_replay_name()).value_or(""),
+            rec->get_player_script_replay_name(),
             rec->get_average_fps(),
-            engine::text::to_utf8(rec->get_date_as_string()).value_or("")
+            rec->get_date_as_string()
           );
         }
         draw(app, row, {24, 256 + 20 * static_cast<int>(i % 11), 16}, i == play ? pulse : -1);
@@ -397,7 +398,7 @@ struct Menu {
 void Application::reset() {
   scene_pending = true;
   files.clear();
-  auto path = engine::io::native_path(config.get_package_script_path());
+  auto path = config.get_package_script_path();
   if (path.empty()) {
     transition();
     menu = std::make_unique<Menu>();
@@ -405,14 +406,14 @@ void Application::reset() {
       ScriptInformation::find_player_script_information_list(Paths::get_player_script_root_directory());
     ScriptInformation::sort_player_list(menu->free_players);
     for (auto const& p: menu->free_players)
-      if (p) journal.write("Player script: [" + PathProperty::reduce_module_directory(engine::io::utf8_path(p->get_script_path())) + "]");
+      if (p) journal.write("Player script: [" + PathProperty::reduce_module_directory(p->get_script_path()) + "]");
     menu->change(*this, Screen::title, false);
     return;
   }
-  std::wstring error;
+  std::string error;
   auto         info = ScriptInformation::create_script_information(api.client, path, false, &error);
   if (!info) {
-    journal.report(engine::text::to_utf8(error.empty() ? game::ErrorUtility::get_file_not_found_error_message(path) : error).value_or(""));
+    journal.report(error.empty() ? game::ErrorUtility::get_file_not_found_error_message(path) : error);
     running = false;
     return;
   }
@@ -448,10 +449,10 @@ void Application::launch(Info const& main, Info const& player, Replay const& rec
   next->start_scene(player, record);
   if (info->is_error()) {
     auto error = info->error_message_text();
-    journal.write(engine::text::to_utf8(error).value_or(""), Level::error);
-    if (headless) journal.report(engine::text::to_utf8(error).value_or(""));
+    journal.write(error, Level::error);
+    if (headless) journal.report(error);
     else {
-      journal.dialog(engine::text::to_utf8(error).value_or(""));
+      journal.dialog(error);
       if (!only && menu) menu->change(*this, Screen::files, true);
     }
     if (only) running = false;
@@ -515,7 +516,7 @@ Application::Application(engine::session::EngineCore& owner, Configuration& sett
   config(settings),
   graphics([] {
     engine::session::RenderHooks hooks;
-    hooks.failure.emplace([](std::wstring const& message) { journal.report(engine::text::to_utf8(message).value_or("")); });
+    hooks.failure.emplace([](std::string const& message) { journal.report(message); });
     hooks.message.emplace([](std::string const& message, bool warning) {
       journal.write(
         message, warning ? Level::warn : Level::info

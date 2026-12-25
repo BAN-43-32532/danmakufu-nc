@@ -1,5 +1,6 @@
 module dnc.engine.stg.game;
 import std;
+import dnc.engine.core.type;
 
 namespace engine::stg::game {
 bool StgPackageScript::next_stage_ready() {
@@ -64,7 +65,7 @@ auto StgPackageScript::Func_FinalizeStageScene() -> void {
   }
 
   std::shared_ptr<ReplayInformation> info_replay = system_controller->create_replay_information();
-  if (info_replay == nullptr) return report_script_error(info_system->error_message_text());
+  if (info_replay == nullptr) return report_script_error(script::to_script_text(info_system->error_message_text()));
   info_system->set_active_replay_information(info_replay);
 }
 
@@ -86,8 +87,8 @@ auto StgPackageScript::Func_StartStageScene() -> void {
 
   int                                stage_index = info_stage->get_stage_index();
   std::shared_ptr<ReplayInformation> info_replay = info_package->get_replay_information();
-  std::wstring                       replay_player_id;
-  std::wstring                       replay_player_script_file_name;
+  std::string                       replay_player_id;
+  std::string                       replay_player_script_file_name;
   if (info_replay != nullptr) {
     std::shared_ptr<ReplayInformation::StageData> replay_stage_data = info_replay->get_stage_data(stage_index);
     if (replay_stage_data == nullptr) return report_script_error(L"invalid replay stage index");
@@ -107,9 +108,9 @@ auto StgPackageScript::Func_StartStageScene() -> void {
   std::shared_ptr<ScriptInformation> info_main = info_system->get_main_script_information();
   if (info_main == nullptr) return;
   std::vector<std::shared_ptr<ScriptInformation>> list_player;
-  std::vector<std::wstring>                       list_player_path = info_main->get_player_list();
+  std::vector<std::string>                       list_player_path = info_main->get_player_list();
   if (list_player_path.size() == 0) {
-    std::wstring dir = EPathProperty::get_player_script_root_directory();
+    std::string dir = EPathProperty::get_player_script_root_directory();
     list_player      = ScriptInformation::find_player_script_information_list(dir);
   } else {
     list_player = info_main->create_player_script_information_list(client_ports());
@@ -119,7 +120,7 @@ auto StgPackageScript::Func_StartStageScene() -> void {
     auto const& t_info = list_player[i_player];
     if (t_info == nullptr) continue;
     if (t_info->id_value() != replay_player_id) continue;
-    std::wstring t_player_script_file_name = PathProperty::get_file_name(t_info->get_script_path());
+    std::string t_player_script_file_name = PathProperty::get_file_name(t_info->get_script_path());
     if (t_player_script_file_name != replay_player_script_file_name) continue;
 
     info_stage->set_player_script_information(t_info);
@@ -129,7 +130,7 @@ auto StgPackageScript::Func_StartStageScene() -> void {
   if (info_stage->get_player_script_information() == nullptr) return report_script_error(L"player not found");
 
   system_controller->start_stg_scene(next_stage_data);
-  if (info_system->is_error()) return report_script_error(info_system->error_message_text());
+  if (info_system->is_error()) return report_script_error(script::to_script_text(info_system->error_message_text()));
 }
 
 auto StgPackageScript::Func_SetStageIndex(int stage_index) -> void {
@@ -154,7 +155,7 @@ auto StgPackageScript::Func_SetStageIndex(int stage_index) -> void {
   info_stage->set_stage_index(stage_index);
 }
 
-auto StgPackageScript::Func_SetStageMainScript(std::wstring const& path) -> void {
+auto StgPackageScript::Func_SetStageMainScript(std::string const& path) -> void {
   if (!package_controller_) return;
   StgPackageController* package_controller = package_controller_;
   if (!next_stage_ready()) return;
@@ -166,14 +167,14 @@ auto StgPackageScript::Func_SetStageMainScript(std::wstring const& path) -> void
   std::shared_ptr<StgStageInformation> info_stage = next_stage_data->get_stage_information();
   if (info_stage == nullptr) return;
 
-  std::wstring error;
+  std::string error;
   auto         info_script = ScriptInformation::create_script_information(client_ports(), path, false, &error);
   if (info_script == nullptr)
-    return report_script_error(error.empty() ? ErrorUtility::get_file_not_found_error_message(path) : error);
+    return report_script_error(script::to_script_text(error.empty() ? ErrorUtility::get_file_not_found_error_message(path) : error));
   info_stage->set_main_script_information(info_script);
 }
 
-auto StgPackageScript::Func_SetStagePlayerScript(std::wstring const& path) -> bool {
+auto StgPackageScript::Func_SetStagePlayerScript(std::string const& path) -> bool {
   if (!package_controller_) return {};
   if (!stg_files(*this)) return {};
   StgPackageController* package_controller = package_controller_;
@@ -189,26 +190,26 @@ auto StgPackageScript::Func_SetStagePlayerScript(std::wstring const& path) -> bo
   if (!stg_files(*this)) return false;
   std::shared_ptr<FileReader> reader = stg_files(*this)->get_file_reader(path);
   if (reader == nullptr || !reader->open_stream()) {
-    std::wstring error = ErrorUtility::get_file_not_found_error_message(path);
+    std::string error = ErrorUtility::get_file_not_found_error_message(path);
     {
-      report_script_error(error);
+      report_script_error(script::to_script_text(error));
       return {};
     }
   }
 
   std::string source;
   if (!read_player_source(*reader, source)) {
-    report_script_error(ErrorUtility::get_file_not_found_error_message(path));
+    report_script_error(script::to_script_text(ErrorUtility::get_file_not_found_error_message(path)));
     return false;
   }
 
-  std::shared_ptr<ScriptInformation> info_script = ScriptInformation::create_script_information(path, L"", source);
+  std::shared_ptr<ScriptInformation> info_script = ScriptInformation::create_script_information(path, "", source);
   info_stage->set_player_script_information(info_script);
 
   return true;
 }
 
-auto StgPackageScript::Func_SetStageReplayFile(std::wstring const& path_replay) -> void {
+auto StgPackageScript::Func_SetStageReplayFile(std::string const& path_replay) -> void {
   if (!package_controller_) return;
   StgPackageController* package_controller = package_controller_;
   if (!next_stage_ready()) return;
@@ -218,8 +219,8 @@ auto StgPackageScript::Func_SetStageReplayFile(std::wstring const& path_replay) 
 
   std::shared_ptr<ReplayInformation> replay_details = ReplayInformation::create_from_file(path_replay);
   if (replay_details == nullptr) {
-    std::wstring path = ErrorUtility::get_file_not_found_error_message(path_replay);
-    return report_script_error(path);
+    std::string path = ErrorUtility::get_file_not_found_error_message(path_replay);
+    return report_script_error(script::to_script_text(path));
   }
   info_package->set_replay_information(replay_details);
 }

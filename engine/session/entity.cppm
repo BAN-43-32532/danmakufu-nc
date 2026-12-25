@@ -96,7 +96,7 @@ struct DxRenderState {
   bool         b_z_write_{}, b_z_test_{}, b_fog_enable_{};
   int          mode_culling_{1}, type_blend_{1}, id_relative_{-1};
   math::Vec3   position_{}, angle_{}, scale_{1, 1, 1};
-  std::wstring name_relative_bone_;
+  std::string name_relative_bone_;
 
   math::Vec3 angle_value() { return angle_; }
 
@@ -110,7 +110,7 @@ struct DxRenderState {
 
   int get_blend_type() { return type_blend_; }
 
-  void set_relative_object(int id, std::wstring bone) {
+  void set_relative_object(int id, std::string bone) {
     id_relative_        = id;
     name_relative_bone_ = std::move(bone);
   }
@@ -120,7 +120,7 @@ template<class Mesh>
 struct DxMeshState {
   Mesh          mesh_{};
   int           time_{};
-  std::wstring  anime_;
+  std::string  anime_;
   std::uint32_t color_{0xffffffffu};
   bool          b_coordinate_2d_{};
 
@@ -167,14 +167,14 @@ struct DxTextState {
     text_.set_vertex_tint(session::set_color_b(session::set_color_g(c, channels[1]), channels[2]));
   }
 
-  void set_text(std::wstring text) {
+  void set_text(std::string text) {
     text_.set_text(std::move(text));
     b_change_ = true;
   }
 
-  std::wstring get_text() { return text_.get_text(); }
+  std::string get_text() { return text_.get_text(); }
 
-  void set_font_type(std::wstring const& type) {
+  void set_font_type(std::string const& type) {
     text_.set_font_type(type.c_str());
     b_change_ = true;
   }
@@ -271,7 +271,7 @@ struct DxSoundState {
 
   auto play_style_ref() noexcept -> runtime::SoundPlayerState::PlayStyle& { return style_; }
 
-  bool load(std::wstring path, auto acquire) {
+  bool load(std::string path, auto acquire) {
     // A reload replaces the binding. Only destroying a binding stops the current player.
     player_ = path.empty() ? runtime::Player{} : acquire(std::move(path));
     return player_ != nullptr;
@@ -314,7 +314,7 @@ class SoundReservations {
   };
 
  protected:
-  std::map<std::wstring, Pending> map_reserved_sound_;
+  std::map<std::string, Pending> map_reserved_sound_;
 
  public:
   void               reserve(runtime::Player const& player, runtime::SoundPlayerState::PlayStyle const& style);
@@ -765,13 +765,13 @@ struct Texture {
 
   [[nodiscard]] session::Extent extent() const { return {get_width(), get_height()}; }
 
-  bool request(std::wstring const&, ImageRequest);
+  bool request(std::string const&, ImageRequest);
 
-  bool create_from_file(std::wstring const& path) { return request(path, ImageRequest::file); }
+  bool create_from_file(std::string const& path) { return request(path, ImageRequest::file); }
 
-  bool create_from_file_in_load_thread(std::wstring const& path) { return request(path, ImageRequest::background); }
+  bool create_from_file_in_load_thread(std::string const& path) { return request(path, ImageRequest::background); }
 
-  bool create_target_texture(std::wstring const& name) { return request(name, ImageRequest::target); }
+  bool create_target_texture(std::string const& name) { return request(name, ImageRequest::target); }
 };
 
 using Image = std::shared_ptr<Texture>;
@@ -779,7 +779,7 @@ using Image = std::shared_ptr<Texture>;
 struct Shader: runtime::ShaderHost {
   Device*                             device{};
   std::shared_ptr<preload::GpuEffect> effect;
-  bool                                create_from_file(std::wstring const&);
+  bool                                create_from_file(std::string const&);
   void                                begin_effect(int pass = 0);
   void                                end_effect();
 
@@ -803,9 +803,9 @@ using Effect = std::shared_ptr<Shader>;
 struct Mesh: runtime::MeshInstance {
   Device*      device{};
   bool         skinned{};
-  std::wstring path_;
+  std::string path_;
   Effect       shader_, skin;
-  bool         create_from_file(std::wstring const&);
+  bool         create_from_file(std::string const&);
 };
 
 struct Camera {
@@ -827,27 +827,27 @@ struct TextGeometry {
 };
 
 struct Device {
-  std::optional<Callback<int(std::wstring_view)>>                                        units;
+  std::optional<Callback<int(std::string_view)>>                                        units;
   runtime::Services                                                                      services{};
   runtime::ClientServices                                                                client{};
   Camera                                                                                 camera{};
   Image                                                                                  target;
   shader::PassStack<Shader*>                                                             passes;
-  std::optional<Callback<runtime::TextureRef(std::wstring const&, ImageRequest)>>        image;
-  std::optional<Callback<runtime::Player(std::wstring const&, bool)>>                    sound;
-  std::optional<Callback<bool(Mesh&, std::wstring const&)>>                              model;
-  std::optional<Callback<bool(Shader&, std::wstring const&)>>                            program;
-  std::optional<Callback<std::wstring()>>                                                last_error;
-  std::optional<Callback<bool(std::wstring const&)>>                                     font;
-  std::optional<Callback<TextGeometry(std::wstring const&, text::LayoutOptions const&)>> layout;
+  std::optional<Callback<runtime::TextureRef(std::string const&, ImageRequest)>>        image;
+  std::optional<Callback<runtime::Player(std::string const&, bool)>>                    sound;
+  std::optional<Callback<bool(Mesh&, std::string const&)>>                              model;
+  std::optional<Callback<bool(Shader&, std::string const&)>>                            program;
+  std::optional<Callback<std::string()>>                                                last_error;
+  std::optional<Callback<bool(std::string const&)>>                                     font;
+  std::optional<Callback<TextGeometry(std::string const&, text::LayoutOptions const&)>> layout;
   std::optional<Callback<input::VirtualKey*(int)>>                                       key;
   std::optional<Callback<math::Vec2()>>                                                  mouse;
-  std::optional<Callback<void(Texture*, std::wstring const&, Rectangle const&)>>         save;
+  std::optional<Callback<void(Texture*, std::string const&, Rectangle const&)>>         save;
   std::optional<Callback<void(session::VertexStream)>>                                   observe;
-  std::optional<Callback<void(std::wstring const&)>>                                     failure;
+  std::optional<Callback<void(std::string const&)>>                                     failure;
   std::optional<Callback<void(Image const&)>>                                            select;
 
-  [[nodiscard]] runtime::TextureRef acquire_canonical(std::wstring const& path) const {
+  [[nodiscard]] runtime::TextureRef acquire_canonical(std::string const& path) const {
     return image ? (*image)(path, ImageRequest::canonical) : nullptr;
   }
 
@@ -855,19 +855,19 @@ struct Device {
     return services.textures ? services.textures->version() : 0;
   }
 
-  [[nodiscard]] auto get_texture_data(std::wstring const& path) const -> runtime::TextureRef {
-    return services.textures ? services.textures->find(engine::io::utf8_path(path)) : nullptr;
+  [[nodiscard]] auto get_texture_data(std::string const& path) const -> runtime::TextureRef {
+    return services.textures ? services.textures->find(path) : nullptr;
   }
 
-  [[nodiscard]] Image get_texture(std::wstring const& path);
+  [[nodiscard]] Image get_texture(std::string const& path);
 
-  [[nodiscard]] runtime::Player get_player(std::wstring const& path, bool create = false) const {
+  [[nodiscard]] runtime::Player get_player(std::string const& path, bool create = false) const {
     return sound ? (*sound)(path, create) : nullptr;
   }
 
-  [[nodiscard]] auto shader_error() const -> std::wstring { return last_error ? (*last_error)() : std::wstring{}; }
+  [[nodiscard]] auto shader_error() const -> std::string { return last_error ? (*last_error)() : std::string{}; }
 
-  [[nodiscard]] bool add_font_from_file(std::wstring const& path) const { return font && (*font)(path); }
+  [[nodiscard]] bool add_font_from_file(std::string const& path) const { return font && (*font)(path); }
 
   [[nodiscard]] auto get_virtual_key(int id) const -> input::VirtualKey* { return key ? (*key)(id) : nullptr; }
 
@@ -900,7 +900,7 @@ struct Device {
   void set_render_target(Image const&);
   void clear_render_target();
 
-  void save_surface(Texture* texture, std::wstring const& path, Rectangle const* rect) {
+  void save_surface(Texture* texture, std::string const& path, Rectangle const* rect) {
     if (save && rect) (*save)(texture, path, *rect);
   }
 
@@ -910,16 +910,16 @@ struct Device {
 
 struct Label {
   text::LayoutOptions options{};
-  std::wstring        text;
+  std::string        text;
   std::uint32_t       color{0xffffffffu};
   bool                camera{true};
   Label();
 
-  void set_text(std::wstring s) { text = std::move(s); }
+  void set_text(std::string s) { text = std::move(s); }
 
-  [[nodiscard]] auto get_text() const -> std::wstring const& { return text; }
+  [[nodiscard]] auto get_text() const -> std::string const& { return text; }
 
-  void set_font_type(std::wstring_view name);
+  void set_font_type(std::string_view name);
 
   void set_font_size(int size) { options.font.height = size; }
 
@@ -1117,7 +1117,7 @@ struct Model: Object, script::DxMeshState<std::shared_ptr<Mesh>> {
 
   [[nodiscard]] auto get_mesh() const { return mesh_; }
 
-  [[nodiscard]] auto bone(std::wstring_view name) -> math::Mat4;
+  [[nodiscard]] auto bone(std::string_view name) -> math::Mat4;
 };
 
 struct Text: Object, script::DxTextState<Label, text::TextInfo, runtime::TextBatch> {
@@ -1149,7 +1149,7 @@ struct Sound: Object, script::DxSoundState {
   Sound(Sound&&)                 = delete;
   Sound& operator=(Sound const&) = delete;
   Sound& operator=(Sound&&)      = delete;
-  bool   load(std::wstring path);
+  bool   load(std::string path);
 };
 
 struct EffectObject: Object {
@@ -1159,8 +1159,8 @@ struct EffectObject: Object {
 struct FileObject: Object {
   explicit FileObject(Class type): Object(type) { requires_tick_ = false; }
 
-  bool               open_r(std::wstring const& path);
-  bool               open_w(std::wstring const& path);
+  bool               open_r(std::string const& path);
+  bool               open_w(std::string const& path);
   bool               store();
   [[nodiscard]] auto size() const -> std::uint64_t;
 };

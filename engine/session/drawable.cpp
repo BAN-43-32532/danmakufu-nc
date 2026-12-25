@@ -1,25 +1,27 @@
 module dnc.engine.session.entity;
 import std;
+import dnc.engine.core.directory;
+import dnc.engine.core.type;
 import dnc.engine.core.math;
 
 namespace engine::dx {
-bool Texture::request(std::wstring const& path, ImageRequest mode) {
+bool Texture::request(std::string const& path, ImageRequest mode) {
   data = device && device->image ? (*device->image)(path, mode) : nullptr;
   return data != nullptr;
 }
 
-Image Device::get_texture(std::wstring const& path) {
+Image Device::get_texture(std::string const& path) {
   auto ref    = std::make_unique<Texture>();
   ref->device = this;
   if (!ref->request(path, ImageRequest::named)) return {};
   return ref;
 }
 
-bool Shader::create_from_file(std::wstring const& path) {
+bool Shader::create_from_file(std::string const& path) {
   return device && device->program && (*device->program)(*this, path);
 }
 
-bool Mesh::create_from_file(std::wstring const& path) {
+bool Mesh::create_from_file(std::string const& path) {
   return device && device->model && (*device->model)(*this, path);
 }
 
@@ -42,7 +44,7 @@ void Shader::end_effect() {
   if (device && !device->passes.end(this, [this](Shader*) { device->activate(nullptr, 0); }, [this](Shader* s, int p) {
     device->activate(s, p);
   }) && device->failure)
-    (*device->failure)(L"EndShader failed");
+    (*device->failure)("EndShader failed");
 }
 
 void Device::set_render_target(Image const& image_ref) {
@@ -54,7 +56,7 @@ void Device::set_render_target(Image const& image_ref) {
   auto* graphics = services.graphics;
   auto  surface  = image_ref && image_ref->data ? image_ref->data->asset() : nullptr;
   if (!graphics || (image_ref && !surface) || !graphics->select_target(surface)) {
-    if (failure) (*failure)(L"Invalid render target");
+    if (failure) (*failure)("Invalid render target");
     return;
   }
   target = image_ref;
@@ -89,8 +91,8 @@ Label::Label() {
   options.font.thickness                                     = 0;
 }
 
-void Label::set_font_type(std::wstring_view name) {
-  options.font.family  = name.substr(0, 31);
+void Label::set_font_type(std::string_view name) {
+  options.font.family  = io::native_path(name).substr(0, 31);
   options.font.charset = std::ranges::all_of(
                            options.font.family,
                            [](wchar_t c) {

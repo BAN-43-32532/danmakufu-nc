@@ -16,25 +16,25 @@ auto AnimatedEntry::rect_at(int frame) const noexcept -> RectI {
 }
 
 namespace {
-using Word = std::wstring_view;
+using Word = std::string_view;
 
-constexpr auto digit(wchar_t ch) -> bool { return ch >= L'0' && ch <= L'9'; }
+constexpr auto digit(char ch) -> bool { return ch >= '0' && ch <= '9'; }
 
-constexpr auto letter(wchar_t ch) -> bool {
-  return (ch >= L'A' && ch <= L'Z') || (ch >= L'a' && ch <= L'z') || ch == L'_' || ch >= 128;
+constexpr auto letter(char ch) -> bool {
+  return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '_' || static_cast<unsigned char>(ch) >= 128;
 }
 
-constexpr auto newline(wchar_t ch) -> bool { return ch == L'\r' || ch == L'\n'; }
+constexpr auto newline(char ch) -> bool { return ch == '\r' || ch == '\n'; }
 
 // Rectangle and collision arguments take the signed decimal prefix, even for real tokens.
 auto integer(Word value) -> int {
-  bool const negative = value.starts_with(L'-');
-  if (negative || value.starts_with(L'+')) value.remove_prefix(1);
+  bool const negative = value.starts_with('-');
+  if (negative || value.starts_with('+')) value.remove_prefix(1);
   constexpr int maximum = std::numeric_limits<int>::max();
   int           magnitude{};
   for (auto c: value) {
     if (!digit(c)) break;
-    int d = c - L'0';
+    int d = c - '0';
     if (magnitude > (maximum - d) / 10) return negative ? std::numeric_limits<int>::min() : maximum;
     magnitude = magnitude * 10 + d;
   }
@@ -44,8 +44,8 @@ auto integer(Word value) -> int {
 // Keep more significant digits than any binary64 rounding midpoint needs.
 // A final sticky digit distinguishes an exact tie from a nonzero tail.
 auto decimal(Word token) -> double {
-  bool const negative = token.starts_with(L'-');
-  if (negative || token.starts_with(L'+')) token.remove_prefix(1);
+  bool const negative = token.starts_with('-');
+  if (negative || token.starts_with('+')) token.remove_prefix(1);
   constexpr std::size_t            precision = 800;
   std::array<char, precision + 32> ascii;
   std::size_t                      count{};
@@ -53,17 +53,17 @@ auto decimal(Word token) -> double {
   bool                             fraction{}, sticky{};
   for (; !token.empty(); token.remove_prefix(1)) {
     auto c = token.front();
-    if (c == L'.') {
+    if (c == '.') {
       fraction = true;
       continue;
     }
     if (!digit(c)) break;
     if (fraction) --scale;
-    if (!count && c == L'0') continue;
+    if (!count && c == '0') continue;
     if (count < precision) ascii[count++] = static_cast<char>(c);
     else {
       ++scale;
-      sticky |= c != L'0';
+      sticky |= c != '0';
     }
   }
   if (!count) return negative ? -0. : 0.;
@@ -71,15 +71,15 @@ auto decimal(Word token) -> double {
     ascii[count++] = '1';
     --scale;
   }
-  if (token.starts_with(L'e') || token.starts_with(L'E')) {
+  if (token.starts_with('e') || token.starts_with('E')) {
     token.remove_prefix(1);
-    bool const minus = token.starts_with(L'-');
-    if (minus || token.starts_with(L'+')) token.remove_prefix(1);
+    bool const minus = token.starts_with('-');
+    if (minus || token.starts_with('+')) token.remove_prefix(1);
     std::int64_t exponent{};
     for (auto c: token) {
       if (!digit(c)) break;
       if (exponent > std::numeric_limits<std::int64_t>::max() / 100) return 0.;
-      exponent = exponent * 10 + (c - L'0');
+      exponent = exponent * 10 + (c - '0');
     }
     scale += minus ? -exponent : exponent;
   }
@@ -93,13 +93,13 @@ auto decimal(Word token) -> double {
 struct Scanner {
   Word         input;
   std::size_t  pos{};
-  std::wstring error{};
+  std::string error{};
   enum class Kind : std::uint8_t { other, string, integral, real, identifier, line };
   Kind kind{};
 
-  auto peek() const -> wchar_t { return pos < input.size() ? input[pos] : L'\0'; }
+  auto peek() const -> char { return pos < input.size() ? input[pos] : '\0'; }
 
-  void fail(std::wstring message) {
+  void fail(std::string message) {
     if (error.empty()) error = std::move(message);
   }
 
@@ -107,17 +107,17 @@ struct Scanner {
 
   void skip() {
     while (more()) {
-      if (peek() == L' ' || peek() == L'\t') {
+      if (peek() == ' ' || peek() == '\t') {
         ++pos;
         continue;
       }
-      if (input.substr(pos).starts_with(L"//")) {
+      if (input.substr(pos).starts_with("//")) {
         while (peek() && !newline(peek())) ++pos;
-      } else if (input.substr(pos).starts_with(L"/*")) {
-        auto const end = input.find(L"*/", pos + 2);
+      } else if (input.substr(pos).starts_with("/*")) {
+        auto const end = input.find("*/", pos + 2);
         if (end == Word::npos) {
           pos = input.size();
-          fail(L"Scanner: End-of-file already reached.");
+          fail("Scanner: End-of-file already reached.");
           return;
         }
         pos = end + 2;
@@ -128,7 +128,7 @@ struct Scanner {
   auto next() -> Word {
     kind = Kind::other;
     if (!more()) {
-      fail(L"Scanner::Next: End-of-file already reached.");
+      fail("Scanner::Next: End-of-file already reached.");
       return {};
     }
     skip();
@@ -141,27 +141,27 @@ struct Scanner {
     } else if (newline(ch)) {
       kind = Kind::line;
       while (newline(peek())) ++pos;
-    } else if (ch == L'"') {
+    } else if (ch == '"') {
       kind = Kind::string;
-      while (peek() && (peek() != L'"' || input[pos - 1] == L'\\')) ++pos;
+      while (peek() && (peek() != '"' || input[pos - 1] == '\\')) ++pos;
       if (!peek()) {
         pos = begin;
-        fail(L"Scanner::Next: End-of-file already reached. -> " + std::wstring(input.substr(begin)));
+        fail("Scanner::Next: End-of-file already reached. -> " + std::string(input.substr(begin)));
         return {};
       }
       ++pos;
-    } else if (digit(ch) || ((ch == L'+' || ch == L'-') && digit(peek()))) {
+    } else if (digit(ch) || ((ch == '+' || ch == '-') && digit(peek()))) {
       kind = Kind::integral;
       while (digit(peek())) ++pos;
-      if (peek() == L'.') {
+      if (peek() == '.') {
         kind = Kind::real;
         ++pos;
         while (digit(peek())) ++pos;
       }
-      if (peek() == L'E' || peek() == L'e') {
+      if (peek() == 'E' || peek() == 'e') {
         kind = Kind::real;
         ++pos;
-        while (digit(peek()) || peek() == L'-') ++pos;
+        while (digit(peek()) || peek() == '-') ++pos;
       }
     }
     return input.substr(begin, pos - begin);
@@ -169,19 +169,19 @@ struct Scanner {
 
   void expect(Word wanted) {
     auto got = next();
-    if (wanted == L"{" && kind == Kind::line) got = next();
-    if (got != wanted) fail(L"CheckType error[" + std::wstring(got) + L"]:");
+    if (wanted == "{" && kind == Kind::line) got = next();
+    if (got != wanted) fail("CheckType error[" + std::string(got) + "]:");
   }
 
   auto number(Word token) -> double {
-    if (kind != Kind::integral && kind != Kind::real) fail(L"Token::GetReal: Incorrect token type");
+    if (kind != Kind::integral && kind != Kind::real) fail("Token::GetReal: Incorrect token type");
     return decimal(token);
   }
 
   auto scalar() -> int {
-    expect(L"=");
+    expect("=");
     auto const val = next();
-    if (kind != Kind::integral) fail(L"Token::GetInterger: Incorrect token type");
+    if (kind != Kind::integral) fail("Token::GetInterger: Incorrect token type");
     return integer(val);
   }
 
@@ -194,21 +194,21 @@ struct Scanner {
 
   auto args(std::size_t minimum = 0) -> Arguments {
     Arguments result;
-    expect(L"=");
+    expect("=");
     auto const value = next();
-    if (value != L"(") {
+    if (value != "(") {
       result.values[0] = integer(value);
       result.count     = 1;
     } else {
       while (error.empty()) {
         auto token = next();
-        if (token == L")") break;
-        if (token == L",") continue;
+        if (token == ")") break;
+        if (token == ",") continue;
         if (result.count < result.values.size()) result.values[result.count] = integer(token);
         ++result.count;
       }
     }
-    if (result.count < minimum) fail(L"Invalid argument count");
+    if (result.count < minimum) fail("Invalid argument count");
     return result;
   }
 
@@ -221,17 +221,17 @@ struct Scanner {
   }
 
   void animation(AnimatedEntry& entry) {
-    expect(L"{");
+    expect("{");
     while (error.empty()) {
       auto const key = next();
-      if (key == L"}") break;
-      if (key != L"animation_data") continue;
+      if (key == "}") break;
+      if (key != "animation_data") continue;
       auto const row = args();
       if (row.count != 5) continue;
       auto const duration = row.values[0];
       auto const total    = static_cast<std::int64_t>(entry.total_frames) + duration;
       if (!std::in_range<int>(total)) {
-        fail(L"Invalid animation duration");
+        fail("Invalid animation duration");
         return;
       }
       entry.total_frames = static_cast<int>(total);
@@ -240,25 +240,25 @@ struct Scanner {
   }
 
   auto blend(bool shot, int fallback) -> int {
-    expect(L"=");
+    expect("=");
     auto const mode = next();
-    if (mode == L"ADD" || mode == L"ADD_RGB") return 2;
-    if (mode == L"ADD_ARGB") return 3;
+    if (mode == "ADD" || mode == "ADD_RGB") return 2;
+    if (mode == "ADD_ARGB") return 3;
     if (!shot) return fallback;
-    if (mode == L"MULTIPLY") return 4;
-    if (mode == L"SUBTRACT") return 5;
-    if (mode == L"INV_DESTRGB") return 7;
+    if (mode == "MULTIPLY") return 4;
+    if (mode == "SUBTRACT") return 5;
+    if (mode == "INV_DESTRGB") return 7;
     return 1;
   }
 
   void shot_field(Word key, ShotDataEntry& entry) {
-    if (key == L"delay_color") entry.delay_color = color();
-    else if (key == L"delay_rect") entry.delay_rect = args(4).rect();
-    else if (key == L"delay_render") entry.delay_render_blend = blend(true, 1);
-    else if (key == L"fixed_angle") {
-      expect(L"=");
-      entry.fixed_angle = next() == L"true";
-    } else if (key == L"collision") {
+    if (key == "delay_color") entry.delay_color = color();
+    else if (key == "delay_rect") entry.delay_rect = args(4).rect();
+    else if (key == "delay_render") entry.delay_render_blend = blend(true, 1);
+    else if (key == "fixed_angle") {
+      expect("=");
+      entry.fixed_angle = next() == "true";
+    } else if (key == "collision") {
       auto const row    = args();
       auto&      circle = entry.collisions.emplace_back();
       if (row.count == 1 || row.count == 3) circle.radius = static_cast<float>(row.values[0]);
@@ -266,15 +266,15 @@ struct Scanner {
         circle.dx = static_cast<float>(row.values[1]);
         circle.dy = static_cast<float>(row.values[2]);
       }
-    } else if (key == L"angular_velocity") {
-      expect(L"=");
+    } else if (key == "angular_velocity") {
+      expect("=");
       auto const value = next();
-      if (value == L"rand") {
-        expect(L"(");
+      if (value == "rand") {
+        expect("(");
         entry.angular_velocity_rand_min = number(next());
-        expect(L",");
+        expect(",");
         entry.angular_velocity_rand_max = number(next());
-        expect(L")");
+        expect(")");
       } else {
         entry.angular_velocity          = number(value);
         entry.angular_velocity_rand_min = entry.angular_velocity_rand_max = entry.angular_velocity;
@@ -286,20 +286,20 @@ struct Scanner {
   auto block(Entry& entry) -> int {
     constexpr bool shot = std::same_as<Entry, ShotDataEntry>;
     int            id   = -1;
-    expect(L"{");
+    expect("{");
     while (error.empty()) {
       auto const key = next();
-      if (key == L"}") break;
-      if (key == L"id") id = scalar();
-      else if (key == L"rect") entry.rect = args(4).rect();
-      else if (key == L"alpha") {
+      if (key == "}") break;
+      if (key == "id") id = scalar();
+      else if (key == "rect") entry.rect = args(4).rect();
+      else if (key == "alpha") {
         entry.alpha        = scalar();
         entry.is_alpha_set = true;
-      } else if (key == L"render") entry.render_blend = blend(shot, entry.render_blend);
-      else if (key == L"AnimationData") animation(entry);
+      } else if (key == "render") entry.render_blend = blend(shot, entry.render_blend);
+      else if (key == "AnimationData") animation(entry);
       else if constexpr (shot) shot_field(key, entry);
-      else if (key == L"type") entry.type_item = scalar();
-      else if (key == L"out") entry.out_rect = args(4).rect();
+      else if (key == "type") entry.type_item = scalar();
+      else if (key == "out") entry.out_rect = args(4).rect();
     }
     if constexpr (shot) {
       if (entry.collisions.empty()) {
@@ -320,42 +320,48 @@ auto parse(std::span<char const> bytes, Word source_path, DataTable<Entry>& out,
   out.updated.clear();
   out.error_line = 1;
   auto decoded   = text::decode_text(std::as_bytes(bytes), text::script_codepage());
-  if (!decoded) return std::unexpected(L"Invalid text encoding");
-  Scanner                      scan{decoded->text};
+  if (!decoded) return std::unexpected("Invalid text encoding");
+  auto source = text::to_utf8(decoded->text);
+  if (!source) return std::unexpected("Invalid text encoding");
+  Scanner scan{*source};
   auto                         defaults = out.defaults;
-  std::wstring                 image;
+  std::string                 image;
   RectI                        delay{-1, -1, -1, -1};
   std::map<std::size_t, Entry> pending;
   while (scan.more()) {
     auto const key = scan.next();
     if (scan.kind != Scanner::Kind::identifier) continue;
-    if (key == (shot ? L"ShotData" : L"ItemData")) {
+    if (key == (shot ? "ShotData" : "ItemData")) {
       auto entry = defaults;
       int  id    = scan.block(entry);
       if (id >= 0) pending.insert_or_assign(static_cast<std::size_t>(id), std::move(entry));
-    } else if (key == (shot ? L"shot_image" : L"item_image")) {
-      scan.expect(L"=");
+    } else if (key == (shot ? "shot_image" : "item_image")) {
+      scan.expect("=");
       auto const token = scan.next();
-      if (scan.kind != Scanner::Kind::string || token.size() < 2) scan.fail(L"Token::GetString: Incorrect token type");
-      else image = text::replace_all({token.substr(1, token.size() - 2), L"\\\"", L"\""});
+      if (scan.kind != Scanner::Kind::string || token.size() < 2) scan.fail("Token::GetString: Incorrect token type");
+      else {
+        image = token.substr(1, token.size() - 2);
+        for (auto pos = image.find("\\\""); pos != std::string::npos; pos = image.find("\\\"", pos + 1))
+          image.erase(pos, 1);
+      }
     } else if constexpr (shot) {
-      if (key == L"delay_color") defaults.delay_color = scan.color();
-      else if (key == L"delay_rect") delay = scan.args(4).rect();
+      if (key == "delay_color") defaults.delay_color = scan.color();
+      else if (key == "delay_rect") delay = scan.args(4).rect();
     }
     // The top-level reader consumes the separator after each identifier.
     if (scan.more()) scan.next();
   }
-  out.error_line += static_cast<int>(std::ranges::count(scan.input.substr(0, scan.pos), L'\n'));
+  out.error_line += static_cast<int>(std::ranges::count(scan.input.substr(0, scan.pos), '\n'));
   if (!scan.error.empty()) return std::unexpected(std::move(scan.error));
-  if (image.empty()) return std::unexpected(shot ? L"Shot texture must be set." : L"Item texture must be set.");
-  auto const directory = source_path.substr(0, source_path.find_last_of(L"/\\") + 1);
+  if (image.empty()) return std::unexpected(shot ? "Shot texture must be set." : "Item texture must be set.");
+  auto const directory = source_path.substr(0, source_path.find_last_of("/\\") + 1);
   // Only expand a leading relative marker. Replacing all would corrupt nested segments.
   auto       path =
-    (image.starts_with(L"./") || image.starts_with(L".\\")) ? std::wstring(directory).append(image.substr(2)) : image;
+    (image.starts_with("./") || image.starts_with(".\\")) ? std::string(directory).append(image.substr(2)) : image;
   int const index = resolve(path);
   if (index < 0)
     return std::unexpected(
-      shot ? L"Failed to load the specified shot texture." : L"Failed to load the specified item texture."
+      shot ? "Failed to load the specified shot texture." : "Failed to load the specified item texture."
     );
   auto texture = static_cast<std::size_t>(index);
   if (out.textures.size() <= texture) out.textures.resize(texture + 1);

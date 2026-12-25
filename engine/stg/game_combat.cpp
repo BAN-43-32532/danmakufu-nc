@@ -1,5 +1,7 @@
 module dnc.engine.stg.game;
 import std;
+import dnc.engine.core.directory;
+import dnc.engine.core.type;
 
 namespace engine::stg::game {
 auto StgIntersectionTarget::as_player_target() noexcept -> StgIntersectionTarget_Player* {
@@ -473,7 +475,7 @@ void StgEnemyBossSceneObject::activate_now() {
       std::int64_t                           id_script = data->get_script_id();
       std::shared_ptr<ManagedScript>         script    = script_manager->await_script(id_script);
       if (script == nullptr)
-        return script_manager->record_error(std::format(L"Script not loaded: {}", data->get_path().c_str()));
+        return script_manager->record_error(std::format("Script not loaded: {}", data->get_path().c_str()));
       if (stage_controller_->get_system_information()->is_error()) continue;
       std::vector<double> list_life;
       value               v_life = script->request_event(StgStageScript::EV_REQUEST_LIFE);
@@ -490,7 +492,7 @@ void StgEnemyBossSceneObject::activate_now() {
       }
       if (list_life.size() == 0)
         return script_manager->record_error(
-          std::format(L"EV_REQUEST_LIFE must return a value. ({})", data->get_path().c_str())
+          std::format("EV_REQUEST_LIFE must return a value. ({})", data->get_path().c_str())
         );
       data->set_life_list(list_life);
       value v_timer = script->request_event(StgStageScript::EV_REQUEST_TIMER);
@@ -510,7 +512,7 @@ void StgEnemyBossSceneObject::activate_now() {
       std::vector<std::shared_ptr<StgEnemyBossObject>> list_enemy_object;
       for (int i_enemy = 0; std::cmp_less(i_enemy, list_life.size()); i_enemy++) {
         std::shared_ptr<StgEnemyBossObject> obj = std::make_unique<StgEnemyBossObject>(stage_controller_);
-        if (object_manager->add_object(obj, false) < 0) return script_manager->record_error(L"Object pool exhausted");
+        if (object_manager->add_object(obj, false) < 0) return script_manager->record_error("Object pool exhausted");
         list_enemy_object.push_back(obj);
       }
       data->set_enemy_object_list(list_enemy_object);
@@ -525,7 +527,7 @@ void StgEnemyBossSceneObject::add_data(int step, std::shared_ptr<StgEnemyBossSce
 
 void StgEnemyBossSceneObject::load_all_script_in_thread() {
   auto* scripts = stage_controller_->get_script_manager_p();
-  scene_.load([&](auto const& path) { return scripts->load_script_in_thread(path, StgStageScript::TYPE_SYSTEM); });
+  scene_.load([&](auto const& path) { return scripts->load_script_in_thread(io::native_path(path), StgStageScript::TYPE_SYSTEM); });
 }
 
 int StgEnemyBossSceneData::get_enemy_boss_id_in_create() {
@@ -631,7 +633,7 @@ void StgPlayerObject::call_spell() {
   value v_use = script_->request_event(StgStagePlayerScript::EV_REQUEST_SPELL);
   if (!script_->is_boolean_value(v_use))
     return stage_controller_->get_system_information()->record_error(
-      L"@Event(EV_REQUEST_SPELL) must return a boolean value."
+      "@Event(EV_REQUEST_SPELL) must return a boolean value."
     );
   bool b_use = v_use.as_boolean();
   if (!b_use) {

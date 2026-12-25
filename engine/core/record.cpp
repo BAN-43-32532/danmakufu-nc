@@ -1,5 +1,6 @@
 module dnc.engine.core.record;
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.core.type;
 import dnc.engine.asset.unicode;
 
@@ -191,20 +192,36 @@ bool RecordBuffer::set_record(int type, std::string key, void const* data, std::
   return true;
 }
 
+namespace {
+auto wide_payload(RecordEntry const& entry) -> std::wstring {
+  auto bytes = entry.buffer.bytes();
+  if (bytes.size() % sizeof(wchar_t)) return {};
+  std::wstring value(bytes.size() / sizeof(wchar_t), L'\0');
+  std::ranges::copy(std::as_bytes(bytes), std::as_writable_bytes(std::span{value}).begin());
+  return value;
+}
+}  // namespace
+
 std::string RecordBuffer::get_record_as_string_a(std::string_view key) const {
-  if (get_entry_type(key) == E::TYPE_STRING_W) return text::to_codepage(get_record_as_string_w(key), 932);
-  auto* e = get_entry(key);
-  if (!e || e->type != E::TYPE_STRING_A) return {};
-  return std::string(std::from_range, e->buffer.bytes());
+  auto const* entry = get_entry(key);
+  if (!entry) return {};
+  if (entry->type == E::TYPE_STRING_W) return text::to_codepage(wide_payload(*entry), 932);
+  if (entry->type == E::TYPE_STRING_A) return std::string(std::from_range, entry->buffer.bytes());
+  return {};
 }
 
-std::wstring RecordBuffer::get_record_as_string_w(std::string_view key) const {
-  if (get_entry_type(key) == E::TYPE_STRING_A) return text::from_codepage(get_record_as_string_a(key), 932);
-  auto* e = get_entry(key);
-  if (!e || e->type != E::TYPE_STRING_W || e->buffer.get_size() % 2) return {};
-  std::wstring value(e->buffer.bytes().size() / 2, L'\0');
-  if (!get_record(key, value.data(), value.size() * 2)) return {};
-  return value;
+std::string RecordBuffer::get_record_as_string(std::string_view key) const {
+  auto const* entry = get_entry(key);
+  if (!entry) return {};
+  if (entry->type == E::TYPE_STRING_W) return text::to_utf8(wide_payload(*entry)).value_or("");
+  if (entry->type != E::TYPE_STRING_A) return {};
+  auto bytes = entry->buffer.bytes();
+  return text::to_utf8(text::from_codepage(std::string_view{bytes.begin(), bytes.end()}, 932)).value_or("");
+}
+
+bool RecordBuffer::set_record_as_string(std::string key, std::string_view value) {
+  auto wide = text::from_utf8(value);
+  return wide && set_record(E::TYPE_STRING_W, std::move(key), wide->data(), wide->size() * sizeof(wchar_t));
 }
 
 bool RecordBuffer::set_record_as_record_buffer(std::string key, RecordBuffer const& value) {
@@ -252,15 +269,15 @@ bool RecordBuffer::decode(Bytes bytes, std::string_view prefix) {
   return true;
 }
 
-bool RecordBuffer::read_from_file(std::wstring const& path, std::string_view prefix) {
-  auto bytes = read_file(path);
+bool RecordBuffer::read_from_file(std::string_view path, std::string_view prefix) {
+  auto bytes = read_file(io::native_path(path));
   if (bytes && decode(*bytes, prefix)) return true;
   clear_contents();
   return false;
 }
 
 bool RecordBuffer::write_to_file(
-  std::wstring const&   path,
+  std::string_view   path,
   std::string_view      prefix,
   bool                  durable,
   std::optional<Verify> verify
@@ -273,7 +290,7 @@ bool RecordBuffer::write_to_file(
     return actual && *actual == *bytes && restored.decode(*actual, prefix) && (!verify || (*verify)(restored));
   };
   return io::atomic_write(
-           path, std::as_bytes(std::span(*bytes)), durable, {}, std::function_ref<bool(std::wstring const&)>(check)
+           io::native_path(path), std::as_bytes(std::span(*bytes)), durable, {}, std::function_ref<bool(std::wstring const&)>(check)
   )
     .has_value();
 }

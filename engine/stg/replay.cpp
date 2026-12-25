@@ -105,15 +105,19 @@ struct Reader {
     return true;
   }
 
-  auto field(std::string_view key, std::wstring& value) const -> bool {
+  auto field(std::string_view key, std::string& value) const -> bool {
     if (auto data = get(key, Tag::wide)) {
-      value.resize(data->size() / 2);
-      if (!data->empty()) std::memcpy(value.data(), data->data(), data->size());
+      // The legacy record stores UTF-16LE code units, even for UTF-8 metadata.
+      std::wstring wide(data->size() / sizeof(wchar_t), L'\0');
+      std::ranges::copy(*data, std::as_writable_bytes(std::span(wide)).begin());
+      auto decoded = text::to_utf8(wide);
+      if (!decoded) return false;
+      value = std::move(*decoded);
       return true;
     }
     auto data = get(key, Tag::narrow);
     if (!data) return false;
-    value = text::from_codepage({reinterpret_cast<char const*>(data->data()), data->size()}, 932);
+    value = text::to_utf8(text::from_codepage({reinterpret_cast<char const*>(data->data()), data->size()}, 932)).value_or("");
     return true;
   }
 
@@ -184,7 +188,10 @@ struct Writer {
     return add(key, tag<T>, raw(value));
   }
 
-  auto field(std::string const& key, std::wstring const& value) -> bool { return add(key, Tag::wide, bytes(value)); }
+  auto field(std::string const& key, std::string const& value) -> bool {
+    auto wide = text::from_utf8(value);
+    return wide && add(key, Tag::wide, bytes(*wide));
+  }
 
   auto nested(std::string const& key, Writer const& child) -> bool {
     auto [pos, added] = fields.try_emplace(key, Tag::record, ReplayBytes{});
@@ -243,8 +250,8 @@ auto valid_keys(std::span<ReplayKey const> keys) -> bool {
       && std::ranges::all_of(keys, [](ReplayKey k) { return k.frame >= 0 && k.state >= 0 && k.state <= 3; });
 }
 
-auto read_file(std::wstring const& path) -> std::optional<ReplayBytes> {
-  auto file = io::File::reader(path);
+auto read_file(std::string const& path) -> std::optional<ReplayBytes> {
+  auto file = io::File::reader(io::native_path(path));
   if (!file) return {};
   auto n = file->size();
   if (!n || *n > limit) return {};
@@ -316,7 +323,7 @@ auto decode_replay(View source) -> std::optional<ReplayData> {
   return data;
 }
 
-auto load_replay(std::wstring const& path) -> std::optional<ReplayData> {
+auto load_replay(std::string const& path) -> std::optional<ReplayData> {
   auto raw_data = read_file(path);
   if (!raw_data) return {};
   auto data = decode_replay(*raw_data);
@@ -324,34 +331,34 @@ auto load_replay(std::wstring const& path) -> std::optional<ReplayData> {
   return data;
 }
 
-auto save_replay(std::wstring const& path, ReplayData const& data, bool (*validate)(std::wstring const&)) -> bool {
+auto save_replay(std::string const& path, ReplayData const& data, bool (*validate)(std::string const&)) -> bool {
   auto encoded = encode_replay(data);
   if (!encoded || path.empty()) return false;
-  auto            parent = fs::path(path).parent_path();
+  auto            parent = fs::path(io::native_path(path)).parent_path();
   std::error_code ec;
   if (!parent.empty()) {
     fs::create_directories(parent, ec);
     if (ec) return false;
   }
-  auto temp = path + L"." + std::to_wstring(std::chrono::steady_clock::now().time_since_epoch().count()) + L".tmp";
-  auto file = io::File::create(temp);
+  auto temp = path + "." + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tmp";
+  auto file = io::File::create(io::native_path(temp));
   if (!file) return false;
   bool const flushed = file->write(0, *encoded) && file->flush();
   if (file->close() && flushed && (!validate || validate(temp))) {
     auto actual = read_file(temp);
-    if (actual && *actual == *encoded && decode_replay(*actual) && io::replace(temp, path, true)) return true;
+    if (actual && *actual == *encoded && decode_replay(*actual) && io::replace(io::native_path(temp), io::native_path(path), true)) return true;
   }
-  if (!fs::remove(temp, ec) && ec) io::diagnostic("Replay temporary file cleanup failed.");
+  if (!fs::remove(io::native_path(temp), ec) && ec) io::diagnostic("Replay temporary file cleanup failed.");
   return false;
 }
 
-auto ReplayDate::format() const -> std::wstring {
+auto ReplayDate::format() const -> std::string {
   auto pad = [](unsigned value, std::size_t width) {
-    auto result = std::to_wstring(value);
-    if (result.size() < width) result.insert(0, width - result.size(), L'0');
+    auto result = std::to_string(value);
+    if (result.size() < width) result.insert(0, width - result.size(), '0');
     return result;
   };
-  return pad(year, 4) + L"/" + pad(month, 2) + L"/" + pad(day, 2) + L" " + pad(hour, 2) + L":" + pad(minute, 2);
+  return pad(year, 4) + "/" + pad(month, 2) + "/" + pad(day, 2) + " " + pad(hour, 2) + ":" + pad(minute, 2);
 }
 
 auto StageReplayData::average_fps() const noexcept -> double {
@@ -366,41 +373,41 @@ auto StageReplayData::fps_at(int frame) const noexcept -> float {
   return value >= 0 && value < 2147483648.0f ? std::trunc(value) : 0;
 }
 
-ReplayCatalog::ReplayCatalog(std::wstring_view script) {
-  auto split = script.find_last_of(L"/\\") + 1;
-  directory  = std::wstring(script.substr(0, split)) + L"replay/";
+ReplayCatalog::ReplayCatalog(std::string_view script) {
+  auto split = script.find_last_of("/\\") + 1;
+  directory  = std::string(script.substr(0, split)) + "replay/";
   auto name  = script.substr(split);
-  prefix     = std::wstring(name.substr(0, name.rfind(L'.'))) + L"_replay";
+  prefix     = std::string(name.substr(0, name.rfind('.'))) + "_replay";
 }
 
-auto ReplayCatalog::path(int slot) const -> std::wstring {
+auto ReplayCatalog::path(int slot) const -> std::string {
   if (slot < first) return {};
-  return directory + prefix + (slot < 10 ? L"0" : L"") + std::to_wstring(slot) + L".dat";
+  return directory + prefix + (slot < 10 ? "0" : "") + std::to_string(slot) + ".dat";
 }
 
 auto ReplayCatalog::scan() const -> std::map<int, ReplayData> {
   std::map<int, ReplayData> entries;
-  std::vector<std::wstring> names, users;
-  auto listing = io::list_directory(text::to_utf8(directory).value_or(""));
+  std::vector<std::string> names, users;
+  auto listing = io::list_directory(directory);
   if (!listing) return entries;
   for (auto const& item: *listing)
-    if (item.is_regular_file && !item.is_reparse_point) names.push_back(*text::from_utf8(item.name));
+    if (item.is_regular_file && !item.is_reparse_point) names.push_back(item.name);
   std::ranges::sort(names);
   for (auto const& name: names) {
     if (!name.starts_with(prefix) || name.size() <= prefix.size() + 4) continue;
     auto ext = name.substr(name.size() - 4);
     for (auto& c: ext)
-      if (c >= L'A' && c <= L'Z') c += 32;
-    if (ext != L".dat") continue;
-    auto suffix = std::wstring_view(name).substr(prefix.size(), name.size() - prefix.size() - 4);
-    if (suffix.find_first_not_of(L"0123456789") != std::wstring_view::npos) {
+      if (c >= 'A' && c <= 'Z') c += 32;
+    if (ext != ".dat") continue;
+    auto suffix = std::string_view(name).substr(prefix.size(), name.size() - prefix.size() - 4);
+    if (suffix.find_first_not_of("0123456789") != std::string_view::npos) {
       users.emplace_back(name);
       continue;
     }
-    if (suffix.size() > 2 && suffix.front() == L'0') continue;
+    if (suffix.size() > 2 && suffix.front() == '0') continue;
     int slot{};
     for (auto c: suffix) {
-      int digit = c - L'0';
+      int digit = c - '0';
       if (slot > (limit - digit) / 10) {
         slot = 0;
         break;

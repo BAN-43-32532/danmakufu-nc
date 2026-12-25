@@ -1,5 +1,7 @@
 module dnc.engine.stg.game;
 import std;
+import dnc.engine.core.directory;
+import dnc.engine.core.type;
 
 namespace engine::stg::game {
 using script::common_key;
@@ -131,7 +133,7 @@ int StgStageScript::create_item(ItemRequest request) {
   return id;
 }
 
-auto StgStageScript::Func_SaveCommonDataAreaToReplayFile(std::wstring const& name) -> bool {
+auto StgStageScript::Func_SaveCommonDataAreaToReplayFile(std::string const& name) -> bool {
   if (!stage_controller_) return {};
   std::shared_ptr<StgStageInformation> info_stage = stage_controller_->get_stage_information();
   if (info_stage == nullptr) return {};
@@ -144,7 +146,7 @@ auto StgStageScript::Func_SaveCommonDataAreaToReplayFile(std::wstring const& nam
     return {};
   }
 
-  std::string                       area          = common_key(name);
+  std::string                       area          = common_key(script::to_script_text(name));
   std::shared_ptr<ScriptCommonData> common_data_o = common_data_manager->get_data(area);
   if (common_data_o == nullptr) return false;
 
@@ -156,7 +158,7 @@ auto StgStageScript::Func_SaveCommonDataAreaToReplayFile(std::wstring const& nam
   return true;
 }
 
-auto StgStageScript::Func_LoadCommonDataAreaFromReplayFile(std::wstring const& name) -> bool {
+auto StgStageScript::Func_LoadCommonDataAreaFromReplayFile(std::string const& name) -> bool {
   if (!stage_controller_) return {};
   std::shared_ptr<StgStageInformation> info_stage = stage_controller_->get_stage_information();
   if (info_stage == nullptr) return {};
@@ -169,7 +171,7 @@ auto StgStageScript::Func_LoadCommonDataAreaFromReplayFile(std::wstring const& n
     return {};
   }
 
-  std::string                       area          = common_key(name);
+  std::string                       area          = common_key(script::to_script_text(name));
   std::shared_ptr<ScriptCommonData> common_data_s = replay_stage_data->get_common_data(area);
   if (common_data_s == nullptr) return false;
 
@@ -181,30 +183,30 @@ auto StgStageScript::Func_LoadCommonDataAreaFromReplayFile(std::wstring const& n
   return true;
 }
 
-auto StgStageScript::Func_GetMainStgScriptPath() -> std::wstring {
+auto StgStageScript::Func_GetMainStgScriptPath() -> std::string {
   if (!stage_controller_) return {};
   auto const stage_info = stage_controller_->get_stage_information();
   if (stage_info == nullptr) return {};
   std::shared_ptr<ScriptInformation> info_main = stage_info->get_main_script_information();
   if (info_main == nullptr) return {};
 
-  std::wstring path = info_main->get_script_path();
+  std::string path = info_main->get_script_path();
   path              = PathProperty::get_unique(path);
 
   return path;
 }
 
-auto StgStageScript::Func_GetMainStgScriptDirectory() -> std::wstring {
+auto StgStageScript::Func_GetMainStgScriptDirectory() -> std::string {
   if (!stage_controller_) return {};
   auto const stage_info = stage_controller_->get_stage_information();
   if (stage_info == nullptr) return {};
   std::shared_ptr<ScriptInformation> info_main = stage_info->get_main_script_information();
   if (info_main == nullptr) return {};
 
-  std::wstring path = info_main->get_script_path();
+  std::string path = info_main->get_script_path();
   path              = PathProperty::get_unique(path);
 
-  std::wstring dir = PathProperty::get_file_directory(path);
+  std::string dir = PathProperty::get_file_directory(path);
 
   return dir;
 }
@@ -830,7 +832,7 @@ auto StgStageScript::Func_GetEnemyIntersectionPositionByIdA2(GetEnemyIntersectio
   return list_v;
 }
 
-auto StgStageScript::Func_LoadEnemyShotData(std::wstring path) -> bool {
+auto StgStageScript::Func_LoadEnemyShotData(std::string path) -> bool {
   if (!stage_controller_) return {};
   StgShotManager* shot_manager = stage_controller_->get_shot_manager();
   if (shot_manager == nullptr) return {};
@@ -842,7 +844,7 @@ auto StgStageScript::Func_LoadEnemyShotData(std::wstring path) -> bool {
   return res;
 }
 
-auto StgStageScript::Func_ReloadEnemyShotData(std::wstring path) -> bool {
+auto StgStageScript::Func_ReloadEnemyShotData(std::string path) -> bool {
   if (!stage_controller_) return {};
   StgShotManager* shot_manager = stage_controller_->get_shot_manager();
   if (shot_manager == nullptr) return {};
@@ -1280,7 +1282,7 @@ auto StgStageScript::Func_GetShotDataInfoA1(GetShotDataInfoA1Args params) -> Scr
   if (data_list != nullptr) shot_data = data_list->get_data(id_shot);
 
   if (shot_data == nullptr) {
-    report_script_error(ErrorUtility::error_message_text(ErrorUtility::ERROR_OUTOFRANGE_INDEX));
+    report_script_error(script::to_script_text(ErrorUtility::error_message_text(ErrorUtility::ERROR_OUTOFRANGE_INDEX)));
     return {};
   }
 
@@ -1346,7 +1348,7 @@ auto StgStageScript::Func_GetShotDataInfoA1(GetShotDataInfoA1Args params) -> Scr
   return res;
 }
 
-auto StgStageScript::Func_StartShotScript(std::wstring path) -> void {
+auto StgStageScript::Func_StartShotScript(std::string path) -> void {
   if (!stage_controller_) return;
   StgStageScriptManager* script_manager = stage_controller_->get_script_manager_p();
 
@@ -1355,7 +1357,7 @@ auto StgStageScript::Func_StartShotScript(std::wstring path) -> void {
 
   path = PathProperty::get_unique(path);
 
-  std::int64_t id_script = script_manager->load_script_file(path, TYPE_SHOT);
+  std::int64_t id_script = script_manager->load_script_file(io::native_path(path), TYPE_SHOT);
   script_manager->start_loaded_script(id_script);
   if (script_manager->is_error()) return report_script_error(script_manager->load_error());
   script_manager->set_shot_script_id(id_script);
@@ -1438,7 +1440,7 @@ auto StgStageScript::Func_CancelCollectItems() -> void {
   item_manager->cancel_collect_items();
 }
 
-auto StgStageScript::Func_StartItemScript(std::wstring path) -> void {
+auto StgStageScript::Func_StartItemScript(std::string path) -> void {
   if (!stage_controller_) return;
   StgStageScriptManager* script_manager = stage_controller_->get_script_manager_p();
 
@@ -1447,7 +1449,7 @@ auto StgStageScript::Func_StartItemScript(std::wstring path) -> void {
 
   path = PathProperty::get_unique(path);
 
-  std::int64_t id_script = script_manager->load_script_file(path, TYPE_ITEM);
+  std::int64_t id_script = script_manager->load_script_file(io::native_path(path), TYPE_ITEM);
   script_manager->start_loaded_script(id_script);
   if (script_manager->is_error()) return report_script_error(script_manager->load_error());
   script_manager->set_item_script_id(id_script);
@@ -1461,7 +1463,7 @@ auto StgStageScript::Func_SetDefaultBonusItemEnable(bool b_enable) -> void {
   item_manager->set_default_bonus_item_enable(b_enable);
 }
 
-auto StgStageScript::Func_LoadItemData(std::wstring path) -> bool {
+auto StgStageScript::Func_LoadItemData(std::string path) -> bool {
   if (!stage_controller_) return {};
   StgItemManager* item_manager = stage_controller_->get_item_manager();
   if (item_manager == nullptr) return {};
@@ -1472,7 +1474,7 @@ auto StgStageScript::Func_LoadItemData(std::wstring path) -> bool {
   return res;
 }
 
-auto StgStageScript::Func_ReloadItemData(std::wstring path) -> bool {
+auto StgStageScript::Func_ReloadItemData(std::string path) -> bool {
   if (!stage_controller_) return {};
   StgItemManager* item_manager = stage_controller_->get_item_manager();
   if (item_manager == nullptr) return {};
@@ -1865,7 +1867,7 @@ auto StgStageScript::Func_ObjEnemyBossScene_Regist(int id) -> void {
     obj_scene->activate_now();
     auto const system_info = stage_controller_->get_system_information();
     if (system_info == nullptr) return;
-    if (system_info->is_error()) return report_script_error(system_info->error_message_text());
+    if (system_info->is_error()) return report_script_error(script::to_script_text(system_info->error_message_text()));
     set_object_active(obj_scene->get_object_id(), true);
   }
 }
@@ -2572,7 +2574,7 @@ auto StgStagePlayerScript::Func_CallSpell() -> void {
   obj_player->call_spell();
 }
 
-auto StgStagePlayerScript::Func_LoadPlayerShotData(std::wstring path) -> bool {
+auto StgStagePlayerScript::Func_LoadPlayerShotData(std::string path) -> bool {
   if (!stage_controller_) return {};
   StgShotManager* shot_manager = stage_controller_->get_shot_manager();
   if (shot_manager == nullptr) return {};
@@ -2583,7 +2585,7 @@ auto StgStagePlayerScript::Func_LoadPlayerShotData(std::wstring path) -> bool {
   return res;
 }
 
-auto StgStagePlayerScript::Func_ReloadPlayerShotData(std::wstring path) -> bool {
+auto StgStagePlayerScript::Func_ReloadPlayerShotData(std::string path) -> bool {
   if (!stage_controller_) return {};
   StgShotManager* shot_manager = stage_controller_->get_shot_manager();
   if (shot_manager == nullptr) return {};

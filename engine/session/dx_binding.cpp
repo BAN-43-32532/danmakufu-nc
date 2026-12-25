@@ -1,5 +1,7 @@
 module dnc.engine.session.dx;
 import std;
+import dnc.engine.core.directory;
+import dnc.engine.core.type;
 import dnc.engine.core.utility;
 import dnc.engine.asset.unicode;
 import dnc.engine.core.math;
@@ -97,18 +99,18 @@ void DxScript::clear_resources() {
   map_sound_player_.clear();
 }
 
-Image DxScript::find_texture(std::wstring const& name) {
+Image DxScript::find_texture(std::string const& name) {
   Image res;
   if (auto it = map_texture_.find(name); it != map_texture_.end()) res = it->second;
   return res;
 }
 
-bool DxScript::Func_InstallFont(std::wstring const& path) {
+bool DxScript::Func_InstallFont(std::string const& path) {
   if (path.empty() || !ports_.fonts) return false;
   return ports_.fonts->add_font_from_file(path);
 }
 
-bool DxScript::Func_LoadSound(std::wstring path) {
+bool DxScript::Func_LoadSound(std::string path) {
   if (path.empty()) return false;
   path = PathProperty::get_unique(std::move(path));
   if (map_sound_player_.contains(path)) return true;
@@ -118,7 +120,7 @@ bool DxScript::Func_LoadSound(std::wstring path) {
   return player != nullptr;
 }
 
-void DxScript::Func_RemoveSound(std::wstring path) {
+void DxScript::Func_RemoveSound(std::string path) {
   if (path.empty()) return;
   auto it = map_sound_player_.find(PathProperty::get_unique(std::move(path)));
   if (it == map_sound_player_.end()) return;
@@ -142,7 +144,7 @@ void DxScript::Func_PlayBGM(PlayBGMArgs params) {
   object_table().reserve_sound(player, style);
 }
 
-void DxScript::Func_PlaySE(std::wstring path) {
+void DxScript::Func_PlaySE(std::string path) {
   if (path.empty()) return;
   auto it = map_sound_player_.find(PathProperty::get_unique(std::move(path)));
   if (it == map_sound_player_.end()) return;
@@ -154,7 +156,7 @@ void DxScript::Func_PlaySE(std::wstring path) {
   object_table().reserve_sound(player, style);
 }
 
-void DxScript::Func_StopSound(std::wstring path) {
+void DxScript::Func_StopSound(std::string path) {
   if (path.empty()) return;
   auto it = map_sound_player_.find(PathProperty::get_unique(std::move(path)));
   if (it == map_sound_player_.end()) return;
@@ -222,7 +224,7 @@ int DxScript::Func_GetScreenHeight() {
   return res;
 }
 
-bool DxScript::Func_LoadTexture(std::wstring path) {
+bool DxScript::Func_LoadTexture(std::string path) {
   if (path.empty()) return false;
   path = PathProperty::get_unique(std::move(path));
   if (map_texture_.contains(path)) return true;
@@ -233,7 +235,7 @@ bool DxScript::Func_LoadTexture(std::wstring path) {
   return true;
 }
 
-bool DxScript::Func_LoadTextureInLoadThread(std::wstring path) {
+bool DxScript::Func_LoadTextureInLoadThread(std::string path) {
   if (path.empty()) return false;
   path = PathProperty::get_unique(std::move(path));
   if (map_texture_.contains(path)) return true;
@@ -245,19 +247,19 @@ bool DxScript::Func_LoadTextureInLoadThread(std::wstring path) {
   return true;
 }
 
-void DxScript::Func_RemoveTexture(std::wstring path) {
+void DxScript::Func_RemoveTexture(std::string path) {
   if (path.empty()) return;
   path = PathProperty::get_unique(std::move(path));
   if (map_texture_.erase(path)) ++map_texture_version_;
 }
 
-double DxScript::Func_GetTextureWidth(std::wstring path) {
+double DxScript::Func_GetTextureWidth(std::string path) {
   if (path.empty() || !ports_.textures) return 0;
   auto data = ports_.textures->get_texture_data(PathProperty::get_unique(std::move(path)));
   return data != nullptr ? data->get_image_info().Width : 0;
 }
 
-double DxScript::Func_GetTextureHeight(std::wstring path) {
+double DxScript::Func_GetTextureHeight(std::string path) {
   if (path.empty() || !ports_.textures) return 0;
   auto data = ports_.textures->get_texture_data(PathProperty::get_unique(std::move(path)));
   return data != nullptr ? data->get_image_info().Height : 0;
@@ -270,7 +272,7 @@ void DxScript::Func_SetFogParam(double start, double end, int r, int g, int b) {
   object_table().set_fog_param(true, color, number<float>(start), number<float>(end));
 }
 
-bool DxScript::Func_CreateRenderTarget(std::wstring const& name) {
+bool DxScript::Func_CreateRenderTarget(std::string const& name) {
   bool res = true;
 
   if (map_texture_.find(name) == map_texture_.end()) {
@@ -284,7 +286,7 @@ bool DxScript::Func_CreateRenderTarget(std::wstring const& name) {
   return res;
 }
 
-void DxScript::Func_SetRenderTarget(std::wstring const& name) {
+void DxScript::Func_SetRenderTarget(std::string const& name) {
   if (!ports_.graphics || !ports_.textures) return;
   auto* texture_manager = ports_.textures;
 
@@ -300,8 +302,8 @@ void DxScript::Func_SetRenderTarget(std::wstring const& name) {
   graphics->set_render_target(current);
 }
 
-std::wstring DxScript::Func_GetTransitionRenderTargetName() {
-  std::wstring res = L"__RENDERTARGET_TRANSITION__";
+std::string DxScript::Func_GetTransitionRenderTargetName() {
+  std::string res = "__RENDERTARGET_TRANSITION__";
   return res;
 }
 
@@ -318,7 +320,7 @@ void DxScript::Func_SaveRenderedTextureA1(SaveRenderedTextureA1Args params) {
   if (texture == nullptr) texture = texture_manager->get_texture(name_texture);
 
   if (texture != nullptr) {
-    std::wstring dir = PathProperty::get_file_directory(path);
+    std::string dir = PathProperty::get_file_directory(path);
     if (!dx_directory(ports_, dir)) return;
 
     RECT rect = {0, 0, graphics->get_screen_width(), graphics->get_screen_height()};
@@ -338,7 +340,7 @@ void DxScript::Func_SaveRenderedTextureA2(SaveRenderedTextureA2Args params) {
   Image texture = find_texture(name_texture);
   if (texture == nullptr) texture = texture_manager->get_texture(name_texture);
   if (texture != nullptr) {
-    std::wstring dir = PathProperty::get_file_directory(path);
+    std::string dir = PathProperty::get_file_directory(path);
     if (!dx_directory(ports_, dir)) return;
 
     RECT rect = {rc_left, rc_top, rc_right, rc_bottom};
@@ -981,7 +983,7 @@ int DxScript::Func_ObjShader_Create() {
   return id;
 }
 
-bool DxScript::Func_ObjShader_SetShaderF(int id, std::wstring path) {
+bool DxScript::Func_ObjShader_SetShaderF(int id, std::string path) {
   if (path.empty()) return false;
   if (!ports_.shaders || !object_table().renderable(id)) return false;
 
@@ -994,9 +996,9 @@ bool DxScript::Func_ObjShader_SetShaderF(int id, std::wstring path) {
     object_table().set_object_shader(id, shader);
 
     if (!res) {
-      std::wstring error = ports_.shaders->shader_error();
+      std::string error = ports_.shaders->shader_error();
       {
-        report_script_error(error);
+        report_script_error(script::to_script_text(error));
         return {};
       }
     }
@@ -1018,19 +1020,19 @@ void DxScript::Func_ObjShader_ResetShader(int id) {
   object_table().set_object_shader(id, nullptr);
 }
 
-void DxScript::Func_ObjShader_SetTechnique(int id, std::wstring const& technique) {
+void DxScript::Func_ObjShader_SetTechnique(int id, std::string const& technique) {
   ShaderRef shader = object_table().shader_slot_at(id);
   if (shader == nullptr) return;
 
-  std::string a_path = to_mbcs(technique);
+  std::string a_path = technique;
   shader->set_technique(a_path);
 }
 
-void DxScript::Func_ObjShader_SetMatrix(int id, std::wstring const& parameter, ScriptValue const& matrix_arg) {
+void DxScript::Func_ObjShader_SetMatrix(int id, std::string const& parameter, ScriptValue const& matrix_arg) {
   ShaderRef shader = object_table().shader_slot_at(id);
   if (shader == nullptr) return;
 
-  std::string         name     = to_mbcs(parameter);
+  std::string         name     = parameter;
   auto const&         s_matrix = matrix_arg;
   TypeData::type_kind kind     = s_matrix.get_type() ? s_matrix.get_type()->get_kind() : TypeData::tk_real;
   if (kind != TypeData::tk_array) return;
@@ -1049,11 +1051,11 @@ void DxScript::Func_ObjShader_SetMatrix(int id, std::wstring const& parameter, S
   shader->set_matrix(name, matrix);
 }
 
-void DxScript::Func_ObjShader_SetMatrixArray(int id, std::wstring const& parameter, ScriptValue const& matrices) {
+void DxScript::Func_ObjShader_SetMatrixArray(int id, std::string const& parameter, ScriptValue const& matrices) {
   ShaderRef shader = object_table().shader_slot_at(id);
   if (shader == nullptr) return;
 
-  std::string         name  = to_mbcs(parameter);
+  std::string         name  = parameter;
   auto const&         array = matrices;
   TypeData::type_kind kind  = array.get_type() ? array.get_type()->get_kind() : TypeData::tk_real;
   if (kind != TypeData::tk_array) return;
@@ -1086,7 +1088,7 @@ void DxScript::Func_ObjShader_SetVector(ObjShader_SetVectorArgs const& params) {
   ShaderRef shader                  = object_table().shader_slot_at(id);
   if (shader == nullptr) return;
 
-  std::string name = to_mbcs(parameter);
+  std::string name = parameter;
   math::Vec4  vect4;
   vect4.x = number<float>(x);
   vect4.y = number<float>(y);
@@ -1095,19 +1097,19 @@ void DxScript::Func_ObjShader_SetVector(ObjShader_SetVectorArgs const& params) {
   shader->set_vector(name, vect4);
 }
 
-void DxScript::Func_ObjShader_SetFloat(int id, std::wstring const& parameter, float v_value) {
+void DxScript::Func_ObjShader_SetFloat(int id, std::string const& parameter, float v_value) {
   ShaderRef shader = object_table().shader_slot_at(id);
   if (shader == nullptr) return;
 
-  std::string name = to_mbcs(parameter);
+  std::string name = parameter;
   shader->set_scalar_parameter(name, v_value);
 }
 
-void DxScript::Func_ObjShader_SetFloatArray(int id, std::wstring const& parameter, ScriptValue const& values) {
+void DxScript::Func_ObjShader_SetFloatArray(int id, std::string const& parameter, ScriptValue const& values) {
   ShaderRef shader = object_table().shader_slot_at(id);
   if (shader == nullptr) return;
 
-  std::string         name  = to_mbcs(parameter);
+  std::string         name  = parameter;
   auto const&         array = values;
   TypeData::type_kind kind  = array.get_type() ? array.get_type()->get_kind() : TypeData::tk_real;
   if (kind != TypeData::tk_array) return;
@@ -1128,7 +1130,7 @@ void DxScript::Func_ObjShader_SetTexture(ObjShader_SetTextureArgs params) {
   ShaderRef shader            = object_table().shader_slot_at(id);
   if (shader == nullptr) return;
 
-  std::string name = to_mbcs(parameter);
+  std::string name = parameter;
   if (path.empty()) {
     shader->set_texture(name, {});
     return;
@@ -1201,9 +1203,9 @@ void DxScript::Func_ObjPrimitive_SetTexture(int id, ScriptValue const& path) {
     else prim->set_texture(dx_texture(ports_, std::move(data)));
   };
   auto const   text = path.points();
-  std::wstring raw;
+  std::string raw;
   if (text.empty()) {
-    raw = path.as_string();
+    raw = io::utf8_path(path.as_string());
     if (raw.empty()) {
       assign(sprite ? ports_.services.textures->missing : std::shared_ptr<TextureData>{});
       return;
@@ -1231,7 +1233,7 @@ void DxScript::Func_ObjPrimitive_SetTexture(int id, ScriptValue const& path) {
     }
     it = paths
            .insert_or_assign(
-             std::u32string(text), TexturePathEntry{text.empty() ? std::move(raw) : path.as_string(), {}, {}, {}, {}}
+             std::u32string(text), TexturePathEntry{text.empty() ? std::move(raw) : io::utf8_path(path.as_string()), {}, {}, {}, {}}
            )
            .first;
   }
@@ -1453,20 +1455,20 @@ int DxScript::Func_ObjMesh_Create() {
   return id;
 }
 
-ScriptValue DxScript::Func_ObjMesh_Load(VirtualMachine& vm, int id, std::wstring path) {
+ScriptValue DxScript::Func_ObjMesh_Load(VirtualMachine& vm, int id, std::string path) {
   if (path.empty()) return ScriptValue(vm.get_engine()->get_boolean_type(), false);
   auto* obj = dx_cast<DxScriptMeshObject>(ports_, get_object_pointer(id));
   if (obj == nullptr) return ScriptValue();
 
   std::shared_ptr<Mesh> mesh;
   path             = PathProperty::get_unique(path);
-  std::wstring ext = PathProperty::get_file_extension(path);
+  std::string ext = PathProperty::get_file_extension(path);
 
   bool res = false;
-  if (ext == L".mqo") {
+  if (ext == ".mqo") {
     mesh = dx_mesh(ports_, false);
     res  = mesh->create_from_file(path);
-  } else if (ext == L".elem") {
+  } else if (ext == ".elem") {
     mesh = dx_mesh(ports_, true);
     res  = mesh->create_from_file(path);
   }
@@ -1488,7 +1490,7 @@ void DxScript::Func_ObjMesh_SetAlpha(ObjMesh_SetAlphaArgs params) {
   obj->set_opacity(number<int>(alpha));
 }
 
-void DxScript::Func_ObjMesh_SetAnimation(int id, std::wstring anime, double frame) {
+void DxScript::Func_ObjMesh_SetAnimation(int id, std::string anime, double frame) {
   auto* obj = dx_cast<DxScriptMeshObject>(ports_, get_object_pointer(id));
   if (obj == nullptr) return;
 
@@ -1503,8 +1505,8 @@ void DxScript::Func_ObjMesh_SetCoordinate2D(int id, bool b_enable) {
   obj->b_coordinate_2d_ = b_enable;
 }
 
-std::wstring DxScript::Func_ObjMesh_GetPath(int id) {
-  std::wstring res;
+std::string DxScript::Func_ObjMesh_GetPath(int id) {
+  std::string res;
 
   auto* obj = dx_cast<DxScriptMeshObject>(ports_, get_object_pointer(id));
   if (obj == nullptr) return res;
@@ -1524,13 +1526,13 @@ int DxScript::Func_ObjText_Create() {
   return id;
 }
 
-void DxScript::Func_ObjText_SetText(int id, std::wstring wstr) {
+void DxScript::Func_ObjText_SetText(int id, std::string wstr) {
   auto* obj = dx_cast<DxScriptTextObject>(ports_, get_object_pointer(id));
   if (obj == nullptr) return;
   obj->set_text(std::move(wstr));
 }
 
-void DxScript::Func_ObjText_SetFontType(int id, std::wstring const& wstr) {
+void DxScript::Func_ObjText_SetFontType(int id, std::string const& wstr) {
   auto* obj = dx_cast<DxScriptTextObject>(ports_, get_object_pointer(id));
   if (obj == nullptr) return;
   obj->set_font_type(wstr);
@@ -1652,7 +1654,7 @@ void DxScript::Func_ObjText_SetSyntacticAnalysis(int id, bool b_enable) {
 ScriptValue DxScript::Func_ObjText_GetTextLength(VirtualMachine& vm, int id) {
   auto* obj = dx_cast<DxScriptTextObject>(ports_, get_object_pointer(id));
   if (obj == nullptr) return ScriptValue();
-  std::wstring text = obj->get_text();
+  std::string text = obj->get_text();
   int          res  = dx_text_width(ports_, text);
   return ScriptValue(vm.get_engine()->get_real_type(), static_cast<double>(res));
 }
@@ -1701,7 +1703,7 @@ ScriptValue DxScript::Func_ObjText_GetTotalHeight(VirtualMachine& vm, int id) {
 
 int DxScript::Func_ObjSound_Create() { return add_object(dx_create<DxSoundObject>(ports_)); }
 
-ScriptValue DxScript::Func_ObjSound_Load(VirtualMachine& vm, int id, std::wstring path) {
+ScriptValue DxScript::Func_ObjSound_Load(VirtualMachine& vm, int id, std::string path) {
   auto* obj = dx_cast<DxSoundObject>(ports_, get_object_pointer(id));
   if (obj == nullptr) return ScriptValue();
 
@@ -1856,7 +1858,7 @@ int DxScript::Func_ObjFile_Create(int type) {
   return id;
 }
 
-bool DxScript::Func_ObjFile_Open(int id, std::wstring path) {
+bool DxScript::Func_ObjFile_Open(int id, std::string path) {
   if (path.empty()) return false;
   auto* obj = dx_cast<DxFileObject>(ports_, get_object_pointer(id));
   if (obj == nullptr) return false;
@@ -1864,7 +1866,7 @@ bool DxScript::Func_ObjFile_Open(int id, std::wstring path) {
   return obj->open_r(PathProperty::get_unique(std::move(path)));
 }
 
-bool DxScript::Func_ObjFile_OpenNW(int id, std::wstring path) {
+bool DxScript::Func_ObjFile_OpenNW(int id, std::string path) {
   if (path.empty()) return false;
   auto* obj = dx_cast<DxFileObject>(ports_, get_object_pointer(id));
   if (obj == nullptr) return false;

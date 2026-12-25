@@ -1,5 +1,6 @@
 export module dnc.engine.stg.game;
 import std;
+import dnc.engine.core.type;
 export import dnc.engine.session.dx;
 export import dnc.engine.stg.system;
 export import dnc.engine.stg.actor;
@@ -397,7 +398,7 @@ struct Counters {
   std::array<std::uint64_t, 128> slow_types{};
 };
 
-void fail(std::wstring const&);
+void fail(std::string const&);
 void watch(dx::Objects&);
 
 using input::VirtualKey;
@@ -449,20 +450,20 @@ struct FileReader {
 };
 
 struct File {
-  std::wstring path;
+  std::string path;
 
-  bool ensure_directory() const { return path.empty() || vfs::create_directories(engine::io::utf8_path(path)); }
+  bool ensure_directory() const { return path.empty() || vfs::create_directories(path); }
 
-  static std::vector<std::wstring> get_file_path_list(std::wstring const&);
+  static std::vector<std::string> get_file_path_list(std::string const&);
 };
 
 struct ErrorUtility {
   static constexpr int ERROR_OUTOFRANGE_INDEX = 4;
 
-  static std::wstring error_message_text(int) { return L"Invalid index"; }
+  static std::string error_message_text(int) { return "Invalid index"; }
 
-  static std::wstring get_file_not_found_error_message(std::wstring const& path) {
-    return L"Cannot open file \"" + PathProperty::reduce_module_directory(path) + L"\"";
+  static std::string get_file_not_found_error_message(std::string const& path) {
+    return "Cannot open file \"" + PathProperty::reduce_module_directory(path) + "\"";
   }
 };
 
@@ -585,13 +586,13 @@ struct Services: dx::Device {
     MODE_BLEND_INV_DESTRGB
   };
 
-  static constexpr auto                                              TARGET_TRANSITION = L"__RENDERTARGET_TRANSITION__";
+  static constexpr auto                                              TARGET_TRANSITION = "__RENDERTARGET_TRANSITION__";
   simd::Plan                                                         plan{};
   jobs::JobSystem*                                                   jobs{};
   Trace*                                                             trace{};
   Counters*                                                          profile{};
-  std::optional<Callback<void(std::wstring const&)>>                 info;
-  std::optional<Callback<bool(std::wstring const&, std::uint64_t*)>> mount;
+  std::optional<Callback<void(std::string const&)>>                 info;
+  std::optional<Callback<bool(std::string const&, std::uint64_t*)>> mount;
   session::Camera3D                                                  backup3{};
   session::Camera2D                                                  backup2{};
   std::optional<math::Vec2>                                          focus;
@@ -623,11 +624,11 @@ struct Services: dx::Device {
   std::optional<Callback<void(int)>>                                          fast;
   std::optional<Callback<std::uint32_t(bool)>>                                clock;
   std::optional<Callback<ReplayDate()>>                                       date;
-  std::optional<Callback<std::wstring()>>                                     error;
-  std::optional<Callback<void(std::wstring const&)>>                          dialog;
+  std::optional<Callback<std::string()>>                                     error;
+  std::optional<Callback<void(std::string const&)>>                          dialog;
   std::optional<Callback<void(bool, std::shared_ptr<PseudoSlowInformation>)>> slow;
   std::optional<Callback<void(int)>>                                          phase;
-  std::optional<Callback<std::vector<std::wstring>(std::wstring const&)>>     list;
+  std::optional<Callback<std::vector<std::string>(std::string const&)>>     list;
   int                                                                         pad{};
 
   void perform(Action op) {
@@ -662,15 +663,15 @@ struct Services: dx::Device {
 
   std::uint64_t mount_epoch() const { return client.files ? client.files->epoch() : 0u; }
 
-  bool is_archive_mounted(std::wstring_view path) const { return client.files && client.files->mounted(path); }
+  bool is_archive_mounted(std::string_view path) const { return client.files && client.files->mounted(path); }
 
-  bool                        add_archive_file(std::wstring const& path, std::uint64_t* epoch = nullptr);
-  std::shared_ptr<FileReader> get_file_reader(std::wstring const& path);
+  bool                        add_archive_file(std::string const& path, std::uint64_t* epoch = nullptr);
+  std::shared_ptr<FileReader> get_file_reader(std::string const& path);
 
-  bool is_data_exists(std::wstring const& path) const { return get_texture_data(path) != nullptr; }
+  bool is_data_exists(std::string const& path) const { return get_texture_data(path) != nullptr; }
 
-  std::wstring get_reserved_render_target_name(int index) const {
-    return L"__RESERVED_RENDER_TARGET__" + std::to_wstring(index);
+  std::string get_reserved_render_target_name(int index) const {
+    return "__RESERVED_RENDER_TARGET__" + std::to_string(index);
   }
 
   void set_z_buffer_enable(bool enabled) {
@@ -716,8 +717,8 @@ using FileManager             = Services;
 inline constexpr int KEY_PUSH = 1, KEY_HOLD = 3, DIK_BACK = 14, DIK_LCONTROL = 29, D3DCULL_NONE = 1, STANDARD_FPS = 60;
 
 struct Logger {
-  static void write_top(std::wstring const& message);
-  static void write_error(std::wstring const& message);
+  static void write_top(std::string const& message);
+  static void write_error(std::string const& message);
 };
 
 using ELogger = Logger;
@@ -729,12 +730,14 @@ class ScriptManager: public runtime::ScriptManagerCore<ManagedScript, ScriptMana
   using ScriptManagerCore::run_frame_step;
   ScriptManager();
   std::optional<Callback<std::shared_ptr<ManagedScript>(int)>> make;
-  std::optional<Callback<void(std::wstring const&)>>           on_error;
+  std::optional<Callback<void(std::string const&)>>           on_error;
 
   void run_all() { run_frame_step(ManagedScript::TYPE_ALL); }
 
+  void record_error(std::string const& message) { record_error(script::to_script_text(message)); }
+
   void record_error(std::wstring message) {
-    if (on_error) (*on_error)(message);
+    if (on_error) (*on_error)(script::from_script_text(message));
     registry_.set_error(std::move(message));
   }
 
@@ -854,25 +857,25 @@ class StgControlScript: public ManagedScript {
   value                                                      archive_key_;
   std::uint64_t                                              archive_epoch_{~std::uint64_t{}};
   StgSystemController*                                       system_controller_{};
-  std::map<std::wstring, std::shared_ptr<ScriptInformation>> map_script_info_;
+  std::map<std::string, std::shared_ptr<ScriptInformation>> map_script_info_;
 
  public:
-  auto Func_SaveCommonDataAreaA1(std::wstring const& area) -> bool;
+  auto Func_SaveCommonDataAreaA1(std::string const& area) -> bool;
 
-  auto Func_LoadCommonDataAreaA1(std::wstring const& area) -> bool;
+  auto Func_LoadCommonDataAreaA1(std::string const& area) -> bool;
 
   struct SaveCommonDataAreaA2Args {
-    using Signature = Parameters<std::wstring, std::wstring>;
-    std::wstring area_name{};
-    std::wstring path_save{};
+    using Signature = Parameters<std::string, std::string>;
+    std::string area_name{};
+    std::string path_save{};
   };
 
   auto Func_SaveCommonDataAreaA2(SaveCommonDataAreaA2Args const& params) -> bool;
 
   struct LoadCommonDataAreaA2Args {
-    using Signature = Parameters<std::wstring, std::wstring>;
-    std::wstring area_name{};
-    std::wstring path_save{};
+    using Signature = Parameters<std::string, std::string>;
+    std::string area_name{};
+    std::string path_save{};
   };
 
   auto Func_LoadCommonDataAreaA2(LoadCommonDataAreaA2Args const& params) -> bool;
@@ -922,19 +925,19 @@ class StgControlScript: public ManagedScript {
 
   auto Func_GetStgFrameHeight() -> double;
 
-  auto Func_GetMainPackageScriptPath() -> std::wstring;
+  auto Func_GetMainPackageScriptPath() -> std::string;
 
   struct GetScriptPathListArgs {
-    using Signature = Parameters<std::wstring, int>;
-    std::wstring dir{};
+    using Signature = Parameters<std::string, int>;
+    std::string dir{};
     int          type_script{};
   };
 
-  auto Func_GetScriptPathList(GetScriptPathListArgs params) -> std::vector<std::wstring>;
+  auto Func_GetScriptPathList(GetScriptPathListArgs params) -> std::vector<std::string>;
 
   struct GetScriptInfoA1Args {
-    using Signature = Parameters<std::wstring, int>;
-    std::wstring path{};
+    using Signature = Parameters<std::string, int>;
+    std::string path{};
     int          type{};
   };
 
@@ -950,11 +953,11 @@ class StgControlScript: public ManagedScript {
 
   auto Func_SetInvalidRenderPriorityA1(SetInvalidRenderPriorityA1Args params) -> void;
 
-  auto Func_GetReservedRenderTargetName(int index) -> std::wstring;
+  auto Func_GetReservedRenderTargetName(int index) -> std::string;
 
   struct RenderToTextureA1Args {
-    using Signature = Parameters<std::wstring, int, int, bool>;
-    std::wstring name{};
+    using Signature = Parameters<std::string, int, int, bool>;
+    std::string name{};
     int          pri_min{};
     int          pri_max{};
     bool         b_clear{};
@@ -963,19 +966,19 @@ class StgControlScript: public ManagedScript {
   auto Func_RenderToTextureA1(RenderToTextureA1Args const& params) -> void;
 
   struct RenderToTextureB1Args {
-    using Signature = Parameters<std::wstring, int, bool>;
-    std::wstring name{};
+    using Signature = Parameters<std::string, int, bool>;
+    std::string name{};
     int          id{};
     bool         b_clear{};
   };
 
   auto Func_RenderToTextureB1(RenderToTextureB1Args const& params) -> void;
 
-  auto Func_SaveSnapShotA1(std::wstring const& path) -> void;
+  auto Func_SaveSnapShotA1(std::string const& path) -> void;
 
   struct SaveSnapShotA2Args {
-    using Signature = Parameters<std::wstring, int, int, int, int>;
-    std::wstring path{};
+    using Signature = Parameters<std::string, int, int, int, int>;
+    std::string path{};
     int          rc_left{};
     int          rc_top{};
     int          rc_right{};
@@ -984,15 +987,15 @@ class StgControlScript: public ManagedScript {
 
   auto Func_SaveSnapShotA2(SaveSnapShotA2Args const& params) -> void;
 
-  auto Func_GetPlayerID() -> std::wstring;
+  auto Func_GetPlayerID() -> std::string;
 
-  auto Func_GetPlayerReplayName() -> std::wstring;
+  auto Func_GetPlayerReplayName() -> std::string;
 
-  auto Func_SetPauseScriptPath(std::wstring path) -> void;
+  auto Func_SetPauseScriptPath(std::string path) -> void;
 
-  auto Func_SetEndSceneScriptPath(std::wstring path) -> void;
+  auto Func_SetEndSceneScriptPath(std::string path) -> void;
 
-  auto Func_SetReplaySaveSceneScriptPath(std::wstring path) -> void;
+  auto Func_SetReplaySaveSceneScriptPath(std::string path) -> void;
 
   auto Func_GetLoadFreePlayerScriptList() -> double;
 
@@ -1029,33 +1032,33 @@ class StgControlScript: public ManagedScript {
   auto Func_SetReplayInfo(SetReplayInfoArgs params) -> void;
 
   struct GetReplayUserDataArgs {
-    using Signature = Parameters<int, std::wstring>;
+    using Signature = Parameters<int, std::string>;
     int          index{};
-    std::wstring field{};
+    std::string field{};
   };
 
   auto Func_GetReplayUserData(GetReplayUserDataArgs const& params) -> ScriptValue;
 
   struct SetReplayUserDataArgs {
-    using Signature = Parameters<std::wstring, ScriptValue const&>;
-    std::wstring       key_arg{};
+    using Signature = Parameters<std::string, ScriptValue const&>;
+    std::string       key_arg{};
     ScriptValue const& data;
   };
 
   auto Func_SetReplayUserData(SetReplayUserDataArgs const& params) -> void;
 
   struct IsReplayUserDataExistsArgs {
-    using Signature = Parameters<int, std::wstring>;
+    using Signature = Parameters<int, std::string>;
     int          index{};
-    std::wstring field{};
+    std::string field{};
   };
 
   auto Func_IsReplayUserDataExists(IsReplayUserDataExistsArgs const& params) -> bool;
 
   struct SaveReplayArgs {
-    using Signature = Parameters<int, std::wstring>;
+    using Signature = Parameters<int, std::string>;
     int          index{};
-    std::wstring replay_user{};
+    std::string replay_user{};
   };
 
   auto Func_SaveReplay(SaveReplayArgs const& params) -> bool;
@@ -1106,11 +1109,11 @@ class StgPackageScript: public StgControlScript {
 
   auto Func_SetStageIndex(int stage_index) -> void;
 
-  auto Func_SetStageMainScript(std::wstring const& path) -> void;
+  auto Func_SetStageMainScript(std::string const& path) -> void;
 
-  auto Func_SetStagePlayerScript(std::wstring const& path) -> bool;
+  auto Func_SetStagePlayerScript(std::string const& path) -> bool;
 
-  auto Func_SetStageReplayFile(std::wstring const& path_replay) -> void;
+  auto Func_SetStageReplayFile(std::string const& path_replay) -> void;
 
   auto Func_GetStageSceneState() -> double;
 
@@ -1418,13 +1421,13 @@ class StgStageScript: public StgControlScript {
 
   auto collision_state(int id) -> stg::IntersectionState*;
 
-  auto Func_SaveCommonDataAreaToReplayFile(std::wstring const& name) -> bool;
+  auto Func_SaveCommonDataAreaToReplayFile(std::string const& name) -> bool;
 
-  auto Func_LoadCommonDataAreaFromReplayFile(std::wstring const& name) -> bool;
+  auto Func_LoadCommonDataAreaFromReplayFile(std::string const& name) -> bool;
 
-  auto Func_GetMainStgScriptPath() -> std::wstring;
+  auto Func_GetMainStgScriptPath() -> std::string;
 
-  auto Func_GetMainStgScriptDirectory() -> std::wstring;
+  auto Func_GetMainStgScriptDirectory() -> std::string;
 
   struct SetStgFrameArgs {
     using Signature = Parameters<double, double, double, double, int, int>;
@@ -1565,9 +1568,9 @@ class StgStageScript: public StgControlScript {
   auto Func_GetEnemyIntersectionPositionByIdA2(GetEnemyIntersectionPositionByIdA2Args params)
     -> std::vector<ScriptValue>;
 
-  auto Func_LoadEnemyShotData(std::wstring path) -> bool;
+  auto Func_LoadEnemyShotData(std::string path) -> bool;
 
-  auto Func_ReloadEnemyShotData(std::wstring path) -> bool;
+  auto Func_ReloadEnemyShotData(std::string path) -> bool;
 
   struct DeleteShotAllArgs {
     using Signature = Parameters<int, int>;
@@ -1793,7 +1796,7 @@ class StgStageScript: public StgControlScript {
 
   auto Func_GetShotDataInfoA1(GetShotDataInfoA1Args params) -> ScriptValue;
 
-  auto Func_StartShotScript(std::wstring path) -> void;
+  auto Func_StartShotScript(std::string path) -> void;
 
   struct CreateItemA1Args {
     using Signature = Parameters<int, int, int, int>;
@@ -1863,13 +1866,13 @@ class StgStageScript: public StgControlScript {
 
   auto Func_CancelCollectItems() -> void;
 
-  auto Func_StartItemScript(std::wstring path) -> void;
+  auto Func_StartItemScript(std::string path) -> void;
 
   auto Func_SetDefaultBonusItemEnable(bool b_enable) -> void;
 
-  auto Func_LoadItemData(std::wstring path) -> bool;
+  auto Func_LoadItemData(std::string path) -> bool;
 
-  auto Func_ReloadItemData(std::wstring path) -> bool;
+  auto Func_ReloadItemData(std::string path) -> bool;
 
   struct StartSlowArgs {
     using Signature = Parameters<double, int>;
@@ -2171,10 +2174,10 @@ class StgStageScript: public StgControlScript {
   auto Func_ObjEnemyBossScene_Regist(int id) -> void;
 
   struct ObjEnemyBossScene_AddArgs {
-    using Signature = Parameters<int, int, std::wstring>;
+    using Signature = Parameters<int, int, std::string>;
     int          id{};
     int          step{};
-    std::wstring path{};
+    std::string path{};
   };
 
   auto Func_ObjEnemyBossScene_Add(ObjEnemyBossScene_AddArgs params) -> void;
@@ -2587,9 +2590,9 @@ class StgStagePlayerScript: public StgStageScript {
 
   auto Func_CallSpell() -> void;
 
-  auto Func_LoadPlayerShotData(std::wstring path) -> bool;
+  auto Func_LoadPlayerShotData(std::string path) -> bool;
 
-  auto Func_ReloadPlayerShotData(std::wstring path) -> bool;
+  auto Func_ReloadPlayerShotData(std::string path) -> bool;
 
   auto Func_GetSpellManageObject() -> double;
 
@@ -2995,9 +2998,9 @@ class StgEnemyBossSceneData: public engine::stg::BossStepData {
  public:
   StgEnemyBossSceneData() = default;
 
-  std::wstring get_path() { return path; }
+  std::string get_path() { return path; }
 
-  void set_path(std::wstring next) { path = std::move(next); }
+  void set_path(std::string next) { path = std::move(next); }
 
   std::int64_t get_script_id() { return script_id; }
 
@@ -3229,8 +3232,8 @@ class StgShotManager {
 
   StgShotDataList* get_enemy_shot_data_list() { return list_enemy_shot_data_.get(); }
 
-  bool load_player_shot_data(std::wstring const& path, bool b_reload = false);
-  bool load_enemy_shot_data(std::wstring const& path, bool b_reload = false);
+  bool load_player_shot_data(std::string const& path, bool b_reload = false);
+  bool load_enemy_shot_data(std::string const& path, bool b_reload = false);
   RECT get_shot_auto_delete_clip_rect();
 
   struct AreaRequest {
@@ -3301,11 +3304,11 @@ class StgShotDataList {
     return (id >= 0 && std::cmp_less(id, list_data_.size())) ? list_data_[id] : nullptr;
   }
 
-  bool add_shot_data_list(std::wstring const& path, bool b_reload);
+  bool add_shot_data_list(std::string const& path, bool b_reload);
 
  private:
   engine::stg::ShotDataTable                                 table_;
-  std::set<std::wstring>                                     list_read_path_;
+  std::set<std::string>                                     list_read_path_;
   std::vector<std::shared_ptr<Texture>>                      list_texture_;
   std::vector<std::vector<std::unique_ptr<StgShotRenderer>>> list_renderer_;
   std::vector<std::shared_ptr<StgShotData>>                  list_data_;
@@ -3533,7 +3536,7 @@ class StgItemManager {
 
   StgItemDataList* get_item_data_list() { return list_item_data_.get(); }
 
-  bool load_item_data(std::wstring const& path, bool b_reload = false);
+  bool load_item_data(std::string const& path, bool b_reload = false);
   void collect_items_all();
   void collect_items_by_type(int type);
   void collect_items_in_circle(DxCircle circle);
@@ -3598,11 +3601,11 @@ class StgItemDataList {
     return (id >= 0 && std::cmp_less(id, list_data_.size())) ? list_data_[id] : nullptr;
   }
 
-  bool add_item_data_list(std::wstring const& path, bool b_reload);
+  bool add_item_data_list(std::string const& path, bool b_reload);
 
  private:
   engine::stg::ItemDataTable                                 table_;
-  std::set<std::wstring>                                     list_read_path_;
+  std::set<std::string>                                     list_read_path_;
   std::vector<std::shared_ptr<Texture>>                      list_texture_;
   std::vector<std::vector<std::unique_ptr<StgItemRenderer>>> list_renderer_;
   std::vector<std::shared_ptr<StgItemData>>                  list_data_;

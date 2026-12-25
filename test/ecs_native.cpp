@@ -7,6 +7,7 @@
 #include <cwchar>
 
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.platform;
 import dnc.engine.asset.unicode;
 import dnc.test.fixture;
@@ -839,7 +840,7 @@ struct RegistryProbe: T {
 
 void stage_bindings() {
   engine::runtime::VfsHost files(
-    engine::utility::PathProperty::get_unique(engine::utility::PathProperty::get_module_directory())
+    engine::utility::PathProperty::get_unique(engine::utility::PathProperty::module_directory())
   );
   check(!files.closed() && files.idle());
   game::Services device;
@@ -904,11 +905,11 @@ void stage_bindings() {
   check(stage.Func_AddArchiveFile(key));
   auto version = files.epoch();
   check(stage.Func_AddArchiveFile(key) && files.epoch() == version);
-  files.unmount(path.wstring());
-  check(!files.mounted(path.wstring()));
-  check(stage.Func_AddArchiveFile(key) && files.mounted(path.wstring()));
-  files.unmount(path.wstring());
-  check(!files.mounted(path.wstring()) && std::filesystem::remove(path));
+  files.unmount(engine::io::utf8_path(path.wstring()));
+  check(!files.mounted(engine::io::utf8_path(path.wstring())));
+  check(stage.Func_AddArchiveFile(key) && files.mounted(engine::io::utf8_path(path.wstring())));
+  files.unmount(engine::io::utf8_path(path.wstring()));
+  check(!files.mounted(engine::io::utf8_path(path.wstring())) && std::filesystem::remove(path));
   check(!stage.Func_AddArchiveFile(key));
   std::shared_ptr<StgStageScriptObjectManager> world = std::make_unique<StgStageScriptObjectManager>(nullptr);
   world->set_max_object(4);
@@ -1000,7 +1001,7 @@ void loading_contract() {
                / ("load-contract-" + std::to_string(Clock::now().time_since_epoch().count()));
   check(fs::create_directory(root));
   engine::runtime::VfsHost files(
-    engine::utility::PathProperty::get_unique(engine::utility::PathProperty::get_module_directory())
+    engine::utility::PathProperty::get_unique(engine::utility::PathProperty::module_directory())
   );
   check(!files.closed() && files.idle());
   game::Services device;
@@ -1100,7 +1101,7 @@ void loading_contract() {
   write(temp, u'2');
   fs::last_write_time(temp, stamp);
   auto                          length = unsigned(fs::file_size(inc));
-  auto                          key    = engine::utility::PathProperty::get_unique(inc.wstring());
+  auto                          key    = engine::utility::PathProperty::get_unique(engine::io::utf8_path(inc.native()));
   engine::runtime::IncludeBatch inspect;
   check(files.cached(key, length, inspect).has_value());
   check(engine::io::replace(temp.native(), inc.native()).has_value());

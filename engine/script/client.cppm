@@ -1,5 +1,7 @@
 export module dnc.engine.script.client;
 import std;
+import dnc.engine.core.directory;
+import dnc.engine.asset.unicode;
 import dnc.engine.script;
 import dnc.engine.script.vm;
 import dnc.engine.script.host;
@@ -15,6 +17,15 @@ import dnc.engine.core.runtime;
 // --- merged from engine/script/adapter.cppm ---
 
 export namespace engine::script {
+// Script strings may contain embedded NULs, unlike native paths.
+[[nodiscard]] inline auto to_script_text(std::string_view value) -> std::wstring {
+  return text::from_utf8(value).value_or(std::wstring{});
+}
+
+[[nodiscard]] inline auto from_script_text(std::wstring_view value) -> std::string {
+  return text::to_utf8(value).value_or(std::string{});
+}
+
 template<class T>
 [[nodiscard]] constexpr auto number(double v) noexcept -> T {
   if constexpr (std::same_as<T, bool>) return v != 0;
@@ -74,6 +85,7 @@ struct DxAdapter {
   static decltype(auto) decode(ScriptValue const& arg) {
     if constexpr (std::is_same_v<T, ScriptValue const&>) return (arg);
     else if constexpr (std::is_same_v<std::remove_cvref_t<T>, std::wstring>) return arg.as_string();
+    else if constexpr (std::is_same_v<std::remove_cvref_t<T>, std::string>) return from_script_text(arg.as_string());
     else if constexpr (std::is_same_v<T, bool>) return arg.as_boolean();
     else {
       static_assert(scalar<T>);
@@ -88,7 +100,12 @@ struct DxAdapter {
     else if constexpr (std::is_same_v<T, bool>) return ScriptValue(vm.get_engine()->get_boolean_type(), result);
     else if constexpr (scalar<T>) return ScriptValue(vm.get_engine()->get_real_type(), static_cast<double>(result));
     else if constexpr (std::is_same_v<T, std::wstring>) return ScriptValue(vm.get_engine()->get_string_type(), result);
-    else if constexpr (std::is_same_v<T, std::vector<double>>)
+    else if constexpr (std::is_same_v<T, std::string>)
+      return ScriptValue(vm.get_engine()->get_string_type(), to_script_text(result));
+    else if constexpr (std::is_same_v<T, std::vector<std::string>>) {
+      auto strings = result | std::views::transform(to_script_text) | std::ranges::to<std::vector>();
+      return static_cast<Host*>(vm.data)->create_string_array_value(strings);
+    } else if constexpr (std::is_same_v<T, std::vector<double>>)
       return static_cast<Host*>(vm.data)->create_real_array_value(result);
     else if constexpr (std::is_same_v<T, std::vector<ScriptValue>>)
       return static_cast<Host*>(vm.data)->create_value_array_value(result);

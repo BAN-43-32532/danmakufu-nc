@@ -3,6 +3,7 @@ module;
 #include <windows.h>
 module dnc.engine.script.client;
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.core.type;
 import dnc.engine.core.utility;
 
@@ -74,8 +75,8 @@ auto ScriptHost::operator()(std::wstring const& path, std::optional<unsigned> si
   using script::ReadError;
   if (!files_) return std::unexpected(ReadError::missing);
   if (size)
-    if (auto hit = files_->cached(path, *size, batch_)) return script::IncludeInput{{}, *hit, *size};
-  auto file = files_->include(path, size ? ReadMode::digest : ReadMode::normalized, batch_);
+    if (auto hit = files_->cached(io::utf8_path(path), *size, batch_)) return script::IncludeInput{{}, *hit, *size};
+  auto file = files_->include(io::utf8_path(path), size ? ReadMode::digest : ReadMode::normalized, batch_);
   if (!file) return std::unexpected(file.error() == error::invalid_stream ? ReadError::encoding : ReadError::missing);
   if (size && file->size != *size) return std::unexpected(ReadError::missing);
   return script::IncludeInput{.normalized = std::move(file->bytes), .digest = file->hash,
@@ -94,7 +95,7 @@ ScriptHost::verify(script::Compilation const& compilation, script::SourceStamp c
   -> bool {
   if (!files_) return false;
   auto const ticket = files_->catalog().ticket();
-  auto       digest = files_->cached(path, stamp.root_size, batch_);
+  auto       digest = files_->cached(io::utf8_path(path), stamp.root_size, batch_);
   return digest && compilation.verify(stamp, callbacks(), *digest) && files_->catalog().valid(ticket);
 }
 

@@ -72,8 +72,8 @@ T* dx_cast(Ports const&, Object* obj) {
 [[nodiscard]] Image                 dx_texture(Ports const&, runtime::TextureRef);
 [[nodiscard]] Effect                dx_shader(Ports const&);
 [[nodiscard]] std::shared_ptr<Mesh> dx_mesh(Ports const&, bool);
-[[nodiscard]] bool                  dx_directory(Ports const&, std::wstring const&);
-[[nodiscard]] int                   dx_text_width(Ports const&, std::wstring const&);
+[[nodiscard]] bool                  dx_directory(Ports const&, std::string const&);
+[[nodiscard]] int                   dx_text_width(Ports const&, std::string const&);
 
 // One script owns these maps and runs on one VM thread. Shared assets synchronize in the catalogs.
 class DxScript: public runtime::ScriptClientBase {
@@ -329,7 +329,7 @@ class DxScript: public runtime::ScriptClientBase {
 
   void render_object() { object_table().render_object(); }
 
-  void add_mesh_resource(std::wstring name, std::shared_ptr<Mesh> mesh) {
+  void add_mesh_resource(std::string name, std::shared_ptr<Mesh> mesh) {
     map_mesh_.insert_or_assign(std::move(name), std::move(mesh));
   }
 
@@ -339,22 +339,22 @@ class DxScript: public runtime::ScriptClientBase {
   static constexpr std::size_t k_max_texture_path_cache = 256;
 
   struct TexturePathEntry {
-    std::wstring               raw;
-    std::wstring               canonical;
+    std::string               raw;
+    std::string               canonical;
     std::uint64_t              script_version{};
     std::uint64_t              manager_version{};
     std::weak_ptr<TextureData> cached;
   };
 
   std::shared_ptr<dx::Objects>                            obj_manager_ = std::make_unique<dx::Objects>();
-  std::map<std::wstring, Image>                           map_texture_;
+  std::map<std::string, Image>                           map_texture_;
   std::uint64_t                                           sound_failures_{};
   ScriptValue                                             last_texture_key_;
   TexturePathEntry*                                       last_texture_path_{};
   std::uint64_t                                           map_texture_version_{1};
   std::map<std::u32string, TexturePathEntry, std::less<>> texture_paths_;
-  std::map<std::wstring, runtime::Player>                 map_sound_player_;
-  std::map<std::wstring, std::shared_ptr<Mesh>>           map_mesh_;
+  std::map<std::string, runtime::Player>                 map_sound_player_;
+  std::map<std::string, std::shared_ptr<Mesh>>           map_mesh_;
 
  public:
   enum class Transform : std::uint8_t { position, angle, scale };
@@ -406,26 +406,26 @@ class DxScript: public runtime::ScriptClientBase {
 
   void clear_resources();
 
-  Image find_texture(std::wstring const& name);
+  Image find_texture(std::string const& name);
 
-  bool Func_InstallFont(std::wstring const& path);
+  bool Func_InstallFont(std::string const& path);
 
-  bool Func_LoadSound(std::wstring path);
+  bool Func_LoadSound(std::string path);
 
-  void Func_RemoveSound(std::wstring path);
+  void Func_RemoveSound(std::string path);
 
   struct PlayBGMArgs {
-    using Signature = Parameters<std::wstring, double, double>;
-    std::wstring path{};
+    using Signature = Parameters<std::string, double, double>;
+    std::string path{};
     double       loop_begin_frame{};
     double       loop_end_frame{};
   };
 
   void Func_PlayBGM(PlayBGMArgs params);
 
-  void Func_PlaySE(std::wstring path);
+  void Func_PlaySE(std::string path);
 
-  void Func_StopSound(std::wstring path);
+  void Func_StopSound(std::string path);
 
   double Func_GetKeyState(int key);
 
@@ -445,38 +445,38 @@ class DxScript: public runtime::ScriptClientBase {
 
   int Func_GetScreenHeight();
 
-  bool Func_LoadTexture(std::wstring path);
+  bool Func_LoadTexture(std::string path);
 
-  bool Func_LoadTextureInLoadThread(std::wstring path);
+  bool Func_LoadTextureInLoadThread(std::string path);
 
-  void Func_RemoveTexture(std::wstring path);
+  void Func_RemoveTexture(std::string path);
 
-  double Func_GetTextureWidth(std::wstring path);
+  double Func_GetTextureWidth(std::string path);
 
-  double Func_GetTextureHeight(std::wstring path);
+  double Func_GetTextureHeight(std::string path);
 
   void Func_SetFogEnable(bool b_enable);
 
   void Func_SetFogParam(double start, double end, int r, int g, int b);
 
-  bool Func_CreateRenderTarget(std::wstring const& name);
+  bool Func_CreateRenderTarget(std::string const& name);
 
-  void Func_SetRenderTarget(std::wstring const& name);
+  void Func_SetRenderTarget(std::string const& name);
 
-  std::wstring Func_GetTransitionRenderTargetName();
+  std::string Func_GetTransitionRenderTargetName();
 
   struct SaveRenderedTextureA1Args {
-    using Signature = Parameters<std::wstring, std::wstring>;
-    std::wstring name_texture{};
-    std::wstring path{};
+    using Signature = Parameters<std::string, std::string>;
+    std::string name_texture{};
+    std::string path{};
   };
 
   void Func_SaveRenderedTextureA1(SaveRenderedTextureA1Args params);
 
   struct SaveRenderedTextureA2Args {
-    using Signature = Parameters<std::wstring, std::wstring, int, int, int, int>;
-    std::wstring name_texture{};
-    std::wstring path{};
+    using Signature = Parameters<std::string, std::string, int, int, int, int>;
+    std::string name_texture{};
+    std::string path{};
     int          rc_left{};
     int          rc_top{};
     int          rc_right{};
@@ -704,10 +704,10 @@ class DxScript: public runtime::ScriptClientBase {
   void Func_ObjRender_SetCullingMode(int id, bool setting);
 
   struct ObjRender_SetRalativeObjectArgs {
-    using Signature = Parameters<int, int, std::wstring>;
+    using Signature = Parameters<int, int, std::string>;
     int          id{};
     int          id_relative{};
-    std::wstring name_bone{};
+    std::string name_bone{};
   };
 
   void Func_ObjRender_SetRalativeObject(ObjRender_SetRalativeObjectArgs const& params);
@@ -718,22 +718,22 @@ class DxScript: public runtime::ScriptClientBase {
 
   int Func_ObjShader_Create();
 
-  bool Func_ObjShader_SetShaderF(int id, std::wstring path);
+  bool Func_ObjShader_SetShaderF(int id, std::string path);
 
   bool Func_ObjShader_SetShaderO(int id1, int id2);
 
   void Func_ObjShader_ResetShader(int id);
 
-  void Func_ObjShader_SetTechnique(int id, std::wstring const& technique);
+  void Func_ObjShader_SetTechnique(int id, std::string const& technique);
 
-  void Func_ObjShader_SetMatrix(int id, std::wstring const& parameter, ScriptValue const& matrix_arg);
+  void Func_ObjShader_SetMatrix(int id, std::string const& parameter, ScriptValue const& matrix_arg);
 
-  void Func_ObjShader_SetMatrixArray(int id, std::wstring const& parameter, ScriptValue const& matrices);
+  void Func_ObjShader_SetMatrixArray(int id, std::string const& parameter, ScriptValue const& matrices);
 
   struct ObjShader_SetVectorArgs {
-    using Signature = Parameters<int, std::wstring, double, double, double, double>;
+    using Signature = Parameters<int, std::string, double, double, double, double>;
     int          id{};
-    std::wstring parameter{};
+    std::string parameter{};
     double       x{};
     double       y{};
     double       z{};
@@ -742,15 +742,15 @@ class DxScript: public runtime::ScriptClientBase {
 
   void Func_ObjShader_SetVector(ObjShader_SetVectorArgs const& params);
 
-  void Func_ObjShader_SetFloat(int id, std::wstring const& parameter, float v_value);
+  void Func_ObjShader_SetFloat(int id, std::string const& parameter, float v_value);
 
-  void Func_ObjShader_SetFloatArray(int id, std::wstring const& parameter, ScriptValue const& values);
+  void Func_ObjShader_SetFloatArray(int id, std::string const& parameter, ScriptValue const& values);
 
   struct ObjShader_SetTextureArgs {
-    using Signature = Parameters<int, std::wstring, std::wstring>;
+    using Signature = Parameters<int, std::string, std::string>;
     int          id{};
-    std::wstring parameter{};
-    std::wstring path{};
+    std::string parameter{};
+    std::string path{};
   };
 
   void Func_ObjShader_SetTexture(ObjShader_SetTextureArgs params);
@@ -956,7 +956,7 @@ class DxScript: public runtime::ScriptClientBase {
 
   int Func_ObjMesh_Create();
 
-  ScriptValue Func_ObjMesh_Load(VirtualMachine& vm, int id, std::wstring path);
+  ScriptValue Func_ObjMesh_Load(VirtualMachine& vm, int id, std::string path);
 
   struct ObjMesh_SetColorArgs {
     using Signature = Parameters<int, double, double, double>;
@@ -976,17 +976,17 @@ class DxScript: public runtime::ScriptClientBase {
 
   void Func_ObjMesh_SetAlpha(ObjMesh_SetAlphaArgs params);
 
-  void Func_ObjMesh_SetAnimation(int id, std::wstring anime, double frame);
+  void Func_ObjMesh_SetAnimation(int id, std::string anime, double frame);
 
   void Func_ObjMesh_SetCoordinate2D(int id, bool b_enable);
 
-  std::wstring Func_ObjMesh_GetPath(int id);
+  std::string Func_ObjMesh_GetPath(int id);
 
   int Func_ObjText_Create();
 
-  void Func_ObjText_SetText(int id, std::wstring wstr);
+  void Func_ObjText_SetText(int id, std::string wstr);
 
-  void Func_ObjText_SetFontType(int id, std::wstring const& wstr);
+  void Func_ObjText_SetFontType(int id, std::string const& wstr);
 
   struct ObjText_SetFontSizeArgs {
     using Signature = Parameters<int, int>;
@@ -1120,7 +1120,7 @@ class DxScript: public runtime::ScriptClientBase {
 
   int Func_ObjSound_Create();
 
-  ScriptValue Func_ObjSound_Load(VirtualMachine& vm, int id, std::wstring path);
+  ScriptValue Func_ObjSound_Load(VirtualMachine& vm, int id, std::string path);
 
   void Func_ObjSound_Play(int id);
 
@@ -1186,9 +1186,9 @@ class DxScript: public runtime::ScriptClientBase {
 
   int Func_ObjFile_Create(int type);
 
-  bool Func_ObjFile_Open(int id, std::wstring path);
+  bool Func_ObjFile_Open(int id, std::string path);
 
-  bool Func_ObjFile_OpenNW(int id, std::wstring path);
+  bool Func_ObjFile_OpenNW(int id, std::string path);
 
   ScriptValue Func_ObjFile_Store(VirtualMachine& vm, int id);
 

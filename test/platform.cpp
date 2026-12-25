@@ -8,6 +8,8 @@
 #include <imm.h>
 
 import std;
+import dnc.engine.core.directory;
+import dnc.engine.core.type;
 import dnc.engine.platform.config_ui;
 import dnc.engine.core.config;
 import dnc.engine.core.record;
@@ -155,8 +157,8 @@ auto configuration() -> void {
     );
   check(cfg.save_config_file());
   engine::record::RecordBuffer legacy, custom;
-  check(legacy.read_from_file((dir / "config.dat").wstring()) && legacy.get_entry_count() == 10);
-  check(custom.read_from_file((dir / "dnc_config.dat").wstring()));
+  check(legacy.read_from_file(engine::io::utf8_path((dir / "config.dat").wstring())) && legacy.get_entry_count() == 10);
+  check(custom.read_from_file(engine::io::utf8_path((dir / "dnc_config.dat").wstring())));
   for (auto const& key: expected | std::views::keys) check(!legacy.is_exists(key) && custom.is_exists(key));
   check(fs::remove(dir / "config.dat") && fs::remove(dir / "dnc_config.dat") && fs::remove(dir));
 }

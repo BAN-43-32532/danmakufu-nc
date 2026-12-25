@@ -3,6 +3,7 @@
 #include <quadmath.h>
 #include <windows.h>
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.asset.unicode;
 import dnc.test.fixture;
 import dnc.app.diagnostic;
@@ -28,7 +29,7 @@ using engine::runtime::ScriptEngineCache;
 using engine::runtime::value;
 using engine::utility::PathProperty;
 using telemetry::script_hooks;
-engine::runtime::VfsHost files(PathProperty::get_module_directory());
+engine::runtime::VfsHost files(PathProperty::module_directory());
 
 class ScriptClientBase: public engine::runtime::ScriptClientBase {
  public:
@@ -1787,7 +1788,7 @@ void split_line_text(std::filesystem::path const& root) {
     test_files::write(path, truncate ? "IMG/a.png |IMG/b.png |\nx|\n||" : "IMG/a.png|IMG/b.png\nx|\n||");
     Client     client;
     auto const id = client.Func_ObjFile_Create(Client::OBJ_FILE_TEXT);
-    check(client.Func_ObjFile_Open(id, path.wstring()));
+    check(client.Func_ObjFile_Open(id, engine::io::utf8_path(path.wstring())));
     auto const             source    = "let id = " + std::to_string(id) + R"(;
       function FilterFileList(path) {
         let n = length(path);

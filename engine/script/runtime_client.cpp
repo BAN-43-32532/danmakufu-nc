@@ -1,5 +1,6 @@
 module dnc.engine.script.client;
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.script.native;
 import dnc.engine.core.type;
 import dnc.engine.core.math;
@@ -371,7 +372,7 @@ bool ScriptClientBase::set_source_from_file(std::wstring path) {
   engine_ = std::make_unique<ScriptEngineData>();
   engine_->set_path(path);
   engine::runtime::IncludeBatch batch;
-  auto                          file = files.include(path, engine::runtime::ReadMode::raw, batch);
+  auto                          file = files.include(io::utf8_path(path), engine::runtime::ReadMode::raw, batch);
   if (!file) return fail(missing(path));
   if (cache_ == nullptr) return set_source(file->bytes);
   dependency_hash_      = file->hash ^ file->size;

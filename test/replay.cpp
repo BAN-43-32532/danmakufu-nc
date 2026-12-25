@@ -23,6 +23,7 @@ using engine::utility::PathProperty;
 constexpr int KEY_FREE = 0, KEY_PUSH = 1, KEY_HOLD = 3, fullscreen = 0;
 
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.platform;
 
 namespace {
@@ -52,7 +53,7 @@ void write_bytes(fs::path const& path, std::string_view raw) {
 
 void reject(fs::path const& path, std::string_view raw) {
   write_bytes(path, raw);
-  check(ReplayInformation::create_from_file(path.wstring()) == NULL);
+  check(ReplayInformation::create_from_file(engine::io::utf8_path(path.wstring())) == NULL);
 }
 
 void malformed(fs::path const& valid, fs::path const& bad) {
@@ -111,18 +112,18 @@ void nonfinite_floats(fs::path const& valid, fs::path const& bad) {
 
 void replay_name_truncation() {
   auto info1 = ScriptInformation::create_script_information(
-    L"test.dnh",
-    L"",
+    "test.dnh",
+    "",
     "#TouhouDanmakufu[Single]\n#ID[\"1234567\xf0\x9f\x8c\x9f"
     "9\"]\n",
     true
   );
-  check(info1 != NULL && info1->id_value() == L"1234567\U0001f31f9");
-  check(info1->get_replay_name() == L"1234567\U0001f31f");
+  check(info1 != NULL && info1->id_value() == "1234567\U0001f31f9");
+  check(info1->get_replay_name() == "1234567\U0001f31f");
   auto info2 = ScriptInformation::create_script_information(
-    L"test.dnh", L"", "#TouhouDanmakufu[Single]\n#ID[\"12345678\xf0\x9f\x8c\x9f\"]\n", true
+    "test.dnh", "", "#TouhouDanmakufu[Single]\n#ID[\"12345678\xf0\x9f\x8c\x9f\"]\n", true
   );
-  check(info2 != NULL && info2->get_replay_name() == L"12345678");
+  check(info2 != NULL && info2->get_replay_name() == "12345678");
 }
 
 void config_recovery() {
@@ -153,7 +154,7 @@ void config_recovery() {
   check(cfg.save_config_file(false));
   auto const   graphics = cfg.graphics;
   RecordBuffer legacy;
-  check(legacy.read_from_file(native.wstring()) && legacy.get_entry_count() == 10);
+  check(legacy.read_from_file(engine::io::utf8_path(native.wstring())) && legacy.get_entry_count() == 10);
   for (auto name:
        {"version",
         "modeScreen",
@@ -167,7 +168,7 @@ void config_recovery() {
         "bMouseVisible"})
     check(legacy.is_exists(name));
   RecordBuffer full;
-  check(full.read_from_file(cfg_path.wstring()) && full.get_entry_count() == 10 + std::ssize(graphics));
+  check(full.read_from_file(engine::io::utf8_path(cfg_path.wstring())) && full.get_entry_count() == 10 + std::ssize(graphics));
   check(!legacy.is_exists("ui_theme") && full.get_record_as_string_a("ui_theme") == graphics.at("ui_theme"));
   check(!legacy.is_exists("disable_ime") && full.get_record_as_boolean("disable_ime"));
   check(full.get_entry_count() == 37 && full.is_exists("hdr_display_id") && full.is_exists("hdr_black_nits") && full.is_exists("window_size") && full.is_exists("hdr_mode") && full.is_exists("sprite_filter") && !full.is_exists("preset"));
@@ -192,7 +193,7 @@ void config_recovery() {
   auto& keys = legacy.get_entry("mapKey")->get_buffer_ref();
   keys.seek_position(2 * sizeof(int));
   keys.write_integer(33);
-  check(legacy.write_to_file(native.wstring()));
+  check(legacy.write_to_file(engine::io::utf8_path(native.wstring())));
   fs::last_write_time(native, fs::last_write_time(cfg_path));
   check(migrated.load_config_file() && migrated.get_window_size() == 2);
   newer();
@@ -217,7 +218,7 @@ void config_recovery() {
     auto       lock   = CreateFileW(target.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     check(lock != INVALID_HANDLE_VALUE && !damaged.save_config_file(false));
     check(CloseHandle(lock) && bytes(cfg_path) == before);
-    check(legacy.read_from_file(native.wstring()) && legacy.get_entry_count() == 10);
+    check(legacy.read_from_file(engine::io::utf8_path(native.wstring())) && legacy.get_entry_count() == 10);
     check(legacy.get_record_as_integer("sizeWindow") == (target == native ? 0 : 3));
   }
   check(damaged.save_config_file(false));
@@ -229,9 +230,9 @@ void config_recovery() {
          std::pair{  "padIndex",  4}
   }) {
     RecordBuffer rec;
-    check(rec.read_from_file(cfg_path.wstring()));
+    check(rec.read_from_file(engine::io::utf8_path(cfg_path.wstring())));
     rec.set_record_as_integer(key, bad_val);
-    check(rec.write_to_file(cfg_path.wstring()));
+    check(rec.write_to_file(engine::io::utf8_path(cfg_path.wstring())));
     engine::config::Configuration probe(engine::io::utf8_path(PathProperty::get_module_directory()));
     check(!probe.load_config_file());
     check(probe.save_config_file(false));
@@ -304,7 +305,7 @@ void keys(RecordBuffer& rec) {
 }
 
 void roundtrip(fs::path const& root) {
-  auto                     script = (root / "Game.txt").wstring();
+  auto                     script = engine::io::utf8_path((root / "Game.txt").wstring());
   auto                     dir    = root / "replay";
   auto                     path   = dir / "Game_replay01.dat";
   ReplayInformationManager list;
@@ -314,7 +315,7 @@ void roundtrip(fs::path const& root) {
   check(source.get_stage_data(42) == NULL && source.get_stage_index_list().empty());
   check(source.save_to_file(script, 1));
   auto read = [&] {
-    auto r = ReplayInformation::create_from_file(path.wstring());
+    auto r = ReplayInformation::create_from_file(engine::io::utf8_path(path.wstring()));
     check(r != NULL);
     return r;
   };
@@ -348,8 +349,8 @@ void roundtrip(fs::path const& root) {
   stage->set_common_data(other, std::make_unique<ScriptCommonData>());
   source.set_user_data(chinese, value(types->get_real_type(), 47.));
   source.set_user_data("total", value(types->get_real_type(), 123.5));
-  source.set_user_name(L"canonical");
-  source.set_comment(L"text");
+  source.set_user_name("canonical");
+  source.set_comment("text");
   source.set_stage_data(9, std::make_unique<Stage>());
   check(source.save_to_file(script, 1));
   auto r = read();
@@ -373,7 +374,7 @@ void roundtrip(fs::path const& root) {
   auto original = bytes(path);
   auto lock     = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
   check(lock != INVALID_HANDLE_VALUE);
-  source.set_user_name(L"alias");
+  source.set_user_name("alias");
   check(!source.save_to_file(script, 1));
   check(CloseHandle(lock) && bytes(path) == original);
   ReplayInformation invalid;
@@ -396,8 +397,8 @@ void roundtrip(fs::path const& root) {
     fs::copy_file(dir / "Game_replay100.dat", dir / name);
   list.update_information_list(script);
   check(list.get_index_list() == std::vector<int>({1, 2, 100, 101, 102}));
-  check(list.get_information(1)->get_user_name() == L"canonical");
-  check(list.get_information(100)->get_user_name() == L"alias");
+  check(list.get_information(1)->get_user_name() == "canonical");
+  check(list.get_information(100)->get_user_name() == "alias");
   std::puts("replay: empty, single, multi, keys, CommonData, malformed, slots and failed replacement passed");
 }
 }  // namespace
@@ -416,9 +417,9 @@ auto main(int argc, char** argv) -> int {
   roundtrip(root);
   auto dlw = fs::path(__FILE__).parent_path().parent_path() / "playtest/dlw/replay/DLW_replay1.dat";
   if (fs::exists(dlw)) {
-    auto r = ReplayInformation::create_from_file(dlw.wstring());
+    auto r = ReplayInformation::create_from_file(engine::io::utf8_path(dlw.wstring()));
     check(r != NULL && r->get_stage_index_list() == std::vector<int>({4, 9, 14, 19, 24, 29}));
-    check(r->save_to_file((root / "DLW.txt").wstring(), 1));
+    check(r->save_to_file(engine::io::utf8_path((root / "DLW.txt").wstring()), 1));
     check(bytes(dlw) == bytes(root / "replay/DLW_replay01.dat"));
     std::print("DLW: 6 stages, {:d} bytes identical\n", static_cast<unsigned long long>(fs::file_size(dlw)));
   }

@@ -1,39 +1,14 @@
-module;
-#include <version>
-#include <windows.h>
 module dnc.engine.session.vfs_host;
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.core.type;
 import dnc.engine.script;
 import dnc.engine.script.host;
 
 namespace engine::runtime {
-namespace {
-auto identity(std::wstring const& path) -> FileIdentity {
-  auto h = CreateFileW(
-    io::extended_path(path).c_str(),
-    FILE_READ_ATTRIBUTES,
-    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-    nullptr,
-    OPEN_EXISTING,
-    0,
-    nullptr
-  );
-  if (h == INVALID_HANDLE_VALUE) return {};
-  FILE_BASIC_INFO            basic{};
-  BY_HANDLE_FILE_INFORMATION file{};
-  bool const                 ok =
-    GetFileInformationByHandle(h, &file) && GetFileInformationByHandleEx(h, FileBasicInfo, &basic, sizeof basic);
-  if (!CloseHandle(h) || !ok) return {};
-  return {
-    (std::uint64_t{file.nFileIndexHigh} << 32u) | file.nFileIndexLow,
-    static_cast<std::uint64_t>(basic.ChangeTime.QuadPart),
-    static_cast<std::uint64_t>(basic.LastWriteTime.QuadPart),
-    (std::uint64_t{file.nFileSizeHigh} << 32u) | file.nFileSizeLow,
-    file.dwVolumeSerialNumber
-  };
-}
+auto identity(std::string const& path) -> FileIdentity;
 
+namespace {
 auto matches(content::Fingerprint const& old, FileIdentity const& now) -> bool {
   return now.valid()
       && old.volume == now.volume
@@ -44,7 +19,7 @@ auto matches(content::Fingerprint const& old, FileIdentity const& now) -> bool {
 }
 }  // namespace
 
-auto IncludeBatch::inspect(std::wstring const& path, bool archived) -> FileIdentity {
+auto IncludeBatch::inspect(std::string const& path, bool archived) -> FileIdentity {
   if (!archived) return identity(path);
   auto [it, added] = archives.try_emplace(path);
   if (added) it->second = identity(path);
@@ -99,16 +74,16 @@ void VfsHost::bind(jobs::JobSystem& jobs, vfs::FileSystem& files, content::Catal
   }
 }
 
-auto VfsHost::mount(std::wstring const& path, std::wstring& conflict, std::uint64_t* confirmed) -> result<bool> {
+auto VfsHost::mount(std::string const& path, std::string& conflict, std::uint64_t* confirmed) -> result<bool> {
   auto const before = epoch();
   auto       target = mounts();
-  if (target.files.is_mounted(io::utf8_path(path))) {
+  if (target.files.is_mounted(path)) {
     if (confirmed) *confirmed = before;
     return false;
   }
   std::string duplicate;
-  auto result = target.files.mount(io::utf8_path(path), &duplicate);
-  conflict = io::native_path(duplicate);
+  auto result = target.files.mount(path, &duplicate);
+  conflict = duplicate;
   if (result && *result) {
     target.catalog.change([] { return true; });
     ++epoch_;
@@ -117,9 +92,9 @@ auto VfsHost::mount(std::wstring const& path, std::wstring& conflict, std::uint6
   return result;
 }
 
-void VfsHost::unmount(std::wstring const& path) {
+void VfsHost::unmount(std::string const& path) {
   auto target = mounts();
-  if (target.files.unmount(io::utf8_path(path))) target.catalog.change([] { return true; });
+  if (target.files.unmount(path)) target.catalog.change([] { return true; });
   ++epoch_;
 }
 
@@ -129,9 +104,9 @@ void VfsHost::clear() {
   ++epoch_;
 }
 
-auto VfsHost::resolve(std::wstring const& path) const -> result<ResourceReader> { return resolve(mounts(), path); }
+auto VfsHost::resolve(std::string const& path) const -> result<ResourceReader> { return resolve(mounts(), path); }
 
-auto VfsHost::resolve(Mounts target, std::wstring const& path) const -> result<ResourceReader> {
+auto VfsHost::resolve(Mounts target, std::string const& path) const -> result<ResourceReader> {
   if (path.empty()) return std::unexpected(error::invalid_argument);
 
   std::uint64_t ticket{};
@@ -141,17 +116,17 @@ auto VfsHost::resolve(Mounts target, std::wstring const& path) const -> result<R
   return ResourceReader(std::move(*e), ticket);
 }
 
-auto VfsHost::open(std::wstring const& path) const -> result<ByteSource> {
+auto VfsHost::open(std::string const& path) const -> result<ByteSource> {
   if (path.empty()) return std::unexpected(error::invalid_argument);
-  return mounts().files.open(io::utf8_path(path), io::utf8_path(root_));
+  return mounts().files.open(path, root_);
 }
 
-auto VfsHost::cached(std::wstring const& path, unsigned length, IncludeBatch& batch) const
+auto VfsHost::cached(std::string const& path, unsigned length, IncludeBatch& batch) const
   -> std::optional<std::uint64_t> {
   auto                         target = mounts();
   std::optional<std::uint64_t> hit;
   if (!target.catalog.lookup(path, [&](auto const& old) {
-    if (old.length != length || (old.archived && io::file_size(path))) return false;
+    if (old.length != length || (old.archived && io::file_size(io::native_path(path)))) return false;
     if (!matches(old, batch.inspect(old.backing, old.archived))) return false;
     hit = old.hash;
     return true;
@@ -160,7 +135,7 @@ auto VfsHost::cached(std::wstring const& path, unsigned length, IncludeBatch& ba
   return hit;
 }
 
-auto VfsHost::include(std::wstring const& path, ReadMode mode, IncludeBatch& batch) const -> result<IncludeFile> {
+auto VfsHost::include(std::string const& path, ReadMode mode, IncludeBatch& batch) const -> result<IncludeFile> {
   auto target = mounts();
   auto reader = resolve(target, path);
   if (!reader || reader->size() < 0) return std::unexpected(error::read_failed);

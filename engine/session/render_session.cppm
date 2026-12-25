@@ -31,7 +31,7 @@ using preload::GpuImage;
 using BackendRequest = presentation::BackendRequest;
 
 struct RenderHooks {
-  std::optional<Callback<void(std::wstring const&)>>      failure{};
+  std::optional<Callback<void(std::string const&)>>      failure{};
   std::optional<Callback<void(std::string const&, bool)>> message{};
   std::optional<Callback<void(std::size_t)>>              submitted{};
   std::optional<Callback<bool()>>                         profiling{};
@@ -43,12 +43,12 @@ struct RenderSession: engine::preload::Residency {
   RenderHooks hooks_;
 
   void release_resource(engine::status result) {
-    if (!result && hooks_.failure) (*hooks_.failure)(L"Invalid GPU resource retirement");
+    if (!result && hooks_.failure) (*hooks_.failure)("Invalid GPU resource retirement");
   }
 
   auto checked(auto r) -> typename decltype(r)::value_type {
     if (!r) {
-      if (hooks_.failure) (*hooks_.failure)(L"GPU resource allocation failed");
+      if (hooks_.failure) (*hooks_.failure)("GPU resource allocation failed");
       return {};
     }
     return *r;
@@ -240,7 +240,7 @@ struct RenderSession: engine::preload::Residency {
 
   void        submit_vertices(VertexStream stream, std::shared_ptr<GpuImage> const& owner);
   auto        readback(gfx::RenderTargetHandle handle, image::Image& image, std::optional<gfx::Region> rect) -> bool;
-  static auto save_bitmap(std::wstring const& path, image::Image const& image) -> bool;
+  static auto save_bitmap(std::string const& path, image::Image const& image) -> bool;
   auto        report_capture(image::Image const& image, std::string& report) -> bool;
 };
 }  // namespace engine::session
@@ -752,7 +752,7 @@ struct MeshPart {
 };
 
 struct MeshSurface {
-  std::wstring name, path;
+  std::string name, path;
   Material     material{};
 };
 
@@ -761,7 +761,7 @@ struct MeshObjects {
   std::vector<MeshSurface> materials;
 };
 
-[[nodiscard]] std::optional<MeshObjects> metasequoia(std::span<std::byte const> bytes, std::wstring_view directory);
+[[nodiscard]] std::optional<MeshObjects> metasequoia(std::span<std::byte const> bytes, std::string_view directory);
 void
 triangles(int count, std::function_ref<NormalVertex const*(int)> vertex, std::function_ref<void(Triangle const&)> add);
 }  // namespace engine::session
@@ -1001,8 +1001,8 @@ struct Trajectory3DBuffer {
 // --- merged from engine/runtime/texture.cppm ---
 
 export namespace engine::runtime {
-using ImageBytes = std::expected<std::vector<std::byte>, std::wstring_view>;
-using LoadResult = std::expected<void, std::wstring_view>;
+using ImageBytes = std::expected<std::vector<std::byte>, std::string_view>;
+using LoadResult = std::expected<void, std::string_view>;
 
 struct TextureEntry {
   struct Size {
@@ -1085,7 +1085,7 @@ struct GraphicsHost: session::RenderSession {
 
   struct Capture {
     graphics::RenderTargetHandle    handle{};
-    std::wstring_view               path;
+    std::string_view               path;
     std::optional<graphics::Region> rect;
     std::string*                    report{};
   };
@@ -1095,7 +1095,7 @@ struct GraphicsHost: session::RenderSession {
     image::Image pixels;
     if (!timed(CapturePhase::read, [&] { return readback(capture.handle, pixels, capture.rect); })) return false;
     if (!capture.path.empty() && !timed(CapturePhase::write, [&] {
-      return save_bitmap(std::wstring(capture.path), pixels);
+      return save_bitmap(std::string(capture.path), pixels);
     }))
       return false;
     return !capture.report || report_capture(pixels, *capture.report);
@@ -1148,8 +1148,8 @@ export namespace engine::runtime {
 [[nodiscard]] auto skin_source() noexcept -> std::string_view;
 
 struct ShaderSource {
-  std::wstring const& key;
-  std::wstring const& label;
+  std::string const& key;
+  std::string const& label;
   std::string const*  text{};
 };
 
@@ -1285,7 +1285,7 @@ enum class MeshKind : std::uint8_t { plain, skinned };
 
 struct MeshSource {
   std::span<std::byte const> bytes;
-  std::wstring_view          directory;
+  std::string_view          directory;
   MeshKind                   kind{};
 };
 
@@ -1314,22 +1314,22 @@ struct MeshAsset {
 
 using MeshRef    = std::shared_ptr<MeshAsset const>;
 using MeshResult = std::expected<MeshRef, mesh::ParseError>;
-[[nodiscard]] auto parse_mesh(MeshSource source, std::function_ref<TextureRef(std::wstring const&)> texture)
+[[nodiscard]] auto parse_mesh(MeshSource source, std::function_ref<TextureRef(std::string const&)> texture)
   -> MeshResult;
 
 class MeshCatalog {
-  std::map<std::wstring, std::weak_ptr<MeshAsset const>> assets_;
+  std::map<std::string, std::weak_ptr<MeshAsset const>> assets_;
   std::mutex                                             mutex_;
 
  public:
-  [[nodiscard]] auto acquire(std::wstring const& path, std::function_ref<MeshResult()> load) -> MeshResult;
+  [[nodiscard]] auto acquire(std::string const& path, std::function_ref<MeshResult()> load) -> MeshResult;
 };
 
 struct MeshInstance: session::Transform3D {
   MeshRef              asset;
   session::PackedColor color{0xffffffffu};
   bool                 screen{};
-  [[nodiscard]] auto   bone(mesh::Pose pose, std::wstring_view name) const -> math::Mat4;
+  [[nodiscard]] auto   bone(mesh::Pose pose, std::string_view name) const -> math::Mat4;
   void draw(MeshDraw draw, std::function_ref<void(session::VertexStream, TextureEntry const*)> submit) const;
 };
 }  // namespace engine::runtime

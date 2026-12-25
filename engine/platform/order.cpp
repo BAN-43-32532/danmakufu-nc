@@ -5,11 +5,13 @@ module;
 #endif
 module dnc.engine.platform.order;
 import std;
+import dnc.engine.core.directory;
 
 namespace engine::platform {
-bool path_before(std::wstring const& first, std::wstring const& second) noexcept {
+bool path_before(std::string_view first, std::string_view second) {
 #ifdef _WIN32
-  auto const order = CompareStringW(LOCALE_SYSTEM_DEFAULT, NORM_IGNORECASE, first.c_str(), -1, second.c_str(), -1);
+  auto const a = io::native_path(first), b = io::native_path(second);
+  auto const order = CompareStringW(LOCALE_SYSTEM_DEFAULT, NORM_IGNORECASE, a.c_str(), -1, b.c_str(), -1);
   if (order) return order == CSTR_LESS_THAN;
 #endif
   return first < second;

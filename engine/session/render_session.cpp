@@ -89,7 +89,7 @@ auto RenderSession::start() -> bool {
   }
   if (!result) {
     io::diagnostic(std::format("Unavailable backend: {}\n", request.name.c_str()));
-    if (hooks_.failure) (*hooks_.failure)(L"Unavailable graphics backend");
+    if (hooks_.failure) (*hooks_.failure)("Unavailable graphics backend");
     return false;
   }
   auto const info = with_renderer([](auto& gpu) { return gpu.telemetry(); });
@@ -234,7 +234,7 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
     // A later mip request or device restore must reproduce the first upload.
     auto decoded = engine::image::decode(image->encoded);
     if (!decoded) {
-      if (hooks_.failure) (*hooks_.failure)(L"Texture restore failed");
+      if (hooks_.failure) (*hooks_.failure)("Texture restore failed");
       return {};
     }
     engine::image::apply_color_key(*decoded, image->keyed);
@@ -334,7 +334,7 @@ auto RenderSession::scratch_for(gfx::RenderTargetHandle target) -> gfx::RenderTa
   } else if (target != output) {
     auto const it = std::ranges::find_if(images, [&](auto const& image) { return image->rt == target; });
     if (it == images.end()) {
-      if (hooks_.failure) (*hooks_.failure)(L"Unknown snapshot target");
+      if (hooks_.failure) (*hooks_.failure)("Unknown snapshot target");
       return {};
     }
     format = (*it)->rt_format;
@@ -383,7 +383,7 @@ auto RenderSession::prepare_frame() -> void {
     if (!with_renderer([&](auto& gpu) { return gpu.submit(batch); })) {
       failed = true;
       if (!with_renderer([&](auto& gpu) { return gpu.telemetry(); }).device_removed)
-        if (hooks_.failure) (*hooks_.failure)(L"Graphics batch submission failed");
+        if (hooks_.failure) (*hooks_.failure)("Graphics batch submission failed");
       break;
     }
     passes += batch.passes.size();
@@ -400,7 +400,7 @@ auto RenderSession::flush() -> void {
     if (!with_renderer([&](auto& gpu) { return gpu.submit(frame); })) {
       failed = true;
       if (!with_renderer([&](auto& gpu) { return gpu.telemetry(); }).device_removed)
-        if (hooks_.failure) (*hooks_.failure)(L"Graphics frame submission failed");
+        if (hooks_.failure) (*hooks_.failure)("Graphics frame submission failed");
     }
     passes += frame.passes.size();
     recycle(frame);
@@ -436,9 +436,9 @@ auto RenderSession::readback(gfx::RenderTargetHandle handle, image::Image& image
   return true;
 }
 
-auto RenderSession::save_bitmap(std::wstring const& path, image::Image const& image) -> bool {
+auto RenderSession::save_bitmap(std::string const& path, image::Image const& image) -> bool {
   auto encoded = image::encode_bmp(image);
-  return encoded && bool(vfs::write_file_atomic(engine::io::utf8_path(path), *encoded, false));
+  return encoded && bool(vfs::write_file_atomic(path, *encoded, false));
 }
 
 auto RenderSession::report_capture(image::Image const& pixels, std::string& report) -> bool {

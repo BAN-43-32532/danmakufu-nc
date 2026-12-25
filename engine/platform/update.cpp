@@ -693,7 +693,7 @@ struct Replacement {
     live(root / name), saved(live), incoming(stage / name) {
     if (!keep) saved += L".old";
     else {
-      auto base = live.stem().native() + L" v" + text::from_utf8(current_version()).value_or(L"");
+      auto base = live.stem().native() + L" v" + text::from_utf8(current_version()).value_or(std::wstring{});
       saved     = root / (base + L".exe");
       for (int i = 2; i <= 100 && !absent(saved); ++i) saved = root / (base + std::format(L" ({}).exe", i));
     }
@@ -1008,7 +1008,7 @@ HRESULT CALLBACK progress_callback(HWND window, UINT event, WPARAM button, LPARA
     auto bytes   = t.progress.bytes.load();
     auto line = text::from_utf8(format_transfer_progress(
       {.bytes = bytes, .total = total, .bytes_per_sec = t.tracker.sample(bytes)}
-    )).value_or(L"");
+    )).value_or(std::wstring{});
     SendMessageW(window, TDM_SET_ELEMENT_TEXT, TDE_CONTENT, reinterpret_cast<LPARAM>(line.c_str()));
     SendMessageW(window, TDM_SET_PROGRESS_BAR_POS, percent(bytes, total), 0);
     if (t.done.load()) {

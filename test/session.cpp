@@ -71,13 +71,13 @@ auto main(int argc, char** argv) -> int {
   }
   auto&         catalog = core.content;
   std::uint64_t ticket{};
-  check(catalog.resolve(core.context.files, L"session.dnh", {}, ticket).has_value());
-  check(catalog.publish(ticket, L"path", {}));
+  check(catalog.resolve(core.context.files, "session.dnh", {}, ticket).has_value());
+  check(catalog.publish(ticket, "path", {}));
   catalog.change([] { return false; });
-  check(catalog.lookup(L"path", [](auto const&) { return true; }));
+  check(catalog.lookup("path", [](auto const&) { return true; }));
   catalog.change([] { return true; });
-  check(!catalog.lookup(L"path", [](auto const&) { return true; }));
-  check(!catalog.publish(ticket, L"path", {}));
+  check(!catalog.lookup("path", [](auto const&) { return true; }));
+  check(!catalog.publish(ticket, "path", {}));
   check(!core.begin_frame());
   using session::Phase;
   using session::Step;
@@ -96,7 +96,7 @@ auto main(int argc, char** argv) -> int {
     return true;
   });
   check(!updated);
-  check(drained && !core.content.resolve(core.context.files, L"session.dnh", {}, ticket));
+  check(drained && !core.content.resolve(core.context.files, "session.dnh", {}, ticket));
   for (unsigned i = 1; i <= static_cast<unsigned>(session::Step::system); ++i) start(i);
   start(0);
   start(0);

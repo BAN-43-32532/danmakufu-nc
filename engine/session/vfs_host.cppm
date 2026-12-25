@@ -15,8 +15,8 @@ struct FileIdentity {
 };
 
 struct IncludeBatch {
-  std::map<std::wstring, FileIdentity> archives;
-  [[nodiscard]] auto                   inspect(std::wstring const& path, bool archived) -> FileIdentity;
+  std::map<std::string, FileIdentity> archives;
+  [[nodiscard]] auto                   inspect(std::string const& path, bool archived) -> FileIdentity;
 };
 
 class ResourceReader {
@@ -45,7 +45,7 @@ class ResourceReader {
 
   [[nodiscard]] auto compressed() const noexcept -> bool { return entry_.compressed; }
 
-  [[nodiscard]] auto backing() const -> std::wstring { return io::native_path(entry_.path); }
+  [[nodiscard]] auto backing() const -> std::string { return entry_.path; }
 
   [[nodiscard]] auto ticket() const noexcept -> std::uint64_t { return ticket_; }
 };
@@ -76,14 +76,14 @@ class VfsHost {
   content::Catalog                                     local_;
   content::Catalog*                                    catalog_{&local_};
   std::atomic<std::uint64_t>                           epoch_{};
-  std::wstring                                         root_;
+  std::string                                         root_;
 
   struct Mounts {
     vfs::FileSystem&  files;
     content::Catalog& catalog;
   };
 
-  [[nodiscard]] auto resolve(Mounts target, std::wstring const& path) const -> result<ResourceReader>;
+  [[nodiscard]] auto resolve(Mounts target, std::string const& path) const -> result<ResourceReader>;
 
   [[nodiscard]] auto mounts() const -> Mounts {
     std::scoped_lock lock(gate_);
@@ -91,7 +91,7 @@ class VfsHost {
   }
 
  public:
-  explicit VfsHost(std::wstring root = {}): root_(std::move(root)) {}
+  explicit VfsHost(std::string root = {}): root_(std::move(root)) {}
 
   void bind(jobs::JobSystem& jobs, vfs::FileSystem& files, content::Catalog* catalog);
 
@@ -101,17 +101,17 @@ class VfsHost {
 
   [[nodiscard]] bool narrow_archives_only() const { return mounts().files.narrow_archives_only(); }
 
-  [[nodiscard]] auto mounted(std::wstring_view path) const -> bool { return mounts().files.is_mounted(io::utf8_path(path)); }
+  [[nodiscard]] auto mounted(std::string_view path) const -> bool { return mounts().files.is_mounted(path); }
 
-  [[nodiscard]] auto mount(std::wstring const& path, std::wstring& conflict, std::uint64_t* confirmed = nullptr)
+  [[nodiscard]] auto mount(std::string const& path, std::string& conflict, std::uint64_t* confirmed = nullptr)
     -> result<bool>;
-  void               unmount(std::wstring const& path);
+  void               unmount(std::string const& path);
   void               clear();
-  [[nodiscard]] auto resolve(std::wstring const& path) const -> result<ResourceReader>;
-  [[nodiscard]] auto open(std::wstring const& path) const -> result<ByteSource>;
-  [[nodiscard]] auto cached(std::wstring const& path, unsigned length, IncludeBatch& batch) const
+  [[nodiscard]] auto resolve(std::string const& path) const -> result<ResourceReader>;
+  [[nodiscard]] auto open(std::string const& path) const -> result<ByteSource>;
+  [[nodiscard]] auto cached(std::string const& path, unsigned length, IncludeBatch& batch) const
     -> std::optional<std::uint64_t>;
-  [[nodiscard]] auto include(std::wstring const& path, ReadMode mode, IncludeBatch& batch) const -> result<IncludeFile>;
+  [[nodiscard]] auto include(std::string const& path, ReadMode mode, IncludeBatch& batch) const -> result<IncludeFile>;
   void               subscribe(void const* key);
   void               unsubscribe(void const* key);
   [[nodiscard]] auto post(void const* key, Callback<void()> const& action) -> bool;

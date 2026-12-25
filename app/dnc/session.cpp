@@ -1,5 +1,6 @@
 module dnc.app;
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.platform.desktop;
 import dnc.app.diagnostic;
 import dnc.engine.stg.game;
@@ -262,10 +263,10 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   };
   snapshot.window = wc;
 
-  if (disk_cache) snapshot.scripts = engine::io::native_path(root) + engine::io::script_cache;
+  if (disk_cache) snapshot.scripts = root + engine::io::utf8_path(engine::io::script_cache);
   if (auto dir = telemetry::environment("DNC_SHADER_CACHE"); !dir.empty()) {
-    if (dir != "off") snapshot.shaders = engine::io::native_path(dir);
-  } else if (!headless) snapshot.shaders = engine::io::native_path(root) + engine::io::shader_cache;
+    if (dir != "off") snapshot.shaders = dir;
+  } else if (!headless) snapshot.shaders = root + engine::io::utf8_path(engine::io::shader_cache);
   snapshot.backend       = std::move(request);
   snapshot.sprite_filter = engine::presentation::make_sprite_filter(options);
   snapshot.present       = engine::presentation::make_present_config(options);

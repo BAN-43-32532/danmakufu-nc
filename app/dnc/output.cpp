@@ -148,7 +148,7 @@ bool Application::capture(
 ) {
   std::string summary;
   auto        ok = graphics.capture_frame(
-    {handle, engine::io::native_path(path), rect, report ? &summary : nullptr}, [](rt::GraphicsHost::CapturePhase phase, auto action) {
+    {.handle = handle, .path = path, .rect = rect, .report = report ? &summary : nullptr}, [](rt::GraphicsHost::CapturePhase phase, auto action) {
     telemetry::Part part(
       phase == rt::GraphicsHost::CapturePhase::read ? telemetry::Profile::readback : telemetry::Profile::write_bmp
     );

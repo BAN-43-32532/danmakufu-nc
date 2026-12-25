@@ -3,6 +3,7 @@ module;
 #include <windows.h>
 module dnc.engine.core.config;
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.platform;
 import dnc.engine.core.type;
 import dnc.engine.core.utility;
@@ -116,9 +117,9 @@ struct FileTime {
   std::optional<std::uint64_t> modified;
 };
 
-auto query_mtime(std::wstring const& path) -> FileTime {
+auto query_mtime(std::string_view path) -> FileTime {
   WIN32_FILE_ATTRIBUTE_DATA data{};
-  auto const                physical = io::extended_path(path);
+  auto const                physical = io::extended_path(io::native_path(path));
   if (!GetFileAttributesExW(physical.c_str(), GetFileExInfoStandard, &data))
     return {GetLastError() != ERROR_FILE_NOT_FOUND, {}};
   auto const time = data.ftLastWriteTime;
@@ -196,14 +197,14 @@ void apply_graphics_fields(RecordBuffer& record, Options& graphics) {
 }  // namespace
 
 bool Configuration::load_config_file() {
-  auto const root = io::native_path(root_);
+  auto const& root = root_;
   mode_screen_     = 1;
   size_window_ = fps_type_ = pad_index_ = 0;
   b_log_window_                         = false;
   b_log_file_                           = true;
   b_mouse_visible_            = true;
   keys_                       = input::defaults;
-  auto const main = root + L"dnc_config.dat", native = root + L"config.dat";
+  auto const main = root + "dnc_config.dat", native = root + "config.dat";
   graphics = defaults();
   persisted_.clear_contents();
   invalid_config_    = false;
@@ -262,14 +263,14 @@ bool Configuration::save(Save mode) {
       return false;
   }
   if (!valid_config(data)) return false;
-  auto save = [&](std::wstring const& name, RecordBuffer const& value) {
-    return value.write_to_file(io::native_path(root_) + name, record::header, true, RecordBuffer::Verify(valid_config));
+  auto save = [&](std::string const& name, RecordBuffer const& value) {
+    return value.write_to_file(root_ + name, record::header, true, RecordBuffer::Verify(valid_config));
   };
   if (mode == Save::legacy_and_custom) {
     RecordBuffer native;
-    if (!write_native_fields(native, *this, keys_) || !save(L"config.dat", native)) return false;
+    if (!write_native_fields(native, *this, keys_) || !save("config.dat", native)) return false;
   }
-  if (!save(L"dnc_config.dat", data)) return false;
+  if (!save("dnc_config.dat", data)) return false;
   persisted_      = std::move(data);
   invalid_config_ = false;
   return true;

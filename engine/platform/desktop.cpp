@@ -6,6 +6,7 @@ module;
 #include <mmsystem.h>
 module dnc.engine.platform.desktop;
 import std;
+import dnc.engine.platform.order;
 import dnc.vendor.sdl;
 import dnc.engine.platform;
 import dnc.engine.core.directory;
@@ -87,8 +88,7 @@ auto cursor(SDL_Window* window) noexcept -> engine::math::Vec2 {
 }
 
 auto path_less(std::string_view left, std::string_view right) -> bool {
-  auto const a = engine::io::native_path(left), b = engine::io::native_path(right);
-  return CompareStringW(LOCALE_SYSTEM_DEFAULT, NORM_IGNORECASE, a.c_str(), -1, b.c_str(), -1) == CSTR_LESS_THAN;
+  return path_before(left, right);
 }
 
 auto RemoveFont::operator()(void* handle) const noexcept -> void { RemoveFontMemResourceEx(handle); }
@@ -99,7 +99,9 @@ auto install_font(std::span<std::byte> bytes) noexcept -> Font {
 }
 
 auto units(std::string_view input) -> int {
-  auto const text = engine::text::from_utf8(input).value_or(L"");
+  auto const decoded = engine::text::from_utf8(input);
+  if (!decoded) return 0;
+  auto const& text = *decoded;
   if (text.empty() || text.size() > INT_MAX / 2) return 0;
   std::vector<WORD> flags(text.size());
   if (!GetStringTypeExW(0, CT_CTYPE3, text.data(), static_cast<int>(text.size()), flags.data())) return 0;

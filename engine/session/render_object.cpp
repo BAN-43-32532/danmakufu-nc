@@ -1,5 +1,7 @@
 module dnc.engine.session.render_session;
 import std;
+import dnc.engine.core.directory;
+import dnc.engine.core.type;
 import dnc.engine.core.math;
 import dnc.engine.asset.mesh;
 
@@ -135,14 +137,14 @@ std::optional<math::Vec3> crossing(Ray line, Triangle const& vertices) noexcept 
   return hit;
 }
 
-std::optional<MeshObjects> metasequoia(std::span<std::byte const> bytes, std::wstring_view directory) {
+std::optional<MeshObjects> metasequoia(std::span<std::byte const> bytes, std::string_view directory) {
   auto model = mesh::parse_mqo(bytes);
   if (!model) return {};
   MeshObjects result;
   for (auto& src: model->materials) {
     auto& dst = result.materials.emplace_back();
-    dst.name  = std::move(src.name);
-    if (!src.texture.empty()) dst.path = std::wstring(directory) + src.texture;
+    dst.name  = io::utf8_path(src.name);
+    if (!src.texture.empty()) dst.path = std::string(directory) + io::utf8_path(src.texture);
     dst.material = std::bit_cast<Material>(src.surface);
   }
   for (auto const& batch: model->batches) {

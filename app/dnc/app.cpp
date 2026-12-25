@@ -1,5 +1,6 @@
 module dnc.app;
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.platform.desktop;
 import dnc.app.diagnostic;
 import dnc.engine.stg.game;
@@ -57,8 +58,8 @@ bool Journal::dialog(std::string const& msg) {
       == engine::platform::DialogAction::closed;
 }
 
-bool mount(rt::VfsHost& files, std::wstring const& path, std::uint64_t* confirmed) {
-  std::wstring conflict;
+bool mount(rt::VfsHost& files, std::string const& path, std::uint64_t* confirmed) {
+  std::string conflict;
   auto         mounted = files.mount(path, conflict, confirmed);
   if (mounted) return true;
   if (conflict.empty()) {
@@ -74,11 +75,11 @@ bool mount(rt::VfsHost& files, std::wstring const& path, std::uint64_t* confirme
     case engine::error::write_failed        : reason = "write_failed"; break;
     case engine::error::seek_failed         : reason = "seek_failed"; break;
     }
-    warn("Archive mount failed [" + PathProperty::reduce_module_directory(engine::io::utf8_path(path)) + "] " + reason);
+    warn("Archive mount failed [" + PathProperty::reduce_module_directory(path) + "] " + reason);
     return false;
   }
   auto log =
-    std::format("archive file entry already exists[{}]", PathProperty::reduce_module_directory(engine::io::utf8_path(conflict)));
+    std::format("archive file entry already exists[{}]", PathProperty::reduce_module_directory(conflict));
   warn(log);
   return false;
 }
@@ -125,11 +126,11 @@ bool Application::start(SDL_Window* window) {
   if (!headless) graphics.overlay = &core.overlay;
   if (!headless || warp)
     graphics.warmup.configure(
-      core.context.jobs, core.content, core.context.files, PathProperty::get_module_directory()
+      core.context.jobs, core.content, core.context.files, PathProperty::module_directory()
     );
   graphics.request                   = backend_request;
   graphics.dpi                       = initial_dpi;
-  graphics.shader_cache.directory    = engine::io::utf8_path(core.config.shaders);
+  graphics.shader_cache.directory    = core.config.shaders;
   graphics.device.shader_cache       = [cache = graphics.shader_cache](std::span<std::byte const> bytes) {
     return cache.translate_dxbc(bytes);
   };
@@ -159,7 +160,7 @@ bool Application::start(SDL_Window* window) {
   if (!claim(core, Step::textures)) return false;
   files.subscribe(&textures);
   for (int i = -1; i < 3; ++i) {
-    auto name = engine::io::utf8_path(i < 0 ? game::Services::TARGET_TRANSITION : api.get_reserved_render_target_name(i));
+    auto name = i < 0 ? game::Services::TARGET_TRANSITION : api.get_reserved_render_target_name(i);
     auto         tex  = image(name, engine::dx::ImageRequest::target);
     if (!tex) return false;
     textures.add(name, tex);
@@ -226,10 +227,10 @@ void Application::connect() {
     }
   });
 
-  api.info.emplace([](auto const& message) { journal.write(engine::text::to_utf8(message).value_or("")); });
-  api.failure.emplace([](auto const& message) { journal.report(engine::text::to_utf8(message).value_or("")); });
-  api.error.emplace([] { return engine::io::native_path(journal.take()); });
-  if (main_window) api.dialog.emplace([](auto const& message) { journal.dialog(engine::text::to_utf8(message).value_or("")); });
+  api.info.emplace([](auto const& message) { journal.write(message); });
+  api.failure.emplace([](auto const& message) { journal.report(message); });
+  api.error.emplace([] { return journal.take(); });
+  if (main_window) api.dialog.emplace([](auto const& message) { journal.dialog(message); });
   api.action.emplace([this](game::Action op) {
     using enum game::Action;
     switch (op) {
@@ -273,7 +274,15 @@ void Application::connect() {
     if (add) clocks.add(slow);
     else clocks.remove([&](auto& s) { return s.lock() == slow; });
   });
-  api.list.emplace([](auto const& path) { return game::File::get_file_path_list(path); });
+  api.list.emplace([](std::string const& path) {
+    std::vector<std::string> names;
+    if (auto entries = engine::io::list_directory(path)) {
+      auto const prefix = path.empty() || path.ends_with('/') || path.ends_with('\\') ? path : path + "/";
+      for (auto const& entry: *entries)
+        if (entry.is_regular_file) names.push_back(prefix + entry.name);
+    }
+    return names;
+  });
   connect_assets();
 }
 

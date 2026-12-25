@@ -29,7 +29,6 @@ engine/simd/simd.cppm|std::memcpy(lanes.data(), src, sizeof lanes);
 engine/simd/simd.cppm|std::memcpy(dst, lanes.data(), sizeof lanes);
 engine/stg/replay.cpp|std::memcpy(&value, rest.data(), sizeof(value));
 engine/stg/replay.cpp|std::memcpy(&value, data->data(), sizeof(T));
-engine/stg/replay.cpp|if (!data->empty()) std::memcpy(value.data(), data->data(), data->size());
 engine/stg/replay.cpp|if (count) std::memcpy(target.data(), data->data(), data->size());
 '@ -split '\r?\n' | ForEach-Object { $legacy.Add($_) }
 $count = $legacy.Count

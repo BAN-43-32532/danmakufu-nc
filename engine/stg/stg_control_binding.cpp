@@ -1,5 +1,8 @@
 module dnc.engine.stg.game;
 import std;
+import dnc.engine.core.directory;
+import dnc.engine.asset.unicode;
+import dnc.engine.core.type;
 
 namespace engine::stg::game {
 using script::common_key;
@@ -37,12 +40,12 @@ auto bounded_increment(CounterUpdate update) noexcept -> std::int64_t {
   return delta;
 }
 
-auto StgControlScript::Func_SaveCommonDataAreaA1(std::wstring const& area) -> bool {
+auto StgControlScript::Func_SaveCommonDataAreaA1(std::string const& area) -> bool {
   if (!system_controller_) return {};
   std::shared_ptr<StgSystemInformation> info_system = system_controller_->get_system_information();
   if (info_system == nullptr) return {};
 
-  std::string              s_area              = common_key(area);
+  std::string              s_area              = common_key(script::to_script_text(area));
   ScriptCommonDataManager* common_data_manager = get_common_data_manager();
   if (common_data_manager == nullptr) return {};
   std::shared_ptr<ScriptCommonData> shared_area = common_data_manager->get_data(s_area);
@@ -50,9 +53,9 @@ auto StgControlScript::Func_SaveCommonDataAreaA1(std::wstring const& area) -> bo
 
   auto const main_info = info_system->get_main_script_information();
   if (main_info == nullptr) return {};
-  std::wstring path_main = main_info->get_script_path();
-  std::wstring path_save = EPathProperty::get_common_data_path(path_main, area);
-  std::wstring dir_save  = PathProperty::get_file_directory(path_save);
+  std::string path_main = main_info->get_script_path();
+  std::string path_save = EPathProperty::get_common_data_path(path_main, area);
+  std::string dir_save  = PathProperty::get_file_directory(path_save);
 
   File f_dir(dir_save);
   if (!stg_directory(f_dir)) return false;
@@ -64,19 +67,19 @@ auto StgControlScript::Func_SaveCommonDataAreaA1(std::wstring const& area) -> bo
   return res;
 }
 
-auto StgControlScript::Func_LoadCommonDataAreaA1(std::wstring const& area) -> bool {
+auto StgControlScript::Func_LoadCommonDataAreaA1(std::string const& area) -> bool {
   if (!system_controller_) return {};
   std::shared_ptr<StgSystemInformation> info_system = system_controller_->get_system_information();
   if (info_system == nullptr) return {};
 
-  std::string              s_area              = common_key(area);
+  std::string              s_area              = common_key(script::to_script_text(area));
   ScriptCommonDataManager* common_data_manager = get_common_data_manager();
   if (common_data_manager == nullptr) return {};
 
   auto const main_info = info_system->get_main_script_information();
   if (main_info == nullptr) return {};
-  std::wstring path_main = main_info->get_script_path();
-  std::wstring path_save = EPathProperty::get_common_data_path(path_main, area);
+  std::string path_main = main_info->get_script_path();
+  std::string path_save = EPathProperty::get_common_data_path(path_main, area);
   RecordBuffer record;
   bool         res = record.read_from_file(path_save);
   if (!res) return false;
@@ -93,13 +96,13 @@ auto StgControlScript::Func_SaveCommonDataAreaA2(SaveCommonDataAreaA2Args const&
   auto& [area_name, path_save] = params;
   if (!system_controller_) return {};
 
-  std::string              area                = common_key(area_name);
+  std::string              area                = common_key(script::to_script_text(area_name));
   ScriptCommonDataManager* common_data_manager = get_common_data_manager();
   if (common_data_manager == nullptr) return {};
   std::shared_ptr<ScriptCommonData> shared_area = common_data_manager->get_data(area);
   if (shared_area == nullptr) return false;
 
-  std::wstring dir_save = PathProperty::get_file_directory(path_save);
+  std::string dir_save = PathProperty::get_file_directory(path_save);
 
   File f_dir(dir_save);
   if (!stg_directory(f_dir)) return false;
@@ -115,7 +118,7 @@ auto StgControlScript::Func_LoadCommonDataAreaA2(LoadCommonDataAreaA2Args const&
   auto& [area_name, path_save] = params;
   if (!system_controller_) return {};
 
-  std::string              area                = common_key(area_name);
+  std::string              area                = common_key(script::to_script_text(area_name));
   ScriptCommonDataManager* common_data_manager = get_common_data_manager();
   if (common_data_manager == nullptr) return {};
 
@@ -231,7 +234,7 @@ auto StgControlScript::Func_AddArchiveFile(ScriptValue const& path) -> bool {
   auto* files = stg_files(*this);
   auto  epoch = files->mount_epoch();
   if (archive_epoch_ == epoch && archive_key_.shares(path)) return true;
-  auto raw = path.as_string();
+  auto raw = io::utf8_path(path.as_string());
   if (!files->is_archive_mounted(raw) && !files->add_archive_file(raw, &epoch)) return false;
   archive_key_   = path;
   archive_epoch_ = epoch;
@@ -340,11 +343,11 @@ auto StgControlScript::Func_GetStgFrameHeight() -> double {
   return res;
 }
 
-auto StgControlScript::Func_GetMainPackageScriptPath() -> std::wstring {
+auto StgControlScript::Func_GetMainPackageScriptPath() -> std::string {
   if (!system_controller_) return {};
   StgPackageController* package_controller = system_controller_->get_package_controller();
 
-  std::wstring path;
+  std::string path;
   if (package_controller != nullptr) {
     auto const package_info = package_controller->get_package_information();
     if (package_info == nullptr) return {};
@@ -356,16 +359,16 @@ auto StgControlScript::Func_GetMainPackageScriptPath() -> std::wstring {
   return path;
 }
 
-auto StgControlScript::Func_GetScriptPathList(GetScriptPathListArgs params) -> std::vector<std::wstring> {
+auto StgControlScript::Func_GetScriptPathList(GetScriptPathListArgs params) -> std::vector<std::string> {
   auto& [dir, type_script] = params;
-  std::vector<std::wstring> list_res;
+  std::vector<std::string> list_res;
   dir = PathProperty::get_file_directory(dir);
 
-  std::vector<std::wstring> list_file = File::get_file_path_list(dir);
+  std::vector<std::string> list_file = File::get_file_path_list(dir);
   for (int i_file = 0; std::cmp_less(i_file, list_file.size()); i_file++) {
-    std::wstring path = list_file[i_file];
+    std::string path = list_file[i_file];
 
-    std::wstring ext = PathProperty::get_file_extension(path);
+    std::string ext = PathProperty::get_file_extension(path);
     if (ScriptInformation::is_exclude_extension(ext)) continue;
 
     path = PathProperty::get_unique(path);
@@ -390,19 +393,19 @@ auto StgControlScript::Func_GetScriptInfoA1(GetScriptInfoA1Args const& params) -
     map_script_info_[path] = info_script;
   }
   if (info_script == nullptr) {
-    report_script_error(ErrorUtility::get_file_not_found_error_message(path));
+    report_script_error(script::to_script_text(ErrorUtility::get_file_not_found_error_message(path)));
     return {};
   }
 
   ScriptValue res;
   switch (type) {
   case INFO_SCRIPT_TYPE       : res = create_real_value(info_script->type_code()); break;
-  case INFO_SCRIPT_PATH       : res = create_string_value(info_script->get_script_path()); break;
-  case INFO_SCRIPT_ID         : res = create_string_value(info_script->id_value()); break;
-  case INFO_SCRIPT_TITLE      : res = create_string_value(info_script->get_title()); break;
-  case INFO_SCRIPT_TEXT       : res = create_string_value(info_script->get_text()); break;
-  case INFO_SCRIPT_IMAGE      : res = create_string_value(info_script->get_image_path()); break;
-  case INFO_SCRIPT_REPLAY_NAME: res = create_string_value(info_script->get_replay_name()); break;
+  case INFO_SCRIPT_PATH       : res = create_string_value(script::to_script_text(info_script->get_script_path())); break;
+  case INFO_SCRIPT_ID         : res = create_string_value(script::to_script_text(info_script->id_value())); break;
+  case INFO_SCRIPT_TITLE      : res = create_string_value(script::to_script_text(info_script->get_title())); break;
+  case INFO_SCRIPT_TEXT       : res = create_string_value(script::to_script_text(info_script->get_text())); break;
+  case INFO_SCRIPT_IMAGE      : res = create_string_value(script::to_script_text(info_script->get_image_path())); break;
+  case INFO_SCRIPT_REPLAY_NAME: res = create_string_value(script::to_script_text(info_script->get_replay_name())); break;
   default                     : break;
   }
 
@@ -429,10 +432,10 @@ auto StgControlScript::Func_SetInvalidRenderPriorityA1(SetInvalidRenderPriorityA
   info_system->set_invalid_render_priority(pri_min, pri_max);
 }
 
-auto StgControlScript::Func_GetReservedRenderTargetName(int index) -> std::wstring {
+auto StgControlScript::Func_GetReservedRenderTargetName(int index) -> std::string {
   if (!stg_textures()) return {};
   ETextureManager* texture_manager = stg_textures();
-  std::wstring     name            = texture_manager->get_reserved_render_target_name(index);
+  std::string     name            = texture_manager->get_reserved_render_target_name(index);
 
   return name;
 }
@@ -498,7 +501,7 @@ auto StgControlScript::Func_RenderToTextureB1(RenderToTextureB1Args const& param
   graphics->set_render_target(nullptr);
 }
 
-auto StgControlScript::Func_SaveSnapShotA1(std::wstring const& path) -> void {
+auto StgControlScript::Func_SaveSnapShotA1(std::string const& path) -> void {
   if (!system_controller_) return;
   if (!ports_.services.graphics || !ports_.graphics) return;
   if (!stg_textures()) return;
@@ -517,7 +520,7 @@ auto StgControlScript::Func_SaveSnapShotA1(std::wstring const& path) -> void {
   graphics->end_scene();
   graphics->set_render_target(nullptr);
 
-  std::wstring dir = PathProperty::get_file_directory(path);
+  std::string dir = PathProperty::get_file_directory(path);
   File         f_dir(dir);
   if (!stg_directory(f_dir)) return;
 
@@ -545,7 +548,7 @@ auto StgControlScript::Func_SaveSnapShotA2(SaveSnapShotA2Args const& params) -> 
   graphics->end_scene();
   graphics->set_render_target(nullptr);
 
-  std::wstring dir = PathProperty::get_file_directory(path);
+  std::string dir = PathProperty::get_file_directory(path);
   File         f_dir(dir);
   if (!stg_directory(f_dir)) return;
 
@@ -553,43 +556,43 @@ auto StgControlScript::Func_SaveSnapShotA2(SaveSnapShotA2Args const& params) -> 
   ports_.graphics->save_surface(texture.get(), path, &rect);
 }
 
-auto StgControlScript::Func_GetPlayerID() -> std::wstring {
+auto StgControlScript::Func_GetPlayerID() -> std::string {
   if (!system_controller_) return {};
   StgStageController* stage_controller = system_controller_->get_stage_controller();
-  if (stage_controller == nullptr) return std::wstring();
+  if (stage_controller == nullptr) return std::string();
 
   auto const stage_info = stage_controller->get_stage_information();
   if (stage_info == nullptr) return {};
   auto const player_info = stage_info->get_player_script_information();
   if (player_info == nullptr) return {};
-  std::wstring id = player_info->id_value();
+  std::string id = player_info->id_value();
   return id;
 }
 
-auto StgControlScript::Func_GetPlayerReplayName() -> std::wstring {
+auto StgControlScript::Func_GetPlayerReplayName() -> std::string {
   if (!system_controller_) return {};
   StgStageController* stage_controller = system_controller_->get_stage_controller();
-  if (stage_controller == nullptr) return std::wstring();
+  if (stage_controller == nullptr) return std::string();
 
   auto const stage_info = stage_controller->get_stage_information();
   if (stage_info == nullptr) return {};
   auto const player_info = stage_info->get_player_script_information();
   if (player_info == nullptr) return {};
-  std::wstring replay_label = player_info->get_replay_name();
+  std::string replay_label = player_info->get_replay_name();
   return replay_label;
 }
 
-auto StgControlScript::Func_SetPauseScriptPath(std::wstring path) -> void {
+auto StgControlScript::Func_SetPauseScriptPath(std::string path) -> void {
   if (!system_controller_) return;
   if (auto const& info = system_controller_->get_system_information()) info->set_pause_script_path(std::move(path));
 }
 
-auto StgControlScript::Func_SetEndSceneScriptPath(std::wstring path) -> void {
+auto StgControlScript::Func_SetEndSceneScriptPath(std::string path) -> void {
   if (!system_controller_) return;
   if (auto const& info = system_controller_->get_system_information()) info->set_end_scene_script_path(std::move(path));
 }
 
-auto StgControlScript::Func_SetReplaySaveSceneScriptPath(std::wstring path) -> void {
+auto StgControlScript::Func_SetReplaySaveSceneScriptPath(std::string path) -> void {
   if (!system_controller_) return;
   if (auto const& info = system_controller_->get_system_information())
     info->set_replay_save_scene_script_path(std::move(path));
@@ -619,7 +622,7 @@ auto StgControlScript::Func_GetFreePlayerScriptInfo(GetFreePlayerScriptInfoArgs 
   auto const& list_free_player = info_control_script->get_free_player_list();
 
   if (index < 0 || std::cmp_greater_equal(index, list_free_player.size())) {
-    report_script_error(ErrorUtility::error_message_text(ErrorUtility::ERROR_OUTOFRANGE_INDEX));
+    report_script_error(script::to_script_text(ErrorUtility::error_message_text(ErrorUtility::ERROR_OUTOFRANGE_INDEX)));
     return {};
   }
 
@@ -627,12 +630,12 @@ auto StgControlScript::Func_GetFreePlayerScriptInfo(GetFreePlayerScriptInfoArgs 
   if (info_player == nullptr) return {};
   ScriptValue res;
   switch (type) {
-  case INFO_SCRIPT_PATH       : res = create_string_value(info_player->get_script_path()); break;
-  case INFO_SCRIPT_ID         : res = create_string_value(info_player->id_value()); break;
-  case INFO_SCRIPT_TITLE      : res = create_string_value(info_player->get_title()); break;
-  case INFO_SCRIPT_TEXT       : res = create_string_value(info_player->get_text()); break;
-  case INFO_SCRIPT_IMAGE      : res = create_string_value(info_player->get_image_path()); break;
-  case INFO_SCRIPT_REPLAY_NAME: res = create_string_value(info_player->get_replay_name()); break;
+  case INFO_SCRIPT_PATH       : res = create_string_value(script::to_script_text(info_player->get_script_path())); break;
+  case INFO_SCRIPT_ID         : res = create_string_value(script::to_script_text(info_player->id_value())); break;
+  case INFO_SCRIPT_TITLE      : res = create_string_value(script::to_script_text(info_player->get_title())); break;
+  case INFO_SCRIPT_TEXT       : res = create_string_value(script::to_script_text(info_player->get_text())); break;
+  case INFO_SCRIPT_IMAGE      : res = create_string_value(script::to_script_text(info_player->get_image_path())); break;
+  case INFO_SCRIPT_REPLAY_NAME: res = create_string_value(script::to_script_text(info_player->get_replay_name())); break;
   default                     : break;
   }
   return res;
@@ -647,7 +650,7 @@ auto StgControlScript::Func_LoadReplayList() -> void {
 
   auto const main_info = info_system->get_main_script_information();
   if (main_info == nullptr) return;
-  std::wstring path_main_script = main_info->get_script_path();
+  std::string path_main_script = main_info->get_script_path();
   info_control_script->load_replay_information(path_main_script);
 }
 
@@ -689,18 +692,18 @@ auto StgControlScript::Func_GetReplayInfo(GetReplayInfoArgs params) -> ScriptVal
   else replay_info = replay_info_manager->get_information(index);
 
   if (replay_info == nullptr) {
-    report_script_error(ErrorUtility::error_message_text(ErrorUtility::ERROR_OUTOFRANGE_INDEX));
+    report_script_error(script::to_script_text(ErrorUtility::error_message_text(ErrorUtility::ERROR_OUTOFRANGE_INDEX)));
     return {};
   }
 
   ScriptValue res;
   switch (type) {
-  case REPLAY_FILE_PATH       : res = create_string_value(replay_info->get_path()); break;
-  case REPLAY_DATE_TIME       : res = create_string_value(replay_info->get_date_as_string()); break;
-  case REPLAY_USER_NAME       : res = create_string_value(stg_username(*replay_info)); break;
+  case REPLAY_FILE_PATH       : res = create_string_value(script::to_script_text(replay_info->get_path())); break;
+  case REPLAY_DATE_TIME       : res = create_string_value(script::to_script_text(replay_info->get_date_as_string())); break;
+  case REPLAY_USER_NAME       : res = create_string_value(script::to_script_text(stg_username(*replay_info))); break;
   case REPLAY_TOTAL_SCORE     : res = create_real_value(static_cast<double>(replay_info->get_total_score())); break;
   case REPLAY_FPS_AVERAGE     : res = create_real_value(replay_info->get_average_fps()); break;
-  case REPLAY_PLAYER_NAME     : res = create_string_value(replay_info->get_player_script_replay_name()); break;
+  case REPLAY_PLAYER_NAME     : res = create_string_value(script::to_script_text(replay_info->get_player_script_replay_name())); break;
   case REPLAY_STAGE_INDEX_LIST: {
     std::vector<int>    list_stage_i = replay_info->get_stage_index_list();
     std::vector<double> list_stage_d;
@@ -737,7 +740,7 @@ auto StgControlScript::Func_GetReplayInfo(GetReplayInfoArgs params) -> ScriptVal
     res = create_real_array_value(list_score_d);
     break;
   }
-  case REPLAY_COMMENT: res = create_string_value(replay_info->get_comment()); break;
+  case REPLAY_COMMENT: res = create_string_value(script::to_script_text(replay_info->get_comment())); break;
   default            : break;
   }
   return res;
@@ -754,7 +757,7 @@ auto StgControlScript::Func_SetReplayInfo(SetReplayInfoArgs params) -> void {
   if (replay_info == nullptr) return report_script_error(L"save target replay not found");
 
   switch (type) {
-  case REPLAY_COMMENT: replay_info->set_comment(data.as_string()); break;
+  case REPLAY_COMMENT: replay_info->set_comment(text::to_utf8(data.as_string()).value_or("")); break;
   default            : break;
   }
 }
@@ -769,14 +772,14 @@ auto StgControlScript::Func_GetReplayUserData(GetReplayUserDataArgs const& param
   std::shared_ptr<StgSystemInformation> info_system = system_controller_->get_system_information();
   if (info_system == nullptr) return {};
 
-  std::string key = common_key(field);
+  std::string key = common_key(script::to_script_text(field));
 
   std::shared_ptr<ReplayInformation> replay_info;
   if (index == ReplayInformation::INDEX_ACTIVE) replay_info = info_system->get_active_replay_information();
   else replay_info = replay_info_manager->get_information(index);
 
   if (replay_info == nullptr) {
-    report_script_error(ErrorUtility::error_message_text(ErrorUtility::ERROR_OUTOFRANGE_INDEX));
+    report_script_error(script::to_script_text(ErrorUtility::error_message_text(ErrorUtility::ERROR_OUTOFRANGE_INDEX)));
     return {};
   }
 
@@ -794,7 +797,7 @@ auto StgControlScript::Func_SetReplayUserData(SetReplayUserDataArgs const& param
   std::shared_ptr<ReplayInformation> replay_info = info_system->get_active_replay_information();
   if (replay_info == nullptr) return report_script_error(L"save target replay not found");
 
-  std::string key = common_key(key_arg);
+  std::string key = common_key(script::to_script_text(key_arg));
   auto const& val = data;
   replay_info->set_user_data(key, val);
 }
@@ -809,14 +812,14 @@ auto StgControlScript::Func_IsReplayUserDataExists(IsReplayUserDataExistsArgs co
   std::shared_ptr<StgSystemInformation> info_system = system_controller_->get_system_information();
   if (info_system == nullptr) return {};
 
-  std::string key = common_key(field);
+  std::string key = common_key(script::to_script_text(field));
 
   std::shared_ptr<ReplayInformation> replay_info;
   if (index == ReplayInformation::INDEX_ACTIVE) replay_info = info_system->get_active_replay_information();
   else replay_info = replay_info_manager->get_information(index);
 
   if (replay_info == nullptr) {
-    report_script_error(ErrorUtility::error_message_text(ErrorUtility::ERROR_OUTOFRANGE_INDEX));
+    report_script_error(script::to_script_text(ErrorUtility::error_message_text(ErrorUtility::ERROR_OUTOFRANGE_INDEX)));
     return {};
   }
 
@@ -848,10 +851,10 @@ auto StgControlScript::Func_SaveReplay(SaveReplayArgs const& params) -> bool {
   bool res = replay_info_active->save_to_file(info_main->get_script_path(), index);
   if (!res)
     ELogger::write_error(
-      L"SaveReplay failed: "
+      "SaveReplay failed: "
       + PathProperty::reduce_module_directory(info_main->get_script_path())
-      + L" slot "
-      + std::to_wstring(index)
+      + " slot "
+      + std::to_string(index)
     );
   return res;
 }

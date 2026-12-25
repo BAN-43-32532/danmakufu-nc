@@ -1,5 +1,6 @@
 module dnc.engine.stg.game;
 import std;
+import dnc.engine.core.type;
 
 namespace engine::stg::game {
 namespace { thread_local Services* bound{}; }  // namespace
@@ -17,32 +18,32 @@ Services& context() {
 
 ScriptManager::ScriptManager(): ScriptManagerCore(context().client) {}
 
-void fail(std::wstring const& message) {
+void fail(std::string const& message) {
   if (auto& service = context().failure; service) (*service)(message);
   else Logger::write_error(message);
 }
 
-void Logger::write_top(std::wstring const& message) {
+void Logger::write_top(std::string const& message) {
   if (auto& service = context().info; service) (*service)(message);
 }
 
-void Logger::write_error(std::wstring const& message) {
-  if (auto const& error = context().client.error) (*error)(message);
+void Logger::write_error(std::string const& message) {
+  if (auto const& error = context().client.error) (*error)(script::to_script_text(message));
 }
 
-std::vector<std::wstring> File::get_file_path_list(std::wstring const& directory) {
+std::vector<std::string> File::get_file_path_list(std::string const& directory) {
   if (auto& service = context().list; service) return (*service)(directory);
   return {};
 }
 
-bool Services::add_archive_file(std::wstring const& path, std::uint64_t* epoch) {
+bool Services::add_archive_file(std::string const& path, std::uint64_t* epoch) {
   if (mount) return (*mount)(path, epoch);
   if (!client.files) return false;
-  std::wstring conflict;
+  std::string conflict;
   return client.files->mount(path, conflict, epoch).has_value();
 }
 
-std::shared_ptr<FileReader> Services::get_file_reader(std::wstring const& path) {
+std::shared_ptr<FileReader> Services::get_file_reader(std::string const& path) {
   if (!client.files) return {};
   auto result = client.files->resolve(path);
   if (!result) return {};
@@ -85,7 +86,7 @@ StgPackageScriptManager::~StgPackageScriptManager() { group_.stop_loading(); }
 
 void StgPackageScriptManager::run_frame_step() {
   if (!is_error()) StgControlScriptManager::run_all();
-  if (is_error()) return system_controller_->get_system_information()->record_error(load_error());
+  if (is_error()) return system_controller_->get_system_information()->record_error(script::from_script_text(load_error()));
   object_manager_->work_object();
 }
 

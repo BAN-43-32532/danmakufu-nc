@@ -36,7 +36,7 @@ Application::layout(std::string const& text, engine::text::LayoutOptions const& 
     batch.sprites.append_range(ruby.batch.sprites | std::views::as_rvalue);
   };
   engine::platform::desktop::with_metrics(spec.font, [&](engine::text::Measure run, engine::platform::desktop::MeasureGlyph glyph) {
-    result.info = engine::text::layout_text(engine::text::from_utf8(text).value_or(L""), spec, run, legacy_units);
+    result.info = engine::text::layout_text(engine::text::from_utf8(text).value_or(std::wstring{}), spec, run, legacy_units);
     if (!result.info.diagnostic.empty()) journal.report(engine::text::to_utf8(result.info.diagnostic).value_or(""));
     result.batch = glyphs.build(graphics, result.info, spec, glyph, append_ruby);
   });
@@ -44,18 +44,18 @@ Application::layout(std::string const& text, engine::text::LayoutOptions const& 
 }
 
 rt::ImageBytes Application::read(std::string const& path, bool dimensions) {
-  auto f = files.resolve(engine::io::native_path(path));
-  if (!f || !f->open()) return std::unexpected(L"Cannot open file");
-  if (f->size() <= 0) return std::unexpected(L"Empty image");
+  auto f = files.resolve(path);
+  if (!f || !f->open()) return std::unexpected("Cannot open file");
+  if (f->size() <= 0) return std::unexpected("Empty image");
   auto                   n      = static_cast<std::size_t>(f->size());
   auto                   prefix = dimensions ? std::min<std::size_t>(33, n) : n;
   std::vector<std::byte> data(prefix);
-  if (f->read(data) != prefix) return std::unexpected(L"Short image read");
+  if (f->read(data) != prefix) return std::unexpected("Short image read");
   if (n == prefix) return data;
   auto info = engine::image::probe(data);
   if (info && info->format == engine::image::image_format::png) return data;
   data.resize(n);
-  if (f->read(std::span(data).subspan(prefix)) != n - prefix) return std::unexpected(L"Short image read");
+  if (f->read(std::span(data).subspan(prefix)) != n - prefix) return std::unexpected("Short image read");
   return data;
 }
 
@@ -63,9 +63,9 @@ bool Application::install(std::string const& name) {
   if (name.empty()) return false;
   auto path = PathProperty::get_unique(name);
   if (fonts.contains(path)) return true;
-  auto source = files.resolve(engine::io::native_path(path));
+  auto source = files.resolve(path);
   if (!source || !source->open() || source->size() <= 0 || source->size() > 128 * 1024 * 1024) {
-    warn(engine::text::to_utf8(game::ErrorUtility::get_file_not_found_error_message(engine::io::native_path(path))).value_or(""));
+    warn(game::ErrorUtility::get_file_not_found_error_message(path));
     return false;
   }
   std::vector<std::byte> bytes(static_cast<std::size_t>(source->size()));
@@ -99,7 +99,7 @@ rt::TextureRef Application::image(std::string const& path, Request request) {
     });
     auto name   = PathProperty::reduce_module_directory(data->name);
     if (!result) {
-      warn("TextureManager: Failed to load texture [" + name + "]\n\t" + engine::text::to_utf8(result.error()).value_or(""));
+      warn("TextureManager: Failed to load texture [" + name + "]\n\t" + std::string(result.error()));
       return false;
     }
     journal.write(
@@ -130,7 +130,7 @@ std::shared_ptr<engine::preload::GpuEffect> Application::shader(std::string cons
     }
     auto compiled = rt::compile_shader(
       graphics, &files,
-      {.key = engine::io::native_path(id), .label = engine::text::from_utf8(label).value_or(L""), .text = text}
+      {.key = id, .label = label, .text = text}
     );
     if (compiled)
       journal.write(
@@ -166,33 +166,33 @@ void Application::warm_shaders() {
 }
 
 void Application::connect_assets() {
-  api.units.emplace(legacy_units);
-  api.image.emplace([this](auto const& path, Request request) { return image(engine::io::utf8_path(path), request); });
+  api.units.emplace(engine::platform::desktop::units);
+  api.image.emplace([this](auto const& path, Request request) { return image(path, request); });
   api.sound.emplace([this](auto const& name, bool create) -> rt::Player {
     if (name.empty()) return {};
     auto path   = PathProperty::get_unique(name);
-    auto result = sounds->acquire(engine::io::utf8_path(path), create, [&] { return files.open(path); });
+    auto result = sounds->acquire(path, create, [&] { return files.open(path); });
     if (result) return *result;
-    if (result.error() == engine::error::read_failed) warn(engine::text::to_utf8(game::ErrorUtility::get_file_not_found_error_message(path)).value_or(""));
-    else journal.write("Audio decode failed: " + PathProperty::reduce_module_directory(engine::io::utf8_path(path)), Level::error);
+    if (result.error() == engine::error::read_failed) warn(game::ErrorUtility::get_file_not_found_error_message(path));
+    else journal.write("Audio decode failed: " + PathProperty::reduce_module_directory(path), Level::error);
     return {};
   });
   api.program.emplace([this](auto& dest, auto const& path) {
-    dest.effect = shader(engine::io::utf8_path(path));
+    dest.effect = shader(path);
     return bool(dest.effect);
   });
   api.model.emplace([this](auto& mesh, auto const& path) {
     auto id     = PathProperty::get_unique(path);
     auto parsed = meshes.acquire(id, [&]() -> rt::MeshResult {
-      auto data = read(engine::io::utf8_path(id));
+      auto data = read(id);
       if (!data) return std::unexpected(engine::mesh::ParseError{0, L"Cannot read mesh"});
       auto result = rt::parse_mesh(
         {*data, PathProperty::get_file_directory(id), mesh.skinned ? rt::MeshKind::skinned : rt::MeshKind::plain},
-        [this](auto const& name) { return image(engine::io::utf8_path(name), Request::file); }
+        [this](auto const& name) { return image(name, Request::file); }
       );
       if (result) {
         auto const kind = mesh.skinned ? "ElfreinaMesh" : "MetasequoiaMesh";
-        journal.write(std::format("{}: Mesh loaded. [{}]", kind, PathProperty::reduce_module_directory(engine::io::utf8_path(id))));
+        journal.write(std::format("{}: Mesh loaded. [{}]", kind, PathProperty::reduce_module_directory(id)));
       }
       return result;
     });
@@ -200,7 +200,7 @@ void Application::connect_assets() {
       journal.write(
         std::format(
           "DxMesh: Failed to load mesh [{}] {} [Line={}]",
-          PathProperty::reduce_module_directory(engine::io::utf8_path(id)),
+          PathProperty::reduce_module_directory(id),
           engine::text::to_utf8(parsed.error().message).value_or(""),
           parsed.error().line
         ),
@@ -221,14 +221,14 @@ void Application::connect_assets() {
     return true;
   });
   // UTF-8 batch 2: the script host still expects UTF-16 diagnostics.
-  api.last_error.emplace([this] { return engine::text::from_utf8(programs.last_error()).value_or(std::wstring{}); });
-  api.font.emplace([this](auto const& path) { return install(engine::io::utf8_path(path)); });
-  api.layout.emplace([this](auto const& text, auto const& spec) { return layout(engine::text::to_utf8(text).value_or(""), spec); });
+  api.last_error.emplace([this] { return programs.last_error(); });
+  api.font.emplace([this](auto const& path) { return install(path); });
+  api.layout.emplace([this](auto const& text, auto const& spec) { return layout(text, spec); });
   api.save.emplace([this](auto* img, auto const& path, auto const& area) {
     auto asset = img && img->data ? img->data->asset() : nullptr;
     if (asset && graphics.active()) {
       graphics.resolve(asset);
-      if (asset->target && capture(asset->rt, engine::io::utf8_path(path), gfx::Region{area.left, area.top, area.right, area.bottom})) return;
+      if (asset->target && capture(asset->rt, path, gfx::Region{area.left, area.top, area.right, area.bottom})) return;
     }
     journal.write("Cannot save snapshot", Level::error);
   });

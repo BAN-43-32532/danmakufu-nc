@@ -9,7 +9,7 @@ auto Queue::start(
   jobs::JobSystem&    jobs,
   content::Catalog&   catalog,
   vfs::FileSystem&    files,
-  std::wstring const& root
+  std::string const& root
 ) -> status {
   std::lock_guard control(control_);
   reset_locked();
@@ -83,13 +83,11 @@ auto Queue::warm_fonts(text::GlyphAtlas& atlas) -> status {
 }
 
 auto
-Queue::configure(jobs::JobSystem& jobs, content::Catalog& catalog, vfs::FileSystem& files, std::wstring const& root)
+Queue::configure(jobs::JobSystem& jobs, content::Catalog& catalog, vfs::FileSystem& files, std::string const& root)
   -> void {
   auto const* name = SDL_getenv("DNC_PRELOAD");
   if (!name) return;
-  auto file = text::from_utf8(name);
-  if (!file) return;
-  auto bytes = vfs::read_file_bytes(io::utf8_path(*file));
+  auto bytes = vfs::read_file_bytes(name);
   if (!bytes || bytes->empty()) return;
   PreloadManifest   manifest;
   std::string const content(std::from_range, *bytes | std::views::transform([](std::byte b) {
@@ -103,12 +101,12 @@ Queue::configure(jobs::JobSystem& jobs, content::Catalog& catalog, vfs::FileSyst
     if (line.ends_with('\r')) line.remove_suffix(1);
     if (line.empty() || line.starts_with('#')) continue;
     if (line.starts_with("font ")) manifest.fonts.push_back({std::string(line.substr(5)), {}});
-    else if (auto path = text::from_utf8(line)) manifest.textures.push_back(io::native_path(vfs::canonicalize_path(io::utf8_path(root + *path))));
+    else if (text::from_utf8(line)) manifest.textures.push_back(vfs::canonicalize_path(root + std::string(line)));
   }
   if (!start(std::move(manifest), jobs, catalog, files, root)) return;
 }
 
-auto Residency::find_preloaded(std::wstring const& path, std::vector<std::byte> const& bytes)
+auto Residency::find_preloaded(std::string const& path, std::vector<std::byte> const& bytes)
   -> std::shared_ptr<GpuImage> {
   std::lock_guard lock(published_mutex);
   auto            it = published.find(path);

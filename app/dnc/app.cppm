@@ -52,7 +52,7 @@ export extern Journal journal;
 
 inline void warn(std::string const& s) { journal.write(s, Level::warn); }
 
-export bool               mount(rt::VfsHost&, std::wstring const&, std::uint64_t* epoch = nullptr);
+export bool               mount(rt::VfsHost&, std::string const&, std::uint64_t* epoch = nullptr);
 export rt::ClientServices client_services(rt::VfsHost&);
 
 struct Menu;
@@ -64,7 +64,7 @@ export struct Application {
   Configuration&                                                      config;
   engine::platform::SingleInstance                                    instance;
   std::string                                                         instance_directory;
-  rt::VfsHost                                                         files{PathProperty::get_module_directory()};
+  rt::VfsHost                                                         files{PathProperty::module_directory()};
   rt::FrameControl                                                    timing;
   rt::SlowObservers<std::weak_ptr<game::PseudoSlowInformation>>       clocks;
   int                                                                 fast_key = 29;

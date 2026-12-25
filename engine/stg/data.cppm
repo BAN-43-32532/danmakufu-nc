@@ -45,7 +45,7 @@ template<class Entry>
 struct DataTable {
   // Published entries may still be in use by a renderer during a reload.
   std::vector<std::shared_ptr<Entry const>> entries;
-  std::vector<std::wstring>                 textures;
+  std::vector<std::string>                 textures;
   std::vector<std::size_t>                  updated;
   Entry                                     defaults;
   int                                       error_line{1};
@@ -53,10 +53,10 @@ struct DataTable {
 
 using ShotDataTable  = DataTable<ShotDataEntry>;
 using ItemDataTable  = DataTable<ItemDataEntry>;
-using ResolveTexture = std::function_ref<int(std::wstring const&)>;
-using ParseResult    = std::expected<void, std::wstring>;
-[[nodiscard]] auto parse_shot_data(std::span<char const>, std::wstring_view, ShotDataTable&, ResolveTexture)
+using ResolveTexture = std::function_ref<int(std::string const&)>;
+using ParseResult    = std::expected<void, std::string>;
+[[nodiscard]] auto parse_shot_data(std::span<char const>, std::string_view, ShotDataTable&, ResolveTexture)
   -> ParseResult;
-[[nodiscard]] auto parse_item_data(std::span<char const>, std::wstring_view, ItemDataTable&, ResolveTexture)
+[[nodiscard]] auto parse_item_data(std::span<char const>, std::string_view, ItemDataTable&, ResolveTexture)
   -> ParseResult;
 }  // namespace engine::stg

@@ -1,5 +1,7 @@
 export module dnc.engine.session;
 import std;
+import dnc.engine.core.directory;
+import dnc.engine.core.type;
 export import dnc.engine.core;
 export import dnc.engine.session.content;
 export import dnc.engine.script.native;
@@ -17,7 +19,7 @@ struct Config {
   bool                         headless{}, mute{};
   simd::Plan                   plan;
   script::Jit                  jit{};
-  std::wstring                 scripts, shaders;
+  std::string                 scripts, shaders;
   platform::WindowConfig       window;
   presentation::BackendRequest backend;
   graphics::PresentConfig      present{};
@@ -73,7 +75,7 @@ class EngineCore {
       config.plan,
       config.mute
     ),
-    runtime{std::move(initial), config.scripts} {
+    runtime{std::move(initial), io::native_path(config.scripts)} {
     auto& options  = runtime.options;
     options.mode   = config.jit;
     options.target = config.plan.level() >= simd::tier::avx2 ? script::Isa::avx2 : script::Isa::sse2;

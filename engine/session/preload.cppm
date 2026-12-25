@@ -9,13 +9,13 @@ import dnc.engine.graphics.shader;
 import dnc.engine.asset.text;
 
 export namespace engine::preload {
-[[nodiscard]] constexpr auto bmp_color_key(std::wstring_view path) noexcept -> bool {
+[[nodiscard]] constexpr auto bmp_color_key(std::string_view path) noexcept -> bool {
   if (path.size() < 4) return false;
   auto const ext = path.substr(path.size() - 4);
-  return ext[0] == L'.'
-      && (ext[1] == L'b' || ext[1] == L'B')
-      && (ext[2] == L'm' || ext[2] == L'M')
-      && (ext[3] == L'p' || ext[3] == L'P');
+  return ext[0] == '.'
+      && (ext[1] == 'b' || ext[1] == 'B')
+      && (ext[2] == 'm' || ext[2] == 'M')
+      && (ext[3] == 'p' || ext[3] == 'P');
 }
 
 struct FontWarmup {
@@ -24,12 +24,12 @@ struct FontWarmup {
 };
 
 struct PreloadManifest {
-  std::vector<std::wstring> textures;
+  std::vector<std::string> textures;
   std::vector<FontWarmup>   fonts;
 };
 
 struct DecodedTexture {
-  std::wstring           path;
+  std::string           path;
   std::uint64_t          ticket{}, queue_id{};
   image::Image           pixels;
   std::vector<std::byte> encoded;
@@ -108,7 +108,7 @@ class Queue {
     jobs::JobSystem&    jobs,
     content::Catalog&   catalog,
     vfs::FileSystem&    files,
-    std::wstring const& root
+    std::string const& root
   ) -> status;
 
   [[nodiscard]] auto take_ready(std::size_t max_count) -> std::vector<DecodedTexture>;
@@ -116,7 +116,7 @@ class Queue {
   auto warm_fonts(text::GlyphAtlas& atlas) -> status;
 
   // Optional UTF-8 list relative to the application directory. No script lookups.
-  auto configure(jobs::JobSystem& jobs, content::Catalog& catalog, vfs::FileSystem& files, std::wstring const& root)
+  auto configure(jobs::JobSystem& jobs, content::Catalog& catalog, vfs::FileSystem& files, std::string const& root)
     -> void;
 };
 
@@ -201,9 +201,9 @@ struct Residency {
 
   Queue                                           warmup;
   std::mutex                                      published_mutex;
-  std::map<std::wstring, std::weak_ptr<GpuImage>> published;
+  std::map<std::string, std::weak_ptr<GpuImage>> published;
 
-  auto find_preloaded(std::wstring const& path, std::vector<std::byte> const& bytes) -> std::shared_ptr<GpuImage>;
+  auto find_preloaded(std::string const& path, std::vector<std::byte> const& bytes) -> std::shared_ptr<GpuImage>;
 
   auto consume(auto& gpu, text::GlyphAtlas& atlas) -> status {
     if (auto ok = warmup.warm_fonts(atlas); !ok) return ok;

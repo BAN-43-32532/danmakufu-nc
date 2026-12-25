@@ -1,5 +1,7 @@
 export module dnc.engine.stg.controller;
 import std;
+import dnc.engine.core.directory;
+import dnc.engine.core.type;
 import dnc.engine.stg.replay;
 import dnc.engine.stg.metadata;
 import dnc.engine.stg.actor;
@@ -71,13 +73,13 @@ enum class SystemStep : std::uint8_t {
 };
 
 struct StageScript {
-  std::wstring path;
+  std::string path;
   bool         load_common{};
 };
 
 struct ScriptPaths {
   ScriptType        type{};
-  std::wstring_view main, resources;
+  std::string_view main, resources;
 };
 
 [[nodiscard]] auto stage_script(ScriptPaths source) -> StageScript;
@@ -168,23 +170,23 @@ auto render_layers(StageState const& stage, PriorityRange range, std::function_r
 
 class ErrorQueue {
   mutable std::mutex        mutex_;
-  std::vector<std::wstring> messages_;
+  std::vector<std::string> messages_;
 
  public:
-  auto               push(std::wstring message) -> void;
+  auto               push(std::string message) -> void;
   auto               clear() -> void;
   [[nodiscard]] auto pending() const -> bool;
-  [[nodiscard]] auto text() const -> std::wstring;
+  [[nodiscard]] auto text() const -> std::string;
 };
 
 struct SystemState {
   Scene         scene{};
   bool          ended{}, retry{};
   ErrorQueue    errors;
-  std::wstring  pause_path, end_path, save_path;
+  std::string  pause_path, end_path, save_path;
   PriorityRange invalid{-1, -1};
   std::set<int> keys;
-  explicit SystemState(std::wstring const& directory = {});
+  explicit SystemState(std::string const& directory = {});
   auto start(bool package_mode, std::function_ref<void(Scene)> launch) -> void;
   auto enter_stage(std::function_ref<void()> initialize) -> void;
   auto enter_save(std::function_ref<void()> initialize) -> void;
@@ -216,7 +218,7 @@ struct SystemState {
   ) -> void;
 };
 enum class ScriptGroup : std::uint8_t { package, stage, pause, end, save };
-auto terminate_all(std::function_ref<void(ScriptGroup, std::wstring const&)> stop) -> void;
+auto terminate_all(std::function_ref<void(ScriptGroup, std::string const&)> stop) -> void;
 
 struct ActiveReplay {
   ReplayHeader       header;
@@ -347,13 +349,13 @@ void synchronize_areas(auto& common, auto& record, bool replay, auto const& area
 }
 
 struct ScriptLaunch {
-  std::wstring const& path;
+  std::string const& path;
   int                 role{};
 };
 
 [[nodiscard]] bool launch(auto manager, ScriptLaunch launch_spec, auto prepare) {
   if (manager == nullptr) return false;
-  auto id = manager->load_script_file(launch_spec.path, launch_spec.role);
+  auto id = manager->load_script_file(io::native_path(launch_spec.path), launch_spec.role);
   if (manager->is_error() || !prepare(id)) return false;
   manager->start_loaded_script(id);
   return !manager->is_error();

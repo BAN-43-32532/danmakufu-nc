@@ -104,7 +104,7 @@ auto PseudoSlowInformation::next() noexcept -> void {
   if (valid_) current_ -= standard;
 }
 
-auto ErrorQueue::push(std::wstring message) -> void {
+auto ErrorQueue::push(std::string message) -> void {
   std::scoped_lock lock(mutex_);
   messages_.emplace_back(std::move(message));
 }
@@ -119,28 +119,28 @@ auto ErrorQueue::pending() const -> bool {
   return !messages_.empty();
 }
 
-auto ErrorQueue::text() const -> std::wstring {
+auto ErrorQueue::text() const -> std::string {
   std::scoped_lock lock(mutex_);
-  std::wstring     result;
+  std::string     result;
   for (auto const& message: messages_)
-    if (message != L"Retry") {
+    if (message != "Retry") {
       result += message;
-      result += L"\r\n\r\n";
+      result += "\r\n\r\n";
     }
   return result;
 }
 
-SystemState::SystemState(std::wstring const& directory):
-  pause_path(directory + L"Default_Pause.txt"),
-  end_path(directory + L"Default_EndScene.txt"),
-  save_path(directory + L"Default_ReplaySaveScene.txt") {}
+SystemState::SystemState(std::string const& directory):
+  pause_path(directory + "Default_Pause.txt"),
+  end_path(directory + "Default_EndScene.txt"),
+  save_path(directory + "Default_ReplaySaveScene.txt") {}
 
 auto stage_script(ScriptPaths source) -> StageScript {
   if (source.type == ScriptType::single)
-    return {std::wstring(source.resources) + L"script/System_SingleStage.txt", false};
+    return {std::string(source.resources) + "script/System_SingleStage.txt", false};
   if (source.type == ScriptType::plural)
-    return {std::wstring(source.resources) + L"script/System_PluralStage.txt", false};
-  return {std::wstring(source.main), true};
+    return {std::string(source.resources) + "script/System_PluralStage.txt", false};
+  return {std::string(source.main), true};
 }
 
 auto SystemState::start(bool package_mode, std::function_ref<void(Scene)> launch) -> void {
@@ -203,7 +203,7 @@ auto SystemState::control(
   case Scene::stage: {
     auto* state = current();
     if (!state) {
-      errors.push(L"missing stage");
+      errors.push("missing stage");
       return;
     }
     if (!state->ended) dispatch(SystemStep::stage);
@@ -226,7 +226,7 @@ auto SystemState::control(
 
 auto SystemState::finish_work(std::function_ref<void(SystemStep)> dispatch) -> void {
   if (retry) {
-    errors.push(L"Retry");
+    errors.push("Retry");
     dispatch(SystemStep::clear_sound);
     dispatch(SystemStep::retry);
     return;
@@ -305,8 +305,8 @@ auto SystemState::resolve_extension(
   finish_extension(kind, stage, true, dispatch);
 }
 
-auto terminate_all(std::function_ref<void(ScriptGroup, std::wstring const&)> stop) -> void {
-  std::wstring const message = L"force terminate";
+auto terminate_all(std::function_ref<void(ScriptGroup, std::string const&)> stop) -> void {
+  std::string const message = "force terminate";
   for (auto group: {ScriptGroup::package, ScriptGroup::stage, ScriptGroup::pause, ScriptGroup::end, ScriptGroup::save})
     stop(group, message);
 }

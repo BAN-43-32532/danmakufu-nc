@@ -83,7 +83,7 @@ auto skin_source() noexcept -> std::string_view {
 }
 
 auto compile_shader(GraphicsHost& host, VfsHost* files, ShaderSource input) -> shader::BuildResult {
-  auto const label = text::to_utf8(input.label).value_or("");  // UTF-8 batch 2
+  auto const label = input.label;
   std::string source;
   if (!input.text) {
     if (!files) return std::unexpected("ShaderManager: Failed to load shader [" + label + "]");

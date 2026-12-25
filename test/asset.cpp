@@ -7,6 +7,7 @@
 #include <bcrypt.h>
 
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.platform;
 import dnc.test.fixture;
 import dnc.engine.core;
@@ -399,7 +400,7 @@ struct Audit {
       auto path = f.path();
       // The running game owns its log exclusively. Neither logs nor executables are game assets.
       if (auto const ext = extension(path); ext == L".log" || ext == L".exe") continue;
-      auto reader = files.resolve(path.wstring());
+      auto reader = files.resolve(engine::io::utf8_path(path.wstring()));
       if (!reader) {
         fail(path, "missing");
         continue;

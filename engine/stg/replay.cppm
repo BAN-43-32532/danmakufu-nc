@@ -4,7 +4,7 @@ import std;
 export namespace engine::stg {
 struct ReplayDate {
   std::uint16_t      year{}, month{}, weekday{}, day{}, hour{}, minute{}, second{}, millisecond{};
-  [[nodiscard]] auto format() const -> std::wstring;
+  [[nodiscard]] auto format() const -> std::string;
 };
 
 struct ReplayKey {
@@ -15,12 +15,12 @@ using ReplayBytes  = std::vector<std::byte>;
 using ReplayValues = std::map<std::string, ReplayBytes>;
 
 struct StageReplayData {
-  std::wstring player_id{};
-  std::wstring player_file{};
-  std::wstring player_replay_name{};
-  std::wstring main_id{};
-  std::wstring main_name{};
-  std::wstring main_path{};
+  std::string player_id{};
+  std::string player_file{};
+  std::string player_replay_name{};
+  std::string main_id{};
+  std::string main_name{};
+  std::string main_path{};
   std::int64_t start_score{};
   std::int64_t last_score{};
   std::int64_t graze{};
@@ -40,16 +40,16 @@ struct StageReplayData {
 };
 
 struct ReplayHeader {
-  std::wstring player_id{};
-  std::wstring player_file{};
-  std::wstring player_replay_name{};
-  std::wstring comment{};
-  std::wstring user_name{};
+  std::string player_id{};
+  std::string player_file{};
+  std::string player_replay_name{};
+  std::string comment{};
+  std::string user_name{};
   std::int64_t total_score{};
   double       average_fps{};
   ReplayDate   date{};
 
-  std::wstring path;
+  std::string path;
 };
 
 struct ReplayData: ReplayHeader {
@@ -59,15 +59,15 @@ struct ReplayData: ReplayHeader {
 
 [[nodiscard]] auto encode_replay(ReplayData const& data) -> std::optional<ReplayBytes>;
 [[nodiscard]] auto decode_replay(std::span<std::byte const> bytes) -> std::optional<ReplayData>;
-[[nodiscard]] auto load_replay(std::wstring const& path) -> std::optional<ReplayData>;
+[[nodiscard]] auto load_replay(std::string const& path) -> std::optional<ReplayData>;
 [[nodiscard]] auto
-save_replay(std::wstring const& path, ReplayData const& data, bool (*validate)(std::wstring const&) = nullptr) -> bool;
+save_replay(std::string const& path, ReplayData const& data, bool (*validate)(std::string const&) = nullptr) -> bool;
 
 struct ReplayCatalog {
   static constexpr int active = 0, first = 1, last = 99, user = 100;
-  std::wstring         directory, prefix;
-  explicit ReplayCatalog(std::wstring_view script);
-  [[nodiscard]] auto path(int slot) const -> std::wstring;
+  std::string         directory, prefix;
+  explicit ReplayCatalog(std::string_view script);
+  [[nodiscard]] auto path(int slot) const -> std::string;
   [[nodiscard]] auto scan() const -> std::map<int, ReplayData>;
 };
 }  // namespace engine::stg

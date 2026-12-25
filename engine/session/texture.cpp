@@ -55,7 +55,7 @@ void TextureCatalog::release(std::string const& name) {
 
 auto TextureCatalog::request(std::string path) -> Ticket {
   if (path.empty()) return {};
-  return reserve(io::utf8_path(utility::PathProperty::get_unique(io::native_path(path))));
+  return reserve(utility::PathProperty::get_unique(path));
 }
 
 auto TextureCatalog::reserve(std::string const& key) -> Ticket {
@@ -120,11 +120,11 @@ auto TextureCatalog::publish(TextureRef const& entry, std::shared_ptr<preload::G
 void TextureCatalog::cancel(TextureRef const& entry) { publish(entry, {}, {}); }
 
 auto TextureCatalog::probe(TextureRef const& entry, ImageBytes bytes) -> LoadResult {
-  if (!entry || !bytes) return std::unexpected(bytes ? L"Missing texture" : bytes.error());
+  if (!entry || !bytes) return std::unexpected(bytes ? "Missing texture" : bytes.error());
   auto info = image::probe(*bytes);
-  if (!info) return std::unexpected(L"Invalid image header");
+  if (!info) return std::unexpected("Invalid image header");
   std::scoped_lock lock(entry->mutex);
-  if (entry->loaded()) return std::unexpected(L"Texture canceled");
+  if (entry->loaded()) return std::unexpected("Texture canceled");
   entry->info = {info->width, info->height};
   return {};
 }
@@ -134,8 +134,8 @@ auto TextureCatalog::complete(
   session::RenderSession*             renderer,
   std::function_ref<ImageBytes(bool)> read
 ) -> LoadResult {
-  if (!entry || entry->loaded()) return std::unexpected(L"Texture not pending");
-  auto fail = [&](std::wstring_view reason) -> LoadResult {
+  if (!entry || entry->loaded()) return std::unexpected("Texture not pending");
+  auto fail = [&](std::string_view reason) -> LoadResult {
     cancel(entry);
     return std::unexpected(reason);
   };
@@ -145,23 +145,23 @@ auto TextureCatalog::complete(
   TextureEntry::Size                 size;
   if (!renderer) {
     auto info = image::probe(*bytes);
-    if (!info) return fail(L"Invalid image header");
+    if (!info) return fail("Invalid image header");
     size = {info->width, info->height};
     gpu  = std::make_unique<preload::GpuImage>();
   } else {
-    gpu = renderer->find_preloaded(io::native_path(entry->name), *bytes);
+    gpu = renderer->find_preloaded(entry->name, *bytes);
     if (!gpu) {
       auto decoded = image::decode(*bytes);
-      if (!decoded) return fail(L"Image decoding failed");
+      if (!decoded) return fail("Image decoding failed");
       gpu        = std::make_unique<preload::GpuImage>();
-      gpu->keyed = preload::bmp_color_key(io::native_path(entry->name));
+      gpu->keyed = preload::bmp_color_key(entry->name);
       image::apply_color_key(*decoded, gpu->keyed);
       gpu->pixels  = std::move(*decoded);
       gpu->encoded = std::move(*bytes);
     }
     size = {gpu->pixels.width, gpu->pixels.height};
   }
-  if (!publish(entry, std::move(gpu), size)) return fail(L"Texture canceled");
+  if (!publish(entry, std::move(gpu), size)) return fail("Texture canceled");
   return {};
 }
 

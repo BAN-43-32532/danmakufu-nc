@@ -85,11 +85,11 @@ void StgShotManager::regist_intersection_target() {
   }
 }
 
-bool StgShotManager::load_player_shot_data(std::wstring const& path, bool b_reload) {
+bool StgShotManager::load_player_shot_data(std::string const& path, bool b_reload) {
   return list_player_shot_data_->add_shot_data_list(path, b_reload);
 }
 
-bool StgShotManager::load_enemy_shot_data(std::wstring const& path, bool b_reload) {
+bool StgShotManager::load_enemy_shot_data(std::string const& path, bool b_reload) {
   return list_enemy_shot_data_->add_shot_data_list(path, b_reload);
 }
 
@@ -195,7 +195,7 @@ bool StgShotManager::is_delete_event_enable(int bit) {
 
 StgShotDataList::StgShotDataList() { list_renderer_.resize(RENDER_TYPE_COUNT); }
 
-bool StgShotDataList::add_shot_data_list(std::wstring const& path, bool b_reload) {
+bool StgShotDataList::add_shot_data_list(std::string const& path, bool b_reload) {
   if (!b_reload && list_read_path_.find(path) != list_read_path_.end()) return true;
   std::shared_ptr<FileReader> reader = context().get_file_reader(path);
   if (reader == nullptr || !reader->open_stream()) {
@@ -203,7 +203,7 @@ bool StgShotDataList::add_shot_data_list(std::wstring const& path, bool b_reload
     return false;
   }
   std::string source = reader->read_all_string();
-  auto        loaded = engine::stg::parse_shot_data(source, path, table_, [&](std::wstring const& path_image) {
+  auto        loaded = engine::stg::parse_shot_data(source, path, table_, [&](std::string const& path_image) {
     std::shared_ptr<Texture> texture = std::make_unique<Texture>();
     texture->device                  = &context();
     bool b_texture                   = texture->create_from_file(path_image);
@@ -230,7 +230,7 @@ bool StgShotDataList::add_shot_data_list(std::wstring const& path, bool b_reload
   if (!loaded) {
     Logger::write_error(
       std::format(
-        L"Failed to load shot data: {}\r\n\t[Line={}] ({})",
+        "Failed to load shot data: {}\r\n\t[Line={}] ({})",
         PathProperty::reduce_module_directory(path).c_str(),
         table_.error_line,
         loaded.error().c_str()
@@ -241,7 +241,7 @@ bool StgShotDataList::add_shot_data_list(std::wstring const& path, bool b_reload
   list_data_.resize(table_.entries.size());
   for (auto id: table_.updated) list_data_[id] = std::make_unique<StgShotData>(this, table_.entries[id]);
   list_read_path_.insert(path);
-  Logger::write_top(std::format(L"Loaded shot data: {}", PathProperty::reduce_module_directory(path).c_str()));
+  Logger::write_top(std::format("Loaded shot data: {}", PathProperty::reduce_module_directory(path).c_str()));
   return true;
 }
 
@@ -601,10 +601,10 @@ StgItemManager::StgItemManager(StgStageController* stage_controller) {
   stage_controller_                     = stage_controller;
   objects_                              = stage_controller->get_main_object_manager().get();
   list_item_data_                       = std::make_unique<StgItemDataList>();
-  std::wstring dir                      = EPathProperty::get_system_image_directory();
+  std::string dir                      = EPathProperty::get_system_image_directory();
   list_sprite_item_                     = std::make_unique<SpriteList2D>();
   list_sprite_item_->device             = &context();
-  std::wstring             path_item    = dir + L"System_Stg_Item.png";
+  std::string             path_item    = dir + "System_Stg_Item.png";
   std::shared_ptr<Texture> texture_item = std::make_unique<Texture>();
   texture_item->device                  = &context();
   texture_item->create_from_file(path_item);
@@ -615,7 +615,7 @@ StgItemManager::StgItemManager(StgStageController* stage_controller) {
   list_sprite_digit_->type_blend_ = DirectGraphics::MODE_BLEND_ADD_ARGB;
   list_sprite_item_->type_blend_  = DirectGraphics::MODE_BLEND_ALPHA;
   list_sprite_item_->item_quads = list_sprite_digit_->item_quads = true;
-  std::wstring             path_digit                            = dir + L"System_Stg_Digit.png";
+  std::string             path_digit                            = dir + "System_Stg_Digit.png";
   std::shared_ptr<Texture> texture_digit                         = std::make_unique<Texture>();
   texture_digit->device                                          = &context();
   texture_digit->create_from_file(path_digit);
@@ -711,7 +711,7 @@ auto StgItemManager::visible_priorities() const -> RenderPriorities {
   return result;
 }
 
-bool StgItemManager::load_item_data(std::wstring const& path, bool b_reload) {
+bool StgItemManager::load_item_data(std::string const& path, bool b_reload) {
   return list_item_data_->add_item_data_list(path, b_reload);
 }
 
@@ -730,7 +730,7 @@ void StgItemManager::cancel_collect_items() { collection_.cancel = true; }
 
 StgItemDataList::StgItemDataList() { list_renderer_.resize(RENDER_TYPE_COUNT); }
 
-bool StgItemDataList::add_item_data_list(std::wstring const& path, bool b_reload) {
+bool StgItemDataList::add_item_data_list(std::string const& path, bool b_reload) {
   if (!b_reload && list_read_path_.find(path) != list_read_path_.end()) return true;
   std::shared_ptr<FileReader> reader = context().get_file_reader(path);
   if (reader == nullptr || !reader->open_stream()) {
@@ -738,7 +738,7 @@ bool StgItemDataList::add_item_data_list(std::wstring const& path, bool b_reload
     return false;
   }
   std::string source = reader->read_all_string();
-  auto        loaded = engine::stg::parse_item_data(source, path, table_, [&](std::wstring const& path_image) {
+  auto        loaded = engine::stg::parse_item_data(source, path, table_, [&](std::string const& path_image) {
     std::shared_ptr<Texture> texture = std::make_unique<Texture>();
     texture->device                  = &context();
     bool b_texture                   = texture->create_from_file(path_image);
@@ -765,7 +765,7 @@ bool StgItemDataList::add_item_data_list(std::wstring const& path, bool b_reload
   if (!loaded) {
     Logger::write_error(
       std::format(
-        L"Failed to load item data: {}\r\n\t[Line={}] ({})",
+        "Failed to load item data: {}\r\n\t[Line={}] ({})",
         PathProperty::reduce_module_directory(path).c_str(),
         table_.error_line,
         loaded.error().c_str()
@@ -776,7 +776,7 @@ bool StgItemDataList::add_item_data_list(std::wstring const& path, bool b_reload
   list_data_.resize(table_.entries.size());
   for (auto id: table_.updated) list_data_[id] = std::make_unique<StgItemData>(this, table_.entries[id]);
   list_read_path_.insert(path);
-  Logger::write_top(std::format(L"Loaded item data: {}", PathProperty::reduce_module_directory(path).c_str()));
+  Logger::write_top(std::format("Loaded item data: {}", PathProperty::reduce_module_directory(path).c_str()));
   return true;
 }
 

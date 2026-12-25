@@ -7,7 +7,7 @@ struct Fingerprint {
   std::uint64_t     index{}, change{}, write{}, hash{};
   unsigned          volume{}, length{};
   std::vector<char> normalized;
-  std::wstring      backing;
+  std::string      backing;
   bool              archived{};
   bool              utf16_source{};
 };
@@ -17,7 +17,7 @@ struct Fingerprint {
 class Catalog {
   std::mutex                                                 mutex_;
   std::atomic<std::uint64_t>                                 generation_{1};
-  std::map<std::wstring, std::shared_ptr<Fingerprint const>> stamps_;
+  std::map<std::string, std::shared_ptr<Fingerprint const>> stamps_;
   bool                                                       closed_{};
 
  public:
@@ -25,14 +25,14 @@ class Catalog {
 
   [[nodiscard]] auto valid(std::uint64_t value) const noexcept -> bool { return value && value == ticket(); }
 
-  auto resolve(vfs::FileSystem& files, std::wstring const& path, std::wstring_view root, std::uint64_t& ticket)
+  auto resolve(vfs::FileSystem& files, std::string const& path, std::string_view root, std::uint64_t& ticket)
     -> result<vfs::Entry> {
     {
       std::scoped_lock guard(mutex_);
       ticket = generation_;
       if (closed_) return std::unexpected(error::invalid_handle);
     }
-    return files.resolve(io::utf8_path(path), io::utf8_path(root));
+    return files.resolve(path, root);
   }
 
   auto change(auto&& update) -> void {
@@ -44,7 +44,7 @@ class Catalog {
     retired.swap(stamps_);
   }
 
-  auto lookup(std::wstring const& path, auto&& visit) -> bool {
+  auto lookup(std::string const& path, auto&& visit) -> bool {
     std::shared_ptr<Fingerprint const> saved;
     {
       std::scoped_lock guard(mutex_);
@@ -58,7 +58,7 @@ class Catalog {
     return it != stamps_.end() && saved == it->second;
   }
 
-  auto publish(std::uint64_t ticket, std::wstring const& path, Fingerprint stamp) -> bool {
+  auto publish(std::uint64_t ticket, std::string const& path, Fingerprint stamp) -> bool {
     std::scoped_lock guard(mutex_);
     if (closed_ || ticket != generation_) return false;
     stamps_.insert_or_assign(path, std::make_unique<Fingerprint>(std::move(stamp)));

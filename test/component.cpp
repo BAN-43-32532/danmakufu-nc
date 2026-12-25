@@ -1,4 +1,5 @@
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.session.dx;
 import dnc.engine.core.job;
 import dnc.engine.core.callback;
@@ -252,7 +253,7 @@ void catalogs() {
       check(textures.find(key) == first.entry);
       textures.clear();
     });
-    return std::unexpected(L"Canceled");
+    return std::unexpected("Canceled");
   });
   check(!canceled && !textures.find(key) && first.entry->loaded());
   auto next = textures.reserve(key);
@@ -327,7 +328,7 @@ void records(std::filesystem::path const& root) {
   );
   check(
     data.set_record_as_boolean("b", true)
-    && data.set_record_as_string_w("w", L"白")
+    && data.set_record_as_string("w", "白")
     && data.set_record_as_string_a("a", "abc")
   );
   check(data.set_record("raw", storage.data(), 4) && copy.set_record_as_record_buffer("nested", data));
@@ -345,7 +346,9 @@ void records(std::filesystem::path const& root) {
   );
   check(
     inner.get_record_as_string_a("a") == "abc"
-    && inner.get_record_as_string_w("w") == L"白"
+    && inner.get_record_as_string("w") == "白"
+    && inner.get_record_as_string_a("w") == "\x94\x92"
+    && inner.get_record_as_string("a") == "abc"
     && inner.get_entry_size("raw") == 4
   );
   for (std::size_t i = 0; i < bytes->size(); ++i) check(!unpacked.decode(std::span(*bytes).first(i)));
@@ -360,7 +363,7 @@ void records(std::filesystem::path const& root) {
   check(!unpacked.decode(*bytes));
   // Independent byte fixture: one UTF-16 field stored in little endian order.
   std::vector<char> fixture{1, 0, 0, 0, 7, 1, 0, 0, 0, 'x', 2, 0, 0, 0, 'A', 0};
-  check(unpacked.decode(fixture) && unpacked.get_record_as_string_w("x") == L"A" && unpacked.encode() == fixture);
+  check(unpacked.decode(fixture) && unpacked.get_record_as_string("x") == "A" && unpacked.encode() == fixture);
   auto duplicate = fixture;
   duplicate[0]   = 2;
   duplicate.append_range(fixture | std::views::drop(4));
@@ -371,10 +374,10 @@ void records(std::filesystem::path const& root) {
   fixture[10] = static_cast<char>(-1);
   check(!unpacked.decode(fixture));
   auto name = (root / "record.dat").wstring();
-  check(data.write_to_file(name));
+  check(data.write_to_file(engine::io::utf8_path(name)));
   auto deny = [](RecordBuffer const& candidate) { return !candidate.is_exists("nested"); };
-  check(!copy.write_to_file(name, header, true, RecordBuffer::Verify(deny)));
-  check(inner.read_from_file(name) && inner.encode() == data.encode());
+  check(!copy.write_to_file(engine::io::utf8_path(name), header, true, RecordBuffer::Verify(deny)));
+  check(inner.read_from_file(engine::io::utf8_path(name)) && inner.encode() == data.encode());
   check(std::ranges::distance(std::filesystem::directory_iterator(root)) == 1);
 }
 
@@ -383,21 +386,24 @@ void utility_cases() {
   check(split(L" /a//b ", L" /") == std::vector<std::wstring>{L"a", L"b"});
   check(replace({"a/b/c", "/", "@", 1}) == "a@b/c" && replace({"abc", "", "x"}) == "abc");
   check(
-    ascii_case(L"abc123語", true) == L"ABC123語" && number<int>(" +72tail") == 72 && number<double>(L" -2.25s") == -2.25
+    ascii_case("abc123語", true) == "ABC123語" && number<int>(" +72tail") == 72 && number<double>(L" -2.25s") == -2.25
   );
-  check(PathProperty::get_unique(L"C:\\demo\\a\\..\\b.dnh") == L"C:/demo/b.dnh");
-  check(PathProperty::get_relative_directory(L"C:\\demo", L"C:\\demo\\sub\\test.dnh") == L".\\sub\\");
+  check(PathProperty::get_unique("C:\\demo\\a\\..\\b.dnh") == "C:/demo/b.dnh");
+  check(PathProperty::get_relative_directory("C:\\demo", "C:\\demo\\sub\\test.dnh") == ".\\sub\\");
   {
-    std::wstring const long_base = L"C:\\" + std::wstring(130, L'中') + L"\\" + std::wstring(135, L'文');
-    std::wstring const long_file = long_base + L"\\子目录\\脚本.dnh";
-    check(PathProperty::get_relative_directory(long_base, long_file) == L".\\子目录\\");
-    std::wstring const mod      = PathProperty::get_module_directory();
+    std::string long_base{"C:\\"};
+    for (int i = 0; i < 130; ++i) long_base += "中";
+    long_base += "\\";
+    for (int i = 0; i < 135; ++i) long_base += "文";
+    std::string const long_file = long_base + "\\子目录\\脚本.dnh";
+    check(PathProperty::get_relative_directory(long_base, long_file) == ".\\子目录\\");
+    std::string const mod      = PathProperty::module_directory();
     auto               mod_flip = mod;
-    if (mod_flip.size() >= 2 && mod_flip[1] == L':') {
-      mod_flip[0] = (mod_flip[0] >= L'a' && mod_flip[0] <= L'z') ? static_cast<wchar_t>(mod_flip[0] - 32)
-                                                                 : static_cast<wchar_t>(mod_flip[0] + 32);
-      check(PathProperty::get_path_without_module_directory(mod_flip + L"子目录\\test.dnh") == L"子目录/test.dnh");
-      check(PathProperty::get_directory_without_module_directory(mod_flip + L"子目录\\test.dnh") == L"子目录\\");
+    if (mod_flip.size() >= 2 && mod_flip[1] == ':') {
+      mod_flip[0] = (mod_flip[0] >= 'a' && mod_flip[0] <= 'z') ? static_cast<char>(mod_flip[0] - 32)
+                                                                 : static_cast<char>(mod_flip[0] + 32);
+      check(PathProperty::get_path_without_module_directory(mod_flip + "子目录\\test.dnh") == "子目录/test.dnh");
+      check(PathProperty::get_directory_without_module_directory(mod_flip + "子目录\\test.dnh") == "子目录\\");
     }
   }
   check(PathProperty::get_file_name("音楽/标题.ogg") == "标题.ogg");
@@ -458,11 +464,11 @@ void configs(std::filesystem::path const& root) {
   original.set_pad_index(2);
   check(original.save_config_file());
   RecordBuffer old, complete;
-  check(old.read_from_file(native) && old.get_entry_count() == 10 && old.get_entry_size("mapKey") == 196);
+  check(old.read_from_file(engine::io::utf8_path(native)) && old.get_entry_count() == 10 && old.get_entry_size("mapKey") == 196);
   check(
-    complete.read_from_file(primary)
+    complete.read_from_file(engine::io::utf8_path(primary))
     && complete.set_record_as_string_a("future", "retained")
-    && complete.write_to_file(primary)
+    && complete.write_to_file(engine::io::utf8_path(primary))
   );
   Configuration edit(engine::io::utf8_path(dir));
   check(edit.get_window_size() == 3 && edit.key(3)->get_pad_index() == 2);
@@ -478,9 +484,9 @@ void configs(std::filesystem::path const& root) {
   );
   RecordBuffer readback;
   check(
-    readback.read_from_file(native)
+    readback.read_from_file(engine::io::utf8_path(native))
     && readback.encode() == old.encode()
-    && readback.read_from_file(primary)
+    && readback.read_from_file(engine::io::utf8_path(primary))
     && readback.get_record_as_string_a("future") == "retained"
   );
   for (auto field: {"version", "modeScreen", "sizeWindow", "fpsType", "padIndex", "mapKey_size", "mapKey"}) {
@@ -490,7 +496,7 @@ void configs(std::filesystem::path const& root) {
       raw.seek_position(4);
       check(raw.write_integer(1));
     } else check(bad.set_record_as_integer(field, 5000));
-    check(bad.write_to_file(primary));
+    check(bad.write_to_file(engine::io::utf8_path(primary)));
     Configuration rejected(engine::io::utf8_path(dir));
     check(
       !rejected.load_config_file()
@@ -643,18 +649,18 @@ void native_hosts(std::filesystem::path const& root) {
   reader.length = 2;
   check(stg::game::read_player_source(reader, script_text) && script_text == "xx");
 
-  VfsHost files(root.wstring() + L"/");
+  VfsHost files(io::utf8_path(root.wstring()) + "/");
   auto    path = (root / "include.dnh").wstring();
   auto    save = [](auto const& file, std::string_view content) {
     check(io::atomic_write(file, std::as_bytes(std::span(content))).has_value());
   };
   save(path, "one");
   IncludeBatch batch;
-  auto         digest = files.include(path, ReadMode::digest, batch);
-  check(digest && digest->size == 3 && files.cached(path, 3, batch) == digest->hash && !files.cached(path, 4, batch));
+  auto         digest = files.include(io::utf8_path(path), ReadMode::digest, batch);
+  check(digest && digest->size == 3 && files.cached(io::utf8_path(path), 3, batch) == digest->hash && !files.cached(io::utf8_path(path), 4, batch));
   save(path, "two");
-  check(!files.cached(path, 3, batch));
-  auto current = files.include(path, ReadMode::normalized, batch);
+  check(!files.cached(io::utf8_path(path), 3, batch));
+  auto current = files.include(io::utf8_path(path), ReadMode::normalized, batch);
   check(current && current->hash != digest->hash && !current->bytes.empty());
   ScriptHost host(&files);
   auto       input = host(path, 3);
@@ -663,17 +669,17 @@ void native_hosts(std::filesystem::path const& root) {
   auto word  = [](unsigned value) { return std::string(reinterpret_cast<char const*>(&value), sizeof(value)); };
   auto table = word(25) + word(0) + word(1) + "A" + word(0) + word(3) + word(0) + word(49);
   save(pack, "ArchiveFile" + word(1) + std::string(1, '\0') + word(0) + table + "abc");
-  std::wstring conflict;
+  std::string conflict;
   auto         before  = files.epoch();
-  auto         mounted = files.mount(pack, conflict);
-  check(mounted && *mounted && files.epoch() != before && !files.cached(path, 3, batch));
+  auto         mounted = files.mount(io::utf8_path(pack), conflict);
+  check(mounted && *mounted && files.epoch() != before && !files.cached(io::utf8_path(path), 3, batch));
   auto member = (root / "A").wstring();
-  auto first  = files.resolve(member);
+  auto first  = files.resolve(io::utf8_path(member));
   check(first && first->archived() && first->open() && first->size() == 3);
-  files.unmount(pack);
-  check(!files.catalog().valid(first->ticket()) && !files.resolve(member));
+  files.unmount(io::utf8_path(pack));
+  check(!files.catalog().valid(first->ticket()) && !files.resolve(io::utf8_path(member)));
   save(member, "longer");
-  auto next = files.resolve(member);
+  auto next = files.resolve(io::utf8_path(member));
   check(next && !next->archived() && next->size() == 6 && next->ticket() != first->ticket());
   first->close();
   int key{}, calls{};
@@ -721,12 +727,12 @@ void native_hosts(std::filesystem::path const& root) {
     check(cancelled);
   }
   auto const ticket = catalog.ticket();
-  check(catalog.publish(ticket, L"cache", {}));
+  check(catalog.publish(ticket, "cache", {}));
   catalog.change([&] {
-    check(catalog.lookup(L"cache", [](auto const&) { return true; }));
+    check(catalog.lookup("cache", [](auto const&) { return true; }));
     return true;
   });
-  check(!catalog.valid(ticket) && !catalog.lookup(L"cache", [](auto const&) { return true; }));
+  check(!catalog.valid(ticket) && !catalog.lookup("cache", [](auto const&) { return true; }));
   catalog.change([&] {
     catalog.close();
     return true;
@@ -784,16 +790,16 @@ void native_hosts(std::filesystem::path const& root) {
   check(count == 1);
   MeshInstance mesh;
   mesh.draw({host_draw, {}}, [](auto, auto) { check(false); });
-  auto missing = [](std::wstring const&) -> TextureRef { return {}; };
+  auto missing = [](std::string const&) -> TextureRef { return {}; };
   check(!parse_mesh({}, missing));
   auto        source = fixture();
   MeshCatalog models;
-  auto        loaded = models.acquire(L"model", [&] {
-    return parse_mesh({std::as_bytes(std::span(source)), L"", MeshKind::skinned}, missing);
+  auto        loaded = models.acquire("model", [&] {
+    return parse_mesh({std::as_bytes(std::span(source)), "", MeshKind::skinned}, missing);
   });
   check(loaded && *loaded && (*loaded)->parts.size() == 1);
   mesh.asset  = *loaded;
-  auto reused = models.acquire(L"model", []() -> MeshResult {
+  auto reused = models.acquire("model", []() -> MeshResult {
     check(false);
     return {};
   });
@@ -1124,14 +1130,14 @@ void scenes() {
   data.type                                      = stg::ScriptType::player;
   data.archive                                   = "player.dat";
   std::shared_ptr<stg::ScriptInformation> player = std::make_unique<stg::ScriptInformation>(data);
-  std::vector<std::wstring>               mounts;
+  std::vector<std::string>               mounts;
   auto                                    mount = [&](auto const& name) { mounts.emplace_back(name); };
   host.launch_scene(player, std::make_unique<stg::ReplayInformation>(), mount);
   check(system->is_error() && !host.get_stage_controller());
   system->clear_retry_flag();
   mounts.clear();
   host.launch_scene(player, {}, mount);
-  check(mounts == std::vector<std::wstring>{L"main.dat", L"player.dat"});
+  check(mounts == std::vector<std::string>{"main.dat", "player.dat"});
   check(host.get_stage_controller() && system->scene == stg::Scene::stage);
   auto                                          info = host.get_stage_controller()->get_stage_information();
   stg::ExtensionController<System, SceneScript> pause(&host, stg::Extension::pause);
@@ -1144,7 +1150,7 @@ void scenes() {
   check(reset && !info->paused && current->finalized && !pause.get_script_manager());
   check(stage->script->events == std::vector<int>{16, 17});
   stg::PackageController<System, SceneScript, stg::PackageInformation<StageInfo>> package(&host);
-  package.initialize(0, [](auto const& path) { check(path == L"test/main.dnh"); }, [] { return 123; });
+  package.initialize(0, [](auto const& path) { check(path == "test/main.dnh"); }, [] { return 123; });
   check(package.get_script_manager()->started && package.get_package_information()->get_package_start_time() == 123);
   info->set_score(234);
   info->set_replay_data(std::make_unique<stg::ReplayInformation::StageData>());
@@ -1257,7 +1263,7 @@ void review() {
   check(area.left == -1 && area.bottom == 4 && stage.get_stg_frame_rect().padding == 77);
   stg::ReplayInformationManager records;
   check(!records.get_information(-1) && records.get_index_list().empty());
-  check(!platform::path_before(L"Boss", L"boss") && !platform::path_before(L"boss", L"Boss"));
+  check(!platform::path_before("Boss", "boss") && !platform::path_before("boss", "Boss"));
   runtime::VfsHost files;
   Manager          owner(&files);
   static_assert(std::same_as<decltype(owner.get_main_thread_id()), std::uint64_t>);
@@ -1908,9 +1914,9 @@ void common_data(std::filesystem::path const& root) {
   chinese->set_value("?", script.create_real_value(3));
   engine::record::RecordBuffer saved;
   check(chinese->write_record(saved));
-  auto main_path = (root / L"Package.dnh").wstring();
-  auto save_path = engine::stg::Paths::get_common_data_path(main_path, L"汉");
-  check(save_path != engine::stg::Paths::get_common_data_path(main_path, L"龙"));
+  auto main_path = engine::io::utf8_path((root / "Package.dnh").native());
+  auto save_path = engine::stg::Paths::get_common_data_path(main_path, "汉");
+  check(save_path != engine::stg::Paths::get_common_data_path(main_path, "龙"));
   check(std::filesystem::create_directory(root / "data") && saved.write_to_file(save_path));
   engine::record::RecordBuffer disk;
   check(disk.read_from_file(save_path) && disk.encode() == saved.encode());

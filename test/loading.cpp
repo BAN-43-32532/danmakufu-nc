@@ -3,6 +3,8 @@
 #include <cstring>
 #include <windows.h>
 import std;
+import dnc.engine.core.directory;
+import dnc.engine.core.type;
 import dnc.test.fixture;
 import dnc.engine.core;
 import dnc.engine.session.vfs_host;
@@ -153,20 +155,20 @@ void check_vfs_and_reader_bounds() {
     Files                 files;
     files.bind(context.jobs, context.files, nullptr);
 
-    std::wstring conflict;
-    if (!files.mount(archive_path.wstring(), conflict)) std::abort();
-    if (!files.mount(bad_path.wstring(), conflict)) std::abort();
+    std::string conflict;
+    if (!files.mount(engine::io::utf8_path(archive_path.wstring()), conflict)) std::abort();
+    if (!files.mount(engine::io::utf8_path(bad_path.wstring()), conflict)) std::abort();
 
-    check_reader_bounds(files.resolve(loose_path.wstring()), "hello");
-    check_reader_bounds(files.resolve((root / "dir/raw.txt").wstring()), "hello");
-    check_reader_bounds(files.resolve((root / "dir/packed.txt").wstring()), "packed");
+    check_reader_bounds(files.resolve(engine::io::utf8_path(loose_path.wstring())), "hello");
+    check_reader_bounds(files.resolve(engine::io::utf8_path((root / "dir/raw.txt").wstring())), "hello");
+    check_reader_bounds(files.resolve(engine::io::utf8_path((root / "dir/packed.txt").wstring())), "packed");
 
     auto verbatim = context.files.open(engine::io::utf8_path((root / "dir/verbatim.txt").wstring()));
     if (!verbatim || !verbatim->valid() || verbatim->size() != 2) std::abort();
     std::array<std::byte, 2> vb{};
     if (verbatim->read(vb) != 2 || vb[0] != std::byte{'H'} || vb[1] != std::byte{'\r'}) std::abort();
 
-    auto verb_reader = files.resolve((root / "dir/verbatim.txt").wstring());
+    auto verb_reader = files.resolve(engine::io::utf8_path((root / "dir/verbatim.txt").wstring()));
     if (!verb_reader || !verb_reader->open() || !verb_reader->compressed() || contents(*verb_reader) != "H\r")
       std::abort();
     verb_reader->close();

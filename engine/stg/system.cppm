@@ -1,6 +1,6 @@
 export module dnc.engine.stg.system;
 import std;
-import dnc.engine.core.directory;
+import dnc.engine.core.type;
 import dnc.engine.core.record;
 import dnc.engine.script.client;
 import dnc.engine.script.vm;
@@ -32,27 +32,27 @@ class ReplayInformation: public ReplayHeader {
  public:
   ReplayInformation();
 
-  std::wstring get_path() { return path; }
+  std::string get_path() { return path; }
 
-  std::wstring get_player_script_id() { return player_id; }
+  std::string get_player_script_id() { return player_id; }
 
-  void set_player_script_id(std::wstring input) { player_id = std::move(input); }
+  void set_player_script_id(std::string input) { player_id = std::move(input); }
 
-  std::wstring get_player_script_file_name() { return player_file; }
+  std::string get_player_script_file_name() { return player_file; }
 
-  void set_player_script_file_name(std::wstring input) { player_file = std::move(input); }
+  void set_player_script_file_name(std::string input) { player_file = std::move(input); }
 
-  std::wstring get_player_script_replay_name() { return player_replay_name; }
+  std::string get_player_script_replay_name() { return player_replay_name; }
 
-  void set_player_script_replay_name(std::wstring input) { player_replay_name = std::move(input); }
+  void set_player_script_replay_name(std::string input) { player_replay_name = std::move(input); }
 
-  std::wstring get_comment() { return comment; }
+  std::string get_comment() { return comment; }
 
-  void set_comment(std::wstring text) { comment = std::move(text); }
+  void set_comment(std::string text) { comment = std::move(text); }
 
-  std::wstring get_user_name() { return user_name; }
+  std::string get_user_name() { return user_name; }
 
-  void set_user_name(std::wstring input) { user_name = std::move(input); }
+  void set_user_name(std::string input) { user_name = std::move(input); }
 
   std::int64_t get_total_score() { return total_score; }
 
@@ -62,7 +62,7 @@ class ReplayInformation: public ReplayHeader {
 
   void set_average_fps(double input) { average_fps = input; }
 
-  std::wstring get_date_as_string();
+  std::string get_date_as_string();
 
   void                set_user_data(std::string const& key, script::ScriptValue const& val);
   script::ScriptValue get_user_data(std::string const& key);
@@ -77,27 +77,27 @@ class ReplayInformation: public ReplayHeader {
 
   std::vector<int> get_stage_index_list();
 
-  bool save_to_file(std::wstring const& script_path, int index);
+  bool save_to_file(std::string const& script_path, int index);
   static std::shared_ptr<ReplayInformation>
-  create_from_file(std::wstring const& script_path, std::wstring const& source_filename);
-  static std::shared_ptr<ReplayInformation> create_from_file(std::wstring const& path);
+  create_from_file(std::string const& script_path, std::string const& source_filename);
+  static std::shared_ptr<ReplayInformation> create_from_file(std::string const& path);
 };
 
 class ReplayInformation::StageData: public StageReplayData {
  public:
   StageData();
 
-  std::wstring get_main_script_id() { return main_id; }
+  std::string get_main_script_id() { return main_id; }
 
-  void set_main_script_id(std::wstring input) { main_id = std::move(input); }
+  void set_main_script_id(std::string input) { main_id = std::move(input); }
 
-  std::wstring get_main_script_name() { return main_name; }
+  std::string get_main_script_name() { return main_name; }
 
-  void set_main_script_name(std::wstring input) { main_name = std::move(input); }
+  void set_main_script_name(std::string input) { main_name = std::move(input); }
 
-  std::wstring get_main_script_relative_path() { return main_path; }
+  std::string get_main_script_relative_path() { return main_path; }
 
-  void set_main_script_relative_path(std::wstring input) { main_path = std::move(input); }
+  void set_main_script_relative_path(std::string input) { main_path = std::move(input); }
 
   std::int64_t get_start_score() { return start_score; }
 
@@ -137,17 +137,17 @@ class ReplayInformation::StageData: public StageReplayData {
   std::shared_ptr<runtime::ScriptCommonData> get_common_data(std::string const& area);
   void set_common_data(std::string const& area, std::shared_ptr<runtime::ScriptCommonData> const& shared_area);
 
-  std::wstring get_player_script_id() { return player_id; }
+  std::string get_player_script_id() { return player_id; }
 
-  void set_player_script_id(std::wstring input) { player_id = std::move(input); }
+  void set_player_script_id(std::string input) { player_id = std::move(input); }
 
-  std::wstring get_player_script_file_name() { return player_file; }
+  std::string get_player_script_file_name() { return player_file; }
 
-  void set_player_script_file_name(std::wstring input) { player_file = std::move(input); }
+  void set_player_script_file_name(std::string input) { player_file = std::move(input); }
 
-  std::wstring get_player_script_replay_name() { return player_replay_name; }
+  std::string get_player_script_replay_name() { return player_replay_name; }
 
-  void set_player_script_replay_name(std::wstring input) { player_replay_name = std::move(input); }
+  void set_player_script_replay_name(std::string input) { player_replay_name = std::move(input); }
 
   double get_player_life() { return player_life; }
 
@@ -173,7 +173,7 @@ class ReplayInformationManager {
  public:
   ReplayInformationManager() = default;
 
-  void                               update_information_list(std::wstring const& path_script);
+  void                               update_information_list(std::string const& path_script);
   std::vector<int>                   get_index_list();
   std::shared_ptr<ReplayInformation> get_information(int index);
 
@@ -187,19 +187,19 @@ class ReplayInformationManager {
 export namespace engine::stg {
 class Paths: public utility::PathProperty {
  public:
-  [[nodiscard]] static std::wstring get_system_resource_directory();
-  [[nodiscard]] static std::wstring get_system_image_directory();
-  [[nodiscard]] static std::wstring get_system_bgm_directory();
-  [[nodiscard]] static std::wstring get_system_se_directory();
+  [[nodiscard]] static std::string get_system_resource_directory();
+  [[nodiscard]] static std::string get_system_image_directory();
+  [[nodiscard]] static std::string get_system_bgm_directory();
+  [[nodiscard]] static std::string get_system_se_directory();
 
-  [[nodiscard]] static std::wstring get_stg_script_root_directory();
-  [[nodiscard]] static std::wstring get_stg_default_script_directory();
-  [[nodiscard]] static std::wstring get_player_script_root_directory();
+  [[nodiscard]] static std::string get_stg_script_root_directory();
+  [[nodiscard]] static std::string get_stg_default_script_directory();
+  [[nodiscard]] static std::string get_player_script_root_directory();
 
-  [[nodiscard]] static std::wstring get_replay_save_directory(std::wstring const& script_path);
-  [[nodiscard]] static std::wstring get_common_data_path(std::wstring const& script_path, std::wstring_view area);
+  [[nodiscard]] static std::string get_replay_save_directory(std::string const& script_path);
+  [[nodiscard]] static std::string get_common_data_path(std::string const& script_path, std::string_view area);
 
-  [[nodiscard]] static std::wstring extend_relative_to_full(std::wstring_view dir, std::wstring path);
+  [[nodiscard]] static std::string extend_relative_to_full(std::string_view dir, std::string path);
 };
 
 class ScriptInformation {
@@ -222,48 +222,48 @@ class ScriptInformation {
 
   [[nodiscard]] int type_code() const noexcept { return std::to_underlying(data_.type); }
 
-  [[nodiscard]] auto get_script_path() const -> std::wstring { return io::native_path(data_.path); }
+  [[nodiscard]] auto get_script_path() const -> std::string { return data_.path; }
 
-  [[nodiscard]] auto get_archive_path() const -> std::wstring { return io::native_path(data_.archive); }
+  [[nodiscard]] auto get_archive_path() const -> std::string { return data_.archive; }
 
-  [[nodiscard]] auto id_value() const -> std::wstring { return io::native_path(data_.id); }
+  [[nodiscard]] auto id_value() const -> std::string { return data_.id; }
 
-  [[nodiscard]] auto get_title() const -> std::wstring { return io::native_path(data_.title); }
+  [[nodiscard]] auto get_title() const -> std::string { return data_.title; }
 
-  [[nodiscard]] auto get_text() const -> std::wstring { return io::native_path(data_.text); }
+  [[nodiscard]] auto get_text() const -> std::string { return data_.text; }
 
-  [[nodiscard]] auto get_image_path() const -> std::wstring { return io::native_path(data_.image); }
+  [[nodiscard]] auto get_image_path() const -> std::string { return data_.image; }
 
-  [[nodiscard]] auto get_system_path() const -> std::wstring { return io::native_path(data_.system); }
+  [[nodiscard]] auto get_system_path() const -> std::string { return data_.system; }
 
-  [[nodiscard]] auto get_background_path() const -> std::wstring { return io::native_path(data_.background); }
+  [[nodiscard]] auto get_background_path() const -> std::string { return data_.background; }
 
-  [[nodiscard]] auto get_bgm_path() const -> std::wstring { return io::native_path(data_.bgm); }
+  [[nodiscard]] auto get_bgm_path() const -> std::string { return data_.bgm; }
 
-  [[nodiscard]] auto get_replay_name() const -> std::wstring { return io::native_path(data_.replay_name); }
+  [[nodiscard]] auto get_replay_name() const -> std::string { return data_.replay_name; }
 
-  [[nodiscard]] auto get_player_list() const -> std::vector<std::wstring> {
-    return std::vector<std::wstring>{std::from_range, data_.players | std::views::transform(io::native_path)};
+  [[nodiscard]] auto get_player_list() const -> std::vector<std::string> {
+    return data_.players;
   }
 
   [[nodiscard]] static auto create_script_information(
     runtime::ClientServices const& host,
-    std::wstring const&            path,
+    std::string const&            path,
     bool                           need  = true,
-    std::wstring*                  error = nullptr
+    std::string*                  error = nullptr
   ) -> Info;
   [[nodiscard]] static auto create_script_information(
-    std::wstring const& path,
-    std::wstring_view   archive,
+    std::string const& path,
+    std::string_view   archive,
     std::string const&  bytes,
     bool                need  = true,
-    std::wstring*       error = nullptr
+    std::string*       error = nullptr
   ) -> Info;
   [[nodiscard]] auto        create_player_script_information_list(runtime::ClientServices const& host) const -> List;
-  [[nodiscard]] static auto create_script_information_list(std::wstring const& path, bool need = true) -> List;
-  [[nodiscard]] static auto find_player_script_information_list(std::wstring const& root) -> List;
+  [[nodiscard]] static auto create_script_information_list(std::string const& path, bool need = true) -> List;
+  [[nodiscard]] static auto find_player_script_information_list(std::string const& root) -> List;
   static void               sort_player_list(List& list);
-  [[nodiscard]] static bool is_exclude_extension(std::wstring_view extension);
+  [[nodiscard]] static bool is_exclude_extension(std::string_view extension);
 };
 }  // namespace engine::stg
 
@@ -286,7 +286,7 @@ class ControlScriptInformation: public Information {
 
   [[nodiscard]] auto& get_free_player_list() noexcept { return players_; }
 
-  void load_replay_information(std::wstring const& main_path) { replays_.update_information_list(main_path); }
+  void load_replay_information(std::string const& main_path) { replays_.update_information_list(main_path); }
 
   [[nodiscard]] ReplayInformationManager* get_replay_information_manager() noexcept { return &replays_; }
 
@@ -343,21 +343,21 @@ class SystemInformation: public Information, public SystemState {
 
   [[nodiscard]] bool is_error() const noexcept { return errors.pending(); }
 
-  void record_error(std::wstring error) { errors.push(std::move(error)); }
+  void record_error(std::string error) { errors.push(std::move(error)); }
 
-  [[nodiscard]] std::wstring error_message_text() const { return errors.text(); }
+  [[nodiscard]] std::string error_message_text() const { return errors.text(); }
 
-  [[nodiscard]] std::wstring const& get_pause_script_path() const noexcept { return this->pause_path; }
+  [[nodiscard]] std::string const& get_pause_script_path() const noexcept { return this->pause_path; }
 
-  void set_pause_script_path(std::wstring path) { this->pause_path = std::move(path); }
+  void set_pause_script_path(std::string path) { this->pause_path = std::move(path); }
 
-  [[nodiscard]] std::wstring const& get_end_scene_script_path() const noexcept { return this->end_path; }
+  [[nodiscard]] std::string const& get_end_scene_script_path() const noexcept { return this->end_path; }
 
-  void set_end_scene_script_path(std::wstring path) { this->end_path = std::move(path); }
+  void set_end_scene_script_path(std::string path) { this->end_path = std::move(path); }
 
-  [[nodiscard]] std::wstring const& get_replay_save_scene_script_path() const noexcept { return this->save_path; }
+  [[nodiscard]] std::string const& get_replay_save_scene_script_path() const noexcept { return this->save_path; }
 
-  void set_replay_save_scene_script_path(std::wstring path) { this->save_path = std::move(path); }
+  void set_replay_save_scene_script_path(std::string path) { this->save_path = std::move(path); }
 
   [[nodiscard]] std::shared_ptr<ScriptInformation> const& get_main_script_information() const noexcept {
     return info_main_;
@@ -674,7 +674,7 @@ class SystemController {
     auto system = info_system_;
     if (!system) return;
     auto main = system->get_main_script_information();
-    if (!main) return system->record_error(L"missing main script");
+    if (!main) return system->record_error("missing main script");
     if (!main->get_archive_path().empty()) mount(main->get_archive_path());
     if (player && !player->get_archive_path().empty()) mount(player->get_archive_path());
     system->start(system->is_package_mode(), [&](Scene target) {
@@ -687,7 +687,7 @@ class SystemController {
       std::shared_ptr<ReplayInformation::StageData> record;
       if (replay) {
         record = replay->get_stage_data(0);
-        if (!record) return system->record_error(L"invalid replay stage index");
+        if (!record) return system->record_error("invalid replay stage index");
       }
       auto stage = std::make_unique<Info>();
       stage->set_main_script_information(main);
@@ -703,7 +703,7 @@ class SystemController {
     if (!info_system_) return;
     bool const ready = package && retry_package(*package, start);
     info_system_->clear_retry_flag();
-    if (!ready) return info_system_->record_error(L"missing retry stage");
+    if (!ready) return info_system_->record_error("missing retry stage");
     host().start_stg_scene(start);
   }
 
@@ -734,7 +734,7 @@ class SystemController {
 
   void enter(std::shared_ptr<StartData> const& data) {
     if (!info_system_) return;
-    if (!data || !data->get_stage_information()) return info_system_->record_error(L"missing stage data");
+    if (!data || !data->get_stage_information()) return info_system_->record_error("missing stage data");
     info_system_->enter_stage([&] {
       std::shared_ptr<Stage> next = std::make_unique<Stage>(&host());
       stage_controller_           = next;
@@ -770,7 +770,7 @@ class SystemController {
     std::shared_ptr<ReplayInformation> res = std::make_unique<ReplayInformation>();
 
     if (stage_controller_ == nullptr) {
-      info_system_->record_error(L"no stage to record");
+      info_system_->record_error("no stage to record");
       return {};
     }
     std::shared_ptr<Info> info_last_stage = stage_controller_->get_stage_information();
@@ -779,7 +779,7 @@ class SystemController {
       || info_last_stage->get_player_script_information() == nullptr
       || info_last_stage->get_replay_data() == nullptr
     ) {
-      info_system_->record_error(L"incomplete replay stage");
+      info_system_->record_error("incomplete replay stage");
       return {};
     }
     auto         player = info_last_stage->get_player_script_information();
@@ -790,18 +790,18 @@ class SystemController {
     if (info_system_->is_package_mode()) {
       auto package = package_controller_ ? package_controller_->get_package_information() : nullptr;
       if (!package) {
-        info_system_->record_error(L"missing replay package");
+        info_system_->record_error("missing replay package");
         return {};
       }
       auto read =
         [&](auto const& start) -> std::optional<std::pair<int, std::shared_ptr<ReplayInformation::StageData>>> {
         if (start == nullptr) {
-          info_system_->record_error(L"missing replay stage");
+          info_system_->record_error("missing replay stage");
           return {};
         }
         auto stage = start->get_stage_information();
         if (stage == nullptr || stage->get_replay_data() == nullptr) {
-          info_system_->record_error(L"incomplete replay stage");
+          info_system_->record_error("incomplete replay stage");
           return {};
         }
         return std::pair{stage->get_stage_index(), stage->get_replay_data()};
@@ -820,7 +820,7 @@ class SystemController {
   }
 
   void terminate_script_all() {
-    terminate_all([&](ScriptGroup group, std::wstring const& reason) {
+    terminate_all([&](ScriptGroup group, std::string const& reason) {
       auto stop = [&](auto manager) {
         if (manager != nullptr) manager->terminate_script_all(reason);
       };
@@ -871,7 +871,7 @@ class PackageController {
     auto system = system_->get_system_information();
     if (!system) return;
     auto main = system->get_main_script_information();
-    if (!main) return system->record_error(L"missing package script");
+    if (!main) return system->record_error("missing package script");
     info_        = std::make_unique<Information>();
     manager_     = std::make_unique<Manager>(system_);
     auto current = manager_;
@@ -879,7 +879,7 @@ class PackageController {
     state->set_main_script_information(main);
     auto path = main->get_script_path();
     log(path);
-    if (!launch(current, {path, role})) return system->record_error(current->load_error());
+    if (!launch(current, {path, role})) return system->record_error(script::from_script_text(current->load_error()));
     state->set_package_start_time(clock());
   }
 
@@ -949,7 +949,7 @@ class ExtensionController {
                          : kind_ == Extension::end   ? info->end_path
                                                      : info->save_path;
         if (auto current = manager_; current && !launch(current, {path, static_cast<int>(kind_)}))
-          info->record_error(current->load_error());
+          info->record_error(script::from_script_text(current->load_error()));
         break;
       }
       default: break;

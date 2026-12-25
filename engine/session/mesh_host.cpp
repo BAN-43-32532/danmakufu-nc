@@ -1,5 +1,7 @@
 module dnc.engine.session.render_session;
 import std;
+import dnc.engine.core.directory;
+import dnc.engine.core.type;
 import dnc.engine.core.math;
 
 namespace engine::runtime {
@@ -26,7 +28,7 @@ void skin_parameters(
 }
 }  // namespace
 
-auto parse_mesh(MeshSource source, std::function_ref<TextureRef(std::wstring const&)> texture) -> MeshResult {
+auto parse_mesh(MeshSource source, std::function_ref<TextureRef(std::string const&)> texture) -> MeshResult {
   auto invalid = std::unexpected(mesh::ParseError{0, L"Invalid mesh data"});
   if (source.bytes.empty()) return invalid;
   std::shared_ptr<MeshAsset> asset = std::make_unique<MeshAsset>();
@@ -49,7 +51,7 @@ auto parse_mesh(MeshSource source, std::function_ref<TextureRef(std::wstring con
   for (auto const& mat: parsed->materials) {
     auto& surface    = asset->surfaces.emplace_back();
     surface.material = {rgba(mat.diffuse), rgba(mat.ambient), rgba(mat.specular), rgba(mat.emissive), mat.sharpness};
-    if (!mat.texture.empty()) surface.texture = texture(std::wstring(source.directory) + mat.texture);
+    if (!mat.texture.empty()) surface.texture = texture(std::string(source.directory) + io::utf8_path(mat.texture));
   }
   for (auto& part: parsed->parts) {
     if (
@@ -82,7 +84,7 @@ auto parse_mesh(MeshSource source, std::function_ref<TextureRef(std::wstring con
   return asset;
 }
 
-auto MeshCatalog::acquire(std::wstring const& path, std::function_ref<MeshResult()> load) -> MeshResult {
+auto MeshCatalog::acquire(std::string const& path, std::function_ref<MeshResult()> load) -> MeshResult {
   {
     std::scoped_lock lock(mutex_);
     auto             it = assets_.find(path);
@@ -99,9 +101,9 @@ auto MeshCatalog::acquire(std::wstring const& path, std::function_ref<MeshResult
   return result;
 }
 
-auto MeshInstance::bone(mesh::Pose pose, std::wstring_view name) const -> math::Mat4 {
+auto MeshInstance::bone(mesh::Pose pose, std::string_view name) const -> math::Mat4 {
   if (asset && asset->model)
-    return asset->model->bone_matrix(pose, name, {scale_, angle_, position_}).value_or(math::identity());
+    return asset->model->bone_matrix(pose, io::native_path(name), {scale_, angle_, position_}).value_or(math::identity());
   return math::identity();
 }
 

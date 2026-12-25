@@ -1,5 +1,6 @@
 module dnc.engine.stg.game;
 import std;
+import dnc.engine.core.type;
 import dnc.engine.core.directory;
 
 namespace engine::stg::game {
@@ -77,10 +78,10 @@ void StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
     std::shared_ptr<ScriptInformation> info_parent =
       system_controller_->get_system_information()->get_main_script_information();
     std::shared_ptr<ScriptInformation> info_main            = info_stage_->get_main_script_information();
-    std::wstring                       path_parent_script   = info_parent->get_script_path();
-    std::wstring                       path_main_script     = info_main->get_script_path();
-    std::wstring                       filename_main_script = PathProperty::get_file_name(path_main_script);
-    std::wstring path_main_script_relative = PathProperty::get_relative_directory(path_parent_script, path_main_script);
+    std::string                       path_parent_script   = info_parent->get_script_path();
+    std::string                       path_main_script     = info_main->get_script_path();
+    std::string                       filename_main_script = PathProperty::get_file_name(path_main_script);
+    std::string path_main_script_relative = PathProperty::get_relative_directory(path_parent_script, path_main_script);
     replay_stage_data->set_main_script_id(info_main->id_value());
     replay_stage_data->set_main_script_name(filename_main_script);
     replay_stage_data->set_main_script_relative_path(path_main_script_relative);
@@ -89,7 +90,7 @@ void StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
     static_cast<engine::stg::PlayerStats&>(*prev_player_info) = stats;
   }
       ))
-    return info_system_->record_error(L"invalid replay key record");
+    return info_system_->record_error("invalid replay key record");
   initialize_combat(info_stage_);
   pause_manager_                           = std::make_unique<StgPauseScene>(system_controller_);
   StgPackageController* package_controller = system_controller_->get_package_controller();
@@ -101,30 +102,30 @@ void StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
   std::shared_ptr<StgStageScriptObjectManager> object_manager = script_manager_->get_object_manager();
   std::shared_ptr<ScriptInformation>           info_main      = info_stage_->get_main_script_information();
   if (!info_main) {
-    info_system_->record_error(L"missing main script");
+    info_system_->record_error("missing main script");
     return;
   }
-  std::wstring dir_info = PathProperty::get_file_directory(info_main->get_script_path());
+  std::string dir_info = PathProperty::get_file_directory(info_main->get_script_path());
   ELogger::write_top(
-    std::format(L"Main script: [{}]", PathProperty::reduce_module_directory(info_main->get_script_path()).c_str())
+    std::format("Main script: [{}]", PathProperty::reduce_module_directory(info_main->get_script_path()).c_str())
   );
-  std::wstring path_system_script = info_main->get_system_path();
-  if (path_system_script == io::native_path(ScriptInformation::DEFAULT))
-    path_system_script = EPathProperty::get_stg_default_script_directory() + L"Default_System.txt";
+  std::string path_system_script = info_main->get_system_path();
+  if (path_system_script == ScriptInformation::DEFAULT)
+    path_system_script = EPathProperty::get_stg_default_script_directory() + "Default_System.txt";
   if (path_system_script.size() > 0) {
     path_system_script = EPathProperty::extend_relative_to_full(dir_info, path_system_script);
     ELogger::write_top(
-      std::format(L"System script: [{}]", PathProperty::reduce_module_directory(path_system_script).c_str())
+      std::format("System script: [{}]", PathProperty::reduce_module_directory(path_system_script).c_str())
     );
     if (!engine::stg::launch(script_manager_, {path_system_script, StgStageScript::TYPE_SYSTEM})) return;
   }
   std::shared_ptr<StgPlayerObject>   obj_player  = nullptr;
   std::shared_ptr<ScriptInformation> info_player = info_stage_->get_player_script_information();
-  if (info_player == nullptr) return info_system_->record_error(L"player not found");
-  std::wstring path_player_script = info_player->get_script_path();
+  if (info_player == nullptr) return info_system_->record_error("player not found");
+  std::string path_player_script = info_player->get_script_path();
   if (path_player_script.size() > 0) {
     ELogger::write_top(
-      std::format(L"Player script: [{}]", PathProperty::reduce_module_directory(path_player_script).c_str())
+      std::format("Player script: [{}]", PathProperty::reduce_module_directory(path_player_script).c_str())
     );
     int id_player = object_manager->create_player_object();
     obj_player    = as_stg_shared<StgPlayerObject>(get_main_render_object(id_player));
@@ -156,20 +157,20 @@ void StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
   })
   )
     return;
-  std::wstring path_back = info_main->get_background_path();
-  if (path_back == io::native_path(ScriptInformation::DEFAULT)) path_back = L"";
+  std::string path_back = info_main->get_background_path();
+  if (path_back == ScriptInformation::DEFAULT) path_back = "";
   if (path_back.size() > 0) {
     path_back = EPathProperty::extend_relative_to_full(dir_info, path_back);
     ELogger::write_top(
-      std::format(L"Background script: [{}]", PathProperty::reduce_module_directory(path_back).c_str())
+      std::format("Background script: [{}]", PathProperty::reduce_module_directory(path_back).c_str())
     );
     if (!engine::stg::launch(script_manager_, {path_back, StgStageScript::TYPE_STAGE})) return;
   }
-  std::wstring path_bgm = info_main->get_bgm_path();
-  if (path_bgm == io::native_path(ScriptInformation::DEFAULT)) path_bgm = L"";
+  std::string path_bgm = info_main->get_bgm_path();
+  if (path_bgm == ScriptInformation::DEFAULT) path_bgm = "";
   if (path_bgm.size() > 0) {
     path_bgm = EPathProperty::extend_relative_to_full(dir_info, path_bgm);
-    ELogger::write_top(std::format(L"BGM: [{}]", PathProperty::reduce_module_directory(path_bgm).c_str()));
+    ELogger::write_top(std::format("BGM: [{}]", PathProperty::reduce_module_directory(path_bgm).c_str()));
     std::shared_ptr<SoundPlayer> player = context().get_player(path_bgm);
     if (player != nullptr) {
       player->set_sound_division(0);
@@ -187,7 +188,7 @@ void StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
       replay_stage_data->set_player_rebirth_frame(obj_player->get_rebirth_frame());
     }
     path_player_script                  = info_player->get_script_path();
-    std::wstring filename_player_script = PathProperty::get_file_name(path_player_script);
+    std::string filename_player_script = PathProperty::get_file_name(path_player_script);
     replay_stage_data->set_player_script_file_name(filename_player_script);
     replay_stage_data->set_player_script_id(info_player->id_value());
     replay_stage_data->set_player_script_replay_name(info_player->get_replay_name());
@@ -346,7 +347,7 @@ void PseudoSlowInformation::remove_slow(int owner, int target) {
 
 void StgPackageController::initialize_state() {
   initialize(StgPackageScript::TYPE_PACKAGE_MAIN, [](auto const& path) {
-    ELogger::write_top(std::format(L"Package script: [{}]", PathProperty::reduce_module_directory(path).c_str()));
+    ELogger::write_top(std::format("Package script: [{}]", PathProperty::reduce_module_directory(path).c_str()));
   }, [] { return std::bit_cast<int>(context().ticks()); });
 }
 
@@ -390,7 +391,7 @@ StgUserExtendSceneScriptManager::~StgUserExtendSceneScriptManager() { group_.sto
 
 void StgUserExtendSceneScriptManager::run_frame_step() {
   if (!is_error()) StgControlScriptManager::run_all();
-  if (is_error()) return system_controller_->get_system_information()->record_error(load_error());
+  if (is_error()) return system_controller_->get_system_information()->record_error(io::utf8_path(load_error()));
   object_manager_->work_object();
 }
 
@@ -416,7 +417,7 @@ std::shared_ptr<ManagedScript> StgUserExtendSceneScriptManager::create_script(in
 }
 
 void StgUserExtendSceneScriptManager::call_script_finalize_all() {
-  auto report = [&](auto const& error) { system_controller_->get_system_information()->record_error(error); };
+  auto report = [&](auto const& error) { system_controller_->get_system_information()->record_error(io::utf8_path(error)); };
   engine::stg::finalize_scripts(group_.running(), report);
 }
 

@@ -138,15 +138,13 @@ class RecordBuffer {
   }
 
   [[nodiscard]] std::string  get_record_as_string_a(std::string_view key) const;
-  [[nodiscard]] std::wstring get_record_as_string_w(std::string_view key) const;
+  [[nodiscard]] std::string get_record_as_string(std::string_view key) const;
 
   bool set_record_as_string_a(std::string key, std::string_view text) {
     return set_record(RecordEntry::TYPE_STRING_A, std::move(key), text.data(), text.size());
   }
 
-  bool set_record_as_string_w(std::string key, std::wstring_view text) {
-    return set_record(RecordEntry::TYPE_STRING_W, std::move(key), text.data(), text.size() * sizeof(wchar_t));
-  }
+  bool set_record_as_string(std::string key, std::string_view value);
 
   bool               set_record_as_record_buffer(std::string key, RecordBuffer const& value);
   [[nodiscard]] bool get_record_as_record_buffer(std::string_view key, RecordBuffer& value) const;
@@ -189,10 +187,10 @@ class RecordBuffer {
 
   [[nodiscard]] auto encode(std::string_view prefix = {}) const -> std::optional<std::vector<char>>;
   [[nodiscard]] bool decode(Bytes bytes, std::string_view prefix = {});
-  [[nodiscard]] bool read_from_file(std::wstring const& path, std::string_view prefix = header);
+  [[nodiscard]] bool read_from_file(std::string_view path, std::string_view prefix = header);
   using Verify = std::function_ref<bool(RecordBuffer const&)>;
   [[nodiscard]] bool write_to_file(
-    std::wstring const&   path,
+    std::string_view   path,
     std::string_view      prefix  = header,
     bool                  durable = true,
     std::optional<Verify> verify  = {}

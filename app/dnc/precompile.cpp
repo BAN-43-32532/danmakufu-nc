@@ -1,5 +1,6 @@
 module dnc.app;
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.platform.desktop;
 import dnc.app.diagnostic;
 import dnc.engine.stg.game;
@@ -44,13 +45,13 @@ struct Compiler {
   PrecompileSummary                            summary;
   bool                                         both{};
 
-  explicit Compiler(std::wstring root): files(std::move(root)) {}
+  explicit Compiler(std::string root): files(std::move(root)) {}
 
   void add(fs::path const& root, fs::path const& path, bool strict = false) {
     auto const ext = path.extension();
     if (ext == L".dat") {
       auto archive = engine::vfs::index_archive(engine::io::utf8_path(path.native()));
-      if (!archive || !mount(files, path.native())) {
+      if (!archive || !mount(files, engine::io::utf8_path(path.native()))) {
         if (strict) report(failure(path, "archive", "cannot open archive").error());
         return;
       }
@@ -63,7 +64,7 @@ struct Compiler {
   }
 
   Result<std::string> read(fs::path const& path) {
-    auto file = files.resolve(PathProperty::get_unique(path.native()));
+    auto file = files.resolve(PathProperty::get_unique(engine::io::utf8_path(path.native())));
     if (!file || !file->open() || file->size() < 0) return failure(path, "read", "cannot open input");
     std::string bytes(file->size(), '\0');
     if (!bytes.empty() && file->read(std::as_writable_bytes(std::span(bytes))) != bytes.size())
@@ -77,10 +78,8 @@ struct Compiler {
     return std::move(*text);
   }
 
-  Result<> shader(fs::path const& path, std::wstring_view text) {
-    auto source = engine::text::to_utf8(text);
-    if (!source) return failure(path, "decode", "invalid shader text");
-    auto program = cache.compile(*source);
+  Result<> shader(fs::path const& path, std::string_view source) {
+    auto program = cache.compile(source);
     if (!program) return failure(path, "shader", program.error());
     for (auto const& technique: program->techniques)
       for (auto const& pass: technique.passes)
@@ -129,11 +128,8 @@ struct Compiler {
   }
 
   Result<> process(fs::path const& path, bool single) {
-    auto ext = path.extension().wstring();
-    std::ranges::transform(ext, ext.begin(), [](wchar_t ch) {
-      return ch >= L'A' && ch <= L'Z' ? static_cast<wchar_t>(ch + 32) : ch;
-    });
-    if (ext != L".dnh" && ext != L".txt" && ext != L".fx" && !single) return {};
+    auto const ext = engine::utility::ascii_case(engine::io::utf8_path(path.extension().native()), false);
+    if (ext != ".dnh" && ext != ".txt" && ext != ".fx" && !single) return {};
     auto bytes = read(path);
     if (!bytes) return std::unexpected(std::move(bytes.error()));
     auto decoded = decode(path, *bytes);
@@ -141,15 +137,18 @@ struct Compiler {
     auto const& text = decoded->text;
     auto        kind = classify_script(text);
     if (
-      ext == L".fx"
-      || (ext == L".txt" && kind != Entry::declared && text.contains(L"technique") && text.contains(L"compile "))
-    )
-      return shader(path, text);
+      ext == ".fx"
+      || (ext == ".txt" && kind != Entry::declared && text.contains(L"technique") && text.contains(L"compile "))
+    ) {
+      auto source = engine::text::to_utf8(text);
+      if (!source) return failure(path, "decode", "invalid shader text");
+      return shader(path, *source);
+    }
     if (!single && kind == Entry::fragment) {
       ++summary.fragments;
       return {};
     }
-    auto       info = ScriptInformation::create_script_information(path.native(), L"", std::move(*bytes), true);
+    auto       info = ScriptInformation::create_script_information(engine::io::utf8_path(path.native()), "", std::move(*bytes), true);
     auto const type = info != nullptr ? info->type_code() : ScriptInformation::TYPE_UNKNOWN;
     for (auto target: {Isa::sse2, Isa::avx2}) {
       if (target == Isa::avx2 && !both) break;
@@ -183,16 +182,16 @@ bool precompile(std::string_view input, bool both) {
   std::error_code ec;
   auto            target = wide && !wide->empty() ? fs::absolute(*wide, ec).lexically_normal() : fs::path{};
   bool const      single = !target.empty() && !ec && fs::is_regular_file(target, ec);
-  auto            root   = PathProperty::get_module_directory();
+  auto            root   = PathProperty::module_directory();
   if (!target.empty() && !ec) {
     auto const norm_mod  = PathProperty::replace_yen_to_slash(root);
-    auto const candidate = PathProperty::replace_yen_to_slash(target.wstring());
-    auto const fold      = [](std::wstring s) { return engine::utility::ascii_case(s, false); };
+    auto const candidate = PathProperty::replace_yen_to_slash(engine::io::utf8_path(target.native()));
+    auto const fold      = [](std::string_view s) { return engine::utility::ascii_case(s, false); };
     auto const mod_key   = fold(norm_mod);
     auto const targ_key  = fold(candidate);
     if (!targ_key.starts_with(mod_key)) {
-      root = (single ? target.parent_path() : target).wstring();
-      if (!root.empty() && !root.ends_with(L'/') && !root.ends_with(L'\\')) root += L'\\';
+      root = engine::io::utf8_path((single ? target.parent_path() : target).native());
+      if (!root.empty() && !root.ends_with('/') && !root.ends_with('\\')) root += '\\';
     }
   }
   Compiler batch(std::move(root));

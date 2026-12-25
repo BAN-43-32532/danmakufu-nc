@@ -1,5 +1,7 @@
 module dnc.engine.session.entity;
 import std;
+import dnc.engine.core.directory;
+import dnc.engine.core.type;
 import dnc.engine.core.math;
 import dnc.engine.session.render_session;
 import dnc.engine.core.utility;
@@ -122,15 +124,15 @@ Lines::Lines(): FileObject(Class::lines) {}
 
 Binary::Binary(): FileObject(Class::binary) {}
 
-bool FileObject::open_r(std::wstring const& path) {
-  return kind == Class::lines ? static_cast<Lines&>(*this).file_.open_read(path)
-                              : static_cast<Binary&>(*this).file.open_read(path);
+bool FileObject::open_r(std::string const& path) {
+  return kind == Class::lines ? static_cast<Lines&>(*this).file_.open_read(io::native_path(path))
+                              : static_cast<Binary&>(*this).file.open_read(io::native_path(path));
 }
 
-bool FileObject::open_w(std::wstring const& path) {
+bool FileObject::open_w(std::string const& path) {
   return kind == Class::lines
       && static_cast<Lines&>(*this).file_.open_write(
-        {.path = path, .allowed_root = utility::PathProperty::get_module_directory()}
+        {.path = io::native_path(path), .allowed_root = utility::PathProperty::get_module_directory()}
       );
 }
 
@@ -141,7 +143,7 @@ auto FileObject::size() const -> std::uint64_t {
                               : static_cast<Binary const&>(*this).file.size();
 }
 
-bool Sound::load(std::wstring path) {
+bool Sound::load(std::string path) {
   return script::DxSoundState::load(std::move(path), [this](auto const& key) {
     return device ? device->get_player(key) : nullptr;
   });
@@ -266,9 +268,9 @@ std::vector<int> Text::get_text_count_cu() {
   return result;
 }
 
-auto Model::bone(std::wstring_view name) -> math::Mat4 {
+auto Model::bone(std::string_view name) -> math::Mat4 {
   update_mesh(*this);
-  return mesh_ ? mesh_->bone({anime_, static_cast<double>(time_)}, name) : math::identity();
+  return mesh_ ? mesh_->bone({io::native_path(anime_), static_cast<double>(time_)}, name) : math::identity();
 }
 
 void Object::run_frame_step() {
@@ -351,7 +353,7 @@ void Object::render_frame() {
       mesh->draw(
         {
           {    graphics,                           matrix},
-          {model.anime_, static_cast<double>(model.time_)},
+          {io::native_path(model.anime_), static_cast<double>(model.time_)},
           effect.get()
       },
         [&](session::VertexStream stream, runtime::TextureEntry const* texture) {
@@ -440,7 +442,7 @@ void Objects::work_object() {
 
 void Objects::prepare_render_object() {
   if (auto invalid = prepare_render(); invalid && device && device->failure)
-    (*device->failure)(L"Render priority out of range [0,1]");
+    (*device->failure)("Render priority out of range [0,1]");
 }
 
 void Objects::draw_sprite(unsigned id) {

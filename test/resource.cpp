@@ -5,6 +5,7 @@
 #include <libdeflate.h>
 #include <windows.h>
 import std;
+import dnc.engine.core.directory;
 import dnc.test.fixture;
 import dnc.engine.core;
 import dnc.engine.core.type;
@@ -133,22 +134,22 @@ auto extended_paths(fs::path const& root) -> void {
   check(io::atomic_write(pack, bytes(archive(true))).has_value());
   {
     EngineContext core;
-    runtime::VfsHost files(dir.wstring() + L"\\");
+    runtime::VfsHost files(io::utf8_path(dir.wstring()) + "\\");
     files.bind(core.jobs, core.files, nullptr);
-    std::wstring conflict;
-    check(files.mount(pack, conflict).has_value() && files.mounted(pack));
+    std::string conflict;
+    check(files.mount(io::utf8_path(pack), conflict).has_value() && files.mounted(io::utf8_path(pack)));
     verify(core.files.open(engine::io::utf8_path(entry)), "packed");
     auto const resolved = core.files.resolve(engine::io::utf8_path(entry));
     check(resolved && logical(io::native_path(resolved->path)));
     runtime::IncludeBatch batch;
     for (auto const& name: {loose, entry}) {
-      auto reader = files.resolve(name);
-      check(reader && logical(reader->backing()));
-      auto const input = files.include(name, runtime::ReadMode::raw, batch);
+      auto reader = files.resolve(io::utf8_path(name));
+      check(reader && logical(io::native_path(reader->backing())));
+      auto const input = files.include(io::utf8_path(name), runtime::ReadMode::raw, batch);
       check(input && std::string_view(input->bytes) == (name == loose ? "abcdef" : "packed"));
     }
     check(!batch.archives.empty());
-    for (auto const& [name, id]: batch.archives) check(logical(name) && id.valid());
+    for (auto const& [name, id]: batch.archives) check(logical(io::native_path(name)) && id.valid());
     auto const listing = runtime::script_listing(dir.wstring() + L"\\", false);
     check(listing.size() == 2 && std::ranges::contains(listing, loose) && std::ranges::contains(listing, pack));
     check(std::ranges::all_of(listing, logical));
@@ -189,8 +190,8 @@ auto archives(fs::path const& root) -> void {
   auto&            vfs = core.files;
   runtime::VfsHost files;
   files.bind(core.jobs, vfs, nullptr);
-  std::wstring conflict;
-  auto         mount = [&](std::wstring const& path, std::uint64_t* ticket = nullptr) {
+  std::string conflict;
+  auto         mount = [&](std::string const& path, std::uint64_t* ticket = nullptr) {
     return files.mount(path, conflict, ticket).has_value();
   };
   auto const  target = (root / "atomic.dat").wstring();
@@ -213,12 +214,12 @@ auto archives(fs::path const& root) -> void {
       std::vector<std::byte> decoded(expected.size());
       check(entry.read(decoded) && std::ranges::equal(decoded, bytes(expected)));
     }
-    check(mount(pack.wstring()) && files.narrow_archives_only());
+    check(mount(engine::io::utf8_path(pack.wstring())) && files.narrow_archives_only());
     put(second, archive(compressed));
-    check(mount(second.wstring()) && !files.narrow_archives_only());
-    files.unmount(second.wstring());
+    check(mount(engine::io::utf8_path(second.wstring())) && !files.narrow_archives_only());
+    files.unmount(engine::io::utf8_path(second.wstring()));
     check(files.narrow_archives_only());
-    files.unmount(pack.wstring());
+    files.unmount(engine::io::utf8_path(pack.wstring()));
     check(!files.narrow_archives_only());
     put(pack, archive(compressed, true, true));
     check(!vfs::index_archive(engine::io::utf8_path(pack.wstring())));
@@ -229,8 +230,8 @@ auto archives(fs::path const& root) -> void {
     auto data = archive(compressed);
     put(pack, data);
     put(second, data);
-    auto const    path    = pack.wstring();
-    auto const    alias   = (root / "." / "pack.dat").wstring();
+    auto const    path    = io::utf8_path(pack.wstring());
+    auto const    alias   = io::utf8_path((root / "." / "pack.dat").wstring());
     auto const    initial = files.epoch();
     std::uint64_t version{};
     check(!files.mounted(path) && mount(path, &version));
@@ -243,15 +244,15 @@ auto archives(fs::path const& root) -> void {
     check(entry && !entry->compressed && entry->offset > 0);
     verify(vfs.open(engine::io::utf8_path(raw.wstring())), "raw");
     verify(vfs.open(engine::io::utf8_path(packed.wstring())), "packed");
-    auto reader = files.resolve(packed.wstring());
+    auto reader = files.resolve(engine::io::utf8_path(packed.wstring()));
     check(reader && reader->open() && reader->compressed() && contents(*reader) == "packed");
     reader->close();
     put(raw, "loose");
     verify(vfs.open(engine::io::utf8_path(raw.wstring())), "loose");
     fs::remove(raw);
     auto held = vfs.open(engine::io::utf8_path(raw.wstring()));
-    files.unmount(pack.wstring());
-    check(!files.mounted(pack.wstring()));
+    files.unmount(engine::io::utf8_path(pack.wstring()));
+    check(!files.mounted(engine::io::utf8_path(pack.wstring())));
     verify(std::move(held), "raw");
     check(!vfs.open(engine::io::utf8_path(raw.wstring())));
     check(files.epoch() > version && !files.mounted(path) && !files.mounted(alias));
@@ -307,7 +308,7 @@ auto archives(fs::path const& root) -> void {
   {
     auto const dup = root / "dup_slash.dat";
     put(dup, archive(false));
-    check(mount(dup.wstring()));
+    check(mount(engine::io::utf8_path(dup.wstring())));
     auto const mixed_root = "C:\\MOD\\";
     verify(vfs.open("c:/mod/alt/A.txt", mixed_root), "packed");
     vfs.clear();
@@ -333,9 +334,9 @@ auto archives(fs::path const& root) -> void {
         + word(static_cast<unsigned>(40 + meta.size()))
         + payload
     );
-    check(mount(pack.wstring()));
+    check(mount(engine::io::utf8_path(pack.wstring())));
     verify(vfs.open(engine::io::utf8_path((root / "elsewhere/woo.txt").wstring())), "writer");
-    auto reader = files.resolve((root / "elsewhere/woo.txt").wstring());
+    auto reader = files.resolve(engine::io::utf8_path((root / "elsewhere/woo.txt").wstring()));
     check(reader && reader->open() && contents(*reader) == "writer");
     reader->close();
     vfs.clear();

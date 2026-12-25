@@ -8,6 +8,8 @@ import dnc.engine.session.render_session;
 import dnc.engine.session.input;
 import dnc.engine.audio.sound;
 import std;
+import dnc.engine.core.directory;
+import dnc.engine.core.type;
 import dnc.test.fixture;
 import dnc.engine.session;
 import dnc.engine.asset.image;
@@ -73,11 +75,11 @@ void sound_bridge(Application& app) {
     if (text.contains("packed.wav") && text.contains("invalid_stream") && !text.contains(":/")) ++log.archive_errors;
   });
   auto const file     = std::filesystem::path(__FILE__).parent_path() / "packed.wav";
-  check(!mount(files, file.wstring()) && sink.flush() && log.archive_errors == 1);
+  check(!mount(files, engine::io::utf8_path(file.native())) && sink.flush() && log.archive_errors == 1);
   auto const copy =
     std::filesystem::temp_directory_path() / ("bridge_" + std::to_string(test_files::process_id()) + ".wav");
   check(std::filesystem::copy_file(file, copy, std::filesystem::copy_options::overwrite_existing));
-  auto const a = file.generic_wstring(), b = copy.generic_wstring();
+  auto const a = engine::io::utf8_path(file.generic_wstring()), b = engine::io::utf8_path(copy.generic_wstring());
   {
     DxSoundObject survivor;
     survivor.device = &device;
@@ -110,7 +112,7 @@ void sound_bridge(Application& app) {
     check(first->is_voice_playing() && !second->is_voice_playing());
     DxSoundObject other;
     other.device = &device;
-    check(other.load(a) && !other.load(L"") && other.get_player() == nullptr && first->is_voice_playing());
+    check(other.load(a) && !other.load("") && other.get_player() == nullptr && first->is_voice_playing());
     first->mark_for_deletion();
   }
   std::shared_ptr<Manager> manager = std::make_unique<Manager>();
@@ -172,18 +174,18 @@ void sound_bridge(Application& app) {
   auto texture = script.get_object_pointer(prim)->prim_part()->get_texture();
   check(texture != nullptr && !texture->shared_data() && !script.paths());
   script.Func_ObjPrimitive_SetTexture(prim, script.create_real_value(0));
-  check(script.paths() == 1 && script.raw() == script.create_real_value(0).as_string() && !script.raw().empty());
+  check(script.paths() == 1 && script.raw() == engine::io::utf8_path(script.create_real_value(0).as_string()) && !script.raw().empty());
   script.Func_ObjPrimitive_SetTexture(sprite, empty);
-  check(script.paths() == 1 && player_for(L"") == nullptr);
-  check(!script.Func_LoadTexture(L"") && !script.Func_LoadTextureInLoadThread(L""));
-  check(!script.Func_LoadSound(L"") && !script.Func_InstallFont(L""));
-  check(!script.Func_ObjSound_Load(vm, script.Func_ObjSound_Create(), L"").as_boolean());
-  check(!script.Func_ObjMesh_Load(vm, script.Func_ObjMesh_Create(), L"").as_boolean());
-  script.Func_PlayBGM({L"", 0, 1});
-  script.Func_PlaySE(L"");
-  script.Func_StopSound(L"");
-  script.Func_RemoveSound(L"");
-  check(!manager->pending() && !log.roots && PathProperty::get_unique(L"").empty());
+  check(script.paths() == 1 && player_for("") == nullptr);
+  check(!script.Func_LoadTexture("") && !script.Func_LoadTextureInLoadThread(""));
+  check(!script.Func_LoadSound("") && !script.Func_InstallFont(""));
+  check(!script.Func_ObjSound_Load(vm, script.Func_ObjSound_Create(), "").as_boolean());
+  check(!script.Func_ObjMesh_Load(vm, script.Func_ObjMesh_Create(), "").as_boolean());
+  script.Func_PlayBGM({"", 0, 1});
+  script.Func_PlaySE("");
+  script.Func_StopSound("");
+  script.Func_RemoveSound("");
+  check(!manager->pending() && !log.roots && PathProperty::get_unique("").empty());
   script.clear_object();
   independent->mark_for_deletion();
   independent = nullptr;
@@ -234,7 +236,7 @@ void check_texture_bindings(Application& app) {
   check(bool(ctx.jobs.start({3})));
   engine::preload::Queue queue;
   auto                   start = [&] {
-    check(bool(queue.start({std::vector<std::wstring>(16, name), {}}, ctx.jobs, core.content, ctx.files, L"")));
+    check(bool(queue.start({std::vector<std::string>(16, engine::io::utf8_path(name)), {}}, ctx.jobs, core.content, ctx.files, "")));
   };
   auto wait = [&] {
     for (int i = 0; i < 5000 && queue.pending(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -259,11 +261,11 @@ void check_texture_bindings(Application& app) {
   check(bind(first, script.create_string_value(name)) == weak.lock() && script.paths() == 1);
   check(bind(first, key) == weak.lock());
   check(weak.lock()->get_width() == 4 && weak.lock()->get_height() == 2);
-  check(script.Func_LoadTexture(key.as_string()));
+  check(script.Func_LoadTexture(engine::io::utf8_path(key.as_string())));
   auto target = app.image("override", engine::dx::ImageRequest::target);
   textures.add(engine::io::utf8_path(name), target);
   check(bind(first, key) == weak.lock());
-  script.Func_RemoveTexture(key.as_string());
+  script.Func_RemoveTexture(engine::io::utf8_path(key.as_string()));
   check(bind(first, key) == target);
   textures.release(engine::io::utf8_path(name));
   check(bind(first, key) == weak.lock());
@@ -431,7 +433,7 @@ void shader_file_cache(Application& app) {
   auto const dir      = std::filesystem::path("script_shader_test");
   check(std::filesystem::create_directory(dir));
   auto const path = dir / "cached.fx";
-  auto const key  = path.generic_wstring();
+  auto const key  = engine::io::utf8_path(path.generic_wstring());
   test_files::write(path, R"(
     float4 shade() : COLOR0 { return float4(1,0,0,1); }
     technique red { pass p0 { PixelShader = compile ps_2_0 shade(); } }
@@ -450,14 +452,14 @@ void shader_file_cache(Application& app) {
   };
   verify(key);
   auto id       = PathProperty::get_unique(key);
-  auto original = registry.at(engine::io::utf8_path(id));
+  auto original = registry.at(id);
   check(original && std::filesystem::remove(path));
   app.effects.clear();
-  verify(L"script_shader_test\\unused\\..\\cached.fx");
-  check(registry.at(engine::io::utf8_path(id)) == original);
+  verify("script_shader_test\\unused\\..\\cached.fx");
+  check(registry.at(id) == original);
   app.effects.clear();
   registry.clear();
-  check(registry.empty() && !app.shader(engine::io::utf8_path(key)));
+  check(registry.empty() && !app.shader(key));
   check(std::filesystem::remove(dir));
 }
 

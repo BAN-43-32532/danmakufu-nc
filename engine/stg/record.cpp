@@ -45,7 +45,7 @@ std::vector<int> ReplayInformation::get_stage_index_list() {
   return map_stage_data_ | std::views::keys | std::ranges::to<std::vector<int>>();
 }
 
-std::wstring ReplayInformation::get_date_as_string() { return date.format(); }
+std::string ReplayInformation::get_date_as_string() { return date.format(); }
 
 void ReplayInformation::set_user_data(std::string const& key, script::ScriptValue const& val) {
   user_data_->set_value(key, val);
@@ -55,7 +55,7 @@ script::ScriptValue ReplayInformation::get_user_data(std::string const& key) { r
 
 bool ReplayInformation::is_user_data_exists(std::string const& key) { return user_data_->is_exists(key); }
 
-bool ReplayInformation::save_to_file(std::wstring const& script_path, int index) {
+bool ReplayInformation::save_to_file(std::string const& script_path, int index) {
   ReplayData data;
   static_cast<ReplayHeader&>(data) = *this;
   if (index <= 0 || !snapshot(*user_data_, data.user_data)) return false;
@@ -100,11 +100,11 @@ std::shared_ptr<ReplayInformation> adapt(ReplayData data) {
 }  // namespace
 
 std::shared_ptr<ReplayInformation>
-ReplayInformation::create_from_file(std::wstring const& script_path, std::wstring const& source_filename) {
+ReplayInformation::create_from_file(std::string const& script_path, std::string const& source_filename) {
   return create_from_file(ReplayCatalog(script_path).directory + source_filename);
 }
 
-std::shared_ptr<ReplayInformation> ReplayInformation::create_from_file(std::wstring const& location) {
+std::shared_ptr<ReplayInformation> ReplayInformation::create_from_file(std::string const& location) {
   auto data = load_replay(location);
   return data ? adapt(std::move(*data)) : nullptr;
 }
@@ -131,7 +131,7 @@ void ReplayInformation::StageData::set_common_data(
   if (data != nullptr && !snapshot(*data, values)) values.clear();
 }
 
-void ReplayInformationManager::update_information_list(std::wstring const& script) {
+void ReplayInformationManager::update_information_list(std::string const& script) {
   map_info_.clear();
   for (auto& [slot, data]: ReplayCatalog(script).scan()) {
     auto info = adapt(std::move(data));

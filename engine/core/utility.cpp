@@ -4,6 +4,7 @@ module;
 #include <windows.h>
 module dnc.engine.core.utility;
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.core.type;
 import dnc.engine.asset.unicode;
 import dnc.engine.core.vfs;
@@ -51,11 +52,11 @@ std::string replace(ReplaceBytes spec) {
   return value;
 }
 
-std::wstring ascii_case(std::wstring_view value, bool upper) {
-  std::wstring result(value);
+std::string ascii_case(std::string_view value, bool upper) {
+  std::string result(value);
   for (auto& c: result) {
-    if (upper && c >= L'a' && c <= L'z') c = static_cast<wchar_t>(c - 32);
-    if (!upper && c >= L'A' && c <= L'Z') c = static_cast<wchar_t>(c + 32);
+    if (upper && c >= 'a' && c <= 'z') c = static_cast<char>(c - 32);
+    if (!upper && c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
   }
   return result;
 }
@@ -141,19 +142,14 @@ auto PathProperty::get_relative_directory(std::string_view from, std::string_vie
   return rel;
 }
 
-std::wstring error(int code) {
-  constexpr std::array messages{L"Cannot open file", L"Parse failed", L"End of file error", L"Invalid index"};
-  return code >= 0 && std::cmp_less(code, messages.size()) ? messages[code] : L"Unknown error";
-}
-
-std::wstring parse_error(std::wstring_view path, int line, std::wstring_view detail) {
-  return L"Parse failed path["
-       + std::wstring(path)
-       + L"] line["
-       + std::to_wstring(line)
-       + L"] msg["
-       + std::wstring(detail)
-       + L"]";
+std::string parse_error(std::string_view path, int line, std::string_view detail) {
+  return "Parse failed path["
+       + std::string(path)
+       + "] line["
+       + std::to_string(line)
+       + "] msg["
+       + std::string(detail)
+       + "]";
 }
 
 Scanner::Scanner(std::span<char const> bytes) {

@@ -2,6 +2,8 @@
 #include <cstdlib>
 import dnc.engine.session.render_session;
 import std;
+import dnc.engine.core.directory;
+import dnc.engine.core.type;
 import dnc.engine.graphics;
 import dnc.engine.asset.image;
 import dnc.engine.platform;
@@ -19,7 +21,7 @@ auto check(bool ok, std::source_location loc = std::source_location::current()) 
 
 auto const hooks = [] {
   engine::session::RenderHooks result;
-  result.failure.emplace([](std::wstring const&) { check(false); });
+  result.failure.emplace([](std::string const&) { check(false); });
   return result;
 }();
 
@@ -62,12 +64,12 @@ auto warmup_cancel_race() -> void {
   check(bool(jobs.start({2})));
   engine::preload::Residency session;
   auto                       image = make_image(1);
-  check(bool(session.warmup.start({}, jobs, catalog, vfs, L"")));
+  check(bool(session.warmup.start({}, jobs, catalog, vfs, "")));
   image->ticket   = catalog.ticket();
   image->queue_id = 1;
   check(session.warmup.valid(image->ticket, image->queue_id));
   session.warmup.cancel();
-  check(bool(session.warmup.start({}, jobs, catalog, vfs, L"")));
+  check(bool(session.warmup.start({}, jobs, catalog, vfs, "")));
   check(!session.warmup.valid(image->ticket, image->queue_id));
   std::barrier  gate(2);
   constexpr int rounds = 128;
@@ -75,10 +77,10 @@ auto warmup_cancel_race() -> void {
     for (int i = 0; i < rounds; ++i) {
       {
         std::lock_guard lock(session.published_mutex);
-        session.published[L"stale.bmp"] = image;
+        session.published["stale.bmp"] = image;
       }
       gate.arrive_and_wait();
-      check(!session.find_preloaded(L"stale.bmp", image->encoded));
+      check(!session.find_preloaded("stale.bmp", image->encoded));
       gate.arrive_and_wait();
     }
   });
@@ -86,7 +88,7 @@ auto warmup_cancel_race() -> void {
     gate.arrive_and_wait();
     session.warmup.cancel();
     if (i % 2) catalog.change([] { return true; });
-    check(bool(session.warmup.start({}, jobs, catalog, vfs, L"")));
+    check(bool(session.warmup.start({}, jobs, catalog, vfs, "")));
     gate.arrive_and_wait();
   }
   reader.join();
@@ -117,21 +119,21 @@ auto restore_batch(std::string const& backend) -> void {
     auto path   = (root / (std::to_string(i) + (i ? ".bmp" : ".BmP"))).generic_wstring();
     auto pixels = make_image(static_cast<std::uint8_t>(i + 1));
     check(engine::vfs::write_file_atomic(engine::io::utf8_path(path), pixels->encoded));
-    manifest.textures.push_back(path);
+    manifest.textures.push_back(engine::io::utf8_path(path));
   }
-  check(bool(session.warmup.start(manifest, jobs, catalog, vfs, L"")));
+  check(bool(session.warmup.start(manifest, jobs, catalog, vfs, "")));
   for (int i = 0; i < 5000 && session.warmup.pending(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
   check(!session.warmup.pending());
   session.scene(1);
   check(session.images.size() == 4 && session.atlas.rasterizations());
   auto image = session.find_preloaded(manifest.textures[0], make_image(1)->encoded);
   check(image && image->handle.generation && image->pixels.rgba.empty() && image->keyed);
-  static_assert(engine::preload::bmp_color_key(L"texture.BMP"));
-  static_assert(!engine::preload::bmp_color_key(L"folder.bmp/texture.png"));
+  static_assert(engine::preload::bmp_color_key("texture.BMP"));
+  static_assert(!engine::preload::bmp_color_key("folder.bmp/texture.png"));
 
   // Restart with the same catalog ticket. A previous queue must not become valid again.
   session.warmup.cancel();
-  check(bool(session.warmup.start({}, jobs, catalog, vfs, L"")));
+  check(bool(session.warmup.start({}, jobs, catalog, vfs, "")));
   check(!session.find_preloaded(manifest.textures[2], make_image(3)->encoded));
   catalog.change([] { return true; });
   check(!session.find_preloaded(manifest.textures[1], make_image(2)->encoded));
