@@ -153,6 +153,11 @@ void View::device() {
   group(labels::device[6]);
   flag(labels::device[7], "mute");
   end_group();
+  group(labels::game_section);
+  field(label(labels::game_mode_label));
+  choice("game_mode", labels::game_modes, visual::game_modes);
+  game_mode_rect = rect();
+  end_group();
 }
 
 void View::choice(char const* id, std::span<labels::Text const> items, std::span<std::string_view const> values) {

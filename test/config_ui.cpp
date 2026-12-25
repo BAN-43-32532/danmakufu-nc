@@ -112,6 +112,18 @@ void theme_options(std::string_view program) {
     check(code == expected && size == output.size());
     if (size) check(bytes && std::string_view(static_cast<char const*>(bytes.get()), size) == output);
   };
+  check(config::defaults().at("game_mode") == "auto");
+  for (auto value: {"auto", "woo", "ph3"}) check(config::valid("game_mode", value));
+  for (auto value: {"", "ph3sx", "Woo", "1"}) check(!config::valid("game_mode", value));
+  process("--get-game-mode", 0, "game_mode=auto\n");
+  process("--game-mode=ph3", 0, "");
+  process("--get-game-mode", 0, "game_mode=ph3\n");
+  process("--game-mode=woo", 0, "");
+  process("--game-mode=bogus", 2, "");
+  process("--get-game-mode", 0, "game_mode=woo\n");
+  process("--game-mode=auto", 0, "");
+  process("--get-game-mode", 0, "game_mode=auto\n");
+  check(fs::exists(dir / "dnc_config.dat") && !fs::exists(dir / "config.dat"));
   process("--invalid-option", 2, "");
   process("--get-ui-theme", 0, "ui_theme=auto\n");
   process("--ui-theme=dark", 0, "");
@@ -208,8 +220,11 @@ void theme_options(std::string_view program) {
   draft.reset_tab(config_ui::ConfigTab::graphics);
   reset();
   check(draft.graphics.at("ui_theme") == "dark");
+  draft.graphics["game_mode"] = "ph3";
   draft.reset_tab(config_ui::ConfigTab::option);
-  check(draft.graphics.at("ui_theme") == "dark");
+  check(draft.graphics.at("ui_theme") == "dark" && draft.graphics.at("game_mode") == "ph3");
+  draft.reset_tab(config_ui::ConfigTab::device);
+  check(draft.graphics.at("game_mode") == "auto");
   draft.graphics["ui_theme"]       = "light";
   draft.graphics["hdr_mode"]       = "auto";
   draft.graphics["hdr_saturation"] = "72";
@@ -390,6 +405,8 @@ void translations() {
         theme,
         title,
         automatic,
+        game_section,
+        game_mode_label,
         no_pad,
         gpu_label,
         fxaa,
@@ -417,6 +434,7 @@ void translations() {
          tabs,
          engine::config_text::main,
          device,
+         game_modes,
          engine::config_text::graphics,
          gpu,
          presets,
@@ -433,6 +451,7 @@ void translations() {
          maintenance
        })
     for (auto const& row: rows) validate(row);
+  check(tabs[3][1] == "其他");
   check(CacheResult::cleared(2, 123, 0).status[1] == "清除 2 个缓存文件，释放 123 字节，失败 0 项。");
 }
 }  // namespace
@@ -513,6 +532,11 @@ auto main(int argc, char** argv) -> int {
             if (pixels_needed && i == 2)
               check(bool(host.submit(output, stats, *target)) && stats.draws && stats.passes == 1);
             else gui::EndFrame();
+          }
+          if (tab == ConfigTab::device) {
+            auto const& box = view.game_mode_rect;
+            check(box.min_x > 0 && box.min_x < box.max_x && box.max_x <= float(w));
+            check(box.min_y > 0 && box.min_y < box.max_y && box.max_y < view.footer_layout.controls[0].min_y);
           }
           if (tab == ConfigTab::option)
             check(view.download_link_x[0] < view.download_link_x[1]);

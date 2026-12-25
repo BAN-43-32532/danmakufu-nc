@@ -277,8 +277,9 @@ struct ConfigModel {
       mode_screen = 1;
       size_window = 0;
       graphics["window_size"].clear();
-      fps_type         = 0;
-      graphics["mute"] = "0";
+      fps_type              = 0;
+      graphics["mute"]      = "0";
+      graphics["game_mode"] = "auto";
       break;
     case ConfigTab::graphics:
       graphics["backend"]   = "auto";

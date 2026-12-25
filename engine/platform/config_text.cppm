@@ -16,7 +16,7 @@ inline constexpr auto tabs = std::to_array<Text>({
   {  "Device", "设备",       "デバイス"},
   {"Graphics", "图形", "グラフィックス"},
   {     "Key", "按键",       "キー設定"},
-  {  "Option", "选项",     "オプション"}
+  {  "Option", "其他",     "オプション"}
 });
 inline constexpr auto main = std::to_array<Text>({
   {"Start Game", "开始游戏", "ゲーム開始"},
@@ -35,6 +35,13 @@ inline constexpr auto device = std::to_array<Text>({
   {           "Mute",     "静音",             "ミュート"}
 });
 inline constexpr Text automatic{"Auto", "自动", "自動"};
+inline constexpr Text game_section{"Game", "游戏", "ゲーム"};
+inline constexpr Text game_mode_label{"Game Mode", "游戏模式", "ゲームモード"};
+inline constexpr auto game_modes = std::to_array<Text>({
+  automatic,
+  {"Woo", "Woo", "Woo"},
+  {"ph3", "ph3", "ph3"}
+});
 inline constexpr Text theme{"Theme", "主题", "テーマ"};
 inline constexpr auto themes = std::to_array<Text>({
   automatic,

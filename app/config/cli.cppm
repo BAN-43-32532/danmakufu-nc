@@ -49,12 +49,14 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens,
       bool const bytes = token == "--get-window-size"
                       || token == "--get-hdr"
                       || token == "--get-options"
+                      || token == "--get-game-mode"
                       || token == "--get-ime"
                       || token == "--get-ui-theme";
       return emit(line + "\n", bytes) ? 0 : 1;
     };
     if (token == "--get-options") return print({"ui_language", "script_codepage"});
     if (token == "--get-ui-theme") return print({"ui_theme"});
+    if (token == "--get-game-mode") return print({"game_mode"});
     if (token == "--get-ime") return print({"disable_ime"});
     if (token == "--get-mute") return print({"mute"});
     if (token == "--get-window-size") return print({"window_size"});
@@ -86,6 +88,7 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens,
       return 2;
     std::string key(std::from_range, arg.substr(2, pos - 2)), setting(std::from_range, arg.substr(pos + 1));
     if (key.starts_with("hdr-") || key == "sprite-filter") std::ranges::replace(key, '-', '_');
+    if (key == "game-mode") key = "game_mode";
     if (key == "window-size") key = "window_size";
     if (key == "ui-theme") key = "ui_theme";
     if (key == "pause-on-blur") key = "pause_on_blur";
