@@ -3,6 +3,7 @@ module;
 #include <windows.h>
 module dnc.config.platform;
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.core.type;
 import dnc.engine.core.utility;
 
@@ -89,12 +90,12 @@ auto launch() -> bool {
   return true;
 }
 
-auto module_directory() -> std::wstring {
+auto module_directory() -> std::string {
   std::wstring dir(32768, L'\0');
   auto const   length = GetModuleFileNameW(nullptr, dir.data(), DWORD(dir.size()));
   if (!length || length >= dir.size()) return {};
   dir.resize(dir.find_last_of(L"\\/", length) + 1);
-  return dir;
+  return engine::io::utf8_path(dir);
 }
 
 static auto
@@ -137,16 +138,16 @@ with_directory(std::wstring const& path, std::function_ref<bool(std::wstring con
   if (!keep && !RemoveDirectoryW(dir.c_str()) && GetLastError() != ERROR_DIR_NOT_EMPTY) ++result.failures;
 }
 
-auto with_cache_root(std::wstring const& path, std::function_ref<void()> clear, Removal& result) -> void {
-  with_directory(path, [&](std::wstring const&) {
+auto with_cache_root(std::string const& path, std::function_ref<void()> clear, Removal& result) -> void {
+  with_directory(engine::io::native_path(path), [&](std::wstring const&) {
     clear();
     return false;
   }, result);
 }
 
-auto remove_files(std::wstring const& path, std::function_ref<bool(std::wstring_view)> matches, Removal& result)
+auto remove_files(std::string const& path, std::function_ref<bool(std::string_view)> matches, Removal& result)
   -> void {
-  with_directory(path, [&](std::wstring const& dir) {
+  with_directory(engine::io::native_path(path), [&](std::wstring const& dir) {
     WIN32_FIND_DATAW item{};
     auto             find = FindFirstFileW(engine::io::extended_path(dir + L"\\*").c_str(), &item);
     bool             keep = false;
@@ -154,7 +155,7 @@ auto remove_files(std::wstring const& path, std::function_ref<bool(std::wstring_
       do {
         std::wstring_view name = item.cFileName;
         if (name == L"." || name == L"..") continue;
-        if ((item.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) || !matches(name)) {
+        if ((item.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) || !matches(engine::io::utf8_path(name))) {
           keep = true;
           continue;
         }
@@ -170,7 +171,8 @@ auto remove_files(std::wstring const& path, std::function_ref<bool(std::wstring_
   }, result);
 }
 
-auto run(std::wstring const& dir, std::wstring const& exe, std::wstring args) -> std::optional<ProcessResult> {
+auto run(std::string const& dir, std::string const& exe, std::string args) -> std::optional<ProcessResult> {
+  auto command = engine::io::native_path(args);
   SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
   Handle              input, output;
   if (!CreatePipe(&input.h, &output.h, &sa, 0) || !SetHandleInformation(input.h, HANDLE_FLAG_INHERIT, 0)) return {};
@@ -185,14 +187,14 @@ auto run(std::wstring const& dir, std::wstring const& exe, std::wstring args) ->
   startup.hStdInput                      = null.h;
   PROCESS_INFORMATION pi{};
   if (!CreateProcessW(
-        engine::io::extended_path(exe).c_str(),
-        args.data(),
+        engine::io::extended_path(engine::io::native_path(exe)).c_str(),
+        command.data(),
         nullptr,
         nullptr,
         TRUE,
         CREATE_NO_WINDOW,
         nullptr,
-        dir.c_str(),
+        engine::io::native_path(dir).c_str(),
         &startup,
         &pi
       ))

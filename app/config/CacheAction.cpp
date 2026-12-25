@@ -1,26 +1,27 @@
 module dnc.config.cache;
 import std;
+import dnc.engine.core.directory;
 import dnc.vendor.sdl;
 import dnc.config.platform;
 import dnc.engine.core.diag;
 import dnc.engine.core.type;
 
 namespace {
-bool recognized(std::wstring_view name, bool shader) {
-  if (!shader && name == engine::io::native_key) return true;
-  auto const dot = name.rfind(L'.');
+bool recognized(std::string_view name, bool shader) {
+  if (!shader && name == engine::io::utf8_path(engine::io::native_key)) return true;
+  auto const dot = name.rfind('.');
   if (dot == name.npos || !dot) return false;
   auto const suffix = name.substr(dot);
   name              = name.substr(0, dot);
   if (!shader) {
-    return (suffix == L".seq" || suffix == L".src" || suffix == L".ir" || suffix == L".sse2" || suffix == L".avx2")
-        && name.find_first_not_of(L"0123456789") == name.npos;
+    return (suffix == ".seq" || suffix == ".src" || suffix == ".ir" || suffix == ".sse2" || suffix == ".avx2")
+        && name.find_first_not_of("0123456789") == name.npos;
   }
-  if (suffix != L".bin") return false;
-  if (name.starts_with(L"dxbc-")) name.remove_prefix(5);
-  else if (name.starts_with(L"spv-")) name.remove_prefix(4);
+  if (suffix != ".bin") return false;
+  if (name.starts_with("dxbc-")) name.remove_prefix(5);
+  else if (name.starts_with("spv-")) name.remove_prefix(4);
   else return false;
-  return name.size() == 16 && name.find_first_not_of(L"0123456789abcdef") == name.npos;
+  return name.size() == 16 && name.find_first_not_of("0123456789abcdef") == name.npos;
 }
 }  // namespace
 
@@ -30,20 +31,20 @@ static CacheResult cache_action(bool compile, int page, ui::Report report) {
   if (dir.empty()) return error;
   if (!compile) {
     desktop::Removal removed;
-    auto             clear = [&](std::wstring const& path, bool shader) {
-      desktop::remove_files(path, [&](std::wstring_view name) { return recognized(name, shader); }, removed);
+    auto             clear = [&](std::string const& path, bool shader) {
+      desktop::remove_files(path, [&](std::string_view name) { return recognized(name, shader); }, removed);
     };
-    desktop::with_cache_root(dir + L"dnc_cache", [&] {
-      clear(dir + engine::io::script_cache, false);
-      clear(dir + engine::io::shader_cache, true);
+    desktop::with_cache_root(dir + "dnc_cache", [&] {
+      clear(dir + engine::io::utf8_path(engine::io::script_cache), false);
+      clear(dir + engine::io::utf8_path(engine::io::shader_cache), true);
     }, removed);
-    clear(dir + L"dnc_script_cache", false);
-    clear(dir + L"dnc_shader_cache", true);
+    clear(dir + "dnc_script_cache", false);
+    clear(dir + "dnc_shader_cache", true);
     return CacheResult::cleared(removed.files, removed.bytes, removed.failures, report);
   }
-  auto         exe   = dir + L"dnc.exe";
-  std::wstring args  = L"\"" + exe + L"\" --precompile . --simd=auto";
-  args              += std::array{L" --codepage=auto", L" --codepage=cp932", L" --codepage=cp936"}[page];
+  auto         exe   = dir + "dnc.exe";
+  std::string args  = "\"" + exe + "\" --precompile . --simd=auto";
+  args              += std::array{" --codepage=auto", " --codepage=cp932", " --codepage=cp936"}[page];
   auto const process = desktop::run(dir, exe, std::move(args));
   if (!process) return error;
   using namespace engine::diag;
