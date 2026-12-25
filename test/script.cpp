@@ -280,9 +280,9 @@ void reflected_bindings() {
   }
   check(numeric == 9 && direct == 58);
   ProbeHost host;
-  double    args[]{10.75, 1.5};
-  check(table[0].direct(&host, args) == 21.5 && table[1].direct(&host, args) == 1.);
-  check(table[3].direct(&host, args) == 0. && host.base == 1);
+  std::array args{10.75, 1.5};
+  check(table[0].direct(&host, args.data()) == 21.5 && table[1].direct(&host, args.data()) == 1.);
+  check(table[3].direct(&host, args.data()) == 0. && host.base == 1);
 
   for (auto mode: {Jit::off, Jit::offline}) {
     Runtime runtime;
@@ -1060,7 +1060,7 @@ void native_bindings() {
     }
   };
 
-  function bindings[]{
+  auto bindings = std::to_array<function>({
     {"SetAreaCommonData",
      [](script_machine* vm, int n, value const* a) {
  static_cast<Client*>(vm->data)->record(*vm, 0);
@@ -1099,7 +1099,7 @@ void native_bindings() {
  vm->raise_error(L"failed binding");
  return {};
  }, 1, Leaf{}},
-  };
+  });
   bindings[3].effects = {Domain::state, Domain::state};
   bindings[4].effects = {Domain::state, Domain::state};
   std::vector<std::size_t> expected;
@@ -1137,7 +1137,7 @@ void native_bindings() {
       }
     )";
     auto        make   = [&](std::string const& text) {
-      auto code = std::make_unique<script_engine>(&types, text, int(std::size(bindings)), bindings);
+      auto code = std::make_unique<script_engine>(&types, text, int(std::size(bindings)), bindings.data());
       if (code->get_error())
         std::print(stderr, "{}\n", engine::text::to_utf8(code->get_error_message()).value_or("<invalid UTF-16>"));
       check(!code->get_error());
@@ -1195,7 +1195,7 @@ void native_bindings() {
     runtime.options.mode = Jit::sync;
     for (bool cached: {false, true}) {
       cache.manifest = cached;
-      script_engine restored(&types, bytes, int(std::size(bindings)), bindings, cache);
+      script_engine restored(&types, bytes, int(std::size(bindings)), bindings.data(), cache);
       check(!restored.need_source && !restored.get_error());
       if (!cached) continue;
       script_machine machine(&restored);
@@ -1227,7 +1227,7 @@ void guarded_paths() {
         }
     )";
   using Log             = std::vector<std::uint64_t>;
-  function callbacks[]  = {
+  auto callbacks = std::to_array<function>({
     { "Commit",
      [](script_machine* vm, int, value const*) {
  static_cast<Log*>(vm->data)->push_back(0);
@@ -1239,7 +1239,7 @@ void guarded_paths() {
  for (int i: {0, 1}) log.push_back(std::bit_cast<std::uint64_t>(args[i].number()));
  return value{};
  }, 2, Leaf{}}
-  };
+  });
   for (auto& callback: callbacks) callback.effects = {Domain::state, Domain::state};
   auto const path = std::filesystem::current_path()
                   / std::format("guard_{}", std::chrono::steady_clock::now().time_since_epoch().count());
@@ -1260,7 +1260,7 @@ void guarded_paths() {
     if (pass >= 2) cache = Cache{path.wstring(), 1287};
     cache.manifest = pass == 3;
     std::vector<char> source(text.begin(), text.end());
-    script_engine     code(&types, source, 2, callbacks, cache);
+    script_engine     code(&types, source, 2, callbacks.data(), cache);
     check(!code.need_source && !code.get_error());
     Log            log;
     script_machine machine(&code);

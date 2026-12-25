@@ -278,7 +278,7 @@ void geometry() {
   list.destination = {1.9, 2.7, 9.9, 18.6};
   list.add_vertex({32, 32});
   check(list.vertex_count() == 6);
-  int order[] = {0, 2, 1, 1, 2, 3};
+  constexpr std::array order{0, 2, 1, 1, 2, 3};
   for (int i = 0; i < 6; ++i) {
     auto& v = *list.vertex(i);
     check(v.position == m::Vec4{(order[i] & 1) ? 8.5f : .5f, (order[i] & 2) ? 17.5f : 1.5f, 1, 1});

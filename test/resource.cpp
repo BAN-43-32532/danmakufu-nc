@@ -452,7 +452,7 @@ auto png_stream(unsigned width, unsigned height, unsigned stride, PngBytes const
     png.insert(png.end(), payload.begin(), payload.end());
     append32(png, libdeflate_crc32(0, png.data() + start, png.size() - start));
   };
-  constexpr std::uint8_t types[]{0, 4, 2, 6};
+  constexpr std::array<std::uint8_t, 4> types{0, 4, 2, 6};
   PngBytes               header;
   append32(header, width);
   append32(header, height);
@@ -478,7 +478,7 @@ auto png_stream(unsigned width, unsigned height, unsigned stride, PngBytes const
 }
 
 auto check_png(unsigned width, unsigned height, unsigned stride, int filter) -> void {
-  constexpr std::uint8_t edges[]{0, 1, 127, 128, 254, 255};
+  constexpr std::array<std::uint8_t, 6> edges{0, 1, 127, 128, 254, 255};
   auto const             pitch = width * stride;
   PngBytes               pixels(pitch * height);
   std::uint32_t          seed = 0x81462573;

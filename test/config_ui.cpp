@@ -253,12 +253,12 @@ void footer_geometry(engine::imgui::Host& host, desktop::View& view, float dpi) 
     int width, height, rows;
   };
 
-  constexpr Viewport sizes[]{
+  constexpr auto sizes = std::to_array<Viewport>({
     {920, 688, 1},
     {880, 640, 1},
     {700, 520, 2},
     {440, 520, 3}
-  };
+  });
   for (auto theme: config_text::theme_values) {
     view.draft.graphics.at("ui_theme") = theme;
     view.style(config_ui::resolve_theme(config_ui::system_dark, false, theme), dpi);

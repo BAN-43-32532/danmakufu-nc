@@ -145,13 +145,13 @@ auto visual_presets() -> void {
     int            aa_strength, sharpness;
   };
 
-  constexpr Expected cases[]{
+  constexpr auto cases = std::to_array<Expected>({
     {    crisp,   sprite_filter::sharp,  present_filter::sharp_bilinear, false,  true, 100, 45},
     {hd_smooth, sprite_filter::bicubic,  present_filter::sharp_bilinear, false,  true, 100, 35},
     {pixel_art,   sprite_filter::point, present_filter::integer_nearest, false, false, 100, 50},
     {  classic,  sprite_filter::linear, present_filter::compat_bilinear, false, false, 100, 50},
     { balanced, sprite_filter::bicubic,  present_filter::sharp_bilinear, false, false, 100, 50}
-  };
+  });
   for (auto const& expected: cases) {
     apply_visual_preset(options, expected.preset);
     auto const cfg = make_present_config(options);
@@ -312,7 +312,7 @@ auto reference(blend_mode mode, double src, double dst, double sa, double da, bo
 }
 
 auto blending(auto& r, PixelComparison& comparison_log) -> void {
-  constexpr char const* names[]{
+  constexpr auto names = std::to_array<char const*>({
     "opaque",
     "alpha",
     "add_rgb",
@@ -331,7 +331,7 @@ auto blending(auto& r, PixelComparison& comparison_log) -> void {
     "source_in",
     "dest_in",
     "exclusive_or"
-  };
+  });
   static_assert(std::size(names) == blend_count);
   auto target = r.create_render_target(8, 8);
   check(target.has_value());
@@ -2316,7 +2316,7 @@ auto images() -> void {
   for (std::uint8_t i = 0; i < 7; ++i) {
     palette.insert(palette.end(), {i, 0, 0});
     alpha.push_back(static_cast<std::uint8_t>(255 - i));
-    constexpr int widths[]{1, 1, 2, 2, 4, 4, 8}, heights[]{1, 1, 1, 2, 2, 4, 4};
+    constexpr std::array<int, 7> widths{1, 1, 2, 2, 4, 4, 8}, heights{1, 1, 1, 2, 2, 4, 4};
     for (int j = 0; j < heights[i]; ++j) {
       indices.push_back(0);
       indices.insert(indices.end(), static_cast<unsigned>(widths[i]), i);

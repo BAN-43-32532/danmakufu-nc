@@ -118,9 +118,9 @@ auto accuracy(std::vector<Plan> const& paths, bool full, char const* fixture) ->
   auto const hard_start = input.size();
   auto       file       = std::fopen(fixture, "r");
   check(file != nullptr);
-  char line[256]{};
-  while (std::fgets(line, sizeof(line), file)) {
-    std::string_view text(line);
+  std::array<char, 256> line{};
+  while (std::fgets(line.data(), static_cast<int>(line.size()), file)) {
+    std::string_view text(line.data());
     auto const       first = text.find_first_not_of(" \t\r\n");
     if (first == text.npos || text[first] == '#') continue;
     text.remove_prefix(first);

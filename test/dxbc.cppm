@@ -8,8 +8,7 @@ import dnc.engine.graphics.builtin;
 import dnc.engine.graphics.shader;
 
 export namespace fixtures {
-inline constexpr std::string_view
-  entries[]{"vs_main", "vs_sprite", "vs_mesh", "ps_main", "ps_skin", "vs_present", "ps_present"};
+inline constexpr std::array<std::string_view, 7> entries{"vs_main", "vs_sprite", "vs_mesh", "ps_main", "ps_skin", "vs_present", "ps_present"};
 
 inline auto compile(
   std::string_view entry,

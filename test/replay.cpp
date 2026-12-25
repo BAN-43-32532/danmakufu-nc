@@ -281,8 +281,8 @@ void keys(RecordBuffer& rec) {
   player.update(true, sample, apply);
   check(key->get_key_state() == KEY_HOLD);  // no synthetic release at EOF
   RecordBuffer bad;
-  int          raw[] = {7, 0, KEY_PUSH, 7, 0, KEY_HOLD};
-  bad.set_record("data", raw, sizeof(raw));
+  std::array<int, 6> raw{7, 0, KEY_PUSH, 7, 0, KEY_HOLD};
+  bad.set_record("data", raw.data(), sizeof(raw));
   for (int count: {-1, INT_MAX, 0, 1, 3}) {
     bad.set_record_as_integer("count", count);
     check(!player.read(bad));
@@ -292,13 +292,13 @@ void keys(RecordBuffer& rec) {
   player.update(true, sample, apply);
   check(key->get_key_state() == KEY_HOLD);
   raw[5] = 5;
-  bad.set_record("data", raw, sizeof(raw));
+  bad.set_record("data", raw.data(), sizeof(raw));
   check(!player.read(bad));
   raw[5] = 0;
   raw[1] = 1;
-  bad.set_record("data", raw, sizeof(raw));
+  bad.set_record("data", raw.data(), sizeof(raw));
   check(!player.read(bad));
-  bad.set_record("data", raw, sizeof(raw) - 1);
+  bad.set_record("data", raw.data(), sizeof(raw) - 1);
   check(!player.read(bad));
 }
 

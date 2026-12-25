@@ -1044,7 +1044,7 @@ void loading_contract() {
   check(manager.is_error() && !static_cast<LoadTest*>(failing.get())->starting());
   for (int bad: {-1, INT_MAX}) { check(!first->set_argument_value({}, bad)); }
   auto   data = common->get_data(common->get_default_area_name());
-  double pair[]{1., 2.};
+  std::array pair{1., 2.};
   auto   values = first->create_real_array_value(pair);
   data->set_value("key", values);
   pair[1]   = 9.;

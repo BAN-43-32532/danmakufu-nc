@@ -30,10 +30,10 @@ auto sdr_formats() -> bool {
   };
   auto const supported = [](std::uint32_t) { return true; };
   using engine::graphics::select_vulkan_hdr_surface_format;
-  constexpr VulkanSurfaceFormat hdr[] = {
+  constexpr auto hdr = std::to_array<VulkanSurfaceFormat>({
     {VK_FORMAT_A2B10G10R10_UNORM_PACK32,         VK_COLOR_SPACE_HDR10_ST2084_EXT},
     {     VK_FORMAT_R16G16B16A16_SFLOAT, VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT}
-  };
+  });
   auto best = select_vulkan_hdr_surface_format(hdr, supported);
   auto pq   = select_vulkan_hdr_surface_format(hdr, [](unsigned f) { return f == VK_FORMAT_A2B10G10R10_UNORM_PACK32; });
   if (
@@ -160,7 +160,7 @@ struct Device {
   }
 
   auto compile(Modules const& modules, std::size_t vertex, std::size_t fragment) -> bool {
-    VkPipelineShaderStageCreateInfo stages[2]{};
+    std::array<VkPipelineShaderStageCreateInfo, 2> stages{};
     for (auto& stage: stages) {
       stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
       stage.pName = "main";
@@ -213,7 +213,7 @@ struct Device {
     VkGraphicsPipelineCreateInfo pipeline{};
     pipeline.sType               = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
     pipeline.stageCount          = 2;
-    pipeline.pStages             = stages;
+    pipeline.pStages             = stages.data();
     pipeline.pVertexInputState   = &input;
     pipeline.pInputAssemblyState = &assembly;
     pipeline.pViewportState      = &view;
