@@ -172,11 +172,13 @@ void ShotDraw::render(
         v[1] = v[3];
       }
       for (unsigned j = i ? 2u : 0u; j < 4; ++j) {
-        auto width = (j % 2 ? beams.width[slot] : -beams.width[slot]) / 2;
-        auto vt    = vertex(
+        auto const   signed_width = j % 2 ? beams.width[slot] : -beams.width[slot];
+        double const half_width   = subpixel ? static_cast<double>(signed_width) * .5
+                                             : static_cast<double>(signed_width / 2);
+        auto vt = vertex(
           {double(j % 2 ? src.right : src.left), j < 2 ? top : bottom},
           size,
-          {j < 2 ? 0. : radius, double(width)},
+          {j < 2 ? 0. : radius, half_width},
           segment,
           subpixel
         );
@@ -226,9 +228,16 @@ void ShotDraw::render(
     dest->quad(src, float_rect, size, tint, matrix(factors), true);
   } else dest->quad(src, rect, size, tint, matrix(factors));
   if (form == Beam::straight && beams.source[slot] && fade < 0) {
-    auto width = beams.width[slot] * 2 / 3;
-    if (auto* source = batch(source_blend ? source_blend : mode))
-      source->quad(def.delay_rect, {-width, -width, width, width}, size, def.delay_color, matrix({1, 1, 1}));
+    if (auto* source = batch(source_blend ? source_blend : mode)) {
+      if (subpixel) {
+        float const half_source = static_cast<float>(beams.width[slot]) * (2.f / 3.f);
+        source->quad(def.delay_rect, RectF{-half_source, -half_source, half_source, half_source},
+                     size, def.delay_color, matrix({1, 1, 1}), true);
+      } else {
+        auto width = beams.width[slot] * 2 / 3;
+        source->quad(def.delay_rect, {-width, -width, width, width}, size, def.delay_color, matrix({1, 1, 1}));
+      }
+    }
   }
 }
 

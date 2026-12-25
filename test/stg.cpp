@@ -528,6 +528,44 @@ void projectiles() {
   auto const beam_dx = batch.vertices[0].position.x - batch.vertices[1].position.x;
   auto const beam_dy = batch.vertices[0].position.y - batch.vertices[1].position.y;
   check(std::abs(std::hypot(beam_dx, beam_dy) - 20.35f) < 1e-4f);
+
+  auto span_width = [](QuadBatchBuilder const& quad) {
+    check(quad.vertices.size() == 6);
+    auto const& a = quad.vertices[0].position;
+    auto const& b = quad.vertices[2].position;
+    return std::hypot(a.x - b.x, a.y - b.y);
+  };
+  beams.width[index]  = 17;
+  beams.source[index] = 1;
+  def.delay_rect      = def.rect;
+  auto emitter        = loose_draw;
+  emitter.form         = Beam::straight;
+  emitter.source_blend = 1;
+  for (double angle: {0., 45., 90., 180.}) {
+    beams.direction[index] = angle;
+    QuadBatchBuilder body_batch, source;
+    emitter.render(def, {64, 64}, engine::math::identity(), [&](int mode) {
+      return mode == emitter.source_blend ? &source : &body_batch;
+    });
+    check(std::abs(span_width(source) * .5f - 17.f * 2 / 3) < 1e-4f);
+    engine::math::Vec2 centroid{};
+    for (auto corner: {0u, 1u, 2u, 5u}) {
+      centroid.x += source.vertices[corner].position.x * .25f;
+      centroid.y += source.vertices[corner].position.y * .25f;
+    }
+    check(std::abs(centroid.x - 99.8f) < 1e-4f && std::abs(centroid.y - 100.2f) < 1e-4f);
+  }
+  engine::world::CurveHistory segment;
+  segment.push({0, 0}, 2);
+  segment.push({12, 16}, 2);
+  beams.width[index] = 15;
+  draw.curve = &segment;
+  for (bool subpixel: {false, true}) {
+    draw.subpixel = subpixel;
+    batch.clear();
+    draw.render(def, {64, 64}, engine::math::identity(), [&](int) { return &batch; });
+    check(std::abs(span_width(batch) - (subpixel ? 15.f : 14.f)) < 1e-4f);
+  }
 }
 
 void pickups() {

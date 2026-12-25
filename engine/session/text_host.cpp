@@ -13,7 +13,18 @@ auto tint(session::PackedColor base, session::PackedColor color) noexcept -> ses
   return result;
 }
 
-auto center_of(std::span<GlyphSprite const> sprites) -> math::Vec2 {
+auto center_of(std::span<GlyphSprite const> sprites, bool subpixel = false) -> math::Vec2 {
+  if (subpixel) {
+    double left{}, top{}, right{}, bottom{};
+    for (auto const& sprite: sprites) {
+      auto const& rect = sprite.destination;
+      left             = std::min(left, rect.left);
+      top              = std::min(top, rect.top);
+      right            = std::max(right, rect.right);
+      bottom           = std::max(bottom, rect.bottom);
+    }
+    return {static_cast<float>((right + left) * .5), static_cast<float>((bottom + top) * .5)};
+  }
   session::Primitive2DBuffer buffer;
   buffer.set_vertex_count(4);
   auto pixel = [](double v) {
@@ -41,16 +52,17 @@ void TextBatch::draw(
   std::function_ref<void(session::VertexStream, TextureEntry const*)> submit
 ) const {
   session::Transform3D transform;
-  transform.angle_                    = placement.angle;
-  transform.scale_                    = placement.scale;
-  bool const                  changed = transform.changed();
-  auto const                  center  = changed && placement.automatic ? center_of(sprites) : placement.center;
-  auto const                  matrix  = transform.local();
-  auto const                  subpixel = host.graphics.subpixel_rendering();
-  auto const                  offset_x = subpixel ? placement.x
-                                                   : static_cast<float>(text::clamp_pixel(static_cast<std::int64_t>(placement.x)));
-  auto const                  offset_y = subpixel ? placement.y
-                                                   : static_cast<float>(text::clamp_pixel(static_cast<std::int64_t>(placement.y)));
+  transform.angle_    = placement.angle;
+  transform.scale_    = placement.scale;
+  bool const changed  = transform.changed();
+  bool const subpixel = host.graphics.subpixel_rendering();
+  auto const center   = changed && placement.automatic ? center_of(sprites, subpixel) : placement.center;
+  auto const matrix   = transform.local();
+  auto offset = [subpixel](float value) {
+    return subpixel ? value : static_cast<float>(text::clamp_pixel(static_cast<std::int64_t>(value)));
+  };
+  auto const offset_x = offset(placement.x);
+  auto const offset_y = offset(placement.y);
   session::SpriteList2DBuffer buffer;
   buffer.set_vertex_count(4);
   for (auto const& sprite: sprites) {
@@ -60,12 +72,15 @@ void TextBatch::draw(
     for (int i = 0; i < 4; ++i)
       buffer.set_vertex_color({.index = i, .color = tint(i < 2 ? sprite.top : sprite.bottom, placement.color)});
     if (changed) {
+      float const half_offset = subpixel ? .5f : 0.f;
       for (auto& vertex: buffer.vertices()) {
         auto& point = vertex.position;
-        auto  v     = math::mul(math::Vec4{point.x - center.x, point.y - center.y, point.z, 1}, matrix);
+        auto  v     = math::mul(
+          math::Vec4{point.x + half_offset - center.x, point.y + half_offset - center.y, point.z, 1}, matrix
+        );
         if (!std::isfinite(v.w) || v.w == 0) continue;
-        point.x = v.x / v.w + (center.x + offset_x);
-        point.y = v.y / v.w + (center.y + offset_y);
+        point.x = v.x / v.w + (center.x + offset_x) - half_offset;
+        point.y = v.y / v.w + (center.y + offset_y) - half_offset;
         point.z = v.z / v.w;
       }
     } else {

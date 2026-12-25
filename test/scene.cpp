@@ -239,6 +239,36 @@ void geometry_boundaries() {
   check(!session.report_capture(image, report) && report.empty());
 }
 
+void transformed_text() {
+  engine::runtime::GraphicsHost graphics{{}};
+  graphics.present.filter = engine::graphics::present_filter::sharp_bilinear;
+  engine::runtime::TextBatch batch;
+  batch.sprites.push_back({
+    .destination = {0, 0, 9.5, 11.5},
+    .source      = {0, 0, 10, 12},
+    .page        = std::make_unique<engine::runtime::TextureEntry>(),
+    .side        = 16
+  });
+  for (bool subpixel: {false, true}) {
+    graphics.scale = subpixel ? 2.f : 1.f;
+    check(graphics.subpixel_rendering() == subpixel);
+    for (float angle: {90.f, 180.f}) {
+      int draws{};
+      batch.draw({graphics}, {.angle = {0, 0, angle}, .scale = {2, 2, 1}}, [&](VertexStream stream, auto*) {
+        ++draws;
+        check(stream.count == 2);
+        auto const* vertices = static_cast<TransformedVertex const*>(stream.vertices);
+        // Stored coordinates precede the final half-pixel correction in pixel_edge.
+        auto const x = (vertices[0].position.x + vertices[3].position.x) * .5f;
+        auto const y = (vertices[0].position.y + vertices[3].position.y) * .5f;
+        auto const expected = subpixel ? m::Vec2{4.25f, 5.25f} : m::Vec2{3.5f, angle == 90.f ? 5.5f : 4.5f};
+        check(std::abs(x - expected.x) < 1e-5f && std::abs(y - expected.y) < 1e-5f);
+      });
+      check(draws == 1);
+    }
+  }
+}
+
 void geometry() {
   geometry_boundaries();
   Camera3D camera;
@@ -367,5 +397,6 @@ int main() {
   check(fs::remove(folder));
   scene();
   geometry();
+  transformed_text();
   std::println("Script files, scene pool, cameras, transformed streams, billboards and trajectories passed");
 }

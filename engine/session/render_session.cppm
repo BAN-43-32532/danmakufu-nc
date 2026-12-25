@@ -777,8 +777,6 @@ struct Rect {
   double left{}, top{}, right{}, bottom{};
 };
 
-using RectF = Rect;
-
 struct Camera3D {
   math::Vec3         pos_{};
   float              radius_{500}, angle_azimuth_{15}, angle_elevation_{45};
