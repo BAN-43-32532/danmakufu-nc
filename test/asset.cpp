@@ -112,7 +112,7 @@ auto digest(void const* data, size_t size) -> std::string {
     BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0)
     || BCryptCreateHash(alg, &h, nullptr, 0, nullptr, 0, 0)
     || BCryptHashData(h, (PUCHAR) data, static_cast<ULONG>(size), 0)
-    || BCryptFinishHash(h, hash.data(), sizeof hash, 0)
+    || BCryptFinishHash(h, hash.data(), static_cast<ULONG>(hash.size()), 0)
   )
     std::abort();
   BCryptDestroyHash(h);
@@ -258,13 +258,13 @@ struct Audit {
       auto decoder = Decoder::open(engine::ByteSource::memory(bytes));
       if (!decoder) return fail(name, "audio open");
       if (!traces.empty()) {
-        auto const file = name.filename().string();
+        auto const filename = name.filename().string();
         auto       run  = [&](char const* log, unsigned count) {
-          if (!replay_shots(traces / log, file, bytes, count)) fail(name, log);
+          if (!replay_shots(traces / log, filename, bytes, count)) fail(name, log);
           ++experiments;
         };
-        if (file == "se_plst00.ogg") run("hsob.log", 85);
-        if (file == "se_plst00.wav") {
+        if (filename == "se_plst00.ogg") run("hsob.log", 85);
+        if (filename == "se_plst00.wav") {
           run("dlw.log", 663);
           run("stage4.log", 514);
         }
@@ -343,7 +343,7 @@ struct Audit {
       auto                        program = engine::shader::compile(text, &diag);
       translated.append(std::format("// {:?}\n{}\n", name.string(), diag.translated));
       if (!program) return fail(name, program.error());
-      engine::shader::Cache cache{engine::io::utf8_path((cache_root / std::to_string(shader_id++)).native())};
+      engine::shader::Cache cache{.directory = engine::io::utf8_path((cache_root / std::to_string(shader_id++)).native())};
       auto                  verify_cache = [&](auto const& reference, auto load) {
         for (bool hot: {false, true}) {
           bool       hit                      = false;
