@@ -40,15 +40,16 @@ $cHeader = "^(?:c(?:$headers)|(?:$headers)\.h)$"
 $include = [regex]'(?m)^[ \t]*#[ \t]*include(?:_next)?\b[ \t]*(?<arg>[^\r\n]*)'
 # Ignore comments and shader literals. Check declarations, including symbolic extents and array references.
 $arrayDeclaration = [regex]'(?m)(?:^|[;{}(,])\s*(?!(?:return|co_return|throw|delete|case|else|if|while|for|switch)\b)(?:alignas\([^)]*\)\s*)?(?:[A-Za-z_]\w*(?:::\w+)*(?:<[^;{}()\r\n]*?>)?\s+)+(?:\(\s*[*&]\s*)?(?!(?:const|volatile)\b)\w+\)?\s*\[(?!\[)[^\]\r\n;]*\]\s*(?=[{=;,\[)])'
-foreach ($tree in 'app','engine') {
+$osHeader = '(?:^|/)(?:windowsx?|win(?:base|user|nt|def|reg|http|inet|crypt|sock2?)|ws2tcpip|mmsystem|commctrl|commdlg|shellapi|shlobj|shlwapi|bcrypt|dwmapi|imm|processthreadsapi|fileapi|handleapi|objbase|ole2|direct|io|process|unistd|fcntl|dirent|pthread|spawn|pwd|termios|dlfcn|poll|signal|sys/[^/]+|arpa/[^/]+|netinet/[^/]+)\.h$'
+foreach ($tree in 'app','engine','test') {
     $sources = @(Get-ChildItem -LiteralPath (Join-Path $Root $tree) -Recurse -File -Force |
         Where-Object { $_.Extension -in '.c','.cc','.cpp','.cxx','.cppm','.ccm','.cxxm','.ixx','.h','.hh','.hpp','.hxx','.inl','.ipp','.tpp','.inc','.rc','.in' })
     if (!$sources.Count) { throw "No sources under $tree" }
     foreach ($file in $sources) {
         $path = [IO.Path]::GetRelativePath($Root, $file.FullName).Replace('\','/')
-        if ($file.Extension -in '.h','.hh','.hpp','.hxx') { throw "Unexpected business header $path" }
+        if ($tree -ne 'test' -and $file.Extension -in '.h','.hh','.hpp','.hxx') { throw "Unexpected business header $path" }
         $code = [IO.File]::ReadAllText($file.FullName)
-        if ($code -cmatch $forbidden) { throw "$path forbidden construct $($Matches[0])" }
+        if ($tree -ne 'test' -and $code -cmatch $forbidden) { throw "$path forbidden construct $($Matches[0])" }
 
         # Normalize continued directives and comments before checking include paths.
         $directives = ($code -replace '\\\r?\n','') -replace '(?s)/\*.*?\*/',' '
@@ -59,6 +60,10 @@ foreach ($tree in 'app','engine') {
         if ($arrayDeclaration.IsMatch($source)) {
             throw "$path C-style array declaration $($arrayDeclaration.Match($source).Value)"
         }
+        if ($tree -eq 'test') { continue }
+        if ($tree -eq 'app' -and $source -cmatch '(?m)^\s*#\s*(?:if|elif)\w*\b[^\r\n]*\b(?:_WIN32|_WIN64|__linux__|__APPLE__|__unix__)\b|\b(?:HWND|HANDLE|prop_window_win32_hwnd_pointer|native_window_handle|native_handle)\b') {
+            throw "$path application platform dependency $($Matches[0])"
+        }
         if ($directives -match '(?m)^[ \t]*(?:export\s+)?import\s*[<"]') {
             throw "$path header unit import outside vendor wrapper"
         }
@@ -67,6 +72,7 @@ foreach ($tree in 'app','engine') {
             $arg = $header.Groups['arg'].Value
             if ($arg -notmatch '^[<"]([^>"]+)[>"]') { throw "$path nonliteral include $arg" }
             $name = $Matches[1].Replace('\','/')
+            if ($tree -eq 'app' -and $name -match $osHeader) { throw "$path application OS header $arg" }
             if ($name -match '(?:^|/)SDL3/|(?:^|/)SDL(?:_\w+)?\.h$') {
                 throw "$path use dnc.vendor.sdl instead of $arg"
             }
@@ -88,6 +94,7 @@ $wrapper = [IO.File]::ReadAllText((Join-Path $Root 'third_party/wrapper/sdl_main
 if ($wrapper -cnotmatch '\A#define SDL_MAIN_USE_CALLBACKS 1\r?\n#include <SDL3/SDL_main\.h>\s*\z') {
     throw "Unexpected SDL callback wrapper"
 }
+Write-Host "app/ OS headers=0, app/ native handles=0, app/ + engine/ + test/ C arrays=0"
 Write-Host "Business headers=0, interface includes=0, SDL_main.h=0, C arrays=0, SDL elsewhere=0"
 if ($legacy.Count) { throw "Remove obsolete C allowances: $legacy" }
 Write-Host "Static policy: 0 violations, $count exact legacy engine calls"
