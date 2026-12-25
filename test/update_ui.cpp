@@ -170,6 +170,7 @@ auto run(Settings options) -> int {
   auto release = probe(server.endpoints, server.key);
   int lang = options.language;
   if (!release || options.dialog == "error") {
+    if (options.headless) std::println("local manifest probe failed");
     if (!options.headless) show_error_dialog(nullptr, lang);
     return release ? 0 : 1;
   }
@@ -183,15 +184,22 @@ auto run(Settings options) -> int {
   }
   std::error_code ec;
   auto parent = std::filesystem::temp_directory_path(ec);
-  if (ec) return 1;
+  if (ec) {
+    if (options.headless) std::println("temporary directory lookup failed: {}", ec.message());
+    return 1;
+  }
   auto folder = parent / std::format("dnc-update-{}-{}", GetCurrentProcessId(), GetTickCount64());
-  if (!std::filesystem::create_directory(folder, ec)) return 1;
+  if (!std::filesystem::create_directory(folder, ec)) {
+    if (options.headless) std::println("temporary directory creation failed: {}", ec.message());
+    return 1;
+  }
   auto runner = [&](Progress& progress) {
     return download(folder, *release, progress) && options.fail != 100;
   };
   Progress progress{};
   bool ok = options.headless ? runner(progress) : show_download_dialog(nullptr, *release, lang, runner);
   std::filesystem::remove_all(folder, ec);
+  if (options.headless) std::println("local manifest targets={} download={} cleanup={}", release->has_target(), ok, !ec);
   return ok && !ec ? 0 : 1;
 }
 }  // namespace
