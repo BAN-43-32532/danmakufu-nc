@@ -98,7 +98,7 @@ def prepare(game: str, folder: Path, exe: Path, case: str) -> list[str]:
     if game == "dlw":
         (folder / "replay").mkdir()
         shutil.copyfile(source / "replay/DLW_replay1.dat", folder / "replay/DLW_replay1.dat")
-    if case != game:
+    if game == "th_ad" and case != game:
         game_over(folder, case)
     shutil.copyfile(exe, folder / "dnc.exe")
     args = [str(folder / "dnc.exe"), "--headless", "--mute=1"]
@@ -107,6 +107,9 @@ def prepare(game: str, folder: Path, exe: Path, case: str) -> list[str]:
         # at the title's own dispatch point after the Game Over transition.
         replace_once(folder / "script/Package/Package_TitleScene.dnh",
                      b"if(key==0&&GetVirtualKeyState(VK_OK)==KEY_PUSH){", b"if(key==0){")
+    if case == "thrss-menu":
+        shutil.copyfile(ROOT / "tool/thrss-menu.keys", folder / "route.keys")
+        return args + ["--keys", "route.keys", "--menu-only", "--frames", "2000"]
     if game in ROUTES:
         shutil.copyfile(ROOT / "tool" / (ROUTES[game] + ".keys"), folder / "route.keys")
         args += ["--keys", "route.keys"]
@@ -181,7 +184,29 @@ def run_case(game: str, case: str, folder: Path, exe: Path, out: Path, timeout: 
     roots = log_text.count("[/]")
     if roots or errors:
         issues.append("log errors")
-    if case != game:
+    if case == "thrss-menu":
+        warnings = log_text.count("Sound reservation could not be started.")
+        starts = re.findall(r"^audio_event frame=(\d+).*started=1 file=menu(select|decide|cancel)\.ogg\s*$",
+                            text, re.M)
+        print(case, "menu_starts", len(starts), "reservation_failures", warnings, flush=True)
+        if warnings:
+            issues.append(f"{warnings} failed sound reservations")
+        # The first OK skips the intro. Each subsequent press must start its own SE
+        # before the next press, including the delayed cancel on leaving options.
+        keys = (folder / "route.keys").read_text(encoding="ascii").splitlines()[1:]
+        presses = [(int(frame), key) for frame, key in (line.split() for line in keys)]
+        if steps != "0" or len(presses) < 28 or int(fields.get("audio_voices_played", 0)) < 29:
+            issues.append("incomplete menu audio route")
+        if len(starts) != len(presses):
+            issues.append(f"expected BGM and {len(presses)} menu sounds, got {len(starts)} menu sounds")
+        else:
+            for i, ((frame, key), (start, sound)) in enumerate(zip(presses, starts)):
+                end = presses[i + 1][0] if i + 1 < len(presses) else int(args[-1])
+                expected = {"OK": "decide", "CANCEL": "cancel"}.get(key, "select")
+                if sound != expected or not frame <= int(start) < end:
+                    issues.append(f"expected {expected} at frame {frame}, got {sound} at {start}")
+                    break
+    if game == "th_ad" and case != game:
         play = re.findall(r"^audio_event frame=(\d+).*started=1 file=22\.mp3\s*$", text, re.M)
         stop = re.findall(r"^audio_stop frame=(\d+) deleted=1 playing=0 file=22\.mp3\s*$", text, re.M)
         print(case, "22.mp3", play, stop, flush=True)
@@ -202,6 +227,8 @@ def run_case(game: str, case: str, folder: Path, exe: Path, out: Path, timeout: 
 def routes(selection: str):
     for game in GAMES if selection == "all" else (selection,):
         yield game, game
+        if game == "thrss":
+            yield game, "thrss-menu"
         if game == "th_ad":
             yield game, "retry"
             yield game, "title"
@@ -234,7 +261,8 @@ def main() -> int:
         print(out, flush=True)
         args = [sys.executable, "-B", str(Path(__file__).resolve()), opts.game, "--exe",
                 str(opts.exe.resolve()), "--timeout", str(opts.timeout), "--worker", str(out)]
-        run_private(args, ROOT, out / "worker.txt", 9*(opts.timeout+90)+60)
+        run_private(args, ROOT, out / "worker.txt",
+                    len(list(routes(opts.game))) * (opts.timeout + 90) + 60)
         results = read_summary(out / "summary.csv", opts.game)
         for row in results:
             print(*row)

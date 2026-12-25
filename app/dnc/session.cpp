@@ -119,7 +119,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
     strict             = true;
   }
   std::optional<bool> replay_rng_ph3;
-  bool               live_stage = false;
+  bool               live_stage = false, menu_only = false;
   std::vector<int>   checkpoints;
   int                limit = 0, stage_limit = 0;
   std::map<int, int> keys, stage_keys;
@@ -149,6 +149,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
       if (arg != "--replay-rng=ph3" && arg != "--replay-rng=default") return SDL_APP_FAILURE;
       replay_rng_ph3 = arg == "--replay-rng=ph3";
     } else if (arg == "--live-stage") live_stage = true;
+    else if (arg == "--menu-only") menu_only = true;
     else if (arg == "--warp-render") warp = true;
     else if (arg == "--sample-only") sample_only = true;
     else if (arg == "--hold-shot") hold_shot = true;
@@ -209,13 +210,14 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
       auto& route = arg == "--keys" ? keys : stage_keys;
       if (++i >= args.size()) return SDL_APP_FAILURE;
       std::map<std::string, int> const ids{
-        { "SHOT",  game::Services::KEY_SHOT},
-        { "BOMB",  game::Services::KEY_BOMB},
-        {   "UP",    game::Services::KEY_UP},
-        { "DOWN",  game::Services::KEY_DOWN},
-        { "LEFT",  game::Services::KEY_LEFT},
-        {"RIGHT", game::Services::KEY_RIGHT},
-        {   "OK",    game::Services::KEY_OK}
+        {  "SHOT",   game::Services::KEY_SHOT},
+        {  "BOMB",   game::Services::KEY_BOMB},
+        {    "UP",     game::Services::KEY_UP},
+        {  "DOWN",   game::Services::KEY_DOWN},
+        {  "LEFT",   game::Services::KEY_LEFT},
+        { "RIGHT",  game::Services::KEY_RIGHT},
+        {    "OK",     game::Services::KEY_OK},
+        {"CANCEL", game::Services::KEY_CANCEL}
       };
       auto const bytes = engine::vfs::read_file_bytes(args[i]);
       if (!bytes) return SDL_APP_FAILURE;
@@ -233,7 +235,8 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   if ((sampling && keys.empty()) || (pulse && !sampling)) return SDL_APP_FAILURE;
   if (!stage_keys.empty() && !live_stage) return SDL_APP_FAILURE;
   if (live_stage && ((!headless && !sampling) || !stage_limit)) return SDL_APP_FAILURE;
-  if (!keys.empty() && !stage_limit) stage_limit = 2000;
+  if (menu_only && (!headless || keys.empty() || stage_limit)) return SDL_APP_FAILURE;
+  if (!keys.empty() && !stage_limit && !menu_only) stage_limit = 2000;
   if ((warp_from || dump_layers) && (!warp || !stage_limit || warp_from > stage_limit || (dump_layers && dump.empty())))
     return SDL_APP_FAILURE;
   if ((sample_only || !captures.empty() || !stage_captures.empty()) && (!warp || dump.empty())) return SDL_APP_FAILURE;
