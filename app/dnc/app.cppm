@@ -165,7 +165,7 @@ export struct Application {
 };
 
 export namespace executor {
-auto init(void** state, int argc, char** argv) -> SDL_AppResult;
+auto init(void** state, std::span<std::string_view const> args) -> SDL_AppResult;
 auto event(void* state, SDL_Event* input) -> SDL_AppResult;
 auto iterate(void* state) -> SDL_AppResult;
 auto quit(void* state) -> void;

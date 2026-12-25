@@ -18,10 +18,8 @@ void check(bool ok) {
 void start(unsigned failure) {
   fault = failure;
   void* state{};
-  char  name[] = "session.exe", headless[] = "--headless", limit[] = "--frames", count[] = "4";
-  char  pause[] = "--pause-on-blur=1";
-  char* args[]{name, headless, limit, count, pause, nullptr};
-  auto  result = executor::init(&state, 5, args);
+  std::array<std::string_view, 5> args{"session.exe", "--headless", "--frames", "4", "--pause-on-blur=1"};
+  auto result = executor::init(&state, args);
   check(state && depth == (fault ? fault : static_cast<unsigned>(engine::session::Step::system)));
   if (fault) check(result == SDL_APP_FAILURE);
   else {

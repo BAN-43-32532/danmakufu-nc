@@ -360,13 +360,13 @@ std::optional<Application> application;
 }  // namespace desktop
 
 extern "C" SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
+  auto arguments = engine::platform::normalize_arguments(argc, argv);
   auto root = engine::vfs::module_path();
   root.resize(root.find_last_of("/\\") + 1);
   if (root.empty()) return SDL_APP_FAILURE;
   auto& app = desktop::application.emplace(std::move(root));
-  if (argc > 1) {
-    auto args = std::vector<std::string_view>(std::from_range, std::span(argv + 1, static_cast<std::size_t>(argc - 1)));
-    int  code = desktop::cli(app.config, args);
+  if (arguments.size() > 1) {
+    int code = desktop::cli(app.config, std::span<std::string_view const>{arguments}.subspan(1));
     if (code == 2) {
       desktop::application.reset();
       desktop::invalid_arguments();

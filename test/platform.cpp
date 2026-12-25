@@ -544,6 +544,14 @@ auto gamepad() -> void {
 }  // namespace
 
 auto main(int argc, char** argv) -> int {
+  auto arguments = engine::platform::normalize_arguments(argc, argv);
+  check(engine::platform::normalize_arguments(0, argv).empty());
+  check(engine::platform::normalize_arguments(-1, argv).empty());
+  check(engine::platform::normalize_arguments(3, nullptr).empty());
+  std::array<char const*, 4> raw_arguments{"dnc.exe", nullptr, "--headless", "stage.dnh"};
+  auto normalized = engine::platform::normalize_arguments(static_cast<int>(raw_arguments.size()), raw_arguments.data());
+  check(normalized.size() == 4 && normalized[0] == "dnc.exe" && normalized[1].empty());
+  check(normalized[2] == "--headless" && normalized[3] == "stage.dnh");
   ErrorDialogSpec spec{
     .heading  = "Load failed",
     .summary  = "Missing file",
@@ -557,7 +565,7 @@ auto main(int argc, char** argv) -> int {
     == "Danmakufu: New Classic\r\n\r\nLoad failed\r\n\r\nMissing file\r\n\r\n路径\r\n\r\nLog: C:\\日志\\game.log"
   );
   check(format_error_clipboard({.title = "Config", .summary = "Busy"}) == "Config\r\n\r\nBusy");
-  if (argc == 2 && std::string_view{argv[1]} == "--window") {
+  if (arguments.size() == 2 && arguments[1] == "--window") {
     Window window;
     window.set_ime_enabled(false);
     check(window.ime_enabled());
@@ -598,7 +606,7 @@ auto main(int argc, char** argv) -> int {
     );
     return 0;
   }
-  if (argc == 2 && std::string_view{argv[1]} == "--gamepad") {
+  if (arguments.size() == 2 && arguments[1] == "--gamepad") {
     gamepad();
     return 0;
   }

@@ -93,7 +93,7 @@ using Options = std::map<std::string, std::string>;
 using Save    = Callback<bool()>;
 
 auto current_version() noexcept -> std::string_view;
-bool enabled(std::span<char*> arguments, bool automatic) noexcept;
+bool enabled(std::span<std::string_view const> arguments, bool automatic) noexcept;
 auto parse(std::string_view json, std::string_view endpoint) -> std::optional<Manifest>;
 bool verify(std::string_view bytes, std::string_view signature, std::string_view public_key);
 auto probe(std::string_view endpoints, std::string_view public_key, std::stop_token stop = {})
@@ -124,7 +124,7 @@ class Check {
   ~Check();
 
   template<std::invocable F>
-  auto begin(std::span<char*> arguments, Options& options, F save) -> void {
+  auto begin(std::span<std::string_view const> arguments, Options& options, F save) -> void {
     if (enabled(arguments, options.at("auto_update") == "1")) start(options, Save(std::move(save)));
   }
 

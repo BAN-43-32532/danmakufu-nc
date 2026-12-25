@@ -13,6 +13,14 @@ import dnc.engine.session.presentation;
 import dnc.vendor.sdl;
 
 namespace engine::platform {
+auto normalize_arguments(int argc, char const* const* argv) -> std::vector<std::string_view> {
+  if (argc <= 0 || !argv) return {};
+  std::vector<std::string_view> arguments;
+  arguments.reserve(static_cast<std::size_t>(argc));
+  for (int index{}; index < argc; ++index) arguments.emplace_back(argv[index] ? argv[index] : "");
+  return arguments;
+}
+
 auto default_ui_language() noexcept -> std::string_view {
 #ifdef _WIN32
   switch (PRIMARYLANGID(GetUserDefaultUILanguage())) {

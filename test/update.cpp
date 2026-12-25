@@ -50,7 +50,7 @@ void versions() {
   _putenv_s("DNC_NO_UPDATE", "");
   check(enabled({}, true) && !enabled({}, false));
   for (std::string arg: {"--no-update", "--headless", "--frame-samples", "--precompile", "--warp-render"}) {
-    char* args[]{arg.data()};
+    std::array<std::string_view, 1> args{arg};
     check(!enabled(args, true));
   }
   _putenv_s("DNC_NO_UPDATE", "1");
@@ -257,11 +257,12 @@ void dialogs() {
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc == 2 && std::string_view(argv[1]) == "--isolated-dialog-test") {
+  auto arguments = engine::platform::normalize_arguments(argc, argv);
+  if (arguments.size() == 2 && arguments[1] == "--isolated-dialog-test") {
     dialogs();
     return 0;
   }
-  check(argc == 3 && std::string_view(argv[1]).starts_with("http://127.0.0.1:"));
+  check(arguments.size() == 3 && arguments[1].starts_with("http://127.0.0.1:"));
   auto lang = engine::platform::default_ui_language();
   auto id = PRIMARYLANGID(GetUserDefaultUILanguage());
   check(lang == (id == LANG_CHINESE ? "zh-CN" : id == LANG_JAPANESE ? "ja" : "en"));
@@ -298,5 +299,5 @@ int main(int argc, char** argv) {
   check(speed.sample(1200, at(1200)) == 1000.);
   check(!speed.sample(0, at(1300)) && !speed.sample(10, at(2400)));
   versions();
-  network(argv[1], argv[2]);
+  network(std::string(arguments[1]), std::string(arguments[2]));
 }

@@ -362,9 +362,9 @@ std::optional<Application> application;
 }  // namespace archive_app
 
 extern "C" SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
-  if (argc > 1) {
-    auto args = std::vector<std::string_view>(std::from_range, std::span(argv + 1, static_cast<std::size_t>(argc - 1)));
-    int  code = archive_app::cli(args);
+  auto arguments = engine::platform::normalize_arguments(argc, argv);
+  if (arguments.size() > 1) {
+    int code = archive_app::cli(std::span<std::string_view const>{arguments}.subspan(1));
     if (code == 2) archive_app::invalid_arguments();
     return code ? SDL_APP_FAILURE : SDL_APP_SUCCESS;
   }

@@ -1,8 +1,12 @@
 import std;
 import dnc.vendor.sdl;
 import dnc.app;
+import dnc.engine.platform;
 
-extern "C" SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) { return executor::init(state, argc, argv); }
+extern "C" SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
+  auto arguments = engine::platform::normalize_arguments(argc, argv);
+  return executor::init(state, arguments);
+}
 
 extern "C" SDL_AppResult SDL_AppEvent(void* state, SDL_Event* event) { return executor::event(state, event); }
 

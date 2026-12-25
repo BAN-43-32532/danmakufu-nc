@@ -78,17 +78,18 @@ auto configure(Configuration& config) -> engine::platform::WindowConfig {
 
 std::unique_ptr<Session> active_session;
 
-auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
+auto initialize(void** state, std::span<std::string_view const> args) -> SDL_AppResult {
   bool profile = false, sampling = false;
   int  pulse      = 0;
   auto jit        = engine::script::Jit::async;
   bool disk_cache = true;
-  if (argc > 1 && std::string_view(argv[1]) == "--precompile") {
-    auto const target = argc == 4 ? std::string_view(argv[3]) : std::string_view{};
-    if (argc != 3 && !(argc == 4 && (target == "--simd=avx2" || target == "--simd=auto"))) return SDL_APP_FAILURE;
+  if (args.size() > 1 && args[1] == "--precompile") {
+    auto const target = args.size() == 4 ? args[3] : std::string_view{};
+    if (args.size() != 3 && !(args.size() == 4 && (target == "--simd=avx2" || target == "--simd=auto")))
+      return SDL_APP_FAILURE;
     Configuration config(engine::io::utf8_path(PathProperty::get_module_directory()), codepage);
-    auto const    ok =
-      precompile(argv[2], target == "--simd=avx2" || (target == "--simd=auto" && engine::simd::capabilities().avx2));
+    auto const ok =
+      precompile(args[2], target == "--simd=avx2" || (target == "--simd=auto" && engine::simd::capabilities().avx2));
     return ok ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
   }
   bool                    headless = false, warp = false, dump_layers = false;
@@ -107,16 +108,14 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   std::vector<int>   checkpoints;
   int                limit = 0, stage_limit = 0;
   std::map<int, int> keys, stage_keys;
-  auto               parse_pos_int = [](char const* text, long& out) {
-    auto last = text + std::char_traits<char>::length(text);
-    while (text != last && (*text == ' ' || (*text >= 9 && *text <= 13))) ++text;
-    if (text != last && *text == '+') ++text;
-    auto [end, ec] = std::from_chars(text, last, out);
-    if (ec != std::errc{}) return false;
-    return *end == '\0' && out > 0 && out < std::numeric_limits<int>::max();
+  auto               parse_pos_int = [](std::string_view text, long& out) {
+    while (!text.empty() && (text.front() == ' ' || (text.front() >= 9 && text.front() <= 13))) text.remove_prefix(1);
+    if (text.starts_with('+')) text.remove_prefix(1);
+    auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), out);
+    return ec == std::errc{} && end == text.data() + text.size() && out > 0 && out < std::numeric_limits<int>::max();
   };
-  for (int i = 1; i < argc; ++i) {
-    std::string_view arg = argv[i];
+  for (std::size_t i = 1; i < args.size(); ++i) {
+    std::string_view arg = args[i];
     if (arg == "--headless") headless = true;
     else if (arg == "--no-script-cache") disk_cache = false;
     else if (arg == "--jit=off") jit = engine::script::Jit::off;
@@ -127,7 +126,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
     else if (arg == "--frame-samples") sampling = profile = true;
     else if (arg.starts_with("--simd=")) {
       if (!plan.select(arg.substr(7))) {
-        engine::io::diagnostic(std::format("Unsupported SIMD tier: {}\n", argv[i] + 7));
+        engine::io::diagnostic(std::format("Unsupported SIMD tier: {}\n", arg.substr(7)));
         return SDL_APP_FAILURE;
       }
     } else if (arg == "--live-stage") live_stage = true;
@@ -142,7 +141,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
       || arg == "--warp-scale"
     ) {
       long n = 0;
-      if (++i >= argc || !parse_pos_int(argv[i], n)) return SDL_APP_FAILURE;
+      if (++i >= args.size() || !parse_pos_int(args[i], n)) return SDL_APP_FAILURE;
       if (arg == "--pulse-frame") pulse = n;
       else if (arg == "--stage-seed") stage_seed = n;
       else if (arg == "--warp-scale") {
@@ -151,8 +150,8 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
       } else (arg == "--capture-frame" ? captures : stage_captures).emplace(n, n);
     } else if (arg == "--dump-layers") dump_layers = true;
     else if (arg == "--dump-frame") {
-      if (++i >= argc) return SDL_APP_FAILURE;
-      auto const parsed = engine::text::from_utf8(argv[i]);
+      if (++i >= args.size()) return SDL_APP_FAILURE;
+      auto const parsed = engine::text::from_utf8(args[i]);
       if (!parsed) return SDL_APP_FAILURE;
       dump = *parsed;
     } else if (arg.starts_with("--") && arg.contains('=')) {
@@ -179,7 +178,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
       options[std::string(key)] = val;
     } else if (arg == "--frames" || arg == "--stage-frames" || arg == "--checkpoint" || arg == "--warp-from") {
       long n = 0;
-      if (++i >= argc || !parse_pos_int(argv[i], n)) return SDL_APP_FAILURE;
+      if (++i >= args.size() || !parse_pos_int(args[i], n)) return SDL_APP_FAILURE;
       if (arg == "--checkpoint") {
         checkpoints.push_back(n);
         continue;
@@ -187,7 +186,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
       (arg == "--warp-from" ? warp_from : arg == "--frames" ? limit : stage_limit) = n;
     } else if (arg == "--keys" || arg == "--stage-keys") {
       auto& route = arg == "--keys" ? keys : stage_keys;
-      if (++i >= argc) return SDL_APP_FAILURE;
+      if (++i >= args.size()) return SDL_APP_FAILURE;
       std::map<std::string, int> const ids{
         { "SHOT",  game::Services::KEY_SHOT},
         { "BOMB",  game::Services::KEY_BOMB},
@@ -197,7 +196,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
         {"RIGHT", game::Services::KEY_RIGHT},
         {   "OK",    game::Services::KEY_OK}
       };
-      auto const path = engine::text::from_utf8(argv[i]);
+      auto const path = engine::text::from_utf8(args[i]);
       if (!path) return SDL_APP_FAILURE;
       auto const bytes = engine::vfs::read_file_bytes(engine::io::utf8_path(*path));
       if (!bytes) return SDL_APP_FAILURE;
@@ -375,7 +374,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
     return SDL_APP_FAILURE;
   }
   if (window)
-    session->updates.begin({argv, static_cast<std::size_t>(argc)}, config->graphics, [config] {
+    session->updates.begin(args, config->graphics, [config] {
       return config->save_config_file(true);
     });
   return SDL_APP_CONTINUE;
@@ -401,19 +400,20 @@ auto guarded(action fn) -> SDL_AppResult {
 }
 }  // namespace
 
-auto executor::init(void** state, int argc, char** argv) -> SDL_AppResult {
-  std::vector<char*> args{argv[0]};
+auto executor::init(void** state, std::span<std::string_view const> arguments) -> SDL_AppResult {
+  std::vector<std::string_view> args;
+  if (!arguments.empty()) args.push_back(arguments.front());
   codepage = {};
-  for (int i = 1; i < argc; ++i) {
-    std::string_view arg = argv[i];
+  for (std::size_t i = 1; i < arguments.size(); ++i) {
+    auto arg = arguments[i];
     if (arg == "--codepage") return SDL_APP_FAILURE;
-    if (!arg.starts_with("--codepage=")) args.push_back(argv[i]);
+    if (!arg.starts_with("--codepage=")) args.push_back(arg);
     else if (engine::config::valid("script_codepage", arg.substr(11))) codepage = arg.substr(11);
     else return SDL_APP_FAILURE;
   }
-  journal.headless = (args.size() > 1 && std::string_view(args[1]) == "--precompile")
+  journal.headless = (args.size() > 1 && args[1] == "--precompile")
                   || std::ranges::contains(args, std::string_view("--headless"));
-  return guarded([&] { return initialize(state, static_cast<int>(args.size()), args.data()); });
+  return guarded([&] { return initialize(state, args); });
 }
 
 auto executor::event(void* state, SDL_Event* event) -> SDL_AppResult {

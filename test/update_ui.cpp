@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <bcrypt.h>
 import std;
+import dnc.engine.platform;
 import dnc.engine.platform.update;
 
 namespace {
@@ -196,9 +197,10 @@ auto run(Settings options) -> int {
 }  // namespace
 
 int main(int argc, char** argv) {
+  auto arguments = engine::platform::normalize_arguments(argc, argv);
   Settings options{};
-  for (int i = 1; i < argc; ++i)
-    if (!options.parse(argv[i])) return 2;
+  for (std::size_t index = 1; index < arguments.size(); ++index)
+    if (!options.parse(arguments[index])) return 2;
   WSADATA data{};
   if (WSAStartup(MAKEWORD(2, 2), &data)) return 1;
   auto code = run(options);

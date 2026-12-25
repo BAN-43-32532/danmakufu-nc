@@ -222,7 +222,7 @@ struct Reader {
 
 auto current_version() noexcept -> std::string_view { return DNC_ENGINE_VERSION; }
 
-bool enabled(std::span<char*> arguments, bool automatic) noexcept {
+bool enabled(std::span<std::string_view const> arguments, bool automatic) noexcept {
   if (!automatic) return false;
   if (auto env = environment("DNC_NO_UPDATE"); env && *env == "1") return false;
   for (std::string_view arg: arguments)
