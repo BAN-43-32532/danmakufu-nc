@@ -756,39 +756,30 @@ constexpr Label failed{
 };
 constexpr Label save_error{L"Could not save update preferences.", L"无法保存更新设置。", L"更新設定を保存できません。"};
 constexpr Label manual_heading{L"Manual download required", L"请手动下载新版本", L"手動ダウンロードが必要です"};
-constexpr Label manual_body{
-  L"This release does not include a matching automatic download target for this installation.\n\n"
-  L"Please download the latest release manually from either website:\n"
-  L"<a href=\"https://lenen.vip/dnc\">https://lenen.vip/dnc</a>\n"
-  L"<a "
-  L"href=\"https://github.com/BAN-43-32532/danmakufu-nc/releases/latest\">https://github.com/BAN-43-32532/danmakufu-nc/"
-  L"releases/latest</a>",
-  L"该版本没有与当前安装匹配的自动下载目标。\n\n"
-  L"请前往以下任一网站手动下载最新版本：\n"
-  L"<a href=\"https://lenen.vip/dnc\">https://lenen.vip/dnc</a>\n"
-  L"<a "
-  L"href=\"https://github.com/BAN-43-32532/danmakufu-nc/releases/latest\">https://github.com/BAN-43-32532/danmakufu-nc/"
-  L"releases/latest</a>",
-  L"このリリースには現在の環境に一致する自動ダウンロード対象がありません。\n\n"
-  L"以下のいずれかのサイトから最新版を手動でダウンロードしてください：\n"
-  L"<a href=\"https://lenen.vip/dnc\">https://lenen.vip/dnc</a>\n"
-  L"<a "
-  L"href=\"https://github.com/BAN-43-32532/danmakufu-nc/releases/latest\">https://github.com/BAN-43-32532/danmakufu-nc/"
-  L"releases/latest</a>"
+constexpr std::array<std::string_view, 3> manual_body{
+  "This release does not include a matching automatic download target for this installation.\n\n"
+  "Please download the latest release manually from either website:\n"
+  "<a href=\"https://github.com/BAN-43-32532/danmakufu-nc/releases/latest\">https://github.com/BAN-43-32532/danmakufu-nc/releases/latest</a>\n"
+  "<a href=\"https://lenen.vip/dnc\">https://lenen.vip/dnc</a>",
+  "该版本没有与当前安装匹配的自动下载目标。\n\n"
+  "请前往以下任一网站手动下载最新版本：\n"
+  "<a href=\"https://github.com/BAN-43-32532/danmakufu-nc/releases/latest\">https://github.com/BAN-43-32532/danmakufu-nc/releases/latest</a>\n"
+  "<a href=\"https://lenen.vip/dnc\">https://lenen.vip/dnc</a>",
+  "このリリースには現在の環境に一致する自動ダウンロード対象がありません。\n\n"
+  "以下のいずれかのサイトから最新版を手動でダウンロードしてください：\n"
+  "<a href=\"https://github.com/BAN-43-32532/danmakufu-nc/releases/latest\">https://github.com/BAN-43-32532/danmakufu-nc/releases/latest</a>\n"
+  "<a href=\"https://lenen.vip/dnc\">https://lenen.vip/dnc</a>"
 };
-constexpr Label manual_plain{
-  L"This release does not include a matching automatic download target for this installation.\n\n"
-  L"Please download the latest release manually from either website:\n"
-  L"https://lenen.vip/dnc\n"
-  L"https://github.com/BAN-43-32532/danmakufu-nc/releases/latest",
-  L"该版本没有与当前安装匹配的自动下载目标。\n\n"
-  L"请前往以下任一网站手动下载最新版本：\n"
-  L"https://lenen.vip/dnc\n"
-  L"https://github.com/BAN-43-32532/danmakufu-nc/releases/latest",
-  L"このリリースには現在の環境に一致する自動ダウンロード対象がありません。\n\n"
-  L"以下のいずれかのサイトから最新版を手動でダウンロードしてください：\n"
-  L"https://lenen.vip/dnc\n"
-  L"https://github.com/BAN-43-32532/danmakufu-nc/releases/latest"
+constexpr std::array<std::string_view, 3> manual_plain{
+  "This release does not include a matching automatic download target for this installation.\n\n"
+  "Please download the latest release manually from either website:\n"
+  "https://github.com/BAN-43-32532/danmakufu-nc/releases/latest\nhttps://lenen.vip/dnc",
+  "该版本没有与当前安装匹配的自动下载目标。\n\n"
+  "请前往以下任一网站手动下载最新版本：\n"
+  "https://github.com/BAN-43-32532/danmakufu-nc/releases/latest\nhttps://lenen.vip/dnc",
+  "このリリースには現在の環境に一致する自動ダウンロード対象がありません。\n\n"
+  "以下のいずれかのサイトから最新版を手動でダウンロードしてください：\n"
+  "https://github.com/BAN-43-32532/danmakufu-nc/releases/latest\nhttps://lenen.vip/dnc"
 };
 constexpr Label close_label{L"Close", L"关闭", L"閉じる"};
 constexpr int   fetch_id = 101, skip_id = 102, later_id = 103, keep_id = 104;
@@ -927,10 +918,13 @@ void prompt_manual(void* owner, Manifest const& release, int language) {
   auto         hwnd    = static_cast<HWND>(owner);
   auto         show    = task_dialog();
   auto         heading = text::from_utf8(std::format("Danmakufu: New Classic v{}", release.tag));
+  auto         body    = text::from_utf8(manual_body[static_cast<std::size_t>(language)]);
+  auto         plain   = text::from_utf8(manual_plain[static_cast<std::size_t>(language)]);
+  if (!plain) return;
   std::wstring instruction =
     heading ? std::format(L"{} — {}", manual_heading[language], *heading) : std::wstring(manual_heading[language]);
-  if (!show) {
-    MessageBoxW(hwnd, manual_plain[language], titles[language], MB_OK | MB_ICONINFORMATION);
+  if (!show || !body) {
+    MessageBoxW(hwnd, plain->c_str(), titles[language], MB_OK | MB_ICONINFORMATION);
     return;
   }
   TASKDIALOG_BUTTON button{IDOK, close_label[language]};
@@ -941,13 +935,18 @@ void prompt_manual(void* owner, Manifest const& release, int language) {
   dialog.cxWidth            = 340;
   dialog.pszWindowTitle     = titles[language];
   dialog.pszMainInstruction = instruction.c_str();
-  dialog.pszContent         = manual_body[language];
+  dialog.pszContent         = body->c_str();
   dialog.cButtons           = 1;
   dialog.pButtons           = &button;
   dialog.nDefaultButton     = IDOK;
   dialog.pfCallback         = manual_callback;
   if (FAILED(show(&dialog, nullptr, nullptr, nullptr)))
-    MessageBoxW(hwnd, manual_plain[language], titles[language], MB_OK | MB_ICONINFORMATION);
+    MessageBoxW(hwnd, plain->c_str(), titles[language], MB_OK | MB_ICONINFORMATION);
+}
+
+auto manual_download_text(int language) noexcept -> std::string_view {
+  auto const index = static_cast<std::size_t>(std::clamp(language, 0, 2));
+  return manual_plain[index];
 }
 
 bool apply_choice(Options& options, std::string_view remote, Choice choice, std::function_ref<bool()> save) {

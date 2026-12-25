@@ -284,6 +284,12 @@ int main(int argc, char** argv) {
   check(format_transfer_progress({.bytes = 3586129, .total = 11827937}) == "3.42 / 11.28 MB (30%)");
   check(format_transfer_progress({.bytes = 5, .total = 4, .bytes_per_sec = 1024.}).ends_with("(100%)  1.00 KB/s"));
   check(format_transfer_progress({.bytes_per_sec = 1048576.}).ends_with("1.00 MB/s"));
+  for (int language{}; language < 3; ++language) {
+    auto const manual = manual_download_text(language);
+    auto const github = manual.find("https://github.com/BAN-43-32532/danmakufu-nc/releases/latest");
+    auto const lenen  = manual.find("https://lenen.vip/dnc");
+    check(github != std::string_view::npos && lenen != std::string_view::npos && github < lenen);
+  }
   SpeedTracker speed{};
   auto start = std::chrono::steady_clock::time_point{};
   auto at = [&](int ms) { return start + std::chrono::milliseconds{ms}; };

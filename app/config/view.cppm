@@ -28,6 +28,7 @@ struct View {
   std::string                          window_preview{};
   std::array<bool, 10>                 window_enabled{};
   std::vector<Rect>                    number_rects{};
+  std::array<float, 2>                 download_link_x{};
   std::string                          hdr_preview{}, hdr_status{}, calibration_display{};
   engine::presentation::Options        calibration_backup{};
   unsigned                             calibration_step{};

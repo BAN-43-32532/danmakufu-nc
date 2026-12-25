@@ -111,6 +111,7 @@ struct Choice {
 
 auto prompt(void* owner, Manifest const& release, int language, bool keep = true) -> Choice;
 void prompt_manual(void* owner, Manifest const& release, int language);
+[[nodiscard]] auto manual_download_text(int language) noexcept -> std::string_view;
 bool apply_choice(Options& options, std::string_view remote, Choice choice, std::function_ref<bool()> save);
 
 class Check {
