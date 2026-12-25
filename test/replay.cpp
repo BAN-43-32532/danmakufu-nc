@@ -23,6 +23,7 @@ using engine::utility::PathProperty;
 constexpr int KEY_FREE = 0, KEY_PUSH = 1, KEY_HOLD = 3, fullscreen = 0;
 
 import std;
+import dnc.engine.platform;
 
 namespace {
 namespace fs = std::filesystem;
@@ -401,8 +402,10 @@ void roundtrip(fs::path const& root) {
 }
 }  // namespace
 
-int main(int argc, char** argv) {
-  if (argc == 2 && std::string_view(argv[1]) == "--config-fixture") {
+auto main(int argc, char** argv) -> int {
+  auto const arguments = engine::platform::normalize_arguments(argc, argv);
+  std::span<std::string_view const> const options{arguments};
+  if (options.size() == 2 && options[1] == "--config-fixture") {
     auto const dir = fs::path(PathProperty::get_module_directory());
     check(!fs::exists(dir / "config.dat") && !fs::exists(dir / "dnc_config.dat"));
     return engine::config::Configuration{engine::io::utf8_path(PathProperty::get_module_directory())}.save_config_file(false) ? 0 : 1;

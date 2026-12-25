@@ -1,4 +1,5 @@
 import std;
+import dnc.engine.platform;
 import dnc.vendor.sdl;
 import dnc.app;
 import dnc.engine.session;
@@ -42,8 +43,10 @@ bool session_checkpoint(unsigned step) {
 
 void session_release(unsigned step) { check(depth && depth-- == step); }
 
-int main(int argc, char**) {
-  if (argc == 2) {
+auto main(int argc, char** argv) -> int {
+  auto const arguments = engine::platform::normalize_arguments(argc, argv);
+  std::span<std::string_view const> const options{arguments};
+  if (options.size() == 2) {
     std::set_terminate([] { std::_Exit(42); });
     engine::presentation::Output empty;
     empty.visit([](auto&) { std::_Exit(43); });

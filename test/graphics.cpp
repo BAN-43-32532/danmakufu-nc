@@ -2382,7 +2382,7 @@ auto images() -> void {
 }
 
 // Read the exact bottom-up BMPs written by the headless renderer via the engine decoder.
-auto scene_image(char const* path, unsigned scale_factor) -> image::Image {
+auto scene_image(std::string_view path, unsigned scale_factor) -> image::Image {
   auto const data    = test_files::read(path);
   auto       decoded = image::decode(std::as_bytes(std::span(data)));
   check(decoded && decoded->width == 640 * scale_factor && decoded->height == 480 * scale_factor);
@@ -2443,8 +2443,8 @@ auto scene_checks(image::Image const& frame, std::string_view label) -> bool {
 }
 
 // Compare the native resolution before any downsampling for cross-scale checks.
-auto compare_pixels(char const* first, char const* second) -> int {
-  auto const decode = [](char const* path) {
+auto compare_pixels(std::string_view first, std::string_view second) -> int {
+  auto const decode = [](std::string_view path) {
     auto const data = test_files::read(path);
     return image::decode(std::as_bytes(std::span(data)));
   };
@@ -2486,7 +2486,7 @@ auto compare_pixels(char const* first, char const* second) -> int {
   return mae < 3 && edge_mae < 3 ? 0 : 1;
 }
 
-auto compare_scene(char const* first, char const* second, std::string_view label, bool same_scale = false) -> int {
+auto compare_scene(std::string_view first, std::string_view second, std::string_view label, bool same_scale = false) -> int {
   auto const    a = scene_image(first, 1), b = scene_image(second, same_scale ? 1 : 2);
   std::uint64_t sum{}, edge{};
   for (unsigned y = 0; y < 480; ++y)
@@ -2560,11 +2560,13 @@ auto check_present(hdr_mode mode = hdr_mode::off, gpu_preference adapter = gpu_p
 }
 
 auto main(int argc, char** argv) -> int {
-  if (argc == 4 && std::string_view(argv[1]) == "--compare-pixels") return compare_pixels(argv[2], argv[3]);
-  if (argc == 5 && std::string_view(argv[1]) == "--compare-scene") return compare_scene(argv[2], argv[3], argv[4]);
-  if (argc == 5 && std::string_view(argv[1]) == "--compare-backends")
-    return compare_scene(argv[2], argv[3], argv[4], true);
-  if (argc == 2 && std::string_view(argv[1]) == "--hdr-display") {
+  auto const arguments = engine::platform::normalize_arguments(argc, argv);
+  std::span<std::string_view const> const options{arguments};
+  if (options.size() == 4 && options[1] == "--compare-pixels") return compare_pixels(options[2], options[3]);
+  if (options.size() == 5 && options[1] == "--compare-scene") return compare_scene(options[2], options[3], options[4]);
+  if (options.size() == 5 && options[1] == "--compare-backends")
+    return compare_scene(options[2], options[3], options[4], true);
+  if (options.size() == 2 && options[1] == "--hdr-display") {
     for (auto mode: {hdr_mode::automatic, hdr_mode::on}) {
       for (auto adapter: {gpu_preference::integrated, gpu_preference::high_performance}) {
         check_present<D3d12Backend>(mode, adapter);
@@ -2574,8 +2576,8 @@ auto main(int argc, char** argv) -> int {
     }
     return 0;
   }
-  bool const integrated = argc == 2 && std::string_view(argv[1]) == "--gpu=integrated";
-  if (!integrated && argc != 1) return 2;
+  bool const integrated = options.size() == 2 && options[1] == "--gpu=integrated";
+  if (!integrated && options.size() != 1) return 2;
   ScratchArena arena;
   auto*        first = arena.allocate<Vertex2d>(8).data();
   for (int i = 0; i < 1000; ++i) {

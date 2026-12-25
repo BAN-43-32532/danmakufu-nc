@@ -21,7 +21,7 @@ void check(bool ok, std::source_location loc = std::source_location::current()) 
   }
 }
 
-void theme_options(char const* program) {
+void theme_options(std::string_view program) {
   using namespace engine;
   namespace fs = std::filesystem;
   check(config::defaults().at("ui_theme") == "auto");
@@ -437,6 +437,9 @@ void translations() {
 }  // namespace
 
 auto main(int argc, char** argv) -> int {
+  auto const arguments = engine::platform::normalize_arguments(argc, argv);
+  std::span<std::string_view const> const arguments_view{arguments};
+  if (arguments_view.empty()) return 2;
   {
     std::array<std::string_view, 2> gui_args{"tool", "--allow-multiple"};
     auto gui = engine::platform::startup_arguments(gui_args);
@@ -473,8 +476,8 @@ auto main(int argc, char** argv) -> int {
   verify.template operator()<D3d12Backend>(0);
   verify.template operator()<D3d11Backend>(1);
   verify.template operator()<VulkanBackend>(2);
-  theme_options(argv[0]);
-  bool                 capture = argc == 2 && std::string_view(argv[1]) == "--capture";
+  theme_options(arguments_view[0]);
+  bool                 capture = arguments_view.size() == 2 && arguments_view[1] == "--capture";
   presentation::Output output;
   auto                 renderer = std::make_unique<graphics::Renderer<graphics::D3d11Backend>>();
   auto&                gpu      = *renderer;

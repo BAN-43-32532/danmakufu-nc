@@ -12,6 +12,7 @@
 #include <xapo.h>
 
 import std;
+import dnc.engine.platform;
 import dnc.test.fixture;
 import dnc.engine.core;
 import dnc.engine.core.vfs;
@@ -41,7 +42,7 @@ auto check(bool condition, std::source_location loc = std::source_location::curr
   }
 }
 
-auto tone(char const* name) -> byte_buffer {
+auto tone(std::string_view name) -> byte_buffer {
   auto const  path = std::filesystem::path(__FILE__).parent_path() / name;
   byte_buffer bytes(std::filesystem::file_size(path));
   check(test_files::read_at(path, 0, bytes));
@@ -882,14 +883,16 @@ auto odd_sized_final_wav_chunk() -> void {
 }  // namespace
 
 auto main(int argc, char** argv) -> int {
-  if (argc > 1) {
+  auto const arguments = engine::platform::normalize_arguments(argc, argv);
+  std::span<std::string_view const> const options{arguments};
+  if (options.size() > 1) {
     vfs::FileSystem mounts;
-    for (int i = 1; i < argc; ++i) {
-      if (std::string_view(argv[i]).ends_with(".dat")) {
-        auto path    = engine::io::utf8_path(std::filesystem::path(argv[i]).native());
+    for (std::size_t i{1}; i < options.size(); ++i) {
+      if (options[i].ends_with(".dat")) {
+        auto path    = engine::io::utf8_path(std::filesystem::path(options[i]).native());
         auto entries = vfs::index_archive(path);
         check(entries && mounts.mount(path).value_or(false));
-        std::print("{},mounted,{:d}\n", argv[i], entries->size());
+        std::print("{},mounted,{:d}\n", options[i], entries->size());
         for (auto const& entry: *entries) {
           if (!entry.name.ends_with(".ogg") && !entry.name.ends_with(".wav") && !entry.name.ends_with(".mp3"))
             continue;
@@ -907,11 +910,11 @@ auto main(int argc, char** argv) -> int {
           }
           check(frames > 0);
           auto const& name = entry.name;
-          std::print("{},{},{:d}\n", argv[i], reinterpret_cast<char const*>(name.c_str()), frames);
+          std::print("{},{},{:d}\n", options[i], reinterpret_cast<char const*>(name.c_str()), frames);
         }
         continue;
       }
-      auto bytes  = tone(argv[i]);
+      auto bytes  = tone(options[i]);
       auto stream = Decoder::open(ByteSource::memory(bytes), false);
       check(stream.has_value());
       auto               info = stream->info();
@@ -937,7 +940,7 @@ auto main(int argc, char** argv) -> int {
       check(stream->read(block, {0, info.frames}) == info.sample_rate);
       std::print(
         "{},{:d},{:d},{:d},{:d},{:d},{:d},ok,ok\n",
-        argv[i],
+        options[i],
         info.sample_rate,
         info.frames,
         total,

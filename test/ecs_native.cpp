@@ -7,6 +7,7 @@
 #include <cwchar>
 
 import std;
+import dnc.engine.platform;
 import dnc.engine.asset.unicode;
 import dnc.test.fixture;
 import dnc.engine.core.callback;
@@ -1433,8 +1434,10 @@ void kernels(Id n, bool shared) {
 }
 }  // namespace
 
-int main(int argc, char** argv) {
-  if (argc > 1 && std::string_view(argv[1]) == "--stg-registry") {
+auto main(int argc, char** argv) -> int {
+  auto const arguments = engine::platform::normalize_arguments(argc, argv);
+  std::span<std::string_view const> const options{arguments};
+  if (options.size() > 1 && options[1] == "--stg-registry") {
     std::puts("surface,index,name,arity,leaf,numeric,direct,literal,value,kind,dialects");
     RegistryProbe<StgControlScript>{}.dump("Control", 103);
     RegistryProbe<StgPackageScript>{}.dump("Package", 16);
@@ -1445,7 +1448,7 @@ int main(int argc, char** argv) {
     RegistryProbe<StgStagePlayerScript>{}.dump("StagePlayer", 16);
     return 0;
   }
-  if (argc > 1 && std::string_view(argv[1]) == "--kernels") {
+  if (options.size() > 1 && options[1] == "--kernels") {
     (void) engine::jobs::apply_performance_qos();
     std::puts("kernels_us count angles tier coast polar constant_speed select run_selected");
     for (Id n: {4096u, 16384u})
@@ -1477,6 +1480,6 @@ int main(int argc, char** argv) {
     callbacks();
   }
   schedule(jobs);
-  queries(jobs, argc > 1);
-  for (Id n: {4096u, 16384u}) density(n, jobs, argc > 1 && std::string_view(argv[1]) == "--bench" ? 201 : 2);
+  queries(jobs, options.size() > 1);
+  for (Id n: {4096u, 16384u}) density(n, jobs, options.size() > 1 && options[1] == "--bench" ? 201 : 2);
 }

@@ -444,6 +444,8 @@ auto transformed_quad_without_depth_clamp() -> bool {
 }
 
 auto main(int argc, char** argv) -> int {
+  auto const arguments = engine::platform::normalize_arguments(argc, argv);
+  std::span<std::string_view const> const options{arguments};
   if (!sdr_formats()) return 1;
   Modules modules;
   for (auto const entry: fixtures::entries) modules.push_back(fixtures::translate(fixtures::compile(entry)));
@@ -480,8 +482,8 @@ auto main(int argc, char** argv) -> int {
     return true;
   };
   if (!add_effect(fixtures::effect)) return 1;
-  for (int n = 1; n < argc; ++n) {
-    auto const source = test_files::try_read(argv[n]);
+  for (std::size_t n{1}; n < options.size(); ++n) {
+    auto const source = test_files::try_read(options[n]);
     if (!source || !add_effect(*source)) return 1;
   }
   engine::platform::Window window;

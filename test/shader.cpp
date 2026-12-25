@@ -5,6 +5,7 @@
 #include <cstring>
 
 import std;
+import dnc.engine.platform;
 import dnc.engine.core.directory;
 import dnc.test.fixture;
 import dnc.engine.session.render_session;
@@ -671,9 +672,11 @@ auto corpus(std::filesystem::path const& root) -> int {
 }  // namespace
 
 auto main(int argc, char** argv) -> int {
-  if (argc == 3 && std::string_view(argv[1]) == "--corpus") return corpus(argv[2]);
-  bool const integrated = argc == 2 && std::string_view(argv[1]) == "--gpu=integrated";
-  if (!integrated && argc != 1) return 1;
+  auto const arguments = engine::platform::normalize_arguments(argc, argv);
+  std::span<std::string_view const> const options{arguments};
+  if (options.size() == 3 && options[1] == "--corpus") return corpus(options[2]);
+  bool const integrated = options.size() == 2 && options[1] == "--gpu=integrated";
+  if (!integrated && options.size() != 1) return 1;
   for (auto malformed:
        {"",
         "/*",

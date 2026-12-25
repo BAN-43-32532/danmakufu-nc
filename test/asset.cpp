@@ -7,6 +7,7 @@
 #include <bcrypt.h>
 
 import std;
+import dnc.engine.platform;
 import dnc.test.fixture;
 import dnc.engine.core;
 import dnc.engine.session.vfs_host;
@@ -430,14 +431,16 @@ struct Audit {
 };
 }  // namespace
 
-int main(int argc, char** argv) {
-  if (argc < 3) return 2;
+auto main(int argc, char** argv) -> int {
+  auto const arguments = engine::platform::normalize_arguments(argc, argv);
+  std::span<std::string_view const> const options{arguments};
+  if (options.size() < 3) return 2;
   engine::runtime::VfsHost files;
 
-  Audit audit(argv[1]);
-  audit.text_only = std::string_view(argv[2]) == "--text";
+  Audit audit(options[1]);
+  audit.text_only = options[2] == "--text";
   if (!audit.text_only) {
-    audit.cache_root = fs::absolute(argv[1]).parent_path()
+    audit.cache_root = fs::absolute(options[1]).parent_path()
                      / ("shader-audit-"
                         + std::to_string(GetCurrentProcessId())
                         + "-"
@@ -445,14 +448,14 @@ int main(int argc, char** argv) {
     if (!fs::create_directory(audit.cache_root)) return 2;
   }
   if (!audit.translated) return 2;
-  int first = audit.text_only ? 3 : 2;
-  if (first >= argc) return 2;
-  if (std::string_view(argv[first]) == "--shot-traces") {
-    if (argc < 5) return 2;
-    audit.traces = argv[3];
+  std::size_t first = audit.text_only ? 3 : 2;
+  if (first >= options.size()) return 2;
+  if (options[first] == "--shot-traces") {
+    if (options.size() < 5) return 2;
+    audit.traces = options[3];
     first        = 4;
   }
-  for (int i = first; i < argc; ++i) audit.scan(fs::absolute(argv[i]), files);
+  for (std::size_t i{first}; i < options.size(); ++i) audit.scan(fs::absolute(options[i]), files);
   if (!audit.traces.empty() && audit.experiments != 3) return 1;
   std::print("DXBC opcodes={}", audit.opcodes.size());
   for (auto const& [op, count]: audit.opcodes) std::print(" {}={}", op, count);

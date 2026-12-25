@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <quadmath.h>
 import std;
+import dnc.engine.platform;
 import dnc.engine.simd;
 import dnc.engine.core.job;
 import dnc.engine.core.math;
@@ -92,7 +93,7 @@ auto golden(double x) -> Pair {
   return {static_cast<double>(sinq(x)), static_cast<double>(cosq(x))};
 }
 
-auto accuracy(std::vector<Plan> const& paths, bool full, char const* fixture) -> void {
+auto accuracy(std::vector<Plan> const& paths, bool full, std::string_view fixture) -> void {
   std::mt19937_64     rng(31);
   std::vector<double> input;
   constexpr auto      inf = std::numeric_limits<double>::infinity();
@@ -116,7 +117,7 @@ auto accuracy(std::vector<Plan> const& paths, bool full, char const* fixture) ->
     input.push_back(x);
   for (int i = 0; i < 128; ++i) input.push_back(std::bit_cast<double>(rng()));
   auto const hard_start = input.size();
-  auto       file       = std::fopen(fixture, "r");
+  auto       file       = std::fopen(std::string{fixture}.c_str(), "r");
   check(file != nullptr);
   std::array<char, 256> line{};
   while (std::fgets(line.data(), static_cast<int>(line.size()), file)) {
@@ -419,12 +420,14 @@ auto throughput(std::vector<Plan> const& paths) -> void {
 }
 }  // namespace
 
-int main(int argc, char** argv) {
+auto main(int argc, char** argv) -> int {
+  auto const arguments = engine::platform::normalize_arguments(argc, argv);
+  std::span<std::string_view const> const options{arguments};
   power_bits();
-  bool full  = argc >= 2 && std::string_view(argv[1]) == "--bench";
+  bool full  = options.size() >= 2 && options[1] == "--bench";
   auto paths = plans();
   check(!paths.empty());
-  accuracy(paths, full, argc > 2 ? argv[2] : "cases.wc");
+  accuracy(paths, full, options.size() > 2 ? options[2] : "cases.wc");
   for (auto p: paths) {
     logic(p, paths.front());
     media(p);

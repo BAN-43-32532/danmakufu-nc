@@ -305,7 +305,10 @@ auto model_and_view(fs::path const& root) -> void {
 }
 }  // namespace
 
-auto main(int, char** argv) -> int {
+auto main(int argc, char** argv) -> int {
+  auto const arguments = engine::platform::normalize_arguments(argc, argv);
+  std::span<std::string_view const> const options{arguments};
+  if (options.empty()) return 2;
   {
     std::array<std::string_view, 2> gui_args{"tool", "--allow-multiple"};
     auto gui = engine::platform::startup_arguments(gui_args);
@@ -330,7 +333,7 @@ auto main(int, char** argv) -> int {
     nested = nested.parent_path();
   }
   failures(root);
-  command_line(root, fs::path(argv[0]).parent_path() / "dnc_archive.exe");
+  command_line(root, fs::path(options[0]).parent_path() / "dnc_archive.exe");
   model_and_view(root);
   check(root.parent_path() == fs::current_path() && root.filename().string().starts_with("archive-test-"));
   check(fs::remove_all(root) > 0);

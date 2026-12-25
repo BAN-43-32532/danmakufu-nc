@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <cstring>
 import std;
+import dnc.engine.platform;
 import dnc.engine.core.job;
 import dnc.engine.simd;
 
@@ -827,13 +828,15 @@ void motion(engine::jobs::JobSystem& jobs, unsigned n, int rounds, engine::simd:
 
 [[gnu::noipa]] void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
-int main(int argc, char** argv) {
-  bool bench      = argc == 2 && std::string_view(argv[1]) == "--bench";
-  bool refine     = argc == 3 && std::string_view(argv[2]) == "--refine";
-  bool vector_run = (argc == 2 || refine) && std::string_view(argv[1]).starts_with("--simd=");
-  check(argc == 1 || bench || vector_run);
+auto main(int argc, char** argv) -> int {
+  auto const arguments = engine::platform::normalize_arguments(argc, argv);
+  std::span<std::string_view const> const options{arguments};
+  bool bench      = options.size() == 2 && options[1] == "--bench";
+  bool refine     = options.size() == 3 && options[2] == "--refine";
+  bool vector_run = (options.size() == 2 || refine) && options[1].starts_with("--simd=");
+  check(options.size() == 1 || bench || vector_run);
   engine::simd::Plan plan;
-  if (vector_run) check(plan.select(std::string_view(argv[1]).substr(7)));
+  if (vector_run) check(plan.select(options[1].substr(7)));
   auto selected = vector_run ? &plan : nullptr;
   bench        |= vector_run;
   int  rounds   = bench ? 101 : 2;
