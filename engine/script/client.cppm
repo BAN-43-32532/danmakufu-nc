@@ -517,6 +517,7 @@ struct ClientServices {
 class ScriptRandom {
   Random          random_;
   Random::Observe observe_{};
+  bool            ph3_real_{};
 
  public:
   explicit ScriptRandom(std::uint32_t seed = 0, Random::Observe trace = {}): random_(seed), observe_(trace) {}
@@ -535,7 +536,11 @@ class ScriptRandom {
     return random_.integer64(low, high, observe_);
   }
 
-  auto get_real(double low = 0, double high = 3.402822e+38) -> double { return random_.real(low, high, observe_); }
+  void use_ph3_real(bool enabled) noexcept { ph3_real_ = enabled; }
+
+  auto get_real(double low = 0, double high = 3.402822e+38) -> double {
+    return ph3_real_ ? random_.ph3_real(low, high, observe_) : random_.real(low, high, observe_);
+  }
 };
 class ScriptCommonDataManager;
 using ScriptEngineData = engine::runtime::ScriptUnit;

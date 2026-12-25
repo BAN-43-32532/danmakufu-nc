@@ -22,6 +22,7 @@ class Random {
     std::int64_t high  = std::numeric_limits<std::int64_t>::max(),
     Observe      trace = nullptr
   );
+  [[nodiscard]] auto ph3_real(double low, double high, Observe trace = nullptr) -> double;
   [[nodiscard]] double real(double low = 0, double high = 3.402822e+38, Observe trace = nullptr);
 };
 

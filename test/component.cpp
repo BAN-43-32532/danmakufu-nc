@@ -1520,6 +1520,32 @@ void runtimes() {
   auto bytes = engine::vfs::read_file_bytes(engine::io::utf8_path((std::filesystem::path(__FILE__).parent_path() / "mt19937.bin").native()));
   using Row  = std::array<std::uint64_t, 7>;
   check(bytes && bytes->size() == 2000 * sizeof(Row));
+  {
+    ScriptRandom replay{5489u};
+    replay.use_ph3_real(true);
+    check(replay.get_real(7, 7) == 7);
+    constexpr double scale{1.0 / 4294967295.0};
+    check(replay.get_real(1, 0) == 3499211612u * scale);
+    check(replay.get_real(-1, 1) == 581869302u * scale * 2 - 1);
+    replay.initialize_state(5489u);
+    check(replay.get_real(0, 1) == 3499211612u * scale);
+    replay.use_ph3_real(false);
+    replay.initialize_state(5489u);
+    Random reference{5489u};
+    check(replay.get_real(0, 1) == reference.real(0, 1));
+  }
+  {
+    static std::vector<std::uint32_t> words;
+    words.clear();
+    Random observed{5489u};
+    auto trace = [](std::uint32_t word) { words.push_back(word); };
+    constexpr double limit = std::numeric_limits<double>::max();
+    check(observed.ph3_real(0, std::numeric_limits<double>::infinity(), trace) == 0);
+    check(observed.ph3_real(std::numeric_limits<double>::quiet_NaN(), 0, trace) == 0);
+    check(observed.ph3_real(-7, -7, trace) == -7 && words.empty());
+    check(std::isfinite(observed.ph3_real(-limit, limit, trace)));
+    check(words == std::vector<std::uint32_t>{3499211612u});
+  }
   Random      rng(12345);
   std::size_t offset{};
   for (int i = 0; i < 10000; ++i) {

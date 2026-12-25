@@ -48,6 +48,19 @@ std::int64_t Random::integer64(std::int64_t low, std::int64_t high, Observe trac
   return sample(std::uniform_int_distribution<std::int64_t>(low, high), generator_, trace);
 }
 
+auto Random::ph3_real(double low, double high, Observe trace) -> double {
+  if (!std::isfinite(low) || !std::isfinite(high)) return 0;
+  if (low == high) return low;
+  if (high < low) std::swap(low, high);
+  // ph3 takes one MT word per nonconstant range and includes both endpoints.
+  auto const word{generator_()};
+  if (trace) trace(word);
+  constexpr double scale{1.0 / 4294967295.0};
+  auto const unit{word * scale};
+  if (!std::isfinite(high - low)) return std::lerp(low, high, unit);
+  return unit * (high - low) + low;
+}
+
 double Random::real(double low, double high, Observe trace) {
   if (!std::isfinite(low) || !std::isfinite(high)) return 0;
   if (!std::isfinite(high - low))
