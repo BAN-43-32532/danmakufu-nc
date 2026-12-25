@@ -157,6 +157,11 @@ auto remove_files(std::string const& path, std::function_ref<bool(std::string_vi
 }
 
 auto run(std::string const& dir, std::string const& exe, std::string args) -> std::optional<ProcessResult> {
+  return run(dir, exe, std::move(args), {});
+}
+
+auto run(std::string const& dir, std::string const& exe, std::string args, RunCallbacks callbacks)
+  -> std::optional<ProcessResult> {
   auto command = engine::io::native_path(args);
   SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
   Handle              input, output;
@@ -187,16 +192,38 @@ auto run(std::string const& dir, std::string const& exe, std::string args) -> st
   Handle process{pi.hProcess}, thread{pi.hThread};
   if (!CloseHandle(std::exchange(output.h, nullptr))) return {};
   std::string text;
-  std::array<char, 1024> buffer{};
+  std::array<char, 4096> buffer{};
+  std::string line;
   DWORD       n = 0, code = 1;
   for (;;) {
-    if (!ReadFile(input.h, buffer.data(), sizeof buffer, &n, nullptr)) {
+    if (callbacks.stop.stop_requested()) TerminateProcess(process.h, 1);
+    DWORD available{};
+    if (!PeekNamedPipe(input.h, nullptr, 0, nullptr, &available, nullptr)) {
       if (GetLastError() != ERROR_BROKEN_PIPE) return {};
       break;
     }
-    if (!n) break;
-    text.append(buffer.data(), n);
+    if (available) {
+      if (!ReadFile(input.h, buffer.data(), std::min<DWORD>(available, sizeof buffer), &n, nullptr)) {
+        if (GetLastError() != ERROR_BROKEN_PIPE) return {};
+        break;
+      }
+      auto part = std::string_view(buffer.data(), n);
+      text.append(part);
+      line.append(part);
+      for (;;) {
+        auto const end = line.find('\n');
+        if (end == line.npos) break;
+        if (callbacks.on_line) (*callbacks.on_line)(std::string_view(line).substr(0, end));
+        line.erase(0, end + 1);
+      }
+      continue;
+    }
+    auto const wait = WaitForSingleObject(process.h, 10);
+    if (wait == WAIT_OBJECT_0) {
+      if (!PeekNamedPipe(input.h, nullptr, 0, nullptr, &available, nullptr) || !available) break;
+    } else if (wait != WAIT_TIMEOUT) return {};
   }
+  if (!line.empty() && callbacks.on_line) (*callbacks.on_line)(line);
   if (WaitForSingleObject(process.h, INFINITE) != WAIT_OBJECT_0 || !GetExitCodeProcess(process.h, &code)) return {};
   return ProcessResult{std::move(text), code};
 }

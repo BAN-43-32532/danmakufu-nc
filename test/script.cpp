@@ -884,7 +884,7 @@ void portable_literals_and_switches() {
   auto const file = dir / (std::to_string(cache.key) + ".ir");
   {
     std::uint64_t version{};
-    check(test_files::read_at(file, sizeof version, std::as_writable_bytes(std::span(&version, 1))) && version == 24);
+    check(test_files::read_at(file, sizeof version, std::as_writable_bytes(std::span(&version, 1))) && version == 25);
   }
   Program p;
   check(cache.read(p));

@@ -37,10 +37,13 @@ inline constexpr auto device = std::to_array<Text>({
 inline constexpr Text automatic{"Auto", "自动", "自動"};
 inline constexpr Text game_section{"Game", "游戏", "ゲーム"};
 inline constexpr Text game_mode_label{"Game Mode", "游戏模式", "ゲームモード"};
+inline constexpr Text skip_key{"Enable Skip Key (Fast-Forward)", "启用快进键（Skip）", "スキップキー（早送り）を有効化"};
 inline constexpr auto game_modes = std::to_array<Text>({
   automatic,
   {"Woo", "Woo", "Woo"},
-  {"ph3", "ph3", "ph3"}
+  {"ph3", "ph3", "ph3"},
+  {"ph3sx", "ph3sx", "ph3sx"},
+  {"zlabel", "zlabel", "zlabel"}
 });
 inline constexpr Text theme{"Theme", "主题", "テーマ"};
 inline constexpr auto themes = std::to_array<Text>({
@@ -234,7 +237,8 @@ inline constexpr auto options = std::to_array<Text>({
   {               "Hide Mouse Pointer",             "隐藏鼠标指针",                   "マウスカーソルを隠す"},
   {     "Check for Updates on Startup",           "启动时检查更新",                     "起動時に更新を確認"},
   {       "Disable IME in Game Window",       "屏蔽游戏窗口输入法",        "ゲームウィンドウで IME を無効化"},
-  {"Pause Game & Audio When Unfocused",     "失焦时暂停游戏与音频", "非フォーカス時にゲームと音声を一時停止"}
+  {"Pause Game & Audio When Unfocused",     "失焦时暂停游戏与音频", "非フォーカス時にゲームと音声を一時停止"},
+  {"Enable Skip Key (Fast-Forward)", "启用快进键（Skip）", "スキップキー（早送り）を有効化"}
 });
 inline constexpr Text gpu_label{"GPU", "图形设备", "GPU"};
 inline constexpr Text fxaa{"FXAA Anti-Aliasing", "FXAA 抗锯齿", "FXAA アンチエイリアス"};
@@ -265,8 +269,20 @@ inline constexpr auto maintenance = std::to_array<Text>({
   {"Cache Management",   "缓存管理",       "キャッシュ管理"},
   {"Precompile Cache", "预编译缓存",       "事前コンパイル"},
   {     "Clear Cache",   "清除缓存",       "キャッシュ削除"},
-  {        "Working…",    "处理中…",              "処理中…"}
+  {        "Working…",    "处理中…",              "処理中…"},
+  {"Scanning scripts and archives…", "正在扫描脚本与归档…", "スクリプトとアーカイブをスキャン中…"},
+  {"Cancel", "取消", "キャンセル"},
+  {"Precompile cancelled.", "已取消预编译。", "事前コンパイルをキャンセルしました。"}
 });
+inline constexpr Text update_section{"Update", "更新", "アップデート"};
+inline constexpr Text check_updates{"Check for Updates", "检查更新", "更新を確認"};
+inline constexpr Text checking_updates{"Checking for updates…", "正在检查更新…", "更新を確認中…"};
+inline constexpr Text up_to_date{"You are up to date (v{}).", "当前已是最新版本（v{}）。", "最新バージョンです（v{}）。"};
+inline constexpr Text update_check_failed{
+  "Could not check for updates. Retry later or use the download links below.",
+  "检查更新失败，请稍后重试或前往下方下载页面。",
+  "更新を確認できませんでした。後で再試行するか下のダウンロードリンクをご利用ください。"
+};
 inline constexpr Text downloads{"Downloads:", "下载：", "ダウンロード："};
 inline constexpr Text github{"GitHub Releases", "GitHub 发布页", "GitHub リリース"};
 inline constexpr Text save_error{

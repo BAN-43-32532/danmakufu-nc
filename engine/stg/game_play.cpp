@@ -94,7 +94,9 @@ void StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
     return info_system_->record_error("invalid replay key record");
   bool const use_ph3_rng = system_controller_->replay_rng_ph3.has_value()
     ? (info_stage_->is_replay() && *system_controller_->replay_rng_ph3)
-    : (system_controller_->game_mode == engine::presentation::GameMode::ph3);
+    : (system_controller_->game_mode == engine::presentation::GameMode::ph3
+       || system_controller_->game_mode == engine::presentation::GameMode::ph3sx
+       || system_controller_->game_mode == engine::presentation::GameMode::zlabel);
   info_stage_->get_mersenne_twister()->use_ph3_real(use_ph3_rng);
   initialize_combat(info_stage_);
   pause_manager_                           = std::make_unique<StgPauseScene>(system_controller_);

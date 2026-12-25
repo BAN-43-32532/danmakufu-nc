@@ -13,6 +13,7 @@ import dnc.config.view;
 import dnc.config.cli;
 import dnc.engine.platform.config_text;
 import dnc.engine.session.presentation;
+import dnc.engine.core.diag;
 
 namespace {
 void check(bool ok, std::source_location loc = std::source_location::current()) {
@@ -155,7 +156,13 @@ void theme_options(std::string_view program) {
   command("--gpu_boost=1", 2, "");
   command("--get-ime", 0, "disable_ime=1\n");
   command("--get-mute", 0, "mute=0\n");
-  command("--get-display", 0, "vsync=0 gpu=auto\n");
+  command("--get-display", 0, "vsync=1 gpu=auto\n");
+  command("--get-skip-key", 0, "skip_key=1\n");
+  command("--skip-key=0", 0, "");
+  command("--get-skip-key", 0, "skip_key=0\n");
+  command("--skip_key=1", 0, "");
+  command("--get-skip-key", 0, "skip_key=1\n");
+  command("--skip-key=2", 2, "");
   command(
     "--get-hdr",
     0,
@@ -410,6 +417,7 @@ void translations() {
         automatic,
         game_section,
         game_mode_label,
+        skip_key,
         no_pad,
         gpu_label,
         fxaa,
@@ -426,6 +434,11 @@ void translations() {
         start_error,
         link_error,
         cache_error,
+        update_section,
+        check_updates,
+        checking_updates,
+        up_to_date,
+        update_check_failed,
         complete,
         partial,
         empty_cache,
@@ -613,12 +626,34 @@ auto main(int argc, char** argv) -> int {
     check(click(54, 326) == none && view.draft.graphics.at("mute") == "1");
     check(click(793, 32) == none && view.tab == ConfigTab::option);
     check(draw() == none && draw() == none);
-    check(click(54, 254) == none && view.draft.graphics.at("auto_update") == "0");
-    check(click(54, 295) == none && view.draft.graphics.at("disable_ime") == "0");
-    check(click(54, 336) == none && view.draft.graphics.at("pause_on_blur") == "0");
+    auto center = [dpi](desktop::View::Rect const& rect) {
+      return std::pair{(rect.min_x + rect.max_x) * (.5f / dpi), (rect.min_y + rect.max_y) * (.5f / dpi)};
+    };
+    auto [ime_x, ime_y] = center(view.disable_ime_rect);
+    auto [blur_x, blur_y] = center(view.pause_on_blur_rect);
+    auto [skip_x, skip_y] = center(view.skip_key_rect);
+    check(click(ime_x, ime_y) == none && view.draft.graphics.at("disable_ime") == "0");
+    check(click(blur_x, blur_y) == none && view.draft.graphics.at("pause_on_blur") == "0");
+    check(click(skip_x, skip_y) == none && view.draft.graphics.at("skip_key") == "0");
+    SDL_Event scroll{};
+    scroll.type = SDL_EVENT_MOUSE_WHEEL;
+    scroll.wheel.y = -20;
+    host.event(scroll);
+    check(draw() == none);
+    auto [auto_x, auto_y] = center(view.auto_update_rect);
+    check(click(auto_x, auto_y) == none && view.draft.graphics.at("auto_update") == "0");
+    auto [check_x, check_y] = center(view.check_update_rect);
+    check(click(check_x, check_y) == check_update);
     view.busy = true;
     check(click(720, 654) == none && click(842, 654) == none && click(70, 654) == none);
+    view.cache_progress = engine::diag::PrecompileProgress{.done = 1, .total = 2, .current_file = "main.dnh"};
+    scroll.wheel.y = 20;
+    host.event(scroll);
+    check(draw() == none);
+    auto [cancel_x, cancel_y] = center(view.cancel_cache_rect);
+    check(click(cancel_x, cancel_y) == cancel_cache);
     view.busy = false;
+    view.cache_progress.reset();
     check(click(720, 654) == save && click(842, 654) == cancel && click(70, 654) == start);
     view.draft.set_pad_index(2);
     view.pads            = {"1  Gamepad"};

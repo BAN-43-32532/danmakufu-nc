@@ -177,7 +177,8 @@ struct Compiler {
 };
 }  // namespace
 
-bool precompile(std::string_view input, bool both) {
+bool precompile(std::string_view input, bool both, bool progress) {
+  if (progress) output(format_progress_line({}) + "\n");
   auto            wide = engine::text::from_utf8(input);
   std::error_code ec;
   auto            target = wide && !wide->empty() ? fs::absolute(*wide, ec).lexically_normal() : fs::path{};
@@ -206,9 +207,29 @@ bool precompile(std::string_view input, bool both) {
     }
     if (ec) batch.report(failure(target, "scan", "cannot enumerate directory").error());
   }
-  for (auto const& file: batch.paths)
+  std::vector<fs::path> work;
+  for (auto const& file: batch.paths) {
+    auto const ext = engine::utility::ascii_case(engine::io::utf8_path(file.extension().native()), false);
+    if (ext == ".dnh" || ext == ".txt" || ext == ".fx" || (single && target.extension() != L".dat"))
+      work.push_back(file);
+  }
+  PrecompileProgress current{.total = static_cast<unsigned>(work.size())};
+  if (progress) output(format_progress_line(current) + "\n");
+  for (auto const& file: work) {
     if (auto result = batch.process(file, single && target.extension() != L".dat"); !result)
       batch.report(std::move(result.error()));
+    ++current.done;
+    current.scripts = batch.summary.scripts;
+    current.shaders = batch.summary.shaders;
+    current.fragments = batch.summary.fragments;
+    current.errors = batch.summary.errors;
+    auto root = target;
+    if (!fs::is_directory(root, ec)) root = root.parent_path();
+    auto relative = fs::relative(file, root, ec);
+    if (ec || relative.empty()) relative = file.filename();
+    current.current_file = engine::io::utf8_path(relative.generic_wstring());
+    if (progress) output(format_progress_line(current) + "\n");
+  }
   auto const& summary = batch.summary;
   output(format_summary_line(summary) + "\n");
   batch.files.shutdown();

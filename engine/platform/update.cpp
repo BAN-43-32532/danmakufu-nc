@@ -1022,13 +1022,13 @@ HRESULT CALLBACK progress_callback(HWND window, UINT event, WPARAM button, LPARA
   return S_OK;
 }
 
-bool restart(Path const& root) {
+bool restart(Path const& root, Path const& target) {
   STARTUPINFOW start{};
   start.cb = sizeof(start);
   PROCESS_INFORMATION process{};
   std::wstring        command = GetCommandLineW();
   if (!CreateProcessW(
-        physical(root / game_name).c_str(),
+        physical(root / target).c_str(),
         command.data(),
         nullptr,
         nullptr,
@@ -1089,12 +1089,15 @@ auto show_download_dialog(SDL_Window* owner, Manifest const& release, int langua
 }
 
 namespace {
-bool run_update(SDL_Window* owner, Path const& root, Manifest const& release, int language, bool keep, RestartHooks hooks) {
+bool run_update(
+  SDL_Window* owner, Path const& root, Path const& target, Manifest const& release, int language, bool keep,
+  RestartHooks hooks
+) {
   Stage stage(root);
   if (!stage.folder.empty()) {
     if (!show_download_dialog(owner, release, language, [&](Progress& p) { return download(stage.folder, release, p); }))
       return false;
-    if (install(root, stage.folder, keep, [&] { return restart(root); }, hooks)) return true;
+    if (install(root, stage.folder, keep, [&] { return restart(root, target); }, hooks)) return true;
   }
   show_error_dialog(owner, language);
   return false;
@@ -1103,20 +1106,23 @@ bool run_update(SDL_Window* owner, Path const& root, Manifest const& release, in
 
 struct Check::State {
   Path                    root;
+  Path                    target;
   Options&                options;
   Save                    save;
   std::optional<Manifest> found;
   std::atomic<bool>       ready{};
+  std::function<void()>   wake{};
   std::jthread            worker;
 
-  State(Path directory, Options& settings, Save persist):
-    root(std::move(directory)), options(settings), save(std::move(persist)) {}
+  State(Path directory, Path executable, Options& settings, Save persist, std::function<void()> notifier):
+    root(std::move(directory)), target(std::move(executable)), options(settings), save(std::move(persist)), wake(std::move(notifier)) {}
 
   void run(std::stop_token const& stop) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
     cleanup(root);
     if (pinned.empty()) {
       ready.store(true);
+      if (wake) wake();
       return;
     }
     auto override_url = environment("DNC_UPDATE_ENDPOINTS");
@@ -1126,22 +1132,25 @@ struct Check::State {
     else if (release->tag == current_version()) repair(root, *release, stop);
     else if (newer({.candidate = release->tag, .current = current_version()})) found = std::move(release);
     ready.store(true);
+    if (wake) wake();
   }
 };
 
 Check::Check()  = default;
 Check::~Check() = default;
 
-auto Check::start(Options& options, Save save) -> void {
+auto Check::start(Options& options, Save save, std::function<void()> wake) -> void {
   std::wstring path(32768, L'\0');
   auto         length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
   if (!length || length >= path.size()) return;
   path.resize(length);
   auto exe = Path(path);
-  if (exe.filename() != game_name) return;
-  state_         = std::make_unique<State>(exe.parent_path(), options, std::move(save));
+  if (exe.filename() != game_name && exe.filename() != config_name) return;
+  state_         = std::make_unique<State>(exe.parent_path(), exe.filename(), options, std::move(save), std::move(wake));
   state_->worker = std::jthread([state = state_.get()](std::stop_token const& stop) { state->run(stop); });
 }
+
+bool Check::active() const noexcept { return state_ && !state_->ready.load(); }
 
 bool Check::poll(SDL_Window* parent, bool initial, RestartHooks hooks) {
   if (!state_ || !state_->ready.load()) return false;
@@ -1161,6 +1170,79 @@ bool Check::poll(SDL_Window* parent, bool initial, RestartHooks hooks) {
     prompt_manual(parent, release, language);
     return false;
   }
-  return run_update(owner, s.root, release, language, choice.keep, hooks);
+  return run_update(owner, s.root, s.target, release, language, choice.keep, hooks);
+}
+
+struct ManualCheck::State {
+  Path                    root{}, target{};
+  std::optional<Manifest> manifest{};
+  std::atomic<ManualState> status{ManualState::checking};
+  std::atomic<bool>       ready{};
+  std::function<void()>   wake{};
+  std::jthread            worker{};
+
+  void run(std::stop_token const& stop) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+    cleanup(root);
+    auto override_url = environment("DNC_UPDATE_ENDPOINTS");
+    auto release = pinned.empty() ? std::optional<Manifest>{}
+                                  : probe(override_url ? std::string_view(*override_url) : defaults, pinned, stop);
+    if (stop.stop_requested()) return;
+    if (!release) status.store(ManualState::failed);
+    else if (release->tag == current_version() || !newer({.candidate = release->tag, .current = current_version()})) {
+      if (release->tag == current_version()) repair(root, *release, stop);
+      status.store(ManualState::up_to_date);
+    } else {
+      manifest = std::move(release);
+      status.store(ManualState::available);
+    }
+    ready.store(true);
+    if (wake) wake();
+  }
+};
+
+ManualCheck::ManualCheck() = default;
+ManualCheck::~ManualCheck() = default;
+
+auto ManualCheck::begin(std::function<void()> wake) -> bool {
+  std::wstring path(32768, L'\0');
+  auto length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+  if (!length || length >= path.size()) return false;
+  path.resize(length);
+  Path executable(path);
+  if (executable.filename() != game_name && executable.filename() != config_name) return false;
+  state_ = std::make_unique<State>();
+  state_->root = executable.parent_path();
+  state_->target = executable.filename();
+  state_->wake = std::move(wake);
+  state_->worker = std::jthread([state = state_.get()](std::stop_token const& stop) { state->run(stop); });
+  return true;
+}
+
+auto ManualCheck::state() const noexcept -> ManualState {
+  return state_ ? state_->status.load() : ManualState::idle;
+}
+
+auto ManualCheck::poll() -> ManualResult {
+  if (!state_ || !state_->ready.exchange(false)) return {.state = state()};
+  return {.state = state_->status.load(), .manifest = state_->manifest};
+}
+
+auto ManualCheck::execute(SDL_Window* owner, Options& options, Save save, RestartHooks hooks) -> bool {
+  if (!state_ || !state_->manifest) return false;
+  auto const& release = *state_->manifest;
+  auto& lang = options.at("ui_language");
+  int const language = lang == "zh-CN" ? 1 : lang == "ja" ? 2 : 0;
+  auto const choice = prompt(owner, release, language);
+  if (!apply_choice(options, release.tag, choice, save)) {
+    show_error_dialog(owner, language, true);
+    return false;
+  }
+  if (choice.action != Choice::fetch) return false;
+  if (!release.has_target()) {
+    prompt_manual(owner, release, language);
+    return false;
+  }
+  return run_update(owner, state_->root, state_->target, release, language, choice.keep, hooks);
 }
 }  // namespace engine::update

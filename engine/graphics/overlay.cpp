@@ -52,7 +52,8 @@ void startup(log::FileLog& file, std::string_view version, Startup const& s, pre
         "game_mode",
         "script_codepage",
         "ui_language",
-        "auto_update"})
+        "auto_update",
+        "skip_key"})
     result.append(key).append("=").append(values.at(key)).append(" ");
   result += std::format(
     "visual_preset={} mute={} headless={} offscreen={}",

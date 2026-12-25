@@ -98,12 +98,16 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   auto jit        = engine::script::Jit::async;
   bool disk_cache = true;
   if (args.size() > 1 && args[1] == "--precompile") {
-    auto const target = args.size() == 4 ? args[3] : std::string_view{};
-    if (args.size() != 3 && !(args.size() == 4 && (target == "--simd=avx2" || target == "--simd=auto")))
-      return SDL_APP_FAILURE;
+    bool avx2{}, progress{}, simd_seen{};
+    for (auto const option: std::span(args).subspan(3)) {
+      if (option == "--progress" && !progress) progress = true;
+      else if ((option == "--simd=avx2" || option == "--simd=auto") && !simd_seen) {
+        avx2 = option == "--simd=avx2" || engine::simd::capabilities().avx2;
+        simd_seen = true;
+      } else return SDL_APP_FAILURE;
+    }
     Configuration config(PathProperty::module_directory(), codepage);
-    auto const ok =
-      precompile(args[2], target == "--simd=avx2" || (target == "--simd=auto" && engine::simd::capabilities().avx2));
+    auto const ok = precompile(args[2], avx2, progress);
     return ok ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
   }
   bool                    headless = false, warp = false, dump_layers = false;
@@ -179,6 +183,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
       auto key   = arg.substr(2, split - 2);
       auto val   = arg.substr(split + 1);
       if (key == "pause-on-blur") key = "pause_on_blur";
+      if (key == "skip-key") key = "skip_key";
       if (key == "game-mode") key = "game_mode";
       if (key == "disable-ime") key = "disable_ime";
       if (key == "stage-clear" && val != "priority" && val != "enter") return SDL_APP_FAILURE;
@@ -357,6 +362,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   app->headless        = headless;
   app->sampling        = sampling;
   app->pause_on_blur   = engine::presentation::option_flag(options, "pause_on_blur", true);
+  app->skip_key_enabled = engine::presentation::option_flag(options, "skip_key", true);
   app->pulse           = pulse;
   app->warp            = warp;
   app->dump            = std::move(dump);

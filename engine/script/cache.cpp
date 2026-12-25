@@ -27,11 +27,62 @@ auto fingerprint(std::span<std::byte const> bytes, std::uint64_t seed) noexcept 
 
 namespace {
 constexpr std::uint64_t magic    = 0x3152495449524353ULL;
-constexpr std::uint64_t revision = 24;
+constexpr std::uint64_t revision = 25;
 
 struct Header {
+  std::uint64_t signature, version, build, key, length, checksum;
+};
+
+struct LegacyHeader {
   std::uint64_t signature, version, key, length, checksum;
 };
+
+void clean_stale(std::wstring const& directory) {
+  if (directory.empty()) return;
+  std::error_code ec;
+  auto const path = std::filesystem::path(directory);
+  if (!std::filesystem::is_directory(path, ec) || ec) return;
+  static std::mutex gate;
+  static std::set<std::wstring> visited;
+  {
+    std::scoped_lock lock(gate);
+    if (!visited.insert(directory).second) return;
+  }
+  for (std::filesystem::directory_iterator it(path, ec), end; !ec && it != end; it.increment(ec)) {
+    auto const status = it->symlink_status(ec);
+    if (ec) {
+      ec.clear();
+      continue;
+    }
+    if (!std::filesystem::is_regular_file(status)) continue;
+    auto const name = it->path().filename().native();
+    auto const dot = name.rfind(L'.');
+    if (dot == name.npos) continue;
+    auto const suffix = std::wstring_view(name).substr(dot);
+    if (suffix != L".src" && suffix != L".ir" && suffix != L".sse2" && suffix != L".avx2") continue;
+    auto const stem = std::wstring_view(name).substr(0, dot);
+    if (stem.empty() || stem.find_first_not_of(L"0123456789") != stem.npos) continue;
+    auto file = io::File::reader(it->path().native());
+    if (!file) continue;
+    LegacyHeader old{};
+    auto const legacy = file->read_exact(0, std::as_writable_bytes(std::span(&old, 1))).has_value();
+    Header current{};
+    auto const modern = file->read_exact(0, std::as_writable_bytes(std::span(&current, 1))).has_value();
+    if (!file->close()) continue;
+    if (legacy && old.signature == magic && old.version != revision) {
+      std::filesystem::remove(it->path(), ec);
+      ec.clear();
+      continue;
+    }
+    if (!modern || current.signature != magic || current.version != revision) continue;
+    bool const expired =
+      ((suffix == L".ir" || suffix == L".sse2" || suffix == L".avx2") && current.build != DNC_NATIVE_BUILD);
+    if (expired) {
+      std::filesystem::remove(it->path(), ec);
+      ec.clear();
+    }
+  }
+}
 
 using Bytes = std::vector<std::byte>;
 
@@ -284,6 +335,7 @@ struct Input {
 
 auto read_file(Cache const& cache, wchar_t const* suffix, Input& input) -> bool {
   if (cache.directory.empty()) return false;
+  clean_stale(cache.directory);
   CacheTimer io(cache.times, 0);
   auto const path = filename(cache, suffix);
   auto       file = io::File::reader(path);
@@ -296,6 +348,9 @@ auto read_file(Cache const& cache, wchar_t const* suffix, Input& input) -> bool 
   auto           ok      = file->read_exact(0, std::as_writable_bytes(std::span(&h, 1)))
                         && h.signature == magic
                         && h.version == revision
+                        && h.build == (std::wstring_view(suffix) == L".src" || std::wstring_view(suffix) == L".seq"
+                                         ? 0
+                                         : DNC_NATIVE_BUILD)
                         && h.key == cache.key
                         && h.length <= std::min(max_i32, cache.max_bytes)
                         && h.length + sizeof h == *size;
@@ -318,7 +373,14 @@ void write_file(Cache const& cache, wchar_t const* suffix, std::span<std::byte c
   constexpr auto max_i32 = static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());
   if (bytes.size() > max_i32) return;
   if (!io::directories(cache.directory)) return;
-  Header const h{magic, revision, cache.key, bytes.size(), fingerprint(bytes)};
+  Header const h{
+    magic,
+    revision,
+    std::wstring_view(suffix) == L".src" || std::wstring_view(suffix) == L".seq" ? 0 : DNC_NATIVE_BUILD,
+    cache.key,
+    bytes.size(),
+    fingerprint(bytes)
+  };
   if (!io::atomic_write(filename(cache, suffix), bytes, false, std::as_bytes(std::span(&h, 1)))) return;
 }
 }  // namespace

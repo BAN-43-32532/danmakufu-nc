@@ -18,9 +18,16 @@ struct ProcessResult {
   unsigned long code{};
 };
 
+struct RunCallbacks {
+  std::optional<std::function_ref<void(std::string_view)>> on_line{};
+  std::stop_token                           stop{};
+};
+
 auto module_directory() -> std::string;
 auto with_cache_root(std::string const& path, std::function_ref<void()> clear, Removal& result) -> void;
 auto remove_files(std::string const& path, std::function_ref<bool(std::string_view)> matches, Removal& result)
   -> void;
 auto run(std::string const& dir, std::string const& exe, std::string args) -> std::optional<ProcessResult>;
+auto run(std::string const& dir, std::string const& exe, std::string args, RunCallbacks callbacks)
+  -> std::optional<ProcessResult>;
 }  // namespace engine::platform::process

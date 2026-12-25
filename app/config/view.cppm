@@ -4,12 +4,13 @@ import dnc.engine.session.presentation;
 import dnc.engine.platform.config_ui;
 import dnc.engine.platform.config_text;
 import dnc.engine.core.config;
+import dnc.engine.core.diag;
 
 export namespace desktop {
 namespace model  = engine::config_ui;
 namespace labels = engine::config_text;
 using model::ConfigTab;
-enum class Action { none, save, cancel, start, compile, clear, calibrate, download, releases };
+enum class Action { none, save, cancel, start, compile, clear, cancel_cache, check_update, calibrate, download, releases };
 
 struct View {
   struct Rect {
@@ -29,6 +30,11 @@ struct View {
   std::array<bool, 10>                 window_enabled{};
   std::vector<Rect>                    number_rects{};
   Rect                                 game_mode_rect{};
+  Rect                                 skip_key_rect{};
+  Rect                                 auto_update_rect{}, disable_ime_rect{}, pause_on_blur_rect{}, check_update_rect{}, cancel_cache_rect{};
+  std::optional<engine::diag::PrecompileProgress> cache_progress{};
+  bool                                 checking_update{};
+  std::string                          update_status{};
   std::array<float, 2>                 download_link_x{};
   std::string                          hdr_preview{}, hdr_status{}, calibration_display{};
   engine::presentation::Options        calibration_backup{};

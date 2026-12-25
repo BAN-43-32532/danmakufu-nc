@@ -6,12 +6,14 @@ import dnc.engine.platform.update;
 export import dnc.engine.graphics;
 
 export namespace engine::presentation {
-enum class GameMode : std::uint8_t { automatic, woo, ph3 };
-inline constexpr auto game_modes = std::to_array<std::string_view>({"auto", "woo", "ph3"});
+enum class GameMode : std::uint8_t { automatic, woo, ph3, ph3sx, zlabel };
+inline constexpr auto game_modes = std::to_array<std::string_view>({"auto", "woo", "ph3", "ph3sx", "zlabel"});
 
 [[nodiscard]] constexpr auto parse_game_mode(std::string_view value) noexcept -> GameMode {
   if (value == "woo") return GameMode::woo;
   if (value == "ph3") return GameMode::ph3;
+  if (value == "ph3sx") return GameMode::ph3sx;
+  if (value == "zlabel") return GameMode::zlabel;
   return GameMode::automatic;
 }
 
@@ -85,7 +87,8 @@ using Options = std::map<std::string, std::string>;
       || key == "vsync"
       || key == "cas"
       || key == "fxaa"
-      || key == "pause_on_blur";
+      || key == "pause_on_blur"
+      || key == "skip_key";
 }
 
 [[nodiscard]] inline auto parse_percent(std::string_view value) noexcept -> std::optional<int> {
@@ -271,7 +274,8 @@ inline void reset_hdr(Options& options) {
     {         "sprite_filter",        "bicubic"},
     {                "filter", "sharp_bilinear"},
     {                  "mute",              "0"},
-    {                 "vsync",              "0"},
+    {                 "vsync",              "1"},
+    {              "skip_key",              "1"},
     {                   "cas",              "1"},
     {                  "fxaa",              "0"},
     {         "cas_sharpness",             "35"},
@@ -330,7 +334,7 @@ struct LaunchMode {
   auto const gpu      = gpu_name == "integrated"       ? graphics::gpu_preference::integrated
                       : gpu_name == "high_performance" ? graphics::gpu_preference::high_performance
                                                        : graphics::gpu_preference::automatic;
-  return {std::move(name), mode.strict, option_flag(options, "vsync", false), mode.offscreen, gpu};
+  return {std::move(name), mode.strict, option_flag(options, "vsync", true), mode.offscreen, gpu};
 }
 
 [[nodiscard]] inline auto make_hdr_mode(Options const& options) -> graphics::hdr_mode {

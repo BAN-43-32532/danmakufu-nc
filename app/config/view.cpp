@@ -674,9 +674,12 @@ auto View::options() -> Action {
   gui::Checkbox(label(labels::options[1]), &draft.log_file);
   bool hide = !draft.mouse_visible;
   if (gui::Checkbox(label(labels::options[2]), &hide)) draft.mouse_visible = !hide;
-  flag(labels::options[3], "auto_update");
   flag(labels::options[4], "disable_ime");
+  disable_ime_rect = rect();
   flag(labels::options[5], "pause_on_blur");
+  pause_on_blur_rect = rect();
+  flag(labels::options[6], "skip_key");
+  skip_key_rect = rect();
   field(label(labels::maintenance[0]));
   choice("script_codepage", labels::pages, labels::encodings);
   end_group();
@@ -686,9 +689,28 @@ auto View::options() -> Action {
   gui::SameLine();
   if (gui::Button(label(labels::maintenance[3]))) action = Action::clear;
   gui::EndDisabled();
-  if (busy) gui::TextUnformatted(label(labels::maintenance[4]));
+  if (busy && cache_progress) {
+    if (cache_progress->total == 0) gui::TextUnformatted(label(labels::maintenance[5]));
+    else {
+      auto const ratio = static_cast<float>(cache_progress->done) / static_cast<float>(cache_progress->total);
+      auto const text = std::format("{} / {} ({:.0f}%)", cache_progress->done, cache_progress->total, ratio * 100);
+      gui::ProgressBar(ratio, {-1, 0}, text.c_str());
+      if (!cache_progress->current_file.empty()) gui::TextWrapped("%s", cache_progress->current_file.c_str());
+    }
+    if (gui::Button(label(labels::maintenance[6]))) action = Action::cancel_cache;
+    cancel_cache_rect = rect();
+  } else if (busy) gui::TextUnformatted(label(labels::maintenance[4]));
   else if (!result.status[language()].empty()) gui::TextWrapped("%s", result.status[language()].c_str());
   end_group();
+  group(labels::update_section);
+  flag(labels::options[3], "auto_update");
+  auto_update_rect = rect();
+  gui::BeginDisabled(busy || checking_update);
+  if (gui::Button(label(labels::check_updates))) action = Action::check_update;
+  check_update_rect = rect();
+  gui::EndDisabled();
+  if (checking_update) gui::TextUnformatted(label(labels::checking_updates));
+  else if (!update_status.empty()) gui::TextWrapped("%s", update_status.c_str());
   gui::Indent(20 * scale);
   gui::TextUnformatted(label(labels::downloads));
   gui::SameLine();
@@ -698,6 +720,7 @@ auto View::options() -> Action {
   if (gui::TextLink("lenen.vip/dnc")) action = Action::download;
   download_link_x[1] = gui::GetItemRectMin().x;
   gui::Unindent(20 * scale);
+  end_group();
   return action;
 }
 

@@ -49,7 +49,31 @@ $first=Invoke-Engine auto '--headless --frames 6 --profile --jit=async'
 if($first -notmatch 'loaded=1 compiled=0'){throw $first}
 $build=Invoke-Engine prepare '--precompile . --simd=avx2'
 if($build -notmatch 'scripts=1 shaders=1 .*compiled=1 loaded=1 failures=0'){throw $build}
+$progress=Invoke-Engine progress '--precompile main.dnh --progress --simd=auto'
+$updates=@([regex]::Matches($progress,'(?m)^precompile progress done=(\d+) total=(\d+) scripts=(\d+) shaders=(\d+) fragments=(\d+) failures=(\d+) file=.*$'))
+if(!$updates.Count){throw "missing precompile progress $progress"}
+$lastDone=0
+foreach($item in $updates){$done=[int]$item.Groups[1].Value;if($done -lt $lastDone){throw "non-monotonic progress $progress"};$lastDone=$done}
+if([int]$updates[-1].Groups[1].Value -ne [int]$updates[-1].Groups[2].Value){throw "incomplete progress $progress"}
+foreach($cache in @(Get-ChildItem "$dir/dnc_cache/script" -File -Filter '*.ir') + @(Get-ChildItem "$dir/dnc_cache/script" -File -Filter '*.sse2')){
+    $bytes=[IO.File]::ReadAllBytes($cache.FullName)
+    [BitConverter]::GetBytes([UInt64]24).CopyTo($bytes,8)
+    [IO.File]::WriteAllBytes($cache.FullName,$bytes)
+}
+$stale=Invoke-Engine stale-generation '--precompile main.dnh --simd=avx2'
+foreach($cache in @(Get-ChildItem "$dir/dnc_cache/script" -File -Filter '*.ir') + @(Get-ChildItem "$dir/dnc_cache/script" -File -Filter '*.sse2')){
+    if([BitConverter]::ToUInt64([IO.File]::ReadAllBytes($cache.FullName),8) -ne 25){throw "stale script cache remained $($cache.Name) $stale"}
+}
 if(!(Test-Path "$dir/dnc_cache/shader/spv-*.bin")){throw 'SPIR-V cache absent'}
+foreach($cache in Get-ChildItem "$dir/dnc_cache/shader" -File -Filter '*.bin'){
+    $bytes=[IO.File]::ReadAllBytes($cache.FullName)
+    [BitConverter]::GetBytes([UInt64]3).CopyTo($bytes,8)
+    [IO.File]::WriteAllBytes($cache.FullName,$bytes)
+}
+$shaderStale=Invoke-Engine stale-shader '--precompile . --simd=avx2'
+foreach($cache in Get-ChildItem "$dir/dnc_cache/shader" -File -Filter '*.bin'){
+    if([BitConverter]::ToUInt64([IO.File]::ReadAllBytes($cache.FullName),8) -ne 4){throw "stale shader cache remained $($cache.Name) $shaderStale"}
+}
 foreach($mode in 'sync','async','off'){
     $out=Invoke-Engine $mode "--headless --frames 6 --profile --simd=sse2 --jit=$mode"
     if($out -notmatch 'cache_hits=1 programs=1' -or $out -notmatch 'state=running'){throw $out}

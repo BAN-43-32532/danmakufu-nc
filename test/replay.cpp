@@ -173,7 +173,7 @@ void config_recovery() {
   check(!legacy.is_exists("ui_theme") && full.get_record_as_string_a("ui_theme") == graphics.at("ui_theme"));
   check(!legacy.is_exists("disable_ime") && full.get_record_as_boolean("disable_ime"));
   check(!legacy.is_exists("game_mode") && full.get_record_as_string_a("game_mode") == "ph3");
-  check(full.get_entry_count() == 38 && full.is_exists("hdr_display_id") && full.is_exists("hdr_black_nits")
+  check(full.get_entry_count() == 39 && full.is_exists("hdr_display_id") && full.is_exists("hdr_black_nits")
         && full.is_exists("window_size") && full.is_exists("hdr_mode") && full.is_exists("sprite_filter")
         && !full.is_exists("preset"));
   for (auto const& [name, setting]: graphics) check(full.is_exists(name));

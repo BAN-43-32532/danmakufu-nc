@@ -25,7 +25,7 @@ bool recognized(std::string_view name, bool shader) {
 }
 }  // namespace
 
-static CacheResult cache_action(bool compile, int page, ui::Report report) {
+static CacheResult cache_action(bool compile, int page, ui::Report report, auto& job) {
   auto const error = CacheResult::message(report == ui::Report::cli ? ui::cli_cache_error : ui::cache_error);
   auto const dir   = engine::platform::process::module_directory();
   if (dir.empty()) return error;
@@ -45,7 +45,21 @@ static CacheResult cache_action(bool compile, int page, ui::Report report) {
   auto         exe   = dir + "dnc.exe";
   std::string args  = "\"" + exe + "\" --precompile . --simd=auto";
   args              += std::array{" --codepage=auto", " --codepage=cp932", " --codepage=cp936"}[page];
-  auto const process = engine::platform::process::run(dir, exe, std::move(args));
+  args += " --progress";
+  auto const process = engine::platform::process::run(
+    dir,
+    exe,
+    std::move(args),
+    {.on_line = [&](std::string_view line) {
+       if (auto item = engine::diag::parse_progress_line(line)) {
+         std::scoped_lock guard(job.mutex);
+         job.progress = std::move(*item);
+         if (job.wake) job.wake();
+       }
+     },
+     .stop = job.stop.get_token()}
+  );
+  if (job.stop.stop_requested()) return CacheResult::message(ui::maintenance[7]);
   if (!process) return error;
   using namespace engine::diag;
   std::optional<PrecompileSummary> summary;
@@ -79,11 +93,15 @@ struct CacheJob::State {
   int                               page;
   ui::Report                        report;
   CacheResult                       result{};
+  std::mutex                        mutex{};
+  std::optional<engine::diag::PrecompileProgress> progress{};
+  std::stop_source                  stop{};
+  std::function<void()>             wake{};
   std::unique_ptr<SDL_Thread, Join> worker{};
 
   static int run(void* context) {
     auto& job  = *static_cast<State*>(context);
-    job.result = cache_action(job.compile, job.page, job.report);
+    job.result = cache_action(job.compile, job.page, job.report, job);
     return 0;
   }
 };
@@ -91,9 +109,10 @@ struct CacheJob::State {
 CacheJob::CacheJob()  = default;
 CacheJob::~CacheJob() = default;
 
-bool CacheJob::start(bool compile, int page, ui::Report report) {
+bool CacheJob::start(bool compile, int page, ui::Report report, std::function<void()> wake) {
   if (busy() || page < 0 || page >= std::ssize(ui::encodings)) return false;
   auto job = std::make_unique<State>(compile, page, report);
+  job->wake = std::move(wake);
   job->worker.reset(sdl::create_thread(State::run, "dnc cache", job.get()));
   if (!job->worker) return false;
   state_ = std::move(job);
@@ -106,4 +125,14 @@ bool CacheJob::poll(CacheResult& out) {
   out = std::move(state_->result);
   state_.reset();
   return true;
+}
+
+auto CacheJob::progress() const -> std::optional<engine::diag::PrecompileProgress> {
+  if (!state_) return {};
+  std::scoped_lock guard(state_->mutex);
+  return state_->progress;
+}
+
+void CacheJob::cancel() noexcept {
+  if (state_) state_->stop.request_stop();
 }

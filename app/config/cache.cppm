@@ -2,6 +2,7 @@ export module dnc.config.cache;
 import std;
 
 import dnc.engine.platform.config_text;
+import dnc.engine.core.diag;
 namespace ui = engine::config_text;
 using ui::CacheResult;
 
@@ -18,7 +19,14 @@ export class CacheJob {
   ~CacheJob();
 
   [[nodiscard]] bool busy() const noexcept { return state_ != nullptr; }
+  [[nodiscard]] auto progress() const -> std::optional<engine::diag::PrecompileProgress>;
+  void cancel() noexcept;
 
-  [[nodiscard]] bool start(bool compile, int page, ui::Report report = ui::Report::window);
+  [[nodiscard]] bool start(
+    bool compile,
+    int page,
+    ui::Report report = ui::Report::window,
+    std::function<void()> wake = {}
+  );
   [[nodiscard]] bool poll(CacheResult&);
 };

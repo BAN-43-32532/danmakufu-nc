@@ -29,7 +29,8 @@ constexpr auto operator|(Dialect a, DialectMask b) noexcept -> DialectMask { ret
 
 struct SyntaxFeatures {
   bool script_version_2{}, slash_comments{true}, include_directive{true}, compound_assign{true}, bitwise_ops{},
-    ternary_op{}, case_fallthrough{};
+    ternary_op{}, case_fallthrough{}, typed_declarations{}, c_for_loop{}, hex_bin_oct_literals{}, wait_statement{},
+    zlabel_keywords{};
 
   [[nodiscard]] constexpr auto bits() const noexcept -> std::uint64_t {
     return unsigned(script_version_2)
@@ -38,7 +39,12 @@ struct SyntaxFeatures {
          | (unsigned(compound_assign) << 3U)
          | (unsigned(bitwise_ops) << 4U)
          | (unsigned(ternary_op) << 5U)
-         | (unsigned(case_fallthrough) << 6U);
+         | (unsigned(case_fallthrough) << 6U)
+         | (unsigned(typed_declarations) << 7U)
+         | (unsigned(c_for_loop) << 8U)
+         | (unsigned(hex_bin_oct_literals) << 9U)
+         | (unsigned(wait_statement) << 10U)
+         | (unsigned(zlabel_keywords) << 11U);
   }
 };
 enum class CurrentDirMode : std::uint8_t { included_file, root_script };
@@ -53,6 +59,7 @@ struct SemanticsConfig {
   // The original 0.12m and Woo narrow string split dropped one byte per token.
   bool           split_line_truncates_tail{true};
   bool           legacy_utf16_include_line_count{true};
+  bool           typed_int64{}, varargs_and_overload{};
 
   [[nodiscard]] constexpr auto bits() const noexcept -> std::uint64_t {
     return unsigned(current_dir)
@@ -60,7 +67,9 @@ struct SemanticsConfig {
          | (unsigned(rng) << 16U)
          | (unsigned(strict_overlay_conflict) << 24U)
          | (unsigned(split_line_truncates_tail) << 25U)
-         | (unsigned(legacy_utf16_include_line_count) << 26U);
+         | (unsigned(legacy_utf16_include_line_count) << 26U)
+         | (unsigned(typed_int64) << 27U)
+         | (unsigned(varargs_and_overload) << 28U);
   }
 };
 
@@ -87,6 +96,20 @@ struct DialectProfile {
     profile.enabled                             = Dialect::core | Dialect::ph3sx;
     profile.semantics.split_line_truncates_tail = false;
     profile.semantics.legacy_utf16_include_line_count = false;
+    profile.syntax.typed_declarations = true;
+    profile.syntax.c_for_loop           = true;
+    profile.syntax.hex_bin_oct_literals = true;
+    profile.syntax.wait_statement      = true;
+    profile.semantics.typed_int64      = true;
+    profile.semantics.varargs_and_overload = true;
+    return profile;
+  }
+
+  [[nodiscard]] static constexpr auto zlabel_default() noexcept -> DialectProfile {
+    auto profile = ph3sx_default();
+    profile.active = Dialect::zlabel;
+    profile.enabled = Dialect::core | Dialect::ph3sx | Dialect::zlabel;
+    profile.syntax.zlabel_keywords = true;
     return profile;
   }
 

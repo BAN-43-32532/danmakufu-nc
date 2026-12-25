@@ -23,6 +23,7 @@ import dnc.engine.script.file;
 import dnc.engine.stg.controller;
 import dnc.engine.sim.ecs;
 import dnc.engine.core.record;
+import dnc.engine.core.diag;
 import dnc.engine.core.utility;
 import dnc.engine.core.config;
 import dnc.engine.asset.unicode;
@@ -2043,6 +2044,14 @@ void common_data(std::filesystem::path const& root) {
 }  // namespace
 
 int main() {
+  engine::diag::PrecompileProgress progress{
+    .done = 2, .total = 3, .scripts = 1, .shaders = 1, .current_file = "folder\r\nmain.dnh"
+  };
+  auto const line = engine::diag::format_progress_line(progress);
+  auto const parsed = engine::diag::parse_progress_line(line);
+  check(parsed && parsed->done == 2 && parsed->total == 3 && parsed->scripts == 1 && parsed->shaders == 1
+        && parsed->current_file == "folder  main.dnh");
+  check(!engine::diag::parse_progress_line("precompile progress done=x total=3 scripts=0 shaders=0 fragments=0 failures=0 file="));
   concrete_scene();
   concrete_objects();
   native::run();

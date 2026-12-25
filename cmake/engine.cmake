@@ -39,6 +39,21 @@ string(SHA256 native_signature "${native_signature}")
 string(SUBSTRING "${native_signature}" 0 16 native_signature)
 set_property(SOURCE engine/script/native.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     DNC_NATIVE_BUILD=0x${native_signature}ULL)
+set_property(SOURCE engine/script/cache.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+    DNC_NATIVE_BUILD=0x${native_signature}ULL)
+
+file(GLOB shader_signature_sources CONFIGURE_DEPENDS "engine/graphics/shader*.cpp" "engine/graphics/shader*.cppm"
+    "engine/graphics/spirv*.cpp" "engine/graphics/spirv*.cppm")
+set(shader_signature "${CMAKE_CXX_COMPILER_VERSION}:${CMAKE_BUILD_TYPE}:${DNC_ENABLE_UBSAN}")
+foreach(unit IN LISTS shader_signature_sources)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${unit}")
+    file(SHA256 "${unit}" unit_hash)
+    string(APPEND shader_signature "${unit_hash}")
+endforeach()
+string(SHA256 shader_signature "${shader_signature}")
+string(SUBSTRING "${shader_signature}" 0 16 shader_signature)
+set_property(SOURCE engine/graphics/shader_cache.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+    DNC_SHADER_BUILD=0x${shader_signature}ULL)
 
 if(DNC_X86_64)
     dnc_configure_x86(dnc_engine)

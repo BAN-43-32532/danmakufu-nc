@@ -350,8 +350,11 @@ bool Application::iterate() {
     output(summary + "\n");
     return more && running;
   }
-  auto state = input.key(fast_key);
-  if (state == KEY_HOLD) timing.fast = true;
-  if (state == KEY_PULL || state == KEY_FREE) timing.fast = false;
+  if (!skip_key_enabled) timing.fast = false;
+  else {
+    auto state = input.key(fast_key);
+    if (state == KEY_HOLD) timing.fast = true;
+    if (state == KEY_PULL || state == KEY_FREE) timing.fast = false;
+  }
   return running;
 }

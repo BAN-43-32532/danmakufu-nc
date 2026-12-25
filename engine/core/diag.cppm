@@ -59,6 +59,51 @@ struct PrecompileSummary {
   std::vector<Diagnostic> diagnostics;
 };
 
+struct PrecompileProgress {
+  unsigned    done{}, total{}, scripts{}, shaders{}, fragments{}, errors{};
+  std::string current_file{};
+};
+
+[[nodiscard]] inline auto format_progress_line(PrecompileProgress const& progress) -> std::string {
+  auto file = progress.current_file;
+  for (auto& ch: file)
+    if (ch == '\r' || ch == '\n' || ch == '\0') ch = ' ';
+  return std::format(
+    "precompile progress done={} total={} scripts={} shaders={} fragments={} failures={} file={}",
+    progress.done,
+    progress.total,
+    progress.scripts,
+    progress.shaders,
+    progress.fragments,
+    progress.errors,
+    file
+  );
+}
+
+[[nodiscard]] inline auto parse_progress_line(std::string_view text) -> std::optional<PrecompileProgress> {
+  if (text.ends_with('\r')) text.remove_suffix(1);
+  constexpr std::string_view prefix = "precompile progress done=";
+  if (!text.starts_with(prefix)) return {};
+  text.remove_prefix(prefix.size());
+  PrecompileProgress progress;
+  auto field = [&](std::string_view key, unsigned& value) {
+    if (!text.starts_with(key)) return false;
+    text.remove_prefix(key.size());
+    auto const [end, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (ec != std::errc{}) return false;
+    text.remove_prefix(static_cast<std::size_t>(end - text.data()));
+    return true;
+  };
+  if (!field("", progress.done) || !field(" total=", progress.total) || !field(" scripts=", progress.scripts)
+      || !field(" shaders=", progress.shaders) || !field(" fragments=", progress.fragments)
+      || !field(" failures=", progress.errors) || !text.starts_with(" file="))
+    return {};
+  text.remove_prefix(6);
+  if (text.find_first_of("\r\n") != text.npos || text.contains('\0')) return {};
+  progress.current_file = text;
+  return progress;
+}
+
 [[nodiscard]] inline auto format_summary_line(PrecompileSummary const& s) -> std::string {
   return std::format(
     "precompile scripts={} shaders={} fragments={} warnings={} traces={} compiled={} loaded={} failures={}",

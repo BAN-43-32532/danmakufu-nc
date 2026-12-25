@@ -116,6 +116,26 @@ struct Choice {
   bool automatic{true}, keep{true};
 };
 
+enum class ManualState : std::uint8_t { idle, checking, up_to_date, available, failed };
+
+struct ManualResult {
+  ManualState             state{ManualState::idle};
+  std::optional<Manifest> manifest{};
+};
+
+class ManualCheck {
+  struct State;
+  std::unique_ptr<State> state_;
+
+ public:
+  ManualCheck();
+  ~ManualCheck();
+  [[nodiscard]] auto begin(std::function<void()> wake = {}) -> bool;
+  [[nodiscard]] auto state() const noexcept -> ManualState;
+  [[nodiscard]] auto poll() -> ManualResult;
+  [[nodiscard]] auto execute(SDL_Window* owner, Options& options, Save save, RestartHooks hooks = {}) -> bool;
+};
+
 auto prompt(SDL_Window* owner, Manifest const& release, int language, bool keep = true) -> Choice;
 void prompt_manual(SDL_Window* owner, Manifest const& release, int language);
 [[nodiscard]] auto manual_download_text(int language) noexcept -> std::string_view;
@@ -123,18 +143,21 @@ bool apply_choice(Options& options, std::string_view remote, Choice choice, std:
 
 class Check {
   struct State;
-  auto                   start(Options& options, Save save) -> void;
+  auto                   start(Options& options, Save save, std::function<void()> wake = {}) -> void;
   std::unique_ptr<State> state_;
 
  public:
   Check();
   ~Check();
 
-  template<std::invocable F>
-  auto begin(std::span<std::string_view const> arguments, Options& options, F save) -> void {
-    if (enabled(arguments, options.at("auto_update") == "1")) start(options, Save(std::move(save)));
+  template<std::invocable F, std::invocable W = std::function<void()>>
+  auto begin(std::span<std::string_view const> arguments, Options& options, F save, W wake = {}) -> void {
+    if (enabled(arguments, options.at("auto_update") == "1"))
+      start(options, Save(std::move(save)), std::function<void()>(std::move(wake)));
   }
 
   bool poll(SDL_Window* owner, bool initial, RestartHooks hooks = {});
+  [[nodiscard]] bool active() const noexcept;
+  [[nodiscard]] bool pending() const noexcept { return active(); }
 };
 }  // namespace engine::update

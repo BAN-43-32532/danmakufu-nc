@@ -149,7 +149,7 @@ function Test-BackendSettings {
     if ($available.auto -ne '1' -or !$available.ContainsKey('d3d11') -or !$available.ContainsKey('d3d12') -or !$available.ContainsKey('vulkan')) {
         throw 'Incomplete backend list'
     }
-    if ((Invoke-Config '--get-backend') -ne 'backend=auto' -or (Invoke-Config '--get-display') -ne 'vsync=0 gpu=auto' -or
+    if ((Invoke-Config '--get-backend') -ne 'backend=auto' -or (Invoke-Config '--get-display') -ne 'vsync=1 gpu=auto' -or
         (Invoke-Config '--get-graphics') -ne 'sprite_filter=bicubic filter=sharp_bilinear cas=1 cas_sharpness=35 fxaa=0 fxaa_strength=100' -or
         (Test-Path $path) -or (Test-Path $native)) { throw 'Read created a configuration or changed defaults' }
     Copy-Item -LiteralPath "$build/bin/dnc_replay_test.exe" -Destination $work
@@ -162,15 +162,15 @@ function Test-BackendSettings {
     if ($fields.Count -ne 10 -or (Compare-Object $legacy @($fields.Keys))) {
         throw 'Native configuration must contain exactly the ten original keys'
     }
-    if ($first.Count -ne 38 -or $first.game_mode.value -cne 'auto' -or $first.window_size.value -cne '' -or $first.hdr_mode.value -cne 'off' -or $first.hdr_black_nits.value -cne 'auto' -or $first.hdr_display_id.value -cne '' -or $first.ui_theme.value -cne 'auto' -or
-        $first.disable_ime.value -ne 1 -or
+    if ($first.Count -ne 39 -or $first.game_mode.value -cne 'auto' -or $first.window_size.value -cne '' -or $first.hdr_mode.value -cne 'off' -or $first.hdr_black_nits.value -cne 'auto' -or $first.hdr_display_id.value -cne '' -or $first.ui_theme.value -cne 'auto' -or
+        $first.disable_ime.value -ne 1 -or $first.skip_key.value -ne 1 -or
         $first.auto_update.value -ne 1 -or $first.ignored_update_version.value -ne '' -or
         $first.ui_language.value -cne 'en' -or $first.script_codepage.value -cne 'auto' -or
         $first.sprite_filter.value -ne 'bicubic' -or $first.bLogFile.value -ne 1 -or $first.ContainsKey('gpu_boost') -or $first.ContainsKey('preset')) {
         throw 'Unexpected dnc_config.dat fields or defaults'
     }
     $nativeHash = (Get-FileHash $native).Hash
-    if ((Invoke-Config '--get-ime') -cne 'disable_ime=1') { throw 'IME default' }
+    if ((Invoke-Config '--get-ime') -cne 'disable_ime=1' -or (Invoke-Config '--get-skip-key') -cne 'skip_key=1') { throw 'Option defaults' }
     Invoke-Config '--disable-ime=0' | Out-Null
     if ((Invoke-Config '--get-ime') -cne 'disable_ime=0') { throw 'IME opt-out' }
     foreach ($bad in '--disable-ime=2','--disable_ime=true','--disable-ime=') {
@@ -212,7 +212,7 @@ function Test-BackendSettings {
     $old[$fields.mapKey.offset + 12] = 2
     [IO.File]::WriteAllBytes($native, $old)
     $fields = Read-Settings $native
-    if ((Invoke-Config '--get-backend') -ne 'backend=auto' -or (Invoke-Config '--get-display') -ne 'vsync=0 gpu=auto') { throw 'legacy defaults' }
+    if ((Invoke-Config '--get-backend') -ne 'backend=auto' -or (Invoke-Config '--get-display') -ne 'vsync=1 gpu=auto') { throw 'legacy defaults' }
     foreach ($offset in $fields.mapKey_size.offset,$fields.mapKey.offset,($fields.mapKey.offset + 4),16) {
         foreach ($n in -1,2147483647,0) {
             if ($n -eq 0 -and $offset -eq $fields.mapKey.offset + 4) { continue }

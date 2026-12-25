@@ -13,7 +13,7 @@ import dnc.engine.core.type;
 namespace engine::shader {
 namespace {
 using Bytes                   = std::span<std::byte const>;
-constexpr std::uint64_t magic = 0x3145484341434e44ull, version = 3, dxbc_sm5 = 1, spirv_13 = 2;
+constexpr std::uint64_t magic = 0x3145484341434e44ull, version = 4, dxbc_sm5 = 1, spirv_13 = 2;
 constexpr auto          limit = 64uz << 20u;
 
 auto fnv1a(Bytes data, std::uint64_t seed = 14695981039346656037ull) noexcept -> std::uint64_t {
@@ -75,7 +75,7 @@ constexpr auto compiler_fingerprint(std::uint64_t kind) noexcept -> std::uint64_
                                      ^ sizeof(ShaderInterface);
   std::uint64_t h = 0x9e3779b97f4a7c15ull ^ (version * 0xbf58476d1ce4e5b9ull) ^ (kind * 0x94d049bb133111ebull);
   if (kind == dxbc_sm5) h ^= detail::effect_wrapper_revision;
-  h              ^= compiler_tag ^ (schema_tag * 0x9e3779b97f4a7c15ull);
+  h              ^= compiler_tag ^ (schema_tag * 0x9e3779b97f4a7c15ull) ^ DNC_SHADER_BUILD;
   h               = (h ^ (h >> 30u)) * 0xbf58476d1ce4e5b9ull;
   h               = (h ^ (h >> 27u)) * 0x94d049bb133111ebull;
   return h ^ (h >> 31u);
@@ -84,6 +84,47 @@ constexpr auto compiler_fingerprint(std::uint64_t kind) noexcept -> std::uint64_
 struct Header {
   std::uint64_t signature, revision, target, key, fingerprint, input_length, input_check, length, checksum, checksum2;
 };
+
+auto stale_name(std::string_view name) -> bool {
+  if (name.ends_with(".bin")) name.remove_suffix(4);
+  else return false;
+  if (name.starts_with("dxbc-")) name.remove_prefix(5);
+  else if (name.starts_with("spv-")) name.remove_prefix(4);
+  else return false;
+  return name.size() == 16 && name.find_first_not_of("0123456789abcdef") == name.npos;
+}
+
+void clean_stale(std::string const& directory) {
+  if (directory.empty()) return;
+  std::error_code ec;
+  auto const path = std::filesystem::path(io::native_path(directory));
+  if (!std::filesystem::is_directory(path, ec) || ec) return;
+  static std::mutex gate;
+  static std::set<std::string> visited;
+  {
+    std::scoped_lock lock(gate);
+    if (!visited.insert(directory).second) return;
+  }
+  for (std::filesystem::directory_iterator it(path, ec), end; !ec && it != end; it.increment(ec)) {
+    auto const status = it->symlink_status(ec);
+    if (ec) {
+      ec.clear();
+      continue;
+    }
+    if (!std::filesystem::is_regular_file(status)) continue;
+    auto const name = io::utf8_path(it->path().filename().native());
+    if (!stale_name(name)) continue;
+    auto file = io::File::reader(it->path().native());
+    if (!file) continue;
+    Header header{};
+    auto const valid = file->read_exact(0, std::as_writable_bytes(std::span(&header, 1))).has_value();
+    if (!file->close()) continue;
+    if (!valid || header.signature != magic || (header.target != dxbc_sm5 && header.target != spirv_13)) continue;
+    if (header.revision != version || header.fingerprint != compiler_fingerprint(header.target))
+      std::filesystem::remove(it->path(), ec);
+    ec.clear();
+  }
+}
 
 static_assert(sizeof(Header) == 80);
 
@@ -340,11 +381,13 @@ auto cached(std::string const& directory, std::uint64_t target, Bytes input, boo
 }  // namespace
 
 auto Cache::compile(std::string_view source, bool* hit) const -> std::expected<Program, std::string> {
+  clean_stale(directory);
   return cached(directory, dxbc_sm5, std::as_bytes(std::span(source)), hit, [&] { return shader::compile(source); });
 }
 
 auto Cache::translate_dxbc(std::span<std::byte const> bytes, bool* hit) const
   -> std::expected<SpirvModule, ShaderError> {
+  clean_stale(directory);
   return cached(directory, spirv_13, bytes, hit, [&] { return shader::translate_dxbc(bytes); });
 }
 

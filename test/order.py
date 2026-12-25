@@ -18,8 +18,9 @@ def run(out, name, game, flags):
     with tempfile.TemporaryDirectory(dir=ROOT/'build') as tmp:
         base = Path(tmp)
         inputs = ROOT/'playtest'/game
-        for file in ['th_dnh.def','config.dat']:
-            shutil.copyfile(inputs/file, base/file)
+        for file in ['th_dnh.def', 'config.dat']:
+            if (inputs/file).is_file():
+                shutil.copyfile(inputs/file, base/file)
         # Local saves and replays change which HSoB menu entries can be selected.
         ignore = shutil.ignore_patterns('data', 'replay') if game == 'hsob' else None
         shutil.copytree(inputs/'script', base/'script', ignore=ignore)

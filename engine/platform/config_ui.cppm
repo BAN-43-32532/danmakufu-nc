@@ -284,7 +284,7 @@ struct ConfigModel {
     case ConfigTab::graphics:
       graphics["backend"]   = "auto";
       graphics["gpu"]       = "auto";
-      graphics["vsync"]     = "0";
+      graphics["vsync"]     = "1";
       presentation::reset_hdr(graphics);
       presentation::apply_visual_preset(graphics, presentation::VisualPreset::hd_smooth);
       break;
@@ -296,6 +296,7 @@ struct ConfigModel {
       log_window                  = false;
       log_file                    = true;
       graphics["pause_on_blur"]   = "1";
+      graphics["skip_key"]        = "1";
       mouse_visible               = true;
       graphics["auto_update"]     = "1";
       graphics["disable_ime"]     = "1";

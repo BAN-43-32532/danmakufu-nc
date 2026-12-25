@@ -122,7 +122,8 @@ auto visual_presets() -> void {
     && resolve_sprite_sampler(sprite_filter::bicubic, true) == sampler_mode::bicubic_wrap
   );
   auto options = default_options();
-  check(match_visual_preset(options) == hd_smooth && options.size() == 28);
+  check(match_visual_preset(options) == hd_smooth && options.size() == 29);
+  check(options.at("vsync") == "1" && is_flag("skip_key") && options.at("skip_key") == "1");
   check(options.at("disable_ime") == "1" && is_flag("disable_ime"));
   check(valid_option("disable_ime", "0") && valid_option("disable_ime", "1"));
   check(!valid_option("disable_ime", "true") && !valid_option("disable_ime", "2"));

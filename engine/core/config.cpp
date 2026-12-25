@@ -122,7 +122,7 @@ bool apply_native_fields(RecordBuffer const& record, Configuration& cfg, auto& k
     keys[static_cast<unsigned>(data[i])] = input::VirtualKey(input::Binding{data[i + 1], data[i + 2], data[i + 3]});
   cfg.set_pad_index(record.is_exists("padIndex") ? record.get_record_as_integer("padIndex") : 0);
   cfg.set_log_window(record.get_record_as_boolean("bLogWindow"));
-  cfg.set_log_file(record.get_record_as_boolean("bLogFile"));
+  if (record.is_exists("bLogFile")) cfg.set_log_file(record.get_record_as_boolean("bLogFile"));
   if (record.is_exists("bMouseVisible")) cfg.set_mouse_visible(record.get_record_as_boolean("bMouseVisible"));
 
   return true;
@@ -209,7 +209,8 @@ bool Configuration::load_config_file() {
     invalid_config_ = true;
     return false;
   }
-  if (!primary.exists) graphics["ui_language"] = platform::default_ui_language();
+  graphics["ui_language"] = platform::default_ui_language();
+  if (!primary.exists) set_log_file(true);
   apply_graphics_fields(persisted_, graphics);
   if (primary.exists) {
     auto const   other = query_mtime(native);

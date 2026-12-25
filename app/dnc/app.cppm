@@ -32,7 +32,7 @@ using System = game::StgSystemController;
 Step release_step(engine::session::EngineCore&);
 bool claim(engine::session::EngineCore&, Step);
 using engine::platform::desktop::output;
-bool precompile(std::string_view input, bool both);
+bool precompile(std::string_view input, bool both, bool progress = false);
 using Level = engine::log::Level;
 
 export struct Journal {
@@ -146,7 +146,7 @@ export struct Application {
   bool                     screenshot{}, initial_screen{true};
 
   bool                                 sampling{};
-  bool                                 pause_on_blur{true}, blur_paused{};
+  bool                                 pause_on_blur{true}, blur_paused{}, skip_key_enabled{true};
   int                                  pulse{};
   std::int64_t                         last_sample{};
   bool                                 headless = false, warp = false, dump_layers = false;

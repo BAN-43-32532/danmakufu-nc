@@ -143,6 +143,7 @@ auto configuration() -> void {
   page.reset_tab(ConfigTab::key);
   check(page.log_file && page.graphics.at("disable_ime") == "0" && !page.pad_index);
   page.reset_tab(ConfigTab::option);
+  check(page.graphics.at("vsync") == "1" && page.graphics.at("skip_key") == "1");
   check(page.log_file && !page.log_window && page.mouse_visible && !fs::exists(dir / "config.dat"));
   round.reset_all();
   auto expected                      = engine::config::defaults();
