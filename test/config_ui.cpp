@@ -510,7 +510,7 @@ auto main(int argc, char** argv) -> int {
               check(bool(host.submit(output, stats, *target)) && stats.draws && stats.passes == 1);
             else gui::EndFrame();
           }
-          if (tab == ConfigTab::option && lang == "en" && dpi == 1.f)
+          if (tab == ConfigTab::option)
             check(view.download_link_x[0] < view.download_link_x[1]);
           if (!pixels_needed) continue;
           unsigned                  width{}, height{};
