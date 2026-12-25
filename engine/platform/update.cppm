@@ -56,6 +56,38 @@ struct Progress {
   std::stop_source           cancel;
 };
 
+struct TransferMetrics {
+  std::uint64_t bytes{}, total{};
+  std::optional<double> bytes_per_sec{};
+};
+
+[[nodiscard]] auto format_transfer_progress(TransferMetrics metrics) -> std::string;
+
+class SpeedTracker {
+  using Clock = std::chrono::steady_clock;
+  struct Sample {
+    Clock::time_point at;
+    std::uint64_t bytes;
+  };
+  std::deque<Sample> samples_;
+
+ public:
+  [[nodiscard]] auto sample(std::uint64_t bytes, Clock::time_point now = Clock::now()) -> std::optional<double> {
+    if (!samples_.empty() && (bytes < samples_.back().bytes || now < samples_.back().at)) samples_.clear();
+    while (!samples_.empty() && now - samples_.front().at > std::chrono::seconds{1}) samples_.pop_front();
+    if (samples_.empty() || now - samples_.back().at >= std::chrono::milliseconds{50})
+      samples_.push_back({.at = now, .bytes = bytes});
+    auto const elapsed = now - samples_.front().at;
+    if (elapsed < std::chrono::milliseconds{500}) return {};
+    return static_cast<double>(bytes - samples_.front().bytes) / std::chrono::duration<double>{elapsed}.count();
+  }
+};
+
+auto show_download_dialog(void* owner, Manifest const& release, int language,
+                          std::function_ref<bool(Progress&)> runner) -> bool;
+void show_error_dialog(void* owner, int language, bool save_failed = false);
+[[nodiscard]] auto message_font(unsigned dpi) -> std::shared_ptr<void>;
+
 using Path    = std::filesystem::path;
 using Options = std::map<std::string, std::string>;
 using Save    = Callback<bool()>;
@@ -77,7 +109,7 @@ struct Choice {
   bool automatic{true}, keep{true};
 };
 
-auto prompt(void* owner, Manifest const& release, int language) -> Choice;
+auto prompt(void* owner, Manifest const& release, int language, bool keep = true) -> Choice;
 void prompt_manual(void* owner, Manifest const& release, int language);
 bool apply_choice(Options& options, std::string_view remote, Choice choice, std::function_ref<bool()> save);
 

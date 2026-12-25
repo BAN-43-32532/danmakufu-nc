@@ -307,11 +307,11 @@ bool verify(std::string_view bytes, std::string_view signature, std::string_view
 
   struct Blob {
     BCRYPT_ECCKEY_BLOB header;
-    UCHAR              xy[64];
-  } blob{
-    {BCRYPT_ECDSA_PUBLIC_P256_MAGIC, 32},
-    {}
+    std::array<UCHAR, 64> xy{};
   };
+  static_assert(std::is_standard_layout_v<Blob>);
+  static_assert(sizeof(Blob) == sizeof(BCRYPT_ECCKEY_BLOB) + 64);
+  Blob blob{.header = {BCRYPT_ECDSA_PUBLIC_P256_MAGIC, 32}};
 
   for (unsigned i = 0; i < 64; ++i) {
     auto hi = digits.find(public_key[2uz * i]), lo = digits.find(public_key[2uz * i + 1]);
@@ -816,11 +816,27 @@ HRESULT CALLBACK manual_callback(HWND dialog, UINT event, WPARAM, LPARAM lparam,
   return S_OK;
 }
 
+}  // namespace
+
+auto message_font(unsigned dpi) -> std::shared_ptr<void> {
+  NONCLIENTMETRICSW metrics{};
+  metrics.cbSize = sizeof(metrics);
+  using Query = BOOL(WINAPI*)(UINT, UINT, PVOID, UINT, UINT);
+  static auto const query = std::bit_cast<Query>(
+    GetProcAddress(GetModuleHandleW(L"user32.dll"), "SystemParametersInfoForDpi")
+  );
+  if ((!query || !query(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, dpi))
+      && !SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0)) return {};
+  return {CreateFontIndirectW(&metrics.lfMessageFont), [](void* font) { if (font) DeleteObject(font); }};
+}
+
+namespace {
 struct Question {
   int  language;
   bool show_keep{true};
   HWND keep{};
   bool checked{true};
+  std::shared_ptr<void> font{};
 };
 
 HRESULT CALLBACK question_callback(HWND dialog, UINT event, WPARAM, LPARAM, LONG_PTR opaque) {
@@ -833,9 +849,13 @@ HRESULT CALLBACK question_callback(HWND dialog, UINT event, WPARAM, LPARAM, LONG
     RECT client{};
     GetClientRect(dialog, &client);
     auto const dpi = static_cast<int>(GetDpiForWindow(dialog));
-    int const  x = MulDiv(14, dpi, 96), h = MulDiv(22, dpi, 96);
+    question.font = message_font(static_cast<unsigned>(dpi));
+    LOGFONTW info{};
+    if (question.font) GetObjectW(question.font.get(), sizeof(info), &info);
+    int const x = MulDiv(14, dpi, 96);
+    int const h = std::max(MulDiv(22, dpi, 96), int(std::abs(info.lfHeight)) + MulDiv(6, dpi, 96));
     question.keep = CreateWindowExW(
-      0,
+      WS_EX_TRANSPARENT,
       L"Button",
       preserve[question.language],
       WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
@@ -850,12 +870,11 @@ HRESULT CALLBACK question_callback(HWND dialog, UINT event, WPARAM, LPARAM, LONG
       GetModuleHandleW(nullptr),
       nullptr
     );
-    auto font = SendMessageW(dialog, WM_GETFONT, 0, 0);
-    SendMessageW(
-      question.keep, WM_SETFONT, font ? font : reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE
-    );
+    if (question.font) SendMessageW(question.keep, WM_SETFONT, reinterpret_cast<WPARAM>(question.font.get()), TRUE);
     SetWindowPos(question.keep, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
-    SendMessageW(question.keep, BM_SETCHECK, BST_CHECKED, 0);
+    SendMessageW(question.keep, BM_SETCHECK, question.checked ? BST_CHECKED : BST_UNCHECKED, 0);
+  } else if (event == TDN_DESTROYED) {
+    question.font.reset();
   } else if (event == TDN_BUTTON_CLICKED && question.keep) {
     question.checked = SendMessageW(question.keep, BM_GETCHECK, 0, 0) == BST_CHECKED;
   }
@@ -863,19 +882,19 @@ HRESULT CALLBACK question_callback(HWND dialog, UINT event, WPARAM, LPARAM, LONG
 }
 }  // namespace
 
-auto prompt(void* owner, Manifest const& release, int language) -> Choice {
+auto prompt(void* owner, Manifest const& release, int language, bool keep) -> Choice {
   language  = std::clamp(language, 0, 2);
   auto show = task_dialog();
   if (!show) return {};
   auto versions = text::from_utf8(std::format("Danmakufu: New Classic  v{} → v{}", current_version(), release.tag));
   auto notes    = text::from_utf8(release.notes[language].empty() ? release.notes[0] : release.notes[language]);
   if (!versions || !notes) return {};
-  TASKDIALOG_BUTTON buttons[]{
+  auto buttons = std::to_array<TASKDIALOG_BUTTON>({
     {fetch_id, accept[language]},
     { skip_id, ignore[language]},
     {later_id,  later[language]}
-  };
-  Question         question{language, release.has_target()};
+  });
+  Question         question{.language = language, .show_keep = release.has_target(), .checked = keep};
   TASKDIALOGCONFIG dialog{};
   dialog.cbSize              = sizeof(dialog);
   dialog.hwndParent          = static_cast<HWND>(owner);
@@ -887,7 +906,7 @@ auto prompt(void* owner, Manifest const& release, int language) -> Choice {
   dialog.pszVerificationText = automatic[language];
   if (question.show_keep) dialog.pszFooter = L"\u00a0\n\u00a0";
   dialog.cButtons       = 3;
-  dialog.pButtons       = buttons;
+  dialog.pButtons       = buttons.data();
   dialog.nDefaultButton = later_id;
   dialog.pfCallback     = question_callback;
   dialog.lpCallbackData = reinterpret_cast<LONG_PTR>(&question);
@@ -939,8 +958,24 @@ bool apply_choice(Options& options, std::string_view remote, Choice choice, std:
 }
 
 namespace {
+auto percent(std::uint64_t bytes, std::uint64_t total) -> unsigned {
+  if (!total) return 0;
+  return static_cast<unsigned>(100.L * std::min(bytes, total) / total);
+}
+}  // namespace
+
+auto format_transfer_progress(TransferMetrics m) -> std::string {
+  constexpr double mb = 1024. * 1024.;
+  auto line = std::format("{:.2f} / {:.2f} MB ({}%)", double(m.bytes) / mb, double(m.total) / mb, percent(m.bytes, m.total));
+  if (auto rate = m.bytes_per_sec; rate && *rate >= 0 && std::isfinite(*rate))
+    line += *rate < mb ? std::format("  {:.2f} KB/s", *rate / 1024.) : std::format("  {:.2f} MB/s", *rate / mb);
+  return line;
+}
+
+namespace {
 struct Transfer {
-  Path const&       folder;
+  std::function_ref<bool(Progress&)> runner;
+  SpeedTracker tracker{};
   Manifest const&   release;
   Progress          progress{};
   std::atomic<bool> done{};
@@ -954,16 +989,17 @@ HRESULT CALLBACK progress_callback(HWND window, UINT event, WPARAM button, LPARA
   auto& t = *reinterpret_cast<Transfer*>(opaque);
   if (event == TDN_CREATED) {
     t.worker = std::jthread([&t] {
-      t.verified = download(t.folder, t.release, t.progress);
+      t.verified = t.runner(t.progress);
       t.done.store(true);
     });
   } else if (event == TDN_TIMER) {
     auto total   = t.release.game.size + t.release.config.size;
     auto bytes   = t.progress.bytes.load();
-    auto percent = bytes * 100 / total;
-    auto line    = std::format(L"{} / {} B   ({}%)", bytes, total, percent);
+    auto line = text::from_utf8(format_transfer_progress(
+      {.bytes = bytes, .total = total, .bytes_per_sec = t.tracker.sample(bytes)}
+    )).value_or(L"");
     SendMessageW(window, TDM_SET_ELEMENT_TEXT, TDE_CONTENT, reinterpret_cast<LPARAM>(line.c_str()));
-    SendMessageW(window, TDM_SET_PROGRESS_BAR_POS, percent, 0);
+    SendMessageW(window, TDM_SET_PROGRESS_BAR_POS, percent(bytes, total), 0);
     if (t.done.load()) {
       t.finishing = true;
       SendMessageW(window, TDM_CLICK_BUTTON, IDCANCEL, 0);
@@ -998,17 +1034,30 @@ bool restart(Path const& root) {
   return true;
 }
 
-bool run_update(HWND owner, Path const& root, Manifest const& release, int language, bool keep) {
-  Stage stage(root);
-  if (stage.folder.empty()) {
-    MessageBoxW(owner, failed[language], titles[language], MB_OK | MB_ICONERROR);
-    return false;
-  }
-  Transfer          t{stage.folder, release};
+}  // namespace
+
+void show_error_dialog(void* owner, int language, bool save_failed) {
+  language = std::clamp(language, 0, 2);
+  TASKDIALOGCONFIG d{};
+  d.cbSize = sizeof(d);
+  d.hwndParent = static_cast<HWND>(owner);
+  d.pszWindowTitle = titles[language];
+  d.pszMainIcon = save_failed ? TD_WARNING_ICON : TD_ERROR_ICON;
+  d.pszContent = save_failed ? save_error[language] : failed[language];
+  d.dwCommonButtons = TDCBF_OK_BUTTON;
+  auto show = task_dialog();
+  if (!show || FAILED(show(&d, nullptr, nullptr, nullptr)))
+    MessageBoxW(d.hwndParent, d.pszContent, d.pszWindowTitle, MB_OK | MB_ICONERROR);
+}
+
+auto show_download_dialog(void* owner, Manifest const& release, int language,
+                          std::function_ref<bool(Progress&)> runner) -> bool {
+  language = std::clamp(language, 0, 2);
+  Transfer t{.runner = runner, .release = release};
   TASKDIALOG_BUTTON button{IDCANCEL, cancel_label[language]};
   TASKDIALOGCONFIG  d{};
   d.cbSize             = sizeof(d);
-  d.hwndParent         = owner;
+  d.hwndParent         = static_cast<HWND>(owner);
   d.pszWindowTitle     = titles[language];
   d.pszMainInstruction = downloading[language];
   d.pszContent         = L"0%";
@@ -1021,9 +1070,19 @@ bool run_update(HWND owner, Path const& root, Manifest const& release, int langu
   if (!show || FAILED(show(&d, nullptr, nullptr, nullptr))) t.cancelled = true;
   t.progress.cancel.request_stop();
   if (t.worker.joinable()) t.worker.join();
-  if (t.cancelled) return false;
-  if (t.verified && install(root, stage.folder, keep, [&] { return restart(root); })) return true;
-  MessageBoxW(owner, failed[language], titles[language], MB_OK | MB_ICONERROR);
+  if (!t.cancelled && !t.verified) show_error_dialog(owner, language);
+  return !t.cancelled && t.verified;
+}
+
+namespace {
+bool run_update(HWND owner, Path const& root, Manifest const& release, int language, bool keep) {
+  Stage stage(root);
+  if (!stage.folder.empty()) {
+    if (!show_download_dialog(owner, release, language, [&](Progress& p) { return download(stage.folder, release, p); }))
+      return false;
+    if (install(root, stage.folder, keep, [&] { return restart(root); })) return true;
+  }
+  show_error_dialog(owner, language);
   return false;
 }
 }  // namespace
@@ -1082,7 +1141,7 @@ bool Check::poll(void* parent, bool initial) {
   auto  owner    = static_cast<HWND>(parent);
   auto  choice   = prompt(parent, release, language);
   if (!apply_choice(s.options, release.tag, choice, s.save))
-    MessageBoxW(owner, save_error[language], titles[language], MB_OK | MB_ICONWARNING);
+    show_error_dialog(owner, language, true);
   if (choice.action != Choice::fetch) return false;
   if (!release.has_target()) {
     prompt_manual(parent, release, language);

@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <tlhelp32.h>
 import std;
+import dnc.engine.platform;
 import dnc.test.fixture;
 import dnc.engine.platform.update;
 import dnc.engine.session.presentation;
@@ -134,6 +135,18 @@ void network(std::string base, std::string key) {
 
   Path root = Path("game"), stage = "stage";
   check(std::filesystem::create_directory(stage));
+  for (bool primary: {false, true})
+    for (bool secondary: {false, true}) {
+      auto result = probe(endpoint(primary ? "ok" : "missing") + ";" + endpoint(secondary ? "alternate" : "none"), key);
+      check(bool(result) == (primary || secondary));
+      if (!result) continue;
+      if (!primary || !secondary) check(result->game.url == base + (primary ? "/ok/dnc.exe" : "/alternate/dnc.exe"));
+      auto folder = stage / std::format("{}-{}", primary, secondary);
+      check(std::filesystem::create_directory(folder));
+      Progress progress{};
+      check(download(folder, *result, progress));
+      check(read(folder / "dnc.exe") == "new game" && read(folder / "dnc_config.exe") == "new config");
+    }
   auto game = root / "dnc.exe", config = root / "dnc_config.exe";
   auto original = read(game);
   check(!original.empty() && !repair(root, *release) && !std::filesystem::exists(config));
@@ -249,6 +262,35 @@ int main(int argc, char** argv) {
     return 0;
   }
   check(argc == 3 && std::string_view(argv[1]).starts_with("http://127.0.0.1:"));
+  auto lang = engine::platform::default_ui_language();
+  auto id = PRIMARYLANGID(GetUserDefaultUILanguage());
+  check(lang == (id == LANG_CHINESE ? "zh-CN" : id == LANG_JAPANESE ? "ja" : "en"));
+  // GDI can cache a deleted font handle. Verify ownership and bounded live GDI resources.
+  auto const before = GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS);
+  for (unsigned dpi: {96u, 144u, 192u}) {
+    std::vector<std::shared_ptr<void>> batch;
+    for (unsigned i{}; i < 64; ++i) batch.emplace_back(message_font(dpi + i));
+    auto font = message_font(dpi);
+    auto handle = font.get();
+    check(handle && GetObjectType(handle) == OBJ_FONT);
+    std::weak_ptr released{font};
+    font.reset();
+    check(released.expired());
+    batch.clear();
+    GdiFlush();
+    check(GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS) <= before + 8);
+  }
+  check(format_transfer_progress({}) == "0.00 / 0.00 MB (0%)");
+  check(format_transfer_progress({.bytes = 3586129, .total = 11827937}) == "3.42 / 11.28 MB (30%)");
+  check(format_transfer_progress({.bytes = 5, .total = 4, .bytes_per_sec = 1024.}).ends_with("(100%)  1.00 KB/s"));
+  check(format_transfer_progress({.bytes_per_sec = 1048576.}).ends_with("1.00 MB/s"));
+  SpeedTracker speed{};
+  auto start = std::chrono::steady_clock::time_point{};
+  auto at = [&](int ms) { return start + std::chrono::milliseconds{ms}; };
+  check(!speed.sample(0, start) && !speed.sample(400, at(400)));
+  check(speed.sample(500, at(500)) == 1000.);
+  check(speed.sample(1200, at(1200)) == 1000.);
+  check(!speed.sample(0, at(1300)) && !speed.sample(10, at(2400)));
   versions();
   network(argv[1], argv[2]);
 }

@@ -13,6 +13,16 @@ import dnc.engine.session.presentation;
 import dnc.vendor.sdl;
 
 namespace engine::platform {
+auto default_ui_language() noexcept -> std::string_view {
+#ifdef _WIN32
+  switch (PRIMARYLANGID(GetUserDefaultUILanguage())) {
+  case LANG_CHINESE: return "zh-CN";
+  case LANG_JAPANESE: return "ja";
+  }
+#endif
+  return "en";
+}
+
 auto high_contrast() noexcept -> bool {
 #ifdef _WIN32
   HIGHCONTRASTW value{};

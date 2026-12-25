@@ -53,7 +53,7 @@ class Handler(BaseHTTPRequestHandler):
 def fixtures(key):
     files = {}
     game, config = b"new game", b"new config"
-    for mode in ("ok", "same", "slow", "bad", "short", "long", "corrupt", "cancel", "disconnect", "mirror", "backup", "fast"):
+    for mode in ("ok", "same", "slow", "bad", "short", "long", "corrupt", "cancel", "disconnect", "mirror", "backup", "fast", "alternate"):
         payload = dict(version={"same": "0.1.2", "cancel": "0.3.0"}.get(mode, "0.2.0"),
                        dnc_file="dnc.exe", dnc_sha256=sha256(game).hex(), dnc_size=len(game),
                        config_file="dnc_config.exe", config_sha256=sha256(config).hex(), config_size=len(config),
