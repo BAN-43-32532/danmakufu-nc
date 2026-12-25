@@ -93,10 +93,13 @@ void sound_bridge(Application& app) {
       );
     }
     auto old = survivor.get_player();
-    check(!old->is_voice_playing() && !old->start_voice_playback());
+    check(!old->is_voice_playing());
+    check(survivor.play() && old->is_voice_playing());
+    check(old->mark_for_deletion() && old->is_voice_playing());
     auto fresh = player_for(a);
     check(fresh != nullptr && fresh != old && fresh->start_voice_playback());
-    fresh->mark_for_deletion();
+    check(old->is_voice_playing() && fresh->is_voice_playing());
+    check(fresh->mark_for_deletion() && !fresh->is_voice_playing() && old->is_voice_playing());
   }
   {
     auto first = player_for(a), second = player_for(b);
@@ -132,13 +135,15 @@ void sound_bridge(Application& app) {
   script.delete_object(id);
   check(!manager->pending());
   script.work_object();
-  check(!player->is_voice_playing() && !player->start_voice_playback());
+  check(!player->is_voice_playing() && player->start_voice_playback());
+  check(player->stop_voice_playback());
   for (int mode: {0, 1, 2}) {
     auto owner = std::make_unique<Script>();
     owner->connect(device);
     owner->set_object_manager(manager);
     check(owner->Func_LoadSound(a));
     auto cached = player_for(a);
+    check(cached && cached->start_voice_playback());
     owner->Func_PlayBGM({a, 0, 1});
     check(manager->pending() == 1);
     if (mode == 0) owner->Func_RemoveSound(a);
@@ -146,7 +151,11 @@ void sound_bridge(Application& app) {
     else owner.reset();
     check(!manager->pending());
     script.work_object();
-    check(!cached->is_voice_playing() && !cached->start_voice_playback());
+    check(!cached->is_voice_playing());
+    std::weak_ptr<rt::SoundPlayerState> removed{cached};
+    cached.reset();
+    app.update_audio();
+    check(removed.expired());
   }
   auto const live = script.Func_ObjSound_Create();
   check(script.Func_ObjSound_Load(vm, live, a).as_boolean());
@@ -162,7 +171,8 @@ void sound_bridge(Application& app) {
   rt::SoundPlayerState::PlayStyle style;
   manager->reserve_sound(independent, style);
   script.clear_object();
-  check(!manager->pending() && !current->is_voice_playing() && !current->start_voice_playback());
+  check(!manager->pending() && !current->is_voice_playing());
+  check(current->start_voice_playback() && current->stop_voice_playback());
   script.work_object();
   check(!independent->is_voice_playing());
   auto const sprite = script.Func_ObjPrimitive_Create(DxScript::OBJ_SPRITE_2D);

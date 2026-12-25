@@ -110,7 +110,8 @@ class SoundPlayerState {
   double get_fade_volume_rate() const;
 
   bool mark_for_deletion() {
-    deleted_.store(true);
+    // Retire from catalog reuse once. Other bindings can still play this voice.
+    if (deleted_.exchange(true)) return true;
     return stop_voice_playback();
   }
 };

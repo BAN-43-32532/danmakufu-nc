@@ -13,6 +13,7 @@
 
 import std;
 import dnc.engine.platform;
+import dnc.engine.audio.sound;
 import dnc.test.fixture;
 import dnc.engine.core;
 import dnc.engine.core.vfs;
@@ -220,6 +221,51 @@ auto probe_wave(bool large) -> byte_buffer {
 
 auto style(byte_buffer const& bytes, StreamInfo const& stream) -> PlayParams {
   return {.retrigger_if_playing = stream.uses_static_buffer(bytes.size())};
+}
+
+auto shared_se(byte_buffer const& bytes) -> void {
+  AudioSystem           audio{audio_output_mode::offline_pcm};
+  runtime::SoundCatalog catalog{audio};
+  auto acquire = [&] {
+    auto player = catalog.acquire("onset.ogg", false, [&]() -> result<ByteSource> { return ByteSource::memory(bytes); });
+    check(player.has_value());
+    return std::move(*player);
+  };
+  auto first = acquire(), survivor = acquire();
+  check(first == survivor && first->start_voice_playback());
+  std::vector<VoiceActivity> activity;
+  audio.read_activity(activity);
+  check(activity.size() == 1 && activity.front().playing);
+  VoiceHandle const voice{.index = 0, .generation = activity.front().generation};
+  check(first->mark_for_deletion() && !survivor->is_voice_playing());
+  first.reset();
+  check(catalog.update(true) && survivor.use_count() == 1);
+
+  // The offline renderer advances the clock by the samples it consumes.
+  std::array<float, 240> onset{};
+  auto play = [&] {
+    auto const before = audio.output_status().voices_played;
+    check(survivor->start_voice_playback() && survivor->is_voice_playing());
+    check(audio.output_status().voices_played == before + 1);
+    check(audio.render_offline(voice, onset) == onset.size());
+    check(std::ranges::any_of(onset, [](float v) { return std::abs(v) > .5f; }));
+  };
+  play();
+  auto fresh = acquire();
+  check(fresh != survivor && !fresh->is_voice_playing());
+  check(survivor->mark_for_deletion() && survivor->is_voice_playing());
+  check(fresh->start_voice_playback() && fresh->stop_voice_playback() && survivor->is_voice_playing());
+
+  auto const before = audio.output_status().voices_played;
+  auto const rest   = 4.0 / 60.0 - double(onset.size()) / survivor->sample_rate();
+  for (int i = 0; i < 10; ++i) {
+    check(audio.advance(rest).has_value());
+    play();
+  }
+  check(audio.output_status().voices_played == before + 10);
+  survivor.reset();
+  check(!audio.voice_snapshot(voice) && fresh->start_voice_playback());
+  std::puts("Shared SE: retired voice replayed, 10/10 four-frame PCM onsets, independent replacement passed");
 }
 
 auto onsets(byte_buffer const& bytes, bool resident) -> void {
@@ -1032,6 +1078,7 @@ auto main(int argc, char** argv) -> int {
   std::jthread wav_playback([&] { hardware(short_wav); });
   std::jthread transport_stress([&] { stress(ogg); });
   onsets(short_wav, true);
+  shared_se(short_ogg);
   onsets(short_ogg, true);
   onsets(long_ogg, false);
   onsets(long_wav, false);

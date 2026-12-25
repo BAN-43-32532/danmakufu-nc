@@ -36,7 +36,7 @@ auto SoundPlayerState::sample_rate() const -> std::uint32_t {
 
 bool SoundPlayerState::start_voice_playback(PlayStyle const& style) {
   auto bus = bus_.lock();
-  if (!bus || deleted_.load()) return false;
+  if (!bus) return false;
   auto& system = bus->system;
   auto& hooks  = bus->events;
   auto  fail   = [&](int code) {
@@ -62,7 +62,6 @@ bool SoundPlayerState::start_voice_playback(PlayStyle const& style) {
     }
   }
   if (hooks.order) (*hooks.order)(params.retrigger_if_playing);
-  if (deleted_.load()) return false;
   auto before = hooks.trace ? system.output_status().voices_played : 0;
   auto result = system.play(handle_, params);
   if (result) reported_.store(false);

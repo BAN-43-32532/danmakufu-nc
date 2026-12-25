@@ -173,7 +173,7 @@ $none=Invoke-Engine empty '--precompile empty' 1
 if($none -notmatch 'scripts=0 shaders=0 fragments=1 warnings=0 .*failures=0'){throw $none}
 'directory drafts, single errors, partial cache, invalid shader and empty scan passed'
 
-# A fresh voice survives stale reservations. Destruction stops all aliases of the same voice.
+# Only the first deletion stops a shared voice. Surviving aliases can replay it.
 Copy-Item -LiteralPath "$PSScriptRoot/sustain.ogg" -Destination $dir
 Set-Content "$dir/th_dnh.def" 'package.script.main=sound_lifetime.dnh' -Encoding ascii
 Set-Content "$dir/sound_lifetime.dnh" -Encoding ascii -Value @'
@@ -182,6 +182,7 @@ let path=GetCurrentScriptDirectory() ~ "sustain.ogg";
 let n=0;
 let current;
 let other;
+let temporary;
 @Initialize {
   assert(LoadSound(path),"preload");
   let old=ObjSound_Create();
@@ -198,6 +199,8 @@ let other;
     assert(ObjSound_IsPlaying(current),"same frame replacement stopped");
     other=ObjSound_Create();
     assert(ObjSound_Load(other,path),"overlapping load");
+    temporary=ObjSound_Create();
+    assert(ObjSound_Load(temporary,path),"temporary shared load");
     ObjSound_Play(other);
   }
   if(n==5){
@@ -207,7 +210,9 @@ let other;
     ObjSound_Play(other);
   }
   if(n==7){
-    assert(!ObjSound_IsPlaying(other),"deleted voice restarted");
+    assert(ObjSound_IsPlaying(other),"surviving binding could not replay");
+    Obj_Delete(temporary);
+    assert(ObjSound_IsPlaying(other),"repeated deletion interrupted playback");
     Obj_Delete(other);
   }
   if(n==9){PlayBGM(path,0,0);}
@@ -220,6 +225,6 @@ let other;
 }
 '@
 $sound=Invoke-Engine sound_lifetime '--headless --frames 14'
-if($sound -notmatch 'state=running' -or $sound -notmatch 'audio_voices_created=3 audio_voices_played=2\b'){throw $sound}
-'same-frame replacement, shared deletion and fresh preload passed'
+if($sound -notmatch 'state=running' -or $sound -notmatch 'audio_voices_created=3 audio_voices_played=4\b'){throw $sound}
+'same-frame replacement, shared replay, repeated deletion and fresh preload passed'
 & "$PSScriptRoot/finish-fixture.ps1" -Root (Get-Location).Path -Directory $dir
