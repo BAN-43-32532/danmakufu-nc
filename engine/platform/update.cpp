@@ -740,22 +740,24 @@ bool install(Path const& root, Path const& folder, bool keep, std::function_ref<
 }
 
 namespace {
-using Label = std::array<LPCWSTR, 3>;
-constexpr Label titles{L"Danmakufu: New Classic Update", L"弹幕风：新典 更新", L"Danmakufu: New Classic 更新"};
-constexpr Label accept{L"Download && Update", L"下载并更新", L"ダウンロードして更新"};
-constexpr Label ignore{L"Skip This Version", L"忽略此版本", L"このバージョンをスキップ"};
-constexpr Label later{L"Later", L"稍后", L"後で"};
-constexpr Label automatic{L"Check for updates on startup", L"启动时检查更新", L"起動時に更新を確認"};
-constexpr Label preserve{L"Keep previous version", L"保留旧版", L"旧バージョンを残す"};
-constexpr Label downloading{L"Downloading update", L"正在下载更新", L"更新をダウンロード中"};
-constexpr Label cancel_label{L"Cancel", L"取消", L"キャンセル"};
+using Label = std::array<std::string_view, 3>;
+auto localized(Label const& labels, int language) -> std::wstring {
+  auto value = text::from_utf8(labels[static_cast<std::size_t>(language)]);
+  return value ? std::move(*value) : std::wstring{};
+}
+constexpr Label titles{"Danmakufu: New Classic Update", "弹幕风：新典 更新", "Danmakufu: New Classic 更新"};
+constexpr Label accept{"Download && Update", "下载并更新", "ダウンロードして更新"};
+constexpr Label ignore{"Skip This Version", "忽略此版本", "このバージョンをスキップ"};
+constexpr Label later{"Later", "稍后", "後で"};
+constexpr Label automatic{"Check for updates on startup", "启动时检查更新", "起動時に更新を確認"};
+constexpr Label preserve{"Keep previous version", "保留旧版", "旧バージョンを残す"};
+constexpr Label downloading{"Downloading update", "正在下载更新", "更新をダウンロード中"};
+constexpr Label cancel_label{"Cancel", "取消", "キャンセル"};
 constexpr Label failed{
-  L"Update failed. Please retry later.",
-  L"更新失败，请稍后重试。",
-  L"更新に失敗しました。後でもう一度お試しください。"
+  "Update failed. Please retry later.", "更新失败，请稍后重试。", "更新に失敗しました。後でもう一度お試しください。"
 };
-constexpr Label save_error{L"Could not save update preferences.", L"无法保存更新设置。", L"更新設定を保存できません。"};
-constexpr Label manual_heading{L"Manual download required", L"请手动下载新版本", L"手動ダウンロードが必要です"};
+constexpr Label save_error{"Could not save update preferences.", "无法保存更新设置。", "更新設定を保存できません。"};
+constexpr Label manual_heading{"Manual download required", "请手动下载新版本", "手動ダウンロードが必要です"};
 constexpr std::array<std::string_view, 3> manual_body{
   "This release does not include a matching automatic download target for this installation.\n\n"
   "Please download the latest release manually from either website:\n"
@@ -781,7 +783,7 @@ constexpr std::array<std::string_view, 3> manual_plain{
   "以下のいずれかのサイトから最新版を手動でダウンロードしてください：\n"
   "https://github.com/BAN-43-32532/danmakufu-nc/releases/latest\nhttps://lenen.vip/dnc"
 };
-constexpr Label close_label{L"Close", L"关闭", L"閉じる"};
+constexpr Label close_label{"Close", "关闭", "閉じる"};
 constexpr int   fetch_id = 101, skip_id = 102, later_id = 103, keep_id = 104;
 
 auto task_dialog() {
@@ -845,10 +847,11 @@ HRESULT CALLBACK question_callback(HWND dialog, UINT event, WPARAM, LPARAM, LONG
     if (question.font) GetObjectW(question.font.get(), sizeof(info), &info);
     int const x = MulDiv(14, dpi, 96);
     int const h = std::max(MulDiv(22, dpi, 96), int(std::abs(info.lfHeight)) + MulDiv(6, dpi, 96));
+    auto preserve_text = localized(preserve, question.language);
     question.keep = CreateWindowExW(
       WS_EX_TRANSPARENT,
       L"Button",
-      preserve[question.language],
+      preserve_text.c_str(),
       WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
       x,
       client.bottom - h - MulDiv(7, dpi, 96),
@@ -880,10 +883,12 @@ auto prompt(void* owner, Manifest const& release, int language, bool keep) -> Ch
   auto versions = text::from_utf8(std::format("Danmakufu: New Classic  v{} → v{}", current_version(), release.tag));
   auto notes    = text::from_utf8(release.notes[language].empty() ? release.notes[0] : release.notes[language]);
   if (!versions || !notes) return {};
+  auto title = localized(titles, language), accept_text = localized(accept, language),
+       ignore_text = localized(ignore, language), later_text = localized(later, language), automatic_text = localized(automatic, language);
   auto buttons = std::to_array<TASKDIALOG_BUTTON>({
-    {fetch_id, accept[language]},
-    { skip_id, ignore[language]},
-    {later_id,  later[language]}
+    {fetch_id, accept_text.c_str()},
+    { skip_id, ignore_text.c_str()},
+    {later_id,  later_text.c_str()}
   });
   Question         question{.language = language, .show_keep = release.has_target(), .checked = keep};
   TASKDIALOGCONFIG dialog{};
@@ -891,10 +896,10 @@ auto prompt(void* owner, Manifest const& release, int language, bool keep) -> Ch
   dialog.hwndParent          = static_cast<HWND>(owner);
   dialog.dwFlags             = TDF_ALLOW_DIALOG_CANCELLATION | TDF_VERIFICATION_FLAG_CHECKED;
   dialog.cxWidth             = 330;
-  dialog.pszWindowTitle      = titles[language];
+  dialog.pszWindowTitle      = title.c_str();
   dialog.pszMainInstruction  = versions->c_str();
   dialog.pszContent          = notes->c_str();
-  dialog.pszVerificationText = automatic[language];
+  dialog.pszVerificationText = automatic_text.c_str();
   if (question.show_keep) dialog.pszFooter = L"\u00a0\n\u00a0";
   dialog.cButtons       = 3;
   dialog.pButtons       = buttons.data();
@@ -921,19 +926,20 @@ void prompt_manual(void* owner, Manifest const& release, int language) {
   auto         body    = text::from_utf8(manual_body[static_cast<std::size_t>(language)]);
   auto         plain   = text::from_utf8(manual_plain[static_cast<std::size_t>(language)]);
   if (!plain) return;
+  auto title = localized(titles, language), heading_text = localized(manual_heading, language), close_text = localized(close_label, language);
   std::wstring instruction =
-    heading ? std::format(L"{} — {}", manual_heading[language], *heading) : std::wstring(manual_heading[language]);
+    heading ? std::format(L"{} — {}", heading_text, *heading) : heading_text;
   if (!show || !body) {
-    MessageBoxW(hwnd, plain->c_str(), titles[language], MB_OK | MB_ICONINFORMATION);
+    MessageBoxW(hwnd, plain->c_str(), title.c_str(), MB_OK | MB_ICONINFORMATION);
     return;
   }
-  TASKDIALOG_BUTTON button{IDOK, close_label[language]};
+  TASKDIALOG_BUTTON button{IDOK, close_text.c_str()};
   TASKDIALOGCONFIG  dialog{};
   dialog.cbSize             = sizeof(dialog);
   dialog.hwndParent         = hwnd;
   dialog.dwFlags            = TDF_ALLOW_DIALOG_CANCELLATION | TDF_ENABLE_HYPERLINKS;
   dialog.cxWidth            = 340;
-  dialog.pszWindowTitle     = titles[language];
+  dialog.pszWindowTitle     = title.c_str();
   dialog.pszMainInstruction = instruction.c_str();
   dialog.pszContent         = body->c_str();
   dialog.cButtons           = 1;
@@ -941,7 +947,7 @@ void prompt_manual(void* owner, Manifest const& release, int language) {
   dialog.nDefaultButton     = IDOK;
   dialog.pfCallback         = manual_callback;
   if (FAILED(show(&dialog, nullptr, nullptr, nullptr)))
-    MessageBoxW(hwnd, plain->c_str(), titles[language], MB_OK | MB_ICONINFORMATION);
+    MessageBoxW(hwnd, plain->c_str(), title.c_str(), MB_OK | MB_ICONINFORMATION);
 }
 
 auto manual_download_text(int language) noexcept -> std::string_view {
@@ -1037,12 +1043,14 @@ bool restart(Path const& root) {
 
 void show_error_dialog(void* owner, int language, bool save_failed) {
   language = std::clamp(language, 0, 2);
+  auto title = localized(titles, language);
+  auto content = localized(save_failed ? save_error : failed, language);
   TASKDIALOGCONFIG d{};
   d.cbSize = sizeof(d);
   d.hwndParent = static_cast<HWND>(owner);
-  d.pszWindowTitle = titles[language];
+  d.pszWindowTitle = title.c_str();
   d.pszMainIcon = save_failed ? TD_WARNING_ICON : TD_ERROR_ICON;
-  d.pszContent = save_failed ? save_error[language] : failed[language];
+  d.pszContent = content.c_str();
   d.dwCommonButtons = TDCBF_OK_BUTTON;
   auto show = task_dialog();
   if (!show || FAILED(show(&d, nullptr, nullptr, nullptr)))
@@ -1053,12 +1061,13 @@ auto show_download_dialog(void* owner, Manifest const& release, int language,
                           std::function_ref<bool(Progress&)> runner) -> bool {
   language = std::clamp(language, 0, 2);
   Transfer t{.runner = runner, .release = release};
-  TASKDIALOG_BUTTON button{IDCANCEL, cancel_label[language]};
+  auto title = localized(titles, language), instruction = localized(downloading, language), cancel = localized(cancel_label, language);
+  TASKDIALOG_BUTTON button{IDCANCEL, cancel.c_str()};
   TASKDIALOGCONFIG  d{};
   d.cbSize             = sizeof(d);
   d.hwndParent         = static_cast<HWND>(owner);
-  d.pszWindowTitle     = titles[language];
-  d.pszMainInstruction = downloading[language];
+  d.pszWindowTitle     = title.c_str();
+  d.pszMainInstruction = instruction.c_str();
   d.pszContent         = L"0%";
   d.dwFlags  = unsigned(TDF_SHOW_PROGRESS_BAR) | unsigned(TDF_CALLBACK_TIMER) | unsigned(TDF_ALLOW_DIALOG_CANCELLATION);
   d.cButtons = 1;

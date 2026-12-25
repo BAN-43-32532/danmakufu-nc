@@ -113,6 +113,17 @@ void theme_options(char const* program) {
   };
   process("--get-ui-theme", 0, "ui_theme=auto\n");
   process("--ui-theme=dark", 0, "");
+  {
+    auto        path = exe.string();
+    char const* args[]{path.c_str(), "--allow-multiple", "--get-ui-theme", nullptr};
+    std::unique_ptr<SDL_Process, decltype(&SDL_DestroyProcess)> child(SDL_CreateProcess(args, true), SDL_DestroyProcess);
+    check(bool(child));
+    int                                        code = -1;
+    std::size_t                                size{};
+    std::unique_ptr<void, decltype(&SDL_free)> bytes(SDL_ReadProcess(child.get(), &size, &code), SDL_free);
+    check(code == 0 && size == std::string_view("ui_theme=auto\n").size());
+    check(bytes && std::string_view(static_cast<char const*>(bytes.get()), size) == "ui_theme=auto\n");
+  }
   auto command = [&](std::string_view option, int expected, std::string_view output) {
     config::Configuration fresh(engine::io::utf8_path(dir.wstring()));
     std::string           out;

@@ -78,7 +78,7 @@ struct Label {
 void draw(Application& app, std::wstring const& text, Label pos, int selected = -1, unsigned color = white) {
   engine::text::LayoutOptions o;
   auto&                       f = o.font;
-  f.family                      = L"ＭＳ ゴシック";
+  f.family                      = engine::text::from_utf8("ＭＳ ゴシック").value_or(L"");
   f.height                      = pos.size;
   f.weight                      = desktop::bold;
   f.charset                     = desktop::default_charset;
@@ -330,7 +330,14 @@ struct Menu {
     };
     if (mode == Screen::player) {
       draw(
-        app, std::format(L"攻撃方法を選択してください ({}/{})", player / 5 + 1, (players.size() + 4) / 5), {32, 8, 20}
+        app,
+        std::format(
+          L"{} ({}/{})",
+          engine::text::from_utf8("攻撃方法を選択してください").value_or(L""),
+          player / 5 + 1,
+          (players.size() + 4) / 5
+        ),
+        {32, 8, 20}
       );
       for (auto i = player / 5 * 5; i < players.size() && i < player / 5 * 5 + 5; ++i)
         if (players[i])
@@ -340,7 +347,13 @@ struct Menu {
     }
     draw(
       app,
-      std::format(L"ファイルを選択してください ({}：{}/{})", modes[category], file / 10 + 1, (entries.size() + 9) / 10),
+      std::format(
+        L"{} ({}:{}/{})",
+        engine::text::from_utf8("ファイルを選択してください").value_or(L""),
+        modes[category],
+        file / 10 + 1,
+        (entries.size() + 9) / 10
+      ),
       {32, 8, 20}
     );
     if (category == 5) draw(app, path(directory.generic_wstring()), {40, 32, 14, red});
