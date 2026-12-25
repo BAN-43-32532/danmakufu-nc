@@ -237,7 +237,10 @@ void Plane::set_destination_center() {
 }
 
 void List::append_vertex() {
-  if (image) buffer.add_vertex(extent(), transform());
+  if (image)
+    buffer.add_vertex(
+      extent(), transform(), device && device->services.graphics && device->services.graphics->subpixel_rendering()
+    );
 }
 
 void List::freeze_vertices() {
@@ -314,7 +317,8 @@ void Object::render_frame() {
   if (kind == Class::plane || kind == Class::list || kind == Class::label) graphics.fog.enabled = false;
   set_render_state();
   auto* camera = device->services.camera2d;
-  auto  view   = camera && camera->b_enable_ ? camera->matrix() : math::identity();
+  auto const subpixel = graphics.subpixel_rendering();
+  auto  view   = camera && camera->b_enable_ ? camera->matrix(subpixel) : math::identity();
   auto* matrix = camera && camera->b_enable_ ? &view : nullptr;
   if (auto* prim = prim_part()) {
     auto* texture = prim->image ? prim->image->data.get() : nullptr;
@@ -343,7 +347,13 @@ void Object::render_frame() {
     label.measure();
     label.obj_render_.draw(
       {graphics, label.text_.camera ? matrix : nullptr},
-      {pixel(position_.x), pixel(position_.y), angle_, scale_, label.center_, label.text_.color, label.b_auto_center_},
+      {subpixel ? position_.x : static_cast<float>(pixel(position_.x)),
+       subpixel ? position_.y : static_cast<float>(pixel(position_.y)),
+       angle_,
+       scale_,
+       label.center_,
+       label.text_.color,
+       label.b_auto_center_},
       [&](session::VertexStream stream, runtime::TextureEntry const* texture) { device->draw(stream, texture, shader); }
     );
   } else if (kind == Class::mesh) {
@@ -459,10 +469,13 @@ void Objects::draw_sprite(unsigned id) {
   graphics.cull                                             = 1;
   auto*                                              camera = device->services.camera2d;
   bool                                               permit = camera && camera->b_enable_ && sprites_.camera[row];
-  auto                                               matrix = permit ? camera->matrix() : math::identity();
+  auto const                                         subpixel = graphics.subpixel_rendering();
+  auto                                               matrix = permit ? camera->matrix(subpixel) : math::identity();
   session::VertexStorage<session::TransformedVertex> scratch;
   session::Transform3D pose{sprites_.position[row], sprites_.angle[row], sprites_.scale[row]};
-  auto src      = session::Primitive2DBuffer::expand(sprite.vertices(), scratch, pose, permit ? &matrix : nullptr);
+  auto src      = session::Primitive2DBuffer::expand(
+    sprite.vertices(), scratch, pose, permit ? &matrix : nullptr, true, subpixel
+  );
   auto effect   = sprites_.shader[row];
   auto topology = static_cast<session::Primitive>(type);
   device->draw(

@@ -46,6 +46,11 @@ void TextBatch::draw(
   bool const                  changed = transform.changed();
   auto const                  center  = changed && placement.automatic ? center_of(sprites) : placement.center;
   auto const                  matrix  = transform.local();
+  auto const                  subpixel = host.graphics.subpixel_rendering();
+  auto const                  offset_x = subpixel ? placement.x
+                                                   : static_cast<float>(text::clamp_pixel(static_cast<std::int64_t>(placement.x)));
+  auto const                  offset_y = subpixel ? placement.y
+                                                   : static_cast<float>(text::clamp_pixel(static_cast<std::int64_t>(placement.y)));
   session::SpriteList2DBuffer buffer;
   buffer.set_vertex_count(4);
   for (auto const& sprite: sprites) {
@@ -59,16 +64,16 @@ void TextBatch::draw(
         auto& point = vertex.position;
         auto  v     = math::mul(math::Vec4{point.x - center.x, point.y - center.y, point.z, 1}, matrix);
         if (!std::isfinite(v.w) || v.w == 0) continue;
-        point.x = v.x / v.w + (center.x + static_cast<float>(placement.x));
-        point.y = v.y / v.w + (center.y + static_cast<float>(placement.y));
+        point.x = v.x / v.w + (center.x + offset_x);
+        point.y = v.y / v.w + (center.y + offset_y);
         point.z = v.z / v.w;
       }
     } else {
       auto rect    = buffer.dest_rect();
-      rect.left   += placement.x;
-      rect.right  += placement.x;
-      rect.top    += placement.y;
-      rect.bottom += placement.y;
+      rect.left   += offset_x;
+      rect.right  += offset_x;
+      rect.top    += offset_y;
+      rect.bottom += offset_y;
       buffer.set_dest_rect(rect);
     }
     submit(host.expand(buffer, {}, {session::Primitive::triangle_strip}), sprite.page.get());
@@ -149,9 +154,12 @@ auto TextHost::build(
       auto        size   = static_cast<float>(side);
       auto        border = style.inset();
       std::size_t index{};
+      auto const subpixel = graphics.subpixel_rendering();
       for (auto const& q: entry->quads.instances) {
-        double x = static_cast<float>(text::clamp_pixel(std::int64_t{placement.x} + border)) + q.x;
-        double y = static_cast<float>(text::clamp_pixel(std::int64_t{placement.y} + border)) + q.y;
+        double x = subpixel ? static_cast<double>(placement.x) + border + q.x
+                            : static_cast<float>(text::clamp_pixel(static_cast<std::int64_t>(placement.x) + border)) + q.x;
+        double y = subpixel ? static_cast<double>(placement.y) + border + q.y
+                            : static_cast<float>(text::clamp_pixel(static_cast<std::int64_t>(placement.y) + border)) + q.y;
         batch.sprites.push_back({
           {          x,           y,     x + q.w,     y + q.h},
           {q.u0 * size, q.v0 * size, q.u1 * size, q.v1 * size},

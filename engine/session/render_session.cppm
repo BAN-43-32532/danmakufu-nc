@@ -112,6 +112,10 @@ struct RenderSession: engine::preload::Residency {
 
   auto active() const -> bool { return device_owner_->active(); }
 
+  [[nodiscard]] auto subpixel_rendering() const noexcept -> bool {
+    return current == canvas && !gfx::uses_logical_canvas(present.filter) && scale > 1.f;
+  }
+
   auto preload(std::span<std::shared_ptr<GpuImage> const> items) -> bool {
     return active() && bool(with_renderer([&](auto& gpu) { return upload(gpu, items); }));
   }
@@ -773,6 +777,8 @@ struct Rect {
   double left{}, top{}, right{}, bottom{};
 };
 
+using RectF = Rect;
+
 struct Camera3D {
   math::Vec3         pos_{};
   float              radius_{500}, angle_azimuth_{15}, angle_elevation_{45};
@@ -795,11 +801,14 @@ struct Camera2D {
   double                    ratio_x_{1}, ratio_y_{1}, angle_z_{};
   Viewport                  clip{};
   void                      reset(Extent size, std::optional<math::Vec2> focus = {});
-  [[nodiscard]] static auto left_top(math::Vec2 focus, double ratio_x, double ratio_y, Viewport clip) -> math::Vec2;
+  [[nodiscard]] static auto
+  left_top(math::Vec2 focus, double ratio_x, double ratio_y, Viewport clip, bool subpixel = false) -> math::Vec2;
 
-  [[nodiscard]] auto origin() const -> math::Vec2 { return left_top(pos_, ratio_x_, ratio_y_, clip); }
+  [[nodiscard]] auto origin(bool subpixel = false) const -> math::Vec2 {
+    return left_top(pos_, ratio_x_, ratio_y_, clip, subpixel);
+  }
 
-  [[nodiscard]] auto matrix() const -> math::Mat4;
+  [[nodiscard]] auto matrix(bool subpixel = false) const -> math::Mat4;
 };
 
 struct Transform3D {
@@ -939,11 +948,14 @@ struct Primitive2DBuffer: PrimitiveBuffer<TransformedVertex> {
     VertexStorage<TransformedVertex>&  scratch,
     Transform3D const&                 transform,
     math::Mat4 const*                  camera,
-    bool                               apply_local = true
+    bool                               apply_local = true,
+    bool                               subpixel = false
   ) -> std::span<TransformedVertex const>;
 
-  auto expand(Transform3D const& transform, math::Mat4 const* camera = nullptr) -> std::span<TransformedVertex const> {
-    return expand(vertices(), transformed, transform, camera);
+  auto expand(
+    Transform3D const& transform, math::Mat4 const* camera = nullptr, bool subpixel = false
+  ) -> std::span<TransformedVertex const> {
+    return expand(vertices(), transformed, transform, camera, true, subpixel);
   }
 };
 
@@ -951,7 +963,7 @@ struct SpriteList2DBuffer: Primitive2DBuffer {
   Rect        source{}, destination{};
   PackedColor color{0xffffffffu};
   bool        closed{};
-  void        add_vertex(Extent size, Transform3D const& transform = {});
+  void        add_vertex(Extent size, Transform3D const& transform = {}, bool subpixel = false);
   void        close_vertex(Transform3D& transform);
 
   void close_vertex() { closed = true; }
@@ -961,8 +973,10 @@ struct SpriteList2DBuffer: Primitive2DBuffer {
     closed = false;
   }
 
-  auto expanded_list(Transform3D const& transform, math::Mat4 const* camera) -> std::span<TransformedVertex const> {
-    return Primitive2DBuffer::expand(vertices(), transformed, transform, camera, closed);
+  auto expanded_list(
+    Transform3D const& transform, math::Mat4 const* camera, bool subpixel = false
+  ) -> std::span<TransformedVertex const> {
+    return Primitive2DBuffer::expand(vertices(), transformed, transform, camera, closed, subpixel);
   }
 };
 
@@ -1229,7 +1243,7 @@ struct GlyphSprite {
 };
 
 struct TextPlacement {
-  int                  x{}, y{};
+  float                x{}, y{};
   math::Vec3           angle{}, scale{1, 1, 1};
   math::Vec2           center{};
   session::PackedColor color{0xffffffffu};

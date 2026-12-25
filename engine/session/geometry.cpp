@@ -113,11 +113,12 @@ void Camera2D::reset(Extent size, std::optional<Vec2> focus) {
   clip                = {0, 0, size.width, size.height};
 }
 
-auto Camera2D::left_top(Vec2 focus, double ratio_x, double ratio_y, Viewport clip) -> Vec2 {
-  auto axis = [](float point, std::array<int, 2> bounds, double ratio) {
+auto Camera2D::left_top(Vec2 focus, double ratio_x, double ratio_y, Viewport clip, bool subpixel) -> Vec2 {
+  auto axis = [subpixel](float point, std::array<int, 2> bounds, double ratio) {
     auto [start, extent] = bounds;
     auto const center    = static_cast<double>(start) + half(extent);
-    auto const delta     = std::trunc(static_cast<double>(point - static_cast<float>(center)));
+    auto const delta     = subpixel ? static_cast<double>(point - static_cast<float>(center))
+                                    : std::trunc(static_cast<double>(point - static_cast<float>(center)));
     if (!std::isfinite(delta) || !std::isfinite(ratio)) return 0.f;
     auto result = static_cast<float>(center - delta * ratio);
     return static_cast<float>(result - (half(extent)) * ratio);
@@ -125,8 +126,8 @@ auto Camera2D::left_top(Vec2 focus, double ratio_x, double ratio_y, Viewport cli
   return {axis(focus.x, {clip.X, clip.Width}, ratio_x), axis(focus.y, {clip.Y, clip.Height}, ratio_y)};
 }
 
-auto Camera2D::matrix() const -> Mat4 {
-  auto p     = origin();
+auto Camera2D::matrix(bool subpixel) const -> Mat4 {
+  auto p     = origin(subpixel);
   auto scale = math::scale(static_cast<float>(ratio_x_), static_cast<float>(ratio_y_), 1);
   auto angle = math::identity();
   if (angle_z_ != 0) {
@@ -239,7 +240,8 @@ auto Primitive2DBuffer::expand(
   VertexStorage<TransformedVertex>&  scratch,
   Transform3D const&                 transform,
   Mat4 const*                        camera,
-  bool                               apply_local
+  bool                               apply_local,
+  bool                               subpixel
 ) -> std::span<TransformedVertex const> {
   if (!camera && !transform.changed()) return input;
   auto mat = apply_local ? transform.local() : math::identity();
@@ -247,15 +249,21 @@ auto Primitive2DBuffer::expand(
   auto dest = scratch.resize(input.size());
   for (std::size_t i = 0; i < input.size(); ++i) {
     auto& v = dest[i] = input[i];
-    auto  p           = project_point({v.position.x, v.position.y, v.position.z}, mat);
+    auto  p = project_point(
+      {v.position.x + (subpixel ? .5f : 0.f), v.position.y + (subpixel ? .5f : 0.f), v.position.z}, mat
+    );
     v.position.x      = p.x;
     v.position.y      = p.y;
     v.position.z      = p.z;
+    if (subpixel) {
+      v.position.x -= .5f;
+      v.position.y -= .5f;
+    }
   }
   return dest;
 }
 
-void SpriteList2DBuffer::add_vertex(Extent size, Transform3D const& transform) {
+void SpriteList2DBuffer::add_vertex(Extent size, Transform3D const& transform, bool subpixel) {
   if (closed || size.width <= 0 || size.height <= 0 || count > std::numeric_limits<int>::max() - 6u) return;
   for (auto coordinate: {destination.left, destination.right, destination.top, destination.bottom}) {
     if (!(coordinate >= std::numeric_limits<int>::min() && coordinate <= std::numeric_limits<int>::max())) return;
@@ -264,14 +272,20 @@ void SpriteList2DBuffer::add_vertex(Extent size, Transform3D const& transform) {
   std::array<TransformedVertex, 4> corners;
   for (unsigned i = 0; i < 4; ++i) {
     bool  right = (i & 1u) != 0, bottom = (i & 2u) != 0;
-    auto  x    = static_cast<float>(static_cast<int>(right ? destination.right : destination.left)) - .5f;
-    auto  y    = static_cast<float>(static_cast<int>(bottom ? destination.bottom : destination.top)) - .5f;
+    auto const coordinate_x = right ? destination.right : destination.left;
+    auto const coordinate_y = bottom ? destination.bottom : destination.top;
+    auto  x = subpixel ? static_cast<float>(coordinate_x)
+                       : static_cast<float>(static_cast<int>(coordinate_x)) - .5f;
+    auto  y = subpixel ? static_cast<float>(coordinate_y)
+                       : static_cast<float>(static_cast<int>(coordinate_y)) - .5f;
     float u    = static_cast<float>(right ? source.right : source.left) / static_cast<float>(size.width);
     float v    = static_cast<float>(bottom ? source.bottom : source.top) / static_cast<float>(size.height);
-    corners[i] = {
-      mul(Vec4{x, y, 1, 1},
-      mat), color, {u, v}
-    };
+    auto p = mul(Vec4{x, y, 1, 1}, mat);
+    if (subpixel) {
+      p.x -= .5f;
+      p.y -= .5f;
+    }
+    corners[i] = {p, color, {u, v}};
   }
   auto start = count;
   auto out   = resize(count + 6);

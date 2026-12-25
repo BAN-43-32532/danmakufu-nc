@@ -199,7 +199,8 @@ auto RenderHost::world(session::Transform3D const& transform, bool screen) const
 auto
 RenderHost::expand(session::SpriteList2DBuffer& buffer, session::Transform3D const& transform, ObjectDraw draw) const
   -> session::VertexStream {
-  auto data = draw.list ? buffer.expanded_list(transform, camera) : buffer.expand(transform, camera);
+  auto data = draw.list ? buffer.expanded_list(transform, camera, graphics.subpixel_rendering())
+                        : buffer.expand(transform, camera, graphics.subpixel_rendering());
   return buffer.stream(draw.primitive, data, draw.sprite, linear);
 }
 }  // namespace engine::runtime

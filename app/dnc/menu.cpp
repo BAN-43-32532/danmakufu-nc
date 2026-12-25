@@ -92,7 +92,7 @@ void draw(Application& app, std::string const& text, Label pos, int selected = -
   auto lines  = app.layout(text, o);
   auto submit = [&](unsigned blend, unsigned tint) {
     app.graphics.set_blend(blend);
-    lines.batch.draw({app.graphics}, {.x = pos.x, .y = pos.y, .color = tint}, [&](auto v, auto* tex) {
+    lines.batch.draw({app.graphics}, {.x = static_cast<float>(pos.x), .y = static_cast<float>(pos.y), .color = tint}, [&](auto v, auto* tex) {
       app.api.draw(v, tex, {});
     });
   };
