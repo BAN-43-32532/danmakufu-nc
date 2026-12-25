@@ -214,7 +214,7 @@ auto View::graphics() -> Action {
   for (auto const& item: backends) {
     if (!item.available) continue;
     for (std::size_t i = 0; i < names.size(); ++i) {
-      if (!std::ranges::equal(item.name, ids[i])) continue;
+      if (item.name != ids[i]) continue;
       enabled[i] = true;
       devices[i] = &item;
     }

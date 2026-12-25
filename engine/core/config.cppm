@@ -15,9 +15,9 @@ using presentation::known_gpu;
 [[nodiscard]] inline auto defaults() -> Options { return presentation::default_options(); }
 
 struct Choice {
-  std::wstring name;
-  bool         available{};
-  bool         high_performance{}, integrated{};
+  std::string name;
+  bool        available{};
+  bool        high_performance{}, integrated{};
 };
 
 [[nodiscard]] auto choices(bool inspect_gpus = false) -> std::vector<Choice>;
@@ -103,4 +103,13 @@ class Configuration {
 
   [[nodiscard]] int get_screen_height() const { return screen_height_; }
 };
+}  // namespace engine::config
+
+namespace engine::config {
+struct FileTime {
+  bool                         exists{};
+  std::optional<std::uint64_t> modified;
+};
+
+[[nodiscard]] auto query_mtime(std::string_view path) -> FileTime;
 }  // namespace engine::config

@@ -1,6 +1,3 @@
-module;
-#include <version>
-#include <windows.h>
 module dnc.engine.core.config;
 import std;
 import dnc.engine.core.directory;
@@ -19,12 +16,14 @@ using Backends = graphics::BackendList<graphics::D3d12Backend, graphics::D3d11Ba
 bool enabled(std::string_view value) { return text::parse_bool_flag(value).value_or(false); }
 
 [[nodiscard]] auto choices(bool inspect_gpus) -> std::vector<Choice> {
-  using namespace std::string_literals;
-  std::vector<Choice> list{
-    {L"auto"s, true}
-  };
+  std::vector<Choice> list{Choice{.name = "auto", .available = true}};
   for (auto const& item: Backends::enumerate({}, inspect_gpus)) {
-    list.emplace_back(std::wstring(std::from_range, item.name), item.available, item.high_performance, item.integrated);
+    list.push_back({
+      .name             = std::string{item.name},
+      .available        = item.available,
+      .high_performance = item.high_performance,
+      .integrated       = item.integrated
+    });
     list.front().high_performance |= item.high_performance;
     list.front().integrated       |= item.integrated;
   }
@@ -110,20 +109,6 @@ using KeyBlock = std::array<int, 1 + 4 * input::defaults.size()>;
       return false;
   }
   return true;
-}
-
-struct FileTime {
-  bool                         exists{};
-  std::optional<std::uint64_t> modified;
-};
-
-auto query_mtime(std::string_view path) -> FileTime {
-  WIN32_FILE_ATTRIBUTE_DATA data{};
-  auto const                physical = io::extended_path(io::native_path(path));
-  if (!GetFileAttributesExW(physical.c_str(), GetFileExInfoStandard, &data))
-    return {GetLastError() != ERROR_FILE_NOT_FOUND, {}};
-  auto const time = data.ftLastWriteTime;
-  return {true, (std::uint64_t(time.dwHighDateTime) << 32U) | time.dwLowDateTime};
 }
 
 bool apply_native_fields(RecordBuffer const& record, Configuration& cfg, auto& keys) {

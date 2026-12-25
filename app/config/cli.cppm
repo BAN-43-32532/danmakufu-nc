@@ -1,7 +1,6 @@
 export module dnc.config.cli;
 import std;
 import dnc.engine.core.type;
-import dnc.engine.asset.unicode;
 import dnc.config.cache;
 import dnc.engine.platform.process;
 import dnc.engine.core.config;
@@ -35,8 +34,7 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens,
     }
     if (token == "--list-backends") {
       for (auto const& choice: engine::config::choices()) {
-        auto name = engine::text::to_utf8(choice.name);
-        if (!name || !emit(*name + (choice.available ? "=1\n" : "=0\n"))) return 1;
+        if (!emit(choice.name + (choice.available ? "=1\n" : "=0\n"))) return 1;
       }
       return 0;
     }
@@ -94,7 +92,7 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens,
     if (key == "disable-ime") key = "disable_ime";
     if (!options.contains(key) || !engine::config::valid(key, setting)) return 2;
     if (key == "backend" && !std::ranges::any_of(engine::config::choices(), [&](auto const& choice) {
-      return choice.available && std::ranges::equal(choice.name, setting);
+      return choice.available && choice.name == setting;
     }))
       return 2;
     if (key == "window_size" && !setting.empty()) {

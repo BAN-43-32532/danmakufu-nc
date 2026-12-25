@@ -457,12 +457,12 @@ auto main(int argc, char** argv) -> int {
   std::println("config::choices(true) {:.3f} ms", elapsed.count());
   using namespace graphics;
   auto const inspected = BackendList<D3d12Backend, D3d11Backend, VulkanBackend>::enumerate({}, true);
-  check(real.size() == inspected.size() + 1);
+  check(real.size() == inspected.size() + 1 && real.front().name == "auto");
   auto verify = [&]<class Backend>(std::size_t i) {
     auto const& caps   = inspected[i];
     auto const& choice = real[i + 1];
     check(
-      caps.name == Backend::backend_name
+      caps.name == Backend::backend_name && choice.name == caps.name
       && caps.available == choice.available
       && caps.high_performance == choice.high_performance
       && caps.integrated == choice.integrated
@@ -489,10 +489,10 @@ auto main(int argc, char** argv) -> int {
   imgui::Stats  stats;
   desktop::View view{};
   view.backends = {
-    {L"auto", true, true, true},
-    {L"d3d12", false},
-    {L"d3d11", true},
-    {L"vulkan", true}
+    {.name = "auto", .available = true, .high_performance = true, .integrated = true},
+    {.name = "d3d12", .available = false},
+    {.name = "d3d11", .available = true},
+    {.name = "vulkan", .available = true}
   };
   for (float dpi: {1.f, 1.25f, 1.5f}) {
     int  w = static_cast<int>(920 * dpi), h = static_cast<int>(688 * dpi);
@@ -609,7 +609,7 @@ auto main(int argc, char** argv) -> int {
       for (auto const& item: real)
         std::println(
           "{}: high_performance={} integrated={}",
-          text::to_utf8(item.name).value_or(""),
+          item.name,
           item.high_performance,
           item.integrated
         );
@@ -618,7 +618,7 @@ auto main(int argc, char** argv) -> int {
       backend          = "auto";
       auto menu =
         [&](std::string_view name, bool high, bool integrated, std::string_view saved, std::string_view preview) {
-        view.backends.front() = {L"auto", true, high, integrated};
+        view.backends.front() = {.name = "auto", .available = true, .high_performance = high, .integrated = integrated};
         preference            = saved;
         check(draw() == none && draw() == none && preference == saved);
         check(view.gpu_preview == preview);
@@ -680,7 +680,7 @@ auto main(int argc, char** argv) -> int {
       check(draw() == none && backend == "d3d12" && view.backend_preview == "D3D12（不可用，回退为自动）");
       view.backends[2].available = view.backends[3].available = true;
       backend = preference  = "auto";
-      view.backends.front() = {L"auto", true, true, true};
+      view.backends.front() = {.name = "auto", .available = true, .high_performance = true, .integrated = true};
     }
     footer_geometry(host, view, dpi);
     check(bool(gpu.destroy_render_target(*target)));
