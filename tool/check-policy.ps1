@@ -25,8 +25,8 @@ engine/script/native.cppm|std::memcpy(&bits, bytes + (n - 1) * sizeof(bits), siz
 engine/script/value.cpp|if (address > payload) std::abort();
 engine/session/render_session.cpp|std::memmove(data.data() + 4uz * y * w, data.data() + 4uz * ((r.top + y) * stride + r.left), 4uz * w);
 engine/simd/simd.cppm|std::memcpy(tmp.data(), a.data() + i, count * sizeof(double));
-engine/simd/simd.cppm|std::memcpy(lanes, src, sizeof lanes);
-engine/simd/simd.cppm|std::memcpy(dst, lanes, sizeof lanes);
+engine/simd/simd.cppm|std::memcpy(lanes.data(), src, sizeof lanes);
+engine/simd/simd.cppm|std::memcpy(dst, lanes.data(), sizeof lanes);
 engine/stg/replay.cpp|std::memcpy(&value, rest.data(), sizeof(value));
 engine/stg/replay.cpp|std::memcpy(&value, data->data(), sizeof(T));
 engine/stg/replay.cpp|if (!data->empty()) std::memcpy(value.data(), data->data(), data->size());
@@ -38,6 +38,8 @@ $forbidden = '\b(?:offsetof|assert)\s*\(|#\s*include\s*[<"](?:c?assert(?:\.h)?|(
 $headers = 'assert|complex|ctype|errno|fenv|float|inttypes|iso646|limits|locale|math|setjmp|signal|stdalign|stdarg|stdatomic|stdbit|stdbool|stdckdint|stddef|stdint|stdio|stdlib|stdnoreturn|string|tgmath|threads|time|uchar|wchar|wctype'
 $cHeader = "^(?:c(?:$headers)|(?:$headers)\.h)$"
 $include = [regex]'(?m)^[ \t]*#[ \t]*include(?:_next)?\b[ \t]*(?<arg>[^\r\n]*)'
+# Ignore comments and shader literals. Check declarations, including symbolic extents and array references.
+$arrayDeclaration = [regex]'(?m)(?:^|[;{}(,])\s*(?!(?:return|co_return|throw|delete|case|else|if|while|for|switch)\b)(?:alignas\([^)]*\)\s*)?(?:[A-Za-z_]\w*(?:::\w+)*(?:<[^;{}()\r\n]*?>)?\s+)+(?:\(\s*[*&]\s*)?(?!(?:const|volatile)\b)\w+\)?\s*\[(?!\[)[^\]\r\n;]*\]\s*(?=[{=;,\[)])'
 foreach ($tree in 'app','engine') {
     $sources = @(Get-ChildItem -LiteralPath (Join-Path $Root $tree) -Recurse -File -Force |
         Where-Object { $_.Extension -in '.c','.cc','.cpp','.cxx','.cppm','.ccm','.cxxm','.ixx','.h','.hh','.hpp','.hxx','.inl','.ipp','.tpp','.inc','.rc','.in' })
@@ -50,6 +52,13 @@ foreach ($tree in 'app','engine') {
 
         # Normalize continued directives and comments before checking include paths.
         $directives = ($code -replace '\\\r?\n','') -replace '(?s)/\*.*?\*/',' '
+        $source = $directives -creplace '(?s)R"(\w*)\(.*?\)\1"|//[^\r\n]*|"(?:\\.|[^"\\\r\n])*"',' '
+        if ($source -cmatch '(?m)(?:^|[;{}])\s*(?!(?:return|throw|delete|case|else)\b)(?:[A-Za-z_]\w*(?:::\w+)*\s+)*[A-Za-z_]\w*(?:::\w+)*\s*(?:\*\s*(?:(?:const|volatile)\s+)*)+\w+\s*\[[^\]\r\n;]*\]\s*(?=[{=;,\[])') {
+            throw "$path C-style pointer array declaration $($Matches[0])"
+        }
+        if ($arrayDeclaration.IsMatch($source)) {
+            throw "$path C-style array declaration $($arrayDeclaration.Match($source).Value)"
+        }
         if ($directives -match '(?m)^[ \t]*(?:export\s+)?import\s*[<"]') {
             throw "$path header unit import outside vendor wrapper"
         }
@@ -79,6 +88,6 @@ $wrapper = [IO.File]::ReadAllText((Join-Path $Root 'third_party/wrapper/sdl_main
 if ($wrapper -cnotmatch '\A#define SDL_MAIN_USE_CALLBACKS 1\r?\n#include <SDL3/SDL_main\.h>\s*\z') {
     throw "Unexpected SDL callback wrapper"
 }
-Write-Host "Business headers=0, interface includes=0, SDL_main.h=0, SDL elsewhere=0"
+Write-Host "Business headers=0, interface includes=0, SDL_main.h=0, C arrays=0, SDL elsewhere=0"
 if ($legacy.Count) { throw "Remove obsolete C allowances: $legacy" }
 Write-Host "Static policy: 0 violations, $count exact legacy engine calls"

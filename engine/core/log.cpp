@@ -90,7 +90,7 @@ void append_clock(std::string& line, std::tm const& local, std::chrono::millisec
   append_field(line, millis.count(), "", 3);
 }
 
-constexpr std::string_view labels[]{"DEBUG", "INFO", "WARN", "ERROR"};
+constexpr auto labels = std::to_array<std::string_view>({"DEBUG", "INFO", "WARN", "ERROR"});
 
 // A sink can forward to another log synchronously. Check the full chain
 // before entering a log or waiting for its own asynchronous worker.
