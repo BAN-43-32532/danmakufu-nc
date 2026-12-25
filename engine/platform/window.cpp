@@ -21,7 +21,7 @@ struct SingleInstance::Impl {
     std::uint64_t hwnd{};
   };
   static_assert(std::is_standard_layout_v<SharedWindow>);
-  static_assert(sizeof(SharedWindow) == 16 && offsetof(SharedWindow, hwnd) == 8);
+  static_assert(sizeof(SharedWindow) == 16 && alignof(SharedWindow) == 8);
 
   HANDLE mutex{};
   HANDLE mapping{};

@@ -355,7 +355,7 @@ struct Application {
     auto& ui = session.emplace(config, window.get());
     // Count the hidden first frame towards the same two-frame layout budget.
     if (!ui.initialize() || ui.iterate() != SDL_APP_CONTINUE || !SDL_ShowWindow(window.get())) return false;
-    if (instance.locked()) instance.publish_window(window.get());
+    if (instance.locked()) instance.publish_window(ui.handle);
     return true;
   }
 };
