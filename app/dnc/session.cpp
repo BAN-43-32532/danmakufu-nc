@@ -27,6 +27,7 @@ void apply_window_theme(auto& core, std::string_view preference) {
 struct Session {
   std::string                                   theme_preference;
   engine::update::Check                         updates;
+  bool                                           allow_multiple{};
   telemetry::Order                              order;
   telemetry::Profile                            profile;
   engine::session::EngineCore                   core;
@@ -79,7 +80,7 @@ auto configure(Configuration& config) -> engine::platform::WindowConfig {
 std::unique_ptr<Session> active_session;
 
 auto initialize(void** state, std::span<std::string_view const> args) -> SDL_AppResult {
-  bool profile = false, sampling = false;
+  bool profile = false, sampling = false, allow_multiple = false;
   int  pulse      = 0;
   auto jit        = engine::script::Jit::async;
   bool disk_cache = true;
@@ -116,7 +117,8 @@ auto initialize(void** state, std::span<std::string_view const> args) -> SDL_App
   };
   for (std::size_t i = 1; i < args.size(); ++i) {
     std::string_view arg = args[i];
-    if (arg == "--headless") headless = true;
+    if (arg == "--allow-multiple") allow_multiple = true;
+    else if (arg == "--headless") headless = true;
     else if (arg == "--no-script-cache") disk_cache = false;
     else if (arg == "--jit=off") jit = engine::script::Jit::off;
     else if (arg == "--jit=sync") jit = engine::script::Jit::sync;
@@ -369,10 +371,20 @@ auto initialize(void** state, std::span<std::string_view const> args) -> SDL_App
     journal.report(L"Application initialization failed");
     return SDL_APP_FAILURE;
   }
+  auto const directory = engine::text::to_utf8(root);
+  if (!directory) return SDL_APP_FAILURE;
+  app->instance_directory = *directory;
+  if (window && !headless && !allow_multiple && !app->instance.acquire("dnc", app->instance_directory)) {
+    [[maybe_unused]] auto activated = app->instance.activate_existing();
+    active_session.reset();
+    *state = nullptr;
+    return SDL_APP_SUCCESS;
+  }
   if (window && !session->core.window.show()) {
     journal.report(L"Cannot show the game window");
     return SDL_APP_FAILURE;
   }
+  if (window && app->instance.locked()) app->instance.publish_window(window);
   if (window)
     session->updates.begin(args, config->graphics, [config] {
       return config->save_config_file(true);
@@ -518,7 +530,18 @@ auto executor::iterate(void* state) -> SDL_AppResult {
         return pause;
       };
       if (pause_for_blur()) return SDL_APP_CONTINUE;
-      if (host.updates.poll(app->main_window, app->initial_screen)) return SDL_APP_SUCCESS;
+      if (host.updates.poll(
+            app->main_window,
+            app->initial_screen,
+            {.context = app,
+             .before_restart = [](void* context) { static_cast<Application*>(context)->instance.release(); },
+             .after_restart_failure = [](void* context) {
+               auto& application = *static_cast<Application*>(context);
+               if (application.instance.acquire("dnc", application.instance_directory))
+                 application.instance.publish_window(application.main_window);
+             }}
+          ))
+        return SDL_APP_SUCCESS;
       SDL_AppResult result = SDL_APP_CONTINUE;
       SDL_Event     event{};
       auto*         meter   = app->sampling ? telemetry::Profile::get() : nullptr;

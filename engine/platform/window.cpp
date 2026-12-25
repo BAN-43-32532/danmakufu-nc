@@ -13,6 +13,143 @@ import dnc.engine.session.presentation;
 import dnc.vendor.sdl;
 
 namespace engine::platform {
+struct SingleInstance::Impl {
+  std::wstring mapping_name;
+#ifdef _WIN32
+  struct SharedWindow {
+    std::uint32_t pid{};
+    std::uint64_t hwnd{};
+  };
+  static_assert(std::is_standard_layout_v<SharedWindow>);
+  static_assert(sizeof(SharedWindow) == 16);
+  static_assert(offsetof(SharedWindow, pid) == 0);
+  static_assert(offsetof(SharedWindow, hwnd) == 8);
+
+  HANDLE mutex{};
+  HANDLE mapping{};
+  SharedWindow* shared{};
+  bool owns_mutex{};
+#endif
+};
+
+SingleInstance::SingleInstance(): impl_(std::make_unique<Impl>()) {}
+SingleInstance::SingleInstance(SingleInstance&&) noexcept = default;
+auto SingleInstance::operator=(SingleInstance&& other) noexcept -> SingleInstance& {
+  if (this == &other) return *this;
+  release();
+  impl_ = std::move(other.impl_);
+  return *this;
+}
+SingleInstance::~SingleInstance() { release(); }
+
+auto SingleInstance::acquire(std::string_view app_id, std::string_view directory_utf8) -> bool {
+  release();
+  if (app_id.empty() || directory_utf8.empty()) return false;
+#ifdef _WIN32
+  std::string normalized;
+  normalized.reserve(directory_utf8.size());
+  for (auto ch: directory_utf8) {
+    if (ch == '\\') ch = '/';
+    if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch + ('a' - 'A'));
+    normalized.push_back(ch);
+  }
+  while (normalized.size() > 1 && normalized.back() == '/') normalized.pop_back();
+  std::uint64_t hash = 14695981039346656037ULL;
+  for (unsigned char ch: normalized) hash = (hash ^ ch) * 1099511628211ULL;
+  auto const suffix = std::format("{}.{}", app_id, hash);
+  auto const suffix_w = std::wstring(suffix.begin(), suffix.end());
+  auto const mutex_name = std::format(L"Local\\dnc.single-instance.{}", suffix_w);
+  impl_->mapping_name = std::format(L"Local\\dnc.single-instance-window.{}", suffix_w);
+  impl_->mutex = CreateMutexW(nullptr, TRUE, mutex_name.c_str());
+  if (!impl_->mutex) return false;
+  if (GetLastError() == ERROR_ALREADY_EXISTS) {
+    CloseHandle(std::exchange(impl_->mutex, nullptr));
+    return false;
+  }
+  impl_->owns_mutex = true;
+  impl_->mapping = CreateFileMappingW(
+    INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(Impl::SharedWindow), impl_->mapping_name.c_str()
+  );
+  if (!impl_->mapping) {
+    release();
+    return false;
+  }
+  impl_->shared = static_cast<Impl::SharedWindow*>(MapViewOfFile(impl_->mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Impl::SharedWindow)));
+  if (!impl_->shared) {
+    release();
+    return false;
+  }
+  *impl_->shared = {};
+  return true;
+#else
+  return true;
+#endif
+}
+
+auto SingleInstance::publish_window(void* native_hwnd) noexcept -> void {
+#ifdef _WIN32
+  if (locked() && impl_->shared && native_hwnd) {
+    impl_->shared->pid = GetCurrentProcessId();
+    impl_->shared->hwnd = reinterpret_cast<std::uintptr_t>(native_hwnd);
+  }
+#else
+  (void)native_hwnd;
+#endif
+}
+
+auto SingleInstance::activate_existing() const noexcept -> bool {
+#ifdef _WIN32
+  if (!impl_ || impl_->owns_mutex) return false;
+  std::uint32_t pid{};
+  HWND hwnd{};
+  for (int attempt{}; attempt < 50; ++attempt) {
+    auto mapping = OpenFileMappingW(FILE_MAP_READ, FALSE, impl_->mapping_name.c_str());
+    if (mapping) {
+      auto shared = static_cast<Impl::SharedWindow const*>(
+        MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(Impl::SharedWindow))
+      );
+      if (shared) {
+        pid = shared->pid;
+        hwnd = reinterpret_cast<HWND>(static_cast<std::uintptr_t>(shared->hwnd));
+        UnmapViewOfFile(shared);
+      }
+      CloseHandle(mapping);
+      if (pid && hwnd) break;
+    }
+    Sleep(20);
+  }
+  if (!pid || !hwnd || !IsWindow(hwnd)) return false;
+  AllowSetForegroundWindow(pid);
+  if (IsIconic(hwnd)) ShowWindowAsync(hwnd, SW_RESTORE);
+  return SetForegroundWindow(hwnd) != 0;
+#else
+  return false;
+#endif
+}
+
+auto SingleInstance::release() noexcept -> void {
+#ifdef _WIN32
+  if (!impl_) return;
+  if (impl_->shared) {
+    if (impl_->shared->pid == GetCurrentProcessId()) *impl_->shared = {};
+    UnmapViewOfFile(std::exchange(impl_->shared, nullptr));
+  }
+  if (impl_->mapping) CloseHandle(std::exchange(impl_->mapping, nullptr));
+  if (impl_->mutex) {
+    if (std::exchange(impl_->owns_mutex, false)) ReleaseMutex(impl_->mutex);
+    CloseHandle(std::exchange(impl_->mutex, nullptr));
+  }
+#endif
+}
+
+auto SingleInstance::locked() const noexcept -> bool {
+#ifdef _WIN32
+  return impl_ && impl_->owns_mutex && impl_->mutex;
+#else
+  return impl_ != nullptr;
+#endif
+}
+
 auto normalize_arguments(int argc, char const* const* argv) -> std::vector<std::string_view> {
   if (argc <= 0 || !argv) return {};
   std::vector<std::string_view> arguments;

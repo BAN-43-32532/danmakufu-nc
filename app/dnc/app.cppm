@@ -5,6 +5,7 @@ import dnc.vendor.sdl;
 import dnc.engine.stg.game;
 import std;
 import dnc.engine.session;
+import dnc.engine.platform;
 import dnc.engine.core.config;
 import dnc.engine.asset.unicode;
 import dnc.engine.core.runtime;
@@ -61,6 +62,8 @@ export struct Application {
   unsigned                                                            task_count() const;
   engine::session::EngineCore&                                        core;
   Configuration&                                                      config;
+  engine::platform::SingleInstance                                    instance;
+  std::string                                                         instance_directory;
   rt::VfsHost                                                         files{PathProperty::get_module_directory()};
   rt::FrameControl                                                    timing;
   rt::SlowObservers<std::weak_ptr<game::PseudoSlowInformation>>       clocks;

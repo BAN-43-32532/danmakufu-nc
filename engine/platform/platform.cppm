@@ -9,6 +9,26 @@ export namespace engine::platform {
 [[nodiscard]] auto high_contrast() noexcept -> bool;
 void               title_bar(void* owner, bool dark) noexcept;
 
+class SingleInstance {
+ public:
+  SingleInstance();
+  SingleInstance(SingleInstance&&) noexcept;
+  auto operator=(SingleInstance&&) noexcept -> SingleInstance&;
+  ~SingleInstance();
+  SingleInstance(SingleInstance const&) = delete;
+  auto operator=(SingleInstance const&) -> SingleInstance& = delete;
+
+  [[nodiscard]] auto acquire(std::string_view app_id, std::string_view directory_utf8) -> bool;
+  auto               publish_window(void* native_hwnd) noexcept -> void;
+  [[nodiscard]] auto activate_existing() const noexcept -> bool;
+  auto               release() noexcept -> void;
+  [[nodiscard]] auto locked() const noexcept -> bool;
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
 enum class DialogAction : std::uint8_t { closed, suppressed };
 
 struct ErrorDialogSpec {

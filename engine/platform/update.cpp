@@ -1074,12 +1074,19 @@ auto show_download_dialog(void* owner, Manifest const& release, int language,
 }
 
 namespace {
-bool run_update(HWND owner, Path const& root, Manifest const& release, int language, bool keep) {
+bool run_update(HWND owner, Path const& root, Manifest const& release, int language, bool keep, RestartHooks hooks) {
   Stage stage(root);
   if (!stage.folder.empty()) {
     if (!show_download_dialog(owner, release, language, [&](Progress& p) { return download(stage.folder, release, p); }))
       return false;
-    if (install(root, stage.folder, keep, [&] { return restart(root); })) return true;
+    bool restart_attempted{};
+    auto launch = [&] {
+      restart_attempted = true;
+      if (hooks.before_restart) hooks.before_restart(hooks.context);
+      return restart(root);
+    };
+    if (install(root, stage.folder, keep, launch)) return true;
+    if (restart_attempted && hooks.after_restart_failure) hooks.after_restart_failure(hooks.context);
   }
   show_error_dialog(owner, language);
   return false;
@@ -1128,7 +1135,7 @@ auto Check::start(Options& options, Save save) -> void {
   state_->worker = std::jthread([state = state_.get()](std::stop_token const& stop) { state->run(stop); });
 }
 
-bool Check::poll(void* parent, bool initial) {
+bool Check::poll(void* parent, bool initial, RestartHooks hooks) {
   if (!state_ || !state_->ready.load()) return false;
   state_->ready.store(false);
   auto& s = *state_;
@@ -1146,6 +1153,6 @@ bool Check::poll(void* parent, bool initial) {
     prompt_manual(parent, release, language);
     return false;
   }
-  return run_update(owner, s.root, release, language, choice.keep);
+  return run_update(owner, s.root, release, language, choice.keep, hooks);
 }
 }  // namespace engine::update

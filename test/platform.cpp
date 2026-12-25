@@ -552,6 +552,26 @@ auto main(int argc, char** argv) -> int {
   auto normalized = engine::platform::normalize_arguments(static_cast<int>(raw_arguments.size()), raw_arguments.data());
   check(normalized.size() == 4 && normalized[0] == "dnc.exe" && normalized[1].empty());
   check(normalized[2] == "--headless" && normalized[3] == "stage.dnh");
+  auto directory = std::format("{}\\single-instance", std::filesystem::current_path().string());
+  auto variant = directory;
+  std::ranges::replace(variant, '\\', '/');
+  for (auto& ch: variant) if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - ('a' - 'A'));
+  SingleInstance first;
+  check(first.acquire("dnc_platform_test", directory) && first.locked());
+  SingleInstance same_directory;
+  check(!same_directory.acquire("dnc_platform_test", variant));
+  SingleInstance other_directory;
+  check(other_directory.acquire("dnc_platform_test", directory + "/other"));
+  SingleInstance other_app;
+  check(other_app.acquire("dnc_platform_test_other", directory));
+  SingleInstance moved(std::move(other_app));
+  check(moved.locked() && !other_app.locked());
+  moved.release();
+  SingleInstance after_release;
+  check(after_release.acquire("dnc_platform_test_other", directory));
+  first.release();
+  check(same_directory.acquire("dnc_platform_test", variant));
+  std::puts("SingleInstance directory normalization, isolation, move and release passed");
   ErrorDialogSpec spec{
     .heading  = "Load failed",
     .summary  = "Missing file",

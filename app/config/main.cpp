@@ -334,9 +334,11 @@ struct Session {
 };
 
 struct Application {
-  explicit Application(std::string root): config(std::move(root)) {}
+  explicit Application(std::string root): config(root), instance_directory(std::move(root)) {}
 
   engine::config::Configuration                             config;
+  std::string                                               instance_directory;
+  engine::platform::SingleInstance                          instance;
   std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window{nullptr, SDL_DestroyWindow};
   std::optional<Session>                                    session;
 
@@ -350,7 +352,9 @@ struct Application {
     SDL_SetWindowPosition(window.get(), sdl::windowpos_centered, sdl::windowpos_centered);
     auto& ui = session.emplace(config, window.get());
     // Count the hidden first frame towards the same two-frame layout budget.
-    return ui.initialize() && ui.iterate() == SDL_APP_CONTINUE && SDL_ShowWindow(window.get());
+    if (!ui.initialize() || ui.iterate() != SDL_APP_CONTINUE || !SDL_ShowWindow(window.get())) return false;
+    if (instance.locked()) instance.publish_window(window.get());
+    return true;
   }
 };
 
@@ -361,17 +365,29 @@ std::optional<Application> application;
 
 extern "C" SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
   auto arguments = engine::platform::normalize_arguments(argc, argv);
+  std::vector<std::string_view> filtered;
+  if (!arguments.empty()) filtered.push_back(arguments.front());
+  bool allow_multiple{};
+  for (auto argument: std::span<std::string_view const>{arguments}.subspan(std::min<std::size_t>(1, arguments.size()))) {
+    if (argument == "--allow-multiple") allow_multiple = true;
+    else filtered.push_back(argument);
+  }
   auto root = engine::vfs::module_path();
   root.resize(root.find_last_of("/\\") + 1);
   if (root.empty()) return SDL_APP_FAILURE;
   auto& app = desktop::application.emplace(std::move(root));
-  if (arguments.size() > 1) {
-    int code = desktop::cli(app.config, std::span<std::string_view const>{arguments}.subspan(1));
+  if (filtered.size() > 1) {
+    int code = desktop::cli(app.config, std::span<std::string_view const>{filtered}.subspan(1));
     if (code == 2) {
       desktop::application.reset();
       desktop::invalid_arguments();
     }
     return code ? SDL_APP_FAILURE : SDL_APP_SUCCESS;
+  }
+  if (!allow_multiple && !app.instance.acquire("dnc_config", app.instance_directory)) {
+    [[maybe_unused]] auto activated = app.instance.activate_existing();
+    desktop::application.reset();
+    return SDL_APP_SUCCESS;
   }
   if (!app.start()) return SDL_APP_FAILURE;
   *state = &*app.session;

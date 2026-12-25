@@ -109,6 +109,12 @@ struct Choice {
   bool automatic{true}, keep{true};
 };
 
+struct RestartHooks {
+  void* context{};
+  void (*before_restart)(void*){};
+  void (*after_restart_failure)(void*){};
+};
+
 auto prompt(void* owner, Manifest const& release, int language, bool keep = true) -> Choice;
 void prompt_manual(void* owner, Manifest const& release, int language);
 [[nodiscard]] auto manual_download_text(int language) noexcept -> std::string_view;
@@ -128,6 +134,6 @@ class Check {
     if (enabled(arguments, options.at("auto_update") == "1")) start(options, Save(std::move(save)));
   }
 
-  bool poll(void* owner, bool initial);
+  bool poll(void* owner, bool initial, RestartHooks hooks = {});
 };
 }  // namespace engine::update
