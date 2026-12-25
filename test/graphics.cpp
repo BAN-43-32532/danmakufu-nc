@@ -14,6 +14,7 @@ import dnc.engine.core.math;
 import dnc.engine.asset.image;
 import dnc.engine.graphics;
 import dnc.engine.session.presentation;
+import dnc.engine.session.render_session;
 import dnc.engine.platform;
 import dnc.engine.graphics.shader;
 import dnc.engine.asset.text;
@@ -957,6 +958,11 @@ auto transformed_edges(auto& r, PixelComparison& diff) -> void {
     std::array packed{
       SpriteInstance{0, 0, 56, 0, 0, 56, 56, 56, 0, 0, .875f, 1, 0xffffffff, sprite_mode::transformed_quad}
     };
+    draw.vertices = {draw.vertices[0], draw.vertices[1], draw.vertices[2], draw.vertices[5]};
+    draw.primitive = topology::triangle_strip;
+    check(vertex_bounds(draw) == std::array{0.f, 0.f, .875f, 1.f});
+    check(render(r, diff, quad).pixels == pixels.pixels);
+    draw.primitive = topology::triangles;
     draw.vertices.clear();
     draw.instances = packed;
     check(render(r, diff, quad).pixels == pixels.pixels);
@@ -1311,6 +1317,25 @@ auto sprite_sampling(auto& r, PixelComparison& log) -> void {
   constexpr std::array checker{dark, light, light, dark};
   auto                 texture = r.create_texture(2, 2, pixel_format::rgba8_unorm, std::as_bytes(std::span(checker)));
   check(texture.has_value());
+  // v0.1.1 used linear sprites with sharp_bilinear presentation at native scale.
+  for (unsigned scale: {2u, 3u}) {
+    auto side = 2 * scale;
+    auto target = r.create_render_target(side, side);
+    check(target.has_value());
+    RenderPass pass{*target};
+    auto& draw = pass.draws.emplace_back(rectangle(0, 0, float(side), float(side), 0xffffffff, *texture));
+    auto contrast = [&](sampler_mode mode) {
+      draw.sampler = mode;
+      auto pixels = render(r, log, pass);
+      return int(pixels.at(scale, 0)[0]) - int(pixels.at(scale - 1, 0)[0]);
+    };
+    auto defaults = engine::presentation::default_options();
+    auto baseline = contrast(sampler_mode::linear_wrap);
+    auto current = contrast(resolve_sprite_sampler(engine::presentation::make_sprite_filter(defaults), true));
+    std::println("{}x edge contrast linear={} default={}", scale, baseline, current);
+    check(current >= baseline && baseline > 0);
+    check(r.destroy_render_target(*target).has_value());
+  }
   for (unsigned side: {16u, 2u, 1u}) {
     auto target = r.create_render_target(side, side);
     check(target.has_value());
@@ -1743,8 +1768,52 @@ auto d3d11_query_failure_destruction() -> void {
   std::puts("D3D11 destroy_* under query failure released immediately passed");
 }
 
+template<render_backend Backend>
+auto script_target() -> void {
+  auto renderer = std::make_unique<Renderer<Backend>>();
+  check(renderer->initialize({.prefer_warp = true, .enable_debug_layer = true, .prewarm = false}).has_value());
+  auto& gpu = *renderer;
+  engine::presentation::Output owner;
+  owner.install(std::move(renderer));
+  engine::session::RenderSession session{{}};
+  session.bind(owner);
+  session.width = session.height = 8;
+  session.present.filter = present_filter::easu;
+  session.present.output_override = hdr_output::scrgb;
+  session.resize(16, 16);
+  std::shared_ptr<engine::session::GpuImage> image = std::make_unique<engine::session::GpuImage>();
+  image->target = true;
+  image->pixels.width = image->pixels.height = 8;
+  auto tex = session.resolve(image);
+  check(tex.generation && image->rt_format == pixel_format::rgba8_unorm);
+  auto& mask = session.frame.passes.emplace_back();
+  mask.target = image->rt;
+  for (int i = 0; i < 4; ++i)
+    mask.draws.push_back(rectangle(0, 0, 8, 8, 0xffffffff, {}, blend_mode::add_argb));
+  session.flush();
+  engine::image::Image raw;
+  check(!session.failed && session.readback(image->rt, raw, {}) && raw.rgba.size() == 256);
+  check(std::ranges::all_of(raw.rgba, [](auto channel) { return channel == 255; }));
+  for (auto mode: {hdr_output::sdr, hdr_output::scrgb}) {
+    session.present.output_override = mode;
+    session.resize(24, 24, true);
+    check(!session.failed && session.resolve(image) == tex);
+  }
+  auto& composite = session.frame.passes.emplace_back();
+  composite.target = session.canvas;
+  composite.draws.push_back(rectangle(0, 0, 8, 8, 0xffffffff, tex, blend_mode::alpha));
+  session.flush();
+  unsigned w{}, h{};
+  std::vector<float> pixels;
+  check(gpu.readback_rgba16f(session.canvas, w, h, pixels) && w == 8 && h == 8);
+  check(std::ranges::all_of(pixels, [](float v) { return v == 1.f; }));
+  check(gpu.wait_idle() && !gpu.telemetry().debug_error_count);
+  std::println("{} UNORM 4x overlap -> FP16 1.0, logical canvas 8x8", Backend::backend_name);
+}
+
 template<render_backend backend_type>
 auto warp(PixelComparison& comparison_log, bool integrated) -> void {
+  script_target<backend_type>();
   comparison_log.label = "targets";
   std::print("backend={}\n", backend_type::backend_name.data());
   Renderer<backend_type> r;
@@ -1972,7 +2041,7 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
   );
   check(
     info.pending_retirements == 0
-    && info.retired_resources == 36  // Includes the checker and its three sampling targets.
+    && info.retired_resources == 38  // Includes the checker, three sampling targets and two contrast targets.
     && !info.device_removed
     && info.debug_error_count == 0
     && info.frames_presented == 4

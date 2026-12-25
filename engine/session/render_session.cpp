@@ -152,9 +152,12 @@ auto RenderSession::resize(unsigned w, unsigned h, bool refresh) -> void {
   device.height = h;
   scale         = std::min(float(w) / float(width), float(h) / float(height));
   if (gfx::uses_logical_canvas(present.filter)) scale = 1;
+  present.canvas_scale = scale;
   canvas = checked(with_renderer([&](auto& gpu) {
-    canvas_format_ = gpu.telemetry().active_hdr == gfx::hdr_output::sdr ? gfx::pixel_format::rgba8_unorm
-                                                                        : gfx::pixel_format::rgba16_float;
+    auto const active_hdr = gpu.telemetry().active_hdr;
+    auto const output_hdr = device.native_window ? active_hdr : present.output_override.value_or(active_hdr);
+    canvas_format_ = output_hdr == gfx::hdr_output::sdr ? gfx::pixel_format::rgba8_unorm
+                                                         : gfx::pixel_format::rgba16_float;
     return gpu.create_render_target(
       {unsigned(std::lround(float(width) * scale)),
        unsigned(std::lround(float(height) * scale)),

@@ -1323,6 +1323,7 @@ struct D3d12Backend::Impl {
       if (!draw.skin.empty()) upload(cursor, draw.skin);
       else if (!reuse) upload(cursor, draw.stream());
       auto const type = draw.primitive == topology::triangles ? D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST
+                      : draw.primitive == topology::triangle_strip ? D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP
                       : draw.primitive == topology::points    ? D3D_PRIMITIVE_TOPOLOGY_POINTLIST
                                                               : D3D_PRIMITIVE_TOPOLOGY_LINELIST;
       set_topology(cursor, list, type);

@@ -163,7 +163,7 @@ consteval auto blend_spec(blend_mode mode) -> BlendSpec {
   using enum blend_factor;
   using enum blend_operation;
   // Straight RGB uses source coverage once. Alpha always uses scalar coverage factors.
-  constexpr BlendSpec specs[]{
+  constexpr auto specs = std::to_array<BlendSpec>({
     {           one,          zero,              add,            one,          zero,              add},
     {     src_alpha, inv_src_alpha,              add,            one, inv_src_alpha,              add},
     {           one,           one,              add,            one,           one,              add},
@@ -182,7 +182,7 @@ consteval auto blend_spec(blend_mode mode) -> BlendSpec {
     {    dest_alpha,          zero,              add,     dest_alpha,          zero,              add},
     {          zero,     src_alpha,              add,           zero,     src_alpha,              add},
     {inv_dest_alpha, inv_src_alpha,              add, inv_dest_alpha, inv_src_alpha,              add}
-  };
+  });
   static_assert(sizeof(specs) / sizeof(BlendSpec) == blend_count);
   return specs[static_cast<unsigned>(mode)];
 }
@@ -348,6 +348,7 @@ struct PresentConfig {
   std::optional<hdr_output> output_override{};
   std::uint8_t              calibration_step{};
   float                     calibration_white_nits{};
+  float                     canvas_scale{1.f};
 };
 
 struct PresentPass {
@@ -1094,6 +1095,36 @@ class Renderer {
  private:
   backend_type backend_;
 };
+inline auto vertex_bounds(Draw2d const& draw) noexcept -> std::array<float, 4> {
+  if (
+    draw.projected
+    || draw.glyph
+    || !draw.texture.generation
+    || draw.shader.shader.generation
+    || draw.sampler < sampler_mode::linear_wrap
+    || !draw.instances.empty()
+  )
+    return {};
+  auto                 vertices = draw.stream();
+  std::array<float, 4> bounds{1, 1, 0, 0};
+  for (auto const& v: vertices) {
+    if (v.u < -.0001f || v.u > 1.0001f || v.v < -.0001f || v.v > 1.0001f) return {};
+    bounds[0] = std::min(bounds[0], v.u);
+    bounds[1] = std::min(bounds[1], v.v);
+    bounds[2] = std::max(bounds[2], v.u);
+    bounds[3] = std::max(bounds[3], v.v);
+  }
+  if (vertices.size() == 6 || (draw.primitive == topology::triangle_strip && vertices.size() == 4)) {
+    unsigned corners{};
+    for (auto const& v: vertices) {
+      if ((v.u != bounds[0] && v.u != bounds[2]) || (v.v != bounds[1] && v.v != bounds[3])) break;
+      corners |= 1u << (unsigned(v.u == bounds[2]) + 2u * unsigned(v.v == bounds[3]));
+    }
+    if (corners == 15) return bounds;
+  }
+  return {0, 0, 1, 1};
+}
+
 }  // namespace engine::graphics
 
 // Internal draw contracts shared by the concrete backends.
@@ -1184,33 +1215,6 @@ inline auto texture_alpha(blend_mode blend, bool legacy, alpha_scope scope = {})
 
 // Draw shaders reuse the present-only hdr_params register for 2D vertex UV bounds.
 // Instanced sprites supply their own rectangle. Projected and scrolling UVs wrap.
-inline auto vertex_bounds(Draw2d const& draw) noexcept -> std::array<float, 4> {
-  if (
-    draw.projected
-    || draw.glyph
-    || !draw.texture.generation
-    || draw.shader.shader.generation
-    || draw.sampler < sampler_mode::linear_wrap
-    || !draw.instances.empty()
-  )
-    return {};
-  auto                 vertices = draw.stream();
-  std::array<float, 4> bounds{1, 1, 0, 0};
-  for (auto const& v: vertices) {
-    if (v.u < -.0001f || v.u > 1.0001f || v.v < -.0001f || v.v > 1.0001f) return {};
-    bounds[0] = std::min(bounds[0], v.u);
-    bounds[1] = std::min(bounds[1], v.v);
-    bounds[2] = std::max(bounds[2], v.u);
-    bounds[3] = std::max(bounds[3], v.v);
-  }
-  if ((vertices.size() == 6 || (draw.primitive == topology::triangle_strip && vertices.size() == 4))
-      && std::ranges::all_of(vertices, [&](auto const& v) {
-    return (v.u == bounds[0] || v.u == bounds[2]) && (v.v == bounds[1] || v.v == bounds[3]);
-  }))
-    return bounds;
-  return {0, 0, 1, 1};
-}
-
 inline auto mesh_key(DrawMesh3d const& draw, unsigned samples) -> PipelineKey {
   return {stream_kind::mesh, draw.blend, samples, draw.depth_test, draw.depth_write, draw.cull};
 }
@@ -1563,6 +1567,7 @@ inline void set_hdr(Constants& values, PresentConfig const& cfg, pixel_format fo
   values.hdr_params = {
     h.paper_white_nits / 80.f, std::max(h.peak_nits, h.paper_white_nits) / 80.f, h.black_nits / 80.f, h.saturation
   };
+  values.pixel_scale[2] = std::max(1.f, cfg.canvas_scale);
   values.pixel_scale[3] = float(cfg.calibration_step);
   values.hdr_balance    = {
     float(std::to_underlying(h.style)), h.ui_nits / 80.f, h.peak_nits / 80.f, cfg.calibration_white_nits / 80.f
