@@ -9,7 +9,7 @@ import dnc.engine.core.config;
 import dnc.engine.asset.unicode;
 import dnc.engine.session.presentation;
 import dnc.archive.cli;
-import dnc.archive.platform;
+import dnc.engine.platform.console;
 import dnc.archive.view;
 
 static_assert(sizeof(void*) == 8);
@@ -78,7 +78,6 @@ struct Session {
   engine::config::Configuration const& config;
   View                                 view;
   SDL_Window*                          window;
-  void*                                handle;
   engine::presentation::Output         output;
   engine::imgui::Host                  host;
   engine::imgui::Stats                 stats;
@@ -91,8 +90,7 @@ struct Session {
 
   Session(engine::config::Configuration const& cfg, SDL_Window* target):
     config(cfg),
-    window(target),
-    handle(SDL_GetPointerProperty(SDL_GetWindowProperties(target), sdl::prop_window_win32_hwnd_pointer, nullptr)) {
+    window(target) {
     auto const& lang = config.graphics.at("ui_language");
     view.language    = lang == "zh-CN" ? 1uz : lang == "ja" ? 2uz : 0uz;
   }
@@ -104,7 +102,7 @@ struct Session {
   auto style() -> void {
     auto mode =
       model::resolve_theme(SDL_GetSystemTheme(), engine::platform::high_contrast(), config.graphics.at("ui_theme"));
-    engine::platform::title_bar(handle, mode != model::ThemeMode::light);
+    engine::platform::title_bar(window, mode != model::ThemeMode::light);
     view.scale   = window_scale(window);
     view.palette = model::palette_for(mode);
     engine::imgui::apply_theme(mode, view.scale);
@@ -112,10 +110,10 @@ struct Session {
   }
 
   auto initialize() -> bool {
-    if (!handle || !SDL_GetWindowSizeInPixels(window, &width, &height) || width <= 0 || height <= 0) return false;
-    set_icons(handle);
+    if (!window || !SDL_GetWindowSizeInPixels(window, &width, &height) || width <= 0 || height <= 0) return false;
+    engine::platform::set_window_icon(window, engine::platform::WindowIcon::archive);
     gfx::DeviceConfig device{
-      .native_window = handle, .width = static_cast<unsigned>(width), .height = static_cast<unsigned>(height)
+      .window = window, .width = static_cast<unsigned>(width), .height = static_cast<unsigned>(height)
     };
     device.prewarm = false;
     device.hdr     = gfx::hdr_mode::off;
@@ -355,7 +353,7 @@ struct Application {
     auto& ui = session.emplace(config, window.get());
     // Count the hidden first frame towards the same two-frame layout budget.
     if (!ui.initialize() || ui.iterate() != SDL_APP_CONTINUE || !SDL_ShowWindow(window.get())) return false;
-    if (instance.locked()) instance.publish_window(ui.handle);
+    if (instance.locked()) instance.publish_window(ui.window);
     return true;
   }
 };
@@ -367,7 +365,7 @@ auto init(void** state, std::span<std::string_view const> args) -> SDL_AppResult
   auto [filtered, allow_multiple] = engine::platform::startup_arguments(args);
   if (!filtered.empty()) {
     int code = archive_app::cli(filtered);
-    if (code == 2) archive_app::invalid_arguments();
+    if (code == 2) engine::platform::console::invalid_arguments();
     return code ? SDL_APP_FAILURE : SDL_APP_SUCCESS;
   }
   auto root = engine::vfs::module_path();

@@ -11,6 +11,8 @@ module;
 
 module dnc.engine.graphics;
 import std;
+import dnc.engine.platform;
+import dnc.vendor.sdl;
 import dnc.engine.graphics.com;
 import dnc.engine.graphics.builtin;
 import dnc.engine.core.type;
@@ -194,7 +196,7 @@ auto make_device(IDXGIAdapter1* adapter, bool debug, ID3D11Device** device, ID3D
 struct D3d11Backend::Impl {
   bool                                             initialized{}, vsync_off{}, tearing{}, fail_queries_for_test{};
   FrameTelemetry                                   stats;
-  void*                                            hwnd{};
+  SDL_Window* target_window{};
   hdr_mode                                         requested_hdr{};
   Com<IDXGIFactory4>                               factory;
   Com<ID3D11Device>                                device;
@@ -397,7 +399,7 @@ struct D3d11Backend::Impl {
       return IDXGIFactory4_CreateSwapChainForHwnd(
         factory.get(),
         reinterpret_cast<IUnknown*>(device.get()),
-        static_cast<HWND>(config.native_window),
+        static_cast<HWND>(platform::native_window_handle(config.window)),
         &desc,
         nullptr,
         nullptr,
@@ -417,11 +419,11 @@ struct D3d11Backend::Impl {
       || !check(IDXGISwapChain3_SetMaximumFrameLatency(swap.get(), 1))
     )
       return false;
-    hwnd          = config.native_window;
+    target_window          = config.window;
     requested_hdr = config.hdr;
     if (
       requested_hdr != hdr_mode::off
-      && !configure_swap(swap.get(), requested_hdr, hwnd, back_count, config.width, config.height, swap_flags(), stats)
+      && !configure_swap(swap.get(), requested_hdr, target_window, back_count, config.width, config.height, swap_flags(), stats)
     )
       return false;
     latency = IDXGISwapChain3_GetFrameLatencyWaitableObject(swap.get());
@@ -463,7 +465,7 @@ struct D3d11Backend::Impl {
       ID3D11DeviceContext_PSSetSamplers(context.get(), shader_slots + i, 1, &state);
     }
     stats.states_ms = duration(start);
-    return !config.native_window || window(config);
+    return !config.window || window(config);
   }
 
   auto valid_shader(ShaderHandle h) const -> bool {
@@ -1163,7 +1165,7 @@ D3d11Backend::D3d11Backend(D3d11Backend&&) noexcept                    = default
 auto D3d11Backend::operator=(D3d11Backend&&) noexcept -> D3d11Backend& = default;
 
 auto D3d11Backend::initialize(DeviceConfig const& config) -> status {
-  if (config.native_window && (!config.width || !config.height)) return bad_argument;
+  if (config.window && (!config.width || !config.height)) return bad_argument;
   if (impl_ && impl_->initialized) return bad_argument;
   impl_ = std::make_unique<Impl>();
   if (!impl_->setup(config)) return unavailable;
@@ -1178,7 +1180,7 @@ auto D3d11Backend::resize(std::uint32_t width, std::uint32_t height) -> status {
   if (!d.idle()) return unavailable;
   d.back = {};
   if (
-    !configure_swap(d.swap.get(), d.requested_hdr, d.hwnd, back_count, width, height, d.swap_flags(), d.stats)
+    !configure_swap(d.swap.get(), d.requested_hdr, d.target_window, back_count, width, height, d.swap_flags(), d.stats)
     || !d.acquire({width, height})
   )
     return unavailable;

@@ -14,6 +14,8 @@ module;
 
 module dnc.engine.graphics;
 import std;
+import dnc.engine.platform;
+import dnc.vendor.sdl;
 import dnc.engine.graphics.com;
 import dnc.engine.graphics.vk_instance;
 import dnc.engine.core.type;
@@ -71,9 +73,9 @@ auto system_white(std::wstring_view device, std::string& id) noexcept -> float {
 }
 }  // namespace
 
-auto query_display_hdr(void* native_window) noexcept -> DisplayHdrInfo {
+auto query_display_hdr(SDL_Window* window) noexcept -> DisplayHdrInfo {
   DisplayHdrInfo     info{};
-  auto               monitor = MonitorFromWindow(static_cast<HWND>(native_window), MONITOR_DEFAULTTOPRIMARY);
+  auto               monitor = MonitorFromWindow(static_cast<HWND>(platform::native_window_handle(window)), MONITOR_DEFAULTTOPRIMARY);
   Com<IDXGIFactory4> factory;
   if (FAILED(CreateDXGIFactory2(0, IID_IDXGIFactory4, factory.address()))) return info;
   Com<IDXGIAdapter1> adapter;
@@ -106,7 +108,7 @@ auto query_display_hdr(void* native_window) noexcept -> DisplayHdrInfo {
 auto detail::configure_swap(
   void*           swap,
   hdr_mode        mode,
-  void*           window,
+  SDL_Window* window,
   unsigned        count,
   unsigned        width,
   unsigned        height,

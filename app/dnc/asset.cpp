@@ -1,6 +1,6 @@
 module dnc.app;
 import std;
-import dnc.app.platform;
+import dnc.engine.platform.desktop;
 import dnc.app.diagnostic;
 import dnc.engine.stg.game;
 import dnc.engine.session;
@@ -10,7 +10,7 @@ import dnc.engine.core.utility;
 namespace {
 using Request = engine::dx::ImageRequest;
 // UTF-8 batch 2: layout and script callbacks still exchange UTF-16.
-auto legacy_units(std::wstring_view text) -> int { return desktop::units(engine::text::to_utf8(text).value_or("")); }
+auto legacy_units(std::wstring_view text) -> int { return engine::platform::desktop::units(engine::text::to_utf8(text).value_or("")); }
 }  // namespace
 
 engine::dx::TextGeometry
@@ -26,7 +26,7 @@ Application::layout(std::string const& text, engine::text::LayoutOptions const& 
     opt.width       = spec.width;
     opt.spacing     = glyph.pitch;
     opt.leading     = glyph.leading;
-    opt.font.weight = desktop::bold;
+    opt.font.weight = engine::platform::desktop::bold;
     opt.font.italic = opt.font.underline = 0;
     opt.font.height                      = glyph.size;
     opt.font.thickness                  /= 2;
@@ -35,7 +35,7 @@ Application::layout(std::string const& text, engine::text::LayoutOptions const& 
     auto ruby                            = layout(engine::text::to_utf8(glyph.ruby).value_or(""), opt, depth + 1);
     batch.sprites.append_range(ruby.batch.sprites | std::views::as_rvalue);
   };
-  desktop::with_metrics(spec.font, [&](engine::text::Measure run, desktop::MeasureGlyph glyph) {
+  engine::platform::desktop::with_metrics(spec.font, [&](engine::text::Measure run, engine::platform::desktop::MeasureGlyph glyph) {
     result.info = engine::text::layout_text(engine::text::from_utf8(text).value_or(L""), spec, run, legacy_units);
     if (!result.info.diagnostic.empty()) journal.report(engine::text::to_utf8(result.info.diagnostic).value_or(""));
     result.batch = glyphs.build(graphics, result.info, spec, glyph, append_ruby);
@@ -70,7 +70,7 @@ bool Application::install(std::string const& name) {
   }
   std::vector<std::byte> bytes(static_cast<std::size_t>(source->size()));
   if (source->read(bytes) != bytes.size()) return false;
-  auto handle = desktop::install_font(bytes);
+  auto handle = engine::platform::desktop::install_font(bytes);
   if (!handle || !graphics.atlas.install_font(bytes)) {
     warn("Cannot register font " + path);
     return false;

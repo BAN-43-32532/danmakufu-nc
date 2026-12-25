@@ -3,7 +3,7 @@ import std;
 import dnc.engine.core.type;
 import dnc.engine.asset.unicode;
 import dnc.config.cache;
-import dnc.config.platform;
+import dnc.engine.platform.process;
 import dnc.engine.core.config;
 import dnc.engine.platform.config_text;
 
@@ -14,7 +14,7 @@ using engine::config::Configuration;
 export auto cli(Configuration& config, std::span<std::string_view const> tokens, std::string* captured_output = nullptr)
   -> int {
   auto emit = [&](std::string_view text, bool bytes = false) {
-    if (!captured_output) return bytes ? emit_bytes(text) : emit_line(text);
+    if (!captured_output) return bytes ? engine::platform::process::emit_bytes(text) : engine::platform::process::emit_line(text);
     captured_output->append(text);
     return true;
   };

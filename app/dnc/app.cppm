@@ -1,6 +1,6 @@
 export module dnc.app;
 import dnc.app.diagnostic;
-import dnc.app.platform;
+import dnc.engine.platform.desktop;
 import dnc.vendor.sdl;
 import dnc.engine.stg.game;
 import std;
@@ -30,7 +30,7 @@ using engine::stg::ScriptInformation;
 using System = game::StgSystemController;
 Step release_step(engine::session::EngineCore&);
 bool claim(engine::session::EngineCore&, Step);
-using desktop::output;
+using engine::platform::desktop::output;
 bool precompile(std::string_view input, bool both);
 using Level = engine::log::Level;
 
@@ -41,7 +41,7 @@ export struct Journal {
   std::string          active_log_path;
   [[nodiscard]] auto    dialog_log_path() const -> std::string;
   bool                  headless{};
-  void*                 window{};
+  SDL_Window* window{};
   void                  write(std::string const&, Level = Level::info, bool script = false) const;
   void                  report(std::string const&);
   std::string          take();
@@ -82,7 +82,7 @@ export struct Application {
   rt::MeshCatalog                                                     meshes;
   rt::TextHost                                                        glyphs;
 
-  std::map<std::string, desktop::Font> fonts;
+  std::map<std::string, engine::platform::desktop::Font> fonts;
   std::unique_ptr<rt::SoundCatalog>     sounds;
   long                                  last_error{};
   bool                                  lifetime = telemetry::enabled("DNC_AUDIO_LIFETIME");
@@ -116,7 +116,7 @@ export struct Application {
   void         work();
   void         paint_scene();
   void         render();
-  bool         start(void*);
+  bool         start(SDL_Window*);
   bool         iterate();
   void         finish();
   void         reset_input();
@@ -141,7 +141,7 @@ export struct Application {
   std::shared_ptr<engine::preload::GpuEffect> shader(std::string const&, std::string const* text = nullptr);
   engine::dx::TextGeometry layout(std::string const&, engine::text::LayoutOptions const&, unsigned depth = 0);
   bool                     install(std::string const&);
-  void*                    main_window{};
+  SDL_Window* main_window{};
   bool                     screenshot{}, initial_screen{true};
 
   bool                                 sampling{};

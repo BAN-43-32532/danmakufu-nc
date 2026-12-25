@@ -94,7 +94,7 @@ auto native_dialog(ErrorDialogSpec const& spec, std::string const& report) -> bo
   if (!close->empty()) buttons[count++] = {IDCLOSE, close->c_str()};
   TASKDIALOGCONFIG dialog{};
   dialog.cbSize     = sizeof(dialog);
-  dialog.hwndParent = static_cast<HWND>(spec.owner_hwnd);
+  dialog.hwndParent = static_cast<HWND>(native_window_handle(spec.owner));
   dialog.dwFlags    = TDF_ALLOW_DIALOG_CANCELLATION | TDF_SIZE_TO_CONTENT;
   if (close->empty()) dialog.dwCommonButtons = TDCBF_CLOSE_BUTTON;
   dialog.nDefaultButton     = IDCLOSE;
@@ -139,7 +139,7 @@ auto show_error_dialog(ErrorDialogSpec const& spec) -> DialogAction {
     SDL_MessageBoxData const box{sdl::messagebox_error, nullptr, title.c_str(), report.c_str(), 2, buttons.data(), nullptr};
     int                      selected{};
     if (SDL_ShowMessageBox(&box, &selected) && selected == copy_error)
-      copy_report(static_cast<HWND>(spec.owner_hwnd), report);
+      copy_report(static_cast<HWND>(native_window_handle(spec.owner)), report);
   }
   return DialogAction::closed;
 }

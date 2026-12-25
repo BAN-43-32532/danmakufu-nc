@@ -1,5 +1,6 @@
 export module dnc.engine.session.render_session;
 import std;
+import dnc.vendor.sdl;
 export import dnc.engine.core.math;
 export import dnc.engine.session.render_type;
 export import dnc.engine.core.type;
@@ -1110,7 +1111,7 @@ struct GraphicsHost: session::RenderSession {
 
   std::vector<std::shared_ptr<preload::GpuImage>> stack;
   std::shared_ptr<preload::GpuImage>              target;
-  [[nodiscard]] auto open(void* window, session::Extent logical, session::Extent client) -> bool;
+  [[nodiscard]] auto open(SDL_Window* window, session::Extent logical, session::Extent client) -> bool;
   [[nodiscard]] auto finish(bool display) -> bool;
   void               reset_state(math::Mat4 const& camera);
   void               clear_area(graphics::Region rect);

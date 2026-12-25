@@ -1,5 +1,6 @@
 export module dnc.engine.platform.update;
 import std;
+import dnc.vendor.sdl;
 import dnc.engine.core.callback;
 
 export namespace engine::update {
@@ -83,9 +84,9 @@ class SpeedTracker {
   }
 };
 
-auto show_download_dialog(void* owner, Manifest const& release, int language,
+auto show_download_dialog(SDL_Window* owner, Manifest const& release, int language,
                           std::function_ref<bool(Progress&)> runner) -> bool;
-void show_error_dialog(void* owner, int language, bool save_failed = false);
+void show_error_dialog(SDL_Window* owner, int language, bool save_failed = false);
 [[nodiscard]] auto message_font(unsigned dpi) -> std::shared_ptr<void>;
 
 using Path    = std::filesystem::path;
@@ -115,8 +116,8 @@ struct Choice {
   bool automatic{true}, keep{true};
 };
 
-auto prompt(void* owner, Manifest const& release, int language, bool keep = true) -> Choice;
-void prompt_manual(void* owner, Manifest const& release, int language);
+auto prompt(SDL_Window* owner, Manifest const& release, int language, bool keep = true) -> Choice;
+void prompt_manual(SDL_Window* owner, Manifest const& release, int language);
 [[nodiscard]] auto manual_download_text(int language) noexcept -> std::string_view;
 bool apply_choice(Options& options, std::string_view remote, Choice choice, std::function_ref<bool()> save);
 
@@ -134,6 +135,6 @@ class Check {
     if (enabled(arguments, options.at("auto_update") == "1")) start(options, Save(std::move(save)));
   }
 
-  bool poll(void* owner, bool initial, RestartHooks hooks = {});
+  bool poll(SDL_Window* owner, bool initial, RestartHooks hooks = {});
 };
 }  // namespace engine::update

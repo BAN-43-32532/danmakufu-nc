@@ -7,7 +7,7 @@ import dnc.engine.platform;
 import dnc.engine.graphics.imgui_host;
 import dnc.engine.core.config;
 import dnc.config.cache;
-import dnc.config.platform;
+import dnc.engine.platform.process;
 import dnc.config.view;
 import dnc.engine.platform.config_text;
 import dnc.engine.session.presentation;
@@ -56,7 +56,6 @@ struct Session {
   engine::config::Configuration& cfg;
   View                           view;
   SDL_Window*                    window;
-  void*                          handle;
   engine::presentation::Output   output;
   engine::imgui::Host            host;
   engine::imgui::Stats           stats;
@@ -91,8 +90,7 @@ struct Session {
   Session(engine::config::Configuration& config, SDL_Window* target):
     cfg(config),
     view{model::ConfigModel::from_configuration(cfg), engine::config::choices(true), {}},
-    window(target),
-    handle(SDL_GetPointerProperty(SDL_GetWindowProperties(target), sdl::prop_window_win32_hwnd_pointer, nullptr)) {}
+    window(target) {}
 
   auto theme() const -> model::ThemeMode {
     std::string_view preference = view.draft.graphics.at("ui_theme");
@@ -101,10 +99,10 @@ struct Session {
   }
 
   auto initialize() -> bool {
-    if (!handle || !SDL_GetWindowSizeInPixels(window, &width, &height) || width <= 0 || height <= 0) return false;
-    desktop::set_icons(handle);
+    if (!window || !SDL_GetWindowSizeInPixels(window, &width, &height) || width <= 0 || height <= 0) return false;
+    engine::platform::set_window_icon(window, engine::platform::WindowIcon::config);
     gfx::DeviceConfig device{
-      .native_window = handle, .width = static_cast<unsigned>(width), .height = static_cast<unsigned>(height)
+      .window = window, .width = static_cast<unsigned>(width), .height = static_cast<unsigned>(height)
     };
     device.prewarm = false;
     device.hdr     = gfx::hdr_mode::automatic;
@@ -126,7 +124,7 @@ struct Session {
     gui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     if (hub.initialize()) refresh_pads();
     current_display = SDL_GetDisplayForWindow(window);
-    view.display = gfx::query_display_hdr(handle);
+    view.display = gfx::query_display_hdr(window);
     update_style();
     return SDL_SetWindowTitle(window, view.title());
   }
@@ -139,7 +137,7 @@ struct Session {
 
   void update_style() {
     mode = theme();
-    engine::platform::title_bar(handle, mode != model::ThemeMode::light);
+    engine::platform::title_bar(window, mode != model::ThemeMode::light);
     auto const dpi = window_scale(window);
     view.style(mode, dpi);
     size_window(window, dpi, false);
@@ -157,7 +155,7 @@ struct Session {
   }
 
   void refresh_display(bool force_resize, bool layout_changed = false) {
-    auto        next    = gfx::query_display_hdr(handle);
+    auto        next    = gfx::query_display_hdr(window);
     auto const  display = SDL_GetDisplayForWindow(window);
     auto const& old     = view.display;
     bool const  changed =
@@ -181,7 +179,7 @@ struct Session {
     case Action::save:
       view.draft.apply_to(cfg);
       if (!cfg.save_editor()) view.error = &labels::save_error;
-      else if (action == Action::start && !launch()) view.error = &labels::start_error;
+      else if (action == Action::start && !engine::platform::process::launch()) view.error = &labels::start_error;
       else quit = true;
       break;
     case Action::cancel : quit = true; break;
@@ -353,7 +351,7 @@ struct Application {
     auto& ui = session.emplace(config, window.get());
     // Count the hidden first frame towards the same two-frame layout budget.
     if (!ui.initialize() || ui.iterate() != SDL_APP_CONTINUE || !SDL_ShowWindow(window.get())) return false;
-    if (instance.locked()) instance.publish_window(ui.handle);
+    if (instance.locked()) instance.publish_window(ui.window);
     return true;
   }
 };
@@ -371,7 +369,7 @@ auto init(void** state, std::span<std::string_view const> args) -> SDL_AppResult
     int code = desktop::cli(app.config, filtered);
     if (code == 2) {
       desktop::application.reset();
-      desktop::invalid_arguments();
+      engine::platform::process::invalid_arguments();
     }
     return code ? SDL_APP_FAILURE : SDL_APP_SUCCESS;
   }

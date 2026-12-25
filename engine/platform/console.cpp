@@ -1,11 +1,11 @@
 module;
 #include <version>  // Load GCC configuration before the Win32 SDK enters extern C.
 #include <windows.h>
-module dnc.archive.platform;
+module dnc.engine.platform.console;
 import std;
 import dnc.engine.asset.unicode;
 
-namespace archive_app {
+namespace engine::platform::console {
 auto emit(std::string_view text, bool failure) -> bool {
   // Preserve redirected streams even if attaching a parent console replaces the process handles.
   static auto const output = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -45,18 +45,4 @@ auto emit(std::string_view text, bool failure) -> bool {
   ExitProcess(2);
 }
 
-auto set_icons(void* handle) noexcept -> void {
-  auto          window   = static_cast<HWND>(handle);
-  constexpr int icon_id  = 100;  // dnc_archive.rc
-  auto          instance = GetModuleHandleW(nullptr);
-  auto          load     = [&](int cx, int cy) {
-    return static_cast<HICON>(
-      LoadImageW(instance, MAKEINTRESOURCEW(icon_id), IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR | LR_SHARED)
-    );
-  };
-  if (auto big = load(GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON)))
-    SendMessageW(window, WM_SETICON, ICON_BIG, std::bit_cast<LPARAM>(big));
-  if (auto small = load(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)))
-    SendMessageW(window, WM_SETICON, ICON_SMALL, std::bit_cast<LPARAM>(small));
-}
-}  // namespace archive_app
+}  // namespace engine::platform::console

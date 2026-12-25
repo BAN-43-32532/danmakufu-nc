@@ -1,6 +1,6 @@
 module dnc.app;
 import std;
-import dnc.app.platform;
+import dnc.engine.platform.desktop;
 import dnc.app.diagnostic;
 import dnc.engine.stg.game;
 import dnc.engine.script.vm;
@@ -30,7 +30,7 @@ std::string Journal::take() {
 }
 
 auto Journal::dialog_log_path() const -> std::string {
-  if (active_log_path.empty() || !desktop::exists(active_log_path)) return {};
+  if (active_log_path.empty() || !engine::platform::desktop::exists(active_log_path)) return {};
   return active_log_path;
 }
 
@@ -52,7 +52,7 @@ bool Journal::dialog(std::string const& msg) {
             .summary    = summary,
             .details    = body,
             .log_path   = path,
-            .owner_hwnd = window}
+            .owner = window}
          )
       == engine::platform::DialogAction::closed;
 }
@@ -86,7 +86,7 @@ bool mount(rt::VfsHost& files, std::wstring const& path, std::uint64_t* confirme
 rt::ClientServices client_services(rt::VfsHost& files) {
   using Profile = telemetry::Profile;
   rt::ClientServices ports{
-    .files = &files, .hooks = telemetry::script_hooks(), .seed = telemetry::Order::clock_seed(desktop::ticks())
+    .files = &files, .hooks = telemetry::script_hooks(), .seed = telemetry::Order::clock_seed(engine::platform::desktop::ticks())
   };
   ports.event.emplace([](int type, std::size_t count) {
     telemetry::Order::mark(telemetry::Order::event, type, count);
@@ -108,7 +108,7 @@ rt::ClientServices client_services(rt::VfsHost& files) {
   return ports;
 }
 
-bool Application::start(void* window) {
+bool Application::start(SDL_Window* window) {
   main_window    = window;
   journal.window = window;
   running        = true;
@@ -142,7 +142,7 @@ bool Application::start(void* window) {
   graphics.present                   = present;
   engine::session::Extent logical{config.get_screen_width(), config.get_screen_height()};
   auto                    client = logical;
-  if (window && !desktop::client_size(window, client)) return false;
+  if (window && !engine::platform::desktop::client_size(window, client)) return false;
   {
     telemetry::Part init(telemetry::Profile::device);
     if (!graphics.open(window, logical, client)) return false;
@@ -155,7 +155,7 @@ bool Application::start(void* window) {
     );
     if (graphics.failed) return false;
   }
-  if (window) desktop::set_icons(window);
+  if (window) engine::platform::set_window_icon(window, engine::platform::WindowIcon::game);
   if (!claim(core, Step::textures)) return false;
   files.subscribe(&textures);
   for (int i = -1; i < 3; ++i) {
@@ -263,11 +263,11 @@ void Application::connect() {
     auto it = bindings.find(id);
     return it == bindings.end() ? nullptr : &it->second;
   });
-  api.mouse.emplace([this] { return desktop::cursor(main_window); });
+  api.mouse.emplace([this] { return engine::platform::desktop::cursor(main_window); });
   api.fps.emplace([this](bool work_fps) { return work_fps ? timing.stats.work_fps : fps(); });
   api.fast.emplace([this](int code) { fast_key = code; });
-  api.clock.emplace([](bool seed) { return seed ? telemetry::Order::clock_seed(desktop::ticks()) : desktop::ticks(); });
-  api.date.emplace([] { return desktop::local_time(); });
+  api.clock.emplace([](bool seed) { return seed ? telemetry::Order::clock_seed(engine::platform::desktop::ticks()) : engine::platform::desktop::ticks(); });
+  api.date.emplace([] { return engine::platform::desktop::local_time(); });
 
   api.slow.emplace([this](bool add, auto slow) {
     if (add) clocks.add(slow);

@@ -1,5 +1,6 @@
 export module dnc.engine.graphics;
 import std;
+import dnc.vendor.sdl;
 import dnc.engine.core.type;
 import dnc.engine.core.math;
 import dnc.engine.graphics.shader;
@@ -110,7 +111,7 @@ inline constexpr double m1 = 2610.0 / 16384, m2 = 2523.0 / 32, c1 = 3424.0 / 409
   return 1.f + (room > 0.f ? room * over / (room + over) : 0.f);
 }
 
-[[nodiscard]] auto query_display_hdr(void* native_window = nullptr) noexcept -> DisplayHdrInfo;
+[[nodiscard]] auto query_display_hdr(SDL_Window* window = nullptr) noexcept -> DisplayHdrInfo;
 // The first eight entries follow Woo. The rest describe extended compositing operations.
 enum class blend_mode : std::uint8_t {
   opaque,
@@ -670,7 +671,7 @@ struct SceneEpoch {
 };
 
 struct DeviceConfig {
-  void*         native_window{};
+  SDL_Window* window{};
   std::uint32_t width{}, height{};
   bool          prefer_warp{}, enable_debug_layer{}, enable_gbv{}, allow_tearing{true};
   std::function<decltype(shader::translate_dxbc)> shader_cache{};
@@ -1588,7 +1589,7 @@ inline void set_draw_light(Constants& values, RenderPass const& pass, pixel_form
 auto configure_swap(
   void*           swap,
   hdr_mode        mode,
-  void*           window,
+  SDL_Window* window,
   unsigned        count,
   unsigned        width,
   unsigned        height,

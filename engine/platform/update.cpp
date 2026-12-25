@@ -9,6 +9,8 @@ module;
 // clang-format on
 module dnc.engine.platform.update;
 import std;
+import dnc.vendor.sdl;
+import dnc.engine.platform;
 import dnc.engine.core.type;
 import dnc.engine.asset.unicode;
 
@@ -879,7 +881,7 @@ HRESULT CALLBACK question_callback(HWND dialog, UINT event, WPARAM, LPARAM, LONG
 }
 }  // namespace
 
-auto prompt(void* owner, Manifest const& release, int language, bool keep) -> Choice {
+auto prompt(SDL_Window* owner, Manifest const& release, int language, bool keep) -> Choice {
   language  = std::clamp(language, 0, 2);
   auto show = task_dialog();
   if (!show) return {};
@@ -896,7 +898,7 @@ auto prompt(void* owner, Manifest const& release, int language, bool keep) -> Ch
   Question         question{.language = language, .show_keep = release.has_target(), .checked = keep};
   TASKDIALOGCONFIG dialog{};
   dialog.cbSize              = sizeof(dialog);
-  dialog.hwndParent          = static_cast<HWND>(owner);
+  dialog.hwndParent          = static_cast<HWND>(platform::native_window_handle(owner));
   dialog.dwFlags             = TDF_ALLOW_DIALOG_CANCELLATION | TDF_VERIFICATION_FLAG_CHECKED;
   dialog.cxWidth             = 330;
   dialog.pszWindowTitle      = title.c_str();
@@ -921,9 +923,9 @@ auto prompt(void* owner, Manifest const& release, int language, bool keep) -> Ch
   };
 }
 
-void prompt_manual(void* owner, Manifest const& release, int language) {
+void prompt_manual(SDL_Window* owner, Manifest const& release, int language) {
   language             = std::clamp(language, 0, 2);
-  auto         hwnd    = static_cast<HWND>(owner);
+  auto         hwnd    = static_cast<HWND>(platform::native_window_handle(owner));
   auto         show    = task_dialog();
   auto const   index   = static_cast<std::size_t>(language);
   auto const   body    = text::from_utf8(manual_body[index]);
@@ -1045,13 +1047,13 @@ bool restart(Path const& root) {
 
 }  // namespace
 
-void show_error_dialog(void* owner, int language, bool save_failed) {
+void show_error_dialog(SDL_Window* owner, int language, bool save_failed) {
   language = std::clamp(language, 0, 2);
   auto title = localized(titles, language);
   auto content = localized(save_failed ? save_error : failed, language);
   TASKDIALOGCONFIG d{};
   d.cbSize = sizeof(d);
-  d.hwndParent = static_cast<HWND>(owner);
+  d.hwndParent = static_cast<HWND>(platform::native_window_handle(owner));
   d.pszWindowTitle = title.c_str();
   d.pszMainIcon = save_failed ? TD_WARNING_ICON : TD_ERROR_ICON;
   d.pszContent = content.c_str();
@@ -1061,7 +1063,7 @@ void show_error_dialog(void* owner, int language, bool save_failed) {
     MessageBoxW(d.hwndParent, d.pszContent, d.pszWindowTitle, MB_OK | MB_ICONERROR);
 }
 
-auto show_download_dialog(void* owner, Manifest const& release, int language,
+auto show_download_dialog(SDL_Window* owner, Manifest const& release, int language,
                           std::function_ref<bool(Progress&)> runner) -> bool {
   language = std::clamp(language, 0, 2);
   Transfer t{.runner = runner, .release = release};
@@ -1069,7 +1071,7 @@ auto show_download_dialog(void* owner, Manifest const& release, int language,
   TASKDIALOG_BUTTON button{IDCANCEL, cancel.c_str()};
   TASKDIALOGCONFIG  d{};
   d.cbSize             = sizeof(d);
-  d.hwndParent         = static_cast<HWND>(owner);
+  d.hwndParent         = static_cast<HWND>(platform::native_window_handle(owner));
   d.pszWindowTitle     = title.c_str();
   d.pszMainInstruction = instruction.c_str();
   d.pszContent         = L"0%";
@@ -1087,7 +1089,7 @@ auto show_download_dialog(void* owner, Manifest const& release, int language,
 }
 
 namespace {
-bool run_update(HWND owner, Path const& root, Manifest const& release, int language, bool keep, RestartHooks hooks) {
+bool run_update(SDL_Window* owner, Path const& root, Manifest const& release, int language, bool keep, RestartHooks hooks) {
   Stage stage(root);
   if (!stage.folder.empty()) {
     if (!show_download_dialog(owner, release, language, [&](Progress& p) { return download(stage.folder, release, p); }))
@@ -1141,7 +1143,7 @@ auto Check::start(Options& options, Save save) -> void {
   state_->worker = std::jthread([state = state_.get()](std::stop_token const& stop) { state->run(stop); });
 }
 
-bool Check::poll(void* parent, bool initial, RestartHooks hooks) {
+bool Check::poll(SDL_Window* parent, bool initial, RestartHooks hooks) {
   if (!state_ || !state_->ready.load()) return false;
   state_->ready.store(false);
   auto& s = *state_;
@@ -1150,7 +1152,7 @@ bool Check::poll(void* parent, bool initial, RestartHooks hooks) {
   if (s.options.at("ignored_update_version") == release.tag) return false;
   auto& lang     = s.options.at("ui_language");
   int   language = lang == "zh-CN" ? 1 : lang == "ja" ? 2 : 0;
-  auto  owner    = static_cast<HWND>(parent);
+  auto  owner    = parent;
   auto  choice   = prompt(parent, release, language);
   if (!apply_choice(s.options, release.tag, choice, s.save))
     show_error_dialog(owner, language, true);

@@ -1,6 +1,6 @@
 module dnc.archive.cli;
 import std;
-import dnc.archive.platform;
+import dnc.engine.platform.console;
 import dnc.engine.core.archive;
 import dnc.engine.asset.unicode;
 
@@ -22,12 +22,12 @@ auto parse_number(std::string_view s, auto& value) -> bool {
 }
 
 auto usage() -> int {
-  emit(help, true);
+  engine::platform::console::emit(help, true);
   return 2;
 }
 
 auto failure() -> int {
-  emit("Archive operation failed. Check the format, paths and file sizes.\n", true);
+  engine::platform::console::emit("Archive operation failed. Check the format, paths and file sizes.\n", true);
   return 1;
 }
 }  // namespace
@@ -35,7 +35,7 @@ auto failure() -> int {
 auto cli(std::span<std::string_view const> args) -> int {
   if (args.empty()) return usage();
   auto const cmd = args.front();
-  if (args.size() == 1 && (cmd == "--help" || cmd == "-h")) return emit(help) ? 0 : 1;
+  if (args.size() == 1 && (cmd == "--help" || cmd == "-h")) return engine::platform::console::emit(help) ? 0 : 1;
   bool const packing = cmd == "pack";
   if (!packing && cmd != "unpack" && cmd != "list" && cmd != "verify") return usage();
   arc::PackOptions          options;
@@ -86,7 +86,7 @@ auto cli(std::span<std::string_view const> args) -> int {
       auto         report = arc::verify(paths[0], extract.format, extract.threads, {}, {}, &entry);
       if (!report) {
         if (entry.empty()) return failure();
-        emit(std::format("Verification failed: {}\n", entry), true);
+        engine::platform::console::emit(std::format("Verification failed: {}\n", entry), true);
         return 1;
       }
     } else {
@@ -95,7 +95,7 @@ auto cli(std::span<std::string_view const> args) -> int {
       for (auto const& e: archive->entries) {
         auto name = e.directory + e.name;
         if (
-          !emit(
+          !engine::platform::console::emit(
             std::format(
               "{}\t{}\t{}\t{}\n", name, e.size, e.packed, e.compression == arc::Compression::none ? "raw" : "zlib"
             )

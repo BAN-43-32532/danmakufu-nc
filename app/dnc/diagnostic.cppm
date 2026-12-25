@@ -1,5 +1,5 @@
 export module dnc.app.diagnostic;
-import dnc.app.platform;
+import dnc.engine.platform.desktop;
 import std;
 import dnc.engine.core.directory;
 import dnc.engine.core.type;
@@ -7,7 +7,7 @@ import dnc.engine.script.vm;
 import dnc.engine.stg.game;
 
 export namespace telemetry {
-using desktop::environment;
+using engine::platform::desktop::environment;
 
 inline bool enabled(std::string_view key) { return !environment(key).empty(); }
 
@@ -171,7 +171,7 @@ struct Profile {
 
   std::int64_t sample() const {
     if (legacy) return Clock::now().time_since_epoch().count();
-    return desktop::counter();
+    return engine::platform::desktop::counter();
   }
 
   std::array<std::uint64_t, 256> slow_types{};
@@ -330,7 +330,7 @@ struct Profile {
   }
 
   void start() {
-    auto const frequency = desktop::frequency();
+    auto const frequency = engine::platform::desktop::frequency();
     tick_ms              = legacy || frequency <= 0 ? 1000. * Clock::period::num / Clock::period::den
                                                     : 1000. / static_cast<double>(frequency);
     last                 = sample();

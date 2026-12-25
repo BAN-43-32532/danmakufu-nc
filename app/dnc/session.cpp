@@ -1,6 +1,6 @@
 module dnc.app;
 import std;
-import dnc.app.platform;
+import dnc.engine.platform.desktop;
 import dnc.app.diagnostic;
 import dnc.engine.stg.game;
 import dnc.engine.script.vm;
@@ -20,7 +20,7 @@ using engine::session::Step;
 
 void apply_window_theme(auto& core, std::string_view preference) {
   auto mode = engine::config_ui::resolve_theme(SDL_GetSystemTheme(), engine::platform::high_contrast(), preference);
-  engine::platform::title_bar(core.window.native_handle(), mode != engine::config_ui::ThemeMode::light);
+  engine::platform::title_bar(core.window.sdl_window(), mode != engine::config_ui::ThemeMode::light);
   core.overlay.set_theme(mode);
 }
 
@@ -81,14 +81,10 @@ std::unique_ptr<Session> active_session;
 auto initialize(void** state, std::span<std::string_view const> arguments) -> SDL_AppResult {
   std::vector<std::string_view> args;
   if (!arguments.empty()) args.push_back(arguments.front());
-  bool allow_multiple{};
+  auto const startup = engine::platform::startup_arguments(arguments);
+  bool const allow_multiple = startup.allow_multiple;
   codepage = {};
-  for (std::size_t i = 1; i < arguments.size(); ++i) {
-    auto arg = arguments[i];
-    if (arg == "--allow-multiple") {
-      allow_multiple = true;
-      continue;
-    }
+  for (auto arg: startup.options) {
     if (arg == "--codepage") return SDL_APP_FAILURE;
     if (!arg.starts_with("--codepage=")) args.push_back(arg);
     else if (engine::config::valid("script_codepage", arg.substr(11))) codepage = arg.substr(11);
@@ -370,8 +366,8 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   app->frame_limit     = limit ? limit : stage_limit ? 3000 : 300;
   app->keys            = std::move(keys);
   app->stage_keys      = std::move(stage_keys);
-  app->started         = desktop::ticks();
-  auto window          = session->core.window.native_handle();
+  app->started         = engine::platform::desktop::ticks();
+  auto window          = session->core.window.sdl_window();
   if (window) {
     if (!config->is_mouse_visible() && !core.overlay.visible()) SDL_HideCursor();
     session->core.metrics = session->core.window.metrics();
@@ -439,12 +435,7 @@ auto executor::event(void* state, SDL_Event* event) -> SDL_AppResult {
       event->type == SDL_EVENT_WINDOW_FOCUS_LOST || event->type == SDL_EVENT_WINDOW_FOCUS_GAINED;
     if (focus_change) {
       auto* window = SDL_GetWindowFromID(event->window.windowID);
-      if (
-        !window
-        || SDL_GetPointerProperty(SDL_GetWindowProperties(window), sdl::prop_window_win32_hwnd_pointer, nullptr)
-             != session.core.window.native_handle()
-      )
-        return SDL_APP_CONTINUE;
+      if (!window || window != session.core.window.sdl_window()) return SDL_APP_CONTINUE;
     }
     if (event->type == SDL_EVENT_QUIT || event->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) return SDL_APP_SUCCESS;
     if (!app || app->headless) return SDL_APP_CONTINUE;
@@ -518,8 +509,7 @@ auto executor::iterate(void* state) -> SDL_AppResult {
       auto* fps     = &app->timing;
       auto  pause_for_blur = [&] {
         if (app->sampling) return false;
-        auto const foreground = desktop::foreground();
-        bool const pause      = app->pause_on_blur && (!foreground || foreground != app->main_window);
+        bool const pause = app->pause_on_blur && !engine::platform::desktop::foreground(app->main_window);
         if (pause != app->blur_paused) {
           core.context.audio.set_suspended(pause);
           app->blur_paused = pause;

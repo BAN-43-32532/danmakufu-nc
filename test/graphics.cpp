@@ -2513,7 +2513,7 @@ auto check_present(hdr_mode mode = hdr_mode::off, gpu_preference adapter = gpu_p
     Renderer<Backend> gpu;
     check(
       bool(gpu.initialize(
-        {.native_window = window.native_handle(),
+        {.window = window.sdl_window(),
          .width         = 320,
          .height        = 240,
          .allow_tearing = !sync,

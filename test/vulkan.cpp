@@ -504,7 +504,7 @@ auto main(int argc, char** argv) -> int {
     for (bool tearing: {true, false}) {
       Renderer<VulkanBackend> renderer;
       if (!renderer.initialize(
-            {.native_window      = window.native_handle(),
+            {.window      = window.sdl_window(),
              .width              = 320,
              .height             = 240,
              .enable_debug_layer = true,

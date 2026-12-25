@@ -1,7 +1,7 @@
 module;
 #include <version>
 #include <windows.h>
-module dnc.config.platform;
+module dnc.engine.platform.process;
 import std;
 import dnc.engine.core.directory;
 import dnc.engine.core.type;
@@ -48,7 +48,7 @@ bool write_line(DWORD stream, std::string_view s) {
 }
 }  // namespace
 
-namespace desktop {
+namespace engine::platform::process {
 bool emit_bytes(std::string_view text) { return write_bytes(STD_OUTPUT_HANDLE, text); }
 
 bool emit_line(std::string_view text) { return write_line(STD_OUTPUT_HANDLE, text); }
@@ -58,21 +58,6 @@ bool emit_error(std::string_view text) { return write_line(STD_ERROR_HANDLE, tex
 [[noreturn]] void invalid_arguments() noexcept {
   // WriteFile is synchronous. SDL maps both failure cases to 1, while the CLI requires 2.
   ExitProcess(2);
-}
-
-auto set_icons(void* handle) noexcept -> void {
-  auto          window   = static_cast<HWND>(handle);
-  constexpr int icon_id  = 100;  // IDI_ICON in dnc_config.rc
-  auto          instance = GetModuleHandleW(nullptr);
-  auto          load     = [&](int cx, int cy) {
-    return static_cast<HICON>(
-      LoadImageW(instance, MAKEINTRESOURCEW(icon_id), IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR | LR_SHARED)
-    );
-  };
-  if (auto big = load(GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON)))
-    SendMessageW(window, WM_SETICON, ICON_BIG, std::bit_cast<LPARAM>(big));
-  if (auto small = load(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)))
-    SendMessageW(window, WM_SETICON, ICON_SMALL, std::bit_cast<LPARAM>(small));
 }
 
 auto launch() -> bool {
@@ -215,4 +200,4 @@ auto run(std::string const& dir, std::string const& exe, std::string args) -> st
   if (WaitForSingleObject(process.h, INFINITE) != WAIT_OBJECT_0 || !GetExitCodeProcess(process.h, &code)) return {};
   return ProcessResult{std::move(text), code};
 }
-}  // namespace desktop
+}  // namespace engine::platform::process

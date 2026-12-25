@@ -1,6 +1,6 @@
 module dnc.config.view;
 import std;
-import dnc.config.platform;
+import dnc.engine.platform.process;
 import dnc.vendor.imgui;
 import dnc.engine.graphics.imgui_host;
 

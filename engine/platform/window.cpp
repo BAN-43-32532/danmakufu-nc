@@ -91,8 +91,6 @@ auto SingleInstance::publish_window(void* native_hwnd) noexcept -> void {
     impl_->shared->pid = GetCurrentProcessId();
     impl_->shared->hwnd = reinterpret_cast<std::uintptr_t>(native_hwnd);
   }
-#else
-  (void)native_hwnd;
 #endif
 }
 
@@ -180,7 +178,25 @@ auto high_contrast() noexcept -> bool {
 #endif
 }
 
-void title_bar(void* owner, bool dark) noexcept {
+auto set_window_icon(SDL_Window* target, WindowIcon kind) noexcept -> void {
+#ifdef _WIN32
+  auto window = static_cast<HWND>(native_window_handle(target));
+  if (!window) return;
+  int const icon_id = kind == WindowIcon::game ? 103 : 100;
+  auto          instance = GetModuleHandleW(nullptr);
+  auto          load     = [&](int cx, int cy) {
+    return static_cast<HICON>(
+      LoadImageW(instance, MAKEINTRESOURCEW(icon_id), IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR | LR_SHARED)
+    );
+  };
+  if (auto big = load(GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON)))
+    SendMessageW(window, WM_SETICON, ICON_BIG, std::bit_cast<LPARAM>(big));
+  if (auto small = load(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)))
+    SendMessageW(window, WM_SETICON, ICON_SMALL, std::bit_cast<LPARAM>(small));
+#endif
+}
+
+void title_bar(SDL_Window* owner, bool dark) noexcept {
 #ifdef _WIN32
   if (!owner) return;
   auto module = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -189,7 +205,7 @@ void title_bar(void* owner, bool dark) noexcept {
   auto const address = std::bit_cast<std::uintptr_t>(GetProcAddress(module, "DwmSetWindowAttribute"));
   auto const set     = std::bit_cast<SetAttribute>(address);
   BOOL       value   = dark;
-  auto       hwnd    = static_cast<HWND>(owner);
+  auto       hwnd    = static_cast<HWND>(native_window_handle(owner));
   if (set && FAILED(set(hwnd, 20, &value, sizeof(value)))) set(hwnd, 19, &value, sizeof(value));
   FreeLibrary(module);
 #endif
@@ -363,10 +379,18 @@ auto Window::toggle_fullscreen() -> status {
   return {};
 }
 
-auto Window::native_handle() const -> void* {
-  if (!impl_) return nullptr;
-  auto const props = SDL_GetWindowProperties(impl_->window);
+auto Window::sdl_window() const noexcept -> SDL_Window* { return impl_ ? impl_->window : nullptr; }
+
+auto Window::native_handle() const -> void* { return native_window_handle(sdl_window()); }
+
+auto native_window_handle(SDL_Window* window) noexcept -> void* {
+  if (!window) return nullptr;
+#ifdef _WIN32
+  auto const props = SDL_GetWindowProperties(window);
   return props ? SDL_GetPointerProperty(props, sdl::prop_window_win32_hwnd_pointer, nullptr) : nullptr;
+#else
+  return window;
+#endif
 }
 
 auto Window::display_id() const -> std::uint32_t { return impl_ ? SDL_GetDisplayForWindow(impl_->window) : 0; }

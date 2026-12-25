@@ -8,6 +8,8 @@ module;
 
 module dnc.engine.graphics;
 import std;
+import dnc.engine.platform;
+import dnc.vendor.sdl;
 import dnc.engine.graphics.builtin;
 import dnc.engine.graphics.vk_instance;
 import dnc.engine.core.type;
@@ -171,7 +173,7 @@ struct Device: vk::Instance {
     auto const preference = config.gpu == gpu_preference::integrated       ? vk::Preference::integrated
                           : config.gpu == gpu_preference::high_performance ? vk::Preference::high_performance
                                                                            : vk::Preference::automatic;
-    if (!start(static_cast<HWND>(config.native_window), config.enable_debug_layer, preference)) return false;
+    if (!start(static_cast<HWND>(platform::native_window_handle(config.window)), config.enable_debug_layer, preference)) return false;
     if (
       config.require_gpu
       && properties.deviceType
@@ -532,7 +534,7 @@ struct VulkanBackend::Impl: Device {
   VkCommandBuffer                                        cmd{};
   std::array<VkSampler, 5>                               samplers{};
   std::array<Stage, 7>                                   builtin_stages{};
-  void*                                                  hwnd{};
+  SDL_Window* target_window{};
   hdr_mode                                               requested_hdr{};
   bool                                                   prewarm_enabled{true};
   std::array<VkRenderPass, 12>                           passes{};
@@ -1062,7 +1064,7 @@ struct VulkanBackend::Impl: Device {
     black.width = black.height = 1;
     constexpr unsigned empty{};
     if (!builtins() || !upload_image(black, rgba, std::as_bytes(std::span{&empty, 1}), 4, false)) return false;
-    hwnd          = config.native_window;
+    target_window          = config.window;
     requested_hdr = config.hdr;
     tearing       = config.allow_tearing;
     width         = config.width;
@@ -1792,7 +1794,7 @@ struct VulkanBackend::Impl: Device {
     width  = extent.width;
     height = extent.height;
     release(back);
-    stats.display_hdr = query_display_hdr(hwnd);
+    stats.display_hdr = query_display_hdr(target_window);
     if (!recreate()) return false;
     if (target(back, {width, height, false, 1, target_format(stats.active_hdr)})) return true;
     if (stats.active_hdr == hdr_output::sdr) return false;
@@ -1879,7 +1881,7 @@ VulkanBackend::VulkanBackend(VulkanBackend&&) noexcept                    = defa
 auto VulkanBackend::operator=(VulkanBackend&&) noexcept -> VulkanBackend& = default;
 
 auto VulkanBackend::initialize(DeviceConfig const& config) -> status {
-  if ((impl_ && impl_->initialized) || (config.native_window && (!config.width || !config.height))) return bad_argument;
+  if ((impl_ && impl_->initialized) || (config.window && (!config.width || !config.height))) return bad_argument;
   impl_ = std::make_unique<Impl>();
   if (!impl_->setup(config)) return unavailable;
   impl_->initialized = true;

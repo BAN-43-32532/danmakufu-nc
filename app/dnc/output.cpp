@@ -1,6 +1,6 @@
 module dnc.app;
 import std;
-import dnc.app.platform;
+import dnc.engine.platform.desktop;
 import dnc.app.diagnostic;
 import dnc.engine.stg.game;
 import dnc.engine.session;
@@ -105,7 +105,7 @@ void Application::begin(bool clear) {
 void Application::end(bool snapshot, bool display) {
   if (graphics.target) return;
   if (snapshot) {
-    auto const n    = desktop::local_time();
+    auto const n    = engine::platform::desktop::local_time();
     auto       name = std::format(
       "screenshot-{:04}{:02}{:02}-{:02}{:02}{:02}-{:03}.bmp",
       n.year,

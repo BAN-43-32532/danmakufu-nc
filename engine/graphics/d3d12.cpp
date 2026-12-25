@@ -12,6 +12,8 @@ module;
 
 module dnc.engine.graphics;
 import std;
+import dnc.engine.platform;
+import dnc.vendor.sdl;
 import dnc.engine.core.diag;
 import dnc.engine.graphics.com;
 import dnc.engine.graphics.builtin;
@@ -353,7 +355,7 @@ using clock_type                = std::chrono::steady_clock;
 struct D3d12Backend::Impl {
   bool                                            initialized{};
   FrameTelemetry                                  stats;
-  void*                                           hwnd{};
+  SDL_Window* target_window{};
   hdr_mode                                        requested_hdr{};
   bool                                            prewarm_enabled{true};
   Com<IDXGIFactory4>                              factory;
@@ -776,7 +778,7 @@ struct D3d12Backend::Impl {
       return IDXGIFactory4_CreateSwapChainForHwnd(
         factory.get(),
         reinterpret_cast<IUnknown*>(graphics.queue.get()),
-        static_cast<HWND>(config.native_window),
+        static_cast<HWND>(platform::native_window_handle(config.window)),
         &desc,
         nullptr,
         nullptr,
@@ -796,11 +798,11 @@ struct D3d12Backend::Impl {
       || !check(IDXGISwapChain3_SetMaximumFrameLatency(swap.get(), 1))
     )
       return false;
-    hwnd          = config.native_window;
+    target_window          = config.window;
     requested_hdr = config.hdr;
     if (
       requested_hdr != hdr_mode::off
-      && !configure_swap(swap.get(), requested_hdr, hwnd, back_count, config.width, config.height, swap_flags(), stats)
+      && !configure_swap(swap.get(), requested_hdr, target_window, back_count, config.width, config.height, swap_flags(), stats)
     )
       return false;
     latency = IDXGISwapChain3_GetFrameLatencyWaitableObject(swap.get());
@@ -829,7 +831,7 @@ struct D3d12Backend::Impl {
     null_view.Texture2D.MipLevels     = 1;
     ID3D12Device_CreateShaderResourceView(device.get(), nullptr, &null_view, srv.cpu(capacity));
     requested_hdr = config.hdr;
-    if (config.native_window && !window(config)) return false;
+    if (config.window && !window(config)) return false;
     return !prewarm_enabled || requested_hdr == hdr_mode::off || prewarm_pipelines(pixel_format::rgba16_float);
   }
 
@@ -1421,7 +1423,7 @@ D3d12Backend::D3d12Backend(D3d12Backend&&) noexcept                    = default
 auto D3d12Backend::operator=(D3d12Backend&&) noexcept -> D3d12Backend& = default;
 
 auto D3d12Backend::initialize(DeviceConfig const& config) -> status {
-  if (config.native_window && (!config.width || !config.height)) return bad_argument;
+  if (config.window && (!config.width || !config.height)) return bad_argument;
   if (impl_ && impl_->initialized) return bad_argument;
   impl_ = std::make_unique<Impl>();
   if (!impl_->setup(config)) return unavailable;
@@ -1436,7 +1438,7 @@ auto D3d12Backend::resize(std::uint32_t width, std::uint32_t height) -> status {
   if (!d.idle()) return unavailable;
   for (auto& b: d.buffers) b.resource.reset();
   if (
-    !configure_swap(d.swap.get(), d.requested_hdr, d.hwnd, back_count, width, height, d.swap_flags(), d.stats)
+    !configure_swap(d.swap.get(), d.requested_hdr, d.target_window, back_count, width, height, d.swap_flags(), d.stats)
     || !d.acquire({width, height})
     || (d.prewarm_enabled && d.stats.active_hdr != hdr_output::sdr && !d.prewarm_pipelines(pixel_format::rgba16_float))
   )

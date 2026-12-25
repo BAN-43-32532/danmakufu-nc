@@ -4,15 +4,17 @@ module;
 
 // WinMM declarations require the Win32 types above.
 #include <mmsystem.h>
-module dnc.app.platform;
+module dnc.engine.platform.desktop;
 import std;
+import dnc.vendor.sdl;
+import dnc.engine.platform;
 import dnc.engine.core.directory;
 import dnc.engine.asset.unicode;
 import dnc.engine.core.type;
 import dnc.engine.stg.replay;
 import dnc.engine.session.render_session;
 
-namespace desktop {
+namespace engine::platform::desktop {
 namespace rt = engine::runtime;
 static_assert(bold == FW_BOLD && default_charset == DEFAULT_CHARSET);
 
@@ -66,35 +68,20 @@ auto local_time() noexcept -> engine::stg::ReplayDate {
   };
 }
 
-auto foreground() noexcept -> void* { return GetForegroundWindow(); }
+auto foreground(SDL_Window* window) noexcept -> bool { return window && GetForegroundWindow() == native_window_handle(window); }
 
-auto hide(void* window) noexcept -> void { ShowWindow(static_cast<HWND>(window), SW_HIDE); }
+auto hide(SDL_Window* window) noexcept -> void { ShowWindow(static_cast<HWND>(native_window_handle(window)), SW_HIDE); }
 
-auto set_icons(void* handle) noexcept -> void {
-  auto          window   = static_cast<HWND>(handle);
-  constexpr int icon_id  = 103;  // IDI_ICON in dnc.rc
-  auto          instance = GetModuleHandleW(nullptr);
-  auto          load     = [&](int cx, int cy) {
-    return static_cast<HICON>(
-      LoadImageW(instance, MAKEINTRESOURCEW(icon_id), IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR | LR_SHARED)
-    );
-  };
-  if (auto big = load(GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON)))
-    SendMessageW(window, WM_SETICON, ICON_BIG, std::bit_cast<LPARAM>(big));
-  if (auto small = load(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)))
-    SendMessageW(window, WM_SETICON, ICON_SMALL, std::bit_cast<LPARAM>(small));
-}
-
-auto client_size(void* window, engine::session::Extent& size) noexcept -> bool {
+auto client_size(SDL_Window* window, engine::session::Extent& size) noexcept -> bool {
   RECT client{};
-  if (!GetClientRect(static_cast<HWND>(window), &client)) return false;
+  if (!GetClientRect(static_cast<HWND>(native_window_handle(window)), &client)) return false;
   size = {static_cast<int>(client.right), static_cast<int>(client.bottom)};
   return true;
 }
 
-auto cursor(void* window) noexcept -> engine::math::Vec2 {
+auto cursor(SDL_Window* window) noexcept -> engine::math::Vec2 {
   POINT pt{};
-  if (window && GetCursorPos(&pt) && ScreenToClient(static_cast<HWND>(window), &pt))
+  if (window && GetCursorPos(&pt) && ScreenToClient(static_cast<HWND>(native_window_handle(window)), &pt))
     return engine::math::Vec2{static_cast<float>(pt.x), static_cast<float>(pt.y)};
   return engine::math::Vec2{};
 }
@@ -209,4 +196,4 @@ auto with_metrics(
     return metrics.glyph(key);
   });
 }
-}  // namespace desktop
+}  // namespace engine::platform::desktop

@@ -109,7 +109,7 @@ auto RenderSession::start() -> bool {
         "adapter={} warp={} window={}\n",
         info.adapter_name.c_str(),
         int(info.is_warp),
-        int(device.native_window != nullptr)
+        int(device.window != nullptr)
       )
     );
   if (profile && device_owner_->backend() == backend_kind::d3d11)
@@ -143,7 +143,7 @@ auto RenderSession::resize(unsigned w, unsigned h, bool refresh) -> void {
     release_scratch();
     release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(canvas); }));
     canvas = {};
-    if (!device.native_window && output.generation) {
+    if (!device.window && output.generation) {
       release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(output); }));
       output = {};
     }
@@ -155,7 +155,7 @@ auto RenderSession::resize(unsigned w, unsigned h, bool refresh) -> void {
   present.canvas_scale = scale;
   canvas = checked(with_renderer([&](auto& gpu) {
     auto const active_hdr = gpu.telemetry().active_hdr;
-    auto const output_hdr = device.native_window ? active_hdr : present.output_override.value_or(active_hdr);
+    auto const output_hdr = device.window ? active_hdr : present.output_override.value_or(active_hdr);
     canvas_format_ = output_hdr == gfx::hdr_output::sdr ? gfx::pixel_format::rgba8_unorm
                                                          : gfx::pixel_format::rgba16_float;
     return gpu.create_render_target(
@@ -172,7 +172,7 @@ auto RenderSession::resize(unsigned w, unsigned h, bool refresh) -> void {
     failed = true;
     return;
   }
-  if (!device.native_window) output = checked(with_renderer([&](auto& gpu) { return gpu.create_render_target(w, h); }));
+  if (!device.window) output = checked(with_renderer([&](auto& gpu) { return gpu.create_render_target(w, h); }));
 }
 
 auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) -> gfx::TextureHandle {

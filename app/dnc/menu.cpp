@@ -1,6 +1,6 @@
 module dnc.app;
 import std;
-import dnc.app.platform;
+import dnc.engine.platform.desktop;
 import dnc.app.diagnostic;
 import dnc.engine.stg.game;
 import dnc.engine.session;
@@ -80,8 +80,8 @@ void draw(Application& app, std::string const& text, Label pos, int selected = -
   auto&                       f = o.font;
   f.family                      = engine::text::from_utf8("ＭＳ ゴシック").value_or(L"");
   f.height                      = pos.size;
-  f.weight                      = desktop::bold;
-  f.charset                     = desktop::default_charset;
+  f.weight                      = engine::platform::desktop::bold;
+  f.charset                     = engine::platform::desktop::default_charset;
   f.top                         = pos.top;
   f.bottom                      = pos.bottom;
   f.edge                        = pos.edge;
@@ -172,7 +172,7 @@ struct Menu {
     entries.append_range(update);
     std::ranges::stable_sort(entries, [](Entry const& a, Entry const& b) {
       if (bool(a.info) != bool(b.info)) return !a.info;
-      return desktop::path_less(a.path, b.path);
+      return engine::platform::desktop::path_less(a.path, b.path);
     });
     if (auto it = std::ranges::find(entries, path, &Entry::path); it != entries.end())
       file = static_cast<std::size_t>(it - entries.begin());
@@ -428,7 +428,7 @@ void Application::launch(Info const& main, Info const& player, Replay const& rec
   if (only || main->type_code() == ScriptInformation::TYPE_PACKAGE) next->live_stage_seed = stage_seed;
   next->ended.emplace([this, only] {
     if (only) {
-      if (main_window) desktop::hide(main_window);
+      if (main_window) engine::platform::desktop::hide(main_window);
       running = false;
     } else if (menu) {
       menu->change(*this, Screen::files, true);

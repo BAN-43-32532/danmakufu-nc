@@ -1,7 +1,7 @@
-export module dnc.config.platform;
+export module dnc.engine.platform.process;
 import std;
 
-export namespace desktop {
+export namespace engine::platform::process {
 [[nodiscard]] auto launch() -> bool;
 [[noreturn]] void  invalid_arguments() noexcept;
 bool               emit_bytes(std::string_view text);
@@ -18,10 +18,9 @@ struct ProcessResult {
   unsigned long code{};
 };
 
-auto set_icons(void* handle) noexcept -> void;
 auto module_directory() -> std::string;
 auto with_cache_root(std::string const& path, std::function_ref<void()> clear, Removal& result) -> void;
 auto remove_files(std::string const& path, std::function_ref<bool(std::string_view)> matches, Removal& result)
   -> void;
 auto run(std::string const& dir, std::string const& exe, std::string args) -> std::optional<ProcessResult>;
-}  // namespace desktop
+}  // namespace engine::platform::process

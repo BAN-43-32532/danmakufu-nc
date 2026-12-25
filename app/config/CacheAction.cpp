@@ -2,7 +2,7 @@ module dnc.config.cache;
 import std;
 import dnc.engine.core.directory;
 import dnc.vendor.sdl;
-import dnc.config.platform;
+import dnc.engine.platform.process;
 import dnc.engine.core.diag;
 import dnc.engine.core.type;
 
@@ -27,14 +27,14 @@ bool recognized(std::string_view name, bool shader) {
 
 static CacheResult cache_action(bool compile, int page, ui::Report report) {
   auto const error = CacheResult::message(report == ui::Report::cli ? ui::cli_cache_error : ui::cache_error);
-  auto const dir   = desktop::module_directory();
+  auto const dir   = engine::platform::process::module_directory();
   if (dir.empty()) return error;
   if (!compile) {
-    desktop::Removal removed;
+    engine::platform::process::Removal removed;
     auto             clear = [&](std::string const& path, bool shader) {
-      desktop::remove_files(path, [&](std::string_view name) { return recognized(name, shader); }, removed);
+      engine::platform::process::remove_files(path, [&](std::string_view name) { return recognized(name, shader); }, removed);
     };
-    desktop::with_cache_root(dir + "dnc_cache", [&] {
+    engine::platform::process::with_cache_root(dir + "dnc_cache", [&] {
       clear(dir + engine::io::utf8_path(engine::io::script_cache), false);
       clear(dir + engine::io::utf8_path(engine::io::shader_cache), true);
     }, removed);
@@ -45,7 +45,7 @@ static CacheResult cache_action(bool compile, int page, ui::Report report) {
   auto         exe   = dir + "dnc.exe";
   std::string args  = "\"" + exe + "\" --precompile . --simd=auto";
   args              += std::array{" --codepage=auto", " --codepage=cp932", " --codepage=cp936"}[page];
-  auto const process = desktop::run(dir, exe, std::move(args));
+  auto const process = engine::platform::process::run(dir, exe, std::move(args));
   if (!process) return error;
   using namespace engine::diag;
   std::optional<PrecompileSummary> summary;
@@ -63,7 +63,7 @@ static CacheResult cache_action(bool compile, int page, ui::Report report) {
   bool const  success = !process->code && !s.errors && !first && (s.scripts || s.shaders);
   std::string detail;
   if (first) {
-    if (report == ui::Report::cli && !desktop::emit_error(format_diagnostic_line(*first) + "\n")) return error;
+    if (report == ui::Report::cli && !engine::platform::process::emit_error(format_diagnostic_line(*first) + "\n")) return error;
     auto name = first->path.substr(first->path.find_last_of("\\/") + 1);
     detail    = name + " (" + first->message + ")";
   }

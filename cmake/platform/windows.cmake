@@ -3,7 +3,7 @@ target_compile_definitions(dnc_platform_defs INTERFACE
     "$<$<COMPILE_LANGUAGE:C,CXX>:WIN32;_WINDOWS;UNICODE;_UNICODE;NOMINMAX;WIN32_LEAN_AND_MEAN;_WIN32_WINNT=0x0A00>")
 set(dnc_llfio_libraries ntdll psapi bcrypt ole32 uuid ws2_32)
 set(dnc_engine_libraries d3d12 d3d11 dxgi d3dcompiler_47 dwrite ole32 windowscodecs shlwapi
-    bcrypt crypt32 shell32 pathcch imm32)
+    bcrypt crypt32 shell32 pathcch imm32 winmm gdi32)
 set(dnc_app_libraries winmm gdi32 shlwapi psapi)
 set(dnc_platform_sources engine/core/archive_windows.cpp)
 set(dnc_config_bridge third_party/wrapper/config_file.cpp)
@@ -34,7 +34,7 @@ function(dnc_configure_gui_app target description rc_file ico_file)
     set_property(SOURCE "${rc_file}" APPEND PROPERTY OBJECT_DEPENDS
         "${PROJECT_SOURCE_DIR}/app/dnc.manifest" "${PROJECT_SOURCE_DIR}/app/${ico_file}")
     set(resource "${PROJECT_BINARY_DIR}/${target}_version.rc")
-    configure_file(app/version.rc.in "${resource}" @ONLY)
+    configure_file(cmake/platform/version.rc.in "${resource}" @ONLY)
     target_sources(${target} PRIVATE "${rc_file}" "${resource}")
     foreach(game IN LISTS DNC_PLAYTEST_GAMES)
         add_custom_command(TARGET ${target} POST_BUILD

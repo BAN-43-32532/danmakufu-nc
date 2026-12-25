@@ -1,12 +1,13 @@
 module dnc.engine.session.render_session;
 import std;
+import dnc.vendor.sdl;
 
 namespace engine::runtime {
-auto GraphicsHost::open(void* window, session::Extent logical, session::Extent client) -> bool {
+auto GraphicsHost::open(SDL_Window* window, session::Extent logical, session::Extent client) -> bool {
   if (logical.width <= 0 || logical.height <= 0 || client.width < 0 || client.height < 0) return false;
   width                = logical.width;
   height               = logical.height;
-  device.native_window = window;
+  device.window = window;
   device.width         = static_cast<unsigned>(client.width);
   device.height        = static_cast<unsigned>(client.height);
   return (!window && !request.offscreen && !device.prefer_warp) || start();
@@ -49,12 +50,12 @@ auto GraphicsHost::finish(bool display) -> bool {
     std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - begin + waited).count();
   auto cleanup = session.drill ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   if (session.drill) session.times.present = std::chrono::duration<double, std::milli>(cleanup - begin).count();
-  if (display && ok && session.device.native_window) session.slot.submitted();
+  if (display && ok && session.device.window) session.slot.submitted();
   if (!ok) return false;
   else {
     session.collect();
     // Headless replay has no pacing callback. Only retire already completed work.
-    if (!session.device.native_window)
+    if (!session.device.window)
       while (session.drain_retired_step()) {}
     ++session.frames;
   }

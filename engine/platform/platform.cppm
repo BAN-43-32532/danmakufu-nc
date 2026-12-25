@@ -7,7 +7,10 @@ export namespace engine::platform {
 [[nodiscard]] auto normalize_arguments(int argc, char const* const* argv) -> std::vector<std::string_view>;
 [[nodiscard]] auto default_ui_language() noexcept -> std::string_view;
 [[nodiscard]] auto high_contrast() noexcept -> bool;
-void               title_bar(void* owner, bool dark) noexcept;
+enum class WindowIcon : std::uint8_t { game, config, archive };
+[[nodiscard]] auto native_window_handle(SDL_Window* window) noexcept -> void*;
+void set_window_icon(SDL_Window* window, WindowIcon kind) noexcept;
+void title_bar(SDL_Window* owner, bool dark) noexcept;
 
 struct StartupArguments {
   std::vector<std::string_view> options;
@@ -35,7 +38,7 @@ class SingleInstance {
   auto operator=(SingleInstance const&) -> SingleInstance& = delete;
 
   [[nodiscard]] auto acquire(std::string_view app_id, std::string_view directory_utf8) -> bool;
-  auto               publish_window(void* native_hwnd) noexcept -> void;
+  auto               publish_window(SDL_Window* window) noexcept -> void;
   [[nodiscard]] auto activate_existing() const noexcept -> bool;
   auto               release() noexcept -> void;
   [[nodiscard]] auto locked() const noexcept -> bool;
@@ -49,7 +52,7 @@ enum class DialogAction : std::uint8_t { closed, suppressed };
 
 struct ErrorDialogSpec {
   std::string_view title{}, heading{}, summary{}, details{}, log_path{};
-  void*            owner_hwnd{};
+  SDL_Window*      owner{};
   bool             headless{};
   std::string_view copy_label{}, close_label{};
 };
@@ -262,6 +265,7 @@ class Window {
   [[nodiscard]] auto ime_enabled() const noexcept -> bool;
   auto               show() -> status;
   auto               toggle_fullscreen() -> status;
+  [[nodiscard]] auto sdl_window() const noexcept -> SDL_Window*;
   auto               native_handle() const -> void*;
   auto               display_id() const -> std::uint32_t;
   auto               metrics() const -> WindowMetrics;

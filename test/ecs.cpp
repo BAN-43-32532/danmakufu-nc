@@ -1,5 +1,5 @@
 import dnc.app;
-import dnc.app.platform;
+import dnc.engine.platform.desktop;
 import dnc.engine.core.utility;
 import dnc.engine.core.config;
 import dnc.engine.core.runtime;
@@ -17,7 +17,7 @@ import dnc.engine.stg.game;
 import dnc.engine.script.vm;
 import dnc.engine.asset.unicode;
 import dnc.engine.core.math;
-using desktop::output;
+using engine::platform::desktop::output;
 using engine::utility::PathProperty;
 using engine::config::Configuration;
 namespace rt = engine::runtime;

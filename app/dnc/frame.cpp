@@ -1,6 +1,6 @@
 module dnc.app;
 import std;
-import dnc.app.platform;
+import dnc.engine.platform.desktop;
 import dnc.app.diagnostic;
 import dnc.engine.stg.game;
 import dnc.engine.session;
@@ -333,7 +333,7 @@ bool Application::iterate() {
       max_shots,
       created,
       played,
-      desktop::ticks() - started
+      engine::platform::desktop::ticks() - started
     );
     if (replay && package) {
       auto pack      = package->get_package_information();
