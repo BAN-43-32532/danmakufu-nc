@@ -903,8 +903,8 @@ auto StgStageScript::Func_DeleteShotInCircle(DeleteShotInCircleArgs params) -> v
 auto StgStageScript::Func_CreateShotA1(CreateShotA1Args params) -> double {
   auto& [x, y, speed, angle, shot, delay] = params;
 
-  double const args[]{x, y, speed, angle, shot, delay};
-  return create_normal_shot(&(*this), args);
+  auto const args = std::to_array<double>({x, y, speed, angle, shot, delay});
+  return create_normal_shot(this, args.data());
 }
 
 auto StgStageScript::Func_CreateShotA2(CreateShotA2Args params) -> double {

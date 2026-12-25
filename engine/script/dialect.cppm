@@ -267,7 +267,7 @@ template<class Entry>
   if (name == "Obj_SetValue") return {properties, properties, true};
   // Named leaves below have been audited independently of their prefixes.
   // Keep storage allocation separate from changing an object's lifetime.
-  constexpr std::string_view state_reads[]{
+  constexpr auto state_reads = std::to_array<std::string_view>({
     "GetCameraFocusPermitPriorityI",
     "GetEnemyBossSceneObjectID",
     "GetEventArgument",
@@ -300,7 +300,7 @@ template<class Entry>
     "IsValidReplayIndex",
     "GetAreaCommonData",
     "GetCommonData"
-  };
+  });
   if (std::ranges::contains(state_reads, name)) return {state};
   if (name == "IsIntersected_Line_Circle") return {};
   if (name == "IntToString") return {none, none, true};
@@ -340,7 +340,7 @@ template<class Entry>
     || name == "CreateCommonDataArea"
   )
     return {state, state, true};
-  constexpr std::string_view queries[]{
+  constexpr auto queries = std::to_array<std::string_view>({
     "GetShotDataInfoA1",
     "IsIntersected_Obj_Obj",
     "ObjCol_GetIntersectedCount",
@@ -349,9 +349,9 @@ template<class Entry>
     "ObjEnemy_GetInfo",
     "ObjItem_GetInfo",
     "ObjStLaser_GetAngle"
-  };
+  });
   if (std::ranges::contains(queries, name)) return {all, none, true};
-  constexpr std::string_view state_writes[]{
+  constexpr auto state_writes = std::to_array<std::string_view>({
     "SetForbidPlayerShot",
     "SetForbidPlayerSpell",
     "SetPlayerAutoItemCollectLine",
@@ -366,9 +366,9 @@ template<class Entry>
     "SetPlayerSpell",
     "SetShotAutoDeleteClip",
     "SetShotDelayRenderBlendType"
-  };
+  });
   if (std::ranges::contains(state_writes, name)) return {all, state};
-  constexpr std::string_view object_writes[]{
+  constexpr auto object_writes = std::to_array<std::string_view>({
     "ObjCrLaser_SetTipDecrement",
     "ObjEnemyBossScene_SetSpellTimer",
     "ObjEnemy_AddLife",
@@ -389,7 +389,7 @@ template<class Entry>
     "ObjSpell_SetDamage",
     "ObjSpell_SetEraseShot",
     "ObjSpell_SetPenetration"
-  };
+  });
   if (std::ranges::contains(object_writes, name)) return {all, properties};
   if (name == "ObjShot_SetSourceBlendType") return {identity, blend};
   if (name == "ObjStLaser_SetAngle") return {position, position};
@@ -409,7 +409,7 @@ template<class Entry>
     || name == "ator"
   )
     return {none, none, true};
-  constexpr std::string_view creations[]{
+  constexpr auto creations = std::to_array<std::string_view>({
     "CreateItemA1",
     "CreateItemA2",
     "CreateItemScore",
@@ -419,7 +419,7 @@ template<class Entry>
     "ObjItem_Regist",
     "ObjShot_AddShotA1",
     "ObjShot_AddShotA2"
-  };
+  });
   if (std::ranges::contains(creations, name)) return {all, all, true, true};
   return Effects::unknown();
 }

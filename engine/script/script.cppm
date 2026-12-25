@@ -36,12 +36,12 @@ struct SlotPages {
 template<class Cell>
 class Slots {
   static constexpr unsigned local_size = 64 / sizeof(Cell);
-  Cell                      local_[local_size]{};
+  std::array<Cell, local_size> local_{};
   SlotPages<Cell>*          spill_{};
 
  public:
   unsigned length{}, capacity{local_size};
-  Cell*    at{local_};
+  Cell*    at{local_.data()};
   Slots() = default;
 
   void bind(SlotPages<Cell>& pool) noexcept { spill_ = &pool; }

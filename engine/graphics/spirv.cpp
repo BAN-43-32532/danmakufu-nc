@@ -928,7 +928,7 @@ struct Translator: Builder {
       bool unary{};
     };
 
-    static constexpr Rule rules[] = {
+    static constexpr auto rules = std::to_array<Rule>({
       {add_op, fp, fp, fadd},
       {div_op, fp, fp, fdiv},
       {mul_op, fp, fp, fmul},
@@ -974,7 +974,7 @@ struct Translator: Builder {
       {log_op, fp, fp, ext_inst, 30, true},
       {sqrt_op, fp, fp, ext_inst, 31, true},
       {rsq_op, fp, fp, ext_inst, 32, true}
-    };
+    });
     auto const type = [&](Kind k) { return k == fp ? floats : k == si ? ints : k == mask ? flags : raw; };
     for (auto const& rule: rules) {
       if (rule.code != op) continue;

@@ -86,9 +86,9 @@ auto native_dialog(ErrorDialogSpec const& spec, std::string const& report) -> bo
   auto const copy  = text::from_utf8(spec.copy_label);
   auto const close = text::from_utf8(spec.close_label);
   if (!copy || !close) return false;
-  TASKDIALOG_BUTTON buttons[3]{
+  std::array<TASKDIALOG_BUTTON, 3> buttons{{
     {copy_error, copy->empty() ? L"Copy Error" : copy->c_str()}
-  };
+  }};
   unsigned count = 1;
   if (has_log) buttons[count++] = {open_log, L"Open Log"};
   if (!close->empty()) buttons[count++] = {IDCLOSE, close->c_str()};
@@ -107,7 +107,7 @@ auto native_dialog(ErrorDialogSpec const& spec, std::string const& report) -> bo
     dialog.pszCollapsedControlText = L"Show Details";
     dialog.pszExpandedControlText  = L"Hide Details";
   }
-  dialog.pButtons       = buttons;
+  dialog.pButtons       = buttons.data();
   dialog.cButtons       = count;
   dialog.pfCallback     = on_dialog;
   dialog.lpCallbackData = reinterpret_cast<LONG_PTR>(&data);
@@ -131,12 +131,12 @@ auto show_error_dialog(ErrorDialogSpec const& spec) -> DialogAction {
   if (!native_dialog(content, report)) {
     std::string const              copy(spec.copy_label.empty() ? "Copy Error" : spec.copy_label);
     std::string const              close(spec.close_label.empty() ? "Close" : spec.close_label);
-    SDL_MessageBoxButtonData const buttons[]{
+    auto const buttons = std::to_array<SDL_MessageBoxButtonData>({
       {                                                                                  0, copy_error,  copy.c_str()},
       {sdl::messagebox_button_returnkey_default | sdl::messagebox_button_escapekey_default,    IDCLOSE, close.c_str()}
-    };
+    });
     std::string const        title(content.title);
-    SDL_MessageBoxData const box{sdl::messagebox_error, nullptr, title.c_str(), report.c_str(), 2, buttons, nullptr};
+    SDL_MessageBoxData const box{sdl::messagebox_error, nullptr, title.c_str(), report.c_str(), 2, buttons.data(), nullptr};
     int                      selected{};
     if (SDL_ShowMessageBox(&box, &selected) && selected == copy_error)
       copy_report(static_cast<HWND>(spec.owner_hwnd), report);

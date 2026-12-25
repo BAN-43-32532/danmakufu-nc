@@ -99,11 +99,11 @@ auto header(bytes_view data) -> result<ImageInfo> {
     if (blocks > (data.size() - 128) / 16) return invalid;
     return ImageInfo{image_format::dds_bc3, w, h, 4};
   }
-  constexpr byte signature[]{137, 80, 78, 71, 13, 10, 26, 10};
+  constexpr auto signature = std::to_array<byte>({137, 80, 78, 71, 13, 10, 26, 10});
   if (std::ranges::starts_with(data, signature)) {
     if (data.size() < 33 || be32(p + 8) != 13 || be32(p + 12) != 0x49484452 || p[26] || p[27] || p[28] > 1)
       return invalid;
-    constexpr byte channels[]{1, 0, 3, 1, 2, 0, 4};
+    constexpr auto channels = std::to_array<byte>({1, 0, 3, 1, 2, 0, 4});
     auto const     type = p[25], depth = p[24];
     if (
       type >= std::size(channels)
@@ -170,7 +170,7 @@ struct Pass {
   unsigned x, y, dx, dy;
 };
 
-constexpr Pass passes[]{
+constexpr auto passes = std::to_array<Pass>({
   {0, 0, 8, 8},
   {4, 0, 8, 8},
   {0, 4, 4, 8},
@@ -179,7 +179,7 @@ constexpr Pass passes[]{
   {1, 0, 2, 2},
   {0, 1, 1, 2},
   {0, 0, 1, 1}
-};
+});
 
 auto paeth(int a, int b, int c) -> int {
   auto const pa = std::abs(b - c), pb = std::abs(a - c), pc = std::abs(a + b - 2 * c);

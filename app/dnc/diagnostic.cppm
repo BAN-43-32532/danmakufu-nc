@@ -194,13 +194,13 @@ struct Profile {
     unsigned long long calls{};
   };
 
-  std::map<std::string, Stat>     bindings[2];
+  std::array<std::map<std::string, Stat>, 2> bindings{};
   static inline std::atomic<bool> detail_enabled{};
   std::array<double, 16>          cache_times{}, workers{};
 
   enum Component { device, shader, audio, submit, readback, write_bmp, component_count };
 
-  double       parts[component_count]{};
+  std::array<double, component_count> parts{};
   Component    part = component_count;
   std::int64_t part_started{};
 
@@ -341,8 +341,9 @@ struct Profile {
   bool const                pulse_only = enabled(L"DNC_PULSE_DRILL");
   bool                      op_detail  = enabled(L"DNC_PROFILE_OPS");
   static constexpr unsigned kinds      = 32;
-  std::uint64_t             visits[kinds]{}, native_steps[kinds]{};
-  std::int64_t              elapsed[kinds]{}, accounted{};
+  std::array<std::uint64_t, kinds> visits{}, native_steps{};
+  std::array<std::int64_t, kinds> elapsed{};
+  std::int64_t accounted{};
 
   // Only the diagnostic run pays for per-dispatch timestamps. Nested VM
   // calls already charged to their own opcode must not be charged twice.
@@ -373,7 +374,7 @@ struct Profile {
     detail_enabled.store(false, std::memory_order_relaxed);
     current = nullptr;
     observers.fetch_sub(1, std::memory_order_relaxed);
-    double ms[count]{};
+    std::array<double, count> ms{};
     for (unsigned i = 0; i < count; ++i) ms[i] = static_cast<double>(ticks[i]) * tick_ms;
     engine::io::diagnostic(
       std::format(

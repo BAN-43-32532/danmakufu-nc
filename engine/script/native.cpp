@@ -666,8 +666,8 @@ struct Image {
       return false;
     if (GetFileAttributesW(io::extended_path(directory).c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) return false;
 
-    unsigned char                                 context[] = "Danmakufu: New Classic/AOT/native.key/v1";
-    DATA_BLOB                                     entropy{sizeof context - 1, context};
+    auto context = std::to_array("Danmakufu: New Classic/AOT/native.key/v1");
+    DATA_BLOB                                     entropy{static_cast<DWORD>(context.size() - 1), reinterpret_cast<BYTE*>(context.data())};
     constexpr DWORD                               silent = CRYPTPROTECT_UI_FORBIDDEN;
     std::unique_ptr<void, decltype(&CloseHandle)> file(
       CreateFileW(

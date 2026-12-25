@@ -19,10 +19,10 @@ auto select_vulkan_hdr_surface_format(
   std::span<VulkanSurfaceFormat const>   formats,
   std::function_ref<bool(std::uint32_t)> supports_transfer_dst
 ) -> std::optional<VulkanSurfaceFormat> {
-  constexpr VulkanSurfaceFormat preferred[] = {
+  constexpr auto preferred = std::to_array<VulkanSurfaceFormat>({
     {     VK_FORMAT_R16G16B16A16_SFLOAT, VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT},
     {VK_FORMAT_A2B10G10R10_UNORM_PACK32,         VK_COLOR_SPACE_HDR10_ST2084_EXT}
-  };
+  });
   for (auto want: preferred)
     for (auto f: formats)
       if (f.format == want.format && f.color_space == want.color_space && supports_transfer_dst(f.format)) return f;
@@ -487,7 +487,7 @@ auto recycle(auto& item) -> void {
 }
 
 constexpr auto blend_states = []() consteval {
-  constexpr VkBlendFactor factors[]{
+  constexpr auto factors = std::to_array<VkBlendFactor>({
     VK_BLEND_FACTOR_ZERO,
     VK_BLEND_FACTOR_ONE,
     VK_BLEND_FACTOR_SRC_ALPHA,
@@ -497,7 +497,7 @@ constexpr auto blend_states = []() consteval {
     VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR,
     VK_BLEND_FACTOR_DST_ALPHA,
     VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA
-  };
+  });
   std::array<VkPipelineColorBlendAttachmentState, blend_count> states{};
   for (unsigned i = 0; i < blend_count; ++i) {
     auto const b = blend_spec(static_cast<blend_mode>(i));
@@ -1101,8 +1101,8 @@ struct VulkanBackend::Impl: Device {
         a.format = rgba;
         a.offset = index ? 56 : 48;
       } else if (name == "TEXCOORD" && index <= 3) {
-        static constexpr VkFormat formats[]{xy, xyz, xyzw, VK_FORMAT_R8_UINT};
-        static constexpr unsigned offsets[]{12, 20, 32, 52};
+        static constexpr auto formats = std::to_array<VkFormat>({xy, xyz, xyzw, VK_FORMAT_R8_UINT});
+        static constexpr auto offsets = std::to_array<unsigned>({12, 20, 32, 52});
         a.format = formats[index];
         a.offset = offsets[index];
       } else return false;
@@ -1171,10 +1171,10 @@ struct VulkanBackend::Impl: Device {
       attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
     blend.attachmentCount = 1;
     blend.pAttachments    = &attachment;
-    static constexpr VkDynamicState dynamic_states[]{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    static constexpr auto dynamic_states = std::to_array<VkDynamicState>({VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR});
     auto dynamic = info<VkPipelineDynamicStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO);
     dynamic.dynamicStateCount = 2;
-    dynamic.pDynamicStates    = dynamic_states;
+    dynamic.pDynamicStates    = dynamic_states.data();
     for (unsigned i = 0; i < 2; ++i) {
       stages[i] = {
         VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,

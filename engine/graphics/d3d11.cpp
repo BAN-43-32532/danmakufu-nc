@@ -27,7 +27,7 @@ constexpr auto bad_argument = std::unexpected(error::invalid_argument);
 constexpr auto bad_handle   = std::unexpected(error::invalid_handle);
 
 consteval auto blend_state(blend_mode mode) -> D3D11_RENDER_TARGET_BLEND_DESC {
-  static constexpr D3D11_BLEND factors[]{
+  static constexpr auto factors = std::to_array<D3D11_BLEND>({
     D3D11_BLEND_ZERO,
     D3D11_BLEND_ONE,
     D3D11_BLEND_SRC_ALPHA,
@@ -37,10 +37,10 @@ consteval auto blend_state(blend_mode mode) -> D3D11_RENDER_TARGET_BLEND_DESC {
     D3D11_BLEND_INV_DEST_COLOR,
     D3D11_BLEND_DEST_ALPHA,
     D3D11_BLEND_INV_DEST_ALPHA
-  };
-  static constexpr D3D11_BLEND_OP operations[]{
+  });
+  static constexpr auto operations = std::to_array<D3D11_BLEND_OP>({
     D3D11_BLEND_OP_ADD, D3D11_BLEND_OP_SUBTRACT, D3D11_BLEND_OP_REV_SUBTRACT, D3D11_BLEND_OP_MIN, D3D11_BLEND_OP_MAX
-  };
+  });
   auto const spec = blend_spec(mode);
   return {
     mode != blend_mode::opaque,
@@ -481,7 +481,7 @@ struct D3d11Backend::Impl {
     key.pass      = binding.pass;
     if (cache.contains(key)) return true;
     constexpr auto                            instance = D3D11_INPUT_PER_INSTANCE_DATA;
-    static constexpr D3D11_INPUT_ELEMENT_DESC sprites[]{
+    static constexpr auto sprites = std::to_array<D3D11_INPUT_ELEMENT_DESC>({
       {"POSITION", 0,    DXGI_FORMAT_R32G32B32_FLOAT, 0,  0, instance, 1},
       {"TEXCOORD", 0,       DXGI_FORMAT_R32G32_FLOAT, 0, 12, instance, 1},
       {"TEXCOORD", 1,    DXGI_FORMAT_R32G32B32_FLOAT, 0, 20, instance, 1},
@@ -489,25 +489,25 @@ struct D3d11Backend::Impl {
       {   "COLOR", 0,                   color_format, 0, 48, instance, 1},
       {"TEXCOORD", 3,            DXGI_FORMAT_R8_UINT, 0, 52, instance, 1},
       {   "COLOR", 1,                   color_format, 0, 56, instance, 1}
-    };
+    });
     constexpr auto                            vertex = D3D11_INPUT_PER_VERTEX_DATA;
-    static constexpr D3D11_INPUT_ELEMENT_DESC mesh[]{
+    static constexpr auto mesh = std::to_array<D3D11_INPUT_ELEMENT_DESC>({
       {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0,  0, vertex, 0},
       {"TEXCOORD", 0,    DXGI_FORMAT_R32G32_FLOAT, 0, 24, vertex, 0},
       {   "COLOR", 0,                color_format, 0, 32, vertex, 0}
-    };
-    static constexpr D3D11_INPUT_ELEMENT_DESC layout[]{
+    });
+    static constexpr auto layout = std::to_array<D3D11_INPUT_ELEMENT_DESC>({
       {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0,  0, D3D11_INPUT_PER_VERTEX_DATA, 0},
       {"TEXCOORD", 0,    DXGI_FORMAT_R32G32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0},
       {   "COLOR", 0,                color_format, 0, 20, D3D11_INPUT_PER_VERTEX_DATA, 0}
-    };
-    static constexpr D3D11_INPUT_ELEMENT_DESC skin_layout[]{
+    });
+    static constexpr auto skin_layout = std::to_array<D3D11_INPUT_ELEMENT_DESC>({
       {    "POSITION", 0,    DXGI_FORMAT_R32G32B32_FLOAT, 0,  0, vertex, 0},
       { "BLENDWEIGHT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 12, vertex, 0},
       {"BLENDINDICES", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 28, vertex, 0},
       {      "NORMAL", 0,    DXGI_FORMAT_R32G32B32_FLOAT, 0, 44, vertex, 0},
       {    "TEXCOORD", 0,       DXGI_FORMAT_R32G32_FLOAT, 0, 56, vertex, 0}
-    };
+    });
 
     auto const& builtins = builtin::bytecode();
     auto const  code     = builtins.vertices[static_cast<unsigned>(key.kind)];

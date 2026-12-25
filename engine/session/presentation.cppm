@@ -190,15 +190,15 @@ struct LightSetting {
   char const* initial;
 };
 
-inline constexpr LightSetting light_settings[]{
+inline constexpr auto light_settings = std::to_array<LightSetting>({
   {"hdr_paper_white",  80,   500, "auto"},
   {  "hdr_peak_nits", 250, 10000, "auto"},
   {      "hdr_boost",   0,   200,  "100"},
   { "hdr_saturation",  50,   150,  "100"},
   {    "hdr_ui_nits",  80,   500, "auto"}
-};
-inline constexpr std::string_view hdr_modes[]{"off", "auto", "on"};
-inline constexpr std::string_view hdr_styles[]{"accurate", "danmaku_glow", "vivid_arcade", "cinema_soft"};
+});
+inline constexpr auto hdr_modes = std::to_array<std::string_view>({"off", "auto", "on"});
+inline constexpr auto hdr_styles = std::to_array<std::string_view>({"accurate", "danmaku_glow", "vivid_arcade", "cinema_soft"});
 
 [[nodiscard]] inline auto parse_black_nits(std::string_view value) noexcept -> std::optional<float> {
   if (value == "auto") return -1.f;
@@ -332,7 +332,7 @@ struct LaunchMode {
   auto&                   h = cfg.hdr;
   h.mode                    = make_hdr_mode(options);
   auto style                = std::ranges::find(hdr_styles, option_value(options, "hdr_style"));
-  if (style != std::end(hdr_styles)) h.style = static_cast<graphics::hdr_style>(style - hdr_styles);
+  if (style != std::end(hdr_styles)) h.style = static_cast<graphics::hdr_style>(style - hdr_styles.begin());
   auto number = [&](unsigned i) {
     auto setting = light_settings[i];
     return float(light_value(setting, option_value(options, setting.key))
@@ -376,13 +376,13 @@ struct Quality {
   std::optional<int> fxaa, cas;
 };
 
-inline constexpr Quality presets[]{
+inline constexpr auto presets = std::to_array<Quality>({
   {"bicubic",  "sharp_bilinear", {}, {}},
   {  "sharp",  "sharp_bilinear", {}, 45},
   {"bicubic",  "sharp_bilinear", {}, 35},
   {  "point", "integer_nearest", {}, {}},
   { "linear", "compat_bilinear", {}, {}}
-};
+});
 static_assert(std::size(presets) == std::to_underlying(VisualPreset::custom));
 }  // namespace detail
 

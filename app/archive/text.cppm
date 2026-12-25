@@ -59,7 +59,7 @@ enum Id {
   count
 };
 
-inline constexpr Text strings[]{
+inline constexpr auto strings = std::to_array<Text>({
   {                                          "Danmakufu: New Classic Archive","弹幕风：新典 归档工具",                                         "Danmakufu: New Classic アーカイブ"                                                                              },
   {                                                          "Create Archive",              "打包归档",                                                            "アーカイブ作成"},
   {                                                        "Inspect & Unpack",            "浏览与解包",                                                                "閲覧と展開"},
@@ -114,6 +114,6 @@ inline constexpr Text strings[]{
    "操作失败，请检查路径、权限与 2 GiB 归档上限。",            "操作に失敗しました。パス・権限・2 GiB 上限を確認してください。"                                                    },
   {                  "Failed to open archive. Unsupported or corrupted file.",
    "无法打开归档，文件格式不受支持或已损坏。",                    "アーカイブを開けません。未対応の形式か破損しています。"                                                         }
-};
+});
 static_assert(std::size(strings) == count);
 }  // namespace archive_app::labels

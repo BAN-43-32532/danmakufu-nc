@@ -24,8 +24,7 @@ struct NameBuffer {
     std::ranges::copy(sv, chars.begin());
   }
 
-  template<std::size_t K>
-  constexpr NameBuffer(char const (&s)[K]) noexcept: NameBuffer(std::string_view(s, K - 1)) {}
+  constexpr NameBuffer(char const* s) noexcept: NameBuffer(std::string_view{s}) {}
 
   [[nodiscard]] constexpr auto view() const noexcept -> std::string_view { return {chars.data(), size}; }
 

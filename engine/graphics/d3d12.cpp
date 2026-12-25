@@ -301,7 +301,7 @@ auto binary(ID3DBlob* blob) -> D3D12_SHADER_BYTECODE {
 }
 
 consteval auto blend_state(blend_mode mode) -> D3D12_RENDER_TARGET_BLEND_DESC {
-  constexpr D3D12_BLEND factors[]{
+  constexpr auto factors = std::to_array<D3D12_BLEND>({
     D3D12_BLEND_ZERO,
     D3D12_BLEND_ONE,
     D3D12_BLEND_SRC_ALPHA,
@@ -311,10 +311,10 @@ consteval auto blend_state(blend_mode mode) -> D3D12_RENDER_TARGET_BLEND_DESC {
     D3D12_BLEND_INV_DEST_COLOR,
     D3D12_BLEND_DEST_ALPHA,
     D3D12_BLEND_INV_DEST_ALPHA
-  };
-  constexpr D3D12_BLEND_OP operations[]{
+  });
+  constexpr auto operations = std::to_array<D3D12_BLEND_OP>({
     D3D12_BLEND_OP_ADD, D3D12_BLEND_OP_SUBTRACT, D3D12_BLEND_OP_REV_SUBTRACT, D3D12_BLEND_OP_MIN, D3D12_BLEND_OP_MAX
-  };
+  });
   auto const spec = blend_spec(mode);
   return {
     mode != blend_mode::opaque,
@@ -633,7 +633,7 @@ struct D3d12Backend::Impl {
     key.pass      = binding.pass;
     if (cache.contains(key)) return true;
     constexpr auto                            instance = D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA;
-    static constexpr D3D12_INPUT_ELEMENT_DESC sprites[]{
+    static constexpr auto sprites = std::to_array<D3D12_INPUT_ELEMENT_DESC>({
       {"POSITION", 0,    DXGI_FORMAT_R32G32B32_FLOAT, 0,  0, instance, 1},
       {"TEXCOORD", 0,       DXGI_FORMAT_R32G32_FLOAT, 0, 12, instance, 1},
       {"TEXCOORD", 1,    DXGI_FORMAT_R32G32B32_FLOAT, 0, 20, instance, 1},
@@ -641,18 +641,18 @@ struct D3d12Backend::Impl {
       {   "COLOR", 0,                   color_format, 0, 48, instance, 1},
       {"TEXCOORD", 3,            DXGI_FORMAT_R8_UINT, 0, 52, instance, 1},
       {   "COLOR", 1,                   color_format, 0, 56, instance, 1}
-    };
+    });
     constexpr auto                            vertex = D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA;
-    static constexpr D3D12_INPUT_ELEMENT_DESC mesh[]{
+    static constexpr auto mesh = std::to_array<D3D12_INPUT_ELEMENT_DESC>({
       {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0,  0, vertex, 0},
       {"TEXCOORD", 0,    DXGI_FORMAT_R32G32_FLOAT, 0, 24, vertex, 0},
       {   "COLOR", 0,                color_format, 0, 32, vertex, 0}
-    };
-    static constexpr D3D12_INPUT_ELEMENT_DESC layout[]{
+    });
+    static constexpr auto layout = std::to_array<D3D12_INPUT_ELEMENT_DESC>({
       {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0,  0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
       {"TEXCOORD", 0,    DXGI_FORMAT_R32G32_FLOAT, 0, 12, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
       {   "COLOR", 0,                color_format, 0, 20, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0}
-    };
+    });
     constexpr D3D12_DEPTH_STENCILOP_DESC face{
       D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_COMPARISON_FUNC_ALWAYS
     };
@@ -678,7 +678,7 @@ struct D3d12Backend::Impl {
                          false, false,
                          0, D3D12_CONSERVATIVE_RASTERIZATION_MODE_OFF},
       .DepthStencilState = {false, D3D12_DEPTH_WRITE_MASK_ZERO, D3D12_COMPARISON_FUNC_ALWAYS, false, 0, 0, face, face},
-      .InputLayout       = {layout, 3},
+      .InputLayout       = {layout.data(), 3},
       .IBStripCutValue   = D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED,
       .PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
       .NumRenderTargets      = 1,
@@ -689,19 +689,19 @@ struct D3d12Backend::Impl {
       .CachedPSO             = {},
       .Flags                 = D3D12_PIPELINE_STATE_FLAG_NONE
     };
-    if (key.kind == stream_kind::sprites) desc.InputLayout = {sprites, 7};
-    static constexpr D3D12_INPUT_ELEMENT_DESC skin_layout[]{
+    if (key.kind == stream_kind::sprites) desc.InputLayout = {sprites.data(), 7};
+    static constexpr auto skin_layout = std::to_array<D3D12_INPUT_ELEMENT_DESC>({
       {    "POSITION", 0,    DXGI_FORMAT_R32G32B32_FLOAT, 0,  0, vertex, 0},
       { "BLENDWEIGHT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 12, vertex, 0},
       {"BLENDINDICES", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 28, vertex, 0},
       {      "NORMAL", 0,    DXGI_FORMAT_R32G32B32_FLOAT, 0, 44, vertex, 0},
       {    "TEXCOORD", 0,       DXGI_FORMAT_R32G32_FLOAT, 0, 56, vertex, 0}
-    };
-    if (key.skin) desc.InputLayout = {skin_layout, 5};
+    });
+    if (key.skin) desc.InputLayout = {skin_layout.data(), 5};
     if (key.primitive == topology::triangle_strip) desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
     if (key.primitive == topology::lines) desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE;
     if (key.primitive == topology::points) desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT;
-    if (key.kind == stream_kind::mesh) desc.InputLayout = {mesh, 3};
+    if (key.kind == stream_kind::mesh) desc.InputLayout = {mesh.data(), 3};
     if (key.kind == stream_kind::present) desc.InputLayout = {};
     desc.BlendState.RenderTarget[0] = blends[static_cast<unsigned>(key.blend)];
     if (
@@ -713,7 +713,7 @@ struct D3d12Backend::Impl {
     if (key.wireframe) desc.RasterizerState.FillMode = D3D12_FILL_MODE_WIREFRAME;
     desc.RasterizerState.DepthClipEnable   = key.depth_clip();
     desc.RasterizerState.MultisampleEnable = key.samples > 1;
-    constexpr D3D12_CULL_MODE modes[]{D3D12_CULL_MODE_NONE, D3D12_CULL_MODE_FRONT, D3D12_CULL_MODE_BACK};
+    constexpr auto modes = std::to_array<D3D12_CULL_MODE>({D3D12_CULL_MODE_NONE, D3D12_CULL_MODE_FRONT, D3D12_CULL_MODE_BACK});
     desc.RasterizerState.CullMode = modes[static_cast<unsigned>(key.cull)];
     if (key.test || key.write) {
       desc.DSVFormat                        = depth_format;

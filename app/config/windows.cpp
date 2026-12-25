@@ -200,15 +200,15 @@ auto run(std::wstring const& dir, std::wstring const& exe, std::wstring args) ->
   Handle process{pi.hProcess}, thread{pi.hThread};
   if (!CloseHandle(std::exchange(output.h, nullptr))) return {};
   std::string text;
-  char        buffer[1024]{};
+  std::array<char, 1024> buffer{};
   DWORD       n = 0, code = 1;
   for (;;) {
-    if (!ReadFile(input.h, buffer, sizeof buffer, &n, nullptr)) {
+    if (!ReadFile(input.h, buffer.data(), sizeof buffer, &n, nullptr)) {
       if (GetLastError() != ERROR_BROKEN_PIPE) return {};
       break;
     }
     if (!n) break;
-    text.append(buffer, n);
+    text.append(buffer.data(), n);
   }
   if (WaitForSingleObject(process.h, INFINITE) != WAIT_OBJECT_0 || !GetExitCodeProcess(process.h, &code)) return {};
   return ProcessResult{std::move(text), code};

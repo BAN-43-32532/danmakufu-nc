@@ -497,15 +497,15 @@ struct Media {
   // Media spans can start at any float. GCC 16 can lose the unaligned
   // attribute of intrinsic pointer types imported from another module.
   [[gnu::always_inline]] static inline auto read(float const* src) noexcept -> F {
-    alignas(64) float lanes[F::size];
-    std::memcpy(lanes, src, sizeof lanes);
-    return F::load_aligned(lanes);
+    alignas(64) std::array<float, F::size> lanes{};
+    std::memcpy(lanes.data(), src, sizeof lanes);
+    return F::load_aligned(lanes.data());
   }
 
   [[gnu::always_inline]] static inline auto write(float* dst, F values) noexcept -> void {
-    alignas(64) float lanes[F::size];
-    values.store_aligned(lanes);
-    std::memcpy(dst, lanes, sizeof lanes);
+    alignas(64) std::array<float, F::size> lanes{};
+    values.store_aligned(lanes.data());
+    std::memcpy(dst, lanes.data(), sizeof lanes);
   }
 
   [[gnu::always_inline]] static inline auto gain(std::span<float> a) noexcept -> void {

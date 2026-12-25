@@ -442,13 +442,13 @@ void ShotView::stage_send_delete_event(int bit, std::optional<POINT> snapshot) {
   auto script_shot = stage_controller_->get_script_manager_p()->get_shot_script();
   if (script_shot == nullptr || !stage_controller_->get_shot_manager()->is_delete_event_enable(bit)) return;
   POINT        point = snapshot ? *snapshot : POINT{number<int>(get_position_x()), number<int>(get_position_y())};
-  double const list_pos[]{double(point.x), double(point.y)};
+  auto const list_pos = std::to_array<double>({double(point.x), double(point.y)});
   int         type_event = bit == StgShotManager::BIT_EV_DELETE_IMMEDIATE ? StgStageShotScript::EV_DELETE_SHOT_IMMEDIATE
                          : bit == StgShotManager::BIT_EV_DELETE_TO_ITEM   ? StgStageShotScript::EV_DELETE_SHOT_TO_ITEM
                                                                           : StgStageShotScript::EV_DELETE_SHOT_FADE;
-  value const list_script_value[]{
+  auto const list_script_value = std::to_array<value>({
     script_shot->create_real_value(id_object_), script_shot->create_real_array_value(list_pos)
-  };
+  });
   script_shot->request_event(type_event, list_script_value);
 }
 
@@ -585,8 +585,8 @@ void ShotView::convert_beam() {
   bool  ready  = !data.delay[row];
   auto  emit   = [&](double x, double y) {
     if (script == nullptr) return;
-    double const pos[]{x, y};
-    value const  args[]{script->create_real_value(id_object_), script->create_real_array_value(pos)};
+    auto const pos = std::to_array<double>({x, y});
+    auto const args = std::to_array<value>({script->create_real_value(id_object_), script->create_real_array_value(pos)});
     script->request_event(StgStageScript::EV_DELETE_SHOT_TO_ITEM, args);
   };
   auto reward = [&](double x, double y) {
@@ -675,12 +675,12 @@ void StgItemManager::render_frame(int target_priority) {
     if (priority == target_priority) draw_item(id, mat_camera);
   }
   int count_blend_type = StgItemDataList::RENDER_TYPE_COUNT;
-  int blend_setting[]  = {
+  auto blend_setting = std::to_array<int>({
     DirectGraphics::MODE_BLEND_ADD_ARGB, DirectGraphics::MODE_BLEND_ADD_RGB, DirectGraphics::MODE_BLEND_ALPHA
-  };
-  int type_render[] = {
+  });
+  auto type_render = std::to_array<int>({
     StgShotDataList::RENDER_ADD_ARGB, StgShotDataList::RENDER_ADD_RGB, StgShotDataList::RENDER_ALPHA
-  };
+  });
 
   for (int i_blend = 0; i_blend < count_blend_type; i_blend++) {
     graphics->set_blend_mode(blend_setting[i_blend]);
@@ -872,7 +872,7 @@ void StgItemManager::collect_pickup(int id) {
     m->set_position_y(y);
     items.score[objects.row_index(popup)] = value;
   }, [&](auto value) { stage_controller_->get_stage_information()->add_score(value); }, [&](int type, bool user) {
-    value const args[]{value(&real_descriptor, double(type)), value(&real_descriptor, double(id))};
+    auto const args = std::to_array<value>({value(&real_descriptor, double(type)), value(&real_descriptor, double(id))});
     if (!user) stage_notify_event_to_player_script(args);
     stage_notify_event_to_item_script(args);
   }, [&] { objects.delete_object(id); }});

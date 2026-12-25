@@ -568,7 +568,7 @@ void StgPlayerObject::simulate() {
   auto* scripts = stage_controller_->get_script_manager_p();
   clear_intersected();
   core_.tick(*info_player_, {[&](int id) {
-    value const args[]{script_->create_real_value(id)};
+    auto const args = std::to_array<value>({script_->create_real_value(id)});
     script_->request_event(StgStagePlayerScript::EV_HIT, args);
   }, [&] {
     if (list_grazed_shot_.empty()) return;

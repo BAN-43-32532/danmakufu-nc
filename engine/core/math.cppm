@@ -99,15 +99,16 @@ constexpr auto normalize(vector v) noexcept -> vector {
 
 // Row-major storage. Row vectors multiply on the left, as in HLSL mul(position, projection).
 struct Mat4 {
-  float          m[4][4]{};
+  std::array<std::array<float, 4>, 4> m{};
   constexpr auto operator==(Mat4 const&) const -> bool = default;
 };
 
+static_assert(std::is_standard_layout_v<Mat4>);
 static_assert(sizeof(Mat4) == 16 * sizeof(float));
 
 constexpr auto identity() noexcept -> Mat4 {
   return {
-    {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}
+    {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}}
   };
 }
 
@@ -133,13 +134,13 @@ constexpr auto mul(Vec4 v, Mat4 const& a) noexcept -> Vec4 {
 
 constexpr auto translation(float x, float y, float z) noexcept -> Mat4 {
   return {
-    {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {x, y, z, 1}}
+    {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {x, y, z, 1}}}
   };
 }
 
 constexpr auto scale(float x, float y, float z) noexcept -> Mat4 {
   return {
-    {{x, 0, 0, 0}, {0, y, 0, 0}, {0, 0, z, 0}, {0, 0, 0, 1}}
+    {{{x, 0, 0, 0}, {0, y, 0, 0}, {0, 0, z, 0}, {0, 0, 0, 1}}}
   };
 }
 
@@ -165,21 +166,21 @@ constexpr auto sine_cosine(double angle) noexcept -> Vec2 {
 constexpr auto rotation_x(double angle) noexcept -> Mat4 {
   auto const [s, c] = detail::sine_cosine(angle);
   return {
-    {{1, 0, 0, 0}, {0, c, s, 0}, {0, -s, c, 0}, {0, 0, 0, 1}}
+    {{{1, 0, 0, 0}, {0, c, s, 0}, {0, -s, c, 0}, {0, 0, 0, 1}}}
   };
 }
 
 constexpr auto rotation_y(double angle) noexcept -> Mat4 {
   auto const [s, c] = detail::sine_cosine(angle);
   return {
-    {{c, 0, -s, 0}, {0, 1, 0, 0}, {s, 0, c, 0}, {0, 0, 0, 1}}
+    {{{c, 0, -s, 0}, {0, 1, 0, 0}, {s, 0, c, 0}, {0, 0, 0, 1}}}
   };
 }
 
 constexpr auto rotation_z(double angle) noexcept -> Mat4 {
   auto const [s, c] = detail::sine_cosine(angle);
   return {
-    {{c, s, 0, 0}, {-s, c, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}
+    {{{c, s, 0, 0}, {-s, c, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}}
   };
 }
 
@@ -187,7 +188,7 @@ constexpr auto ortho_off_center_lh(float left, float right, float bottom, float 
   -> Mat4 {
   auto const w = right - left, h = top - bottom, d = far_z - near_z;
   return {
-    {{2 / w, 0, 0, 0}, {0, 2 / h, 0, 0}, {0, 0, 1 / d, 0}, {-(right + left) / w, -(top + bottom) / h, -near_z / d, 1}}
+    {{{2 / w, 0, 0, 0}, {0, 2 / h, 0, 0}, {0, 0, 1 / d, 0}, {-(right + left) / w, -(top + bottom) / h, -near_z / d, 1}}}
   };
 }
 
@@ -195,7 +196,7 @@ constexpr auto ortho_off_center_lh(float left, float right, float bottom, float 
 constexpr auto perspective_from_scale_lh(float y, float aspect, float near_z, float far_z) noexcept -> Mat4 {
   auto const z = far_z / (far_z - near_z);
   return {
-    {{y / aspect, 0, 0, 0}, {0, y, 0, 0}, {0, 0, z, 1}, {0, 0, -near_z * z, 0}}
+    {{{y / aspect, 0, 0, 0}, {0, y, 0, 0}, {0, 0, z, 1}, {0, 0, -near_z * z, 0}}}
   };
 }
 
@@ -210,7 +211,7 @@ constexpr auto look_at_lh(Vec3 eye, Vec3 target, Vec3 up) noexcept -> Mat4 {
   auto const z = normalize(target - eye), x = normalize(cross(up, z)), y = cross(z, x);
   if (x == Vec3{}) return {};
   return {
-    {{x.x, y.x, z.x, 0}, {x.y, y.y, z.y, 0}, {x.z, y.z, z.z, 0}, {-dot(x, eye), -dot(y, eye), -dot(z, eye), 1}}
+    {{{x.x, y.x, z.x, 0}, {x.y, y.y, z.y, 0}, {x.z, y.z, z.z, 0}, {-dot(x, eye), -dot(y, eye), -dot(z, eye), 1}}}
   };
 }
 

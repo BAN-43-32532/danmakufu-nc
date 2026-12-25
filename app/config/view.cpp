@@ -14,9 +14,9 @@ auto automatic_brightness(gfx::HdrConfig const& h) -> bool {
 }
 
 constexpr std::array       languages{"English", "简体中文", "日本語"};
-constexpr std::string_view gpus[]{"auto", "high_performance", "integrated"};
-constexpr std::string_view sampling[]{"linear", "sharp", "point", "bicubic"};
-constexpr std::string_view filters[]{"sharp_bilinear", "integer_nearest", "easu", "bicubic_lanczos", "compat_bilinear"};
+constexpr auto gpus = std::to_array<std::string_view>({"auto", "high_performance", "integrated"});
+constexpr auto sampling = std::to_array<std::string_view>({"linear", "sharp", "point", "bicubic"});
+constexpr auto filters = std::to_array<std::string_view>({"sharp_bilinear", "integer_nearest", "easu", "bicubic_lanczos", "compat_bilinear"});
 static_assert(std::size(labels::actions) == engine::input::defaults.size());
 
 using engine::imgui::color;
@@ -204,7 +204,7 @@ void View::effect(labels::Text const& text, char const* key, char const* strengt
 
 auto View::graphics() -> Action {
   group(labels::graphics[0]);
-  constexpr std::string_view ids[]{"auto", "d3d12", "d3d11", "vulkan"};
+  constexpr auto ids = std::to_array<std::string_view>({"auto", "d3d12", "d3d11", "vulkan"});
   std::array                 names{label(labels::automatic), "D3D12", "D3D11", "Vulkan"};
   auto                       fallback = [&](char const* saved, char const* target) {
     return std::vformat(label(labels::unavailable_fallback), std::make_format_args(saved, target));

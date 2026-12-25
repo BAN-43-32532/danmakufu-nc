@@ -215,10 +215,10 @@ ScriptValue add(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unus
     }
     ScriptValue result;
     for (unsigned i = 0; i < argv[1].length_as_array(); ++i) {
-      ScriptValue v[2];
+      std::array<ScriptValue, 2> v{};
       v[0] = argv[0].index_as_array(i);
       v[1] = argv[1].index_as_array(i);
-      result.append(argv[1].get_type(), add(machine, 2, v));
+      result.append(argv[1].get_type(), add(machine, 2, v.data()));
     }
     return result;
   } else return ScriptValue(machine->get_engine()->get_real_type(), argv[0].as_real() + argv[1].as_real());
@@ -243,10 +243,10 @@ ScriptValue subtract(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe
     }
     ScriptValue result;
     for (unsigned i = 0; i < argv[1].length_as_array(); ++i) {
-      ScriptValue v[2];
+      std::array<ScriptValue, 2> v{};
       v[0] = argv[0].index_as_array(i);
       v[1] = argv[1].index_as_array(i);
-      result.append(argv[1].get_type(), subtract(machine, 2, v));
+      result.append(argv[1].get_type(), subtract(machine, 2, v.data()));
     }
     return result;
   } else return ScriptValue(machine->get_engine()->get_real_type(), argv[0].as_real() - argv[1].as_real());
@@ -315,10 +315,10 @@ ScriptValue compare(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_
           break;
         }
 
-        ScriptValue v[2];
+        std::array<ScriptValue, 2> v{};
         v[0] = argv[0].index_as_array(i);
         v[1] = argv[1].index_as_array(i);
-        r    = static_cast<int>(compare(machine, 2, v).as_real());
+        r    = static_cast<int>(compare(machine, 2, v.data()).as_real());
         if (r != 0) break;
       }
       if (r == 0 && argv[0].length_as_array() < argv[1].length_as_array()) {
@@ -625,7 +625,7 @@ ScriptValue assert_(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_
   return ScriptValue();
 }
 
-constexpr NativeFunction operations[] = {
+constexpr auto operations = std::to_array<NativeFunction>({
   {"true", true_, 0},
   {"false", false_, 0},
   {"pi", pi, 0},
@@ -655,7 +655,7 @@ constexpr NativeFunction operations[] = {
   {"concatenate", concatenate, 2},
   {"compare", compare, 2},
   {"assert", assert_, 2}
-};
+});
 }  // namespace builtin
 
 auto builtins() noexcept -> std::span<NativeFunction const> { return builtin::operations; }
@@ -931,12 +931,12 @@ struct NativeCalls {
   // Start real C++ object lifetimes for the callback. The source VM slots
   // and constant pool retain ownership throughout the non-reentrant call.
   struct Arguments {
-    alignas(ScriptValue) std::byte raw_slots[8 * sizeof(ScriptValue)];
+    alignas(ScriptValue) std::array<std::byte, 8 * sizeof(ScriptValue)> raw_slots{};
     ScriptValue* slots;
     unsigned     size;
 
     Arguments(void const* raw, unsigned count) noexcept:
-      slots(count ? std::start_lifetime_as_array<ScriptValue>(raw_slots, count) : nullptr), size(count) {
+      slots(count ? std::start_lifetime_as_array<ScriptValue>(raw_slots.data(), count) : nullptr), size(count) {
       auto const* words = static_cast<std::uint64_t const*>(raw);
       for (unsigned i = 0; i < size; ++i) std::construct_at(slots + i, ScriptValue(Cell::from_raw(words[i])));
     }
@@ -978,12 +978,12 @@ struct NativeCalls {
   // Keep the argument buffer out of advance's frame, including under LTO.
   [[gnu::noinline]] static bool
   unbox(DirectNumericFn fn, void* owner, ScriptValue const* argv, unsigned count, double& result) {
-    double args[max_direct_args];
+    std::array<double, max_direct_args> args{};
     for (unsigned i = 0; i < count; ++i) {
       if (!argv[i].numeric()) return false;
       args[i] = argv[i].number();
     }
-    result = fn(owner, args);
+    result = fn(owner, args.data());
     return true;
   }
 
@@ -1892,7 +1892,7 @@ slow_operand:
               auto const id = static_cast<NumericBinding>(numeric - first_leaf);
               if (!c->arg && current_stack->length == current_stack->capacity) current_stack->expand();
               auto*    args = current_stack->at + current_stack->length - c->arg;
-              double   cells[6];
+              std::array<double, 6> cells{};
               unsigned n = 0;
               while (n < c->arg && args[n].numeric()) {
                 cells[n] = args[n].number();
@@ -1902,7 +1902,7 @@ slow_operand:
                 auto const previous = profile && profile->begin_binding ? (*profile->begin_binding)() : std::uint8_t{};
                 auto const out      = id <= NumericBinding::atan2
                                       ? evaluate_numeric(id, n ? cells[0] : 0., n == 2 ? cells[1] : 0.)
-                                      : callsite.object_leaf(id, data, cells, nullptr, 0);
+                                      : callsite.object_leaf(id, data, cells.data(), nullptr, 0);
                 if (profile) {
                   if (profile->end_binding) (*profile->end_binding)(&engine->targets[c->operand]->name, previous);
                 }

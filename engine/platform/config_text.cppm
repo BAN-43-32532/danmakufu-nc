@@ -3,28 +3,28 @@ import std;
 
 export namespace engine::config_text {
 using Text = std::array<std::string_view, 3>;
-inline constexpr std::string_view languages[]{"en", "zh-CN", "ja"};
-inline constexpr std::string_view encodings[]{"auto", "cp932", "cp936"};
+inline constexpr auto languages = std::to_array<std::string_view>({"en", "zh-CN", "ja"});
+inline constexpr auto encodings = std::to_array<std::string_view>({"auto", "cp932", "cp936"});
 
 constexpr auto index(auto const& keys, std::string_view value) noexcept -> int {
   auto it = std::ranges::find(keys, value);
-  return it == std::end(keys) ? 0 : static_cast<int>(it - keys);
+  return it == std::end(keys) ? 0 : static_cast<int>(it - std::begin(keys));
 }
 
 inline constexpr Text title{"Danmakufu: New Classic Config", "弹幕风：新典 设置", "Danmakufu: New Classic 設定"};
-inline constexpr Text tabs[]{
+inline constexpr auto tabs = std::to_array<Text>({
   {  "Device", "设备",       "デバイス"},
   {"Graphics", "图形", "グラフィックス"},
   {     "Key", "按键",       "キー設定"},
   {  "Option", "选项",     "オプション"}
-};
-inline constexpr Text main[]{
+});
+inline constexpr auto main = std::to_array<Text>({
   {"Start Game", "开始游戏", "ゲーム開始"},
   {        "OK",     "确定",       "決定"},
   {    "Cancel",     "取消", "キャンセル"},
   {  "Language",     "语言",       "言語"}
-};
-inline constexpr Text device[]{
+});
+inline constexpr auto device = std::to_array<Text>({
   {   "Display Mode", "显示模式",           "画面モード"},
   {     "Fullscreen",     "全屏",       "フルスクリーン"},
   {         "Window",     "窗口",           "ウィンドウ"},
@@ -33,16 +33,16 @@ inline constexpr Text device[]{
   {"Auto Frame Skip", "自动跳帧", "自動フレームスキップ"},
   {          "Audio",     "音频",           "オーディオ"},
   {           "Mute",     "静音",             "ミュート"}
-};
+});
 inline constexpr Text automatic{"Auto", "自动", "自動"};
 inline constexpr Text theme{"Theme", "主题", "テーマ"};
-inline constexpr Text themes[]{
+inline constexpr auto themes = std::to_array<Text>({
   automatic,
   {"Light", "浅色", "ライト"},
   { "Dark", "深色", "ダーク"}
-};
-inline constexpr std::string_view theme_values[]{"auto", "light", "dark"};
-inline constexpr Text             graphics[]{
+});
+inline constexpr auto theme_values = std::to_array<std::string_view>({"auto", "light", "dark"});
+inline constexpr auto graphics = std::to_array<Text>({
   {        "Backend & Device", "渲染后端与设备", "描画方式とデバイス"},
   {                "Renderer",       "渲染后端",         "レンダラー"},
   {                   "VSync",       "垂直同步",           "垂直同期"},
@@ -51,7 +51,7 @@ inline constexpr Text             graphics[]{
   {         "Sprite Sampling",       "贴图采样",     "スプライト補間"},
   {          "Scaling Filter",       "画面缩放", "拡大縮小フィルター"},
   {             "CAS Sharpen",       "CAS 锐化",         "CAS 鮮鋭化"}
-};
+});
 inline constexpr Text cpu_rendering{
   "Auto (GPU unavailable, using CPU rendering)",
   "自动（GPU 不可用，使用 CPU 渲染）",
@@ -62,33 +62,33 @@ inline constexpr Text unavailable_fallback{
   "{}（不可用，回退为{}）",
   "{}（利用不可、{}にフォールバック）"
 };
-inline constexpr Text gpu[]{
+inline constexpr auto gpu = std::to_array<Text>({
   automatic,
   {"High Performance",   "高性能",   "高性能"},
   {      "Integrated", "集成显卡", "内蔵 GPU"}
-};
-inline constexpr Text presets[]{
+});
+inline constexpr auto presets = std::to_array<Text>({
   { "Balanced",     "平衡",       "バランス"},
   {    "Crisp", "清晰锐利",       "くっきり"},
   {"HD Smooth", "高清平滑", "高精細スムーズ"},
   {"Pixel Art", "像素风格",       "ドット絵"},
   {  "Classic", "原版兼容",     "クラシック"},
   {   "Custom",   "自定义",       "カスタム"}
-};
+});
 inline constexpr Text hdr_title{"HDR Display", "HDR 显示", "HDR 表示"};
 inline constexpr Text hdr_mode_label{"HDR Mode", "HDR 模式", "HDR モード"};
-inline constexpr Text hdr_modes[]{
+inline constexpr auto hdr_modes = std::to_array<Text>({
   {"Off", "关闭", "オフ"},
   automatic,
   { "On", "开启", "オン"}
-};
+});
 inline constexpr Text hdr_style{"HDR Style", "HDR 风格", "HDR スタイル"};
-inline constexpr Text hdr_styles[]{
+inline constexpr auto hdr_styles = std::to_array<Text>({
   {    "Standard", "标准还原",       "標準"},
   {"Danmaku Glow", "弹幕辉光", "弾幕グロー"},
   {"Vivid Arcade", "绚丽街机",   "ビビッド"},
   { "Soft Cinema", "柔和护眼",     "ソフト"}
-};
+});
 inline constexpr Text hdr_boost_label{"Bullet Glow", "弹幕发光强度", "弾幕の発光強度"};
 inline constexpr Text hdr_saturation_label{"Color Vibrance", "色彩鲜艳度", "色の鮮やかさ"};
 inline constexpr Text hdr_calibration_label{"Brightness Calibration", "屏幕亮度校准", "輝度キャリブレーション"};
@@ -115,11 +115,11 @@ inline constexpr Text hdr_status_sdr{
   "現在のディスプレイでは HDR が無効です（SDR で出力中）。"
 };
 inline constexpr Text wizard_title{"HDR Brightness Calibration", "HDR 亮度校准", "HDR 輝度キャリブレーション"};
-inline constexpr Text wizard_steps[]{
+inline constexpr auto wizard_steps = std::to_array<Text>({
   {         "1. Black Floor",       "1. 暗部黑位",   "1. 暗部（黒レベル）"},
   {     "2. Peak Brightness",   "2. 屏幕最大亮度",           "2. 最大輝度"},
   {"3. Game & UI Brightness", "3. 画面与界面亮度", "3. 画面と UI の明るさ"}
-};
+});
 inline constexpr Text wizard_sdr_notice{
   "HDR is disabled on this display. Enable HDR in Windows Display Settings or move this window to an HDR display to "
   "calibrate.",
@@ -188,25 +188,25 @@ inline constexpr Text wizard_hardware_info{
 inline constexpr Text wizard_prev{"Previous", "上一步", "戻る"};
 inline constexpr Text wizard_next{"Next", "下一步", "次へ"};
 inline constexpr Text wizard_apply{"Apply", "完成并应用", "適用"};
-inline constexpr Text sampling[]{
+inline constexpr auto sampling = std::to_array<Text>({
   { "Linear",   "线性",             "線形"},
   {  "Sharp",   "锐利",         "シャープ"},
   {  "Point", "最近邻",           "最近傍"},
   {"Bicubic", "双三次", "バイキュービック"}
-};
-inline constexpr Text filters[]{
+});
+inline constexpr auto filters = std::to_array<Text>({
   {      "Sharp Bilinear",         "锐利双线性",       "シャープバイリニア"},
   {     "Integer Nearest",       "整数倍最近邻",             "整数倍最近傍"},
   {"Edge-Adaptive (EASU)", "边缘自适应（EASU）",     "エッジ適応型（EASU）"},
   {     "Bicubic Lanczos",     "双三次 Lanczos", "バイキュービック Lanczos"},
   {     "Compat Bilinear",         "兼容双线性",           "互換バイリニア"}
-};
-inline constexpr Text columns[]{
+});
+inline constexpr auto columns = std::to_array<Text>({
   {  "Action", "操作",       "操作"},
   {"Keyboard", "键盘", "キーボード"},
   { "Gamepad", "手柄",     "パッド"}
-};
-inline constexpr Text actions[]{
+});
+inline constexpr auto actions = std::to_array<Text>({
   {     "Left",       "左",         "左"},
   {    "Right",       "右",         "右"},
   {       "Up",       "上",         "上"},
@@ -219,29 +219,29 @@ inline constexpr Text actions[]{
   {   "User 1", "自定义 1", "ユーザー 1"},
   {   "User 2", "自定义 2", "ユーザー 2"},
   {    "Pause",     "暂停",     "ポーズ"}
-};
+});
 inline constexpr Text no_pad{"(none)", "（无）", "（なし）"};
-inline constexpr Text options[]{
+inline constexpr auto options = std::to_array<Text>({
   { "Show Log Overlay on Startup (F3)", "启动时显示日志浮层（F3）",    "起動時にログオーバーレイを表示 (F3)"},
   {                    "Save Log File",             "保存日志文件",                     "ログファイルを保存"},
   {               "Hide Mouse Pointer",             "隐藏鼠标指针",                   "マウスカーソルを隠す"},
   {     "Check for Updates on Startup",           "启动时检查更新",                     "起動時に更新を確認"},
   {       "Disable IME in Game Window",       "屏蔽游戏窗口输入法",        "ゲームウィンドウで IME を無効化"},
   {"Pause Game & Audio When Unfocused",     "失焦时暂停游戏与音频", "非フォーカス時にゲームと音声を一時停止"}
-};
+});
 inline constexpr Text gpu_label{"GPU", "图形设备", "GPU"};
 inline constexpr Text fxaa{"FXAA Anti-Aliasing", "FXAA 抗锯齿", "FXAA アンチエイリアス"};
-inline constexpr Text rates[]{
+inline constexpr auto rates = std::to_array<Text>({
   {"1/1 (Normal)", "1/1（正常）", "1/1（通常）"},
   {         "1/2",         "1/2",         "1/2"},
   {         "1/3",         "1/3",         "1/3"},
   device[5]
-};
-inline constexpr Text pages[]{
+});
+inline constexpr auto pages = std::to_array<Text>({
   automatic,
   {"Shift-JIS (CP932)", "Shift-JIS（CP932）", "Shift-JIS（CP932）"},
   {      "GBK (CP936)",       "GBK（CP936）",       "GBK（CP936）"}
-};
+});
 inline constexpr Text display{"Display", "显示", "画面"};
 inline constexpr Text general{"General", "常规", "一般"};
 inline constexpr Text pad{"Gamepad", "手柄设备", "ゲームパッド"};
@@ -253,13 +253,13 @@ inline constexpr Text bind_hint{
 inline constexpr Text reset{"Defaults", "恢复默认", "初期設定"};
 inline constexpr Text reset_tab{"Reset This Tab", "恢复本页默认", "このタブを初期化"};
 inline constexpr Text reset_all{"Reset All", "恢复全部默认", "すべて初期化"};
-inline constexpr Text maintenance[]{
+inline constexpr auto maintenance = std::to_array<Text>({
   { "Script Encoding",   "脚本编码", "スクリプト文字コード"},
   {"Cache Management",   "缓存管理",       "キャッシュ管理"},
   {"Precompile Cache", "预编译缓存",       "事前コンパイル"},
   {     "Clear Cache",   "清除缓存",       "キャッシュ削除"},
   {        "Working…",    "处理中…",              "処理中…"}
-};
+});
 inline constexpr Text downloads{"Downloads:", "下载：", "ダウンロード："};
 inline constexpr Text github{"GitHub Releases", "GitHub 发布页", "GitHub リリース"};
 inline constexpr Text save_error{

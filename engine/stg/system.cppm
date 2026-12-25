@@ -215,7 +215,7 @@ class ScriptInformation {
   static constexpr int     TYPE_STAGE   = std::to_underlying(ScriptType::stage);
   static constexpr int     TYPE_PACKAGE = std::to_underlying(ScriptType::package);
   static constexpr int     MAX_ID       = 8;
-  static constexpr wchar_t DEFAULT[]    = L"DEFAULT";
+  static constexpr std::wstring_view DEFAULT    = L"DEFAULT";
 
   explicit ScriptInformation(ScriptMetadata data): data_(std::move(data)) {}
 
