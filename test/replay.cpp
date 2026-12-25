@@ -142,7 +142,7 @@ void config_recovery() {
     }
   } main_guard(cfg_path), native_guard(native);
 
-  engine::config::Configuration cfg(PathProperty::get_module_directory());
+  engine::config::Configuration cfg(engine::io::utf8_path(PathProperty::get_module_directory()));
   check(!cfg.load_config_file() && !fs::exists(cfg_path) && !fs::exists(native));
   cfg.set_window_size(2);
   cfg.graphics["sprite_filter"] = "point";
@@ -176,7 +176,7 @@ void config_recovery() {
   fs::remove(native);
   fs::rename(cfg_path, native);
   auto const       prior = bytes(native);
-  engine::config::Configuration migrated(PathProperty::get_module_directory());
+  engine::config::Configuration migrated(engine::io::utf8_path(PathProperty::get_module_directory()));
   check(migrated.load_config_file() && migrated.get_window_size() == 2 && migrated.graphics == graphics);
   check(!fs::exists(cfg_path) && migrated.save_config_file(true) && bytes(native) == prior);
   auto newer = [&] { fs::last_write_time(native, fs::last_write_time(cfg_path) + std::chrono::seconds(5)); };
@@ -205,7 +205,7 @@ void config_recovery() {
   check(migrated.load_config_file() && migrated.get_window_size() == 4 && migrated.graphics == graphics);
   check(migrated.save_config_file(false));
   write_bytes(cfg_path, "corrupt-config");
-  engine::config::Configuration damaged(PathProperty::get_module_directory());
+  engine::config::Configuration damaged(engine::io::utf8_path(PathProperty::get_module_directory()));
   check(!damaged.load_config_file() && !damaged.save_config_file(true) && bytes(cfg_path) == "corrupt-config");
   check(damaged.save_config_file(false) && damaged.load_config_file() && damaged.save_config_file(true));
   // A failed first replacement must leave the primary untouched. A failed
@@ -231,7 +231,7 @@ void config_recovery() {
     check(rec.read_from_file(cfg_path.wstring()));
     rec.set_record_as_integer(key, bad_val);
     check(rec.write_to_file(cfg_path.wstring()));
-    engine::config::Configuration probe(PathProperty::get_module_directory());
+    engine::config::Configuration probe(engine::io::utf8_path(PathProperty::get_module_directory()));
     check(!probe.load_config_file());
     check(probe.save_config_file(false));
   }
@@ -405,7 +405,7 @@ int main(int argc, char** argv) {
   if (argc == 2 && std::string_view(argv[1]) == "--config-fixture") {
     auto const dir = fs::path(PathProperty::get_module_directory());
     check(!fs::exists(dir / "config.dat") && !fs::exists(dir / "dnc_config.dat"));
-    return engine::config::Configuration{PathProperty::get_module_directory()}.save_config_file(false) ? 0 : 1;
+    return engine::config::Configuration{engine::io::utf8_path(PathProperty::get_module_directory())}.save_config_file(false) ? 0 : 1;
   }
   auto root = fs::current_path()
             / ("replay-test-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()));

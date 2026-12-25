@@ -3,6 +3,7 @@ module;
 #include <windows.h>
 module dnc.engine.core.config;
 import std;
+import dnc.engine.platform;
 import dnc.engine.core.type;
 import dnc.engine.core.utility;
 import dnc.engine.core.record;
@@ -34,16 +35,19 @@ auto valid(std::string_view key, std::string_view value) -> bool {
   return engine::presentation::valid_option(key, value);
 }
 
-Configuration::Configuration(std::wstring root, std::string_view override_page): root_(std::move(root)) {
-  if (!root_.empty() && !root_.ends_with(L'/') && !root_.ends_with(L'\\')) root_ += L'/';
-  if (!load_config_file()) graphics = defaults();
+Configuration::Configuration(std::string root, std::string_view override_page): root_(std::move(root)) {
+  if (!root_.empty() && !root_.ends_with('/') && !root_.ends_with('\\')) root_ += '/';
+  if (!load_config_file()) {
+    graphics = defaults();
+    graphics["ui_language"] = platform::default_ui_language();
+  }
   text::set_script_codepage(override_page.empty() ? graphics.at("script_codepage") : override_page);
   utility::PropertyFile prop;
-  if (!prop.load(root_ + L"th_dnh.def")) return;
-  path_package_script_ = prop.get_string(L"package.script.main");
+  if (!prop.load(io::native_path(root_ + "th_dnh.def"))) return;
+  path_package_script_ = io::utf8_path(prop.get_string(L"package.script.main"));
   if (!path_package_script_.empty()) path_package_script_ = root_ + path_package_script_;
 
-  window_title_ = prop.get_string(L"window.title");
+  window_title_ = text::to_utf8(prop.get_string(L"window.title")).value_or("");
 
   screen_width_  = std::clamp(prop.get_integer(L"screen.width", 640), 640, 1920);
   screen_height_ = std::clamp(prop.get_integer(L"screen.height", 480), 480, 1200);
@@ -192,7 +196,7 @@ void apply_graphics_fields(RecordBuffer& record, Options& graphics) {
 }  // namespace
 
 bool Configuration::load_config_file() {
-  auto const& root = root_;
+  auto const root = io::native_path(root_);
   mode_screen_     = 1;
   size_window_ = fps_type_ = pad_index_ = 0;
   b_log_window_                         = false;
@@ -219,6 +223,7 @@ bool Configuration::load_config_file() {
     invalid_config_ = true;
     return false;
   }
+  if (!primary.exists) graphics["ui_language"] = platform::default_ui_language();
   apply_graphics_fields(persisted_, graphics);
   if (primary.exists) {
     auto const   other = query_mtime(native);
@@ -258,7 +263,7 @@ bool Configuration::save(Save mode) {
   }
   if (!valid_config(data)) return false;
   auto save = [&](std::wstring const& name, RecordBuffer const& value) {
-    return value.write_to_file(root_ + name, record::header, true, RecordBuffer::Verify(valid_config));
+    return value.write_to_file(io::native_path(root_) + name, record::header, true, RecordBuffer::Verify(valid_config));
   };
   if (mode == Save::legacy_and_custom) {
     RecordBuffer native;

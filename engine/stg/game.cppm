@@ -451,7 +451,7 @@ struct FileReader {
 struct File {
   std::wstring path;
 
-  bool ensure_directory() const { return path.empty() || vfs::create_directories(path); }
+  bool ensure_directory() const { return path.empty() || vfs::create_directories(engine::io::utf8_path(path)); }
 
   static std::vector<std::wstring> get_file_path_list(std::wstring const&);
 };
@@ -2828,7 +2828,7 @@ class StgIntersectionManager {
   unsigned                       used_{};
   engine::simd::Plan             fallback_;
   engine::stg::IntersectionSpace space_;
-  Target                         views_[2];
+  std::array<Target, 2> views_{};
 
   enum class Phase { scripts, objects, after_objects };
   Phase                                                                     phase_{Phase::scripts};
@@ -3135,7 +3135,7 @@ struct ShotContact: StgIntersectionObject {
     std::vector<double> ids;
     std::vector<value>  positions;
     for (auto const& contact: contacts) {
-      double xy[]{contact->get_position_x(), contact->get_position_y()};
+      auto xy = std::to_array<double>({contact->get_position_x(), contact->get_position_y()});
       ids.push_back(contact->get_object_id());
       positions.push_back(script.create_real_array_value(xy));
     }

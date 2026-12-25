@@ -79,21 +79,21 @@ bool Application::install(std::wstring const& name) {
 }
 
 rt::TextureRef Application::image(std::wstring const& path, Request request) {
-  if (request == Request::named) return textures.named(path);
+  if (request == Request::named) return textures.named(engine::io::utf8_path(path));
   if (request == Request::target) {
-    auto [data, fresh] = textures.target(path, {graphics.width, graphics.height});
+    auto [data, fresh] = textures.target(engine::io::utf8_path(path), {graphics.width, graphics.height});
     if (fresh)
       journal.write(L"TextureManager: Render target created. [" + PathProperty::reduce_module_directory(path) + L"]");
     return data;
   }
   if (path.empty()) return {};
-  auto [data, fresh] = request == Request::canonical ? textures.reserve(path) : textures.request(path);
+  auto [data, fresh] = request == Request::canonical ? textures.reserve(engine::io::utf8_path(path)) : textures.request(engine::io::utf8_path(path));
   if (!fresh || !data) return data;
   auto load = [this, data](bool async) {
     auto result = textures.complete(data, graphics.active() ? &graphics : nullptr, [&](bool probe) {
-      return read(data->name, probe);
+      return read(engine::io::native_path(data->name), probe);
     });
-    auto name   = PathProperty::reduce_module_directory(data->name);
+    auto name   = PathProperty::reduce_module_directory(engine::io::native_path(data->name));
     if (!result) {
       warn(L"TextureManager: Failed to load texture [" + name + L"]\n\t" + std::wstring(result.error()));
       return false;

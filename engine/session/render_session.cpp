@@ -438,7 +438,7 @@ auto RenderSession::readback(gfx::RenderTargetHandle handle, image::Image& image
 
 auto RenderSession::save_bitmap(std::wstring const& path, image::Image const& image) -> bool {
   auto encoded = image::encode_bmp(image);
-  return encoded && bool(vfs::write_file_atomic(path, *encoded, false));
+  return encoded && bool(vfs::write_file_atomic(engine::io::utf8_path(path), *encoded, false));
 }
 
 auto RenderSession::report_capture(image::Image const& pixels, std::string& report) -> bool {

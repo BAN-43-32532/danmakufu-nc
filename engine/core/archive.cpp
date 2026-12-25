@@ -1,5 +1,6 @@
 module dnc.engine.core.archive;
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.core.vfs;
 import dnc.engine.asset.unicode;
 import dnc.vendor.deflate;
@@ -21,52 +22,51 @@ constexpr auto          cancelled   = std::unexpected(error::cancelled);
 constexpr auto          unwritable  = std::unexpected(error::write_failed);
 constexpr std::uint64_t limit       = std::numeric_limits<std::int32_t>::max();
 constexpr std::size_t   header_size = 20;
-static_assert(sizeof(wchar_t) == 2 && std::endian::native == std::endian::little);
+static_assert(sizeof(io::Path::value_type) == 2 && std::endian::native == std::endian::little);
 
-auto absolute_path(std::wstring const& path) -> fs::path {
-  if (path.empty() || path.contains(L'\0')) return {};
+auto absolute_path(std::string const& path) -> fs::path {
+  if (io::native_path(path).empty() || path.contains('\0')) return {};
   // Keep a normal drive or UNC root for lexical operations. Win32 I/O restores the extended prefix.
-  if (path.starts_with(L"\\\\?\\UNC\\")) return absolute_path(L"\\\\" + path.substr(8));
-  if (path.starts_with(L"\\\\?\\")) {
-    if (path.size() < 7 || path[5] != L':' || path[6] != L'\\') return {};
+  if (path.starts_with("\\\\?\\UNC\\")) return absolute_path("\\\\" + path.substr(8));
+  if (path.starts_with("\\\\?\\")) {
+    if (path.size() < 7 || path[5] != ':' || path[6] != '\\') return {};
     return absolute_path(path.substr(4));
   }
-  if (path.starts_with(L"\\\\.\\")) return {};
+  if (path.starts_with("\\\\.\\")) return {};
   std::error_code ec;
-  auto            full = fs::absolute(fs::path(path), ec).lexically_normal();
+  auto            full = fs::absolute(fs::path(io::native_path(path)), ec).lexically_normal();
   if (ec) return {};
   if (!full.has_filename() && full.has_relative_path()) full = full.parent_path();
   return full;
 }
 
-auto component(std::wstring_view s) -> bool {
+auto component(std::string_view s) -> bool {
   if (
     s.empty()
-    || s.size() > 255
-    || s == L"."
-    || s == L".."
-    || s.back() == L'.'
-    || s.back() == L' '
-    || s.find_first_of(L"\\/:*?\"<>|") != s.npos
-    || std::ranges::any_of(s, [](wchar_t c) { return c < 32; })
+    || io::native_path(s).size() > 255
+    || s == "."
+    || s == ".."
+    || s.back() == '.'
+    || s.back() == ' '
+    || s.find_first_of("\\/:*?\"<>|") != s.npos
+    || std::ranges::any_of(s, [](unsigned char c) { return c < 32; })
   )
     return false;
-  auto stem = s.substr(0, s.find(L'.'));
-  while (stem.ends_with(L' ')) stem.remove_suffix(1);
-  auto const key = folded(std::wstring(stem));
-  if (key == L"CON" || key == L"PRN" || key == L"AUX" || key == L"NUL" || key == L"CONIN$" || key == L"CONOUT$")
+  auto stem = s.substr(0, s.find('.'));
+  while (stem.ends_with(' ')) stem.remove_suffix(1);
+  auto const key = folded(std::string(stem));
+  if (key == "CON" || key == "PRN" || key == "AUX" || key == "NUL" || key == "CONIN$" || key == "CONOUT$")
     return false;
-  return !(
-    key.size() == 4
-    && (key.starts_with(L"COM") || key.starts_with(L"LPT"))
-    && std::wstring_view(L"0123456789\u00b9\u00b2\u00b3").contains(key.back())
-  );
+  if (!key.starts_with("COM") && !key.starts_with("LPT")) return true;
+  auto const suffix = std::string_view{key}.substr(3);
+  return !(suffix == "¹" || suffix == "²" || suffix == "³" ||
+           (suffix.size() == 1 && suffix.front() >= '0' && suffix.front() <= '9'));
 }
 
-auto valid(std::wstring_view dir, std::wstring_view name) -> bool {
-  if (!component(name) || dir.size() + name.size() > 32767 || !text::to_utf8(dir) || !text::to_utf8(name)) return false;
+auto valid(std::string_view dir, std::string_view name) -> bool {
+  if (!component(name) || io::native_path(dir).size() + io::native_path(name).size() > 32767 || !text::from_utf8(dir) || !text::from_utf8(name)) return false;
   while (!dir.empty()) {
-    auto const sep = dir.find(L'/');
+    auto const sep = dir.find('/');
     if (sep == dir.npos || !component(dir.substr(0, sep))) return false;
     dir.remove_prefix(sep + 1);
   }
@@ -74,13 +74,13 @@ auto valid(std::wstring_view dir, std::wstring_view name) -> bool {
 }
 
 struct Paths {
-  std::unordered_set<std::wstring> files, dirs;
+  std::unordered_set<std::string> files, dirs;
 
-  auto add(std::wstring const& dir, std::wstring const& name) -> bool {
+  auto add(std::string const& dir, std::string const& name) -> bool {
     if (!valid(dir, name)) return false;
     auto key = folded(dir + name);
     if (key.empty() || dirs.contains(key) || !files.insert(key).second) return false;
-    for (auto pos = key.find(L'/'); pos != key.npos; pos = key.find(L'/', pos + 1)) {
+    for (auto pos = key.find('/'); pos != key.npos; pos = key.find('/', pos + 1)) {
       auto prefix = key.substr(0, pos);
       if (files.contains(prefix)) return false;
       dirs.insert(std::move(prefix));
@@ -92,7 +92,7 @@ struct Paths {
 auto same_file(fs::path const& a, fs::path const& b) -> bool {
   std::error_code ec;
   bool const      same = fs::equivalent(io::extended_path(a.native()), io::extended_path(b.native()), ec);
-  return same || ec || folded(a.native()) == folded(b.native());
+  return same || ec || folded(io::utf8_path(a.native())) == folded(io::utf8_path(b.native()));
 }
 
 struct Parents {
@@ -114,7 +114,7 @@ struct Parents {
 };
 
 struct Temporary {
-  std::wstring path;
+  io::Path path;
   io::File     file;
 
   ~Temporary() {
@@ -219,11 +219,11 @@ struct Batch {
   }
 };
 
-auto media(std::wstring const& name) -> bool {
-  static constexpr std::array<std::wstring_view, 10> types{
-    L".JPG", L".JPEG", L".PNG", L".WEBP", L".OGG", L".MP3", L".WAV", L".FLAC", L".ZIP", L".7Z"
+auto media(std::string const& name) -> bool {
+  static constexpr std::array<std::string_view, 10> types{
+    ".JPG", ".JPEG", ".PNG", ".WEBP", ".OGG", ".MP3", ".WAV", ".FLAC", ".ZIP", ".7Z"
   };
-  auto const dot = name.rfind(L'.');
+  auto const dot = name.rfind('.');
   return dot != name.npos && std::ranges::contains(types, folded(name.substr(dot)));
 }
 
@@ -245,14 +245,20 @@ auto patch(Buffer& out, std::size_t pos, std::uint64_t value) -> void {
   std::ranges::copy(word, out.begin() + static_cast<std::ptrdiff_t>(pos));
 }
 
-auto encode(Buffer& table, std::wstring const& value, Format format) -> bool {
-  if (format == Format::classic_utf16 || value.empty()) {
+auto encode(Buffer& table, std::string const& value, Format format) -> bool {
+  if (format == Format::utf8) {
     number(table, value.size());
     append(table, std::as_bytes(std::span(value)));
+    return true;
+  }
+  auto const native = io::native_path(value);
+  if (format == Format::classic_utf16 || value.empty()) {
+    number(table, native.size());
+    append(table, std::as_bytes(std::span(native)));
   } else {
-    unsigned const page = format == Format::classic_cp932 ? 932u : format == Format::classic_cp936 ? 936u : 65001u;
-    auto           bytes = text::to_codepage(value, page);
-    if (bytes.empty() || text::decode_ansi(bytes, page) != value) return false;
+    unsigned const page = format == Format::classic_cp932 ? 932u : 936u;
+    auto bytes = text::to_codepage(native, page);
+    if (bytes.empty() || text::decode_ansi(bytes, page) != native) return false;
     number(table, bytes.size());
     append(table, std::as_bytes(std::span(bytes)));
   }
@@ -260,8 +266,8 @@ auto encode(Buffer& table, std::wstring const& value, Format format) -> bool {
 }
 }  // namespace
 
-auto inspect(std::wstring const& path, Format format) -> result<ArchiveSummary> {
-  if (path.empty() || path.contains(L'\0') || format > Format::utf8) return invalid;
+auto inspect(std::string const& path, Format format) -> result<ArchiveSummary> {
+  if (io::native_path(path).empty() || path.contains('\0') || format > Format::utf8) return invalid;
   auto index = vfs::inspect_index(path, static_cast<vfs::IndexEncoding>(format));
   if (!index) return corrupt;
   ArchiveSummary summary;
@@ -285,16 +291,16 @@ auto inspect(std::wstring const& path, Format format) -> result<ArchiveSummary> 
   return summary;
 }
 
-auto collect_inputs(std::span<std::wstring const> paths, std::vector<PackInput>& out, std::size_t* skipped) -> status {
-  std::map<std::wstring, PackInput> items;
-  std::unordered_set<std::wstring>  names;
+auto collect_inputs(std::span<std::string const> paths, std::vector<PackInput>& out, std::size_t* skipped) -> status {
+  std::map<std::string, PackInput> items;
+  std::unordered_set<std::string>  names;
   std::size_t                       ignored{};
   for (auto const& path: paths) {
     auto root = absolute_path(path);
     if (root.empty()) return invalid;
-    using Node = std::pair<fs::path, std::wstring>;
+    using Node = std::pair<fs::path, std::string>;
     std::vector<Node> stack;
-    stack.emplace_back(std::move(root), std::wstring{});
+    stack.emplace_back(std::move(root), std::string{});
     while (!stack.empty()) {
       auto [current, dir] = std::move(stack.back());
       stack.pop_back();
@@ -303,12 +309,12 @@ auto collect_inputs(std::span<std::wstring const> paths, std::vector<PackInput>&
         ++ignored;
         continue;
       }
-      auto name = current.filename().native();
+      auto name = io::utf8_path(current.filename().native());
       if (type == Kind::directory) {
-        if (!name.empty()) dir += name + L"/";
-        auto names_in_dir = children(current.native());
+        if (!name.empty()) dir += name + "/";
+        auto names_in_dir = io::list_directory(io::utf8_path(current.native()));
         if (!names_in_dir) return failed;
-        for (auto const& child: *names_in_dir) stack.emplace_back(current / child, dir);
+        for (auto const& child: *names_in_dir) stack.emplace_back(current / io::native_path(child.name), dir);
         continue;
       }
       if (type != Kind::file || !valid(dir, name)) return invalid;
@@ -319,7 +325,7 @@ auto collect_inputs(std::span<std::wstring const> paths, std::vector<PackInput>&
       }
       auto const size = io::file_size(current.native());
       if (!size || *size > limit) return failed;
-      items.emplace(key, PackInput{current.native(), std::move(dir), std::move(name), *size});
+      items.emplace(key, PackInput{io::utf8_path(current.native()), std::move(dir), std::move(name), *size});
     }
   }
   out.clear();
@@ -330,7 +336,7 @@ auto collect_inputs(std::span<std::wstring const> paths, std::vector<PackInput>&
 }
 
 auto pack(
-  std::wstring const&        output_path,
+  std::string const&        output_path,
   std::span<PackInput const> inputs,
   PackOptions const&         options,
   std::stop_token            stop,
@@ -364,8 +370,8 @@ auto pack(
       item.size > limit
       || !paths.add(item.directory, item.name)
       || item.source_path.empty()
-      || item.source_path.contains(L'\0')
-      || (existing == Kind::file && same_file(dest, item.source_path))
+      || item.source_path.contains('\0')
+      || (existing == Kind::file && same_file(dest, io::native_path(item.source_path)))
     )
       return invalid;
     batch.progress.total_bytes += item.size;
@@ -388,7 +394,7 @@ auto pack(
   auto                       outcome = batch.run(options.threads, [&] {
     return [&, codec = compressor(options.compression_level), buffer = Buffer{}](std::size_t i) mutable -> status {
       auto const& item = inputs[i];
-      auto        src  = map_input(item.source_path, item.size);
+      auto        src  = map_input(io::native_path(item.source_path), item.size);
       if (!src.owner || !codec) return failed;
       auto data = src.data;
       if (item.size && !(options.skip_media_compression && media(item.name))) {
@@ -466,7 +472,7 @@ auto pack(
 
 namespace {
 auto process(
-  std::wstring const&          path,
+  std::string const&          path,
   Format                       format,
   unsigned                     threads,
   std::stop_token              stop,
@@ -474,14 +480,14 @@ auto process(
   std::span<std::size_t const> selected,
   fs::path const&              root,
   bool                         overwrite,
-  std::wstring*                failed_entry
+  std::string*                failed_entry
 ) -> result<VerifyReport> {
   if (stop.stop_requested()) return cancelled;
-  if (path.empty() || path.contains(L'\0')) return invalid;
-  auto length = io::file_size(path);
+  if (io::native_path(path).empty() || path.contains('\0')) return invalid;
+  auto length = io::file_size(io::native_path(path));
   if (!length) return failed;
   if (*length > limit) return corrupt;
-  auto file = map_input(path, *length);
+  auto file = map_input(io::native_path(path), *length);
   if (!file.owner) return failed;
   auto summary = inspect(path, format);
   if (!summary) return corrupt;
@@ -499,7 +505,7 @@ auto process(
     auto const& entry           = entries[j];
     batch.progress.total_bytes += entry.size;
     if (root.empty()) continue;
-    auto target   = (root / (entry.directory + entry.name)).lexically_normal();
+    auto target   = (root / io::native_path(entry.directory + entry.name)).lexically_normal();
     auto relative = target.lexically_relative(root);
     if (
       relative.empty()
@@ -509,7 +515,7 @@ auto process(
       return invalid;
     if (!parents.ensure(target.parent_path(), true)) return unwritable;
     auto const type = kind(target.native());
-    if (type != Kind::missing && (type != Kind::file || !overwrite || same_file(target, path))) return invalid;
+    if (type != Kind::missing && (type != Kind::file || !overwrite || same_file(target, io::native_path(path)))) return invalid;
     outputs.push_back(std::move(target));
   }
   auto outcome = batch.run(threads, [&] {
@@ -561,8 +567,8 @@ auto process(
 }  // namespace
 
 auto unpack(
-  std::wstring const&          path,
-  std::wstring const&          output_dir,
+  std::string const&          path,
+  std::string const&          output_dir,
   std::span<std::size_t const> selected,
   UnpackOptions const&         options,
   std::stop_token              stop,
@@ -577,12 +583,12 @@ auto unpack(
 }
 
 auto verify(
-  std::wstring const& path,
+  std::string const& path,
   Format              format,
   unsigned            threads,
   std::stop_token     stop,
   Callback            callback,
-  std::wstring*       failed_entry
+  std::string*       failed_entry
 ) -> result<VerifyReport> {
   if (failed_entry) failed_entry->clear();
   return process(path, format, threads, stop, callback, {}, {}, false, failed_entry);

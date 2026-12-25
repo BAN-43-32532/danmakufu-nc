@@ -36,7 +36,7 @@ std::shared_ptr<Mesh> dx_mesh(Ports const& ports, bool skinned) {
 
 bool dx_directory(Ports const&, std::wstring const& path) {
   auto dir = utility::PathProperty::get_file_directory(path);
-  return dir.empty() || vfs::create_directories(dir);
+  return dir.empty() || vfs::create_directories(engine::io::utf8_path(dir));
 }
 
 int dx_text_width(Ports const& ports, std::wstring const& text) {

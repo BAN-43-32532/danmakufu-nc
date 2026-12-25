@@ -137,9 +137,9 @@ auto extended_paths(fs::path const& root) -> void {
     files.bind(core.jobs, core.files, nullptr);
     std::wstring conflict;
     check(files.mount(pack, conflict).has_value() && files.mounted(pack));
-    verify(core.files.open(entry), "packed");
-    auto const resolved = core.files.resolve(entry);
-    check(resolved && logical(resolved->path));
+    verify(core.files.open(engine::io::utf8_path(entry)), "packed");
+    auto const resolved = core.files.resolve(engine::io::utf8_path(entry));
+    check(resolved && logical(io::native_path(resolved->path)));
     runtime::IncludeBatch batch;
     for (auto const& name: {loose, entry}) {
       auto reader = files.resolve(name);
@@ -160,10 +160,10 @@ auto extended_paths(fs::path const& root) -> void {
 
 auto native_files(fs::path const& root) -> void {
   auto const dir = root / L"資料" / L"中文";
-  check(vfs::create_directories(dir.native()));
+  check(vfs::create_directories(engine::io::utf8_path(dir.native())));
   auto const path  = dir / L"試験.dat";
   auto const first = std::string("abcdef");
-  check(vfs::write_file_atomic(path.native(), bytes(first)));
+  check(vfs::write_file_atomic(engine::io::utf8_path(path.native()), bytes(first)));
   auto slice = ByteSource::file(path.c_str(), {1, 4});
   check(slice && !ByteSource::file(path.c_str(), {4, 3}));
   slice.set_read_limit(1);
@@ -173,13 +173,13 @@ auto native_files(fs::path const& root) -> void {
   slice     = {};
   auto lock = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
   check(lock != INVALID_HANDLE_VALUE);
-  check(!vfs::write_file_atomic(path.native(), {}));
+  check(!vfs::write_file_atomic(engine::io::utf8_path(path.native()), {}));
   CloseHandle(lock);
-  auto const original = vfs::read_file_bytes(path.native(), first.size());
+  auto const original = vfs::read_file_bytes(engine::io::utf8_path(path.native()), first.size());
   check(original && std::ranges::equal(*original, bytes(first)));
-  check(!vfs::read_file_bytes(path.native(), first.size() + 1));
-  check(vfs::write_file_atomic(path.native(), {}, false));
-  auto const empty = vfs::read_file_bytes(path.native());
+  check(!vfs::read_file_bytes(engine::io::utf8_path(path.native()), first.size() + 1));
+  check(vfs::write_file_atomic(engine::io::utf8_path(path.native()), {}, false));
+  auto const empty = vfs::read_file_bytes(engine::io::utf8_path(path.native()));
   check(empty && empty->empty());
   check(std::ranges::distance(fs::directory_iterator(dir)) == 1);
 }
@@ -195,20 +195,20 @@ auto archives(fs::path const& root) -> void {
   };
   auto const  target = (root / "atomic.dat").wstring();
   std::string first = "durable", second_write = "replaced";
-  check(engine::vfs::write_file_atomic(target, bytes(first)));
-  verify(vfs.open(target), first);
-  check(engine::vfs::write_file_atomic(target, bytes(second_write), false));
-  verify(vfs.open(target), second_write);
-  check(!engine::vfs::write_file_atomic(L"", bytes(first), false));
+  check(engine::vfs::write_file_atomic(engine::io::utf8_path(target), bytes(first)));
+  verify(vfs.open(engine::io::utf8_path(target)), first);
+  check(engine::vfs::write_file_atomic(engine::io::utf8_path(target), bytes(second_write), false));
+  verify(vfs.open(engine::io::utf8_path(target)), second_write);
+  check(!engine::vfs::write_file_atomic("", bytes(first), false));
   auto const raw = root / "dir/A.txt", packed = root / "alt/A.txt";
   fs::create_directories(raw.parent_path());
   for (bool compressed: {false, true}) {
     auto const pack = root / "pack.dat", second = root / "second.dat";
     put(pack, archive(compressed, true));
-    auto entries = vfs::index_archive(pack.wstring());
+    auto entries = vfs::index_archive(engine::io::utf8_path(pack.wstring()));
     check(entries && entries->size() == 2);
     for (auto const& entry: *entries) {
-      check(entry.directory == L"東/" && entry.name == L"西.txt");
+      check(entry.directory == "東/" && entry.name == "西.txt");
       auto                   expected = entry.compressed ? std::string("packed") : std::string("raw");
       std::vector<std::byte> decoded(expected.size());
       check(entry.read(decoded) && std::ranges::equal(decoded, bytes(expected)));
@@ -221,11 +221,11 @@ auto archives(fs::path const& root) -> void {
     files.unmount(pack.wstring());
     check(!files.narrow_archives_only());
     put(pack, archive(compressed, true, true));
-    check(!vfs::index_archive(pack.wstring()));
+    check(!vfs::index_archive(engine::io::utf8_path(pack.wstring())));
     auto damaged = archive(compressed, true);
     damaged[20]  = char(127);
     put(pack, damaged);
-    check(!vfs::index_archive(pack.wstring()));
+    check(!vfs::index_archive(engine::io::utf8_path(pack.wstring())));
     auto data = archive(compressed);
     put(pack, data);
     put(second, data);
@@ -237,39 +237,39 @@ auto archives(fs::path const& root) -> void {
     check(version > initial && files.epoch() == version && files.mounted(path));
     check(mount(path) && mount(alias));
     check(files.epoch() == version && files.mounted(alias));
-    check(!vfs.mount(second.wstring()));
-    check(!vfs.open((root / "alt/a.txt").wstring()));
-    auto const entry = vfs.resolve(raw.wstring());
+    check(!vfs.mount(engine::io::utf8_path(second.wstring())));
+    check(!vfs.open(engine::io::utf8_path((root / "alt/a.txt").wstring())));
+    auto const entry = vfs.resolve(engine::io::utf8_path(raw.wstring()));
     check(entry && !entry->compressed && entry->offset > 0);
-    verify(vfs.open(raw.wstring()), "raw");
-    verify(vfs.open(packed.wstring()), "packed");
+    verify(vfs.open(engine::io::utf8_path(raw.wstring())), "raw");
+    verify(vfs.open(engine::io::utf8_path(packed.wstring())), "packed");
     auto reader = files.resolve(packed.wstring());
     check(reader && reader->open() && reader->compressed() && contents(*reader) == "packed");
     reader->close();
     put(raw, "loose");
-    verify(vfs.open(raw.wstring()), "loose");
+    verify(vfs.open(engine::io::utf8_path(raw.wstring())), "loose");
     fs::remove(raw);
-    auto held = vfs.open(raw.wstring());
+    auto held = vfs.open(engine::io::utf8_path(raw.wstring()));
     files.unmount(pack.wstring());
     check(!files.mounted(pack.wstring()));
     verify(std::move(held), "raw");
-    check(!vfs.open(raw.wstring()));
+    check(!vfs.open(engine::io::utf8_path(raw.wstring())));
     check(files.epoch() > version && !files.mounted(path) && !files.mounted(alias));
     check(mount(alias, &version) && files.mounted(alias));
-    verify(vfs.open(raw.wstring()), "raw");
+    verify(vfs.open(engine::io::utf8_path(raw.wstring())), "raw");
     files.clear();
-    check(files.epoch() > version && !files.mounted(alias) && !vfs.open(raw.wstring()));
+    check(files.epoch() > version && !files.mounted(alias) && !vfs.open(engine::io::utf8_path(raw.wstring())));
     data.back() ^= 1;
     put(pack, data);
-    check(vfs.mount(pack.wstring()).value_or(false) && !vfs.open(packed.wstring()));
-    check(!vfs.mount((pack.parent_path() / L"." / pack.filename()).wstring()).value_or(true));
+    check(vfs.mount(engine::io::utf8_path(pack.wstring())).value_or(false) && !vfs.open(engine::io::utf8_path(packed.wstring())));
+    check(!vfs.mount(engine::io::utf8_path((pack.parent_path() / L"." / pack.filename()).wstring())).value_or(true));
     vfs.clear();
     put(pack, data.substr(0, 26));
-    check(!vfs.mount(pack.wstring()));
+    check(!vfs.mount(engine::io::utf8_path(pack.wstring())));
   }
-  auto const unc = vfs::split_path(L"\\\\server\\share\\目录\\test.png");
-  check(unc.drive == L"\\\\server\\share" && unc.dir == L"\\目录\\" && unc.name == L"test" && unc.ext == L".png");
-  check(vfs::canonicalize_path(L"C:/中文/a/../b/./c.dnh") == L"C:\\中文\\b\\c.dnh");
+  auto const unc = vfs::split_path("\\\\server\\share\\目录\\test.png");
+  check(unc.drive == "\\\\server\\share" && unc.dir == "\\目录\\" && unc.name == "test" && unc.ext == ".png");
+  check(vfs::canonicalize_path("C:/中文/a/../b/./c.dnh") == "C:\\中文\\b\\c.dnh");
   {
     auto const prev = text::script_codepage();
     text::set_script_codepage("cp936");
@@ -279,25 +279,26 @@ auto archives(fs::path const& root) -> void {
     auto const gbk_tbl   = word(static_cast<unsigned>(gbk_entry.size()) + 16) + gbk_entry + word(0) + word(3) + word(0)
                          + word(gbk_off);
     put(gbk_pack, "ArchiveFile" + word(1) + '\0' + word(0) + gbk_tbl + "ok!");
-    auto const gbk_entries = vfs::index_archive(gbk_pack.wstring());
+    auto const gbk_entries = vfs::inspect_index(io::utf8_path(gbk_pack.native()), vfs::IndexEncoding::cp936);
     check(
-      gbk_entries && gbk_entries->size() == 1 && (*gbk_entries)[0].directory == L"中/"
-      && (*gbk_entries)[0].name == L"文.txt"
+      gbk_entries && gbk_entries->entries.size() == 1 && gbk_entries->entries[0].directory == "中/"
+      && gbk_entries->entries[0].name == "文.txt"
     );
     text::set_script_codepage("auto");
-    auto const ambiguous = vfs::index_archive(gbk_pack.wstring());
-    check(ambiguous && ambiguous->at(0).directory == L"ﾖﾐ/");
+    auto const ambiguous = vfs::index_archive(engine::io::utf8_path(gbk_pack.wstring()));
+    check(ambiguous && ambiguous->at(0).directory == "ﾖﾐ/");
     for (bool compressed: {false, true}) {
       put(gbk_pack, archive(compressed, true, false, "\xd6\xd0", "\xc1\xfa"));
-      auto const detected = vfs::index_archive(gbk_pack.wstring());
+      auto const detected = vfs::index_archive(engine::io::utf8_path(gbk_pack.wstring()));
       check(
-        detected && detected->size() == 2 && (*detected)[0].directory == L"中/" && (*detected)[1].directory == L"龙/"
+        detected && detected->size() == 2 && (*detected)[0].directory == "中/" && (*detected)[1].directory == "龙/"
       );
       text::set_script_codepage("cp932");
-      check(!vfs::index_archive(gbk_pack.wstring()));
+      check(!vfs::inspect_index(io::utf8_path(gbk_pack.native()), vfs::IndexEncoding::cp932));
+      check(vfs::index_archive(io::utf8_path(gbk_pack.native())).has_value());
       text::set_script_codepage("auto");
       put(gbk_pack, archive(compressed, true, false, "\x81\x30", "\xc1\xfa"));
-      check(!vfs::index_archive(gbk_pack.wstring()));
+      check(!vfs::index_archive(engine::io::utf8_path(gbk_pack.wstring())));
     }
     text::set_script_codepage(
       prev == text::CodepagePreference::cp936 ? "cp936" : prev == text::CodepagePreference::cp932 ? "cp932" : "auto"
@@ -307,8 +308,8 @@ auto archives(fs::path const& root) -> void {
     auto const dup = root / "dup_slash.dat";
     put(dup, archive(false));
     check(mount(dup.wstring()));
-    auto const mixed_root = L"C:\\MOD\\";
-    verify(vfs.open(L"c:/mod/alt/A.txt", mixed_root), "packed");
+    auto const mixed_root = "C:\\MOD\\";
+    verify(vfs.open("c:/mod/alt/A.txt", mixed_root), "packed");
     vfs.clear();
   }
   auto const file = root / "woo.txt", pack = root / "writer.dat";
@@ -333,7 +334,7 @@ auto archives(fs::path const& root) -> void {
         + payload
     );
     check(mount(pack.wstring()));
-    verify(vfs.open((root / "elsewhere/woo.txt").wstring()), "writer");
+    verify(vfs.open(engine::io::utf8_path((root / "elsewhere/woo.txt").wstring())), "writer");
     auto reader = files.resolve((root / "elsewhere/woo.txt").wstring());
     check(reader && reader->open() && contents(*reader) == "writer");
     reader->close();
@@ -642,12 +643,12 @@ auto main() -> int {
   auto const root = fs::current_path() / ("resources-" + std::to_string(GetCurrentProcessId()));
   check(fs::create_directory(root));
   auto const nested = root / "created" / "nested";
-  check(vfs::create_directories(nested.wstring()));
-  check(vfs::create_directories(nested.wstring()));
+  check(vfs::create_directories(engine::io::utf8_path(nested.wstring())));
+  check(vfs::create_directories(engine::io::utf8_path(nested.wstring())));
   check(fs::is_directory(nested));
   auto const file = root / "not-a-directory";
   put(file, "file");
-  check(!vfs::create_directories(file.wstring()));
+  check(!vfs::create_directories(engine::io::utf8_path(file.wstring())));
   extended_paths(root);
   native_files(root);
   archives(root);

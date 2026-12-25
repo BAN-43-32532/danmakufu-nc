@@ -1,6 +1,7 @@
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_process.h>
 import std;
+import dnc.engine.platform;
 import dnc.engine.core.config;
 import dnc.engine.core.record;
 import dnc.vendor.imgui;
@@ -91,7 +92,7 @@ void theme_options(char const* program) {
 
   auto dir = fs::path(std::format("theme-test-{}", std::chrono::steady_clock::now().time_since_epoch().count()));
   check(fs::create_directory(dir));
-  config::Configuration initial_config(dir.wstring());
+  config::Configuration initial_config(engine::io::utf8_path(dir.wstring()));
   check(initial_config.is_log_file() && initial_config.graphics.at("pause_on_blur") == "1");
   check(presentation::match_visual_preset(initial_config.graphics) == presentation::VisualPreset::balanced);
   check(!initial_config.graphics.contains("gpu_boost") && !config::is_flag("gpu_boost"));
@@ -113,7 +114,7 @@ void theme_options(char const* program) {
   process("--get-ui-theme", 0, "ui_theme=auto\n");
   process("--ui-theme=dark", 0, "");
   auto command = [&](std::string_view option, int expected, std::string_view output) {
-    config::Configuration fresh(dir.wstring());
+    config::Configuration fresh(engine::io::utf8_path(dir.wstring()));
     std::string           out;
     auto                  code = desktop::cli(fresh, std::span{&option, 1}, &out);
     if (code != expected || out != output) std::println(stderr, "{} returned {} with output {:?}", option, code, out);
@@ -121,10 +122,10 @@ void theme_options(char const* program) {
   };
   command("--get-ui-theme", 0, "ui_theme=dark\n");
   command("--get-backend", 0, "backend=auto\n");
-  command("--get-options", 0, "ui_language=en script_codepage=auto\n");
+  command("--get-options", 0, std::format("ui_language={} script_codepage=auto\n", platform::default_ui_language()));
   command("--pause-on-blur=2", 2, "");
   command("--pause-on-blur=0", 0, "");
-  check(config::Configuration(dir.wstring()).graphics.at("pause_on_blur") == "0");
+  check(config::Configuration(engine::io::utf8_path(dir.wstring())).graphics.at("pause_on_blur") == "0");
   command("--pause-on-blur=1", 0, "");
   command("--gpu_boost=1", 2, "");
   command("--get-ime", 0, "disable_ime=1\n");
@@ -174,12 +175,12 @@ void theme_options(char const* program) {
     check(config::valid("ui_theme", value));
     command(std::format("--ui-theme={}", value).c_str(), 0, "");
     command("--get-ui-theme", 0, std::format("ui_theme={}\n", value));
-    check(config::Configuration(dir.wstring()).graphics.at("ui_theme") == value);
+    check(config::Configuration(engine::io::utf8_path(dir.wstring())).graphics.at("ui_theme") == value);
   }
   command("--ui-theme=bogus", 2, "");
   command("--get-ui-theme", 0, "ui_theme=dark\n");
   check(!fs::exists(dir / "config.dat"));
-  config::Configuration cfg(dir.wstring());
+  config::Configuration cfg(engine::io::utf8_path(dir.wstring()));
   auto                  draft = config_ui::ConfigModel::from_configuration(cfg);
   check(presentation::make_sprite_filter(draft.graphics) == graphics::sprite_filter::bicubic);
   auto const hdr = presentation::make_present_config(draft.graphics).hdr;

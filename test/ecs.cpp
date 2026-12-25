@@ -261,26 +261,26 @@ void check_texture_bindings(Application& app) {
   check(weak.lock()->get_width() == 4 && weak.lock()->get_height() == 2);
   check(script.Func_LoadTexture(key.as_string()));
   auto target = app.image(L"override", engine::dx::ImageRequest::target);
-  textures.add(name, target);
+  textures.add(engine::io::utf8_path(name), target);
   check(bind(first, key) == weak.lock());
   script.Func_RemoveTexture(key.as_string());
   check(bind(first, key) == target);
-  textures.release(name);
+  textures.release(engine::io::utf8_path(name));
   check(bind(first, key) == weak.lock());
   auto version = textures.version();
   objects.delete_object(first);
-  check(textures.version() == version && textures.find(name));
+  check(textures.version() == version && textures.find(engine::io::utf8_path(name)));
   objects.delete_object(second);
-  check(weak.expired() && textures.version() > version && !textures.find(name));
+  check(weak.expired() && textures.version() > version && !textures.find(engine::io::utf8_path(name)));
 
   auto id = objects.insert_sprite(1);
   check(bind(id, key)->get_width() == 4);
   objects.sprite_row(id).set_texture_data({});
   for (int i = 0; i < 260; ++i) {
     auto alias = L"alias_" + std::to_wstring(i);
-    textures.add(alias, target);
+    textures.add(engine::io::utf8_path(alias), target);
     check(bind(id, script.create_string_value(alias)) == target && script.paths() <= 256);
-    textures.release(alias);
+    textures.release(engine::io::utf8_path(alias));
   }
 
   // Hold the registry gate until the caller's wrapper has gone away.
@@ -300,8 +300,8 @@ void check_texture_bindings(Application& app) {
   constexpr auto background = engine::dx::ImageRequest::background;
   rt::TextureRef pending;
   block([&] {
-    auto [data, fresh] = textures.request(name);
-    check(fresh && textures.probe(data, app.read(data->name, true)));
+    auto [data, fresh] = textures.request(engine::io::utf8_path(name));
+    check(fresh && textures.probe(data, app.read(engine::io::native_path(data->name), true)));
     check(data->get_width() == 4 && !data->loaded());
     pending = data;
     check(files.post(&textures, engine::Callback<void()>{[&] {
@@ -309,12 +309,12 @@ void check_texture_bindings(Application& app) {
     }}));
     textures.clear();
   });
-  check(pending->loaded() && !pending->asset() && !textures.find(name));
+  check(pending->loaded() && !pending->asset() && !textures.find(engine::io::utf8_path(name)));
   pending.reset();
   block([&] {
     auto held = app.image(name, background);
-    textures.add(name, held);
-    textures.release(name);
+    textures.add(engine::io::utf8_path(name), held);
+    textures.release(engine::io::utf8_path(name));
     auto revived = app.image(name, background);
     check(revived == held);
     objects.sprite_row(id).set_texture_data(revived);
@@ -467,7 +467,7 @@ void check_async_and_render_object() {
   engine::session::EngineCore core(cfg, {});
   check(bool(core.context.jobs.start({1})));
   engine::script::CompiledScript::Installation install{core.runtime};
-  Configuration                                config(PathProperty::get_module_directory());
+  Configuration                                config(engine::io::utf8_path(PathProperty::get_module_directory()));
   rt::TextureRef                               survivor;
   {
     Application app(core, config);
@@ -494,16 +494,16 @@ void check_async_and_render_object() {
     check(textures.restore(graphics));
     check(image->handle.generation && image->rt.generation);
     textures.clear();
-    check(!textures.find(L"reuse"));
+    check(!textures.find("reuse"));
     survivor = app.image(L"reuse", engine::dx::ImageRequest::target);
     old.reset();
-    check(survivor == textures.find(L"reuse"));
+    check(survivor == textures.find("reuse"));
     auto missing = app.image(L"__missing_async_texture__.png", background);
     check(bool(missing));
     app.files.wait();
     check(missing->loaded() && !missing->asset());
-    auto [missing_info, fresh] = textures.request(L"__missing_async_info__.png");
-    check(fresh && !textures.probe(missing_info, app.read(missing_info->name, true)));
+    auto [missing_info, fresh] = textures.request("__missing_async_info__.png");
+    check(fresh && !textures.probe(missing_info, app.read(engine::io::native_path(missing_info->name), true)));
     // A failed header probe leaves its reservation with the caller.
     check(!missing_info->loaded());
     textures.cancel(missing_info);

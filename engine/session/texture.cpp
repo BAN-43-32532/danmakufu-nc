@@ -27,38 +27,38 @@ auto TextureEntry::asset() const -> std::shared_ptr<preload::GpuImage> {
   return image;
 }
 
-auto TextureCatalog::find(std::wstring const& name) const -> TextureRef {
+auto TextureCatalog::find(std::string const& name) const -> TextureRef {
   std::scoped_lock lock(index_->gate);
   auto             it = index_->entries.find(name);
   return it == index_->entries.end() ? nullptr : it->second.lock();
 }
 
-auto TextureCatalog::named(std::wstring const& name) const -> TextureRef {
+auto TextureCatalog::named(std::string const& name) const -> TextureRef {
   std::scoped_lock lock(index_->gate);
   auto             it = index_->named.find(name);
   return it == index_->named.end() ? nullptr : it->second;
 }
 
-void TextureCatalog::add(std::wstring const& name, TextureRef const& entry) {
+void TextureCatalog::add(std::string const& name, TextureRef const& entry) {
   if (!entry) return;
   std::scoped_lock lock(index_->gate);
   index_->named.try_emplace(name, entry);
   ++index_->version;
 }
 
-void TextureCatalog::release(std::wstring const& name) {
+void TextureCatalog::release(std::string const& name) {
   decltype(index_->named)::node_type retired;
   std::scoped_lock                   lock(index_->gate);
   retired = index_->named.extract(name);
   ++index_->version;
 }
 
-auto TextureCatalog::request(std::wstring path) -> Ticket {
+auto TextureCatalog::request(std::string path) -> Ticket {
   if (path.empty()) return {};
-  return reserve(utility::PathProperty::get_unique(std::move(path)));
+  return reserve(io::utf8_path(utility::PathProperty::get_unique(io::native_path(path))));
 }
 
-auto TextureCatalog::reserve(std::wstring const& key) -> Ticket {
+auto TextureCatalog::reserve(std::string const& key) -> Ticket {
   if (key.empty()) return {};
 
   struct Resident final: TextureEntry {
@@ -149,12 +149,12 @@ auto TextureCatalog::complete(
     size = {info->width, info->height};
     gpu  = std::make_unique<preload::GpuImage>();
   } else {
-    gpu = renderer->find_preloaded(entry->name, *bytes);
+    gpu = renderer->find_preloaded(io::native_path(entry->name), *bytes);
     if (!gpu) {
       auto decoded = image::decode(*bytes);
       if (!decoded) return fail(L"Image decoding failed");
       gpu        = std::make_unique<preload::GpuImage>();
-      gpu->keyed = preload::bmp_color_key(entry->name);
+      gpu->keyed = preload::bmp_color_key(io::native_path(entry->name));
       image::apply_color_key(*decoded, gpu->keyed);
       gpu->pixels  = std::move(*decoded);
       gpu->encoded = std::move(*bytes);
@@ -165,7 +165,7 @@ auto TextureCatalog::complete(
   return {};
 }
 
-auto TextureCatalog::target(std::wstring const& name, session::Extent screen) -> Ticket {
+auto TextureCatalog::target(std::string const& name, session::Extent screen) -> Ticket {
   if (screen.width <= 0 || screen.height <= 0) return {};
   auto w = graphics::target_extent(screen.width), h = graphics::target_extent(screen.height);
   if (!w || !h) return {};

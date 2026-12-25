@@ -384,7 +384,7 @@ struct Menu {
 void Application::reset() {
   scene_pending = true;
   files.clear();
-  auto path = config.get_package_script_path();
+  auto path = engine::io::native_path(config.get_package_script_path());
   if (path.empty()) {
     transition();
     menu = std::make_unique<Menu>();
@@ -514,8 +514,8 @@ Application::Application(engine::session::EngineCore& owner, Configuration& sett
     hooks.profile_probe = telemetry::enabled(L"DNC_PROFILE_PROBE");
     return hooks;
   }()),
-  textures(engine::Callback<void(std::wstring const&)>([](auto const& name) {
-    journal.write(L"TextureManager: Texture released. [" + PathProperty::reduce_module_directory(name) + L"]");
+  textures(engine::Callback<void(std::string const&)>([](auto const& name) {
+    journal.write(L"TextureManager: Texture released. [" + PathProperty::reduce_module_directory(engine::io::native_path(name)) + L"]");
   })) {}
 
 void Application::clear_menu() noexcept { menu.reset(); }

@@ -1,5 +1,6 @@
 export module dnc.engine.core.config;
 import std;
+export import dnc.engine.core.directory;
 import dnc.engine.core.record;
 export import dnc.engine.platform.input_map;
 export import dnc.engine.session.presentation;
@@ -25,12 +26,12 @@ class Configuration {
   enum class Save : std::uint8_t { legacy_and_custom, editor, options };
   [[nodiscard]] bool                                    save(Save mode);
   static constexpr int                                  VERSION = 1;
-  std::wstring                                          root_;
+  std::string                                          root_;
   std::array<input::VirtualKey, input::defaults.size()> keys_ = input::defaults;
   record::RecordBuffer                                  persisted_;
   int                                                   mode_screen_{1}, size_window_{}, fps_type_{}, pad_index_{};
   bool         b_log_window_{}, b_log_file_{true}, b_mouse_visible_{true}, invalid_config_{};
-  std::wstring path_package_script_, window_title_;
+  std::string path_package_script_, window_title_;
   int          screen_width_{640}, screen_height_{480};
 
  public:
@@ -48,7 +49,7 @@ class Configuration {
   };
 
   Options graphics;
-  explicit Configuration(std::wstring root, std::string_view override_page = {});
+  explicit Configuration(std::string root, std::string_view override_page = {});
   [[nodiscard]] bool load_config_file();
 
   [[nodiscard]] bool save_config_file(bool graphics_only = false) {
@@ -94,9 +95,9 @@ class Configuration {
 
   void set_mouse_visible(bool b) { b_mouse_visible_ = b; }
 
-  [[nodiscard]] std::wstring get_package_script_path() const { return path_package_script_; }
+  [[nodiscard]] std::string get_package_script_path() const { return path_package_script_; }
 
-  [[nodiscard]] std::wstring get_window_title() const { return window_title_; }
+  [[nodiscard]] std::string get_window_title() const { return window_title_; }
 
   [[nodiscard]] int get_screen_width() const { return screen_width_; }
 

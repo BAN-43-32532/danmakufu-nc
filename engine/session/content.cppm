@@ -31,7 +31,7 @@ class Catalog {
       ticket = generation_;
       if (closed_) return std::unexpected(error::invalid_handle);
     }
-    return files.resolve(path, root);
+    return files.resolve(io::utf8_path(path), io::utf8_path(root));
   }
 
   auto change(auto&& update) -> void {

@@ -886,12 +886,12 @@ auto main(int argc, char** argv) -> int {
     vfs::FileSystem mounts;
     for (int i = 1; i < argc; ++i) {
       if (std::string_view(argv[i]).ends_with(".dat")) {
-        auto path    = std::filesystem::path(argv[i]).wstring();
+        auto path    = engine::io::utf8_path(std::filesystem::path(argv[i]).native());
         auto entries = vfs::index_archive(path);
         check(entries && mounts.mount(path).value_or(false));
         std::print("{},mounted,{:d}\n", argv[i], entries->size());
         for (auto const& entry: *entries) {
-          if (!entry.name.ends_with(L".ogg") && !entry.name.ends_with(L".wav") && !entry.name.ends_with(L".mp3"))
+          if (!entry.name.ends_with(".ogg") && !entry.name.ends_with(".wav") && !entry.name.ends_with(".mp3"))
             continue;
           auto input = entry.open();
           check(input.has_value());
@@ -906,7 +906,7 @@ auto main(int argc, char** argv) -> int {
             frames += *n;
           }
           check(frames > 0);
-          auto name = std::filesystem::path(entry.name).u8string();
+          auto const& name = entry.name;
           std::print("{},{},{:d}\n", argv[i], reinterpret_cast<char const*>(name.c_str()), frames);
         }
         continue;

@@ -1008,7 +1008,7 @@ struct TextureEntry {
     unsigned Width{}, Height{};
   };
 
-  std::wstring                       name;
+  std::string                       name;
   std::shared_ptr<preload::GpuImage> image = std::make_unique<preload::GpuImage>();
   Size                               info{};
   mutable std::mutex                 mutex;
@@ -1018,7 +1018,7 @@ struct TextureEntry {
 
   [[nodiscard]] auto loaded() const noexcept -> bool { return published.load(std::memory_order_acquire); }
 
-  [[nodiscard]] auto get_name() const noexcept -> std::wstring const& { return name; }
+  [[nodiscard]] auto get_name() const noexcept -> std::string const& { return name; }
 
   [[nodiscard]] auto get_image_info() const -> Size;
   [[nodiscard]] auto get_width() const -> int;
@@ -1036,10 +1036,10 @@ struct Ticket {
 class TextureCatalog {
   struct Index {
     std::mutex                                                    gate;
-    std::unordered_map<std::wstring, std::weak_ptr<TextureEntry>> entries;
-    std::map<std::wstring, TextureRef>                            named;
+    std::unordered_map<std::string, std::weak_ptr<TextureEntry>> entries;
+    std::map<std::string, TextureRef>                            named;
     std::atomic_uint64_t                                          version{1};
-    std::optional<Callback<void(std::wstring const&)>>            released;
+    std::optional<Callback<void(std::string const&)>>            released;
   };
 
   std::shared_ptr<Index> index_ = std::make_unique<Index>();
@@ -1054,17 +1054,17 @@ class TextureCatalog {
   }();
   TextureCatalog() = default;
 
-  explicit TextureCatalog(Callback<void(std::wstring const&)> log) { index_->released.emplace(std::move(log)); }
+  explicit TextureCatalog(Callback<void(std::string const&)> log) { index_->released.emplace(std::move(log)); }
 
   [[nodiscard]] auto version() const noexcept -> std::uint64_t { return index_->version.load(); }
 
-  [[nodiscard]] auto find(std::wstring const&) const -> TextureRef;
-  [[nodiscard]] auto named(std::wstring const&) const -> TextureRef;
-  void               add(std::wstring const&, TextureRef const&);
-  void               release(std::wstring const&);
-  [[nodiscard]] auto reserve(std::wstring const& key) -> Ticket;
-  [[nodiscard]] auto request(std::wstring path) -> Ticket;
-  [[nodiscard]] auto target(std::wstring const&, session::Extent) -> Ticket;
+  [[nodiscard]] auto find(std::string const&) const -> TextureRef;
+  [[nodiscard]] auto named(std::string const&) const -> TextureRef;
+  void               add(std::string const&, TextureRef const&);
+  void               release(std::string const&);
+  [[nodiscard]] auto reserve(std::string const& key) -> Ticket;
+  [[nodiscard]] auto request(std::string path) -> Ticket;
+  [[nodiscard]] auto target(std::string const&, session::Extent) -> Ticket;
   [[nodiscard]] auto complete(TextureRef const&, session::RenderSession*, std::function_ref<ImageBytes(bool)> read)
     -> LoadResult;
   [[nodiscard]] auto probe(TextureRef const&, ImageBytes) -> LoadResult;

@@ -45,7 +45,7 @@ class ResourceReader {
 
   [[nodiscard]] auto compressed() const noexcept -> bool { return entry_.compressed; }
 
-  [[nodiscard]] auto backing() const noexcept -> std::wstring const& { return entry_.path; }
+  [[nodiscard]] auto backing() const -> std::wstring { return io::native_path(entry_.path); }
 
   [[nodiscard]] auto ticket() const noexcept -> std::uint64_t { return ticket_; }
 };
@@ -100,7 +100,7 @@ class VfsHost {
 
   [[nodiscard]] bool narrow_archives_only() const { return mounts().files.narrow_archives_only(); }
 
-  [[nodiscard]] auto mounted(std::wstring_view path) const -> bool { return mounts().files.is_mounted(path); }
+  [[nodiscard]] auto mounted(std::wstring_view path) const -> bool { return mounts().files.is_mounted(io::utf8_path(path)); }
 
   [[nodiscard]] auto mount(std::wstring const& path, std::wstring& conflict, std::uint64_t* confirmed = nullptr)
     -> result<bool>;

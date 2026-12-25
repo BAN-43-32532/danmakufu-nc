@@ -2,7 +2,7 @@ import std;
 import dnc.vendor.sdl;
 import dnc.vendor.imgui;
 import dnc.engine.core.type;
-import dnc.engine.core.utility;
+import dnc.engine.core.vfs;
 import dnc.engine.platform;
 import dnc.engine.graphics.imgui_host;
 import dnc.engine.core.config;
@@ -334,7 +334,7 @@ struct Session {
 };
 
 struct Application {
-  explicit Application(std::wstring const& root): config(root) {}
+  explicit Application(std::string root): config(std::move(root)) {}
 
   engine::config::Configuration                             config;
   std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window{nullptr, SDL_DestroyWindow};
@@ -360,9 +360,10 @@ std::optional<Application> application;
 }  // namespace desktop
 
 extern "C" SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
-  auto root = engine::utility::PathProperty::get_module_directory();
+  auto root = engine::vfs::module_path();
+  root.resize(root.find_last_of("/\\") + 1);
   if (root.empty()) return SDL_APP_FAILURE;
-  auto& app = desktop::application.emplace(root);
+  auto& app = desktop::application.emplace(std::move(root));
   if (argc > 1) {
     auto args = std::vector<std::string_view>(std::from_range, std::span(argv + 1, static_cast<std::size_t>(argc - 1)));
     int  code = desktop::cli(app.config, args);

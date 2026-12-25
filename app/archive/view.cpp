@@ -119,15 +119,15 @@ auto View::table(float height) -> void {
         auto const& input  = source.input;
         gui::Checkbox("##include", &source.checked);
         gui::TableNextColumn();
-        auto name = utf8(input.name);
+        auto name = input.name;
         if (gui::Selectable(name.c_str(), model.highlighted == i)) model.highlighted = i;
         if (gui::IsItemHovered()) gui::SetTooltip("%s", name.c_str());
         gui::TableNextColumn();
-        cell(utf8(input.directory));
+        cell(input.directory);
         gui::TableNextColumn();
         size_cell(input.size);
         gui::TableNextColumn();
-        cell(utf8(input.source_path));
+        cell(input.source_path);
       }
       gui::PopID();
     }
@@ -195,7 +195,7 @@ auto View::draw() -> labels::Id {
                                                               archive.entries.size(),
                                                               display_size(archive.total_raw_bytes),
                                                               display_size(archive.total_stored_bytes),
-                                                              utf8(model.archive_path)
+                                                              model.archive_path
                                                             );
     auto const  filter_width = 126 * scale;
     gui::BeginChild(

@@ -49,13 +49,13 @@ struct Compiler {
   void add(fs::path const& root, fs::path const& path, bool strict = false) {
     auto const ext = path.extension();
     if (ext == L".dat") {
-      auto archive = engine::vfs::index_archive(path.wstring());
+      auto archive = engine::vfs::index_archive(engine::io::utf8_path(path.native()));
       if (!archive || !mount(files, path.native())) {
         if (strict) report(failure(path, "archive", "cannot open archive").error());
         return;
       }
       for (auto const& entry: *archive) {
-        auto relative = (fs::path(entry.directory) / entry.name).lexically_normal();
+        auto relative = (fs::path(engine::io::native_path(entry.directory)) / engine::io::native_path(entry.name)).lexically_normal();
         if (!relative.empty() && !relative.has_root_path() && *relative.begin() != L"..")
           paths.emplace(root / relative);
       }

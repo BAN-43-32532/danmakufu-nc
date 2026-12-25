@@ -75,7 +75,7 @@ void check_vfs_and_reader_bounds() {
     auto const missing = root / "missing_zero.bin";
     auto       bad_src = engine::ByteSource::file(missing.c_str(), {0, 0});
     if (bad_src.valid() || static_cast<bool>(bad_src) || bad_src.size() != 0 || bad_src.seek(0)) std::abort();
-    engine::vfs::Entry missing_entry{missing.wstring(), {}, L"missing_zero.bin", 0, 0, 0, false};
+    engine::vfs::Entry missing_entry{engine::io::utf8_path(missing.native()), {}, "missing_zero.bin", 0, 0, 0, false};
     auto const         missing_open = missing_entry.open();
     auto const         missing_read = missing_entry.read({});
     if (missing_open || missing_open.error() != engine::error::read_failed) std::abort();
@@ -92,7 +92,7 @@ void check_vfs_and_reader_bounds() {
       || empty_src.seek(1)
     )
       std::abort();
-    engine::vfs::Entry empty_entry{empty_file.wstring(), {}, L"empty_zero.bin", 0, 0, 0, false};
+    engine::vfs::Entry empty_entry{engine::io::utf8_path(empty_file.native()), {}, "empty_zero.bin", 0, 0, 0, false};
     auto const         empty_open = empty_entry.open();
     if (!empty_open || !empty_open->valid() || empty_open->size() != 0 || !empty_entry.read({})) std::abort();
   }
@@ -161,7 +161,7 @@ void check_vfs_and_reader_bounds() {
     check_reader_bounds(files.resolve((root / "dir/raw.txt").wstring()), "hello");
     check_reader_bounds(files.resolve((root / "dir/packed.txt").wstring()), "packed");
 
-    auto verbatim = context.files.open((root / "dir/verbatim.txt").wstring());
+    auto verbatim = context.files.open(engine::io::utf8_path((root / "dir/verbatim.txt").wstring()));
     if (!verbatim || !verbatim->valid() || verbatim->size() != 2) std::abort();
     std::array<std::byte, 2> vb{};
     if (verbatim->read(vb) != 2 || vb[0] != std::byte{'H'} || vb[1] != std::byte{'\r'}) std::abort();
@@ -171,17 +171,17 @@ void check_vfs_and_reader_bounds() {
       std::abort();
     verb_reader->close();
 
-    auto const bad_open = context.files.open((root / "dir/bad_verbatim.txt").wstring());
+    auto const bad_open = context.files.open(engine::io::utf8_path((root / "dir/bad_verbatim.txt").wstring()));
     if (bad_open || bad_open.error() != engine::error::invalid_stream) std::abort();
 
     // Extracted engine::vfs path, atomic write, and zlib inflate helpers.
-    auto const parts = engine::vfs::split_path(LR"(C:\a\b\file.txt)");
-    if (parts.drive != L"C:" || parts.dir != LR"(\a\b\)" || parts.name != L"file" || parts.ext != L".txt") std::abort();
+    auto const parts = engine::vfs::split_path(R"(C:\a\b\file.txt)");
+    if (parts.drive != "C:" || parts.dir != R"(\a\b\)" || parts.name != "file" || parts.ext != ".txt") std::abort();
     if (engine::vfs::module_path().empty()) std::abort();
-    if (engine::vfs::canonicalize_path(LR"(C:\a\b\..\c\.\d)") != LR"(C:\a\c\d)") std::abort();
+    if (engine::vfs::canonicalize_path(R"(C:\a\b\..\c\.\d)") != R"(C:\a\c\d)") std::abort();
     auto const       atomic_path = root / "atomic.bin";
     std::string_view payload("atomic-data");
-    if (!engine::vfs::write_file_atomic(atomic_path.wstring(), std::as_bytes(std::span(payload)))) std::abort();
+    if (!engine::vfs::write_file_atomic(engine::io::utf8_path(atomic_path.wstring()), std::as_bytes(std::span(payload)))) std::abort();
     auto const got_atomic = test_files::read(atomic_path);
     if (got_atomic != payload) std::abort();
     auto const packed_bytes = std::as_bytes(std::span(z_data));
@@ -189,9 +189,9 @@ void check_vfs_and_reader_bounds() {
     auto const inf_exact    = engine::vfs::inflate_zlib(packed_bytes, 6);
     if (!inf_auto || !inf_exact || inf_auto->size() != 6 || *inf_auto != *inf_exact) std::abort();
     if (engine::vfs::inflate_zlib(packed_bytes, 5)) std::abort();
-    auto const read_back = engine::vfs::read_file_bytes(atomic_path.wstring(), payload.size());
+    auto const read_back = engine::vfs::read_file_bytes(engine::io::utf8_path(atomic_path.wstring()), payload.size());
     if (!read_back || read_back->size() != payload.size()) std::abort();
-    if (engine::vfs::read_file_bytes(atomic_path.wstring(), payload.size() + 1)) std::abort();
+    if (engine::vfs::read_file_bytes(engine::io::utf8_path(atomic_path.wstring()), payload.size() + 1)) std::abort();
   }
 
   fs::remove_all(root);

@@ -409,7 +409,7 @@ struct Audit {
       std::string header(11, ' ');
       if (!reader->seek(0) || reader->read(std::as_writable_bytes(std::span(header))) != 11 || header != "ArchiveFile")
         continue;
-      auto entries = engine::vfs::index_archive(path.wstring());
+      auto entries = engine::vfs::index_archive(engine::io::utf8_path(path.native()));
       if (!entries) {
         fail(path, "archive");
         continue;
@@ -420,7 +420,7 @@ struct Audit {
       for (auto const& entry: *entries) {
         if (!text_only && entry.compressed) benchmark_entry(path, entry);
         engine::runtime::ResourceReader member(entry);
-        inspect(path / entry.directory / entry.name, member, true);
+        inspect(path / engine::io::native_path(entry.directory) / engine::io::native_path(entry.name), member, true);
       }
     }
     std::print("{:?}", root.string());

@@ -80,21 +80,27 @@ auto ime_settings() -> void {
   check(fs::create_directory(dir));
   auto const            native = (dir / "config.dat").wstring();
   auto const            custom = (dir / "dnc_config.dat").wstring();
-  config::Configuration settings(dir.wstring());
+  config::Configuration settings(engine::io::utf8_path(dir.wstring()));
   check(settings.graphics.at("disable_ime") == "1");
+  auto const language = engine::platform::default_ui_language();
+  check(settings.graphics.at("ui_language") == language);
+  settings.graphics.at("ui_language") = language == "ja" ? "en" : "ja";
   settings.graphics.at("disable_ime") = "0";
   settings.graphics.at("ui_theme")    = "dark";
   check(settings.save_config_file());
   record::RecordBuffer legacy, dnc;
   check(legacy.read_from_file(native) && !legacy.is_exists("disable_ime") && !legacy.is_exists("ui_theme"));
   check(dnc.read_from_file(custom) && dnc.is_exists("disable_ime") && !dnc.get_record_as_boolean("disable_ime"));
-  config::Configuration restored(dir.wstring());
+  config::Configuration restored(engine::io::utf8_path(dir.wstring()));
+  check(restored.graphics.at("ui_language") == settings.graphics.at("ui_language"));
   check(restored.graphics.at("disable_ime") == "0" && restored.graphics.at("ui_theme") == "dark");
   restored.graphics.at("disable_ime") = "1";
   check(restored.save_config_file(true));
   check(settings.load_config_file() && settings.graphics.at("disable_ime") == "1");
   check(legacy.read_from_file(native) && !legacy.is_exists("disable_ime") && !legacy.is_exists("ui_theme"));
-  check(fs::remove(custom) && fs::remove(native) && fs::remove(dir));
+  check(fs::remove(custom));
+  check(settings.load_config_file() && settings.graphics.at("ui_language") == language);
+  check(fs::remove(native) && fs::remove(dir));
 }
 
 auto visual_presets() -> void {

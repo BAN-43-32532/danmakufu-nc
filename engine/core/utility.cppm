@@ -52,9 +52,20 @@ template<class T>
 [[nodiscard]] std::wstring parse_error(std::wstring_view path, int line, std::wstring_view detail);
 
 class PathProperty {
+  struct Parts {
+    std::wstring drive, dir, name, ext;
+  };
+
+  static auto parts(std::wstring_view path) -> Parts {
+    auto const bytes = io::utf8_path(path);
+    auto const p = vfs::split_path(bytes);
+    return {.drive = io::native_path(p.drive), .dir = io::native_path(p.dir),
+            .name = io::native_path(p.name), .ext = io::native_path(p.ext)};
+  }
+
  public:
   [[nodiscard]] static std::wstring get_file_directory(std::wstring const& path) {
-    auto p = vfs::split_path(path);
+    auto p = parts(path);
     return std::wstring(p.drive) + std::wstring(p.dir);
   }
 
@@ -65,29 +76,29 @@ class PathProperty {
   }
 
   [[nodiscard]] static std::wstring get_file_name(std::wstring const& path) {
-    auto p = vfs::split_path(path);
+    auto p = parts(path);
     return std::wstring(p.name) + std::wstring(p.ext);
   }
 
   [[nodiscard]] static std::wstring get_drive_name(std::wstring const& path) {
-    return std::wstring(vfs::split_path(path).drive);
+    return std::wstring(parts(path).drive);
   }
 
   [[nodiscard]] static std::wstring get_file_name_without_extension(std::wstring const& path) {
-    return std::wstring(vfs::split_path(path).name);
+    return std::wstring(parts(path).name);
   }
 
   [[nodiscard]] static std::wstring get_file_extension(std::wstring const& path) {
-    return std::wstring(vfs::split_path(path).ext);
+    return std::wstring(parts(path).ext);
   }
 
-  [[nodiscard]] static std::wstring get_module_name() { return get_file_name_without_extension(vfs::module_path()); }
+  [[nodiscard]] static std::wstring get_module_name() { return get_file_name_without_extension(io::native_path(vfs::module_path())); }
 
   [[nodiscard]] static std::wstring reduce_module_directory(std::wstring_view path) {
     return engine::log::sanitize_path({.path = path, .root = get_module_directory()});
   }
 
-  [[nodiscard]] static std::wstring get_module_directory() { return get_file_directory(vfs::module_path()); }
+  [[nodiscard]] static std::wstring get_module_directory() { return get_file_directory(io::native_path(vfs::module_path())); }
 
   [[nodiscard]] static std::wstring get_directory_without_module_directory(std::wstring const& path);
   [[nodiscard]] static std::wstring get_path_without_module_directory(std::wstring const& path);

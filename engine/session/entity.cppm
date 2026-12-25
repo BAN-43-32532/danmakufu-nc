@@ -1,5 +1,6 @@
 export module dnc.engine.session.entity;
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.core.math;
 export import dnc.engine.session.render_session;
 import dnc.engine.session.render_type;
@@ -855,7 +856,7 @@ struct Device {
   }
 
   [[nodiscard]] auto get_texture_data(std::wstring const& path) const -> runtime::TextureRef {
-    return services.textures ? services.textures->find(path) : nullptr;
+    return services.textures ? services.textures->find(engine::io::utf8_path(path)) : nullptr;
   }
 
   [[nodiscard]] Image get_texture(std::wstring const& path);

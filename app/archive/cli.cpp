@@ -40,7 +40,7 @@ auto cli(std::span<std::string_view const> args) -> int {
   if (!packing && cmd != "unpack" && cmd != "list" && cmd != "verify") return usage();
   arc::PackOptions          options;
   arc::UnpackOptions        extract;
-  std::vector<std::wstring> paths;
+  std::vector<std::string> paths;
   for (auto arg: args.subspan(1)) {
     if (arg.starts_with("--format=")) {
       auto value = arg.substr(9);
@@ -68,7 +68,7 @@ auto cli(std::span<std::string_view const> args) -> int {
       if (arg.empty() || arg.starts_with('-')) return usage();
       auto path = engine::text::from_utf8(arg);
       if (!path) return usage();
-      paths.push_back(std::move(*path));
+      paths.emplace_back(arg);
     }
   }
   if (packing) {
@@ -82,23 +82,22 @@ auto cli(std::span<std::string_view const> args) -> int {
   } else {
     if (paths.size() != 1) return usage();
     if (cmd == "verify") {
-      std::wstring entry;
+      std::string entry;
       auto         report = arc::verify(paths[0], extract.format, extract.threads, {}, {}, &entry);
       if (!report) {
         if (entry.empty()) return failure();
-        emit(std::format("Verification failed: {}\n", engine::text::to_utf8(entry).value_or("")), true);
+        emit(std::format("Verification failed: {}\n", entry), true);
         return 1;
       }
     } else {
       auto archive = arc::inspect(paths[0], extract.format);
       if (!archive) return failure();
       for (auto const& e: archive->entries) {
-        auto name = engine::text::to_utf8(e.directory + e.name);
+        auto name = e.directory + e.name;
         if (
-          !name
-          || !emit(
+          !emit(
             std::format(
-              "{}\t{}\t{}\t{}\n", *name, e.size, e.packed, e.compression == arc::Compression::none ? "raw" : "zlib"
+              "{}\t{}\t{}\t{}\n", name, e.size, e.packed, e.compression == arc::Compression::none ? "raw" : "zlib"
             )
           )
         )

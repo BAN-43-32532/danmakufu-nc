@@ -57,7 +57,7 @@ int main(int argc, char**) {
   session::EngineCore core(cfg, {});
   check(!core.output.present());
   {
-    config::Configuration settings(L"");
+    config::Configuration settings("");
     auto                  app = std::make_unique<Application>(core, settings);
     app->resize(0, 0, 1.5f, true);
     app->resize(0, 720, 0.f, true);

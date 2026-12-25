@@ -1,4 +1,5 @@
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.core.archive;
 import dnc.engine.core.vfs;
 import dnc.engine.asset.unicode;
@@ -25,7 +26,7 @@ auto write(fs::path const& file, std::string_view data) -> void {
 }
 
 auto read(fs::path const& file) -> std::vector<std::byte> {
-  auto data = engine::vfs::read_file_bytes(file.native());
+  auto data = engine::vfs::read_file_bytes(engine::io::utf8_path(file.native()));
   check(data.has_value());
   return std::move(*data);
 }
@@ -40,9 +41,9 @@ auto round_trip(fs::path const& root, arc::Format format, bool compressed) -> vo
   write(deep / "image.PNG", std::string(4096, 'p'));
   std::vector<arc::PackInput> items;
   std::size_t                 skipped{};
-  std::array                  paths{dir.native(), L"\\\\?\\" + dir.native()};
+  std::array paths{engine::io::utf8_path(dir.native()), "\\\\?\\" + engine::io::utf8_path(dir.native())};
   check(arc::collect_inputs(paths, items, &skipped).has_value() && items.size() == 3 && skipped == 3);
-  auto             path = (root / "sample.dat").native();
+  auto             path = engine::io::utf8_path((root / "sample.dat").native());
   arc::PackOptions options{.format = format, .compress_table = compressed, .threads = 1};
   arc::Progress    last;
   auto             progress = [&](arc::Progress const& p) {
@@ -63,7 +64,7 @@ auto round_trip(fs::path const& root, arc::Format format, bool compressed) -> vo
   auto report = arc::verify(path, format);
   check(report && report->checked_entries == items.size() && report->checked_bytes == 14336);
   auto target = root / "out";
-  check(arc::unpack(path, target.native(), {}, {.format = format}).has_value());
+  check(arc::unpack(path, engine::io::utf8_path(target.native()), {}, {.format = format}).has_value());
   auto                    vfs = engine::vfs::index_archive(path);
   engine::vfs::FileSystem mounted;
   auto                    result = mounted.mount(path);
@@ -72,18 +73,18 @@ auto round_trip(fs::path const& root, arc::Format format, bool compressed) -> vo
     auto const& item  = items[i];
     auto const& entry = info->entries[i];
     check(entry.name == item.name && entry.directory == item.directory && entry.size == item.size);
-    check((entry.compression == arc::Compression::zlib) == (item.name == L"script.txt"));
-    auto original = read(item.source_path);
-    check(original == read(target / (item.directory + item.name)));
+    check((entry.compression == arc::Compression::zlib) == (item.name == "script.txt"));
+    auto original = read(engine::io::native_path(item.source_path));
+    check(original == read(target / engine::io::native_path(item.directory + item.name)));
     std::vector<std::byte> decoded(item.size);
     check((*vfs)[i].read(decoded).has_value() && decoded == original);
   }
-  check(!arc::unpack(path, target.native(), {}, {.format = format, .overwrite = false}));
+  check(!arc::unpack(path, engine::io::utf8_path(target.native()), {}, {.format = format, .overwrite = false}));
   std::array<std::size_t, 1> selected{1};
   auto                       subset = dir.parent_path() / "selection";
-  check(arc::unpack(path, subset.native(), selected, {.format = format}).has_value());
+  check(arc::unpack(path, engine::io::utf8_path(subset.native()), selected, {.format = format}).has_value());
   for (std::size_t i = 0; i < items.size(); ++i) {
-    auto file = subset / (items[i].directory + items[i].name);
+    auto file = subset / engine::io::native_path(items[i].directory + items[i].name);
     check(fs::exists(engine::io::extended_path(file.native())) == (i == 1));
   }
   if (format != arc::Format::classic_utf16) check(!arc::inspect(path, arc::Format::classic_utf16));
@@ -118,10 +119,10 @@ auto fixture(std::string const& dir, std::string const& name, bool duplicate = f
 }
 
 auto failures(fs::path const& root) -> void {
-  auto path = (root / "bad.dat").native();
+  auto path = engine::io::utf8_path((root / "bad.dat").native());
   for (auto const& dir: {"../", "/", "C:/", "a\\b/", "a/../", "a//b/", "LPT1/", "bad./"}) {
     write(path, fixture(dir, "escape.txt"));
-    check(!arc::inspect(path) && !arc::unpack(path, (root / "unsafe").native(), {}, {}));
+    check(!arc::inspect(path) && !arc::unpack(path, engine::io::utf8_path((root / "unsafe").native()), {}, {}));
   }
   for (std::string const& name: std::vector<std::string>{
          ".", "..", "../escape.txt", "/x", "x:y", "a\\b", "NUL.txt", "COM1", "", std::string("a\0b", 3)
@@ -132,63 +133,63 @@ auto failures(fs::path const& root) -> void {
   write(path, fixture("", "same", true));
   check(!arc::inspect(path));
   write(path, fixture("", "woo.txt"));
-  check(arc::verify(path).has_value() && arc::unpack(path, (root / "woo").native(), {}, {}).has_value());
+  check(arc::verify(path).has_value() && arc::unpack(path, engine::io::utf8_path((root / "woo").native()), {}, {}).has_value());
   check(read(root / "woo" / "woo.txt") == std::vector{std::byte{'a'}, std::byte{'b'}, std::byte{'c'}});
   auto source = root / "stage..01.dnh";
   write(source, std::string(20000, 'Z'));
   std::vector<arc::PackInput> items;
-  check(arc::collect_inputs(std::array{source.native()}, items).has_value());
-  check(!arc::pack(source.native(), items, {}));
+  check(arc::collect_inputs(std::array{engine::io::utf8_path(source.native())}, items).has_value());
+  check(!arc::pack(engine::io::utf8_path(source.native()), items, {}));
   auto alias = root / "alias.txt";
   fs::create_hard_link(source, alias);
-  check(!arc::pack(alias.native(), items, {}) && fs::equivalent(source, alias));
+  check(!arc::pack(engine::io::utf8_path(alias.native()), items, {}) && fs::equivalent(source, alias));
   check(!arc::pack(path, std::array{items.front(), items.front()}, {}));
-  check(!arc::pack(root.native(), items, {}));
+  check(!arc::pack(engine::io::utf8_path(root.native()), items, {}));
   check(arc::pack(path, items, {}).has_value());
   auto info = arc::inspect(path);
   check(info && info->entries[0].compression == arc::Compression::zlib);
-  std::wstring entry = L"stale";
+  std::string entry = "stale";
   check(arc::verify(path, {}, 2, {}, {}, &entry).has_value() && entry.empty());
-  check(arc::unpack(path, (root / "valid").native(), {}, {}).has_value());
+  check(arc::unpack(path, engine::io::utf8_path((root / "valid").native()), {}, {}).has_value());
   check(read(root / "valid" / source.filename()) == read(source));
-  auto blocked = arc::unpack(path, (source / "blocked").native(), {}, {});
+  auto blocked = arc::unpack(path, engine::io::utf8_path((source / "blocked").native()), {}, {});
   check(!blocked && blocked.error() == engine::error::write_failed);
   auto saved = read(path);
   for (bool truncate: {false, true}) {
     auto data = saved;
     if (truncate) data.pop_back();
     else data.back() ^= std::byte{1};
-    check(engine::io::atomic_write(path, data).has_value());
+    check(engine::io::atomic_write(engine::io::native_path(path), data).has_value());
     auto damaged = arc::verify(path, {}, 2, {}, {}, &entry);
     check(!damaged && damaged.error() == engine::error::invalid_stream);
-    check(truncate ? entry.empty() : entry == source.filename().native());
-    check(!arc::unpack(path, (root / "broken").native(), {}, {}));
+    check(truncate ? entry.empty() : entry == engine::io::utf8_path(source.filename().native()));
+    check(!arc::unpack(path, engine::io::utf8_path((root / "broken").native()), {}, {}));
   }
   check(arc::pack(path, items, {.compress_table = true}).has_value());
   auto bad_index = read(path);
   bad_index[20] ^= std::byte{1};
-  check(engine::io::atomic_write(path, bad_index).has_value() && !arc::inspect(path));
+  check(engine::io::atomic_write(engine::io::native_path(path), bad_index).has_value() && !arc::inspect(path));
   check(arc::pack(path, items, {}).has_value());
   std::stop_source cancelled;
   cancelled.request_stop();
-  entry        = L"stale";
+  entry        = "stale";
   auto stopped = arc::verify(path, {}, 1, cancelled.get_token(), {}, &entry);
   check(!stopped && stopped.error() == engine::error::cancelled && entry.empty());
-  check(!arc::unpack(path, (root / "stopped").native(), {}, {}, cancelled.get_token()));
+  check(!arc::unpack(path, engine::io::utf8_path((root / "stopped").native()), {}, {}, cancelled.get_token()));
   check(!fs::exists(root / "stopped"));
   auto batch = std::vector<arc::PackInput>(8, items.front());
   for (std::size_t i = 0; i < batch.size(); ++i) {
-    batch[i].directory = L"script/";
-    batch[i].name      = std::format(L"stage..{}.dnh", i);
+    batch[i].directory = "script/";
+    batch[i].name      = std::format("stage..{}.dnh", i);
   }
   check(arc::pack(path, batch, {.threads = 4}).has_value());
   auto indexed = arc::inspect(path);
   check(indexed && indexed->entries.size() == batch.size());
   auto damaged                         = read(path);
   damaged[indexed->entries[4].offset] ^= std::byte{1};
-  check(engine::io::atomic_write(path, damaged).has_value());
+  check(engine::io::atomic_write(engine::io::native_path(path), damaged).has_value());
   auto result = arc::verify(path, {}, 4, {}, {}, &entry);
-  check(!result && result.error() == engine::error::invalid_stream && entry == L"script/stage..4.dnh");
+  check(!result && result.error() == engine::error::invalid_stream && entry == "script/stage..4.dnh");
   write(path, "keep");
   auto             previous = read(path);
   std::stop_source stop;
@@ -196,15 +197,15 @@ auto failures(fs::path const& root) -> void {
     if (p.completed_items) stop.request_stop();
   };
   auto many = std::vector<arc::PackInput>(32, items.front());
-  for (std::size_t i = 0; i < many.size(); ++i) many[i].name = std::format(L"{}.txt", i);
+  for (std::size_t i = 0; i < many.size(); ++i) many[i].name = std::format("{}.txt", i);
   check(!arc::pack(path, many, {.threads = 4}, stop.get_token(), cancel));
   check(stop.stop_requested() && read(path) == previous);
   items.front().size++;
   check(!arc::pack(path, items, {}) && read(path) == previous);
   items.front().size--;
-  items.front().name = L"NUL.bin";
+  items.front().name = "NUL.bin";
   check(!arc::pack(path, items, {}));
-  items.front().name = L"good";
+  items.front().name = "good";
   items.front().size = 2147483648ull;
   check(!arc::pack(path, items, {}));
   for (auto const& file: fs::directory_iterator(root)) check(file.path().extension() != ".tmp");
@@ -212,7 +213,7 @@ auto failures(fs::path const& root) -> void {
 
 auto command_line(fs::path const& root, fs::path const& exe) -> void {
   auto run = [&](std::vector<std::string> args, int expected) {
-    auto                     program = archive_app::utf8(exe.native());
+    auto                     program = engine::io::utf8_path(exe.native());
     std::vector<char const*> argv{program.c_str()};
     for (auto& arg: args) argv.push_back(arg.c_str());
     argv.push_back(nullptr);
@@ -255,7 +256,7 @@ auto model_and_view(fs::path const& root) -> void {
   auto              dir   = root / "inputs";
   write(dir / "a.dat", "data");
   write(dir / "b.txt", "b");
-  check(model.drop(std::array{dir.native()}) && model.sources.size() == 2);
+  check(model.drop(std::array{engine::io::utf8_path(dir.native())}) && model.sources.size() == 2);
   model.sources[0].checked = false;
   check(model.selected_inputs().size() == 1);
   write(dir / "a.dat", "changed");
@@ -273,7 +274,7 @@ auto model_and_view(fs::path const& root) -> void {
   check(model.rescan() && model.sources.size() == 1);
   model.clear();
   check(model.roots.empty() && model.sources.empty());
-  auto path = (root / "cli.dat").native();
+  auto path = engine::io::utf8_path((root / "cli.dat").native());
   check(model.drop(std::array{path}) && model.sources.size() == 1 && model.archive_path.empty());
   model.browsing = true;
   check(model.drop(std::array{path}) && model.visible.size() == 2);
@@ -308,6 +309,17 @@ auto main(int, char** argv) -> int {
   check(fs::create_directory(root));
   for (auto format: {arc::Format::classic_utf16, arc::Format::classic_cp932, arc::Format::classic_cp936, arc::Format::utf8})
     for (bool compressed: {false, true}) round_trip(root, format, compressed);
+  auto nested = root;
+  while (nested.native().size() < 275) nested /= "directory_123456789";
+  auto const name = "中文弾幕風.txt";
+  write(nested / *engine::text::from_utf8(name), "long path");
+  auto files = engine::io::list_directory(*engine::text::to_utf8(nested.native()));
+  check(files && files->size() == 1 && files->front().name == name && files->front().is_regular_file);
+  check(fs::remove(engine::io::extended_path((nested / *engine::text::from_utf8(name)).native())));
+  while (nested != root) {
+    check(fs::remove(engine::io::extended_path(nested.native())));
+    nested = nested.parent_path();
+  }
   failures(root);
   command_line(root, fs::path(argv[0]).parent_path() / "dnc_archive.exe");
   model_and_view(root);

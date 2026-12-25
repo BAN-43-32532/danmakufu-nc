@@ -116,7 +116,7 @@ auto restore_batch(std::string const& backend) -> void {
   for (unsigned i = 0; i < 4; ++i) {
     auto path   = (root / (std::to_string(i) + (i ? ".bmp" : ".BmP"))).generic_wstring();
     auto pixels = make_image(static_cast<std::uint8_t>(i + 1));
-    check(engine::vfs::write_file_atomic(path, pixels->encoded));
+    check(engine::vfs::write_file_atomic(engine::io::utf8_path(path), pixels->encoded));
     manifest.textures.push_back(path);
   }
   check(bool(session.warmup.start(manifest, jobs, catalog, vfs, L"")));

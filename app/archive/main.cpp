@@ -2,7 +2,7 @@ import std;
 import dnc.vendor.sdl;
 import dnc.vendor.imgui;
 import dnc.engine.core.type;
-import dnc.engine.core.utility;
+import dnc.engine.core.vfs;
 import dnc.engine.platform;
 import dnc.engine.graphics.imgui_host;
 import dnc.engine.core.config;
@@ -51,7 +51,7 @@ auto wake() -> void {
 
 struct Mailbox {
   std::mutex                               mutex;
-  std::optional<std::vector<std::wstring>> paths;
+  std::optional<std::vector<std::string>> paths;
   bool                                     error{};
   arc::Progress                            progress;
   labels::Id                               result{labels::ready};
@@ -67,8 +67,7 @@ auto receive(void* context, char const* const* files, int) -> void {
     box.error = !files;
     if (files)
       for (; *files; ++files) {
-        auto path = engine::text::from_utf8(*files);
-        if (path) box.paths->push_back(std::move(*path));
+        if (engine::text::from_utf8(*files)) box.paths->emplace_back(*files);
         else box.error = true;
       }
   }
@@ -86,7 +85,7 @@ struct Session {
   int                                  width{}, height{}, dirty{2};
   bool                                 quit{}, focused{}, text_input_active{}, iterating{};
   labels::Id                           pending{labels::ready};
-  std::vector<std::wstring>            dropped;
+  std::vector<std::string>            dropped;
   std::shared_ptr<Mailbox>             box{new Mailbox};
   std::jthread                         worker;
 
@@ -147,7 +146,7 @@ struct Session {
       text_input_active = want;
   }
 
-  auto start(labels::Id action, std::wstring destination = {}) -> void {
+  auto start(labels::Id action, std::string destination = {}) -> void {
     bool  pack    = action == labels::start;
     bool  verify  = action == labels::verify;
     auto& state   = view.model;
@@ -217,7 +216,7 @@ struct Session {
     else SDL_ShowOpenFolderDialog(receive, context, window, nullptr, false);
   }
 
-  auto load(std::span<std::wstring const> paths) -> void {
+  auto load(std::span<std::string const> paths) -> void {
     if (!view.model.drop(paths)) view.status = view.model.browsing ? labels::invalid_archive : labels::failed;
     else {
       view.status = labels::ready;
@@ -227,7 +226,7 @@ struct Session {
   }
 
   auto poll() -> void {
-    std::optional<std::vector<std::wstring>> reply;
+    std::optional<std::vector<std::string>> reply;
     bool                                     error{};
     {
       std::scoped_lock lock(box->mutex);
@@ -250,7 +249,7 @@ struct Session {
     else if (reply->empty()) view.status = labels::cancelled;
     else if (pending == labels::start || pending == labels::unpack_all || pending == labels::unpack_selected) {
       auto& path = reply->front();
-      if (pending == labels::start && !std::filesystem::path(path).has_extension()) path += L".dat";
+      if (pending == labels::start && !std::filesystem::path(engine::io::native_path(path)).has_extension()) path += ".dat";
       start(pending, std::move(path));
     } else load(*reply);
   }
@@ -265,7 +264,7 @@ struct Session {
     case SDL_EVENT_DROP_BEGIN: dropped.clear(); return;
     case SDL_EVENT_DROP_FILE:
       if (event.drop.data && !view.dialog && !view.busy)
-        if (auto path = engine::text::from_utf8(event.drop.data)) dropped.push_back(std::move(*path));
+        if (engine::text::from_utf8(event.drop.data)) dropped.emplace_back(event.drop.data);
       return;
     case SDL_EVENT_DROP_COMPLETE:
       if (!dropped.empty() && !view.dialog && !view.busy) load(dropped);
@@ -337,7 +336,7 @@ struct Session {
 };
 
 struct Application {
-  explicit Application(std::wstring const& root): config(root) {}
+  explicit Application(std::string root): config(std::move(root)) {}
 
   engine::config::Configuration                             config;
   std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window{nullptr, SDL_DestroyWindow};
@@ -369,9 +368,10 @@ extern "C" SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
     if (code == 2) archive_app::invalid_arguments();
     return code ? SDL_APP_FAILURE : SDL_APP_SUCCESS;
   }
-  auto root = engine::utility::PathProperty::get_module_directory();
+  auto root = engine::vfs::module_path();
+  root.resize(root.find_last_of("/\\") + 1);
   if (root.empty()) return SDL_APP_FAILURE;
-  auto& app = archive_app::application.emplace(root);
+  auto& app = archive_app::application.emplace(std::move(root));
   if (!app.start()) return SDL_APP_FAILURE;
   *state = &*app.session;
   return SDL_APP_CONTINUE;

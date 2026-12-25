@@ -102,11 +102,13 @@ void VfsHost::bind(jobs::JobSystem& jobs, vfs::FileSystem& files, content::Catal
 auto VfsHost::mount(std::wstring const& path, std::wstring& conflict, std::uint64_t* confirmed) -> result<bool> {
   auto const before = epoch();
   auto       target = mounts();
-  if (target.files.is_mounted(path)) {
+  if (target.files.is_mounted(io::utf8_path(path))) {
     if (confirmed) *confirmed = before;
     return false;
   }
-  auto result = target.files.mount(path, &conflict);
+  std::string duplicate;
+  auto result = target.files.mount(io::utf8_path(path), &duplicate);
+  conflict = io::native_path(duplicate);
   if (result && *result) {
     target.catalog.change([] { return true; });
     ++epoch_;
@@ -117,7 +119,7 @@ auto VfsHost::mount(std::wstring const& path, std::wstring& conflict, std::uint6
 
 void VfsHost::unmount(std::wstring const& path) {
   auto target = mounts();
-  if (target.files.unmount(path)) target.catalog.change([] { return true; });
+  if (target.files.unmount(io::utf8_path(path))) target.catalog.change([] { return true; });
   ++epoch_;
 }
 
@@ -141,7 +143,7 @@ auto VfsHost::resolve(Mounts target, std::wstring const& path) const -> result<R
 
 auto VfsHost::open(std::wstring const& path) const -> result<ByteSource> {
   if (path.empty()) return std::unexpected(error::invalid_argument);
-  return mounts().files.open(path, root_);
+  return mounts().files.open(io::utf8_path(path), io::utf8_path(root_));
 }
 
 auto VfsHost::cached(std::wstring const& path, unsigned length, IncludeBatch& batch) const

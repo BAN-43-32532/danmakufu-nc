@@ -1,5 +1,6 @@
 module dnc.engine.stg.replay;
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.core.type;
 import dnc.engine.asset.unicode;
 import dnc.engine.script;
@@ -380,11 +381,10 @@ auto ReplayCatalog::path(int slot) const -> std::wstring {
 auto ReplayCatalog::scan() const -> std::map<int, ReplayData> {
   std::map<int, ReplayData> entries;
   std::vector<std::wstring> names, users;
-  std::error_code           ec;
-  for (fs::directory_iterator it(directory, ec); !ec && it != fs::directory_iterator{}; it.increment(ec)) {
-    std::error_code status;
-    if (it->is_regular_file(status)) names.emplace_back(it->path().filename().wstring());
-  }
+  auto listing = io::list_directory(text::to_utf8(directory).value_or(""));
+  if (!listing) return entries;
+  for (auto const& item: *listing)
+    if (item.is_regular_file && !item.is_reparse_point) names.push_back(*text::from_utf8(item.name));
   std::ranges::sort(names);
   for (auto const& name: names) {
     if (!name.starts_with(prefix) || name.size() <= prefix.size() + 4) continue;

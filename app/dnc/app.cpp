@@ -163,7 +163,7 @@ bool Application::start(void* window) {
     std::wstring name = i < 0 ? game::Services::TARGET_TRANSITION : api.get_reserved_render_target_name(i);
     auto         tex  = image(name, engine::dx::ImageRequest::target);
     if (!tex) return false;
-    textures.add(name, tex);
+    textures.add(engine::io::utf8_path(name), tex);
   }
   if (!claim(core, Step::shaders)) return false;
   if (graphics.active()) {

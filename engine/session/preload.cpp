@@ -89,7 +89,7 @@ Queue::configure(jobs::JobSystem& jobs, content::Catalog& catalog, vfs::FileSyst
   if (!name) return;
   auto file = text::from_utf8(name);
   if (!file) return;
-  auto bytes = vfs::read_file_bytes(*file);
+  auto bytes = vfs::read_file_bytes(io::utf8_path(*file));
   if (!bytes || bytes->empty()) return;
   PreloadManifest   manifest;
   std::string const content(std::from_range, *bytes | std::views::transform([](std::byte b) {
@@ -103,7 +103,7 @@ Queue::configure(jobs::JobSystem& jobs, content::Catalog& catalog, vfs::FileSyst
     if (line.ends_with('\r')) line.remove_suffix(1);
     if (line.empty() || line.starts_with('#')) continue;
     if (line.starts_with("font ")) manifest.fonts.push_back({std::string(line.substr(5)), {}});
-    else if (auto path = text::from_utf8(line)) manifest.textures.push_back(vfs::canonicalize_path(root + *path));
+    else if (auto path = text::from_utf8(line)) manifest.textures.push_back(io::native_path(vfs::canonicalize_path(io::utf8_path(root + *path))));
   }
   if (!start(std::move(manifest), jobs, catalog, files, root)) return;
 }

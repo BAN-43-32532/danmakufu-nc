@@ -6,37 +6,35 @@ import dnc.engine.asset.unicode;
 export namespace archive_app {
 namespace arc = engine::archive;
 
-inline auto utf8(std::wstring_view value) -> std::string { return engine::text::to_utf8(value).value_or(""); }
-
 struct Source {
   arc::PackInput input;
   bool           checked{true};
 };
 
 struct Model {
-  std::vector<std::wstring>  roots;
+  std::vector<std::string>  roots;
   std::vector<Source>        sources;
-  std::set<std::wstring>     removed;
+  std::set<std::string>     removed;
   std::optional<std::size_t> highlighted;
   arc::PackOptions           options;
   bool                       browsing{};
-  std::wstring               archive_path;
+  std::string               archive_path;
   arc::ArchiveSummary        archive;
   std::vector<std::string>   names;
-  std::vector<std::wstring>  search_names;
+  std::vector<std::string>  search_names;
   std::vector<bool>          checked;
   std::vector<std::size_t>   visible;
 
   auto rescan() -> bool {
     std::vector<arc::PackInput> inputs;
-    std::vector<std::wstring>   existing;
+    std::vector<std::string>   existing;
     for (auto const& path: roots) {
       std::error_code ec;
-      if (std::filesystem::exists(engine::io::extended_path(path), ec)) existing.push_back(path);
+      if (std::filesystem::exists(engine::io::extended_path(engine::io::native_path(path)), ec)) existing.push_back(path);
       if (ec) return false;
     }
     if (!arc::collect_inputs(existing, inputs)) return false;
-    std::set<std::wstring> excluded;
+    std::set<std::string> excluded;
     for (auto const& row: sources)
       if (!row.checked) excluded.insert(row.input.source_path);
     highlighted.reset();
@@ -49,7 +47,7 @@ struct Model {
     return true;
   }
 
-  auto add(std::span<std::wstring const> paths) -> bool {
+  auto add(std::span<std::string const> paths) -> bool {
     auto previous    = roots.size();
     auto old_removed = removed;
     for (auto const& path: paths) {
@@ -89,12 +87,12 @@ struct Model {
     visible.clear();
     auto const text = engine::text::from_utf8(query);
     if (!text) return;
-    auto const needle = arc::folded(*text);
+    auto const needle = arc::folded(std::string{query});
     for (std::size_t i = 0; i < search_names.size(); ++i)
       if (search_names[i].contains(needle)) visible.push_back(i);
   }
 
-  auto open(std::wstring const& path) -> bool {
+  auto open(std::string const& path) -> bool {
     auto result = arc::inspect(path);
     if (!result) return false;
     archive_path = path;
@@ -103,7 +101,7 @@ struct Model {
     search_names.clear();
     for (auto const& entry: archive.entries) {
       auto full = entry.directory + entry.name;
-      names.push_back(utf8(full));
+      names.push_back(full);
       search_names.push_back(arc::folded(full));
     }
     checked.assign(names.size(), false);
@@ -111,7 +109,7 @@ struct Model {
     return true;
   }
 
-  auto drop(std::span<std::wstring const> paths) -> bool {
+  auto drop(std::span<std::string const> paths) -> bool {
     if (!browsing) return add(paths);
     return !paths.empty() && open(paths.front());
   }

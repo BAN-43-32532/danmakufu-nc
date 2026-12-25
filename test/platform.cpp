@@ -66,7 +66,7 @@ auto configuration() -> void {
   auto dir =
     fs::current_path() / std::format("config-ui-{}", std::chrono::steady_clock::now().time_since_epoch().count());
   check(fs::create_directory(dir));
-  engine::config::Configuration cfg(dir.wstring());
+  engine::config::Configuration cfg(engine::io::utf8_path(dir.wstring()));
   using namespace engine::presentation;
   auto sizes = window_size_presets(640, 480);
   check(

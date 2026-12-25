@@ -87,6 +87,9 @@ if($changed -notmatch 'compiled=2 loaded=0'){throw $changed}
 
 # Exercise the same background worker as both dnc_config.exe buttons, from a different cwd.
 Copy-Item (Join-Path (Split-Path $Exe) 'dnc_config.exe') -Destination $dir
+# Pin the isolated fixture's language before checking localized status strings.
+$language = Start-Process -FilePath "$dir/dnc_config.exe" -ArgumentList '--ui_language=en' -WorkingDirectory $dir -WindowStyle Hidden -Wait -PassThru
+if ($language.ExitCode) { throw 'Could not set the fixture language' }
 function Invoke-Cache([string]$flag) {
     $p=Start-Process "$dir/dnc_config.exe" -ArgumentList $flag -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput "$dir/config.out" -RedirectStandardError "$dir/config.err"
     $status=Get-Content "$dir/config.out" -Raw -Encoding utf8

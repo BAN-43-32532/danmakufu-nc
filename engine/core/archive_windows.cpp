@@ -11,25 +11,6 @@ struct Close {
 };
 }  // namespace
 
-auto children(std::wstring const& path) -> result<std::vector<std::wstring>> {
-  std::vector<std::wstring> names;
-  WIN32_FIND_DATAW          item{};
-  auto                      pattern = io::extended_path(path + L"\\*");
-  auto                      first   = FindFirstFileW(pattern.c_str(), &item);
-  if (first == INVALID_HANDLE_VALUE) {
-    if (GetLastError() == ERROR_FILE_NOT_FOUND) return names;
-    return std::unexpected(error::read_failed);
-  }
-  std::unique_ptr<void, decltype(&FindClose)> handle(first, FindClose);
-  do {
-    std::wstring_view name(item.cFileName);
-    if (name != L"." && name != L"..") names.emplace_back(name);
-  } while (FindNextFileW(first, &item));
-  if (GetLastError() != ERROR_NO_MORE_FILES) return std::unexpected(error::read_failed);
-  std::ranges::sort(names);
-  return names;
-}
-
 auto kind(std::wstring const& path) -> Kind {
   auto const attrs = GetFileAttributesW(io::extended_path(path).c_str());
   if (attrs == INVALID_FILE_ATTRIBUTES) {
@@ -40,7 +21,8 @@ auto kind(std::wstring const& path) -> Kind {
   return attrs & FILE_ATTRIBUTE_DIRECTORY ? Kind::directory : Kind::file;
 }
 
-auto folded(std::wstring const& name) -> std::wstring {
+auto folded(std::string const& input) -> std::string {
+  auto const name = io::native_path(input);
   auto const n = static_cast<int>(name.size());
   auto const length =
     LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, name.data(), n, nullptr, 0, nullptr, nullptr, 0);
@@ -49,7 +31,7 @@ auto folded(std::wstring const& name) -> std::wstring {
     length
     && LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, name.data(), n, result.data(), length, nullptr, nullptr, 0)
   )
-    return result;
+    return io::utf8_path(result);
   return {};
 }
 

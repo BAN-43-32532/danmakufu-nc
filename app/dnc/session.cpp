@@ -62,12 +62,12 @@ struct Session {
 auto configure(Configuration& config) -> engine::platform::WindowConfig {
   auto title = config.get_window_title();
   if (title.empty())
-    title = std::wstring(L"東方弾幕風 ph3 ") + engine::text::from_utf8(DNC_ENGINE_VERSION).value_or(L"");
+    title = std::string{"東方弾幕風 ph3 "} + DNC_ENGINE_VERSION;
   auto w = config.get_screen_width(), h = config.get_screen_height();
   auto extent = engine::presentation::parse_window_size(config.graphics.at("window_size"))
                   .value_or(engine::presentation::resolve_window_extent({w, h, config.get_window_size()}));
   return {
-    .title          = engine::text::to_utf8(title).value_or(""),
+    .title          = title,
     .width          = extent.width,
     .height         = extent.height,
     .fullscreen     = config.get_screen_mode() == 0,
@@ -86,7 +86,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   if (argc > 1 && std::string_view(argv[1]) == "--precompile") {
     auto const target = argc == 4 ? std::string_view(argv[3]) : std::string_view{};
     if (argc != 3 && !(argc == 4 && (target == "--simd=avx2" || target == "--simd=auto"))) return SDL_APP_FAILURE;
-    Configuration config(PathProperty::get_module_directory(), codepage);
+    Configuration config(engine::io::utf8_path(PathProperty::get_module_directory()), codepage);
     auto const    ok =
       precompile(argv[2], target == "--simd=avx2" || (target == "--simd=auto" && engine::simd::capabilities().avx2));
     return ok ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
@@ -199,7 +199,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
       };
       auto const path = engine::text::from_utf8(argv[i]);
       if (!path) return SDL_APP_FAILURE;
-      auto const bytes = engine::vfs::read_file_bytes(*path);
+      auto const bytes = engine::vfs::read_file_bytes(engine::io::utf8_path(*path));
       if (!bytes) return SDL_APP_FAILURE;
       auto const tokens = engine::text::parse_timed_tokens(
         std::string(std::from_range, *bytes | std::views::transform([](auto x) { return static_cast<char>(x); }))
@@ -226,7 +226,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
   )
     return SDL_APP_FAILURE;
   if (!headless) (void) engine::jobs::apply_performance_qos();
-  auto  settings = std::make_unique<Configuration>(PathProperty::get_module_directory(), codepage);
+  auto  settings = std::make_unique<Configuration>(engine::io::utf8_path(PathProperty::get_module_directory()), codepage);
   auto* config   = settings.get();
   for (auto const& [key, setting]: config->graphics) options.try_emplace(key, setting);
 
@@ -292,7 +292,7 @@ auto initialize(void** state, int argc, char** argv) -> SDL_AppResult {
      config->is_log_file(),
      config->is_mouse_visible(),
      config->get_pad_index(),
-     config->get_package_script_path(),
+     engine::io::native_path(config->get_package_script_path()),
      root,
      core.config.mute,
      headless,

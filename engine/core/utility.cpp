@@ -61,9 +61,9 @@ std::wstring ascii_case(std::wstring_view value, bool upper) {
 }
 
 std::wstring PathProperty::canonicalize(std::wstring const& path) {
-  wchar_t result[MAX_PATH]{};
-  if (path.size() < MAX_PATH && PathCanonicalizeW(result, path.c_str())) return result;
-  return vfs::canonicalize_path(path);
+  std::array<wchar_t, MAX_PATH> result{};
+  if (path.size() < MAX_PATH && PathCanonicalizeW(result.data(), path.c_str())) return result.data();
+  return io::native_path(vfs::canonicalize_path(io::utf8_path(path)));
 }
 
 std::wstring PathProperty::get_directory_without_module_directory(std::wstring const& path) {
@@ -99,20 +99,20 @@ std::wstring PathProperty::get_path_without_module_directory(std::wstring const&
 }
 
 std::wstring PathProperty::get_relative_directory(std::wstring const& from, std::wstring_view to) {
-  wchar_t result[MAX_PATH]{};
+  std::array<wchar_t, MAX_PATH> result{};
   if (
     from.size() < MAX_PATH
     && to.size() < MAX_PATH
     && PathRelativePathToW(
-      result, from.c_str(), FILE_ATTRIBUTE_DIRECTORY, std::wstring(to).c_str(), FILE_ATTRIBUTE_DIRECTORY
+      result.data(), from.c_str(), FILE_ATTRIBUTE_DIRECTORY, std::wstring(to).c_str(), FILE_ATTRIBUTE_DIRECTORY
     )
   )
-    return get_file_directory(result);
+    return get_file_directory(result.data());
 
-  auto const canon_from = vfs::canonicalize_path(from);
-  auto const canon_to   = vfs::canonicalize_path(to);
-  auto const from_parts = vfs::split_path(canon_from);
-  auto const to_parts   = vfs::split_path(canon_to);
+  auto const canon_from = io::native_path(vfs::canonicalize_path(io::utf8_path(from)));
+  auto const canon_to   = io::native_path(vfs::canonicalize_path(io::utf8_path(to)));
+  auto const from_parts = parts(canon_from);
+  auto const to_parts   = parts(canon_to);
   if (
     from_parts.drive.size() != to_parts.drive.size()
     || (!from_parts.drive.empty()
@@ -142,7 +142,7 @@ std::wstring PathProperty::get_relative_directory(std::wstring const& from, std:
   auto const from_segs = split_segments(
     from_parts.dir.size() < canon_from.size() - from_parts.drive.size()
       ? std::wstring_view(canon_from).substr(from_parts.drive.size())
-      : from_parts.dir
+      : std::wstring_view(from_parts.dir)
   );
   auto const  to_segs = split_segments(to_parts.dir);
   std::size_t common{};
