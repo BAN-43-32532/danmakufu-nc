@@ -317,9 +317,20 @@ int main() {
     check(sanitize_path({.path = LR"(\\server\share)", .root = root}) == L"<external>");
     check(sanitize_path({.path = L"c:/é/音.wav", .root = L"C:/É"}) == L"音.wav");
     check(sanitize_message(LR"(File [D:\Users\a b\file] [C:\Games\dnc\s\p])", root) == L"File [<external>/file] [s/p]");
+    check(
+      sanitize_path(LogPath{.path = "c:/GAMES/dnc/assets/../script/Package.dnh", .root = "C:/Games/Dnc/"})
+      == "script/Package.dnh"
+    );
+    check(sanitize_message("路径 C:/Games/Dnc/脚本.dnh", "C:/Games/Dnc") == "路径 脚本.dnh");
     FileLog file;
     auto    startup_path = temp_dir / "startup.log";
     check(bool(file.open(startup_path)));
+    auto utf8_path = engine::text::to_utf8((temp_dir / "日志.log").native());
+    check(bool(utf8_path));
+    FileLog utf8_file;
+    check(bool(utf8_file.open(*utf8_path)));
+    utf8_file.close();
+    std::filesystem::remove(temp_dir / L"日志.log");
     std::shared_ptr<Ring> ring = std::make_unique<Ring>();
     file.add_sink([ring](Record const& r) { ring->push(r); });
     engine::overlay::startup(

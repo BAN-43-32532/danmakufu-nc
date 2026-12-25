@@ -8,7 +8,7 @@ module dnc.engine.core.log;
 import std;
 
 namespace engine::log {
-auto sanitize_path(LogPath target) -> std::wstring {
+auto sanitize_path(WideLogPath target) -> std::wstring {
   auto const [path, root] = target;
   // Only lexical reduction is needed. Do not consult the process working directory
   // or pull the filesystem and locale backends into the configuration utility.
@@ -86,7 +86,7 @@ auto sanitize_message(std::wstring_view message, std::wstring_view root) -> std:
     auto end = message.find_first_of(L"\r\n]\"'<>|", i);
     if (end == std::wstring_view::npos) end = message.size();
     result.append(message.substr(start, i - start))
-      .append(sanitize_path({.path = message.substr(i, end - i), .root = root}));
+      .append(sanitize_path(WideLogPath{.path = message.substr(i, end - i), .root = root}));
     start = end;
     i     = end - 1;
   }

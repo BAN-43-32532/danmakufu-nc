@@ -11,6 +11,20 @@ import dnc.engine.core.type;
 import dnc.engine.asset.unicode;
 
 namespace engine::log {
+auto sanitize_path(LogPath target) -> std::string {
+  auto path = text::from_utf8(target.path), root = text::from_utf8(target.root);
+  if (!path || !root) return "<external>";
+  auto clean_path = sanitize_path(WideLogPath{.path = *path, .root = *root});
+  return text::to_utf8(clean_path).value_or("<external>");
+}
+
+auto sanitize_message(std::string_view message, std::string_view root) -> std::string {
+  auto wide_message = text::from_utf8(message), wide_root = text::from_utf8(root);
+  if (!wide_message || !wide_root) return std::string(message);
+  auto clean_message = sanitize_message(*wide_message, *wide_root);
+  return text::to_utf8(clean_message).value_or(std::string(message));
+}
+
 namespace {
 [[nodiscard]] auto to_local_time(std::chrono::sys_seconds time, std::tm& out) noexcept -> bool {
   using namespace std::chrono;
@@ -292,6 +306,16 @@ FileLog::~FileLog() { close(); }
 auto FileLog::current() -> std::shared_ptr<Impl> {
   std::scoped_lock lock(mutex_);
   return impl_;
+}
+
+auto FileLog::open(std::string_view path, std::uint64_t limit) -> status {
+#ifdef _WIN32
+  auto wide = text::from_utf8(path);
+  if (!wide) return std::unexpected(error::invalid_argument);
+  return open(io::Path(*wide), limit);
+#else
+  return open(io::Path(path), limit);
+#endif
 }
 
 auto FileLog::open(io::Path path, std::uint64_t limit) -> status {

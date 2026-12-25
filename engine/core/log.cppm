@@ -17,10 +17,16 @@ struct Record {
 [[nodiscard]] auto local_timestamp(std::chrono::system_clock::time_point timestamp) -> std::string;
 
 struct LogPath {
+  std::string_view path, root;
+};
+
+struct WideLogPath {
   std::wstring_view path, root;
 };
 
-[[nodiscard]] auto sanitize_path(LogPath target) -> std::wstring;
+[[nodiscard]] auto sanitize_path(LogPath target) -> std::string;
+[[nodiscard]] auto sanitize_path(WideLogPath target) -> std::wstring;
+[[nodiscard]] auto sanitize_message(std::string_view message, std::string_view root) -> std::string;
 [[nodiscard]] auto sanitize_message(std::wstring_view message, std::wstring_view root) -> std::wstring;
 
 [[nodiscard]] inline auto fingerprint(std::string_view version, std::string_view commit, std::string_view config)
@@ -62,6 +68,7 @@ class FileLog {
   ~FileLog();
   FileLog(FileLog const&)                                  = delete;
   auto               operator=(FileLog const&) -> FileLog& = delete;
+  [[nodiscard]] auto open(std::string_view path, std::uint64_t limit = 10ULL * 1024 * 1024) -> status;
   [[nodiscard]] auto open(std::filesystem::path::string_type path, std::uint64_t limit = 10ULL * 1024 * 1024) -> status;
   auto               set_limit(std::uint64_t bytes) noexcept -> void;
   auto               set_min_level(Level level) noexcept -> void;
