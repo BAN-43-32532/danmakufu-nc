@@ -925,13 +925,14 @@ void prompt_manual(void* owner, Manifest const& release, int language) {
   language             = std::clamp(language, 0, 2);
   auto         hwnd    = static_cast<HWND>(owner);
   auto         show    = task_dialog();
-  auto         heading = text::from_utf8(std::format("Danmakufu: New Classic v{}", release.tag));
-  auto         body    = text::from_utf8(manual_body[static_cast<std::size_t>(language)]);
-  auto         plain   = text::from_utf8(manual_plain[static_cast<std::size_t>(language)]);
+  auto const   index   = static_cast<std::size_t>(language);
+  auto const   body    = text::from_utf8(manual_body[index]);
+  auto const   plain   = text::from_utf8(manual_plain[index]);
   if (!plain) return;
-  auto title = localized(titles, language), heading_text = localized(manual_heading, language), close_text = localized(close_label, language);
-  std::wstring instruction =
-    heading ? std::format(L"{} — {}", heading_text, *heading) : heading_text;
+  auto const title = localized(titles, language), close_text = localized(close_label, language);
+  auto const instruction = text::from_utf8(
+    std::format("{} — Danmakufu: New Classic v{}", manual_heading[index], release.tag)
+  ).value_or(localized(manual_heading, language));
   if (!show || !body) {
     MessageBoxW(hwnd, plain->c_str(), title.c_str(), MB_OK | MB_ICONINFORMATION);
     return;
