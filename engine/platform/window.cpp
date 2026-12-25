@@ -82,10 +82,11 @@ struct Window::Impl {
   bool        text_started{};
 #ifdef _WIN32
   HWND            hwnd{};
+  HIMC            suppressed_context{}, before_text{};
   HMODULE         tsf{};
   ITfThreadMgr*   manager{};
   ITfDocumentMgr* previous{};
-  bool            com_initialized{}, detached{}, imm_disabled{};
+  bool            com_initialized{}, detached{};
 
   void detach_focus() noexcept {
     if (!tsf) {
@@ -126,35 +127,39 @@ struct Window::Impl {
   void sync_ime() noexcept {
     if (!ime.start_text()) {
 #ifdef _WIN32
-      auto has_context = [&] {
-        auto context = ImmGetContext(hwnd);
-        if (context) ImmReleaseContext(hwnd, context);
-        return context != nullptr;
-      };
-      bool const associated = text_started && has_context();
+      // SDL may disassociate the current context on StopTextInput. Preserve
+      // the exact association, including a private desktop's non-default IME.
+      auto const previous_context = ImmGetContext(hwnd);
+      if (previous_context) ImmReleaseContext(hwnd, previous_context);
 #endif
       SDL_StopTextInput(window);
 #ifdef _WIN32
-      // SDL may disassociate the main HWND when this instance stops text input.
-      if (associated && !has_context()) imm_disabled = true;
+      if (before_text) {
+        ImmAssociateContext(hwnd, std::exchange(before_text, nullptr));
+      } else if (previous_context) {
+        auto const current = ImmGetContext(hwnd);
+        if (current) ImmReleaseContext(hwnd, current);
+        else suppressed_context = previous_context;
+      }
 #endif
       text_started = false;
     }
 #ifdef _WIN32
     if (ime.suppress()) {
-      if (!imm_disabled) {
-        if (auto context = ImmGetContext(hwnd)) {
-          ImmReleaseContext(hwnd, context);
-          imm_disabled = ImmAssociateContextEx(hwnd, nullptr, 0) != 0;
-        }
-      }
+      if (!suppressed_context) suppressed_context = ImmAssociateContext(hwnd, nullptr);
       detach_focus();
     } else {
-      if (imm_disabled && ImmAssociateContextEx(hwnd, nullptr, IACE_DEFAULT)) imm_disabled = false;
+      if (suppressed_context) ImmAssociateContext(hwnd, std::exchange(suppressed_context, nullptr));
       restore_focus();
     }
 #endif
-    if (ime.start_text() && !text_started) text_started = SDL_StartTextInput(window);
+    if (ime.start_text() && !text_started) {
+#ifdef _WIN32
+      before_text = ImmGetContext(hwnd);
+      if (before_text) ImmReleaseContext(hwnd, before_text);
+#endif
+      text_started = SDL_StartTextInput(window);
+    }
   }
 
   ~Impl() {

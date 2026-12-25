@@ -612,11 +612,21 @@ auto main(int argc, char** argv) -> int {
     check(!same_directory.activate_existing() && !IsWindowVisible(hwnd));
     std::puts("Hidden SDL window publication, ownership and release passed");
     check(window.ime_enabled());
+    // A private desktop can have no default IME. Exercise a real, owned context in that case.
+    auto initial = ImmGetContext(hwnd);
+    bool const owned = !initial;
+    if (owned) {
+      initial = ImmCreateContext();
+      check(initial != nullptr);
+      ImmAssociateContext(hwnd, initial);
+      check(ImmGetContext(hwnd) == initial);
+    }
+    check(ImmReleaseContext(hwnd, initial));
     window.set_ime_focus(true);
     check(!window.ime_enabled() && !ImmGetContext(hwnd));
     window.set_ime_focus(false);
     auto restored = ImmGetContext(hwnd);
-    check(window.ime_enabled() && restored && ImmReleaseContext(hwnd, restored));
+    check(window.ime_enabled() && restored == initial && ImmReleaseContext(hwnd, restored));
     window.set_ime_focus(true);
     window.set_ime_text_input(true);
     check(window.ime_enabled());
@@ -629,6 +639,11 @@ auto main(int argc, char** argv) -> int {
       window.set_ime_enabled(false);
       window.set_ime_enabled(false);
       check(!window.ime_enabled() && !ImmGetContext(hwnd));
+    }
+    window.set_ime_enabled(true);
+    if (owned) {
+      check(ImmAssociateContext(hwnd, nullptr) == initial);
+      check(ImmDestroyContext(initial));
     }
     check(SDL_GetHintBoolean(SDL_HINT_WINDOWS_RAW_KEYBOARD, false));
     check(AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(hwnd), DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2));
