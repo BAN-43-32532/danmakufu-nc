@@ -5,3 +5,4 @@ test/scene.cpp whitespace=cr-at-eol,blank-at-eol,blank-at-eof,space-before-tab
 test/stg.cpp whitespace=cr-at-eol,blank-at-eol,blank-at-eof,space-before-tab
 test/component.cpp whitespace=cr-at-eol,blank-at-eol,blank-at-eof,space-before-tab
 test/log.cpp whitespace=cr-at-eol,blank-at-eol,blank-at-eof,space-before-tab
+test/replay.cpp whitespace=cr-at-eol,blank-at-eol,blank-at-eof,space-before-tab

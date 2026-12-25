@@ -147,6 +147,7 @@ void config_recovery() {
   engine::config::Configuration cfg(engine::io::utf8_path(PathProperty::get_module_directory()));
   check(!cfg.load_config_file() && !fs::exists(cfg_path) && !fs::exists(native));
   cfg.set_window_size(2);
+  cfg.graphics["game_mode"]     = "ph3";
   cfg.graphics["sprite_filter"] = "point";
   cfg.graphics["cas_sharpness"] = "32";
   cfg.graphics["fxaa_strength"] = "78";
@@ -171,7 +172,10 @@ void config_recovery() {
   check(full.read_from_file(engine::io::utf8_path(cfg_path.wstring())) && full.get_entry_count() == 10 + std::ssize(graphics));
   check(!legacy.is_exists("ui_theme") && full.get_record_as_string_a("ui_theme") == graphics.at("ui_theme"));
   check(!legacy.is_exists("disable_ime") && full.get_record_as_boolean("disable_ime"));
-  check(full.get_entry_count() == 37 && full.is_exists("hdr_display_id") && full.is_exists("hdr_black_nits") && full.is_exists("window_size") && full.is_exists("hdr_mode") && full.is_exists("sprite_filter") && !full.is_exists("preset"));
+  check(!legacy.is_exists("game_mode") && full.get_record_as_string_a("game_mode") == "ph3");
+  check(full.get_entry_count() == 38 && full.is_exists("hdr_display_id") && full.is_exists("hdr_black_nits")
+        && full.is_exists("window_size") && full.is_exists("hdr_mode") && full.is_exists("sprite_filter")
+        && !full.is_exists("preset"));
   for (auto const& [name, setting]: graphics) check(full.is_exists(name));
   check(fs::last_write_time(cfg_path) >= fs::last_write_time(native));
 
