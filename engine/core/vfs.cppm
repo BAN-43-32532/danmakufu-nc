@@ -28,7 +28,7 @@ struct Entry {
 [[nodiscard]] auto index_archive(std::wstring const& path) -> result<std::vector<Entry>>;
 
 // Explicit index decoding for authoring tools, independent of the game's script preference.
-enum class IndexEncoding { automatic, utf16, cp932, cp936 };
+enum class IndexEncoding { automatic, utf16, cp932, cp936, utf8 };
 struct ArchiveIndex {
   IndexEncoding encoding{};
   bool compressed_table{};

@@ -179,7 +179,8 @@ auto parse_archive(std::wstring const& path, bool& narrow, ArchiveIndex* index =
       for (auto const& entry: entries)
         if (entry.offset < data_start || (!entry.compressed && entry.packed && entry.packed != entry.size))
           return invalid;
-      index->encoding = page == 932 ? IndexEncoding::cp932 : page == 936 ? IndexEncoding::cp936 : IndexEncoding::utf16;
+      index->encoding = page == 932 ? IndexEncoding::cp932 : page == 936 ? IndexEncoding::cp936
+        : page == 65001 ? IndexEncoding::utf8 : IndexEncoding::utf16;
     }
     return entries;
   };
@@ -188,18 +189,16 @@ auto parse_archive(std::wstring const& path, bool& narrow, ArchiveIndex* index =
     case IndexEncoding::utf16: return parse(table, 0);
     case IndexEncoding::cp932: return parse(table, 932);
     case IndexEncoding::cp936: return parse(table, 936);
+    case IndexEncoding::utf8: return parse(table, 65001);
     case IndexEncoding::automatic: break;
     }
   }
   auto wide = parse(table, 0);
   if (wide) return wide;
-  narrow                = true;
-  // One code page for the complete index. Ambiguous legacy names retain CP932 priority.
-  auto const preference = index ? text::CodepagePreference::automatic : text::script_codepage();
-  if (preference != text::CodepagePreference::cp936) {
-    auto japanese = parse(table, 932);
-    if (japanese || preference == text::CodepagePreference::cp932) return japanese;
-  }
+  auto utf8 = parse(table, 65001);
+  if (utf8) return utf8;
+  narrow = true;
+  if (auto japanese = parse(table, 932)) return japanese;
   return parse(table, 936);
 }
 }  // namespace

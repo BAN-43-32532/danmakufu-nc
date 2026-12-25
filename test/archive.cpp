@@ -59,6 +59,7 @@ auto round_trip(fs::path const& root, arc::Format format, bool compressed) -> vo
   check(info->total_raw_bytes == 14336 && info->total_stored_bytes < 5000);
   auto automatic = arc::inspect(path);
   check(automatic && automatic->entries.size() == 3);
+  check(automatic->format == format);
   auto report = arc::verify(path, format);
   check(report && report->checked_entries == items.size() && report->checked_bytes == 14336);
   auto target = root / "out";
@@ -305,7 +306,7 @@ auto model_and_view(fs::path const& root) -> void {
 auto main(int, char** argv) -> int {
   auto root = fs::absolute(std::format("archive-test-{}", std::chrono::steady_clock::now().time_since_epoch().count()));
   check(fs::create_directory(root));
-  for (auto format: {arc::Format::classic_utf16, arc::Format::classic_cp932, arc::Format::classic_cp936})
+  for (auto format: {arc::Format::classic_utf16, arc::Format::classic_cp932, arc::Format::classic_cp936, arc::Format::utf8})
     for (bool compressed: {false, true}) round_trip(root, format, compressed);
   failures(root);
   command_line(root, fs::path(argv[0]).parent_path() / "dnc_archive.exe");

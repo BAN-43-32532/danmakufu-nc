@@ -3,7 +3,7 @@ import std;
 export import dnc.engine.core.type;
 
 export namespace engine::archive {
-enum class Format : std::uint8_t { auto_detect, classic_utf16, classic_cp932, classic_cp936 };
+enum class Format : std::uint8_t { auto_detect, classic_utf16, classic_cp932, classic_cp936, utf8 };
 enum class Compression : std::uint8_t { none, zlib };
 
 struct EntryInfo {

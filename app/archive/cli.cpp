@@ -8,10 +8,10 @@ namespace archive_app {
 namespace {
 namespace arc = engine::archive;
 constexpr std::string_view help =
-  R"(dnc_archive pack <output.dat> <input1> [input2 ...] [--format=utf16|cp932|cp936] [--level=1..12] [--compress-table] [--compress-media] [--threads=N]
-dnc_archive unpack <archive.dat> <output_dir> [--format=auto|utf16|cp932|cp936] [--no-overwrite] [--threads=N]
-dnc_archive list <archive.dat> [--format=auto|utf16|cp932|cp936]
-dnc_archive verify <archive.dat> [--format=auto|utf16|cp932|cp936] [--threads=N]
+  R"(dnc_archive pack <output.dat> <input1> [input2 ...] [--format=utf16|cp932|cp936|utf8] [--level=1..12] [--compress-table] [--compress-media] [--threads=N]
+dnc_archive unpack <archive.dat> <output_dir> [--format=auto|utf16|cp932|cp936|utf8] [--no-overwrite] [--threads=N]
+dnc_archive list <archive.dat> [--format=auto|utf16|cp932|cp936|utf8]
+dnc_archive verify <archive.dat> [--format=auto|utf16|cp932|cp936|utf8] [--threads=N]
 dnc_archive --help | -h
 )";
 
@@ -47,6 +47,7 @@ auto cli(std::span<std::string_view const> args) -> int {
       if (value == "utf16") extract.format = arc::Format::classic_utf16;
       else if (value == "cp932") extract.format = arc::Format::classic_cp932;
       else if (value == "cp936") extract.format = arc::Format::classic_cp936;
+      else if (value == "utf8") extract.format = arc::Format::utf8;
       else if (value == "auto" && !packing) extract.format = arc::Format::auto_detect;
       else return usage();
       options.format = extract.format;

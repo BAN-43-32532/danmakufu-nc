@@ -6,6 +6,11 @@ import dnc.vendor.deflate;
 
 namespace engine::archive {
 namespace {
+static_assert(std::to_underlying(Format::auto_detect) == std::to_underlying(vfs::IndexEncoding::automatic));
+static_assert(std::to_underlying(Format::classic_utf16) == std::to_underlying(vfs::IndexEncoding::utf16));
+static_assert(std::to_underlying(Format::classic_cp932) == std::to_underlying(vfs::IndexEncoding::cp932));
+static_assert(std::to_underlying(Format::classic_cp936) == std::to_underlying(vfs::IndexEncoding::cp936));
+static_assert(std::to_underlying(Format::utf8) == std::to_underlying(vfs::IndexEncoding::utf8));
 namespace fs                        = std::filesystem;
 using Buffer                        = std::vector<std::byte>;
 using Callback                      = std::optional<ProgressCallback>;
@@ -215,7 +220,7 @@ struct Batch {
 };
 
 auto media(std::wstring const& name) -> bool {
-  static constexpr std::wstring_view types[]{
+  static constexpr std::array<std::wstring_view, 10> types{
     L".JPG", L".JPEG", L".PNG", L".WEBP", L".OGG", L".MP3", L".WAV", L".FLAC", L".ZIP", L".7Z"
   };
   auto const dot = name.rfind(L'.');
@@ -245,7 +250,7 @@ auto encode(Buffer& table, std::wstring const& value, Format format) -> bool {
     number(table, value.size());
     append(table, std::as_bytes(std::span(value)));
   } else {
-    unsigned const page  = format == Format::classic_cp932 ? 932u : 936u;
+    unsigned const page = format == Format::classic_cp932 ? 932u : format == Format::classic_cp936 ? 936u : 65001u;
     auto           bytes = text::to_codepage(value, page);
     if (bytes.empty() || text::decode_ansi(bytes, page) != value) return false;
     number(table, bytes.size());
@@ -256,7 +261,7 @@ auto encode(Buffer& table, std::wstring const& value, Format format) -> bool {
 }  // namespace
 
 auto inspect(std::wstring const& path, Format format) -> result<ArchiveSummary> {
-  if (path.empty() || path.contains(L'\0') || format > Format::classic_cp936) return invalid;
+  if (path.empty() || path.contains(L'\0') || format > Format::utf8) return invalid;
   auto index = vfs::inspect_index(path, static_cast<vfs::IndexEncoding>(format));
   if (!index) return corrupt;
   ArchiveSummary summary;
@@ -339,7 +344,7 @@ auto pack(
     || inputs.empty()
     || inputs.size() > limit / 28
     || options.format == Format::auto_detect
-    || options.format > Format::classic_cp936
+    || options.format > Format::utf8
     || options.compression_level < 1
     || options.compression_level > 12
   )
