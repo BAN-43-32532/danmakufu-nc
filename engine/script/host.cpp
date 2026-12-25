@@ -80,6 +80,17 @@ auto count_lines(std::span<char const> bytes) -> int {
   return lines;
 }
 
+// Woo counted BOM-stripped UTF-16 bytes with its Shift-JIS scanner.
+auto legacy_count_lines_utf16_as_cp932(std::span<char const> normalized) noexcept -> int {
+  int lines{1};
+  for (std::size_t i{2}; i < normalized.size();) {
+    auto const b = static_cast<unsigned char>(normalized[i]);
+    lines += b == 0x0a;
+    i += (b >= 0x81 && b <= 0x9f) || (b >= 0xe0 && b <= 0xfc) ? 2 : 1;
+  }
+  return lines;
+}
+
 // Only restart on a newline reached outside a string or block comment.
 struct Scanner {
   std::wstring_view text;
@@ -160,7 +171,8 @@ auto IncludeExpander::expand(
   LineMap&              lines,
   Cache                 cache,
   DialectProfile const& profile,
-  bool                  force_text
+  bool                  force_text,
+  bool                  converted_root
 ) -> std::expected<Expanded, IncludeError> {
   Expanded   out;
   auto const key = cache.directory.empty() || path.empty() ? path : callbacks.disk_name(path);
@@ -207,6 +219,9 @@ auto IncludeExpander::expand(
   auto const             error        = [&](int line, std::wstring message) {
     return std::unexpected(IncludeError{std::move(message), line, encode(body)});
   };
+  bool utf16_active = le && !converted_root;
+  std::optional<LineMap> legacy_lines;
+  if (profile.semantics.legacy_utf16_include_line_count) legacy_lines = lines;
   auto const& syntax = profile.syntax;
   while (scan.peek()) {
     auto const start = scan.cursor;
@@ -261,37 +276,42 @@ auto IncludeExpander::expand(
     auto const dot_rel    = name.starts_with(L"./") || name.starts_with(L".\\");
     auto const local      = dot_rel || parent;
     auto const owner      = lines.path_at(line);
-    auto const sep        = owner.find_last_of(L"/\\");
-    auto const dir        = owner.substr(0, sep == owner.npos ? 0 : sep + 1);
-    auto const has_root   = (dir.size() >= 2 && dir[1] == L':') || dir.starts_with(L'/') || dir.starts_with(L'\\');
-    auto       resolve    = [&](std::wstring_view suffix) {
-      std::wstring base = dir.empty() ? std::wstring(module_dir)
-                        : has_root    ? std::wstring(dir)
-                                      : std::wstring(module_dir).append(dir);
+    auto resolve = [&](std::wstring_view origin, std::wstring_view suffix) {
+      auto const sep = origin.find_last_of(L"/\\");
+      auto const dir = origin.substr(0, sep == origin.npos ? 0 : sep + 1);
+      bool const rooted = (dir.size() >= 2 && dir[1] == L':') || dir.starts_with(L'/') || dir.starts_with(L'\\');
+      std::wstring base = rooted ? std::wstring(dir) : std::wstring(module_dir).append(dir);
       return callbacks.canonical(base.append(suffix));
     };
-    auto         resolved = local ? resolve(std::wstring_view(name).substr(dot_rel ? 2 : 0))
-                                  : callbacks.canonical(std::wstring(module_dir).append(name));
+    auto const suffix = std::wstring_view(name).substr(dot_rel ? 2 : 0);
+    auto resolved = local ? resolve(owner, suffix) : callbacks.canonical(std::wstring(module_dir).append(name));
     std::wstring replacement;
     if (!seen.contains(resolved)) {
       auto file = callbacks.read(resolved, std::nullopt);
       // Older ph3 treated the first parent prefix like "./". Try that
       // spelling only on a missing file, never on an encoding or I/O error.
-      if (parent && !file && file.error() == ReadError::missing) {
-        auto legacy = resolve(std::wstring_view(name).substr(3));
-        // A later install may supply the preferred file. A manifest with
-        // only positive dependencies cannot record that it was missing.
+      auto missing = [&] { return !file && file.error() == ReadError::missing; };
+      auto retry = [&](std::wstring candidate) {
+        // Positive dependencies cannot express the absence of a higher priority file.
+        out.used_fallback = true;
         cache.directory.clear();
-        if (seen.contains(legacy)) {
-          body.erase(start, end - start);
-          scan = {body, restart, restart_line};
-          continue;
-        }
-        auto alternate = callbacks.read(legacy, std::nullopt);
+        if (seen.contains(candidate)) return true;
+        auto alternate = callbacks.read(candidate, std::nullopt);
         if (alternate || alternate.error() != ReadError::missing) {
-          resolved = std::move(legacy);
-          file     = std::move(alternate);
+          resolved = std::move(candidate);
+          file = std::move(alternate);
         }
+        return false;
+      };
+      bool duplicate = parent && missing() && retry(resolve(owner, suffix.substr(3)));
+      if (!duplicate && local && missing() && utf16_active && legacy_lines) {
+        auto const legacy_owner = legacy_lines->path_at(line);
+        if (!legacy_owner.empty() && legacy_owner != owner) duplicate = retry(resolve(legacy_owner, suffix));
+      }
+      if (duplicate) {
+        body.erase(start, end - start);
+        scan = {body, restart, restart_line};
+        continue;
       }
       name = std::move(resolved);
       seen.insert(name);
@@ -309,6 +329,12 @@ auto IncludeExpander::expand(
       manifest.digest  = hash_include(manifest.digest, name, *file);
       auto const count = count_lines(file->normalized);
       if (!lines.add(name, line, count)) return error(line, L"Invalid include line");
+      utf16_active |= file->utf16_source;
+      if (legacy_lines) {
+        // Replacing the last line of an interval leaves the next line with its parent.
+        auto const legacy_count = utf16_active ? legacy_count_lines_utf16_as_cp932(file->normalized) : count;
+        if (!legacy_lines->add(name, line, legacy_count)) legacy_lines.reset();
+      }
       manifest.inputs.push_back({name, unsigned(line), unsigned(count), file->size});
       replacement = unpack(file->normalized);
     }

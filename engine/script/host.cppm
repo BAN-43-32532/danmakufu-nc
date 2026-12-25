@@ -34,6 +34,7 @@ struct IncludeInput {
   std::vector<char> normalized;
   std::uint64_t     digest{};
   std::uint32_t     size{};
+  bool              utf16_source{};
 };
 enum class ReadError : std::uint8_t { missing, encoding };
 
@@ -57,6 +58,7 @@ struct Expanded {
   std::uint64_t     seed{};
   int               root_lines{};
   bool              manifest_hit{};
+  bool              used_fallback{};
 };
 
 struct IncludeExpander {
@@ -70,7 +72,8 @@ struct IncludeExpander {
     LineMap&              lines,
     Cache                 cache,
     DialectProfile const& profile,
-    bool                  force_text = false
+    bool                  force_text = false,
+    bool                  converted_root = {}
   ) -> std::expected<Expanded, IncludeError>;
 };
 

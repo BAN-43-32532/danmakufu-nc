@@ -9,6 +9,7 @@ struct Fingerprint {
   std::vector<char> normalized;
   std::wstring      backing;
   bool              archived{};
+  bool              utf16_source{};
 };
 
 // Keep a resolver ticket with the open file. A late read cannot populate a

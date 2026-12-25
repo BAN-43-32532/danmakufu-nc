@@ -78,7 +78,8 @@ auto ScriptHost::operator()(std::wstring const& path, std::optional<unsigned> si
   auto file = files_->include(path, size ? ReadMode::digest : ReadMode::normalized, batch_);
   if (!file) return std::unexpected(file.error() == error::invalid_stream ? ReadError::encoding : ReadError::missing);
   if (size && file->size != *size) return std::unexpected(ReadError::missing);
-  return script::IncludeInput{std::move(file->bytes), file->hash, file->size};
+  return script::IncludeInput{.normalized = std::move(file->bytes), .digest = file->hash,
+                              .size = file->size, .utf16_source = file->utf16_source};
 }
 
 auto ScriptHost::callbacks() & -> script::IncludeCallbacks {
@@ -104,9 +105,10 @@ auto ScriptHost::expand(
   ExpansionRequest const& request
 ) -> std::expected<std::vector<char>, script::IncludeError> {
   auto result = script::IncludeExpander::expand(
-    callbacks(), request.path, request.source, lines, request.cache, request.profile, compilation.force_text
+    callbacks(), request.path, request.source, lines, request.cache, request.profile, compilation.force_text, stamp.converted_root
   );
   if (!result) return std::unexpected(std::move(result.error()));
+  stamp.used_fallback = result->used_fallback;
   compilation.hit    = result->manifest_hit;
   compilation.digest = result->dependencies.digest;
   if (request.retain) {

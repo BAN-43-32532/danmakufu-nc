@@ -54,6 +54,7 @@ struct IncludeFile {
   unsigned          size{};
   std::uint64_t     hash{};
   std::vector<char> bytes;
+  bool              utf16_source{};
 };
 enum class ReadMode : std::uint8_t { digest, raw, normalized };
 

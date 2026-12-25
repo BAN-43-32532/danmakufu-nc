@@ -177,6 +177,8 @@ struct DxAdapter {
 export namespace engine::script {
 struct SourceStamp {
   bool          manifest{};
+  bool          used_fallback{};
+  bool          converted_root{};
   std::uint64_t root_digest{}, bindings{}, seed{};
   unsigned      root_size{};
   int           root_lines{};

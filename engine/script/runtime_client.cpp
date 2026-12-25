@@ -399,6 +399,7 @@ bool ScriptClientBase::set_source(std::vector<char>& source) {
     engine_->set_path(path);
   }
   if (normalized.empty()) return fail(L"Invalid text encoding: " + engine_->get_path());
+  engine_->converted_root = !std::string_view(source.data(), source.size()).starts_with("\xff\xfe");
   engine_->set_source(std::move(normalized));
   auto& map_line = engine_->lines;
   return map_line->add(
@@ -429,7 +430,8 @@ bool ScriptClientBase::compile_source_unit() {
       report_compile_error();
       return false;
     }
-    if (cache_ != nullptr && engine_->get_path().size() != 0) { cache_->publish(engine_->get_path(), engine_); }
+    if (cache_ && !engine_->used_fallback && !engine_->get_path().empty())
+      cache_->publish(engine_->get_path(), engine_);
   }
 
   auto ok  = execution_.attach(engine_->compiled_engine(), this);

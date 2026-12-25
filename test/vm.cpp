@@ -1,4 +1,5 @@
 import std;
+import dnc.engine.asset.unicode;
 import dnc.engine.script.vm;
 import dnc.engine.script.host;
 import dnc.engine.sim.world;
@@ -457,9 +458,76 @@ void errors(TypeRegistry& types) {
     check(vm.get_error() && vm.get_error_message() == (stop ? L"terminate" : L"raise") && !result.has_data());
   }
 }
+
+void utf16_include_owner() {
+  auto const woo = DialectProfile::ph3_woo_default();
+  auto strict = woo;
+  strict.semantics.legacy_utf16_include_line_count = false;
+  check(woo.fingerprint() != strict.fingerprint());
+  check(!DialectProfile::dnh_012m_default().semantics.legacy_utf16_include_line_count);
+  check(!DialectProfile::ph3sx_default().semantics.legacy_utf16_include_line_count);
+  std::string const root{"#include \"./enm/lib_Control.dnh\"\n"};
+  auto const wide = IncludeExpander::normalize(root);
+  std::string const control = std::string(19, '\n')
+    + "#include \"./../img/stg/01_enmback.dnh\"\n#include \"./../img/stg/02_enmback.dnh\"\n"
+      "#include \"./../stg/03_enmback.dnh\"\n#include \"./../img/stg/04_enmback.dnh\"\nlet tail = 1;";
+  auto const second = engine::text::to_codepage(*engine::text::from_utf8("//　木霊背景"), 932);
+  std::map<std::wstring, std::string> files{
+    {L"/enm/lib_Control.dnh", control}, {L"/img/stg/01_enmback.dnh", "// first"},
+    {L"/img/stg/02_enmback.dnh", second}, {L"/img/stg/03_enmback.dnh", "// third"},
+    {L"/img/stg/04_enmback.dnh", "// fourth"}
+  };
+  bool child_utf16{}, broken{};
+  std::vector<std::wstring> reads;
+  auto load = [&](std::wstring const& path, std::optional<unsigned>) -> std::expected<IncludeInput, ReadError> {
+    reads.push_back(path);
+    if (broken && path == L"/stg/03_enmback.dnh") return std::unexpected(ReadError::encoding);
+    auto it = files.find(path);
+    if (it == files.end()) return std::unexpected(ReadError::missing);
+    return IncludeInput{.normalized = IncludeExpander::normalize(it->second), .digest = 1,
+                        .size = unsigned(it->second.size()), .utf16_source = child_utf16 && it->second == control};
+  };
+  auto canonical = [](std::wstring path) { return fs::path(path).lexically_normal().generic_wstring(); };
+  LineMap lines;
+  auto expand = [&](std::span<char const> source, DialectProfile profile, Cache cache = {}) {
+    reads.clear();
+    return IncludeExpander::expand({load, canonical, canonical, L"/"}, L"/root", source, lines, cache, profile);
+  };
+  auto dir = fs::temp_directory_path() / std::format("dnc-include-{}", std::random_device{}());
+  check(fs::create_directory(dir));
+  Cache cache{.directory = dir.wstring() + L"/"};
+  auto result = expand(wide, woo, cache);
+  check(result && result->used_fallback && !result->manifest_hit && fs::is_empty(dir));
+  check(fs::remove(dir));
+  check(std::ranges::contains(reads, std::wstring{L"/img/stg/03_enmback.dnh"}));
+  check(std::ranges::contains(reads, std::wstring{L"/img/stg/04_enmback.dnh"}));
+  auto const tail = lines.lookup(24);
+  check(tail.path_ == L"/enm/lib_Control.dnh" && tail.line_start_original_ + 24 - tail.line_start_ == 24);
+  check(!expand(root, woo) && !expand(wide, strict));
+  child_utf16 = true;
+  check(expand(root, woo).has_value());
+  child_utf16 = false;
+  broken = true;
+  check(!expand(wide, woo) && reads.back() == L"/stg/03_enmback.dnh");
+  broken = false;
+  files[L"/stg/03_enmback.dnh"] = "// preferred";
+  auto preferred = expand(wide, woo);
+  check(preferred && !preferred->used_fallback && !std::ranges::contains(reads, std::wstring{L"/img/stg/03_enmback.dnh"}));
+  files.erase(L"/stg/03_enmback.dnh");
+  files.erase(L"/img/stg/03_enmback.dnh");
+  auto missing = expand(wide, woo);
+  check(!missing && missing.error().line == 22 && missing.error().message.contains(L"[/stg/03_enmback.dnh]"));
+  check(reads.back() == L"/img/stg/03_enmback.dnh");
+  auto& body = files.at(L"/enm/lib_Control.dnh");
+  body.replace(body.find("03_enmback"), 2, "01");
+  auto duplicate = expand(wide, woo);
+  check(duplicate && duplicate->dependencies.inputs.size() == 4);
+  std::puts("UTF-16 include fallback, ownership, precedence, isolation and errors passed");
+}
 }  // namespace
 
 int main() {
+  utf16_include_owner();
   Value cell(12.);
   check(!cell.descriptor() && cell.size() == 0 && cell.at(0).kind() == Kind::empty);
   cell.replace(0, cell);

@@ -52,13 +52,15 @@ struct SemanticsConfig {
   bool           strict_overlay_conflict{true};
   // The original 0.12m and Woo narrow string split dropped one byte per token.
   bool           split_line_truncates_tail{true};
+  bool           legacy_utf16_include_line_count{true};
 
   [[nodiscard]] constexpr auto bits() const noexcept -> std::uint64_t {
     return unsigned(current_dir)
          | (unsigned(line_break) << 8U)
          | (unsigned(rng) << 16U)
          | (unsigned(strict_overlay_conflict) << 24U)
-         | (unsigned(split_line_truncates_tail) << 25U);
+         | (unsigned(split_line_truncates_tail) << 25U)
+         | (unsigned(legacy_utf16_include_line_count) << 26U);
   }
 };
 
@@ -75,6 +77,7 @@ struct DialectProfile {
     profile.active                              = Dialect::dnh_012m;
     profile.enabled                             = Dialect::core | Dialect::dnh_012m;
     profile.semantics.split_line_truncates_tail = true;
+    profile.semantics.legacy_utf16_include_line_count = false;
     return profile;
   }
 
@@ -83,6 +86,7 @@ struct DialectProfile {
     profile.active                              = Dialect::ph3sx;
     profile.enabled                             = Dialect::core | Dialect::ph3sx;
     profile.semantics.split_line_truncates_tail = false;
+    profile.semantics.legacy_utf16_include_line_count = false;
     return profile;
   }
 

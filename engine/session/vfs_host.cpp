@@ -180,6 +180,7 @@ auto VfsHost::include(std::wstring const& path, ReadMode mode, IncludeBatch& bat
       if (old.normalized.empty()) return false;
       out.bytes = old.normalized;
     }
+    out.utf16_source = old.utf16_source;
     out.hash = old.hash;
     return true;
   }) && target.catalog.valid(reader->ticket()))
@@ -187,6 +188,7 @@ auto VfsHost::include(std::wstring const& path, ReadMode mode, IncludeBatch& bat
   if (!reader->open()) return std::unexpected(error::read_failed);
   std::vector<char> bytes(length);
   if (reader->read(std::as_writable_bytes(std::span(bytes))) != length) return std::unexpected(error::read_failed);
+  out.utf16_source = std::string_view(bytes.data(), bytes.size()).starts_with("\xff\xfe");
   out.hash = script::fingerprint(std::as_bytes(std::span(bytes)));
   if (mode == ReadMode::raw) out.bytes = std::move(bytes);
   else if (mode == ReadMode::normalized) {
@@ -199,6 +201,7 @@ auto VfsHost::include(std::wstring const& path, ReadMode mode, IncludeBatch& bat
     content::Fingerprint stamp{
       id.index, id.change, id.write, out.hash, id.volume, length, {}, reader->backing(), reader->archived()
     };
+    stamp.utf16_source = out.utf16_source;
     if (mode == ReadMode::normalized) stamp.normalized = out.bytes;
     if (!target.catalog.publish(reader->ticket(), path, std::move(stamp)))
       return std::unexpected(error::invalid_handle);
