@@ -16,6 +16,7 @@ import dnc.engine.core.record;
 import dnc.engine.asset.unicode;
 import dnc.engine.session.render_session;
 import dnc.engine.platform;
+import dnc.engine.platform.process;
 
 namespace {
 // Reference rules for the original frame and playback contracts.
@@ -548,6 +549,31 @@ auto gamepad() -> void {
 
 auto main(int argc, char** argv) -> int {
   auto arguments = engine::platform::normalize_arguments(argc, argv);
+  constexpr DWORD fault{0xc0000005u};
+  if (arguments.size() == 2 && arguments[1] == "--probe-crash") {
+    RaiseException(fault, EXCEPTION_NONCONTINUABLE, 0, nullptr);
+    return 1;
+  }
+  {
+    auto const dir = process::module_directory();
+    std::stop_source timeout;
+    std::mutex mutex;
+    std::condition_variable timer;
+    bool finished{};
+    std::jthread watchdog{[&] {
+      std::unique_lock lock{mutex};
+      if (!timer.wait_for(lock, std::chrono::seconds{5}, [&] { return finished; })) timeout.request_stop();
+    }};
+    auto const child = process::run(dir, dir + "dnc_platform_test.exe", "dnc_platform_test.exe --probe-crash",
+                                    {.stop = timeout.get_token()});
+    {
+      std::lock_guard lock{mutex};
+      finished = true;
+    }
+    timer.notify_one();
+    check(!timeout.stop_requested() && child && child->code == fault);
+    check(child->text.starts_with("dnc fatal exception code=0xc0000005 addr=0x"));
+  }
   check(engine::platform::normalize_arguments(0, argv).empty());
   check(engine::platform::normalize_arguments(-1, argv).empty());
   check(engine::platform::normalize_arguments(3, nullptr).empty());

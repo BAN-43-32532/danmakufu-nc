@@ -4,6 +4,7 @@ import dnc.vendor.sdl;
 export import dnc.engine.core.type;
 
 export namespace engine::platform {
+void install_crash_guard() noexcept;
 [[nodiscard]] auto normalize_arguments(int argc, char const* const* argv) -> std::vector<std::string_view>;
 [[nodiscard]] auto default_ui_language() noexcept -> std::string_view;
 [[nodiscard]] auto high_contrast() noexcept -> bool;

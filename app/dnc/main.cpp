@@ -4,6 +4,7 @@ import dnc.app;
 import dnc.engine.platform;
 
 extern "C" SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
+  engine::platform::install_crash_guard();
   auto arguments = engine::platform::normalize_arguments(argc, argv);
   return executor::init(state, arguments);
 }

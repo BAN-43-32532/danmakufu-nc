@@ -384,6 +384,7 @@ auto init(void** state, std::span<std::string_view const> args) -> SDL_AppResult
 }  // namespace archive_app
 
 extern "C" SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
+  engine::platform::install_crash_guard();
   auto arguments = engine::platform::normalize_arguments(argc, argv);
   return archive_app::init(state, arguments);
 }
