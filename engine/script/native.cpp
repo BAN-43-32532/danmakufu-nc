@@ -173,6 +173,8 @@ struct FlowOp: Instruction {
   Scalar   scalar{};
   SlotRepr repr{SlotRepr::f64};
   bool     owned{}, generic{}, direct{}, box{}, guard_slot{};
+  bool     arithmetic{}, lift{}, promoted{};
+  double   immediate{};
 
   FlowOp(Instruction op): Instruction(op) { numeric &= expression_head - 1; }
 };
@@ -344,8 +346,27 @@ auto scalar_address(unsigned ordinal) noexcept -> std::uintptr_t {
   }
 }
 
+static_assert(max_direct_args <= LeafMeta::argc_mask);
+static_assert(max_generic_args <= LeafMeta::argc_mask);
+static_assert(max_arithmetic_args <= LeafMeta::argc_mask);
+
+// Only the typed dialects install the $ operators. Keep the portable IR and
+// its primitive ordinals unchanged, including when lowering a cached program.
+constexpr bool typed_arithmetic(std::string_view name) {
+  constexpr auto names = std::to_array<std::string_view>({
+    "$add", "$subtract", "$multiply", "$divide", "$quotient", "$remainder", "$power", "$negative",
+    "$left", "$right", "$and", "$or", "$xor", "$invert",
+    "add", "subtract", "multiply", "divide", "negative", "remainder", "power",
+    "as_int", "as_float", "successor", "predecessor", "bit_and", "bit_or", "bit_xor", "bit_not", "bit_left", "bit_right"
+  });
+  return std::ranges::contains(names, name);
+}
+
 auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSymbols const& runtime) -> void {
   auto const     expressions_end = result.size();
+  bool const typed = std::ranges::any_of(p.blocks, [](auto const& r) {
+    return r.kind == Routine::builtin && r.name == "$add";
+  });
   constexpr auto max_depth       = (4096u - 64u) / 8u;
   using enum SlotRepr;
   std::vector<unsigned> stack;
@@ -354,7 +375,10 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
     Expression block;
     auto       flush = [&] {
       auto const& lines = block.flow.lines;
-      if (!lines.empty() && (lines.size() > 1 || lines.front().code.size() > Trace::registers))
+      if (!lines.empty() && (lines.size() > 1 || lines.front().code.size() > Trace::registers
+                             || (typed && std::ranges::any_of(lines.front().code, [](auto const& op) {
+                                   return op.arithmetic || op.direct || op.generic;
+                                 }))))
         result.push_back(std::move(block));
       block = {};
     };
@@ -388,7 +412,17 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
       auto number = [&](unsigned producer) {
         auto& src = ops[producer];
         if (src.repr == f64) return true;
-        if (src.command != pc_push_variable && src.primitive != Primitive::index) return false;
+        if (src.command == pc_push_value) {
+          auto const& lit = p.literals[src.operand];
+          constexpr auto exact = std::int64_t{1} << 53;
+          if (lit.kind != Kind::integer || lit.integer < -exact || lit.integer > exact) return false;
+          src.promoted = true;
+          src.immediate = static_cast<double>(lit.integer);
+        } else if (src.command == pc_push_variable || src.primitive == Primitive::index || src.arithmetic) {
+          // After a write only preflight guards may fail. Never replay the write.
+          if (effect && src.arithmetic) return false;
+          src.lift = typed && !effect;
+        } else return false;
         src.repr = f64;
         return true;
       };
@@ -488,7 +522,16 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
           bool const     numeric = i.numeric >= leaf_first && i.numeric < not_code;
           if (op == pc_call_and_push_result && callee.kind == Routine::builtin)
             i.scalar = scalar_op(callee.name, i.arg);
-          if (i.scalar != Scalar::none) {
+          if (typed && callee.kind == Routine::builtin && typed_arithmetic(callee.name)) {
+            if (effect || !runtime.generic_leaf || i.operand > LeafMeta::target_mask || !i.arg || i.arg > max_arithmetic_args) break;
+            // Pass tagged operands to the same integer operations as the VM.
+            // The bridge accepts only doubles and inline integers and returns
+            // an empty sentinel before any owning temporary can escape.
+            for (unsigned k = start; k < depth; ++k) ops[stack[k]].box = true;
+            i.scalar = Scalar::none;
+            i.generic = i.arithmetic = true;
+            i.repr = raw64;
+          } else if (i.scalar != Scalar::none) {
             if (!std::ranges::all_of(std::span(stack).subspan(start), number)) break;
           } else if (
             op == pc_call_and_push_result
@@ -496,7 +539,7 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
             && i.primitive == Primitive::length
             && i.arg == 1
             && runtime.generic_leaf
-            && i.operand <= 0xffffffu
+            && i.operand <= LeafMeta::target_mask
             && !effect
             && ops[stack[start]].repr == raw64
           ) {
@@ -514,16 +557,18 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
             i.repr = raw64;
           } else if (
             runtime.direct_leaf
-            && i.operand <= 0xffffffu
+            && i.operand <= LeafMeta::target_mask
             && i.operand < p.blocks.size()
             && p.blocks[i.operand].kind == Routine::binding
-            && p.blocks[i.operand].direct_numeric
-            && i.arg <= 9
+            && callee.direct_numeric && callee.return_kind != Kind::integer
+            && i.arg <= max_direct_args
             && i.arg == p.blocks[i.operand].arguments
-            && (op == pc_call || i.inferred == Kind::real || i.inferred == Kind::boolean)
+            && (op == pc_call || callee.scalar_overload || i.inferred == Kind::real || i.inferred == Kind::boolean)
           ) {
             if (!std::ranges::all_of(std::span(stack).subspan(start), number)) break;
-            i.direct = effect = true;
+            i.direct = true;
+            // The guarded scalar overload never allocates its array counterpart.
+            if (!callee.scalar_overload && callee.effects.observable()) effect = true;
             if (i.inferred == Kind::boolean) i.repr = bool_flag;
           } else if (
             i.operand < p.blocks.size()
@@ -531,7 +576,7 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
             && p.blocks[i.operand].leaf
             && runtime.generic_leaf
           ) {
-            if (i.arg > 8 || i.operand > 0xffffffu || i.arg != p.blocks[i.operand].arguments) break;
+            if (i.arg > max_generic_args || i.operand > LeafMeta::target_mask || i.arg != p.blocks[i.operand].arguments) break;
             for (unsigned k = start; k < depth; ++k) ops[stack[k]].box = true;
             i.generic = effect = true;
             if (op != pc_call) {
@@ -1222,7 +1267,7 @@ void Image::flow(Flow const& plan) {
         mapped = true;
       }
       load_base(base(i));
-      if (i.repr == raw64) {
+      if (i.repr == raw64 || i.lift) {
         // Only the exact empty sentinel fails a borrowed read.
         emit({0x48, 0xba});
         word(0);
@@ -1274,6 +1319,22 @@ void Image::flow(Flow const& plan) {
       word(src.owned);
       call(Symbols::bool_id, false);
     };
+    // XMM0 holds a borrowed value. Inline integers carry 48 signed bits,
+    // so conversion to binary64 is exact. Other tags resume at this statement.
+    auto lift_integer = [&] {
+      emit({0x66, 0x48, 0x0f, 0x7e, 0xc2, 0x48, 0x89, 0xd0, 0x48, 0xc1, 0xe8, 48, 0x3d});
+      word(static_cast<unsigned>(Value::integer_tag >> 48U));
+      emit({0x0f, 0x82});
+      auto const real = pos();
+      word(0);
+      emit({0xb8});
+      word(line.pc);
+      emit({0x0f, 0x85});
+      exits.push_back(pos());
+      word(0);
+      emit({0x48, 0xc1, 0xe2, 16, 0x48, 0xc1, 0xfa, 16, 0xf2, 0x48, 0x0f, 0x2a, 0xc2});
+      patch(real, pos());
+    };
     for (auto const& i: line.code) {
       auto const op = i.command;
       auto const pc = plan.begin + line.pc + static_cast<unsigned>(&i - line.code.data());
@@ -1292,7 +1353,10 @@ void Image::flow(Flow const& plan) {
         std::erase(guarded, slot_key(i));
       } else if (op == pc_push_variable || op == pc_push_value) {
         if (depth) prefix(true, 0, depth - 1);
-        if (op == pc_push_variable && forwarded == slot_key(i)) emit({0x66, 0x0f, 0x28, 0xc5});
+        if (i.promoted) {
+          emit({0xf2, 0x0f, 0x10, 0x05});
+          constant(i.immediate);
+        } else if (op == pc_push_variable && forwarded == slot_key(i)) emit({0x66, 0x0f, 0x28, 0xc5});
         else {
           if (op == pc_push_value) {
             if (!constants_loaded) emit({0x4d, 0x8b, 0x4a, base(i)});
@@ -1301,6 +1365,7 @@ void Image::flow(Flow const& plan) {
           emit({0xf2, 0x41, 0x0f, 0x10, op == pc_push_value ? 0x81u : 0x83u});
           word((op == pc_push_value ? i.operand : i.arg) * 8);
         }
+        if (i.lift) lift_integer();
         ++depth;
       } else if (op == pc_assign) {
         if (i.repr != f64) {
@@ -1394,7 +1459,7 @@ void Image::flow(Flow const& plan) {
           emit({0x0f, 0x84});
           exits.push_back(pos());
           word(0);
-          if (i.repr == f64) {
+          if (i.repr == f64 && !i.lift) {
             emit({0x66, 0x81, 0xbc, 0x24});
             word(shadow + depth * 8 + 6);
             emit({numeric_limit, numeric_limit_high, 0x0f, 0x83});
@@ -1421,7 +1486,7 @@ void Image::flow(Flow const& plan) {
           depth -= i.arg;
           emit({0x4c, 0x89, 0xd1, 0xba});
           word(
-            by_target ? i.operand | (i.arg << 24u) | (unsigned(op == pc_call) << 31u)
+            by_target ? LeafMeta::encode(i.operand, i.arg, i.arithmetic, op == pc_call)
                       : binding_tag(i.numeric - leaf_first, line.pc, i.guard_slot)
           );
           emit({0x4c, 0x8d, 0x84, 0x24});
@@ -1430,6 +1495,17 @@ void Image::flow(Flow const& plan) {
           word(by_target ? pc : static_cast<unsigned>(i.line));
           if (line.effects.barrier()) guarded.clear();
           call(i.direct ? Symbols::direct_id : i.generic ? Symbols::generic_id : i.numeric - leaf_first, true);
+          if (i.arithmetic) {
+            // Empty result denotes a failed input guard or a wide result.
+            emit({0x48, 0xba});
+            word(0);
+            word(static_cast<unsigned>(Value::empty_tag >> 32U));
+            emit({0x48, 0x39, 0xd0, 0x0f, 0x85});
+            auto const valid = pos();
+            word(0);
+            leave(line.pc);
+            patch(valid, pos());
+          }
           if (op == pc_call) continue;
           restore_prefix();
           if (i.generic) {
@@ -1457,6 +1533,7 @@ void Image::flow(Flow const& plan) {
             emit({0xf2, 0x0f, code, 0xc1});
           }
         }
+        if (i.lift) lift_integer();
         if (i.box && i.repr == f64 && !i.generic && i.primitive != Primitive::index) normalize();
       }
     }

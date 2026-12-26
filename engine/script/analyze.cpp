@@ -708,6 +708,8 @@ struct Summary {
 auto contract(Region const& b) -> Types {
   auto const& n = b.name;
   if (b.kind == Routine::binding) return domain(binding_result(b));
+  if (n == "as_int" || n == "typeof" || n == "ftypeof") return domain(Kind::integer);
+  if (n == "as_float") return domain(Kind::real);
   if (n == "append" || n == "concatenate" || n == "slice" || n == "erase") return domain(Kind::array);
   if (n == "not") return domain(Kind::boolean);
   if (n == "index_" || n == "index!" || n == "assert") return unknown;
@@ -868,14 +870,27 @@ void refine(Program& p, Captures const& writes) {
             auto const& callee = p.blocks[c.operand];
             result             = target.result;
             if (callee.kind != Routine::builtin) invalidate();
+            Types operands{};
             for (unsigned j = c.arg; j > 0; --j) {
               auto v = pop();
+              operands |= v;
               if (j <= target.args.size()) add_types(target.args[j - 1], v);
               if (j == 1 && callee.kind == Routine::builtin) {
                 if (c.primitive == successor || c.primitive == predecessor) result = v;
                 if (c.primitive == add || c.primitive == sub)
                   result = !v ? 0 : (v & domain(Kind::array)) ? unknown : domain(Kind::real);
               }
+            }
+            // Keep array arithmetic polymorphic. For integer-only operands
+            // the typed arithmetic operators retain the tag except division.
+            if (callee.kind == Routine::builtin && operands == domain(Kind::integer)) {
+              auto const& name = callee.name;
+              if (name == "$divide") result = domain(Kind::real);
+              else if (name == "$add" || name == "$subtract" || name == "$multiply" || name == "$negative"
+                       || name == "$quotient" || name == "$remainder" || name == "$power"
+                       || name == "$left" || name == "$right" || name == "$and" || name == "$or"
+                       || name == "$xor" || name == "$invert" || name.starts_with("bit_"))
+                result = domain(Kind::integer);
             }
             if (c.command == pc_call) continue;
             break;

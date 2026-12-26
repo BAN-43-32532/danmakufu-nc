@@ -245,8 +245,6 @@ struct VmRuntimeHooks {
   }
 };
 
-inline constexpr unsigned max_direct_args = 9;
-
 struct LiteralBinding {
   callback fn;
   int      number;
@@ -266,7 +264,7 @@ struct NativeFunction {
   DirectValueFn    direct_values{};
   Effects          effects{Effects::unknown()};
   int              number{};
-  bool             variadic{}, integral_result{};
+  bool             variadic{}, integral_result{}, scalar_overload{}, direct_vm{};
 
   DialectMask dialects{std::to_underlying(Dialect::core)};
   constexpr NativeFunction() = default;
@@ -444,7 +442,7 @@ class CompiledScript {
     int                          arguments;
     std::string                  name;
     callback                     func;
-    bool                         external_binding{}, leaf{}, variadic{};
+    bool                         external_binding{}, leaf{}, variadic{}, scalar_overload{}, direct_vm{};
     Effects                      effects{};
     NumericBinding               numeric{};
     Kind                         return_kind{Kind::empty};
@@ -625,7 +623,12 @@ class VirtualMachine {
   static inline thread_local RetiredFrames* retirement{};
 
  private:
-  std::vector<environment*> call_start_parent_environment_list;
+  struct CallFrame {
+    environment* entry{};
+    unsigned     caller{};
+  };
+  std::vector<CallFrame> call_frames_;
+  void release_frame(environment* frame);
   environment*              first_using_environment{};
   environment*              new_environment(environment* parent, CompiledScript::block* b);
 
@@ -641,7 +644,7 @@ class VirtualMachine {
     current_thread_index = current_thread_index ? current_thread_index - 1 : static_cast<unsigned>(threads.size() - 1);
   }
 
-  void advance(bool profiling);
+  void advance(bool profiling, environment* suspended_scope = nullptr);
 };
 
 using Block = CompiledScript::Block;

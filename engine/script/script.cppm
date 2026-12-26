@@ -249,6 +249,26 @@ class FramePool {
   }
 };
 
+// Shared native leaf ABI: target [0,24), argument count [24,30), flags [30,32).
+inline constexpr unsigned max_direct_args = 9;
+inline constexpr unsigned max_generic_args = 8;
+inline constexpr unsigned max_arithmetic_args = 2;
+
+struct LeafMeta {
+  static constexpr unsigned target_bits = 24;
+  static constexpr unsigned argc_bits = 6;
+  static constexpr unsigned target_mask = (1u << target_bits) - 1;
+  static constexpr unsigned argc_mask = (1u << argc_bits) - 1;
+  static constexpr unsigned arithmetic_bit = 1u << (target_bits + argc_bits);
+  static constexpr unsigned discard_bit = arithmetic_bit << 1;
+
+  static constexpr auto encode(unsigned target, unsigned argc, bool arithmetic, bool discard) noexcept -> unsigned {
+    return target | (argc << target_bits) | (arithmetic ? arithmetic_bit : 0u) | (discard ? discard_bit : 0u);
+  }
+
+  static constexpr auto arguments(unsigned meta) noexcept -> unsigned { return (meta >> target_bits) & argc_mask; }
+};
+
 enum class NumericBinding : unsigned char {
   none,
   min,
@@ -604,7 +624,7 @@ struct Region {
 
   std::string name;
   Kind        return_kind{Kind::empty};
-  bool        direct_numeric{};
+  bool        direct_numeric{}, scalar_overload{};
   Effects     effects{};
   unsigned    lexical_parent{};
 };

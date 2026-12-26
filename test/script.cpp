@@ -217,28 +217,40 @@ consteval auto binding_index(Range const& range, std::string_view name) -> std::
   return range.size();
 }
 
-enum class ProbeConstant { first = 41, null_value[[= ScriptConst{"NULL"}]] = 0 };
+enum class ProbeConstant { first = 41, null_value[[= ScriptConst{.name = "NULL"}]] = 0 };
 
 struct ProbeHost {
   int base{10};
 
-  [[= ScriptFn{"Add", true}]] auto add(int a, double b) const -> double { return base + a + b; }
+  [[= ScriptFn{.name = "Add", .leaf = true}]] auto add(int a, double b) const -> double { return base + a + b; }
 
-  [[= ScriptFn{"", true}]] static auto test(ProbeHost& host, unsigned n) -> bool { return n == unsigned(host.base); }
+  [[= ScriptFn{.leaf = true}]] static auto test(ProbeHost& host, unsigned n) -> bool { return n == unsigned(host.base); }
 
   [[= ScriptFn{}]] static auto text(fixture::script_machine&, std::wstring s) -> std::wstring { return s; }
 
-  [[= ScriptFn{"Set", true}]] auto set(bool x) -> void { base = x ? 1 : 0; }
+  [[= ScriptFn{.name = "Set", .leaf = true}]] auto set(bool x) -> void { base = x ? 1 : 0; }
 
-  [[= ScriptFn{"Digits", true}]] static double digits(int a, int b, int c, int d, int e, int f, int g, int h, int i) {
+  [[= ScriptFn{.name = "Digits", .leaf = true}]] static double digits(int a, int b, int c, int d, int e, int f, int g, int h, int i) {
     return a * 100000000 + b * 10000000 + c * 1000000 + d * 100000 + e * 10000 + f * 1000 + g * 100 + h * 10 + i;
   }
 };
 
 struct OverloadProbe {
-  [[= ScriptFn{"Overload"}]] auto one(int value) const -> double { return value; }
-  [[= ScriptFn{"Overload"}]] auto two(int value, double extra) const -> double { return value + extra; }
+  [[= ScriptFn{}]] auto Overload(int value) const noexcept -> double { return value; }
+  [[= ScriptFn{}]] auto Overload(int value, double extra) const -> double { return value + extra; }
 };
+
+struct ScalarProbe {
+  [[= ScriptFn{.leaf = true, .fx = Effects{.allocates = true}}]]
+  auto Blend(ScriptValue const& left, ScriptValue const&, double) -> ScriptValue { return left; }
+
+  [[= ScriptScalarFn{}]]
+  auto Blend(double left, double right, double t) -> double { return left + (right - left) * t; }
+};
+
+constexpr auto scalar_bindings = collect_bindings<ScalarProbe, DxAdapter>();
+static_assert(scalar_bindings.size() == 1 && scalar_bindings[0].scalar_overload && scalar_bindings[0].arguments == 3);
+static_assert(scalar_bindings[0].name == "Blend" && scalar_bindings[0].effects.allocates);
 
 constexpr auto overload_bindings = collect_bindings<OverloadProbe, fixture::BindingAdapter>();
 static_assert(overload_bindings.size() == 2 && overload_bindings[0].arguments == 1 && overload_bindings[1].arguments == 2);
@@ -580,6 +592,19 @@ void standard_library() {
       continue;
     }
     for (auto name : shared) check(registered(name));
+    if (label) {
+      unsigned leaves{}, pure{}, direct{}, values{};
+      for (auto const& e: host.registered_functions()) {
+        if (!e.leaf || (e.dialects != std::to_underlying(Dialect::ph3sx)
+                        && e.dialects != std::to_underlying(Dialect::zlabel))) continue;
+        ++leaves;
+        pure += !e.effects.bits();
+        direct += e.direct != nullptr;
+        values += e.direct_values != nullptr;
+      }
+      std::println("standard leaf={} pure={} direct={} direct_values={}", leaves, pure, direct, values);
+      check(leaves == 176 && pure == 98 && direct == values);
+    }
     for (auto id: {NumericBinding::min, NumericBinding::max}) {
       auto name = id == NumericBinding::min ? "min" : "max";
       auto entries = host.registered_functions();
@@ -587,6 +612,40 @@ void standard_library() {
       auto entry = std::ranges::find(entries, name, &NativeFunction::name);
       check(entry->leaf && entry->numeric == id && entry->arguments == 2);
     }
+    auto binding = [&](std::string_view name, unsigned count, bool variadic = false) -> NativeFunction {
+      auto entries = host.registered_functions();
+      auto it = std::ranges::find_if(entries, [&](auto const& e) {
+        return e.name == name && e.arguments == count && e.variadic == variadic;
+      });
+      check(it != entries.end());
+      return *it;
+    };
+    for (auto const& [name, n]: std::to_array<std::pair<std::string_view, unsigned>>({
+           {"clamp", 3}, {"hypot", 2}, {"rsin", 1}, {"rcos", 1}, {"ToRadians", 1}, {"NormalizeAngle", 1},
+           {"distance", 4}, {"Float_IsNan", 1}, {"Float_Classify", 1}, {"Kinematic_V_UAT", 3}, {"CountDigits", 1}
+         })) {
+      if (!label && (name == "Kinematic_V_UAT" || name == "CountDigits")) continue;
+      auto entry = binding(name, n);
+      check(entry.leaf && !entry.effects.bits());
+      check(bool(entry.direct) == (name != "CountDigits") && bool(entry.direct_values) == bool(entry.direct));
+    }
+    for (auto const& [name, n]: std::to_array<std::pair<std::string_view, unsigned>>({
+           {"Rotate2D", 3}, {"Rotate2D", 5}, {"Rotate3D", 6}, {"Rotate3D", 9}, {"atoi", 1}, {"atoi", 2},
+           {"LoadCommonDataValuePointer", 1}, {"LoadCommonDataValuePointer", 2}, {"DigitToArray", 1}, {"DigitToArray", 2}
+         })) {
+      if (!label && name == "DigitToArray") continue;
+      check(binding(name, n).leaf);
+    }
+    for (auto name: {"Interpolate_Linear", "Interpolate_Smooth", "Interpolate_Smoother",
+                     "Interpolate_Accelerate", "Interpolate_Decelerate", "Interpolate_X"}) {
+      auto e = binding(name, std::string_view{name} == "Interpolate_X" ? 4 : 3);
+      check(e.scalar_overload && e.direct && e.direct_values);
+    }
+    check(binding("StringFormat", 3, true).effects.allocates);
+    check(binding("WriteLog", 1, true).effects.writes == Domain::state);
+    check(binding("prand", 2).effects.writes == Domain::state);
+    for (auto entry: {binding("GetSystemTimeNanoS", 0), binding("atoi", 1), binding("Interpolate_X_PackedInt", 4)})
+      check(entry.integral_result && !entry.direct && !entry.direct_values);
     engine::stg::game::ManagedScript managed(engine::runtime::ClientServices{
       .files = &fixture::files, .hooks = fixture::script_hooks(), .dialect = profile});
     for (auto const& [name, count] : std::to_array<std::pair<std::string_view, int>>({
@@ -620,6 +679,12 @@ void standard_library() {
       }));
     }
     std::string source = R"dnc(@Test {
+      WriteLog("single");
+      WriteLog("many", 1, "more");
+      assert(typeof(GetSystemTimeNanoS()) == VAR_INT && typeof(Float_Classify(0.0)) == VAR_INT, "typed results");
+      assert(typeof(atoi("9007199254740993")) == VAR_INT && atoi("9007199254740993") == 9007199254740993, "exact");
+      assert(Rotate2D(3,4,0,1,2) == [3.0,4.0] && Rotate3D(3,4,5,0,0,0,1,2,3) == [3.0,4.0,5.0], "origins");
+      assert(Float_GetSign(-0.0) == -1 && Float_IsInf(1.0/0.0), "nonfinite");
       assert(IsDirectoryExists("archive-dir") && !IsDirectoryExists("missing-child-dir"), "directory");
       assert(GetParentScriptDirectory() == "親/😀/" && GetFileName("親/😀.txt") == "😀.txt", "UTF-8 path");
       assert(GetFileNameWithoutExtension("親/😀.txt") == "😀" && GetFileExtension("親/😀.txt") == ".txt", "file parts");
@@ -662,6 +727,7 @@ void standard_library() {
       let saved = prand(0,1); psrand(7);
       assert(saved == prand(0,1) && rand_int(2,2) == 2 && count_rand() == 1 && count_prand() == 2, "random");
       let id = LoadCommonDataValuePointer("key", 3);
+      assert(GetCommonDataPtr(LoadCommonDataValuePointer("key")) == 3, "load without default");
       assert(IsValidCommonDataValuePointer(id) && GetCommonDataPtr(id) == 3, "pointer");
       SetCommonDataPtr(id, 1 << 60);
       assert(GetCommonData("key",0) == 1 << 60, "put");
@@ -703,6 +769,8 @@ void standard_library() {
       assert(rand_int_array(2,4,4) == [4,4] && prand_int_array(2,5,5) == [5,5] && length(rand_array(2,0,1)) == 2, "samples");
       assert(PolarToCartesian(2,0) == [2.0,0.0] && cosh(0) == 1 && sec(0) == 1, "trig");
       reset_count_prand();
+      assert(DigitToArray(123) == [1,2,3] && DigitToArray(12,3) == [0,1,2], "digit overloads");
+      assert(rand_array(2,0.25,0.25) == [0.25,0.25], "fractional bounds");
       assert(length(prand_array(3,0,1)) == 3 && length(pshuffle([1,2,3])) == 3 && count_prand() == 5, "draws");
     )";
     source += "SetScriptResult(42); }";
@@ -712,10 +780,22 @@ void standard_library() {
       check(false);
     }
     check(host.get_result_value().as_int() == 42);
+    for (auto bad: {R"(StringFormat("hello","");)", "WriteLog();"}) {
+      fixture::ScriptClientBase invalid(profile);
+      check(invalid.set_source(bad) && !invalid.compile_source_unit());
+    }
   }
 }
 
 void reflected_bindings() {
+  ScalarProbe scalar;
+  std::array args_fast{2., 6., .5};
+  check(scalar_bindings[0].direct(&scalar, args_fast.data()) == 4.);
+  std::array inputs{ScriptValue(&real_descriptor, 2.), ScriptValue(&real_descriptor, 6.), ScriptValue(&real_descriptor, .5)};
+  double blended{};
+  check(scalar_bindings[0].direct_values(&scalar, inputs.data(), blended) && blended == 4.);
+  inputs[0] = ScriptValue::from_cell(Value::sequence(nullptr));
+  check(!scalar_bindings[0].direct_values(&scalar, inputs.data(), blended));
   constexpr auto constants = collect_constants<ProbeConstant, fixture::function, [](std::string_view name, auto n) {
     return fixture::function{name, fixture::constant<n.value>::func, 0};
   }>();
@@ -1971,6 +2051,93 @@ void failed_start() {
   check(vm.get_error() && entries == 0);
 }
 
+void nested_events() {
+  namespace game = engine::stg::game;
+  namespace fs = std::filesystem;
+  auto const path = fs::current_path() / std::format("event-{}.dnh", std::chrono::steady_clock::now().time_since_epoch().count());
+  {
+    std::ofstream file{path, std::ios::binary};
+    file << R"dnh(
+      let completed = false;
+      let posted = false;
+      let frames = 0;
+      @Initialize { Go(); }
+      task Spawn() { yield; posted = true; }
+      task Go() {
+        yield;
+        let got = NotifyEvent(GetOwnScriptID(), 101, 1);
+        assert(got == "ok", "task result");
+        let data = NotifyEvent(GetOwnScriptID(), 104, 7);
+        assert(data[0][0] == 9007199254740993 && data[1][0] == 7, "nested array");
+        assert(NotifyEvent(GetOwnScriptID(), 107, 0) == "queued", "shifted sender");
+        completed = true;
+        yield;
+        assert(frames > 0, "task continuation");
+      }
+      func<string> Nested(int n) { return NotifyEvent(GetOwnScriptID(), 102, n); }
+      @Event {
+        alternative (GetEventType())
+        case (101) { SetScriptResult(Nested(GetEventArgument(0))); }
+        case (102) { SetScriptResult("ok"); }
+        case (103) { SetScriptResult(9007199254740993); }
+        case (104) {
+          let outer = GetEventArgument(0);
+          let inner = NotifyEvent(GetOwnScriptID(), 105, 0);
+          assert(GetEventType() == 104, "event restore");
+          assert(GetEventArgument(0) == 0, "last event arguments");
+          SetScriptResult([[inner],[outer]]);
+        }
+        case (105) { SetScriptResult(NotifyEvent(GetOwnScriptID(), 103, 0)); }
+        case (106) { SetScriptResult(1.25); }
+        case (107) { Spawn(); SetScriptResult("queued"); }
+      }
+      @MainLoop {
+        frames += 1;
+        assert(NotifyEvent(GetOwnScriptID(), 101, 1) == "ok", "main string");
+        let data = NotifyEvent(GetOwnScriptID(), 104, frames);
+        assert(data[0][0] == 9007199254740993 && data[1][0] == frames, "main nested");
+        assert(NotifyEvent(GetOwnScriptID(), 106, 0) == 1.25, "real");
+        yield;
+        assert(completed && posted, "caller lost");
+        SetScriptResult(frames);
+      }
+    )dnh";
+    check(bool(file));
+  }
+  for (auto mode: {Jit::off, Jit::sync, Jit::async}) {
+    engine::jobs::JobSystem jobs;
+    Runtime runtime;
+    runtime.options.mode = mode;
+    if (mode == Jit::async) {
+      check(jobs.start().has_value());
+      runtime.options.jobs = &jobs;
+    }
+    fixture::script_engine::Installation install(runtime);
+    game::Services device;
+    device.client.files = &fixture::files;
+    device.client.hooks = fixture::script_hooks();
+    device.client.dialect = DialectProfile::zlabel_default();
+    game::SessionScope scope(device);
+    game::ScriptManager manager;
+    std::shared_ptr<game::ManagedScript> script = std::make_unique<game::ManagedScript>(device.client);
+    script->set_script_manager(&manager);
+    auto id = manager.load_script_file(path.wstring(), script);
+    if (id < 0) std::fwprintf(stderr, L"%ls\n", manager.load_error().c_str());
+    check(id >= 0);
+    manager.start_loaded_script(id);
+    check(!manager.is_error());
+    for (int frame = 1; frame <= 32; ++frame) {
+      if (frame == 8 && mode == Jit::async) jobs.stop();
+      if (!script->run_script("MainLoop")) {
+        std::fwprintf(stderr, L"%ls\n", script->error_message_text().c_str());
+        check(false);
+      }
+      check(script->get_result_value().as_int() == frame);
+    }
+  }
+  check(fs::remove(path));
+}
+
 void reentrant() {
   fixture::script_type_manager types;
   fixture::function            reenter{"Reenter", [](fixture::script_machine* vm, int, fixture::value const*) {
@@ -1979,10 +2146,10 @@ void reentrant() {
   }, 0};
   fixture::script_engine       code(
     &types,
-    "let log=0; task First(){Reenter(); log=log*10+1;yield;}"
+    "let log=0; task First(){Reenter(); assert(log==2,\"wrong caller\"); log=log*10+1;yield;}"
     "task Second(){log=log*10+2;yield;log=log*10+3;yield;}"
     "@Inner {Second();} @Initialize {First();}"
-    "@Verify {assert(log==23,\"resumed stale task\");}",
+    "@Verify {assert(log==213,\"resumed stale task\");}",
     1,
     &reenter
   );
@@ -2050,9 +2217,9 @@ struct HostProbe: fixture::ScriptClientBase {
 };
 
 struct MaskProbe {
-  [[= ScriptFn{"Shared"}]] static int shared() { return 1; }
+  [[= ScriptFn{.name = "Shared"}]] static int shared() { return 1; }
 
-  [[= ScriptFn{"Extra", false, NumericBinding::none, std::to_underlying(Dialect::overlay)}]] static int extra() {
+  [[= ScriptFn{.dialects = std::to_underlying(Dialect::overlay), .name = "Extra"}]] static int extra() {
     return 2;
   }
 };
@@ -2592,6 +2759,7 @@ int main(int argc, char** argv) {
   syntax();
   failed_start();
   reentrant();
+  nested_events();
   native_bindings();
   guarded_paths();
   scheduler();
