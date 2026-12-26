@@ -104,8 +104,11 @@ class CommonArea {
     gate_->invalidate();
   }
 
+  // Tokens survive replacement of a value, never erasure of its key.
+  std::map<std::string, std::uint64_t> tokens_;
   auto clear() -> void {
     std::lock_guard guard(*gate_);
+    tokens_.clear();
     fields_.clear();
     gate_->invalidate();
   }
@@ -130,6 +133,7 @@ class CommonArea {
   auto erase(std::string const& name) -> void {
     std::lock_guard guard(*gate_);
     if (fields_.find(name)) {
+      tokens_.erase(name);
       fields_.erase(name);
       gate_->invalidate();
     }
@@ -138,6 +142,7 @@ class CommonArea {
   auto replace(Map map) -> void {
     std::lock_guard guard(*gate_);
     for (auto const& row: map) row.second.publish();
+    tokens_.clear();
     fields_.replace(std::move(map));
     gate_->invalidate();
   }
@@ -208,6 +213,7 @@ class BasicCommonDataStore {
   auto epoch() const noexcept -> std::uint64_t { return epoch_.load(std::memory_order_acquire); }
 
   auto gate() const noexcept -> Gate& { return *gate_; }
+  auto make_area() const -> Ref { return Ref(std::make_unique<Area>(gate_)); }
 
   auto clear() -> void {
     std::lock_guard guard(*gate_);
@@ -506,14 +512,27 @@ class ScriptRegistry {
     return lookup(id) == owner ? owner : Owner{};
   }
 
-  auto start(Id id, bool worker, auto&& load, auto&& initialize) -> void {
+  void unload(Id id) {
+    std::lock_guard guard(mutex_);
+    loads_.erase(id);
+  }
+
+  bool running(Id id) const {
+    std::lock_guard guard(mutex_);
+    auto includes = [id](auto const& queue) {
+      return std::ranges::any_of(queue, [id](auto const& item) { return Hooks::id(item) == id; });
+    };
+    return includes(running_) || includes(ready_) || includes(starting_);
+  }
+
+  auto start(Id id, bool worker, auto&& load, auto&& initialize, bool unload_after_start = true) -> void {
     auto owner = await_load(id, worker, load);
     if (!owner) return;
     {
       std::lock_guard guard(mutex_);
       auto            it = loads_.find(id);
       if (it == loads_.end() || it->second.owner != owner) return;
-      loads_.erase(it);
+      if (unload_after_start) loads_.erase(it);
       Hooks::starting(owner, worker);
       if (worker) starting_.push_back(owner);
       else running_.push_back(owner);

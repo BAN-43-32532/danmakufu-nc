@@ -9,6 +9,8 @@ import dnc.engine.core.utility;
 import dnc.engine.script.client;
 import dnc.engine.script.vm;
 import dnc.engine.stg.system;
+import dnc.engine.stg.replay;
+import dnc.engine.script.dialect;
 import dnc.engine.core.config;
 using engine::input::KeyReplayManager;
 using engine::input::VirtualKey;
@@ -34,6 +36,130 @@ void check(bool ok, std::source_location here = std::source_location::current())
   if (!ok) {
     std::print(stderr, "replay failed at line {:d}\n", here.line());
     std::exit(1);
+  }
+}
+
+void extended_record(fs::path const& root) {
+  using namespace engine::record;
+  using namespace engine::stg;
+  using namespace engine::script;
+  using V = CommonValue;
+  constexpr auto huge = std::numeric_limits<std::int64_t>::max();
+  constexpr std::string_view magic{"DNHCDR\0\0", 8};
+  auto sample = std::to_array<V>({V{huge}, V{3.125}, V{true}, V{std::uint16_t{U'字'}}, V{std::vector<V>{}},
+    V{std::vector<V>{V{std::uint16_t{U'A'}}, V{std::uint16_t{U'B'}}}}, V{std::vector<V>{V{std::vector<V>{V{huge}}}}}});
+  ReplayValues values;
+  for (unsigned i{}; i < sample.size(); ++i) {
+    auto encoded = encode_common(sample[i]);
+    check(encoded.has_value());
+    auto restored = decode_common(*encoded);
+    check(restored && *encode_common(*restored) == *encoded);
+    values.emplace(std::to_string(i), std::ranges::to<ReplayBytes>(std::as_bytes(std::span(*encoded))));
+    encoded->pop_back();
+    check(!decode_common(*encoded));
+  }
+  check(values.at("0").size() == 9 && values.at("0").front() == std::byte{1});
+  check(values.at("5").size() == 11 && values.at("5").front() == std::byte{16});
+  check(!decode_common(std::array<char, 2>{8, 2}));
+  std::vector<char> deep;
+  for (int i{}; i < 65; ++i) deep.append_range(std::array<char, 5>{16, 1, 0, 0, 0});
+  deep.append_range(std::array<char, 2>{8, 0});
+  check(!decode_common(deep));
+  for (auto format : {ReplayFormat::ph3sx, ReplayFormat::zlabel}) {
+    bool wide = format == ReplayFormat::zlabel;
+    auto version = wide ? 0x26d0010004000000ULL : 0x026d0005ULL;
+    UntypedRecordFile file{version, {{"one", {'x'}}, {"empty", {}}}, wide ? 8u : 4u};
+    for (auto mode : {Compression::plain, Compression::deflate, Compression::zlib}) {
+      auto encoded = encode_untyped_record(file, magic, mode);
+      check(encoded.has_value());
+      auto result = decode_untyped_record(*encoded, magic);
+      check(result && result->version == version && result->version_bytes == file.version_bytes);
+      check(result->entries.size() == 2 && result->entries[0].data == std::vector<char>{'x'});
+      encoded->push_back(0);
+      check(!decode_untyped_record(*encoded, magic));
+    }
+    auto oversized = file;
+    oversized.entries = {{"userData", {0, 0, 32, 0}}};
+    auto invalid = encode_untyped_record(oversized, std::string_view{"DNHRPY\0\0", 8});
+    check(invalid && !decode_replay(std::as_bytes(std::span(*invalid))));
+    file.entries.push_back(file.entries.front());
+    check(!encode_untyped_entries(file.entries));
+    ReplayData data;
+    data.format = format;
+    data.format_version = version;
+    data.average_fps = 59.125;
+    data.player_id = "player";
+    data.total_score = huge;
+    data.user_data = values;
+    for (int i : {1, 4}) {
+      auto& stage = data.stages[i];
+      stage.main_id = "main";
+      stage.last_score = huge - i;
+      stage.start_score = huge - 5;
+      stage.graze = stage.point = huge;
+      stage.key_record = {{-1, 1, 1}, {0x1d, 17, 3}};
+      stage.end_frame = 31;
+      stage.rand_seed = -1;
+      stage.fps = {59.f, 60.f};
+      stage.common_data["area"] = values;
+    }
+    auto packed = encode_replay(data);
+    check(packed && !std::memcmp(packed->data(), "DNHRPY\0\0", 8));
+    auto replay = decode_replay(*packed);
+    check(replay && replay->format == format && replay->format_version == version);
+    check(replay->average_fps == 59.125 && replay->stages.size() == 2 && replay->user_data == values);
+    auto const& stage = replay->stages.at(4);
+    check(stage.last_score == huge - 4 && stage.rand_seed == -1 && stage.fps.size() == 2);
+    check(stage.key_record.size() == 2 && stage.key_record[1].frame == 17 && stage.key_record[1].id == 0x1d);
+    check(stage.common_data.at("area") == values && encode_replay(*replay) == packed);
+    for (auto n : {std::size_t{7}, std::size_t{15}, packed->size() - 1})
+      check(!decode_replay(std::span(*packed).first(n)));
+    packed->back() ^= std::byte{1};
+    check(!decode_replay(*packed));
+
+    ScriptClientBase host({}, wide ? DialectProfile::zlabel_default() : DialectProfile::ph3sx_default());
+    auto path = engine::io::utf8_path((root / (wide ? "wide.bin" : "narrow.bin")).native());
+    auto& store = *host.get_common_data_manager();
+    store.create_area("A");
+    auto cell = value::integer(huge);
+    auto token = store.load_handle("A", "score", &cell);
+    check(token > 0xffffffffLL && store.access_handle(token, nullptr, nullptr));
+    auto* types = ScriptClientBase::get_default_script_type_manager();
+    constexpr std::string_view sample_text{"A\xf0\x9f\x98\x80" "B"};
+    store.get_data("A")->set_value("text", value(types->get_string_type(), sample_text));
+    store.get_data("A")->set_value("flag", value(types->get_boolean_type(), true));
+    check(host.common_file("A", path, true));
+    store.get_data("A")->delete_value("score");
+    auto next = store.load_handle("A", "score", &cell);
+    check(next != token && !store.access_handle(token, nullptr, &cell));
+    check(host.common_file("A", path, false) && !store.access_handle(next, nullptr, nullptr));
+    check(store.get_data("A")->get_value("score").as_int() == huge);
+    auto restored_text = store.get_data("A")->get_value("text");
+    check(restored_text.utf8() == sample_text && restored_text.length_as_array() == 3);
+    check(restored_text.points() == U"A\U0001f600B");
+    check(store.get_data("A")->get_value("flag").as_boolean());
+    auto saved = read_untyped_record(path, magic);
+    check(saved && saved->version == version && saved->version_bytes == file.version_bytes);
+    auto entry = std::ranges::find(saved->entries, std::string{"text"}, &UntypedRecordEntry::key);
+    check(entry != saved->entries.end());
+    // Four UTF-16LE tk_char values in the file, three Unicode scalars in the VM.
+    constexpr std::string_view wire{"\x10\x04\0\0\0\x04\x41\0\x04\x3d\xd8\x04\0\xde\x04\x42\0", 17};
+    check(std::ranges::equal(entry->data, wire));
+    auto id = store.load_handle("A", "score", nullptr);
+    // Unpaired high and low surrogates must not replace the live area.
+    for (auto corrupt : {10u, 13u}) {
+      entry->data[corrupt] = 0;
+      auto malformed = encode_untyped_record(*saved, magic);
+      check(malformed && engine::io::atomic_write(engine::io::native_path(path),
+            std::as_bytes(std::span(*malformed)), true, {}, {}).has_value());
+      check(!host.common_file("A", path, false) && store.access_handle(id, nullptr, nullptr));
+      entry->data[corrupt] = wire[corrupt];
+    }
+    store.get_data("A")->clear_contents();
+    check(!store.access_handle(id, nullptr, nullptr));
+    id = store.load_handle("A", "score", &cell);
+    store.erase("A");
+    check(!store.access_handle(id, nullptr, nullptr));
   }
 }
 
@@ -426,6 +552,7 @@ auto main(int argc, char** argv) -> int {
   auto root = fs::current_path()
             / ("replay-test-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()));
   check(fs::create_directory(root));
+  extended_record(root);
   roundtrip(root);
   auto dlw = fs::path(__FILE__).parent_path().parent_path() / "playtest/dlw/replay/DLW_replay1.dat";
   if (fs::exists(dlw)) {
