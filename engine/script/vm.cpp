@@ -160,7 +160,7 @@ std::int64_t ScriptValue::as_int() const {
 }
 
 double ScriptValue::array_number() const {
-  if (get_type()->get_element()->get_kind() != TypeData::tk_char) return 0.;
+  if (!get_type()->get_element() || get_type()->get_element()->get_kind() != TypeData::tk_char) return 0.;
   auto const       text = to_mbcs(as_string());
   std::string_view prefix(text);
   auto             start = prefix.find_first_not_of(" \t\r\n\f\v");
@@ -210,7 +210,7 @@ std::wstring ScriptValue::as_string() const {
   case Kind::character: engine::text::append_point(result, as_char()); return result;
   case Kind::boolean  : return as_boolean() ? L"true" : L"false";
   case Kind::array:
-    if (get_type()->get_element()->get_kind() == TypeData::tk_char) {
+    if (get_type()->get_element() == &char_descriptor) {
       result.reserve(cell_.size());
       if (auto cps = points(); !cps.empty()) {
         for (char32_t cp: cps) {
@@ -323,6 +323,17 @@ ScriptValue compare(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_
     auto order = [](auto a, auto b) { return a == b ? 0. : a < b ? -1. : 1.; };
     return ScriptValue(&real_descriptor, argv[0].numeric() || argv[1].numeric()
       ? order(argv[0].as_real(), argv[1].as_real()) : order(argv[0].as_int(), argv[1].as_int()));
+  }
+  if (machine->get_engine()->dialect_profile().semantics.typed_int64 && argv[0].owns_array() && argv[1].owns_array()) {
+    // Both forks compare length first, then promote each corresponding pair.
+    auto l = argv[0].length_as_array(), r = argv[1].length_as_array();
+    if (l != r) return {&real_descriptor, l < r ? -1. : 1.};
+    for (unsigned i{}; i < l; ++i) {
+      std::array pair{argv[0].index_as_array(i), argv[1].index_as_array(i)};
+      auto result = compare(machine, 2, pair.data());
+      if (!result.has_data() || result.as_real() != 0.) return result;
+    }
+    return {&real_descriptor, 0.};
   }
   if (argv[0].get_type() == argv[1].get_type()) {
     int r = 0;
@@ -850,14 +861,252 @@ V replace_element(VirtualMachine* vm, int, V const* args) {
   return result;
 }
 
+V invalid_call(VirtualMachine* vm) {
+  vm->raise_error(L"Invalid built-in argument");
+  return {};
+}
+
+V indirect(VirtualMachine* vm, int, V const*) { return invalid_call(vm); }
+V debug_break(VirtualMachine*, int, V const*) { return {}; }
+
+int sx_kind(TypeData* type, bool recursive = false) {
+  if (recursive)
+    while (type && type->get_kind() == TypeData::tk_array) type = type->get_element();
+  if (!type) return 0;
+  switch (type->get_kind()) {
+    case TypeData::tk_int: return 1;
+    case TypeData::tk_real: return 2;
+    case TypeData::tk_char: return 4;
+    case TypeData::tk_boolean: return 8;
+    case TypeData::tk_array: return type->get_element() == &char_descriptor ? 64 : 16;
+  }
+  return 0;
+}
+
+V sx_cast(VirtualMachine* vm, V const& src, std::int64_t code, bool array = false) {
+  auto convert = [&]<TypeData::type_kind kind>() {
+    if (!array) return cast<kind>(vm, 1, &src);
+    if (!src.owns_array()) return invalid_call(vm);
+    unsigned rank = 1;
+    for (auto* t = src.get_type()->get_element(); t && t->get_kind() == TypeData::tk_array; t = t->get_element())
+      if (++rank > 64) return invalid_call(vm);
+    return convert_array<kind>(vm, src, rank);
+  };
+  switch (code) {
+    case 1: return convert.template operator()<TypeData::tk_int>();
+    case 2: return convert.template operator()<TypeData::tk_real>();
+    case 4: return convert.template operator()<TypeData::tk_char>();
+    case 8: return convert.template operator()<TypeData::tk_boolean>();
+    case 64: if (!array) return cast<TypeData::tk_array>(vm, 1, &src);
+  }
+  return invalid_call(vm);
+}
+
+V convert_element(VirtualMachine* vm, V const& item, TypeData* type, unsigned depth = 64) {
+  if (!depth || !item.has_data()) return invalid_call(vm);
+  if (!type || item.get_type() == type) return item;
+  if (type->get_kind() != TypeData::tk_array)
+    return item.owns_array() ? invalid_call(vm) : sx_cast(vm, item, sx_kind(type));
+  if (!item.owns_array()) return invalid_call(vm);
+  if (!type->get_element()) return item;
+  auto out = V::from_cell(Value::sequence(type));
+  for (unsigned i{}; i < item.length_as_array(); ++i) {
+    auto v = convert_element(vm, item.index_as_array(i), type->get_element(), depth - 1);
+    if (!v.has_data()) return {};
+    out.append(type, v);
+  }
+  return out;
+}
+
+enum class Collection {
+  generate, range, resize, reverse, sort, contains, matches, indexof, all, any, insert, replace, remove, append, join, erase
+};
+
+V collection(Collection op, VirtualMachine* vm, int argc, V const* a) {
+  using enum Collection;
+  constexpr auto max_count = 1LL << 22;
+  auto* engine = vm->get_engine();
+  if (op == range) {
+    auto i = argc == 1 ? 0LL : a[0].as_int();
+    auto stop = a[argc == 1 ? 0 : 1].as_int();
+    auto step = argc == 3 ? a[2].as_int() : stop < i ? -1LL : 1LL;
+    if (!step || (stop > i && step < 0) || (stop < i && step > 0)) return invalid_call(vm);
+    auto* type = engine->get_array_type(&int_descriptor);
+    auto out = V::from_cell(Value::sequence(type));
+    for (unsigned n{}; step > 0 ? i < stop : i > stop; ++n) {
+      if (n >= max_count) return invalid_call(vm);
+      out.append(type, V::integer(i));
+      if (__builtin_add_overflow(i, step, &i)) break;
+    }
+    return out;
+  }
+  if (op != generate && !a->owns_array()) return invalid_call(vm);
+  auto* type = op == generate ? engine->get_array_type(a[1].get_type()) : a->get_type();
+  auto count = op == generate ? 0u : a->length_as_array();
+  auto compare = [&](V const& x, V const& y) {
+    std::array pair{x, y};
+    return builtin::compare(vm, 2, pair.data()).as_int();
+  };
+  if (op == all || op == any) {
+    for (unsigned i{}; i < count; ++i)
+      if (a->index_as_array(i).as_boolean() == (op == any)) return {&bool_descriptor, op == any};
+    return {&bool_descriptor, op == all};
+  }
+  if (op == contains || op == matches || op == indexof) {
+    auto target = argc == 3 ? a[2].as_int() : 0;
+    auto nth = target < 0 ? -(target + 1) : target;
+    std::int64_t hits{};
+    for (unsigned i{}; i < count; ++i) {
+      unsigned j = target < 0 ? count - 1 - i : i;
+      if (compare(a->index_as_array(j), a[1])) continue;
+      if (op == contains) return {&bool_descriptor, true};
+      if (hits++ == nth && op == indexof) return V::integer(j);
+    }
+    if (op == contains) return {&bool_descriptor, false};
+    return V::integer(op == matches ? hits : -1);
+  }
+  std::vector<V> items;
+  items.reserve(count);
+  for (unsigned i{}; i < count; ++i) items.push_back(a->index_as_array(i));
+  auto element = [&](V v) {
+    if (!count) type = engine->get_array_type(v.get_type());
+    return convert_element(vm, v, type->get_element());
+  };
+  if (op == resize || op == generate) {
+    auto n = std::max<std::int64_t>(0, a[op == generate ? 0 : 1].as_int());
+    if (n > max_count) return invalid_call(vm);
+    V fill;
+    if (n > count) {
+      if (op == generate) fill = a[1];
+      else if (argc == 3) fill = element(a[2]);
+      else if (auto* inner = type->get_element()) {
+        fill = inner->get_kind() == TypeData::tk_array ? V::from_cell(Value::sequence(inner))
+                                                     : sx_cast(vm, V::integer(0), sx_kind(inner));
+      } else return invalid_call(vm);
+    }
+    items.resize(n, fill);
+  } else if (op == append) {
+    items.push_back(element(a[1]));
+  } else if (op == join) {
+    if (!a[1].owns_array()) return invalid_call(vm);
+    if (!count) return a[1];
+    for (unsigned i{}; i < a[1].length_as_array(); ++i) items.push_back(element(a[1].index_as_array(i)));
+  } else if (op == erase) {
+    auto i = a[1].as_int();
+    if (i < 0) i += count;
+    if (i < 0 || i >= count) return invalid_call(vm);
+    items.erase(items.begin() + i);
+  } else if (op == insert) {
+    auto i = a[1].as_int();
+    if (i < 0) i += count;
+    if (i < 0 || i > count) return invalid_call(vm);
+    items.insert(items.begin() + i, element(a[2]));
+  } else if (op == replace) {
+    auto to = element(a[2]);
+    for (auto& v : items) if (!compare(v, a[1])) v = to;
+  } else if (op == remove) {
+    std::erase_if(items, [&](V const& v) {
+      for (int j = 1; j < argc; ++j) if (!compare(v, a[j])) return true;
+      return false;
+    });
+  } else if (op == reverse) std::ranges::reverse(items);
+  else {
+    // Match upstream selection order, including ties and unordered float values.
+    bool descending = argc == 2 && a[1].as_boolean();
+    for (unsigned i{}; i < count; ++i) {
+      auto pos = i;
+      for (auto j = i + 1; j < count; ++j)
+        if (compare(items[pos], items[j]) == (descending ? -1 : 1)) pos = j;
+      std::swap(items[pos], items[i]);
+    }
+  }
+  auto out = V::from_cell(Value::sequence(type));
+  for (auto const& v : items) {
+    if (!v.has_data()) return invalid_call(vm);
+    out.append(type, v);
+  }
+  return out;
+}
+
+template<Collection op>
+V array_op(VirtualMachine* vm, int count, V const* args) { return collection(op, vm, count, args); }
+
+V c_mod(VirtualMachine* vm, int, V const* a) {
+  if (a[0].numeric() || a[1].numeric()) return {&real_descriptor, std::fmod(a[0].as_real(), a[1].as_real())};
+  auto x = a[0].as_int(), y = a[1].as_int();
+  if (!y) return invalid_call(vm);
+  return V::integer(y == -1 ? 0 : x % y);
+}
+
+constexpr NativeFunction variable(NativeFunction f) {
+  f.variadic = true;
+  return f;
+}
+
 V typed_length(VirtualMachine* vm, int argc, V const* args) {
   return V::integer(builtin::length(vm, argc, args).as_int());
 }
 }  // namespace
 
+auto zlabel_builtins() noexcept -> std::span<NativeFunction const> {
+  static constexpr auto functions = std::to_array<NativeFunction>({
+    {"round_base", []([[maybe_unused]] VirtualMachine* vm, int, V const* a) { return V{&real_descriptor, std::floor(a->as_real() / a[1].as_real() + 0.5) * a[1].as_real()}; }, 2},
+    {"ceil_base", []([[maybe_unused]] VirtualMachine* vm, int, V const* a) { return V{&real_descriptor, std::ceil(a->as_real() / a[1].as_real()) * a[1].as_real()}; }, 2},
+    {"floor_base", []([[maybe_unused]] VirtualMachine* vm, int, V const* a) { return V{&real_descriptor, std::floor(a->as_real() / a[1].as_real()) * a[1].as_real()}; }, 2},
+    {"apo", []([[maybe_unused]] VirtualMachine* vm, int, V const* a) { return V{&real_descriptor, a->as_real() > 2 ? std::cos(std::numbers::pi / a->as_real()) : 0.}; }, 1},
+    {"generate", array_op<Collection::generate>, 2},
+    {"reverse", array_op<Collection::reverse>, 1},
+    {"sort", array_op<Collection::sort>, 1},
+    {"sort", array_op<Collection::sort>, 2},
+    {"range", array_op<Collection::range>, 1},
+    {"range", array_op<Collection::range>, 2},
+    {"range", array_op<Collection::range>, 3},
+    {"indexof", array_op<Collection::indexof>, 2},
+    {"indexof", array_op<Collection::indexof>, 3},
+    {"matches", array_op<Collection::matches>, 2},
+    {"all", array_op<Collection::all>, 1},
+    {"any", array_op<Collection::any>, 1},
+  });
+  return functions;
+}
+
 auto typed_builtins() noexcept -> std::span<NativeFunction const> {
   using enum Arithmetic;
   static constexpr auto functions = std::to_array<NativeFunction>({
+    {"negative", arithmetic<Arithmetic::negate>, 1},
+    {"add", arithmetic<Arithmetic::add>, 2},
+    {"subtract", arithmetic<Arithmetic::sub>, 2},
+    {"multiply", arithmetic<Arithmetic::mul>, 2},
+    {"divide", arithmetic<Arithmetic::div>, 2},
+    {"remainder", arithmetic<Arithmetic::mod>, 2},
+    {"modc", c_mod, 2},
+    {"power", arithmetic<Arithmetic::power>, 2},
+    variable({"invoke", indirect, 1}),
+    {"as_x", []([[maybe_unused]] VirtualMachine* vm, int, V const* a) { return sx_cast(vm, *a, a[1].as_int()); }, 2},
+    {"as_int_array", []([[maybe_unused]] VirtualMachine* vm, int, V const* a) { return sx_cast(vm, *a, 1, true); }, 1},
+    {"as_float_array", []([[maybe_unused]] VirtualMachine* vm, int, V const* a) { return sx_cast(vm, *a, 2, true); }, 1},
+    {"as_bool_array", []([[maybe_unused]] VirtualMachine* vm, int, V const* a) { return sx_cast(vm, *a, 8, true); }, 1},
+    {"as_char_array", []([[maybe_unused]] VirtualMachine* vm, int, V const* a) { return sx_cast(vm, *a, 4, true); }, 1},
+    {"as_x_array", []([[maybe_unused]] VirtualMachine* vm, int, V const* a) { return sx_cast(vm, *a, a[1].as_int(), true); }, 2},
+    {"resize", array_op<Collection::resize>, 2},
+    {"resize", array_op<Collection::resize>, 3},
+    {"contains", array_op<Collection::contains>, 2},
+    {"replace", array_op<Collection::replace>, 3},
+    variable({"remove", array_op<Collection::remove>, 2}),
+    {"insert", array_op<Collection::insert>, 3},
+    {"append", array_op<Collection::append>, 2},
+    {"erase", array_op<Collection::erase>, 2},
+    {"concatenate", array_op<Collection::join>, 2},
+    {"compare", []([[maybe_unused]] VirtualMachine* vm, int, V const* a) { return V::integer(builtin::compare(vm, 2, a).as_int()); }, 2},
+    {"bit_not", arithmetic<Arithmetic::invert>, 1},
+    {"bit_and", arithmetic<Arithmetic::bit_and>, 2},
+    {"bit_or", arithmetic<Arithmetic::bit_or>, 2},
+    {"bit_xor", arithmetic<Arithmetic::bit_xor>, 2},
+    {"bit_left", arithmetic<Arithmetic::left>, 2},
+    {"bit_right", arithmetic<Arithmetic::right>, 2},
+    {"typeof", []([[maybe_unused]] VirtualMachine* vm, int, V const* a) { return V::integer(sx_kind(a->get_type())); }, 1},
+    {"ftypeof", []([[maybe_unused]] VirtualMachine* vm, int, V const* a) { return V::integer(sx_kind(a->get_type(), true)); }, 1},
+    {"__DEBUG_BREAK", debug_break, 0},
     {"$add", arithmetic<add>, 2}, {"$subtract", arithmetic<sub>, 2}, {"$multiply", arithmetic<mul>, 2},
     {"$divide", arithmetic<div>, 2}, {"$quotient", arithmetic<quotient>, 2}, {"$remainder", arithmetic<mod>, 2},
     {"$power", arithmetic<power>, 2}, {"$negative", arithmetic<negate>, 1},
@@ -1461,7 +1710,8 @@ auto CompiledScript::build(std::span<char const> source, std::span<NativeFunctio
     cached = prefetched || cache.read(program);
     if (!cached && mode.queue) mode.queue->missed();
   }
-  auto const builtin_count = builtins().size() + (dialect_.semantics.typed_int64 ? typed_builtins().size() : 0);
+  auto const builtin_count = builtins().size() + (matches(dialect_.enabled, Dialect::ph3sx) ? typed_builtins().size() : 0)
+    + (matches(dialect_.enabled, Dialect::zlabel) ? zlabel_builtins().size() : 0);
   if (cached && program.blocks.size() < 1 + builtin_count + count) {
     cached = prefetched = false;
     program             = {};
@@ -2253,8 +2503,26 @@ plain_result:
 slow:
             current->ip  = ip;
             auto* target = engine->targets[c->operand];
+            // Resolve a block index only in this program. Never interpret a script integer as a pointer.
+            auto call_args = c->arg;
+            if (target->func == indirect) {
+              auto* first = current_stack->at + current_stack->length - call_args;
+              auto handle = call_args ? static_cast<std::uint64_t>(first->as_int()) : 0;
+              auto index = static_cast<std::uint32_t>(handle);
+              auto arity = (handle >> 32) & 65535u;
+              if ((handle >> 48) != 0x6a53 || !index || index >= engine->targets.size() ||
+                  call_args != arity + 1 || (target = engine->targets[index])->kind != CompiledScript::bk_function ||
+                  target->func == indirect || std::cmp_not_equal(target->arguments, arity) ||
+                  (!target->func && target->level > current->sub->level + 1)) {
+                raise_error(L"Invalid function pointer or argument count");
+                break;
+              }
+              for (unsigned i = 1; i < call_args; ++i) first[i - 1] = std::move(first[i]);
+              first[--call_args] = ScriptValue{};
+              --current_stack->length;
+            }
             if (target->func != nullptr) {
-              ScriptValue* argv     = c->arg ? current_stack->at + current_stack->length - c->arg : nullptr;
+              ScriptValue* argv     = call_args ? current_stack->at + current_stack->length - call_args : nullptr;
               bool const   timed    = traced && target->external_binding;
               auto const   previous = timed && profile->begin_binding ? (*profile->begin_binding)() : std::uint8_t{};
               // Only explicitly registered leaf bindings may bypass the VM ABI.
@@ -2266,16 +2534,16 @@ slow:
               if (
                 id != NumericBinding::none
                 && id <= NumericBinding::atan2
-                && (c->arg == 1 || c->arg == 2)
+                && (call_args == 1 || call_args == 2)
                 && argv[0].numeric()
-                && (c->arg == 1 || argv[1].numeric())
+                && (call_args == 1 || argv[1].numeric())
               ) {
                 direct = true;
-                ret.set(&real_descriptor, evaluate_numeric(id, argv[0].number(), c->arg == 2 ? argv[1].number() : 0.));
-              } else if (c->arg == unsigned(target->arguments)) {
+                ret.set(&real_descriptor, evaluate_numeric(id, argv[0].number(), call_args == 2 ? argv[1].number() : 0.));
+              } else if (call_args == unsigned(target->arguments)) {
                 if (target->direct_values) direct = target->direct_values(data, argv, result);
-                else if (target->direct && c->arg <= max_direct_args)
-                  direct = NativeCalls::unbox(target->direct, data, argv, c->arg, result);
+                else if (target->direct && call_args <= max_direct_args)
+                  direct = NativeCalls::unbox(target->direct, data, argv, call_args, result);
                 if (direct && c->command == CompiledScript::pc_call_and_push_result && !error) {
                   using K = Kind;
                   if (target->return_kind == K::real) ret.set(&real_descriptor, result);
@@ -2284,7 +2552,7 @@ slow:
               }
               if (!direct) {
                 if (target->literal) ret.set(&real_descriptor, static_cast<double>(target->number));
-                else ret = target->func(this, static_cast<int>(c->arg), argv);
+                else ret = target->func(this, static_cast<int>(call_args), argv);
               }
               if (timed) [[unlikely]] {
                 if (profile->end_binding) (*profile->end_binding)(&target->name, previous);
@@ -2296,12 +2564,12 @@ slow:
                 // Drop only owning arguments. The first argument becomes the result
                 // slot in place, including when a callback has relocated the stack.
                 bool const push = c->command == CompiledScript::pc_call_and_push_result;
-                if (c->arg) {
-                  auto* dst = current_stack->at + current_stack->length - c->arg;
-                  for (unsigned n = c->arg; n > unsigned(push); --n)
+                if (call_args) {
+                  auto* dst = current_stack->at + current_stack->length - call_args;
+                  for (unsigned n = call_args; n > unsigned(push); --n)
                     if (dst[n - 1].is_heap()) dst[n - 1] = ScriptValue{};
                   if (push) *dst = std::move(ret);
-                  current_stack->length -= c->arg - unsigned(push);
+                  current_stack->length -= call_args - unsigned(push);
                 } else if (push) current_stack->push_back(std::move(ret));
               }
               // A callback can replace threads[0] without setting stopped/finished.
@@ -2311,7 +2579,7 @@ slow:
                 goto switch_frame;
             } else {
               if constexpr (!observe) {
-                if (target->scalar_task && c->command == pc_call && c->arg == 1) {
+                if (target->scalar_task && c->command == pc_call && call_args == 1) {
                   auto const& op    = target->body[1];
                   auto*       outer = op.operand ? current->owner(op.operand) : first_using_environment;
                   if (outer && op.arg < outer->variables.length && current_stack->back().numeric()) {
@@ -2339,9 +2607,9 @@ slow:
               }
               e->take(
                 *current_stack,
-                c->arg,
+                call_args,
                 pc_assign,
-                target->kind == CompiledScript::bk_function && c->arg < target->body.size()
+                target->kind == CompiledScript::bk_function && call_args < target->body.size()
               );
               if constexpr (observe) entering_function = target->kind == CompiledScript::bk_function;
               goto switch_frame;

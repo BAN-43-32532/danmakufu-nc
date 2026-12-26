@@ -755,8 +755,8 @@ void Scanner::advance() {
       if (syntax.c_for_loop && word == "continue") next = tk_continue;
       if (syntax.wait_statement && word == "async") next = tk_async;
       if (syntax.wait_statement && word == "wait") next = tk_wait;
-      if (syntax.zlabel_keywords && word == "func") next = tk_function;
-      if (syntax.zlabel_keywords && word == "__funcptr") next = tk_funcptr;
+      if ((syntax.typed_declarations || syntax.zlabel_keywords) && word == "func") next = tk_function;
+      if ((syntax.typed_declarations || syntax.zlabel_keywords) && word == "__funcptr") next = tk_funcptr;
       if (next != tk_word) return;
       switch (word.size()) {
       case 2:
@@ -996,8 +996,10 @@ Parser::Parser(CompiledScript* e, Scanner* s, int funcc, NativeFunction const* f
   if (!cached) frame.front().reserve(funcc + builtins().size());
 
   for (auto const& op: builtins()) register_function(op, false, cached);
-  if (e->dialect_.semantics.typed_int64)
+  if (matches(e->dialect_.enabled, Dialect::ph3sx))
     for (auto const& op: typed_builtins()) register_function(op, false, cached);
+  if (matches(e->dialect_.enabled, Dialect::zlabel))
+    for (auto const& op: zlabel_builtins()) register_function(op, false, cached);
   for (int i = 0; i < funcc; ++i) register_function(funcv[i], true, cached);
   if (cached) return;
 
