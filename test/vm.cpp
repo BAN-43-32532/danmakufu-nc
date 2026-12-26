@@ -51,17 +51,17 @@ struct DxProbe {
     double fraction;
   };
 
-  [[= ScriptFn{"Add"}]] auto identity(int n) -> double { return n; }
+  [[= ScriptFn{}]] auto Add(int n) -> double { return n; }
 
-  [[= ScriptFn{"Add"}]] auto aggregate(Args args) -> double { return args.whole + args.fraction; }
+  [[= ScriptFn{}]] auto Add(Args args) -> double { return args.whole + args.fraction; }
 
-  [[= ScriptFn{"Many"}]] auto variadic(int base, std::span<ScriptValue const> rest) -> double {
+  [[= ScriptFn{.name = "Many"}]] auto variadic(int base, std::span<ScriptValue const> rest) -> double {
     return base + std::ranges::fold_left(rest, 0., [](double total, ScriptValue const& value) { return total + value.as_real(); });
   }
 
   auto scale(int whole, double fraction) -> double { return whole * fraction; }
 
-  [[= ScriptFn{"Join"}]] auto join(std::string_view left, std::string_view right) -> std::string {
+  [[= ScriptFn{.name = "Join"}]] auto join(std::string_view left, std::string_view right) -> std::string {
     return std::string{left} + std::string{right};
   }
 
@@ -73,14 +73,14 @@ struct DxProbe {
 constexpr auto sx_only = std::to_underlying(Dialect::ph3sx);
 struct Extension {
   auto Func_Old(int id) -> int { return id; }
-  [[= ScriptFn{"New", false, {}, sx_only}]]
+  [[= ScriptFn{.dialects = sx_only, .name = "New"}]]
   auto Func_New(std::string_view a, int n, std::string_view b) -> int {
     return static_cast<int>(a.size() + b.size()) + n;
   }
-  [[= ScriptFn{"Extra", false, {}, sx_only}]]
+  [[= ScriptFn{.dialects = sx_only, .name = "Extra"}]]
   auto extra(int n) -> int { return n; }
 };
-enum class ExtensionConstant { original = 1, added [[= ScriptConst{"ADDED", sx_only}]] = 42 };
+enum class ExtensionConstant { original = 1, added [[= ScriptConst{.dialects = sx_only, .name = "ADDED"}]] = 42 };
 constexpr auto make_extension = [](std::string_view name, auto n) { return dx_constant<n.value>(name); };
 constexpr auto classic_mask = Dialect::core | Dialect::ph3_woo;
 constexpr auto sx_mask = Dialect::core | Dialect::ph3sx;

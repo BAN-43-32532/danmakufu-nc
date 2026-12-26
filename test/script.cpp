@@ -217,28 +217,40 @@ consteval auto binding_index(Range const& range, std::string_view name) -> std::
   return range.size();
 }
 
-enum class ProbeConstant { first = 41, null_value[[= ScriptConst{"NULL"}]] = 0 };
+enum class ProbeConstant { first = 41, null_value[[= ScriptConst{.name = "NULL"}]] = 0 };
 
 struct ProbeHost {
   int base{10};
 
-  [[= ScriptFn{"Add", true}]] auto add(int a, double b) const -> double { return base + a + b; }
+  [[= ScriptFn{.name = "Add", .leaf = true}]] auto add(int a, double b) const -> double { return base + a + b; }
 
-  [[= ScriptFn{"", true}]] static auto test(ProbeHost& host, unsigned n) -> bool { return n == unsigned(host.base); }
+  [[= ScriptFn{.leaf = true}]] static auto test(ProbeHost& host, unsigned n) -> bool { return n == unsigned(host.base); }
 
   [[= ScriptFn{}]] static auto text(fixture::script_machine&, std::wstring s) -> std::wstring { return s; }
 
-  [[= ScriptFn{"Set", true}]] auto set(bool x) -> void { base = x ? 1 : 0; }
+  [[= ScriptFn{.name = "Set", .leaf = true}]] auto set(bool x) -> void { base = x ? 1 : 0; }
 
-  [[= ScriptFn{"Digits", true}]] static double digits(int a, int b, int c, int d, int e, int f, int g, int h, int i) {
+  [[= ScriptFn{.name = "Digits", .leaf = true}]] static double digits(int a, int b, int c, int d, int e, int f, int g, int h, int i) {
     return a * 100000000 + b * 10000000 + c * 1000000 + d * 100000 + e * 10000 + f * 1000 + g * 100 + h * 10 + i;
   }
 };
 
 struct OverloadProbe {
-  [[= ScriptFn{"Overload"}]] auto one(int value) const -> double { return value; }
-  [[= ScriptFn{"Overload"}]] auto two(int value, double extra) const -> double { return value + extra; }
+  [[= ScriptFn{}]] auto Overload(int value) const noexcept -> double { return value; }
+  [[= ScriptFn{}]] auto Overload(int value, double extra) const -> double { return value + extra; }
 };
+
+struct ScalarProbe {
+  [[= ScriptFn{.leaf = true, .fx = Effects{.allocates = true}}]]
+  auto Blend(ScriptValue const& left, ScriptValue const&, double) -> ScriptValue { return left; }
+
+  [[= ScriptScalarFn{}]]
+  auto Blend(double left, double right, double t) -> double { return left + (right - left) * t; }
+};
+
+constexpr auto scalar_bindings = collect_bindings<ScalarProbe, DxAdapter>();
+static_assert(scalar_bindings.size() == 1 && scalar_bindings[0].scalar_overload && scalar_bindings[0].arguments == 3);
+static_assert(scalar_bindings[0].name == "Blend" && scalar_bindings[0].effects.allocates);
 
 constexpr auto overload_bindings = collect_bindings<OverloadProbe, fixture::BindingAdapter>();
 static_assert(overload_bindings.size() == 2 && overload_bindings[0].arguments == 1 && overload_bindings[1].arguments == 2);
@@ -363,6 +375,11 @@ void standard_library() {
          })) {
       if (!label && name == "DigitToArray") continue;
       check(binding(name, n).leaf);
+    }
+    for (auto name: {"Interpolate_Linear", "Interpolate_Smooth", "Interpolate_Smoother",
+                     "Interpolate_Accelerate", "Interpolate_Decelerate", "Interpolate_X"}) {
+      auto e = binding(name, std::string_view{name} == "Interpolate_X" ? 4 : 3);
+      check(e.scalar_overload && e.direct && e.direct_values);
     }
     check(binding("StringFormat", 3, true).effects.allocates);
     check(binding("WriteLog", 1, true).effects.writes == Domain::state);
@@ -511,6 +528,14 @@ void standard_library() {
 }
 
 void reflected_bindings() {
+  ScalarProbe scalar;
+  std::array args_fast{2., 6., .5};
+  check(scalar_bindings[0].direct(&scalar, args_fast.data()) == 4.);
+  std::array inputs{ScriptValue(&real_descriptor, 2.), ScriptValue(&real_descriptor, 6.), ScriptValue(&real_descriptor, .5)};
+  double blended{};
+  check(scalar_bindings[0].direct_values(&scalar, inputs.data(), blended) && blended == 4.);
+  inputs[0] = ScriptValue::from_cell(Value::sequence(nullptr));
+  check(!scalar_bindings[0].direct_values(&scalar, inputs.data(), blended));
   constexpr auto constants = collect_constants<ProbeConstant, fixture::function, [](std::string_view name, auto n) {
     return fixture::function{name, fixture::constant<n.value>::func, 0};
   }>();
@@ -1930,9 +1955,9 @@ struct HostProbe: fixture::ScriptClientBase {
 };
 
 struct MaskProbe {
-  [[= ScriptFn{"Shared"}]] static int shared() { return 1; }
+  [[= ScriptFn{.name = "Shared"}]] static int shared() { return 1; }
 
-  [[= ScriptFn{"Extra", false, NumericBinding::none, std::to_underlying(Dialect::overlay)}]] static int extra() {
+  [[= ScriptFn{.dialects = std::to_underlying(Dialect::overlay), .name = "Extra"}]] static int extra() {
     return 2;
   }
 };

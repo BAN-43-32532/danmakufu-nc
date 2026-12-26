@@ -21,52 +21,52 @@ namespace {
 constexpr auto sx = std::to_underlying(script::Dialect::ph3sx);
 constexpr auto zl = std::to_underlying(script::Dialect::zlabel);
 
-enum class CoreConstant { null_value [[= script::ScriptConst{"NULL"}]] };
+enum class CoreConstant { null_value [[= script::ScriptConst{.name = "NULL"}]] };
 enum class StandardConstant {
-  inf [[= script::ScriptConst{"INF", sx}]],
-  nan [[= script::ScriptConst{"NAN", sx}]],
-  float_type_subnormal [[= script::ScriptConst{"FLOAT_TYPE_SUBNORMAL", sx}]],
-  float_type_normal [[= script::ScriptConst{"FLOAT_TYPE_NORMAL", sx}]],
-  float_type_zero [[= script::ScriptConst{"FLOAT_TYPE_ZERO", sx}]],
-  float_type_infinity [[= script::ScriptConst{"FLOAT_TYPE_INFINITY", sx}]],
-  float_type_nan [[= script::ScriptConst{"FLOAT_TYPE_NAN", sx}]],
-  var_int [[= script::ScriptConst{"VAR_INT", sx}]],
-  var_float [[= script::ScriptConst{"VAR_FLOAT", sx}]],
-  var_char [[= script::ScriptConst{"VAR_CHAR", sx}]],
-  var_bool [[= script::ScriptConst{"VAR_BOOL", sx}]],
-  var_array [[= script::ScriptConst{"VAR_ARRAY", sx}]],
-  var_string [[= script::ScriptConst{"VAR_STRING", sx}]],
-  lerp_linear [[= script::ScriptConst{"LERP_LINEAR", sx}]],
-  lerp_smooth [[= script::ScriptConst{"LERP_SMOOTH", sx}]],
-  lerp_smoother [[= script::ScriptConst{"LERP_SMOOTHER", sx}]],
-  lerp_accelerate [[= script::ScriptConst{"LERP_ACCELERATE", sx}]],
-  lerp_decelerate [[= script::ScriptConst{"LERP_DECELERATE", sx}]],
-  math_pi [[= script::ScriptConst{"M_PI", sx}]],
-  math_pi_2 [[= script::ScriptConst{"M_PI_2", sx}]],
-  math_pi_4 [[= script::ScriptConst{"M_PI_4", sx}]],
-  math_pi_x2 [[= script::ScriptConst{"M_PI_X2", sx}]],
-  math_pi_x4 [[= script::ScriptConst{"M_PI_X4", sx}]],
-  math_1_pi [[= script::ScriptConst{"M_1_PI", sx}]],
-  math_2_pi [[= script::ScriptConst{"M_2_PI", sx}]],
-  math_sqrtpi [[= script::ScriptConst{"M_SQRTPI", sx}]],
-  math_1_sqrtpi [[= script::ScriptConst{"M_1_SQRTPI", sx}]],
-  math_2_sqrtpi [[= script::ScriptConst{"M_2_SQRTPI", sx}]],
-  math_sqrt2 [[= script::ScriptConst{"M_SQRT2", sx}]],
-  math_sqrt2_2 [[= script::ScriptConst{"M_SQRT2_2", sx}]],
-  math_sqrt2_x2 [[= script::ScriptConst{"M_SQRT2_X2", sx}]],
-  math_e [[= script::ScriptConst{"M_E", sx}]],
-  math_log2e [[= script::ScriptConst{"M_LOG2E", sx}]],
-  math_log10e [[= script::ScriptConst{"M_LOG10E", sx}]],
-  math_ln2 [[= script::ScriptConst{"M_LN2", sx}]],
-  math_ln10 [[= script::ScriptConst{"M_LN10", sx}]],
-  math_phi [[= script::ScriptConst{"M_PHI", sx}]],
-  math_1_phi [[= script::ScriptConst{"M_1_PHI", sx}]],
-  status_invalid [[= script::ScriptConst{"STATUS_INVALID", sx}]],
-  status_loading [[= script::ScriptConst{"STATUS_LOADING", sx}]],
-  status_loaded [[= script::ScriptConst{"STATUS_LOADED", sx}]],
-  status_running [[= script::ScriptConst{"STATUS_RUNNING", sx}]],
-  status_paused [[= script::ScriptConst{"STATUS_PAUSED", sx}]],
-  status_closing [[= script::ScriptConst{"STATUS_CLOSING", sx}]],
+  INF [[= script::ScriptConst{.dialects = sx}]],
+  NAN [[= script::ScriptConst{.dialects = sx}]],
+  FLOAT_TYPE_SUBNORMAL [[= script::ScriptConst{.dialects = sx}]],
+  FLOAT_TYPE_NORMAL [[= script::ScriptConst{.dialects = sx}]],
+  FLOAT_TYPE_ZERO [[= script::ScriptConst{.dialects = sx}]],
+  FLOAT_TYPE_INFINITY [[= script::ScriptConst{.dialects = sx}]],
+  FLOAT_TYPE_NAN [[= script::ScriptConst{.dialects = sx}]],
+  VAR_INT [[= script::ScriptConst{.dialects = sx}]],
+  VAR_FLOAT [[= script::ScriptConst{.dialects = sx}]],
+  VAR_CHAR [[= script::ScriptConst{.dialects = sx}]],
+  VAR_BOOL [[= script::ScriptConst{.dialects = sx}]],
+  VAR_ARRAY [[= script::ScriptConst{.dialects = sx}]],
+  VAR_STRING [[= script::ScriptConst{.dialects = sx}]],
+  LERP_LINEAR [[= script::ScriptConst{.dialects = sx}]],
+  LERP_SMOOTH [[= script::ScriptConst{.dialects = sx}]],
+  LERP_SMOOTHER [[= script::ScriptConst{.dialects = sx}]],
+  LERP_ACCELERATE [[= script::ScriptConst{.dialects = sx}]],
+  LERP_DECELERATE [[= script::ScriptConst{.dialects = sx}]],
+  M_PI [[= script::ScriptConst{.dialects = sx}]],
+  M_PI_2 [[= script::ScriptConst{.dialects = sx}]],
+  M_PI_4 [[= script::ScriptConst{.dialects = sx}]],
+  M_PI_X2 [[= script::ScriptConst{.dialects = sx}]],
+  M_PI_X4 [[= script::ScriptConst{.dialects = sx}]],
+  M_1_PI [[= script::ScriptConst{.dialects = sx}]],
+  M_2_PI [[= script::ScriptConst{.dialects = sx}]],
+  M_SQRTPI [[= script::ScriptConst{.dialects = sx}]],
+  M_1_SQRTPI [[= script::ScriptConst{.dialects = sx}]],
+  M_2_SQRTPI [[= script::ScriptConst{.dialects = sx}]],
+  M_SQRT2 [[= script::ScriptConst{.dialects = sx}]],
+  M_SQRT2_2 [[= script::ScriptConst{.dialects = sx}]],
+  M_SQRT2_X2 [[= script::ScriptConst{.dialects = sx}]],
+  M_E [[= script::ScriptConst{.dialects = sx}]],
+  M_LOG2E [[= script::ScriptConst{.dialects = sx}]],
+  M_LOG10E [[= script::ScriptConst{.dialects = sx}]],
+  M_LN2 [[= script::ScriptConst{.dialects = sx}]],
+  M_LN10 [[= script::ScriptConst{.dialects = sx}]],
+  M_PHI [[= script::ScriptConst{.dialects = sx}]],
+  M_1_PHI [[= script::ScriptConst{.dialects = sx}]],
+  STATUS_INVALID [[= script::ScriptConst{.dialects = sx}]],
+  STATUS_LOADING [[= script::ScriptConst{.dialects = sx}]],
+  STATUS_LOADED [[= script::ScriptConst{.dialects = sx}]],
+  STATUS_RUNNING [[= script::ScriptConst{.dialects = sx}]],
+  STATUS_PAUSED [[= script::ScriptConst{.dialects = sx}]],
+  STATUS_CLOSING [[= script::ScriptConst{.dialects = sx}]],
 };
 
 template<int I>
@@ -74,50 +74,50 @@ value constant_value(script_machine* vm, int, value const*) {
   using namespace std::numbers;
   [[maybe_unused]] constexpr double sqrtp = 1.772453850905516;
   constexpr auto key = static_cast<StandardConstant>(I);
-  if constexpr (key == StandardConstant::inf) return {vm->get_engine()->get_real_type(), std::numeric_limits<double>::infinity()};
-  if constexpr (key == StandardConstant::nan) return {vm->get_engine()->get_real_type(), std::numeric_limits<double>::quiet_NaN()};
-  if constexpr (key == StandardConstant::float_type_subnormal) return value::integer(std::fpclassify(std::numeric_limits<double>::denorm_min()));
-  if constexpr (key == StandardConstant::float_type_normal) return value::integer(std::fpclassify(1.));
-  if constexpr (key == StandardConstant::float_type_zero) return value::integer(std::fpclassify(0.));
-  if constexpr (key == StandardConstant::float_type_infinity) return value::integer(std::fpclassify(std::numeric_limits<double>::infinity()));
-  if constexpr (key == StandardConstant::float_type_nan) return value::integer(std::fpclassify(std::numeric_limits<double>::quiet_NaN()));
-  if constexpr (key == StandardConstant::var_int) return value::integer(1);
-  if constexpr (key == StandardConstant::var_float) return value::integer(2);
-  if constexpr (key == StandardConstant::var_char) return value::integer(4);
-  if constexpr (key == StandardConstant::var_bool) return value::integer(8);
-  if constexpr (key == StandardConstant::var_array) return value::integer(16);
-  if constexpr (key == StandardConstant::var_string) return value::integer(64);
-  if constexpr (key == StandardConstant::lerp_linear) return value::integer(0);
-  if constexpr (key == StandardConstant::lerp_smooth) return value::integer(1);
-  if constexpr (key == StandardConstant::lerp_smoother) return value::integer(2);
-  if constexpr (key == StandardConstant::lerp_accelerate) return value::integer(3);
-  if constexpr (key == StandardConstant::lerp_decelerate) return value::integer(4);
-  if constexpr (key == StandardConstant::math_pi) return {vm->get_engine()->get_real_type(), pi};
-  if constexpr (key == StandardConstant::math_pi_2) return {vm->get_engine()->get_real_type(), pi / 2};
-  if constexpr (key == StandardConstant::math_pi_4) return {vm->get_engine()->get_real_type(), pi / 4};
-  if constexpr (key == StandardConstant::math_pi_x2) return {vm->get_engine()->get_real_type(), 2 * pi};
-  if constexpr (key == StandardConstant::math_pi_x4) return {vm->get_engine()->get_real_type(), 4 * pi};
-  if constexpr (key == StandardConstant::math_1_pi) return {vm->get_engine()->get_real_type(), 1 / pi};
-  if constexpr (key == StandardConstant::math_2_pi) return {vm->get_engine()->get_real_type(), 2 / pi};
-  if constexpr (key == StandardConstant::math_sqrtpi) return {vm->get_engine()->get_real_type(), sqrtp};
-  if constexpr (key == StandardConstant::math_1_sqrtpi) return {vm->get_engine()->get_real_type(), 1 / sqrtp};
-  if constexpr (key == StandardConstant::math_2_sqrtpi) return {vm->get_engine()->get_real_type(), 2 / sqrtp};
-  if constexpr (key == StandardConstant::math_sqrt2) return {vm->get_engine()->get_real_type(), sqrt2};
-  if constexpr (key == StandardConstant::math_sqrt2_2) return {vm->get_engine()->get_real_type(), sqrt2 / 2};
-  if constexpr (key == StandardConstant::math_sqrt2_x2) return {vm->get_engine()->get_real_type(), 2 * sqrt2};
-  if constexpr (key == StandardConstant::math_e) return {vm->get_engine()->get_real_type(), e};
-  if constexpr (key == StandardConstant::math_log2e) return {vm->get_engine()->get_real_type(), log2e};
-  if constexpr (key == StandardConstant::math_log10e) return {vm->get_engine()->get_real_type(), log10e};
-  if constexpr (key == StandardConstant::math_ln2) return {vm->get_engine()->get_real_type(), ln2};
-  if constexpr (key == StandardConstant::math_ln10) return {vm->get_engine()->get_real_type(), ln10};
-  if constexpr (key == StandardConstant::math_phi) return {vm->get_engine()->get_real_type(), phi};
-  if constexpr (key == StandardConstant::math_1_phi) return {vm->get_engine()->get_real_type(), 1 / phi};
-  if constexpr (key == StandardConstant::status_invalid) return value::integer(0);
-  if constexpr (key == StandardConstant::status_loading) return value::integer(1);
-  if constexpr (key == StandardConstant::status_loaded) return value::integer(2);
-  if constexpr (key == StandardConstant::status_running) return value::integer(3);
-  if constexpr (key == StandardConstant::status_paused) return value::integer(4);
-  if constexpr (key == StandardConstant::status_closing) return value::integer(5);
+  if constexpr (key == StandardConstant::INF) return {vm->get_engine()->get_real_type(), std::numeric_limits<double>::infinity()};
+  if constexpr (key == StandardConstant::NAN) return {vm->get_engine()->get_real_type(), std::numeric_limits<double>::quiet_NaN()};
+  if constexpr (key == StandardConstant::FLOAT_TYPE_SUBNORMAL) return value::integer(std::fpclassify(std::numeric_limits<double>::denorm_min()));
+  if constexpr (key == StandardConstant::FLOAT_TYPE_NORMAL) return value::integer(std::fpclassify(1.));
+  if constexpr (key == StandardConstant::FLOAT_TYPE_ZERO) return value::integer(std::fpclassify(0.));
+  if constexpr (key == StandardConstant::FLOAT_TYPE_INFINITY) return value::integer(std::fpclassify(std::numeric_limits<double>::infinity()));
+  if constexpr (key == StandardConstant::FLOAT_TYPE_NAN) return value::integer(std::fpclassify(std::numeric_limits<double>::quiet_NaN()));
+  if constexpr (key == StandardConstant::VAR_INT) return value::integer(1);
+  if constexpr (key == StandardConstant::VAR_FLOAT) return value::integer(2);
+  if constexpr (key == StandardConstant::VAR_CHAR) return value::integer(4);
+  if constexpr (key == StandardConstant::VAR_BOOL) return value::integer(8);
+  if constexpr (key == StandardConstant::VAR_ARRAY) return value::integer(16);
+  if constexpr (key == StandardConstant::VAR_STRING) return value::integer(64);
+  if constexpr (key == StandardConstant::LERP_LINEAR) return value::integer(0);
+  if constexpr (key == StandardConstant::LERP_SMOOTH) return value::integer(1);
+  if constexpr (key == StandardConstant::LERP_SMOOTHER) return value::integer(2);
+  if constexpr (key == StandardConstant::LERP_ACCELERATE) return value::integer(3);
+  if constexpr (key == StandardConstant::LERP_DECELERATE) return value::integer(4);
+  if constexpr (key == StandardConstant::M_PI) return {vm->get_engine()->get_real_type(), pi};
+  if constexpr (key == StandardConstant::M_PI_2) return {vm->get_engine()->get_real_type(), pi / 2};
+  if constexpr (key == StandardConstant::M_PI_4) return {vm->get_engine()->get_real_type(), pi / 4};
+  if constexpr (key == StandardConstant::M_PI_X2) return {vm->get_engine()->get_real_type(), 2 * pi};
+  if constexpr (key == StandardConstant::M_PI_X4) return {vm->get_engine()->get_real_type(), 4 * pi};
+  if constexpr (key == StandardConstant::M_1_PI) return {vm->get_engine()->get_real_type(), 1 / pi};
+  if constexpr (key == StandardConstant::M_2_PI) return {vm->get_engine()->get_real_type(), 2 / pi};
+  if constexpr (key == StandardConstant::M_SQRTPI) return {vm->get_engine()->get_real_type(), sqrtp};
+  if constexpr (key == StandardConstant::M_1_SQRTPI) return {vm->get_engine()->get_real_type(), 1 / sqrtp};
+  if constexpr (key == StandardConstant::M_2_SQRTPI) return {vm->get_engine()->get_real_type(), 2 / sqrtp};
+  if constexpr (key == StandardConstant::M_SQRT2) return {vm->get_engine()->get_real_type(), sqrt2};
+  if constexpr (key == StandardConstant::M_SQRT2_2) return {vm->get_engine()->get_real_type(), sqrt2 / 2};
+  if constexpr (key == StandardConstant::M_SQRT2_X2) return {vm->get_engine()->get_real_type(), 2 * sqrt2};
+  if constexpr (key == StandardConstant::M_E) return {vm->get_engine()->get_real_type(), e};
+  if constexpr (key == StandardConstant::M_LOG2E) return {vm->get_engine()->get_real_type(), log2e};
+  if constexpr (key == StandardConstant::M_LOG10E) return {vm->get_engine()->get_real_type(), log10e};
+  if constexpr (key == StandardConstant::M_LN2) return {vm->get_engine()->get_real_type(), ln2};
+  if constexpr (key == StandardConstant::M_LN10) return {vm->get_engine()->get_real_type(), ln10};
+  if constexpr (key == StandardConstant::M_PHI) return {vm->get_engine()->get_real_type(), phi};
+  if constexpr (key == StandardConstant::M_1_PHI) return {vm->get_engine()->get_real_type(), 1 / phi};
+  if constexpr (key == StandardConstant::STATUS_INVALID) return value::integer(0);
+  if constexpr (key == StandardConstant::STATUS_LOADING) return value::integer(1);
+  if constexpr (key == StandardConstant::STATUS_LOADED) return value::integer(2);
+  if constexpr (key == StandardConstant::STATUS_RUNNING) return value::integer(3);
+  if constexpr (key == StandardConstant::STATUS_PAUSED) return value::integer(4);
+  if constexpr (key == StandardConstant::STATUS_CLOSING) return value::integer(5);
 }
 
 constexpr auto common_function = script::collect_bindings<ScriptClientBase, script::DxAdapter>(
@@ -1487,229 +1487,229 @@ struct ScriptApi {
                                               engine->get_string_type(), result);
   }
 
-  [[= script::ScriptFn{"Float_GetSign", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto Float_GetSign(double x) -> double { return std::signbit(x) ? -1. : 1.; }
 
-  [[= script::ScriptFn{"Float_CopySign", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto Float_CopySign(double x, double y) -> double { return std::copysign(x, y); }
 
-  [[= script::ScriptFn{"clamp", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto clamp(double x, double y, double z) -> double { return std::min(std::max(x, y), z); }
 
-  [[= script::ScriptFn{"logn", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto logn(double x, double y) -> double { return std::log(x) / std::log(y); }
 
-  [[= script::ScriptFn{"nroot", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto nroot(double x, double y) -> double { return y == 0 ? 1. : std::pow(x, 1. / y); }
 
-  [[= script::ScriptFn{"gamma", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto gamma(double x) -> double { return std::tgamma(x); }
 
-  [[= script::ScriptFn{"ToDegrees", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto ToDegrees(double x) -> double { return x / rad; }
 
-  [[= script::ScriptFn{"ToRadians", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto ToRadians(double x) -> double { return x * rad; }
 
-  [[= script::ScriptFn{"triangular", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto triangular(double x) -> double { return x * (x + 1.) / 2.; }
 
-  [[= script::ScriptFn{"tetrahedral", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto tetrahedral(double x) -> double { return x * (x + 1.) * (x + 2.) / 6.; }
 
-  [[= script::ScriptFn{"hypot", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto hypot(double x, double y) -> double { return std::hypot(x, y); }
 
-  [[= script::ScriptFn{"cas", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto cas(double x) -> double { return std::cos(x * rad) + std::sin(x * rad); }
 
-  [[= script::ScriptFn{"rcas", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto rcas(double x) -> double { return std::cos(x) + std::sin(x); }
 
-  [[= script::ScriptFn{"ratan2", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto ratan2(double x, double y) -> double { return std::atan2(x, y); }
 
-  [[= script::ScriptFn{"sqrt", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto sqrt(double x) -> double { return std::sqrt(x); }
 
-  [[= script::ScriptFn{"cbrt", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto cbrt(double x) -> double { return std::cbrt(x); }
 
-  [[= script::ScriptFn{"log2", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto log2(double x) -> double { return std::log2(x); }
 
-  [[= script::ScriptFn{"exp", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto exp(double x) -> double { return std::exp(x); }
 
-  [[= script::ScriptFn{"erf", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto erf(double x) -> double { return std::erf(x); }
 
-  [[= script::ScriptFn{"sinh", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto sinh(double x) -> double { return std::sinh(x); }
 
-  [[= script::ScriptFn{"cosh", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto cosh(double x) -> double { return std::cosh(x); }
 
-  [[= script::ScriptFn{"tanh", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto tanh(double x) -> double { return std::tanh(x); }
 
-  [[= script::ScriptFn{"asinh", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto asinh(double x) -> double { return std::asinh(x); }
 
-  [[= script::ScriptFn{"acosh", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto acosh(double x) -> double { return std::acosh(x); }
 
-  [[= script::ScriptFn{"atanh", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto atanh(double x) -> double { return std::atanh(x); }
 
-  [[= script::ScriptFn{"rcos", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto rcos(double x) -> double { return std::cos(x); }
 
-  [[= script::ScriptFn{"racos", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto racos(double x) -> double { return std::acos(x); }
 
-  [[= script::ScriptFn{"sec", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto sec(double x) -> double { return 1. / std::cos(x * rad); }
 
-  [[= script::ScriptFn{"asec", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto asec(double x) -> double { return std::acos(1. / x) / rad; }
 
-  [[= script::ScriptFn{"rsec", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto rsec(double x) -> double { return 1. / std::cos(x); }
 
-  [[= script::ScriptFn{"rasec", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto rasec(double x) -> double { return std::acos(1. / x); }
 
-  [[= script::ScriptFn{"sech", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto sech(double x) -> double { return 1. / std::cosh(x); }
 
-  [[= script::ScriptFn{"asech", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto asech(double x) -> double { return std::acosh(1. / x); }
 
-  [[= script::ScriptFn{"rsin", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto rsin(double x) -> double { return std::sin(x); }
 
-  [[= script::ScriptFn{"rasin", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto rasin(double x) -> double { return std::asin(x); }
 
-  [[= script::ScriptFn{"csc", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto csc(double x) -> double { return 1. / std::sin(x * rad); }
 
-  [[= script::ScriptFn{"acsc", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto acsc(double x) -> double { return std::asin(1. / x) / rad; }
 
-  [[= script::ScriptFn{"rcsc", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto rcsc(double x) -> double { return 1. / std::sin(x); }
 
-  [[= script::ScriptFn{"racsc", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto racsc(double x) -> double { return std::asin(1. / x); }
 
-  [[= script::ScriptFn{"csch", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto csch(double x) -> double { return 1. / std::sinh(x); }
 
-  [[= script::ScriptFn{"acsch", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto acsch(double x) -> double { return std::asinh(1. / x); }
 
-  [[= script::ScriptFn{"rtan", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto rtan(double x) -> double { return std::tan(x); }
 
-  [[= script::ScriptFn{"ratan", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto ratan(double x) -> double { return std::atan(x); }
 
-  [[= script::ScriptFn{"cot", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto cot(double x) -> double { return 1. / std::tan(x * rad); }
 
-  [[= script::ScriptFn{"acot", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto acot(double x) -> double { return std::atan(1. / x) / rad; }
 
-  [[= script::ScriptFn{"rcot", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto rcot(double x) -> double { return 1. / std::tan(x); }
 
-  [[= script::ScriptFn{"racot", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto racot(double x) -> double { return std::atan(1. / x); }
 
-  [[= script::ScriptFn{"coth", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto coth(double x) -> double { return 1. / std::tanh(x); }
 
-  [[= script::ScriptFn{"acoth", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto acoth(double x) -> double { return std::atanh(1. / x); }
 
-  [[= script::ScriptFn{"Kinematic_U_VAD", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto Kinematic_U_VAD(double x, double y, double z) -> double { return std::sqrt(x * x - 2 * y * z); }
 
-  [[= script::ScriptFn{"Kinematic_U_VAT", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto Kinematic_U_VAT(double x, double y, double z) -> double { return x - y * z; }
 
-  [[= script::ScriptFn{"Kinematic_U_VDT", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto Kinematic_U_VDT(double x, double y, double z) -> double { return 2 * y / z - x; }
 
-  [[= script::ScriptFn{"Kinematic_U_ADT", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto Kinematic_U_ADT(double x, double y, double z) -> double { return y / z - x * z / 2; }
 
-  [[= script::ScriptFn{"Kinematic_V_UAD", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto Kinematic_V_UAD(double x, double y, double z) -> double { return std::sqrt(x * x + 2 * y * z); }
 
-  [[= script::ScriptFn{"Kinematic_V_UAT", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto Kinematic_V_UAT(double x, double y, double z) -> double { return x + y * z; }
 
-  [[= script::ScriptFn{"Kinematic_V_UDT", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto Kinematic_V_UDT(double x, double y, double z) -> double { return 2 * y / z - x; }
 
-  [[= script::ScriptFn{"Kinematic_V_ADT", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto Kinematic_V_ADT(double x, double y, double z) -> double { return y / z + x * z / 2; }
 
-  [[= script::ScriptFn{"Kinematic_A_UVD", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto Kinematic_A_UVD(double x, double y, double z) -> double { return (y * y - x * x) / (2 * z); }
 
-  [[= script::ScriptFn{"Kinematic_A_UVT", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto Kinematic_A_UVT(double x, double y, double z) -> double { return (y - x) / z; }
 
-  [[= script::ScriptFn{"Kinematic_A_UDT", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto Kinematic_A_UDT(double x, double y, double z) -> double { return 2 * (y - x * z) / (z * z); }
 
-  [[= script::ScriptFn{"Kinematic_A_VDT", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto Kinematic_A_VDT(double x, double y, double z) -> double { return 2 * (x * z - y) / (z * z); }
 
-  [[= script::ScriptFn{"Kinematic_D_UVA", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto Kinematic_D_UVA(double x, double y, double z) -> double { return (y * y - x * x) / (2 * z); }
 
-  [[= script::ScriptFn{"Kinematic_D_UVT", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto Kinematic_D_UVT(double x, double y, double z) -> double { return z / 2 * (x + y); }
 
-  [[= script::ScriptFn{"Kinematic_D_UAT", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto Kinematic_D_UAT(double x, double y, double z) -> double { return x * z + y * z * z / 2; }
 
-  [[= script::ScriptFn{"Kinematic_D_VAT", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto Kinematic_D_VAT(double x, double y, double z) -> double { return x * z - y * z * z / 2; }
 
-  [[= script::ScriptFn{"Kinematic_T_UVA", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto Kinematic_T_UVA(double x, double y, double z) -> double { return (y - x) / z; }
 
-  [[= script::ScriptFn{"Kinematic_T_UVD", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto Kinematic_T_UVD(double x, double y, double z) -> double { return 2 * z / (x + y); }
 
-  [[= script::ScriptFn{"Kinematic_T_UAD", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto Kinematic_T_UAD(double x, double y, double z) -> double { return (-x + std::sqrt(x * x + 2 * y * z)) / y; }
 
-  [[= script::ScriptFn{"Kinematic_T_VAD", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto Kinematic_T_VAD(double x, double y, double z) -> double { return (x - std::sqrt(x * x - 2 * y * z)) / y; }
 
-  [[= script::ScriptFn{"distance", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto distance(double x, double y, double z, double w) -> double { return std::hypot(z - x, w - y); }
 
-  [[= script::ScriptFn{"distancesq", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto distancesq(double x, double y, double z, double w) -> double { return (z - x) * (z - x) + (w - y) * (w - y); }
 
-  [[= script::ScriptFn{"Float_IsNan", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto Float_IsNan(double x) -> bool { return std::isnan(x); }
 
-  [[= script::ScriptFn{"Float_IsInf", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto Float_IsInf(double x) -> bool { return std::isinf(x); }
 
-  [[= script::ScriptFn{"Float_Classify", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto Float_Classify(double x) -> int { return std::fpclassify(x); }
 
-  [[= script::ScriptFn{"nsimplex", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto nsimplex(script_machine& vm, double x, std::int64_t size) -> double {
     size = std::max<std::int64_t>(0, size);
     if (size > bound) {
@@ -1721,85 +1721,85 @@ struct ScriptApi {
     return product / std::tgamma(static_cast<double>(size) + 1);
   }
 
-  [[= script::ScriptFn{"NormalizeAngle", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto NormalizeAngle(double x) -> double { return normalized(x, 360.); }
 
-  [[= script::ScriptFn{"ReflectAngle", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto ReflectAngle(double x, double y) -> double { return normalized(2 * y - x, 360.); }
 
-  [[= script::ScriptFn{"AngularDistance", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto AngularDistance(double x, double y) -> double { return delta_angle(x, y, 360.); }
 
-  [[= script::ScriptFn{"dottheta", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto dottheta(double x, double y, double z, double w) -> double { return std::atan2(w - y, z - x) / rad; }
 
-  [[= script::ScriptFn{"sincos", true, {}, sx, alloc}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = alloc}]]
   auto sincos(script_machine& vm, double x) -> value {
     auto d = x * rad;
     return pair(vm, std::sin(d), std::cos(d));
   }
 
-  [[= script::ScriptFn{"cossin", true, {}, zl, alloc}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = alloc}]]
   auto cossin(script_machine& vm, double x) -> value {
     auto d = x * rad;
     return pair(vm, std::cos(d), std::sin(d));
   }
 
-  [[= script::ScriptFn{"PolarToCartesian", true, {}, zl, alloc}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = alloc}]]
   auto PolarToCartesian(script_machine& vm, double x, double y) -> value {
     auto d = y * rad;
     return pair(vm, x * std::cos(d), x * std::sin(d));
   }
 
-  [[= script::ScriptFn{"CartesianToPolar", true, {}, zl, alloc}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = alloc}]]
   auto CartesianToPolar(script_machine& vm, double x, double y) -> value { return pair(vm, std::hypot(x, y), std::atan2(y, x) / rad); }
 
-  [[= script::ScriptFn{"NormalizeAngleR", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto NormalizeAngleR(double x) -> double { return normalized(x, tau); }
 
-  [[= script::ScriptFn{"ReflectAngleR", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto ReflectAngleR(double x, double y) -> double { return normalized(2 * y - x, tau); }
 
-  [[= script::ScriptFn{"AngularDistanceR", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto AngularDistanceR(double x, double y) -> double { return delta_angle(x, y, tau); }
 
-  [[= script::ScriptFn{"rdottheta", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto rdottheta(double x, double y, double z, double w) -> double { return std::atan2(w - y, z - x) / 1.; }
 
-  [[= script::ScriptFn{"rsincos", true, {}, sx, alloc}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = alloc}]]
   auto rsincos(script_machine& vm, double x) -> value {
     auto d = x * 1.;
     return pair(vm, std::sin(d), std::cos(d));
   }
 
-  [[= script::ScriptFn{"rcossin", true, {}, zl, alloc}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = alloc}]]
   auto rcossin(script_machine& vm, double x) -> value {
     auto d = x * 1.;
     return pair(vm, std::cos(d), std::sin(d));
   }
 
-  [[= script::ScriptFn{"PolarToCartesianR", true, {}, zl, alloc}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = alloc}]]
   auto PolarToCartesianR(script_machine& vm, double x, double y) -> value {
     auto d = y * 1.;
     return pair(vm, x * std::cos(d), x * std::sin(d));
   }
 
-  [[= script::ScriptFn{"CartesianToPolarR", true, {}, zl, alloc}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = alloc}]]
   auto CartesianToPolarR(script_machine& vm, double x, double y) -> value { return pair(vm, std::hypot(x, y), std::atan2(y, x) / 1.); }
 
-  [[= script::ScriptFn{"Rotate2D", true, {}, sx, alloc}]]
-  auto Rotate2DOrigin(script_machine& vm, double x, double y, double z) -> value { return Rotate2D(vm, x, y, z, 0., 0.); }
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = alloc}]]
+  auto Rotate2D(script_machine& vm, double x, double y, double z) -> value { return Rotate2D(vm, x, y, z, 0., 0.); }
 
-  [[= script::ScriptFn{"Rotate2D", true, {}, sx, alloc}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = alloc}]]
   auto Rotate2D(script_machine& vm, double x, double y, double z, double w, double oy) -> value {
     double c = std::cos(z * rad), s = std::sin(z * rad);
     return pair(vm, w + (x - w) * c - (y - oy) * s, oy + (x - w) * s + (y - oy) * c);
   }
 
-  [[= script::ScriptFn{"Rotate3D", true, {}, sx, alloc}]]
-  auto Rotate3DOrigin(script_machine& vm, double x, double y, double z, double w, double u, double v) -> value { return Rotate3D(vm, x, y, z, w, u, v, 0., 0., 0.); }
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = alloc}]]
+  auto Rotate3D(script_machine& vm, double x, double y, double z, double w, double u, double v) -> value { return Rotate3D(vm, x, y, z, w, u, v, 0., 0., 0.); }
 
-  [[= script::ScriptFn{"Rotate3D", true, {}, sx, alloc}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = alloc}]]
   auto Rotate3D(script_machine& vm, double x, double y, double z, double w, double u, double v, double ox, double oy, double oz) -> value {
     double cx = std::cos(-w * rad), ax = std::sin(-w * rad);
     double cy = std::cos(-u * rad), ay = std::sin(-u * rad);
@@ -1814,23 +1814,23 @@ struct ScriptApi {
       real(oz + x * (ay * cz + ax * cy * az) + y * (ay * az - ax * cy * cz) + z * cx * cy)});
   }
 
-  [[= script::ScriptFn{"Interpolate_Modulate", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto Interpolate_Modulate(double x, double y, double z, double w) -> double { return x + (w + std::sin(tau * w) * z / tau) * (y - x); }
 
-  [[= script::ScriptFn{"Interpolate_Overshoot", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto Interpolate_Overshoot(double x, double y, double z, double w) -> double { return x + (w + std::sin(pi * w) * z / pi) * (y - x); }
 
-  [[= script::ScriptFn{"Interpolate_QuadraticBezier", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto Interpolate_QuadraticBezier(double x, double y, double z, double w) -> double { return x * (1 - w) * (1 - w) + w * (y * w + 2 * z * (1 - w)); }
 
-  [[= script::ScriptFn{"Interpolate_CubicBezier", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto Interpolate_CubicBezier(double x, double y, double z, double w, double t) -> double {
     // Both upstream branches square the first control here.
     auto u = 1 - t;
     return x * u * u * u + t * (y * t * t + z * z * w * 3 * u * u);
   }
 
-  [[= script::ScriptFn{"Interpolate_Hermite", true, {}, sx, alloc}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = alloc}]]
   auto Interpolate_Hermite(script_machine& vm, double x, double y, double z, double w, double l1, double d1, double l2, double d2, double t) -> value {
     auto u = t - 1;
     double p = (1 + 2 * t) * u * u, q = t * t * (3 - 2 * t);
@@ -1840,17 +1840,17 @@ struct ScriptApi {
                 y * p + w * q + std::sin(b) * m + std::sin(e) * n);
   }
 
-  [[= script::ScriptFn{"Interpolate_X_Angle", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto Interpolate_X_Angle(double x, double y, double z, std::int64_t mode) -> double {
     return normalized(x + delta_angle(x, y, 360.) * ease(z, mode), 360.);
   }
 
-  [[= script::ScriptFn{"Interpolate_X_AngleR", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto Interpolate_X_AngleR(double x, double y, double z, std::int64_t mode) -> double {
     return normalized(x + delta_angle(x, y, tau) * ease(z, mode), tau);
   }
 
-  [[= script::ScriptFn{"Interpolate_X_PackedInt", true, {}, sx, pure}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto Interpolate_X_PackedInt(std::int64_t x, std::int64_t y, double z, std::int64_t mode) -> std::int64_t {
     auto f = ease(z, mode);
     std::uint64_t result{};
@@ -1861,37 +1861,43 @@ struct ScriptApi {
     return std::bit_cast<std::int64_t>(result);
   }
 
-  [[= script::ScriptFn{"Interpolate_Linear", true, {}, sx, alloc}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = alloc}]]
   auto Interpolate_Linear(script_machine& vm, value const& x, value const& y, double t) -> value { return blend(vm, x, y, ease(t, 0)); }
 
-  auto scalar_Linear(double x, double y, double t) -> double { return x + (y - x) * ease(t, 0); }
+  [[= script::ScriptScalarFn{}]]
+  auto Interpolate_Linear(double x, double y, double t) -> double { return x + (y - x) * ease(t, 0); }
 
-  [[= script::ScriptFn{"Interpolate_Smooth", true, {}, sx, alloc}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = alloc}]]
   auto Interpolate_Smooth(script_machine& vm, value const& x, value const& y, double t) -> value { return blend(vm, x, y, ease(t, 1)); }
 
-  auto scalar_Smooth(double x, double y, double t) -> double { return x + (y - x) * ease(t, 1); }
+  [[= script::ScriptScalarFn{}]]
+  auto Interpolate_Smooth(double x, double y, double t) -> double { return x + (y - x) * ease(t, 1); }
 
-  [[= script::ScriptFn{"Interpolate_Smoother", true, {}, sx, alloc}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = alloc}]]
   auto Interpolate_Smoother(script_machine& vm, value const& x, value const& y, double t) -> value { return blend(vm, x, y, ease(t, 2)); }
 
-  auto scalar_Smoother(double x, double y, double t) -> double { return x + (y - x) * ease(t, 2); }
+  [[= script::ScriptScalarFn{}]]
+  auto Interpolate_Smoother(double x, double y, double t) -> double { return x + (y - x) * ease(t, 2); }
 
-  [[= script::ScriptFn{"Interpolate_Accelerate", true, {}, sx, alloc}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = alloc}]]
   auto Interpolate_Accelerate(script_machine& vm, value const& x, value const& y, double t) -> value { return blend(vm, x, y, ease(t, 3)); }
 
-  auto scalar_Accelerate(double x, double y, double t) -> double { return x + (y - x) * ease(t, 3); }
+  [[= script::ScriptScalarFn{}]]
+  auto Interpolate_Accelerate(double x, double y, double t) -> double { return x + (y - x) * ease(t, 3); }
 
-  [[= script::ScriptFn{"Interpolate_Decelerate", true, {}, sx, alloc}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = alloc}]]
   auto Interpolate_Decelerate(script_machine& vm, value const& x, value const& y, double t) -> value { return blend(vm, x, y, ease(t, 4)); }
 
-  auto scalar_Decelerate(double x, double y, double t) -> double { return x + (y - x) * ease(t, 4); }
+  [[= script::ScriptScalarFn{}]]
+  auto Interpolate_Decelerate(double x, double y, double t) -> double { return x + (y - x) * ease(t, 4); }
 
-  [[= script::ScriptFn{"Interpolate_X", true, {}, sx, alloc}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = alloc}]]
   auto Interpolate_X(script_machine& vm, value const& x, value const& y, double t, std::int64_t mode) -> value { return blend(vm, x, y, ease(t, mode)); }
 
-  auto scalar_X(double x, double y, double t, std::int64_t mode) -> double { return x + (y - x) * ease(t, mode); }
+  [[= script::ScriptScalarFn{}]]
+  auto Interpolate_X(double x, double y, double t, std::int64_t mode) -> double { return x + (y - x) * ease(t, mode); }
 
-  [[= script::ScriptFn{"Interpolate_X_Array", true, {}, sx, alloc}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = alloc}]]
   auto Interpolate_X_Array(script_machine& vm, value const& input, double y, std::int64_t mode) -> value {
     if (!input.owns_array() || !input.length_as_array() || !std::isfinite(y)) return bad(vm);
     auto n = input.length_as_array();
@@ -1900,7 +1906,7 @@ struct ScriptApi {
     return blend(vm, input.index_as_array(i), input.index_as_array((i + 1) % n), ease(pos - i, mode));
   }
 
-  [[= script::ScriptFn{"GetPoints_Line", true, {}, zl, alloc}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = alloc}]]
   auto GetPoints_Line(script_machine& vm, double x, double y, double z, double w, std::int64_t n) -> value {
     std::vector<value> points;
     n = std::max<std::int64_t>(0, n);
@@ -1912,7 +1918,7 @@ struct ScriptApi {
     return list(vm, vm.get_engine()->get_array_type(vm.get_engine()->get_real_type()), points);
   }
 
-  [[= script::ScriptFn{"GetPoints_RegularPolygon", true, {}, zl, alloc}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = alloc}]]
   auto GetPoints_RegularPolygon(script_machine& vm, double x, double y, std::int64_t n, std::int64_t skip, std::int64_t mid, double radius, double angle) -> value {
     std::vector<value> points;
     n = std::max<std::int64_t>(0, n);
@@ -1937,80 +1943,80 @@ struct ScriptApi {
     return list(vm, vm.get_engine()->get_array_type(vm.get_engine()->get_real_type()), points);
   }
 
-  [[= script::ScriptFn{"GetPoints_Circle", true, {}, zl, alloc}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = alloc}]]
   auto GetPoints_Circle(script_machine& vm, double x, double y, std::int64_t n, double w, double start) -> value { return ellipse(vm, x, y, n, w, w, start, 0., false); }
 
-  [[= script::ScriptFn{"GetPoints_Ellipse", true, {}, zl, alloc}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = alloc}]]
   auto GetPoints_Ellipse(script_machine& vm, double x, double y, std::int64_t n, double w, double ry, double start, double tilt) -> value { return ellipse(vm, x, y, n, w, ry, start, tilt, false); }
 
-  [[= script::ScriptFn{"GetPoints_EquidistantEllipse", true, {}, zl, alloc}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = alloc}]]
   auto GetPoints_EquidistantEllipse(script_machine& vm, double x, double y, std::int64_t n, double w, double ry, double start, double tilt) -> value { return ellipse(vm, x, y, n, w, ry, start, tilt, true); }
 
-  [[= script::ScriptFn{"count_rand", true, {}, sx, state}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = state}]]
   auto count_rand() -> std::int64_t { return static_cast<std::int64_t>(client.random_count_); }
 
-  [[= script::ScriptFn{"reset_count_rand", true, {}, sx, state}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = state}]]
   auto reset_count_rand() -> void { client.random_count_ = 0; }
 
-  [[= script::ScriptFn{"rand_int", true, {}, sx, state}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = state}]]
   auto rand_int(std::int64_t low, std::int64_t high) -> std::int64_t {
     if (!client.check_run_in_main_thread()) return {};
     return draw_int(false, low, high);
   }
 
-  [[= script::ScriptFn{"rand_array", true, {}, zl, state}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = state}]]
   auto rand_array(script_machine& vm, std::int64_t n, double low, double high) -> value { return draws(vm, false, n, low, high); }
 
-  [[= script::ScriptFn{"rand_int_array", true, {}, zl, state}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = state}]]
   auto rand_int_array(script_machine& vm, std::int64_t n, std::int64_t low, std::int64_t high) -> value { return draws(vm, false, n, low, high); }
 
-  [[= script::ScriptFn{"choose", true, {}, zl, state}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = state}]]
   auto choose(script_machine& vm, value const& input) -> value { return sample(vm, input, false, false); }
 
-  [[= script::ScriptFn{"shuffle", true, {}, zl, state}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = state}]]
   auto shuffle(script_machine& vm, value const& input) -> value { return sample(vm, input, false, true); }
 
-  [[= script::ScriptFn{"count_prand", true, {}, sx, state}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = state}]]
   auto count_prand() -> std::int64_t { return static_cast<std::int64_t>(client.private_count_); }
 
-  [[= script::ScriptFn{"reset_count_prand", true, {}, sx, state}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = state}]]
   auto reset_count_prand() -> void { client.private_count_ = 0; }
 
-  [[= script::ScriptFn{"prand_int", true, {}, sx, state}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = state}]]
   auto prand_int(std::int64_t low, std::int64_t high) -> std::int64_t { return draw_int(true, low, high); }
 
-  [[= script::ScriptFn{"prand_array", true, {}, zl, state}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = state}]]
   auto prand_array(script_machine& vm, std::int64_t n, double low, double high) -> value { return draws(vm, true, n, low, high); }
 
-  [[= script::ScriptFn{"prand_int_array", true, {}, zl, state}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = state}]]
   auto prand_int_array(script_machine& vm, std::int64_t n, std::int64_t low, std::int64_t high) -> value { return draws(vm, true, n, low, high); }
 
-  [[= script::ScriptFn{"pchoose", true, {}, zl, state}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = state}]]
   auto pchoose(script_machine& vm, value const& input) -> value { return sample(vm, input, true, false); }
 
-  [[= script::ScriptFn{"pshuffle", true, {}, zl, state}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = state}]]
   auto pshuffle(script_machine& vm, value const& input) -> value { return sample(vm, input, true, true); }
 
-  [[= script::ScriptFn{"prand", true, {}, sx, state}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = state}]]
   auto prand(double low, double high) -> double { return draw(true, low, high); }
 
-  [[= script::ScriptFn{"psrand", true, {}, sx, state}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = state}]]
   auto psrand(std::int64_t input) -> void {
     auto seed = static_cast<std::uint64_t>(input);
     client.private_random_.initialize_state(static_cast<std::uint32_t>(seed ^ (seed >> 32)));
   }
 
-  [[= script::ScriptFn{"IntToString", true, {}, sx, alloc}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = alloc}]]
   auto IntToString(std::int64_t n) -> std::string { return std::to_string(n); }
 
-  [[= script::ScriptFn{"itoa", true, {}, sx, alloc}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = alloc}]]
   auto itoa(std::int64_t n) -> std::string { return std::to_string(n); }
 
-  [[= script::ScriptFn{"atoi", true, {}, sx, pure}]]
-  auto atoiDecimal(std::string_view digits) -> std::int64_t { return parse_integer(digits, 10); }
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
+  auto (atoi)(std::string_view digits) -> std::int64_t { return parse_integer(digits, 10); }
 
-  [[= script::ScriptFn{"atoi", true, {}, sx, pure}]]
-  auto atoiRadix(script_machine& vm, std::string_view digits, std::int64_t radix) -> std::int64_t {
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
+  auto (atoi)(script_machine& vm, std::string_view digits, std::int64_t radix) -> std::int64_t {
     if (radix != 0 && (radix < 2 || radix > 36)) {
       bad(vm);
       return 0;
@@ -2018,7 +2024,7 @@ struct ScriptApi {
     return parse_integer(digits, radix);
   }
 
-  [[= script::ScriptFn{"CountDigits", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto CountDigits(std::int64_t input) -> std::int64_t {
     auto n = magnitude(input);
     std::int64_t count = 1;
@@ -2026,37 +2032,37 @@ struct ScriptApi {
     return count;
   }
 
-  [[= script::ScriptFn{"DigitToArray", true, {}, zl, alloc}]]
-  auto DigitToArrayNatural(script_machine& vm, std::int64_t input) -> value { return digits(vm, magnitude(input), {}); }
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = alloc}]]
+  auto DigitToArray(script_machine& vm, std::int64_t input) -> value { return digits(vm, magnitude(input), {}); }
 
-  [[= script::ScriptFn{"DigitToArray", true, {}, zl, alloc}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = alloc}]]
   auto DigitToArray(script_machine& vm, std::int64_t input, std::int64_t width) -> value {
     if (width < 0 || width > bound) return bad(vm);
     return digits(vm, magnitude(input), width);
   }
 
-  [[= script::ScriptFn{"IsAlpha", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto IsAlpha(value const& input) -> bool { return all_chars(input, ascii::alpha); }
 
-  [[= script::ScriptFn{"IsAlnum", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto IsAlnum(value const& input) -> bool { return all_chars(input, ascii::alnum); }
 
-  [[= script::ScriptFn{"IsUpper", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto IsUpper(value const& input) -> bool { return all_chars(input, ascii::upper); }
 
-  [[= script::ScriptFn{"IsLower", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto IsLower(value const& input) -> bool { return all_chars(input, ascii::lower); }
 
-  [[= script::ScriptFn{"IsAscii", true, {}, zl, pure}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto IsAscii(value const& input) -> bool { return all_chars(input, [](char32_t c) { return c < 128; }); }
 
-  [[= script::ScriptFn{"ToLower", true, {}, zl, alloc}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = alloc}]]
   auto ToLower(script_machine& vm, value const& input) -> value { return change_case(vm, input, ascii::to_lower); }
 
-  [[= script::ScriptFn{"ToUpper", true, {}, zl, alloc}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = alloc}]]
   auto ToUpper(script_machine& vm, value const& input) -> value { return change_case(vm, input, ascii::to_upper); }
 
-  [[= script::ScriptFn{"SplitString2", true, {}, sx, alloc}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = alloc}]]
   auto SplitString2(script_machine& vm, std::string_view input, std::string_view delimiter) -> value {
     auto* engine = vm.get_engine();
     if (delimiter.empty()) return bad(vm);
@@ -2071,16 +2077,16 @@ struct ScriptApi {
     return list(vm, engine->get_string_type(), fields);
   }
 
-  [[= script::ScriptFn{"RegexMatch", true, {}, sx, alloc}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = alloc}]]
   auto RegexMatch(script_machine& vm, value const& input, value const& pattern) -> value { return regex(vm, input, pattern, nullptr, false); }
 
-  [[= script::ScriptFn{"RegexMatchRepeated", true, {}, sx, alloc}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = alloc}]]
   auto RegexMatchRepeated(script_machine& vm, value const& input, value const& pattern) -> value { return regex(vm, input, pattern, nullptr, true); }
 
-  [[= script::ScriptFn{"RegexReplace", true, {}, sx, alloc}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = alloc}]]
   auto RegexReplace(script_machine& vm, value const& input, value const& pattern, value const& replacement) -> value { return regex(vm, input, pattern, &replacement, false); }
 
-  [[= script::ScriptFn{"StringFormat", true, {}, sx, alloc}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = alloc}]]
   auto StringFormat(script_machine& vm, value const& source, std::string_view types, value const& first, std::span<value const> tail) -> value {
     auto* engine = vm.get_engine();
     auto string = [&](std::string_view v) { return value{engine->get_string_type(), v}; };
@@ -2176,19 +2182,19 @@ struct ScriptApi {
     return point_string(*engine, out);
   }
 
-  [[= script::ScriptFn{"GetParentScriptDirectory", true, {}, sx, read}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = read}]]
   auto GetParentScriptDirectory() -> std::string {
     auto const& dir = client.services_.parent_directory;
     return dir.empty() ? PathProperty::get_file_directory(io::utf8_path(client.engine_->get_path())) : dir;
   }
 
-  [[= script::ScriptFn{"GetCurrentScriptPath", true, {}, zl, read}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = read}]]
   auto GetCurrentScriptPath(script_machine& vm) -> std::string {
     auto& unit = *client.engine_;
     return io::utf8_path(unit.lines ? unit.lines->lookup(vm.get_current_line()).path_ : unit.get_path());
   }
 
-  [[= script::ScriptFn{"GetWorkingDirectory", true, {}, sx, read}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = read}]]
   auto GetWorkingDirectory(script_machine& vm) -> std::string {
     std::error_code ec;
     auto path = std::filesystem::current_path(ec);
@@ -2196,27 +2202,27 @@ struct ScriptApi {
     return io::utf8_path(path.native());
   }
 
-  [[= script::ScriptFn{"GetModuleName", true, {}, sx, read}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = read}]]
   auto GetModuleName() -> std::string { return PathProperty::module_name(); }
 
-  [[= script::ScriptFn{"GetFileName", true, {}, sx, read}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = read}]]
   auto GetFileName(std::string_view path) -> std::string { return PathProperty::get_file_name(path); }
 
-  [[= script::ScriptFn{"GetFileNameWithoutExtension", true, {}, sx, read}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = read}]]
   auto GetFileNameWithoutExtension(std::string_view path) -> std::string { return PathProperty::get_file_name_without_extension(path); }
 
-  [[= script::ScriptFn{"GetFileTopDirectory", true, {}, sx, read}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = read}]]
   auto GetFileTopDirectory(std::string_view path) -> std::string { return PathProperty::get_directory_name(path); }
 
-  [[= script::ScriptFn{"GetFileExtension", true, {}, sx, read}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = read}]]
   auto GetFileExtension(std::string_view path) -> std::string { return PathProperty::get_file_extension(path); }
 
-  [[= script::ScriptFn{"GetFileDirectoryFromModule", true, {}, sx, read}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = read}]]
   auto GetFileDirectoryFromModule(std::string_view path) -> std::string {
     return PathProperty::reduce_module_directory(PathProperty::get_file_directory(path));
   }
 
-  [[= script::ScriptFn{"IsFileExists", true, {}, sx, read}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = read}]]
   auto IsFileExists(std::string_view path) -> bool {
     if (path.empty() || path.contains('\0')) return false;
     std::error_code ec;
@@ -2225,7 +2231,7 @@ struct ScriptApi {
            (ports.files && ports.files->resolve(std::string(path)));
   }
 
-  [[= script::ScriptFn{"IsDirectoryExists", true, {}, sx, read}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = read}]]
   auto IsDirectoryExists(std::string_view path) -> bool {
     if (path.empty() || path.contains('\0')) return false;
     std::error_code ec;
@@ -2234,25 +2240,25 @@ struct ScriptApi {
            (ports.archive_directory && ports.archive_directory(path));
   }
 
-  [[= script::ScriptFn{"GetSystemTimeMilliS", true, {}, sx, clock_read}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = clock_read}]]
   auto GetSystemTimeMilliS() -> std::int64_t {
     using namespace std::chrono;
     return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
   }
 
-  [[= script::ScriptFn{"GetSystemTimeMicroS", true, {}, zl, clock_read}]]
+  [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = clock_read}]]
   auto GetSystemTimeMicroS() -> std::int64_t {
     using namespace std::chrono;
     return duration_cast<microseconds>(system_clock::now().time_since_epoch()).count();
   }
 
-  [[= script::ScriptFn{"GetSystemTimeNanoS", true, {}, sx, clock_read}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = clock_read}]]
   auto GetSystemTimeNanoS() -> std::int64_t {
     using namespace std::chrono;
     return duration_cast<nanoseconds>(system_clock::now().time_since_epoch()).count();
   }
 
-  [[= script::ScriptFn{"WriteLog", true, {}, sx, state}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = state}]]
   auto WriteLog(value const& first, std::span<value const> tail) -> void {
     auto message = first.utf8();
     for (auto const& item: tail) {
@@ -2262,100 +2268,78 @@ struct ScriptApi {
     client.Func_WriteLog(script::to_script_text(message));
   }
 
-  [[= script::ScriptFn{"RaiseMessageWindow", false, {}, sx, opaque}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = false, .fx = opaque}]]
   auto RaiseMessageWindow(value const& a, value const& b) -> std::int64_t {
     client.Func_WriteLog(script::to_script_text(a.utf8() + ',' + b.utf8()));
     return 1;
   }
 
-  [[= script::ScriptFn{"RaiseMessageWindow", false, {}, sx, opaque}]]
-  auto RaiseMessageWindowWithFlags(value const& a, value const& b, value const& c) -> std::int64_t {
+  [[= script::ScriptFn{.dialects = sx, .leaf = false, .fx = opaque}]]
+  auto RaiseMessageWindow(value const& a, value const& b, value const& c) -> std::int64_t {
     client.Func_WriteLog(script::to_script_text(a.utf8() + ',' + b.utf8() + ',' + c.utf8()));
     return 1;
   }
 
-  [[= script::ScriptFn{"GetCommonData", true, {}, sx, read}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = read}]]
   auto GetCommonData(script_machine& vm, value const& key) -> value { return client.Func_GetCommonData(vm, key, {}); }
 
-  [[= script::ScriptFn{"GetAreaCommonData", true, {}, sx, read}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = read}]]
   auto GetAreaCommonData(script_machine& vm, value const& area, value const& key) -> value { return client.api_get_area_common_data(vm, area, key, {}); }
 
-  [[= script::ScriptFn{"DeleteWholeAreaCommonData", true, {}, sx, write}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = write}]]
   auto DeleteWholeAreaCommonData(std::string_view area) -> void { client.common_data_manager_->erase(area_key(area)); }
 
-  [[= script::ScriptFn{"LoadAreaCommonDataValuePointer", true, {}, sx, write}]]
-  auto LoadAreaCommonDataValuePointerInitial(std::string_view area, std::string_view key, value const& initial) -> std::int64_t {
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = write}]]
+  auto LoadAreaCommonDataValuePointer(std::string_view area, std::string_view key, value const& initial) -> std::int64_t {
     auto& manager = *client.common_data_manager_;
     return manager.load_handle(area_key(area), area_key(key), &initial);
   }
 
-  [[= script::ScriptFn{"LoadAreaCommonDataValuePointer", true, {}, sx, write}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = write}]]
   auto LoadAreaCommonDataValuePointer(std::string_view area, std::string_view key) -> std::int64_t {
     auto& manager = *client.common_data_manager_;
     return manager.load_handle(area_key(area), area_key(key), nullptr);
   }
 
-  [[= script::ScriptFn{"LoadCommonDataValuePointer", true, {}, sx, write}]]
-  auto LoadCommonDataValuePointerInitial(std::string_view key, value const& initial) -> std::int64_t {
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = write}]]
+  auto LoadCommonDataValuePointer(std::string_view key, value const& initial) -> std::int64_t {
     auto& manager = *client.common_data_manager_;
     return manager.load_handle(manager.get_default_area_name(), area_key(key), &initial);
   }
 
-  [[= script::ScriptFn{"LoadCommonDataValuePointer", true, {}, sx, write}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = write}]]
   auto LoadCommonDataValuePointer(std::string_view key) -> std::int64_t {
     auto& manager = *client.common_data_manager_;
     return manager.load_handle(manager.get_default_area_name(), area_key(key), nullptr);
   }
 
-  [[= script::ScriptFn{"IsValidCommonDataValuePointer", true, {}, sx, read}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = read}]]
   auto IsValidCommonDataValuePointer(std::int64_t id) -> bool {
     return client.common_data_manager_->access_handle(id, nullptr, nullptr);
   }
 
-  [[= script::ScriptFn{"SetCommonDataPtr", true, {}, sx, write}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = write}]]
   auto SetCommonDataPtr(std::int64_t id, value const& input) -> void { client.common_data_manager_->access_handle(id, nullptr, &input); }
 
-  [[= script::ScriptFn{"GetCommonDataPtr", true, {}, sx, read}]]
-  auto GetCommonDataPtrEmpty(std::int64_t id) -> value { return GetCommonDataPtr(id, {}); }
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = read}]]
+  auto GetCommonDataPtr(std::int64_t id) -> value { return GetCommonDataPtr(id, {}); }
 
-  [[= script::ScriptFn{"GetCommonDataPtr", true, {}, sx, read}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = read}]]
   auto GetCommonDataPtr(std::int64_t id, value const& fallback) -> value {
     auto result = fallback;
     client.common_data_manager_->access_handle(id, &result, nullptr);
     return result;
   }
 
-  [[= script::ScriptFn{"SaveCommonDataAreaA2", false, {}, sx, write}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = false, .fx = write}]]
   auto SaveCommonDataAreaA2(std::string_view area, std::string_view path) -> bool { return client.common_file(area, path, true); }
 
-  [[= script::ScriptFn{"LoadCommonDataAreaA2", false, {}, sx, write}]]
+  [[= script::ScriptFn{.dialects = sx, .leaf = false, .fx = write}]]
   auto LoadCommonDataAreaA2(std::string_view area, std::string_view path) -> bool { return client.common_file(area, path, false); }
 };
 
 namespace {
-constexpr auto standard_function = [] consteval {
-  auto entries = script::collect_bindings<ScriptApi, script::DxAdapter>(sx | zl);
-  // Scalar fast paths share their script entry with the recursive array implementation.
-  auto attach = [&]<auto fn>(std::string_view name) {
-    auto numeric = script::DxAdapter::bind<ScriptApi, fn>(name, fn, true);
-    for (auto& entry: entries.storage) {
-      if (entry.name != name) continue;
-      if (entry.arguments != numeric.arguments) script::binding_trait_error();
-      entry.direct = numeric.direct;
-      entry.direct_values = numeric.direct_values;
-      entry.scalar_overload = true;
-      return;
-    }
-    script::binding_trait_error();
-  };
-  attach.template operator()<&ScriptApi::scalar_Linear>("Interpolate_Linear");
-  attach.template operator()<&ScriptApi::scalar_Smooth>("Interpolate_Smooth");
-  attach.template operator()<&ScriptApi::scalar_Smoother>("Interpolate_Smoother");
-  attach.template operator()<&ScriptApi::scalar_Accelerate>("Interpolate_Accelerate");
-  attach.template operator()<&ScriptApi::scalar_Decelerate>("Interpolate_Decelerate");
-  attach.template operator()<&ScriptApi::scalar_X>("Interpolate_X");
-  return entries;
-}();
+constexpr auto standard_function = script::collect_bindings<ScriptApi, script::DxAdapter>(sx | zl);
 static_assert(standard_function.size() == 180);
 }  // namespace
 

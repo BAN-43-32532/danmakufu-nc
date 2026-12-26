@@ -31,45 +31,38 @@ struct NameBuffer {
   [[nodiscard]] constexpr auto empty() const noexcept -> bool { return size == 0; }
 };
 
+struct ExplicitEffects {
+  Effects value{};
+  bool    present{};
+
+  constexpr ExplicitEffects() = default;
+  constexpr ExplicitEffects(Effects effects) noexcept: value(effects), present(true) {}
+};
+
 struct ScriptFn {
-  DialectMask    dialects{std::to_underlying(Dialect::core)};
-  NameBuffer     name{};
-  bool           leaf{};
-  NumericBinding numeric{NumericBinding::none};
-
-  bool           has_effects{};
-  Effects        explicit_effects{};
-
-  [[nodiscard]] constexpr auto effects(std::string_view exported) const noexcept -> Effects {
-    return has_effects ? explicit_effects : api_effects(exported, leaf, numeric);
-  }
-
+  DialectMask     dialects{std::to_underlying(Dialect::core)};
+  NameBuffer      name{};
+  bool            leaf{};
+  NumericBinding  numeric{NumericBinding::none};
+  ExplicitEffects fx{};
   // Negative counts use the upstream convention -(minimum + 1) for variadic callbacks.
   int arity{};
-  constexpr ScriptFn() = default;
 
-  constexpr ScriptFn(
-    std::string_view alias,
-    bool             is_leaf = false,
-    NumericBinding   id      = NumericBinding::none,
-    DialectMask      mask    = std::to_underlying(Dialect::core),
-    int count = 0
-  ) noexcept:
-    dialects(mask), name(alias), leaf(is_leaf), numeric(id), arity(count) {}
-
-  constexpr ScriptFn(std::string_view alias, bool is_leaf, NumericBinding id, DialectMask mask,
-                     Effects fx, int count = 0) noexcept:
-    dialects(mask), name(alias), leaf(is_leaf), numeric(id), has_effects(true), explicit_effects(fx), arity(count) {}
+  [[nodiscard]] constexpr auto effects(std::string_view exported) const noexcept -> Effects {
+    return fx.present ? fx.value : api_effects(exported, leaf, numeric);
+  }
 };
 
 struct ScriptConst {
   DialectMask dialects{std::to_underlying(Dialect::core)};
   NameBuffer  name{};
-  constexpr ScriptConst() = default;
-
-  constexpr ScriptConst(std::string_view alias, DialectMask mask = std::to_underlying(Dialect::core)) noexcept:
-    dialects(mask), name(alias) {}
 };
+
+struct ScriptScalarFn {
+  NameBuffer name{};
+};
+
+static_assert(std::is_aggregate_v<ScriptFn> && std::is_aggregate_v<ScriptConst>);
 
 struct BindingTrait {
   NameBuffer     member{};
@@ -115,26 +108,67 @@ consteval auto static_binding_name() -> std::string_view {
   return {std::define_static_string(buf.view()), buf.size};
 }
 
-template<class Host>
+template<class Host, class Attribute = ScriptFn>
 consteval auto annotated_functions() {
   std::vector<std::meta::info> functions;
   for (auto fn: std::meta::members_of(^^Host, std::meta::access_context::unchecked()))
-    if (std::meta::is_function(fn) && !std::meta::annotations_of_with_type(fn, ^^ScriptFn).empty())
+    if (std::meta::is_function(fn) && !std::meta::annotations_of_with_type(fn, ^^Attribute).empty())
       functions.push_back(fn);
   return std::define_static_array(functions);
 }
 
-template<class Host, class Adapter, std::meta::info fn, std::size_t... I>
+template<class Host, std::meta::info fn, class R, class... Args>
+consteval auto binding_pointer() {
+  constexpr bool safe = std::meta::is_noexcept(fn);
+  if constexpr (std::meta::is_static_member(fn)) {
+    using Pointer = R (*)(Args...) noexcept(safe);
+    return static_cast<Pointer>(&[:fn:]);
+  } else if constexpr (std::meta::is_const(fn)) {
+    using Pointer = R (Host::*)(Args...) const noexcept(safe);
+    return static_cast<Pointer>(&[:fn:]);
+  } else {
+    using Pointer = R (Host::*)(Args...) noexcept(safe);
+    return static_cast<Pointer>(&[:fn:]);
+  }
+}
+
+template<class Host, class Adapter, std::meta::info fn, class Attribute = ScriptFn, std::size_t... I>
 consteval auto binding_entry(std::index_sequence<I...>) {
   [[maybe_unused]] static constexpr auto params = std::define_static_array(std::meta::parameters_of(fn));
-  constexpr auto attr  = std::meta::extract<ScriptFn>(std::meta::annotations_of_with_type(fn, ^^ScriptFn).front());
-  auto           entry = Adapter::template make<
-    Host,
-    &[:fn:], typename
-     [:std::meta::return_type_of(fn):], typename
-     [:std::meta::type_of(params[I]):]...>(static_binding_name<fn, attr.name>(), attr);
-  if constexpr (requires { entry.dialects; }) entry.dialects = attr.dialects;
-  return entry;
+  constexpr auto attr = std::meta::extract<Attribute>(std::meta::annotations_of_with_type(fn, ^^Attribute).front());
+  using R = typename [:std::meta::return_type_of(fn):];
+  constexpr auto ptr = binding_pointer<Host, fn, R, typename [:std::meta::type_of(params[I]):]...>();
+  constexpr auto name = static_binding_name<fn, attr.name>();
+  if constexpr (std::same_as<Attribute, ScriptScalarFn>) {
+    static_assert(std::same_as<R, double>);
+    return Adapter::template make<Host, ptr, R, typename [:std::meta::type_of(params[I]):]...>(
+      name, ScriptFn{.leaf = true, .fx = Effects{}}
+    );
+  } else {
+    auto entry = Adapter::template make<Host, ptr, R, typename [:std::meta::type_of(params[I]):]...>(name, attr);
+    if constexpr (requires { entry.dialects; }) entry.dialects = attr.dialects;
+    return entry;
+  }
+}
+
+// Resolve against the full table before dialect selection. A filtered-out
+// primary also removes its scalar overload, but an orphan is always an error.
+template<class Host, class Adapter>
+consteval void attach_scalars([[maybe_unused]] std::span<typename Adapter::Entry> entries) {
+  static constexpr auto functions = annotated_functions<Host, ScriptScalarFn>();
+  template for (constexpr auto fn: functions) {
+    constexpr auto count = std::meta::parameters_of(fn).size();
+    auto scalar = binding_entry<Host, Adapter, fn, ScriptScalarFn>(std::make_index_sequence<count>{});
+    auto match = std::ranges::find_if(entries, [&](auto const& entry) {
+      return entry.name == scalar.name && entry.arguments == scalar.arguments;
+    });
+    if (match == entries.end() || !match->leaf || match->variadic || match->direct || match->direct_values
+        || !scalar.direct || !scalar.direct_values || scalar.direct_vm || scalar.variadic)
+      binding_trait_error();
+    match->direct = scalar.direct;
+    match->direct_values = scalar.direct_values;
+    match->scalar_overload = true;
+  }
 }
 
 consteval auto constant_attribute(std::meta::info item) -> ScriptConst {
@@ -166,6 +200,7 @@ consteval auto collect_bindings() {
     constexpr auto count = std::meta::parameters_of(fn).size();
     result[index++]      = binding_entry<Host, Adapter, fn>(std::make_index_sequence<count>{});
   }
+  attach_scalars<Host, Adapter>(std::span{result.data(), result.size()});
   sort_bindings(std::span{result.data(), result.size()});
   return result;
 }
@@ -208,8 +243,15 @@ consteval auto collect_bindings(DialectMask enabled, std::string_view first = {}
   template for (constexpr auto fn: functions) {
     constexpr auto attr  = std::meta::extract<ScriptFn>(std::meta::annotations_of_with_type(fn, ^^ScriptFn).front());
     constexpr auto count = std::meta::parameters_of(fn).size();
-    if (enabled & attr.dialects)
+    if ((enabled & attr.dialects) || !annotated_functions<Host, ScriptScalarFn>().empty())
       result.storage[result.count++] = binding_entry<Host, Adapter, fn>(std::make_index_sequence<count>{});
+  }
+  if constexpr (!annotated_functions<Host, ScriptScalarFn>().empty()) {
+    attach_scalars<Host, Adapter>(std::span{result.storage.data(), result.count});
+    auto removed = std::ranges::remove_if(std::span{result.storage.data(), result.count}, [enabled](auto const& e) {
+      return !(enabled & e.dialects);
+    });
+    result.count -= removed.size();
   }
   if (!first.empty()) {
     // GCC enumerates the imported methods in reverse declaration order.
@@ -230,6 +272,7 @@ consteval auto prefixed_functions() {
   constexpr auto               prefix = Prefix.view();
   for (auto fn: std::meta::members_of(^^Host, std::meta::access_context::unchecked())) {
     if (!std::meta::is_function(fn) || !std::meta::has_identifier(fn)) continue;
+    if (!std::meta::annotations_of_with_type(fn, ^^ScriptScalarFn).empty()) continue;
     if (std::meta::identifier_of(fn).starts_with(prefix)
         || !std::meta::annotations_of_with_type(fn, ^^ScriptFn).empty()) functions.push_back(fn);
   }
@@ -264,6 +307,7 @@ consteval auto collect_prefixed_bindings() {
     ++index;
   }
   if (matched_traits != Traits.size()) binding_trait_error();
+  attach_scalars<Host, Adapter>(std::span{result.data(), result.size()});
   sort_bindings(std::span{result.data(), result.size()});
   return result;
 }
