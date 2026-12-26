@@ -165,7 +165,7 @@ struct Session {
                            inputs  = std::move(inputs),
                            indices = std::move(indices),
                            target  = std::move(destination),
-                           options = state.options,
+                           options = view.job_options(pack),
                            path    = state.archive_path](std::stop_token stop) {
       auto next   = std::chrono::steady_clock::now();
       auto notify = [&](arc::Progress const& progress) {
@@ -179,8 +179,8 @@ struct Session {
         wake();
       };
       auto ok = pack   ? arc::pack(target, inputs, options, stop, notify).has_value()
-              : verify ? arc::verify(path, arc::Format::auto_detect, 0, stop, notify).has_value()
-                       : arc::unpack(path, target, indices, {}, stop, notify).has_value();
+              : verify ? arc::verify(path, arc::Format::auto_detect, 0, stop, notify, nullptr, options.key).has_value()
+                       : arc::unpack(path, target, indices, {.key = options.key}, stop, notify).has_value();
       {
         std::scoped_lock lock(mail->mutex);
         mail->result = ok                    ? (pack     ? labels::created
@@ -215,7 +215,7 @@ struct Session {
   }
 
   auto load(std::span<std::string const> paths) -> void {
-    if (!view.model.drop(paths)) view.status = view.model.browsing ? labels::invalid_archive : labels::failed;
+    if (!view.model.drop(paths, view.archive_key.data())) view.status = view.model.browsing ? labels::invalid_archive : labels::failed;
     else {
       view.status = labels::ready;
       if (view.model.browsing) view.query.fill('\0');

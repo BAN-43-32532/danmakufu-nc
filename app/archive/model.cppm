@@ -96,8 +96,8 @@ struct Model {
       if (search_names[i].contains(needle)) visible.push_back(i);
   }
 
-  auto open(std::string const& path) -> bool {
-    auto result = arc::inspect(path);
+  auto open(std::string const& path, std::string_view key = {}) -> bool {
+    auto result = arc::inspect(path, arc::Format::auto_detect, key);
     if (!result) return false;
     archive_path = path;
     archive      = std::move(*result);
@@ -113,9 +113,9 @@ struct Model {
     return true;
   }
 
-  auto drop(std::span<std::string const> paths) -> bool {
+  auto drop(std::span<std::string const> paths, std::string_view key = {}) -> bool {
     if (!browsing) return add(paths);
-    return !paths.empty() && open(paths.front());
+    return !paths.empty() && open(paths.front(), key);
   }
 
   auto select(bool value) -> void {

@@ -300,6 +300,18 @@ auto model_and_view(fs::path const& root) -> void {
   auto path = engine::io::utf8_path((root / "cli.dat").native());
   check(model.drop(std::array{path}) && model.sources.size() == 1 && model.archive_path.empty());
   model.browsing = true;
+  auto const keyed = engine::io::utf8_path((root / "cli-ph3sx.dat").native());
+  check(model.drop(std::array{keyed}, view.archive_key.data()));
+  check(!model.drop(std::array{keyed}, "wrong"));
+  std::ranges::copy(std::string_view{"fixture secret"}, view.archive_key.begin());
+  check(model.drop(std::array{keyed}, view.archive_key.data()));
+  check(view.job_options(true).key.empty());
+  model.options.format = arc::Format::ph3sx;
+  auto snapshot = view.job_options(true);
+  check(snapshot.key == "fixture secret" && view.job_options(false).key == snapshot.key);
+  view.archive_key.fill(0);
+  check(view.job_options(true).key.empty() && view.job_options(false).key.empty());
+  check(arc::verify(keyed, arc::Format::auto_detect, 0, {}, {}, nullptr, snapshot.key).has_value());
   check(model.drop(std::array{path}) && model.visible.size() == 2);
   check(archive_app::display_size(1023) == "1023 B");
   check(archive_app::display_size(1536) == "1.5 KiB");
@@ -320,6 +332,9 @@ auto model_and_view(fs::path const& root) -> void {
         for (int frame = 0; frame < 2; ++frame) {
           host.begin({600, 420, 1});
           check(view.draw() == labels::ready);
+          gui::Begin("##test_key");
+          view.key_field();
+          gui::End();
           gui::EndFrame();
         }
       }

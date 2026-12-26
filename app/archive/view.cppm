@@ -16,6 +16,14 @@ struct View {
   bool                            busy{}, dialog{}, advanced{};
   arc::Progress                   progress;
   std::array<char, 512>           query{};
+  std::array<char, 256>           archive_key{};
+  void key_field();
+
+  [[nodiscard]] auto job_options(bool packing) const -> arc::PackOptions {
+    auto options = model.options;
+    if (!packing || options.format == arc::Format::ph3sx) options.key = archive_key.data();
+    return options;
+  }
 
   auto label(labels::Id id) const -> char const* { return labels::strings[id][language].data(); }
 

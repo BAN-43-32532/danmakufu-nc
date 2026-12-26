@@ -135,6 +135,13 @@ auto View::table(float height) -> void {
   gui::EndTable();
 }
 
+void View::key_field() {
+  gui::TextUnformatted(label(l::archive_key));
+  gui::SetNextItemWidth(-1);
+  constexpr int password = 1 << 10;  // ImGuiInputTextFlags_Password in the pinned ImGui version.
+  gui::InputTextWithHint("##archive_key", label(l::key_hint), archive_key.data(), archive_key.size(), password);
+}
+
 auto View::settings() -> void {
   advanced = gui::CollapsingHeader(label(l::advanced));
   if (!advanced) return;
@@ -145,6 +152,7 @@ auto View::settings() -> void {
     return label(format_id(Model::formats[i]));
   }, Model::formats.size());
   options.format = Model::formats[selected];
+  if (options.format == arc::Format::ph3sx) key_field();
   if (options.format == arc::Format::utf8) gui::TextWrapped("%s", label(l::compatibility));
   gui::SetNextItemWidth(150 * scale);
   gui::SliderInt(label(l::level), &options.compression_level, 1, 12, "%d", ImGuiSliderFlags_AlwaysClamp);
@@ -189,6 +197,7 @@ auto View::draw() -> labels::Id {
   auto const left   = area.x - button_width - gap;
   gui::BeginChild("main", {left, height});
   if (browse) {
+    if (gui::CollapsingHeader(label(l::advanced))) key_field();
     auto const& archive      = model.archive;
     auto        summary      = model.archive_path.empty() ? std::string{}
                                                           : std::format(
@@ -210,7 +219,8 @@ auto View::draw() -> labels::Id {
     gui::SetNextItemWidth(filter_width);
     if (gui::InputTextWithHint("##filter", label(l::filter), query.data(), query.size())) model.filter(query.data());
   }
-  auto const options_height = browse ? 0.f : line * (advanced ? 5.f : 1.f);
+  auto const settings_lines = model.options.format == arc::Format::ph3sx ? 6.f : 5.f;
+  auto const options_height = browse ? 0.f : line * (advanced ? settings_lines : 1.f);
   table(std::max(line * 2, gui::GetContentRegionAvail().y - options_height));
   if (!browse) settings();
   gui::EndChild();
