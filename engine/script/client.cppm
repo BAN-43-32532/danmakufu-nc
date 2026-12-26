@@ -1589,3 +1589,17 @@ class ManagedClient: public Base {
 
 };
 }  // namespace engine::runtime
+
+namespace engine::runtime {
+// Common keys still use the legacy CP932 or escaped Unicode key scheme.
+inline auto area_key(std::string_view key) -> std::string {
+  return script::common_key(script::to_script_text(key));
+}
+
+auto point_string(auto& types, std::u32string_view input) -> value {
+  auto* type = types.get_string_type();
+  auto result = value::from_cell(script::Value::sequence(type));
+  for (auto ch : input) result.append(type, value{types.get_char_type(), ch});
+  return result;
+}
+}  // namespace engine::runtime
