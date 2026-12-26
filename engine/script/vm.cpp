@@ -166,6 +166,19 @@ char32_t ScriptValue::as_char() const {
   }
 }
 
+auto ScriptValue::utf8() const -> std::string {
+  std::string result;
+  utf8({}, result);
+  return result;
+}
+
+auto ScriptValue::utf8(std::span<char> buffer, std::string& overflow) const -> std::string_view {
+  if (!points().empty()) return cell_.utf8(buffer, overflow);
+  // Keep Woo formatting for numbers, booleans and non-string arrays.
+  overflow = engine::text::to_utf8(as_string()).value_or(std::string{});
+  return overflow;
+}
+
 std::wstring ScriptValue::as_string() const {
   std::wstring result;
   switch (cell_.kind()) {
@@ -702,6 +715,7 @@ void CompiledScript::lower() {
     r.name        = b.name;
     r.kind        = b.func ? (b.external_binding ? Routine::binding : Routine::builtin) : static_cast<Routine>(b.kind);
     r.leaf        = b.leaf;
+    r.variadic    = b.variadic;
     r.effects     = b.effects;
     r.return_kind = b.return_kind;
     r.direct_numeric = b.direct != nullptr;
@@ -997,7 +1011,7 @@ struct NativeCalls {
     auto const argc = (meta >> 24u) & 127u;
     Arguments  args(raw, argc);
     auto       result = invoke<ScriptValue>(batch, meta, pc, [&](RegionCall& site, auto& target) {
-      return target.func(site.machine, static_cast<int>(argc), args.slots);
+      return target.func(site.machine, target.literal ? target.number : static_cast<int>(argc), args.slots);
     });
     if (batch->failed || (meta >> 31u)) return 0;
     return result.cell_.into_raw();
@@ -1095,6 +1109,7 @@ void CompiledScript::link(bool cached) {
     targets.push_back(&b);
     auto& r = program.blocks[b.id];
     if (cached && r.kind == Routine::binding) {
+      r.variadic       = b.variadic;
       r.leaf           = b.leaf;
       r.effects        = b.effects;
       r.return_kind    = b.return_kind;
@@ -1213,14 +1228,16 @@ auto CompiledScript::build(std::span<char const> source, std::span<NativeFunctio
       for (std::size_t i = 0; i < count; ++i) {
         auto const& f = functions[i];
         cache.key     = fingerprint(std::as_bytes(std::span(std::string_view(f.name))), cache.key);
-        std::array<std::uint32_t, 7> abi{
+        std::array<std::uint32_t, 9> abi{
           f.arguments,
           unsigned(f.numeric),
           f.literal,
           f.leaf,
           f.effects.bits(),
           unsigned(f.return_kind),
-          f.direct != nullptr
+          f.direct != nullptr,
+          f.direct_values != nullptr,
+          f.variadic
         };
         cache.key = fingerprint(std::as_bytes(std::span(abi)), cache.key);
         if (f.literal) cache.key = fingerprint(std::as_bytes(std::span(&f.number, 1)), cache.key);
@@ -1773,40 +1790,34 @@ slow_operand:
           case CompiledScript::pc_assign: {
             stack_t* stack = &current->stack;
             ::engine::diag::invariant(stack->length > 0);
-            for (environment* i = c->operand ? current->owner(c->operand) : first_using_environment; i; i = nullptr) {
-              if (i->sub->level == c->operand) {
-                variables_t* vars = &i->variables;
-                if (vars->length <= c->arg) {
-                  while (vars->capacity <= c->arg) vars->expand();
-                  vars->length = c->arg + 1;
-                }
-                ScriptValue* dest = &(vars->at[c->arg]);
-                ScriptValue* src  = &stack->at[stack->length - 1];
-                if (src->numeric() && dest->numeric()) {
-                  dest->set(&real_descriptor, src->number());
-                  --stack->length;
-                  break;
-                }
-                if (
-                  dest->has_data()
-                  && dest->get_type() != src->get_type()
-                  && !(
-                    dest->get_type()->get_kind() == TypeData::tk_array
-                    && src->get_type()->get_kind() == TypeData::tk_array
-                    && (dest->length_as_array() > 0 || src->length_as_array() > 0)
-                  )
-                ) {
-                  std::wstring diagnostic;
-                  diagnostic += L"A variable was changing it's value type.\r\n";
-                  diagnostic += L"(代入によって型が変えられようとしました)";
-                  error_line  = c->line;
-                  raise_error(diagnostic);
-                }
-                *dest = std::move(*src);
-                stack->pop_back();
-                break;
-              }
+            environment* owner = c->operand == current->sub->level ? current
+                               : c->operand == 0                    ? first_using_environment
+                                                                    : current->owner(c->operand);
+            variables_t* vars = owner ? &owner->variables : nullptr;
+            if (!vars) break;
+            if (vars->length <= c->arg) {
+              while (vars->capacity <= c->arg) vars->expand();
+              vars->length = c->arg + 1;
             }
+            ScriptValue* dest = &vars->at[c->arg];
+            ScriptValue* src  = &stack->at[stack->length - 1];
+            if (src->numeric() && dest->numeric()) {
+              dest->set(&real_descriptor, src->number());
+              --stack->length;
+              break;
+            }
+            if (dest->has_data() && dest->get_type() != src->get_type()
+                && !(dest->get_type()->get_kind() == TypeData::tk_array
+                     && src->get_type()->get_kind() == TypeData::tk_array
+                     && (dest->length_as_array() > 0 || src->length_as_array() > 0))) {
+              std::wstring diagnostic;
+              diagnostic += L"A variable was changing it's value type.\r\n";
+              diagnostic += L"(代入によって型が変えられようとしました)";
+              error_line  = c->line;
+              raise_error(diagnostic);
+            }
+            *dest = std::move(*src);
+            stack->pop_back();
           } break;
 
           case CompiledScript::pc_check_index: {
@@ -2036,6 +2047,7 @@ slow:
               auto const   id       = target->numeric;
               bool         direct   = false;
               ScriptValue  ret;
+              double       result{};
               if (
                 id != NumericBinding::none
                 && id <= NumericBinding::atan2
@@ -2045,16 +2057,20 @@ slow:
               ) {
                 direct = true;
                 ret.set(&real_descriptor, evaluate_numeric(id, argv[0].number(), c->arg == 2 ? argv[1].number() : 0.));
-              } else if (target->direct && c->arg <= max_direct_args && c->arg == unsigned(target->arguments)) {
-                double result;
-                direct = NativeCalls::unbox(target->direct, data, argv, c->arg, result);
+              } else if (c->arg == unsigned(target->arguments)) {
+                if (target->direct_values) direct = target->direct_values(data, argv, result);
+                else if (target->direct && c->arg <= max_direct_args)
+                  direct = NativeCalls::unbox(target->direct, data, argv, c->arg, result);
                 if (direct && c->command == CompiledScript::pc_call_and_push_result && !error) {
                   using K = Kind;
                   if (target->return_kind == K::real) ret.set(&real_descriptor, result);
                   if (target->return_kind == K::boolean) ret.set(&bool_descriptor, result != 0.);
                 }
               }
-              if (!direct) ret = target->func(this, static_cast<int>(c->arg), argv);
+              if (!direct) {
+                if (target->literal) ret.set(&real_descriptor, static_cast<double>(target->number));
+                else ret = target->func(this, static_cast<int>(c->arg), argv);
+              }
               if (timed) [[unlikely]] {
                 if (profile->end_binding) (*profile->end_binding)(&target->name, previous);
               }
@@ -2068,7 +2084,7 @@ slow:
                 if (c->arg) {
                   auto* dst = current_stack->at + current_stack->length - c->arg;
                   for (unsigned n = c->arg; n > unsigned(push); --n)
-                    if (dst[n - 1].owns_array()) dst[n - 1] = ScriptValue{};
+                    if (dst[n - 1].is_heap()) dst[n - 1] = ScriptValue{};
                   if (push) *dst = std::move(ret);
                   current_stack->length -= c->arg - unsigned(push);
                 } else if (push) current_stack->push_back(std::move(ret));
@@ -2401,9 +2417,12 @@ slow:
 
           case CompiledScript::pc_push_variable:
           case CompiledScript::pc_push_variable_writable:
-            for (environment* i = c->operand ? current->owner(c->operand) : first_using_environment; i; i = nullptr) {
-              if (i->sub->level == c->operand) {
-                variables_t* vars = &i->variables;
+            {
+              environment* owner = c->operand == current->sub->level ? current
+                                 : c->operand == 0                    ? first_using_environment
+                                                                      : current->owner(c->operand);
+              variables_t* vars = owner ? &owner->variables : nullptr;
+              if (vars) {
                 if (vars->length <= c->arg || !((*vars).at[c->arg].has_data())) {
                   std::wstring diagnostic;
                   diagnostic += L"you are using a variable that has not been set yet.\r\n";
@@ -2441,7 +2460,6 @@ slow:
                   if (c->command == CompiledScript::pc_push_variable_writable) var->unique();
                   current->stack.push_back(*var);
                 }
-                break;
               }
             }
             break;

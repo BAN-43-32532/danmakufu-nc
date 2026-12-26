@@ -73,6 +73,29 @@ struct EnumAlias {
   NameBuffer member{};
   NameBuffer alias{};
 };
+
+[[noreturn]] auto binding_trait_error() -> void;
+
+template<class Entry>
+constexpr auto binding_less(Entry const& left, Entry const& right) -> bool {
+  if (left.name != right.name) return left.name < right.name;
+  if (left.arguments != right.arguments) return left.arguments < right.arguments;
+  return left.variadic < right.variadic;
+}
+
+template<class Entry>
+constexpr auto binding_conflict(Entry const& left, Entry const& right) -> bool {
+  return left.name == right.name
+      && (left.arguments == right.arguments || (left.variadic && left.arguments < right.arguments)
+          || (right.variadic && right.arguments < left.arguments));
+}
+
+template<class Entry>
+consteval void sort_bindings(std::span<Entry> entries) {
+  std::ranges::sort(entries, binding_less<Entry>);
+  // Sorted by minimum arity, a variadic binding overlaps every following namesake.
+  if (std::ranges::adjacent_find(entries, binding_conflict<Entry>) != entries.end()) binding_trait_error();
+}
 }  // namespace engine::script
 
 namespace engine::script {
@@ -130,6 +153,7 @@ consteval auto collect_bindings() {
     constexpr auto count = std::meta::parameters_of(fn).size();
     result[index++]      = binding_entry<Host, Adapter, fn>(std::make_index_sequence<count>{});
   }
+  sort_bindings(std::span{result.data(), result.size()});
   return result;
 }
 
@@ -159,6 +183,7 @@ consteval auto collect_bindings(DialectMask enabled) {
     if (enabled & attr.dialects)
       result.storage[result.count++] = binding_entry<Host, Adapter, fn>(std::make_index_sequence<count>{});
   }
+  sort_bindings(std::span{result.storage.data(), result.count});
   return result;
 }
 
@@ -172,8 +197,6 @@ consteval auto prefixed_functions() {
   }
   return std::define_static_array(functions);
 }
-
-[[noreturn]] auto binding_trait_error() -> void;
 
 export template<class Host, class Adapter, NameBuffer Prefix, auto Traits>
 consteval auto collect_prefixed_bindings() {
@@ -196,10 +219,7 @@ consteval auto collect_prefixed_bindings() {
     ++index;
   }
   if (matched_traits != Traits.size()) binding_trait_error();
-  for (std::size_t i = 0; i < result.size(); ++i)
-    for (std::size_t j = i + 1; j < result.size(); ++j)
-      if (result[i].name == result[j].name) binding_trait_error();
-  std::ranges::sort(result, {}, &Adapter::Entry::name);
+  sort_bindings(std::span{result.data(), result.size()});
   return result;
 }
 

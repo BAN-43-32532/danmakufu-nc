@@ -172,7 +172,7 @@ struct SiteMeta {
     for (auto n = locals; n > batch.local_count; --n) {
       std::uint64_t bits;
       std::memcpy(&bits, bytes + (n - 1) * sizeof(bits), sizeof(bits));
-      if (bits != 0xfffc000000000000ULL) {
+      if (bits != Value::empty_tag) {
         batch.local_count = n;
         break;
       }

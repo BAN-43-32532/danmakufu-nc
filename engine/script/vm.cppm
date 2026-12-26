@@ -93,9 +93,15 @@ class ScriptValue {
 
   ScriptValue(TypeData* t, std::wstring const& v);
 
+  ScriptValue(TypeData* type, std::string_view v): cell_(Cell::string_utf8(type, v)) {}
+
   bool has_data() const { return cell_.kind() != Kind::empty; }
 
   bool owns_array() const { return cell_.is_array(); }
+
+  bool is_heap() const { return cell_.is_heap(); }
+
+  void clear() noexcept { cell_.clear(); }
 
   bool numeric() const { return cell_.is_real(); }
 
@@ -142,6 +148,10 @@ class ScriptValue {
 
   auto points() const { return cell_.points(); }
 
+  auto utf8() const -> std::string;
+
+  auto utf8(std::span<char> buffer, std::string& overflow) const -> std::string_view;
+
   auto hint() const { return cell_.name_hint(); }
 
   void remember(std::uint32_t slot) const { cell_.remember_name(slot); }
@@ -154,6 +164,7 @@ class ScriptValue {
 };
 
 static_assert(sizeof(ScriptValue) == 8);
+using DirectValueFn = bool (*)(void*, ScriptValue const*, double&);
 
 class CompiledScript;
 class VirtualMachine;
@@ -241,8 +252,10 @@ struct NativeFunction {
   bool             literal{}, leaf{};
   Kind             return_kind{Kind::empty};
   DirectNumericFn  direct{};
+  DirectValueFn    direct_values{};
   Effects          effects{Effects::unknown()};
   int              number{};
+  bool             variadic{};
 
   DialectMask dialects{std::to_underlying(Dialect::core)};
   constexpr NativeFunction() = default;
@@ -404,11 +417,12 @@ class CompiledScript {
     int                          arguments;
     std::string                  name;
     callback                     func;
-    bool                         external_binding{}, leaf{};
+    bool                         external_binding{}, leaf{}, variadic{};
     Effects                      effects{};
     NumericBinding               numeric{};
     Kind                         return_kind{Kind::empty};
     DirectNumericFn              direct{};
+    DirectValueFn                direct_values{};
     bool                         literal{};
     int                          number{};
     codes_t                      codes;

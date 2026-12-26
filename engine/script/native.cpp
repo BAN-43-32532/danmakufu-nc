@@ -17,6 +17,8 @@ SigningKey::~SigningKey() { SecureZeroMemory(bytes.data(), bytes.size()); }
 namespace {
 using enum Op;
 using enum Primitive;
+constexpr auto empty_tag_byte  = static_cast<std::uint8_t>((Value::empty_tag >> 48U) & 0xffU);
+constexpr auto boolean_tag_byte = static_cast<std::uint8_t>((Value::boolean_tag >> 48U) & 0xffU);
 constexpr auto native_build = DNC_NATIVE_BUILD;
 constexpr auto literal      = Trace::registers;
 
@@ -1035,7 +1037,7 @@ struct Image {
         auto const base = s.captured ? 0u : s.global ? 2u : 1u;
         emit({0x66, 0x81, 0xb8 + base});
         word(s.slot * 8 + 6);
-        emit({0xfc, 0xff, 0x72, 3, 0x31, 0xc0, 0xc3});
+        emit({empty_tag_byte, 0xff, 0x72, 3, 0x31, 0xc0, 0xc3});
         emit({0xf2, 0x0f, 0x10, 0x80 + base + r * 8});
         word(s.slot * 8);
       }
@@ -1194,7 +1196,7 @@ void Image::flow(Flow const& plan) {
   auto normalize = [&] {
     // Preserve every binary64 bit except a collision with a boxed tag.
     emit({0x66, 0x48, 0x0f, 0x7e, 0xc2, 0x48, 0x89, 0xd0, 0x48, 0xc1, 0xe8,
-          48,   0x3d, 0xfc, 0xff, 0,    0,    0x72, 10,   0x48, 0xba});
+          48,   0x3d, empty_tag_byte, 0xff, 0,    0,    0x72, 10,   0x48, 0xba});
     word(0);
     word(0x7ff80000);
     emit({0x66, 0x48, 0x0f, 0x6e, 0xc2});
@@ -1222,7 +1224,7 @@ void Image::flow(Flow const& plan) {
         // Only the exact empty sentinel fails a borrowed read.
         emit({0x48, 0xba});
         word(0);
-        word(0xfffc0000);
+        word(static_cast<std::uint32_t>(Value::empty_tag >> 32U));
         emit({0x49, 0x39, 0x93});
         word(i.arg * 8);
         emit({0x0f, 0x84});
@@ -1230,7 +1232,7 @@ void Image::flow(Flow const& plan) {
         guarded.push_back(slot_key(i));
         emit({0x66, 0x41, 0x81, 0xbb});
         word(i.arg * 8 + 6);
-        emit({i.command == pc_assign ? 0xfdu : 0xfcu, 0xff, 0x0f, 0x83});
+        emit({i.command == pc_assign ? boolean_tag_byte : empty_tag_byte, 0xff, 0x0f, 0x83});
       }
       exits.push_back(pos());
       word(0);
@@ -1296,7 +1298,7 @@ void Image::flow(Flow const& plan) {
             if (invert) emit({0x34, 1});
             emit({0x44, 0x0f, 0xb6, 0xc0, 0x48, 0xba});
             word(0);
-            word(0xfffd0000);
+            word(static_cast<std::uint32_t>(Value::boolean_tag >> 32U));
             emit({0x49, 0x09, 0xd0});
           } else emit({0x66, 0x49, 0x0f, 0x7e, 0xc0});  // r8 = rhs
           load_base(base(i));
@@ -1304,12 +1306,12 @@ void Image::flow(Flow const& plan) {
           if (i.repr == raw64 && !i.owned) {
             // Compare the high 16 bits with the empty and boolean tags.
             // R8 retains the original bits for either the store or the helper.
-            emit({0x4c, 0x89, 0xc0, 0x48, 0xc1, 0xe8, 48, 0x3d, 0xfc, 0xff, 0, 0, 0x0f, 0x83});
+            emit({0x4c, 0x89, 0xc0, 0x48, 0xc1, 0xe8, 48, 0x3d, empty_tag_byte, 0xff, 0, 0, 0x0f, 0x83});
             auto const boxed = pos();
             word(0);
             emit({0x66, 0x41, 0x81, 0xbb});
             word(i.arg * 8 + 6);
-            emit({0xfd, 0xff, 0x0f, 0x83});
+            emit({boolean_tag_byte, 0xff, 0x0f, 0x83});
             auto const typed = pos();
             word(0);
             emit({0x4d, 0x89, 0x83});  // mov [r11 + slot], r8
@@ -1385,7 +1387,7 @@ void Image::flow(Flow const& plan) {
           if (i.repr == f64) {
             emit({0x66, 0x81, 0xbc, 0x24});
             word(shadow + depth * 8 + 6);
-            emit({0xfc, 0xff, 0x0f, 0x83});
+            emit({empty_tag_byte, 0xff, 0x0f, 0x83});
             exits.push_back(pos());
             word(0);
           }

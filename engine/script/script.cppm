@@ -2,6 +2,7 @@ export module dnc.engine.script;
 import std;
 
 export namespace engine::script {
+
 static_assert(
   std::numeric_limits<double>::is_iec559 && sizeof(double) == 8 && std::numeric_limits<double>::digits == 53
 );
@@ -63,7 +64,11 @@ class Slots {
     at[length++] = std::move(x);
   }
 
-  void pop_back() { at[--length] = Cell{}; }
+  void pop_back() {
+    auto& cell = at[--length];
+    if constexpr (requires { cell.clear(); cell.is_heap(); }) cell.clear();
+    else cell = Cell{};
+  }
 
   void clear() {
     while (length) pop_back();
@@ -284,22 +289,24 @@ enum class Kind : std::uint8_t { real, boolean, character, array, empty };
 struct ArrayStorage;
 
 class Value {
-  // Four negative quiet-NaN prefixes. Win64 user addresses fit in 48 bits.
+ public:
+  // Tagged values reserve the high 16 bits. Win64 user addresses fit in 48 bits.
+  static constexpr std::uint64_t empty_tag        = 0xfffb000000000000ULL;
+  static constexpr std::uint64_t boolean_tag      = 0xfffc000000000000ULL;
+  static constexpr std::uint64_t character_tag    = 0xfffd000000000000ULL;
+  static constexpr std::uint64_t inline_array_tag = 0xfffe000000000000ULL;
+  static constexpr std::uint64_t heap_array_tag   = 0xffff000000000000ULL;
+
+ private:
   // Numeric NaNs overlapping tags are normalised only on ingress.
-  static constexpr std::uint64_t empty     = 0xfffc000000000000ULL;
-  static constexpr std::uint64_t boolean   = 0xfffd000000000000ULL;
-  static constexpr std::uint64_t character = 0xfffe000000000000ULL;
-  static constexpr std::uint64_t array     = 0xffff000000000000ULL;
   static constexpr std::uint64_t payload   = (1ULL << 48u) - 1ULL;
-  std::uint64_t                  bits_     = empty;
+  std::uint64_t                  bits_     = empty_tag;
 
   [[nodiscard]] auto storage() const noexcept -> ArrayStorage* {
     return std::bit_cast<ArrayStorage*>(static_cast<std::uintptr_t>(bits_ & payload));
   }
 
-  // The low bit is reserved by ArrayStorage alignment. A descriptor that
-  // fits in the remaining payload needs no allocation until the first write.
-  [[nodiscard]] auto inline_empty() const noexcept -> bool { return (bits_ & 1u) != 0; }
+  [[nodiscard]] auto inline_empty() const noexcept -> bool { return is_array() && !is_heap(); }
 
   void retain() const noexcept;
   void release() const noexcept;
@@ -316,44 +323,67 @@ class Value {
     return cell;
   }
 
-  auto into_raw() noexcept -> std::uint64_t { return std::exchange(bits_, empty); }
+  auto into_raw() noexcept -> std::uint64_t { return std::exchange(bits_, empty_tag); }
 
   static void release_raw(std::uint64_t bits) noexcept { (void) from_raw(bits); }
 
   explicit Value(double x) noexcept: bits_(std::bit_cast<std::uint64_t>(x)) {
-    if (bits_ >= empty) bits_ = 0x7ff8000000000000ULL;
+    if (bits_ >= empty_tag) bits_ = 0x7ff8000000000000ULL;
   }
 
-  explicit Value(bool x) noexcept: bits_(boolean | static_cast<std::uint64_t>(x)) {}
+  explicit Value(bool x) noexcept: bits_(boolean_tag | static_cast<std::uint64_t>(x)) {}
 
-  explicit Value(char32_t x) noexcept: bits_(character | x) {}
+  explicit Value(char32_t x) noexcept: bits_(character_tag | x) {}
 
   Value(Value const& x) noexcept: bits_(x.bits_) {
-    if (is_array() && !inline_empty()) retain();
+    if (is_heap()) retain();
   }
 
-  Value(Value&& x) noexcept: bits_(std::exchange(x.bits_, empty)) {}
+  Value(Value&& x) noexcept: bits_(std::exchange(x.bits_, empty_tag)) {}
 
   ~Value() {
-    if (is_array() && !inline_empty()) release();
+    if (is_heap()) release();
   }
 
-  auto operator=(Value x) noexcept -> Value& {
-    std::swap(bits_, x.bits_);
+  auto operator=(Value const& other) noexcept -> Value& {
+    if (this == &other) return *this;
+    if (!is_heap() && !other.is_heap()) {
+      bits_ = other.bits_;
+      return *this;
+    }
+    auto const next = other.bits_;
+    if (other.is_heap()) other.retain();
+    if (is_heap()) release();
+    bits_ = next;
     return *this;
+  }
+
+  auto operator=(Value&& other) noexcept -> Value& {
+    if (this == &other) return *this;
+    auto const next = std::exchange(other.bits_, empty_tag);
+    if (is_heap()) release();
+    bits_ = next;
+    return *this;
+  }
+
+  void clear() noexcept {
+    if (is_heap()) release();
+    bits_ = empty_tag;
   }
 
   [[nodiscard]] auto shares(Value const& other) const noexcept -> bool { return bits_ == other.bits_; }
 
-  [[nodiscard]] auto is_array() const noexcept -> bool { return bits_ >= array; }
+  [[nodiscard]] auto is_array() const noexcept -> bool { return bits_ >= inline_array_tag; }
 
-  [[nodiscard]] auto is_real() const noexcept -> bool { return bits_ < empty; }
+  [[nodiscard]] auto is_heap() const noexcept -> bool { return bits_ >= heap_array_tag; }
+
+  [[nodiscard]] auto is_real() const noexcept -> bool { return bits_ < empty_tag; }
 
   [[nodiscard]] auto kind() const noexcept -> Kind {
     if (is_real()) return Kind::real;
     if (is_array()) return Kind::array;
-    if (bits_ >= character) return Kind::character;
-    return bits_ >= boolean ? Kind::boolean : Kind::empty;
+    if (bits_ >= character_tag) return Kind::character;
+    return bits_ >= boolean_tag ? Kind::boolean : Kind::empty;
   }
 
   [[nodiscard]] auto real() const noexcept -> double { return std::bit_cast<double>(bits_); }
@@ -363,6 +393,9 @@ class Value {
   [[nodiscard]] static auto sequence(void* descriptor) -> Value;
   [[nodiscard]] static auto numbers(void* descriptor, std::span<double const> data) -> Value;
   [[nodiscard]] static auto string(void* descriptor, std::wstring_view text) -> Value;
+  [[nodiscard]] static auto string_utf8(void* descriptor, std::string_view text) -> Value;
+  [[nodiscard]] auto        utf8() const -> std::string;
+  [[nodiscard]] auto        utf8(std::span<char> buffer, std::string& overflow) const -> std::string_view;
   [[nodiscard]] auto        descriptor() const noexcept -> void*;
   auto                      pair(void* descriptor, double x, double y) -> Value;
   [[nodiscard]] auto        size() const noexcept -> std::size_t;
@@ -534,7 +567,7 @@ struct Region {
   std::uint16_t local_slots{};
   Routine       kind{};
   Primitive     primitive{};
-  bool          escapes{}, may_yield{}, effect{}, event{}, may_reenter{}, leaf{};
+  bool          escapes{}, may_yield{}, effect{}, event{}, may_reenter{}, leaf{}, variadic{};
 
   auto synchronous() const noexcept -> bool { return kind == Routine::task && !may_yield && !may_reenter; }
 

@@ -40,15 +40,13 @@ template<class T>
   return static_cast<T>(v);
 }
 
+inline auto dx_constant_callback(VirtualMachine* vm, int value, ScriptValue const*) -> ScriptValue {
+  return ScriptValue(vm->get_engine()->get_real_type(), static_cast<double>(value));
+}
+
 template<int Number>
 constexpr auto dx_constant(std::string_view name) -> NativeFunction {
-  return {
-    name,
-    LiteralBinding{[](VirtualMachine* vm, int, ScriptValue const*) {
-    return ScriptValue(vm->get_engine()->get_real_type(), static_cast<double>(Number));
-  }, Number},
-    0
-  };
+  return {name, LiteralBinding{dx_constant_callback, Number}, 0};
 }
 
 template<class... Args>
@@ -85,12 +83,16 @@ struct DxAdapter {
   static decltype(auto) decode(ScriptValue const& arg) {
     if constexpr (std::is_same_v<T, ScriptValue const&>) return (arg);
     else if constexpr (std::is_same_v<std::remove_cvref_t<T>, std::wstring>) return arg.as_string();
-    else if constexpr (std::is_same_v<std::remove_cvref_t<T>, std::string>) return from_script_text(arg.as_string());
+    else if constexpr (std::is_same_v<std::remove_cvref_t<T>, std::string>) return arg.utf8();
     else if constexpr (std::is_same_v<T, bool>) return arg.as_boolean();
     else {
       static_assert(scalar<T>);
       return number<T>(arg.as_real());
     }
+  }
+
+  static auto decode(ScriptValue const& arg, std::array<char, 256>& buffer, std::string& fallback) -> std::string_view {
+    return arg.utf8(buffer, fallback);
   }
 
   template<class Host, class T>
@@ -100,8 +102,7 @@ struct DxAdapter {
     else if constexpr (std::is_same_v<T, bool>) return ScriptValue(vm.get_engine()->get_boolean_type(), result);
     else if constexpr (scalar<T>) return ScriptValue(vm.get_engine()->get_real_type(), static_cast<double>(result));
     else if constexpr (std::is_same_v<T, std::wstring>) return ScriptValue(vm.get_engine()->get_string_type(), result);
-    else if constexpr (std::is_same_v<T, std::string>)
-      return ScriptValue(vm.get_engine()->get_string_type(), to_script_text(result));
+    else if constexpr (std::is_same_v<T, std::string>) return ScriptValue(vm.get_engine()->get_string_type(), result);
     else if constexpr (std::is_same_v<T, std::vector<std::string>>) {
       auto strings = result | std::views::transform(to_script_text) | std::ranges::to<std::vector>();
       return static_cast<Host*>(vm.data)->create_string_array_value(strings);
@@ -117,36 +118,61 @@ struct DxAdapter {
     template<class T>
     static constexpr bool     context  = std::is_same_v<T, Host&> || std::is_same_v<T, VirtualMachine&>;
     static constexpr unsigned contexts = (0u + ... + unsigned(context<Args>));
-    static constexpr unsigned arity    = sizeof...(Args) - contexts;
+    static constexpr bool variadic = [] {
+      if constexpr (sizeof...(Args) == 0) return false;
+      else return std::is_same_v<std::tuple_element_t<sizeof...(Args) - 1, std::tuple<Args...>>, std::span<ScriptValue const>>;
+    }();
+    static constexpr unsigned arity = sizeof...(Args) - contexts - unsigned(variadic);
 
-    template<class T, std::size_t I, class Input>
-    static decltype(auto) argument(void* owner, VirtualMachine* vm, Input const* args) {
+    struct TextScratch {
+      std::array<char, 256> buffer;
+      std::string           overflow;
+    };
+
+    using Scratch = std::tuple<std::conditional_t<std::same_as<Args, std::string_view>, TextScratch, std::monostate>...>;
+
+    template<bool Numeric, class T, std::size_t I, class Input>
+    static decltype(auto) argument(
+      void* owner,
+      VirtualMachine* vm,
+      Input const* args,
+      std::size_t count,
+      Scratch& scratch
+    ) {
       static_assert(context<T> == (I < contexts), "Context parameters must precede script arguments");
       if constexpr (std::is_same_v<T, Host&>) return *static_cast<Host*>(owner);
       else if constexpr (std::is_same_v<T, VirtualMachine&>) {
         if constexpr (std::is_same_v<Input, ScriptValue>) return *vm;
         else return *static_cast<Host*>(owner)->machine_;
-      } else if constexpr (std::is_same_v<Input, ScriptValue>) return decode<T>(args[I - contexts]);
+      } else if constexpr (std::is_same_v<T, std::span<ScriptValue const>>) {
+        static_assert(I + 1 == sizeof...(Args), "Only the final argument can be variadic");
+        return std::span<ScriptValue const>{args, count}.subspan(arity);
+      } else if constexpr (std::is_same_v<T, std::string_view>)
+        return decode(args[I - contexts], std::get<I>(scratch).buffer, std::get<I>(scratch).overflow);
+      else if constexpr (Numeric) return number<T>(args[I - contexts].number());
+      else if constexpr (std::is_same_v<Input, ScriptValue>) return decode<T>(args[I - contexts]);
       else return number<T>(args[I - contexts]);
     }
 
-    template<class Input, std::size_t... I>
-    static auto invoke(void* owner, VirtualMachine* vm, Input const* args, std::index_sequence<I...>) -> R {
+    template<bool Numeric = false, class Input, std::size_t... I>
+    static auto invoke(void* owner, VirtualMachine* vm, Input const* args, std::size_t count, std::index_sequence<I...>) -> R {
+      Scratch scratch;
       if constexpr (requires {
-                      (static_cast<Owner*>(static_cast<Host*>(owner))->*fn)(argument<Args, I>(owner, vm, args)...);
+                      (static_cast<Owner*>(static_cast<Host*>(owner))->*fn)(argument<Numeric, Args, I>(owner, vm, args, count, scratch)...);
                     })
-        return (static_cast<Owner*>(static_cast<Host*>(owner))->*fn)(argument<Args, I>(owner, vm, args)...);
-      else return (static_cast<Owner*>(static_cast<Host*>(owner))->*fn)({argument<Args, I>(owner, vm, args)...});
+        return (static_cast<Owner*>(static_cast<Host*>(owner))->*fn)(argument<Numeric, Args, I>(owner, vm, args, count, scratch)...);
+      else return (static_cast<Owner*>(static_cast<Host*>(owner))->*fn)({argument<Numeric, Args, I>(owner, vm, args, count, scratch)...});
     }
 
-    static auto boxed(VirtualMachine* vm, int, ScriptValue const* args) -> ScriptValue {
+    static auto boxed(VirtualMachine* vm, int count, ScriptValue const* args) -> ScriptValue {
+      if (count < static_cast<int>(arity) || (!variadic && count != static_cast<int>(arity))) return {};
       if constexpr (std::is_void_v<R>) {
-        invoke(vm->data, vm, args, std::index_sequence_for<Args...>{});
+        invoke(vm->data, vm, args, static_cast<std::size_t>(count), std::index_sequence_for<Args...>{});
         return {};
       } else if constexpr (std::is_same_v<R, ScriptValue>) {
-        return invoke(vm->data, vm, args, std::index_sequence_for<Args...>{});
+        return invoke(vm->data, vm, args, static_cast<std::size_t>(count), std::index_sequence_for<Args...>{});
       } else {
-        auto result = invoke(vm->data, vm, args, std::index_sequence_for<Args...>{});
+        auto result = invoke(vm->data, vm, args, static_cast<std::size_t>(count), std::index_sequence_for<Args...>{});
         if (vm->get_error()) return {};
         if constexpr (std::is_trivially_copyable_v<R>) return encode<Host>(*vm, result);
         else return encode<Host>(*vm, std::move(result));
@@ -155,11 +181,30 @@ struct DxAdapter {
 
     static auto direct(void* owner, double const* args) -> double {
       if constexpr (std::is_void_v<R>) {
-        invoke(owner, nullptr, args, std::index_sequence_for<Args...>{});
+        invoke(owner, nullptr, args, arity, std::index_sequence_for<Args...>{});
         return 0.;
-      } else return static_cast<double>(invoke(owner, nullptr, args, std::index_sequence_for<Args...>{}));
+      } else return static_cast<double>(invoke(owner, nullptr, args, arity, std::index_sequence_for<Args...>{}));
+    }
+
+    template<std::size_t... I>
+    static bool numeric_values([[maybe_unused]] ScriptValue const* args, std::index_sequence<I...>) {
+      return (args[I].numeric() && ...);
+    }
+
+    static auto direct_values(void* owner, ScriptValue const* args, double& result) -> bool {
+      if (!numeric_values(args, std::make_index_sequence<arity>{})) return false;
+      if constexpr (std::is_void_v<R>) {
+        invoke<true>(owner, nullptr, args, arity, std::index_sequence_for<Args...>{});
+        result = 0.;
+      } else result = static_cast<double>(invoke<true>(owner, nullptr, args, arity, std::index_sequence_for<Args...>{}));
+      return true;
     }
   };
+
+  template<class Host, auto fn, class R, class... Inputs>
+  static consteval auto make(std::string_view name, auto attr) -> Entry {
+    return bind<Host, fn>(name, fn, attr.leaf, attr.numeric);
+  }
 
   template<class Host, auto fn, class Owner, class R, class... Inputs>
   static consteval auto
@@ -167,7 +212,22 @@ struct DxAdapter {
     -> Entry {
     if constexpr (sizeof...(Inputs) == 1 && (requires { typename std::remove_cvref_t<Inputs>::Signature; } && ...))
       return describe<Host, fn, Owner, R>(name, leaf, numeric, typename std::remove_cvref_t<Inputs>::Signature{}...);
+    else if constexpr (sizeof...(Inputs) == 1 && (std::is_aggregate_v<std::remove_cvref_t<Inputs>> && ...)
+                       && !(std::same_as<Inputs, Host&> || ...))
+      return describe_aggregate<Host, fn, Owner, R, std::remove_cvref_t<Inputs>...>(name, leaf, numeric);
     else return describe<Host, fn, Owner, R>(name, leaf, numeric, Parameters<Inputs...>{});
+  }
+
+  template<class Host, auto fn, class Owner, class R, class Aggregate>
+  static consteval auto describe_aggregate(std::string_view name, bool leaf, NumericBinding numeric) -> Entry {
+    static constexpr auto members = std::define_static_array(
+      std::meta::nonstatic_data_members_of(^^Aggregate, std::meta::access_context::unchecked())
+    );
+    constexpr auto field_types = [&]<std::size_t... I>(std::index_sequence<I...>) {
+      return std::array<std::meta::info, sizeof...(I)>{std::meta::type_of(members[I])...};
+    }(std::make_index_sequence<members.size()>{});
+    using Fields = [:std::meta::substitute(^^Parameters, field_types):];
+    return describe<Host, fn, Owner, R>(name, leaf, numeric, Fields{});
   }
 
   template<class Host, auto fn, class Owner, class R, class... Args>
@@ -178,12 +238,16 @@ struct DxAdapter {
     entry.leaf        = leaf;
     entry.effects     = api_effects(name, leaf, numeric);
     entry.return_kind = kind<R>();
+    entry.variadic    = Call::variadic;
     if constexpr (
       Call::arity <= max_direct_args
       && ((Call::template context<Args> || scalar<Args>) && ...)
       && (std::is_void_v<R> || scalar<R>)
-    )
+    ) {
+      if constexpr (!(std::same_as<Args, VirtualMachine&> || ...))
+        if (leaf) entry.direct_values = Call::direct_values;
       if (leaf && numeric == NumericBinding::none) entry.direct = Call::direct;
+    }
     return entry;
   }
 };
@@ -753,7 +817,9 @@ class ScriptClientBase {
     auto key = std::uint64_t(table.size());
     for (auto const& fn: table) {
       key = ::engine::script::fingerprint(std::as_bytes(std::span(std::string_view(fn.name))), key);
-      std::array<std::uint64_t, 10> fields{
+      std::array<std::uint64_t, 12> fields{
+        fn.variadic,
+        fn.direct_values != nullptr,
         fn.effects.bits(),
         std::bit_cast<std::uintptr_t>(fn.func) - std::bit_cast<std::uintptr_t>(&signature),
         fn.arguments,

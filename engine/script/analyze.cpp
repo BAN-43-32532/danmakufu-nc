@@ -556,7 +556,8 @@ auto infer(Program& p, Region& r, Captures const& writes) -> std::expected<void,
     case pc_call_and_push_result: {
       if (c.operand >= p.blocks.size()) return std::unexpected(Diagnostic{c.line, "Invalid call"});
       auto const& subroutine = p.blocks[c.operand];
-      if (subroutine.kind != Routine::loop && subroutine.kind != Routine::normal && subroutine.arguments != c.arg)
+      if (subroutine.kind != Routine::loop && subroutine.kind != Routine::normal
+          && (subroutine.variadic ? c.arg < subroutine.arguments : c.arg != subroutine.arguments))
         return std::unexpected(Diagnostic{c.line, "Argument count mismatch"});
       auto const b = c.arg ? pop() : Fact{};
       auto const a = c.arg >= 2 ? pop() : Fact{};

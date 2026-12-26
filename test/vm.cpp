@@ -4,6 +4,8 @@ import dnc.engine.script.vm;
 import dnc.engine.script.host;
 import dnc.engine.sim.world;
 import dnc.engine.core.math;
+import dnc.engine.script.client;
+import dnc.engine.script.bind;
 
 namespace {
 using namespace engine::script;
@@ -29,10 +31,103 @@ auto fail(VirtualMachine* vm, int, ScriptValue const* args) -> ScriptValue {
   return {};
 }
 
-constexpr std::array functions{
-  NativeFunction{"Capture", capture, 1},
-  NativeFunction{   "Fail",    fail, 1}
+auto sum_values(VirtualMachine* vm, int count, ScriptValue const* args) -> ScriptValue {
+  double sum{};
+  for (int i = 0; i < count; ++i) sum += args[i].as_real();
+  return ScriptValue(vm->get_engine()->get_real_type(), sum);
+}
+
+struct DxProbe {
+  unsigned boxed{};
+
+  struct Args {
+    int    whole;
+    double fraction;
+  };
+
+  [[= ScriptFn{"Add"}]] auto identity(int n) -> double { return n; }
+
+  [[= ScriptFn{"Add"}]] auto aggregate(Args args) -> double { return args.whole + args.fraction; }
+
+  [[= ScriptFn{"Many"}]] auto variadic(int base, std::span<ScriptValue const> rest) -> double {
+    return base + std::ranges::fold_left(rest, 0., [](double total, ScriptValue const& value) { return total + value.as_real(); });
+  }
+
+  auto scale(int whole, double fraction) -> double { return whole * fraction; }
+
+  [[= ScriptFn{"Join"}]] auto join(std::string_view left, std::string_view right) -> std::string {
+    return std::string{left} + std::string{right};
+  }
+
+  auto measure(std::string_view value) -> double { return static_cast<double>(value.size()); }
 };
+
+constexpr auto reflected = collect_bindings<DxProbe, DxAdapter>();
+static_assert(reflected.size() == 4 && reflected[0].arguments == 1 && reflected[1].arguments == 2);
+static_assert(reflected[3].variadic && reflected[3].arguments == 1);
+constexpr auto first_constant = dx_constant<41>("FirstConstant");
+constexpr auto second_constant = dx_constant<-72>("SecondConstant");
+static_assert(first_constant.func == second_constant.func && first_constant.literal && second_constant.literal);
+constexpr auto dx_scale = DxAdapter::bind<DxProbe, &DxProbe::scale>("Scale", &DxProbe::scale, true);
+constexpr auto dx_measure = DxAdapter::bind<DxProbe, &DxProbe::measure>("Measure", &DxProbe::measure, true);
+
+void dx_binding_thunks(TypeRegistry& types) {
+  DxProbe host;
+  CompiledScript code;
+  auto scale = dx_scale;
+  scale.direct = [](void*, double const*) -> double { std::abort(); };
+  scale.func = [](VirtualMachine* vm, int count, ScriptValue const* args) {
+    ++static_cast<DxProbe*>(vm->data)->boxed;
+    return dx_scale.func(vm, count, args);
+  };
+  std::array bindings{reflected[0], reflected[1], reflected[2], reflected[3], first_constant, second_constant, scale};
+  check(code.compile(types, R"(
+    @Verify {
+      assert(Add(2)==2 && Add(4,1.5)==5.5 && Many(1)==1 && Many(2,3,4)==9,"reflection");
+      assert(FirstConstant==41 && SecondConstant==-72,"constants");
+      assert(Scale(3,2.5)==7.5 && Scale("not numeric",2.5)==0,"direct and boxed");
+      Add(1,2);
+      Many(2,3);
+    }
+  )", bindings));
+  CompiledScript invalid;
+  check(!invalid.compile(types, "@Verify {Many();}", bindings));
+  VirtualMachine machine(&code);
+  machine.data = &host;
+  machine.run();
+  machine.call("Verify");
+  check(!machine.get_error() && host.boxed == 1);
+  for (auto const& entry: {first_constant, second_constant})
+    check(entry.func(&machine, entry.number, nullptr).number() == entry.number);
+  std::array scalar_args{ScriptValue(nullptr, 3.), ScriptValue(nullptr, 2.5)};
+  double result{};
+  check(dx_scale.direct_values(&host, scalar_args.data(), result) && result == 7.5);
+  scalar_args[0] = ScriptValue(code.get_string_type(), std::wstring{L"not numeric"});
+  check(!dx_scale.direct_values(&host, scalar_args.data(), result));
+  check(dx_scale.func(&machine, 2, scalar_args.data()).as_real() == 0.);
+  std::string const short_text = "ASCII 中文 日本語 😀";
+  std::array        short_args{ScriptValue(code.get_string_type(), engine::text::from_utf8(short_text).value())};
+  check(dx_measure.func(&machine, 1, short_args.data()).as_real() == static_cast<double>(short_text.size()));
+  std::string const long_text(257, 'x');
+  std::array        long_args{ScriptValue(code.get_string_type(), std::wstring(long_text.begin(), long_text.end()))};
+  check(dx_measure.func(&machine, 1, long_args.data()).as_real() == static_cast<double>(long_text.size()));
+  std::array pair{long_args[0], short_args[0]};
+  check(reflected[2].func(&machine, 2, pair.data()).utf8() == long_text + short_text);
+  pair[0] = ScriptValue(nullptr, 3.);
+  check(reflected[2].func(&machine, 2, pair.data()).utf8() == "3.000000" + short_text);
+}
+
+constexpr auto functions = [] {
+  std::array result{
+    NativeFunction{"Capture", capture, 1},
+    NativeFunction{"Fail", fail, 1},
+    NativeFunction{"Arity", sum_values, 1},
+    NativeFunction{"Arity", sum_values, 2},
+    NativeFunction{"Many", sum_values, 1}
+  };
+  result[4].variadic = true;
+  return result;
+}();
 
 void numeric() {
   using enum NumericBinding;
@@ -52,6 +147,31 @@ void numeric() {
     same(evaluate_numeric(atan, x), engine::math::atan(x) * 180 / pi);
     same(evaluate_numeric(atan2, x, -1.), engine::math::atan2(x, -1.) * 180 / pi);
   }
+}
+
+void value_storage(TypeRegistry& types) {
+  auto* real_type = types.get_array_type(types.get_real_type());
+  auto* bool_type = types.get_array_type(types.get_boolean_type());
+  auto* char_type = types.get_array_type(types.get_char_type());
+  auto* string_type = types.get_array_type(types.get_string_type());
+  check(real_type == types.get_array_type(types.get_real_type()));
+  check(bool_type == types.get_array_type(types.get_boolean_type()));
+  check(char_type == types.get_string_type());
+  check(string_type == types.get_array_type(types.get_string_type()));
+  std::array<double, 5> values{1., 2., 3., 4., 5.};
+  for (std::size_t size = 0; size <= 4; ++size) {
+    auto value = Value::numbers(real_type, std::span(values).first(size));
+    check(value.size() == size);
+    for (std::size_t i = 0; i < size; ++i) check(value.at(i).real() == values[i]);
+  }
+  auto original = Value::numbers(real_type, values);
+  auto detached = original;
+  detached.replace(0, Value(9.));
+  check(original.at(0).real() == 1. && detached.at(0).real() == 9.);
+  original.publish();
+  auto published_copy = original;
+  published_copy.replace(1, Value(8.));
+  check(original.published() && original.at(1).real() == 2. && published_copy.at(1).real() == 8.);
 }
 
 void execution(TypeRegistry& types, Cache cache) {
@@ -91,6 +211,7 @@ void execution(TypeRegistry& types, Cache cache) {
     @Verify{
       let sum=0;loop(5){sum+=1;}
       assert(Dense(1)==2 && Dense(2)==5 && Sparse(5000)==3 && Sparse(0)==5,"switch");
+      assert(Arity(2)==2 && Arity(2,3)==5 && Many(1,2,3,4)==10,"binding arities");
       Capture(stage+sum);
     }
   )";
@@ -546,6 +667,8 @@ int main() {
   Runtime                      runtime;
   CompiledScript::Installation install(runtime);
   TypeRegistry                 types;
+  value_storage(types);
+  dx_binding_thunks(types);
   ordered_writes(types);
   scalar_regions(types, Jit::off);
   scalar_regions(types, Jit::sync);

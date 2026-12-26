@@ -19,6 +19,7 @@ import dnc.engine.script.vm;
 import dnc.engine.session.vfs_host;
 import dnc.engine.core.utility;
 import dnc.engine.script.native;
+import dnc.engine.script.client;
 
 namespace fixture {
 using namespace engine::script;
@@ -208,6 +209,13 @@ void check(bool ok, std::source_location where = std::source_location::current()
   }
 }
 
+template<class Range>
+consteval auto binding_index(Range const& range, std::string_view name) -> std::size_t {
+  for (std::size_t i = 0; i < range.size(); ++i)
+    if (range[i].name == name) return i;
+  return range.size();
+}
+
 enum class ProbeConstant { first = 41, null_value[[= ScriptConst{"NULL"}]] = 0 };
 
 struct ProbeHost {
@@ -226,6 +234,23 @@ struct ProbeHost {
   }
 };
 
+struct OverloadProbe {
+  [[= ScriptFn{"Overload"}]] auto one(int value) const -> double { return value; }
+  [[= ScriptFn{"Overload"}]] auto two(int value, double extra) const -> double { return value + extra; }
+};
+
+constexpr auto overload_bindings = collect_bindings<OverloadProbe, fixture::BindingAdapter>();
+static_assert(overload_bindings.size() == 2 && overload_bindings[0].arguments == 1 && overload_bindings[1].arguments == 2);
+constexpr auto variadic_overlap = [] {
+  NativeFunction fixed{"Overlap", callback{}, 2};
+  NativeFunction variadic{"Overlap", callback{}, 1};
+  variadic.variadic = true;
+  return std::array{fixed, variadic};
+}();
+static_assert(binding_conflict(variadic_overlap[0], variadic_overlap[1]));
+static_assert(binding_conflict(variadic_overlap[0], variadic_overlap[0]));
+static_assert(!binding_conflict(overload_bindings[0], overload_bindings[1]));
+
 void reflected_bindings() {
   constexpr auto constants = collect_constants<ProbeConstant, fixture::function, [](std::string_view name, auto n) {
     return fixture::function{name, fixture::constant<n.value>::func, 0};
@@ -233,14 +258,19 @@ void reflected_bindings() {
   static_assert(constants.size() == 2 && constants[0].name == "first" && constants[0].number == 41);
   static_assert(constants[1].name == "NULL" && constants[1].number == 0);
   constexpr auto table = collect_bindings<ProbeHost, fixture::BindingAdapter>();
-  static_assert(table.size() == 5 && table[0].name == "Add" && table[0].arguments == 2);
-  static_assert(table[0].return_kind == Kind::real && table[1].return_kind == Kind::boolean);
-  static_assert(table[1].name == "test" && table[1].arguments == 1);
-  static_assert(table[2].return_kind == Kind::array && table[2].arguments == 1 && !table[2].direct);
-  static_assert(table[3].return_kind == Kind::empty);
+  constexpr auto add = binding_index(table, "Add");
+  constexpr auto test_fn = binding_index(table, "test");
+  constexpr auto text_fn = binding_index(table, "text");
+  constexpr auto set_fn = binding_index(table, "Set");
+  static_assert(table.size() == 5 && add < table.size() && table[add].arguments == 2);
+  static_assert(table[add].return_kind == Kind::real && table[test_fn].return_kind == Kind::boolean);
+  static_assert(table[test_fn].arguments == 1);
+  static_assert(table[text_fn].return_kind == Kind::array && table[text_fn].arguments == 1 && !table[text_fn].direct);
+  static_assert(table[set_fn].return_kind == Kind::empty);
   using Digits =
     fixture::BindingAdapter::Thunk<ProbeHost, &ProbeHost::digits, double, int, int, int, int, int, int, int, int, int>;
-  static_assert(table[4].arguments == 9 && table[4].direct == Digits::direct);
+  constexpr auto digits = binding_index(table, "Digits");
+  static_assert(table[digits].arguments == 9 && table[digits].direct == Digits::direct);
   auto     common = fixture::ScriptClientBase::bindings();
   unsigned math   = 0;
   for (auto const& fn: common) {
@@ -282,8 +312,8 @@ void reflected_bindings() {
   check(numeric == 9 && direct == 58);
   ProbeHost host;
   std::array args{10.75, 1.5};
-  check(table[0].direct(&host, args.data()) == 21.5 && table[1].direct(&host, args.data()) == 1.);
-  check(table[3].direct(&host, args.data()) == 0. && host.base == 1);
+  check(table[add].direct(&host, args.data()) == 21.5 && table[test_fn].direct(&host, args.data()) == 1.);
+  check(table[set_fn].direct(&host, args.data()) == 0. && host.base == 1);
 
   for (auto mode: {Jit::off, Jit::offline}) {
     Runtime runtime;
@@ -404,10 +434,29 @@ void pages() {
   check(!retired.drain_one());
 }
 
+void native_locals() {
+  // A false local must be published, while trailing untouched slots stay invisible.
+  std::array cells{Value(1.), Value(false), Value{}};
+  Batch batch{.locals = cells.data(), .local_count = 1, .results = {}};
+  SiteMeta const site{.locals = 3, .flow_start = 0};
+  check(site.finish(batch, 1).resume == 1 && batch.local_count == 2);
+  cells[2] = Value(true);
+  check(site.finish(batch, 1).resume == 1 && batch.local_count == 3);
+}
+
 void cells() {
+  static_assert(Value::empty_tag < Value::boolean_tag);
+  static_assert(Value::boolean_tag < Value::character_tag);
+  static_assert(Value::character_tag < Value::inline_array_tag);
+  static_assert(Value::inline_array_tag < Value::heap_array_tag);
   unsigned descriptor = 0;
   auto     empty      = Value::sequence(&descriptor);
-  auto     alias      = empty;
+  check(empty.is_array() && !empty.is_heap() && !empty.is_real());
+  check(Value{}.into_raw() == Value::empty_tag);
+  check(Value(true).into_raw() == (Value::boolean_tag | 1));
+  check(Value(U'x').into_raw() == (Value::character_tag | U'x'));
+  check(Value(empty).into_raw() == (Value::inline_array_tag | std::bit_cast<std::uintptr_t>(&descriptor)));
+  auto alias = empty;
   alias.append(&descriptor, Value(1.));
   check(!empty.size() && empty.descriptor() == &descriptor && alias.at(0).real() == 1.);
   std::array<double, 3> data{-0., 1., 2.};
@@ -432,7 +481,25 @@ void cells() {
     check(!key.name_hint() && key.points() == U"bcbc");
   }
   auto packed = Value::numbers(&descriptor, data);
+  check(packed.is_heap() && packed.is_array());
+  auto promoted = Value::numbers(&descriptor, std::array{1., 2., 3., 4., 5.});
+  check(promoted.size() == 5 && promoted.at(0).real() == 1. && promoted.at(4).real() == 5.);
+  auto promoted_copy = promoted;
+  promoted_copy.replace(2, Value(9.));
+  check(promoted.at(2).real() == 3. && promoted_copy.at(2).real() == 9.);
   check(packed.writable() && !packed.published());
+  std::array<double, 4> small_data{1., 2., 3., 4.};
+  for (std::size_t size = 0; size <= 4; ++size) {
+    auto small = Value::numbers(&descriptor, std::span(small_data).first(size));
+    check(small.size() == size);
+    auto grown = small;
+    grown.append(&descriptor, Value(5.));
+    check(grown.size() == size + 1 && grown.at(size).real() == 5. && small.size() == size);
+    small.concat(small);
+    check(small.size() == size * 2);
+    for (std::size_t i = 0; i < size; ++i) check(small.at(i + size).real() == small_data[i]);
+    for (std::size_t i = 0; i < size; ++i) check(small.at(i).real() == small_data[i]);
+  }
   {
     auto local = packed;
     check(!packed.writable() && !local.published());
@@ -475,6 +542,23 @@ void cells() {
     auto x = Value(std::bit_cast<double>(bits));
     check(x.is_real() && std::isnan(x.real()));
   }
+}
+
+void utf8_values() {
+  unsigned descriptor{};
+  std::string const sample = "ASCII 中文 日本語 😀";
+  auto value = Value::string_utf8(&descriptor, sample);
+  check(value.utf8() == sample && value.points() == U"ASCII 中文 日本語 😀");
+  std::array<char, 256> buffer{};
+  std::string overflow;
+  for (auto size: {256u, 257u}) {
+    auto text = std::string(size - sample.size(), 'x') + sample;
+    auto encoded = Value::string_utf8(&descriptor, text);
+    auto view = encoded.utf8(buffer, overflow);
+    check(view == text && (view.data() == buffer.data()) == (size == 256));
+  }
+  check(Value::string_utf8(&descriptor, std::string_view{"a\0b", 3}).utf8() == std::string("a\0b", 3));
+  check(Value::string_utf8(&descriptor, "\xed\xa0\x80").points().empty());
 }
 
 void analysis() {
@@ -1492,7 +1576,8 @@ void host_profiles(std::filesystem::path const& root, std::filesystem::path cons
   constexpr auto masked = collect_bindings<MaskProbe, fixture::BindingAdapter>(Dialect::core | Dialect::ph3_woo);
   static_assert(masked.size() == 1 && masked[0].name == "Shared");
   constexpr auto all = collect_bindings<MaskProbe, fixture::BindingAdapter>();
-  static_assert(all.size() == 2 && matches(all[1].dialects, Dialect::overlay));
+  constexpr auto extra_index = binding_index(all, "Extra");
+  static_assert(all.size() == 2 && extra_index < all.size() && matches(all[extra_index].dialects, Dialect::overlay));
   Runtime runtime;
   runtime.options.mode = Jit::off;
   auto dir             = root / "host-cache";
@@ -1915,7 +2000,9 @@ int main() {
   reflected_bindings();
   first_turn();
   pages();
+  native_locals();
   cells();
+  utf8_values();
   analysis();
   flow_graphs();
   math();

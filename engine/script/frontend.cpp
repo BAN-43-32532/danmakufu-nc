@@ -780,6 +780,8 @@ class Parser {
  private:
   void    register_function(NativeFunction const& func, bool external, bool cached);
   symbol* search(std::string const& name);
+  std::unordered_map<CompiledScript::block*, CompiledScript::block*> overloads;
+  auto resolve(CompiledScript::block* target, int arguments) const -> CompiledScript::block*;
   symbol* search_result();
   void    scan_current_scope(int level, std::vector<std::string> const* args, bool adding_result);
   void    write_operation(CompiledScript::block* block, char const* name, int clauses);
@@ -817,16 +819,22 @@ void Parser::register_function(NativeFunction const& func, bool external, bool c
   s.sub->arguments = static_cast<int>(func.arguments);
   if (!cached || engine->hooks_.observer().detail()) s.sub->name = func.name;
   s.sub->func             = func.func;
+  s.sub->variadic         = func.variadic;
   s.sub->external_binding = external;
   s.sub->numeric          = func.numeric;
   s.sub->leaf             = func.leaf;
   if (external) s.sub->effects = func.effects;
   s.sub->return_kind = func.return_kind;
   s.sub->direct      = func.direct;
+  s.sub->direct_values = func.direct_values;
   s.sub->literal     = func.literal;
   s.sub->number      = func.number;
   s.variable         = -1;
-  if (!cached) frame[0][s.sub->name] = s;
+  if (!cached) {
+    auto& slot = frame.front()[s.sub->name];
+    if (slot.sub) overloads.emplace(s.sub, slot.sub);
+    slot = s;
+  }
 }
 
 Parser::symbol* Parser::search(std::string const& name) {
@@ -834,6 +842,15 @@ Parser::symbol* Parser::search(std::string const& name) {
     if (auto it = frame[i].find(name); it != frame[i].end()) return &it->second;
   }
   return nullptr;
+}
+
+auto Parser::resolve(CompiledScript::block* target, int arguments) const -> CompiledScript::block* {
+  while (target->variadic ? arguments < target->arguments : arguments != target->arguments) {
+    auto const next = overloads.find(target);
+    if (next == overloads.end()) return nullptr;
+    target = next->second;
+  }
+  return target;
 }
 
 Parser::symbol* Parser::search_result() {
@@ -1057,7 +1074,8 @@ void Parser::parse_clause(CompiledScript::block* block) {
       int argc = parse_arguments(block);
       if (error) return;
 
-      if (argc != s->sub->arguments) {
+      auto* target = resolve(s->sub, argc);
+      if (!target) {
         std::wstring diagnostic;
         diagnostic +=
           to_wide(s->sub->name)
@@ -1066,7 +1084,7 @@ void Parser::parse_clause(CompiledScript::block* block) {
         return fail(diagnostic, lex->line);
       }
 
-      block->codes.push_back(code(lex->line, CompiledScript::pc_call_and_push_result, s->sub, argc));
+      block->codes.push_back(code(lex->line, CompiledScript::pc_call_and_push_result, target, argc));
     } else {
       block->codes.push_back(code(
         lex->line, CompiledScript::pc_push_variable, code::VariableAddress{s->level, static_cast<unsigned>(s->variable)}
@@ -1405,7 +1423,8 @@ void Parser::parse_statements(CompiledScript::block* block) {
         int argc = parse_arguments(block);
         if (error) return;
 
-        if (argc != s->sub->arguments) {
+        auto* target = resolve(s->sub, argc);
+        if (!target) {
           std::wstring diagnostic;
           diagnostic +=
             to_wide(s->sub->name)
@@ -1414,7 +1433,7 @@ void Parser::parse_statements(CompiledScript::block* block) {
           return fail(diagnostic, lex->line);
         }
 
-        block->codes.push_back(code(lex->line, CompiledScript::pc_call, s->sub, argc));
+        block->codes.push_back(code(lex->line, CompiledScript::pc_call, target, argc));
       }
     } else if (lex->next == tk_let || lex->next == tk_real_keyword) {
       if (!advance()) return;

@@ -4,6 +4,12 @@ import dnc.engine.asset.unicode;
 
 namespace engine::script {
 struct ArrayStorage {
+  enum class StorageMode : std::uint8_t { empty, real, small_real, character, array };
+  struct SmallNumbers {
+    std::array<double, 4> values{};
+    std::size_t           size{};
+  };
+
   void*       descriptor{};
   std::size_t references{1};
   // Only immutable arrays crossing a VM/thread boundary need atomic ownership.
@@ -11,12 +17,13 @@ struct ArrayStorage {
 
   auto unique() noexcept -> bool { return !shared && references == 1; }
 
-  Kind                       mode{Kind::empty};
+  StorageMode                mode{StorageMode::empty};
   // Advisory only. A value may be shared by multiple script worlds.
   std::atomic<std::uint32_t> hint{std::numeric_limits<std::uint32_t>::max()};
 
   union {
     std::vector<double> numbers;
+    SmallNumbers        small_numbers;
     std::u32string      points;
     std::vector<Value>  values;
   };
@@ -24,9 +31,10 @@ struct ArrayStorage {
   explicit ArrayStorage(void* type): descriptor(type) {}
 
   ArrayStorage(ArrayStorage const& from): descriptor(from.descriptor), mode(from.mode) {
-    if (mode == Kind::real) std::construct_at(&numbers, from.numbers);
-    else if (mode == Kind::character) std::construct_at(&points, from.points);
-    else if (mode == Kind::array) std::construct_at(&values, from.values);
+    if (mode == StorageMode::real) std::construct_at(&numbers, from.numbers);
+    else if (mode == StorageMode::small_real) std::construct_at(&small_numbers, from.small_numbers);
+    else if (mode == StorageMode::character) std::construct_at(&points, from.points);
+    else if (mode == StorageMode::array) std::construct_at(&values, from.values);
   }
 
   ArrayStorage(ArrayStorage&&)                         = delete;
@@ -34,34 +42,39 @@ struct ArrayStorage {
   auto operator=(ArrayStorage const&) -> ArrayStorage& = delete;
 
   void clear() noexcept {
-    if (mode == Kind::real) std::destroy_at(&numbers);
-    else if (mode == Kind::character) std::destroy_at(&points);
-    else if (mode == Kind::array) std::destroy_at(&values);
-    mode = Kind::empty;
+    if (mode == StorageMode::real) std::destroy_at(&numbers);
+    else if (mode == StorageMode::small_real) std::destroy_at(&small_numbers);
+    else if (mode == StorageMode::character) std::destroy_at(&points);
+    else if (mode == StorageMode::array) std::destroy_at(&values);
+    mode = StorageMode::empty;
   }
 
   ~ArrayStorage() { clear(); }
 
   [[nodiscard]] auto size() const noexcept -> std::size_t {
-    if (mode == Kind::real) return numbers.size();
-    if (mode == Kind::character) return points.size();
-    return mode == Kind::empty ? 0 : values.size();
+    if (mode == StorageMode::real) return numbers.size();
+    if (mode == StorageMode::small_real) return small_numbers.size;
+    if (mode == StorageMode::character) return points.size();
+    return mode == StorageMode::empty ? 0 : values.size();
   }
 
   [[nodiscard]] auto at(std::size_t i) const noexcept -> Value {
-    if (mode == Kind::real) return Value(numbers[i]);
-    if (mode == Kind::character) return Value(points[i]);
+    if (mode == StorageMode::real) return Value(numbers[i]);
+    if (mode == StorageMode::small_real) return Value(small_numbers.values[i]);
+    if (mode == StorageMode::character) return Value(points[i]);
     return values[i];
   }
 
   void prepare(Kind incoming) {
-    if (mode == Kind::array || (incoming == mode && mode != Kind::empty)) return;
-    if (mode == Kind::empty && incoming == Kind::real) {
-      std::construct_at(&numbers);
-      mode = incoming;
-    } else if (mode == Kind::empty && incoming == Kind::character) {
+    if (mode == StorageMode::array
+        || (incoming == Kind::real && (mode == StorageMode::real || mode == StorageMode::small_real))
+        || (incoming == Kind::character && mode == StorageMode::character)) return;
+    if (mode == StorageMode::empty && incoming == Kind::real) {
+      std::construct_at(&small_numbers);
+      mode = StorageMode::small_real;
+    } else if (mode == StorageMode::empty && incoming == Kind::character) {
       std::construct_at(&points);
-      mode = incoming;
+      mode = StorageMode::character;
     } else {
       std::vector<Value> converted;
       auto const         count = size();
@@ -69,15 +82,60 @@ struct ArrayStorage {
       for (std::size_t i = 0; i < count; ++i) converted.push_back(at(i));
       clear();
       std::construct_at(&values, std::move(converted));
-      mode = Kind::array;
+      mode = StorageMode::array;
     }
   }
 
   void push(Value const& x) {
     prepare(x.kind());
-    if (mode == Kind::real) numbers.push_back(x.real());
-    else if (mode == Kind::character) points.push_back(static_cast<char32_t>(x.scalar()));
+    if (mode == StorageMode::small_real) {
+      if (small_numbers.size < small_numbers.values.size()) {
+        small_numbers.values[small_numbers.size++] = x.real();
+      } else {
+        std::array const tail{x.real()};
+        append_numbers(tail);
+      }
+    } else if (mode == StorageMode::real) numbers.push_back(x.real());
+    else if (mode == StorageMode::character) points.push_back(static_cast<char32_t>(x.scalar()));
     else values.push_back(x);
+  }
+
+  void assign_numbers(std::span<double const> data) {
+    prepare(Kind::real);
+    if (mode == StorageMode::small_real) {
+      small_numbers.size = 0;
+      append_numbers(data);
+    } else numbers.assign_range(data);
+  }
+
+  void append_numbers(std::span<double const> data) {
+    if (mode == StorageMode::real) {
+      numbers.append_range(data);
+      return;
+    }
+    auto const total = small_numbers.size + data.size();
+    if (total <= small_numbers.values.size()) {
+      std::ranges::copy(data, small_numbers.values.begin() + small_numbers.size);
+      small_numbers.size = total;
+      return;
+    }
+    std::vector<double> promoted;
+    promoted.reserve(total);
+    promoted.append_range(number_data());
+    promoted.append_range(data);
+    std::destroy_at(&small_numbers);
+    std::construct_at(&numbers, std::move(promoted));
+    mode = StorageMode::real;
+  }
+
+  void set_number(std::size_t index, double value) {
+    if (mode == StorageMode::small_real) small_numbers.values[index] = value;
+    else numbers[index] = value;
+  }
+
+  [[nodiscard]] auto number_data() const noexcept -> std::span<double const> {
+    if (mode == StorageMode::small_real) return {small_numbers.values.data(), small_numbers.size};
+    return numbers;
   }
 };
 
@@ -87,14 +145,14 @@ Value::Value(std::unique_ptr<ArrayStorage> data) noexcept {
   // Ownership passes into the tagged word. Further copies use the intrusive count.
   auto const address = std::bit_cast<std::uintptr_t>(data.release());
   if (address > payload) std::abort();
-  bits_ = array | address;
+  bits_ = heap_array_tag | address;
 }
 
 auto Value::sequence(void* descriptor) -> Value {
   auto const addr = std::bit_cast<std::uintptr_t>(descriptor);
-  if (addr > (payload >> 1U)) return Value(std::make_unique<ArrayStorage>(descriptor));
+  if (addr > payload) return Value(std::make_unique<ArrayStorage>(descriptor));
   Value result;
-  result.bits_ = array | (addr << 1U) | 1U;
+  result.bits_ = inline_array_tag | addr;
   return result;
 }
 
@@ -103,8 +161,7 @@ auto Value::numbers(void* descriptor, std::span<double const> data) -> Value {
   if (!data.empty()) {
     result.detach();
     auto* p = result.storage();
-    p->prepare(Kind::real);
-    p->numbers.assign_range(data);
+    p->assign_numbers(data);
   }
   return result;
 }
@@ -113,8 +170,7 @@ auto Value::numbers(void* descriptor, std::span<double const> data) -> Value {
 // argument keeps the old allocation alive and forces a fresh packet.
 auto Value::pair(void* type, double x, double y) -> Value {
   if (
-    !is_array()
-    || inline_empty()
+    !is_heap()
     || !storage()->unique()
     || descriptor() != type
     || element_kind() != Kind::real
@@ -123,9 +179,8 @@ auto Value::pair(void* type, double x, double y) -> Value {
     std::array data{x, y};
     *this = numbers(type, data);
   } else {
-    auto& v = storage()->numbers;
-    v[0]    = x;
-    v[1]    = y;
+    storage()->set_number(0, x);
+    storage()->set_number(1, y);
   }
   return *this;
 }
@@ -145,20 +200,111 @@ auto Value::string(void* descriptor, std::wstring_view text) -> Value {
   return result;
 }
 
-auto Value::descriptor() const noexcept -> void* {
-  if (!is_array()) return nullptr;
-  return inline_empty() ? std::bit_cast<void*>((bits_ & payload) >> 1U) : storage()->descriptor;
+auto Value::string_utf8(void* descriptor, std::string_view text) -> Value {
+  auto result = sequence(descriptor);
+  if (text.empty()) return result;
+  result.detach();
+  auto* p = result.storage();
+  p->prepare(Kind::character);
+  bool valid = true;
+  p->points.resize_and_overwrite(text.size(), [&](char32_t* dest, std::size_t) noexcept {
+    std::size_t out{}, i{};
+    while (i < text.size()) {
+      auto const b0 = static_cast<unsigned char>(text[i]);
+      if (b0 < 0x80u) {
+        dest[out++] = b0;
+        ++i;
+        continue;
+      }
+      unsigned const count = b0 >= 0xc2u && b0 <= 0xdfu ? 2u : b0 >= 0xe0u && b0 <= 0xefu ? 3u
+                                                               : b0 >= 0xf0u && b0 <= 0xf4u ? 4u : 0u;
+      if (!count || i + count > text.size()) {
+        valid = false;
+        break;
+      }
+      auto const b1 = static_cast<unsigned char>(text[i + 1]);
+      if ((b1 & 0xc0u) != 0x80u || (b0 == 0xe0u && b1 < 0xa0u) || (b0 == 0xedu && b1 >= 0xa0u)
+          || (b0 == 0xf0u && b1 < 0x90u) || (b0 == 0xf4u && b1 >= 0x90u)) {
+        valid = false;
+        break;
+      }
+      char32_t cp = b0 & (count == 2 ? 0x1fu : count == 3 ? 0x0fu : 0x07u);
+      for (unsigned j = 1; j < count; ++j) {
+        auto const byte = static_cast<unsigned char>(text[i + j]);
+        if ((byte & 0xc0u) != 0x80u) {
+          valid = false;
+          break;
+        }
+        cp = (cp << 6u) | (byte & 0x3fu);
+      }
+      if (!valid) break;
+      dest[out++] = cp;
+      i += count;
+    }
+    return valid ? out : std::size_t{};
+  });
+  return result;
 }
 
-auto Value::published() const noexcept -> bool { return is_array() && !inline_empty() && storage()->shared; }
+auto Value::utf8() const -> std::string {
+  std::string result;
+  (void) utf8({}, result);
+  return result;
+}
 
-auto Value::writable() const noexcept -> bool { return is_array() && !inline_empty() && storage()->unique(); }
+auto Value::utf8(std::span<char> buffer, std::string& overflow) const -> std::string_view {
+  auto const text = points();
+  overflow.clear();
+  if (text.empty()) return {};
+  std::size_t used{};
+  for (std::size_t i = 0; i < text.size(); ++i) {
+    auto const cp = text[i];
+    if (!engine::text::scalar(cp)) {
+      overflow.clear();
+      return {};
+    }
+    auto const bytes = cp < 0x80u ? 1u : cp < 0x800u ? 2u : cp < 0x10000u ? 3u : 4u;
+    if (buffer.size() - used < bytes) {
+      // Preserve the encoded prefix and reserve enough space for every remaining scalar.
+      overflow.resize(used + 4 * (text.size() - i));
+      if (used) std::copy_n(buffer.data(), used, overflow.data());
+      buffer = std::span<char>{overflow};
+    }
+    auto* next = buffer.data() + used;
+    used += bytes;
+    if (cp < 0x80u) *next++ = static_cast<char>(cp);
+    else if (cp < 0x800u) {
+      *next++ = static_cast<char>(0xc0u | (cp >> 6u));
+      *next++ = static_cast<char>(0x80u | (cp & 0x3fu));
+    } else if (cp < 0x10000u) {
+      *next++ = static_cast<char>(0xe0u | (cp >> 12u));
+      *next++ = static_cast<char>(0x80u | ((cp >> 6u) & 0x3fu));
+      *next++ = static_cast<char>(0x80u | (cp & 0x3fu));
+    } else {
+      *next++ = static_cast<char>(0xf0u | (cp >> 18u));
+      *next++ = static_cast<char>(0x80u | ((cp >> 12u) & 0x3fu));
+      *next++ = static_cast<char>(0x80u | ((cp >> 6u) & 0x3fu));
+      *next++ = static_cast<char>(0x80u | (cp & 0x3fu));
+    }
+  }
+  if (!overflow.empty()) overflow.resize(used);
+  return {buffer.data(), used};
+}
+
+auto Value::descriptor() const noexcept -> void* {
+  if (!is_array()) return nullptr;
+  return inline_empty() ? std::bit_cast<void*>(bits_ & payload) : storage()->descriptor;
+}
+
+auto Value::published() const noexcept -> bool { return is_heap() && storage()->shared; }
+
+auto Value::writable() const noexcept -> bool { return is_heap() && storage()->unique(); }
 
 void Value::publish() const noexcept {
-  if (!is_array() || inline_empty()) return;
+  if (!is_heap()) return;
   auto* p = storage();
   if (p->shared) return;
-  if (p->mode == Kind::array)
+  if (p->mode == ArrayStorage::StorageMode::array)
     for (auto const& child: p->values) child.publish();
   p->shared = true;
 }
@@ -177,27 +323,35 @@ void Value::release() const noexcept {
   std::unique_ptr<ArrayStorage> retired(p);
 }
 
-auto Value::size() const noexcept -> std::size_t { return !is_array() || inline_empty() ? 0 : storage()->size(); }
+auto Value::size() const noexcept -> std::size_t { return !is_heap() ? 0 : storage()->size(); }
 
 auto Value::element_kind() const noexcept -> Kind {
-  return !is_array() || inline_empty() ? Kind::empty : storage()->mode;
+  if (!is_heap()) return Kind::empty;
+  switch (storage()->mode) {
+  case ArrayStorage::StorageMode::real:
+  case ArrayStorage::StorageMode::small_real: return Kind::real;
+  case ArrayStorage::StorageMode::character: return Kind::character;
+  case ArrayStorage::StorageMode::array: return Kind::array;
+  case ArrayStorage::StorageMode::empty: return Kind::empty;
+  }
+  std::unreachable();
 }
 
 auto Value::at(std::size_t i) const noexcept -> Value { return i < size() ? storage()->at(i) : Value{}; }
 
 auto Value::points() const noexcept -> std::u32string_view {
-  if (!is_array() || inline_empty() || storage()->mode != Kind::character) return {};
+  if (!is_heap() || storage()->mode != ArrayStorage::StorageMode::character) return {};
   auto const& v = storage()->points;
   return {v.data(), v.size()};
 }
 
 auto Value::name_hint() const noexcept -> std::uint32_t {
-  return is_array() && !inline_empty() ? storage()->hint.load(std::memory_order_relaxed)
+  return is_heap() ? storage()->hint.load(std::memory_order_relaxed)
                                        : std::numeric_limits<std::uint32_t>::max();
 }
 
 void Value::remember_name(std::uint32_t id) const noexcept {
-  if (is_array() && !inline_empty()) storage()->hint.store(id, std::memory_order_relaxed);
+  if (is_heap()) storage()->hint.store(id, std::memory_order_relaxed);
 }
 
 void Value::detach() {
@@ -234,12 +388,15 @@ void Value::concat(Value const& other) {
   storage()->hint.store(0, std::memory_order_relaxed);
   auto*       dst = storage();
   auto const* src = other.storage();
-  if (dst->mode == Kind::character && src->mode == Kind::character) {
+  if (dst->mode == ArrayStorage::StorageMode::character && src->mode == ArrayStorage::StorageMode::character) {
     dst->points.append(src->points);
     return;
   }
-  if (dst != src && dst->mode == Kind::real && src->mode == Kind::real) {
-    dst->numbers.append_range(src->numbers);
+  if (
+    dst != src && (dst->mode == ArrayStorage::StorageMode::real || dst->mode == ArrayStorage::StorageMode::small_real)
+    && (src->mode == ArrayStorage::StorageMode::real || src->mode == ArrayStorage::StorageMode::small_real)
+  ) {
+    dst->append_numbers(src->number_data());
     return;
   }
   auto const n = other.size();
@@ -253,8 +410,9 @@ void Value::replace(std::size_t index, Value const& x) {
   storage()->hint.store(0, std::memory_order_relaxed);
   auto* p = storage();
   p->prepare(x.kind());
-  if (p->mode == Kind::real) p->numbers[index] = x.real();
-  else if (p->mode == Kind::character) p->points[index] = static_cast<char32_t>(x.scalar());
+  if (p->mode == ArrayStorage::StorageMode::real || p->mode == ArrayStorage::StorageMode::small_real)
+    p->set_number(index, x.real());
+  else if (p->mode == ArrayStorage::StorageMode::character) p->points[index] = static_cast<char32_t>(x.scalar());
   else p->values[index] = x;
 }
 }  // namespace engine::script
