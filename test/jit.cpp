@@ -75,6 +75,11 @@ void expression(Isa target) {
   Batch batch{nullptr, &real, 0, 1, {}};
   auto  result = n.evaluate(0, batch, &constant);
   check(result.consumed == 4 && result.produced == 1 && batch.results.front() == .375);
+  for (auto integer: std::to_array<std::int64_t>({42, -(1LL << 47), (1LL << 60) + 3,
+         std::numeric_limits<std::int64_t>::min(), std::numeric_limits<std::int64_t>::max()})) {
+    real = Value{integer};
+    check(!n.evaluate(0, batch, &constant).consumed && real.integer() == integer);
+  }
   real = Value(false);
   check(n.evaluate(0, batch, &constant).consumed == 0);
   batch.global_count = 0;

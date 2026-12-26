@@ -1,4 +1,5 @@
 import std;
+import dnc.engine.core.job;
 import dnc.engine.asset.unicode;
 import dnc.engine.script.vm;
 import dnc.engine.script.host;
@@ -59,6 +60,8 @@ struct DxProbe {
     return std::string{left} + std::string{right};
   }
 
+  auto exact(std::int64_t value) -> std::int64_t { return value; }
+
   auto measure(std::string_view value) -> double { return static_cast<double>(value.size()); }
 };
 
@@ -81,6 +84,10 @@ void dx_binding_thunks(TypeRegistry& types) {
     return dx_scale.func(vm, count, args);
   };
   std::array bindings{reflected[0], reflected[1], reflected[2], reflected[3], first_constant, second_constant, scale};
+  // A literal callback expects the literal value, not the argument count.
+  // Poison it to detect accidental direct invocation by any VM dispatch path.
+  for (auto& binding: bindings)
+    if (binding.literal) binding.func = [](VirtualMachine*, int, ScriptValue const*) -> ScriptValue { std::terminate(); };
   check(code.compile(types, R"(
     @Verify {
       assert(Add(2)==2 && Add(4,1.5)==5.5 && Many(1)==1 && Many(2,3,4)==9,"reflection");
@@ -97,8 +104,6 @@ void dx_binding_thunks(TypeRegistry& types) {
   machine.run();
   machine.call("Verify");
   check(!machine.get_error() && host.boxed == 1);
-  for (auto const& entry: {first_constant, second_constant})
-    check(entry.func(&machine, entry.number, nullptr).number() == entry.number);
   std::array scalar_args{ScriptValue(nullptr, 3.), ScriptValue(nullptr, 2.5)};
   double result{};
   check(dx_scale.direct_values(&host, scalar_args.data(), result) && result == 7.5);
@@ -647,7 +652,185 @@ void utf16_include_owner() {
 }
 }  // namespace
 
-int main() {
+namespace {
+void typed_execution(TypeRegistry& types, DialectProfile profile, Cache cache = {}) {
+  constexpr std::string_view source = R"(
+    const int hi = 0x7fff_ffff_ffff_ffff, lo = 0x8000_0000_0000_0000;
+    int wide = (1 << 60) + 3, total = 0;
+    function<int> Plus(int a, int b) { return a + b; }
+    function Plus(int a) { return a + 1; }
+    function Trap() { Fail(0); return true; }
+    @Verify {
+      assert(hi + 1 == lo && lo - 1 == hi && -lo == lo, "wrap");
+      assert(hi > hi - 1 && wide > wide - 1 && wide - (1 << 60) == 3, "precision");
+      assert(Plus(wide, 4) == wide + 4 && Plus(4) == 5, "overload");
+      assert((1 << 30) * (1 << 30) == wide - 3, "multiply");
+      assert(-7 % 3 == 2 && 7 % -3 == -2 && -7 ~/ 3 == -2 && 7 / 2 == 3.5, "division");
+      assert(lo % -1 == 0 && lo ~/ -1 == lo && 2 ^ 10 == 1024 && (-2) ^ 3 == -7, "edges");
+      assert((~0) == -1 && (0b10_11 ^^ 0o7) == 12 && (lo >> 63) == -1, "bits");
+      int mask = 3; mask <<= 4; mask |= 2; mask &= 0x32; mask >>= 1; mask ^= 2;
+      assert(mask == 625 && 1 + 2.5 == 3.5, "compound");
+      float f = 4; bool b = as_bool(-1); char c = as_char(65); string text = "ab";
+      text ~= "cd";
+      assert('\x22' == as_char(34) && length("x\ny\\") == 4, "escapes");
+      assert(text[1..3] == "bc" && text[4..1] == "dcb" && as_int(c) == 65, "slice");
+      assert(as_int("9223372036854775807") == hi && as_string(lo) == "-9223372036854775808", "cast");
+      assert(as_float("1.25") == 1.25 && as_int(0.9999999) == 1 && as_int(b) == 1, "conversion");
+      int[] data = [lo, wide, hi]; var copy = data; copy[1] += 1;
+      assert(data[1] == wide && copy[1] == wide + 1 && length(data) == 3, "array");
+      assert((true ? wide : Trap()) == wide && (false ? Trap() : 2) == 2, "conditional");
+      assert(!(false && Trap()) && (true || Trap()), "short circuit");
+      for(int i = 0; i < 5; i++) { if (i == 2) { continue; } total += i; }
+      ascent(int j in 0..3) { total += j; }
+      descent(int k in 0..3) { total += k; }
+      alternative(total) case(13,14) { total += 3; } case(17) { total = 0; } others { total = -1; }
+      assert(total == 17, "loops");
+      assert(data + [1] == [lo + 1, wide, hi] && [wide] * [2,3] == [wide * 2], "array arithmetic");
+      int[][] nested = [data, data];
+      nested[1][0] += 3;
+      assert(nested[1][0] == lo + 3 && nested[0][0] == lo, "nested cow");
+      int sum = 0;
+      for each ((int i, int v) in ref data) { if (i == 1) { sum += v; } }
+      for each (v : [2,3]) { sum += v; }
+      for each (v in [1]) sum += v;
+      ascent (int j : 0..2) sum += j;
+      assert(sum == wide + 7, "foreach");
+      assert(as_bool("x") && !as_bool("") && as_char(true) == '1' && as_int([1,2]) == 2, "casts");
+      assert(text[1..99] == "bcd" && text[1..1] == "", "clamp");
+      Capture(wide);
+    }
+  )";
+  CompiledScript code;
+  if (!code.compile(types, cache.manifest ? std::string_view{} : source, functions, cache, profile)) {
+    std::println("typed compile {} {}", code.error_line(), engine::text::to_utf8(code.error_message()).value_or(""));
+    check(false);
+  }
+  ScriptValue result;
+  VirtualMachine vm(&code);
+  vm.data = &result;
+  vm.run();
+  vm.call("Verify");
+  if (vm.get_error()) std::println("typed runtime {} {}", vm.get_error_line(),
+                                  engine::text::to_utf8(vm.get_error_message()).value_or(""));
+  check(!vm.get_error() && result.is_integer() && result.as_int() == (1LL << 60) + 3);
+}
+
+void typed_cases(TypeRegistry& types, Runtime& runtime, fs::path const& path) {
+  constexpr auto sx = DialectProfile::ph3sx_default();
+  constexpr auto zlabel = DialectProfile::zlabel_default();
+  auto saved = runtime.options;
+  engine::jobs::JobSystem jobs;
+  check(jobs.start().has_value());
+  for (auto mode: {Jit::off, Jit::sync, Jit::async}) {
+    runtime.options.mode = mode;
+    runtime.options.jobs = mode == Jit::async ? &jobs : nullptr;
+    for (auto profile: {sx, zlabel}) typed_execution(types, profile);
+  }
+  jobs.stop();
+  runtime.options = saved;
+  runtime.options.mode = Jit::off;
+  Cache cache{path.wstring(), 456};
+  typed_execution(types, sx, cache);
+  auto const file = std::ranges::find_if(fs::directory_iterator(path), [](auto const& entry) {
+    return entry.path().extension() == ".ir";
+  });
+  check(file != fs::directory_iterator{});
+  {
+    std::ifstream input(file->path(), std::ios::binary);
+    std::array<std::uint64_t, 2> header{};
+    input.read(std::bit_cast<char*>(header.data()), sizeof(header));
+    check(input.good() && header[1] == 26);
+  }
+  cache.manifest = true;
+  typed_execution(types, sx, cache);
+  constexpr auto exact = DxAdapter::bind<DxProbe, &DxProbe::exact>("Exact", &DxProbe::exact, true);
+  std::array entries{exact, first_constant};
+  for (auto mode: {Jit::off, Jit::sync}) {
+    runtime.options.mode = mode;
+    CompiledScript bindings;
+    check(bindings.compile(types, R"(
+      assert(Exact((1 << 60) + 3) - (1 << 60) == 3 && Exact(FirstConstant) == 41, "integer ABI");
+    )", entries, {}, sx));
+    DxProbe host;
+    VirtualMachine bound(&bindings);
+    bound.data = &host;
+    bound.run();
+    check(!bound.get_error());
+  }
+  runtime.options.mode = Jit::off;
+  for (std::string_view invalid: {"var x=1 % 0;", "var x=1 ~/ 0;", "var x=[1][-1..1];", "var x=[1][2..3];"}) {
+    CompiledScript code;
+    check(code.compile(types, invalid, functions, {}, sx));
+    VirtualMachine vm(&code);
+    vm.run();
+    check(vm.get_error());
+  }
+  for (std::string_view bad: {"const int a = 1; a = 2;", "int a = 0b102;", "int x = 0x;", "continue;",
+                             "int x = true ? 3;", "func A(){}", "let a = __funcptr(B);"}) {
+    CompiledScript code;
+    check(!code.compile(types, bad, functions, {}, sx));
+  }
+  for (std::string_view bad: {"int a=1;", "let x=0x12;", "let x=true?1:2;", "let x=1<<3;",
+                             "for(;;){}", "wait(1);", "func A(){}", "let x=as_int(1);"}) {
+    CompiledScript code;
+    check(!code.compile(types, bad, functions));
+  }
+  for (std::string_view bad: {"let a = 1 % 0;", "let a = 1 ~/ 0;", "let a = [1][-1..1];"}) {
+    CompiledScript code;
+    check(code.compile(types, bad, functions, {}, sx));
+    VirtualMachine vm(&code);
+    vm.run();
+    check(vm.get_error());
+  }
+  CompiledScript ptr;
+  check(ptr.compile(types, std::string_view{"func F(int n){return n;} Capture(__funcptr(F,1));"}, functions, {}, zlabel));
+  ScriptValue output;
+  VirtualMachine vm(&ptr);
+  vm.data = &output;
+  vm.run();
+  check(!vm.get_error() && (output.as_int() >> 32) == 0x6a530001);
+  CompiledScript wait;
+  check(wait.compile(types, std::string_view{"task Delay(){wait(2);Capture(42);} @Initialize{Delay();} @MainLoop{yield;}"}, functions, {}, sx));
+  VirtualMachine delayed(&wait);
+  output.clear();
+  delayed.data = &output;
+  delayed.run();
+  delayed.call("Initialize");
+  for (int i = 0; i < 2; ++i) {
+    check(!output.has_data());
+    delayed.call("MainLoop");
+  }
+  check(!delayed.get_error() && output.as_int() == 42);
+  runtime.options = saved;
+}
+
+int audit(std::string_view dialect, fs::path const& root) {
+  auto profile = dialect == "zlabel" ? DialectProfile::zlabel_default() : DialectProfile::ph3sx_default();
+  unsigned failures{};
+  for (auto const& file: fs::recursive_directory_iterator(root)) {
+    if (!file.is_regular_file() || file.path().extension() != ".unit") continue;
+    std::ifstream stream(file.path(), std::ios::binary);
+    std::string source(std::istreambuf_iterator<char>{stream}, {});
+    check(stream.good() && !source.empty());
+    auto result = audit_source(source, profile);
+    auto id = file.path().stem().string();
+    if (!result.error.empty()) {
+      ++failures;
+      auto message = engine::text::to_utf8(result.error).value_or("invalid diagnostic");
+      std::println("{}\t{}\t{}\t{}", id, result.lexical ? "lex" : "syntax", result.line,
+                   message.substr(0, message.find_first_of("\r\n")));
+    } else std::println("{}\tok", id);
+    for (auto const& name: result.declarations) std::println("{}\tdecl\t{}", id, name);
+    for (auto const& name: result.calls) std::println("{}\tcall\t{}", id, name);
+    for (auto const& name: result.reads) std::println("{}\tread\t{}", id, name);
+    for (auto const& name: result.writes) std::println("{}\twrite\t{}", id, name);
+  }
+  return failures ? 1 : 0;
+}
+}
+
+int main(int argc, char** argv) {
+  if (argc == 4 && std::string_view(argv[1]) == "--audit") return audit(argv[2], argv[3]);
   utf16_include_owner();
   Value cell(12.);
   check(!cell.descriptor() && cell.size() == 0 && cell.at(0).kind() == Kind::empty);
@@ -682,6 +865,7 @@ int main() {
   auto const path =
     fs::current_path() / std::format("vm-cache-{}", std::chrono::steady_clock::now().time_since_epoch().count());
   check(fs::create_directory(path));
+  typed_cases(types, runtime, path);
   Cache cache{path.wstring(), 123};
   execution(types, cache);
   check(std::ranges::any_of(fs::directory_iterator(path), [](auto const& entry) {
