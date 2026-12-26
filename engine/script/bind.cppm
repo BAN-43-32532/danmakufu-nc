@@ -41,15 +41,18 @@ struct ScriptFn {
     return api_effects(exported, leaf, numeric);
   }
 
+  // Negative counts use the upstream convention -(minimum + 1) for variadic callbacks.
+  int arity{};
   constexpr ScriptFn() = default;
 
   constexpr ScriptFn(
     std::string_view alias,
     bool             is_leaf = false,
     NumericBinding   id      = NumericBinding::none,
-    DialectMask      mask    = std::to_underlying(Dialect::core)
+    DialectMask      mask    = std::to_underlying(Dialect::core),
+    int count = 0
   ) noexcept:
-    dialects(mask), name(alias), leaf(is_leaf), numeric(id) {}
+    dialects(mask), name(alias), leaf(is_leaf), numeric(id), arity(count) {}
 };
 
 struct ScriptConst {
@@ -174,7 +177,7 @@ struct BindingSet {
 };
 
 export template<class Host, class Adapter>
-consteval auto collect_bindings(DialectMask enabled) {
+consteval auto collect_bindings(DialectMask enabled, std::string_view first = {}) {
   static constexpr auto                                 functions = annotated_functions<Host>();
   BindingSet<typename Adapter::Entry, functions.size()> result{};
   template for (constexpr auto fn: functions) {
@@ -183,7 +186,16 @@ consteval auto collect_bindings(DialectMask enabled) {
     if (enabled & attr.dialects)
       result.storage[result.count++] = binding_entry<Host, Adapter, fn>(std::make_index_sequence<count>{});
   }
-  sort_bindings(std::span{result.storage.data(), result.count});
+  if (!first.empty()) {
+    // GCC enumerates the imported methods in reverse declaration order.
+    // Orient the table by its historical first binding and validate a sorted copy.
+    auto entries = std::span{result.storage.data(), result.count};
+    if (entries.empty()) binding_trait_error();
+    if (entries.back().name == first) std::ranges::reverse(entries);
+    if (entries.front().name != first) binding_trait_error();
+    auto checked = result;
+    sort_bindings(std::span{checked.storage.data(), checked.count});
+  } else sort_bindings(std::span{result.storage.data(), result.count});
   return result;
 }
 

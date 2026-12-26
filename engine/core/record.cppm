@@ -11,12 +11,26 @@ struct UntypedRecordEntry {
   std::vector<char> data;
 };
 
+using UntypedEntries = std::vector<UntypedRecordEntry>;
+enum class Compression { automatic, plain, zlib, deflate };
+struct CommonValue {
+  std::variant<std::int64_t, double, std::uint16_t, bool, std::vector<CommonValue>> value;
+};
+[[nodiscard]] auto encode_common(CommonValue const&) -> result<std::vector<char>>;
+[[nodiscard]] auto decode_common(Bytes) -> result<CommonValue>;
+[[nodiscard]] auto encode_untyped_entries(UntypedEntries const&) -> result<std::vector<char>>;
+[[nodiscard]] auto decode_untyped_entries(Bytes) -> result<UntypedEntries>;
+
 struct UntypedRecordFile {
   std::uint64_t                  version{};
-  std::vector<UntypedRecordEntry> entries;
+  UntypedEntries entries;
+  unsigned version_bytes{8};
 };
 
-[[nodiscard]] auto decode_untyped_record(Bytes bytes, std::string_view expected_magic)
+[[nodiscard]] auto encode_untyped_record(UntypedRecordFile const&, std::string_view magic,
+                                         Compression = Compression::automatic) -> result<std::vector<char>>;
+[[nodiscard]] auto decode_untyped_record(Bytes bytes, std::string_view expected_magic,
+                                         Compression = Compression::automatic)
   -> result<UntypedRecordFile>;
 [[nodiscard]] auto read_untyped_record(std::string_view path, std::string_view expected_magic)
   -> result<UntypedRecordFile>;

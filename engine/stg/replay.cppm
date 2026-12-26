@@ -52,7 +52,11 @@ struct ReplayHeader {
   std::string path;
 };
 
+enum class ReplayFormat : std::uint8_t { classic, ph3sx, zlabel };
+
 struct ReplayData: ReplayHeader {
+  ReplayFormat format{ReplayFormat::classic};
+  std::uint64_t format_version{};
   ReplayValues                   user_data;
   std::map<int, StageReplayData> stages;
 };

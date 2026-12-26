@@ -90,7 +90,10 @@ class ScriptValue {
 
   ScriptValue(TypeData*, double x): cell_(x) {}
 
-  ScriptValue(TypeData*, bool x): cell_(x) {}
+  template<std::same_as<bool> Bool>
+  ScriptValue(TypeData*, Bool x): cell_(x) {}
+
+  ScriptValue(TypeData*, wchar_t const*) = delete;
 
   ScriptValue(TypeData*, char32_t x): cell_(x) {}
 
@@ -644,5 +647,6 @@ using Block = CompiledScript::Block;
 
 namespace engine::script {
 auto builtins() noexcept -> std::span<NativeFunction const>;
+auto zlabel_builtins() noexcept -> std::span<NativeFunction const>;
 auto typed_builtins() noexcept -> std::span<NativeFunction const>;
 }  // namespace engine::script

@@ -1,8 +1,13 @@
 module dnc.engine.core.record;
 import std;
+import dnc.vendor.deflate;
 import dnc.engine.core.directory;
 import dnc.engine.core.type;
 import dnc.engine.asset.unicode;
+
+// The vendor module exports the codec types but only the wrapped stream entry points.
+extern "C" libdeflate_result libdeflate_deflate_decompress_ex(
+  libdeflate_decompressor*, void const*, std::size_t, void*, std::size_t, std::size_t*, std::size_t*);
 
 namespace engine::record {
 namespace {
@@ -74,23 +79,172 @@ auto read_file(std::wstring const& path) -> std::optional<std::vector<char>> {
 }
 }  // namespace
 
-auto decode_untyped_record(Bytes bytes, std::string_view expected_magic) -> result<UntypedRecordFile> {
-  if (expected_magic.size() != 8 || bytes.size() < 20 || !std::ranges::equal(bytes.first(8), expected_magic))
-    return std::unexpected(error::invalid_stream);
-  Reader input{bytes.subspan(8)};
-  UntypedRecordFile result;
+namespace {
+constexpr std::size_t max_payload = 64u << 20;
+constexpr unsigned max_items = 1u << 20;
+constexpr auto invalid = std::unexpected(error::invalid_stream);
+using Buffer = std::vector<char>;
+
+void emit(Buffer& out, auto value) {
+  out.append_range(std::bit_cast<std::array<char, sizeof(value)>>(value));
+}
+
+bool write_value(Buffer& out, CommonValue const& node, unsigned depth, unsigned& budget) {
+  if (!depth || !budget || out.size() >= max_payload) return false;
+  --budget;
+  out.push_back(static_cast<char>(1u << node.value.index()));
+  if (auto list = std::get_if<4>(&node.value)) {
+    if (list->size() > budget) return false;
+    emit(out, static_cast<std::uint32_t>(list->size()));
+    for (auto const& v : *list)
+      if (!write_value(out, v, depth - 1, budget)) return false;
+  } else {
+    std::visit([&](auto const& v) {
+      if constexpr (std::is_arithmetic_v<std::decay_t<decltype(v)>>) emit(out, v);
+    }, node.value);
+  }
+  return true;
+}
+
+bool read_value(Reader& in, CommonValue& node, unsigned depth, unsigned& budget) {
+  unsigned char tag{};
+  if (!depth || !budget || !in.take(&tag, 1)) return false;
+  --budget;
+  switch (tag) {
+  case 1: return in.take(&node.value.emplace<0>(), 8);
+  case 2: return in.take(&node.value.emplace<1>(), 8);
+  case 4: return in.take(&node.value.emplace<2>(), 2);
+  case 8:
+    if (!in.take(&tag, 1) || tag > 1) return false;
+    node.value = bool(tag);
+    return true;
+  case 16: {
+    std::uint32_t n{};
+    if (!in.take(&n, 4) || n > budget || n > in.rest.size() / 2) return false;
+    auto& list = node.value.emplace<4>();
+    for (unsigned i{}; i < n; ++i)
+      if (!read_value(in, list.emplace_back(), depth - 1, budget)) return false;
+    return true;
+  }
+  default: return false;
+  }
+}
+
+auto inflate(Bytes src, Compression mode) -> result<Buffer> {
+  std::unique_ptr<libdeflate_decompressor, decltype(&libdeflate_free_decompressor)> codec{libdeflate_alloc_decompressor(), &libdeflate_free_decompressor};
+  if (!codec) return invalid;
+  auto fn = mode == Compression::zlib ? libdeflate_zlib_decompress_ex : libdeflate_deflate_decompress_ex;
+  for (std::size_t size = 4096; size <= max_payload; size *= 2) {
+    Buffer out(size);
+    std::size_t used{}, actual{};
+    auto status = fn(codec.get(), src.data(), src.size(), out.data(), size, &used, &actual);
+    if (status == LIBDEFLATE_INSUFFICIENT_SPACE) continue;
+    if (status != LIBDEFLATE_SUCCESS || used != src.size()) return invalid;
+    out.resize(actual);
+    return out;
+  }
+  return invalid;
+}
+}  // namespace
+
+auto encode_common(CommonValue const& node) -> result<Buffer> {
+  Buffer out;
+  unsigned budget = max_items;
+  if (!write_value(out, node, 64, budget)) return invalid;
+  return out;
+}
+
+auto decode_common(Bytes src) -> result<CommonValue> {
+  Reader in{src};
+  CommonValue node{};
+  unsigned budget = max_items;
+  if (!read_value(in, node, 64, budget) || !in.rest.empty()) return invalid;
+  return node;
+}
+
+auto encode_untyped_entries(UntypedEntries const& entries) -> result<Buffer> {
+  if (entries.size() > max_items) return invalid;
+  Buffer out;
+  emit(out, static_cast<std::uint32_t>(entries.size()));
+  std::set<std::string_view> keys;
+  for (auto const& [key, data] : entries) {
+    if (key.size() > max_payload || data.size() > max_payload ||
+        out.size() + key.size() + data.size() + 8 > max_payload || !keys.insert(key).second) return invalid;
+    emit(out, static_cast<std::uint32_t>(key.size()));
+    out.append_range(key);
+    emit(out, static_cast<std::uint32_t>(data.size()));
+    out.append_range(data);
+  }
+  return out;
+}
+
+auto decode_untyped_entries(Bytes bytes) -> result<UntypedEntries> {
+  Reader input{bytes};
+  UntypedEntries entries;
   std::uint32_t count{};
-  if (!input.take(&result.version, 8) || !input.take(&count, 4) || count > input.rest.size() / 8)
-    return std::unexpected(error::invalid_stream);
+  if (bytes.size() > max_payload || !input.take(&count, 4) || count > max_items || count > input.rest.size() / 8)
+    return invalid;
   std::set<std::string_view> keys;
   for (std::uint32_t i = 0; i < count; ++i) {
     Bytes key, value;
     if (!input.block(key) || !input.block(value) || !keys.emplace(key.data(), key.size()).second)
-      return std::unexpected(error::invalid_stream);
-    result.entries.push_back({std::string(key.data(), key.size()), {value.begin(), value.end()}});
+      return invalid;
+    entries.push_back({std::string(key.data(), key.size()), {value.begin(), value.end()}});
   }
-  if (!input.rest.empty()) return std::unexpected(error::invalid_stream);
-  return result;
+  if (!input.rest.empty()) return invalid;
+  return entries;
+}
+
+auto encode_untyped_record(UntypedRecordFile const& file, std::string_view magic, Compression mode) -> result<Buffer> {
+  if (magic.size() != 8) return invalid;
+  Buffer out(magic.begin(), magic.end());
+  if (file.version_bytes == 8) emit(out, file.version);
+  else if (file.version_bytes == 4 && file.version <= std::numeric_limits<std::uint32_t>::max()) emit(out, static_cast<std::uint32_t>(file.version));
+  else return invalid;
+  auto src = encode_untyped_entries(file.entries);
+  if (!src) return invalid;
+  if (mode == Compression::automatic)
+    mode = magic.starts_with("DNHRPY") ? Compression::zlib : Compression::plain;
+  if (mode == Compression::plain) out.append_range(*src);
+  else {
+    std::unique_ptr<libdeflate_compressor, decltype(&libdeflate_free_compressor)> codec{libdeflate_alloc_compressor(6), &libdeflate_free_compressor};
+    if (!codec) return invalid;
+    Buffer compressed(libdeflate_zlib_compress_bound(codec.get(), src->size()));
+    auto n = libdeflate_zlib_compress(codec.get(), src->data(), src->size(), compressed.data(), compressed.size());
+    if (n < 6) return invalid;
+    auto block = Bytes(compressed).first(n);
+    out.append_range(mode == Compression::deflate ? block.subspan(2, n - 6) : block);
+  }
+  return out;
+}
+
+auto decode_untyped_record(Bytes bytes, std::string_view magic, Compression mode) -> result<UntypedRecordFile> {
+  if (magic.size() != 8 || bytes.size() < 13 || !std::ranges::equal(bytes.first(8), magic)) return invalid;
+  for (unsigned width : {8u, 4u}) {
+    if (bytes.size() <= 8 + width) continue;
+    // A truncated 64-bit config header with zero high word is indistinguishable
+    // from an empty 32-bit config. Native configs always carry settings.
+    if (width == 4 && bytes.size() == 16 && magic.starts_with("DNHCNFG")) continue;
+    for (auto codec : {Compression::plain, Compression::zlib, Compression::deflate}) {
+      if (mode != Compression::automatic && mode != codec) continue;
+      if (mode == Compression::automatic && (magic.starts_with("DNHRPY") ? codec == Compression::plain :
+          !magic.starts_with("DNHCDR") && codec != Compression::plain)) continue;
+      auto src = bytes.subspan(8 + width);
+      Buffer storage;
+      if (codec != Compression::plain) {
+        auto decoded = inflate(src, codec);
+        if (!decoded) continue;
+        storage = std::move(*decoded);
+        src = storage;
+      }
+      auto entries = decode_untyped_entries(src);
+      if (!entries) continue;
+      UntypedRecordFile file{.entries = std::move(*entries), .version_bytes = width};
+      std::ranges::copy(bytes.subspan(8, width), reinterpret_cast<char*>(&file.version));
+      return file;
+    }
+  }
+  return invalid;
 }
 
 auto read_untyped_record(std::string_view path, std::string_view expected_magic) -> result<UntypedRecordFile> {

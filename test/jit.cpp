@@ -431,7 +431,8 @@ void ordered_leaves(Isa target) {
   state = {.reject = true};
   check(code.evaluate(0, packet, &pool).resume == 6 && state.writes == 2 && !packet.failed);
   // A later boolean argument must not deopt the numeric prefix (DLW4 loose laser).
-  for (auto const& last: {Value(false), Value{}}) {
+  for (auto const& last: {Value(false), Value{}, Value{std::int64_t{17}},
+                           Value{(std::int64_t{1} << 60) + 7}, Value{std::numeric_limits<std::int64_t>::min()}}) {
     state         = {};
     locals.back() = last;
     check(code.evaluate(0, packet, &pool).resume == 9 && state.writes == 3);

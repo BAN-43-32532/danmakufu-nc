@@ -251,6 +251,200 @@ static_assert(binding_conflict(variadic_overlap[0], variadic_overlap[1]));
 static_assert(binding_conflict(variadic_overlap[0], variadic_overlap[0]));
 static_assert(!binding_conflict(overload_bindings[0], overload_bindings[1]));
 
+void standard_library() {
+  Runtime runtime;
+  fixture::script_engine::Installation install(runtime);
+  constexpr auto shared = std::to_array<std::string_view>({
+    "GetScriptArgument", "GetScriptArgumentCount", "SetScriptResult", "Float_Classify", "Float_IsNan", "Float_IsInf",
+    "Float_GetSign", "Float_CopySign", "min", "max", "clamp", "log",
+    "log2", "log10", "logn", "erf", "gamma", "cos",
+    "sin", "tan", "sincos", "rcos", "rsin", "rtan",
+    "rsincos", "acos", "asin", "atan", "atan2", "racos",
+    "rasin", "ratan", "ratan2", "ToDegrees", "ToRadians", "NormalizeAngle",
+    "NormalizeAngleR", "AngularDistance", "AngularDistanceR", "ReflectAngle", "ReflectAngleR", "exp",
+    "sqrt", "cbrt", "nroot", "hypot", "distance", "distancesq",
+    "dottheta", "rdottheta", "rand", "rand_int", "prand", "prand_int",
+    "psrand", "count_rand", "count_prand", "reset_count_rand", "reset_count_prand", "Interpolate_Linear",
+    "Interpolate_Smooth", "Interpolate_Smoother", "Interpolate_Accelerate", "Interpolate_Decelerate", "Interpolate_Modulate", "Interpolate_Overshoot",
+    "Interpolate_QuadraticBezier", "Interpolate_CubicBezier", "Interpolate_Hermite", "Interpolate_X", "Interpolate_X_PackedInt", "Interpolate_X_Angle",
+    "Interpolate_X_AngleR", "Interpolate_X_Array", "Rotate2D", "Rotate3D", "ToString", "IntToString",
+    "itoa", "rtoa", "rtos", "vtos", "StringFormat", "atoi",
+    "ator", "TrimString", "SplitString", "SplitString2", "RegexMatch", "RegexMatchRepeated",
+    "RegexReplace", "GetParentScriptDirectory", "GetCurrentScriptDirectory", "GetFilePathList", "GetDirectoryList", "GetWorkingDirectory",
+    "GetModuleName", "GetModuleDirectory", "GetFileDirectory", "GetFileDirectoryFromModule", "GetFileTopDirectory", "GetFileName",
+    "GetFileNameWithoutExtension", "GetFileExtension", "IsFileExists", "IsDirectoryExists", "GetSystemTimeMilliS", "GetSystemTimeNanoS",
+    "GetCurrentDateTimeS", "WriteLog", "RaiseError", "RaiseMessageWindow",
+  });
+  constexpr auto exclusive = std::to_array<std::string_view>({
+    "cossin", "rcossin", "sec", "csc", "cot", "rsec",
+    "rcsc", "rcot", "asec", "acsc", "acot", "rasec",
+    "racsc", "racot", "cas", "rcas", "cosh", "sinh",
+    "tanh", "acosh", "asinh", "atanh", "sech", "csch",
+    "coth", "asech", "acsch", "acoth", "triangular", "tetrahedral",
+    "nsimplex", "PolarToCartesian", "PolarToCartesianR", "CartesianToPolar", "CartesianToPolarR", "rand_array",
+    "rand_int_array", "prand_array", "prand_int_array", "choose", "pchoose", "shuffle",
+    "pshuffle", "Kinematic_U_VAD", "Kinematic_U_VAT", "Kinematic_U_VDT", "Kinematic_U_ADT", "Kinematic_V_UAD",
+    "Kinematic_V_UAT", "Kinematic_V_UDT", "Kinematic_V_ADT", "Kinematic_A_UVD", "Kinematic_A_UVT", "Kinematic_A_UDT",
+    "Kinematic_A_VDT", "Kinematic_D_UVA", "Kinematic_D_UVT", "Kinematic_D_UAT", "Kinematic_D_VAT", "Kinematic_T_UVA",
+    "Kinematic_T_UVD", "Kinematic_T_UAD", "Kinematic_T_VAD", "ToUpper", "ToLower", "IsUpper",
+    "IsLower", "IsAlpha", "IsAlnum", "IsAscii", "DigitToArray", "CountDigits",
+    "GetPoints_Line", "GetPoints_Circle", "GetPoints_Ellipse", "GetPoints_EquidistantEllipse", "GetPoints_RegularPolygon", "GetCurrentScriptPath",
+    "GetSystemTimeMicroS",
+  });
+  constexpr auto constants = std::to_array<std::string_view>({
+    "INF", "NAN", "FLOAT_TYPE_SUBNORMAL", "FLOAT_TYPE_NORMAL", "FLOAT_TYPE_ZERO", "FLOAT_TYPE_INFINITY",
+    "FLOAT_TYPE_NAN", "VAR_INT", "VAR_FLOAT", "VAR_CHAR", "VAR_BOOL", "VAR_ARRAY",
+    "VAR_STRING", "LERP_LINEAR", "LERP_SMOOTH", "LERP_SMOOTHER", "LERP_ACCELERATE", "LERP_DECELERATE",
+    "M_PI", "M_PI_2", "M_PI_4", "M_PI_X2", "M_PI_X4", "M_1_PI",
+    "M_2_PI", "M_SQRTPI", "M_1_SQRTPI", "M_2_SQRTPI", "M_SQRT2", "M_SQRT2_2",
+    "M_SQRT2_X2", "M_E", "M_LOG2E", "M_LOG10E", "M_LN2", "M_LN10",
+    "M_PHI", "M_1_PHI",
+  });
+  for (auto profile : {DialectProfile::ph3_woo_default(), DialectProfile::dnh_012m_default(),
+                       DialectProfile::ph3sx_default(), DialectProfile::zlabel_default()}) {
+    engine::runtime::ScriptClientBase host({.files = &fixture::files, .hooks = fixture::script_hooks(),
+      .dialect = profile, .archive_directory = [](std::string_view path) { return path == "archive-dir"; },
+      .parent_directory = "親/😀/"});
+    auto registered = [&](std::string_view name) {
+      return std::ranges::any_of(host.registered_functions(), [&](auto const& f) { return f.name == name; });
+    };
+    bool label = profile.active == Dialect::zlabel;
+    for (auto name : exclusive) check(registered(name) == label);
+    for (auto name : constants) check(registered(name) == profile.semantics.typed_int64);
+    check(!registered("M_SQRT1_2") && !registered("abs") && !registered("FLOAT_CLASSIFY_ZERO"));
+    if (!profile.semantics.typed_int64) {
+      check(host.registered_functions().size() == 49);
+      check(host.set_source("function range(x){return x;} function sqrt(x){return range(x);} @Test { SetScriptResult(sqrt(7)); }"));
+      check(host.compile_source_unit() && host.run_script("Test") && host.get_result_value().as_real() == 7);
+      continue;
+    }
+    for (auto name : shared) check(registered(name));
+    engine::stg::game::ManagedScript managed(engine::runtime::ClientServices{
+      .files = &fixture::files, .hooks = fixture::script_hooks(), .dialect = profile});
+    for (auto const& [name, count] : std::to_array<std::pair<std::string_view, int>>({
+      {"LoadScript", 1},
+      {"LoadScriptInThread", 1},
+      {"UnloadScript", 1},
+      {"UnloadScriptFromCache", 1},
+      {"StartScript", 1},
+      {"StartScript", 2},
+      {"CloseScript", 1},
+      {"IsCloseScript", 1},
+      {"GetOwnScriptID", 0},
+      {"GetEventType", 0},
+      {"GetEventArgument", 1},
+      {"GetEventArgumentCount", 0},
+      {"SetScriptArgument", 3},
+      {"GetScriptResult", 1},
+      {"SetAutoDeleteObject", 1},
+      {"GetAllObjectIdInScript", 0},
+      {"GetAllObjectIdInScript", 1},
+      {"GetAllObjectIdInPool", 0},
+      {"NotifyEvent", -3},
+      {"NotifyEventOwn", -2},
+      {"NotifyEventAll", -2},
+      {"PauseScript", 2},
+      {"GetScriptStatus", 1}
+    })) {
+      check(std::ranges::any_of(managed.registered_functions(), [&](auto const& entry) {
+        return entry.name == name && entry.variadic == (count < 0)
+            && std::cmp_equal(entry.arguments, count < 0 ? -count - 1 : count);
+      }));
+    }
+    std::string source = R"dnc(@Test {
+      assert(IsDirectoryExists("archive-dir") && !IsDirectoryExists("missing-child-dir"), "directory");
+      assert(GetParentScriptDirectory() == "親/😀/" && GetFileName("親/😀.txt") == "😀.txt", "UTF-8 path");
+      assert(GetFileNameWithoutExtension("親/😀.txt") == "😀" && GetFileExtension("親/😀.txt") == ".txt", "file parts");
+      assert(StringFormat("%.2s","s","A😀B") == "A😀", "scalar precision");
+      assert(RegexMatch("A😀B","^A(.)B$")[1] == "😀" && RegexReplace("A😀B","😀","字") == "A字B", "scalar regex");
+      assert(M_PI > 3.14 && M_PI_X2 == M_PI * 2 && VAR_STRING == 64 && VAR_INT == 1, "constants");
+      assert(Float_IsInf(INF) && Float_IsNan(NAN) && Float_Classify(0) == FLOAT_TYPE_ZERO, "floats");
+      assert(sqrt(9) == 3 && clamp(5,1,2) == 2 && hypot(3,4) == 5 && nroot(16,2) == 4, "math");
+      assert(Float_CopySign(4,-1) == -4 && Float_GetSign(-9) == -1 && log2(8) == 3 && logn(4,2) == 2, "sign log");
+      assert(exp(0) == 1 && erf(0) == 0 && gamma(3) == 2 && cbrt(1) == 1, "special");
+      assert(ToRadians(180) == M_PI && ToDegrees(M_PI) == 180 && rsincos(0) == [0.0,1.0], "radians");
+      assert(rcos(0) == 1 && rsin(0) == 0 && rtan(0) == 0 && racos(1) == 0, "trig rad");
+      assert(rasin(0) == 0 && ratan(0) == 0 && ratan2(0,1) == 0 && rdottheta(0,0,1,0) == 0, "inverse");
+      assert(dottheta(0,0,0,1) == 90 && ReflectAngleR(0,1) == 2 && AngularDistanceR(1,2) == 1, "direction");
+      assert(NormalizeAngleR(1) == 1 && Rotate3D(1,2,3,0,0,0) == [1.0,2.0,3.0], "rotation");
+      assert(NormalizeAngle(-10) == 350 && AngularDistance(350,10) == 20 && ReflectAngle(5,20) == 35, "angle");
+      assert(distance(1,2,4,6) == 5 && distancesq(1,2,4,6) == 25 && sincos(0) == [0.0,1.0], "vector");
+      assert(Interpolate_X(2,6,0.5,LERP_LINEAR) == 4 && Interpolate_X_Angle(350,10,0.5,0) == 0, "lerp");
+      assert(Interpolate_Linear(2,6,0.5) == 4 && Interpolate_Smoother(2,6,0.5) == 4, "smooth");
+      assert(Interpolate_Accelerate(2,6,0.5) == 3 && Interpolate_Decelerate(2,6,0.5) == 5, "ease");
+      assert(Interpolate_Modulate(2,6,0,0.5) == 4 && Interpolate_Overshoot(2,6,0,0.5) == 4, "wave");
+      assert(Interpolate_QuadraticBezier(0,4,2,0.5) == 2 && Interpolate_CubicBezier(0,4,2,1,0.5) == 2, "bezier");
+      assert(Interpolate_Hermite(0,0,2,4,0,0,0,0,0.5) == [1.0,2.0] && Interpolate_X_AngleR(0,2,0.5,0) == 1, "hermite");
+      assert(Interpolate_X_PackedInt(0,0x8080,0.5,0) == 0x4040 && Interpolate_X_Array([2,6],1.5,0) == 4, "packed");
+      assert(Interpolate_Smooth([0,1],[4,5],0.5) == [2.0,3.0] && Rotate2D(1,2,0) == [1.0,2.0], "array");
+      assert(atoi("7fffffffffffffff",16) == 0x7fffffffffffffff && itoa(1 << 60) == "1152921504606846976", "wide");
+      assert(atoi(" -0x8000000000000000",0) == (-1 << 63) && atoi("+077tail",0) == 63, "radix");
+      assert(atoi("9223372036854775808") == 0x7fffffffffffffff && atoi("invalid") == 0, "saturation");
+      assert(StringFormat("%04d:%s","ds",12,"abc") == "0012:abc", "format");
+      assert(StringFormat("%0d%00d%02.1f","ddf",1,2,3.5) == "123.5", "padding");
+      assert(StringFormat("%f","s","bad") == "[invalid format]", "format mismatch");
+      assert(RegexMatch("abc123","^([a-z]+)([0-9]+)$")[2] == "123", "capture");
+      assert(RegexMatch("abcabc","^([a-z]+)\\1$")[1] == "abc", "backreference");
+      assert(RegexReplace("abc123","([a-z]+)([0-9]+)","$2-$1") == "123-abc", "substitute");
+      assert(RegexMatch("abcd","a(b)c")[1] == "b" && RegexReplace("aa","a","b") == "bb", "regex");
+      assert(length(RegexMatchRepeated("aba","a")) == 2 && SplitString2("a..b..","..") == ["a","b",""], "split");
+      reset_count_rand(); reset_count_prand(); psrand(7);
+      let saved = prand(0,1); psrand(7);
+      assert(saved == prand(0,1) && rand_int(2,2) == 2 && count_rand() == 1 && count_prand() == 2, "random");
+      let id = LoadCommonDataValuePointer("key", 3);
+      assert(IsValidCommonDataValuePointer(id) && GetCommonDataPtr(id) == 3, "pointer");
+      SetCommonDataPtr(id, 1 << 60);
+      assert(GetCommonData("key",0) == 1 << 60, "put");
+      DeleteCommonData("key"); SetCommonData("key",7);
+      SetCommonDataPtr(id,42);
+      assert(!IsValidCommonDataValuePointer(id) && GetCommonDataPtr(id,9) == 9 && GetCommonData("key") == 7,"stale");
+      CreateCommonDataArea("named");
+      let named = LoadAreaCommonDataValuePointer("named","v",5);
+      assert(GetAreaCommonData("named","v") == 5,"get");
+      DeleteWholeAreaCommonData("named");
+      assert(!IsValidCommonDataValuePointer(named),"removed");
+    )dnc";
+    if (label) source += R"(
+      assert(CountDigits(0) == 1 && DigitToArray(-23,3) == [0,2,3] && triangular(4) == 10, "digit");
+      assert(IsUpper("ABC") && ToLower("ABC") == "abc" && IsAscii("a") && IsAlpha('x'), "case");
+      assert(ToUpper("a😀ß") == "A😀ß" && ToLower("ÉZ") == "Éz", "stable case");
+      assert(!IsAscii("😀") && !IsAlpha("É") && IsAlnum("A2") && IsLower("z"), "stable classification");
+      assert(Kinematic_U_VAD(5,2,4) == 3 && Kinematic_V_UAD(3,2,4) == 5, "speed");
+      assert(Kinematic_U_VDT(5,4,1) == 3 && Kinematic_U_ADT(2,4,1) == 3, "initial");
+      assert(Kinematic_V_UAT(3,2,1) == 5 && Kinematic_V_UDT(3,4,1) == 5 && Kinematic_V_ADT(2,4,1) == 5, "final");
+      assert(Kinematic_A_UVD(3,5,4) == 2 && Kinematic_A_UVT(3,5,1) == 2, "acceleration");
+      assert(Kinematic_A_UDT(3,4,1) == 2 && Kinematic_A_VDT(5,4,1) == 2, "acceleration");
+      assert(Kinematic_D_UVA(3,5,2) == 4 && Kinematic_D_UAT(3,2,1) == 4 && Kinematic_D_VAT(5,2,1) == 4, "distance");
+      assert(Kinematic_T_UVA(3,5,2) == 1 && Kinematic_T_UVD(3,5,4) == 1, "time");
+      assert(Kinematic_T_UAD(3,2,4) == 1 && Kinematic_T_VAD(5,2,4) == 1, "time");
+      assert(Kinematic_U_VAT(10,2,3) == 4 && Kinematic_D_UVT(1,3,2) == 4 && nsimplex(3,2) == 6, "kinematic");
+      assert(length(GetPoints_Line(0,0,1,1,2)) == 4 && length(GetPoints_Circle(0,0,4,1,0)) == 4, "points");
+      assert(length(GetPoints_Ellipse(0,0,6,1,2,0,0)) == 6 && length(GetPoints_EquidistantEllipse(0,0,6,1,2,0,0)) == 6, "ellipse");
+      assert(length(GetPoints_RegularPolygon(0,0,3,1,1,5,0)) == 6 && tetrahedral(3) == 10, "shape");
+      assert(CartesianToPolar(2,0) == [2.0,0.0] && CartesianToPolarR(2,0) == [2.0,0.0], "polar");
+      assert(PolarToCartesianR(2,0) == [2.0,0.0] && cossin(0) == rcossin(0), "cartesian");
+      assert(sinh(0) == 0 && tanh(0) == 0 && asinh(0) == 0 && acosh(1) == 0 && atanh(0) == 0, "hyperbolic");
+      assert(sec(0) == 1 && rsec(0) == 1 && asec(1) == 0 && rasec(1) == 0 && cas(0) == rcas(0), "reciprocal");
+      assert(csc(90) == 1 && rcsc(M_PI_2) == 1 && acsc(1) == 90 && racsc(1) == M_PI_2, "cosecant");
+      assert(cot(45) == rcot(M_PI_4) && acot(1) == 45 && racot(1) == M_PI_4, "cotangent");
+      assert(sech(0) == 1 && asech(1) == 0 && csch(1) == 1.0/sinh(1) && coth(1) == 1.0/tanh(1), "sech");
+      assert(acsch(1) == asinh(1) && acoth(2) == atanh(0.5), "inverse hyperbolic");
+      assert(choose([3]) == 3 && pchoose([5]) == 5 && shuffle([1]) == [1], "choose");
+      assert(rand_int_array(2,4,4) == [4,4] && prand_int_array(2,5,5) == [5,5] && length(rand_array(2,0,1)) == 2, "samples");
+      assert(PolarToCartesian(2,0) == [2.0,0.0] && cosh(0) == 1 && sec(0) == 1, "trig");
+      reset_count_prand();
+      assert(length(prand_array(3,0,1)) == 3 && length(pshuffle([1,2,3])) == 3 && count_prand() == 5, "draws");
+    )";
+    source += "SetScriptResult(42); }";
+    check(host.set_source(source));
+    if (!host.compile_source_unit() || !host.run_script("Test")) {
+      std::println("library error {}", engine::text::to_utf8(host.error_message_text()).value_or(""));
+      check(false);
+    }
+    check(host.get_result_value().as_int() == 42);
+  }
+}
+
 void reflected_bindings() {
   constexpr auto constants = collect_constants<ProbeConstant, fixture::function, [](std::string_view name, auto n) {
     return fixture::function{name, fixture::constant<n.value>::func, 0};
@@ -2017,11 +2211,26 @@ void script_directories() {
 }  // namespace
 
 int main(int argc, char** argv) {
+  if (argc == 3 && std::string_view(argv[1]) == "--binding-names") {
+    bool label = std::string_view(argv[2]) == "zlabel";
+    engine::stg::game::ManagedScript host(engine::runtime::ClientServices{
+      .files = &fixture::files, .hooks = fixture::script_hooks(),
+      .dialect = label ? DialectProfile::zlabel_default() : DialectProfile::ph3sx_default()});
+    for (auto const& fn : host.registered_functions()) std::println("{}", fn.name);
+    for (auto const& fn : engine::dx::dx_functions()) std::println("{}", fn.name);
+    return 0;
+  }
   if (argc == 2 && std::string_view(argv[1]) == "--binding-names") {
     for (auto const& fn: fixture::ScriptClientBase::bindings()) std::println("{}", fn.name);
     for (auto const& fn: engine::dx::dx_functions()) std::println("{}", fn.name);
     return 0;
   }
+  auto common = fixture::ScriptClientBase::bindings();
+  check(common.front().name == "GetScriptArgument" && common.back().name == "GetCommonDataValueKeyList");
+  constexpr auto managed = engine::stg::game::ManagedScript::bindings;
+  static_assert(managed[0].name == "LoadScript" && managed[6].name == "GetEventType"
+                && managed[7].name == "GetEventArgument" && managed[12].name == "NotifyEventAll");
+  standard_library();
   reflected_bindings();
   first_turn();
   pages();

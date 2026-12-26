@@ -10,6 +10,11 @@ import dnc.engine.script.bind;
 
 namespace {
 using namespace engine::script;
+static_assert(std::constructible_from<ScriptValue, TypeData*, bool>);
+static_assert(std::constructible_from<ScriptValue, TypeData*, std::string_view>);
+static_assert(!std::constructible_from<ScriptValue, TypeData*, wchar_t const*>);
+static_assert(!std::constructible_from<ScriptValue, TypeData*, void const*>);
+static_assert(!std::constructible_from<ScriptValue, TypeData*, int*>);
 namespace fs = std::filesystem;
 
 void check(bool ok, std::source_location where = std::source_location::current()) {
@@ -697,6 +702,20 @@ void typed_execution(TypeRegistry& types, DialectProfile profile, Cache cache = 
       assert(sum == wide + 7, "foreach");
       assert(as_bool("x") && !as_bool("") && as_char(true) == '1' && as_int([1,2]) == 2, "casts");
       assert(text[1..99] == "bcd" && text[1..1] == "", "clamp");
+      assert(bit_right(bit_left(3, 60), 60) == 3 && bit_not(0) == -1, "shift");
+      assert(bit_and(7, 3) == 3 && bit_xor(7, 4) == 3 && bit_or(1, 2) == 3, "bits");
+      assert(typeof(wide) == 1 && typeof(1.5) == 2 && typeof("ab") == 64 && ftypeof("ab") == 4, "types");
+      assert(as_x(7.9, 1) == 7 && as_x_array([1,0], 8) == [true,false], "dynamic casts");
+      assert(as_int_array([1.2,2.8]) == [1,2] && as_bool_array([0,1]) == [false,true], "casts");
+      assert(as_float_array([2])[0] == 2.0 && as_char_array([65,66]) == "AB", "casts");
+      assert(modc(-7,3) == -1 && modc(-7.0,3) == -1.0 && compare(wide,wide-1) == 1, "compare");
+      assert(as_int_array([[2.5],[3.2]]) == [[2],[3]] && compare([6],[1,2]) == -1, "recursive");
+      assert(erase([1,2],-1) == [1] && append([1],2.5) == [1,2] && concatenate([1],[2.5]) == [1,2], "convert");
+      assert(insert([1,3],-1,2) == [1,2,3] && resize([3],3,4) == [3,4,4], "edit");
+      assert(resize([3],2) == [3,0] && contains([wide,2],wide), "search");
+      assert(replace([1,2,1],1,3) == [3,2,3] && remove([1,2,3,2],1,2) == [3], "copy");
+      assert(invoke(__funcptr(Plus,2),wide,4) == wide + 4, "invoke");
+      __DEBUG_BREAK();
       Capture(wide);
     }
   )";
@@ -766,7 +785,7 @@ void typed_cases(TypeRegistry& types, Runtime& runtime, fs::path const& path) {
     check(vm.get_error());
   }
   for (std::string_view bad: {"const int a = 1; a = 2;", "int a = 0b102;", "int x = 0x;", "continue;",
-                             "int x = true ? 3;", "func A(){}", "let a = __funcptr(B);"}) {
+                             "int x = true ? 3;", "let a = __funcptr(B);"}) {
     CompiledScript code;
     check(!code.compile(types, bad, functions, {}, sx));
   }
@@ -782,6 +801,33 @@ void typed_cases(TypeRegistry& types, Runtime& runtime, fs::path const& path) {
     vm.run();
     check(vm.get_error());
   }
+  for (auto profile : {sx, zlabel}) {
+    CompiledScript code;
+    check(code.compile(types, "func F(int n){return n;} assert(invoke(__funcptr(F),42)==42, \"ptr\");", functions, {}, profile));
+    VirtualMachine vm(&code);
+    vm.run();
+    check(!vm.get_error());
+  }
+  for (std::string_view source : {"invoke(1);", "range(0,1,0);", "range(0,1,-1);", "as_x(1,99);"}) {
+    CompiledScript code;
+    check(code.compile(types, source, functions, {}, zlabel));
+    VirtualMachine vm(&code);
+    vm.run();
+    check(vm.get_error());
+  }
+  CompiledScript extra;
+  check(extra.compile(types, R"(
+    assert(range(3) == [0,1,2] && range(3,0) == [3,2,1] && range(0,6,2) == [0,2,4], "range");
+    assert(generate(3,4) == [4,4,4] && reverse([1,2]) == [2,1], "build");
+    assert(sort([4,1,3]) == [1,3,4] && sort([4,1,3],true) == [4,3,1], "sort");
+    assert(all([true,true]) && any([false,true]) && !all([true,false]), "reduce");
+    assert(matches([1,2,1],1) == 2 && indexof([1,2,1],1,-1) == 2 && indexof([1],2) == -1, "find");
+    assert(apo(2) == 0 && round_base(5,2) == 6 && ceil_base(3,2) == 4 && floor_base(3,2) == 2, "base");
+  )", functions, {}, zlabel));
+  VirtualMachine zvm(&extra);
+  zvm.run();
+  if (zvm.get_error()) std::println("zlabel line {}", zvm.get_error_line());
+  check(!zvm.get_error());
   CompiledScript ptr;
   check(ptr.compile(types, std::string_view{"func F(int n){return n;} Capture(__funcptr(F,1));"}, functions, {}, zlabel));
   ScriptValue output;
