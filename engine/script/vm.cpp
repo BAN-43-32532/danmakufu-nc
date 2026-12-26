@@ -1468,12 +1468,20 @@ struct NativeCalls {
   }
 
   static std::uint64_t leaf(Batch* batch, std::uint32_t meta, void const* raw, std::uint32_t pc) noexcept {
-    auto const argc = (meta >> 24u) & 127u;
+    bool const arithmetic = (meta & (1u << 30u)) != 0;
+    auto const argc = (meta >> 24u) & 63u;
     Arguments  args(raw, argc);
+    if (arithmetic) {
+      for (unsigned i{}; i < argc; ++i) {
+        auto const& v = args.slots[i];
+        if (!v.numeric() && (!v.is_integer() || v.cell().boxed_integer())) return Cell::empty_tag;
+      }
+    }
     auto       result = invoke<ScriptValue>(batch, meta, pc, [&](RegionCall& site, auto& target) {
       if (target.literal) return ScriptValue(&real_descriptor, static_cast<double>(target.number));
       return target.func(site.machine, static_cast<int>(argc), args.slots);
     });
+    if (arithmetic && result.cell().boxed_integer()) return Cell::empty_tag;
     if (batch->failed || (meta >> 31u)) return 0;
     return result.cell_.into_raw();
   }
@@ -1494,7 +1502,7 @@ struct NativeCalls {
       src = std::move(retained);
     }
     if (
-      dst.has_data()
+      !vm.engine->dialect_profile().semantics.typed_int64 && dst.has_data()
       && dst.get_type() != src.get_type()
       && !(dst.owns_array() && src.owns_array() && (dst.length_as_array() || src.length_as_array()))
     ) {

@@ -6,6 +6,9 @@ import dnc.engine.core.type;
 import dnc.engine.sim.world;
 import dnc.engine.script;
 import dnc.engine.script.native;
+import dnc.engine.script.client;
+import dnc.engine.script.vm;
+import dnc.engine.script.dialect;
 import dnc.engine.simd;
 
 namespace {
@@ -450,7 +453,132 @@ void ordered_leaves(Isa target) {
   check(callback.evaluate(0, packet, &pool).resume == ~0u && state.writes == 4);
 }
 
+unsigned native_hits{}, bytecode_calls{};
+constexpr VmObserver counters{
+  .profiling_active = []() noexcept { return true; },
+  .end_dispatch = [](unsigned op, std::int64_t) noexcept {
+    if (op == std::to_underlying(Op::pc_call_and_push_result)) ++bytecode_calls;
+  },
+  .native_hit = [](unsigned n) noexcept { native_hits += n; }
+};
+
+using Snapshot = std::vector<std::uint64_t>;
+Snapshot result_bits;
+
+auto record_values(VirtualMachine*, int n, ScriptValue const* values) -> ScriptValue {
+  for (auto const& v: std::span(values, static_cast<unsigned>(n))) {
+    check(v.numeric() || v.is_integer());
+    result_bits.push_back(std::to_underlying(v.cell().kind()));
+    result_bits.push_back(v.is_integer() ? std::bit_cast<std::uint64_t>(v.as_int())
+                                         : std::bit_cast<std::uint64_t>(v.number()));
+  }
+  return {};
+}
+
+void typed_flow(Isa target, DialectProfile dialect) {
+  // Keep the measured event free of unrelated calls. Counting just compiled
+  // images would miss a guard that always exits before the integer operators.
+  constexpr std::string_view source = R"dnc(
+    int i=0; int mask=7; int q=0; int powered=0; int quotient=0; int rem=0;
+    let x=0.0; let y=0.0; let z=0.0; let a=[3.0,4.0];
+    let wide=0; let classified=0;
+    @Tick {
+      i = i + 1;
+      mask = ((mask << 2) | i) & 0xff;
+      mask = (mask ^^ (~i & 31)) >> 1;
+      q = -(i * 7 - 5);
+      quotient = q ~/ 3;
+      rem = q % 3;
+      powered = (-2) ^ 3;
+      x = clamp(i, 0, 100);
+      x = Interpolate_Linear(x, 101, 0.25);
+      y = hypot(x, 4) + rsin(x);
+      z = NormalizeAngle(y) + a[1];
+      classified = Float_Classify(x);
+    }
+    @Wide {
+      let pair = Interpolate_Linear([1.0,3.0], [3.0,5.0], 0.5);
+      assert(pair == [2.0,4.0], "array fallback");
+      assert((1 << 64) == 1 && (-8 >> 65) == -4, "masked shift");
+      assert((1 << 62) * 4 == 0 && (1 << 53) + 1 == 9007199254740993, "overflow");
+      assert(1.0 + 2 == 3.0 && 5 / 2 == 2.5, "mixed arithmetic");
+      wide = atoi("9007199254740993");
+      wide = wide + 2;
+      wide = wide ^^ 3;
+      assert(wide == 9007199254740992, "wide side exit");
+      reset_count_prand();
+      x = prand(2, 2) + a[0];
+      assert(count_prand() == 1 && x == 5, "no draw replay");
+    }
+    @Read { Record(i, mask, q, quotient, rem, powered, x, y, z, classified); }
+    @Zero { q = i ~/ 0; }
+  )dnc";
+  auto path = std::filesystem::current_path() /
+              std::format("typed-flow-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+  check(std::filesystem::create_directory(path));
+  Snapshot reference;
+  unsigned pass{};
+  for (auto mode: {Jit::off, Jit::sync, Jit::async, Jit::sync}) {
+    engine::jobs::JobSystem jobs;
+    Runtime runtime;
+    runtime.options.mode = mode;
+    runtime.options.target = target;
+    if (mode == Jit::async) {
+      check(jobs.start().has_value());
+      runtime.options.jobs = &jobs;
+    }
+    CompiledScript::Installation install(runtime, VmRuntimeHooks::observing<counters>(nullptr));
+    engine::runtime::ScriptClientBase client({}, dialect);
+    auto const entries = client.registered_functions();
+    std::vector<NativeFunction> functions(entries.begin(), entries.end());
+    functions.emplace_back("Record", record_values, 10);
+    TypeRegistry types;
+    CompiledScript code;
+    Cache cache{};
+    if (pass >= 2) cache = Cache{path.wstring(), 2371};
+    cache.manifest = pass == 3;
+    if (!code.compile(types, cache.manifest ? std::string_view{} : source, functions, cache, dialect)) {
+      std::fwprintf(stderr, L"compile: %ls\n", code.error_message().c_str());
+      check(false);
+    }
+    VirtualMachine vm(&code);
+    vm.data = &client;
+    vm.run();
+    check(!vm.get_error());
+    result_bits.clear();
+    for (unsigned n{}; n < 128; ++n) {
+      if (n == 8 && mode == Jit::async) jobs.stop();
+      if (n == 8) native_hits = bytecode_calls = 0;
+      vm.call("Tick");
+      check(!vm.get_error());
+      auto calls = bytecode_calls;
+      auto hits = native_hits;
+      vm.call("Read");
+      check(!vm.get_error());
+      native_hits = hits;
+      bytecode_calls = calls;
+    }
+    check(result_bits.size() == 128 * 20);
+    if (!pass) reference = result_bits;
+    else check(result_bits == reference);
+    auto const stats = code.native_stats();
+    std::println("typed ISA={} dialect={} pass={} compiled={} loaded={} hits={} interpreted_calls={}",
+                 int(target), int(dialect.active), pass, stats.compiled, stats.loaded, native_hits, bytecode_calls);
+    check(stats.compiled == unsigned(pass == 1 || pass == 2) && stats.loaded == unsigned(pass == 3));
+    if (mode == Jit::off) check(!native_hits && bytecode_calls > 0);
+    else check(native_hits >= 120 && !bytecode_calls);
+    vm.call("Wide");
+    check(!vm.get_error());
+    vm.call("Zero");
+    check(vm.get_error() && vm.get_error_message() == L"Integer division by zero");
+    ++pass;
+  }
+  std::filesystem::remove_all(path);
+}
+
 void tier(Isa target) {
+  typed_flow(target, DialectProfile::ph3sx_default());
+  typed_flow(target, DialectProfile::zlabel_default());
   ordered_leaves(target);
   slot_side_exit(target);
   direct_flow(target);
