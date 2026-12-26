@@ -130,6 +130,14 @@ bool Application::iterate() {
       telemetry::Order::mark(telemetry::Order::input, key, this->key(key));
   }
   using engine::session::Phase;
+  if (invincible && headless && system) {
+    if (auto* stage = system->get_stage_controller()) {
+      auto const data = stage->get_stage_information();
+      if (data && !data->is_replay())
+        if (auto player = stage->get_player_object(); player && player->get_invincibility_frame() < 2)
+          player->set_invincibility_frame(2);
+    }
+  }
   if (!core.advance(Phase::work)) return false;
   work();
   if (!core.advance(Phase::draw)) return false;

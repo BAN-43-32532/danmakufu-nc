@@ -123,7 +123,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
     strict             = true;
   }
   std::optional<bool> replay_rng_ph3;
-  bool               live_stage = false, menu_only = false;
+  bool               live_stage = false, menu_only = false, invincible = false;
   std::vector<int>   checkpoints;
   int                limit = 0, stage_limit = 0;
   std::map<int, int> keys, stage_keys;
@@ -153,6 +153,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
       if (arg != "--replay-rng=ph3" && arg != "--replay-rng=default") return SDL_APP_FAILURE;
       replay_rng_ph3 = arg == "--replay-rng=ph3";
     } else if (arg == "--live-stage") live_stage = true;
+    else if (arg == "--invincible") invincible = true;
     else if (arg == "--menu-only") menu_only = true;
     else if (arg == "--warp-render") warp = true;
     else if (arg == "--sample-only") sample_only = true;
@@ -239,6 +240,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   if ((!warp && !dump.empty()) || (!headless && (warp || (!sampling && (!keys.empty() || stage_limit)))))
     return SDL_APP_FAILURE;
   if ((sampling && keys.empty()) || (pulse && !sampling)) return SDL_APP_FAILURE;
+  if (invincible && (!headless || !live_stage)) return SDL_APP_FAILURE;
   if (!stage_keys.empty() && !live_stage) return SDL_APP_FAILURE;
   if (live_stage && ((!headless && !sampling) || !stage_limit)) return SDL_APP_FAILURE;
   if (menu_only && (!headless || keys.empty() || stage_limit)) return SDL_APP_FAILURE;
@@ -383,6 +385,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   app->sprite_filter   = core.config.sprite_filter;
   app->present         = core.config.present;
   app->live_stage      = live_stage;
+  app->invincible      = invincible;
   app->checkpoints     = std::move(checkpoints);
   app->stage_limit     = stage_limit;
   app->frame_limit     = limit ? limit : stage_limit ? 3000 : 300;
