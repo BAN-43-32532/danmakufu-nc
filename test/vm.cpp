@@ -801,6 +801,15 @@ void typed_cases(TypeRegistry& types, Runtime& runtime, fs::path const& path) {
     delayed.call("MainLoop");
   }
   check(!delayed.get_error() && output.as_int() == 42);
+  auto const wide_space = IncludeExpander::normalize("int x = 1;\xe3\x80\x80""Capture(x);");
+  check(audit_source(wide_space, sx).error.empty());
+  CompiledScript wide_code;
+  check(wide_code.compile(types, wide_space, functions, {}, sx));
+  VirtualMachine wide_vm(&wide_code);
+  output.clear();
+  wide_vm.data = &output;
+  wide_vm.run();
+  check(!wide_vm.get_error() && output.as_int() == 1);
   runtime.options = saved;
 }
 

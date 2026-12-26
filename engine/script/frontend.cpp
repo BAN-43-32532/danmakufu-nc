@@ -163,6 +163,11 @@ bool identifier_start(wchar_t ch) {
 }
 
 bool identifier_part(wchar_t ch) { return identifier_start(ch) || ascii_digit(ch); }
+
+constexpr bool script_space(wchar_t ch) noexcept {
+  return ch == L' ' || ch == L'\t' || ch == L'\r' || ch == L'\n'
+      || ch == L'\v' || ch == L'\f' || ch == L'\u00a0' || ch == L'\u3000';
+}
 }  // namespace
 
 class Parser;
@@ -250,17 +255,16 @@ wchar_t Scanner::next_char() {
 void Scanner::skip() {
   wchar_t ch1 = current_char();
   wchar_t ch2 = index_from_current_char(1);
-  while (ch1 == '\r'
-         || ch1 == '\n'
-         || ch1 == L'\t'
-         || ch1 == L' '
+  while (script_space(ch1)
          || ch1 == L'#'
          || (ch1 == L'/' && (ch2 == L'/' || ch2 == L'*'))) {
     if (ch1 == L'#' || (ch1 == L'/' && (ch2 == L'/' || ch2 == L'*'))) {
       if (ch1 == L'/' && !syntax.slash_comments) return fail(L"Slash comments disabled");
       if (ch1 == L'#' && !syntax.include_directive) {
         int i = 1;
-        while (index_from_current_char(i) == L' ' || index_from_current_char(i) == L'\t') ++i;
+        while (index_from_current_char(i) == L' ' || index_from_current_char(i) == L'\t'
+               || index_from_current_char(i) == L'\u3000')
+          ++i;
         constexpr std::wstring_view directive = L"include";
         if (
           std::ranges::all_of(directive, [&](wchar_t c) { return index_from_current_char(i++) == c; })
