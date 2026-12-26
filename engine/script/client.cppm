@@ -724,7 +724,8 @@ class ScriptClientBase {
 
   ~ScriptClientBase();
   [[nodiscard]] auto registered_functions() const -> std::span<function const> { return func_; }
-  auto standard(std::string_view name, script_machine& vm, std::span<value const> args) -> value;
+  friend struct ScriptApi;
+  void register_standard();
   bool common_file(std::string_view area, std::string_view path, bool save);
   void pause_script(bool pause) { paused_ = pause; }
   bool paused() const { return paused_; }

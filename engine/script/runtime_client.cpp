@@ -21,729 +21,6 @@ namespace {
 constexpr auto sx = std::to_underlying(script::Dialect::ph3sx);
 constexpr auto zl = std::to_underlying(script::Dialect::zlabel);
 
-struct StandardLibrary {
-  [[= script::ScriptFn{"Float_Classify", false, {}, sx, 1}]]
-  static value call_Float_Classify_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Float_Classify", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Float_IsNan", false, {}, sx, 1}]]
-  static value call_Float_IsNan_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Float_IsNan", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Float_IsInf", false, {}, sx, 1}]]
-  static value call_Float_IsInf_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Float_IsInf", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Float_GetSign", false, {}, sx, 1}]]
-  static value call_Float_GetSign_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Float_GetSign", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Float_CopySign", false, {}, sx, 2}]]
-  static value call_Float_CopySign_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Float_CopySign", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"clamp", false, {}, sx, 3}]]
-  static value call_clamp_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("clamp", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"log2", false, {}, sx, 1}]]
-  static value call_log2_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("log2", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"logn", false, {}, sx, 2}]]
-  static value call_logn_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("logn", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"erf", false, {}, sx, 1}]]
-  static value call_erf_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("erf", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"gamma", false, {}, sx, 1}]]
-  static value call_gamma_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("gamma", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"sincos", false, {}, sx, 1}]]
-  static value call_sincos_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("sincos", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"cossin", false, {}, zl, 1}]]
-  static value call_cossin_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("cossin", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"rcos", false, {}, sx, 1}]]
-  static value call_rcos_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("rcos", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"rsin", false, {}, sx, 1}]]
-  static value call_rsin_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("rsin", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"rtan", false, {}, sx, 1}]]
-  static value call_rtan_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("rtan", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"rsincos", false, {}, sx, 1}]]
-  static value call_rsincos_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("rsincos", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"rcossin", false, {}, zl, 1}]]
-  static value call_rcossin_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("rcossin", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"sec", false, {}, zl, 1}]]
-  static value call_sec_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("sec", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"csc", false, {}, zl, 1}]]
-  static value call_csc_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("csc", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"cot", false, {}, zl, 1}]]
-  static value call_cot_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("cot", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"rsec", false, {}, zl, 1}]]
-  static value call_rsec_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("rsec", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"rcsc", false, {}, zl, 1}]]
-  static value call_rcsc_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("rcsc", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"rcot", false, {}, zl, 1}]]
-  static value call_rcot_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("rcot", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"racos", false, {}, sx, 1}]]
-  static value call_racos_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("racos", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"rasin", false, {}, sx, 1}]]
-  static value call_rasin_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("rasin", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"ratan", false, {}, sx, 1}]]
-  static value call_ratan_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("ratan", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"ratan2", false, {}, sx, 2}]]
-  static value call_ratan2_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("ratan2", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"asec", false, {}, zl, 1}]]
-  static value call_asec_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("asec", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"acsc", false, {}, zl, 1}]]
-  static value call_acsc_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("acsc", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"acot", false, {}, zl, 1}]]
-  static value call_acot_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("acot", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"rasec", false, {}, zl, 1}]]
-  static value call_rasec_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("rasec", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"racsc", false, {}, zl, 1}]]
-  static value call_racsc_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("racsc", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"racot", false, {}, zl, 1}]]
-  static value call_racot_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("racot", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"cas", false, {}, zl, 1}]]
-  static value call_cas_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("cas", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"rcas", false, {}, zl, 1}]]
-  static value call_rcas_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("rcas", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"cosh", false, {}, zl, 1}]]
-  static value call_cosh_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("cosh", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"sinh", false, {}, zl, 1}]]
-  static value call_sinh_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("sinh", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"tanh", false, {}, zl, 1}]]
-  static value call_tanh_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("tanh", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"acosh", false, {}, zl, 1}]]
-  static value call_acosh_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("acosh", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"asinh", false, {}, zl, 1}]]
-  static value call_asinh_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("asinh", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"atanh", false, {}, zl, 1}]]
-  static value call_atanh_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("atanh", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"sech", false, {}, zl, 1}]]
-  static value call_sech_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("sech", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"csch", false, {}, zl, 1}]]
-  static value call_csch_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("csch", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"coth", false, {}, zl, 1}]]
-  static value call_coth_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("coth", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"asech", false, {}, zl, 1}]]
-  static value call_asech_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("asech", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"acsch", false, {}, zl, 1}]]
-  static value call_acsch_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("acsch", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"acoth", false, {}, zl, 1}]]
-  static value call_acoth_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("acoth", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"triangular", false, {}, zl, 1}]]
-  static value call_triangular_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("triangular", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"tetrahedral", false, {}, zl, 1}]]
-  static value call_tetrahedral_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("tetrahedral", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"nsimplex", false, {}, zl, 2}]]
-  static value call_nsimplex_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("nsimplex", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"ToDegrees", false, {}, sx, 1}]]
-  static value call_ToDegrees_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("ToDegrees", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"ToRadians", false, {}, sx, 1}]]
-  static value call_ToRadians_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("ToRadians", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"NormalizeAngle", false, {}, sx, 1}]]
-  static value call_NormalizeAngle_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("NormalizeAngle", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"NormalizeAngleR", false, {}, sx, 1}]]
-  static value call_NormalizeAngleR_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("NormalizeAngleR", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"AngularDistance", false, {}, sx, 2}]]
-  static value call_AngularDistance_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("AngularDistance", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"AngularDistanceR", false, {}, sx, 2}]]
-  static value call_AngularDistanceR_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("AngularDistanceR", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"ReflectAngle", false, {}, sx, 2}]]
-  static value call_ReflectAngle_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("ReflectAngle", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"ReflectAngleR", false, {}, sx, 2}]]
-  static value call_ReflectAngleR_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("ReflectAngleR", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"exp", false, {}, sx, 1}]]
-  static value call_exp_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("exp", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"sqrt", false, {}, sx, 1}]]
-  static value call_sqrt_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("sqrt", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"cbrt", false, {}, sx, 1}]]
-  static value call_cbrt_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("cbrt", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"nroot", false, {}, sx, 2}]]
-  static value call_nroot_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("nroot", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"hypot", false, {}, sx, 2}]]
-  static value call_hypot_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("hypot", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"distance", false, {}, sx, 4}]]
-  static value call_distance_4(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("distance", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"distancesq", false, {}, sx, 4}]]
-  static value call_distancesq_4(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("distancesq", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"dottheta", false, {}, sx, 4}]]
-  static value call_dottheta_4(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("dottheta", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"rdottheta", false, {}, sx, 4}]]
-  static value call_rdottheta_4(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("rdottheta", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"PolarToCartesian", false, {}, zl, 2}]]
-  static value call_PolarToCartesian_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("PolarToCartesian", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"PolarToCartesianR", false, {}, zl, 2}]]
-  static value call_PolarToCartesianR_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("PolarToCartesianR", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"CartesianToPolar", false, {}, zl, 2}]]
-  static value call_CartesianToPolar_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("CartesianToPolar", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"CartesianToPolarR", false, {}, zl, 2}]]
-  static value call_CartesianToPolarR_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("CartesianToPolarR", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"rand_int", false, {}, sx, 2}]]
-  static value call_rand_int_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("rand_int", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"prand", false, {}, sx, 2}]]
-  static value call_prand_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("prand", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"prand_int", false, {}, sx, 2}]]
-  static value call_prand_int_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("prand_int", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"rand_array", false, {}, zl, 3}]]
-  static value call_rand_array_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("rand_array", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"rand_int_array", false, {}, zl, 3}]]
-  static value call_rand_int_array_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("rand_int_array", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"prand_array", false, {}, zl, 3}]]
-  static value call_prand_array_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("prand_array", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"prand_int_array", false, {}, zl, 3}]]
-  static value call_prand_int_array_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("prand_int_array", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"choose", false, {}, zl, 1}]]
-  static value call_choose_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("choose", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"pchoose", false, {}, zl, 1}]]
-  static value call_pchoose_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("pchoose", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"shuffle", false, {}, zl, 1}]]
-  static value call_shuffle_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("shuffle", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"pshuffle", false, {}, zl, 1}]]
-  static value call_pshuffle_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("pshuffle", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"psrand", false, {}, sx, 1}]]
-  static value call_psrand_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("psrand", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"count_rand", false, {}, sx, 0}]]
-  static value call_count_rand_0(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("count_rand", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"count_prand", false, {}, sx, 0}]]
-  static value call_count_prand_0(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("count_prand", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"reset_count_rand", false, {}, sx, 0}]]
-  static value call_reset_count_rand_0(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("reset_count_rand", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"reset_count_prand", false, {}, sx, 0}]]
-  static value call_reset_count_prand_0(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("reset_count_prand", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Interpolate_Linear", false, {}, sx, 3}]]
-  static value call_Interpolate_Linear_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Interpolate_Linear", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Interpolate_Smooth", false, {}, sx, 3}]]
-  static value call_Interpolate_Smooth_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Interpolate_Smooth", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Interpolate_Smoother", false, {}, sx, 3}]]
-  static value call_Interpolate_Smoother_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Interpolate_Smoother", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Interpolate_Accelerate", false, {}, sx, 3}]]
-  static value call_Interpolate_Accelerate_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Interpolate_Accelerate", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Interpolate_Decelerate", false, {}, sx, 3}]]
-  static value call_Interpolate_Decelerate_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Interpolate_Decelerate", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Interpolate_Modulate", false, {}, sx, 4}]]
-  static value call_Interpolate_Modulate_4(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Interpolate_Modulate", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Interpolate_Overshoot", false, {}, sx, 4}]]
-  static value call_Interpolate_Overshoot_4(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Interpolate_Overshoot", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Interpolate_QuadraticBezier", false, {}, sx, 4}]]
-  static value call_Interpolate_QuadraticBezier_4(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Interpolate_QuadraticBezier", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Interpolate_CubicBezier", false, {}, sx, 5}]]
-  static value call_Interpolate_CubicBezier_5(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Interpolate_CubicBezier", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Interpolate_Hermite", false, {}, sx, 9}]]
-  static value call_Interpolate_Hermite_9(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Interpolate_Hermite", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Interpolate_X", false, {}, sx, 4}]]
-  static value call_Interpolate_X_4(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Interpolate_X", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Interpolate_X_PackedInt", false, {}, sx, 4}]]
-  static value call_Interpolate_X_PackedInt_4(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Interpolate_X_PackedInt", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Interpolate_X_Angle", false, {}, sx, 4}]]
-  static value call_Interpolate_X_Angle_4(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Interpolate_X_Angle", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Interpolate_X_AngleR", false, {}, sx, 4}]]
-  static value call_Interpolate_X_AngleR_4(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Interpolate_X_AngleR", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Interpolate_X_Array", false, {}, sx, 3}]]
-  static value call_Interpolate_X_Array_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Interpolate_X_Array", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Kinematic_U_VAD", false, {}, zl, 3}]]
-  static value call_Kinematic_U_VAD_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Kinematic_U_VAD", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Kinematic_U_VAT", false, {}, zl, 3}]]
-  static value call_Kinematic_U_VAT_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Kinematic_U_VAT", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Kinematic_U_VDT", false, {}, zl, 3}]]
-  static value call_Kinematic_U_VDT_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Kinematic_U_VDT", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Kinematic_U_ADT", false, {}, zl, 3}]]
-  static value call_Kinematic_U_ADT_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Kinematic_U_ADT", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Kinematic_V_UAD", false, {}, zl, 3}]]
-  static value call_Kinematic_V_UAD_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Kinematic_V_UAD", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Kinematic_V_UAT", false, {}, zl, 3}]]
-  static value call_Kinematic_V_UAT_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Kinematic_V_UAT", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Kinematic_V_UDT", false, {}, zl, 3}]]
-  static value call_Kinematic_V_UDT_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Kinematic_V_UDT", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Kinematic_V_ADT", false, {}, zl, 3}]]
-  static value call_Kinematic_V_ADT_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Kinematic_V_ADT", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Kinematic_A_UVD", false, {}, zl, 3}]]
-  static value call_Kinematic_A_UVD_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Kinematic_A_UVD", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Kinematic_A_UVT", false, {}, zl, 3}]]
-  static value call_Kinematic_A_UVT_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Kinematic_A_UVT", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Kinematic_A_UDT", false, {}, zl, 3}]]
-  static value call_Kinematic_A_UDT_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Kinematic_A_UDT", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Kinematic_A_VDT", false, {}, zl, 3}]]
-  static value call_Kinematic_A_VDT_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Kinematic_A_VDT", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Kinematic_D_UVA", false, {}, zl, 3}]]
-  static value call_Kinematic_D_UVA_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Kinematic_D_UVA", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Kinematic_D_UVT", false, {}, zl, 3}]]
-  static value call_Kinematic_D_UVT_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Kinematic_D_UVT", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Kinematic_D_UAT", false, {}, zl, 3}]]
-  static value call_Kinematic_D_UAT_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Kinematic_D_UAT", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Kinematic_D_VAT", false, {}, zl, 3}]]
-  static value call_Kinematic_D_VAT_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Kinematic_D_VAT", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Kinematic_T_UVA", false, {}, zl, 3}]]
-  static value call_Kinematic_T_UVA_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Kinematic_T_UVA", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Kinematic_T_UVD", false, {}, zl, 3}]]
-  static value call_Kinematic_T_UVD_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Kinematic_T_UVD", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Kinematic_T_UAD", false, {}, zl, 3}]]
-  static value call_Kinematic_T_UAD_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Kinematic_T_UAD", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Kinematic_T_VAD", false, {}, zl, 3}]]
-  static value call_Kinematic_T_VAD_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Kinematic_T_VAD", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Rotate2D", false, {}, sx, 3}]]
-  static value call_Rotate2D_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Rotate2D", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Rotate2D", false, {}, sx, 5}]]
-  static value call_Rotate2D_5(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Rotate2D", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Rotate3D", false, {}, sx, 6}]]
-  static value call_Rotate3D_6(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Rotate3D", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"Rotate3D", false, {}, sx, 9}]]
-  static value call_Rotate3D_9(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("Rotate3D", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"IntToString", false, {}, sx, 1}]]
-  static value call_IntToString_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("IntToString", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"itoa", false, {}, sx, 1}]]
-  static value call_itoa_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("itoa", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"StringFormat", false, {}, sx, -4}]]
-  static value call_StringFormat_4(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("StringFormat", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"atoi", false, {}, sx, 1}]]
-  static value call_atoi_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("atoi", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"atoi", false, {}, sx, 2}]]
-  static value call_atoi_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("atoi", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"ToUpper", false, {}, zl, 1}]]
-  static value call_ToUpper_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("ToUpper", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"ToLower", false, {}, zl, 1}]]
-  static value call_ToLower_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("ToLower", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"IsUpper", false, {}, zl, 1}]]
-  static value call_IsUpper_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("IsUpper", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"IsLower", false, {}, zl, 1}]]
-  static value call_IsLower_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("IsLower", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"IsAlpha", false, {}, zl, 1}]]
-  static value call_IsAlpha_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("IsAlpha", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"IsAlnum", false, {}, zl, 1}]]
-  static value call_IsAlnum_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("IsAlnum", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"IsAscii", false, {}, zl, 1}]]
-  static value call_IsAscii_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("IsAscii", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"SplitString2", false, {}, sx, 2}]]
-  static value call_SplitString2_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("SplitString2", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"RegexMatch", false, {}, sx, 2}]]
-  static value call_RegexMatch_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("RegexMatch", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"RegexMatchRepeated", false, {}, sx, 2}]]
-  static value call_RegexMatchRepeated_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("RegexMatchRepeated", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"RegexReplace", false, {}, sx, 3}]]
-  static value call_RegexReplace_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("RegexReplace", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"DigitToArray", false, {}, zl, 1}]]
-  static value call_DigitToArray_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("DigitToArray", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"DigitToArray", false, {}, zl, 2}]]
-  static value call_DigitToArray_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("DigitToArray", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"CountDigits", false, {}, zl, 1}]]
-  static value call_CountDigits_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("CountDigits", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"GetPoints_Line", false, {}, zl, 5}]]
-  static value call_GetPoints_Line_5(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("GetPoints_Line", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"GetPoints_Circle", false, {}, zl, 5}]]
-  static value call_GetPoints_Circle_5(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("GetPoints_Circle", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"GetPoints_Ellipse", false, {}, zl, 7}]]
-  static value call_GetPoints_Ellipse_7(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("GetPoints_Ellipse", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"GetPoints_EquidistantEllipse", false, {}, zl, 7}]]
-  static value call_GetPoints_EquidistantEllipse_7(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("GetPoints_EquidistantEllipse", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"GetPoints_RegularPolygon", false, {}, zl, 7}]]
-  static value call_GetPoints_RegularPolygon_7(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("GetPoints_RegularPolygon", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"GetParentScriptDirectory", false, {}, sx, 0}]]
-  static value call_GetParentScriptDirectory_0(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("GetParentScriptDirectory", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"GetCurrentScriptPath", false, {}, zl, 0}]]
-  static value call_GetCurrentScriptPath_0(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("GetCurrentScriptPath", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"GetWorkingDirectory", false, {}, sx, 0}]]
-  static value call_GetWorkingDirectory_0(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("GetWorkingDirectory", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"GetModuleName", false, {}, sx, 0}]]
-  static value call_GetModuleName_0(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("GetModuleName", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"GetFileDirectoryFromModule", false, {}, sx, 1}]]
-  static value call_GetFileDirectoryFromModule_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("GetFileDirectoryFromModule", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"GetFileTopDirectory", false, {}, sx, 1}]]
-  static value call_GetFileTopDirectory_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("GetFileTopDirectory", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"GetFileName", false, {}, sx, 1}]]
-  static value call_GetFileName_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("GetFileName", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"GetFileNameWithoutExtension", false, {}, sx, 1}]]
-  static value call_GetFileNameWithoutExtension_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("GetFileNameWithoutExtension", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"GetFileExtension", false, {}, sx, 1}]]
-  static value call_GetFileExtension_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("GetFileExtension", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"IsFileExists", false, {}, sx, 1}]]
-  static value call_IsFileExists_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("IsFileExists", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"IsDirectoryExists", false, {}, sx, 1}]]
-  static value call_IsDirectoryExists_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("IsDirectoryExists", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"GetSystemTimeMilliS", false, {}, sx, 0}]]
-  static value call_GetSystemTimeMilliS_0(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("GetSystemTimeMilliS", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"GetSystemTimeMicroS", false, {}, zl, 0}]]
-  static value call_GetSystemTimeMicroS_0(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("GetSystemTimeMicroS", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"GetSystemTimeNanoS", false, {}, sx, 0}]]
-  static value call_GetSystemTimeNanoS_0(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("GetSystemTimeNanoS", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"WriteLog", false, {}, sx, -2}]]
-  static value call_WriteLog_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("WriteLog", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"RaiseMessageWindow", false, {}, sx, 2}]]
-  static value call_RaiseMessageWindow_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("RaiseMessageWindow", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"RaiseMessageWindow", false, {}, sx, 3}]]
-  static value call_RaiseMessageWindow_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("RaiseMessageWindow", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"GetCommonData", false, {}, sx, 1}]]
-  static value call_GetCommonData_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("GetCommonData", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"GetAreaCommonData", false, {}, sx, 2}]]
-  static value call_GetAreaCommonData_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("GetAreaCommonData", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"DeleteWholeAreaCommonData", false, {}, sx, 1}]]
-  static value call_DeleteWholeAreaCommonData_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("DeleteWholeAreaCommonData", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"LoadCommonDataValuePointer", false, {}, sx, 1}]]
-  static value call_LoadCommonDataValuePointer_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("LoadCommonDataValuePointer", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"LoadCommonDataValuePointer", false, {}, sx, 2}]]
-  static value call_LoadCommonDataValuePointer_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("LoadCommonDataValuePointer", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"LoadAreaCommonDataValuePointer", false, {}, sx, 2}]]
-  static value call_LoadAreaCommonDataValuePointer_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("LoadAreaCommonDataValuePointer", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"LoadAreaCommonDataValuePointer", false, {}, sx, 3}]]
-  static value call_LoadAreaCommonDataValuePointer_3(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("LoadAreaCommonDataValuePointer", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"IsValidCommonDataValuePointer", false, {}, sx, 1}]]
-  static value call_IsValidCommonDataValuePointer_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("IsValidCommonDataValuePointer", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"SetCommonDataPtr", false, {}, sx, 2}]]
-  static value call_SetCommonDataPtr_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("SetCommonDataPtr", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"GetCommonDataPtr", false, {}, sx, 1}]]
-  static value call_GetCommonDataPtr_1(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("GetCommonDataPtr", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"GetCommonDataPtr", false, {}, sx, 2}]]
-  static value call_GetCommonDataPtr_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("GetCommonDataPtr", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"SaveCommonDataAreaA2", false, {}, sx, 2}]]
-  static value call_SaveCommonDataAreaA2_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("SaveCommonDataAreaA2", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"LoadCommonDataAreaA2", false, {}, sx, 2}]]
-  static value call_LoadCommonDataAreaA2_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("LoadCommonDataAreaA2", *vm, {a, static_cast<std::size_t>(n)});
-  }
-};
-
 enum class CoreConstant { null_value [[= script::ScriptConst{"NULL"}]] };
 enum class StandardConstant {
   inf [[= script::ScriptConst{"INF", sx}]],
@@ -847,7 +124,6 @@ constexpr auto common_function = script::collect_bindings<ScriptClientBase, scri
   std::to_underlying(script::Dialect::core), "GetScriptArgument");
 constexpr auto common_constants = script::collect_constants<CoreConstant, function,
   [](std::string_view name, auto) { return script::dx_constant<0>(name); }>();
-constexpr auto standard_function = script::collect_bindings<StandardLibrary, script::DxAdapter>(sx | zl);
 constexpr auto standard_constants = script::collect_constants<StandardConstant, function,
   [](std::string_view name, auto id) { return function{name, constant_value<decltype(id)::value>, 0}; }>();
 static_assert(common_function.size() == 48);
@@ -890,7 +166,7 @@ ScriptClientBase::ScriptClientBase(ClientServices const& services, script::Diale
   add_function<common_function>();
   add_function<common_constants>();
   if (profile_.enabled & (sx | zl)) {
-    add_function<standard_function>();
+    register_standard();
     add_function<standard_constants>();
   }
 }
@@ -1993,245 +1269,61 @@ double ease(double t, std::int64_t mode) {
 }
 }  // namespace
 
-auto ScriptClientBase::standard(std::string_view name, script_machine& vm, std::span<value const> a) -> value {
-  auto* engine = vm.get_engine();
-  auto real = [&](double n) { return value{engine->get_real_type(), n}; };
-  auto boolean = [&](bool v) { return value{engine->get_boolean_type(), v}; };
-  auto string = [&](std::string_view v) { return value{engine->get_string_type(), v}; };
-  auto codepoints = [](value const& v) {
-    if (!v.points().empty()) return std::u32string{v.points()};
-    if (v.owns_array() && !v.length_as_array()) return std::u32string{};
-    auto formatted = value{ScriptClientBase::get_default_script_type_manager()->get_string_type(), v.utf8()};
-    return std::u32string{formatted.points()};
-  };
-  auto integer = [](std::int64_t n) { return value::integer(n); };
-  auto list = [&](script::TypeData* type, auto const& cells) {
-    auto* descriptor = engine->get_array_type(type);
-    auto result = value::from_cell(script::Value::sequence(descriptor));
-    for (auto const& cell : cells) result.append(descriptor, cell);
-    return result;
-  };
-  auto pair = [&](double u, double v) { return list(engine->get_real_type(), std::array{real(u), real(v)}); };
-  auto bad = [&]() -> value {
-    vm.raise_error(script::to_script_text("Invalid standard library argument"));
+struct ScriptApi {
+  ScriptClientBase& client;
+
+  static auto script_receiver(void* owner) -> ScriptApi { return {*static_cast<ScriptClientBase*>(owner)}; }
+
+  using Domain = script::Domain;
+  static constexpr script::Effects pure{}, alloc{.allocates = true}, state{Domain::state, Domain::state};
+  static constexpr script::Effects read{Domain::state, Domain::none, true}, write{Domain::state, Domain::state, true};
+  static constexpr script::Effects clock_read{Domain::state, Domain::none}, opaque = script::Effects::unknown();
+  static constexpr double pi = std::numbers::pi, tau = 2 * pi, rad = pi / 180;
+  static constexpr std::int64_t bound = 1 << 20;
+
+  static auto bad(script_machine& vm) -> value {
+    vm.raise_error(L"Invalid standard library argument");
     return {};
-  };
-  auto number = [&](unsigned i) { return i < a.size() ? a[i].as_real() : 0.; };
-  constexpr auto pi = std::numbers::pi;
-  constexpr auto tau = 2 * pi;
-  constexpr auto rad = pi / 180;
-  constexpr std::int64_t bound = 1 << 20;
-  auto period = name.ends_with('R') ? tau : 360.;
-  auto x = number(0), y = number(1), z = number(2), w = number(3);
-  if (name == "Float_IsNan") return boolean(std::isnan(x));
-  if (name == "Float_IsInf") return boolean(std::isinf(x));
-  if (name == "Float_Classify")
-    return integer(std::fpclassify(x));
-  if (name == "Float_GetSign") return real(std::signbit(x) ? -1. : 1.);
-  if (name == "Float_CopySign") return real(std::copysign(x, y));
-  if (name == "clamp") return real(std::min(std::max(x, y), z));
-  if (name == "logn") return real(std::log(x) / std::log(y));
-  if (name == "nroot") return real(y == 0 ? 1. : std::pow(x, 1. / y));
-  if (name == "gamma") return real(std::tgamma(x));
-  if (name == "ToDegrees") return real(x / rad);
-  if (name == "ToRadians") return real(x * rad);
-  if (name == "triangular") return real(x * (x + 1.) / 2.);
-  if (name == "tetrahedral") return real(x * (x + 1.) * (x + 2.) / 6.);
-  if (name == "hypot") return real(std::hypot(x, y));
-  if (name == "cas") return real(std::cos(x * rad) + std::sin(x * rad));
-  if (name == "rcas") return real(std::cos(x) + std::sin(x));
-  if (name == "ratan2") return real(std::atan2(x, y));
-  if (name == "sqrt") return real(std::sqrt(x));
-  if (name == "cbrt") return real(std::cbrt(x));
-  if (name == "log2") return real(std::log2(x));
-  if (name == "exp") return real(std::exp(x));
-  if (name == "erf") return real(std::erf(x));
-  if (name == "sinh") return real(std::sinh(x));
-  if (name == "cosh") return real(std::cosh(x));
-  if (name == "tanh") return real(std::tanh(x));
-  if (name == "asinh") return real(std::asinh(x));
-  if (name == "acosh") return real(std::acosh(x));
-  if (name == "atanh") return real(std::atanh(x));
-  if (name == "rcos") return real(std::cos(x));
-  if (name == "racos") return real(std::acos(x));
-  if (name == "sec") return real(1. / std::cos(x * rad));
-  if (name == "asec") return real(std::acos(1. / x) / rad);
-  if (name == "rsec") return real(1. / std::cos(x));
-  if (name == "rasec") return real(std::acos(1. / x));
-  if (name == "sech") return real(1. / std::cosh(x));
-  if (name == "asech") return real(std::acosh(1. / x));
-  if (name == "rsin") return real(std::sin(x));
-  if (name == "rasin") return real(std::asin(x));
-  if (name == "csc") return real(1. / std::sin(x * rad));
-  if (name == "acsc") return real(std::asin(1. / x) / rad);
-  if (name == "rcsc") return real(1. / std::sin(x));
-  if (name == "racsc") return real(std::asin(1. / x));
-  if (name == "csch") return real(1. / std::sinh(x));
-  if (name == "acsch") return real(std::asinh(1. / x));
-  if (name == "rtan") return real(std::tan(x));
-  if (name == "ratan") return real(std::atan(x));
-  if (name == "cot") return real(1. / std::tan(x * rad));
-  if (name == "acot") return real(std::atan(1. / x) / rad);
-  if (name == "rcot") return real(1. / std::tan(x));
-  if (name == "racot") return real(std::atan(1. / x));
-  if (name == "coth") return real(1. / std::tanh(x));
-  if (name == "acoth") return real(std::atanh(1. / x));
-  if (name == "Kinematic_U_VAD") return real(std::sqrt(x * x - 2 * y * z));
-  if (name == "Kinematic_U_VAT") return real(x - y * z);
-  if (name == "Kinematic_U_VDT") return real(2 * y / z - x);
-  if (name == "Kinematic_U_ADT") return real(y / z - x * z / 2);
-  if (name == "Kinematic_V_UAD") return real(std::sqrt(x * x + 2 * y * z));
-  if (name == "Kinematic_V_UAT") return real(x + y * z);
-  if (name == "Kinematic_V_UDT") return real(2 * y / z - x);
-  if (name == "Kinematic_V_ADT") return real(y / z + x * z / 2);
-  if (name == "Kinematic_A_UVD") return real((y * y - x * x) / (2 * z));
-  if (name == "Kinematic_A_UVT") return real((y - x) / z);
-  if (name == "Kinematic_A_UDT") return real(2 * (y - x * z) / (z * z));
-  if (name == "Kinematic_A_VDT") return real(2 * (x * z - y) / (z * z));
-  if (name == "Kinematic_D_UVA") return real((y * y - x * x) / (2 * z));
-  if (name == "Kinematic_D_UVT") return real(z / 2 * (x + y));
-  if (name == "Kinematic_D_UAT") return real(x * z + y * z * z / 2);
-  if (name == "Kinematic_D_VAT") return real(x * z - y * z * z / 2);
-  if (name == "Kinematic_T_UVA") return real((y - x) / z);
-  if (name == "Kinematic_T_UVD") return real(2 * z / (x + y));
-  if (name == "Kinematic_T_UAD") return real((-x + std::sqrt(x * x + 2 * y * z)) / y);
-  if (name == "Kinematic_T_VAD") return real((x - std::sqrt(x * x - 2 * y * z)) / y);
-  if (name == "nsimplex") {
-    auto size = std::max<std::int64_t>(0, a[1].as_int());
-    if (size > bound) return bad();
-    double product = 1;
-    for (std::int64_t i{}; i < size; ++i) product *= x + static_cast<double>(i);
-    return real(product / std::tgamma(static_cast<double>(size) + 1));
-  }
-  if (name.starts_with("NormalizeAngle")) return real(normalized(x, period));
-  if (name.starts_with("ReflectAngle")) return real(normalized(2 * y - x, period));
-  if (name.starts_with("AngularDistance")) return real(delta_angle(x, y, period));
-  if (name.ends_with("sincos") || name.ends_with("cossin")) {
-    double angle = name.starts_with('r') ? x : x * rad;
-    auto s = std::sin(angle), c = std::cos(angle);
-    return name.ends_with("cossin") ? pair(c, s) : pair(s, c);
-  }
-  if (name == "distance") return real(std::hypot(z - x, w - y));
-  if (name == "distancesq") return real((z - x) * (z - x) + (w - y) * (w - y));
-  if (name.ends_with("dottheta")) return real(std::atan2(w - y, z - x) / (name == "rdottheta" ? 1. : rad));
-  if (name.starts_with("PolarToCartesian")) {
-    auto d = name.ends_with('R') ? y : y * rad;
-    return pair(x * std::cos(d), x * std::sin(d));
-  }
-  if (name.starts_with("CartesianToPolar"))
-    return pair(std::hypot(x, y), std::atan2(y, x) / (name.ends_with('R') ? 1. : rad));
-  if (name == "Rotate2D") {
-    double c = std::cos(z * rad), s = std::sin(z * rad), oy = number(4);
-    return pair(w + (x - w) * c - (y - oy) * s, oy + (x - w) * s + (y - oy) * c);
-  }
-  if (name == "Rotate3D") {
-    double cx = std::cos(-w * rad), ax = std::sin(-w * rad);
-    double cy = std::cos(-number(4) * rad), ay = std::sin(-number(4) * rad);
-    double cz = std::cos(-number(5) * rad), az = std::sin(-number(5) * rad);
-    auto ox = number(6), oy = number(7), oz = number(8);
-    x -= ox;
-    y -= oy;
-    z -= oz;
-    return list(engine->get_real_type(), std::array{
-      real(ox + x * (cy * cz - ax * ay * az) + y * (cy * az + ax * ay * cz) - z * cx * ay),
-      real(oy - x * cx * az + y * cx * cz + z * ax),
-      real(oz + x * (ay * cz + ax * cy * az) + y * (ay * az - ax * cy * cz) + z * cx * cy)});
   }
 
-  if (name.starts_with("Interpolate_")) {
-    if (name == "Interpolate_Modulate" || name == "Interpolate_Overshoot") {
-      double freq = name.ends_with("Modulate") ? tau : pi;
-      return real(x + (w + std::sin(freq * w) * z / freq) * (y - x));
-    }
-    if (name == "Interpolate_QuadraticBezier")
-      return real(x * (1 - w) * (1 - w) + w * (y * w + 2 * z * (1 - w)));
-    if (name == "Interpolate_CubicBezier") {
-      // Both upstream branches square the first control here.
-      auto t = number(4), u = 1 - t;
-      return real(x * u * u * u + t * (y * t * t + z * z * w * 3 * u * u));
-    }
-    if (name == "Interpolate_Hermite") {
-      auto t = number(8), u = t - 1;
-      double p = (1 + 2 * t) * u * u, q = t * t * (3 - 2 * t);
-      auto m = number(4) * t * u * u, n = number(6) * t * t * u;
-      auto b = number(5) * rad, e = number(7) * rad;
-      return pair(x * p + z * q + std::cos(b) * m + std::cos(e) * n,
-                  y * p + w * q + std::sin(b) * m + std::sin(e) * n);
-    }
-    std::int64_t mode = a.size() > 3 ? a[3].as_int() : 0;
-    if (name.ends_with("_Smooth")) mode = 1;
-    if (name.ends_with("_Smoother")) mode = 2;
-    if (name.ends_with("_Accelerate")) mode = 3;
-    if (name.ends_with("_Decelerate")) mode = 4;
-    auto f = ease(z, mode);
-    if (name.starts_with("Interpolate_X_Angle"))
-      return real(normalized(x + delta_angle(x, y, period) * f, period));
-    if (name.ends_with("_PackedInt")) {
-      std::uint64_t result{};
-      for (unsigned bit{}; bit < 64; bit += 8) {
-        double u = double((a[0].as_int() >> bit) & 255), v = double((a[1].as_int() >> bit) & 255);
-        result |= (static_cast<std::uint64_t>(real(u + (v - u) * f).as_int()) & 255) << bit;
-      }
-      return integer(std::bit_cast<std::int64_t>(result));
-    }
-    auto left = a[0], right = a[1];
-    if (name.ends_with("_Array")) {
-      if (!left.owns_array() || !left.length_as_array() || !std::isfinite(y)) return bad();
-      auto n = left.length_as_array();
-      auto pos = std::fmod(normalized(y, n), n);
-      auto i = static_cast<unsigned>(pos);
-      right = left.index_as_array((i + 1) % n);
-      left = left.index_as_array(i);
-      f = ease(pos - i, a[2].as_int());
-    }
-    auto mix = [&](this auto const& self, value const& l, value const& r, unsigned depth) -> value {
-      if (!depth) return bad();
-      if (!l.owns_array() || !r.owns_array()) return real(l.as_real() + (r.as_real() - l.as_real()) * f);
-      if (l.length_as_array() != r.length_as_array()) return bad();
-      std::vector<value> out;
-      for (unsigned i{}; i < l.length_as_array(); ++i) {
-        out.push_back(self(l.index_as_array(i), r.index_as_array(i), depth - 1));
-        if (!out.back().has_data()) return {};
-      }
-      return list(l.get_type()->get_element(), out);
-    };
-    return mix(left, right, 64);
+  static auto real(double n) -> value { return value{&script::real_descriptor, n}; }
+
+  static auto list(script_machine& vm, script::TypeData* type, auto const& cells) -> value {
+    auto* descriptor = vm.get_engine()->get_array_type(type);
+    auto result = value::from_cell(script::Value::sequence(descriptor));
+    for (auto const& cell: cells) result.append(descriptor, cell);
+    return result;
   }
-  if (name.starts_with("GetPoints_")) {
+
+  static auto pair(script_machine& vm, double x, double y) -> value {
+    return list(vm, vm.get_engine()->get_real_type(), std::array{real(x), real(y)});
+  }
+
+  static auto blend(script_machine& vm, value const& l, value const& r, double f, unsigned depth = 64) -> value {
+    if (!depth) return bad(vm);
+    if (!l.owns_array() || !r.owns_array()) return real(l.as_real() + (r.as_real() - l.as_real()) * f);
+    if (l.length_as_array() != r.length_as_array()) return bad(vm);
+    std::vector<value> out;
+    for (unsigned i{}; i < l.length_as_array(); ++i) {
+      out.push_back(blend(vm, l.index_as_array(i), r.index_as_array(i), f, depth - 1));
+      if (!out.back().has_data()) return {};
+    }
+    return list(vm, l.get_type()->get_element(), out);
+  }
+
+  static auto ellipse(script_machine& vm, double x, double y, std::int64_t n, double w, double ry,
+                      double start, double tilt, bool equidistant) -> value {
     std::vector<value> points;
-    auto count = [&](unsigned i) { return std::max<std::int64_t>(0, a[i].as_int()); };
-    bool line = name.ends_with("_Line"), polygon = name.ends_with("_RegularPolygon");
-    auto n = count(line ? 4 : 2);
-    if (n > bound) return bad();
-    if (line) {
-      for (std::int64_t i{}; i < n + 2; ++i) {
-        double t = double(i) / double(n + 1);
-        points.push_back(pair(x + (z - x) * t, y + (w - y) * t));
-      }
-    } else if (polygon && n) {
-      auto skip = count(3), mid = count(4);
-      if (mid >= bound || (mid + 1) * n > bound) return bad();
-      auto at = [&](std::int64_t i) {
-        auto d = number(6) * rad + double(i) * (tau / double(n) * double(skip));
-        return std::pair{x + number(5) * std::cos(d), y + number(5) * std::sin(d)};
-      };
-      for (std::int64_t i{}; i < n; ++i) {
-        auto [u, v] = at(i);
-        auto [p, q] = at((i + skip % n) % n);
-        for (std::int64_t j{}; j <= mid; ++j) {
-          auto t = double(j) / double(mid + 1);
-          points.push_back(pair(u + (p - u) * t, v + (q - v) * t));
-        }
-      }
-    } else if (n) {
-      bool circle = name.ends_with("_Circle");
-      double ry = circle ? w : number(4), angle = number(circle ? 4 : 5) * rad;
-      double c = std::cos(number(6) * rad), s = std::sin(number(6) * rad);
+    n = std::max<std::int64_t>(0, n);
+    if (n > bound) return bad(vm);
+    if (n) {
+      double angle = start * rad;
+      double c = std::cos(tilt * rad), s = std::sin(tilt * rad);
       auto point = [&](double theta) {
         auto u = w * std::cos(theta), v = ry * std::sin(theta);
-        points.push_back(pair(x + u * c - v * s, y + u * s + v * c));
+        points.push_back(pair(vm, x + u * c - v * s, y + u * s + v * c));
       };
-      if (name.ends_with("_EquidistantEllipse")) {
+      if (equidistant) {
         constexpr double step = 1. / 360;
         auto arc = [&](double d) { return std::hypot(w * std::sin(d), ry * std::cos(d)); };
         constexpr int samples = static_cast<int>(tau / step + .5);
@@ -2248,148 +1340,66 @@ auto ScriptClientBase::standard(std::string_view name, script_machine& vm, std::
         for (std::int64_t i{}; i < n; ++i) point(angle + double(i) * (tau / double(n)));
       }
     }
-    return list(engine->get_array_type(engine->get_real_type()), points);
+    return list(vm, vm.get_engine()->get_array_type(vm.get_engine()->get_real_type()), points);
   }
 
-  if (name == "psrand") {
-    auto seed = static_cast<std::uint64_t>(a.front().as_int());
-    private_random_.initialize_state(static_cast<std::uint32_t>(seed ^ (seed >> 32)));
-    return {};
+  auto draw(bool local, double low, double high) -> double {
+    ++(local ? client.private_count_ : client.random_count_);
+    return (local ? client.private_random_ : *client.mt_).get_real(low, high);
   }
-  if (name.ends_with("count_rand") || name.ends_with("count_prand")) {
-    auto& calls = name.ends_with("_prand") ? private_count_ : random_count_;
-    if (name.starts_with("reset_")) {
-      calls = 0;
-      return {};
-    }
-    return integer(calls);
+
+  auto draw_int(bool local, std::int64_t low, std::int64_t high) -> std::int64_t {
+    return real(draw(local, double(low), double(high) + .9999999)).as_int();
   }
-  if (name.starts_with("rand") || name.starts_with("prand") || name.ends_with("choose") || name.ends_with("shuffle")) {
-    bool effect = name.starts_with('p');
-    if (!effect && !check_run_in_main_thread()) return {};
-    auto draw = [&](double low, double high) {
-      ++(effect ? private_count_ : random_count_);
-      return (effect ? private_random_ : *mt_).get_real(low, high);
-    };
-    if (name.ends_with("choose") || name.ends_with("shuffle")) {
-      if (!a[0].owns_array()) return bad();
-      auto n = a[0].length_as_array();
-      auto pick = [&](unsigned size) {
-        return std::min(size - 1, static_cast<unsigned>(draw(0, size - .0000001)));
-      };
-      if (name.ends_with("choose")) return n ? a[0].index_as_array(pick(n)) : bad();
-      std::vector<value> src, out;
-      for (unsigned i{}; i < n; ++i) src.push_back(a[0].index_as_array(i));
-      while (!src.empty()) {
-        auto it = src.begin() + (src.size() == 1 ? 0u : pick(static_cast<unsigned>(src.size())));
-        out.push_back(*it);
-        src.erase(it);
-      }
-      return list(a.front().get_type()->get_element(), out);
-    }
-    bool array = name.ends_with("_array"), integral = name.contains("_int");
-    auto n = array ? a.front().as_int() : 1;
-    if (n < 0 || n > bound) return bad();
-    auto random = [&] {
-      auto low = integral ? double(a[array].as_int()) : a[array].as_real();
-      auto high = integral ? double(a[array + 1].as_int()) + .9999999 : a[array + 1].as_real();
-      auto result = real(draw(low, high));
-      return integral ? integer(result.as_int()) : result;
-    };
-    if (!array) return random();
+
+  template<class T>
+  auto draws(script_machine& vm, bool local, std::int64_t n, T low, T high) -> value {
+    if (!local && !client.check_run_in_main_thread()) return {};
+    if (n < 0 || n > bound) return bad(vm);
     std::vector<value> result;
-    while (n--) result.push_back(random());
-    return list(integral ? engine->get_int_type() : engine->get_real_type(), result);
-  }
-  if (name == "GetCommonData") return Func_GetCommonData(vm, a[0], {});
-  if (name == "GetAreaCommonData") return api_get_area_common_data(vm, a[0], a[1], {});
-  auto& manager = *common_data_manager_;
-  if (name == "DeleteWholeAreaCommonData") {
-    manager.erase(area_key(a[0].utf8()));
-    return {};
-  }
-  if (name == "LoadCommonDataValuePointer" || name == "LoadAreaCommonDataValuePointer") {
-    unsigned offset = name.starts_with("LoadArea") ? 1 : 0;
-    auto area = offset ? area_key(a[0].utf8()) : manager.get_default_area_name();
-    return integer(manager.load_handle(area, area_key(a[offset].utf8()),
-                                       a.size() > offset + 1 ? &a.back() : nullptr));
-  }
-  if (name == "IsValidCommonDataValuePointer")
-    return boolean(manager.access_handle(a[0].as_int(), nullptr, nullptr));
-  if (name == "SetCommonDataPtr") {
-    manager.access_handle(a[0].as_int(), nullptr, &a[1]);
-    return {};
-  }
-  if (name == "GetCommonDataPtr") {
-    auto result = a.size() == 2 ? a[1] : value{};
-    manager.access_handle(a[0].as_int(), &result, nullptr);
-    return result;
-  }
-  if (name.ends_with("CommonDataAreaA2"))
-    return boolean(common_file(a[0].utf8(), a[1].utf8(), name.starts_with("Save")));
-  if (name == "WriteLog" || name == "RaiseMessageWindow") {
-    std::string msg;
-    for (auto const& v : a) {
-      if (&v != a.data()) msg += ',';
-      msg += v.utf8();
+    result.reserve(static_cast<std::size_t>(n));
+    while (n--) {
+      if constexpr (std::integral<T>) result.push_back(value::integer(draw_int(local, low, high)));
+      else result.push_back(real(draw(local, low, high)));
     }
-    Func_WriteLog(script::to_script_text(msg));
-    return name == "WriteLog" ? value{} : integer(1);
+    auto* engine = vm.get_engine();
+    return list(vm, std::integral<T> ? engine->get_int_type() : engine->get_real_type(), result);
   }
-  if (name.starts_with("GetSystemTime")) {
-    using namespace std::chrono;
-    auto duration = system_clock::now().time_since_epoch();
-    if (name.ends_with("MilliS")) return integer(duration_cast<milliseconds>(duration).count());
-    if (name.ends_with("MicroS")) return integer(duration_cast<microseconds>(duration).count());
-    return integer(duration_cast<nanoseconds>(duration).count());
-  }
-  if (name == "GetModuleName") return string(PathProperty::module_name());
-  if (name == "GetWorkingDirectory") {
-    std::error_code ec;
-    auto path = std::filesystem::current_path(ec);
-    return ec ? bad() : string(io::utf8_path(path.native()));
-  }
-  if (name == "GetParentScriptDirectory")
-    return string(services_.parent_directory.empty() ? PathProperty::get_file_directory(io::utf8_path(engine_->get_path()))
-                                                      : services_.parent_directory);
-  if (name == "GetCurrentScriptPath")
-    return string(io::utf8_path(engine_->lines ? engine_->lines->lookup(vm.get_current_line()).path_ : engine_->get_path()));
-  if (name.starts_with("GetFile") || name.ends_with("Exists")) {
-    auto path = a[0].utf8();
-    if (name == "GetFileName") return string(PathProperty::get_file_name(path));
-    if (name == "GetFileNameWithoutExtension") return string(PathProperty::get_file_name_without_extension(path));
-    if (name == "GetFileTopDirectory") return string(PathProperty::get_directory_name(path));
-    if (name == "GetFileExtension") return string(PathProperty::get_file_extension(path));
-    if (name == "GetFileDirectoryFromModule")
-      return string(PathProperty::reduce_module_directory(PathProperty::get_file_directory(path)));
-    if (path.empty() || path.contains('\0')) return boolean(false);
-    std::error_code ec;
-    if (name == "IsDirectoryExists")
-      return boolean(std::filesystem::is_directory(io::native_path(path), ec) ||
-                     (services_.archive_directory && services_.archive_directory(path)));
-    return boolean(std::filesystem::is_regular_file(io::native_path(path), ec) ||
-                   (services_.files && services_.files->resolve(path)));
-  }
-  if (name == "DigitToArray" || name == "CountDigits") {
-    auto input = a[0].as_int();
-    auto magnitude = input < 0 ? 0ULL - static_cast<std::uint64_t>(input) : static_cast<std::uint64_t>(input);
-    if (name == "CountDigits") return integer(std::to_string(magnitude).size());
-    auto width = a.size() == 2 ? a[1].as_int() : 0;
-    if (width < 0 || width > bound) return bad();
-    std::vector<value> digits;
-    while (a.size() == 1 ? magnitude != 0 : std::cmp_less(digits.size(), width)) {
-      digits.push_back(integer(magnitude % 10));
-      magnitude /= 10;
+
+  auto sample(script_machine& vm, value const& input, bool local, bool shuffle_all) -> value {
+    if (!local && !client.check_run_in_main_thread()) return {};
+    if (!input.owns_array()) return bad(vm);
+    auto n = input.length_as_array();
+    auto pick = [&](unsigned size) {
+      return std::min(size - 1, static_cast<unsigned>(draw(local, 0, size - .0000001)));
+    };
+    if (!shuffle_all) return n ? input.index_as_array(pick(n)) : bad(vm);
+    std::vector<value> src, out;
+    for (unsigned i{}; i < n; ++i) src.push_back(input.index_as_array(i));
+    while (!src.empty()) {
+      auto it = src.begin() + (src.size() == 1 ? 0u : pick(static_cast<unsigned>(src.size())));
+      out.push_back(*it);
+      src.erase(it);
     }
-    std::ranges::reverse(digits);
-    return list(engine->get_int_type(), digits);
+    return list(vm, input.get_type()->get_element(), out);
   }
-  if (name == "IntToString" || name == "itoa") return string(std::to_string(a[0].as_int()));
-  if (name == "atoi") {
-    auto radix = a.size() == 2 ? a[1].as_int() : 10;
-    if (radix != 0 && (radix < 2 || radix > 36)) return bad();
-    auto input = a[0].utf8();
-    std::string_view digits{input};
+
+  static auto magnitude(std::int64_t input) -> std::uint64_t {
+    auto n = static_cast<std::uint64_t>(input);
+    return input < 0 ? 0ULL - n : n;
+  }
+
+  static auto digits(script_machine& vm, std::uint64_t n, std::optional<std::int64_t> width) -> value {
+    std::vector<value> items;
+    while (width ? std::cmp_less(items.size(), *width) : n != 0) {
+      items.push_back(value::integer(static_cast<std::int64_t>(n % 10)));
+      n /= 10;
+    }
+    std::ranges::reverse(items);
+    return list(vm, vm.get_engine()->get_int_type(), items);
+  }
+
+  static auto parse_integer(std::string_view digits, std::int64_t radix) -> std::int64_t {
     while (!digits.empty() && ascii::space(digits.front())) digits.remove_prefix(1);
     bool negative = digits.starts_with('-');
     if (negative || digits.starts_with('+')) digits.remove_prefix(1);
@@ -2402,45 +1412,42 @@ auto ScriptClientBase::standard(std::string_view name, script_machine& vm, std::
     auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), magnitude, static_cast<int>(radix));
     constexpr auto limit = std::numeric_limits<std::int64_t>::max();
     if (parsed.ec == std::errc::result_out_of_range || magnitude > static_cast<std::uint64_t>(limit))
-      return integer(negative ? -limit - 1 : limit);
+      return negative ? -limit - 1 : limit;
     auto n = static_cast<std::int64_t>(magnitude);
-    return integer(negative ? -n : n);
+    return negative ? -n : n;
   }
-  if (name.starts_with("Is") || name == "ToLower" || name == "ToUpper") {
-    bool array = a[0].owns_array();
-    auto input = array ? codepoints(a[0]) : std::u32string(1, a[0].as_char());
-    if (name.starts_with("Is")) return boolean(std::ranges::all_of(input, [&](char32_t ch) -> bool {
-      if (name == "IsAlnum") return ascii::alnum(ch);
-      if (name == "IsAlpha") return ascii::alpha(ch);
-      if (name == "IsUpper") return ascii::upper(ch);
-      if (name == "IsLower") return ascii::lower(ch);
-      return ch < 128;
-    }));
-    for (auto& ch : input) ch = name == "ToUpper" ? ascii::to_upper(ch) : ascii::to_lower(ch);
-    return array ? point_string(*engine, input) : value{engine->get_char_type(), input.front()};
+
+  static auto codepoints(value const& v) -> std::u32string {
+    if (!v.points().empty()) return std::u32string{v.points()};
+    if (v.owns_array() && !v.length_as_array()) return std::u32string{};
+    auto formatted = value{ScriptClientBase::get_default_script_type_manager()->get_string_type(), v.utf8()};
+    return std::u32string{formatted.points()};
   }
-  if (name == "SplitString2") {
-    auto input = a[0].utf8(), delimiter = a[1].utf8();
-    if (delimiter.empty()) return bad();
-    std::vector<value> fields;
-    std::size_t start{};
-    for (;;) {
-      auto end = input.find(delimiter, start);
-      fields.push_back(string(input.substr(start, end - start)));
-      if (end == input.npos) break;
-      start = end + delimiter.size();
-    }
-    return list(engine->get_string_type(), fields);
+
+  static bool all_chars(value const& input, auto predicate) {
+    if (!input.owns_array()) return predicate(input.as_char());
+    if (!input.points().empty()) return std::ranges::all_of(input.points(), predicate);
+    return std::ranges::all_of(codepoints(input), predicate);
   }
-  if (name.starts_with("Regex")) {
-    auto input = codepoints(a[0]), pattern = codepoints(a[1]);
-    auto replacement = name == "RegexReplace" ? codepoints(a[2]) : std::u32string{};
+
+  static auto change_case(script_machine& vm, value const& input, auto convert) -> value {
+    if (!input.owns_array()) return value{vm.get_engine()->get_char_type(), convert(input.as_char())};
+    auto text = codepoints(input);
+    for (auto& ch: text) ch = convert(ch);
+    return point_string(*vm.get_engine(), text);
+  }
+
+  static auto regex(script_machine& vm, value const& source, value const& expression,
+                    value const* substitute, bool repeated) -> value {
+    auto* engine = vm.get_engine();
+    auto input = codepoints(source), pattern = codepoints(expression);
+    auto replacement = substitute ? codepoints(*substitute) : std::u32string{};
     Pattern regex{pattern, input};
     std::vector<value> result;
     std::u32string output;
     std::size_t head{}, start{}, captured{};
     auto consume = [&](std::size_t begin, std::size_t end, auto const& groups) {
-      if (name == "RegexReplace") {
+      if (substitute) {
         output.append(input, head, begin - head);
         for (std::size_t i{}; i < replacement.size() && output.size() < bound; ++i) {
           if (replacement[i] != '$' || i + 1 == replacement.size()) { output += replacement[i]; continue; }
@@ -2463,27 +1470,623 @@ auto ScriptClientBase::standard(std::string_view name, script_machine& vm, std::
           if (captured > bound) return;
           row.push_back(point_string(*engine, part));
         }
-        if (name == "RegexMatch") result = std::move(row);
-        else result.push_back(list(engine->get_string_type(), row));
+        if (!repeated && !substitute) result = std::move(row);
+        else result.push_back(list(vm, engine->get_string_type(), row));
       }
       head = end;
       start = end + (begin == end);
     };
     while (regex.search(start, consume)) {
-      if (captured > bound) return bad();
-      if (name == "RegexMatch") break;
-      if (output.size() >= bound || result.size() >= bound) return bad();
+      if (captured > bound) return bad(vm);
+      if (!repeated && !substitute) break;
+      if (output.size() >= bound || result.size() >= bound) return bad(vm);
     }
-    if (!regex.valid()) return bad();
-    if (name == "RegexReplace") return point_string(*engine, output.append(input, head));
-    return list(name == "RegexMatchRepeated" ? engine->get_array_type(engine->get_string_type()) :
+    if (!regex.valid()) return bad(vm);
+    if (substitute) return point_string(*engine, output.append(input, head));
+    return list(vm, repeated ? engine->get_array_type(engine->get_string_type()) :
                                               engine->get_string_type(), result);
   }
-  if (name == "StringFormat") {
+
+  [[= script::ScriptFn{"Float_GetSign", true, {}, sx, pure}]]
+  auto Float_GetSign(double x) -> double { return std::signbit(x) ? -1. : 1.; }
+
+  [[= script::ScriptFn{"Float_CopySign", true, {}, sx, pure}]]
+  auto Float_CopySign(double x, double y) -> double { return std::copysign(x, y); }
+
+  [[= script::ScriptFn{"clamp", true, {}, sx, pure}]]
+  auto clamp(double x, double y, double z) -> double { return std::min(std::max(x, y), z); }
+
+  [[= script::ScriptFn{"logn", true, {}, sx, pure}]]
+  auto logn(double x, double y) -> double { return std::log(x) / std::log(y); }
+
+  [[= script::ScriptFn{"nroot", true, {}, sx, pure}]]
+  auto nroot(double x, double y) -> double { return y == 0 ? 1. : std::pow(x, 1. / y); }
+
+  [[= script::ScriptFn{"gamma", true, {}, sx, pure}]]
+  auto gamma(double x) -> double { return std::tgamma(x); }
+
+  [[= script::ScriptFn{"ToDegrees", true, {}, sx, pure}]]
+  auto ToDegrees(double x) -> double { return x / rad; }
+
+  [[= script::ScriptFn{"ToRadians", true, {}, sx, pure}]]
+  auto ToRadians(double x) -> double { return x * rad; }
+
+  [[= script::ScriptFn{"triangular", true, {}, zl, pure}]]
+  auto triangular(double x) -> double { return x * (x + 1.) / 2.; }
+
+  [[= script::ScriptFn{"tetrahedral", true, {}, zl, pure}]]
+  auto tetrahedral(double x) -> double { return x * (x + 1.) * (x + 2.) / 6.; }
+
+  [[= script::ScriptFn{"hypot", true, {}, sx, pure}]]
+  auto hypot(double x, double y) -> double { return std::hypot(x, y); }
+
+  [[= script::ScriptFn{"cas", true, {}, zl, pure}]]
+  auto cas(double x) -> double { return std::cos(x * rad) + std::sin(x * rad); }
+
+  [[= script::ScriptFn{"rcas", true, {}, zl, pure}]]
+  auto rcas(double x) -> double { return std::cos(x) + std::sin(x); }
+
+  [[= script::ScriptFn{"ratan2", true, {}, sx, pure}]]
+  auto ratan2(double x, double y) -> double { return std::atan2(x, y); }
+
+  [[= script::ScriptFn{"sqrt", true, {}, sx, pure}]]
+  auto sqrt(double x) -> double { return std::sqrt(x); }
+
+  [[= script::ScriptFn{"cbrt", true, {}, sx, pure}]]
+  auto cbrt(double x) -> double { return std::cbrt(x); }
+
+  [[= script::ScriptFn{"log2", true, {}, sx, pure}]]
+  auto log2(double x) -> double { return std::log2(x); }
+
+  [[= script::ScriptFn{"exp", true, {}, sx, pure}]]
+  auto exp(double x) -> double { return std::exp(x); }
+
+  [[= script::ScriptFn{"erf", true, {}, sx, pure}]]
+  auto erf(double x) -> double { return std::erf(x); }
+
+  [[= script::ScriptFn{"sinh", true, {}, zl, pure}]]
+  auto sinh(double x) -> double { return std::sinh(x); }
+
+  [[= script::ScriptFn{"cosh", true, {}, zl, pure}]]
+  auto cosh(double x) -> double { return std::cosh(x); }
+
+  [[= script::ScriptFn{"tanh", true, {}, zl, pure}]]
+  auto tanh(double x) -> double { return std::tanh(x); }
+
+  [[= script::ScriptFn{"asinh", true, {}, zl, pure}]]
+  auto asinh(double x) -> double { return std::asinh(x); }
+
+  [[= script::ScriptFn{"acosh", true, {}, zl, pure}]]
+  auto acosh(double x) -> double { return std::acosh(x); }
+
+  [[= script::ScriptFn{"atanh", true, {}, zl, pure}]]
+  auto atanh(double x) -> double { return std::atanh(x); }
+
+  [[= script::ScriptFn{"rcos", true, {}, sx, pure}]]
+  auto rcos(double x) -> double { return std::cos(x); }
+
+  [[= script::ScriptFn{"racos", true, {}, sx, pure}]]
+  auto racos(double x) -> double { return std::acos(x); }
+
+  [[= script::ScriptFn{"sec", true, {}, zl, pure}]]
+  auto sec(double x) -> double { return 1. / std::cos(x * rad); }
+
+  [[= script::ScriptFn{"asec", true, {}, zl, pure}]]
+  auto asec(double x) -> double { return std::acos(1. / x) / rad; }
+
+  [[= script::ScriptFn{"rsec", true, {}, zl, pure}]]
+  auto rsec(double x) -> double { return 1. / std::cos(x); }
+
+  [[= script::ScriptFn{"rasec", true, {}, zl, pure}]]
+  auto rasec(double x) -> double { return std::acos(1. / x); }
+
+  [[= script::ScriptFn{"sech", true, {}, zl, pure}]]
+  auto sech(double x) -> double { return 1. / std::cosh(x); }
+
+  [[= script::ScriptFn{"asech", true, {}, zl, pure}]]
+  auto asech(double x) -> double { return std::acosh(1. / x); }
+
+  [[= script::ScriptFn{"rsin", true, {}, sx, pure}]]
+  auto rsin(double x) -> double { return std::sin(x); }
+
+  [[= script::ScriptFn{"rasin", true, {}, sx, pure}]]
+  auto rasin(double x) -> double { return std::asin(x); }
+
+  [[= script::ScriptFn{"csc", true, {}, zl, pure}]]
+  auto csc(double x) -> double { return 1. / std::sin(x * rad); }
+
+  [[= script::ScriptFn{"acsc", true, {}, zl, pure}]]
+  auto acsc(double x) -> double { return std::asin(1. / x) / rad; }
+
+  [[= script::ScriptFn{"rcsc", true, {}, zl, pure}]]
+  auto rcsc(double x) -> double { return 1. / std::sin(x); }
+
+  [[= script::ScriptFn{"racsc", true, {}, zl, pure}]]
+  auto racsc(double x) -> double { return std::asin(1. / x); }
+
+  [[= script::ScriptFn{"csch", true, {}, zl, pure}]]
+  auto csch(double x) -> double { return 1. / std::sinh(x); }
+
+  [[= script::ScriptFn{"acsch", true, {}, zl, pure}]]
+  auto acsch(double x) -> double { return std::asinh(1. / x); }
+
+  [[= script::ScriptFn{"rtan", true, {}, sx, pure}]]
+  auto rtan(double x) -> double { return std::tan(x); }
+
+  [[= script::ScriptFn{"ratan", true, {}, sx, pure}]]
+  auto ratan(double x) -> double { return std::atan(x); }
+
+  [[= script::ScriptFn{"cot", true, {}, zl, pure}]]
+  auto cot(double x) -> double { return 1. / std::tan(x * rad); }
+
+  [[= script::ScriptFn{"acot", true, {}, zl, pure}]]
+  auto acot(double x) -> double { return std::atan(1. / x) / rad; }
+
+  [[= script::ScriptFn{"rcot", true, {}, zl, pure}]]
+  auto rcot(double x) -> double { return 1. / std::tan(x); }
+
+  [[= script::ScriptFn{"racot", true, {}, zl, pure}]]
+  auto racot(double x) -> double { return std::atan(1. / x); }
+
+  [[= script::ScriptFn{"coth", true, {}, zl, pure}]]
+  auto coth(double x) -> double { return 1. / std::tanh(x); }
+
+  [[= script::ScriptFn{"acoth", true, {}, zl, pure}]]
+  auto acoth(double x) -> double { return std::atanh(1. / x); }
+
+  [[= script::ScriptFn{"Kinematic_U_VAD", true, {}, zl, pure}]]
+  auto Kinematic_U_VAD(double x, double y, double z) -> double { return std::sqrt(x * x - 2 * y * z); }
+
+  [[= script::ScriptFn{"Kinematic_U_VAT", true, {}, zl, pure}]]
+  auto Kinematic_U_VAT(double x, double y, double z) -> double { return x - y * z; }
+
+  [[= script::ScriptFn{"Kinematic_U_VDT", true, {}, zl, pure}]]
+  auto Kinematic_U_VDT(double x, double y, double z) -> double { return 2 * y / z - x; }
+
+  [[= script::ScriptFn{"Kinematic_U_ADT", true, {}, zl, pure}]]
+  auto Kinematic_U_ADT(double x, double y, double z) -> double { return y / z - x * z / 2; }
+
+  [[= script::ScriptFn{"Kinematic_V_UAD", true, {}, zl, pure}]]
+  auto Kinematic_V_UAD(double x, double y, double z) -> double { return std::sqrt(x * x + 2 * y * z); }
+
+  [[= script::ScriptFn{"Kinematic_V_UAT", true, {}, zl, pure}]]
+  auto Kinematic_V_UAT(double x, double y, double z) -> double { return x + y * z; }
+
+  [[= script::ScriptFn{"Kinematic_V_UDT", true, {}, zl, pure}]]
+  auto Kinematic_V_UDT(double x, double y, double z) -> double { return 2 * y / z - x; }
+
+  [[= script::ScriptFn{"Kinematic_V_ADT", true, {}, zl, pure}]]
+  auto Kinematic_V_ADT(double x, double y, double z) -> double { return y / z + x * z / 2; }
+
+  [[= script::ScriptFn{"Kinematic_A_UVD", true, {}, zl, pure}]]
+  auto Kinematic_A_UVD(double x, double y, double z) -> double { return (y * y - x * x) / (2 * z); }
+
+  [[= script::ScriptFn{"Kinematic_A_UVT", true, {}, zl, pure}]]
+  auto Kinematic_A_UVT(double x, double y, double z) -> double { return (y - x) / z; }
+
+  [[= script::ScriptFn{"Kinematic_A_UDT", true, {}, zl, pure}]]
+  auto Kinematic_A_UDT(double x, double y, double z) -> double { return 2 * (y - x * z) / (z * z); }
+
+  [[= script::ScriptFn{"Kinematic_A_VDT", true, {}, zl, pure}]]
+  auto Kinematic_A_VDT(double x, double y, double z) -> double { return 2 * (x * z - y) / (z * z); }
+
+  [[= script::ScriptFn{"Kinematic_D_UVA", true, {}, zl, pure}]]
+  auto Kinematic_D_UVA(double x, double y, double z) -> double { return (y * y - x * x) / (2 * z); }
+
+  [[= script::ScriptFn{"Kinematic_D_UVT", true, {}, zl, pure}]]
+  auto Kinematic_D_UVT(double x, double y, double z) -> double { return z / 2 * (x + y); }
+
+  [[= script::ScriptFn{"Kinematic_D_UAT", true, {}, zl, pure}]]
+  auto Kinematic_D_UAT(double x, double y, double z) -> double { return x * z + y * z * z / 2; }
+
+  [[= script::ScriptFn{"Kinematic_D_VAT", true, {}, zl, pure}]]
+  auto Kinematic_D_VAT(double x, double y, double z) -> double { return x * z - y * z * z / 2; }
+
+  [[= script::ScriptFn{"Kinematic_T_UVA", true, {}, zl, pure}]]
+  auto Kinematic_T_UVA(double x, double y, double z) -> double { return (y - x) / z; }
+
+  [[= script::ScriptFn{"Kinematic_T_UVD", true, {}, zl, pure}]]
+  auto Kinematic_T_UVD(double x, double y, double z) -> double { return 2 * z / (x + y); }
+
+  [[= script::ScriptFn{"Kinematic_T_UAD", true, {}, zl, pure}]]
+  auto Kinematic_T_UAD(double x, double y, double z) -> double { return (-x + std::sqrt(x * x + 2 * y * z)) / y; }
+
+  [[= script::ScriptFn{"Kinematic_T_VAD", true, {}, zl, pure}]]
+  auto Kinematic_T_VAD(double x, double y, double z) -> double { return (x - std::sqrt(x * x - 2 * y * z)) / y; }
+
+  [[= script::ScriptFn{"distance", true, {}, sx, pure}]]
+  auto distance(double x, double y, double z, double w) -> double { return std::hypot(z - x, w - y); }
+
+  [[= script::ScriptFn{"distancesq", true, {}, sx, pure}]]
+  auto distancesq(double x, double y, double z, double w) -> double { return (z - x) * (z - x) + (w - y) * (w - y); }
+
+  [[= script::ScriptFn{"Float_IsNan", true, {}, sx, pure}]]
+  auto Float_IsNan(double x) -> bool { return std::isnan(x); }
+
+  [[= script::ScriptFn{"Float_IsInf", true, {}, sx, pure}]]
+  auto Float_IsInf(double x) -> bool { return std::isinf(x); }
+
+  [[= script::ScriptFn{"Float_Classify", true, {}, sx, pure}]]
+  auto Float_Classify(double x) -> int { return std::fpclassify(x); }
+
+  [[= script::ScriptFn{"nsimplex", true, {}, zl, pure}]]
+  auto nsimplex(script_machine& vm, double x, std::int64_t size) -> double {
+    size = std::max<std::int64_t>(0, size);
+    if (size > bound) {
+      bad(vm);
+      return 0;
+    }
+    double product = 1;
+    for (std::int64_t i{}; i < size; ++i) product *= x + static_cast<double>(i);
+    return product / std::tgamma(static_cast<double>(size) + 1);
+  }
+
+  [[= script::ScriptFn{"NormalizeAngle", true, {}, sx, pure}]]
+  auto NormalizeAngle(double x) -> double { return normalized(x, 360.); }
+
+  [[= script::ScriptFn{"ReflectAngle", true, {}, sx, pure}]]
+  auto ReflectAngle(double x, double y) -> double { return normalized(2 * y - x, 360.); }
+
+  [[= script::ScriptFn{"AngularDistance", true, {}, sx, pure}]]
+  auto AngularDistance(double x, double y) -> double { return delta_angle(x, y, 360.); }
+
+  [[= script::ScriptFn{"dottheta", true, {}, sx, pure}]]
+  auto dottheta(double x, double y, double z, double w) -> double { return std::atan2(w - y, z - x) / rad; }
+
+  [[= script::ScriptFn{"sincos", true, {}, sx, alloc}]]
+  auto sincos(script_machine& vm, double x) -> value {
+    auto d = x * rad;
+    return pair(vm, std::sin(d), std::cos(d));
+  }
+
+  [[= script::ScriptFn{"cossin", true, {}, zl, alloc}]]
+  auto cossin(script_machine& vm, double x) -> value {
+    auto d = x * rad;
+    return pair(vm, std::cos(d), std::sin(d));
+  }
+
+  [[= script::ScriptFn{"PolarToCartesian", true, {}, zl, alloc}]]
+  auto PolarToCartesian(script_machine& vm, double x, double y) -> value {
+    auto d = y * rad;
+    return pair(vm, x * std::cos(d), x * std::sin(d));
+  }
+
+  [[= script::ScriptFn{"CartesianToPolar", true, {}, zl, alloc}]]
+  auto CartesianToPolar(script_machine& vm, double x, double y) -> value { return pair(vm, std::hypot(x, y), std::atan2(y, x) / rad); }
+
+  [[= script::ScriptFn{"NormalizeAngleR", true, {}, sx, pure}]]
+  auto NormalizeAngleR(double x) -> double { return normalized(x, tau); }
+
+  [[= script::ScriptFn{"ReflectAngleR", true, {}, sx, pure}]]
+  auto ReflectAngleR(double x, double y) -> double { return normalized(2 * y - x, tau); }
+
+  [[= script::ScriptFn{"AngularDistanceR", true, {}, sx, pure}]]
+  auto AngularDistanceR(double x, double y) -> double { return delta_angle(x, y, tau); }
+
+  [[= script::ScriptFn{"rdottheta", true, {}, sx, pure}]]
+  auto rdottheta(double x, double y, double z, double w) -> double { return std::atan2(w - y, z - x) / 1.; }
+
+  [[= script::ScriptFn{"rsincos", true, {}, sx, alloc}]]
+  auto rsincos(script_machine& vm, double x) -> value {
+    auto d = x * 1.;
+    return pair(vm, std::sin(d), std::cos(d));
+  }
+
+  [[= script::ScriptFn{"rcossin", true, {}, zl, alloc}]]
+  auto rcossin(script_machine& vm, double x) -> value {
+    auto d = x * 1.;
+    return pair(vm, std::cos(d), std::sin(d));
+  }
+
+  [[= script::ScriptFn{"PolarToCartesianR", true, {}, zl, alloc}]]
+  auto PolarToCartesianR(script_machine& vm, double x, double y) -> value {
+    auto d = y * 1.;
+    return pair(vm, x * std::cos(d), x * std::sin(d));
+  }
+
+  [[= script::ScriptFn{"CartesianToPolarR", true, {}, zl, alloc}]]
+  auto CartesianToPolarR(script_machine& vm, double x, double y) -> value { return pair(vm, std::hypot(x, y), std::atan2(y, x) / 1.); }
+
+  [[= script::ScriptFn{"Rotate2D", true, {}, sx, alloc}]]
+  auto Rotate2DOrigin(script_machine& vm, double x, double y, double z) -> value { return Rotate2D(vm, x, y, z, 0., 0.); }
+
+  [[= script::ScriptFn{"Rotate2D", true, {}, sx, alloc}]]
+  auto Rotate2D(script_machine& vm, double x, double y, double z, double w, double oy) -> value {
+    double c = std::cos(z * rad), s = std::sin(z * rad);
+    return pair(vm, w + (x - w) * c - (y - oy) * s, oy + (x - w) * s + (y - oy) * c);
+  }
+
+  [[= script::ScriptFn{"Rotate3D", true, {}, sx, alloc}]]
+  auto Rotate3DOrigin(script_machine& vm, double x, double y, double z, double w, double u, double v) -> value { return Rotate3D(vm, x, y, z, w, u, v, 0., 0., 0.); }
+
+  [[= script::ScriptFn{"Rotate3D", true, {}, sx, alloc}]]
+  auto Rotate3D(script_machine& vm, double x, double y, double z, double w, double u, double v, double ox, double oy, double oz) -> value {
+    double cx = std::cos(-w * rad), ax = std::sin(-w * rad);
+    double cy = std::cos(-u * rad), ay = std::sin(-u * rad);
+    double cz = std::cos(-v * rad), az = std::sin(-v * rad);
+
+    x -= ox;
+    y -= oy;
+    z -= oz;
+    return list(vm, vm.get_engine()->get_real_type(), std::array{
+      real(ox + x * (cy * cz - ax * ay * az) + y * (cy * az + ax * ay * cz) - z * cx * ay),
+      real(oy - x * cx * az + y * cx * cz + z * ax),
+      real(oz + x * (ay * cz + ax * cy * az) + y * (ay * az - ax * cy * cz) + z * cx * cy)});
+  }
+
+  [[= script::ScriptFn{"Interpolate_Modulate", true, {}, sx, pure}]]
+  auto Interpolate_Modulate(double x, double y, double z, double w) -> double { return x + (w + std::sin(tau * w) * z / tau) * (y - x); }
+
+  [[= script::ScriptFn{"Interpolate_Overshoot", true, {}, sx, pure}]]
+  auto Interpolate_Overshoot(double x, double y, double z, double w) -> double { return x + (w + std::sin(pi * w) * z / pi) * (y - x); }
+
+  [[= script::ScriptFn{"Interpolate_QuadraticBezier", true, {}, sx, pure}]]
+  auto Interpolate_QuadraticBezier(double x, double y, double z, double w) -> double { return x * (1 - w) * (1 - w) + w * (y * w + 2 * z * (1 - w)); }
+
+  [[= script::ScriptFn{"Interpolate_CubicBezier", true, {}, sx, pure}]]
+  auto Interpolate_CubicBezier(double x, double y, double z, double w, double t) -> double {
+    // Both upstream branches square the first control here.
+    auto u = 1 - t;
+    return x * u * u * u + t * (y * t * t + z * z * w * 3 * u * u);
+  }
+
+  [[= script::ScriptFn{"Interpolate_Hermite", true, {}, sx, alloc}]]
+  auto Interpolate_Hermite(script_machine& vm, double x, double y, double z, double w, double l1, double d1, double l2, double d2, double t) -> value {
+    auto u = t - 1;
+    double p = (1 + 2 * t) * u * u, q = t * t * (3 - 2 * t);
+    auto m = l1 * t * u * u, n = l2 * t * t * u;
+    auto b = d1 * rad, e = d2 * rad;
+    return pair(vm, x * p + z * q + std::cos(b) * m + std::cos(e) * n,
+                y * p + w * q + std::sin(b) * m + std::sin(e) * n);
+  }
+
+  [[= script::ScriptFn{"Interpolate_X_Angle", true, {}, sx, pure}]]
+  auto Interpolate_X_Angle(double x, double y, double z, std::int64_t mode) -> double {
+    return normalized(x + delta_angle(x, y, 360.) * ease(z, mode), 360.);
+  }
+
+  [[= script::ScriptFn{"Interpolate_X_AngleR", true, {}, sx, pure}]]
+  auto Interpolate_X_AngleR(double x, double y, double z, std::int64_t mode) -> double {
+    return normalized(x + delta_angle(x, y, tau) * ease(z, mode), tau);
+  }
+
+  [[= script::ScriptFn{"Interpolate_X_PackedInt", true, {}, sx, pure}]]
+  auto Interpolate_X_PackedInt(std::int64_t x, std::int64_t y, double z, std::int64_t mode) -> std::int64_t {
+    auto f = ease(z, mode);
+    std::uint64_t result{};
+    for (unsigned bit{}; bit < 64; bit += 8) {
+      double u = double((x >> bit) & 255), v = double((y >> bit) & 255);
+      result |= (static_cast<std::uint64_t>(real(u + (v - u) * f).as_int()) & 255) << bit;
+    }
+    return std::bit_cast<std::int64_t>(result);
+  }
+
+  [[= script::ScriptFn{"Interpolate_Linear", true, {}, sx, alloc}]]
+  auto Interpolate_Linear(script_machine& vm, value const& x, value const& y, double t) -> value { return blend(vm, x, y, ease(t, 0)); }
+
+  auto scalar_Linear(double x, double y, double t) -> double { return x + (y - x) * ease(t, 0); }
+
+  [[= script::ScriptFn{"Interpolate_Smooth", true, {}, sx, alloc}]]
+  auto Interpolate_Smooth(script_machine& vm, value const& x, value const& y, double t) -> value { return blend(vm, x, y, ease(t, 1)); }
+
+  auto scalar_Smooth(double x, double y, double t) -> double { return x + (y - x) * ease(t, 1); }
+
+  [[= script::ScriptFn{"Interpolate_Smoother", true, {}, sx, alloc}]]
+  auto Interpolate_Smoother(script_machine& vm, value const& x, value const& y, double t) -> value { return blend(vm, x, y, ease(t, 2)); }
+
+  auto scalar_Smoother(double x, double y, double t) -> double { return x + (y - x) * ease(t, 2); }
+
+  [[= script::ScriptFn{"Interpolate_Accelerate", true, {}, sx, alloc}]]
+  auto Interpolate_Accelerate(script_machine& vm, value const& x, value const& y, double t) -> value { return blend(vm, x, y, ease(t, 3)); }
+
+  auto scalar_Accelerate(double x, double y, double t) -> double { return x + (y - x) * ease(t, 3); }
+
+  [[= script::ScriptFn{"Interpolate_Decelerate", true, {}, sx, alloc}]]
+  auto Interpolate_Decelerate(script_machine& vm, value const& x, value const& y, double t) -> value { return blend(vm, x, y, ease(t, 4)); }
+
+  auto scalar_Decelerate(double x, double y, double t) -> double { return x + (y - x) * ease(t, 4); }
+
+  [[= script::ScriptFn{"Interpolate_X", true, {}, sx, alloc}]]
+  auto Interpolate_X(script_machine& vm, value const& x, value const& y, double t, std::int64_t mode) -> value { return blend(vm, x, y, ease(t, mode)); }
+
+  auto scalar_X(double x, double y, double t, std::int64_t mode) -> double { return x + (y - x) * ease(t, mode); }
+
+  [[= script::ScriptFn{"Interpolate_X_Array", true, {}, sx, alloc}]]
+  auto Interpolate_X_Array(script_machine& vm, value const& input, double y, std::int64_t mode) -> value {
+    if (!input.owns_array() || !input.length_as_array() || !std::isfinite(y)) return bad(vm);
+    auto n = input.length_as_array();
+    auto pos = std::fmod(normalized(y, n), n);
+    auto i = static_cast<unsigned>(pos);
+    return blend(vm, input.index_as_array(i), input.index_as_array((i + 1) % n), ease(pos - i, mode));
+  }
+
+  [[= script::ScriptFn{"GetPoints_Line", true, {}, zl, alloc}]]
+  auto GetPoints_Line(script_machine& vm, double x, double y, double z, double w, std::int64_t n) -> value {
+    std::vector<value> points;
+    n = std::max<std::int64_t>(0, n);
+    if (n > bound) return bad(vm);
+    for (std::int64_t i{}; i < n + 2; ++i) {
+      double t = double(i) / double(n + 1);
+      points.push_back(pair(vm, x + (z - x) * t, y + (w - y) * t));
+    }
+    return list(vm, vm.get_engine()->get_array_type(vm.get_engine()->get_real_type()), points);
+  }
+
+  [[= script::ScriptFn{"GetPoints_RegularPolygon", true, {}, zl, alloc}]]
+  auto GetPoints_RegularPolygon(script_machine& vm, double x, double y, std::int64_t n, std::int64_t skip, std::int64_t mid, double radius, double angle) -> value {
+    std::vector<value> points;
+    n = std::max<std::int64_t>(0, n);
+    if (n > bound) return bad(vm);
+    if (n) {
+      skip = std::max<std::int64_t>(0, skip);
+      mid = std::max<std::int64_t>(0, mid);
+      if (mid >= bound || (mid + 1) * n > bound) return bad(vm);
+      auto at = [&](std::int64_t i) {
+        auto d = angle * rad + double(i) * (tau / double(n) * double(skip));
+        return std::pair{x + radius * std::cos(d), y + radius * std::sin(d)};
+      };
+      for (std::int64_t i{}; i < n; ++i) {
+        auto [u, v] = at(i);
+        auto [p, q] = at((i + skip % n) % n);
+        for (std::int64_t j{}; j <= mid; ++j) {
+          auto t = double(j) / double(mid + 1);
+          points.push_back(pair(vm, u + (p - u) * t, v + (q - v) * t));
+        }
+      }
+    }
+    return list(vm, vm.get_engine()->get_array_type(vm.get_engine()->get_real_type()), points);
+  }
+
+  [[= script::ScriptFn{"GetPoints_Circle", true, {}, zl, alloc}]]
+  auto GetPoints_Circle(script_machine& vm, double x, double y, std::int64_t n, double w, double start) -> value { return ellipse(vm, x, y, n, w, w, start, 0., false); }
+
+  [[= script::ScriptFn{"GetPoints_Ellipse", true, {}, zl, alloc}]]
+  auto GetPoints_Ellipse(script_machine& vm, double x, double y, std::int64_t n, double w, double ry, double start, double tilt) -> value { return ellipse(vm, x, y, n, w, ry, start, tilt, false); }
+
+  [[= script::ScriptFn{"GetPoints_EquidistantEllipse", true, {}, zl, alloc}]]
+  auto GetPoints_EquidistantEllipse(script_machine& vm, double x, double y, std::int64_t n, double w, double ry, double start, double tilt) -> value { return ellipse(vm, x, y, n, w, ry, start, tilt, true); }
+
+  [[= script::ScriptFn{"count_rand", true, {}, sx, state}]]
+  auto count_rand() -> std::int64_t { return static_cast<std::int64_t>(client.random_count_); }
+
+  [[= script::ScriptFn{"reset_count_rand", true, {}, sx, state}]]
+  auto reset_count_rand() -> void { client.random_count_ = 0; }
+
+  [[= script::ScriptFn{"rand_int", true, {}, sx, state}]]
+  auto rand_int(std::int64_t low, std::int64_t high) -> std::int64_t {
+    if (!client.check_run_in_main_thread()) return {};
+    return draw_int(false, low, high);
+  }
+
+  [[= script::ScriptFn{"rand_array", true, {}, zl, state}]]
+  auto rand_array(script_machine& vm, std::int64_t n, double low, double high) -> value { return draws(vm, false, n, low, high); }
+
+  [[= script::ScriptFn{"rand_int_array", true, {}, zl, state}]]
+  auto rand_int_array(script_machine& vm, std::int64_t n, std::int64_t low, std::int64_t high) -> value { return draws(vm, false, n, low, high); }
+
+  [[= script::ScriptFn{"choose", true, {}, zl, state}]]
+  auto choose(script_machine& vm, value const& input) -> value { return sample(vm, input, false, false); }
+
+  [[= script::ScriptFn{"shuffle", true, {}, zl, state}]]
+  auto shuffle(script_machine& vm, value const& input) -> value { return sample(vm, input, false, true); }
+
+  [[= script::ScriptFn{"count_prand", true, {}, sx, state}]]
+  auto count_prand() -> std::int64_t { return static_cast<std::int64_t>(client.private_count_); }
+
+  [[= script::ScriptFn{"reset_count_prand", true, {}, sx, state}]]
+  auto reset_count_prand() -> void { client.private_count_ = 0; }
+
+  [[= script::ScriptFn{"prand_int", true, {}, sx, state}]]
+  auto prand_int(std::int64_t low, std::int64_t high) -> std::int64_t { return draw_int(true, low, high); }
+
+  [[= script::ScriptFn{"prand_array", true, {}, zl, state}]]
+  auto prand_array(script_machine& vm, std::int64_t n, double low, double high) -> value { return draws(vm, true, n, low, high); }
+
+  [[= script::ScriptFn{"prand_int_array", true, {}, zl, state}]]
+  auto prand_int_array(script_machine& vm, std::int64_t n, std::int64_t low, std::int64_t high) -> value { return draws(vm, true, n, low, high); }
+
+  [[= script::ScriptFn{"pchoose", true, {}, zl, state}]]
+  auto pchoose(script_machine& vm, value const& input) -> value { return sample(vm, input, true, false); }
+
+  [[= script::ScriptFn{"pshuffle", true, {}, zl, state}]]
+  auto pshuffle(script_machine& vm, value const& input) -> value { return sample(vm, input, true, true); }
+
+  [[= script::ScriptFn{"prand", true, {}, sx, state}]]
+  auto prand(double low, double high) -> double { return draw(true, low, high); }
+
+  [[= script::ScriptFn{"psrand", true, {}, sx, state}]]
+  auto psrand(std::int64_t input) -> void {
+    auto seed = static_cast<std::uint64_t>(input);
+    client.private_random_.initialize_state(static_cast<std::uint32_t>(seed ^ (seed >> 32)));
+  }
+
+  [[= script::ScriptFn{"IntToString", true, {}, sx, alloc}]]
+  auto IntToString(std::int64_t n) -> std::string { return std::to_string(n); }
+
+  [[= script::ScriptFn{"itoa", true, {}, sx, alloc}]]
+  auto itoa(std::int64_t n) -> std::string { return std::to_string(n); }
+
+  [[= script::ScriptFn{"atoi", true, {}, sx, pure}]]
+  auto atoiDecimal(std::string_view digits) -> std::int64_t { return parse_integer(digits, 10); }
+
+  [[= script::ScriptFn{"atoi", true, {}, sx, pure}]]
+  auto atoiRadix(script_machine& vm, std::string_view digits, std::int64_t radix) -> std::int64_t {
+    if (radix != 0 && (radix < 2 || radix > 36)) {
+      bad(vm);
+      return 0;
+    }
+    return parse_integer(digits, radix);
+  }
+
+  [[= script::ScriptFn{"CountDigits", true, {}, zl, pure}]]
+  auto CountDigits(std::int64_t input) -> std::int64_t {
+    auto n = magnitude(input);
+    std::int64_t count = 1;
+    while (n >= 10) { n /= 10; ++count; }
+    return count;
+  }
+
+  [[= script::ScriptFn{"DigitToArray", true, {}, zl, alloc}]]
+  auto DigitToArrayNatural(script_machine& vm, std::int64_t input) -> value { return digits(vm, magnitude(input), {}); }
+
+  [[= script::ScriptFn{"DigitToArray", true, {}, zl, alloc}]]
+  auto DigitToArray(script_machine& vm, std::int64_t input, std::int64_t width) -> value {
+    if (width < 0 || width > bound) return bad(vm);
+    return digits(vm, magnitude(input), width);
+  }
+
+  [[= script::ScriptFn{"IsAlpha", true, {}, zl, pure}]]
+  auto IsAlpha(value const& input) -> bool { return all_chars(input, ascii::alpha); }
+
+  [[= script::ScriptFn{"IsAlnum", true, {}, zl, pure}]]
+  auto IsAlnum(value const& input) -> bool { return all_chars(input, ascii::alnum); }
+
+  [[= script::ScriptFn{"IsUpper", true, {}, zl, pure}]]
+  auto IsUpper(value const& input) -> bool { return all_chars(input, ascii::upper); }
+
+  [[= script::ScriptFn{"IsLower", true, {}, zl, pure}]]
+  auto IsLower(value const& input) -> bool { return all_chars(input, ascii::lower); }
+
+  [[= script::ScriptFn{"IsAscii", true, {}, zl, pure}]]
+  auto IsAscii(value const& input) -> bool { return all_chars(input, [](char32_t c) { return c < 128; }); }
+
+  [[= script::ScriptFn{"ToLower", true, {}, zl, alloc}]]
+  auto ToLower(script_machine& vm, value const& input) -> value { return change_case(vm, input, ascii::to_lower); }
+
+  [[= script::ScriptFn{"ToUpper", true, {}, zl, alloc}]]
+  auto ToUpper(script_machine& vm, value const& input) -> value { return change_case(vm, input, ascii::to_upper); }
+
+  [[= script::ScriptFn{"SplitString2", true, {}, sx, alloc}]]
+  auto SplitString2(script_machine& vm, std::string_view input, std::string_view delimiter) -> value {
+    auto* engine = vm.get_engine();
+    if (delimiter.empty()) return bad(vm);
+    std::vector<value> fields;
+    std::size_t start{};
+    for (;;) {
+      auto end = input.find(delimiter, start);
+      fields.push_back(value(engine->get_string_type(), input.substr(start, end - start)));
+      if (end == input.npos) break;
+      start = end + delimiter.size();
+    }
+    return list(vm, engine->get_string_type(), fields);
+  }
+
+  [[= script::ScriptFn{"RegexMatch", true, {}, sx, alloc}]]
+  auto RegexMatch(script_machine& vm, value const& input, value const& pattern) -> value { return regex(vm, input, pattern, nullptr, false); }
+
+  [[= script::ScriptFn{"RegexMatchRepeated", true, {}, sx, alloc}]]
+  auto RegexMatchRepeated(script_machine& vm, value const& input, value const& pattern) -> value { return regex(vm, input, pattern, nullptr, true); }
+
+  [[= script::ScriptFn{"RegexReplace", true, {}, sx, alloc}]]
+  auto RegexReplace(script_machine& vm, value const& input, value const& pattern, value const& replacement) -> value { return regex(vm, input, pattern, &replacement, false); }
+
+  [[= script::ScriptFn{"StringFormat", true, {}, sx, alloc}]]
+  auto StringFormat(script_machine& vm, value const& source, std::string_view types, value const& first, std::span<value const> tail) -> value {
+    auto* engine = vm.get_engine();
+    auto string = [&](std::string_view v) { return value{engine->get_string_type(), v}; };
     // Interpret the upstream type string without manufacturing a platform va_list.
-    auto format = codepoints(a[0]);
-    auto types = a[1].utf8();
-    if (types.size() != a.size() - 2) return string("[invalid argc]");
+    auto format = codepoints(source);
+    if (types.size() != tail.size() + 1) return string("[invalid argc]");
     std::u32string out;
     std::size_t arg{};
     auto invalid = [&] { return string("[invalid format]"); };
@@ -2513,7 +2116,7 @@ auto ScriptClientBase::standard(std::string_view name, script_machine& vm, std::
       while (i < format.size() && std::u32string_view{U"hlI64"}.contains(format[i])) ++i;
       if (i == format.size()) return invalid();
       auto code = format[i];
-      auto const& item = a[2 + arg];
+      auto const& item = arg ? tail[arg - 1] : first;
       auto kind = types[arg++];
       std::u32string prefix, part;
       auto sign = [&](bool negative) {
@@ -2568,10 +2171,195 @@ auto ScriptClientBase::standard(std::string_view name, script_machine& vm, std::
       }
       out += prefix;
       out += part;
-      if (out.size() > bound) return bad();
+      if (out.size() > bound) return bad(vm);
     }
     return point_string(*engine, out);
   }
-  return bad();
+
+  [[= script::ScriptFn{"GetParentScriptDirectory", true, {}, sx, read}]]
+  auto GetParentScriptDirectory() -> std::string {
+    auto const& dir = client.services_.parent_directory;
+    return dir.empty() ? PathProperty::get_file_directory(io::utf8_path(client.engine_->get_path())) : dir;
+  }
+
+  [[= script::ScriptFn{"GetCurrentScriptPath", true, {}, zl, read}]]
+  auto GetCurrentScriptPath(script_machine& vm) -> std::string {
+    auto& unit = *client.engine_;
+    return io::utf8_path(unit.lines ? unit.lines->lookup(vm.get_current_line()).path_ : unit.get_path());
+  }
+
+  [[= script::ScriptFn{"GetWorkingDirectory", true, {}, sx, read}]]
+  auto GetWorkingDirectory(script_machine& vm) -> std::string {
+    std::error_code ec;
+    auto path = std::filesystem::current_path(ec);
+    if (ec) { bad(vm); return {}; }
+    return io::utf8_path(path.native());
+  }
+
+  [[= script::ScriptFn{"GetModuleName", true, {}, sx, read}]]
+  auto GetModuleName() -> std::string { return PathProperty::module_name(); }
+
+  [[= script::ScriptFn{"GetFileName", true, {}, sx, read}]]
+  auto GetFileName(std::string_view path) -> std::string { return PathProperty::get_file_name(path); }
+
+  [[= script::ScriptFn{"GetFileNameWithoutExtension", true, {}, sx, read}]]
+  auto GetFileNameWithoutExtension(std::string_view path) -> std::string { return PathProperty::get_file_name_without_extension(path); }
+
+  [[= script::ScriptFn{"GetFileTopDirectory", true, {}, sx, read}]]
+  auto GetFileTopDirectory(std::string_view path) -> std::string { return PathProperty::get_directory_name(path); }
+
+  [[= script::ScriptFn{"GetFileExtension", true, {}, sx, read}]]
+  auto GetFileExtension(std::string_view path) -> std::string { return PathProperty::get_file_extension(path); }
+
+  [[= script::ScriptFn{"GetFileDirectoryFromModule", true, {}, sx, read}]]
+  auto GetFileDirectoryFromModule(std::string_view path) -> std::string {
+    return PathProperty::reduce_module_directory(PathProperty::get_file_directory(path));
+  }
+
+  [[= script::ScriptFn{"IsFileExists", true, {}, sx, read}]]
+  auto IsFileExists(std::string_view path) -> bool {
+    if (path.empty() || path.contains('\0')) return false;
+    std::error_code ec;
+    auto& ports = client.services_;
+    return std::filesystem::is_regular_file(io::native_path(path), ec) ||
+           (ports.files && ports.files->resolve(std::string(path)));
+  }
+
+  [[= script::ScriptFn{"IsDirectoryExists", true, {}, sx, read}]]
+  auto IsDirectoryExists(std::string_view path) -> bool {
+    if (path.empty() || path.contains('\0')) return false;
+    std::error_code ec;
+    auto& ports = client.services_;
+    return std::filesystem::is_directory(io::native_path(path), ec) ||
+           (ports.archive_directory && ports.archive_directory(path));
+  }
+
+  [[= script::ScriptFn{"GetSystemTimeMilliS", true, {}, sx, clock_read}]]
+  auto GetSystemTimeMilliS() -> std::int64_t {
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+  }
+
+  [[= script::ScriptFn{"GetSystemTimeMicroS", true, {}, zl, clock_read}]]
+  auto GetSystemTimeMicroS() -> std::int64_t {
+    using namespace std::chrono;
+    return duration_cast<microseconds>(system_clock::now().time_since_epoch()).count();
+  }
+
+  [[= script::ScriptFn{"GetSystemTimeNanoS", true, {}, sx, clock_read}]]
+  auto GetSystemTimeNanoS() -> std::int64_t {
+    using namespace std::chrono;
+    return duration_cast<nanoseconds>(system_clock::now().time_since_epoch()).count();
+  }
+
+  [[= script::ScriptFn{"WriteLog", true, {}, sx, state}]]
+  auto WriteLog(value const& first, std::span<value const> tail) -> void {
+    auto message = first.utf8();
+    for (auto const& item: tail) {
+      message += ',';
+      message += item.utf8();
+    }
+    client.Func_WriteLog(script::to_script_text(message));
+  }
+
+  [[= script::ScriptFn{"RaiseMessageWindow", false, {}, sx, opaque}]]
+  auto RaiseMessageWindow(value const& a, value const& b) -> std::int64_t {
+    client.Func_WriteLog(script::to_script_text(a.utf8() + ',' + b.utf8()));
+    return 1;
+  }
+
+  [[= script::ScriptFn{"RaiseMessageWindow", false, {}, sx, opaque}]]
+  auto RaiseMessageWindowWithFlags(value const& a, value const& b, value const& c) -> std::int64_t {
+    client.Func_WriteLog(script::to_script_text(a.utf8() + ',' + b.utf8() + ',' + c.utf8()));
+    return 1;
+  }
+
+  [[= script::ScriptFn{"GetCommonData", true, {}, sx, read}]]
+  auto GetCommonData(script_machine& vm, value const& key) -> value { return client.Func_GetCommonData(vm, key, {}); }
+
+  [[= script::ScriptFn{"GetAreaCommonData", true, {}, sx, read}]]
+  auto GetAreaCommonData(script_machine& vm, value const& area, value const& key) -> value { return client.api_get_area_common_data(vm, area, key, {}); }
+
+  [[= script::ScriptFn{"DeleteWholeAreaCommonData", true, {}, sx, write}]]
+  auto DeleteWholeAreaCommonData(std::string_view area) -> void { client.common_data_manager_->erase(area_key(area)); }
+
+  [[= script::ScriptFn{"LoadAreaCommonDataValuePointer", true, {}, sx, write}]]
+  auto LoadAreaCommonDataValuePointerInitial(std::string_view area, std::string_view key, value const& initial) -> std::int64_t {
+    auto& manager = *client.common_data_manager_;
+    return manager.load_handle(area_key(area), area_key(key), &initial);
+  }
+
+  [[= script::ScriptFn{"LoadAreaCommonDataValuePointer", true, {}, sx, write}]]
+  auto LoadAreaCommonDataValuePointer(std::string_view area, std::string_view key) -> std::int64_t {
+    auto& manager = *client.common_data_manager_;
+    return manager.load_handle(area_key(area), area_key(key), nullptr);
+  }
+
+  [[= script::ScriptFn{"LoadCommonDataValuePointer", true, {}, sx, write}]]
+  auto LoadCommonDataValuePointerInitial(std::string_view key, value const& initial) -> std::int64_t {
+    auto& manager = *client.common_data_manager_;
+    return manager.load_handle(manager.get_default_area_name(), area_key(key), &initial);
+  }
+
+  [[= script::ScriptFn{"LoadCommonDataValuePointer", true, {}, sx, write}]]
+  auto LoadCommonDataValuePointer(std::string_view key) -> std::int64_t {
+    auto& manager = *client.common_data_manager_;
+    return manager.load_handle(manager.get_default_area_name(), area_key(key), nullptr);
+  }
+
+  [[= script::ScriptFn{"IsValidCommonDataValuePointer", true, {}, sx, read}]]
+  auto IsValidCommonDataValuePointer(std::int64_t id) -> bool {
+    return client.common_data_manager_->access_handle(id, nullptr, nullptr);
+  }
+
+  [[= script::ScriptFn{"SetCommonDataPtr", true, {}, sx, write}]]
+  auto SetCommonDataPtr(std::int64_t id, value const& input) -> void { client.common_data_manager_->access_handle(id, nullptr, &input); }
+
+  [[= script::ScriptFn{"GetCommonDataPtr", true, {}, sx, read}]]
+  auto GetCommonDataPtrEmpty(std::int64_t id) -> value { return GetCommonDataPtr(id, {}); }
+
+  [[= script::ScriptFn{"GetCommonDataPtr", true, {}, sx, read}]]
+  auto GetCommonDataPtr(std::int64_t id, value const& fallback) -> value {
+    auto result = fallback;
+    client.common_data_manager_->access_handle(id, &result, nullptr);
+    return result;
+  }
+
+  [[= script::ScriptFn{"SaveCommonDataAreaA2", false, {}, sx, write}]]
+  auto SaveCommonDataAreaA2(std::string_view area, std::string_view path) -> bool { return client.common_file(area, path, true); }
+
+  [[= script::ScriptFn{"LoadCommonDataAreaA2", false, {}, sx, write}]]
+  auto LoadCommonDataAreaA2(std::string_view area, std::string_view path) -> bool { return client.common_file(area, path, false); }
+};
+
+namespace {
+constexpr auto standard_function = [] consteval {
+  auto entries = script::collect_bindings<ScriptApi, script::DxAdapter>(sx | zl);
+  // Scalar fast paths share their script entry with the recursive array implementation.
+  auto attach = [&]<auto fn>(std::string_view name) {
+    auto numeric = script::DxAdapter::bind<ScriptApi, fn>(name, fn, true);
+    for (auto& entry: entries.storage) {
+      if (entry.name != name) continue;
+      if (entry.arguments != numeric.arguments) script::binding_trait_error();
+      entry.direct = numeric.direct;
+      entry.direct_values = numeric.direct_values;
+      entry.scalar_overload = true;
+      return;
+    }
+    script::binding_trait_error();
+  };
+  attach.template operator()<&ScriptApi::scalar_Linear>("Interpolate_Linear");
+  attach.template operator()<&ScriptApi::scalar_Smooth>("Interpolate_Smooth");
+  attach.template operator()<&ScriptApi::scalar_Smoother>("Interpolate_Smoother");
+  attach.template operator()<&ScriptApi::scalar_Accelerate>("Interpolate_Accelerate");
+  attach.template operator()<&ScriptApi::scalar_Decelerate>("Interpolate_Decelerate");
+  attach.template operator()<&ScriptApi::scalar_X>("Interpolate_X");
+  return entries;
+}();
+static_assert(standard_function.size() == 180);
+}  // namespace
+
+void ScriptClientBase::register_standard() {
+  add_function<standard_function>();
 }
 }  // namespace engine::runtime

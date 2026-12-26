@@ -320,6 +320,19 @@ void standard_library() {
       continue;
     }
     for (auto name : shared) check(registered(name));
+    if (label) {
+      unsigned leaves{}, pure{}, direct{}, values{};
+      for (auto const& e: host.registered_functions()) {
+        if (!e.leaf || (e.dialects != std::to_underlying(Dialect::ph3sx)
+                        && e.dialects != std::to_underlying(Dialect::zlabel))) continue;
+        ++leaves;
+        pure += !e.effects.bits();
+        direct += e.direct != nullptr;
+        values += e.direct_values != nullptr;
+      }
+      std::println("standard leaf={} pure={} direct={} direct_values={}", leaves, pure, direct, values);
+      check(leaves == 176 && pure == 98 && direct == values);
+    }
     for (auto id: {NumericBinding::min, NumericBinding::max}) {
       auto name = id == NumericBinding::min ? "min" : "max";
       auto entries = host.registered_functions();
@@ -327,6 +340,35 @@ void standard_library() {
       auto entry = std::ranges::find(entries, name, &NativeFunction::name);
       check(entry->leaf && entry->numeric == id && entry->arguments == 2);
     }
+    auto binding = [&](std::string_view name, unsigned count, bool variadic = false) -> NativeFunction {
+      auto entries = host.registered_functions();
+      auto it = std::ranges::find_if(entries, [&](auto const& e) {
+        return e.name == name && e.arguments == count && e.variadic == variadic;
+      });
+      check(it != entries.end());
+      return *it;
+    };
+    for (auto const& [name, n]: std::to_array<std::pair<std::string_view, unsigned>>({
+           {"clamp", 3}, {"hypot", 2}, {"rsin", 1}, {"rcos", 1}, {"ToRadians", 1}, {"NormalizeAngle", 1},
+           {"distance", 4}, {"Float_IsNan", 1}, {"Float_Classify", 1}, {"Kinematic_V_UAT", 3}, {"CountDigits", 1}
+         })) {
+      if (!label && (name == "Kinematic_V_UAT" || name == "CountDigits")) continue;
+      auto entry = binding(name, n);
+      check(entry.leaf && !entry.effects.bits());
+      check(bool(entry.direct) == (name != "CountDigits") && bool(entry.direct_values) == bool(entry.direct));
+    }
+    for (auto const& [name, n]: std::to_array<std::pair<std::string_view, unsigned>>({
+           {"Rotate2D", 3}, {"Rotate2D", 5}, {"Rotate3D", 6}, {"Rotate3D", 9}, {"atoi", 1}, {"atoi", 2},
+           {"LoadCommonDataValuePointer", 1}, {"LoadCommonDataValuePointer", 2}, {"DigitToArray", 1}, {"DigitToArray", 2}
+         })) {
+      if (!label && name == "DigitToArray") continue;
+      check(binding(name, n).leaf);
+    }
+    check(binding("StringFormat", 3, true).effects.allocates);
+    check(binding("WriteLog", 1, true).effects.writes == Domain::state);
+    check(binding("prand", 2).effects.writes == Domain::state);
+    for (auto entry: {binding("GetSystemTimeNanoS", 0), binding("atoi", 1), binding("Interpolate_X_PackedInt", 4)})
+      check(entry.integral_result && !entry.direct && !entry.direct_values);
     engine::stg::game::ManagedScript managed(engine::runtime::ClientServices{
       .files = &fixture::files, .hooks = fixture::script_hooks(), .dialect = profile});
     for (auto const& [name, count] : std::to_array<std::pair<std::string_view, int>>({
@@ -360,6 +402,12 @@ void standard_library() {
       }));
     }
     std::string source = R"dnc(@Test {
+      WriteLog("single");
+      WriteLog("many", 1, "more");
+      assert(typeof(GetSystemTimeNanoS()) == VAR_INT && typeof(Float_Classify(0.0)) == VAR_INT, "typed results");
+      assert(typeof(atoi("9007199254740993")) == VAR_INT && atoi("9007199254740993") == 9007199254740993, "exact");
+      assert(Rotate2D(3,4,0,1,2) == [3.0,4.0] && Rotate3D(3,4,5,0,0,0,1,2,3) == [3.0,4.0,5.0], "origins");
+      assert(Float_GetSign(-0.0) == -1 && Float_IsInf(1.0/0.0), "nonfinite");
       assert(IsDirectoryExists("archive-dir") && !IsDirectoryExists("missing-child-dir"), "directory");
       assert(GetParentScriptDirectory() == "親/😀/" && GetFileName("親/😀.txt") == "😀.txt", "UTF-8 path");
       assert(GetFileNameWithoutExtension("親/😀.txt") == "😀" && GetFileExtension("親/😀.txt") == ".txt", "file parts");
@@ -402,6 +450,7 @@ void standard_library() {
       let saved = prand(0,1); psrand(7);
       assert(saved == prand(0,1) && rand_int(2,2) == 2 && count_rand() == 1 && count_prand() == 2, "random");
       let id = LoadCommonDataValuePointer("key", 3);
+      assert(GetCommonDataPtr(LoadCommonDataValuePointer("key")) == 3, "load without default");
       assert(IsValidCommonDataValuePointer(id) && GetCommonDataPtr(id) == 3, "pointer");
       SetCommonDataPtr(id, 1 << 60);
       assert(GetCommonData("key",0) == 1 << 60, "put");
@@ -443,6 +492,8 @@ void standard_library() {
       assert(rand_int_array(2,4,4) == [4,4] && prand_int_array(2,5,5) == [5,5] && length(rand_array(2,0,1)) == 2, "samples");
       assert(PolarToCartesian(2,0) == [2.0,0.0] && cosh(0) == 1 && sec(0) == 1, "trig");
       reset_count_prand();
+      assert(DigitToArray(123) == [1,2,3] && DigitToArray(12,3) == [0,1,2], "digit overloads");
+      assert(rand_array(2,0.25,0.25) == [0.25,0.25], "fractional bounds");
       assert(length(prand_array(3,0,1)) == 3 && length(pshuffle([1,2,3])) == 3 && count_prand() == 5, "draws");
     )";
     source += "SetScriptResult(42); }";
@@ -452,6 +503,10 @@ void standard_library() {
       check(false);
     }
     check(host.get_result_value().as_int() == 42);
+    for (auto bad: {R"(StringFormat("hello","");)", "WriteLog();"}) {
+      fixture::ScriptClientBase invalid(profile);
+      check(invalid.set_source(bad) && !invalid.compile_source_unit());
+    }
   }
 }
 
