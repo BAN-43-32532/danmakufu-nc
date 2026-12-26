@@ -142,7 +142,14 @@ auto parse_ph3sx(
   std::ranges::copy(file.first(header.size()), header.begin());
   shift_block(header, base, step);
   constexpr std::string_view magic{"DNHARC\0\0", 8};
-  if (!std::ranges::equal(std::span(header).first(8), std::as_bytes(std::span(magic)))) return invalid;
+  if (!std::ranges::equal(std::span(header).first(8), std::as_bytes(std::span(magic)))) {
+    if (!requested_key.empty()) return invalid;
+    base = std::to_integer<std::uint8_t>(file[0] ^ std::byte{'D'});
+    step = static_cast<std::uint8_t>(std::to_integer<unsigned>(file[1] ^ std::byte{'N'}) - base);
+    std::ranges::copy(file.first(header.size()), header.begin());
+    shift_block(header, base, step);
+    if (!std::ranges::equal(std::span(header).first(8), std::as_bytes(std::span(magic)))) return invalid;
+  }
   Cursor fields{Bytes(header).subspan(16)};
   auto const count = fields.number();
   auto const table_offset = fields.number();

@@ -75,6 +75,9 @@ def main(exe: Path) -> None:
         run("list", ph3sx, "--format=ph3sx", "--key=cli fixture")
         run("verify", ph3sx, "--format=ph3sx", "--key=cli fixture")
         run("unpack", ph3sx, "ph3sx-out", "--format=ph3sx", "--key=cli fixture")
+        run("list", ph3sx)
+        run("verify", ph3sx)
+        run("unpack", ph3sx, "ph3sx-auto-out")
         run("list", ph3sx, "--format=ph3sx", "--key=wrong", expected=1)
         for command in (("verify", ph3sx), ("unpack", ph3sx, "wrong")):
             run(*command, "--key=wrong", expected=1)
@@ -83,6 +86,8 @@ def main(exe: Path) -> None:
         for name in ("empty", "small", "script.dnh"):
             if (root / "ph3sx-out" / "ph3sx" / name).read_bytes() != (src / name).read_bytes():
                 raise RuntimeError("ph3sx content mismatch")
+            if (root / "ph3sx-auto-out" / "ph3sx" / name).read_bytes() != (src / name).read_bytes():
+                raise RuntimeError("ph3sx auto-detect content mismatch")
         ref = root / "reference.dat"
         entry_name = "資料/星🌟.dnh"
         valid = fixture(entry_name)

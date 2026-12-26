@@ -260,6 +260,11 @@ auto command_line(fs::path const& root, fs::path const& exe) -> void {
   run({"verify", ph3sx, "--format=ph3sx", "--key=wrong"}, 1);
   run({"unpack", ph3sx, ph3out.string(), "--format=ph3sx", "--key=fixture secret"}, 0);
   check(read(ph3out / "cli" / "sample.png") == read(src / "sample.png"));
+  auto ph3auto = root / "ph3sx-auto-out";
+  check(run({"list", ph3sx}, 0).contains("cli/sample.png\t3\t3\traw"));
+  run({"verify", ph3sx}, 0);
+  run({"unpack", ph3sx, ph3auto.string()}, 0);
+  check(read(ph3auto / "cli" / "sample.png") == read(src / "sample.png"));
   auto automatic = (root / "cli-ph3sx-auto.dat").string();
   run({"pack", automatic, src.string(), "--format=ph3sx"}, 0);
   run({"list", automatic}, 0);
