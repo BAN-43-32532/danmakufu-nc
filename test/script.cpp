@@ -9,6 +9,7 @@ import dnc.engine.asset.unicode;
 import dnc.test.fixture;
 import dnc.app.diagnostic;
 import dnc.engine.core.type;
+import dnc.engine.sim.world;
 import dnc.engine.stg.game;
 import dnc.engine.script;
 import dnc.engine.script.host;
@@ -264,6 +265,70 @@ static_assert(binding_conflict(variadic_overlap[0], variadic_overlap[1]));
 static_assert(binding_conflict(variadic_overlap[0], variadic_overlap[0]));
 static_assert(!binding_conflict(overload_bindings[0], overload_bindings[1]));
 
+void check_streams() {
+  // ver-tcl RandProvider, seed 314159. Compare IEEE-754 bits rather than rounded script output.
+  constexpr std::array<std::uint64_t, 16> bits{
+    0x3fe29c0696ff65a7ULL,
+    0x3fee9a6ae47473b4ULL,
+    0x3fdca24a25b05afdULL,
+    0x3fd2635a6c701fe4ULL,
+    0x3feabee124be150aULL,
+    0x3fd1e067db3ebeadULL,
+    0x3fea769a62c74284ULL,
+    0x3fb3326191a48881ULL,
+    0x3fc8a79533891715ULL,
+    0x3fe383c9d9a9bba3ULL,
+    0x3fea1d33d8686b29ULL,
+    0x3fd26cf889b8b483ULL,
+    0x3fcaf246573d3d38ULL,
+    0x3feb1d3b41a3f30dULL,
+    0x3fbb156dba54e071ULL,
+    0x3fe9ccfd72152daeULL
+  };
+  constexpr std::array<int, 16> integers{37, 82, 21, 1, 68, 0, 67, -23, -9, 40, 65, 1, -7, 69, -20, 64};
+  for (auto profile: {DialectProfile::ph3sx_default(), DialectProfile::zlabel_default()}) {
+    for (auto fn: {"rand", "rand_int", "prand", "prand_int"}) {
+      engine::runtime::ScriptClientBase script(
+        {.files = &fixture::files, .hooks = fixture::script_hooks(), .seed = 314159u ^ 0xc3c3c3c3u, .dialect = profile}
+      );
+      bool        integral = std::string_view(fn).ends_with("int");
+      std::string code     = "@Test { psrand(314159); let results = [";
+      for (std::size_t i{}; i < bits.size(); ++i) {
+        if (i) code += ",";
+        code += fn;
+        code += integral ? "(-33,87)" : "(0,1)";
+      }
+      code += "]; SetScriptResult(results); }";
+      check(script.set_source(code) && script.compile_source_unit() && script.run_script("Test"));
+      auto result = script.get_result_value();
+      check(result.length_as_array() == 16);
+      for (unsigned i{}; i < bits.size(); ++i) {
+        auto x = result.index_as_array(i);
+        if (integral) check(x.as_int() == integers[i]);
+        else check(std::bit_cast<std::uint64_t>(x.as_real()) == bits[i]);
+      }
+    }
+  }
+  engine::runtime::ScriptClientBase client(
+    {.files   = &fixture::files,
+     .hooks   = fixture::script_hooks(),
+     .seed    = 314159u ^ 0xc3c3c3c3u,
+     .dialect = DialectProfile::zlabel_default()}
+  );
+  check(
+    client.set_source(R"(@Test {
+   psrand(314159);
+   assert(prand(9,9)==9 && pchoose([1,2,3,4,5])==3,"choice");
+   psrand(314159);
+   assert(shuffle([1,2,3,4,5])==[3,5,2,1,4] && pshuffle([1,2,3,4,5])==[3,5,2,1,4],"shuffle");
+   psrand(314159);
+   assert(prand_int_array(4,-33,87)==[37,82,21,1],"array");
+ })")
+    && client.compile_source_unit()
+    && client.run_script("Test")
+  );
+}
+
 void standard_library() {
   Runtime runtime;
   fixture::script_engine::Installation install(runtime);
@@ -483,6 +548,32 @@ void standard_library() {
            {                 "ObjSprite3D_SetSourceDestRect",  2, false},
            {                                  "CreateShotA2",  9, false},
            {                        "ObjMove_SetDestAtFrame",  5, false},
+           {                                  "Obj_GetValue",  3, false},
+           {                          "ObjMove_AddPatternA5", 11, false},
+           {                          "ObjMove_AddPatternD2",  5, false},
+           {                          "ObjMove_AddPatternD2",  6, false},
+           {                 "ObjCrLaser_GetNodePointerList",  1, false},
+           {                    "ObjCrLaser_GetNodePosition",  2, false},
+           {                    "ObjCrLaser_SetNodePosition",  4, false},
+           {                  "ObjCrLaser_SetNodeWidthScale",  3, false},
+           {                          "ObjMoveParent_Create",  0,  true},
+           {                        "ObjMoveParent_AddChild",  2,  true},
+           {                  "ObjMoveParent_RemoveChildren",  1,  true},
+           {                     "ObjMoveParent_GetChildren",  1,  true},
+           {                 "ObjMoveParent_SetParentObject",  2,  true},
+           {               "ObjMoveParent_SetPositionOffset",  3,  true},
+           {                   "ObjMoveParent_SetAutoDelete",  2,  true},
+           {           "ObjMoveParent_SetAutoDeleteChildren",  2,  true},
+           {               "ObjMoveParent_SetTransformScale",  2,  true},
+           {               "ObjMoveParent_SetTransformScale",  3,  true},
+           {               "ObjMoveParent_SetTransformOrder",  2,  true},
+           {               "ObjMoveParent_SetChildAngleMode",  3,  true},
+           {          "ObjMoveParent_SetLaserRotationEnable",  2,  true},
+           {               "ObjMoveParent_SetTransformAngle",  2,  true},
+           {               "ObjMoveParent_GetTransformAngle",  1,  true},
+           {             "ObjMoveParent_ApplyTransformation",  1,  true},
+           {                          "ObjMove_RemoveParent",  1,  true},
+           {                   "ObjMove_SetRelativePosition",  3,  true},
     }))
       visible(symbol, symbol.value);
     std::string probe{"@Test {"};
@@ -532,40 +623,79 @@ void standard_library() {
       stage.set_object_manager(world);
       auto shot = world->insert_shot(0, true, .5);
       stage.Func_ObjMove_SetPosition({shot, 1.5, -3.25});
-      check(stage.api_ObjMove_GetPosition_1(shot) == std::vector<double>{1.5, -3.25});
-      stage.api_ObjMove_SetSpeedXY_3(shot, 3., 4.);
-      check(std::abs(stage.api_ObjMove_GetSpeedX_1(shot) - 3) < 1e-6);
-      check(std::abs(stage.api_ObjMove_GetSpeedY_1(shot) - 4) < 1e-6);
-      stage.api_ObjMove_CancelMovement_1(shot);
-      check(stage.api_ObjMove_GetSpeedX_1(shot) == 0);
-      stage.api_ObjShot_SetDelayMode_4(shot, 1, 3, 4);
-      stage.api_ObjShot_SetDelayScaleParameter_4(shot, 1, 5, 10);
+      check(stage.ObjMove_GetPosition(shot) == std::vector<double>{1.5, -3.25});
+      stage.ObjMove_SetSpeedXY(shot, 3., 4.);
+      check(std::abs(stage.ObjMove_GetSpeedX(shot) - 3) < 1e-6);
+      check(std::abs(stage.ObjMove_GetSpeedY(shot) - 4) < 1e-6);
+      stage.ObjMove_CancelMovement(shot);
+      check(stage.ObjMove_GetSpeedX(shot) == 0);
+      stage.ObjShot_SetDelayMode(shot, 1, 3, 4);
+      stage.ObjShot_SetDelayScaleParameter(shot, 1, 5, 10);
       auto& style = world->shot_extras().styles.get(shot);
       check(style.size.evaluate(5, style.mode) == 4.);
-      stage.api_ObjShot_SetIntersectionScaleXY_2(shot, 1.25);
+      stage.ObjShot_SetIntersectionScaleXY(shot, 1.25);
       check(style.scale_x == 1.25 && style.scale_y == 1.25);
-      auto particle = stage.api_ObjParticleList_Create_1(engine::dx::DxScript::OBJ_PARTICLE_LIST_2D);
-      check(particle >= 0 && stage.api_Obj_IsExists_1(particle));
-      stage.api_ObjParticleList_SetScale_2(particle, 2.);
-      stage.api_ObjParticleList_SetPosition_4(particle, 1., 2., 3.);
-      stage.api_ObjParticleList_SetColor_2(particle, 0x123456);
-      stage.api_ObjParticleList_SetAlpha_2(particle, 128);
-      stage.api_ObjParticleList_AddInstance_1(particle);
-      stage.api_ObjParticleList_SetScale_4(particle, 3., 4., 5.);
+      auto group = stage.ObjMoveParent_Create();
+      check(group >= 0);
+      stage.ObjMoveParent_SetParentObject(group, shot);
+      auto child = world->insert_shot(0, true, .5);
+      stage.ObjMoveParent_AddChild(group, child);
+      check(stage.ObjMoveParent_GetChildren(group).size() == 1);
+      stage.ObjMove_SetRelativePosition(child, 2, 0);
+      stage.ObjMoveParent_SetTransformScale(group, 2., 3.);
+      stage.ObjMoveParent_SetTransformOrder(group, 1);
+      stage.ObjMoveParent_SetTransformAngle(group, 90.);
+      auto* parent = world->find_parent(group);
+      check(parent != nullptr);
+      world->update_parent(*parent);
+      auto pos = stage.ObjMove_GetPosition(child);
+      check(pos.size() == 2 && std::abs(pos[0] - 1.5) < 1e-6 && std::abs(pos[1] - .75) < 1e-6);
+      stage.ObjMoveParent_ApplyTransformation(group);
+      check(stage.ObjMoveParent_GetTransformAngle(group) == 0);
+      stage.ObjMove_RemoveParent(child);
+      check(stage.ObjMoveParent_GetChildren(group).empty());
+      stage.ObjMove_AddPatternA5(child, 0, 2., 0., 0., 3., 1., 2., 4., -1, -1);
+      auto* body = world->movement_at(child);
+      body->stage_move();
+      check(std::abs(body->get_direction_angle() - 3.) < 1e-5);
+      body->stage_move();
+      check(std::abs(body->get_direction_angle() - 7.) < 1e-5);
+      stage.ObjMove_AddPatternD2(child, 0, 10., 20., 2.);
+      body->stage_move();
+      body->stage_move();
+      check(stage.ObjMove_GetPosition(child) == std::vector<double>{10., 20.});
+      auto                        curve = world->insert_shot(0, true, .5, engine::world::Beam::curve);
+      engine::stg::game::ShotView beam{*world, curve};
+      beam.history().push({2., 3.}, 32);
+      auto handles = stage.ObjCrLaser_GetNodePointerList(curve);
+      check(handles.size() == 1);
+      auto handle = handles.front().as_int();
+      stage.ObjCrLaser_SetNodePosition(curve, handle, 7., 11.);
+      stage.ObjCrLaser_SetNodeWidthScale(curve, handle, 2.);
+      check(stage.ObjCrLaser_GetNodePosition(curve, handle) == std::vector<double>{7., 11.});
+      check(stage.ObjCrLaser_GetNodePointerList(child).empty());
+      auto particle = stage.ObjParticleList_Create(engine::dx::DxScript::OBJ_PARTICLE_LIST_2D);
+      check(particle >= 0 && stage.Obj_IsExists(particle));
+      stage.ObjParticleList_SetScale(particle, 2.);
+      stage.ObjParticleList_SetPosition(particle, 1., 2., 3.);
+      stage.ObjParticleList_SetColor(particle, 0x123456);
+      stage.ObjParticleList_SetAlpha(particle, 128);
+      stage.ObjParticleList_AddInstance(particle);
+      stage.ObjParticleList_SetScale(particle, 3., 4., 5.);
       auto& list = *stage.get_object_pointer(particle)->prim_part()->particles;
       check(list.instances.size() == 1 && list.instances[0].color == 0x80123456u);
       check(
         list.instances[0].pose.position_.z == 3 && list.instances[0].pose.scale_.x == 2 && list.next.pose.scale_.z == 5
       );
-      check(stage.api_GetPlayerPosition_0() == std::vector<double>{0., 0.});
-      stage.api_ObjItem_SetMoveToPlayer_2(shot, true);
-      check(!stage.api_ObjItem_IsMoveToPlayer_1(shot));
-      stage.api_ObjRender_SetScaleXYZ_2(particle, 2.5);
-      stage.api_ObjRender_SetColor_2(particle, 0x1256ef);
-      check((stage.api_ObjRender_GetColorHex_1(particle) & 0xffffff) == 0x1256ef);
-      stage.api_ObjSound_SetFrequency_2(-1, 0.);
-      check(stage.api_ObjSound_GetInfo_2(-1, 2).as_int() == 0);
-      check(!stage.api_ObjSound_GetInfo_2(-1, 10).get_type());
+      check(stage.GetPlayerPosition() == std::vector<double>{0., 0.});
+      stage.ObjItem_SetMoveToPlayer(shot, true);
+      check(!stage.ObjItem_IsMoveToPlayer(shot));
+      stage.ObjRender_SetScaleXYZ(particle, 2.5);
+      stage.ObjRender_SetColor(particle, 0x1256ef);
+      check((stage.ObjRender_GetColorHex(particle) & 0xffffff) == 0x1256ef);
+      stage.ObjSound_SetFrequency(-1, 0.);
+      check(stage.ObjSound_GetInfo(-1, 2).as_int() == 0);
+      check(!stage.ObjSound_GetInfo(-1, 10).get_type());
       probe += R"(
         let o=Obj_Create();
         assert(Obj_IsExists(o), "create");
@@ -829,7 +959,7 @@ void reflected_bindings() {
   }
   check(common.size() == 48 && math == 11);
   auto dx = engine::dx::dx_functions();
-  check(dx.size() == 293);
+  check(dx.size() == 294);
   check(std::ranges::count(dx, std::to_underlying(Dialect::core), &NativeFunction::dialects) == 222);
   unsigned numeric = 0, direct = 0;
   for (auto const& fn: dx) {
@@ -2612,6 +2742,13 @@ void script_directories() {
     std::string conflict;
     check(files.mount(archive, conflict).value_or(false));
     for (auto profile: {DialectProfile::ph3sx_default(), DialectProfile::zlabel_default()}) {
+      engine::dx::DxScript reader({.files = &files, .hooks = fixture::script_hooks(), .dialect = profile});
+      auto                 text_id     = reader.Func_ObjFile_Create(engine::dx::DxScript::OBJ_FILE_TEXT);
+      auto                 packed_path = engine::io::utf8_path((root / "packed" / "sub" / "file.txt").native());
+      check(reader.Func_ObjFile_Open(text_id, packed_path));
+      check(reader.Func_ObjFileT_GetLineCount(text_id) == 4);
+      check(!reader.Func_ObjFile_Open(text_id, packed_path + ".missing"));
+      check(reader.Func_ObjFileT_GetLineCount(text_id) == 0);
       engine::runtime::ScriptClientBase host({
         .files = &files, .hooks = fixture::script_hooks(), .dialect = profile,
         .archive_directory = [&files](std::string_view path) { return files.has_directory(path); }
@@ -2743,6 +2880,7 @@ int main(int argc, char** argv) {
   constexpr auto managed = engine::stg::game::ManagedScript::bindings;
   static_assert(managed[0].name == "LoadScript" && managed[6].name == "GetEventType"
                 && managed[7].name == "GetEventArgument" && managed[12].name == "NotifyEventAll");
+  check_streams();
   standard_library();
   reflected_bindings();
   first_turn();
