@@ -122,7 +122,9 @@ auto visual_presets() -> void {
     && resolve_sprite_sampler(sprite_filter::bicubic, true) == sampler_mode::bicubic_wrap
   );
   auto options = default_options();
-  check(match_visual_preset(options) == hd_smooth && options.size() == 29);
+  check(match_visual_preset(options) == hd_smooth && options.size() == 30);
+  check(options.at("subpixel") == "1" && is_flag("subpixel") && make_present_config({}).subpixel);
+  check(valid_option("subpixel", "0") && valid_option("subpixel", "1") && !valid_option("subpixel", "bogus"));
   check(options.at("vsync") == "1" && is_flag("skip_key") && options.at("skip_key") == "1");
   check(options.at("disable_ime") == "1" && is_flag("disable_ime"));
   check(valid_option("disable_ime", "0") && valid_option("disable_ime", "1"));
@@ -158,6 +160,7 @@ auto visual_presets() -> void {
   for (auto const& expected: cases) {
     apply_visual_preset(options, expected.preset);
     auto const cfg = make_present_config(options);
+    check(cfg.subpixel == (expected.preset != classic && expected.preset != pixel_art));
     check(match_visual_preset(options) == expected.preset && make_sprite_filter(options) == expected.sprite);
     check(
       cfg.filter == expected.scaling
@@ -172,6 +175,9 @@ auto visual_presets() -> void {
     for (auto key: {"backend", "gpu", "vsync", "pause_on_blur", "mute", "game_mode"})
       check(options.at(key) == initial.at(key));
     auto changed             = options;
+    changed["subpixel"] = cfg.subpixel ? "0" : "1";
+    check(match_visual_preset(changed) == custom);
+    changed = options;
     changed["fxaa_strength"] = "7";
     check(match_visual_preset(changed) == (expected.fxaa ? custom : expected.preset));
     changed                  = options;
@@ -1869,12 +1875,42 @@ auto script_target() -> void {
   session.width = 640;
   session.height = 480;
   session.resize(1280, 960);
-  check(session.subpixel_rendering() && session.scale == 2.f);
+  check(session.subpixel_rendering() && session.scale == 2.f && !session.snap_shot_centers());
+  if constexpr (std::same_as<Backend, D3d11Backend>) {
+    engine::session::Camera2D flat;
+    flat.reset({640, 480}, Vec2{320.25f, 240.75f});
+    auto target = gpu.create_render_target(32, 32);
+    check(bool(target));
+    for (bool enabled: {false, true}) {
+      session.present.subpixel = enabled;
+      auto const y = 8.f + session.scale * flat.origin(session.subpixel_rendering()).y;
+      RenderPass pass{*target};
+      pass.draws.push_back(rectangle(8, y, 24, 24, 0xffffffff));
+      Readback pixels;
+      check(gpu.submit({{pass}}) && gpu.readback_rgba(*target, pixels.width, pixels.height, pixels.pixels));
+      check((pixels.at(12, 7)[0] > 0) == enabled && pixels.at(12, 10)[0] == 255);
+    }
+    check(bool(gpu.destroy_render_target(*target)));
+  }
+  session.present.subpixel = false;
+  check(!session.subpixel_rendering() && session.scale == 2.f && session.snap_shot_centers());
+  session.resize(640, 480);
+  check(!session.subpixel_rendering() && !session.snap_shot_centers());
+  for (auto filter: {present_filter::compat_bilinear, present_filter::integer_nearest}) {
+    session.present.filter = filter;
+    session.resize(1280, 960, true);
+    check(!session.subpixel_rendering() && !session.snap_shot_centers());
+  }
+  session.present.filter = present_filter::sharp_bilinear;
+  session.resize(1280, 960, true);
+  check(session.snap_shot_centers());
   std::shared_ptr<engine::session::GpuImage> image = std::make_unique<engine::session::GpuImage>();
   image->target = true;
   image->pixels.width = image->pixels.height = 8;
   auto tex = session.resolve(image);
   check(session.push_target(image));
+  check(!session.subpixel_rendering() && !session.snap_shot_centers());
+  session.present.subpixel = true;
   check(!session.subpixel_rendering());
   check(session.pop_target());
   check(session.subpixel_rendering());

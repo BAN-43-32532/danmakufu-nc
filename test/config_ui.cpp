@@ -116,6 +116,12 @@ void theme_options(std::string_view program) {
   check(config::defaults().at("game_mode") == "auto");
   for (auto value: {"auto", "woo", "ph3", "ph3sx", "zlabel"}) check(config::valid("game_mode", value));
   for (auto value: {"", "Woo", "1"}) check(!config::valid("game_mode", value));
+  process("--subpixel=0", 0, "");
+  process("--get-graphics", 0, "sprite_filter=bicubic filter=sharp_bilinear subpixel=0 cas=1 cas_sharpness=35 fxaa=0 fxaa_strength=100\r\n");
+  process("--subpixel=bogus", 2, "");
+  process("--subpixel=1", 0, "");
+  process("--get-graphics", 0, "sprite_filter=bicubic filter=sharp_bilinear subpixel=1 cas=1 cas_sharpness=35 fxaa=0 fxaa_strength=100\r\n");
+  check(fs::exists(dir / "dnc_config.dat") && !fs::exists(dir / "config.dat"));
   process("--get-game-mode", 0, "game_mode=auto\n");
   process("--game-mode=ph3", 0, "");
   process("--get-game-mode", 0, "game_mode=ph3\n");
@@ -198,7 +204,7 @@ void theme_options(std::string_view program) {
   command("--hdr-mode=bogus", 2, "");
   command("--hdr-style=bogus", 2, "");
   command(
-    "--get-graphics", 0, "sprite_filter=bicubic filter=sharp_bilinear cas=1 cas_sharpness=35 fxaa=0 fxaa_strength=100\n"
+    "--get-graphics", 0, "sprite_filter=bicubic filter=sharp_bilinear subpixel=1 cas=1 cas_sharpness=35 fxaa=0 fxaa_strength=100\n"
   );
   command(
     "--get-hdr",
@@ -428,6 +434,7 @@ void translations() {
         skip_key,
         no_pad,
         gpu_label,
+        subpixel,
         fxaa,
         display,
         general,
@@ -694,6 +701,10 @@ auto main(int argc, char** argv) -> int {
           item.high_performance,
           item.integrated
         );
+      check(draw() == none && draw() == none);
+      auto [sub_x, sub_y] = center(view.subpixel_rect);
+      check(click(sub_x, sub_y) == none && view.draft.graphics.at("subpixel") == "0");
+      check(click(sub_x, sub_y) == none && view.draft.graphics.at("subpixel") == "1");
       auto& preference = view.draft.graphics.at("gpu");
       auto& backend    = view.draft.graphics.at("backend");
       backend          = "auto";

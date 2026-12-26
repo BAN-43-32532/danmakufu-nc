@@ -350,6 +350,7 @@ struct PresentConfig {
   std::uint8_t              calibration_step{};
   float                     calibration_white_nits{};
   float                     canvas_scale{1.f};
+  bool                      subpixel{true};
 };
 
 struct PresentPass {

@@ -28,7 +28,9 @@ void StgShotManager::render_frame(int target_priority) {
   b_enable_fog = graphics->is_fog_enable();
   if (b_enable_fog) graphics->set_fog_enable(false);
   auto*              camera     = &graphics->plane();
-  bool const         subpixel = graphics->services.graphics && graphics->services.graphics->subpixel_rendering();
+  auto*              session    = graphics->services.graphics;
+  bool const         subpixel   = session && session->subpixel_rendering();
+  bool const         snap       = session && session->snap_shot_centers();
   engine::math::Mat4 mat_camera = camera->matrix(subpixel);
   auto&              world      = *stage_controller_->get_main_object_manager();
   for (std::size_t i = 0; i < list_obj_.size(); ++i) {
@@ -38,7 +40,7 @@ void StgShotManager::render_frame(int target_priority) {
     if (obj->is_deleted()) continue;
     if (!obj->is_active()) continue;
     if (obj->get_render_priority_i() != target_priority) continue;
-    obj->render_on_shot_manager(mat_camera, subpixel);
+    obj->render_on_shot_manager(mat_camera, subpixel, snap);
   }
   int                  count_blend_type = StgShotDataList::RENDER_TYPE_COUNT;
   constexpr std::array blend_setting{
@@ -516,7 +518,7 @@ void ShotView::get_intersection_target_list(StgShapes& out) {
     .targets(out, shot_data->entry(), data.angle[row].z, get_owner_type() == OWNER_PLAYER);
 }
 
-void ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel) {
+void ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel, bool snap) {
   if (!data.flags[row].visible) return;
   auto* shot = stage_get_shot_data();
   if (!shot) return;
@@ -541,6 +543,10 @@ void ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel)
     .curve = form() == Beam::curve ? &history() : nullptr,
     .subpixel = subpixel
   };
+  if (snap && draw.form == Beam::normal) {
+    draw.position.x = std::trunc(draw.position.x);
+    draw.position.y = std::trunc(draw.position.y);
+  }
   draw.render(shot->entry(), {float(texture->get_width()), float(texture->get_height())}, camera, [&](int mode) {
     auto* renderer = shot->get_renderer_from_graphics_blend_type(mode);
     return renderer ? &renderer->batch : nullptr;

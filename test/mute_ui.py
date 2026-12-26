@@ -245,7 +245,7 @@ def main() -> None:
         assert cli(exe, "--get-ime") == b"disable_ime=1\n"
         assert cli(exe, "--get-display") == b"vsync=1 gpu=integrated\r\n"
         assert cli(exe, "--get-graphics") == (
-            b"sprite_filter=point filter=easu cas=1 cas_sharpness=62 fxaa=1 fxaa_strength=75\r\n")
+            b"sprite_filter=point filter=easu subpixel=1 cas=1 cas_sharpness=62 fxaa=1 fxaa_strength=75\r\n")
         for lang, page, status, failure in (
             ("en", "auto", "Removed 0 files, freed 0 bytes, 0 failed.", "Check the executable and cache directories."),
             ("zh-CN", "cp936", "清除 0 个缓存文件，释放 0 字节，失败 0", "缓存操作失败，请检查执行器和缓存目录。"),

@@ -80,7 +80,7 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens,
          "hdr_ui_nits"}
       );
     if (token == "--get-graphics")
-      return print({"sprite_filter", "filter", "cas", "cas_sharpness", "fxaa", "fxaa_strength"});
+      return print({"sprite_filter", "filter", "subpixel", "cas", "cas_sharpness", "fxaa", "fxaa_strength"});
     if (token == "--get-backend") return print({"backend"});
   }
   bool window_changed{};

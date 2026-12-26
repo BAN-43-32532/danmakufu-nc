@@ -31,6 +31,7 @@ struct View {
   std::vector<Rect>                    number_rects{};
   Rect                                 game_mode_rect{};
   Rect                                 skip_key_rect{};
+  Rect                                 subpixel_rect{};
   Rect                                 auto_update_rect{}, disable_ime_rect{}, pause_on_blur_rect{}, check_update_rect{}, cancel_cache_rect{};
   std::optional<engine::diag::PrecompileProgress> cache_progress{};
   bool set_cache_progress(std::optional<engine::diag::PrecompileProgress> next) {

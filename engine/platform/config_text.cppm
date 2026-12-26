@@ -241,6 +241,7 @@ inline constexpr auto options = std::to_array<Text>({
   {"Enable Skip Key (Fast-Forward)", "启用快进键（Skip）", "スキップキー（早送り）を有効化"}
 });
 inline constexpr Text gpu_label{"GPU", "图形设备", "GPU"};
+inline constexpr Text subpixel{"Subpixel Positioning", "亚像素定位优化", "サブピクセル描画"};
 inline constexpr Text fxaa{"FXAA Anti-Aliasing", "FXAA 抗锯齿", "FXAA アンチエイリアス"};
 inline constexpr auto rates = std::to_array<Text>({
   {"1/1 (Normal)", "1/1（正常）", "1/1（通常）"},

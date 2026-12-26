@@ -112,9 +112,13 @@ struct RenderSession: engine::preload::Residency {
 
   auto active() const -> bool { return device_owner_->active(); }
 
-  [[nodiscard]] auto subpixel_rendering() const noexcept -> bool {
+  [[nodiscard]] auto scaled_canvas() const noexcept -> bool {
     return current == canvas && !gfx::uses_logical_canvas(present.filter) && scale > 1.f;
   }
+
+  [[nodiscard]] auto subpixel_rendering() const noexcept -> bool { return present.subpixel && scaled_canvas(); }
+
+  [[nodiscard]] auto snap_shot_centers() const noexcept -> bool { return !present.subpixel && scaled_canvas(); }
 
   auto preload(std::span<std::shared_ptr<GpuImage> const> items) -> bool {
     return active() && bool(with_renderer([&](auto& gpu) { return upload(gpu, items); }));

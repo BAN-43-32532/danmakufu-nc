@@ -3423,7 +3423,7 @@ struct ShotView {
 
   auto register_target() -> collision::OwnerRef;
   void regist_intersection_target();
-  void render_on_shot_manager(engine::math::Mat4& mat, bool subpixel);
+  void render_on_shot_manager(engine::math::Mat4& mat, bool subpixel, bool snap);
   void handle_intersection(
     std::shared_ptr<StgIntersectionTarget> const& own_target,
     std::shared_ptr<StgIntersectionTarget> const& other_target

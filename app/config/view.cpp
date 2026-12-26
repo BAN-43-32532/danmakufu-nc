@@ -270,6 +270,8 @@ auto View::graphics() -> Action {
   choice("sprite_filter", labels::sampling, sampling);
   field(label(labels::graphics[6]));
   choice("filter", labels::filters, filters);
+  flag(labels::subpixel, "subpixel");
+  subpixel_rect = rect();
   effect(labels::fxaa, "fxaa", "fxaa_strength");
   effect(labels::graphics[7], "cas", "cas_sharpness");
   end_group();

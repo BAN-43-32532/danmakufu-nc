@@ -48,6 +48,7 @@ void startup(log::FileLog& file, std::string_view version, Startup const& s, pre
         "vsync",
         "sprite_filter",
         "filter",
+        "subpixel",
         "cas",
         "cas_sharpness",
         "fxaa",
