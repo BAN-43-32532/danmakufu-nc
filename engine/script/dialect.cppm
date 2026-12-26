@@ -51,7 +51,7 @@ struct SyntaxFeatures {
 };
 enum class CurrentDirMode : std::uint8_t { included_file, root_script };
 enum class LineBreakMode : std::uint8_t { bracket_r, backslash_n };
-enum class RngMode : std::uint8_t { woo_std_uniform, ph3_mt_u32 };
+enum class RngMode : std::uint8_t { woo_std_uniform, ph3_mt_u32, ph3sx_xoshiro256ss };
 
 struct SemanticsConfig {
   CurrentDirMode current_dir{CurrentDirMode::included_file};
@@ -97,6 +97,7 @@ struct DialectProfile {
   [[nodiscard]] static constexpr auto ph3sx_default() noexcept -> DialectProfile {
     DialectProfile profile{};
     profile.active                              = Dialect::ph3sx;
+    profile.semantics.rng                       = RngMode::ph3sx_xoshiro256ss;
     profile.enabled                             = Dialect::core | Dialect::ph3sx;
     profile.semantics.split_line_truncates_tail = false;
     profile.semantics.legacy_utf16_include_line_count = false;

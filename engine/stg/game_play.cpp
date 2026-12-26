@@ -48,6 +48,9 @@ void StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
   std::shared_ptr<StgPlayerInformation>         prev_player_info  = start_data->get_prev_player_information();
   info_stage_                                                     = std::move(info_stage);
   info_stage_->set_replay(replay_stage_data != nullptr);
+  auto const& profile = context().client.dialect;
+  bool const extended = profile && profile->semantics.rng == script::RngMode::ph3sx_xoshiro256ss;
+  if (extended) info_stage_->get_mersenne_twister()->set_mode(profile->semantics.rng);
   static_assert(
     engine::stg::replay_keys
     == std::array<int, 11>{
@@ -97,7 +100,7 @@ void StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
     : (system_controller_->game_mode == engine::presentation::GameMode::ph3
        || system_controller_->game_mode == engine::presentation::GameMode::ph3sx
        || system_controller_->game_mode == engine::presentation::GameMode::zlabel);
-  info_stage_->get_mersenne_twister()->use_ph3_real(use_ph3_rng);
+  if (!extended) info_stage_->get_mersenne_twister()->use_ph3_real(use_ph3_rng);
   initialize_combat(info_stage_);
   pause_manager_                           = std::make_unique<StgPauseScene>(system_controller_);
   StgPackageController* package_controller = system_controller_->get_package_controller();

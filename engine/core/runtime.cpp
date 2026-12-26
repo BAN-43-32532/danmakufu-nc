@@ -32,6 +32,47 @@ void Random::initialize(std::uint32_t seed) noexcept {
   seed_ = std::bit_cast<int>(seed);
 }
 
+void Random::initialize_xoshiro(std::uint32_t seed) noexcept {
+  constexpr std::array<std::uint64_t, 4> jump{
+    0x180ec6d33cfd0abaULL, 0xd5a61266f0c9392cULL, 0xa9582618e03fc9aaULL, 0x39abdc4529b1661cULL
+  };
+  seed_ = std::bit_cast<int>(seed);
+  states_[0] = seed ^ jump[0];
+  for (std::size_t i{1}; i < states_.size(); ++i) {
+    auto const previous = states_[i - 1];
+    // RandProvider::Initialize adds i to the shift before XOR.
+    states_[i] = (0x76e15d3efefdcbbfULL * previous) ^ ((previous >> 37) + i) ^ jump[i];
+  }
+}
+
+auto Random::next_u64() noexcept -> std::uint64_t {
+  auto& [a, b, c, d] = states_;
+  auto const result = std::rotl(b * 5ULL, 7) * 9ULL;
+  auto const shift = b << 17;
+  c ^= a;
+  d ^= b;
+  b ^= c;
+  a ^= d;
+  c ^= shift;
+  d = std::rotl(d, 45);
+  return result;
+}
+
+double Random::xoshiro_real() noexcept {
+  return static_cast<double>(next_u64()) * (1. / static_cast<double>(std::numeric_limits<std::uint64_t>::max()));
+}
+
+double Random::xoshiro_real(double low, double high, Observe trace) noexcept {
+  if (low == high) return low;
+  auto const word = next_u64();
+  if (trace) {
+    trace(static_cast<std::uint32_t>(word));
+    trace(static_cast<std::uint32_t>(word >> 32));
+  }
+  double const unit = static_cast<double>(word) * (1. / static_cast<double>(std::numeric_limits<std::uint64_t>::max()));
+  return low + unit * (high - low);
+}
+
 int Random::reseed(Observe trace) {
   auto value = integer(0, std::numeric_limits<int>::max(), trace);
   initialize(value);
