@@ -74,6 +74,31 @@ auto read_file(std::wstring const& path) -> std::optional<std::vector<char>> {
 }
 }  // namespace
 
+auto decode_untyped_record(Bytes bytes, std::string_view expected_magic) -> result<UntypedRecordFile> {
+  if (expected_magic.size() != 8 || bytes.size() < 20 || !std::ranges::equal(bytes.first(8), expected_magic))
+    return std::unexpected(error::invalid_stream);
+  Reader input{bytes.subspan(8)};
+  UntypedRecordFile result;
+  std::uint32_t count{};
+  if (!input.take(&result.version, 8) || !input.take(&count, 4) || count > input.rest.size() / 8)
+    return std::unexpected(error::invalid_stream);
+  std::set<std::string_view> keys;
+  for (std::uint32_t i = 0; i < count; ++i) {
+    Bytes key, value;
+    if (!input.block(key) || !input.block(value) || !keys.emplace(key.data(), key.size()).second)
+      return std::unexpected(error::invalid_stream);
+    result.entries.push_back({std::string(key.data(), key.size()), {value.begin(), value.end()}});
+  }
+  if (!input.rest.empty()) return std::unexpected(error::invalid_stream);
+  return result;
+}
+
+auto read_untyped_record(std::string_view path, std::string_view expected_magic) -> result<UntypedRecordFile> {
+  auto bytes = read_file(io::native_path(path));
+  if (!bytes) return std::unexpected(error::read_failed);
+  return decode_untyped_record(*bytes, expected_magic);
+}
+
 ByteBuffer& ByteBuffer::operator=(ByteBuffer&& other) noexcept {
   if (this != &other) {
     owned_  = std::move(other.owned_);

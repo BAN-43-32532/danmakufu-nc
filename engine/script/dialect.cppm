@@ -1,8 +1,10 @@
 export module dnc.engine.script.dialect;
 import std;
 import dnc.engine.script;
+import dnc.engine.session.presentation;
 
 export namespace engine::script {
+enum class DetectedEngine : std::uint8_t { classic, ph3sx, zlabel };
 // The mask ABI reserves 32 slots, including future dialects.
 // NOLINTNEXTLINE(performance-enum-size)
 enum class Dialect : std::uint32_t {
@@ -118,6 +120,24 @@ struct DialectProfile {
     return ::engine::script::fingerprint(std::as_bytes(std::span(fields)), seed);
   }
 };
+
+[[nodiscard]] constexpr auto effective_game_mode(presentation::GameMode requested, DetectedEngine detected) noexcept
+  -> presentation::GameMode {
+  using enum presentation::GameMode;
+  if (requested != automatic) return requested;
+  if (detected == DetectedEngine::zlabel) return zlabel;
+  if (detected == DetectedEngine::ph3sx) return ph3sx;
+  // Classic automatic mode keeps the original Woo random sequence.
+  return woo;
+}
+
+[[nodiscard]] constexpr auto resolve_dialect(presentation::GameMode requested, DetectedEngine detected) noexcept
+  -> DialectProfile {
+  auto const mode = effective_game_mode(requested, detected);
+  if (mode == presentation::GameMode::zlabel) return DialectProfile::zlabel_default();
+  if (mode == presentation::GameMode::ph3sx) return DialectProfile::ph3sx_default();
+  return DialectProfile::ph3_woo_default();
+}
 
 template<class Entry>
 struct ApiOverlayEntry {

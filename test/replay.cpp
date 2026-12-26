@@ -147,6 +147,12 @@ void config_recovery() {
   engine::config::Configuration cfg(engine::io::utf8_path(PathProperty::get_module_directory()));
   check(!cfg.load_config_file() && !fs::exists(cfg_path) && !fs::exists(native));
   cfg.set_window_size(2);
+  for (auto mode: engine::presentation::game_modes) {
+    cfg.graphics["game_mode"] = mode;
+    check(cfg.save_editor());
+    engine::config::Configuration saved(engine::io::utf8_path(PathProperty::get_module_directory()));
+    check(saved.graphics.at("game_mode") == mode);
+  }
   cfg.graphics["game_mode"]     = "ph3";
   cfg.graphics["sprite_filter"] = "point";
   cfg.graphics["cas_sharpness"] = "32";

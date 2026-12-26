@@ -311,6 +311,8 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
     apply_window_theme(core, session->theme_preference);
   }
   if (!headless) core.overlay.attach(core.context.log, version, config->is_log_window(), !config->is_mouse_visible());
+  auto const requested = engine::presentation::parse_game_mode(engine::presentation::option_value(options, "game_mode"));
+  auto const effective_mode = engine::script::effective_game_mode(requested, config->detected_engine());
   engine::overlay::startup(
     core.context.log,
     version,
@@ -329,7 +331,8 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
      core.config.mute,
      headless,
      warp,
-     codepage},
+     codepage,
+     effective_mode},
     options
   );
   session->app = std::make_unique<Application>(core, *config);
@@ -371,7 +374,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   app->sample_only     = sample_only;
   app->hold_shot       = hold_shot;
   app->stage_seed      = stage_seed;
-  app->game_mode       = engine::presentation::parse_game_mode(engine::presentation::option_value(options, "game_mode"));
+  app->game_mode       = effective_mode;
   app->replay_rng_ph3  = replay_rng_ph3;
   app->captures        = std::move(captures);
   app->stage_captures  = std::move(stage_captures);

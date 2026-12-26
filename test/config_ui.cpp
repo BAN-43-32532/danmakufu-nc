@@ -119,6 +119,10 @@ void theme_options(std::string_view program) {
   process("--get-game-mode", 0, "game_mode=auto\n");
   process("--game-mode=ph3", 0, "");
   process("--get-game-mode", 0, "game_mode=ph3\n");
+  process("--game-mode=ph3sx", 0, "");
+  process("--get-game-mode", 0, "game_mode=ph3sx\n");
+  process("--game-mode=zlabel", 0, "");
+  process("--get-game-mode", 0, "game_mode=zlabel\n");
   process("--game-mode=woo", 0, "");
   process("--game-mode=bogus", 2, "");
   process("--get-game-mode", 0, "game_mode=woo\n");
@@ -229,9 +233,13 @@ void theme_options(std::string_view program) {
   draft.reset_tab(config_ui::ConfigTab::graphics);
   reset();
   check(draft.graphics.at("ui_theme") == "dark");
-  draft.graphics["game_mode"] = "ph3";
-  draft.reset_tab(config_ui::ConfigTab::option);
-  check(draft.graphics.at("ui_theme") == "dark" && draft.graphics.at("game_mode") == "ph3");
+  static_assert(config_text::game_modes.size() == presentation::game_modes.size());
+  for (auto mode: presentation::game_modes) {
+    draft.graphics["game_mode"] = mode;
+    draft.reset_tab(config_ui::ConfigTab::option);
+    check(draft.graphics.at("ui_theme") == "dark" && draft.graphics.at("game_mode") == mode);
+    check(presentation::game_modes[std::to_underlying(presentation::parse_game_mode(mode))] == mode);
+  }
   draft.reset_tab(config_ui::ConfigTab::device);
   check(draft.graphics.at("game_mode") == "auto");
   draft.graphics["ui_theme"]       = "light";
@@ -555,7 +563,8 @@ auto main(int argc, char** argv) -> int {
             check(box.min_y > 0 && box.min_y < box.max_y && box.max_y < view.footer_layout.controls[0].min_y);
           }
           if (tab == ConfigTab::option)
-            check(view.download_link_x[0] < view.download_link_x[1]);
+            check(view.download_links[0].max_x < view.download_links[1].min_x
+                  && view.download_links[0].min_y >= view.check_update_rect.max_y);
           if (!pixels_needed) continue;
           unsigned                  width{}, height{};
           std::vector<std::uint8_t> pixels;
@@ -644,9 +653,19 @@ auto main(int argc, char** argv) -> int {
     check(click(auto_x, auto_y) == none && view.draft.graphics.at("auto_update") == "0");
     auto [check_x, check_y] = center(view.check_update_rect);
     check(click(check_x, check_y) == check_update);
+    auto [github_x, github_y] = center(view.download_links[0]);
+    auto [site_x, site_y] = center(view.download_links[1]);
+    check(click(github_x, github_y) == releases && click(site_x, site_y) == download);
     view.busy = true;
     check(click(720, 654) == none && click(842, 654) == none && click(70, 654) == none);
-    view.cache_progress = engine::diag::PrecompileProgress{.done = 1, .total = 2, .current_file = "main.dnh"};
+    engine::diag::PrecompileProgress progress{.done = 0, .total = 1, .current_file = "main.dnh"};
+    check(view.set_cache_progress(progress) && !view.set_cache_progress(progress));
+    progress.total = 2;
+    check(view.set_cache_progress(progress));
+    progress.done = 1;
+    check(view.set_cache_progress(progress));
+    progress.current_file = "script/main.dnh";
+    check(view.set_cache_progress(progress) && !view.set_cache_progress(progress));
     scroll.wheel.y = 20;
     host.event(scroll);
     check(draw() == none);

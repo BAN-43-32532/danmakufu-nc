@@ -1150,12 +1150,12 @@ auto Check::start(Options& options, Save save, std::function<void()> wake) -> vo
   state_->worker = std::jthread([state = state_.get()](std::stop_token const& stop) { state->run(stop); });
 }
 
-bool Check::active() const noexcept { return state_ && !state_->ready.load(); }
+bool Check::active() const noexcept { return state_ != nullptr; }
 
 bool Check::poll(SDL_Window* parent, bool initial, RestartHooks hooks) {
   if (!state_ || !state_->ready.load()) return false;
-  state_->ready.store(false);
-  auto& s = *state_;
+  auto completed = std::move(state_);
+  auto& s = *completed;
   if (!initial || !s.found) return false;
   auto const& release = *s.found;
   if (s.options.at("ignored_update_version") == release.tag) return false;

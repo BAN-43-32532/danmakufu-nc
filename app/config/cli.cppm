@@ -1,6 +1,7 @@
 export module dnc.config.cli;
 import std;
 import dnc.engine.core.type;
+import dnc.engine.script.dialect;
 import dnc.config.cache;
 import dnc.engine.platform.process;
 import dnc.engine.core.config;
@@ -57,6 +58,10 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens,
     };
     if (token == "--get-options") return print({"ui_language", "script_codepage"});
     if (token == "--get-ui-theme") return print({"ui_theme"});
+    if (token == "--get-detected-engine") {
+      constexpr std::array names{"classic", "ph3sx", "zlabel"};
+      return emit(std::format("{}\n", names[std::to_underlying(config.detected_engine())]), true) ? 0 : 1;
+    }
     if (token == "--get-game-mode") return print({"game_mode"});
     if (token == "--get-skip-key") return print({"skip_key"});
     if (token == "--get-ime") return print({"disable_ime"});

@@ -23,11 +23,11 @@ def run(out, name, game, flags):
                 shutil.copyfile(inputs/file, base/file)
         # Local saves and replays change which HSoB menu entries can be selected.
         ignore = shutil.ignore_patterns('data', 'replay') if game == 'hsob' else None
-        shutil.copytree(inputs/'script', base/'script', ignore=ignore)
+        shutil.copytree(inputs/'script', base/'script', ignore=ignore, copy_function=os.link)
         if game=='dlw':
             for folder in ['data','resource','languages']:
-                shutil.copytree(inputs/folder,base/folder)
-            shutil.copyfile(inputs/'DLW.dat', base/'DLW.dat')
+                shutil.copytree(inputs/folder,base/folder,copy_function=os.link)
+            os.link(inputs/'DLW.dat', base/'DLW.dat')
             (base/'replay').mkdir()
             shutil.copyfile(inputs/'replay/DLW_replay1.dat',base/'replay/DLW_replay1.dat')
         shutil.copyfile(ROOT/'tool'/f'{name}.keys',base/'route.keys')

@@ -52,6 +52,9 @@ if($build -notmatch 'scripts=1 shaders=1 .*compiled=1 loaded=1 failures=0'){thro
 $progress=Invoke-Engine progress '--precompile main.dnh --progress --simd=auto'
 $updates=@([regex]::Matches($progress,'(?m)^precompile progress done=(\d+) total=(\d+) scripts=(\d+) shaders=(\d+) fragments=(\d+) failures=(\d+) file=.*$'))
 if(!$updates.Count){throw "missing precompile progress $progress"}
+if($progress -notmatch '(?m) file=main\.dnh\r?$' -or $progress -match ' file=([A-Za-z]:|/|.*\\)'){
+    throw "expected relative precompile path $progress"
+}
 $lastDone=0
 foreach($item in $updates){$done=[int]$item.Groups[1].Value;if($done -lt $lastDone){throw "non-monotonic progress $progress"};$lastDone=$done}
 if([int]$updates[-1].Groups[1].Value -ne [int]$updates[-1].Groups[2].Value){throw "incomplete progress $progress"}

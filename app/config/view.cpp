@@ -715,10 +715,10 @@ auto View::options() -> Action {
   gui::TextUnformatted(label(labels::downloads));
   gui::SameLine();
   if (gui::TextLink(label(labels::github))) action = Action::releases;
-  download_link_x[0] = gui::GetItemRectMin().x;
+  download_links[0] = rect();
   gui::SameLine(0, 20 * scale);
   if (gui::TextLink("lenen.vip/dnc")) action = Action::download;
-  download_link_x[1] = gui::GetItemRectMin().x;
+  download_links[1] = rect();
   gui::Unindent(20 * scale);
   end_group();
   return action;

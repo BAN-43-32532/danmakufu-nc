@@ -17,9 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tool"))
 from private_window import K, U, api, run_private
 
-GAMES = ("dlw", "hsob", "thrss", "bsm", "gml", "ibp", "th_ad")
+GAMES = ("dlw", "hsob", "thrss", "bsm", "gml", "ibp", "th_ad", "iefh")
 # Disabled until ph3sx encrypted archives and dialect support land; move into GAMES to unlock.
-PENDING_PH3SX = ("sp", "tk_ep", "tcl")
+PENDING_PH3SX = ("sp", "tk_ep", "tcl", "fnpc")
 ROUTES = {"dlw": "dlw-replay1", "hsob": "hsob-scene"}
 HEAD = ["case", "status", "frames", "stage_frames", "replay", "created", "played", "live",
         "root_errors", "script_errors", "missing_files", "elapsed_ms", "detail"]
@@ -183,7 +183,8 @@ def run_case(game: str, case: str, folder: Path, exe: Path, out: Path, timeout: 
     lines = log_text.splitlines()
     if (len(lines) < 3 or not re.search(r"\[INFO\]\[app\] Danmakufu: New Classic \S+ \([^)]+\)", lines[0])
             or "[INFO][config] screen_mode=" not in lines[1] or " package_script=[" not in lines[1]
-            or "[INFO][config] backend=" not in lines[2] or "headless=true" not in lines[2]):
+            or "[INFO][config] backend=" not in lines[2] or "headless=true" not in lines[2]
+            or not re.search(r" game_mode=auto effective_game_mode=(woo|ph3|ph3sx|zlabel) ", lines[2])):
         issues.append("missing startup fingerprint or config")
     if any(re.search(r"(?i)[a-z]:[/\\]|Users[/\\]|(?:^|[\s\[\x22])(?:\\\\|//)\w", line)
            for line in lines if "[INFO][script]" not in line):

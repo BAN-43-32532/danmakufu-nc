@@ -8,10 +8,10 @@ namespace archive_app {
 namespace {
 namespace arc = engine::archive;
 constexpr std::string_view help =
-  R"(dnc_archive pack <output.dat> <input1> [input2 ...] [--format=utf16|cp932|cp936|utf8] [--level=1..12] [--compress-table] [--compress-media] [--threads=N]
-dnc_archive unpack <archive.dat> <output_dir> [--format=auto|utf16|cp932|cp936|utf8] [--no-overwrite] [--threads=N]
-dnc_archive list <archive.dat> [--format=auto|utf16|cp932|cp936|utf8]
-dnc_archive verify <archive.dat> [--format=auto|utf16|cp932|cp936|utf8] [--threads=N]
+  R"(dnc_archive pack <output.dat> <input1> [input2 ...] [--format=utf16|cp932|cp936|utf8|ph3sx] [--key=<str>] [--level=1..12] [--compress-table] [--compress-media] [--threads=N]
+dnc_archive unpack <archive.dat> <output_dir> [--format=auto|utf16|cp932|cp936|utf8|ph3sx] [--key=<str>] [--no-overwrite] [--threads=N]
+dnc_archive list <archive.dat> [--format=auto|utf16|cp932|cp936|utf8|ph3sx] [--key=<str>]
+dnc_archive verify <archive.dat> [--format=auto|utf16|cp932|cp936|utf8|ph3sx] [--key=<str>] [--threads=N]
 dnc_archive --help | -h
 )";
 
@@ -44,13 +44,20 @@ auto cli(std::span<std::string_view const> args) -> int {
   for (auto arg: args.subspan(1)) {
     if (arg.starts_with("--format=")) {
       auto value = arg.substr(9);
-      if (value == "utf16") extract.format = arc::Format::classic_utf16;
-      else if (value == "cp932") extract.format = arc::Format::classic_cp932;
-      else if (value == "cp936") extract.format = arc::Format::classic_cp936;
-      else if (value == "utf8") extract.format = arc::Format::utf8;
-      else if (value == "auto" && !packing) extract.format = arc::Format::auto_detect;
-      else return usage();
-      options.format = extract.format;
+      auto selected = arc::Format::auto_detect;
+      if (value == "utf16") selected = arc::Format::classic_utf16;
+      else if (value == "cp932") selected = arc::Format::classic_cp932;
+      else if (value == "cp936") selected = arc::Format::classic_cp936;
+      else if (value == "utf8") selected = arc::Format::utf8;
+      else if (value == "ph3sx") selected = arc::Format::ph3sx;
+      else if (value != "auto" || packing) return usage();
+      extract.format = selected;
+      if (packing) options.format = selected;
+    } else if (arg.starts_with("--key=")) {
+      auto key = std::string(arg.substr(6));
+      if (key.empty()) return usage();
+      options.key = key;
+      extract.key = std::move(key);
     } else if (arg.starts_with("--threads=") && cmd != "list") {
       if (!parse_number(arg.substr(10), extract.threads)) return usage();
       options.threads = extract.threads;
@@ -83,14 +90,14 @@ auto cli(std::span<std::string_view const> args) -> int {
     if (paths.size() != 1) return usage();
     if (cmd == "verify") {
       std::string entry;
-      auto         report = arc::verify(paths[0], extract.format, extract.threads, {}, {}, &entry);
+      auto         report = arc::verify(paths[0], extract.format, extract.threads, {}, {}, &entry, extract.key);
       if (!report) {
         if (entry.empty()) return failure();
         engine::platform::console::emit(std::format("Verification failed: {}\n", entry), true);
         return 1;
       }
     } else {
-      auto archive = arc::inspect(paths[0], extract.format);
+      auto archive = arc::inspect(paths[0], extract.format, extract.key);
       if (!archive) return failure();
       for (auto const& e: archive->entries) {
         auto name = e.directory + e.name;

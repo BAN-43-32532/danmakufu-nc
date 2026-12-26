@@ -1,9 +1,25 @@
 export module dnc.engine.core.record;
 import std;
+import dnc.engine.core.type;
 
 export namespace engine::record {
 inline constexpr std::string_view header = "RecordBufferFile";
 using Bytes                              = std::span<char const>;
+
+struct UntypedRecordEntry {
+  std::string       key;
+  std::vector<char> data;
+};
+
+struct UntypedRecordFile {
+  std::uint64_t                  version{};
+  std::vector<UntypedRecordEntry> entries;
+};
+
+[[nodiscard]] auto decode_untyped_record(Bytes bytes, std::string_view expected_magic)
+  -> result<UntypedRecordFile>;
+[[nodiscard]] auto read_untyped_record(std::string_view path, std::string_view expected_magic)
+  -> result<UntypedRecordFile>;
 
 class ByteBuffer {
   std::vector<char> owned_;
