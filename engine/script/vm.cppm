@@ -266,7 +266,7 @@ struct NativeFunction {
   DirectValueFn    direct_values{};
   Effects          effects{Effects::unknown()};
   int              number{};
-  bool             variadic{}, integral_result{};
+  bool             variadic{}, integral_result{}, scalar_overload{}, direct_vm{};
 
   DialectMask dialects{std::to_underlying(Dialect::core)};
   constexpr NativeFunction() = default;
@@ -444,7 +444,7 @@ class CompiledScript {
     int                          arguments;
     std::string                  name;
     callback                     func;
-    bool                         external_binding{}, leaf{}, variadic{};
+    bool                         external_binding{}, leaf{}, variadic{}, scalar_overload{}, direct_vm{};
     Effects                      effects{};
     NumericBinding               numeric{};
     Kind                         return_kind{Kind::empty};

@@ -37,8 +37,11 @@ struct ScriptFn {
   bool           leaf{};
   NumericBinding numeric{NumericBinding::none};
 
+  bool           has_effects{};
+  Effects        explicit_effects{};
+
   [[nodiscard]] constexpr auto effects(std::string_view exported) const noexcept -> Effects {
-    return api_effects(exported, leaf, numeric);
+    return has_effects ? explicit_effects : api_effects(exported, leaf, numeric);
   }
 
   // Negative counts use the upstream convention -(minimum + 1) for variadic callbacks.
@@ -53,6 +56,10 @@ struct ScriptFn {
     int count = 0
   ) noexcept:
     dialects(mask), name(alias), leaf(is_leaf), numeric(id), arity(count) {}
+
+  constexpr ScriptFn(std::string_view alias, bool is_leaf, NumericBinding id, DialectMask mask,
+                     Effects fx, int count = 0) noexcept:
+    dialects(mask), name(alias), leaf(is_leaf), numeric(id), has_effects(true), explicit_effects(fx), arity(count) {}
 };
 
 struct ScriptConst {

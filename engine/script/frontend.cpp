@@ -1037,13 +1037,14 @@ void Parser::register_function(NativeFunction const& func, bool external, bool c
   s.sub->leaf             = func.leaf;
   if (external) s.sub->effects = func.effects;
   s.sub->return_kind = func.return_kind;
+  s.sub->scalar_overload = func.scalar_overload;
+  s.sub->direct_vm = func.direct_vm;
   s.sub->direct      = func.direct;
   s.sub->direct_values = func.direct_values;
   if (func.integral_result && engine->dialect_.semantics.typed_int64) {
     // Direct numeric thunks have a binary64 return ABI.
     s.sub->return_kind = Kind::integer;
-    s.sub->direct = nullptr;
-    s.sub->direct_values = nullptr;
+    // The interpreter can rebox exact 32-bit results. Native calls need the tagged ABI.
     s.sub->numeric = NumericBinding::none;
   }
   s.sub->literal     = func.literal;

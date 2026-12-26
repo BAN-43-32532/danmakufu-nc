@@ -1169,7 +1169,8 @@ void CompiledScript::lower() {
     r.variadic    = b.variadic;
     r.effects     = b.effects;
     r.return_kind = b.return_kind;
-    r.direct_numeric = b.direct != nullptr;
+    r.direct_numeric = b.direct != nullptr && b.return_kind != Kind::integer;
+    r.scalar_overload = b.scalar_overload;
     r.event          = events.contains(b.name) && events.at(b.name) == &b;
     program.blocks.push_back(std::move(r));
     for (unsigned i = 0; i < static_cast<unsigned>(b.codes.size()); ++i) {
@@ -1462,7 +1463,7 @@ struct NativeCalls {
 
   static double direct_leaf(Batch* batch, std::uint32_t meta, double const* args, std::uint32_t pc) noexcept {
     return invoke<double>(batch, meta, pc, [args](RegionCall& site, auto& target) {
-      return target.direct(site.owner, args);
+      return target.direct(target.direct_vm ? site.machine : site.owner, args);
     });
   }
 
@@ -1574,7 +1575,8 @@ void CompiledScript::link(bool cached) {
       r.leaf           = b.leaf;
       r.effects        = b.effects;
       r.return_kind    = b.return_kind;
-      r.direct_numeric = b.direct != nullptr;
+      r.direct_numeric = b.direct != nullptr && b.return_kind != Kind::integer;
+      r.scalar_overload = b.scalar_overload;
     }
     if (!cached) specialize(std::span(program.code).subspan(r.begin, r.length), program);
     b.body        = std::span(program.code).subspan(r.begin, r.length);
@@ -1700,6 +1702,7 @@ auto CompiledScript::build(std::span<char const> source, std::span<NativeFunctio
           f.direct != nullptr,
           f.direct_values != nullptr,
           unsigned(f.variadic) | (unsigned(dialect_.semantics.typed_int64 && f.integral_result) << 1)
+                               | (unsigned(f.scalar_overload) << 2) | (unsigned(f.direct_vm) << 3)
         };
         cache.key = fingerprint(std::as_bytes(std::span(abi)), cache.key);
         if (f.literal) cache.key = fingerprint(std::as_bytes(std::span(&f.number, 1)), cache.key);
@@ -2556,12 +2559,14 @@ slow:
                 direct = true;
                 ret.set(&real_descriptor, evaluate_numeric(id, argv[0].number(), call_args == 2 ? argv[1].number() : 0.));
               } else if (call_args == unsigned(target->arguments)) {
-                if (target->direct_values) direct = target->direct_values(data, argv, result);
+                auto* context = target->direct_vm ? this : data;
+                if (target->direct_values) direct = target->direct_values(context, argv, result);
                 else if (target->direct && call_args <= max_direct_args)
-                  direct = NativeCalls::unbox(target->direct, data, argv, call_args, result);
+                  direct = NativeCalls::unbox(target->direct, context, argv, call_args, result);
                 if (direct && c->command == CompiledScript::pc_call_and_push_result && !error) {
                   using K = Kind;
-                  if (target->return_kind == K::real) ret.set(&real_descriptor, result);
+                  if (target->return_kind == K::integer) ret = ScriptValue::integer(static_cast<std::int64_t>(result));
+                  if (target->return_kind == K::real || target->scalar_overload) ret.set(&real_descriptor, result);
                   if (target->return_kind == K::boolean) ret.set(&bool_descriptor, result != 0.);
                 }
               }

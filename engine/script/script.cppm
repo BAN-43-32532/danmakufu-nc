@@ -604,7 +604,7 @@ struct Region {
 
   std::string name;
   Kind        return_kind{Kind::empty};
-  bool        direct_numeric{};
+  bool        direct_numeric{}, scalar_overload{};
   Effects     effects{};
   unsigned    lexical_parent{};
 };
