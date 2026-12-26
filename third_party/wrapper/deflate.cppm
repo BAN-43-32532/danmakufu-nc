@@ -8,6 +8,7 @@ export using ::libdeflate_free_compressor;
 export using ::libdeflate_zlib_compress;
 export using ::libdeflate_zlib_compress_bound;
 export using ::libdeflate_zlib_decompress_ex;
+export using ::libdeflate_deflate_decompress_ex;
 export using ::libdeflate_alloc_decompressor;
 export using ::LIBDEFLATE_BAD_DATA;
 export using ::libdeflate_crc32;

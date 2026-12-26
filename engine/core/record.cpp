@@ -5,10 +5,6 @@ import dnc.engine.core.directory;
 import dnc.engine.core.type;
 import dnc.engine.asset.unicode;
 
-// The vendor module exports the codec types but only the wrapped stream entry points.
-extern "C" libdeflate_result libdeflate_deflate_decompress_ex(
-  libdeflate_decompressor*, void const*, std::size_t, void*, std::size_t, std::size_t*, std::size_t*);
-
 namespace engine::record {
 namespace {
 constexpr std::size_t bound = std::numeric_limits<int>::max();
