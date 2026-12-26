@@ -245,8 +245,6 @@ struct VmRuntimeHooks {
   }
 };
 
-inline constexpr unsigned max_direct_args = 9;
-
 struct LiteralBinding {
   callback fn;
   int      number;

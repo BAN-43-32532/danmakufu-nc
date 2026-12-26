@@ -346,6 +346,10 @@ auto scalar_address(unsigned ordinal) noexcept -> std::uintptr_t {
   }
 }
 
+static_assert(max_direct_args <= LeafMeta::argc_mask);
+static_assert(max_generic_args <= LeafMeta::argc_mask);
+static_assert(max_arithmetic_args <= LeafMeta::argc_mask);
+
 // Only the typed dialects install the $ operators. Keep the portable IR and
 // its primitive ordinals unchanged, including when lowering a cached program.
 constexpr bool typed_arithmetic(std::string_view name) {
@@ -519,7 +523,7 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
           if (op == pc_call_and_push_result && callee.kind == Routine::builtin)
             i.scalar = scalar_op(callee.name, i.arg);
           if (typed && callee.kind == Routine::builtin && typed_arithmetic(callee.name)) {
-            if (effect || !runtime.generic_leaf || i.operand > 0xffffffu || !i.arg || i.arg > 2) break;
+            if (effect || !runtime.generic_leaf || i.operand > LeafMeta::target_mask || !i.arg || i.arg > max_arithmetic_args) break;
             // Pass tagged operands to the same integer operations as the VM.
             // The bridge accepts only doubles and inline integers and returns
             // an empty sentinel before any owning temporary can escape.
@@ -535,7 +539,7 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
             && i.primitive == Primitive::length
             && i.arg == 1
             && runtime.generic_leaf
-            && i.operand <= 0xffffffu
+            && i.operand <= LeafMeta::target_mask
             && !effect
             && ops[stack[start]].repr == raw64
           ) {
@@ -553,11 +557,11 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
             i.repr = raw64;
           } else if (
             runtime.direct_leaf
-            && i.operand <= 0xffffffu
+            && i.operand <= LeafMeta::target_mask
             && i.operand < p.blocks.size()
             && p.blocks[i.operand].kind == Routine::binding
             && callee.direct_numeric && callee.return_kind != Kind::integer
-            && i.arg <= 9
+            && i.arg <= max_direct_args
             && i.arg == p.blocks[i.operand].arguments
             && (op == pc_call || callee.scalar_overload || i.inferred == Kind::real || i.inferred == Kind::boolean)
           ) {
@@ -572,7 +576,7 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
             && p.blocks[i.operand].leaf
             && runtime.generic_leaf
           ) {
-            if (i.arg > 8 || i.operand > 0xffffffu || i.arg != p.blocks[i.operand].arguments) break;
+            if (i.arg > max_generic_args || i.operand > LeafMeta::target_mask || i.arg != p.blocks[i.operand].arguments) break;
             for (unsigned k = start; k < depth; ++k) ops[stack[k]].box = true;
             i.generic = effect = true;
             if (op != pc_call) {
@@ -1482,7 +1486,7 @@ void Image::flow(Flow const& plan) {
           depth -= i.arg;
           emit({0x4c, 0x89, 0xd1, 0xba});
           word(
-            by_target ? i.operand | (i.arg << 24u) | (unsigned(i.arithmetic) << 30u) | (unsigned(op == pc_call) << 31u)
+            by_target ? LeafMeta::encode(i.operand, i.arg, i.arithmetic, op == pc_call)
                       : binding_tag(i.numeric - leaf_first, line.pc, i.guard_slot)
           );
           emit({0x4c, 0x8d, 0x84, 0x24});

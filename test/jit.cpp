@@ -453,6 +453,14 @@ void ordered_leaves(Isa target) {
   check(callback.evaluate(0, packet, &pool).resume == ~0u && state.writes == 4);
 }
 
+constexpr auto full_meta = LeafMeta::encode(LeafMeta::target_mask, LeafMeta::argc_mask, true, true);
+static_assert(full_meta == 0xffffffffu && LeafMeta::arguments(full_meta) == 63);
+static_assert(LeafMeta::encode(0, 0, true, false) == (1u << 30));
+static_assert(LeafMeta::encode(0, 0, false, true) == (1u << 31));
+static_assert(LeafMeta::arguments(LeafMeta::encode(17, max_direct_args, false, true)) == 9);
+static_assert(LeafMeta::arguments(LeafMeta::encode(17, max_generic_args, false, false)) == 8);
+static_assert(LeafMeta::arguments(LeafMeta::encode(17, max_arithmetic_args, true, false)) == 2);
+
 unsigned native_hits{}, bytecode_calls{};
 constexpr VmObserver counters{
   .profiling_active = []() noexcept { return true; },

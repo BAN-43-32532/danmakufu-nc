@@ -1405,7 +1405,7 @@ struct NativeCalls {
   // Start real C++ object lifetimes for the callback. The source VM slots
   // and constant pool retain ownership throughout the non-reentrant call.
   struct Arguments {
-    alignas(ScriptValue) std::array<std::byte, 8 * sizeof(ScriptValue)> raw_slots{};
+    alignas(ScriptValue) std::array<std::byte, max_generic_args * sizeof(ScriptValue)> raw_slots{};
     ScriptValue* slots;
     unsigned     size;
 
@@ -1431,7 +1431,7 @@ struct NativeCalls {
   invoke(Batch* batch, std::uint32_t meta, std::uint32_t pc, Invoke call) noexcept -> Result {
     auto& site       = *static_cast<RegionCall*>(batch->context);
     auto& vm         = *site.machine;
-    auto* target     = site.targets[meta & 0xffffffu];
+    auto* target     = site.targets[meta & LeafMeta::target_mask];
     auto* profile    = target->external_binding ? site.profile : nullptr;
     batch->active_pc = pc;
     vm.error_line    = vm.engine->program.code[pc].line;
@@ -1468,8 +1468,12 @@ struct NativeCalls {
   }
 
   static std::uint64_t leaf(Batch* batch, std::uint32_t meta, void const* raw, std::uint32_t pc) noexcept {
-    bool const arithmetic = (meta & (1u << 30u)) != 0;
-    auto const argc = (meta >> 24u) & 63u;
+    bool const arithmetic = (meta & LeafMeta::arithmetic_bit) != 0;
+    auto const argc = LeafMeta::arguments(meta);
+    if (argc > (arithmetic ? max_arithmetic_args : max_generic_args)) {
+      batch->failed = true;
+      return Cell::empty_tag;
+    }
     Arguments  args(raw, argc);
     if (arithmetic) {
       for (unsigned i{}; i < argc; ++i) {
@@ -1482,7 +1486,7 @@ struct NativeCalls {
       return target.func(site.machine, static_cast<int>(argc), args.slots);
     });
     if (arithmetic && result.cell().boxed_integer()) return Cell::empty_tag;
-    if (batch->failed || (meta >> 31u)) return 0;
+    if (batch->failed || (meta & LeafMeta::discard_bit)) return 0;
     return result.cell_.into_raw();
   }
 
