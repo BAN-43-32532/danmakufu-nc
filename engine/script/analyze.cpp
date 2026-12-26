@@ -101,6 +101,7 @@ auto inline_scopes(Program& p) -> bool {
       case pc_call_and_push_result:
         return c.operand < original.size()
             && (original[c.operand].kind == Routine::builtin || original[c.operand].kind == Routine::binding);
+      case pc_continue     :
       case pc_break_loop   :
       case pc_break_routine:
       case pc_loop_back    : return false;
@@ -671,7 +672,8 @@ auto infer(Program& p, Region& r, Captures const& writes) -> std::expected<void,
 // predecessor yet). An unknown input admits every kind. This lets an
 // initialized loop counter survive a back edge, including descent over char.
 using Types             = unsigned;
-constexpr Types unknown = (1u << static_cast<unsigned>(Kind::empty)) - 1;
+constexpr Types unknown = ((1u << static_cast<unsigned>(Kind::empty)) - 1)
+                        | (1u << static_cast<unsigned>(Kind::integer));
 
 auto domain(Kind k) -> Types { return k == Kind::empty ? unknown : 1u << static_cast<unsigned>(k); }
 
@@ -902,6 +904,7 @@ void refine(Program& p, Captures const& writes) {
             continue;
           case pc_pop          : pop(); continue;
           case pc_yield        : invalidate(); continue;
+          case pc_continue     :
           case pc_break_loop   :
           case pc_break_routine: i = b.length; continue;
           default              : continue;
@@ -959,6 +962,7 @@ auto analyze(Program& program, bool diagnostics) -> std::expected<void, Diagnost
   propagate_globals(program);
   if (diagnostics) refine(program, writes);
   std::unordered_map<std::uint64_t, unsigned> numbers;
+  std::unordered_map<std::int64_t, unsigned> integers;
   std::unordered_map<std::wstring, unsigned>  strings;
   // Array identity includes the element kind and all binary64 bits, including signed zero.
   auto                                        hash = [](Literal const* l) {
@@ -976,6 +980,7 @@ auto analyze(Program& program, bool diagnostics) -> std::expected<void, Diagnost
     auto const  next = static_cast<unsigned>(unique.size());
     if (lit.kind == Kind::real)
       op.operand = numbers.try_emplace(std::bit_cast<std::uint64_t>(lit.number), next).first->second;
+    else if (lit.kind == Kind::integer) op.operand = integers.try_emplace(lit.integer, next).first->second;
     else if (lit.form == Literal::Form::string) op.operand = strings.try_emplace(lit.text, next).first->second;
     else if (lit.kind == Kind::array) op.operand = arrays.try_emplace(&lit, next).first->second;
     else op.operand = next;

@@ -414,6 +414,7 @@ struct Encoder {
 
   auto write(Value const& item) -> bool {
     switch (item.kind()) {
+    case Kind::integer: // Classic records have no lossless integer tag.
     case Kind::empty: return false;
     case Kind::real:
       put(static_cast<std::int32_t>(Tag::real));

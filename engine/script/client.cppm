@@ -87,6 +87,8 @@ struct DxAdapter {
     else if constexpr (std::is_same_v<T, bool>) return arg.as_boolean();
     else {
       static_assert(scalar<T>);
+      if constexpr (std::integral<T>)
+        if (arg.is_integer()) return static_cast<T>(arg.as_int());
       return number<T>(arg.as_real());
     }
   }
@@ -100,7 +102,11 @@ struct DxAdapter {
     if constexpr (std::is_same_v<T, ScriptString>) return std::move(result.cell);
     else if constexpr (std::is_same_v<T, ScriptValue>) return result;
     else if constexpr (std::is_same_v<T, bool>) return ScriptValue(vm.get_engine()->get_boolean_type(), result);
-    else if constexpr (scalar<T>) return ScriptValue(vm.get_engine()->get_real_type(), static_cast<double>(result));
+    else if constexpr (scalar<T>) {
+      if constexpr (std::integral<T>)
+        if (vm.get_engine()->dialect_profile().semantics.typed_int64) return ScriptValue::integer(result);
+      return ScriptValue(vm.get_engine()->get_real_type(), static_cast<double>(result));
+    }
     else if constexpr (std::is_same_v<T, std::wstring>) return ScriptValue(vm.get_engine()->get_string_type(), result);
     else if constexpr (std::is_same_v<T, std::string>) return ScriptValue(vm.get_engine()->get_string_type(), result);
     else if constexpr (std::is_same_v<T, std::vector<std::string>>) {
@@ -239,6 +245,7 @@ struct DxAdapter {
     entry.effects     = api_effects(name, leaf, numeric);
     entry.return_kind = kind<R>();
     entry.variadic    = Call::variadic;
+    entry.integral_result = std::integral<R> && !std::same_as<R, bool>;
     if constexpr (
       Call::arity <= max_direct_args
       && ((Call::template context<Args> || scalar<Args>) && ...)

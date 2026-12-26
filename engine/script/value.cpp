@@ -170,7 +170,7 @@ auto Value::numbers(void* descriptor, std::span<double const> data) -> Value {
 // argument keeps the old allocation alive and forces a fresh packet.
 auto Value::pair(void* type, double x, double y) -> Value {
   if (
-    !is_heap()
+    bits_ < heap_array_tag
     || !storage()->unique()
     || descriptor() != type
     || element_kind() != Kind::real
@@ -296,12 +296,12 @@ auto Value::descriptor() const noexcept -> void* {
   return inline_empty() ? std::bit_cast<void*>(bits_ & payload) : storage()->descriptor;
 }
 
-auto Value::published() const noexcept -> bool { return is_heap() && storage()->shared; }
+auto Value::published() const noexcept -> bool { return bits_ >= heap_array_tag && storage()->shared; }
 
-auto Value::writable() const noexcept -> bool { return is_heap() && storage()->unique(); }
+auto Value::writable() const noexcept -> bool { return bits_ >= heap_array_tag && storage()->unique(); }
 
 void Value::publish() const noexcept {
-  if (!is_heap()) return;
+  if (bits_ < heap_array_tag) return;
   auto* p = storage();
   if (p->shared) return;
   if (p->mode == ArrayStorage::StorageMode::array)
@@ -310,12 +310,21 @@ void Value::publish() const noexcept {
 }
 
 void Value::retain() const noexcept {
+  if (boxed_integer()) {
+    wide()->references.fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
   auto* p = storage();
   if (p->shared) std::atomic_ref(p->references).fetch_add(1, std::memory_order_relaxed);
   else ++p->references;
 }
 
 void Value::release() const noexcept {
+  if (boxed_integer()) {
+    auto* box = wide();
+    if (box->references.fetch_sub(1, std::memory_order_acq_rel) == 1) delete box;
+    return;
+  }
   auto*      p = storage();
   auto const last =
     p->shared ? std::atomic_ref(p->references).fetch_sub(1, std::memory_order_acq_rel) == 1 : --p->references == 0;
@@ -323,10 +332,10 @@ void Value::release() const noexcept {
   std::unique_ptr<ArrayStorage> retired(p);
 }
 
-auto Value::size() const noexcept -> std::size_t { return !is_heap() ? 0 : storage()->size(); }
+auto Value::size() const noexcept -> std::size_t { return bits_ < heap_array_tag ? 0 : storage()->size(); }
 
 auto Value::element_kind() const noexcept -> Kind {
-  if (!is_heap()) return Kind::empty;
+  if (bits_ < heap_array_tag) return Kind::empty;
   switch (storage()->mode) {
   case ArrayStorage::StorageMode::real:
   case ArrayStorage::StorageMode::small_real: return Kind::real;
@@ -340,18 +349,18 @@ auto Value::element_kind() const noexcept -> Kind {
 auto Value::at(std::size_t i) const noexcept -> Value { return i < size() ? storage()->at(i) : Value{}; }
 
 auto Value::points() const noexcept -> std::u32string_view {
-  if (!is_heap() || storage()->mode != ArrayStorage::StorageMode::character) return {};
+  if (bits_ < heap_array_tag || storage()->mode != ArrayStorage::StorageMode::character) return {};
   auto const& v = storage()->points;
   return {v.data(), v.size()};
 }
 
 auto Value::name_hint() const noexcept -> std::uint32_t {
-  return is_heap() ? storage()->hint.load(std::memory_order_relaxed)
+  return bits_ >= heap_array_tag ? storage()->hint.load(std::memory_order_relaxed)
                                        : std::numeric_limits<std::uint32_t>::max();
 }
 
 void Value::remember_name(std::uint32_t id) const noexcept {
-  if (is_heap()) storage()->hint.store(id, std::memory_order_relaxed);
+  if (bits_ >= heap_array_tag) storage()->hint.store(id, std::memory_order_relaxed);
 }
 
 void Value::detach() {
