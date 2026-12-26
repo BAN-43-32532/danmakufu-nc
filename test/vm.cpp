@@ -615,6 +615,73 @@ void errors(TypeRegistry& types) {
   }
 }
 
+void nested_events(TypeRegistry& types, Jit mode) {
+  Runtime runtime;
+  runtime.options.mode = mode;
+  CompiledScript::Installation install(runtime);
+  auto enter = [](VirtualMachine* vm, int, ScriptValue const*) -> ScriptValue {
+    vm->notify();
+    return ScriptValue(vm->get_engine()->get_real_type(), 7.);
+  };
+  std::array bindings{NativeFunction{"Fail", fail, 1}, NativeFunction{"Capture", capture, 1},
+                      NativeFunction{"Enter", enter, 0}};
+  // A notification can interrupt run() before the first external call().
+  // The nested yield must still visit the waiting task in normal order.
+  CompiledScript startup;
+  check(startup.compile(types, R"(
+    let log = 0;
+    task Child() { yield; log = log * 10 + 2; }
+    function Start() { Child(); let n = Enter(); Capture(log * 10 + n); }
+    @Event { log = 1; yield; log = log * 10 + 3; }
+    Start();
+  )", bindings));
+  {
+    ScriptValue result;
+    VirtualMachine vm(&startup);
+    vm.data = &result;
+    vm.run();
+    check(!vm.get_error() && result.as_int() == 1237 && vm.get_thread_count() == 1);
+  }
+
+  // A void Woo broadcast retains its queue position after committing the
+  // sender's arguments. A result-bearing notification must resume the sender.
+  std::array notify{NativeFunction{"NotifyEventAll", enter, 0}, NativeFunction{"Capture", capture, 1}};
+  for (auto profile: {DialectProfile::ph3_woo_default(), DialectProfile::zlabel_default()}) {
+    CompiledScript queue;
+    check(queue.compile(types, R"(
+      let log = 0;
+      task First() { NotifyEventAll(); log = log * 10 + 1; yield; }
+      task Second() { log = 2; yield; log = log * 10 + 3; yield; }
+      @Event { Second(); }
+      @Start { First(); Capture(log); }
+    )", notify, {}, profile));
+    ScriptValue result;
+    VirtualMachine vm(&queue);
+    vm.data = &result;
+    vm.run();
+    vm.call("Start");
+    check(!vm.get_error() && result.as_int() == (profile.active == Dialect::ph3_woo ? 23 : 213));
+  }
+
+  CompiledScript code;
+  check(code.compile(types, R"(
+    let depth = 0; let stop = 0;
+    function Nested() { let saved = [[1,2],[3,4]]; Enter(); Capture(saved); }
+    @Raise { Nested(); Capture(2); }
+    @Terminate { stop = 1; Nested(); Capture(3); }
+    @Event { depth += 1; if(depth < 3) { Nested(); } else { Fail(stop); } Capture(4); }
+  )", bindings));
+  for (auto stop: {false, true}) {
+    ScriptValue result;
+    VirtualMachine vm(&code);
+    vm.data = &result;
+    vm.run();
+    vm.call(stop ? "Terminate" : "Raise");
+    check(vm.get_error() && vm.get_error_message() == (stop ? L"terminate" : L"raise"));
+    check(!result.has_data() && vm.get_thread_count() == 1);
+  }
+}
+
 void utf16_include_owner() {
   auto const woo = DialectProfile::ph3_woo_default();
   auto strict = woo;
@@ -969,6 +1036,8 @@ int main(int argc, char** argv) {
   conversions(types);
   lexical(types);
   errors(types);
+  nested_events(types, Jit::off);
+  nested_events(types, Jit::sync);
   auto const path =
     fs::current_path() / std::format("vm-cache-{}", std::chrono::steady_clock::now().time_since_epoch().count());
   check(fs::create_directory(path));

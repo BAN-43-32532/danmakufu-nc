@@ -1764,6 +1764,93 @@ void failed_start() {
   check(vm.get_error() && entries == 0);
 }
 
+void nested_events() {
+  namespace game = engine::stg::game;
+  namespace fs = std::filesystem;
+  auto const path = fs::current_path() / std::format("event-{}.dnh", std::chrono::steady_clock::now().time_since_epoch().count());
+  {
+    std::ofstream file{path, std::ios::binary};
+    file << R"dnh(
+      let completed = false;
+      let posted = false;
+      let frames = 0;
+      @Initialize { Go(); }
+      task Spawn() { yield; posted = true; }
+      task Go() {
+        yield;
+        let got = NotifyEvent(GetOwnScriptID(), 101, 1);
+        assert(got == "ok", "task result");
+        let data = NotifyEvent(GetOwnScriptID(), 104, 7);
+        assert(data[0][0] == 9007199254740993 && data[1][0] == 7, "nested array");
+        assert(NotifyEvent(GetOwnScriptID(), 107, 0) == "queued", "shifted sender");
+        completed = true;
+        yield;
+        assert(frames > 0, "task continuation");
+      }
+      func<string> Nested(int n) { return NotifyEvent(GetOwnScriptID(), 102, n); }
+      @Event {
+        alternative (GetEventType())
+        case (101) { SetScriptResult(Nested(GetEventArgument(0))); }
+        case (102) { SetScriptResult("ok"); }
+        case (103) { SetScriptResult(9007199254740993); }
+        case (104) {
+          let outer = GetEventArgument(0);
+          let inner = NotifyEvent(GetOwnScriptID(), 105, 0);
+          assert(GetEventType() == 104, "event restore");
+          assert(GetEventArgument(0) == 0, "last event arguments");
+          SetScriptResult([[inner],[outer]]);
+        }
+        case (105) { SetScriptResult(NotifyEvent(GetOwnScriptID(), 103, 0)); }
+        case (106) { SetScriptResult(1.25); }
+        case (107) { Spawn(); SetScriptResult("queued"); }
+      }
+      @MainLoop {
+        frames += 1;
+        assert(NotifyEvent(GetOwnScriptID(), 101, 1) == "ok", "main string");
+        let data = NotifyEvent(GetOwnScriptID(), 104, frames);
+        assert(data[0][0] == 9007199254740993 && data[1][0] == frames, "main nested");
+        assert(NotifyEvent(GetOwnScriptID(), 106, 0) == 1.25, "real");
+        yield;
+        assert(completed && posted, "caller lost");
+        SetScriptResult(frames);
+      }
+    )dnh";
+    check(bool(file));
+  }
+  for (auto mode: {Jit::off, Jit::sync, Jit::async}) {
+    engine::jobs::JobSystem jobs;
+    Runtime runtime;
+    runtime.options.mode = mode;
+    if (mode == Jit::async) {
+      check(jobs.start().has_value());
+      runtime.options.jobs = &jobs;
+    }
+    fixture::script_engine::Installation install(runtime);
+    game::Services device;
+    device.client.files = &fixture::files;
+    device.client.hooks = fixture::script_hooks();
+    device.client.dialect = DialectProfile::zlabel_default();
+    game::SessionScope scope(device);
+    game::ScriptManager manager;
+    std::shared_ptr<game::ManagedScript> script = std::make_unique<game::ManagedScript>(device.client);
+    script->set_script_manager(&manager);
+    auto id = manager.load_script_file(path.wstring(), script);
+    if (id < 0) std::fwprintf(stderr, L"%ls\n", manager.load_error().c_str());
+    check(id >= 0);
+    manager.start_loaded_script(id);
+    check(!manager.is_error());
+    for (int frame = 1; frame <= 32; ++frame) {
+      if (frame == 8 && mode == Jit::async) jobs.stop();
+      if (!script->run_script("MainLoop")) {
+        std::fwprintf(stderr, L"%ls\n", script->error_message_text().c_str());
+        check(false);
+      }
+      check(script->get_result_value().as_int() == frame);
+    }
+  }
+  check(fs::remove(path));
+}
+
 void reentrant() {
   fixture::script_type_manager types;
   fixture::function            reenter{"Reenter", [](fixture::script_machine* vm, int, fixture::value const*) {
@@ -1772,10 +1859,10 @@ void reentrant() {
   }, 0};
   fixture::script_engine       code(
     &types,
-    "let log=0; task First(){Reenter(); log=log*10+1;yield;}"
+    "let log=0; task First(){Reenter(); assert(log==2,\"wrong caller\"); log=log*10+1;yield;}"
     "task Second(){log=log*10+2;yield;log=log*10+3;yield;}"
     "@Inner {Second();} @Initialize {First();}"
-    "@Verify {assert(log==23,\"resumed stale task\");}",
+    "@Verify {assert(log==213,\"resumed stale task\");}",
     1,
     &reenter
   );
@@ -2352,6 +2439,7 @@ int main(int argc, char** argv) {
   syntax();
   failed_start();
   reentrant();
+  nested_events();
   native_bindings();
   guarded_paths();
   scheduler();

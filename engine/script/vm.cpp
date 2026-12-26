@@ -1868,6 +1868,17 @@ VirtualMachine::environment* VirtualMachine::new_environment(environment* parent
   return result;
 }
 
+void VirtualMachine::release_frame(environment* frame) {
+  while (--frame->ref_count == 0) {
+    auto* parent = frame->parent;
+    bool const borrowed = frame->sub->borrowed;
+    arena.recycle(frame);
+    // Synchronous, nonescaping frames did not retain their parent.
+    if (borrowed || !parent) break;
+    frame = parent;
+  }
+}
+
 void VirtualMachine::run() {
   if (first_using_environment) return;
   PhaseScope timer(engine->hooks_.observer(), VmPhase::bytecode);
@@ -1915,22 +1926,47 @@ void VirtualMachine::call(std::string_view event_name, CompiledScript::block* ev
   ::engine::diag::invariant(!error && !stopped);
   if (!first_using_environment) run();
   if (error || b_terminate) return;
-  {
-    auto const thread_index = current_thread_index;
-    current_thread_index    = 0;
+  auto* parent = threads[0];
+  // Woo broadcasts finish a suspended statement block before visiting the
+  // next listener. Never advance a function or a pending expression here.
+  bool const broadcast = [&] {
+    if (event != listener_ || call_frames_.empty() || parent->sub->kind != CompiledScript::bk_normal ||
+        parent->ip >= parent->sub->body.size() || engine->dialect_profile().active != Dialect::ph3_woo)
+      return false;
+    auto const* caller = threads[current_thread_index];
+    if (!caller->ip || caller->ip > caller->sub->body.size()) return false;
+    auto const& op = caller->sub->body[caller->ip - 1];
+    return op.command == CompiledScript::pc_call && engine->targets[op.operand]->name == "NotifyEventAll";
+  }();
+  auto* entry = new_environment(parent, event);
+  if (!engine->hooks_.observer().ordered()) entry->reserve_locals(event->local_slots);
+  call_frames_.push_back({.entry = entry, .caller = current_thread_index});
+  if (!event->borrowed) ++parent->ref_count;
+  current_thread_index = 0;
+  threads[0] = entry;
 
-    if (!event->borrowed) ++threads[0]->ref_count;
-    threads[0] = new_environment(threads[0], event);
-    if (!engine->hooks_.observer().ordered()) threads[0]->reserve_locals(event->local_slots);
-
-    finished         = false;
-    environment* epp = threads[0]->parent->parent;
-    call_start_parent_environment_list.push_back(epp);
-    while (!finished && !b_terminate) { advance(timer.enabled); }
-    call_start_parent_environment_list.pop_back();
-    finished             = false;
-    current_thread_index = thread_index;
+  finished = false;
+  while (!finished && !b_terminate) { advance(timer.enabled); }
+  // The event is over. Keep the task cursor tracked while servicing a Woo
+  // broadcast or reporting the suspended frame's final PC to the order trace.
+  call_frames_.back().entry = nullptr;
+  if (!error && !b_terminate && !stopped &&
+      (broadcast || (engine->hooks_.observer().ordered() && parent->ip >= parent->sub->body.size()))) {
+    finished = false;
+    advance(timer.enabled, parent);
   }
+  if (error || b_terminate) {
+    // Unwind only this invocation. The interrupted callback still owns its
+    // argument slots; a suspended child may also retain a captured frame.
+    while (threads[0] != parent) {
+      auto* frame = threads[0];
+      threads[0] = frame->parent;
+      release_frame(frame);
+    }
+  }
+  if (!stopped) current_thread_index = call_frames_.back().caller;
+  call_frames_.pop_back();
+  finished = error || b_terminate || stopped;
 }
 
 bool VirtualMachine::has_event(std::string_view event_name) {
@@ -1956,7 +1992,7 @@ int VirtualMachine::get_current_line() {
   return c->line;
 }
 
-void VirtualMachine::advance(bool profiling) {
+void VirtualMachine::advance(bool profiling, environment* suspended_scope) {
   ::engine::diag::invariant(first_using_environment);
   auto const& globals     = first_using_environment->variables;
   auto        native_view = engine->native.snapshot();
@@ -1985,44 +2021,38 @@ void VirtualMachine::advance(bool profiling) {
         entering_function = false;
       }
       if (current->ip >= body.size()) {
+        if (current == suspended_scope) {
+          // The interrupted callback owns this frame and will pop its arguments.
+          finished = true;
+          break;
+        }
         environment* removing = current;
         current               = current->parent;
 
-        bool const b_finish =
-          !current
-          || (call_start_parent_environment_list.size() > 1 && current == call_start_parent_environment_list.back());
-
-        if (b_finish) {
+        if (!current) {
           finished = true;
         } else {
           threads[current_thread_index] = current;
-
-          if constexpr (observe)
-            if (removing->sub->kind == CompiledScript::bk_microthread && removing->sub->fast) --elided;
-          if (removing->has_result) {
-            ::engine::diag::invariant(current != nullptr && removing->variables.length > 0);
-            current->stack.push_back(removing->variables.at[0]);
-          } else if (removing->sub->kind == CompiledScript::bk_microthread && !removing->sub->fast) {
-            threads.erase(current_thread_index);
-            yield();
-          }
-
-          ::engine::diag::invariant(removing->stack.length == 0);
-
-          if (removing->sub->borrowed && removing->ref_count == 1) {
-            arena.recycle(removing);
-          } else
-            for (;;) {
-              --(removing->ref_count);
-              if (removing->ref_count > 0) break;
-              environment* next     = removing->parent;
-              // A nonescaping synchronous call borrows its caller. Captured
-              // parents retain their original lifetime across task suspension.
-              bool const   borrowed = removing->sub->borrowed;
-              arena.recycle(removing);
-              if (borrowed) break;
-              removing = next;
+          bool const returning = !call_frames_.empty() && removing == call_frames_.back().entry;
+          if (!returning) {
+            if constexpr (observe)
+              if (removing->sub->kind == CompiledScript::bk_microthread && removing->sub->fast) --elided;
+            if (removing->has_result) {
+              ::engine::diag::invariant(removing->variables.length > 0);
+              current->stack.push_back(removing->variables.at[0]);
+            } else if (removing->sub->kind == CompiledScript::bk_microthread && !removing->sub->fast) {
+              // Keep saved positions attached to the same task across gap-buffer edits.
+              for (auto& call: call_frames_) {
+                if (call.caller == current_thread_index) call.caller = 0;
+                else if (call.caller > current_thread_index) --call.caller;
+              }
+              threads.erase(current_thread_index);
+              yield();
             }
+          }
+          ::engine::diag::invariant(removing->stack.length == 0);
+          release_frame(removing);
+          if (returning) finished = true;
         }
       } else {
         auto suspend_counter = [&](unsigned index) {
@@ -2578,6 +2608,7 @@ slow:
                   if (target->return_kind == K::boolean) ret.set(&bool_descriptor, result != 0.);
                 }
               }
+              auto const previous_slot = current_thread_index;
               if (!direct) {
                 if (target->literal) ret.set(&real_descriptor, static_cast<double>(target->number));
                 else ret = target->func(this, static_cast<int>(call_args), argv);
@@ -2585,6 +2616,9 @@ slow:
               if (timed) [[unlikely]] {
                 if (profile->end_binding) (*profile->end_binding)(&target->name, previous);
               }
+              if (error || b_terminate) goto switch_frame;
+              if (target->external_binding && !direct && !stopped && threads[current_thread_index] != current)
+                goto switch_frame;
               if (stopped) {
                 ip = --current->ip;
               } else {
@@ -2600,11 +2634,14 @@ slow:
                   current_stack->length -= call_args - unsigned(push);
                 } else if (push) current_stack->push_back(std::move(ret));
               }
-              // A callback can replace threads[0] without setting stopped/finished.
-              if (target->external_binding && !direct &&
-                (stopped || b_terminate || current_thread_index >= threads.size() ||
-                 threads[current_thread_index] != current || current->ip != ip))
+              if (stopped || (target->external_binding && !direct && current->ip != ip)) goto switch_frame;
+              // A Woo broadcast can enqueue tasks ahead of its sender. The
+              // sender's stack is committed above; resume the old queue slot.
+              if (previous_slot < current_thread_index && c->command == pc_call &&
+                  engine->dialect_profile().active == Dialect::ph3_woo && target->name == "NotifyEventAll") {
+                current_thread_index = previous_slot;
                 goto switch_frame;
+              }
             } else {
               if constexpr (!observe) {
                 if (target->scalar_task && c->command == pc_call && call_args == 1) {
@@ -2625,9 +2662,11 @@ slow:
               if (!target->borrowed) ++current->ref_count;
               auto* e = new_environment(current, target);
               if constexpr (!observe) e->reserve_locals(target->local_slots);
-              if (target->kind == CompiledScript::bk_microthread && !target->fast)
+              if (target->kind == CompiledScript::bk_microthread && !target->fast) {
                 threads.insert(++current_thread_index, e);
-              else {
+                for (auto& call: call_frames_)
+                  if (call.caller >= current_thread_index) ++call.caller;
+              } else {
                 if constexpr (observe)
                   if (target->kind == CompiledScript::bk_microthread) ++elided;
                 e->has_result                 = c->command == pc_call_and_push_result;
