@@ -242,6 +242,13 @@ void geometry_boundaries() {
 void transformed_text() {
   engine::runtime::GraphicsHost graphics{{}};
   graphics.present.filter = engine::graphics::present_filter::sharp_bilinear;
+  auto const position = engine::math::Vec3{12.75f, -8.25f, .3f};
+  graphics.present.subpixel = false;
+  check(graphics.display_position(position) == position);
+  graphics.scale = 2.f;
+  check(graphics.display_position(position) == engine::math::Vec3{12, -8, .3f});
+  graphics.present.subpixel = true;
+  check(graphics.display_position(position) == position);
   engine::runtime::TextBatch batch;
   batch.sprites.push_back({
     .destination = {0, 0, 9.5, 11.5},

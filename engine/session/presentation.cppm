@@ -86,6 +86,7 @@ using Options = std::map<std::string, std::string>;
       || key == "mute"
       || key == "vsync"
       || key == "subpixel"
+      || key == "separate_text"
       || key == "cas"
       || key == "fxaa"
       || key == "pause_on_blur"
@@ -275,6 +276,7 @@ inline void reset_hdr(Options& options) {
     {         "sprite_filter",        "bicubic"},
     {                "filter", "sharp_bilinear"},
     {              "subpixel",              "1"},
+    {         "separate_text",              "1"},
     {                  "mute",              "0"},
     {                 "vsync",              "1"},
     {              "skip_key",              "1"},
@@ -367,6 +369,7 @@ struct LaunchMode {
   else if (filter == "easu") cfg.filter = graphics::present_filter::easu;
   else if (filter == "compat_bilinear") cfg.filter = graphics::present_filter::compat_bilinear;
   else if (filter == "bicubic_lanczos") cfg.filter = graphics::present_filter::bicubic_lanczos;
+  cfg.separate_text = option_flag(options, "separate_text", true);
   cfg.subpixel   = option_flag(options, "subpixel", true);
   cfg.enable_cas = option_flag(options, "cas", false);
   if (option_flag(options, "fxaa", false)) cfg.aa = graphics::present_aa::fxaa;
@@ -392,15 +395,15 @@ struct Quality {
   std::string_view   sprite, filter;
   // A disabled effect is reset to its default strength on application.
   std::optional<int> fxaa, cas;
-  bool               subpixel{true};
+  bool               subpixel{true}, separate_text{true};
 };
 
 inline constexpr auto presets = std::to_array<Quality>({
   {"bicubic",  "sharp_bilinear", {}, {}},
   {  "sharp",  "sharp_bilinear", {}, 45},
   {"bicubic",  "sharp_bilinear", {}, 35},
-  {  "point", "integer_nearest", {}, {}, false},
-  { "linear", "compat_bilinear", {}, {}, false}
+  {  "point", "integer_nearest", {}, {}, false, false},
+  { "linear", "compat_bilinear", {}, {}, false, false}
 });
 static_assert(std::size(presets) == std::to_underlying(VisualPreset::custom));
 }  // namespace detail
@@ -414,6 +417,7 @@ static_assert(std::size(presets) == std::to_underlying(VisualPreset::custom));
       sprite == q.sprite
       && filter == q.filter
       && option_flag(options, "subpixel", true) == q.subpixel
+      && option_flag(options, "separate_text", true) == q.separate_text
       && option_value(options, "fxaa") == (q.fxaa ? "1" : "0")
       && option_value(options, "cas") == (q.cas ? "1" : "0")
       && (!q.fxaa || parse_percent(option_value(options, "fxaa_strength")) == q.fxaa)
@@ -429,6 +433,7 @@ inline auto apply_visual_preset(Options& options, VisualPreset preset) -> void {
   auto const& q            = detail::presets[std::to_underlying(preset)];
   options["sprite_filter"] = q.sprite;
   options["filter"]        = q.filter;
+  options["separate_text"] = q.separate_text ? "1" : "0";
   options["subpixel"]      = q.subpixel ? "1" : "0";
   options["fxaa"]          = q.fxaa ? "1" : "0";
   options["fxaa_strength"] = std::to_string(q.fxaa.value_or(100));

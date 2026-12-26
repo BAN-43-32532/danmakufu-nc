@@ -402,7 +402,7 @@ struct ItemDraw {
   float      z;
   Color      color;
   int        age, blend;
-  bool       subpixel{};
+  bool       subpixel{}, snap{};
   void       render(ItemDataEntry const&, TextureSize, math::Mat4 const&, QuadBatchBuilder&) const;
 };
 }  // namespace engine::stg

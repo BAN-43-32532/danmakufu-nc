@@ -272,6 +272,8 @@ auto View::graphics() -> Action {
   choice("filter", labels::filters, filters);
   flag(labels::subpixel, "subpixel");
   subpixel_rect = rect();
+  flag(labels::separate_text, "separate_text");
+  separate_text_rect = rect();
   effect(labels::fxaa, "fxaa", "fxaa_strength");
   effect(labels::graphics[7], "cas", "cas_sharpness");
   end_group();

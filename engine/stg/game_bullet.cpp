@@ -30,7 +30,7 @@ void StgShotManager::render_frame(int target_priority) {
   auto*              camera     = &graphics->plane();
   auto*              session    = graphics->services.graphics;
   bool const         subpixel   = session && session->subpixel_rendering();
-  bool const         snap       = session && session->snap_shot_centers();
+  bool const         snap       = session && session->snap_centers();
   engine::math::Mat4 mat_camera = camera->matrix(subpixel);
   auto&              world      = *stage_controller_->get_main_object_manager();
   for (std::size_t i = 0; i < list_obj_.size(); ++i) {
@@ -674,14 +674,16 @@ void StgItemManager::render_frame(int target_priority) {
   b_enable_fog = graphics->is_fog_enable();
   if (b_enable_fog) graphics->set_fog_enable(false);
   auto*              camera     = &graphics->plane();
-  bool const         subpixel = graphics->services.graphics && graphics->services.graphics->subpixel_rendering();
+  auto*              session    = graphics->services.graphics;
+  bool const         subpixel   = session && session->subpixel_rendering();
+  bool const         snap       = session && session->snap_centers();
   engine::math::Mat4 mat_camera = camera->matrix(subpixel);
   auto&              objects    = object_table();
   for (auto [id, ticket]: list_obj_) {
     if (!objects.current_item(id, ticket)) continue;
     auto row      = objects.row_index(id);
     int  priority = number<int>(objects.items_.priority[row] * (objects.get_render_bucket_capacity() - 1) + .5);
-    if (priority == target_priority) draw_item(id, mat_camera, subpixel);
+    if (priority == target_priority) draw_item(id, mat_camera, subpixel, snap);
   }
   int count_blend_type = StgItemDataList::RENDER_TYPE_COUNT;
   auto blend_setting = std::to_array<int>({
@@ -905,16 +907,17 @@ void StgItemManager::stage_notify_event_to_item_script(std::span<value const> ar
   }
 }
 
-void StgItemManager::draw_item(int id, engine::math::Mat4 mat, bool subpixel) {
+void StgItemManager::draw_item(int id, engine::math::Mat4 mat, bool subpixel, bool snap) {
   auto& objects = object_table();
   auto& items   = objects.items_;
   auto  row     = objects.row_index(id);
   if (items.flags[row].user) {
-    draw_user(id, mat, subpixel);
+    draw_user(id, mat, subpixel, snap);
     return;
   }
   auto*                 m = objects.movement_at(id);
   engine::stg::Position pos{m->get_position_x(), m->get_position_y()};
+  if (snap) pos = {std::trunc(pos.x), std::trunc(pos.y)};
   if (items.type[row] != ITEM_SCORE) {
     auto   icon     = engine::stg::item_icon(items.type[row], pos);
     auto*  renderer = get_item_renderer();
@@ -942,7 +945,7 @@ void StgItemManager::draw_item(int id, engine::math::Mat4 mat, bool subpixel) {
   engine::stg::digits(items.score[row], pos, emit);
 }
 
-void StgItemManager::draw_user(int id, engine::math::Mat4 mat, bool subpixel) {
+void StgItemManager::draw_user(int id, engine::math::Mat4 mat, bool subpixel, bool snap) {
   auto& items = object_table().items_;
   auto  r     = object_table().row_index(id);
   if (!items.flags[r].visible) return;
@@ -961,7 +964,8 @@ void StgItemManager::draw_user(int id, engine::math::Mat4 mat, bool subpixel) {
     .color = items.color[r],
     .age = items.age[r],
     .blend = items.blend[r],
-    .subpixel = subpixel
+    .subpixel = subpixel,
+    .snap = snap
   }
     .render(def->entry(), {float(texture->get_width()), float(texture->get_height())}, mat, renderer->batch);
 }

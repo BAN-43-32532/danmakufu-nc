@@ -75,7 +75,8 @@ void ItemDraw::render(
   auto rotation    = above ? math::identity() : sprite_rotation(angle, angle.z);
   float center = subpixel ? static_cast<float>(src.bottom - src.top) * .5f
                           : static_cast<float>((src.bottom - src.top) / 2);
-  auto translation = math::translation(float(position.x), above ? center : float(position.y), z);
+  auto coordinate = [this](double v) { return static_cast<float>(snap ? std::trunc(v) : v); };
+  auto translation = math::translation(coordinate(position.x), above ? center : coordinate(position.y), z);
   auto matrix      = math::mul(math::mul(math::mul(scaling, rotation), translation), camera);
   auto const tint = modulate(color, entry.alpha / 255., blend != 2);
   if (subpixel) batch.quad(src, centered_f(src), size, tint, matrix, true);

@@ -645,6 +645,15 @@ void pickups() {
   }
     .render(def, {16, 16}, engine::math::identity(), batch);
   auto const& v = batch.vertices.front();
+  for (bool snap: {false, true}) {
+    QuadBatchBuilder output;
+    ItemDraw draw{.position = {20.75, 17.25}, .angle = {}, .scale = {1, 1, 1}, .z = 0,
+                  .color = 0xffffffffu, .age = 0, .blend = 1, .snap = snap};
+    draw.render(def, {16, 16}, engine::math::identity(), output);
+    auto const& corner = output.vertices.front().position;
+    check(corner.x == (snap ? 14.5f : 15.25f) && corner.y == (snap ? 11.5f : 11.75f));
+    check(draw.position.x == 20.75 && draw.position.y == 17.25);
+  }
   check(v.position.x == 16.5f && v.position.y == -.5f && v.texcoord.x == .25f && v.diffuse_color == 0x80ffffffu);
 }
 

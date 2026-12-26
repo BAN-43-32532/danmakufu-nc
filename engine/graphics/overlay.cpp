@@ -49,6 +49,7 @@ void startup(log::FileLog& file, std::string_view version, Startup const& s, pre
         "sprite_filter",
         "filter",
         "subpixel",
+        "separate_text",
         "cas",
         "cas_sharpness",
         "fxaa",

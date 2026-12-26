@@ -323,6 +323,10 @@ auto RenderSession::release_scratch() noexcept -> void {
   for (auto const& entry: scratch_)
     if (!with_renderer([&](auto& gpu) { return gpu.destroy_render_target(entry.target); })) failed = true;
   scratch_.clear();
+  if (text_layer_.generation) {
+    release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(text_layer_); }));
+    text_layer_ = {};
+  }
 }
 
 auto RenderSession::scratch_for(gfx::RenderTargetHandle target) -> gfx::RenderTargetHandle {
@@ -393,8 +397,87 @@ auto RenderSession::prepare_frame() -> void {
   snapshot_feedback(frame);
 }
 
+// Scale the scene once, then continue the ordered 2D draw stream at output resolution.
+// Never move glyphs past a depth dependency, canvas readback or offscreen pass.
+void RenderSession::compose_text() {
+  auto const factor = text_scale();
+  if (factor <= 1 || frame.presents.size() != 1 || frame.presents.front().source != canvas) return;
+  auto first = frame.passes.size();
+  std::size_t offset{};
+  for (auto i = frame.passes.size(); i > 0; --i) {
+    auto const& pass = frame.passes[i - 1];
+    if (pass.target != canvas || pass.copy_source.generation || pass.backdrop.generation
+        || !pass.meshes.empty() || !pass.sprites.empty()) break;
+    bool barrier{};
+    for (auto j = pass.draws.size(); j > 0; --j) {
+      auto const& draw = pass.draws[j - 1];
+      if (draw.depth_test || draw.depth_write || draw.projected || draw.shader.shader.generation) {
+        barrier = true;
+        break;
+      }
+      if (draw.glyph) {
+        first = i - 1;
+        offset = j - 1;
+      }
+    }
+    if (barrier || pass.clear.enabled || pass.clear_depth.enabled) break;
+  }
+  if (first == frame.passes.size()) return;
+  if (!text_layer_.generation) {
+    text_layer_ = checked(with_renderer([&](auto& gpu) {
+      return gpu.create_render_target({device.width, device.height, false, 1, canvas_format_});
+    }));
+    if (!text_layer_.generation) return;
+  }
+  auto const x = (float(device.width) - float(width) * factor) * .5f;
+  auto const y = (float(device.height) - float(height) * factor) * .5f;
+  auto map_rect = [&](gfx::Region r) -> gfx::Region {
+    if (!(r.right > r.left && r.bottom > r.top)) r = {0, 0, width, height};
+    auto pixel = [&](int v, float origin) {
+      if (present.filter == gfx::present_filter::integer_nearest) origin = std::floor(origin);
+      return static_cast<int>(std::lround(origin + float(v) * factor));
+    };
+    return {pixel(r.left, x), pixel(r.top, y), pixel(r.right, x), pixel(r.bottom, y)};
+  };
+  gfx::RenderFrame tail;
+  tail.timings = frame.timings;
+  for (auto i = first; i < frame.passes.size(); ++i) {
+    auto& src = frame.passes[i];
+    auto& dst = tail.passes.emplace_back();
+    dst.target = text_layer_;
+    dst.clear.enabled = dst.clear_depth.enabled = false;
+    dst.viewport = map_rect(src.viewport);
+    dst.logical_width = src.logical_width > 0 ? src.logical_width : float(width);
+    dst.logical_height = src.logical_height > 0 ? src.logical_height : float(height);
+    dst.emissive_gain = src.emissive_gain;
+    dst.ui_nits = src.ui_nits;
+    auto const begin = src.draws.begin() + static_cast<std::ptrdiff_t>(i == first ? offset : 0);
+    dst.draws.assign(std::make_move_iterator(begin), std::make_move_iterator(src.draws.end()));
+    src.draws.erase(begin, src.draws.end());
+    for (auto& draw: dst.draws)
+      if (draw.scissor != gfx::Region{}) draw.scissor = map_rect(draw.scissor);
+  }
+  frame.passes.resize(first + 1);
+  auto& scene_pass = frame.presents.front();
+  auto final = scene_pass;
+  final.source = text_layer_;
+  final.config.filter = gfx::present_filter::integer_nearest;
+  final.config.enable_cas = false;
+  final.config.aa = gfx::present_aa::none;
+  tail.presents.push_back(final);
+  scene_pass.destination = text_layer_;
+  // Keep the intermediate in canvas space. Apply HDR encoding only once, after text.
+  scene_pass.config.output_override = gfx::hdr_output::sdr;
+  scene_pass.config.calibration_step = 0;
+  if (!with_renderer([&](auto& gpu) { return gpu.submit(frame); })) failed = true;
+  passes += frame.passes.size();
+  recycle(frame);
+  frame = std::move(tail);
+}
+
 auto RenderSession::flush() -> void {
   prepare_frame();
+  compose_text();
   if (!frame.passes.empty() || !frame.presents.empty()) {
     if (hooks_.submitted) (*hooks_.submitted)(frame.passes.size());
     if (!with_renderer([&](auto& gpu) { return gpu.submit(frame); })) {
@@ -681,7 +764,8 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
   draw.projected = format != 0;
   // Legacy samplers wrap scrolling UVs. Glyph atlas pages always clamp.
   draw.sampler   = format     ? gfx::sampler_mode::anisotropic_wrap
-                 : draw.glyph ? gfx::sampler_mode::linear_clamp
+                 : draw.glyph ? (!present.separate_text && gfx::uses_logical_canvas(present.filter)
+                                  ? gfx::sampler_mode::point_clamp : gfx::sampler_mode::linear_clamp)
                               : gfx::resolve_sprite_sampler(sprite_filter, linear);
   if (draw.projected) {
     draw.fog =

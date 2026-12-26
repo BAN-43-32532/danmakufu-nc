@@ -183,6 +183,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
       auto key   = arg.substr(2, split - 2);
       auto val   = arg.substr(split + 1);
       if (key == "pause-on-blur") key = "pause_on_blur";
+      if (key == "separate-text") key = "separate_text";
       if (key == "skip-key") key = "skip_key";
       if (key == "game-mode") key = "game_mode";
       if (key == "disable-ime") key = "disable_ime";

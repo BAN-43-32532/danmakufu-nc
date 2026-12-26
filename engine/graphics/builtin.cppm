@@ -158,7 +158,15 @@ float4 sample_atlas(float2 uv,float4 bounds,uint mode) {
  float4 color=0;
  if(control.y==0)color=atlas.Sample(point_clamp,uv);
  else if(control.y==1 && (mode>=2 || control.z!=0))color=atlas.Sample(linear_clamp,uv);
- else if(control.y==3)color=atlas.Sample(point_wrap,uv);
+ else if(control.y==3){
+   // A fragment exactly on a texel boundary can interpolate a few ULPs below it.
+   // Resolve ties toward the positive texel before the hardware nearest lookup.
+   uint w,h;
+   atlas.GetDimensions(w,h);
+   float2 size=float2(w,h);
+   float2 texel=floor((frac(uv)+2.3841858e-7)*size);
+   color=atlas.SampleLevel(point_wrap,(texel+0.5)/size,0);
+ }
  else if(control.y==2)color=atlas.Sample(anisotropic_wrap,uv);
  else {
    uint w,h;

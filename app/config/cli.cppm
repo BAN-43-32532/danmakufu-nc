@@ -80,7 +80,7 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens,
          "hdr_ui_nits"}
       );
     if (token == "--get-graphics")
-      return print({"sprite_filter", "filter", "subpixel", "cas", "cas_sharpness", "fxaa", "fxaa_strength"});
+      return print({"sprite_filter", "filter", "subpixel", "separate_text", "cas", "cas_sharpness", "fxaa", "fxaa_strength"});
     if (token == "--get-backend") return print({"backend"});
   }
   bool window_changed{};
@@ -96,6 +96,7 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens,
     std::string key(std::from_range, arg.substr(2, pos - 2)), setting(std::from_range, arg.substr(pos + 1));
     if (key.starts_with("hdr-") || key == "sprite-filter") std::ranges::replace(key, '-', '_');
     if (key == "game-mode") key = "game_mode";
+    if (key == "separate-text") key = "separate_text";
     if (key == "skip-key") key = "skip_key";
     if (key == "window-size") key = "window_size";
     if (key == "ui-theme") key = "ui_theme";

@@ -3560,8 +3560,8 @@ class StgItemManager {
   std::vector<Registration>    list_obj_;
   StgStageScriptObjectManager* objects_{};
   void                         collect_pickup(int id);
-  void                         draw_item(int id, engine::math::Mat4 mat, bool subpixel);
-  void                         draw_user(int id, engine::math::Mat4 mat, bool subpixel);
+  void                         draw_item(int id, engine::math::Mat4 mat, bool subpixel, bool snap);
+  void                         draw_user(int id, engine::math::Mat4 mat, bool subpixel, bool snap);
   void                         stage_notify_event_to_player_script(std::span<value const> args);
   void                         stage_notify_event_to_item_script(std::span<value const> args);
   engine::stg::Collection      collection_;

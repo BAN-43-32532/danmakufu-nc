@@ -351,6 +351,7 @@ struct PresentConfig {
   float                     calibration_white_nits{};
   float                     canvas_scale{1.f};
   bool                      subpixel{true};
+  bool                      separate_text{true};
 };
 
 struct PresentPass {

@@ -122,7 +122,9 @@ auto visual_presets() -> void {
     && resolve_sprite_sampler(sprite_filter::bicubic, true) == sampler_mode::bicubic_wrap
   );
   auto options = default_options();
-  check(match_visual_preset(options) == hd_smooth && options.size() == 30);
+  check(match_visual_preset(options) == hd_smooth && options.size() == 31);
+  check(options.at("separate_text") == "1" && is_flag("separate_text") && make_present_config({}).separate_text);
+  check(valid_option("separate_text", "0") && valid_option("separate_text", "1") && !valid_option("separate_text", "2"));
   check(options.at("subpixel") == "1" && is_flag("subpixel") && make_present_config({}).subpixel);
   check(valid_option("subpixel", "0") && valid_option("subpixel", "1") && !valid_option("subpixel", "bogus"));
   check(options.at("vsync") == "1" && is_flag("skip_key") && options.at("skip_key") == "1");
@@ -160,6 +162,7 @@ auto visual_presets() -> void {
   for (auto const& expected: cases) {
     apply_visual_preset(options, expected.preset);
     auto const cfg = make_present_config(options);
+    check(cfg.separate_text == cfg.subpixel);
     check(cfg.subpixel == (expected.preset != classic && expected.preset != pixel_art));
     check(match_visual_preset(options) == expected.preset && make_sprite_filter(options) == expected.sprite);
     check(
@@ -175,6 +178,9 @@ auto visual_presets() -> void {
     for (auto key: {"backend", "gpu", "vsync", "pause_on_blur", "mute", "game_mode"})
       check(options.at(key) == initial.at(key));
     auto changed             = options;
+    changed["separate_text"] = cfg.separate_text ? "0" : "1";
+    check(match_visual_preset(changed) == custom);
+    changed = options;
     changed["subpixel"] = cfg.subpixel ? "0" : "1";
     check(match_visual_preset(changed) == custom);
     changed = options;
@@ -1875,7 +1881,7 @@ auto script_target() -> void {
   session.width = 640;
   session.height = 480;
   session.resize(1280, 960);
-  check(session.subpixel_rendering() && session.scale == 2.f && !session.snap_shot_centers());
+  check(session.subpixel_rendering() && session.scale == 2.f && !session.snap_centers());
   if constexpr (std::same_as<Backend, D3d11Backend>) {
     engine::session::Camera2D flat;
     flat.reset({640, 480}, Vec2{320.25f, 240.75f});
@@ -1893,23 +1899,23 @@ auto script_target() -> void {
     check(bool(gpu.destroy_render_target(*target)));
   }
   session.present.subpixel = false;
-  check(!session.subpixel_rendering() && session.scale == 2.f && session.snap_shot_centers());
+  check(!session.subpixel_rendering() && session.scale == 2.f && session.snap_centers());
   session.resize(640, 480);
-  check(!session.subpixel_rendering() && !session.snap_shot_centers());
+  check(!session.subpixel_rendering() && !session.snap_centers());
   for (auto filter: {present_filter::compat_bilinear, present_filter::integer_nearest}) {
     session.present.filter = filter;
     session.resize(1280, 960, true);
-    check(!session.subpixel_rendering() && !session.snap_shot_centers());
+    check(!session.subpixel_rendering() && !session.snap_centers());
   }
   session.present.filter = present_filter::sharp_bilinear;
   session.resize(1280, 960, true);
-  check(session.snap_shot_centers());
+  check(session.snap_centers());
   std::shared_ptr<engine::session::GpuImage> image = std::make_unique<engine::session::GpuImage>();
   image->target = true;
   image->pixels.width = image->pixels.height = 8;
   auto tex = session.resolve(image);
   check(session.push_target(image));
-  check(!session.subpixel_rendering() && !session.snap_shot_centers());
+  check(!session.subpixel_rendering() && !session.snap_centers());
   session.present.subpixel = true;
   check(!session.subpixel_rendering());
   check(session.pop_target());
@@ -1918,6 +1924,65 @@ auto script_target() -> void {
   check(session.subpixel_rendering() && session.scale == 2.25f);
   session.width = 8;
   session.height = 8;
+  // One physical pixel per stroke at 2x. The last green quad must still cover the glyph.
+  session.present.output_override = hdr_output::sdr;
+  session.present.filter = present_filter::integer_nearest;
+  session.present.subpixel = false;
+  session.sprite_filter = sprite_filter::point;
+  session.dpi = 1.5f;
+  std::array<rgba8, 8> bars{};
+  for (unsigned i = 0; i < bars.size(); ++i)
+    bars[i] = i % 2 ? rgba8{0, 0, 0, 255} : rgba8{255, 255, 255, 255};
+  auto strokes = gpu.create_texture(8, 1, pixel_format::rgba8_unorm, std::as_bytes(std::span(bars)));
+  check(bool(strokes));
+  auto display = [&] {
+    session.frame.presents.push_back({session.canvas, session.output, session.present});
+    session.flush();
+    Readback result;
+    check(!session.failed && gpu.readback_rgba(session.output, result.width, result.height, result.pixels));
+    return result;
+  };
+  for (bool separate: {false, true}) {
+    session.present.separate_text = separate;
+    session.resize(16, 16, true);
+    check(session.scale == 1.f && session.raster_scale() == (separate ? 2.f : 1.f));
+    auto& layer = session.frame.passes.emplace_back();
+    layer.target = session.canvas;
+    layer.draws.push_back(rectangle(0, 0, 8, 8, 0xff000000));
+    auto& glyph = layer.draws.emplace_back(rectangle(0, 0, 4, 4, 0xffffffff, *strokes, blend_mode::alpha));
+    glyph.glyph = true;
+    glyph.sampler = separate ? sampler_mode::linear_clamp : sampler_mode::point_clamp;
+    layer.draws.push_back(rectangle(3, 0, 4, 4, 0xff00ff00));
+    auto pixels = display();
+    for (unsigned i = 0; i < 6; ++i) {
+      if (separate) check(pixels.at(i, 3)[0] == (i % 2 == 0 ? 255 : 0));
+      else check(pixels.at(i, 3)[0] == pixels.at(i ^ 1u, 3)[0]);
+    }
+    check(pixels.at(6, 3)[0] == 0 && pixels.at(6, 3)[1] == 255);
+  }
+  session.present.separate_text = false;
+  for (unsigned side: {16u, 18u}) {
+    session.present.filter = side == 16 ? present_filter::integer_nearest : present_filter::sharp_bilinear;
+    session.resize(side, side, true);
+    auto& layer = session.frame.passes.emplace_back();
+    layer.target = session.canvas;
+    layer.logical_width = layer.logical_height = 8;
+    auto& stripe = layer.draws.emplace_back(rectangle(0, 0, 8, 8, 0xffffffff, *strokes));
+    stripe.sampler = resolve_sprite_sampler(session.sprite_filter, true);
+    auto pixels = display();
+    for (unsigned i = 0; i < side; ++i) {
+      auto const expected = ((2 * i + 1) * 4 / side) % 2 ? 0 : 255;
+      if (pixels.at(i, 7)[0] != expected)
+        std::println(stderr, "{} size={} x={} expected={} actual={}", Backend::backend_name, side, i, expected, pixels.at(i, 7)[0]);
+      check(pixels.at(i, 7)[0] == expected);
+    }
+  }
+  std::println("{} separate text order, 2x nearest and 2.25x point edges passed", Backend::backend_name);
+  check(bool(gpu.destroy_texture(*strokes)));
+  session.dpi = 1.f;
+  session.present.output_override = hdr_output::scrgb;
+  session.present.separate_text = true;
+  session.present.subpixel = true;
   session.present.filter = present_filter::easu;
   session.resize(16, 16, true);
   check(!session.subpixel_rendering());

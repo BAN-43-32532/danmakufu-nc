@@ -86,7 +86,9 @@ struct RenderSession: engine::preload::Residency {
     gfx::pixel_format       format{};
   };
 
-  gfx::pixel_format     canvas_format_{};
+  gfx::pixel_format       canvas_format_{};
+  gfx::RenderTargetHandle text_layer_{};
+  void compose_text();
   std::vector<Snapshot> scratch_;
   unsigned long long    snapshots_{};
   auto                  scratch_for(gfx::RenderTargetHandle target) -> gfx::RenderTargetHandle;
@@ -118,7 +120,7 @@ struct RenderSession: engine::preload::Residency {
 
   [[nodiscard]] auto subpixel_rendering() const noexcept -> bool { return present.subpixel && scaled_canvas(); }
 
-  [[nodiscard]] auto snap_shot_centers() const noexcept -> bool { return !present.subpixel && scaled_canvas(); }
+  [[nodiscard]] auto snap_centers() const noexcept -> bool { return !present.subpixel && scaled_canvas(); }
 
   auto preload(std::span<std::shared_ptr<GpuImage> const> items) -> bool {
     return active() && bool(with_renderer([&](auto& gpu) { return upload(gpu, items); }));
@@ -223,7 +225,26 @@ struct RenderSession: engine::preload::Residency {
   unsigned                queued_draws{};
   unsigned long long      passes{};
 
-  auto raster_scale() const -> float { return std::max({1.f, dpi, scale}); }
+  auto text_scale() const noexcept -> float {
+    if (!gfx::uses_logical_canvas(present.filter) || !present.separate_text || width <= 0 || height <= 0)
+      return 1.f;
+    float const fit = std::min(float(device.width) / float(width), float(device.height) / float(height));
+    return std::max(1.f, present.filter == gfx::present_filter::integer_nearest ? std::floor(fit) : fit);
+  }
+
+  auto raster_scale() const -> float {
+    if (!present.separate_text && gfx::uses_logical_canvas(present.filter)) return 1.f;
+    return std::max({1.f, dpi, scale, text_scale()});
+  }
+
+  template<class Point>
+  [[nodiscard]] auto display_position(Point p) const noexcept -> Point {
+    if (snap_centers()) {
+      p.x = std::trunc(p.x);
+      p.y = std::trunc(p.y);
+    }
+    return p;
+  }
 
   float                    threshold{-1}, scale{1}, dpi{1};
   int                      width{}, height{};

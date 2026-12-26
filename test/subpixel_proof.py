@@ -124,7 +124,7 @@ def capture(root, frames, mode):
     require(not (result.returncode or roots or errors) and "Application finalized." in detail
             and f"headless frames={FRAMES.stop - 1} " in text and "state=running" in text
             and "warp backend=d3d11 " in text and " is_warp=1 " in text and " debug_error_count=0 " in text
-            and f"sprite_filter=bicubic filter=sharp_bilinear subpixel={mode} cas=0 " in detail
+            and f"sprite_filter=bicubic filter=sharp_bilinear subpixel={mode} separate_text=1 cas=0 " in detail
             and " fxaa=0 " in detail, f"Invalid capture, see capture{mode}.log")
     images = []
     for n in FRAMES:
