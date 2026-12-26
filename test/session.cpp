@@ -1,5 +1,8 @@
 import std;
 import dnc.engine.platform;
+import dnc.engine.asset.image;
+import dnc.engine.graphics;
+import dnc.engine.core.runtime;
 import dnc.vendor.sdl;
 import dnc.app;
 import dnc.engine.session;
@@ -9,9 +12,9 @@ import dnc.engine.session.render_session;
 namespace {
 unsigned fault{}, depth{};
 
-void check(bool ok) {
+void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
-    std::println("lifecycle failure at fault={:d} depth={:d}", fault, depth);
+    std::println(std::cerr, "lifecycle failure at line={} fault={:d} depth={:d}", loc.line(), fault, depth);
     std::abort();
   }
 }
@@ -19,7 +22,10 @@ void check(bool ok) {
 void start(unsigned failure) {
   fault = failure;
   void* state{};
-  std::array<std::string_view, 5> args{"session.exe", "--headless", "--frames", "4", "--pause-on-blur=1"};
+  std::array<std::string_view, 10> args{
+    "session.exe", "--headless", "--frames", "4", "--pause-on-blur=1",
+    "--logic-fps=97", "--game-speed=125", "--audio-rate=96000", "--high-refresh=1", "--audio-speed=follow"
+  };
   auto result = executor::init(&state, args);
   check(state && depth == (fault ? fault : static_cast<unsigned>(engine::session::Step::system)));
   if (fault) check(result == SDL_APP_FAILURE);
@@ -53,13 +59,66 @@ auto main(int argc, char** argv) -> int {
     return 44;
   }
   using namespace engine;
+  runtime::FrameControl timing;
+  timing.base_fps = 75;
+  timing.speed_percent = 125;
+  timing.skip_rate = 7;
+  check(timing.effective_logic_hz() == 93.75 && timing.fast_hz() == 656.25);
+  runtime::FrameStats rates;
+  for (int i = 1; i <= 144; ++i)
+    rates.sample(std::llround(i * 1e9 / 144), true, static_cast<unsigned>(i * 60 / 144 - (i - 1) * 60 / 144));
+  check(rates.work_fps == 60 && rates.render_fps == 144);
   session::Config cfg{};
+  cfg.output_sample_rate = 96000;
   cfg.headless = true;
   session::EngineCore core(cfg, {});
   check(!core.output.present());
+  check(core.context.audio.output_status().sample_rate == 96000);
+  {
+    presentation::Output owner;
+    runtime::GraphicsHost display{{}};
+    display.bind(owner);
+    display.request.name = "d3d11";
+    display.device.prefer_warp = true;
+    display.device.prewarm = false;
+    check(display.open(nullptr, {32, 24}, {64, 48}));
+    check(!display.repeat_present());
+    display.viewport = {0, 0, 32, 24};
+    auto& clear = display.pass().clear;
+    clear.enabled = true;
+    clear.color = {1, 0, 0, 1};
+    check(display.finish(true));
+    image::Image first, repeated;
+    check(display.readback(display.output, first, {}) && first.width == 64 && first.height == 48);
+    check(first.rgba.front() > 200);
+    auto const passes = display.passes;
+    for (float alpha: {.25f, .5f, .75f}) {
+      display.interpolation_alpha = alpha;
+      check(display.interpolation_active() && display.repeat_present());
+      check(display.readback(display.output, repeated, {}) && repeated.rgba == first.rgba);
+    }
+    check(display.frames == 4 && display.passes == passes);
+    display.resize(96, 72);
+    check(!display.repeat_present());
+  }
+  platform::InputState input;
+  check(bool(core.pacer.configure({.display_hz = 240})));
+  for (int i = 0; i <= 8; ++i) {
+    core.pacer.begin_at(1'000'000'000 + std::llround(i * 1e9 / 240));
+    if (i == 1) input.on_key_down(4);
+    if (i == 2) input.on_key_up(4);
+    auto const slot = core.pacer.schedule();
+    if (slot.logic_steps) input.commit_frame();
+    check(input.key(4) == (i < 4 ? platform::key_state::free
+                              : i < 8 ? platform::key_state::push : platform::key_state::pull));
+  }
   {
     config::Configuration settings("");
     auto                  app = std::make_unique<Application>(core, settings);
+    app->graphics.interpolation_alpha = .25f;
+    check(app->graphics.interpolation_active());
+    app->graphics.present.high_refresh = false;
+    check(!app->graphics.interpolation_active());
     app->resize(0, 0, 1.5f, true);
     app->resize(0, 720, 0.f, true);
     app->resize(1280, 0, -1.f, true);

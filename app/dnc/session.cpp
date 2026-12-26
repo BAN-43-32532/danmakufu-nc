@@ -184,6 +184,11 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
       auto key   = arg.substr(2, split - 2);
       auto val   = arg.substr(split + 1);
       if (key == "pause-on-blur") key = "pause_on_blur";
+      if (key == "high-refresh") key = "high_refresh";
+      if (key == "game-speed") key = "game_speed";
+      if (key == "logic-fps") key = "logic_fps";
+      if (key == "audio-rate") key = "audio_sample_rate";
+      if (key == "audio-speed") key = "audio_speed";
       if (key == "separate-text") key = "separate_text";
       if (key == "skip-key") key = "skip_key";
       if (key == "game-mode") key = "game_mode";
@@ -191,9 +196,11 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
       if (key == "stage-clear" && val != "priority" && val != "enter") return SDL_APP_FAILURE;
       if (key == "backend") strict = true;
       else if (engine::config::is_flag(key)) {
+        if (key == "high_refresh" && !engine::config::valid(key, val)) return SDL_APP_FAILURE;
         if (!engine::text::parse_bool_flag(val)) return SDL_APP_FAILURE;
       } else if (
         (key.starts_with("hdr_")
+         || key == "logic_fps" || key == "game_speed" || key == "audio_sample_rate" || key == "audio_speed"
          || key == "game_mode"
          || key == "gpu"
          || key == "filter"
@@ -279,6 +286,10 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
     headless, sampling || engine::presentation::option_flag(options, "mute"), plan, jit, {}, {}, {}, {}
   };
   snapshot.window = wc;
+  snapshot.logic_fps = engine::presentation::parse_logic_fps(options.at("logic_fps"));
+  snapshot.game_speed = engine::presentation::parse_game_speed(options.at("game_speed"));
+  snapshot.output_sample_rate = engine::presentation::parse_audio_sample_rate(options.at("audio_sample_rate"));
+  snapshot.follow_speed = options.at("audio_speed") == "follow";
 
   if (disk_cache) snapshot.scripts = root + engine::io::utf8_path(engine::io::script_cache);
   if (auto dir = telemetry::environment("DNC_SHADER_CACHE"); !dir.empty()) {
@@ -564,7 +575,7 @@ auto executor::iterate(void* state) -> SDL_AppResult {
       auto*         gfx     = app;
       auto&         session = gfx->graphics;
       app->sync_display_hz  = app->backend_request.vsync ? core.metrics.rate.hz : 0;
-      if (!core.pacer.present_throttled({app->sync_display_hz, static_cast<double>(fps->fps), fps->fast}))
+      if (!core.pacer.present_throttled({app->sync_display_hz, fps->effective_logic_hz(), fps->fast}))
         session.wait_for_slot();
       auto         drain  = stamp();
       auto&        frames = host.retired;

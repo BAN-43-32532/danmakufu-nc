@@ -69,8 +69,8 @@ double Random::real(double low, double high, Observe trace) {
   return sample(std::uniform_real_distribution<double>(low, high), generator_, trace);
 }
 
-void FrameStats::sample(std::int64_t now, bool presented) noexcept {
-  ++work;
+void FrameStats::sample(std::int64_t now, bool presented, unsigned steps) noexcept {
+  work += steps;
   if (presented) ++renders;
   if (now < epoch) {
     epoch = now;
@@ -99,12 +99,15 @@ void FrameControl::bind(platform::FramePacer* clock) {
   stats.epoch = pacer().now_ns();
 }
 
-bool FrameControl::begin(int limit) {
+bool FrameControl::begin(int limit, double display_hz) {
   queried_ = false;
   due_     = true;
   platform::Pacing config;
-  config.tick_hz     = std::max(1, fps);
-  config.pseudo_slow = std::max(1, limit) / config.tick_hz;
+  config.tick_hz     = effective_logic_hz();
+  config.pseudo_slow = static_cast<double>(std::max(1, limit)) / std::max(1, fps);
+  config.fast_hz     = fast_hz();
+  config.high_refresh = high_refresh;
+  config.display_hz   = display_hz;
   config.fast_mode   = fast;
   config.uncapped    = !timer && rate == 0;
   if (!pacer().configure(config)) {
@@ -139,12 +142,14 @@ void FrameControl::wait(std::function_ref<bool(std::uint64_t)> step) {
 }
 
 void
-FrameControl::end(std::int64_t stamp, bool sync, bool presented, bool skip_frame, std::function_ref<void()> advance) {
+FrameControl::end(std::int64_t stamp, bool sync, bool presented, bool skip_frame, std::function_ref<void()> advance, unsigned steps) {
   deadline_  = pacer().end_frame(stamp, sync);
   bool shown = presented && (queried_ ? due_ : !skip_frame);
-  advance();
-  critical = false;
-  stats.sample(pacer().now_ns(), shown);
+  if (steps) {
+    advance();
+    critical = false;
+  }
+  stats.sample(pacer().now_ns(), shown, steps);
 }
 
 bool FrameControl::skip() const noexcept {
@@ -163,5 +168,8 @@ void FrameControl::advance_auto(std::int64_t work, std::int64_t period) noexcept
   else automatic = period > 0 ? static_cast<int>(std::clamp<std::int64_t>(work / period, 0, 20)) : 0;
 }
 
-void FrameControl::advance_auto() { advance_auto(pacer().last_work_ns(), pacer().period_ns()); }
+void FrameControl::advance_auto() {
+  auto const logic_period = std::llround(1e9 / (fast ? fast_hz() : effective_logic_hz()));
+  advance_auto(pacer().last_work_ns(), std::max<std::int64_t>(logic_period, pacer().period_ns()));
+}
 }  // namespace engine::runtime

@@ -26,6 +26,7 @@ struct Info {
   float         fps{};
   std::uint64_t fonts{}, tasks{}, objects{}, shots{}, enemies{}, items{}, intersections{}, pending{};
   int           seed{};
+  float         logic_fps{};
   std::size_t   debt{}, waiting{}, cooling{};
 
   void retirements(std::uint64_t total, pacing::PacingTelemetry stats) {

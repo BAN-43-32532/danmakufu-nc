@@ -9,7 +9,6 @@ namespace gfx = graphics;
 
 void startup(log::FileLog& file, std::string_view version, Startup const& s, presentation::Options const& options) {
   file.write(version, log::Level::info, "app");
-  constexpr std::array fps{"normal", "1/2", "1/3", "auto"};
   auto                 package = log::sanitize_path({.path = s.package, .root = s.root});
   file.write(
     std::format(
@@ -20,7 +19,7 @@ void startup(log::FileLog& file, std::string_view version, Startup const& s, pre
       s.height,
       s.window_width,
       s.window_height,
-      fps[std::clamp(s.fps, 0, 3)],
+      s.fps == 3 ? "auto" : "normal",
       s.log_window,
       s.log_file,
       s.mouse,
@@ -59,7 +58,12 @@ void startup(log::FileLog& file, std::string_view version, Startup const& s, pre
         "script_codepage",
         "ui_language",
         "auto_update",
-        "skip_key"})
+        "skip_key",
+        "high_refresh",
+        "logic_fps",
+        "game_speed",
+        "audio_sample_rate",
+        "audio_speed"})
     result.append(key).append("=").append(values.at(key)).append(" ");
   result += std::format(
     "visual_preset={} mute={} headless={} offscreen={}",
@@ -223,7 +227,8 @@ struct Overlay::State {
     };
     row("Version", version);
     row("Backend", backend);
-    row("Fps", std::format("{:.2f}", data.fps));
+    row("Logic FPS", std::format("{:.2f}", data.logic_fps));
+    row("Render FPS", std::format("{:.2f}", data.fps));
     row("Screen", std::format("{}x{}", w, h));
     row("Font cache", data.fonts);
     row("Task count", data.tasks);

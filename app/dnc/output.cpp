@@ -42,7 +42,7 @@ bool Application::start_audio() {
 }
 
 void Application::update_audio() {
-  if (!sounds->update(headless)) journal.write("Audio clock error", Level::error);
+  if (!sounds->update(headless, 1. / timing.effective_logic_hz())) journal.write("Audio clock error", Level::error);
   auto status = core.context.audio.output_status();
   if (status.hresult != last_error) {
     last_error = status.hresult;

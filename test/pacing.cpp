@@ -71,6 +71,71 @@ int main() {
     }
   }
 
+  for (int display: {120, 144, 165, 240, 360}) {
+    engine::platform::FramePacer timer;
+    check(bool(timer.configure({.display_hz = static_cast<double>(display)})));
+    unsigned logic{}, repeats{};
+    double peak_phase{};
+    for (int i = 0; i < display * 10; ++i) {
+      auto const now = start + std::llround(i * 1e9 / display);
+      timer.begin_at(now);
+      auto const slot = timer.schedule();
+      check(slot.logic_steps <= 1 && slot.alpha >= 0 && slot.alpha <= 1);
+      logic += slot.logic_steps;
+      repeats += slot.logic_steps == 0;
+      peak_phase = std::max(peak_phase, slot.alpha);
+      check(logic == 1u + static_cast<unsigned>(i * 60 / display));
+      check(std::abs(slot.alpha - static_cast<double>((i * 60) % display) / display) < 1e-6);
+      timer.finish_at(now + 500'000, 0, {});
+    }
+    check(logic == 600 && repeats == static_cast<unsigned>(display * 10) - logic);
+    std::println("60 -> {} Hz steps={} repeats={} alpha_max={:.6f}", display, logic, repeats, peak_phase);
+    timer.begin_at(start + 600'000'000'000LL);
+    check(timer.schedule().logic_steps == 1);
+  }
+  for (auto policy: {engine::platform::Pacing{.high_refresh = false, .display_hz = 144},
+                     engine::platform::Pacing{.fast_mode = true, .display_hz = 240},
+                     engine::platform::Pacing{.uncapped = true, .display_hz = 120},
+                     engine::platform::Pacing{.display_hz = 61}}) {
+    engine::platform::FramePacer timer;
+    check(bool(timer.configure(policy)));
+    for (int i = 0; i < 4; ++i) {
+      timer.begin_at(start + i);
+      auto const slot = timer.schedule();
+      check(slot.logic_steps == 1 && slot.alpha == 1);
+    }
+  }
+  engine::platform::FramePacer variable;
+  check(bool(variable.configure({.tick_hz = 120, .display_hz = 60})));
+  int shown{};
+  for (int i = 0; i < 120; ++i) {
+    variable.begin_at(start + variable.period_ns() * i);
+    check(variable.schedule().logic_steps == 1);
+    shown += variable.present_due(60, true);
+    variable.finish_at(start + variable.period_ns() * i + 500'000, 0, {});
+  }
+  check(shown == 60);
+  for (int ticks: {61, 121}) {
+    check(bool(variable.configure({.tick_hz = static_cast<double>(ticks), .display_hz = 60})));
+    shown = 0;
+    for (int i = 0; i < ticks * 10; ++i) {
+      variable.begin_at(start + variable.period_ns() * i);
+      auto const slot = variable.schedule();
+      check(slot.logic_steps == 1 && slot.alpha == 1);
+      shown += variable.present_due(60, true);
+      variable.finish_at(start + variable.period_ns() * i + 500'000, 0, {});
+    }
+    check(std::abs(shown - 600) <= 1);
+    std::println("{} -> 60 Hz steps={} presented={}", ticks, ticks * 10, shown);
+  }
+  check(bool(variable.configure({.tick_hz = 75, .display_hz = 120})));
+  variable.begin_at(start);
+  check(variable.schedule().logic_steps == 1);
+  variable.begin_at(start + 40'000'000);
+  check(variable.schedule().logic_steps == 3);
+  variable.begin_at(start + 160'000'000);
+  check(variable.schedule().logic_steps == 8);
+
   using namespace engine::pacing;
   BacklogPacer pacer;
   check(

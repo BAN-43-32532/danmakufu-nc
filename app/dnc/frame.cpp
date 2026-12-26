@@ -78,6 +78,37 @@ void Application::resume_timing() {
 }
 
 bool Application::iterate() {
+  if (!running) return false;
+  engine::platform::FrameSchedule schedule;
+  if (!headless) {
+    auto* stage = system ? system->get_stage_controller() : nullptr;
+    auto const data = stage ? stage->get_stage_information() : nullptr;
+    bool const paused = data && data->is_pause();
+    if (std::exchange(stage_paused, paused) != paused) resume_timing();
+    auto limit = clocks.limit(timing.fps, [](auto& s) -> std::optional<int> {
+      if (auto slow = s.lock()) return slow->get_fps();
+      return {};
+    });
+    if (!timing.begin(limit, core.metrics.rate.hz)) return false;
+    schedule = core.pacer.schedule();
+  }
+  graphics.interpolation_alpha = static_cast<float>(schedule.alpha);
+  if (!schedule.logic_steps) {
+    bool const shown = graphics.repeat_present();
+    if (!shown) {
+      recover();
+      resume_timing();
+      return running;
+    }
+    timing.end(std::exchange(graphics.present_ns, 0), backend_request.vsync, true, false, [] {}, 0);
+    return running;
+  }
+  for (unsigned i = 0; i < schedule.logic_steps; ++i)
+    if (!logic_step(i + 1 == schedule.logic_steps, schedule.logic_steps)) return false;
+  return running;
+}
+
+bool Application::logic_step(bool final_step, unsigned steps) {
   if (frames == std::numeric_limits<int>::max() || sampled_frame == std::numeric_limits<int>::max()) return false;
   if (!running || !core.begin_frame()) return false;
   auto*                                               probe = sampling ? telemetry::Profile::get() : nullptr;
@@ -89,18 +120,7 @@ bool Application::iterate() {
     start  = probe->last;
     before = probe->ticks;
   }
-  if (!headless) {
-    auto* stage = system ? system->get_stage_controller() : nullptr;
-    auto const data = stage ? stage->get_stage_information() : nullptr;
-    bool const paused = data && data->is_pause();
-    if (std::exchange(stage_paused, paused) != paused) resume_timing();
-    if (!sampling) update_input();
-    auto limit = clocks.limit(timing.fps, [](auto& s) -> std::optional<int> {
-      if (auto slow = s.lock()) return slow->get_fps();
-      return {};
-    });
-    if (!timing.begin(limit)) warn("Failed to configure frame pacing");
-  }
+  if (!headless && !sampling) update_input();
   if (headless || sampling) {
     clear_keys();
     auto inject = [this](int id, int state) {
@@ -153,7 +173,8 @@ bool Application::iterate() {
     if (collisions) collisions->observing = core.overlay.wants_info();
     if (core.overlay.wants_info()) {
       auto& view = core.overlay.snapshot;
-      view       = {fps(), session.atlas.rasterizations(), task_count()};
+      view       = {timing.stats.render_fps, session.atlas.rasterizations(), task_count()};
+      view.logic_fps = timing.stats.work_fps;
       view.retirements(session.retirement.pending, session.pacer.telemetry());
       if (auto* package = system ? system->get_package_controller() : nullptr)
         if (auto objects = package->get_main_object_manager()) view.objects = objects->get_alive_object_count();
@@ -181,8 +202,8 @@ bool Application::iterate() {
                     && (capture_frame
                         || capture_stage
                         || (sample_only ? (stage_limit ? stage_tick == stage_limit : frames + 1 == frame_limit) : stage_tick >= warp_from));
-  bool const draw    = render || (!headless && (screenshot || !skip()));
-  bool const display = headless || timing.present_due(sync_display_hz, draw);
+  bool const display = headless || (final_step && timing.present_due(sync_display_hz, screenshot || !skip()));
+  bool const draw    = render || (!headless && final_step && (screenshot || display));
   if (draw) {
     telemetry::Measure timer(telemetry::Profile::rendering);
     telemetry::Part    submit(telemetry::Profile::submit);
@@ -204,11 +225,14 @@ bool Application::iterate() {
     }
     screenshot = false;
   }
-  if (!headless)
+  if (!final_step) {
+    if (automatic) timing.advance_auto(0, 0);
+    else timing.advance_fixed();
+  } else if (!headless)
     timing.end(std::exchange(graphics.present_ns, 0), backend_request.vsync, display, skip(), [this] {
       if (automatic) timing.advance_auto();
       else timing.advance_fixed();
-    });
+    }, steps);
 
   if (!core.advance(Phase::audio)) return false;
   telemetry::Order::mark(telemetry::Order::tick);

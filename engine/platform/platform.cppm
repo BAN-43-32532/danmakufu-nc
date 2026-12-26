@@ -91,6 +91,11 @@ struct DelayPolicy {
   double fall_ratio{1.0};
 };
 
+struct FrameSchedule {
+  unsigned logic_steps{1};
+  double   alpha{1};
+};
+
 struct Pacing {
   double       tick_hz{60};
   double       pseudo_slow{1};
@@ -100,12 +105,15 @@ struct Pacing {
   bool         frame_delay{true};
   std::int64_t safety_margin_ns{500'000};
   DelayPolicy  policy{};
+  bool         high_refresh{true};
+  double       display_hz{};
 };
 
 class FramePacer {
  public:
   auto configure(Pacing config) -> status;
 
+  [[nodiscard]] auto schedule() noexcept -> FrameSchedule;
   auto period_ns() const -> std::int64_t { return period_; }
 
   auto now_ns() const -> std::int64_t { return clock_.now_ns(); }
@@ -125,6 +133,8 @@ class FramePacer {
 
  private:
   auto reset_phase() -> void {
+    last_slot_.reset();
+    phase_ = 0;
     origin_   = 0;
     anchored_ = false;
     previous_ = {};
@@ -178,6 +188,9 @@ class FramePacer {
   std::int64_t                  credit_{};
   std::uint64_t                 generation_{};
   Pacing                        config_;
+  std::optional<std::int64_t>    last_slot_;
+  double                        phase_{};
+  bool                          split_{};
   std::int64_t                  period_{16'666'667};
   std::int64_t                  origin_{};
   std::int64_t                  start_{};

@@ -120,7 +120,10 @@ bool Application::start(SDL_Window* window) {
   if (!claim(core, Step::timing)) return false;
   timing.bind(&core.pacer);
   automatic = config.get_fps_type() == Configuration::FPS_AUTO;
-  if (!automatic) timing.rate = config.get_fps_type();
+  timing.base_fps = core.config.logic_fps ? core.config.logic_fps : config.get_standard_fps();
+  timing.speed_percent = core.config.game_speed;
+  timing.skip_rate = config.get_skip_rate();
+  timing.high_refresh = present.high_refresh && !sampling && !headless;
   if (!claim(core, Step::graphics)) return false;
   graphics.bind(core.output);
   if (!headless) graphics.overlay = &core.overlay;

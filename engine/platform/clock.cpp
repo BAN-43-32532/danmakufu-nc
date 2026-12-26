@@ -21,6 +21,10 @@ constexpr std::int64_t vblank_clamp_ns         = 250'000;
 constexpr std::int64_t min_refresh_ns          = 500'000;
 constexpr std::int64_t max_refresh_ns          = 100'000'000;
 
+// Match fractional video standards (e.g. 59.94/60) without locking a requested
+// 61 or 121 Hz logic clock to a 60 Hz display.
+constexpr std::int64_t cadence_precision = 500;
+
 inline auto cpu_relax() noexcept -> void {
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
   _mm_pause();
@@ -136,19 +140,39 @@ auto FramePacer::configure(Pacing config) -> status {
     || config.policy.fall_ratio > 1.0
   )
     return std::unexpected(error::invalid_argument);
-  auto const period        = std::llround(1e9 / hz);
-  bool const clear_history = config.tick_hz != config_.tick_hz
+  if (!std::isfinite(config.display_hz) || config.display_hz < 0 || config.display_hz > 1e9)
+    return std::unexpected(error::invalid_argument);
+  bool const split = config.high_refresh && !config.fast_mode && !config.uncapped && config.display_hz > hz + 1.;
+  auto const period = std::llround(1e9 / (split ? config.display_hz : hz));
+  bool const clear_history = split != split_ || (split && period != period_)
+                          || config.tick_hz != config_.tick_hz
                           || config.uncapped != config_.uncapped
                           || config.frame_delay != config_.frame_delay;
   if (clear_history) reset_deadline();
   else if (period != period_ || config.fast_mode != config_.fast_mode || config.pseudo_slow != config_.pseudo_slow)
     reset_phase();  // Preserve normal-speed measurements across short speed changes.
+  split_ = split;
   period_ = period;
   config_ = config;
   if (!clear_history && count_ && !config_.fast_mode && config_.pseudo_slow == 1) {
     delay_ = std::min(delay_, target_delay_ns());
   }
   return {};
+}
+
+auto FramePacer::schedule() noexcept -> FrameSchedule {
+  if (!split_) return {};
+  auto last = std::exchange(last_slot_, start_);
+  if (!last || start_ < *last) {
+    phase_ = 0;
+    return {.logic_steps = 1, .alpha = 0};
+  }
+  double const hz = config_.tick_hz * config_.pseudo_slow;
+  phase_ += static_cast<double>(start_ - *last) * (hz / 1e9);
+  // A rounded nanosecond timestamp can land just below an exact tick boundary.
+  auto const whole = std::floor(phase_ + hz / 1e9);
+  phase_ -= whole;
+  return {.logic_steps = static_cast<unsigned>(std::min(whole, 8.)), .alpha = std::clamp(phase_, 0., 1.)};
 }
 
 auto FramePacer::target_delay_ns() const -> std::int64_t {
@@ -220,8 +244,8 @@ auto FramePacer::correction(std::int64_t target, VBlankSample sample, std::int64
   auto const multiple = (period_ + refresh / 2) / refresh;
   auto const drift    = multiple * refresh - period_;
   auto const divisor  = (refresh + period_ / 2) / period_;
-  auto const divided  = divisor >= 2 && std::abs(refresh - divisor * period_) <= divisor * period_ / 100;
-  auto const on_grid  = divided || (multiple >= 1 && std::abs(drift) <= period_ / 100);
+  auto const divided  = divisor >= 2 && std::abs(refresh - divisor * period_) <= divisor * period_ / cadence_precision;
+  auto const on_grid  = divided || (multiple >= 1 && std::abs(drift) <= period_ / cadence_precision);
   auto const phase    = [&](std::int64_t delta) {
     auto const remainder = delta % refresh;
     return remainder > refresh / 2 ? remainder - refresh : remainder < -refresh / 2 ? remainder + refresh : remainder;
@@ -254,7 +278,7 @@ auto FramePacer::correction(std::int64_t target, VBlankSample sample, std::int64
 
 auto FramePacer::present_throttled(PresentQuery query) const noexcept -> bool {
   auto const hz = (query.tick_hz > 0 ? query.tick_hz : config_.tick_hz) * config_.pseudo_slow;
-  return !query.fast_mode && query.display_hz >= 10 && query.display_hz < hz * .98;
+  return !query.fast_mode && query.display_hz >= 10 && query.display_hz < hz - hz / cadence_precision;
 }
 
 auto FramePacer::present_due(double display_hz, bool rendered) noexcept -> bool {
@@ -265,7 +289,7 @@ auto FramePacer::present_due(double display_hz, bool rendered) noexcept -> bool 
   }
   auto const refresh  = std::llround(1e9 / display_hz);
   auto const divisor  = (refresh + period_ / 2) / period_;
-  auto const divided  = divisor >= 2 && std::abs(refresh - divisor * period_) <= divisor * period_ / 100;
+  auto const divided  = divisor >= 2 && std::abs(refresh - divisor * period_) <= divisor * period_ / cadence_precision;
   auto const interval = divided ? divisor * period_ : refresh;
   // Keep at most one missed presentation when Woo skips drawing a tick.
   credit_            += period_;

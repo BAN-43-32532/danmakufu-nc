@@ -30,7 +30,7 @@ struct FrameStats {
   std::int64_t  epoch{};
   std::uint64_t work{}, renders{};
   float         work_fps{60}, render_fps{60};
-  void          sample(std::int64_t now, bool presented) noexcept;
+  void          sample(std::int64_t now, bool presented, unsigned steps = 1) noexcept;
 };
 
 class FrameControl {
@@ -43,12 +43,18 @@ class FrameControl {
 
  public:
   FrameStats         stats;
+  int                base_fps{60}, speed_percent{100}, skip_rate{20};
+  bool               high_refresh{true};
+  [[nodiscard]] auto effective_logic_hz() const noexcept -> double {
+    return static_cast<double>(base_fps) * speed_percent / 100.;
+  }
+  [[nodiscard]] auto fast_hz() const noexcept -> double { return effective_logic_hz() * skip_rate; }
   int                fps{60}, rate{}, automatic{};
   bool               critical{true}, fast{}, timer{true};
   void               bind(platform::FramePacer* clock);
-  [[nodiscard]] bool begin(int limit);
+  [[nodiscard]] bool begin(int limit, double display_hz = 0);
   [[nodiscard]] bool present_due(double hz, bool rendered);
-  void               end(std::int64_t stamp, bool sync, bool presented, bool skip, std::function_ref<void()> advance);
+  void               end(std::int64_t stamp, bool sync, bool presented, bool skip, std::function_ref<void()> advance, unsigned steps = 1);
   void               wait(std::function_ref<bool(std::uint64_t)> step);
   void               reset();
   void               advance_fixed() noexcept;

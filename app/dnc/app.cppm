@@ -119,6 +119,7 @@ export struct Application {
   void         render();
   bool         start(SDL_Window*);
   bool         iterate();
+  bool         logic_step(bool final_step, unsigned steps);
   void         finish();
   void         reset_input();
   void         resume_timing();

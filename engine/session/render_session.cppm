@@ -88,6 +88,7 @@ struct RenderSession: engine::preload::Residency {
 
   gfx::pixel_format       canvas_format_{};
   gfx::RenderTargetHandle text_layer_{};
+  std::optional<gfx::PresentPass> last_present_;
   void compose_text();
   std::vector<Snapshot> scratch_;
   unsigned long long    snapshots_{};
@@ -117,6 +118,12 @@ struct RenderSession: engine::preload::Residency {
   [[nodiscard]] auto scaled_canvas() const noexcept -> bool {
     return current == canvas && !gfx::uses_logical_canvas(present.filter) && scale > 1.f;
   }
+
+  float interpolation_alpha{1.f};
+  [[nodiscard]] auto interpolation_active() const noexcept -> bool {
+    return present.high_refresh && interpolation_alpha < 1.f;
+  }
+  [[nodiscard]] bool repeat_present();
 
   [[nodiscard]] auto subpixel_rendering() const noexcept -> bool { return present.subpixel && scaled_canvas(); }
 

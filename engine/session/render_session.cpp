@@ -320,6 +320,7 @@ auto RenderSession::pass(bool clearing) -> gfx::RenderPass& {
 }
 
 auto RenderSession::release_scratch() noexcept -> void {
+  last_present_.reset();
   for (auto const& entry: scratch_)
     if (!with_renderer([&](auto& gpu) { return gpu.destroy_render_target(entry.target); })) failed = true;
   scratch_.clear();
@@ -475,9 +476,27 @@ void RenderSession::compose_text() {
   frame = std::move(tail);
 }
 
+// A display-only slot must not re-enter script rendering or lose the composited text layer.
+bool RenderSession::repeat_present() {
+  if (!last_present_ || failed) return false;
+  wait_for_slot();
+  gfx::RenderFrame repeat;
+  repeat.presents.push_back(*last_present_);
+  if (failed || !with_renderer([&](auto& gpu) { return gpu.submit(repeat); })) return false;
+  auto const start = std::chrono::steady_clock::now();
+  if (!present_frame()) return false;
+  present_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count();
+  if (device.window) slot.submitted();
+  collect();
+  ++frames;
+  return true;
+}
+
 auto RenderSession::flush() -> void {
   prepare_frame();
   compose_text();
+  if (frame.presents.size() == 1 && frame.presents.front().destination == output)
+    last_present_ = frame.presents.front();
   if (!frame.passes.empty() || !frame.presents.empty()) {
     if (hooks_.submitted) (*hooks_.submitted)(frame.passes.size());
     if (!with_renderer([&](auto& gpu) { return gpu.submit(frame); })) {
