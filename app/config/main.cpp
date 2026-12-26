@@ -252,10 +252,15 @@ struct Session {
 
   auto iterate() -> SDL_AppResult {
     if (view.busy) {
-      auto const previous = view.cache_progress;
-      auto const current  = job.progress();
-      view.cache_progress  = current;
-      if (previous != current) mark_dirty(1);
+      auto const& previous = view.cache_progress;
+      auto        current  = job.progress();
+      auto fields = [](auto const& p) {
+        return std::tie(p.done, p.total, p.scripts, p.shaders, p.fragments, p.errors, p.current_file);
+      };
+      if (previous.has_value() != current.has_value() || (current && fields(*previous) != fields(*current))) {
+        view.cache_progress = std::move(current);
+        mark_dirty(1);
+      }
     }
     if (job.poll(view.result)) {
       view.busy = false;

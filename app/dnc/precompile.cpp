@@ -223,9 +223,9 @@ bool precompile(std::string_view input, bool both, bool progress) {
     current.shaders = batch.summary.shaders;
     current.fragments = batch.summary.fragments;
     current.errors = batch.summary.errors;
-    auto root = target;
-    if (!fs::is_directory(root, ec)) root = root.parent_path();
-    auto relative = fs::relative(file, root, ec);
+    auto progress_root = target;
+    if (!fs::is_directory(progress_root, ec)) progress_root = progress_root.parent_path();
+    auto relative = fs::relative(file, progress_root, ec);
     if (ec || relative.empty()) relative = file.filename();
     current.current_file = engine::io::utf8_path(relative.generic_wstring());
     if (progress) output(format_progress_line(current) + "\n");
