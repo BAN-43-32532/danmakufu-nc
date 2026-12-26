@@ -1,5 +1,6 @@
 module dnc.engine.session.entity;
 import std;
+import dnc.engine.script.dialect;
 import dnc.engine.core.directory;
 import dnc.engine.core.type;
 import dnc.engine.core.math;
@@ -493,6 +494,17 @@ void Objects::work_object() {
     && device->client.warn
   )
     (*device->client.warn)(L"Sound reservation could not be started.");
+  // A headless frame skips render_frame, including the drain of transient vertex streams.
+  if (device && device->client.dialect && device->client.dialect->semantics.typed_int64 && !device->rendering()) {
+    work_active(true, [](unsigned, world::Handle, world::Kind, Entry const& obj) {
+      if (!obj) return;
+      auto* prim = obj->prim_part();
+      if (!prim) return;
+      if (prim->particles) prim->particles->instances.clear();
+      if (obj->kind == Class::list && static_cast<List&>(*obj).auto_clear)
+        static_cast<List&>(*obj).reset_vertex_count();
+    });
+  }
 }
 
 void Objects::prepare_render_object() {

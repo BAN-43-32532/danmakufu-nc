@@ -1982,6 +1982,20 @@ void run() {
 
 void concrete_objects() {
   namespace model = engine::dx;
+  {
+    model::Device headless;
+    headless.client.dialect = engine::script::DialectProfile::zlabel_default();
+    model::DxScript api(headless);
+    auto&           objects = api.object_table();
+    objects.set_max_object(8);
+    auto id = api.ObjParticleList_Create(model::DxScript::OBJ_PARTICLE_LIST_2D);
+    check(id >= 0);
+    api.ObjParticleList_AddInstance(id);
+    auto const& instances = api.get_object_pointer(id)->prim_part()->particles->instances;
+    check(instances.size() == 1);
+    objects.work_object();
+    check(instances.empty());
+  }
   model::Device   context;
   model::DxScript client(context);
   auto&           pool = client.object_table();
