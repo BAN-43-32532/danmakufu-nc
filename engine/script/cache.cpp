@@ -32,12 +32,16 @@ constexpr std::uint64_t magic    = 0x3152495449524353ULL;
 // independently invalidated by DNC_NATIVE_BUILD when tag guards change.
 constexpr std::uint64_t classic_revision = 25;
 constexpr std::uint64_t revision = 26;
+// Only IR containing nested function owners or multiline offsets needs the extension.
+constexpr std::uint64_t scope_revision = 27;
 
 bool supported(std::wstring_view suffix, std::uint64_t version) {
-  return version == classic_revision || (suffix == L".ir" && version == revision);
+  return version == classic_revision || (suffix == L".ir" && (version == revision || version == scope_revision));
 }
 
 auto ir_revision(Program const& program) -> std::uint64_t {
+  if (!program.literal_newlines.empty() || std::ranges::any_of(program.blocks, &Region::lexical_parent))
+    return scope_revision;
   for (auto const& x: program.literals)
     if (x.kind == Kind::integer) return revision;
   for (auto const& r: program.blocks)
@@ -150,7 +154,7 @@ struct Reader {
   }
 };
 
-auto decode(std::span<std::byte const> bytes, Program& p) -> bool {
+auto decode(std::span<std::byte const> bytes, Program& p, bool scoped) -> bool {
   Reader d{bytes};
   d.scalar(p.inferred);
   d.scalar(p.expressions);
@@ -217,6 +221,9 @@ auto decode(std::span<std::byte const> bytes, Program& p) -> bool {
     r.may_reenter = (static_cast<unsigned>(flags) & 16u) != 0;
     r.event       = (static_cast<unsigned>(flags) & 8u) != 0;
     d.sequence(r.name);
+    if (scoped) d.scalar(r.lexical_parent);
+    if (r.lexical_parent && (r.kind != Routine::function || r.lexical_parent >= static_cast<std::size_t>(&r - p.blocks.data())
+                             || r.level <= 1 || p.blocks[r.lexical_parent].level != r.level - 1)) return false;
     if (
       !d.valid
       || r.begin != pc
@@ -254,6 +261,14 @@ auto decode(std::span<std::byte const> bytes, Program& p) -> bool {
     if (x.form == Form::char_array && !std::ranges::all_of(x.numbers, valid_char)) return false;
     if (x.form == Form::bool_array && !std::ranges::all_of(x.numbers, [](double n) { return n == 0 || n == 1; }))
       return false;
+  }
+  if (scoped) {
+    d.sequence(p.literal_newlines);
+    int previous = 1;
+    for (auto line: p.literal_newlines) {
+      if (line <= previous) return false;
+      previous = line;
+    }
   }
   std::size_t tables{}, arms{}, dense{};
   for (auto const& r: p.blocks) {
@@ -452,7 +467,7 @@ auto Cache::read(Program& program) const -> bool {
   if (!read_file(*this, L".ir", bytes)) return false;
   CacheTimer decoding(times, 3);
   Program    copy;
-  if (!decode(bytes.payload, copy) || bytes.version != ir_revision(copy)) return false;
+  if (!decode(bytes.payload, copy, bytes.version == scope_revision) || bytes.version != ir_revision(copy)) return false;
   program = std::move(copy);
   return true;
 }
@@ -460,6 +475,7 @@ auto Cache::read(Program& program) const -> bool {
 void Cache::write(Program const& p) const {
   if (directory.empty()) return;
   Writer e;
+  auto const version = ir_revision(p);
   e.scalar(p.inferred);
   e.scalar(p.expressions);
   e.scalar(p.folded);
@@ -494,6 +510,7 @@ void Cache::write(Program const& p) const {
     e.scalar(static_cast<std::uint8_t>(r.escapes + 2 * r.may_yield + 4 * r.effect + 8 * r.event + 16 * r.may_reenter));
     e.scalar(r.effects.bits());
     e.sequence(r.name);
+    if (version == scope_revision) e.scalar(r.lexical_parent);
   }
   e.scalar(static_cast<std::uint32_t>(p.literals.size()));
   for (auto const& x: p.literals) {
@@ -504,7 +521,8 @@ void Cache::write(Program const& p) const {
     e.sequence(x.text);
     e.sequence(x.numbers);
   }
-  write_file(*this, L".ir", e.data, ir_revision(p));
+  if (version == scope_revision) e.sequence(p.literal_newlines);
+  write_file(*this, L".ir", e.data, version);
 }
 
 auto Cache::forecast() const -> std::vector<std::uint64_t> {

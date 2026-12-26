@@ -1396,7 +1396,7 @@ auto ScriptClientBase::Func_GetMainScriptDirectory() -> std::wstring {
 
 auto ScriptClientBase::Func_GetCurrentScriptDirectory(script_machine& vm) -> ScriptString {
   auto&      cache = directory_cache_;
-  auto const line  = vm.get_current_line();
+  auto const line  = vm.get_directory_line();
   auto*      map   = engine_->lines.get();
   if (map == cache.map.get() && line >= cache.first && line <= cache.last) return {cache.directory};
 

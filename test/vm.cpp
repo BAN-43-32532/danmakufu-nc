@@ -833,6 +833,33 @@ void typed_cases(TypeRegistry& types, Runtime& runtime, fs::path const& path) {
     vm.run();
     check(!vm.get_error());
   }
+  for (auto profile: {sx, zlabel}) {
+    for (bool cross_scope: {false, true}) {
+      auto const source = cross_scope ? std::string_view{R"(
+        func foo() { int secret = 42; func inner() { return secret; } return __funcptr(inner); }
+        func bar(int handle) { int unrelated = 3; return invoke(handle); }
+        bar(foo());
+      )"} : std::string_view{R"(
+        func foo() {
+          int secret = 42;
+          func inner() { return secret; }
+          func peer() { return invoke(__funcptr(inner)); }
+          return invoke(__funcptr(inner)) + peer();
+        }
+        assert(invoke(__funcptr(foo)) == 84, "lexical parent");
+      )"};
+      Cache nested{path.wstring(), cross_scope ? 1001u : 1002u};
+      for (bool warm: {false, true}) {
+        nested.manifest = warm;
+        CompiledScript code;
+        check(code.compile(types, warm ? std::string_view{} : source, functions, nested, profile));
+        VirtualMachine vm(&code);
+        vm.run();
+        check(vm.get_error() == cross_scope);
+        if (cross_scope) check(vm.get_error_message() == L"Invalid function pointer or argument count");
+      }
+    }
+  }
   for (std::string_view source : {"invoke(1);", "range(0,1,0);", "range(0,1,-1);", "as_x(1,99);"}) {
     CompiledScript code;
     check(code.compile(types, source, functions, {}, zlabel));

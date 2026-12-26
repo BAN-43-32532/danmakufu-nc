@@ -656,7 +656,7 @@ void dialect_cases() {
   auto const woo = DialectProfile::ph3_woo_default();
   auto const sx = DialectProfile::ph3sx_default();
   auto const zlabel = DialectProfile::zlabel_default();
-  check(woo.syntax.bits() == 0x0e && woo.semantics.bits() == 0x07000000);
+  check(woo.syntax.bits() == 0x0e && woo.semantics.bits() == 0x27000000);
   check(sx.active == Dialect::ph3sx && matches(sx.enabled, Dialect::ph3sx)
         && sx.syntax.typed_declarations && sx.syntax.c_for_loop && sx.syntax.hex_bin_oct_literals
         && sx.syntax.wait_statement && sx.semantics.typed_int64 && sx.semantics.varargs_and_overload);
@@ -676,6 +676,11 @@ void dialect_cases() {
                     : engine == DetectedEngine::zlabel ? Dialect::zlabel
                     : engine == DetectedEngine::ph3sx ? Dialect::ph3sx : Dialect::ph3_woo;
       check(resolved.active == expected);
+      auto const on  = resolve_dialect(mode, engine, "on");
+      auto const off = resolve_dialect(mode, engine, "off");
+      check((on.semantics.bits() ^ off.semantics.bits()) == (1U << 29U));
+      check(on.fingerprint() != off.fingerprint());
+      check(resolved.fingerprint() == (expected == Dialect::ph3_woo ? on : off).fingerprint());
       auto const effective = effective_game_mode(mode, engine);
       check(effective == (mode != GameMode::automatic ? mode : engine == DetectedEngine::zlabel ? GameMode::zlabel
                          : engine == DetectedEngine::ph3sx ? GameMode::ph3sx : GameMode::woo));

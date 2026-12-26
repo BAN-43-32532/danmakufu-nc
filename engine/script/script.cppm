@@ -606,6 +606,7 @@ struct Region {
   Kind        return_kind{Kind::empty};
   bool        direct_numeric{};
   Effects     effects{};
+  unsigned    lexical_parent{};
 };
 
 struct Literal {
@@ -640,6 +641,7 @@ struct SwitchTable {
 
 struct Program {
   std::vector<Instruction>   code;
+  std::vector<int>           literal_newlines;
   std::vector<Region>        blocks;
   std::vector<Literal>       literals;
   std::vector<SwitchTable>   switches;

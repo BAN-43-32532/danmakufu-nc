@@ -440,6 +440,7 @@ class CompiledScript {
  public:
   struct block {
     unsigned                     level;
+    block*                       lexical_parent{};
     int                          arguments;
     std::string                  name;
     callback                     func;
@@ -591,6 +592,7 @@ class VirtualMachine {
   bool has_event(std::string_view event_name);
 
   int get_current_line();
+  int get_directory_line();
 
   int get_thread_count() { return static_cast<int>(threads.size()); }
 

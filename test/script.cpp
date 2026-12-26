@@ -2215,6 +2215,26 @@ void script_directories() {
     && !bad.compile_source_unit()
     && bad.error_message_text().contains(L"Invalid text encoding")
   );
+  test_files::write(main, "let text = \"a\nb\nc\";\n#include \"./sub/child.txt\"\n");
+  for (auto profile: {DialectProfile::ph3_woo_default(), DialectProfile::dnh_012m_default(),
+                      DialectProfile::ph3sx_default(), DialectProfile::zlabel_default()}) {
+    bool const legacy = profile.active == Dialect::ph3_woo || profile.active == Dialect::dnh_012m;
+    check(profile.semantics.legacy_multiline_string_line_offset == legacy);
+    auto const fingerprint_before = profile.fingerprint();
+    for (bool flipped: {false, true}) {
+      profile.semantics.legacy_multiline_string_line_offset = legacy != flipped;
+      check((profile.fingerprint() != fingerprint_before) == flipped);
+      fixture::ScriptClientBase probe(profile);
+      check(probe.set_source_from_file(main.wstring()) && probe.compile_source_unit() && probe.run_script("Child"));
+      auto const& expected = legacy != flipped ? main : included;
+      check(probe.get_result_value().as_string() ==
+            fixture::PathProperty::get_file_directory(fixture::PathProperty::get_unique(expected.wstring())));
+      fixture::ScriptClientBase diagnostic_probe(profile);
+      diagnostic_probe.set_path(main.wstring());
+      check(diagnostic_probe.set_source("@Test {\nlet text = \"a\nb\nc\";\nMissingName();\n}"));
+      check(!diagnostic_probe.compile_source_unit() && diagnostic_probe.error_message_text().contains(L"line(行)=5"));
+    }
+  }
   check(fs::remove(included) && fs::remove(main) && fs::remove(included.parent_path()) && fs::remove(root));
 }
 }  // namespace

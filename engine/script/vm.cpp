@@ -1161,6 +1161,7 @@ void CompiledScript::lower() {
     r.begin       = static_cast<unsigned>(program.code.size());
     r.length      = static_cast<unsigned>(b.codes.size());
     r.level       = b.level;
+    if (b.lexical_parent) r.lexical_parent = b.lexical_parent->id;
     r.arguments   = b.arguments;
     r.name        = b.name;
     r.kind        = b.func ? (b.external_binding ? Routine::binding : Routine::builtin) : static_cast<Routine>(b.kind);
@@ -1567,6 +1568,7 @@ void CompiledScript::link(bool cached) {
     b.id = static_cast<unsigned>(targets.size());
     targets.push_back(&b);
     auto& r = program.blocks[b.id];
+    if (cached && r.lexical_parent) b.lexical_parent = targets[r.lexical_parent];
     if (cached && r.kind == Routine::binding) {
       r.variadic       = b.variadic;
       r.leaf           = b.leaf;
@@ -1923,6 +1925,12 @@ void VirtualMachine::call(std::string_view event_name, CompiledScript::block* ev
 bool VirtualMachine::has_event(std::string_view event_name) {
   ::engine::diag::invariant(!error);
   return event_name == "Event" ? listener_ != nullptr : engine->events.contains(event_name);
+}
+
+int VirtualMachine::get_directory_line() {
+  auto const line = get_current_line();
+  auto const& breaks = engine->program.literal_newlines;
+  return line - static_cast<int>(std::ranges::upper_bound(breaks, line) - breaks.begin());
 }
 
 int VirtualMachine::get_current_line() {
@@ -2510,10 +2518,17 @@ slow:
               auto handle = call_args ? static_cast<std::uint64_t>(first->as_int()) : 0;
               auto index = static_cast<std::uint32_t>(handle);
               auto arity = (handle >> 32) & 65535u;
+              auto const accessible = [&](CompiledScript::block const& callee) {
+                if (callee.func || callee.level <= 1) return true;
+                auto const level = callee.level - 1;
+                if (level > current->sub->level) return false;
+                auto const* outer = current->owner(level);
+                return outer && outer->sub == callee.lexical_parent;
+              };
               if ((handle >> 48) != 0x6a53 || !index || index >= engine->targets.size() ||
                   call_args != arity + 1 || (target = engine->targets[index])->kind != CompiledScript::bk_function ||
                   target->func == indirect || std::cmp_not_equal(target->arguments, arity) ||
-                  (!target->func && target->level > current->sub->level + 1)) {
+                  !accessible(*target)) {
                 raise_error(L"Invalid function pointer or argument count");
                 break;
               }

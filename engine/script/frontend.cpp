@@ -194,6 +194,8 @@ class Scanner {
   char32_t     char_value{};
   std::wstring string_value;
   int          line;
+  // Only the primary scanner records these. Lookahead scanners have their own cursor.
+  std::vector<int>* literal_newlines{};
 
   Scanner(char const* source, char const* end, SyntaxFeatures features): line(1), syntax(features), current(source) {
     end_point = end;
@@ -587,6 +589,10 @@ void Scanner::advance() {
 
   case L'\'':
   case L'\"': {
+    auto const newline = [&] {
+      ++line;
+      if (literal_newlines && next == tk_string) literal_newlines->push_back(line);
+    };
     int const start_line = line;
     auto const fail_literal = [&](std::wstring_view message) {
       line = start_line;
@@ -600,9 +606,10 @@ void Scanner::advance() {
       string_value.clear();
       while (ch != q) {
         if (!ch) return fail_literal(L"Unterminated string literal");
-        if (ch == L'\n') ++line;
+        if (ch == L'\n') newline();
         if (ch == L'\\') {
           ch = next_char();
+          if (ch == L'\n') newline();
           switch (ch) {
           case 0: return fail_literal(L"Unterminated string literal");
           case L'f': ch = L'\f'; break;
@@ -640,7 +647,7 @@ void Scanner::advance() {
       std::wstring s;
       while (true) {
         if (!ch) return fail_literal(L"Unterminated string literal");
-        if (ch == L'\n') ++line;
+        if (ch == L'\n') newline();
         if (ch == q && pre != L'\\') break;
 
         if (ch == L'\\') {
@@ -658,7 +665,7 @@ void Scanner::advance() {
       std::string s;
       while (true) {
         if (!ch) return fail_literal(L"Unterminated string literal");
-        if (ch == L'\n') ++line;
+        if (ch == L'\n') newline();
         if (ch == q && pre != L'\\') break;
 
         if (ch == L'\\') {
@@ -2376,6 +2383,7 @@ void Parser::parse_statements(CompiledScript::block* block, bool single) {
       auto sig = signature(*lex);
       if (error) return;
       if (event) events[target->name] = target;
+      if (target->kind == CompiledScript::bk_function && target->level > 1) target->lexical_parent = block;
       parse_block(target, &sig.args, target->kind == CompiledScript::bk_function);
       if (error) return;
       need_semicolon = false;
@@ -2521,6 +2529,8 @@ void Parser::parse_block(CompiledScript::block* block, std::vector<std::string> 
 auto CompiledScript::parse(std::span<char const> source, std::span<NativeFunction const> functions, bool cached)
   -> void {
   Scanner lex(source.data(), source.data() + source.size(), dialect_.syntax);
+  if (!cached && dialect_.semantics.legacy_multiline_string_line_offset)
+    lex.literal_newlines = &program.literal_newlines;
   Parser  parser(this, &lex, static_cast<int>(functions.size()), functions.data(), cached);
   error_ = parser.error;
   if (error_) {

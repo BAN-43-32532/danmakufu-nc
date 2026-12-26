@@ -62,6 +62,7 @@ struct SemanticsConfig {
   bool           split_line_truncates_tail{true};
   bool           legacy_utf16_include_line_count{true};
   bool           typed_int64{}, varargs_and_overload{};
+  bool           legacy_multiline_string_line_offset{true};
 
   [[nodiscard]] constexpr auto bits() const noexcept -> std::uint64_t {
     return unsigned(current_dir)
@@ -71,7 +72,8 @@ struct SemanticsConfig {
          | (unsigned(split_line_truncates_tail) << 25U)
          | (unsigned(legacy_utf16_include_line_count) << 26U)
          | (unsigned(typed_int64) << 27U)
-         | (unsigned(varargs_and_overload) << 28U);
+         | (unsigned(varargs_and_overload) << 28U)
+         | (unsigned(legacy_multiline_string_line_offset) << 29U);
   }
 };
 
@@ -98,6 +100,7 @@ struct DialectProfile {
     profile.enabled                             = Dialect::core | Dialect::ph3sx;
     profile.semantics.split_line_truncates_tail = false;
     profile.semantics.legacy_utf16_include_line_count = false;
+    profile.semantics.legacy_multiline_string_line_offset = false;
     profile.syntax.bitwise_ops         = true;
     profile.syntax.ternary_op          = true;
     profile.syntax.typed_declarations  = true;
@@ -133,12 +136,16 @@ struct DialectProfile {
   return woo;
 }
 
-[[nodiscard]] constexpr auto resolve_dialect(presentation::GameMode requested, DetectedEngine detected) noexcept
-  -> DialectProfile {
+[[nodiscard]] constexpr auto resolve_dialect(
+  presentation::GameMode requested, DetectedEngine detected, std::string_view multiline = "auto"
+) noexcept -> DialectProfile {
   auto const mode = effective_game_mode(requested, detected);
-  if (mode == presentation::GameMode::zlabel) return DialectProfile::zlabel_default();
-  if (mode == presentation::GameMode::ph3sx) return DialectProfile::ph3sx_default();
-  return DialectProfile::ph3_woo_default();
+  auto profile = mode == presentation::GameMode::zlabel ? DialectProfile::zlabel_default()
+               : mode == presentation::GameMode::ph3sx ? DialectProfile::ph3sx_default()
+                                                       : DialectProfile::ph3_woo_default();
+  if (multiline == "on" || multiline == "off")
+    profile.semantics.legacy_multiline_string_line_offset = multiline == "on";
+  return profile;
 }
 
 template<class Entry>
