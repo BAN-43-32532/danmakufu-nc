@@ -1126,32 +1126,58 @@ class Slots {
 
 template<class T>
 struct Events {
-  int            type{};
-  std::vector<T> args;
+  int                type{};
+  std::span<T const> args{};
 
-  auto send(int code, std::span<T const> values, T& result, auto&& run) -> T {
-    struct Restore {
-      Events& dest;
-      int     saved;
-      T&      output;
-      T       previous;
+  Events() = default;
+  Events(Events const&) = delete;
+  auto operator=(Events const&) -> Events& = delete;
 
-      ~Restore() {
+  auto send(int code, std::span<T const> values, T& result, auto&& run, bool borrow = false) -> T {
+    struct Scope {
+      Events&            dest;
+      int                saved;
+      std::span<T const> view;
+      T&                 output;
+      T                  previous;
+      bool               restore;
+
+      ~Scope() {
         dest.type = saved;
-        output    = std::move(previous);
+        if (restore) dest.args = view;
+        output = std::move(previous);
       }
-    } guard{*this, type, result, std::move(result)};
+    } scope{.dest = *this, .saved = type, .view = args, .output = result,
+            .previous = std::move(result), .restore = borrow};
 
-    type              = code;
-    // Woo restores the event number and result, but retains the last argument list.
-    // Reuse live elements on repeated notifications, including a subspan of args.
-    auto const common = std::min(args.size(), values.size());
-    for (std::size_t i = 0; i < common; ++i) args[i] = values[i];
-    if (common < values.size()) args.insert(args.end(), values.begin() + common, values.end());
-    else args.resize(common);
+    type = code;
+    if (borrow) args = values;
+    else retain(values);
     result = T{};
     run();
-    return result;
+    return std::move(result);
+  }
+
+ private:
+  std::array<T, 4> local_{};
+  std::vector<T>   overflow_{};
+
+  void retain(std::span<T const> values) {
+    // Woo keeps the most recent arguments. Copy forwards before shrinking:
+    // the source may be a suffix of either storage buffer.
+    auto const size = values.size();
+    if (size <= local_.size()) {
+      for (std::size_t i{}; i < size; ++i) local_[i] = values[i];
+      for (auto i = size; i < std::min(args.size(), local_.size()); ++i) local_[i] = T{};
+      overflow_.clear();
+      args = std::span{local_}.first(size);
+    } else {
+      if (overflow_.empty()) std::ranges::fill(local_, T{});
+      if (size > overflow_.size()) overflow_.resize(size);
+      for (std::size_t i{}; i < size; ++i) overflow_[i] = values[i];
+      overflow_.resize(size);
+      args = overflow_;
+    }
   }
 };
 }  // namespace engine::world

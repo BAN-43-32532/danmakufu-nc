@@ -63,6 +63,7 @@ struct SemanticsConfig {
   bool           legacy_utf16_include_line_count{true};
   bool           typed_int64{}, varargs_and_overload{};
   bool           legacy_multiline_string_line_offset{true};
+  bool           restore_event_args{};
 
   [[nodiscard]] constexpr auto bits() const noexcept -> std::uint64_t {
     return unsigned(current_dir)
@@ -73,7 +74,8 @@ struct SemanticsConfig {
          | (unsigned(legacy_utf16_include_line_count) << 26U)
          | (unsigned(typed_int64) << 27U)
          | (unsigned(varargs_and_overload) << 28U)
-         | (unsigned(legacy_multiline_string_line_offset) << 29U);
+         | (unsigned(legacy_multiline_string_line_offset) << 29U)
+         | (unsigned(restore_event_args) << 30U);
   }
 };
 
@@ -101,6 +103,7 @@ struct DialectProfile {
     profile.semantics.split_line_truncates_tail = false;
     profile.semantics.legacy_utf16_include_line_count = false;
     profile.semantics.legacy_multiline_string_line_offset = false;
+    profile.semantics.restore_event_args = true;
     profile.syntax.bitwise_ops         = true;
     profile.syntax.ternary_op          = true;
     profile.syntax.typed_declarations  = true;
