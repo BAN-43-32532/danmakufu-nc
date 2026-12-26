@@ -14,6 +14,27 @@ IDENTITIES = json.loads(Path(__file__).with_name("order-identity.json").read_tex
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def dlw_fixture(root):
+    digest = hashlib.sha256()
+    scripts = sorted(p.relative_to(root).as_posix() for p in (root / 'script').rglob('*.txt'))
+    for name in ['DLW.dat', 'replay/DLW_replay1.dat', *scripts]:
+        digest.update(name.encode('utf-8') + b'\0')
+        digest.update(hashlib.sha256((root / name).read_bytes()).digest())
+    return digest.hexdigest()
+
+
+# Both digests were measured with the retained v0.1.3 release (exe SHA256
+# fe151415d886183a74828c3bccffecb7e0db6c143179fe864f6a2a597713dc49).
+# Select by inputs only. Never retry a failed comparison against a different baseline.
+def select_fixture():
+    if dlw_fixture(ROOT / 'playtest/dlw') == '7ec160dc67aae976cde2a21edf94b88114ec009769e00b84dfa7a77069949d03':
+        print('DLW 1.02a fixture 7ec160dc, v0.1.3 reference')
+        GOLD['dlw-replay1'] = '968d0cb414275fd809d9eb97b18c07208ddcd36d165fae6d92b474d77b9d2dc8'
+        IDENTITIES['dlw-replay1'] = '83fb90f7e46a532dbb1f9618e327d2a0e1af7db4672653521f1a0835da6b7790'
+        GOLD['dlw-stage4'] = 'ecc9f61a133daaf0cdcf6873c1e091694d20dcf605cd7eec289158f293c5f1c2'
+        IDENTITIES['dlw-stage4'] = 'fb7e5de5cdad42edf3bdb6abca3d69dd9578499979a0d405a86a9b269235eadd'
+
+
 def run(out, name, game, flags):
     with tempfile.TemporaryDirectory(dir=ROOT/'build') as tmp:
         base = Path(tmp)
@@ -71,7 +92,8 @@ def compare(trace):
     return hashlib.sha256(payload).hexdigest() == GOLD[name]
 
 
-if __name__=='__main__':
+def main():
+    select_fixture()
     folder=Path(sys.argv[2]).resolve()
     if not folder.is_relative_to(ROOT / 'build'):
         raise SystemExit('Trace output must be inside build')
@@ -95,3 +117,12 @@ if __name__=='__main__':
         print("All four identity traces agree across execution paths")
     else:
         print("All four historical traces and identity digests match")
+
+
+if __name__ == '__main__':
+    if len(sys.argv) == 1:
+        with tempfile.TemporaryDirectory(dir=ROOT / 'build') as tmp:
+            sys.argv.extend([str(ROOT / 'build/bin/dnc.exe'), str(Path(tmp) / 'trace')])
+            main()
+    else:
+        main()
