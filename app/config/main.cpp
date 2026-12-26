@@ -224,7 +224,7 @@ struct Session {
     case Action::clear:
       view.busy = job.start(
         action == Action::compile, labels::index(labels::encodings, view.draft.graphics.at("script_codepage")),
-        ui::Report::window, [] { wake(); }
+        engine::config_text::Report::window, [] { wake(); }
       );
       if (view.busy) job_timer = SDL_AddTimer(60, tick, nullptr);
       else view.error = &labels::cache_error;
