@@ -353,12 +353,48 @@ auto RenderSession::scratch_for(gfx::RenderTargetHandle target) -> gfx::RenderTa
   return rt;
 }
 
+auto RenderSession::display_quad(math::Mat4 const& matrix, float w, float h) -> std::array<gfx::Vertex2d, 4> {
+  auto vertex = [&](float u, float v) {
+    auto const& m = matrix.m;
+    float       x = w * u - .5f, y = h * v - .5f;
+    auto        row = [&](unsigned i) { return x * m[0][i] + y * m[1][i] + m[3][i]; };
+    auto        div = row(3);
+    if (!std::isfinite(div) || div == 0) return gfx::Vertex2d{};
+    return gfx::Vertex2d{row(0) / div + .5f, row(1) / div + .5f, row(2) / div, u, v, 0xffffffffu};
+  };
+  return {vertex(0, 0), vertex(1, 0), vertex(0, 1), vertex(1, 1)};
+}
+
+void RenderSession::transform_canvas(math::Mat4 const& matrix) {
+  if (!canvas.generation || matrix.m == math::identity().m) return;
+  auto temp = scratch_for(canvas);
+  if (!temp.generation) return;
+  auto texture = checked(with_renderer([&](auto& gpu) { return gpu.render_target_texture(temp); }));
+  if (!texture.generation) return;
+  auto& copy         = frame.passes.emplace_back();
+  copy.target        = temp;
+  copy.copy_source   = canvas;
+  copy.clear.enabled = copy.clear_depth.enabled = false;
+  auto& output_pass                             = frame.passes.emplace_back();
+  output_pass.target                            = canvas;
+  output_pass.clear_depth.enabled               = false;
+  output_pass.logical_width                     = float(width);
+  output_pass.logical_height                    = float(height);
+  output_pass.viewport = {0, 0, int(std::lround(float(width) * scale)), int(std::lround(float(height) * scale))};
+  auto& draw           = output_pass.draws.emplace_back();
+  draw.primitive       = gfx::topology::triangle_strip;
+  draw.texture         = texture;
+  draw.sampler         = gfx::sampler_mode::linear_clamp;
+  auto quad            = display_quad(matrix, float(width), float(height));
+  draw.vertices.assign(quad.begin(), quad.end());
+}
+
 auto RenderSession::prepare_frame() -> void {
   auto before = drill ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   for (auto const& item: pending_) {
     auto& batch  = item.batch == batches_.size() ? frame : batches_[item.batch];
     auto& draw   = batch.passes[item.pass].draws[item.draw];
-    draw.texture = resolve(item.image, draw.projected);
+    draw.texture = resolve(item.image, item.mip);
   }
   if (drill) {
     times.resolve += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - before).count();
@@ -669,18 +705,38 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
     rows.swap(spare_.back());
     spare_.pop_back();
   }
+  auto mip     = image && !image->target && (object_filters[2] < 0 ? format != 0 : object_filters[2] > 0);
   auto publish = [&](gfx::Draw2d& d) {
     queued_draws += slots;
     ++draws;
     adjacent_sprite = !image || !image->target;
     if (!image) return;
     if (!image->glyph && d.texture.generation) epoch_.touch(image->stamp);
-    else pending_.push_back({batches_.size(), frame.passes.size() - 1, rows.size() - 1, owner});
+    else pending_.push_back({batches_.size(), frame.passes.size() - 1, rows.size() - 1, owner, mip});
   };
-  auto sampler = gfx::resolve_sprite_sampler(sprite_filter, linear);
+  auto sampler     = format ? gfx::sampler_mode::anisotropic_wrap : gfx::resolve_sprite_sampler(sprite_filter, linear);
+  auto filter_mode = object_filters[0];
+  if (!format && image && required >= 3 && indices.empty()) {
+    auto        v = static_cast<TransformedVertex const*>(vertices);
+    auto const& p = image->pixels;
+    for (int i = 1; i <= 2; ++i) {
+      auto dx = v[i].position.x - v[0].position.x, dy = v[i].position.y - v[0].position.y;
+      auto du = (v[i].texcoord.x - v[0].texcoord.x) * float(p.width),
+           dv = (v[i].texcoord.y - v[0].texcoord.y) * float(p.height);
+      if (dx * dx + dy * dy > du * du + dv * dv) {
+        filter_mode = object_filters[1];
+        break;
+      }
+    }
+  }
+  if (filter_mode >= 0)
+    sampler = filter_mode >= 3 ? gfx::sampler_mode::anisotropic_wrap
+            : filter_mode == 2 ? gfx::sampler_mode::linear_wrap
+                               : gfx::sampler_mode::point_wrap;
   bool strip = type == Primitive::triangle_strip && count == 2, list = type == Primitive::triangles && count % 2 == 0;
   if (
     !format
+    && !mip
     && (sprite || fill == fill_solid)
     && (strip || list)
     && indices.empty()
@@ -782,10 +838,10 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
   draw.cull = cull == cull_ccw ? gfx::cull_mode::back : cull == cull_cw ? gfx::cull_mode::front : gfx::cull_mode::none;
   draw.projected = format != 0;
   // Legacy samplers wrap scrolling UVs. Glyph atlas pages always clamp.
-  draw.sampler   = format     ? gfx::sampler_mode::anisotropic_wrap
-                 : draw.glyph ? (!present.separate_text && gfx::uses_logical_canvas(present.filter)
-                                  ? gfx::sampler_mode::point_clamp : gfx::sampler_mode::linear_clamp)
-                              : gfx::resolve_sprite_sampler(sprite_filter, linear);
+  draw.sampler =
+    draw.glyph ? (!present.separate_text && gfx::uses_logical_canvas(present.filter) ? gfx::sampler_mode::point_clamp
+                                                                                     : gfx::sampler_mode::linear_clamp)
+               : sampler;
   if (draw.projected) {
     draw.fog =
       fog.enabled && std::isfinite(fog.start) && std::isfinite(fog.end) && fog.end > fog.start ? fog : gfx::FogParams{};
@@ -887,7 +943,7 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
       break;
     case Primitive::points: emit(i); break;
     }
-  if (image) draw.texture = draw.projected && !image->target ? image->mip : image->handle;
+  if (image) draw.texture = mip ? image->mip : image->handle;
   if (previous && rows.size() > 1 && gfx::merge_triangles(arena_, rows[rows.size() - 2], draw)) {
     if (image && !image->glyph && draw.texture.generation) epoch_.touch(image->stamp);
     rows.pop_back();

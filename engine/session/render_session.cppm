@@ -73,6 +73,7 @@ struct RenderSession: engine::preload::Residency {
   struct PendingImage {
     std::size_t               batch, pass, draw;
     std::shared_ptr<GpuImage> image;
+    bool                      mip{};
   };
 
   std::vector<PendingImage>        pending_;
@@ -221,6 +222,9 @@ struct RenderSession: engine::preload::Residency {
   gfx::sprite_filter      sprite_filter{gfx::sprite_filter::linear};
   gfx::RenderTargetHandle canvas{}, output{}, current{};
   gfx::RenderFrame        frame;
+  std::array<int, 3>      object_filters{-1, -1, -1};
+  static auto display_quad(math::Mat4 const& matrix, float width, float height) -> std::array<gfx::Vertex2d, 4>;
+  void        transform_canvas(math::Mat4 const& matrix);
   gfx::ShaderBinding      binding;
   math::Mat4              world = math::identity(), view = world, projection = world;
   Light                   light;

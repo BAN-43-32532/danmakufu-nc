@@ -335,17 +335,25 @@ void Object::render_frame() {
         stream.indices = prim->indices;
         stream.count   = session::primitive_count(stream.primitive, static_cast<int>(stream.indices.size()));
       }
-      if (filters[0] >= 0 || filters[1] >= 0) stream.linear = std::max(filters[0], filters[1]) >= 2;
+      auto previous = std::exchange(graphics.object_filters, filters);
       device->draw(stream, texture, shader);
+      graphics.object_filters = previous;
     };
     if (prim->flat()) {
       auto&               plane = static_cast<Plane&>(*this);
       runtime::RenderHost host{graphics, plane.camera ? matrix : nullptr};
       auto                emit = [&](session::Transform3D const& pose) {
-        draw(host.expand(plane.buffer, pose, {prim->topology, kind == Class::list, plane.item_quads}));
+        if (vertex_shader && shader) {
+          shader->set("matWorld", pose.screen_matrix(graphics, host.camera));
+          draw(plane.buffer.stream(prim->topology, plane.buffer.vertices(), plane.item_quads));
+        } else draw(host.expand(plane.buffer, pose, {prim->topology, kind == Class::list, plane.item_quads}));
       };
       if (auto* list = prim->particles.get()) {
         for (auto const& instance: list->instances) {
+          if (shader)
+            shader->set(
+              "i_z_ang_extra", math::Vec4{instance.pose.angle_.z, instance.extra.x, instance.extra.y, instance.extra.z}
+            );
           for (auto& v: plane.buffer.vertices()) v.diffuse_color = instance.color;
           emit(instance.pose);
         }
@@ -367,6 +375,10 @@ void Object::render_frame() {
       auto emit      = [&] { draw(space.buffer.stream(prim->topology, space.buffer.vertices())); };
       if (auto* list = prim->particles.get()) {
         for (auto const& instance: list->instances) {
+          if (shader)
+            shader->set(
+              "i_z_ang_extra", math::Vec4{instance.pose.angle_.z, instance.extra.x, instance.extra.y, instance.extra.z}
+            );
           graphics.world = instance.pose.calculate_world_matrix();
           for (auto& v: space.buffer.vertices()) v.diffuse_color = instance.color;
           emit();

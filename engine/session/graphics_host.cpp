@@ -42,6 +42,8 @@ auto GraphicsHost::finish(bool display) -> bool {
   auto const slot_begin = std::chrono::steady_clock::now();
   if (display) {
     session.wait_for_slot();
+    if (display_transform && (!device.window || (SDL_GetWindowFlags(device.window) & sdl::window_fullscreen)))
+      transform_canvas(*display_transform);
     session.frame.presents.push_back({session.canvas, session.output, session.present});
   }
   auto const waited = std::chrono::steady_clock::now() - slot_begin;

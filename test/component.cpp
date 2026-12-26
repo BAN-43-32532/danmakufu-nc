@@ -932,6 +932,11 @@ void native_hosts(std::filesystem::path const& root) {
   check(bad.set_record_as_integer("missing_size", 1) && !read_common(bad, types, true));
 
   GraphicsHost graphics(session::RenderHooks{});
+  auto         display = engine::math::identity();
+  display.m[3][0]      = 7.f;
+  display.m[3][1]      = -3.f;
+  auto quad            = session::RenderSession::display_quad(display, 640.f, 480.f);
+  check(quad[0].x == 7 && quad[0].y == -3 && quad[3].x == 647 && quad[3].y == 477 && quad[3].v == 1);
   RenderHost   host_draw{graphics};
   ShaderHost   shader;
   check(!shader.bind(graphics, {}, -1));
@@ -1982,7 +1987,7 @@ void concrete_objects() {
   auto&           pool = client.object_table();
   pool.set_max_object(32);
   auto const entries = model::dx_functions();
-  check(entries.size() == 293);
+  check(entries.size() == 294);
   check(std::ranges::count_if(entries, [](auto const& entry) {
     return entry.dialects == std::to_underlying(engine::script::Dialect::core);
   }) == 222);
@@ -2005,11 +2010,11 @@ void concrete_objects() {
       return engine::ByteSource::file(wav.c_str(), {0, std::filesystem::file_size(wav)});
     }).value();
     auto const rate = obj.player_->sample_rate();
-    check(rate > 0 && client.api_ObjSound_GetInfo_2(sound, 2).as_int() == rate);
-    client.api_ObjSound_SetFrequency_2(sound, rate * 1.5);
+    check(rate > 0 && client.ObjSound_GetInfo(sound, 2).as_int() == rate);
+    client.ObjSound_SetFrequency(sound, rate * 1.5);
     check(obj.player_->snapshot()->frequency_ratio == 1.5f);
-    client.api_ObjSound_SeekSampleCount_2(sound, rate / 2);
-    client.api_ObjSound_SetResumeEnable_2(sound, true);
+    client.ObjSound_SeekSampleCount(sound, rate / 2);
+    client.ObjSound_SetResumeEnable(sound, true);
     check(obj.style_.get_start_time() == .5 && obj.style_.resume.value_or(false));
     obj.stop_binding();
   }
