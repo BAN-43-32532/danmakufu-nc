@@ -121,6 +121,8 @@ export struct Application {
   bool         iterate();
   void         finish();
   void         reset_input();
+  void         resume_timing();
+  bool         stage_paused{};
   void         clear_keys();
   void         reset_keys();
   int          key(int) const;

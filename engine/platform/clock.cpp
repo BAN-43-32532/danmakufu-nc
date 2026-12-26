@@ -140,20 +140,9 @@ auto FramePacer::configure(Pacing config) -> status {
   bool const clear_history = config.tick_hz != config_.tick_hz
                           || config.uncapped != config_.uncapped
                           || config.frame_delay != config_.frame_delay;
-  if (
-    clear_history
-    || period != period_
-    || config.fast_mode != config_.fast_mode
-    || config.pseudo_slow != config_.pseudo_slow
-  ) {
-    reset_deadline();
-  }
-  if (clear_history) {
-    samples_.fill(0);
-    count_ = cursor_ = 0;
-    p99_             = 0;
-    delay_           = 0;
-  }
+  if (clear_history) reset_deadline();
+  else if (period != period_ || config.fast_mode != config_.fast_mode || config.pseudo_slow != config_.pseudo_slow)
+    reset_phase();  // Preserve normal-speed measurements across short speed changes.
   period_ = period;
   config_ = config;
   if (!clear_history && count_ && !config_.fast_mode && config_.pseudo_slow == 1) {
@@ -208,9 +197,10 @@ auto FramePacer::dynamic_delay_ns() const -> std::int64_t {
 auto FramePacer::begin_frame() -> void { begin_at(now_ns()); }
 
 auto FramePacer::begin_at(std::int64_t now) -> void {
+  // Beyond the maximum skip budget there is no useful debt to recover.
+  if (origin_ && now - origin_ > 21 * period_) reset_deadline();
   start_ = now;
-  // Discard time spent suspended, but keep bounded render debt for skip frames.
-  if (!origin_ || start_ - origin_ > 21 * period_) origin_ = start_ - dynamic_delay_ns();
+  if (!origin_) origin_ = now - dynamic_delay_ns();
 }
 
 auto FramePacer::correction(std::int64_t target, VBlankSample sample, std::int64_t now) -> std::int64_t {
@@ -296,6 +286,12 @@ auto FramePacer::end_frame(std::int64_t present_ns, bool sync) -> std::int64_t {
 
 auto FramePacer::finish_at(std::int64_t end, std::int64_t present_ns, VBlankSample sample) -> std::int64_t {
   auto const elapsed = std::max<std::int64_t>(0, end - start_);
+  if (elapsed > 21 * period_) {
+    // The clock stopped between begin and present. Never turn this gap into work or skipped ticks.
+    reset_deadline();
+    origin_ = end + period_;
+    return config_.uncapped ? end : origin_;
+  }
   work_              = elapsed - std::clamp<std::int64_t>(present_ns, 0, elapsed);
   auto const first   = count_ == 0;
   record_work(work_);
@@ -303,7 +299,11 @@ auto FramePacer::finish_at(std::int64_t end, std::int64_t present_ns, VBlankSamp
   // Apply the delay as a phase offset, never as an extra wait on every tick.
   if (first) origin_ -= dynamic_delay_ns();
   origin_ += period_;
-  origin_ += correction(origin_ + period_, sample, end);
+  auto adjustment = correction(origin_ + period_, sample, end);
+  // Reacquiring vblank must not add a refresh interval to the first delayed tick.
+  if (first && dynamic_delay_ns() > 0)
+    adjustment = std::clamp(adjustment, -vblank_clamp_ns, vblank_clamp_ns);
+  origin_ += adjustment;
   origin_  = std::max(origin_, end - 2 * period_);
   return origin_ + dynamic_delay_ns();
 }

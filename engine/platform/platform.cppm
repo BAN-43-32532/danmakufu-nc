@@ -117,6 +117,14 @@ class FramePacer {
   auto dynamic_delay_ns() const -> std::int64_t;
 
   auto reset_deadline() -> void {
+    reset_phase();
+    count_ = cursor_ = 0;
+    start_ = work_ = p99_ = delay_ = 0;
+    // record_work only examines the populated prefix, so old samples are unreachable.
+  }
+
+ private:
+  auto reset_phase() -> void {
     origin_   = 0;
     anchored_ = false;
     previous_ = {};
@@ -125,6 +133,7 @@ class FramePacer {
     ++generation_;
   }
 
+ public:
   auto               begin_frame() -> void;
   auto               end_frame(std::int64_t present_ns = 0, bool sync = false) -> std::int64_t;
   auto               finish_at(std::int64_t end, std::int64_t present_ns, VBlankSample sample) -> std::int64_t;

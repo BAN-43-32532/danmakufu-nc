@@ -68,6 +68,15 @@ void Application::dump_projected_layers(std::string const& path) {
   }
 }
 
+void Application::resume_timing() {
+  timing.reset();
+  timing.reset_skip();
+  timing.automatic = 0;
+  timing.critical = true;
+  timing.stats = {.epoch = core.pacer.now_ns()};
+  graphics.present_ns = 0;
+}
+
 bool Application::iterate() {
   if (frames == std::numeric_limits<int>::max() || sampled_frame == std::numeric_limits<int>::max()) return false;
   if (!running || !core.begin_frame()) return false;
@@ -81,6 +90,10 @@ bool Application::iterate() {
     before = probe->ticks;
   }
   if (!headless) {
+    auto* stage = system ? system->get_stage_controller() : nullptr;
+    auto const data = stage ? stage->get_stage_information() : nullptr;
+    bool const paused = data && data->is_pause();
+    if (std::exchange(stage_paused, paused) != paused) resume_timing();
     if (!sampling) update_input();
     auto limit = clocks.limit(timing.fps, [](auto& s) -> std::optional<int> {
       if (auto slow = s.lock()) return slow->get_fps();

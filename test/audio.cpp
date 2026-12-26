@@ -1028,7 +1028,7 @@ auto main(int argc, char** argv) -> int {
     check(!audio.suspended() && audio.play(h) && audio.set_fade(h, -20) && audio.advance(0.25));
     audio.set_suspended(true);
     audio.set_suspended(true);
-    check(audio.suspended() && audio.advance(60));
+    check(audio.suspended() && audio.advance(60) && audio.advance(600));
     if (mode == audio_output_mode::offline_pcm) {
       std::array<float, 128> silence{};
       silence.fill(1);

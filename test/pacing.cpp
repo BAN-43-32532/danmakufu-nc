@@ -34,6 +34,43 @@ int main() {
   frame.begin_at(end + 40 * period);
   check(frame.finish_at(end + 40 * period, 0, {}) == end + 41 * period);
 
+  for (auto seconds: {60, 600}) {
+    auto const gap = seconds * 1'000'000'000LL;
+    for (int scenario: {0, 1, 2}) {
+      engine::platform::FramePacer resumed;
+      check(bool(resumed.configure({})));
+      resumed.begin_at(start);
+      resumed.finish_at(start + 12'000'000, 0, {});
+      check(resumed.work_p99_ns() == 12'000'000 && !resumed.present_due(30, true));
+      auto now = start + gap;
+      if (scenario == 0) resumed.reset_deadline();
+      if (scenario == 1) {
+        resumed.begin_at(start + period);
+        check(resumed.finish_at(now, 0, {}) == now + period);
+        now += period;
+      }
+      auto const epoch = now;
+      std::int64_t peak{};
+      for (int i = 0; i < 120; ++i) {
+        resumed.begin_at(now);
+        if (i == 0) {
+          check(!resumed.work_p99_ns() && !resumed.dynamic_delay_ns() && !resumed.last_work_ns());
+          check(!resumed.present_due(30, true));
+        }
+        auto const blank = epoch + (now + 3'000'000 - epoch) / period * period;
+        auto next = resumed.finish_at(now + 3'000'000, 1'000'000, {blank, period});
+        auto const error = std::abs(next - now - period);
+        peak = std::max<std::int64_t>(peak, error);
+        check(error <= 250'000 && resumed.last_work_ns() == 2'000'000);
+        if (i >= 12) check(error == 0);
+        check(resumed.work_p99_ns() == 2'000'000 && resumed.dynamic_delay_ns() == period - 2'500'000);
+        now = next;
+      }
+      std::println("pause={}s scenario={} ticks=120 period={} peak_error={} p99={} delay={}", seconds, scenario, period, peak,
+                   resumed.work_p99_ns(), resumed.dynamic_delay_ns());
+    }
+  }
+
   using namespace engine::pacing;
   BacklogPacer pacer;
   check(

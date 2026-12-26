@@ -502,7 +502,7 @@ auto executor::event(void* state, SDL_Event* event) -> SDL_AppResult {
     if (!session.core.overlay.event(*event)) session.core.input.consume(*event, session.core.pads);
     if (focus_change) {
       session.core.window.set_ime_focus(event->type == SDL_EVENT_WINDOW_FOCUS_GAINED);
-      fps->reset();
+      app->resume_timing();
     }
     if (event->type == SDL_EVENT_KEY_DOWN && event->key.scancode == SDL_SCANCODE_F3)
       session.core.window.set_ime_text_input(session.core.overlay.wants_text_input());
@@ -534,12 +534,9 @@ auto executor::iterate(void* state) -> SDL_AppResult {
         if (pause != app->blur_paused) {
           core.context.audio.set_suspended(pause);
           app->blur_paused = pause;
-          if (!pause) fps->reset();
+          app->resume_timing();
         }
-        if (pause) {
-          fps->reset();
-          SDL_Delay(10);
-        }
+        if (pause) SDL_Delay(10);
         return pause;
       };
       if (pause_for_blur()) return SDL_APP_CONTINUE;
