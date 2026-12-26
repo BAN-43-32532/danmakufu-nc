@@ -56,7 +56,19 @@
       }
     }
   ],
+  "testPresets": [
+    {
+      "name": "release",
+      "configurePreset": "release",
+      "output": { "outputOnFailure": true }
+    }
+  ],
   "buildPresets": [
+    {
+      "name": "release-tests",
+      "configurePreset": "release",
+      "targets": ["dnc_tests"]
+    },
     {
       "name": "release",
       "configurePreset": "release"

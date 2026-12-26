@@ -20,12 +20,17 @@
 - MinGW 编译、模块扫描、资源编译和 LTO 链接由 CMake 将临时文件定向到 `build/.tmp`。验证构建时保留 shell 原有的临时目录设置。
 - 沙箱限制系统临时目录时，运行 CTest 或 Python 测试前可将当前进程的 `TEMP` 和 `TMP` 指向 `build/.tmp` 的绝对路径。
 - 禁止在测试、排障或研究中整份拷贝游戏目录或大体积 `.dat` 资源；需隔离可写工作目录时，对只读资源使用硬链接（修改单个脚本前先断链再写），任务结束后清理临时目录。
+- 默认 `cmake --build --preset release` 仅构建三个主体程序及其依赖。迭代时用 `--target` 指定需要的程序和测试，例如 `cmake --build --preset release --target dnc dnc_graphics_test`。全量验收用 `release-tests` 构建 `dnc_tests`，再运行完整 CTest。
+
+## 归档维护交接
+
+- `engine/core/vfs.cpp` 中的 `parse_ph3sx()` 归档解析逻辑由项目维护者本人补充维护。今后任何任务都不得擅自删除、禁用或回退维护者已写好的解析逻辑。合并冲突时保留维护者的实现。
 
 ## 标准验收
 
 ```powershell
-cmake --build --preset release &&
+cmake --build --preset release-tests &&
   pwsh -NoProfile -File tool/check-policy.ps1 &&
   python -B tool/check-legacy.py --db build/compile_commands.json &&
-  ctest --test-dir build --output-on-failure -j 8
+  ctest --preset release -j 8
 ```
