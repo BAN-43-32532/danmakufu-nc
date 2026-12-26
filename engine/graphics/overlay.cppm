@@ -16,6 +16,7 @@ struct Startup {
   std::string_view package, root;
   bool              mute{}, headless{}, offscreen{};
   std::string_view  codepage;
+  presentation::GameMode effective_game_mode{};
 };
 
 void

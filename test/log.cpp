@@ -327,6 +327,12 @@ int main() {
     check(bool(utf8_file.open(*utf8_path)));
     utf8_file.close();
     std::filesystem::remove(temp_dir / L"日志.log");
+    for (auto mode: engine::presentation::game_modes) {
+      auto effective = engine::presentation::parse_game_mode(mode == "auto" ? "zlabel" : mode);
+      engine::overlay::startup(file, "test", {.package = {}, .root = {}, .codepage = {}, .effective_game_mode = effective},
+                               {{"game_mode", std::string(mode)}});
+    }
+    check(bool(file.flush()));
     std::shared_ptr<Ring> ring = std::make_unique<Ring>();
     file.add_sink([ring](Record const& r) { ring->push(r); });
     engine::overlay::startup(
@@ -348,7 +354,8 @@ int main() {
     check(lines.contains("[INFO][app] Danmakufu: New Classic 1.2.3 (abcdef0-dirty, Release)"));
     check(lines.contains("[INFO][config] screen_mode=window logical_size=640x480 window_size=960x720 fps_mode=normal"));
     check(lines.contains("package_script=[package.dnh]") && lines.contains("[INFO][config] backend=auto gpu=auto"));
-    check(lines.contains(" game_mode=ph3 "));
+    for (auto mode: engine::presentation::game_modes)
+      check(lines.contains(std::format(" game_mode={} effective_game_mode={} ", mode, mode == "auto" ? "zlabel" : mode)));
     check(lines.contains("[INFO][script] 原文 C:/Users/x/sample"));
     std::uint64_t cursor = 0;
     {

@@ -3,7 +3,7 @@ import std;
 export import dnc.engine.core.directory;
 
 export namespace engine::archive {
-enum class Format : std::uint8_t { auto_detect, classic_utf16, classic_cp932, classic_cp936, utf8 };
+enum class Format : std::uint8_t { auto_detect, classic_utf16, classic_cp932, classic_cp936, utf8, ph3sx };
 enum class Compression : std::uint8_t { none, zlib };
 
 struct EntryInfo {
@@ -37,12 +37,14 @@ struct PackOptions {
   bool     compress_table{};
   bool     skip_media_compression{true};
   unsigned threads{};
+  std::string key{};
 };
 
 struct UnpackOptions {
   Format   format{Format::auto_detect};
   bool     overwrite{true};
   unsigned threads{};
+  std::string key{};
 };
 
 struct VerifyReport {
@@ -52,7 +54,11 @@ struct VerifyReport {
 
 // Invariant Windows case mapping shared by path uniqueness and archive search.
 [[nodiscard]] auto folded(std::string const& name) -> std::string;
-[[nodiscard]] auto inspect(std::string const& archive_path, Format format = Format::auto_detect)
+[[nodiscard]] auto inspect(
+  std::string const& archive_path,
+  Format format = Format::auto_detect,
+  std::string_view key = {}
+)
   -> result<ArchiveSummary>;
 [[nodiscard]] auto
 collect_inputs(std::span<std::string const> paths, std::vector<PackInput>& out, std::size_t* skipped = nullptr)
@@ -78,7 +84,8 @@ collect_inputs(std::span<std::string const> paths, std::vector<PackInput>& out, 
   unsigned                        threads      = 0,
   std::stop_token                 stop         = {},
   std::optional<ProgressCallback> on_progress  = {},
-  std::string*                   failed_entry = nullptr
+  std::string*                   failed_entry = nullptr,
+  std::string_view                key          = {}
 ) -> result<VerifyReport>;
 }  // namespace engine::archive
 

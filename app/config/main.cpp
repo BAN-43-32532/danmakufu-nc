@@ -162,8 +162,6 @@ struct Session {
 
   auto begin_updates(std::span<std::string_view const> args) -> void {
     updates.begin(args, view.draft.graphics, [&] { return save_update_preferences(); }, [] { wake(); });
-    if (engine::update::enabled(args, view.draft.graphics.at("auto_update") == "1"))
-      job_timer = SDL_AddTimer(60, tick, nullptr);
   }
 
   void refresh_pads() {
@@ -224,9 +222,9 @@ struct Session {
     case Action::clear:
       view.busy = job.start(
         action == Action::compile, labels::index(labels::encodings, view.draft.graphics.at("script_codepage")),
-        ui::Report::window, [] { wake(); }
+        engine::config_text::Report::window, [] { wake(); }
       );
-      if (view.busy) job_timer = SDL_AddTimer(60, tick, nullptr);
+      if (view.busy && !job_timer) job_timer = SDL_AddTimer(60, tick, nullptr);
       else view.error = &labels::cache_error;
       break;
     case Action::cancel_cache:
@@ -251,12 +249,7 @@ struct Session {
   }
 
   auto iterate() -> SDL_AppResult {
-    if (view.busy) {
-      auto const previous = view.cache_progress;
-      auto const current  = job.progress();
-      view.cache_progress  = current;
-      if (previous != current) mark_dirty(1);
-    }
+    if (view.busy && view.set_cache_progress(job.progress())) mark_dirty(1);
     if (job.poll(view.result)) {
       view.busy = false;
       view.cache_progress.reset();

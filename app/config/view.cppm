@@ -33,9 +33,16 @@ struct View {
   Rect                                 skip_key_rect{};
   Rect                                 auto_update_rect{}, disable_ime_rect{}, pause_on_blur_rect{}, check_update_rect{}, cancel_cache_rect{};
   std::optional<engine::diag::PrecompileProgress> cache_progress{};
+  bool set_cache_progress(std::optional<engine::diag::PrecompileProgress> next) {
+    if (!next && !cache_progress) return false;
+    if (next && cache_progress && next->done == cache_progress->done && next->total == cache_progress->total
+        && next->current_file == cache_progress->current_file) return false;
+    cache_progress = std::move(next);
+    return true;
+  }
   bool                                 checking_update{};
   std::string                          update_status{};
-  std::array<float, 2>                 download_link_x{};
+  std::array<Rect, 2>                  download_links{};
   std::string                          hdr_preview{}, hdr_status{}, calibration_display{};
   engine::presentation::Options        calibration_backup{};
   unsigned                             calibration_step{};

@@ -57,7 +57,7 @@ auto round_trip(fs::path const& root, arc::Format format, bool compressed) -> vo
   options.threads = 4;
   check(arc::pack(path, items, options).has_value() && read(path) == single);
   auto info = arc::inspect(path, format);
-  check(info && info->format == format && info->compressed_table == compressed && info->entries.size() == 3);
+  check(info && info->format == format && info->compressed_table == (compressed || format == arc::Format::ph3sx) && info->entries.size() == 3);
   check(info->total_raw_bytes == 14336 && info->total_stored_bytes < 5000);
   auto automatic = arc::inspect(path);
   check(automatic && automatic->entries.size() == 3);
@@ -79,6 +79,10 @@ auto round_trip(fs::path const& root, arc::Format format, bool compressed) -> vo
     check(original == read(target / engine::io::native_path(item.directory + item.name)));
     std::vector<std::byte> decoded(item.size);
     check((*vfs)[i].read(decoded).has_value() && decoded == original);
+    auto opened = mounted.open(item.directory + item.name);
+    check(opened && opened->size() == original.size());
+    std::vector<std::byte> opened_data(original.size());
+    check(opened->read(opened_data) == original.size() && opened_data == original);
   }
   check(!arc::unpack(path, engine::io::utf8_path(target.native()), {}, {.format = format, .overwrite = false}));
   std::array<std::size_t, 1> selected{1};
@@ -247,6 +251,19 @@ auto command_line(fs::path const& root, fs::path const& exe) -> void {
   run({"unpack", dat, dest.string(), "--no-overwrite"}, 0);
   run({"unpack", dat, dest.string(), "--no-overwrite"}, 1);
   check(read(dest / "cli" / "sample.png") == read(src / "sample.png"));
+  auto ph3sx = (root / "cli-ph3sx.dat").string();
+  auto ph3out = root / "ph3sx-out";
+  run({"pack", ph3sx, src.string(), "--format=ph3sx", "--key=fixture secret"}, 0);
+  check(run({"list", ph3sx, "--format=ph3sx", "--key=fixture secret"}, 0)
+          .contains("cli/sample.png\t3\t3\traw"));
+  run({"verify", ph3sx, "--format=ph3sx", "--key=fixture secret"}, 0);
+  run({"verify", ph3sx, "--format=ph3sx", "--key=wrong"}, 1);
+  run({"unpack", ph3sx, ph3out.string(), "--format=ph3sx", "--key=fixture secret"}, 0);
+  check(read(ph3out / "cli" / "sample.png") == read(src / "sample.png"));
+  auto automatic = (root / "cli-ph3sx-auto.dat").string();
+  run({"pack", automatic, src.string(), "--format=ph3sx"}, 0);
+  run({"list", automatic}, 0);
+  run({"verify", automatic}, 0);
 }
 
 auto model_and_view(fs::path const& root) -> void {
@@ -317,9 +334,19 @@ auto main(int argc, char** argv) -> int {
     auto cli = engine::platform::startup_arguments(cli_args);
     check(cli.allow_multiple && cli.options.size() == 1 && cli.options.front() == cli_args[1]);
   }
+  static_assert(engine::vfs::fnv1a("Mima for Touhou 18") == 0x733f7b7bu);
+  auto [base, step] = engine::vfs::ph3sx_keys({});
+  check(base == 46 && step == 179);
+  std::array<std::byte, 28> header{};
+  std::array<std::byte, 3> table{};
+  engine::vfs::shift_block(header, base, step);
+  check(header.back() == std::byte{15} && base == 194);
+  engine::vfs::shift_block(table, base, step);
+  check(table == std::array{std::byte{194}, std::byte{117}, std::byte{40}});
   auto root = fs::absolute(std::format("archive-test-{}", std::chrono::steady_clock::now().time_since_epoch().count()));
   check(fs::create_directory(root));
-  for (auto format: {arc::Format::classic_utf16, arc::Format::classic_cp932, arc::Format::classic_cp936, arc::Format::utf8})
+  for (auto format: {arc::Format::classic_utf16, arc::Format::classic_cp932, arc::Format::classic_cp936,
+                     arc::Format::utf8, arc::Format::ph3sx})
     for (bool compressed: {false, true}) round_trip(root, format, compressed);
   auto nested = root;
   while (nested.native().size() < 275) nested /= "directory_123456789";

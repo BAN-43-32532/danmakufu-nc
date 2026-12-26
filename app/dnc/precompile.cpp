@@ -215,6 +215,7 @@ bool precompile(std::string_view input, bool both, bool progress) {
   }
   PrecompileProgress current{.total = static_cast<unsigned>(work.size())};
   if (progress) output(format_progress_line(current) + "\n");
+  auto const target_root = single ? target.parent_path() : target;
   for (auto const& file: work) {
     if (auto result = batch.process(file, single && target.extension() != L".dat"); !result)
       batch.report(std::move(result.error()));
@@ -223,12 +224,11 @@ bool precompile(std::string_view input, bool both, bool progress) {
     current.shaders = batch.summary.shaders;
     current.fragments = batch.summary.fragments;
     current.errors = batch.summary.errors;
-    auto root = target;
-    if (!fs::is_directory(root, ec)) root = root.parent_path();
-    auto relative = fs::relative(file, root, ec);
-    if (ec || relative.empty()) relative = file.filename();
+    if (!progress) continue;
+    auto relative = file.lexically_relative(target_root);
+    if (relative.empty() || relative.has_root_path() || *relative.begin() == L"..") relative = file.filename();
     current.current_file = engine::io::utf8_path(relative.generic_wstring());
-    if (progress) output(format_progress_line(current) + "\n");
+    output(format_progress_line(current) + "\n");
   }
   auto const& summary = batch.summary;
   output(format_summary_line(summary) + "\n");

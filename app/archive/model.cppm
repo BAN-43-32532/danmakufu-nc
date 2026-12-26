@@ -12,6 +12,10 @@ struct Source {
 };
 
 struct Model {
+  static constexpr std::array formats{
+    arc::Format::classic_utf16, arc::Format::classic_cp932, arc::Format::classic_cp936,
+    arc::Format::utf8, arc::Format::ph3sx
+  };
   std::vector<std::string>  roots;
   std::vector<Source>        sources;
   std::set<std::string>     removed;

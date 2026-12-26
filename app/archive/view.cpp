@@ -57,6 +57,7 @@ auto combo(char const* id, std::size_t selected, auto name, std::size_t count = 
 
 auto format_id(arc::Format format) -> l::Id {
   if (format == arc::Format::utf8) return l::utf8;
+  if (format == arc::Format::ph3sx) return l::ph3sx;
   return format == arc::Format::classic_cp932 ? l::cp932 : format == arc::Format::classic_cp936 ? l::cp936 : l::utf16;
 }
 }  // namespace
@@ -139,14 +140,15 @@ auto View::settings() -> void {
   if (!advanced) return;
   auto& options = model.options;
   gui::SetNextItemWidth(226 * scale);
-  auto selected  = combo(label(l::format), std::to_underlying(options.format) - 1uz, [&](auto i) {
-    return label(static_cast<l::Id>(l::utf16 + i));
-  }, 4);
-  options.format = static_cast<arc::Format>(selected + 1);
+  auto const current = std::ranges::find(Model::formats, options.format);
+  auto const selected = combo(label(l::format), current - Model::formats.begin(), [&](auto i) {
+    return label(format_id(Model::formats[i]));
+  }, Model::formats.size());
+  options.format = Model::formats[selected];
   if (options.format == arc::Format::utf8) gui::TextWrapped("%s", label(l::compatibility));
   gui::SetNextItemWidth(150 * scale);
   gui::SliderInt(label(l::level), &options.compression_level, 1, 12, "%d", ImGuiSliderFlags_AlwaysClamp);
-  gui::Checkbox(label(l::compress_table), &options.compress_table);
+  if (options.format != arc::Format::ph3sx) gui::Checkbox(label(l::compress_table), &options.compress_table);
   gui::Checkbox(label(l::skip_media), &options.skip_media_compression);
 }
 

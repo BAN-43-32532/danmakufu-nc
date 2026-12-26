@@ -52,8 +52,10 @@ static CacheResult cache_action(bool compile, int page, ui::Report report, auto&
     std::move(args),
     {.on_line = [&](std::string_view line) {
        if (auto item = engine::diag::parse_progress_line(line)) {
-         std::scoped_lock guard(job.mutex);
-         job.progress = std::move(*item);
+         {
+           std::scoped_lock guard(job.mutex);
+           job.progress = std::move(*item);
+         }
          if (job.wake) job.wake();
        }
      },

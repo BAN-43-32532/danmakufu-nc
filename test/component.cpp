@@ -30,6 +30,7 @@ import dnc.engine.asset.unicode;
 import dnc.engine.core.vfs;
 import dnc.engine.graphics;
 import dnc.engine.script;
+import dnc.engine.script.dialect;
 import dnc.engine.script.host;
 import dnc.engine.core.runtime;
 import dnc.engine.core.math;
@@ -443,22 +444,74 @@ void utility_cases() {
   auto& raw = record.get_entry("data")->buffer;
   raw.seek_position(20);
   check(raw.write_integer(4) && record.set_record_as_integer("count", 2) && !play.read(record));
+
+  auto encode_untyped = [](std::uint32_t count) {
+    std::vector<char> bytes;
+    auto append = [&](std::span<char const> value) { bytes.insert(bytes.end(), value.begin(), value.end()); };
+    auto number = [&](auto value) {
+      append(std::span<char const>(reinterpret_cast<char const*>(&value), sizeof(value)));
+    };
+    auto field = [&](std::string_view key, std::string_view value) {
+      number(static_cast<std::uint32_t>(key.size()));
+      append(std::span<char const>(key));
+      number(static_cast<std::uint32_t>(value.size()));
+      append(std::span<char const>(value));
+    };
+    constexpr std::string_view magic{"DNHCNFG\0", 8};
+    append(std::span<char const>(magic));
+    number(std::uint64_t{1});
+    number(count);
+    for (std::uint32_t i = 0; i < count; ++i) field("key", "value");
+    return bytes;
+  };
+  constexpr std::string_view magic{"DNHCNFG\0", 8};
+  auto encoded = encode_untyped(1);
+  auto decoded = engine::record::decode_untyped_record(std::span<char const>(encoded), magic);
+  check(decoded && decoded->version == 1 && decoded->entries.size() == 1
+        && decoded->entries[0].key == "key" && std::string_view(decoded->entries[0].data.data(), 5) == "value");
+  for (std::size_t size = 0; size < encoded.size(); ++size)
+    check(!engine::record::decode_untyped_record(std::span(encoded).first(size), magic));
+  constexpr std::string_view replay_magic{"DNHCDR\0\0", 8};
+  auto replay = encoded;
+  check(!engine::record::decode_untyped_record(replay, replay_magic));
+  std::ranges::copy(replay_magic, replay.begin());
+  check(engine::record::decode_untyped_record(replay, replay_magic).has_value());
+  for (auto offset: {16, 20, 27}) {
+    auto corrupt = encoded;
+    std::fill_n(corrupt.begin() + offset, 4, char(-1));
+    check(!engine::record::decode_untyped_record(corrupt, magic));
+  }
+  auto duplicate = encode_untyped(2);
+  check(!engine::record::decode_untyped_record(std::span<char const>(duplicate), magic));
+  encoded.push_back('x');
+  check(!engine::record::decode_untyped_record(std::span<char const>(encoded), magic));
+  check(!engine::record::decode_untyped_record(std::span<char const>(duplicate), "DNHCNFG"));
 }
 
 void configs(std::filesystem::path const& root) {
+  namespace fs = std::filesystem;
   using namespace engine;
   using config::Configuration;
   using record::RecordBuffer;
   std::string_view def =
-    "screen.width = 5000\nscreen.height = -50\npackage.script.main = script/game.dnh\nwindow.title = My Game\n";
+    "screen.width = 5000\nscreen.height = -50\nstandard.fps = 72\nskip.rate = 999\n"
+    "unfocused.processing = true\nwindow.size.list = 640x480\t800x600 1280x960\n"
+    "package.script.main = script/game.dnh\nwindow.title = My Game\n";
   check(io::atomic_write((root / "th_dnh.def").wstring(), std::as_bytes(std::span(def))).has_value());
   auto dir = root.wstring(), primary = (root / "dnc_config.dat").wstring(), native = (root / "config.dat").wstring();
   Configuration original(engine::io::utf8_path(dir));
   check(
-    original.get_screen_width() == 1920
-    && original.get_screen_height() == 480
+    original.get_screen_width() == 3840
+    && original.get_screen_height() == 64
     && original.get_window_title() == "My Game"
     && original.get_package_script_path() == io::utf8_path(dir) + "/script/game.dnh"
+    && original.get_standard_fps() == 72
+    && original.get_skip_rate() == 50
+    && original.unfocused_processing()
+    && original.has_ph3sx_def_keys() && original.detected_engine() == script::DetectedEngine::ph3sx
+    && original.window_size_list().size() == 3
+    && original.window_size_list()[2].width == 1280
+    && original.window_size_list()[2].height == 960
   );
   check(original.key(0)->get_key_code() == 203 && original.key(11)->get_pad_button() == 10 && !original.key(12));
   original.set_window_size(3);
@@ -506,6 +559,127 @@ void configs(std::filesystem::path const& root) {
       && !rejected.save_config_file(true)
     );
   }
+
+  auto migrate_native = [&](bool wide, bool zlabel) {
+    auto folder = root / (wide ? "native64" : "native32");
+    check(fs::create_directory(folder));
+    constexpr std::string_view definition = "window.size.list = 640x480 800x600 1280x960\n";
+    check(io::atomic_write((folder / "th_dnh.def").wstring(), std::as_bytes(std::span(definition))).has_value());
+    std::vector<char> bytes;
+    auto append = [&](std::span<char const> value) { bytes.insert(bytes.end(), value.begin(), value.end()); };
+    auto scalar = [&](auto value) {
+      append(std::span<char const>(reinterpret_cast<char const*>(&value), sizeof(value)));
+    };
+    auto field = [&](std::string_view key, std::span<char const> value) {
+      scalar(static_cast<std::uint32_t>(key.size()));
+      append(std::span<char const>(key));
+      scalar(static_cast<std::uint32_t>(value.size()));
+      append(value);
+    };
+    constexpr std::string_view magic{"DNHCNFG\0", 8};
+    append(std::span<char const>(magic));
+    scalar(std::uint64_t{1});
+    scalar(std::uint32_t{11});
+    auto mode = std::array<char, 1>{1};
+    auto fps = std::int32_t{0};
+    auto window32 = std::uint32_t{2};
+    auto window64 = std::uint64_t{2};
+    auto size32 = std::uint32_t{100};
+    auto size64 = std::uint64_t{104};
+    auto pad = std::int32_t{0};
+    auto yes = std::array<char, 1>{1};
+    auto no = std::array<char, 1>{0};
+    std::vector<char> map;
+    auto map_scalar = [&](auto value) {
+      map.insert(map.end(), reinterpret_cast<char const*>(&value), reinterpret_cast<char const*>(&value) + sizeof(value));
+    };
+    if (wide) map_scalar(std::uint64_t{12});
+    else map_scalar(std::uint32_t{12});
+    for (std::int16_t i = 0; i < 12; ++i) {
+      map_scalar(i);
+      map_scalar(static_cast<std::int16_t>(i == 10 ? 0x1d : 203 + i));
+      map_scalar(std::int16_t{0});
+      map_scalar(static_cast<std::int16_t>(i));
+    }
+    auto launch = zlabel ? std::string_view{"C:\\games\\zlabel\\game.exe"} : std::string_view{};
+    field("modeScreen", std::span<char const>(mode));
+    field("fpsType", std::span<char const>(reinterpret_cast<char const*>(&fps), sizeof(fps)));
+    if (wide) field("sizeWindow", std::span<char const>(reinterpret_cast<char const*>(&window64), sizeof(window64)));
+    else field("sizeWindow", std::span<char const>(reinterpret_cast<char const*>(&window32), sizeof(window32)));
+    if (wide) field("mapKey_size", std::span<char const>(reinterpret_cast<char const*>(&size64), sizeof(size64)));
+    else field("mapKey_size", std::span<char const>(reinterpret_cast<char const*>(&size32), sizeof(size32)));
+    auto const length_end = bytes.size();
+    field("mapKey", std::span<char const>(map));
+    auto const map_start = bytes.size() - map.size();
+    field("padIndex", std::span<char const>(reinterpret_cast<char const*>(&pad), sizeof(pad)));
+    field("bVSync", std::span<char const>(yes));
+    field("bLogWindow", std::span<char const>(no));
+    field("bMouseVisible", std::span<char const>(yes));
+    field("bLogFile", std::span<char const>(no));
+    field("pathLaunch", std::span<char const>(launch));
+    auto native_file = folder / "config.dat";
+    for (auto bad_offset: {length_end - (wide ? 8uz : 4uz), map_start, map_start + (wide ? 8uz : 4uz) + 8}) {
+      auto corrupt = bytes;
+      corrupt[bad_offset] = 0;
+      check(io::atomic_write(native_file.wstring(), std::as_bytes(std::span(corrupt))).has_value());
+      Configuration rejected(io::utf8_path(folder.wstring()));
+      check(!rejected.load_config_file() && !rejected.save_editor() && rejected.get_window_size() == 0);
+    }
+    check(io::atomic_write(native_file.wstring(), std::as_bytes(std::span(bytes))).has_value());
+    auto original_bytes = vfs::read_file_bytes(io::utf8_path(native_file.wstring()));
+    auto original_time = fs::last_write_time(native_file);
+    Configuration migrated(io::utf8_path(folder.wstring()));
+    check(migrated.graphics.at("window_size") == "1280x960"
+          && migrated.key(10)->get_key_code() == 0x1d && migrated.is_log_file()
+          && migrated.detected_engine() == (zlabel ? script::DetectedEngine::zlabel : script::DetectedEngine::ph3sx));
+    check(migrated.get_window_size() == Configuration::WINDOW_SIZE_1280x960 && migrated.graphics.at("vsync") == "1");
+    migrated.graphics["game_mode"] = "ph3";
+    migrated.graphics["window_size"] = "960x720";
+    check(migrated.save_config_file(true));
+    Configuration with_primary(io::utf8_path(folder.wstring()));
+    check(with_primary.detected_engine() == migrated.detected_engine() && with_primary.graphics.at("game_mode") == "ph3"
+          && with_primary.graphics.at("window_size") == "960x720" && with_primary.save_config_file());
+    check(fs::remove(folder / "th_dnh.def"));
+    Configuration detected(io::utf8_path(folder.wstring()));
+    check(detected.detected_engine() == migrated.detected_engine() && !detected.has_ph3sx_def_keys());
+    auto after_bytes = vfs::read_file_bytes(io::utf8_path(native_file.wstring()));
+    check(original_bytes && after_bytes && *original_bytes == *after_bytes && fs::last_write_time(native_file) == original_time);
+    check(fs::remove_all(folder) > 0);
+  };
+  migrate_native(false, false);
+  migrate_native(true, true);
+}
+
+void dialect_cases() {
+  using namespace engine::script;
+  using engine::presentation::GameMode;
+  auto const woo = DialectProfile::ph3_woo_default();
+  auto const sx = DialectProfile::ph3sx_default();
+  auto const zlabel = DialectProfile::zlabel_default();
+  check(woo.syntax.bits() == 0x0e && woo.semantics.bits() == 0x07000000);
+  check(sx.active == Dialect::ph3sx && matches(sx.enabled, Dialect::ph3sx)
+        && sx.syntax.typed_declarations && sx.syntax.c_for_loop && sx.syntax.hex_bin_oct_literals
+        && sx.syntax.wait_statement && sx.semantics.typed_int64 && sx.semantics.varargs_and_overload);
+  check(zlabel.active == Dialect::zlabel && matches(zlabel.enabled, Dialect::ph3sx)
+        && matches(zlabel.enabled, Dialect::zlabel) && zlabel.syntax.zlabel_keywords);
+  check(woo.fingerprint() != sx.fingerprint() && sx.fingerprint() != zlabel.fingerprint()
+        && woo.fingerprint() != zlabel.fingerprint());
+  check(sx.enabled == (Dialect::core | Dialect::ph3sx) && zlabel.enabled == (sx.enabled | Dialect::zlabel));
+  constexpr std::array requested{GameMode::automatic, GameMode::woo, GameMode::ph3, GameMode::ph3sx, GameMode::zlabel};
+  constexpr std::array detected{DetectedEngine::classic, DetectedEngine::ph3sx, DetectedEngine::zlabel};
+  for (auto mode: requested)
+    for (auto engine: detected) {
+      auto const resolved = resolve_dialect(mode, engine);
+      auto expected = mode == GameMode::zlabel ? Dialect::zlabel
+                    : mode == GameMode::ph3sx ? Dialect::ph3sx
+                    : mode == GameMode::woo || mode == GameMode::ph3 ? Dialect::ph3_woo
+                    : engine == DetectedEngine::zlabel ? Dialect::zlabel
+                    : engine == DetectedEngine::ph3sx ? Dialect::ph3sx : Dialect::ph3_woo;
+      check(resolved.active == expected);
+      auto const effective = effective_game_mode(mode, engine);
+      check(effective == (mode != GameMode::automatic ? mode : engine == DetectedEngine::zlabel ? GameMode::zlabel
+                         : engine == DetectedEngine::ph3sx ? GameMode::ph3sx : GameMode::woo));
+    }
 }
 
 void text_cases() {
@@ -2070,6 +2244,7 @@ int main() {
   fixture_dx::catalogs();
   std::println("Native catalogs, object callbacks, bindings and file operations passed");
   records(root);
+  dialect_cases();
   utility_cases();
   configs(root);
   check(fs::remove_all(root) == 5);

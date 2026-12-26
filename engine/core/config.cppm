@@ -2,6 +2,7 @@ export module dnc.engine.core.config;
 import std;
 export import dnc.engine.core.directory;
 import dnc.engine.core.record;
+import dnc.engine.script.dialect;
 export import dnc.engine.platform.input_map;
 export import dnc.engine.session.presentation;
 
@@ -33,6 +34,12 @@ class Configuration {
   bool         b_log_window_{}, b_log_file_{true}, b_mouse_visible_{true}, invalid_config_{};
   std::string path_package_script_, window_title_;
   int          screen_width_{640}, screen_height_{480};
+  int          standard_fps_{60}, skip_rate_{20};
+  bool         unfocused_processing_{};
+  bool         has_ph3sx_def_keys_{};
+  bool         native_read_only_{};
+  std::vector<presentation::WindowExtent> window_size_list_;
+  script::DetectedEngine detected_engine_{script::DetectedEngine::classic};
 
  public:
   enum : std::uint8_t {
@@ -102,6 +109,12 @@ class Configuration {
   [[nodiscard]] int get_screen_width() const { return screen_width_; }
 
   [[nodiscard]] int get_screen_height() const { return screen_height_; }
+  [[nodiscard]] int get_standard_fps() const { return standard_fps_; }
+  [[nodiscard]] int get_skip_rate() const { return skip_rate_; }
+  [[nodiscard]] bool unfocused_processing() const { return unfocused_processing_; }
+  [[nodiscard]] bool has_ph3sx_def_keys() const { return has_ph3sx_def_keys_; }
+  [[nodiscard]] auto window_size_list() const -> auto const& { return window_size_list_; }
+  [[nodiscard]] script::DetectedEngine detected_engine() const { return detected_engine_; }
 };
 }  // namespace engine::config
 

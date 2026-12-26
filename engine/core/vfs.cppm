@@ -17,10 +17,36 @@ struct PathParts {
 [[nodiscard]] auto inflate_zlib(std::span<std::byte const> src, std::optional<std::size_t> exact_output = std::nullopt)
   -> result<std::vector<std::byte>>;
 
+constexpr std::uint32_t fnv1a(std::string_view value) noexcept {
+  std::uint32_t hash = 2166136261u;
+  for (unsigned char c: value) {
+    hash ^= c;
+    hash *= 16777619u;
+  }
+  return hash;
+}
+
+constexpr void shift_block(std::span<std::byte> data, std::uint8_t& base, std::uint8_t step) {
+  for (auto& byte: data) {
+    byte ^= std::byte{base};
+    base = static_cast<std::uint8_t>(base + step);
+  }
+}
+
+constexpr auto ph3sx_keys(std::string_view key) -> std::pair<std::uint8_t, std::uint8_t> {
+  auto hash = fnv1a(key.empty() ? "Mima for Touhou 18" : key);
+  return {
+    static_cast<std::uint8_t>((hash & 0xffu) ^ 0x55u),
+    static_cast<std::uint8_t>(((hash >> 8u) & 0xffu) ^ 0xc8u)
+  };
+}
+
 struct Entry {
   std::string       path, directory, name;
   std::uint64_t      offset{}, size{}, packed{};
   bool               compressed{};
+  bool               encrypted{};
+  std::uint8_t       key_base{}, key_step{};
   [[nodiscard]] auto read(std::span<std::byte> target) const -> status;
   [[nodiscard]] auto open() const -> result<ByteSource>;
 };
@@ -28,13 +54,17 @@ struct Entry {
 [[nodiscard]] auto index_archive(std::string const& path) -> result<std::vector<Entry>>;
 
 // Explicit index decoding for authoring tools, independent of the game's script preference.
-enum class IndexEncoding { automatic, utf16, cp932, cp936, utf8 };
+enum class IndexEncoding { automatic, utf16, cp932, cp936, utf8, ph3sx };
 struct ArchiveIndex {
   IndexEncoding encoding{};
   bool compressed_table{};
   std::vector<Entry> entries;
 };
-[[nodiscard]] auto inspect_index(std::string const& path, IndexEncoding encoding) -> result<ArchiveIndex>;
+[[nodiscard]] auto inspect_index(
+  std::string const& path,
+  IndexEncoding encoding,
+  std::string_view key = {}
+) -> result<ArchiveIndex>;
 
 class FileSystem {
   std::mutex                                              mutex_;
