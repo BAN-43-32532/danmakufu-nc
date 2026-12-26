@@ -87,6 +87,7 @@ using Options = std::map<std::string, std::string>;
       || key == "vsync"
       || key == "subpixel"
       || key == "separate_text"
+      || key == "high_refresh"
       || key == "cas"
       || key == "fxaa"
       || key == "pause_on_blur"
@@ -276,6 +277,11 @@ inline void reset_hdr(Options& options) {
     {         "sprite_filter",        "bicubic"},
     {                "filter", "sharp_bilinear"},
     {              "subpixel",              "1"},
+    {          "high_refresh",              "1"},
+    {             "logic_fps",           "auto"},
+    {            "game_speed",            "100"},
+    {     "audio_sample_rate",           "auto"},
+    {           "audio_speed",       "original"},
     {         "separate_text",              "1"},
     {                  "mute",              "0"},
     {                 "vsync",              "1"},
@@ -290,7 +296,27 @@ inline void reset_hdr(Options& options) {
   return options;
 }
 
+inline constexpr auto audio_rates = std::to_array<std::string_view>({"auto", "44100", "48000", "88200", "96000", "192000"});
+inline constexpr auto audio_speeds = std::to_array<std::string_view>({"original", "follow"});
+
+[[nodiscard]] inline auto bounded_number(std::string_view value, int low, int high) noexcept -> int {
+  if (value.empty()) return 0;
+  int result{};
+  auto const [end, ec] = std::from_chars(value.data(), value.data() + value.size(), result);
+  return ec == std::errc{} && end == value.data() + value.size() && result >= low && result <= high ? result : 0;
+}
+
+inline auto parse_logic_fps(std::string_view value) noexcept -> int { return bounded_number(value, 15, 480); }
+inline auto parse_game_speed(std::string_view value) noexcept -> int { return bounded_number(value, 25, 400); }
+inline auto parse_audio_sample_rate(std::string_view value) noexcept -> std::uint32_t {
+  return std::ranges::contains(audio_rates, value) ? static_cast<std::uint32_t>(bounded_number(value, 44100, 192000)) : 0;
+}
+
 [[nodiscard]] inline auto valid_option(std::string_view key, std::string_view value) noexcept -> bool {
+  if (key == "logic_fps") return value == "auto" || parse_logic_fps(value) != 0;
+  if (key == "game_speed") return parse_game_speed(value) != 0;
+  if (key == "audio_sample_rate") return std::ranges::contains(audio_rates, value);
+  if (key == "audio_speed") return std::ranges::contains(audio_speeds, value);
   if (key == "cas_sharpness" || key == "fxaa_strength") return parse_percent(value).has_value();
   if (key == "window_size") return value.empty() || parse_window_size(value).has_value();
   if (key == "game_mode") return std::ranges::contains(game_modes, value);
@@ -369,6 +395,7 @@ struct LaunchMode {
   else if (filter == "easu") cfg.filter = graphics::present_filter::easu;
   else if (filter == "compat_bilinear") cfg.filter = graphics::present_filter::compat_bilinear;
   else if (filter == "bicubic_lanczos") cfg.filter = graphics::present_filter::bicubic_lanczos;
+  cfg.high_refresh = option_flag(options, "high_refresh", true);
   cfg.separate_text = option_flag(options, "separate_text", true);
   cfg.subpixel   = option_flag(options, "subpixel", true);
   cfg.enable_cas = option_flag(options, "cas", false);

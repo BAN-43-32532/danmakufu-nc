@@ -116,6 +116,18 @@ void theme_options(std::string_view program) {
   check(config::defaults().at("game_mode") == "auto");
   for (auto value: {"auto", "woo", "ph3", "ph3sx", "zlabel"}) check(config::valid("game_mode", value));
   for (auto value: {"", "Woo", "1"}) check(!config::valid("game_mode", value));
+  process("--get-timing", 0, "high_refresh=1 logic_fps=auto game_speed=100 audio_sample_rate=auto audio_speed=original\n");
+  for (auto arg: {"--high-refresh=0", "--logic-fps=97", "--game-speed=125", "--audio-rate=88200", "--audio-speed=follow"})
+    process(arg, 0, "");
+  process("--get-timing", 0, "high_refresh=0 logic_fps=97 game_speed=125 audio_sample_rate=88200 audio_speed=follow\n");
+  for (auto arg: {"--logic-fps=14", "--logic-fps=481", "--logic-fps=60.5", "--game-speed=24", "--game-speed=401",
+                  "--game-speed=100x", "--audio-rate=22050", "--audio-speed=bogus", "--high-refresh=2"})
+    process(arg, 2, "");
+  for (auto arg: {"--high-refresh=1", "--logic-fps=auto", "--game-speed=100", "--audio-rate=auto", "--audio-speed=original"})
+    process(arg, 0, "");
+  for (auto rate: presentation::audio_rates) check(config::valid("audio_sample_rate", rate));
+  for (auto fps: {"15", "480"}) check(config::valid("logic_fps", fps));
+  for (auto speed: {"25", "400"}) check(config::valid("game_speed", speed));
   process("--separate-text=0", 0, "");
   process("--get-graphics", 0, "sprite_filter=bicubic filter=sharp_bilinear subpixel=1 separate_text=0 cas=1 cas_sharpness=35 fxaa=0 fxaa_strength=100\r\n");
   process("--separate-text=bogus", 2, "");
@@ -265,6 +277,13 @@ void theme_options(std::string_view program) {
   auto const           file = (dir / "dnc_config.dat").wstring();
   record::RecordBuffer legacy;
   check(legacy.read_from_file(engine::io::utf8_path(file)) && !legacy.is_exists("gpu_boost") && legacy.get_record_as_boolean("bLogFile"));
+  for (int old: {1, 2, 3, 0}) {
+    check(legacy.set_record_as_integer("fpsType", old));
+    check(legacy.write_to_file(engine::io::utf8_path(file)) && cfg.load_config_file());
+    int const normalized = old == 3 ? 3 : 0;
+    check(cfg.get_fps_type() == normalized && cfg.save_config_file(true));
+    check(legacy.read_from_file(engine::io::utf8_path(file)) && legacy.get_record_as_integer("fpsType") == normalized);
+  }
   check(legacy.set_record_as_boolean("gpu_boost", true) && legacy.set_record_as_integer("padIndex", -2));
   check(legacy.set_record_as_boolean("bLogFile", false) && legacy.set_record_as_boolean("pause_on_blur", false));
   check(legacy.write_to_file(engine::io::utf8_path(file)) && cfg.load_config_file());
@@ -438,6 +457,7 @@ void translations() {
         skip_key,
         no_pad,
         gpu_label,
+        high_refresh, logic_fps, game_speed, sample_rate, audio_speed,
         subpixel,
         separate_text,
         fxaa,
@@ -482,7 +502,7 @@ void translations() {
          columns,
          actions,
          options,
-         rates,
+         speed_modes,
          pages,
          maintenance
        })
@@ -563,8 +583,27 @@ auto main(int argc, char** argv) -> int {
             capture || (dpi == 1 && lang == "en" && (tab == ConfigTab::device || tab == ConfigTab::graphics));
           for (int i = 0; i < 3; ++i) {
             host.begin({w, h, 1});
+            if (tab == ConfigTab::option) {
+              auto version = std::string_view{"0.1.3"};
+              view.checking_update = i == 1;
+              if (i == 2)
+                view.update_status = std::vformat(config_text::up_to_date[view.language()], std::make_format_args(version));
+            }
             if (i == 0 && tab == ConfigTab::device && lang == "en") translations();
             check(view.draw() == desktop::Action::none);
+            if (tab == ConfigTab::option) {
+              auto const& status_box = view.update_status_rect;
+              auto const& button     = view.check_update_rect;
+              if (i == 0) check(status_box.min_x == 0 && status_box.max_x == 0);
+              else {
+                check(status_box.min_x > button.max_x && status_box.max_y > status_box.min_y);
+                check(std::abs((status_box.min_y + status_box.max_y - button.min_y - button.max_y) * .5f) <= 2.f * dpi);
+                check(status_box.max_y - status_box.min_y <= button.max_y - button.min_y);
+              }
+              check(view.download_links[0].max_x < view.download_links[1].min_x
+                    && view.download_links[0].min_y >= button.max_y);
+              view.update_status.clear();
+            }
             if (pixels_needed && i == 2)
               check(bool(host.submit(output, stats, *target)) && stats.draws && stats.passes == 1);
             else gui::EndFrame();
@@ -574,9 +613,6 @@ auto main(int argc, char** argv) -> int {
             check(box.min_x > 0 && box.min_x < box.max_x && box.max_x <= float(w));
             check(box.min_y > 0 && box.min_y < box.max_y && box.max_y < view.footer_layout.controls[0].min_y);
           }
-          if (tab == ConfigTab::option)
-            check(view.download_links[0].max_x < view.download_links[1].min_x
-                  && view.download_links[0].min_y >= view.check_update_rect.max_y);
           if (!pixels_needed) continue;
           unsigned                  width{}, height{};
           std::vector<std::uint8_t> pixels;
@@ -644,7 +680,20 @@ auto main(int argc, char** argv) -> int {
     view.display_bounds = {3840, 2160};
     check(draw() == none && view.window_enabled[8] && view.window_preview == "2880 x 2160");
     view.draft.graphics["window_size"].clear();
-    check(click(54, 326) == none && view.draft.graphics.at("mute") == "1");
+    auto toggle = [&](desktop::View::Rect box) {
+      check(click((box.min_x + box.max_x) * (.5f / dpi), (box.min_y + box.max_y) * (.5f / dpi)) == none);
+    };
+    toggle(view.auto_skip_rect);
+    check(view.draft.fps_type == 3);
+    toggle(view.high_refresh_rect);
+    check(view.draft.graphics.at("high_refresh") == "0");
+    toggle(view.logic_auto_rect);
+    check(view.draft.graphics.at("logic_fps") == "60");
+    view.draft.reset_tab(ConfigTab::device);
+    check(!view.draft.fps_type && view.draft.graphics.at("high_refresh") == "1"
+          && view.draft.graphics.at("logic_fps") == "auto" && view.draft.graphics.at("audio_speed") == "original");
+    toggle(view.mute_rect);
+    check(view.draft.graphics.at("mute") == "1");
     check(click(793, 32) == none && view.tab == ConfigTab::option);
     check(draw() == none && draw() == none);
     auto center = [dpi](desktop::View::Rect const& rect) {

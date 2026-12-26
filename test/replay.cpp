@@ -181,7 +181,7 @@ void config_recovery() {
   check(!legacy.is_exists("game_mode") && full.get_record_as_string_a("game_mode") == "ph3");
   check(!legacy.is_exists("subpixel") && full.get_record_as_boolean("subpixel"));
   check(!legacy.is_exists("separate_text") && full.get_record_as_boolean("separate_text"));
-  check(full.get_entry_count() == 41 && full.is_exists("hdr_display_id") && full.is_exists("hdr_black_nits")
+  check(full.get_entry_count() == 46 && full.is_exists("hdr_display_id") && full.is_exists("hdr_black_nits")
         && full.is_exists("window_size") && full.is_exists("hdr_mode") && full.is_exists("sprite_filter")
         && !full.is_exists("preset"));
   for (auto const& [name, setting]: graphics) check(full.is_exists(name));
@@ -209,7 +209,7 @@ void config_recovery() {
   fs::last_write_time(native, fs::last_write_time(cfg_path));
   check(migrated.load_config_file() && migrated.get_window_size() == 2);
   newer();
-  check(migrated.load_config_file() && migrated.get_window_size() == 4 && migrated.get_fps_type() == 1);
+  check(migrated.load_config_file() && migrated.get_window_size() == 4 && migrated.get_fps_type() == 0);
   check(migrated.get_screen_mode() == fullscreen && migrated.get_pad_index() == 2);
   check(migrated.is_log_window() && migrated.is_log_file() && !migrated.is_mouse_visible());
   check(migrated.key(0)->get_key_code() == 33 && migrated.graphics == graphics);

@@ -352,6 +352,7 @@ struct PresentConfig {
   float                     canvas_scale{1.f};
   bool                      subpixel{true};
   bool                      separate_text{true};
+  bool                      high_refresh{true};
 };
 
 struct PresentPass {

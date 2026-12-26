@@ -144,19 +144,41 @@ void View::device() {
   }, window_enabled, window_preview.c_str());
   if (next != current) visual::choose_window(logical, sizes[next], draft.size_window, value);
   gui::EndDisabled();
-  field(label(labels::device[4]));
-  draft.fps_type =
-    static_cast<int>(select("##rate", static_cast<unsigned>(draft.fps_type), std::size(labels::rates), [&](auto i) {
-    return label(labels::rates[i]);
-  }));
+  bool auto_skip = draft.fps_type == 3;
+  auto const column = gui::GetCursorPosX() + gui::GetContentRegionAvail().x * .43f;
+  if (gui::Checkbox(label(labels::device[5]), &auto_skip)) draft.fps_type = auto_skip ? 3 : 0;
+  auto_skip_rect = rect();
+  gui::SameLine(column);
+  flag(labels::high_refresh, "high_refresh");
+  high_refresh_rect = rect();
   end_group();
   group(labels::device[6]);
   flag(labels::device[7], "mute");
+  mute_rect = rect();
+  field(label(labels::sample_rate));
+  auto& rate = draft.graphics.at("audio_sample_rate");
+  auto const rate_index = std::ranges::find(visual::audio_rates, rate) - visual::audio_rates.begin();
+  auto const selected = select("##audio_rate", static_cast<std::size_t>(rate_index), visual::audio_rates.size(),
+                               [&](auto i) { return i ? visual::audio_rates[i].data() : label(labels::automatic); });
+  rate = visual::audio_rates[selected];
+  field(label(labels::audio_speed));
+  choice("audio_speed", labels::speed_modes, visual::audio_speeds);
   end_group();
   group(labels::game_section);
   field(label(labels::game_mode_label));
   choice("game_mode", labels::game_modes, visual::game_modes);
   game_mode_rect = rect();
+  field(label(labels::logic_fps));
+  auto& logic = draft.graphics.at("logic_fps");
+  bool automatic = logic == "auto";
+  if (gui::Checkbox(label(labels::automatic), &automatic)) logic = automatic ? "auto" : "60";
+  logic_auto_rect = rect();
+  if (!automatic) {
+    gui::SameLine();
+    number("logic_fps", visual::parse_logic_fps(logic), 15, 480, "FPS");
+  }
+  field(label(labels::game_speed));
+  number("game_speed", visual::parse_game_speed(draft.graphics.at("game_speed")), 25, 400, "%");
   end_group();
 }
 
@@ -713,8 +735,12 @@ auto View::options() -> Action {
   if (gui::Button(label(labels::check_updates))) action = Action::check_update;
   check_update_rect = rect();
   gui::EndDisabled();
-  if (checking_update) gui::TextUnformatted(label(labels::checking_updates));
-  else if (!update_status.empty()) gui::TextWrapped("%s", update_status.c_str());
+  if (checking_update || !update_status.empty()) {
+    gui::SameLine();
+    gui::AlignTextToFramePadding();
+    gui::TextUnformatted(checking_update ? label(labels::checking_updates) : update_status.c_str());
+    update_status_rect = rect();
+  } else update_status_rect = {};
   gui::Indent(20 * scale);
   gui::TextUnformatted(label(labels::downloads));
   gui::SameLine();

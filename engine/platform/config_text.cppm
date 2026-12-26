@@ -244,11 +244,14 @@ inline constexpr Text gpu_label{"GPU", "图形设备", "GPU"};
 inline constexpr Text separate_text{"Separate Text Rendering", "独立文字渲染", "テキストを個別に描画"};
 inline constexpr Text subpixel{"Subpixel Positioning", "亚像素定位优化", "サブピクセル描画"};
 inline constexpr Text fxaa{"FXAA Anti-Aliasing", "FXAA 抗锯齿", "FXAA アンチエイリアス"};
-inline constexpr auto rates = std::to_array<Text>({
-  {"1/1 (Normal)", "1/1（正常）", "1/1（通常）"},
-  {         "1/2",         "1/2",         "1/2"},
-  {         "1/3",         "1/3",         "1/3"},
-  device[5]
+inline constexpr Text high_refresh{"High Refresh Rate Rendering", "高刷新率平滑渲染", "高リフレッシュレート描画"};
+inline constexpr Text logic_fps{"Logic Frame Rate", "逻辑帧率", "ロジックフレームレート"};
+inline constexpr Text game_speed{"Game Speed", "游戏速度", "ゲーム速度"};
+inline constexpr Text sample_rate{"Output Sample Rate", "输出采样率", "出力サンプルレート"};
+inline constexpr Text audio_speed{"Audio Speed", "音频速度", "音声速度"};
+inline constexpr auto speed_modes = std::to_array<Text>({
+  {"Original Speed and Pitch", "保持原速原调", "元の速度と音程を維持"},
+  {"Follow Game Speed (Keep Pitch)", "跟随游戏速度，保持音调", "ゲーム速度に合わせる（音程維持）"}
 });
 inline constexpr auto pages = std::to_array<Text>({
   automatic,

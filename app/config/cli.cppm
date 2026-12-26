@@ -51,6 +51,7 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens,
                       || token == "--get-hdr"
                       || token == "--get-options"
                       || token == "--get-game-mode"
+                      || token == "--get-timing"
                       || token == "--get-skip-key"
                       || token == "--get-ime"
                       || token == "--get-ui-theme";
@@ -63,6 +64,7 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens,
       return emit(std::format("{}\n", names[std::to_underlying(config.detected_engine())]), true) ? 0 : 1;
     }
     if (token == "--get-game-mode") return print({"game_mode"});
+    if (token == "--get-timing") return print({"high_refresh", "logic_fps", "game_speed", "audio_sample_rate", "audio_speed"});
     if (token == "--get-skip-key") return print({"skip_key"});
     if (token == "--get-ime") return print({"disable_ime"});
     if (token == "--get-mute") return print({"mute"});
@@ -96,6 +98,11 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens,
     std::string key(std::from_range, arg.substr(2, pos - 2)), setting(std::from_range, arg.substr(pos + 1));
     if (key.starts_with("hdr-") || key == "sprite-filter") std::ranges::replace(key, '-', '_');
     if (key == "game-mode") key = "game_mode";
+    if (key == "high-refresh") key = "high_refresh";
+    if (key == "game-speed") key = "game_speed";
+    if (key == "logic-fps") key = "logic_fps";
+    if (key == "audio-rate") key = "audio_sample_rate";
+    if (key == "audio-speed") key = "audio_speed";
     if (key == "separate-text") key = "separate_text";
     if (key == "skip-key") key = "skip_key";
     if (key == "window-size") key = "window_size";

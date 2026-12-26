@@ -342,6 +342,8 @@ bool Configuration::save(Save mode) {
     if (!write_native_fields(data, *this, keys_)) return false;
   } else {
     // Keep unrelated saved bindings intact when only graphics options are being edited.
+    auto const fps = data.get_record_as_integer("fpsType");
+    if ((fps == FPS_1_2 || fps == FPS_1_3) && !data.set_record_as_integer("fpsType", FPS_NORMAL)) return false;
     KeyBlock keys{};
     if (!data.get_record("mapKey", keys)) return false;
     auto const pad = std::max(0, data.get_record_as_integer("padIndex"));

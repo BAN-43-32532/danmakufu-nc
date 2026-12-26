@@ -278,6 +278,11 @@ struct ConfigModel {
       size_window = 0;
       graphics["window_size"].clear();
       fps_type              = 0;
+      graphics["high_refresh"] = "1";
+      graphics["logic_fps"] = "auto";
+      graphics["game_speed"] = "100";
+      graphics["audio_sample_rate"] = "auto";
+      graphics["audio_speed"] = "original";
       graphics["mute"]      = "0";
       graphics["game_mode"] = "auto";
       break;
