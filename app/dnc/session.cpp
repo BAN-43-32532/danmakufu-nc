@@ -98,16 +98,23 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   auto jit        = engine::script::Jit::async;
   bool disk_cache = true;
   if (args.size() > 1 && args[1] == "--precompile") {
-    bool avx2{}, progress{}, simd_seen{};
+    if (args.size() < 3) return SDL_APP_FAILURE;
+    PrecompileOptions compile{.codepage = codepage};
+    bool simd_seen{};
     for (auto const option: std::span(args).subspan(3)) {
-      if (option == "--progress" && !progress) progress = true;
-      else if ((option == "--simd=avx2" || option == "--simd=auto") && !simd_seen) {
-        avx2 = option == "--simd=avx2" || engine::simd::capabilities().avx2;
+      if (option == "--progress" && !compile.progress) compile.progress = true;
+      else if (option.starts_with("--game-mode=") && compile.game_mode.empty()) {
+        compile.game_mode = option.substr(option.find('=') + 1);
+        if (!engine::config::valid("game_mode", compile.game_mode)) return SDL_APP_FAILURE;
+      } else if (option.starts_with("--legacy-multiline-string-line-offset=") && compile.multiline.empty()) {
+        compile.multiline = option.substr(option.find('=') + 1);
+        if (!engine::config::valid("legacy_multiline_string_line_offset", compile.multiline)) return SDL_APP_FAILURE;
+      } else if ((option == "--simd=avx2" || option == "--simd=auto") && !simd_seen) {
+        compile.both = option == "--simd=avx2" || engine::simd::capabilities().avx2;
         simd_seen = true;
       } else return SDL_APP_FAILURE;
     }
-    Configuration config(PathProperty::module_directory(), codepage);
-    auto const ok = precompile(args[2], avx2, progress);
+    auto const ok = precompile(args[2], compile);
     return ok ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
   }
   bool                    headless = false, warp = false, dump_layers = false;
@@ -192,6 +199,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
       if (key == "separate-text") key = "separate_text";
       if (key == "skip-key") key = "skip_key";
       if (key == "game-mode") key = "game_mode";
+      if (key == "legacy-multiline-string-line-offset") key = "legacy_multiline_string_line_offset";
       if (key == "disable-ime") key = "disable_ime";
       if (key == "stage-clear" && val != "priority" && val != "enter") return SDL_APP_FAILURE;
       if (key == "backend") strict = true;
@@ -201,7 +209,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
       } else if (
         (key.starts_with("hdr_")
          || key == "logic_fps" || key == "game_speed" || key == "audio_sample_rate" || key == "audio_speed"
-         || key == "game_mode"
+         || key == "game_mode" || key == "legacy_multiline_string_line_offset"
          || key == "gpu"
          || key == "filter"
          || key == "sprite_filter"
@@ -389,6 +397,8 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   app->hold_shot       = hold_shot;
   app->stage_seed      = stage_seed;
   app->game_mode       = effective_mode;
+  app->dialect = engine::script::resolve_dialect(requested, config->detected_engine(),
+                                                options.at("legacy_multiline_string_line_offset"));
   app->replay_rng_ph3  = replay_rng_ph3;
   app->captures        = std::move(captures);
   app->stage_captures  = std::move(stage_captures);

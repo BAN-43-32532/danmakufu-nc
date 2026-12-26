@@ -98,6 +98,7 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens,
     std::string key(std::from_range, arg.substr(2, pos - 2)), setting(std::from_range, arg.substr(pos + 1));
     if (key.starts_with("hdr-") || key == "sprite-filter") std::ranges::replace(key, '-', '_');
     if (key == "game-mode") key = "game_mode";
+    if (key == "legacy-multiline-string-line-offset") key = "legacy_multiline_string_line_offset";
     if (key == "high-refresh") key = "high_refresh";
     if (key == "game-speed") key = "game_speed";
     if (key == "logic-fps") key = "logic_fps";

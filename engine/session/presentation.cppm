@@ -266,6 +266,7 @@ inline void reset_hdr(Options& options) {
   Options options{
     {           "window_size",               ""},
     {             "game_mode",           "auto"},
+    {"legacy_multiline_string_line_offset", "auto"},
     {               "backend",           "auto"},
     {                   "gpu",           "auto"},
     {           "disable_ime",              "1"},
@@ -319,6 +320,7 @@ inline auto parse_audio_sample_rate(std::string_view value) noexcept -> std::uin
   if (key == "audio_speed") return std::ranges::contains(audio_speeds, value);
   if (key == "cas_sharpness" || key == "fxaa_strength") return parse_percent(value).has_value();
   if (key == "window_size") return value.empty() || parse_window_size(value).has_value();
+  if (key == "legacy_multiline_string_line_offset") return value == "auto" || value == "on" || value == "off";
   if (key == "game_mode") return std::ranges::contains(game_modes, value);
   if (key == "gpu") return known_gpu(value);
   if (key == "ignored_update_version") return value.empty() || update::version(value).has_value();

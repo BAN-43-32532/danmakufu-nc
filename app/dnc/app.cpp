@@ -84,11 +84,13 @@ bool mount(rt::VfsHost& files, std::string const& path, std::uint64_t* confirmed
   return false;
 }
 
-rt::ClientServices client_services(rt::VfsHost& files) {
+rt::ClientServices client_services(rt::VfsHost& files, engine::script::DialectProfile profile) {
   using Profile = telemetry::Profile;
   rt::ClientServices ports{
     .files = &files, .hooks = telemetry::script_hooks(), .seed = telemetry::Order::clock_seed(engine::platform::desktop::ticks())
   };
+  ports.dialect = profile;
+  ports.archive_directory = [&files](std::string_view path) { return files.has_directory(path); };
   ports.event.emplace([](int type, std::size_t count) {
     telemetry::Order::mark(telemetry::Order::event, type, count);
   });
@@ -197,7 +199,7 @@ bool Application::start(SDL_Window* window) {
 
 void Application::connect() {
   api.services = {&textures, sounds.get(), &graphics, &input, &api.backup3, &api.backup2};
-  api.client   = client_services(files);
+  api.client   = client_services(files, dialect);
   api.jobs     = &core.context.jobs;
   api.plan     = core.config.plan;
   api.pad      = config.get_pad_index();

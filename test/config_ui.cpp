@@ -113,6 +113,15 @@ void theme_options(std::string_view program) {
     check(code == expected && size == output.size());
     if (size) check(bytes && std::string_view(static_cast<char const*>(bytes.get()), size) == output);
   };
+  constexpr auto offset_key = "legacy_multiline_string_line_offset";
+  check(config::defaults().at(offset_key) == "auto");
+  for (auto setting: {"on", "off", "auto"}) {
+    auto const option = std::format("--legacy-multiline-string-line-offset={}", setting);
+    process(option.c_str(), 0, "");
+    check(initial_config.load_config_file() && initial_config.graphics.at(offset_key) == setting);
+    check(!fs::exists(dir / "config.dat"));
+  }
+  process("--legacy-multiline-string-line-offset=1", 2, "");
   check(config::defaults().at("game_mode") == "auto");
   for (auto value: {"auto", "woo", "ph3", "ph3sx", "zlabel"}) check(config::valid("game_mode", value));
   for (auto value: {"", "Woo", "1"}) check(!config::valid("game_mode", value));

@@ -254,4 +254,25 @@ let temporary;
 $sound=Invoke-Engine sound_lifetime '--headless --frames 14'
 if($sound -notmatch 'state=running' -or $sound -notmatch 'audio_voices_created=3 audio_voices_played=4\b'){throw $sound}
 'same-frame replacement, shared replay, repeated deletion and fresh preload passed'
+# Startup and offline compilation must select the same profile, including its line mapping.
+Set-Content "$dir/th_dnh.def" "package.script.main=main.dnh`nstandard.fps=60" -Encoding ascii
+Set-Content "$dir/main.dnh" @'
+#TouhouDanmakufu[Package]
+int ticks = 0;
+let text = "one
+two";
+@MainLoop { ticks++; yield; }
+'@ -Encoding utf8
+$null=Invoke-Engine classic-reject '--precompile main.dnh --game-mode=woo' 1
+$null=Invoke-Engine bad-profile '--precompile main.dnh --game-mode=bad' 1
+$null=Invoke-Engine bad-offset '--headless --legacy-multiline-string-line-offset=bad' 1
+$null=Invoke-Engine detected '--precompile main.dnh --simd=avx2'
+$detected=Invoke-Engine sx-hit '--headless --frames 4 --profile --game-mode=ph3sx'
+if($detected -notmatch 'cache_hits=1 programs=1' -or $detected -notmatch 'state=running'){throw $detected}
+$override=Invoke-Engine override-miss '--headless --frames 4 --profile --legacy-multiline-string-line-offset=on'
+if($override -notmatch 'cache_hits=0 programs=1' -or $override -notmatch 'state=running'){throw $override}
+$null=Invoke-Engine zlabel '--precompile main.dnh --game-mode=zlabel --legacy-multiline-string-line-offset=on --simd=avx2'
+$label=Invoke-Engine label-hit '--headless --frames 4 --profile --legacy-multiline-string-line-offset=on --game-mode=zlabel'
+if($label -notmatch 'cache_hits=1 programs=1' -or $label -notmatch 'state=running'){throw $label}
+'detected and explicit profiles share matching caches and isolate multiline overrides'
 & "$PSScriptRoot/finish-fixture.ps1" -Root (Get-Location).Path -Directory $dir

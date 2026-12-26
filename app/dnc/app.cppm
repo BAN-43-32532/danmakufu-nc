@@ -8,6 +8,7 @@ import dnc.engine.session.presentation;
 import dnc.engine.session;
 import dnc.engine.platform;
 import dnc.engine.core.config;
+import dnc.engine.script.dialect;
 import dnc.engine.asset.unicode;
 import dnc.engine.core.runtime;
 import dnc.engine.core.utility;
@@ -32,7 +33,11 @@ using System = game::StgSystemController;
 Step release_step(engine::session::EngineCore&);
 bool claim(engine::session::EngineCore&, Step);
 using engine::platform::desktop::output;
-bool precompile(std::string_view input, bool both, bool progress = false);
+struct PrecompileOptions {
+  bool both{}, progress{};
+  std::string_view codepage{}, game_mode{}, multiline{};
+};
+bool precompile(std::string_view input, PrecompileOptions options);
 using Level = engine::log::Level;
 
 export struct Journal {
@@ -54,7 +59,7 @@ export extern Journal journal;
 inline void warn(std::string const& s) { journal.write(s, Level::warn); }
 
 export bool               mount(rt::VfsHost&, std::string const&, std::uint64_t* epoch = nullptr);
-export rt::ClientServices client_services(rt::VfsHost&);
+export rt::ClientServices client_services(rt::VfsHost&, engine::script::DialectProfile profile = {});
 
 struct Menu;
 
@@ -164,6 +169,7 @@ export struct Application {
   gfx::PresentConfig                   present;
   gfx::sprite_filter                   sprite_filter{gfx::sprite_filter::linear};
   int                                  frames = 0, frame_limit = 300, exit_code = 1;
+  engine::script::DialectProfile       dialect{};
   engine::presentation::GameMode       game_mode{engine::presentation::GameMode::automatic};
   std::optional<bool>                  replay_rng_ph3{};
   bool                                 live_stage{};

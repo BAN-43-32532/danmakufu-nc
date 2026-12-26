@@ -122,7 +122,7 @@ auto visual_presets() -> void {
     && resolve_sprite_sampler(sprite_filter::bicubic, true) == sampler_mode::bicubic_wrap
   );
   auto options = default_options();
-  check(match_visual_preset(options) == hd_smooth && options.size() == 36);
+  check(match_visual_preset(options) == hd_smooth && options.size() == 37);
   check(options.at("separate_text") == "1" && is_flag("separate_text") && make_present_config({}).separate_text);
   check(valid_option("separate_text", "0") && valid_option("separate_text", "1") && !valid_option("separate_text", "2"));
   check(options.at("subpixel") == "1" && is_flag("subpixel") && make_present_config({}).subpixel);

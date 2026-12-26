@@ -38,6 +38,7 @@ struct Compiler {
   Runtime                                      runtime{{}, PathProperty::get_module_directory() + engine::io::script_cache};
   engine::script::CompiledScript::Installation install{runtime};
   rt::VfsHost                                  files;
+  engine::script::DialectProfile              dialect{};
   engine::stg::game::Services                  api;
   engine::stg::game::SessionScope              scope{api};
   engine::shader::Cache                        cache{.directory = PathProperty::module_directory() + engine::io::utf8_path(engine::io::shader_cache)};
@@ -94,7 +95,7 @@ struct Compiler {
 
   template<class Script>
   Result<> compile(fs::path const& path) {
-    api.client = client_services(files);
+    api.client = client_services(files, dialect);
     Script unit(nullptr);
     if (!unit.set_source_from_file(path.native()) || !unit.compile_source_unit())
       return failure(path, "script", engine::text::to_utf8(unit.error_message_text()).value_or("script error"));
@@ -177,7 +178,8 @@ struct Compiler {
 };
 }  // namespace
 
-bool precompile(std::string_view input, bool both, bool progress) {
+bool precompile(std::string_view input, PrecompileOptions options) {
+  auto const progress = options.progress;
   if (progress) output(format_progress_line({}) + "\n");
   auto            wide = engine::text::from_utf8(input);
   std::error_code ec;
@@ -195,8 +197,14 @@ bool precompile(std::string_view input, bool both, bool progress) {
       if (!root.empty() && !root.ends_with('/') && !root.ends_with('\\')) root += '\\';
     }
   }
+  Configuration config(root, options.codepage);
+  auto const mode = options.game_mode.empty() ? config.graphics.at("game_mode") : options.game_mode;
+  auto const line_mode = options.multiline.empty() ? config.graphics.at("legacy_multiline_string_line_offset") : options.multiline;
   Compiler batch(std::move(root));
-  batch.both = both;
+  batch.dialect = engine::script::resolve_dialect(
+    engine::presentation::parse_game_mode(mode), config.detected_engine(), line_mode
+  );
+  batch.both = options.both;
   if (target.empty() || ec)
     batch.report({Severity::error, input.empty() ? "?" : std::string(input), 0, "input", "cannot open input"});
   else if (single) batch.add(target.parent_path(), target, true);
