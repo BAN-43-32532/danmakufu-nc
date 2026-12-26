@@ -1066,6 +1066,7 @@ struct TextureEntry {
   mutable std::mutex                 mutex;
   mutable std::condition_variable    ready;
 
+  bool             explicit_target{};
   std::atomic_bool published{true};
 
   [[nodiscard]] auto loaded() const noexcept -> bool { return published.load(std::memory_order_acquire); }
@@ -1123,7 +1124,7 @@ class TextureCatalog {
   void               release(std::string const&);
   [[nodiscard]] auto reserve(std::string const& key) -> Ticket;
   [[nodiscard]] auto request(std::string path) -> Ticket;
-  [[nodiscard]] auto target(std::string const&, session::Extent) -> Ticket;
+  [[nodiscard]] auto target(std::string const&, session::Extent, bool exact = false) -> Ticket;
   [[nodiscard]] auto complete(TextureRef const&, session::RenderSession*, std::function_ref<ImageBytes(bool)> read)
     -> LoadResult;
   [[nodiscard]] auto probe(TextureRef const&, ImageBytes) -> LoadResult;

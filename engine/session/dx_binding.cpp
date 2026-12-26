@@ -253,6 +253,12 @@ bool DxScript::Func_LoadTextureInLoadThread(std::string path) {
 
 void DxScript::Func_RemoveTexture(std::string path) {
   if (path.empty()) return;
+  if (auto* catalog = ports_.services.textures; profile_.semantics.typed_int64 && catalog) {
+    if (auto target = catalog->named(path); target && target->explicit_target) {
+      catalog->release(path);
+      return;
+    }
+  }
   path = PathProperty::get_unique(std::move(path));
   if (map_texture_.erase(path)) ++map_texture_version_;
 }
@@ -2252,14 +2258,12 @@ auto DxScript::ColorARGBToHex(int a, int r, int g, int b) -> std::int64_t {
 auto DxScript::CreateRenderTargetEx(std::string_view name, int width, int height) -> bool {
   auto*       catalog = ports_.services.textures;
   std::string key{name};
-  if (!catalog || width <= 0 || height <= 0 || width > 16384 || height > 16384 || map_texture_.contains(key))
-    return false;
-  auto ticket = catalog->target(key, {width, height});
-  if (!ticket.entry) return false;
-  auto image = dx_texture(ports_, ticket.entry);
-  if (!image) return false;
-  map_texture_[key] = image;
-  ++map_texture_version_;
+  if (!catalog || width <= 0 || height <= 0 || map_texture_.contains(key) || catalog->named(key)) return false;
+  auto ticket = catalog->target(key, {width, height}, true);
+  if (!ticket.entry || !ticket.entry->loaded() || !ticket.entry->explicit_target) return false;
+  // The upstream resource cache outlives its creating script. Retain the target until
+  // RemoveTexture or session teardown, including between the package and stage scripts.
+  catalog->add(key, ticket.entry);
   return true;
 }
 

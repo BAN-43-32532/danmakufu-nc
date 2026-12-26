@@ -1985,7 +1985,23 @@ void concrete_objects() {
   {
     model::Device headless;
     headless.client.dialect = engine::script::DialectProfile::zlabel_default();
+    engine::runtime::TextureCatalog catalog;
+    headless.services.textures = &catalog;
+    {
+      model::DxScript creator(headless);
+      check(creator.CreateRenderTargetEx("shared", 512, 317));
+    }
     model::DxScript api(headless);
+    {
+      auto target = catalog.named("shared");
+      check(target && target->get_width() == 512 && target->get_height() == 317);
+      check(!api.CreateRenderTargetEx("shared", 1, 1));
+      check(api.CreateRenderTargetEx("large", 9999, 123));
+      check(catalog.named("large")->get_width() == 4096);
+      api.Func_RemoveTexture("shared");
+      check(!catalog.named("shared") && target->asset());
+    }
+    check(!catalog.find("shared"));
     auto&           objects = api.object_table();
     objects.set_max_object(8);
     auto id = api.ObjParticleList_Create(model::DxScript::OBJ_PARTICLE_LIST_2D);
