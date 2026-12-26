@@ -98,7 +98,9 @@ struct DialectProfile {
     profile.enabled                             = Dialect::core | Dialect::ph3sx;
     profile.semantics.split_line_truncates_tail = false;
     profile.semantics.legacy_utf16_include_line_count = false;
-    profile.syntax.typed_declarations = true;
+    profile.syntax.bitwise_ops         = true;
+    profile.syntax.ternary_op          = true;
+    profile.syntax.typed_declarations  = true;
     profile.syntax.c_for_loop           = true;
     profile.syntax.hex_bin_oct_literals = true;
     profile.syntax.wait_statement      = true;

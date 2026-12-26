@@ -27,7 +27,25 @@ auto fingerprint(std::span<std::byte const> bytes, std::uint64_t seed) noexcept 
 
 namespace {
 constexpr std::uint64_t magic    = 0x3152495449524353ULL;
-constexpr std::uint64_t revision = 25;
+// Classic IR retains its original enum ordinals and wire version. Only
+// the two new IR encodings require a newer reader. Native images are
+// independently invalidated by DNC_NATIVE_BUILD when tag guards change.
+constexpr std::uint64_t classic_revision = 25;
+constexpr std::uint64_t revision = 26;
+
+bool supported(std::wstring_view suffix, std::uint64_t version) {
+  return version == classic_revision || (suffix == L".ir" && version == revision);
+}
+
+auto ir_revision(Program const& program) -> std::uint64_t {
+  for (auto const& x: program.literals)
+    if (x.kind == Kind::integer) return revision;
+  for (auto const& r: program.blocks)
+    if (r.return_kind == Kind::integer) return revision;
+  for (auto const& op: program.code)
+    if (op.command == Op::pc_continue || op.inferred == Kind::integer) return revision;
+  return classic_revision;
+}
 
 struct Header {
   std::uint64_t signature, version, build, key, length, checksum;
@@ -69,12 +87,12 @@ void clean_stale(std::wstring const& directory) {
     Header current{};
     auto const modern = file->read_exact(0, std::as_writable_bytes(std::span(&current, 1))).has_value();
     if (!file->close()) continue;
-    if (legacy && old.signature == magic && old.version != revision) {
+    if (legacy && old.signature == magic && !supported(suffix, old.version)) {
       std::filesystem::remove(it->path(), ec);
       ec.clear();
       continue;
     }
-    if (!modern || current.signature != magic || current.version != revision) continue;
+    if (!modern || current.signature != magic || !supported(suffix, current.version)) continue;
     bool const expired =
       ((suffix == L".ir" || suffix == L".sse2" || suffix == L".avx2") && current.build != DNC_NATIVE_BUILD);
     if (expired) {
@@ -204,7 +222,7 @@ auto decode(std::span<std::byte const> bytes, Program& p) -> bool {
       || r.begin != pc
       || r.length > p.code.size() - pc
       || r.kind > Routine::binding
-      || r.return_kind > Kind::empty
+      || r.return_kind > Kind::integer
       || r.primitive > Primitive::array_append
     )
       return false;
@@ -218,12 +236,13 @@ auto decode(std::span<std::byte const> bytes, Program& p) -> bool {
     using Form = Literal::Form;
     d.scalar(x.kind);
     d.scalar(x.form);
-    d.scalar(x.number);
+    if (x.kind == Kind::integer) d.scalar(x.integer);
+    else d.scalar(x.number);
     d.sequence(x.text);
     d.sequence(x.numbers);
     if (
       !d.valid
-      || x.kind >= Kind::empty
+      || x.kind == Kind::empty || x.kind > Kind::integer
       || x.form > Form::char_array
       || (x.kind == Kind::array) != (x.form != Form::scalar)
       || (x.form != Form::string && !x.text.empty())
@@ -241,9 +260,9 @@ auto decode(std::span<std::byte const> bytes, Program& p) -> bool {
     unsigned locals = r.kind == Routine::function ? 1 : 0;
     for (auto const& op: std::span(p.code).subspan(r.begin, r.length)) {
       if (
-        op.command > Op::pc_skip
+        op.command > Op::pc_continue
         || op.primitive > Primitive::array_append
-        || op.inferred > Kind::empty
+        || op.inferred > Kind::integer
         || op.numeric > 1
       )
         return false;
@@ -329,6 +348,7 @@ auto decode(std::span<std::byte const> bytes, Program& p) -> bool {
 }
 
 struct Input {
+  std::uint64_t version{};
   std::unique_ptr<std::byte[]> storage;
   std::span<std::byte const>   payload;
 };
@@ -347,7 +367,7 @@ auto read_file(Cache const& cache, wchar_t const* suffix, Input& input) -> bool 
   constexpr auto max_i32 = static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());
   auto           ok      = file->read_exact(0, std::as_writable_bytes(std::span(&h, 1)))
                         && h.signature == magic
-                        && h.version == revision
+                        && supported(suffix, h.version)
                         && h.build == (std::wstring_view(suffix) == L".src" || std::wstring_view(suffix) == L".seq"
                                          ? 0
                                          : DNC_NATIVE_BUILD)
@@ -355,6 +375,7 @@ auto read_file(Cache const& cache, wchar_t const* suffix, Input& input) -> bool 
                         && h.length <= std::min(max_i32, cache.max_bytes)
                         && h.length + sizeof h == *size;
   if (ok) {
+    input.version = h.version;
     input.storage = std::make_unique_for_overwrite<std::byte[]>(h.length);
     ok            = file->read_exact(sizeof h, {input.storage.get(), static_cast<std::size_t>(h.length)}).has_value();
     if (ok) input.payload = {input.storage.get(), h.length};
@@ -369,13 +390,14 @@ auto read_file(Cache const& cache, wchar_t const* suffix, Input& input) -> bool 
   return fingerprint(input.payload) == h.checksum;
 }
 
-void write_file(Cache const& cache, wchar_t const* suffix, std::span<std::byte const> bytes) {
+void write_file(Cache const& cache, wchar_t const* suffix, std::span<std::byte const> bytes,
+                std::uint64_t version = classic_revision) {
   constexpr auto max_i32 = static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());
   if (bytes.size() > max_i32) return;
   if (!io::directories(cache.directory)) return;
   Header const h{
     magic,
-    revision,
+    version,
     std::wstring_view(suffix) == L".src" || std::wstring_view(suffix) == L".seq" ? 0 : DNC_NATIVE_BUILD,
     cache.key,
     bytes.size(),
@@ -430,7 +452,7 @@ auto Cache::read(Program& program) const -> bool {
   if (!read_file(*this, L".ir", bytes)) return false;
   CacheTimer decoding(times, 3);
   Program    copy;
-  if (!decode(bytes.payload, copy)) return false;
+  if (!decode(bytes.payload, copy) || bytes.version != ir_revision(copy)) return false;
   program = std::move(copy);
   return true;
 }
@@ -477,11 +499,12 @@ void Cache::write(Program const& p) const {
   for (auto const& x: p.literals) {
     e.scalar(x.kind);
     e.scalar(x.form);
-    e.scalar(x.number);
+    if (x.kind == Kind::integer) e.scalar(x.integer);
+    else e.scalar(x.number);
     e.sequence(x.text);
     e.sequence(x.numbers);
   }
-  write_file(*this, L".ir", e.data);
+  write_file(*this, L".ir", e.data, ir_revision(p));
 }
 
 auto Cache::forecast() const -> std::vector<std::uint64_t> {

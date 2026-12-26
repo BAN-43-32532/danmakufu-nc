@@ -26,7 +26,7 @@ import dnc.engine.sim.world;
 export namespace engine::script {
 class TypeData {
  public:
-  enum type_kind : std::uint8_t { tk_real, tk_char, tk_boolean, tk_array };
+  enum type_kind : std::uint8_t { tk_real, tk_char, tk_boolean, tk_array, tk_int };
 
   explicit constexpr TypeData(type_kind k, TypeData* element = nullptr) noexcept: kind_(k), element_(element) {}
 
@@ -40,6 +40,7 @@ class TypeData {
 };
 
 // Primitive descriptors have stable identity across all script type managers.
+inline TypeData int_descriptor(TypeData::tk_int);
 inline TypeData real_descriptor(TypeData::tk_real);
 inline TypeData char_descriptor(TypeData::tk_char);
 inline TypeData bool_descriptor(TypeData::tk_boolean);
@@ -83,6 +84,10 @@ class ScriptValue {
     return ScriptValue(Cell::numbers(type, data));
   }
 
+  static ScriptValue integer(std::int64_t x) { return ScriptValue(Cell{x}); }
+  bool is_integer() const noexcept { return cell_.is_integer(); }
+  std::int64_t as_int() const;
+
   ScriptValue(TypeData*, double x): cell_(x) {}
 
   ScriptValue(TypeData*, bool x): cell_(x) {}
@@ -117,6 +122,7 @@ class ScriptValue {
 
   double as_real() const {
     if (numeric()) return number();
+    if (is_integer()) return static_cast<double>(cell_.integer());
     return cell_.is_array() ? array_number() : static_cast<double>(cell_.scalar());
   }
 
@@ -125,6 +131,7 @@ class ScriptValue {
 
   bool as_boolean() const {
     if (numeric()) return number() != 0.;
+    if (is_integer()) return cell_.integer() != 0;
     return cell_.is_array() ? cell_.size() != 0 : cell_.scalar() != 0;
   }
 
@@ -139,6 +146,7 @@ class ScriptValue {
   TypeData* get_type() const {
     if (numeric()) return &real_descriptor;
     switch (cell_.kind()) {
+    case Kind::integer: return &int_descriptor;
     case Kind::character: return &char_descriptor;
     case Kind::boolean  : return &bool_descriptor;
     case Kind::array    : return static_cast<TypeData*>(cell_.descriptor());
@@ -255,7 +263,7 @@ struct NativeFunction {
   DirectValueFn    direct_values{};
   Effects          effects{Effects::unknown()};
   int              number{};
-  bool             variadic{};
+  bool             variadic{}, integral_result{};
 
   DialectMask dialects{std::to_underlying(Dialect::core)};
   constexpr NativeFunction() = default;
@@ -278,6 +286,8 @@ struct NativeFunction {
 class TypeRegistry {
  public:
   TypeRegistry();
+
+  TypeData* get_int_type() { return &int_descriptor; }
 
   TypeData* get_real_type() { return real_type; }
 
@@ -302,6 +312,17 @@ class TypeRegistry {
   TypeData*                                string_type;
   TypeData *                               reals_, *booleans_, *strings_;
 };
+
+// Parse an individual source unit without executing or linking host APIs.
+// Unresolved names may be defined in other include units in the same package.
+struct SourceAudit {
+  std::set<std::string> declarations, calls, reads, writes;
+  std::wstring error;
+  int line{};
+  bool lexical{};
+};
+
+[[nodiscard]] auto audit_source(std::span<char const> source, DialectProfile profile) -> SourceAudit;
 
 class CompiledScript {
  public:
@@ -336,6 +357,8 @@ class CompiledScript {
   int get_error_line() { return error_line_; }
 
   TypeRegistry* get_type_manager() { return type_manager; }
+
+  TypeData* get_int_type() { return &int_descriptor; }
 
   TypeData* get_real_type() { return type_manager->get_real_type(); }
 
@@ -619,4 +642,7 @@ class VirtualMachine {
 using Block = CompiledScript::Block;
 }  // namespace engine::script
 
-namespace engine::script { auto builtins() noexcept -> std::span<NativeFunction const>; }  // namespace engine::script
+namespace engine::script {
+auto builtins() noexcept -> std::span<NativeFunction const>;
+auto typed_builtins() noexcept -> std::span<NativeFunction const>;
+}  // namespace engine::script

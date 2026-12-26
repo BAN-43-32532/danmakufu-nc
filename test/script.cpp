@@ -445,6 +445,26 @@ void native_locals() {
 }
 
 void cells() {
+  static_assert(sizeof(Value) == 8 && sizeof(ScriptValue) == 8);
+  static_assert(Value::integer_tag < Value::wide_integer_tag && Value::wide_integer_tag < Value::empty_tag);
+  for (std::int64_t number: std::to_array<std::int64_t>({
+         std::numeric_limits<std::int64_t>::min(), -(1LL << 47) - 1, -(1LL << 47), -1, 0, (1LL << 47) - 1, 1LL << 47, (1LL << 60) + 3, std::numeric_limits<std::int64_t>::max()})) {
+    Value item{number};
+    bool boxed = number < -(1LL << 47) || number >= (1LL << 47);
+    check(item.kind() == Kind::integer && item.integer() == number && item.is_heap() == boxed);
+    check(!item.is_real() && !item.is_array() && item.size() == 0 && item.descriptor() == nullptr);
+    auto copy = item;
+    item.clear();
+    auto restored = Value::from_raw(copy.into_raw());
+    check(restored.integer() == number && copy.kind() == Kind::empty);
+    auto list = Value::sequence(nullptr);
+    list.append(nullptr, restored);
+    list.publish();
+    auto alias = list;
+    list.replace(0, Value{std::int64_t{12}});
+    check(alias.at(0).integer() == number && list.at(0).integer() == 12);
+    check(Value(std::bit_cast<double>(boxed ? Value::wide_integer_tag : Value::integer_tag)).is_real());
+  }
   static_assert(Value::empty_tag < Value::boolean_tag);
   static_assert(Value::boolean_tag < Value::character_tag);
   static_assert(Value::character_tag < Value::inline_array_tag);
@@ -1996,7 +2016,12 @@ void script_directories() {
 }
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  if (argc == 2 && std::string_view(argv[1]) == "--binding-names") {
+    for (auto const& fn: fixture::ScriptClientBase::bindings()) std::println("{}", fn.name);
+    for (auto const& fn: engine::dx::dx_functions()) std::println("{}", fn.name);
+    return 0;
+  }
   reflected_bindings();
   first_turn();
   pages();

@@ -137,6 +137,28 @@ auto to_wide(std::string const& text) -> std::wstring { return engine::text::fro
 
 ScriptValue::ScriptValue(TypeData* t, std::wstring const& v): cell_(Cell::string(t, v)) {}
 
+namespace {
+auto truncate_integer(double value) noexcept -> std::int64_t {
+  // Match the MSVC conversion sentinel without casting an out-of-range double.
+  if (!(value >= -0x1p63 && value < 0x1p63)) return std::numeric_limits<std::int64_t>::min();
+  return static_cast<std::int64_t>(value);
+}
+}
+
+std::int64_t ScriptValue::as_int() const {
+  if (is_integer()) return cell_.integer();
+  if (numeric()) return truncate_integer(number() + (number() > 0 ? 0.000001 : -0.000001));
+  if (!owns_array()) return cell_.scalar();
+  if (get_type()->get_element() != &char_descriptor) return length_as_array();
+  auto const text = utf8();
+  auto start = text.find_first_not_of(" \t\r\n\v\f");
+  if (start == text.npos) return 0;
+  if (text[start] == '+') ++start;
+  std::int64_t result{};
+  auto parsed = std::from_chars(text.data() + start, text.data() + text.size(), result);
+  return parsed.ec == std::errc{} ? result : 0;
+}
+
 double ScriptValue::array_number() const {
   if (get_type()->get_element()->get_kind() != TypeData::tk_char) return 0.;
   auto const       text = to_mbcs(as_string());
@@ -159,6 +181,7 @@ double ScriptValue::array_number() const {
 
 char32_t ScriptValue::as_char() const {
   switch (cell_.kind()) {
+  case Kind::integer  : return static_cast<char16_t>(cell_.integer());
   case Kind::real     : return number() >= 0 && number() < 4294967296. ? static_cast<char32_t>(number()) : U'\0';
   case Kind::boolean  : return cell_.scalar() ? U'1' : U'0';
   case Kind::character: return static_cast<char32_t>(cell_.scalar());
@@ -182,6 +205,7 @@ auto ScriptValue::utf8(std::span<char> buffer, std::string& overflow) const -> s
 std::wstring ScriptValue::as_string() const {
   std::wstring result;
   switch (cell_.kind()) {
+  case Kind::integer  : return std::to_wstring(cell_.integer());
   case Kind::real     : return std::format(L"{:.6f}", number());
   case Kind::character: engine::text::append_point(result, as_char()); return result;
   case Kind::boolean  : return as_boolean() ? L"true" : L"false";
@@ -294,6 +318,12 @@ ScriptValue power(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_un
 }
 
 ScriptValue compare(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
+  if ((argv[0].is_integer() || argv[1].is_integer() || machine->get_engine()->dialect_profile().semantics.typed_int64)
+      && !argv[0].owns_array() && !argv[1].owns_array()) {
+    auto order = [](auto a, auto b) { return a == b ? 0. : a < b ? -1. : 1.; };
+    return ScriptValue(&real_descriptor, argv[0].numeric() || argv[1].numeric()
+      ? order(argv[0].as_real(), argv[1].as_real()) : order(argv[0].as_int(), argv[1].as_int()));
+  }
   if (argv[0].get_type() == argv[1].get_type()) {
     int r = 0;
 
@@ -355,6 +385,7 @@ ScriptValue predecessor(VirtualMachine* machine, [[maybe_unused]] int argc, [[ma
   ::engine::diag::invariant(argc == 1);
   ::engine::diag::invariant(argv[0].has_data());
   switch (argv[0].get_type()->get_kind()) {
+  case TypeData::tk_int: return ScriptValue::integer(std::bit_cast<std::int64_t>(std::uint64_t(argv[0].as_int()) - 1));
   case TypeData::tk_real: return ScriptValue(argv[0].get_type(), argv[0].as_real() - 1);
   case TypeData::tk_char: {
     char32_t c = argv[0].as_char();
@@ -375,6 +406,7 @@ ScriptValue successor(VirtualMachine* machine, [[maybe_unused]] int argc, [[mayb
   ::engine::diag::invariant(argc == 1);
   ::engine::diag::invariant(argv[0].has_data());
   switch (argv[0].get_type()->get_kind()) {
+  case TypeData::tk_int: return ScriptValue::integer(std::bit_cast<std::int64_t>(std::uint64_t(argv[0].as_int()) + 1));
   case TypeData::tk_real: return ScriptValue(argv[0].get_type(), argv[0].as_real() + 1);
 
   case TypeData::tk_char: {
@@ -491,6 +523,19 @@ ScriptValue slice(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_un
     return ScriptValue();
   }
 
+  if (machine->get_engine()->dialect_profile().semantics.typed_int64) {
+    auto const size = argv[0].length_as_array();
+    auto const a = argv[1].as_int(), b = argv[2].as_int();
+    if (a < 0 || b < 0 || std::min(a, b) > size) {
+      machine->raise_error(L"Array index out of bounds.");
+      return {};
+    }
+    auto result = ScriptValue::from_cell(Value::sequence(argv[0].get_type()));
+    auto i = static_cast<unsigned>(std::min<std::int64_t>(a, size));
+    auto end = static_cast<unsigned>(std::min<std::int64_t>(b, size));
+    while (i != end) result.append(argv[0].get_type(), argv[0].index_as_array(i < end ? i++ : --i));
+    return result;
+  }
   double index_1 = argv[1].as_real();
 
   if (!std::isfinite(index_1) || index_1 != std::trunc(index_1)) {
@@ -673,6 +718,162 @@ constexpr auto operations = std::to_array<NativeFunction>({
 
 auto builtins() noexcept -> std::span<NativeFunction const> { return builtin::operations; }
 
+namespace {
+using V = ScriptValue;
+enum class Arithmetic { add, sub, mul, div, quotient, mod, power, negate, left, right, bit_and, bit_or, bit_xor, invert };
+
+double floating(V const& v) {
+  if (v.owns_array() && v.get_type()->get_element() != &char_descriptor) return v.length_as_array();
+  return v.as_real();
+}
+
+template<Arithmetic op>
+V arithmetic(VirtualMachine* vm, int argc, V const* args) {
+  using enum Arithmetic;
+  auto const& a = args[0];
+  auto const& b = args[argc - 1];
+  if (op < left && a.owns_array()) {
+    // Upstream retains the left array's shape, including an unmatched tail.
+    auto out = V::from_cell(Value::sequence(a.get_type()));
+    auto const count = b.owns_array() ? std::min(a.length_as_array(), b.length_as_array()) : a.length_as_array();
+    for (unsigned i = 0; i < count; ++i) {
+      std::array operands{a.index_as_array(i), b.owns_array() ? b.index_as_array(i) : b};
+      auto item = arithmetic<op>(vm, argc, operands.data());
+      if (!item.has_data()) return {};
+      out.append(a.get_type(), item);
+    }
+    for (unsigned i = count; i < a.length_as_array(); ++i) out.append(a.get_type(), a.index_as_array(i));
+    return out;
+  }
+  bool const real = a.numeric() || b.numeric();
+  if (op < left && (real || op == div)) {
+    auto x = floating(a), y = floating(b);
+    if constexpr (op == add) return {&real_descriptor, x + y};
+    if constexpr (op == sub) return {&real_descriptor, x - y};
+    if constexpr (op == mul) return {&real_descriptor, x * y};
+    if constexpr (op == div) return {&real_descriptor, x / y};
+    if constexpr (op == quotient) return V::integer(truncate_integer(x / y));
+    if constexpr (op == negate) return {&real_descriptor, -x};
+    if constexpr (op == power) return {&real_descriptor, std::pow(x, y)};
+    if constexpr (op == mod) {
+      auto r = std::fmod(x, y);
+      return {&real_descriptor, r != 0 && (r < 0) != (y < 0) ? r + y : r};
+    }
+  }
+  auto const x = a.as_int(), y = b.as_int();
+  auto const u = static_cast<std::uint64_t>(x), v = static_cast<std::uint64_t>(y);
+  std::uint64_t result{};
+  if constexpr (op == add) result = u + v;
+  if constexpr (op == sub) result = u - v;
+  if constexpr (op == mul) result = u * v;
+  if constexpr (op == negate) result = 0 - u;
+  if constexpr (op == mod || op == quotient) {
+    if (!y) {
+      vm->raise_error(op == mod ? L"Integer modulo by zero" : L"Integer division by zero");
+      return {};
+    }
+    if (y == -1) return V::integer(op == mod ? 0 : std::bit_cast<std::int64_t>(0 - u));
+    if constexpr (op == quotient) return V::integer(x / y);
+    auto r = x % y;
+    return V::integer(r && (r < 0) != (y < 0) ? r + y : r);
+  }
+  if constexpr (op == power) {
+    // Upstream truncates pow(x,y)+0.01. Preserve the negative-result quirk,
+    // but keep non-negative exponents exact above the binary64 precision limit.
+    if (y < 0) return V::integer(truncate_integer(std::pow(double(x), double(y)) + 0.01));
+    result = 1;
+    auto base = u;
+    for (auto n = v; n; n >>= 1, base *= base)
+      if (n & 1) result *= base;
+    // At magnitudes above 2^47 the 0.01 bias rounds away in binary64.
+    if (x < 0 && (y & 1) && result >= 0U - (1ULL << 47)) ++result;
+  }
+  if constexpr (op == left) result = u << (v & 63);
+  if constexpr (op == right) result = static_cast<std::uint64_t>(x >> (v & 63));
+  if constexpr (op == bit_and) result = u & v;
+  if constexpr (op == bit_or) result = u | v;
+  if constexpr (op == bit_xor) result = u ^ v;
+  if constexpr (op == invert) result = ~u;
+  auto const value = std::bit_cast<std::int64_t>(result);
+  if (op >= left && (a.numeric() || a.owns_array() || (op > right && real)))
+    return {&real_descriptor, static_cast<double>(value)};
+  return V::integer(value);
+}
+
+template<TypeData::type_kind type>
+V cast(VirtualMachine* vm, int, V const* args) {
+  if constexpr (type == TypeData::tk_int) return V::integer(args->as_int());
+  if constexpr (type == TypeData::tk_real) return {&real_descriptor, floating(*args)};
+  if constexpr (type == TypeData::tk_char) {
+    auto ch = args->numeric() ? static_cast<char16_t>(truncate_integer(args->number())) : args->as_char();
+    return {&char_descriptor, static_cast<char32_t>(ch)};
+  }
+  if constexpr (type == TypeData::tk_boolean) return {&bool_descriptor, args->as_boolean()};
+  return {vm->get_engine()->get_string_type(), args->as_string()};
+}
+
+template<TypeData::type_kind kind>
+V convert_array(VirtualMachine* vm, V const& src, unsigned rank) {
+  if (!rank) return cast<kind>(vm, 1, &src);
+  if (!src.owns_array() || rank > 64) {
+    vm->raise_error(L"Expected array");
+    return {};
+  }
+  auto* engine = vm->get_engine();
+  TypeData* type = kind == TypeData::tk_int ? &int_descriptor : kind == TypeData::tk_char ? &char_descriptor
+                 : kind == TypeData::tk_boolean ? &bool_descriptor : kind == TypeData::tk_real ? &real_descriptor
+                 : engine->get_string_type();
+  for (auto i = rank; i; --i) type = engine->get_array_type(type);
+  if (src.get_type() == type) return src;
+  auto out = V::from_cell(Value::sequence(type));
+  for (unsigned i = 0; i < src.length_as_array(); ++i) {
+    auto item = convert_array<kind>(vm, src.index_as_array(i), rank - 1);
+    if (!item.has_data()) return {};
+    out.append(type, item);
+  }
+  return out;
+}
+
+template<TypeData::type_kind kind>
+V array_cast(VirtualMachine* vm, int, V const* args) {
+  return convert_array<kind>(vm, args[0], static_cast<unsigned>(args[1].as_int()));
+}
+
+V replace_element(VirtualMachine* vm, int, V const* args) {
+  auto result = args[0];
+  auto const index = static_cast<unsigned>(args[1].as_int());
+  if (index >= result.length_as_array() || result.index_as_array(index).get_type() != args[2].get_type()) {
+    vm->raise_error(L"Invalid nested array assignment");
+    return {};
+  }
+  result.write_index(index, args[2]);
+  return result;
+}
+
+V typed_length(VirtualMachine* vm, int argc, V const* args) {
+  return V::integer(builtin::length(vm, argc, args).as_int());
+}
+}  // namespace
+
+auto typed_builtins() noexcept -> std::span<NativeFunction const> {
+  using enum Arithmetic;
+  static constexpr auto functions = std::to_array<NativeFunction>({
+    {"$add", arithmetic<add>, 2}, {"$subtract", arithmetic<sub>, 2}, {"$multiply", arithmetic<mul>, 2},
+    {"$divide", arithmetic<div>, 2}, {"$quotient", arithmetic<quotient>, 2}, {"$remainder", arithmetic<mod>, 2},
+    {"$power", arithmetic<power>, 2}, {"$negative", arithmetic<negate>, 1},
+    {"$left", arithmetic<left>, 2}, {"$right", arithmetic<right>, 2},
+    {"$and", arithmetic<bit_and>, 2}, {"$or", arithmetic<bit_or>, 2},
+    {"$xor", arithmetic<bit_xor>, 2}, {"$invert", arithmetic<invert>, 1},
+    {"$array_as_int", array_cast<TypeData::tk_int>, 2}, {"$array_as_float", array_cast<TypeData::tk_real>, 2},
+    {"$array_as_bool", array_cast<TypeData::tk_boolean>, 2}, {"$array_as_char", array_cast<TypeData::tk_char>, 2},
+    {"$array_as_string", array_cast<TypeData::tk_array>, 2},
+    {"as_int", cast<TypeData::tk_int>, 1}, {"as_float", cast<TypeData::tk_real>, 1},
+    {"as_bool", cast<TypeData::tk_boolean>, 1}, {"as_char", cast<TypeData::tk_char>, 1},
+    {"as_string", cast<TypeData::tk_array>, 1}, {"$length", typed_length, 1}, {"$replace", replace_element, 3}
+  });
+  return functions;
+}
+
 TypeRegistry::TypeRegistry() {
   real_type    = &real_descriptor;
   char_type    = &char_descriptor;
@@ -736,7 +937,11 @@ void CompiledScript::lower() {
         ) {
           x.command = pc_push_value;
           x.operand = static_cast<unsigned>(program.literals.size());
-          if (c.sub->literal) program.literals.push_back({Kind::real, static_cast<double>(c.sub->number), {}});
+          if (c.sub->literal && dialect_.semantics.typed_int64) {
+            auto& literal = program.literals.emplace_back();
+            literal.kind = Kind::integer;
+            literal.integer = c.sub->number;
+          } else if (c.sub->literal) program.literals.push_back({Kind::real, static_cast<double>(c.sub->number), {}});
           else program.literals.push_back({Kind::boolean, c.sub->func == builtin::true_ ? 1. : 0., {}});
           ++program.folded;
         } else {
@@ -756,6 +961,10 @@ void CompiledScript::lower() {
         Literal v;
         v.form = Literal::Form::scalar;
         switch (c.data.get_type()->get_kind()) {
+        case TypeData::tk_int:
+          v.kind = Kind::integer;
+          v.integer = c.data.as_int();
+          break;
         case TypeData::tk_real:
           v.kind   = Kind::real;
           v.number = c.data.number();
@@ -1011,7 +1220,8 @@ struct NativeCalls {
     auto const argc = (meta >> 24u) & 127u;
     Arguments  args(raw, argc);
     auto       result = invoke<ScriptValue>(batch, meta, pc, [&](RegionCall& site, auto& target) {
-      return target.func(site.machine, target.literal ? target.number : static_cast<int>(argc), args.slots);
+      if (target.literal) return ScriptValue(&real_descriptor, static_cast<double>(target.number));
+      return target.func(site.machine, static_cast<int>(argc), args.slots);
     });
     if (batch->failed || (meta >> 31u)) return 0;
     return result.cell_.into_raw();
@@ -1127,6 +1337,7 @@ void CompiledScript::link(bool cached) {
   constants.reserve(program.literals.size());
   for (auto const& l: program.literals) {
     switch (l.kind) {
+    case Kind::integer  : constants.push_back(ScriptValue::integer(l.integer)); break;
     case Kind::real     : constants.emplace_back(get_real_type(), l.number); break;
     case Kind::character: constants.emplace_back(get_char_type(), static_cast<char32_t>(l.number)); break;
     case Kind::boolean  : constants.emplace_back(get_boolean_type(), l.number != 0); break;
@@ -1237,7 +1448,7 @@ auto CompiledScript::build(std::span<char const> source, std::span<NativeFunctio
           unsigned(f.return_kind),
           f.direct != nullptr,
           f.direct_values != nullptr,
-          f.variadic
+          unsigned(f.variadic) | (unsigned(dialect_.semantics.typed_int64 && f.integral_result) << 1)
         };
         cache.key = fingerprint(std::as_bytes(std::span(abi)), cache.key);
         if (f.literal) cache.key = fingerprint(std::as_bytes(std::span(&f.number, 1)), cache.key);
@@ -1250,7 +1461,8 @@ auto CompiledScript::build(std::span<char const> source, std::span<NativeFunctio
     cached = prefetched || cache.read(program);
     if (!cached && mode.queue) mode.queue->missed();
   }
-  if (cached && program.blocks.size() < 1 + builtins().size() + count) {
+  auto const builtin_count = builtins().size() + (dialect_.semantics.typed_int64 ? typed_builtins().size() : 0);
+  if (cached && program.blocks.size() < 1 + builtin_count + count) {
     cached = prefetched = false;
     program             = {};
     native              = Native{};
@@ -1806,7 +2018,7 @@ slow_operand:
               --stack->length;
               break;
             }
-            if (dest->has_data() && dest->get_type() != src->get_type()
+            if (!engine->dialect_.semantics.typed_int64 && dest->has_data() && dest->get_type() != src->get_type()
                 && !(dest->get_type()->get_kind() == TypeData::tk_array
                      && src->get_type()->get_kind() == TypeData::tk_array
                      && (dest->length_as_array() > 0 || src->length_as_array() > 0))) {
@@ -1860,14 +2072,16 @@ slow_operand:
             break;
           }
 
+          case CompiledScript::pc_continue:
           case CompiledScript::pc_break_loop:
           case CompiledScript::pc_break_routine:
             ip = static_cast<unsigned>(body.size());
             for (environment* i = current; i != nullptr; i = i->parent) {
               i->ip = static_cast<unsigned>(i->sub->body.size());
 
-              if (c->command == CompiledScript::pc_break_loop) {
+              if (c->command != CompiledScript::pc_break_routine) {
                 if (i->sub->kind == CompiledScript::bk_loop) {
+                  if (c->command == CompiledScript::pc_continue) break;
                   environment* e = i->parent;
                   ::engine::diag::invariant(e != nullptr);
                   do ++(e->ip);
@@ -1973,6 +2187,7 @@ slow_operand:
                 && !a->numeric()
                 && a->has_data()
                 && a[1].has_data()
+                && !a->is_integer()
                 && !a->owns_array()
                 && a->get_type() == a[1].get_type()
               ) {
@@ -1992,7 +2207,7 @@ slow_operand:
                 current_stack->pop_back();
                 break;
               }
-              if (numeric || (a->numeric() && (c->arg == 1 || a[1].numeric()))) {
+              if (a->numeric() && (c->arg == 1 || a[1].numeric())) {
                 auto const x = a[0].number(), y = c->arg == 2 ? a[1].number() : 0.;
                 double     out;
                 switch (c->primitive) {
@@ -2306,6 +2521,12 @@ slow:
             error_line         = c->line;
             stack_t*     stack = &current->stack;
             ScriptValue* i     = &stack->at[stack->length - 1];
+            if (i->is_integer()) {
+              auto const count = i->as_int();
+              if (count <= 0) ip = c->operand;
+              else *i = ScriptValue::integer(count - 1);
+              break;
+            }
             ::engine::diag::invariant(i->get_type()->get_kind() == TypeData::tk_real);
             double r = i->as_real();
             if (

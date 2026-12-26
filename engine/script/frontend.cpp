@@ -71,6 +71,9 @@ enum token_kind : std::uint8_t {
   tk_times,
   tk_while,
   tk_yield,
+  tk_integer, tk_type, tk_const, tk_for, tk_each, tk_continue, tk_async, tk_wait, tk_funcptr,
+  tk_query, tk_colon, tk_left, tk_right, tk_xor, tk_quotient, tk_concat_assign,
+  tk_left_assign, tk_right_assign, tk_or_assign, tk_and_assign, tk_quotient_assign, tk_variadic,
 };
 
 namespace {
@@ -182,6 +185,7 @@ class Scanner {
 
   std::string  word;
   double       real_value{};
+  std::int64_t integer_value{};
   char32_t     char_value{};
   std::wstring string_value;
   int          line;
@@ -199,6 +203,8 @@ class Scanner {
   Scanner(Scanner const& source):
     next(source.next),
     word(source.word),
+    real_value(source.real_value),
+    integer_value(source.integer_value),
     line(source.line),
     syntax(source.syntax),
     encoding(source.encoding),
@@ -208,6 +214,7 @@ class Scanner {
   void skip();
   void advance();
   void nested_token();
+  void number();
 
  private:
   SyntaxFeatures syntax;
@@ -309,6 +316,63 @@ void Scanner::nested_token() {
   advance();
 }
 
+void Scanner::number() {
+  std::string token;
+  auto ch = current_char();
+  int base = 10;
+  if (ch == '0' && syntax.hex_bin_oct_literals) {
+    auto lead = index_from_current_char(1);
+    if (lead == 'x' || lead == 'X') base = 16;
+    if (lead == 'o' || lead == 'O') base = 8;
+    if (lead == 'b' || lead == 'B') base = 2;
+    if (base != 10) {
+      next_char();
+      ch = next_char();
+    }
+  }
+  auto digits = [&] {
+    while (ascii_digit(ch) || ch == '_' || (base == 16 && ascii_hex(ch))) {
+      if (ch != '_') token.push_back(static_cast<char>(ch));
+      ch = next_char();
+    }
+  };
+  digits();
+  bool real = false;
+  if (base == 10 && ch == '.' && index_from_current_char(1) != '.') {
+    real = true;
+    token += '.';
+    ch = next_char();
+    digits();
+  }
+  if (base == 10 && (ch == 'e' || ch == 'E')) {
+    real = true;
+    token += 'e';
+    ch = next_char();
+    if (ch == '-' || ch == '+') {
+      token.push_back(static_cast<char>(ch));
+      ch = next_char();
+    }
+    digits();
+  }
+  if (ch == 'i' || ch == 'I' || ch == 'f' || ch == 'F') {
+    real = ch == 'f' || ch == 'F';
+    ch = next_char();
+  }
+  if (token.empty() || identifier_part(ch)) return fail(L"Invalid number literal");
+  auto const end = token.data() + token.size();
+  if (real) {
+    auto parsed = std::from_chars(token.data(), end, real_value);
+    if (parsed.ec != std::errc{} || parsed.ptr != end) return fail(L"Invalid floating point literal");
+    next = tk_real;
+  } else {
+    std::uint64_t value{};
+    auto parsed = std::from_chars(token.data(), end, value, base);
+    if (parsed.ec != std::errc{} || parsed.ptr != end) return fail(L"Invalid integer literal");
+    integer_value = std::bit_cast<std::int64_t>(value);
+    next = tk_integer;
+  }
+}
+
 void Scanner::advance() {
   skip();
   if (!error_message.empty()) return;
@@ -319,6 +383,40 @@ void Scanner::advance() {
     return;
   }
 
+  if (syntax.typed_declarations && (ascii_digit(ch) || (ch == '.' && ascii_digit(index_from_current_char(1)))))
+    return number();
+  auto take = [&](wchar_t c) {
+    if (current_char() != c) return false;
+    next_char();
+    return true;
+  };
+  if (syntax.ternary_op && (ch == '?' || ch == ':')) {
+    next = ch == '?' ? tk_query : tk_colon;
+    next_char();
+    return;
+  }
+  if (syntax.typed_declarations && ch == '~') {
+    next_char();
+    if (take('/')) next = take('=') ? tk_quotient_assign : tk_quotient;
+    else next = take('=') ? tk_concat_assign : tk_tilde;
+    return;
+  }
+  if (syntax.bitwise_ops) {
+    if ((ch == '<' || ch == '>' || ch == '^') && index_from_current_char(1) == ch) {
+      next_char();
+      next_char();
+      if (ch == '^') next = tk_xor;
+      else if (ch == '<') next = take('=') ? tk_left_assign : tk_left;
+      else next = take('=') ? tk_right_assign : tk_right;
+      return;
+    }
+    if ((ch == '&' || ch == '|') && index_from_current_char(1) == '=') {
+      next_char();
+      next_char();
+      next = ch == '&' ? tk_and_assign : tk_or_assign;
+      return;
+    }
+  }
   switch (ch) {
   case L'[':
     next = tk_open_bra;
@@ -474,6 +572,7 @@ void Scanner::advance() {
     if (ch == L'.') {
       next = tk_range;
       next_char();
+      if (syntax.typed_declarations && take('.')) next = tk_variadic;
     } else {
       std::wstring diagnostic;
       diagnostic += L"It's script does not allow to alone period\r\n";
@@ -493,7 +592,47 @@ void Scanner::advance() {
     next        = (q == L'\"') ? tk_string : tk_char;
     ch          = next_char();
     wchar_t pre = next;
-    if (encoding) {
+    if (syntax.typed_declarations) {
+      string_value.clear();
+      while (ch != q) {
+        if (!ch) return fail_literal(L"Unterminated string literal");
+        if (ch == L'\n') ++line;
+        if (ch == L'\\') {
+          ch = next_char();
+          switch (ch) {
+          case 0: return fail_literal(L"Unterminated string literal");
+          case L'f': ch = L'\f'; break;
+          case L'n': ch = L'\n'; break;
+          case L'r': ch = L'\r'; break;
+          case L't': ch = L'\t'; break;
+          case L'v': ch = L'\v'; break;
+          case L'0': ch = L'\0'; break;
+          case L'x':
+            if (ascii_hex(index_from_current_char(1))) {
+              unsigned value{};
+              while (ascii_hex(index_from_current_char(1))) {
+                auto const c = next_char();
+                auto const digit = ascii_digit(c) ? c - '0' : (c | 32) - 'a' + 10;
+                value = (value << 4) | static_cast<unsigned>(digit);
+              }
+              ch = static_cast<wchar_t>(value);
+            }
+            break;
+          default: break;
+          }
+        } else if (!encoding && ch > 127) {
+          auto const* begin = current;
+          if (lead_byte(static_cast<unsigned char>(*current)) && !next_char())
+            return fail_literal(L"Unterminated string literal");
+          ch = next_char();
+          string_value += to_wide(std::string(begin, current));
+          continue;
+        }
+        string_value.push_back(ch);
+        ch = next_char();
+      }
+      next_char();
+    } else if (encoding) {
       std::wstring s;
       while (true) {
         if (!ch) return fail_literal(L"Unterminated string literal");
@@ -602,6 +741,19 @@ void Scanner::advance() {
         word.assign(p_start, current);
       }
 
+      if (syntax.typed_declarations) {
+        if (word == "int" || word == "float" || word == "bool" || word == "string" || word == "char" || word == "void")
+          next = tk_type;
+        if (word == "const") next = tk_const;
+      }
+      if (syntax.c_for_loop && word == "for") next = tk_for;
+      if (syntax.c_for_loop && word == "each") next = tk_each;
+      if (syntax.c_for_loop && word == "continue") next = tk_continue;
+      if (syntax.wait_statement && word == "async") next = tk_async;
+      if (syntax.wait_statement && word == "wait") next = tk_wait;
+      if (syntax.zlabel_keywords && word == "func") next = tk_function;
+      if (syntax.zlabel_keywords && word == "__funcptr") next = tk_funcptr;
+      if (next != tk_word) return;
       switch (word.size()) {
       case 2:
         if (word == "if") {
@@ -713,20 +865,28 @@ void Scanner::advance() {
 
 class Parser {
  public:
+  struct Declaration {
+    std::string cast{};
+    unsigned rank{};
+    bool fixed{};
+  };
   struct symbol {
     int                    level;
     CompiledScript::block* sub;
     int                    variable;
+    Declaration            declaration{};
   };
 
   struct scope: public std::unordered_map<std::string, symbol> {
     CompiledScript::block_kind kind;
+    int slots{};
 
     scope(CompiledScript::block_kind the_kind): kind(the_kind) {}
   };
 
   std::vector<scope> frame;
   Scanner*           lex;
+  SourceAudit*       audit{};
 
   struct Cursor {
     char const* position;
@@ -753,27 +913,64 @@ class Parser {
   }
 
   bool failed(Scanner const& cursor) {
-    if (!cursor.error_message.empty()) fail(cursor.error_message, cursor.line);
+    if (!cursor.error_message.empty() || (audit && cursor.next == tk_invalid)) {
+      if (audit) audit->lexical = true;
+      fail(cursor.error_message.empty() ? L"Invalid token" : cursor.error_message, cursor.line);
+    }
     return error;
   }
 
   std::map<std::string, CompiledScript::block*, std::less<>> events;
 
-  Parser(CompiledScript* e, Scanner* s, int funcc, NativeFunction const* funcv, bool cached);
+  Parser(CompiledScript* e, Scanner* s, int funcc, NativeFunction const* funcv, bool cached, SourceAudit* report = nullptr);
 
   ~Parser() = default;
 
+  static auto audit_unit(std::span<char const> source, DialectProfile profile) -> SourceAudit {
+    TypeRegistry types;
+    CompiledScript unit;
+    unit.type_manager = &types;
+    unit.dialect_ = profile;
+    unit.main_block = unit.new_block(0, CompiledScript::bk_normal);
+    Scanner scan(source.data(), source.data() + source.size(), profile.syntax);
+    SourceAudit report;
+    Parser parser(&unit, &scan, 0, nullptr, false, &report);
+    report.error = std::move(parser.error_message);
+    report.line = parser.error_line;
+    return report;
+  }
+  std::deque<symbol> references;
+  symbol* reference(bool statement);
   void parse_parentheses(CompiledScript::block* block);
   void parse_clause(CompiledScript::block* block);
   void parse_prefix(CompiledScript::block* block);
   void parse_suffix(CompiledScript::block* block);
   void parse_product(CompiledScript::block* block);
   void parse_sum(CompiledScript::block* block);
+  void parse_shift(CompiledScript::block* block);
+  void parse_bits(CompiledScript::block* block, unsigned level = 0);
   void parse_comparison(CompiledScript::block* block);
   void parse_logic(CompiledScript::block* block);
   void parse_expression(CompiledScript::block* block);
   int  parse_arguments(CompiledScript::block* block);
-  void parse_statements(CompiledScript::block* block);
+  void parse_statements(CompiledScript::block* block, bool single = false);
+  void parse_each(CompiledScript::block* parent);
+  void parse_for(CompiledScript::block* block);
+  void parse_declaration(CompiledScript::block* block);
+  void parse_assignment(CompiledScript::block* block, symbol const& target);
+  void convert(CompiledScript::block* block, Declaration const& type);
+  Declaration declaration(Scanner& scan);
+  struct Signature {
+    Declaration result;
+    std::string name;
+    std::vector<std::string> args;
+    std::vector<Declaration> types;
+  };
+  Signature signature(Scanner& scan);
+  static bool declares(token_kind t) { return t == tk_const || t == tk_type || t == tk_let || t == tk_real_keyword; }
+  std::unordered_map<CompiledScript::block*, std::vector<Declaration>> parameters;
+  std::unordered_map<CompiledScript::block*, Declaration> returns;
+  std::unordered_map<char const*, CompiledScript::block*> routines;
   void parse_inline_block(CompiledScript::block* block, CompiledScript::block_kind kind);
   void parse_block(CompiledScript::block* block, std::vector<std::string> const* args, bool adding_result);
 
@@ -789,12 +986,14 @@ class Parser {
   using code = CompiledScript::code;
 };
 
-Parser::Parser(CompiledScript* e, Scanner* s, int funcc, NativeFunction const* funcv, bool cached):
-  lex(s), engine(e), error(false) {
+Parser::Parser(CompiledScript* e, Scanner* s, int funcc, NativeFunction const* funcv, bool cached, SourceAudit* report):
+  lex(s), audit(report), engine(e), error(false) {
   frame.emplace_back(CompiledScript::bk_normal);
   if (!cached) frame.front().reserve(funcc + builtins().size());
 
   for (auto const& op: builtins()) register_function(op, false, cached);
+  if (e->dialect_.semantics.typed_int64)
+    for (auto const& op: typed_builtins()) register_function(op, false, cached);
   for (int i = 0; i < funcc; ++i) register_function(funcv[i], true, cached);
   if (cached) return;
 
@@ -827,6 +1026,13 @@ void Parser::register_function(NativeFunction const& func, bool external, bool c
   s.sub->return_kind = func.return_kind;
   s.sub->direct      = func.direct;
   s.sub->direct_values = func.direct_values;
+  if (func.integral_result && engine->dialect_.semantics.typed_int64) {
+    // Direct numeric thunks have a binary64 return ABI.
+    s.sub->return_kind = Kind::integer;
+    s.sub->direct = nullptr;
+    s.sub->direct_values = nullptr;
+    s.sub->numeric = NumericBinding::none;
+  }
   s.sub->literal     = func.literal;
   s.sub->number      = func.number;
   s.variable         = -1;
@@ -844,6 +1050,29 @@ Parser::symbol* Parser::search(std::string const& name) {
   return nullptr;
 }
 
+auto Parser::reference(bool statement) -> symbol* {
+  auto* known = search(lex->word);
+  if (known || !audit) return known;
+  Scanner look(*lex);
+  look.advance();
+  bool const call = look.next == tk_open_par || (statement && look.next == tk_semicolon);
+  auto& names = call ? audit->calls : statement ? audit->writes : audit->reads;
+  names.insert(lex->word);
+  // Keep placeholders out of lexical scopes. A later include may use the
+  // same spelling with a different arity or as a variable.
+  auto& ref = references.emplace_back(symbol{0, nullptr, 0});
+  if (call) {
+    ref.sub = engine->new_block(0, CompiledScript::bk_function);
+    ref.sub->name = lex->word;
+    ref.sub->variadic = true;
+  }
+  return &ref;
+}
+
+auto audit_source(std::span<char const> source, DialectProfile profile) -> SourceAudit {
+  return Parser::audit_unit(source, profile);
+}
+
 auto Parser::resolve(CompiledScript::block* target, int arguments) const -> CompiledScript::block* {
   while (target->variadic ? arguments < target->arguments : arguments != target->arguments) {
     auto const next = overloads.find(target);
@@ -859,6 +1088,78 @@ Parser::symbol* Parser::search_result() {
     if (frame[i].kind == CompiledScript::bk_sub || frame[i].kind == CompiledScript::bk_microthread) return nullptr;
   }
   return nullptr;
+}
+
+auto Parser::declaration(Scanner& scan) -> Declaration {
+  Declaration type;
+  bool specified{};
+  while (declares(scan.next)) {
+    if (scan.next == tk_const) {
+      type.fixed = true;
+      scan.advance();
+      continue;
+    }
+    if (specified) {
+      fail(L"Type already specified", scan.line);
+      return {};
+    }
+    specified = true;
+    if (scan.next == tk_type) type.cast = "as_" + scan.word;
+    if (scan.next == tk_real_keyword) type.cast = "as_float";
+    scan.advance();
+    while (scan.next == tk_open_bra) {
+      scan.advance();
+      if (scan.next != tk_close_bra || type.cast.empty()) {
+        fail(L"Expected array type", scan.line);
+        return {};
+      }
+      ++type.rank;
+      scan.advance();
+    }
+  }
+  failed(scan);
+  return type;
+}
+
+auto Parser::signature(Scanner& scan) -> Signature {
+  Signature sig;
+  scan.advance();
+  if (scan.next == tk_l) {
+    scan.advance();
+    sig.result = declaration(scan);
+    if (scan.next != tk_g) {
+      fail(L"Missing '>' in return type", scan.line);
+      return {};
+    }
+    scan.advance();
+  }
+  if (scan.next != tk_word) {
+    fail(L"Expected routine name", scan.line);
+    return {};
+  }
+  sig.name = scan.word;
+  scan.advance();
+  if (scan.next == tk_open_par) {
+    scan.advance();
+    while (scan.next != tk_close_par && !error) {
+      sig.types.push_back(declaration(scan));
+      if (scan.next != tk_word) {
+        fail(L"Expected parameter name", scan.line);
+        return {};
+      }
+      sig.args.push_back(scan.word);
+      scan.advance();
+      if (scan.next != tk_comma) break;
+      scan.advance();
+    }
+    if (scan.next != tk_close_par) {
+      fail(L"Missing ')' in parameter list", scan.line);
+      return {};
+    }
+    scan.advance();
+  }
+  failed(scan);
+  return sig;
 }
 
 void Parser::scan_current_scope(int level, std::vector<std::string> const* args, bool adding_result) {
@@ -896,6 +1197,67 @@ void Parser::scan_current_scope(int level, std::vector<std::string> const* args,
       lex2.nested_token();
       if (failed(lex2)) return;
       continue;
+    }
+    if (!cur && lex2.syntax.typed_declarations) {
+      auto const token = lex2.next;
+      if (token == tk_for || token == tk_ascent || token == tk_descent) {
+        lex2.advance();
+        if (lex2.next == tk_each) lex2.advance();
+        int depth{};
+        do {
+          if (lex2.next == tk_open_par) ++depth;
+          if (lex2.next == tk_close_par) --depth;
+          lex2.advance();
+        } while (depth > 0 && lex2.next != tk_end && lex2.next != tk_invalid);
+        if (failed(lex2)) return;
+        continue;
+      }
+      if (token == tk_at || token == tk_function || token == tk_task || token == tk_sub) {
+        auto const pos = lex2.current;
+        auto sig = signature(lex2);
+        if (error) return;
+        auto kind = token == tk_function ? CompiledScript::bk_function
+                  : token == tk_task ? CompiledScript::bk_microthread : CompiledScript::bk_sub;
+        auto* target = engine->new_block(level + 1, kind);
+        target->name = sig.name;
+        if (audit && !level) audit->declarations.insert(sig.name);
+        target->arguments = static_cast<int>(sig.args.size());
+        auto& slot = (*current_frame)[sig.name];
+        if (slot.sub) {
+          if (!engine->dialect_.semantics.varargs_and_overload || resolve(slot.sub, target->arguments))
+            return fail(L"Duplicate routine signature", lex2.line);
+          overloads.emplace(target, slot.sub);
+        }
+        slot = {level, target, -1};
+        routines[pos] = target;
+        parameters[target] = std::move(sig.types);
+        returns[target] = std::move(sig.result);
+        continue;
+      }
+      if (declares(token)) {
+        auto type = declaration(lex2);
+        if (error) return;
+        if (lex2.next == tk_open_par) continue; // Explicit cast in an expression.
+        while (lex2.next == tk_word) {
+          if (audit && !level) audit->declarations.insert(lex2.word);
+          if (!current_frame->try_emplace(lex2.word, symbol{level, nullptr, var++, type}).second)
+            return fail(L"Duplicate variable: " + to_wide(lex2.word), lex2.line);
+          lex2.advance();
+          if (lex2.next == tk_assign) {
+            int nesting{};
+            do {
+              lex2.advance();
+              if (lex2.next == tk_open_par || lex2.next == tk_open_bra) ++nesting;
+              if (lex2.next == tk_close_par || lex2.next == tk_close_bra) --nesting;
+            } while (lex2.next != tk_end && lex2.next != tk_invalid && lex2.next != tk_close_cur
+                     && lex2.next != tk_semicolon && (nesting || lex2.next != tk_comma));
+          }
+          if (lex2.next != tk_comma) break;
+          lex2.advance();
+        }
+        if (failed(lex2)) return;
+        continue;
+      }
     }
     switch (lex2.next) {
     case tk_open_cur:
@@ -996,10 +1358,13 @@ void Parser::scan_current_scope(int level, std::vector<std::string> const* args,
       break;
     }
   }
+  current_frame->slots = var;
 }
 
 void Parser::write_operation(CompiledScript::block* block, char const* name, int clauses) {
-  symbol* s = search(name);
+  symbol* s = nullptr;
+  if (engine->dialect_.semantics.typed_int64) s = search(std::string("$") + name);
+  if (!s) s = search(name);
   if (!s || !s->sub) return fail(to_wide(name) + L" is not defined as an operator.", lex->line);
   if (s->sub->arguments != clauses) {
     std::wstring diagnostic;
@@ -1033,7 +1398,34 @@ void Parser::parse_parentheses(CompiledScript::block* block) {
 }
 
 void Parser::parse_clause(CompiledScript::block* block) {
-  if (lex->next == tk_real) {
+  if (lex->next == tk_integer) {
+    block->codes.emplace_back(lex->line, CompiledScript::pc_push_value, ScriptValue::integer(lex->integer_value));
+    advance();
+  } else if (lex->next == tk_type || (lex->next == tk_real_keyword && lex->syntax.typed_declarations)) {
+    auto type = declaration(*lex);
+    parse_parentheses(block);
+    if (!error) convert(block, type);
+  } else if (lex->next == tk_funcptr) {
+    if (!advance() || lex->next != tk_open_par || !advance() || lex->next != tk_word)
+      return fail(L"__funcptr requires a function name", lex->line);
+    auto* item = search(lex->word);
+    auto* target = item ? item->sub : nullptr;
+    if (!advance()) return;
+    if (lex->next == tk_comma) {
+      if (!advance() || (lex->next != tk_integer && lex->next != tk_real)) return fail(L"Invalid argument count", lex->line);
+      auto count = lex->next == tk_integer ? double(lex->integer_value) : lex->real_value;
+      if (count < 0 || count > 65535) return fail(L"Invalid argument count", lex->line);
+      if (target) target = resolve(target, static_cast<int>(count));
+      if (!advance()) return;
+    }
+    if (!target || lex->next != tk_close_par) return fail(L"Invalid function reference", lex->line);
+    // Preserve the upstream marker and arity, using the stable block index in place of a truncated host pointer.
+    auto index = std::ranges::distance(engine->blocks.begin(), std::ranges::find_if(engine->blocks,
+      [target](auto const& b) { return &b == target; }));
+    auto handle = 0x6a53000000000000LL | (std::int64_t(target->arguments) << 32) | index;
+    block->codes.emplace_back(lex->line, CompiledScript::pc_push_value, ScriptValue::integer(handle));
+    advance();
+  } else if (lex->next == tk_real) {
     block->codes.push_back(
       code(lex->line, CompiledScript::pc_push_value, ScriptValue(engine->get_real_type(), lex->real_value))
     );
@@ -1053,7 +1445,7 @@ void Parser::parse_clause(CompiledScript::block* block) {
     }
     block->codes.push_back(code(lex->line, CompiledScript::pc_push_value, ScriptValue(engine->get_string_type(), str)));
   } else if (lex->next == tk_word) {
-    symbol* s = search(lex->word);
+    symbol* s = reference(false);
     if (s == nullptr) {
       std::wstring diagnostic;
       diagnostic += to_wide(lex->word) + L" is not defined.\r\n";
@@ -1084,7 +1476,9 @@ void Parser::parse_clause(CompiledScript::block* block) {
         return fail(diagnostic, lex->line);
       }
 
-      block->codes.push_back(code(lex->line, CompiledScript::pc_call_and_push_result, target, argc));
+      if (lex->syntax.typed_declarations && target->name == "length" && !target->external_binding)
+        write_operation(block, "length", argc);
+      else block->codes.push_back(code(lex->line, CompiledScript::pc_call_and_push_result, target, argc));
     } else {
       block->codes.push_back(code(
         lex->line, CompiledScript::pc_push_variable, code::VariableAddress{s->level, static_cast<unsigned>(s->variable)}
@@ -1172,7 +1566,11 @@ void Parser::parse_suffix(CompiledScript::block* block) {
 }
 
 void Parser::parse_prefix(CompiledScript::block* block) {
-  if (lex->next == tk_plus) {
+  if (lex->next == tk_tilde && lex->syntax.bitwise_ops) {
+    if (!advance()) return;
+    parse_prefix(block);
+    if (!error) write_operation(block, "invert", 1);
+  } else if (lex->next == tk_plus) {
     if (!advance()) return;
     parse_prefix(block);  // 再帰
     if (error) return;
@@ -1197,8 +1595,8 @@ void Parser::parse_prefix(CompiledScript::block* block) {
 void Parser::parse_product(CompiledScript::block* block) {
   parse_prefix(block);
   if (error) return;
-  while (lex->next == tk_asterisk || lex->next == tk_slash || lex->next == tk_percent) {
-    char const* name = (lex->next == tk_asterisk) ? "multiply" : (lex->next == tk_slash) ? "divide" : "remainder";
+  while (lex->next == tk_asterisk || lex->next == tk_slash || lex->next == tk_percent || lex->next == tk_quotient) {
+    char const* name = (lex->next == tk_asterisk) ? "multiply" : (lex->next == tk_slash) ? "divide" : lex->next == tk_quotient ? "quotient" : "remainder";
     if (!advance()) return;
     parse_prefix(block);
     if (error) return;
@@ -1220,8 +1618,30 @@ void Parser::parse_sum(CompiledScript::block* block) {
   }
 }
 
-void Parser::parse_comparison(CompiledScript::block* block) {
+void Parser::parse_shift(CompiledScript::block* block) {
   parse_sum(block);
+  while (!error && (lex->next == tk_left || lex->next == tk_right)) {
+    auto op = lex->next;
+    if (!advance()) return;
+    parse_sum(block);
+    if (!error) write_operation(block, op == tk_left ? "left" : "right", 2);
+  }
+}
+
+void Parser::parse_bits(CompiledScript::block* block, unsigned level) {
+  constexpr std::array tokens{tk_xor, tk_vertical, tk_ampersand};
+  constexpr std::array names{"xor", "or", "and"};
+  if (!lex->syntax.bitwise_ops || level == tokens.size()) return parse_comparison(block);
+  parse_bits(block, level + 1);
+  while (!error && lex->next == tokens[level]) {
+    if (!advance()) return;
+    parse_bits(block, level + 1);
+    if (!error) write_operation(block, names[level], 2);
+  }
+}
+
+void Parser::parse_comparison(CompiledScript::block* block) {
+  parse_shift(block);
   if (error) return;
   switch (lex->next) {
   case tk_assign: {
@@ -1239,7 +1659,7 @@ void Parser::parse_comparison(CompiledScript::block* block) {
   case tk_ne: {
     token_kind op = lex->next;
     if (!advance()) return;
-    parse_sum(block);
+    parse_shift(block);
     if (error) return;
     write_operation(block, "compare", 2);
     if (error) return;
@@ -1259,7 +1679,7 @@ void Parser::parse_comparison(CompiledScript::block* block) {
 }
 
 void Parser::parse_logic(CompiledScript::block* block) {
-  parse_comparison(block);
+  parse_bits(block);
   if (error) return;
   while (lex->next == tk_and_then || lex->next == tk_or_else) {
     CompiledScript::command_kind cmd =
@@ -1271,16 +1691,26 @@ void Parser::parse_logic(CompiledScript::block* block) {
     block->codes.push_back(code(lex->line, cmd));
     block->codes.push_back(code(lex->line, CompiledScript::pc_pop));
 
-    parse_comparison(block);
+    parse_bits(block);
     if (error) return;
 
     block->codes.push_back(code(lex->line, CompiledScript::pc_case_end));
+    if (lex->syntax.typed_declarations) write_operation(block, "as_bool", 1);
   }
 }
 
 void Parser::parse_expression(CompiledScript::block* block) {
   parse_logic(block);
-  if (error) return;
+  if (error || lex->next != tk_query) return;
+  if (!advance()) return;
+  block->codes.emplace_back(lex->line, CompiledScript::pc_case_begin);
+  block->codes.emplace_back(lex->line, CompiledScript::pc_case_if_not);
+  parse_expression(block);
+  if (lex->next != tk_colon) return fail(L"Missing ':' in conditional expression", lex->line);
+  if (!advance()) return;
+  block->codes.emplace_back(lex->line, CompiledScript::pc_case_next);
+  parse_expression(block);
+  block->codes.emplace_back(lex->line, CompiledScript::pc_case_end);
 }
 
 int Parser::parse_arguments(CompiledScript::block* block) {
@@ -1306,12 +1736,226 @@ int Parser::parse_arguments(CompiledScript::block* block) {
   return result;
 }
 
-void Parser::parse_statements(CompiledScript::block* block) {
+void Parser::convert(CompiledScript::block* block, Declaration const& type) {
+  if (error || type.cast.empty()) return;
+  if (type.cast == "as_void") return fail(L"Invalid void value", lex->line);
+  if (!type.rank) write_operation(block, type.cast.c_str(), 1);
+  else {
+    auto name = "$array_" + type.cast;
+    block->codes.emplace_back(lex->line, CompiledScript::pc_push_value, ScriptValue::integer(type.rank));
+    write_operation(block, name.c_str(), 2);
+  }
+}
+
+void Parser::parse_declaration(CompiledScript::block* block) {
+  auto type = declaration(*lex);
+  if (type.cast == "as_void") return fail(L"Variable cannot be void", lex->line);
+  for (;;) {
+    if (lex->next != tk_word) return fail(L"Expected variable name", lex->line);
+    auto& scope_now = frame.back();
+    auto [it, added] = scope_now.try_emplace(lex->word, symbol{int(block->level), nullptr, scope_now.slots, type});
+    if (added) ++scope_now.slots;
+    auto const slot = it->second.variable;
+    if (slot < 0) return fail(L"Name already used by a routine", lex->line);
+    if (!advance()) return;
+    if (lex->next == tk_assign) {
+      if (!advance()) return;
+      parse_expression(block);
+      convert(block, type);
+      if (error) return;
+      block->codes.emplace_back(lex->line, CompiledScript::pc_assign,
+                                code::VariableAddress{int(block->level), static_cast<unsigned>(slot)});
+    } else if (type.fixed) return fail(L"A constant requires an initializer", lex->line);
+    if (lex->next != tk_comma || !advance()) return;
+  }
+}
+
+void Parser::parse_assignment(CompiledScript::block* block, symbol const& target) {
+  if (target.declaration.fixed) return fail(L"Cannot assign to a constant", lex->line);
+  auto const addr = code::VariableAddress{target.level, static_cast<unsigned>(target.variable)};
+  auto type = target.declaration;
+  bool const indexed = lex->next == tk_open_bra;
+  unsigned depth{};
+  if (indexed) block->codes.emplace_back(lex->line, CompiledScript::pc_push_variable_writable, addr);
+  while (lex->next == tk_open_bra) {
+    if (depth++) {
+      block->codes.emplace_back(lex->line, CompiledScript::pc_dup2);
+      write_operation(block, "index_", 2);
+    }
+    if (!advance()) return;
+    parse_expression(block);
+    if (lex->next != tk_close_bra) return fail(L"Expected ']'", lex->line);
+    if (!advance()) return;
+    block->codes.emplace_back(lex->line, CompiledScript::pc_check_index);
+    if (type.rank) --type.rank;
+    else type.cast = type.cast == "as_string" ? "as_char" : "";
+  }
+  auto op = lex->next;
+  char const* name{};
+  switch (op) {
+  case tk_assign: break;
+  case tk_inc: name = "successor"; break;
+  case tk_dec: name = "predecessor"; break;
+  case tk_add_assign: name = "add"; break;
+  case tk_subtract_assign: name = "subtract"; break;
+  case tk_multiply_assign: name = "multiply"; break;
+  case tk_divide_assign: name = "divide"; break;
+  case tk_quotient_assign: name = "quotient"; break;
+  case tk_remainder_assign: name = "remainder"; break;
+  case tk_power_assign: name = "power"; break;
+  case tk_concat_assign: name = "concatenate"; break;
+  case tk_left_assign: name = "left"; break;
+  case tk_right_assign: name = "right"; break;
+  case tk_and_assign: name = "and"; break;
+  case tk_or_assign: name = "or"; break;
+  default: return fail(L"Expected assignment", lex->line);
+  }
+  if (!advance()) return;
+  if (name) {
+    if (indexed) {
+      block->codes.emplace_back(lex->line, CompiledScript::pc_dup2);
+      write_operation(block, "index_", 2);
+    } else block->codes.emplace_back(lex->line, CompiledScript::pc_push_variable, addr);
+  }
+  auto const unary = op == tk_inc || op == tk_dec;
+  if (!unary) parse_expression(block);
+  if (error) return;
+  if (name) write_operation(block, name, unary ? 1 : 2);
+  convert(block, type);
+  // Rebuild nested arrays from the innermost COW copy outwards. Index
+  // expressions were evaluated exactly once, before the right-hand side.
+  for (unsigned i = 1; i < depth; ++i) write_operation(block, "replace", 3);
+  block->codes.emplace_back(lex->line, indexed ? CompiledScript::pc_assign_writable : CompiledScript::pc_assign, addr);
+}
+
+void Parser::parse_each(CompiledScript::block* parent) {
+  if (!advance() || lex->next != tk_open_par || !advance()) return fail(L"Expected '(' after each", lex->line);
+  bool const pair = lex->next == tk_open_par;
+  if (pair && !advance()) return;
+  std::vector<std::string> names;
+  std::vector<Declaration> types;
+  for (;;) {
+    types.push_back(declaration(*lex));
+    if (types.back().fixed || lex->next != tk_word || names.size() >= 2)
+      return fail(L"Invalid iteration variable", lex->line);
+    names.push_back(lex->word);
+    if (!advance()) return;
+    if (lex->next != tk_comma) break;
+    if (!advance()) return;
+  }
+  if (pair && (lex->next != tk_close_par || !advance())) return fail(L"Expected ')' after counters", lex->line);
+  if (lex->next != tk_in && lex->next != tk_colon) return fail(L"Expected 'in' or ':'", lex->line);
+  if (!advance()) return;
+  if (lex->next == tk_word && lex->word == "ref" && !advance()) return;
+
+  // Retain the evaluated array in a private frame. The counter stays on the
+  // stack across the body call, including continue and task suspension.
+  auto const level = int(parent->level) + 1;
+  auto* block = engine->new_block(level, CompiledScript::bk_normal);
+  frame.emplace_back(block->kind);
+  auto const array = code::VariableAddress{level, 0};
+  parse_expression(block);
+  if (error) return;
+  if (lex->next != tk_close_par || !advance()) return fail(L"Expected ')' after array", lex->line);
+  if (lex->next == tk_loop && !advance()) return;
+  auto& ops = block->codes;
+  ops.emplace_back(lex->line, CompiledScript::pc_assign, array);
+  ops.emplace_back(lex->line, CompiledScript::pc_push_value, ScriptValue::integer(0));
+  auto const ip = static_cast<int>(ops.size());
+  ops.emplace_back(lex->line, CompiledScript::pc_dup);
+  ops.emplace_back(lex->line, CompiledScript::pc_push_variable, array);
+  write_operation(block, "length", 1);
+  write_operation(block, "compare", 2);
+  ops.emplace_back(lex->line, CompiledScript::pc_compare_l);
+  ops.emplace_back(lex->line, CompiledScript::pc_loop_if);
+  if (names.size() == 2) ops.emplace_back(lex->line, CompiledScript::pc_dup);
+  ops.emplace_back(lex->line, CompiledScript::pc_dup);
+  ops.emplace_back(lex->line, CompiledScript::pc_push_variable, array);
+  ops.emplace_back(lex->line, CompiledScript::pc_swap);
+  write_operation(block, "index_", 2);
+  auto* body = engine->new_block(level + 1, CompiledScript::bk_loop);
+  parameters[body] = std::move(types);
+  parse_block(body, &names, false);
+  if (error) return;
+  ops.emplace_back(lex->line, CompiledScript::pc_call, body, int(names.size()));
+  write_operation(block, "successor", 1);
+  ops.emplace_back(lex->line, CompiledScript::pc_loop_back, ip);
+  ops.emplace_back(lex->line, CompiledScript::pc_pop);
+  frame.pop_back();
+  parent->codes.emplace_back(lex->line, CompiledScript::pc_call, block, 0);
+}
+
+void Parser::parse_for(CompiledScript::block* parent) {
+  if (!advance()) return;
+  if (lex->next == tk_each) return parse_each(parent);
+  if (lex->next != tk_open_par || !advance()) return fail(L"Expected '(' after for", lex->line);
+  auto* block = engine->new_block(int(parent->level) + 1, CompiledScript::bk_normal);
+  frame.emplace_back(block->kind);
+  if (lex->next == tk_semicolon) advance();
+  else parse_statements(block, true);
+  if (error) return;
+  int ip = static_cast<int>(block->codes.size());
+  if (lex->next != tk_semicolon) {
+    parse_expression(block);
+    if (lex->next != tk_semicolon) return fail(L"Expected ';' after condition", lex->line);
+    block->codes.emplace_back(lex->line, CompiledScript::pc_loop_if);
+  }
+  if (!advance()) return;
+  auto const start = block->codes.size();
+  if (lex->next != tk_close_par) {
+    for (;;) {
+      parse_statements(block, true);
+      if (error || lex->next != tk_comma) break;
+      if (!advance()) return;
+    }
+  }
+  if (lex->next != tk_close_par || !advance()) return fail(L"Expected ')' after for step", lex->line);
+  auto const step_end = block->codes.size();
+  parse_inline_block(block, CompiledScript::bk_loop);
+  if (error) return;
+  std::rotate(block->codes.begin() + start, block->codes.begin() + step_end, block->codes.end());
+  block->codes.emplace_back(lex->line, CompiledScript::pc_loop_back, ip);
+  frame.pop_back();
+  parent->codes.emplace_back(lex->line, CompiledScript::pc_call, block, 0);
+}
+
+void Parser::parse_statements(CompiledScript::block* block, bool single) {
   while (true) {
     bool need_semicolon = true;
 
-    if (lex->next == tk_word) {
-      symbol* s = search(lex->word);
+    if (lex->syntax.typed_declarations && declares(lex->next)) {
+      parse_declaration(block);
+    } else if (lex->next == tk_for) {
+      parse_for(block);
+      need_semicolon = false;
+    } else if (lex->next == tk_continue) {
+      auto enclosing = std::ranges::find_if(frame | std::views::reverse, [](auto const& item) {
+        return item.kind != CompiledScript::bk_normal;
+      });
+      if (enclosing == frame.rend() || enclosing->kind != CompiledScript::bk_loop)
+        return fail(L"continue outside loop", lex->line);
+      block->codes.emplace_back(lex->line, CompiledScript::pc_continue);
+      if (!advance()) return;
+    } else if (lex->next == tk_async) {
+      if (!advance()) return;
+      if (lex->next != tk_open_cur) return fail(L"Expected block after async", lex->line);
+      parse_inline_block(block, CompiledScript::bk_microthread);
+      need_semicolon = false;
+    } else if (lex->next == tk_wait) {
+      if (!advance()) return;
+      parse_parentheses(block);
+      if (error) return;
+      write_operation(block, "as_int", 1);
+      int ip = static_cast<int>(block->codes.size());
+      block->codes.emplace_back(lex->line, CompiledScript::pc_loop_count);
+      block->codes.emplace_back(lex->line, CompiledScript::pc_yield);
+      block->codes.emplace_back(lex->line, CompiledScript::pc_loop_back, ip);
+      block->codes.emplace_back(lex->line, CompiledScript::pc_pop);
+    } else if (lex->syntax.typed_declarations && lex->next == tk_open_cur) {
+      parse_inline_block(block, CompiledScript::bk_normal);
+      need_semicolon = false;
+    } else if (lex->next == tk_word) {
+      symbol* s = reference(true);
       if (s == nullptr) {
         std::wstring diagnostic;
         diagnostic += to_wide(lex->word) + L" is not defined.\r\n";
@@ -1319,7 +1963,9 @@ void Parser::parse_statements(CompiledScript::block* block) {
         return fail(diagnostic, lex->line);
       }
       if (!advance()) return;
-      switch (lex->next) {
+      if (lex->syntax.typed_declarations && !s->sub) {
+        parse_assignment(block, *s);
+      } else switch (lex->next) {
       case tk_assign:
         if (!advance()) return;
         parse_expression(block);
@@ -1518,7 +2164,9 @@ void Parser::parse_statements(CompiledScript::block* block) {
       }
       if (!advance()) return;
 
-      if (lex->next == tk_let || lex->next == tk_real_keyword) {
+      Declaration counter_type;
+      if (lex->syntax.typed_declarations) counter_type = declaration(*lex);
+      else if (lex->next == tk_let || lex->next == tk_real_keyword) {
         if (!advance()) return;
       }
 
@@ -1533,7 +2181,7 @@ void Parser::parse_statements(CompiledScript::block* block) {
 
       if (!advance()) return;
 
-      if (lex->next != tk_in) {
+      if (lex->next != tk_in && !(lex->syntax.typed_declarations && lex->next == tk_colon)) {
         std::wstring diagnostic;
         diagnostic += L"\"in\" is nessasary.\r\n";
         diagnostic += L"(inが必要です)";
@@ -1585,6 +2233,7 @@ void Parser::parse_statements(CompiledScript::block* block) {
       CompiledScript::block*   b = engine->new_block(static_cast<int>(block->level) + 1, CompiledScript::bk_loop);
       std::vector<std::string> counter;
       counter.push_back(s);
+      if (lex->syntax.typed_declarations) parameters[b] = {counter_type};
       parse_block(b, &counter, false);
       if (error) return;
       block->codes.push_back(code(lex->line, CompiledScript::pc_dup));
@@ -1706,6 +2355,7 @@ void Parser::parse_statements(CompiledScript::block* block) {
           return fail(diagnostic, lex->line);
         }
 
+        convert(block, s->declaration);
         block->codes.push_back(code(
           lex->line, CompiledScript::pc_assign, code::VariableAddress{s->level, static_cast<unsigned>(s->variable)}
         ));
@@ -1714,6 +2364,15 @@ void Parser::parse_statements(CompiledScript::block* block) {
     } else if (lex->next == tk_yield) {
       if (!advance()) return;
       block->codes.push_back(code(lex->line, CompiledScript::pc_yield));
+    } else if (lex->syntax.typed_declarations && routines.contains(lex->current)) {
+      bool const event = lex->next == tk_at;
+      auto* target = routines.at(lex->current);
+      auto sig = signature(*lex);
+      if (error) return;
+      if (event) events[target->name] = target;
+      parse_block(target, &sig.args, target->kind == CompiledScript::bk_function);
+      if (error) return;
+      need_semicolon = false;
     } else if (lex->next == tk_at || lex->next == tk_sub || lex->next == tk_function || lex->next == tk_task) {
       bool is_event = lex->next == tk_at;
 
@@ -1784,12 +2443,14 @@ void Parser::parse_statements(CompiledScript::block* block) {
       need_semicolon = false;
     }
 
+    if (error) return;
     // セミコロンが無いと継続しない
     if (need_semicolon && lex->next != tk_semicolon) break;
 
     if (lex->next == tk_semicolon) {
       if (!advance()) return;
     }
+    if (single) break;
   }
 }
 
@@ -1801,31 +2462,46 @@ void Parser::parse_inline_block(CompiledScript::block* block, CompiledScript::bl
 }
 
 void Parser::parse_block(CompiledScript::block* block, std::vector<std::string> const* args, bool adding_result) {
-  if (lex->next != tk_open_cur) {
+  bool const single = lex->syntax.typed_declarations && lex->next != tk_open_cur
+                   && (block->kind == CompiledScript::bk_normal || block->kind == CompiledScript::bk_loop);
+  if (!single && lex->next != tk_open_cur) {
     std::wstring diagnostic;
     diagnostic += L"\"{\" is nessasary.\r\n";
     diagnostic += L"(\"{\"が必要です)";
     return fail(diagnostic, lex->line);
   }
-  if (!advance()) return;
+  if (!single && !advance()) return;
 
   frame.emplace_back(block->kind);
-
-  scan_current_scope(static_cast<int>(block->level), args, adding_result);
+  if (!single) scan_current_scope(static_cast<int>(block->level), args, adding_result);
+  else if (args) {
+    auto& local = frame.back();
+    for (auto const& name: *args)
+      local.emplace(name, symbol{int(block->level), nullptr, local.slots++});
+  }
   if (error) return;
 
+  if (adding_result && returns.contains(block)) frame.back().at("result").declaration = returns.at(block);
   if (args != nullptr) {
     for (unsigned i = 0; i < args->size(); ++i) {
       symbol* s = search((*args)[i]);
+      if (parameters.contains(block)) {
+        s->declaration = parameters.at(block).at(i);
+        convert(block, s->declaration);
+      }
       block->codes.push_back(
         code(lex->line, CompiledScript::pc_assign, code::VariableAddress{s->level, static_cast<unsigned>(s->variable)})
       );
     }
   }
-  parse_statements(block);
+  auto start = lex->current;
+  parse_statements(block, single);
   if (error) return;
-
   frame.pop_back();
+  if (single) {
+    if (start == lex->current && lex->next != tk_end) fail(L"Expected statement", lex->line);
+    return;
+  }
 
   if (lex->next != tk_close_cur) {
     std::wstring diagnostic;

@@ -285,12 +285,14 @@ enum class NumericBinding : unsigned char {
   player_y
 };
 
-enum class Kind : std::uint8_t { real, boolean, character, array, empty };
+enum class Kind : std::uint8_t { real, boolean, character, array, empty, integer };
 struct ArrayStorage;
 
 class Value {
  public:
   // Tagged values reserve the high 16 bits. Win64 user addresses fit in 48 bits.
+  static constexpr std::uint64_t integer_tag      = 0xfff9000000000000ULL;
+  static constexpr std::uint64_t wide_integer_tag = 0xfffa000000000000ULL;
   static constexpr std::uint64_t empty_tag        = 0xfffb000000000000ULL;
   static constexpr std::uint64_t boolean_tag      = 0xfffc000000000000ULL;
   static constexpr std::uint64_t character_tag    = 0xfffd000000000000ULL;
@@ -307,6 +309,15 @@ class Value {
   }
 
   [[nodiscard]] auto inline_empty() const noexcept -> bool { return is_array() && !is_heap(); }
+
+  struct WideInteger {
+    std::int64_t value;
+    std::atomic_uint32_t references{1};
+  };
+
+  [[nodiscard]] auto wide() const noexcept -> WideInteger* {
+    return std::bit_cast<WideInteger*>(static_cast<std::uintptr_t>(bits_ & payload));
+  }
 
   void retain() const noexcept;
   void release() const noexcept;
@@ -328,7 +339,17 @@ class Value {
   static void release_raw(std::uint64_t bits) noexcept { (void) from_raw(bits); }
 
   explicit Value(double x) noexcept: bits_(std::bit_cast<std::uint64_t>(x)) {
-    if (bits_ >= empty_tag) bits_ = 0x7ff8000000000000ULL;
+    if (bits_ >= integer_tag) bits_ = 0x7ff8000000000000ULL;
+  }
+
+  explicit Value(std::int64_t x) {
+    if (x >= -(1LL << 47) && x < (1LL << 47)) {
+      bits_ = integer_tag | (static_cast<std::uint64_t>(x) & payload);
+    } else {
+      auto const address = std::bit_cast<std::uintptr_t>(new WideInteger{x});
+      if (address > payload) std::terminate();
+      bits_ = wide_integer_tag | address;
+    }
   }
 
   explicit Value(bool x) noexcept: bits_(boolean_tag | static_cast<std::uint64_t>(x)) {}
@@ -375,12 +396,21 @@ class Value {
 
   [[nodiscard]] auto is_array() const noexcept -> bool { return bits_ >= inline_array_tag; }
 
-  [[nodiscard]] auto is_heap() const noexcept -> bool { return bits_ >= heap_array_tag; }
+  [[nodiscard]] auto is_integer() const noexcept -> bool { return bits_ >= integer_tag && bits_ < empty_tag; }
 
-  [[nodiscard]] auto is_real() const noexcept -> bool { return bits_ < empty_tag; }
+  [[nodiscard]] auto boxed_integer() const noexcept -> bool { return (bits_ & ~payload) == wide_integer_tag; }
+
+  [[nodiscard]] auto is_heap() const noexcept -> bool { return bits_ >= heap_array_tag || boxed_integer(); }
+
+  [[nodiscard]] auto integer() const noexcept -> std::int64_t {
+    return boxed_integer() ? wide()->value : std::bit_cast<std::int64_t>(bits_ << 16) >> 16;
+  }
+
+  [[nodiscard]] auto is_real() const noexcept -> bool { return bits_ < integer_tag; }
 
   [[nodiscard]] auto kind() const noexcept -> Kind {
     if (is_real()) return Kind::real;
+    if (is_integer()) return Kind::integer;
     if (is_array()) return Kind::array;
     if (bits_ >= character_tag) return Kind::character;
     return bits_ >= boolean_tag ? Kind::boolean : Kind::empty;
@@ -448,7 +478,8 @@ enum class Op : std::uint8_t {
   pc_push_variable_writable,
   pc_swap,
   pc_yield,
-  pc_skip
+  pc_skip,
+  pc_continue
 };
 enum class Primitive : std::uint8_t {
   none,
@@ -582,6 +613,7 @@ struct Literal {
   Kind                kind{};
   Form                form{Form::scalar};
   double              number{};
+  std::int64_t        integer{};
   std::wstring        text;
   std::vector<double> numbers;
 
