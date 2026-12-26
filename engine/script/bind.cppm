@@ -130,16 +130,19 @@ consteval auto binding_entry(std::index_sequence<I...>) {
   return entry;
 }
 
+consteval auto constant_attribute(std::meta::info item) -> ScriptConst {
+  auto const attrs = std::meta::annotations_of_with_type(item, ^^ScriptConst);
+  if (attrs.size() > 1) binding_trait_error();
+  return attrs.empty() ? ScriptConst{} : std::meta::extract<ScriptConst>(attrs.front());
+}
+
 export template<class Enum, class Entry, auto MakeFn>
 consteval auto collect_constants() {
   static constexpr auto           items = std::define_static_array(std::meta::enumerators_of(^^Enum));
   std::array<Entry, items.size()> result{};
   std::size_t                     index{};
   template for (constexpr auto item: items) {
-    constexpr ScriptConst attr = [] consteval {
-      auto const attrs = std::meta::annotations_of_with_type(item, ^^ScriptConst);
-      return attrs.empty() ? ScriptConst{} : std::meta::extract<ScriptConst>(attrs.front());
-    }();
+    constexpr auto attr = constant_attribute(item);
     result[index++] =
       MakeFn(static_binding_name<item, attr.name>(), std::integral_constant<int, static_cast<int>([:item:])>{});
     if constexpr (requires(Entry e) { e.dialects; }) result[index - 1].dialects = attr.dialects;
@@ -176,6 +179,21 @@ struct BindingSet {
   constexpr auto operator[](std::size_t i) const noexcept -> Entry const& { return storage[i]; }
 };
 
+export template<class Enum, class Entry, auto MakeFn>
+consteval auto collect_constants(DialectMask enabled) {
+  static constexpr auto items = std::define_static_array(std::meta::enumerators_of(^^Enum));
+  BindingSet<Entry, items.size()> result{};
+  template for (constexpr auto item: items) {
+    constexpr auto attr = constant_attribute(item);
+    if (enabled & attr.dialects) {
+      auto& entry = result.storage[result.count++];
+      entry = MakeFn(static_binding_name<item, attr.name>(), std::integral_constant<int, static_cast<int>([:item:])>{});
+      if constexpr (requires(Entry e) { e.dialects; }) entry.dialects = attr.dialects;
+    }
+  }
+  return result;
+}
+
 export template<class Host, class Adapter>
 consteval auto collect_bindings(DialectMask enabled, std::string_view first = {}) {
   static constexpr auto                                 functions = annotated_functions<Host>();
@@ -205,7 +223,8 @@ consteval auto prefixed_functions() {
   constexpr auto               prefix = Prefix.view();
   for (auto fn: std::meta::members_of(^^Host, std::meta::access_context::unchecked())) {
     if (!std::meta::is_function(fn) || !std::meta::has_identifier(fn)) continue;
-    if (std::meta::identifier_of(fn).starts_with(prefix)) functions.push_back(fn);
+    if (std::meta::identifier_of(fn).starts_with(prefix)
+        || !std::meta::annotations_of_with_type(fn, ^^ScriptFn).empty()) functions.push_back(fn);
   }
   return std::define_static_array(functions);
 }
@@ -224,10 +243,17 @@ consteval auto collect_prefixed_bindings() {
       return BindingTrait{};
     }();
     if constexpr (!trait.member.empty()) ++matched_traits;
-    constexpr auto exported_buf = trait.alias.empty() ? NameBuffer(member_sv.substr(Prefix.size)) : trait.alias;
-    constexpr std::string_view exported{std::define_static_string(exported_buf.view()), exported_buf.size};
-    result[index] = Adapter::template bind<Host, &[:fn:]>(exported, & [:fn:], trait.leaf, trait.numeric);
-    if constexpr (requires(typename Adapter::Entry e) { e.dialects; }) result[index].dialects = trait.dialects;
+    // Annotated extensions share the host registry, including those named Func_*.
+    if constexpr (!std::meta::annotations_of_with_type(fn, ^^ScriptFn).empty()) {
+      if constexpr (!trait.member.empty()) binding_trait_error();
+      constexpr auto count = std::meta::parameters_of(fn).size();
+      result[index] = binding_entry<Host, Adapter, fn>(std::make_index_sequence<count>{});
+    } else {
+      constexpr auto exported_buf = trait.alias.empty() ? NameBuffer(member_sv.substr(Prefix.size)) : trait.alias;
+      constexpr std::string_view exported{std::define_static_string(exported_buf.view()), exported_buf.size};
+      result[index] = Adapter::template bind<Host, &[:fn:]>(exported, & [:fn:], trait.leaf, trait.numeric);
+      if constexpr (requires(typename Adapter::Entry e) { e.dialects; }) result[index].dialects = trait.dialects;
+    }
     ++index;
   }
   if (matched_traits != Traits.size()) binding_trait_error();
@@ -249,9 +275,12 @@ consteval auto collect_enum_constants() {
       return NameBuffer{};
     }();
     if constexpr (!alias.empty()) ++matched;
-    constexpr auto             exported_buf = alias.empty() ? NameBuffer(member_sv) : alias;
-    constexpr std::string_view exported{std::define_static_string(exported_buf.view()), exported_buf.size};
-    result[index++] = MakeFn(exported, std::integral_constant<int, static_cast<int>([:item:])>{});
+    constexpr auto attr = constant_attribute(item);
+    if constexpr (!alias.empty() && !attr.name.empty()) binding_trait_error();
+    constexpr auto exported = static_binding_name<item, alias.empty() ? attr.name : alias>();
+    result[index] = MakeFn(exported, std::integral_constant<int, static_cast<int>([:item:])>{});
+    if constexpr (requires(Entry e) { e.dialects; }) result[index].dialects = attr.dialects;
+    ++index;
   }
   if (matched != Aliases.size()) binding_trait_error();
   return result;

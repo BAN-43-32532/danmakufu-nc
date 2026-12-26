@@ -127,7 +127,7 @@ struct DxAdapter {
     static constexpr unsigned contexts = (0u + ... + unsigned(context<Args>));
     static constexpr bool variadic = [] {
       if constexpr (sizeof...(Args) == 0) return false;
-      else return std::is_same_v<std::tuple_element_t<sizeof...(Args) - 1, std::tuple<Args...>>, std::span<ScriptValue const>>;
+      else return std::is_same_v<Args...[sizeof...(Args) - 1], std::span<ScriptValue const>>;
     }();
     static constexpr unsigned arity = sizeof...(Args) - contexts - unsigned(variadic);
 
@@ -136,7 +136,8 @@ struct DxAdapter {
       std::string           overflow;
     };
 
-    using Scratch = std::tuple<std::conditional_t<std::same_as<Args, std::string_view>, TextScratch, std::monostate>...>;
+    static constexpr std::array<bool, sizeof...(Args)> views{std::same_as<Args, std::string_view>...};
+    using Scratch = std::array<TextScratch, std::ranges::count(views, true)>;
 
     template<bool Numeric, class T, std::size_t I, class Input>
     static decltype(auto) argument(
@@ -154,9 +155,11 @@ struct DxAdapter {
       } else if constexpr (std::is_same_v<T, std::span<ScriptValue const>>) {
         static_assert(I + 1 == sizeof...(Args), "Only the final argument can be variadic");
         return std::span<ScriptValue const>{args, count}.subspan(arity);
-      } else if constexpr (std::is_same_v<T, std::string_view>)
-        return decode(args[I - contexts], std::get<I>(scratch).buffer, std::get<I>(scratch).overflow);
-      else if constexpr (Numeric) return number<T>(args[I - contexts].number());
+      } else if constexpr (std::is_same_v<T, std::string_view>) {
+        constexpr auto slot = std::ranges::count(std::span(views).first(I), true);
+        auto& text = scratch[slot];
+        return decode(args[I - contexts], text.buffer, text.overflow);
+      } else if constexpr (Numeric) return number<T>(args[I - contexts].number());
       else if constexpr (std::is_same_v<Input, ScriptValue>) return decode<T>(args[I - contexts]);
       else return number<T>(args[I - contexts]);
     }

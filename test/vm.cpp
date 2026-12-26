@@ -70,6 +70,31 @@ struct DxProbe {
   auto measure(std::string_view value) -> double { return static_cast<double>(value.size()); }
 };
 
+constexpr auto sx_only = std::to_underlying(Dialect::ph3sx);
+struct Extension {
+  auto Func_Old(int id) -> int { return id; }
+  [[= ScriptFn{"New", false, {}, sx_only}]]
+  auto Func_New(std::string_view a, int n, std::string_view b) -> int {
+    return static_cast<int>(a.size() + b.size()) + n;
+  }
+  [[= ScriptFn{"Extra", false, {}, sx_only}]]
+  auto extra(int n) -> int { return n; }
+};
+enum class ExtensionConstant { original = 1, added [[= ScriptConst{"ADDED", sx_only}]] = 42 };
+constexpr auto make_extension = [](std::string_view name, auto n) { return dx_constant<n.value>(name); };
+constexpr auto classic_mask = Dialect::core | Dialect::ph3_woo;
+constexpr auto sx_mask = Dialect::core | Dialect::ph3sx;
+constexpr auto additions = collect_bindings<Extension, DxAdapter>(sx_mask);
+static_assert(collect_bindings<Extension, DxAdapter>(classic_mask).size() == 0);
+static_assert(additions.size() == 2 && additions[1].name == "New" && additions[1].arguments == 3);
+constexpr auto mixed = collect_prefixed_bindings<Extension, DxAdapter, "Func_", std::array<BindingTrait, 0>{}>();
+static_assert(mixed.size() == 3 && mixed[1].dialects == sx_only && mixed[2].name == "Old");
+constexpr auto extension_constants = collect_constants<ExtensionConstant, NativeFunction, make_extension>(sx_mask);
+static_assert(collect_constants<ExtensionConstant, NativeFunction, make_extension>(classic_mask).size() == 1);
+static_assert(extension_constants.size() == 2 && extension_constants[1].name == "ADDED"
+              && extension_constants[1].number == 42 && extension_constants[1].dialects == sx_only);
+static_assert(collect_enum_constants<ExtensionConstant, NativeFunction, make_extension>()[1].dialects == sx_only);
+
 constexpr auto reflected = collect_bindings<DxProbe, DxAdapter>();
 static_assert(reflected.size() == 4 && reflected[0].arguments == 1 && reflected[1].arguments == 2);
 static_assert(reflected[3].variadic && reflected[3].arguments == 1);
