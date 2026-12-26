@@ -1463,6 +1463,10 @@ struct NativeCalls {
 
   static double direct_leaf(Batch* batch, std::uint32_t meta, double const* args, std::uint32_t pc) noexcept {
     return invoke<double>(batch, meta, pc, [args](RegionCall& site, auto& target) {
+      if (site.machine->events_) {
+        if (target.event_op == EventOp::type) return static_cast<double>(site.machine->events_->type);
+        if (target.event_op == EventOp::count) return static_cast<double>(site.machine->events_->args.size());
+      }
       return target.direct(target.direct_vm ? site.machine : site.owner, args);
     });
   }
@@ -1482,6 +1486,8 @@ struct NativeCalls {
       }
     }
     auto       result = invoke<ScriptValue>(batch, meta, pc, [&](RegionCall& site, auto& target) {
+      if (site.machine->events_ && target.event_op != EventOp::none && target.event_op != EventOp::notify)
+        return site.machine->event_value(target.event_op, args.slots);
       if (target.literal) return ScriptValue(&real_descriptor, static_cast<double>(target.number));
       return target.func(site.machine, static_cast<int>(argc), args.slots);
     });
@@ -1581,6 +1587,15 @@ void CompiledScript::link(bool cached) {
     b.id = static_cast<unsigned>(targets.size());
     targets.push_back(&b);
     auto& r = program.blocks[b.id];
+    // Cached bindings omit the diagnostic name. The portable IR retains it.
+    if (b.external_binding) {
+      b.woo_broadcast = r.name == "NotifyEventAll";
+      if (r.name == "GetEventType" && !b.arguments) b.event_op = EventOp::type;
+      if (r.name == "GetEventArgument" && b.arguments == 1) b.event_op = EventOp::argument;
+      if (r.name == "GetEventArgumentCount" && !b.arguments) b.event_op = EventOp::count;
+      if (r.name == "SetScriptResult" && b.arguments == 1) b.event_op = EventOp::result;
+      if (r.name == "NotifyEvent" || r.name == "NotifyEventOwn") b.event_op = EventOp::notify;
+    }
     if (cached && r.lexical_parent) b.lexical_parent = targets[r.lexical_parent];
     if (cached && r.kind == Routine::binding) {
       r.variadic       = b.variadic;
@@ -1627,7 +1642,91 @@ void CompiledScript::link(bool cached) {
     }
   }
   auto const& observer = hooks_.observer();
+  route_events();
   if (observer.profiling() && observer.record_compile_stats) (*observer.record_compile_stats)(program, cached);
+}
+
+// Rebuild only from linked code, including on a cache hit. Targets in the
+// switch table point to the selector pop, which direct dispatch must skip.
+void CompiledScript::route_events() {
+  using enum Op;
+  auto const listener = events.find("Event");
+  if (listener == events.end()) return;
+  router_.dynamic_fallback = true;
+  auto body = listener->second->body;
+  if (dialect_.syntax.case_fallthrough || body.size() < 3 || body[0].command != pc_call_and_push_result ||
+      body[0].arg || targets[body[0].operand]->event_op != EventOp::type ||
+      body[1].command != pc_dup || !body[1].arg) return;
+  auto const& sw = program.switches[body[1].arg - 1];
+  if (body[sw.default_pc].command != pc_pop) return;
+
+  // Each explicit arm must exit at the end of the event. A partial switch
+  // (dynamic label, trailing statement or another alternative) is not safe.
+  auto const labels = std::span{program.switch_arms}.subspan(sw.arms_begin, sw.arms_count);
+  for (auto const& label: labels) {
+    if (!(label.key >= std::numeric_limits<int>::min() && label.key <= std::numeric_limits<int>::max()) ||
+        std::trunc(label.key) != label.key || !label.target || label.target >= sw.default_pc) return;
+    auto const& test = body[label.target - 1];
+    if (test.command != pc_case_if_not || test.operand <= label.target + 1 || test.operand > sw.default_pc)
+      return;
+    auto const& exit = body[test.operand - 1];
+    if (exit.command != pc_case_next || exit.operand != body.size()) return;
+  }
+
+  // Follow synchronous calls only. A non-fast task owns its own continuation.
+  // Use a work list so recursive functions do not recurse on the C++ stack.
+  std::vector<unsigned> visited(targets.size());
+  std::vector<std::span<Instruction const>> pending;
+  unsigned generation{};
+  auto analyze_arm = [&](int event_id, unsigned entry, unsigned end) {
+    EventArm arm{.code = event_id, .entry_pc = entry};
+    auto branch = body.subspan(entry, end - entry);
+    if (branch.size() == 1 && branch.front().command == pc_call && !branch.front().arg) {
+      auto* sub = targets[branch.front().operand];
+      if (!sub->func && sub->kind == bk_normal) branch = sub->body;
+    }
+    if (branch.size() == 2 && branch[0].command == pc_push_value && branch[1].command == pc_call &&
+        branch[1].arg == 1 && targets[branch[1].operand]->event_op == EventOp::result) {
+      auto const& lit = program.literals[branch[0].operand];
+      if (lit.kind == Kind::real || lit.kind == Kind::integer || lit.kind == Kind::boolean ||
+          lit.form == Literal::Form::string)
+        arm.const_literal = branch[0].operand;
+    }
+    ++generation;
+    pending.push_back(branch);
+    while (!pending.empty()) {
+      auto ops = pending.back();
+      pending.pop_back();
+      for (auto const& op: ops) {
+        if (op.command == pc_yield) arm.may_yield = true;
+        if (op.command != pc_call && op.command != pc_call_and_push_result) continue;
+        if (visited[op.operand] == generation) continue;
+        visited[op.operand] = generation;
+        auto const& callee = *targets[op.operand];
+        if (callee.func) {
+          // A nested notification has its own dispatch boundary. Unknown
+          // callbacks and indirect calls cannot promise synchronous return.
+          if (callee.event_op == EventOp::none &&
+              (callee.func == indirect || callee.effects.suspends || callee.woo_broadcast))
+            arm.may_yield = true;
+        } else if (callee.kind == bk_microthread && !callee.fast) {
+          arm.spawns_task = true;
+        } else pending.push_back(callee.body);
+      }
+    }
+    return arm;
+  };
+  router_.arms.reserve(labels.size());
+  for (auto const& label: labels) {
+    auto const event_id = static_cast<int>(label.key);
+    auto const key = static_cast<unsigned>(event_id);
+    if (key < EventRouter::system_event_limit) router_.system_mask[key / 64] |= 1ULL << (key % 64);
+    router_.arms.push_back(analyze_arm(event_id, label.target + 1, body[label.target - 1].operand - 1));
+  }
+  if (body[sw.default_pc].arg || sw.default_pc + 1 < body.size())
+    router_.others = analyze_arm(0, sw.default_pc + 1, static_cast<unsigned>(body.size()));
+  router_.enabled = true;
+  router_.dynamic_fallback = false;
 }
 
 static auto resolve_symbols(Options mode, VmObserver const& observer) {
@@ -1925,24 +2024,101 @@ void VirtualMachine::call(std::string_view event_name, CompiledScript::block* ev
     if (it == engine->events.end()) return;
     event = it->second;
   }
+  interrupt(event, 0);
+}
+
+auto VirtualMachine::event_value(EventOp op, ScriptValue const* args) -> ScriptValue {
+  switch (op) {
+  case EventOp::type:
+  case EventOp::count: {
+    auto const n = op == EventOp::type ? events_->type : static_cast<int>(events_->args.size());
+    return engine->dialect_profile().semantics.typed_int64 ? ScriptValue::integer(n)
+                                                         : ScriptValue(&real_descriptor, static_cast<double>(n));
+  }
+  case EventOp::argument: {
+    // Match the int binding conversion, including truncation of fractional
+    // indices. ScriptValue::as_int() adds an epsilon for script arithmetic.
+    int index{};
+    if (args->is_integer()) index = static_cast<int>(args->as_int());
+    else {
+      auto const n = args->as_real();
+      if (n >= std::numeric_limits<int>::min() && n <= std::numeric_limits<int>::max()) index = static_cast<int>(n);
+    }
+    if (index >= 0 && std::cmp_less(index, events_->args.size()))
+      return events_->args[static_cast<std::size_t>(index)];
+    raise_error(L"Invalid script argument index");
+    return {};
+  }
+  case EventOp::result:
+    args->publish();
+    *result_ = *args;
+    return {};
+  default: std::unreachable();
+  }
+}
+
+bool VirtualMachine::woo_broadcast() {
+  if (synchronous_ || call_frames_.empty() || engine->dialect_profile().active != Dialect::ph3_woo) return false;
+  auto const* caller = threads[current_thread_index];
+  if (!caller->ip || caller->ip > caller->sub->body.size()) return false;
+  auto const& op = caller->sub->body[caller->ip - 1];
+  return op.command == CompiledScript::pc_call && engine->targets[op.operand]->woo_broadcast;
+}
+
+bool VirtualMachine::notify_event(int type, ScriptValue& result) {
+  if (!listener_ || error || b_terminate || stopped) return false;
+  auto const& router = subscribed_events();
+  if (ordered() || !router.enabled) {
+    interrupt(listener_, 0);
+    return true;
+  }
+  auto const* arm = router.find(type);
+  if (!arm) return false;
+  if (!first_using_environment) run();
+  if (error || b_terminate || stopped) return false;
+  bool const broadcast = woo_broadcast();
+  if (arm->const_literal != ~0u && !broadcast) {
+    result = engine->constants[arm->const_literal];
+    result.publish();
+  } else if (!arm->may_yield && !arm->spawns_task && !broadcast) {
+    run_sync(arm->entry_pc);
+  } else interrupt(listener_, arm->entry_pc);
+  return true;
+}
+
+void VirtualMachine::run_sync(unsigned pc) {
+  PhaseScope timer(engine->hooks_.observer(), VmPhase::bytecode);
+  auto* entry = new_environment(first_using_environment, listener_);
+  if (!listener_->borrowed) ++first_using_environment->ref_count;
+  entry->reserve_locals(listener_->local_slots);
+  entry->ip = pc;
+  auto* saved = std::exchange(synchronous_, entry);
+  finished = false;
+  advance(timer.enabled, nullptr, entry);
+  // On failure there may be outstanding synchronous callees above the entry.
+  while (synchronous_ != first_using_environment) {
+    auto* frame = synchronous_;
+    synchronous_ = frame->parent;
+    release_frame(frame);
+  }
+  synchronous_ = saved;
+  finished = error || b_terminate || stopped;
+}
+
+void VirtualMachine::interrupt(CompiledScript::block* event, unsigned pc) {
   PhaseScope timer(engine->hooks_.observer(), VmPhase::bytecode);
   if (b_terminate || !event) return;
   ::engine::diag::invariant(!error && !stopped);
   if (!first_using_environment) run();
   if (error || b_terminate) return;
   auto* parent = threads[0];
-  // Woo broadcasts finish a suspended statement block before visiting the
-  // next listener. Never advance a function or a pending expression here.
-  bool const broadcast = [&] {
-    if (event != listener_ || call_frames_.empty() || parent->sub->kind != CompiledScript::bk_normal ||
-        parent->ip >= parent->sub->body.size() || engine->dialect_profile().active != Dialect::ph3_woo)
-      return false;
-    auto const* caller = threads[current_thread_index];
-    if (!caller->ip || caller->ip > caller->sub->body.size()) return false;
-    auto const& op = caller->sub->body[caller->ip - 1];
-    return op.command == CompiledScript::pc_call && engine->targets[op.operand]->name == "NotifyEventAll";
-  }();
+  // A Woo broadcast finishes only a suspended statement block, never a
+  // function or an expression waiting for its return value.
+  bool const broadcast = event == listener_ && parent->sub->kind == CompiledScript::bk_normal &&
+                         parent->ip < parent->sub->body.size() && woo_broadcast();
+  auto* saved = std::exchange(synchronous_, nullptr);
   auto* entry = new_environment(parent, event);
+  entry->ip = pc;
   if (!engine->hooks_.observer().ordered()) entry->reserve_locals(event->local_slots);
   call_frames_.push_back({.entry = entry, .caller = current_thread_index});
   if (!event->borrowed) ++parent->ref_count;
@@ -1970,6 +2146,7 @@ void VirtualMachine::call(std::string_view event_name, CompiledScript::block* ev
   }
   if (!stopped) current_thread_index = call_frames_.back().caller;
   call_frames_.pop_back();
+  synchronous_ = saved;
   finished = error || b_terminate || stopped;
 }
 
@@ -1985,7 +2162,7 @@ int VirtualMachine::get_directory_line() {
 }
 
 int VirtualMachine::get_current_line() {
-  environment* current = threads[current_thread_index];
+  environment* current = active_frame();
   if (native_pc_ != ~0u) {
     auto const  end  = current->sub->body.data() + current->sub->body.size();
     auto const* next = engine->program.code.data() + native_pc_;
@@ -1996,7 +2173,7 @@ int VirtualMachine::get_current_line() {
   return c->line;
 }
 
-void VirtualMachine::advance(bool profiling, environment* suspended_scope) {
+void VirtualMachine::advance(bool profiling, environment* suspended_scope, environment* sync_entry) {
   ::engine::diag::invariant(first_using_environment);
   auto const& globals     = first_using_environment->variables;
   auto        native_view = engine->native.snapshot();
@@ -2011,7 +2188,7 @@ void VirtualMachine::advance(bool profiling, environment* suspended_scope) {
     RegionCall  callsite{data, profile, engine->hooks_.object_leaf, &error_line, this, engine->targets.data()};
     do {
       ::engine::diag::invariant(current_thread_index < threads.size());
-      environment* current = threads[current_thread_index];
+      environment* current = active_frame();
       auto const   body    = current->sub->body;
       if constexpr (observe) {
         // The order trace records logical PCs, including each original push/append pair.
@@ -2025,7 +2202,7 @@ void VirtualMachine::advance(bool profiling, environment* suspended_scope) {
         entering_function = false;
       }
       if (current->ip >= body.size()) {
-        if (current == suspended_scope) {
+        if (current == sync_entry || current == suspended_scope) {
           // The interrupted callback owns this frame and will pop its arguments.
           finished = true;
           break;
@@ -2036,8 +2213,9 @@ void VirtualMachine::advance(bool profiling, environment* suspended_scope) {
         if (!current) {
           finished = true;
         } else {
-          threads[current_thread_index] = current;
-          bool const returning = !call_frames_.empty() && removing == call_frames_.back().entry;
+          if (sync_entry) synchronous_ = current;
+          else threads[current_thread_index] = current;
+          bool const returning = !sync_entry && !call_frames_.empty() && removing == call_frames_.back().entry;
           if (!returning) {
             if constexpr (observe)
               if (removing->sub->kind == CompiledScript::bk_microthread && removing->sub->fast) --elided;
@@ -2591,7 +2769,10 @@ slow:
               bool         direct   = false;
               ScriptValue  ret;
               double       result{};
-              if (
+              if (events_ && target->event_op != EventOp::none && target->event_op != EventOp::notify) {
+                direct = true;
+                ret = event_value(target->event_op, argv);
+              } else if (
                 id != NumericBinding::none
                 && id <= NumericBinding::atan2
                 && (call_args == 1 || call_args == 2)
@@ -2615,13 +2796,22 @@ slow:
               auto const previous_slot = current_thread_index;
               if (!direct) {
                 if (target->literal) ret.set(&real_descriptor, static_cast<double>(target->number));
-                else ret = target->func(this, static_cast<int>(call_args), argv);
+                else if (target->woo_broadcast && call_args == 2 && c->command == pc_call &&
+                         current_thread_index == 0 && current->sub->kind == CompiledScript::bk_normal &&
+                         ip < body.size() && woo_broadcast()) {
+                  // Woo can resume this very statement scope during delivery.
+                  // Move its operands off the stack before that stack can grow.
+                  std::array stable{std::move(argv[0]), std::move(argv[1])};
+                  ret = target->func(this, 2, stable.data());
+                } else ret = target->func(this, static_cast<int>(call_args), argv);
               }
               if (timed) [[unlikely]] {
                 if (profile->end_binding) (*profile->end_binding)(&target->name, previous);
               }
               if (error || b_terminate) goto switch_frame;
-              if (target->external_binding && !direct && !stopped && threads[current_thread_index] != current)
+              if (target->external_binding && !direct && !stopped &&
+                  (sync_entry ? synchronous_ != current
+                              : current_thread_index >= threads.size() || threads[current_thread_index] != current))
                 goto switch_frame;
               if (stopped) {
                 ip = --current->ip;
@@ -2642,7 +2832,7 @@ slow:
               // A Woo broadcast can enqueue tasks ahead of its sender. The
               // sender's stack is committed above; resume the old queue slot.
               if (previous_slot < current_thread_index && c->command == pc_call &&
-                  engine->dialect_profile().active == Dialect::ph3_woo && target->name == "NotifyEventAll") {
+                  target->woo_broadcast && engine->dialect_profile().active == Dialect::ph3_woo) {
                 current_thread_index = previous_slot;
                 goto switch_frame;
               }
@@ -2674,7 +2864,8 @@ slow:
                 if constexpr (observe)
                   if (target->kind == CompiledScript::bk_microthread) ++elided;
                 e->has_result                 = c->command == pc_call_and_push_result;
-                threads[current_thread_index] = e;
+                if (sync_entry) synchronous_ = e;
+                else threads[current_thread_index] = e;
               }
               e->take(
                 *current_stack,
@@ -2824,7 +3015,8 @@ slow:
                       child->reserve_locals(loop->local_slots);
                       child->variables.push_back(ScriptValue(&real_descriptor, b));
                       child->ip                     = 1;
-                      threads[current_thread_index] = child;
+                      if (sync_entry) synchronous_ = child;
+                      else threads[current_thread_index] = child;
                       goto switch_frame;
                     }
                   }

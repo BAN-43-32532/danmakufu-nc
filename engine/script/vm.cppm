@@ -325,6 +325,31 @@ struct SourceAudit {
 
 [[nodiscard]] auto audit_source(std::span<char const> source, DialectProfile profile) -> SourceAudit;
 
+struct EventArm {
+  int           code{};
+  std::uint32_t entry_pc{}, const_literal{~0u};
+  bool          may_yield{}, spawns_task{};
+};
+
+struct EventRouter {
+  static constexpr unsigned system_event_limit = 2048;
+  std::array<std::uint64_t, system_event_limit / 64> system_mask{};
+  std::vector<EventArm> arms;
+  std::optional<EventArm> others;
+  bool enabled{}, dynamic_fallback{};
+
+  [[nodiscard]] auto find(int code) const noexcept -> EventArm const* {
+    auto const key = static_cast<unsigned>(code);
+    if (key >= system_event_limit || ((system_mask[key / 64] >> (key % 64)) & 1u)) {
+      auto it = std::ranges::lower_bound(arms, code, {}, &EventArm::code);
+      if (it != arms.end() && it->code == code) return &*it;
+    }
+    return others ? &*others : nullptr;
+  }
+};
+
+enum class EventOp : std::uint8_t { none, type, argument, count, result, notify };
+
 class CompiledScript {
  public:
   CompiledScript();
@@ -344,6 +369,15 @@ class CompiledScript {
   [[nodiscard]] auto error_line() const noexcept -> int { return error_line_; }
 
   [[nodiscard]] auto need_source() const noexcept -> bool { return need_source_; }
+
+  [[nodiscard]] bool accepts_wildcard_events() const noexcept { return router_.dynamic_fallback || router_.others.has_value(); }
+  [[nodiscard]] bool handles_event(int type) const noexcept {
+    if (accepts_wildcard_events()) return true;
+    auto const key = static_cast<unsigned>(type);
+    if (key < EventRouter::system_event_limit) return (router_.system_mask[key / 64] >> (key % 64)) & 1u;
+    return router_.find(type) != nullptr;
+  }
+  [[nodiscard]] auto subscribed_events() const noexcept -> EventRouter const& { return router_; }
 
   [[nodiscard]] auto bytecode() const noexcept -> Program const& { return program; }
 
@@ -453,7 +487,8 @@ class CompiledScript {
     codes_t                      codes;
     unsigned                     id{};
     std::uint16_t                local_slots{};
-    bool                         fast{}, borrowed{}, scalar_task{};
+    bool                         fast{}, borrowed{}, scalar_task{}, woo_broadcast{};
+    EventOp                      event_op{};
     std::span<Instruction const> body;
     block_kind                   kind;
 
@@ -462,6 +497,8 @@ class CompiledScript {
   };
 
  private:
+  EventRouter router_;
+  void route_events();
   Program program;
   Native  native;
 
@@ -541,13 +578,24 @@ class VirtualMachine {
 
   bool listens() const noexcept { return listener_ != nullptr; }
 
+  [[nodiscard]] bool handles_event(int code) const noexcept { return engine->handles_event(code); }
+  [[nodiscard]] bool accepts_wildcard_events() const noexcept { return engine->accepts_wildcard_events(); }
+  [[nodiscard]] auto subscribed_events() const noexcept -> EventRouter const& { return engine->subscribed_events(); }
+  [[nodiscard]] bool ordered() const noexcept { return engine->hooks_.observer().ordered(); }
+  void bind_events(world::Events<ScriptValue>& events, ScriptValue& result) noexcept {
+    events_ = &events;
+    result_ = &result;
+  }
+  bool notify_event(int type, ScriptValue& result);
+  [[nodiscard]] bool synchronous_event() const noexcept { return synchronous_ != nullptr; }
+
   void notify() {
     if (listener_) call({}, listener_);
   }
 
   auto data_pc() -> std::size_t {
     if (native_pc_ != ~0u) return native_pc_;
-    auto* frame = threads[current_thread_index];
+    auto* frame = active_frame();
     return static_cast<std::size_t>(frame->sub->body.data() + frame->ip - engine->program.code.data());
   }
 
@@ -615,6 +663,14 @@ class VirtualMachine {
   using stack_t     = variables_t;
   using environment = FlatTask<ScriptValue, CompiledScript::block>;
   FramePool<environment> arena;
+  world::Events<ScriptValue>* events_{};
+  ScriptValue* result_{};
+  environment* synchronous_{};
+  auto active_frame() -> environment* { return synchronous_ ? synchronous_ : threads[current_thread_index]; }
+  auto event_value(EventOp op, ScriptValue const* args) -> ScriptValue;
+  void interrupt(CompiledScript::block* event, unsigned pc);
+  bool woo_broadcast();
+  void run_sync(unsigned pc);
 
  public:
   using RetiredFrames = FramePool<environment>::Retired;
@@ -644,7 +700,7 @@ class VirtualMachine {
     current_thread_index = current_thread_index ? current_thread_index - 1 : static_cast<unsigned>(threads.size() - 1);
   }
 
-  void advance(bool profiling, environment* suspended_scope = nullptr);
+  void advance(bool profiling, environment* suspended_scope = nullptr, environment* sync_entry = nullptr);
 };
 
 using Block = CompiledScript::Block;

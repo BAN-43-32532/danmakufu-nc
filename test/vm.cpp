@@ -615,6 +615,169 @@ void errors(TypeRegistry& types) {
   }
 }
 
+struct EventTest {
+  engine::world::Events<ScriptValue> events;
+  ScriptValue result;
+
+  auto send(VirtualMachine& vm, int type, std::span<ScriptValue const> args = {}) -> ScriptValue {
+    return events.send(type, args, result, [&] { check(vm.notify_event(type, result)); }, true);
+  }
+
+  static auto notify(VirtualMachine* vm, int, ScriptValue const* args) -> ScriptValue {
+    auto& test = *static_cast<EventTest*>(vm->data);
+    bool const sync = vm->synchronous_event();
+    auto result = test.send(*vm, static_cast<int>(args->as_int()), {args + 1, 1});
+    check(sync == vm->synchronous_event());
+    return result;
+  }
+
+  static auto unexpected(VirtualMachine*, int, ScriptValue const*) -> ScriptValue {
+    check(false);
+    return {};
+  }
+
+  static auto probe(VirtualMachine* vm, int, ScriptValue const*) -> ScriptValue {
+    return ScriptValue(vm->get_engine()->get_boolean_type(), vm->synchronous_event());
+  }
+};
+
+void event_storage() {
+  engine::world::Events<int> events;
+  int result = 99;
+  std::array values{1, 2, 3, 4, 5, 6};
+  check(events.send(1, values, result, [&] {
+    check(events.args.data() == values.data());
+    result = 77;
+    check(events.send(2, events.args.subspan(1), result, [&] {
+      check(events.args.data() == values.data() + 1);
+      result = 55;
+    }, true) == 55);
+    check(events.type == 1 && events.args.data() == values.data() && result == 77);
+  }, true) == 77);
+  check(events.args.empty() && result == 99);
+  events.send(3, values, result, [&] {
+    events.send(4, events.args.subspan(1), result, [] {});
+    check(events.args.size() == 5 && events.args.front() == 2);
+    events.send(5, events.args.last(4), result, [] {});
+    check(events.args.front() == 3 && events.args.back() == 6);
+    events.send(6, events.args.last(2), result, [] {});
+  });
+  check(events.type == 0 && events.args.size() == 2 && events.args.front() == 5 && result == 99);
+  auto profile = DialectProfile::ph3sx_default();
+  auto key = profile.fingerprint();
+  profile.semantics.restore_event_args = false;
+  check(key != profile.fingerprint());
+  check(!DialectProfile::dnh_012m_default().semantics.restore_event_args);
+}
+
+void event_routes(TypeRegistry& types, fs::path const& directory) {
+  std::array api{
+    NativeFunction{"GetEventType", EventTest::unexpected, 0},
+    NativeFunction{"GetEventArgument", EventTest::unexpected, 1},
+    NativeFunction{"GetEventArgumentCount", EventTest::unexpected, 0},
+    NativeFunction{"SetScriptResult", EventTest::unexpected, 1},
+    NativeFunction{"NotifyEventOwn", EventTest::notify, 2},
+    NativeFunction{"Sync", EventTest::probe, 0, Leaf{}},
+    NativeFunction{"Fail", fail, 1, Leaf{}},
+    dx_constant<2048>("EV_USER")
+  };
+  api[5].effects = {};
+  api[6].effects = {};
+  constexpr std::string_view source = R"(
+    let resumed = 0;
+    task Spawn() { yield; resumed = 42; }
+    function Helper() { Spawn(); }
+    @MainLoop { yield; }
+    @Event {
+      alternative(GetEventType())
+      case(1) { SetScriptResult(9007199254740993); }
+      case(2) { SetScriptResult("literal"); }
+      case(3) { SetScriptResult(Sync()); }
+      case(4) { yield; SetScriptResult(Sync()); }
+      case(5) { Helper(); SetScriptResult(Sync()); }
+      case(6) { SetScriptResult(resumed); }
+      case(7) { SetScriptResult(NotifyEventOwn(8, "outer")); }
+      case(8) { SetScriptResult(NotifyEventOwn(9, "inner")); }
+      case(9) { SetScriptResult([[GetEventArgument(0)],["ok"]]); }
+      case(10) { SetScriptResult(NotifyEventOwn(4, 0)); }
+      case(11) { yield; SetScriptResult(NotifyEventOwn(3, 0)); }
+      case(12) { SetScriptResult(GetEventArgumentCount()); }
+      case(13) { SetScriptResult(GetEventArgument(2)); }
+      case(14) { SetScriptResult(NotifyEventOwn(15, GetEventArgument(0))); }
+      case(15) { Fail(GetEventArgument(0)); }
+      case(EV_USER+21) { SetScriptResult(GetEventArgument(0.9999999)); }
+    }
+  )";
+  auto const profile = DialectProfile::zlabel_default();
+  for (int pass{}; pass < 4; ++pass) {
+    engine::jobs::JobSystem jobs;
+    Runtime runtime;
+    runtime.options.mode = pass == 0 ? Jit::off : pass == 2 ? Jit::async : Jit::sync;
+    if (pass == 2) {
+      check(jobs.start().has_value());
+      runtime.options.jobs = &jobs;
+    }
+    CompiledScript::Installation install(runtime);
+    CompiledScript code;
+    Cache cache{directory.wstring(), 4169};
+    cache.manifest = pass == 3;
+    check(code.compile(types, pass == 3 ? std::string_view{} : source, api, cache, profile));
+    auto const& router = code.subscribed_events();
+    check(router.enabled && !router.dynamic_fallback && router.arms.size() == 16);
+    check(!code.accepts_wildcard_events() && !code.handles_event(-1) && code.handles_event(9));
+    check(router.find(1)->const_literal != ~0u && router.find(2)->const_literal != ~0u);
+    check(!router.find(3)->may_yield && router.find(4)->may_yield && router.find(5)->spawns_task);
+    check(!router.find(10)->may_yield && !router.find(10)->spawns_task);
+    EventTest state;
+    VirtualMachine vm(&code);
+    vm.data = &state;
+    vm.bind_events(state.events, state.result);
+    vm.run();
+    check(!vm.notify_event(999, state.result));
+    std::array args{ScriptValue::integer(71), ScriptValue::integer(36)};
+    check(code.handles_event(2069) && state.send(vm, 2069, args).as_int() == 71);
+    for (int n{}; n < 16; ++n) {
+      check(state.send(vm, 1).as_int() == 9007199254740993LL);
+      check(state.send(vm, 2).as_string() == L"literal");
+      check(state.send(vm, 3).as_boolean());
+      check(!state.send(vm, 4).as_boolean());
+      check(!state.send(vm, 10).as_boolean() && state.send(vm, 11).as_boolean());
+      auto nested = state.send(vm, 7);
+      check(nested.index_as_array(0).index_as_array(0).as_string() == L"inner");
+      check(nested.index_as_array(1).index_as_array(0).as_string() == L"ok");
+      if (pass == 2 && n == 8) jobs.stop();
+    }
+    check(!state.send(vm, 5).as_boolean() && vm.get_thread_count() == 2);
+    vm.call("MainLoop");
+    check(state.send(vm, 6).as_int() == 42 && vm.get_thread_count() == 1);
+    check(state.send(vm, 12).is_integer() && !vm.get_error());
+    state.send(vm, 13);
+    check(vm.get_error() && vm.get_error_message() == L"Invalid script argument index");
+    for (int stop: {0, 1}) {
+      VirtualMachine failed(&code);
+      failed.data = &state;
+      failed.bind_events(state.events, state.result);
+      failed.run();
+      auto arg = ScriptValue::integer(stop);
+      state.send(failed, 14, {&arg, 1});
+      check(failed.get_error() && failed.get_error_message() == (stop ? L"terminate" : L"raise"));
+      check(!failed.synchronous_event() && state.events.args.empty() && failed.get_thread_count() == 1);
+    }
+  }
+  CompiledScript empty_default;
+  check(empty_default.compile(types, "@Event{alternative(GetEventType()) case(1){} others{}}", api, {}, profile));
+  check(empty_default.subscribed_events().enabled && empty_default.accepts_wildcard_events());
+  for (std::string_view src: {
+    "@Event{alternative(GetEventType()) case(1.25){SetScriptResult(1);}}",
+    "@Event{alternative(GetEventType()) case(1){SetScriptResult(1);} SetScriptResult(2);}",
+    "@Event{alternative(GetEventType()) case(1){SetScriptResult(1);} case(Sync()){SetScriptResult(2);}}",
+    "@Event{alternative(GetEventArgument(0)) case(1){SetScriptResult(1);}}"}) {
+    CompiledScript dynamic;
+    check(dynamic.compile(types, src, api, {}, profile));
+    check(dynamic.subscribed_events().dynamic_fallback && dynamic.accepts_wildcard_events());
+  }
+}
+
 void nested_events(TypeRegistry& types, Jit mode) {
   Runtime runtime;
   runtime.options.mode = mode;
@@ -1042,6 +1205,8 @@ int main(int argc, char** argv) {
     fs::current_path() / std::format("vm-cache-{}", std::chrono::steady_clock::now().time_since_epoch().count());
   check(fs::create_directory(path));
   typed_cases(types, runtime, path);
+  event_storage();
+  event_routes(types, path);
   Cache cache{path.wstring(), 123};
   execution(types, cache);
   check(std::ranges::any_of(fs::directory_iterator(path), [](auto const& entry) {

@@ -298,11 +298,16 @@ void propagate_globals(Program& p) {
 void build_switches(Program& p) {
   for (auto const& r: p.blocks) {
     auto body = std::span(p.code).subspan(r.begin, r.length);
-    if (body.size() < 4uz * 7) continue;
+    // Small event switches also serve as the link-time subscription table.
+    bool const listener = r.event && r.name == "Event" && !body.empty() &&
+                          body.front().command == pc_call_and_push_result &&
+                          p.blocks[body.front().operand].name == "GetEventType";
+    if (body.size() < (listener ? 7uz : 4uz * 7)) continue;
     auto const        jumps = incoming_jumps(body);
     std::vector<bool> visited(body.size());
     for (unsigned head = 0; head < body.size(); ++head) {
       if (body[head].command != pc_dup || visited[head]) continue;
+      bool const event = listener && head == 1;
       std::map<double, unsigned> arms;
       unsigned                   labels{}, pc = head;
       while (pc < body.size() && body[pc].command == pc_dup && (pc == head || jumps[pc] == 1)) {
@@ -312,16 +317,37 @@ void build_switches(Program& p) {
         while (
           cursor + 7 < body.size() && body[cursor].command == pc_dup && body[cursor + 1].command == pc_push_value) {
           visited[cursor]     = true;
-          auto const& literal = p.literals[body[cursor + 1].operand];
-          if (literal.kind != Kind::real || !std::isfinite(literal.number)) break;
-          auto key = literal.number;
+          auto label = [&](unsigned index) -> std::optional<double> {
+            auto const& literal = p.literals[body[index].operand];
+            if (literal.kind == Kind::real && std::isfinite(literal.number)) return literal.number;
+            if (event && literal.kind == Kind::integer && std::in_range<int>(literal.integer))
+              return static_cast<double>(literal.integer);
+            return {};
+          };
+          auto first = label(cursor + 1);
+          if (!first) break;
+          auto key = *first;
           auto cmp = cursor + 2;
-          if (body[cmp].command == pc_call_and_push_result && body[cmp].primitive == negate && body[cmp].arg == 1) {
+          // A user event is often declared as EV_USER + an integer offset.
+          if (event && body[cmp].command == pc_push_value && body[cmp + 1].command == pc_call_and_push_result) {
+            auto second = label(cmp);
+            auto const& op = body[cmp + 1];
+            auto const& callee = p.blocks[op.operand];
+            if (!second || op.arg != 2 || callee.kind != Routine::builtin) break;
+            if (op.primitive == add || callee.name == "$add") key += *second;
+            else if (op.primitive == sub || callee.name == "$subtract") key -= *second;
+            else break;
+            if (!std::isfinite(key)) break;
+            cmp += 2;
+          }
+          if (body[cmp].command == pc_call_and_push_result && body[cmp].arg == 1 &&
+              (body[cmp].primitive == negate || (event && p.blocks[body[cmp].operand].name == "$negative"))) {
             key = -key;
             ++cmp;
           }
           if (
-            body[cmp].command != pc_call_and_push_result
+            cmp + 4 >= body.size()
+            || body[cmp].command != pc_call_and_push_result
             || body[cmp].primitive != compare
             || body[cmp].arg != 2
             || body[cmp + 1].command != pc_compare_e
@@ -353,7 +379,7 @@ void build_switches(Program& p) {
         labels += static_cast<unsigned>(keys.size());
         pc      = body[test].operand;
       }
-      if (labels < 4) continue;
+      if (labels < (event ? 1u : 4u)) continue;
       SwitchTable sw{r.begin + head, pc};
       sw.arms_begin = static_cast<unsigned>(p.switch_arms.size());
       sw.arms_count = static_cast<unsigned>(arms.size());
@@ -953,6 +979,15 @@ auto analyze(Program& program, bool diagnostics) -> std::expected<void, Diagnost
       r.effect    = r.effects.observable();
       r.escapes   = false;
     }
+  }
+  // The frontend emits pop / scope call / case end for an explicit
+  // "others". Preserve its presence on the pop even if inlining erases
+  // an empty scope. Without "others" there is only pop / case end.
+  for (auto const& r: program.blocks) {
+    if (!r.event || r.name != "Event" || r.length < 3) continue;
+    auto tail = std::span(program.code).subspan(r.begin, r.length).last<3>();
+    if (tail[0].command == pc_pop && tail[1].command == pc_call && tail[2].command == pc_case_end)
+      tail[0].arg = 1;
   }
   auto const writes = captures(program);
   // Each pass removes at least one anonymous scope call. A newly
