@@ -244,6 +244,7 @@ bool ScriptClientBase::compile_source_unit() {
   auto ok  = execution_.attach(engine_->compiled_engine(), this);
   machine_ = execution_.get();
   if (!machine_) return fail(L"Cannot create virtual machine");
+  if (event_context_) machine_->bind_events(*event_context_, value_res_);
   if (!ok) report_machine_error();
   return ok;
 }

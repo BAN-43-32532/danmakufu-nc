@@ -373,6 +373,7 @@ class ScriptRegistry {
   std::uint64_t      generation_{};
   std::vector<Owner> starting_, ready_;
   Run                running_;
+  std::uint64_t      running_version_{};
   std::map<Id, Cell> results_;
   bool               closing_{};
 
@@ -535,7 +536,10 @@ class ScriptRegistry {
       if (unload_after_start) loads_.erase(it);
       Hooks::starting(owner, worker);
       if (worker) starting_.push_back(owner);
-      else running_.push_back(owner);
+      else {
+        running_.push_back(owner);
+        ++running_version_;
+      }
     }
     bool const ok = !failed() && initialize(owner);
     if (worker) {
@@ -551,6 +555,7 @@ class ScriptRegistry {
   auto work(int type, auto&& dispatch) -> void {
     {
       std::lock_guard guard(mutex_);
+      if (!ready_.empty()) ++running_version_;
       running_.insert(running_.end(), std::make_move_iterator(ready_.begin()), std::make_move_iterator(ready_.end()));
       ready_.clear();
       closing_ = false;
@@ -570,6 +575,7 @@ class ScriptRegistry {
       if (ending) {
         std::lock_guard guard(mutex_);
         it       = running_.erase(it);
+        ++running_version_;
         closing_ = true;
       } else {
         ++it;
@@ -579,6 +585,7 @@ class ScriptRegistry {
   }
 
   auto running() noexcept -> Run& { return running_; }
+  [[nodiscard]] auto running_version() const noexcept -> std::uint64_t { return running_version_; }
 
   auto has_closing() const noexcept -> bool { return closing_; }
 

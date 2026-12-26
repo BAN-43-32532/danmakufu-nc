@@ -1822,7 +1822,7 @@ void nested_events() {
           let outer = GetEventArgument(0);
           let inner = NotifyEvent(GetOwnScriptID(), 105, 0);
           assert(GetEventType() == 104, "event restore");
-          assert(GetEventArgument(0) == 0, "last event arguments");
+          assert(GetEventArgument(0) == outer, "restored event arguments");
           SetScriptResult([[inner],[outer]]);
         }
         case (105) { SetScriptResult(NotifyEvent(GetOwnScriptID(), 103, 0)); }
@@ -1864,6 +1864,15 @@ void nested_events() {
     check(id >= 0);
     manager.start_loaded_script(id);
     check(!manager.is_error());
+    auto const& route = script->subscribed_events();
+    check(route.enabled && !route.dynamic_fallback && !route.others && route.arms.size() == 7);
+    check(route.find(102) && route.find(102)->const_literal != ~0u);
+    check(route.find(107) && route.find(107)->spawns_task);
+    check(route.find(101) && !route.find(101)->may_yield && !route.find(101)->spawns_task);
+    int built{};
+    auto build_args = [&] { ++built; return std::span<ScriptValue const>{}; };
+    check(!script->request_event_lazy(999, build_args).has_data() && built == 0);
+    check(script->request_event_lazy(102, build_args).as_string() == L"ok" && built == 1);
     for (int frame = 1; frame <= 32; ++frame) {
       if (frame == 8 && mode == Jit::async) jobs.stop();
       if (!script->run_script("MainLoop")) {
@@ -1872,6 +1881,68 @@ void nested_events() {
       }
       check(script->get_result_value().as_int() == frame);
     }
+  }
+  check(fs::remove(path));
+}
+
+void routed_events() {
+  namespace fs = std::filesystem;
+  namespace game = engine::stg::game;
+  auto const path = fs::current_path() / std::format("route-{}.dnh", std::chrono::steady_clock::now().time_since_epoch().count());
+  for (auto profile: {DialectProfile::ph3_woo_default(), DialectProfile::ph3sx_default(), DialectProfile::zlabel_default()}) {
+    Runtime runtime;
+    fixture::script_engine::Installation install(runtime);
+    game::Services device;
+    device.client.files = &fixture::files;
+    device.client.hooks = fixture::script_hooks();
+    device.client.dialect = profile;
+    game::SessionScope scope(device);
+    game::ScriptManager manager;
+    auto load = [&](std::string_view source) {
+      std::ofstream file{path, std::ios::binary};
+      file << source;
+      file.close();
+      check(bool(file));
+      std::shared_ptr<game::ManagedScript> script = std::make_unique<game::ManagedScript>(device.client);
+      script->set_script_manager(&manager);
+      auto id = manager.load_script_file(path.wstring(), script);
+      if (id < 0) std::fwprintf(stderr, L"%ls\\n", manager.load_error().c_str());
+      check(id >= 0);
+      manager.start_loaded_script(id);
+      check(!manager.is_error());
+      return script;
+    };
+    auto target = load(R"(
+      @Event {
+        alternative(GetEventType())
+        case(0, 2047) { SetScriptResult(true); }
+        case(2048 + 9) { SetScriptResult("user"); }
+        case(11) {
+          let v = NotifyEvent(GetOwnScriptID(), 12, 9);
+          SetScriptResult(GetEventArgument(0));
+        }
+        case(12) { SetScriptResult(GetEventType()); }
+        others { SetScriptResult(GetEventType()+1); }
+      }
+    )");
+    auto const& map = target->subscribed_events();
+    check(map.enabled && map.others && map.arms.size() == 5);
+    check((map.system_mask.front() & 1u) && (map.system_mask.back() >> 63u));
+    check(target->request_event(0).as_boolean() && target->request_event(2047).as_boolean());
+    check(target->request_event(2057).as_string() == L"user" && target->request_event(-33).as_int() == -32);
+    check(target->request_event(12).is_integer() == profile.semantics.typed_int64);
+    auto arg = ScriptValue::integer(73);
+    check(target->request_event(11, {&arg, 1}).as_int() == (profile.semantics.restore_event_args ? 73 : 9));
+    auto dynamic = load(R"(
+      let runs = 0;
+      @Event {
+        runs = runs + 1;
+        alternative(GetEventType()) case(0) { SetScriptResult(0); }
+        others { SetScriptResult(runs); }
+      }
+    )");
+    check(dynamic->subscribed_events().dynamic_fallback && dynamic->accepts_wildcard_events());
+    check(dynamic->request_event(44).as_int() == 1 && dynamic->request_event(44).as_int() == 2);
   }
   check(fs::remove(path));
 }
@@ -2176,6 +2247,14 @@ struct RegistryHooks {
   struct State {
     std::int64_t id{};
     bool         loaded{}, starting{}, closed{};
+    EventRouter routes{};
+    bool ordered{};
+    std::function<void(int)> receive;
+    auto subscribed_events() const -> EventRouter const& { return routes; }
+    bool accepts_wildcard_events() const { return routes.dynamic_fallback; }
+    bool event_ordered() const { return ordered; }
+    bool is_error() const { return false; }
+    void request_event(int type, std::span<Value const>) { receive(type); }
   };
 
   using Ref = std::shared_ptr<State>;
@@ -2204,6 +2283,45 @@ struct RegistryHooks {
 
   static void defer_cleanup(Ref const&) { check(false); }
 };
+
+void indexed_events() {
+  using Group = ScriptGroup<RegistryHooks::Ref, Value, RegistryHooks>;
+  Group group;
+  std::vector<int> seen;
+  auto& registry = group.table();
+  auto add = [&](int code) {
+    RegistryHooks::Ref item = std::make_unique<RegistryHooks::State>(registry.issue());
+    if (code == -1) item->routes.dynamic_fallback = true;
+    else item->routes.arms.push_back({.code = code});
+    item->receive = [&, id = static_cast<int>(item->id)](int type) { seen.push_back(id * 100 + type); };
+    registry.publish(item, true);
+    registry.start(item->id, false, [](auto&&...) { check(false); }, [](auto const&) { return true; });
+    return item;
+  };
+  auto first = add(7);
+  auto second = add(-1);
+  auto third = add(7);
+  auto fourth = add(8);
+  add(-1);
+  first->receive = [&](int type) {
+    seen.push_back(100 + type);
+    registry.close(first->id, true);
+    registry.close(third->id, true);
+    group.work(-1, [](auto const&, bool, auto) { return true; });
+    add(7);
+    group.notify(7);
+  };
+  group.notify(7);
+  check(seen == std::vector<int>{107, 207, 507, 607, 207, 507});
+  seen.clear();
+  group.notify(8);
+  check(seen == std::vector<int>{208, 408, 508});
+  seen.clear();
+  second->ordered = true;
+  group.notify(9);
+  check(seen == std::vector<int>{209, 409, 509, 609});
+  check(!fourth->closed);
+}
 
 void host_registry() {
   Runtime runtime;
@@ -2465,12 +2583,14 @@ int main(int argc, char** argv) {
   failed_start();
   reentrant();
   nested_events();
+  routed_events();
   native_bindings();
   guarded_paths();
   scheduler();
   host_expansion();
   host_values();
   host_registry();
+  indexed_events();
   multiline_literals();
   script_directories();
 

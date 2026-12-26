@@ -389,25 +389,77 @@ template<class Owner, class Cell, class Hooks, class Run = std::vector<Owner>>
 class ScriptGroup {
   using Registry = ScriptRegistry<Owner, Cell, Hooks, Run>;
 
+  struct Node;
+  struct Batch {
+    std::vector<Owner> owners;
+    std::vector<std::weak_ptr<Node>> links;
+  };
+
+  struct Subscription {
+    std::size_t ordinal{};
+    std::weak_ptr<typename Owner::element_type> owner;
+  };
+  using Bucket = std::vector<Subscription>;
+
   struct Node {
     Registry          table;
     std::atomic<bool> attached{true}, paused{};
+    std::deque<Batch> batches;
+    std::size_t depth{}, indexed_size{};
+    std::uint64_t version{~std::uint64_t{}};
+    Bucket wildcard;
+    std::unordered_map<int, Bucket> by_event;
 
     explicit Node(std::atomic<std::int64_t>* ids): table(ids) {}
+
+    void index() {
+      auto const& live = table.running();
+      if (version == table.running_version() && indexed_size == live.size()) return;
+      wildcard.clear();
+      by_event.clear();
+      std::size_t ordinal{};
+      for (auto const& owner: live) {
+        Subscription sub{.ordinal = ordinal++, .owner = owner};
+        if (owner->accepts_wildcard_events()) wildcard.push_back(sub);
+        else for (auto const& arm: owner->subscribed_events().arms) by_event[arm.code].push_back(sub);
+      }
+      indexed_size = live.size();
+      version = table.running_version();
+    }
+
+    void snapshot(std::vector<Owner>& out, std::optional<int> type) {
+      auto const& live = table.running();
+      if (live.empty()) return;
+      if constexpr (requires(Owner const& o) { o->subscribed_events(); o->event_ordered(); }) {
+        if (type && !live.front()->event_ordered()) {
+          index();
+          std::span<Subscription const> exact;
+          if (auto it = by_event.find(*type); it != by_event.end()) exact = it->second;
+          std::span<Subscription const> all = wildcard;
+          out.reserve(exact.size() + all.size());
+          while (!exact.empty() || !all.empty()) {
+            auto& next = all.empty() || (!exact.empty() && exact.front().ordinal < all.front().ordinal) ? exact : all;
+            if (auto owner = next.front().owner.lock()) out.push_back(std::move(owner));
+            next = next.subspan(1);
+          }
+          return;
+        }
+      }
+      out.assign(live.begin(), live.end());
+    }
   };
 
   std::shared_ptr<Node>            node_;
   std::vector<std::weak_ptr<Node>> links_;
 
-  static void deliver(std::shared_ptr<Node> const& node, auto& send) {
+  static void deliver(std::shared_ptr<Node> const& node, Batch& batch, std::optional<int> type, auto& send) {
     if (!node || !node->attached || node->paused) return;
-    auto& live     = node->table.running();
-    // Keep owners alive across nested broadcasts, including self-close.
-    auto  snapshot = std::vector<Owner>(std::from_range, live);
-    for (auto const& owner: snapshot) {
+    node->snapshot(batch.owners, type);
+    for (auto const& owner: batch.owners) {
       if (!node->attached || node->paused) break;
       if (!Hooks::ended(owner) && !send(owner)) break;
     }
+    batch.owners.clear();
   }
 
  public:
@@ -435,18 +487,37 @@ class ScriptGroup {
 
   void pause(bool paused) noexcept { node_->paused = paused; }
 
-  void broadcast(auto send) {
+  void broadcast(auto send, std::optional<int> type = {}) {
     auto local = node_;
+    // deque preserves the outer snapshot while an inner send grows the pool.
+    if (local->depth == local->batches.size()) local->batches.emplace_back();
+    auto& batch = local->batches[local->depth++];
+    struct Release {
+      Node& node;
+      Batch& batch;
+      ~Release() {
+        batch.owners.clear();
+        batch.links.clear();
+        --node.depth;
+      }
+    } release{.node = *local, .batch = batch};
     std::erase_if(links_, [](auto const& weak) {
       auto n = weak.lock();
       return !n || !n->attached;
     });
-    auto links = links_;
-    deliver(local, send);
-    for (auto const& weak: links) {
+    batch.links.assign(links_.begin(), links_.end());
+    deliver(local, batch, type, send);
+    for (auto const& weak: batch.links) {
       if (!local->attached) break;
-      deliver(weak.lock(), send);
+      deliver(weak.lock(), batch, type, send);
     }
+  }
+
+  void notify(int type, std::span<Cell const> args = {}) {
+    broadcast([&](Owner const& item) {
+      item->request_event(type, args);
+      return !item->is_error();
+    }, type);
   }
 
   void work(int type, auto dispatch) {
@@ -612,12 +683,6 @@ class ScriptManagerHost: public script::ScriptGroup<Owner, script::ScriptValue, 
     return ok ? id : -1;
   }
 
-  void notify(int type, std::span<script::ScriptValue const> args) {
-    this->broadcast([&](Owner const& item) {
-      item->request_event(type, args);
-      return !item->is_error();
-    });
-  }
 };
 }  // namespace engine::runtime
 
@@ -974,6 +1039,7 @@ class ScriptClientBase {
   std::map<int, value> arguments_;
   int                  argument_count_{};
   value                value_res_;
+  world::Events<value>* event_context_{};
 
   void add_function(std::string_view name, callback f, unsigned arguments);
 
@@ -1347,7 +1413,21 @@ class ManagedClient: public Base {
 
   bool take_object_delete() { return pending_object_delete_.exchange(false, std::memory_order_acq_rel); }
 
+  [[nodiscard]] bool event_ordered() const noexcept { return this->machine_ && this->machine_->ordered(); }
+  [[nodiscard]] bool accepts_wildcard_events() const noexcept {
+    return this->machine_ && this->machine_->accepts_wildcard_events();
+  }
+  [[nodiscard]] auto subscribed_events() const noexcept -> script::EventRouter const& {
+    static const script::EventRouter empty{};
+    return this->machine_ ? this->machine_->subscribed_events() : empty;
+  }
+
   value request_event(int type, std::span<value const> args = {}) {
+    return request_event_lazy(type, [args] { return args; }, args.size());
+  }
+
+  template<class Build>
+  value request_event_lazy(int type, Build&& build_args, std::size_t count = 0) {
     if (
       !is_load()
       || starting_.load(std::memory_order_acquire)
@@ -1355,15 +1435,20 @@ class ManagedClient: public Base {
       || (this->client_thread_id_ != 0 && this->client_thread_id_ != client_thread_id())
     )
       return {};
-    if (auto const& mark = this->client_ports().event) (*mark)(type, args.size());
-    if (this->b_error_ || !this->machine_->listens()) return {};
+    auto const& mark = this->client_ports().event;
+    if (this->b_error_ || !this->machine_->listens() || (!event_ordered() && !this->machine_->handles_event(type))) {
+      if (mark) (*mark)(type, count);
+      return {};
+    }
+    auto&& args = std::forward<Build>(build_args)();
+    if (mark) (*mark)(type, args.size());
     return event_.send(type, args, this->value_res_, [&] {
-      this->machine_->notify();
+      this->machine_->notify_event(type, this->value_res_);
       if (this->machine_->get_error()) {
         this->report_machine_error();
         if (script_manager_) script_manager_->record_error(this->error_message_text());
       }
-    });
+    }, this->profile_.semantics.restore_event_args);
   }
 
  private:
@@ -1405,7 +1490,7 @@ class ManagedClient: public Base {
   double Func_GetOwnScriptID() { return static_cast<double>(this->get_script_id()); }
 
   [[= script::ScriptFn{.name = "GetEventType", .leaf = true}]]
-  double Func_GetEventType() { return event_.type; }
+  int Func_GetEventType() { return event_.type; }
 
   [[= script::ScriptFn{.name = "GetEventArgument", .leaf = true}]]
   value Func_GetEventArgument(int index) {
@@ -1455,15 +1540,13 @@ class ManagedClient: public Base {
     if (!script_manager_ || !this->check_run_in_main_thread()) return {};
     auto target = script_manager_->get_script(id);
     if (!target) return {};
-    auto arg = argument;
-    return target->request_event(type, {&arg, 1});
+    return target->request_event(type, {&argument, 1});
   }
 
   [[= script::ScriptFn{.name = "NotifyEventAll"}]]
   void Func_NotifyEventAll(int type, value const& argument) {
     if (!script_manager_ || !this->check_run_in_main_thread()) return;
-    auto arg = argument;
-    script_manager_->request_event_all(type, {&arg, 1});
+    script_manager_->request_event_all(type, {&argument, 1});
   }
 
   [[= script::ScriptFn{.dialects = std::to_underlying(script::Dialect::ph3sx), .name = "GetEventArgumentCount", .leaf = true}]]
@@ -1576,6 +1659,7 @@ class ManagedClient: public Base {
   static constexpr ClassicBindings bindings{};
 
   void register_managed() {
+    this->event_context_ = &event_;
     static constexpr auto table = ClassicBindings::table();
     this->template add_function<table>();
     if (script::matches(this->profile_.enabled, script::Dialect::ph3sx)) {
