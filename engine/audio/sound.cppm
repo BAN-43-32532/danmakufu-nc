@@ -103,6 +103,7 @@ class SoundPlayerState {
   bool   set_volume_rate(double rate);
   bool   set_pan_rate(double rate);
   bool   set_sound_division(int index);
+  bool   set_frequency_ratio(float ratio);
   bool   set_fade_state(double rate);
   bool   start_fade_delete(double rate);
   bool   set_automatic_deletion(bool enabled = true);
@@ -129,7 +130,7 @@ class SoundCatalog {
 
   [[nodiscard]] auto acquire(std::string_view path, bool unique, std::function_ref<result<ByteSource>()> open)
     -> result<Player>;
-  [[nodiscard]] auto update(bool advance) -> status;
+  [[nodiscard]] auto update(bool advance, double dt_sec = 1.0 / 60.0) -> status;
   [[nodiscard]] auto clear() -> bool;
   [[nodiscard]] auto fade_all() -> bool;
   [[nodiscard]] auto volume(audio::division group, double rate) -> status;

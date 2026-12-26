@@ -24,6 +24,9 @@ struct Config {
   presentation::BackendRequest backend;
   graphics::PresentConfig      present{};
   graphics::sprite_filter      sprite_filter{graphics::sprite_filter::linear};
+  int                          logic_fps{}, game_speed{100};
+  std::uint32_t                output_sample_rate{};
+  bool                         follow_speed{};
 };
 
 enum class Step : std::uint8_t {
@@ -73,7 +76,9 @@ class EngineCore {
     context(
       config.headless ? audio::audio_output_mode::silent_virtual_clock : audio::audio_output_mode::auto_xaudio2,
       config.plan,
-      config.mute
+      config.mute,
+      config.output_sample_rate,
+      config.follow_speed ? config.game_speed / 100. : 1.
     ),
     runtime{std::move(initial), io::native_path(config.scripts)} {
     auto& options  = runtime.options;

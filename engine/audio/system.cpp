@@ -277,7 +277,7 @@ struct Endpoint {
 
   HRESULT com{CoInitializeEx(nullptr, COINIT_MULTITHREADED)};
 
-  auto open(bool mute) -> HRESULT {
+  auto open(bool mute, std::uint32_t requested_rate) -> HRESULT {
     if (FAILED(com)) return com;
     module = LoadLibraryExW(L"xaudio2_9.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!module) return HRESULT_FROM_WIN32(GetLastError());
@@ -289,7 +289,11 @@ struct Endpoint {
     hr = IXAudio2_RegisterForCallbacks(device, &events.callback);
     if (FAILED(hr)) return hr;
     registered = true;
-    hr         = IXAudio2_CreateMasteringVoice(device, &master, 2, 0, 0, nullptr, nullptr, AudioCategory_GameEffects);
+    auto open_master = [&](std::uint32_t rate) {
+      return IXAudio2_CreateMasteringVoice(device, &master, 2, rate, 0, nullptr, nullptr, AudioCategory_GameEffects);
+    };
+    hr = open_master(requested_rate);
+    if (FAILED(hr) && requested_rate) hr = open_master(XAUDIO2_DEFAULT_SAMPLERATE);
     if (FAILED(hr)) return hr;
     if (mute) {
       // The hidden desktop shares the endpoint. Silence this graph before any
@@ -322,6 +326,7 @@ struct Endpoint {
       if (FAILED(hr)) return hr;
     }
     std::lock_guard lock(mutex);
+    output.sample_rate = info.InputSampleRate;
     output.limiter_active = active;
     return S_OK;
   }
@@ -377,7 +382,135 @@ namespace {
 }
 }  // namespace
 
+// Decoder lookahead is independent of the audible cursor. Keep the analysis grid
+// fixed even when the best waveform match lies to either side of its nominal hop.
+class PcmStream {
+  std::vector<float> input_, tail_, ready_;
+  std::size_t channels_{}, hop_{}, radius_{};
+  std::uint64_t base_{}, synthesized_{}, length_{};
+  double cursor_{}, tempo_{1};
+  Loop loop_{};
+
+  auto append(Decoder& decoder) -> status {
+    auto const center = static_cast<std::uint64_t>(std::llround(static_cast<double>(synthesized_) * tempo_));
+    auto const first = std::min(center > radius_ ? center - radius_ : 0, length_ > 2 * hop_ ? length_ - 2 * hop_ : 0);
+    auto const end = std::min(length_, center + radius_ + 2 * hop_);
+    auto const drop = std::min(first - base_, input_.size() / channels_);
+    input_.erase(input_.begin(), input_.begin() + static_cast<std::ptrdiff_t>(drop * channels_));
+    base_ += drop;
+    auto const old = input_.size();
+    input_.resize(static_cast<std::size_t>(end - base_) * channels_);
+    if (input_.size() > old) {
+      auto samples = std::span(input_).subspan(old);
+      auto count = decoder.read(samples, loop_);
+      if (!count) return std::unexpected(count.error());
+      if (*count != samples.size() / channels_) return std::unexpected(error::read_failed);
+    }
+    auto const available = input_.size() / channels_;
+    if (!available) return std::unexpected(error::read_failed);
+    auto const limit = available > 2 * hop_ ? available - 2 * hop_ : 0;
+    std::size_t best = std::min<std::size_t>(center - base_, limit);
+    if (!tail_.empty()) {
+      // Shared channel alignment preserves the stereo image. Coarse search then
+      // refine in single samples, bounding the cost even on high-rate sources.
+      double score = -std::numeric_limits<double>::infinity();
+      auto consider = [&](std::size_t pos) {
+        double dot{}, power{};
+        auto const stride = std::max<std::size_t>(1, hop_ / 64) * channels_;
+        for (std::size_t i = 0; i < tail_.size(); i += stride) {
+          for (std::size_t c = 0; c < channels_; ++c) {
+            auto const x = input_[pos * channels_ + i + c];
+            dot += x * tail_[i + c];
+            power += x * x;
+          }
+        }
+        auto const similarity = dot / std::sqrt(power + 1e-16);
+        if (similarity > score) {
+          best = pos;
+          score = similarity;
+        }
+      };
+      consider(best);
+      auto const step = std::max<std::size_t>(1, radius_ / 32);
+      for (std::size_t i = 0; i <= limit; i += step) consider(i);
+      auto const hi = std::min(limit, best + step);
+      for (auto i = best > step ? best - step : 0; i <= hi; ++i) consider(i);
+    }
+    auto const offset = ready_.size();
+    ready_.resize(offset + hop_ * channels_);
+    for (std::size_t i = 0; i < hop_ * channels_; ++i) {
+      auto const sample = input_[best * channels_ + i];
+      ready_[offset + i] = tail_.empty() ? sample
+        : std::lerp(tail_[i], sample, static_cast<float>(i / channels_) / static_cast<float>(hop_));
+    }
+    tail_.resize(hop_ * channels_);
+    for (std::size_t i = 0; i < tail_.size(); ++i) {
+      auto const index = (best + hop_) * channels_ + i;
+      tail_[i] = index < input_.size() ? input_[index] : 0.f;
+    }
+    synthesized_ += hop_;
+    return {};
+  }
+
+ public:
+  void reset(VoiceSnapshot const& s, std::uint64_t start) {
+    input_.clear();
+    tail_.clear();
+    ready_.clear();
+    base_ = synthesized_ = 0;
+    cursor_ = 0;
+    channels_ = s.stream.channels;
+    loop_ = pcm_loop(s);
+    tempo_ = s.tempo;
+    length_ = loop_.end ? std::numeric_limits<std::uint64_t>::max() : s.stream.frames - start;
+    hop_ = std::max<std::size_t>(1, std::min<std::uint64_t>(s.stream.sample_rate / 100, length_ / 4));
+    radius_ = hop_ / 2;
+  }
+
+  [[nodiscard]] bool done() const noexcept {
+    return !loop_.end && cursor_ * tempo_ >= static_cast<double>(length_) - 1e-7;
+  }
+
+  auto read(Decoder& decoder, std::span<float> dest, double step = 1.) -> result<std::size_t> {
+    if (tempo_ == 1. && step == 1. && ready_.empty()) {
+      auto count = decoder.read(dest, loop_);
+      if (count) {
+        synthesized_ += *count;
+        cursor_ += static_cast<double>(*count);
+      }
+      return count;
+    }
+    std::size_t n{};
+    while (n < dest.size() / channels_ && !done()) {
+      auto const frame = static_cast<std::uint64_t>(cursor_);
+      while (synthesized_ <= frame + 1 && static_cast<double>(synthesized_) * tempo_ < static_cast<double>(length_)) {
+        auto const buffered = ready_.size() / channels_;
+        auto const drop = std::min(frame - (synthesized_ - buffered), buffered);
+        ready_.erase(ready_.begin(), ready_.begin() + static_cast<std::ptrdiff_t>(drop * channels_));
+        if (tempo_ == 1.) {
+          auto old = ready_.size();
+          ready_.resize(old + hop_ * channels_);
+          auto count = decoder.read(std::span(ready_).subspan(old), loop_);
+          if (!count) return std::unexpected(count.error());
+          if (!*count) return std::unexpected(error::read_failed);
+          ready_.resize(old + *count * channels_);
+          synthesized_ += *count;
+        } else if (auto ok = append(decoder); !ok) return std::unexpected(ok.error());
+      }
+      auto const i = ready_.size() - static_cast<std::size_t>(synthesized_ - frame) * channels_;
+      auto const next = i + channels_ < ready_.size() ? i + channels_ : i;
+      auto const fraction = static_cast<float>(cursor_ - static_cast<double>(frame));
+      for (std::size_t c = 0; c < channels_; ++c)
+        dest[n * channels_ + c] = std::lerp(ready_[i + c], ready_[next + c], fraction);
+      cursor_ += step;
+      ++n;
+    }
+    return n;
+  }
+};
+
 struct Channel {
+  PcmStream                         pcm;
   IXAudio2SourceVoice*              voice{};
   std::array<std::vector<float>, 3> buffers;
   std::size_t                       next{};
@@ -386,6 +519,7 @@ struct Channel {
   std::uint32_t                     rate{}, channels{};
   std::uint64_t                     baseline{};
   Loop                              loop{};
+  float                             last_ratio{1};
   float                             last_volume{-1.0F}, last_left{-1.0F}, last_right{-1.0F};
   bool                              eof{}, started{}, drained{}, levels_dirty{true};
 
@@ -422,7 +556,7 @@ struct Channel {
     XAUDIO2_SEND_DESCRIPTOR dest{0, endpoint.bus(group)};
     XAUDIO2_VOICE_SENDS     sends{1, &dest};
     auto const              hr = IXAudio2_CreateSourceVoice(
-      endpoint.device, &voice, &format, XAUDIO2_VOICE_NOPITCH, 1.0F, nullptr, &sends, nullptr
+      endpoint.device, &voice, &format, 0, XAUDIO2_MAX_FREQ_RATIO, nullptr, &sends, nullptr
     );
     if (FAILED(hr)) return hr;
     handle   = job.handle;
@@ -456,6 +590,7 @@ struct Channel {
     handle        = job.handle;
     auto const& s = job.state;
     loop          = pcm_loop(s);
+    pcm.reset(s, pcm_frame(s.stream, s.position));
     if (!job.decoder->seek(pcm_frame(s.stream, s.position))) return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
     revision = job.revision;
     for (auto& block: buffers) block.resize(std::max<std::size_t>(1, static_cast<std::size_t>(rate) / 50) * channels);
@@ -466,6 +601,11 @@ struct Channel {
     auto const& s   = job.state;
     auto const  vol = static_cast<float>(s.gain);
     HRESULT     hr  = S_OK;
+    if (last_ratio != s.frequency_ratio) {
+      hr = IXAudio2SourceVoice_SetFrequencyRatio(voice, s.frequency_ratio, XAUDIO2_COMMIT_NOW);
+      if (FAILED(hr)) return hr;
+      last_ratio = s.frequency_ratio;
+    }
     if (group != s.division) {
       XAUDIO2_SEND_DESCRIPTOR dest{0, endpoint.bus(s.division)};
       XAUDIO2_VOICE_SENDS     sends{1, &dest};
@@ -497,10 +637,10 @@ struct Channel {
     played  = drained ? sent : current.SamplesPlayed - baseline;
     for (auto queued = current.BuffersQueued; !eof && queued < buffers.size(); ++queued) {
       auto& block = buffers[next];
-      auto  count = job.decoder->read(block, loop);
+      auto  count = pcm.read(*job.decoder, block);
       if (!count || (loop.end && (!*count || *count != block.size() / channels)))
         return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
-      eof = !loop.end && (*count < block.size() / channels || job.decoder->tell() == s.stream.frames);
+      eof = !loop.end && (*count < block.size() / channels || pcm.done());
       if (!*count) break;
       XAUDIO2_BUFFER packet{};
       packet.pAudioData = reinterpret_cast<const BYTE*>(block.data());
@@ -539,6 +679,7 @@ struct AudioSystem::Impl {
     std::uint64_t            revision{};
     VoiceSnapshot            state;
     Clock                    playback, fade;
+    std::unique_ptr<PcmStream> pcm;
     double                   initial_volume{};
 
     auto reset_fade() -> void {
@@ -548,17 +689,18 @@ struct AudioSystem::Impl {
 
     auto release() -> std::shared_ptr<Decoder> {
       ++generation;
+      pcm.reset();
       return std::move(decoder);
     }
 
-    auto tick(double dt_sec, bool drained = false) -> std::shared_ptr<Decoder> {
+    auto tick(double dt_sec, bool drained = false, bool hardware = false) -> std::shared_ptr<Decoder> {
       if (state.fade_rate != 0) {
-        fade.tick(dt_sec);
+        fade.tick(hardware ? dt_sec / state.frequency_ratio : dt_sec);
         state.volume = std::clamp(initial_volume + state.fade_rate * fade.seconds, 0.0, 100.0);
         if (state.fade_delete && state.volume == 0) { return release(); }
       }
       if (!state.playing) return {};
-      playback.tick(dt_sec);
+      playback.tick(dt_sec * state.tempo * (hardware ? 1. : state.frequency_ratio));
       auto&       position = playback.seconds;
       auto const& p        = state.play;
       if (p.loop_enable && position >= p.loop_end) {
@@ -585,10 +727,15 @@ struct AudioSystem::Impl {
   simd::Plan const        plan;
   bool const              muted;
   bool const              offline;
+  std::uint32_t const     requested_rate;
+  double const            tempo;
   std::jthread            worker;  // Joined before slots or mutex are destroyed.
 
-  Impl(audio_output_mode mode, simd::Plan selected, bool mute):
-    plan(selected), muted(mute), offline(mode == audio_output_mode::offline_pcm) {
+  Impl(audio_output_mode mode, simd::Plan selected, bool mute, std::uint32_t rate, double speed):
+    plan(selected), muted(mute), offline(mode == audio_output_mode::offline_pcm),
+    requested_rate(rate >= XAUDIO2_MIN_SAMPLE_RATE && rate <= XAUDIO2_MAX_SAMPLE_RATE ? rate : 0),
+    tempo(std::isfinite(speed) ? std::clamp(speed, .25, 4.) : 1.) {
+    output.sample_rate = requested_rate;
     if (offline) output.mode = mode;
     if (mode == audio_output_mode::auto_xaudio2) {
       output.ready = false;
@@ -631,7 +778,7 @@ struct AudioSystem::Impl {
 
   auto mix(std::stop_token const& stop) -> HRESULT {
     Endpoint endpoint{mutex, output};
-    auto     hr = endpoint.open(muted);
+    auto     hr = endpoint.open(muted, requested_rate);
     if (FAILED(hr)) return hr;
     {
       std::lock_guard guard(mutex);
@@ -933,7 +1080,7 @@ struct AudioSystem::Impl {
         }
         auto const frames     = channel.played - previous;
         output.frames_played += frames;
-        released              = slot->tick(static_cast<double>(frames) / job.state.stream.sample_rate, channel.drained);
+        released              = slot->tick(static_cast<double>(frames) / job.state.stream.sample_rate, channel.drained, true);
       }
       hr = endpoint.commit();
       if (FAILED(hr)) return hr;
@@ -998,6 +1145,7 @@ struct AudioSystem::Impl {
     released.reserve(slots.size());
     for (auto& slot: slots)
       if (slot.decoder) {
+        slot.pcm.reset();
         if (auto decoder = slot.tick(dt)) released.push_back(std::move(decoder));
       }
   }
@@ -1009,8 +1157,8 @@ struct AudioSystem::Impl {
   }
 };
 
-AudioSystem::AudioSystem(audio_output_mode mode, simd::Plan plan, bool mute):
-  impl_(std::make_unique<Impl>(mode, plan, mute)) {}
+AudioSystem::AudioSystem(audio_output_mode mode, simd::Plan plan, bool mute, std::uint32_t rate, double speed):
+  impl_(std::make_unique<Impl>(mode, plan, mute, rate, speed)) {}
 
 AudioSystem::AudioSystem(AudioSystem&&) noexcept                    = default;
 auto AudioSystem::operator=(AudioSystem&&) noexcept -> AudioSystem& = default;
@@ -1035,7 +1183,8 @@ auto AudioSystem::create_voice(ByteSource source) -> result<VoiceHandle> {
   if (index == slots.size()) slots.emplace_back();
   auto& slot    = slots[index];
   slot.playback = {};
-  slot.state    = {.stream = owned->info()};
+  slot.state    = {.stream = owned->info(), .tempo = impl_->tempo};
+  if (!impl_->requested_rate && !impl_->worker.joinable()) impl_->output.sample_rate = slot.state.stream.sample_rate;
   slot.paused   = false;
   slot.decoder  = std::move(owned);
   ++impl_->output.voices_created;
@@ -1094,6 +1243,7 @@ auto AudioSystem::play(VoiceHandle handle, PlayParams params) -> status {
   )
     return std::unexpected(error::invalid_argument);
   slot->paused   = false;
+  slot->pcm.reset();
   slot->revision = ++impl_->revision;
   slot->playback = {params.start_time};
   state.play     = params;
@@ -1130,6 +1280,7 @@ auto AudioSystem::seek(VoiceHandle handle, double seconds) -> status {
     seconds =
       state.play.loop_start + std::fmod(seconds - state.play.loop_end, state.play.loop_end - state.play.loop_start);
   slot->playback = {seconds};
+  slot->pcm.reset();
   slot->revision = ++impl_->revision;
   if (seconds == state.stream.duration()) {
     slot->paused  = false;
@@ -1163,6 +1314,16 @@ auto AudioSystem::set_volume(VoiceHandle handle, double percent) -> status {
   if (!std::isfinite(percent)) return std::unexpected(error::invalid_argument);
   slot->state.volume = std::clamp(percent, 0.0, 100.0);
   slot->reset_fade();
+  impl_->signal();
+  return {};
+}
+
+auto AudioSystem::set_frequency_ratio(VoiceHandle handle, float ratio) -> status {
+  if (!std::isfinite(ratio)) return std::unexpected(error::invalid_argument);
+  std::lock_guard guard(impl_->mutex);
+  auto* slot = impl_->find(handle);
+  if (!slot) return std::unexpected(error::invalid_handle);
+  slot->state.frequency_ratio = std::clamp<float>(ratio, XAUDIO2_MIN_FREQ_RATIO, XAUDIO2_MAX_FREQ_RATIO);
   impl_->signal();
   return {};
 }
@@ -1264,14 +1425,17 @@ auto AudioSystem::render_offline(VoiceHandle handle, std::span<float> samples) -
   if (samples.size() % s.stream.channels) return std::unexpected(error::invalid_argument);
   std::ranges::fill(samples, 0.F);
   if (impl_->suspended || !s.playing || samples.empty()) return 0;
-  auto const start   = pcm_frame(s.stream, slot->playback.seconds);
-  auto&      decoder = *slot->decoder;
-  if (start != decoder.tell() && !decoder.seek(start)) return std::unexpected(error::seek_failed);
-  auto const count = decoder.read(samples, pcm_loop(s));
+  if (!slot->pcm) {
+    auto const start = pcm_frame(s.stream, slot->playback.seconds);
+    if (!slot->decoder->seek(start)) return std::unexpected(error::seek_failed);
+    slot->pcm = std::make_unique<PcmStream>();
+    slot->pcm->reset(s, start);
+  }
+  auto const rate = impl_->requested_rate ? impl_->requested_rate : s.stream.sample_rate;
+  double const step = static_cast<double>(s.stream.sample_rate) * s.frequency_ratio / rate;
+  auto count = slot->pcm->read(*slot->decoder, samples, step);
   if (!count) return std::unexpected(count.error());
-  retired = slot->tick(
-    static_cast<double>(*count) / s.stream.sample_rate, !s.play.loop_enable && decoder.tell() == s.stream.frames
-  );
+  retired = slot->tick(static_cast<double>(*count) / rate, slot->pcm->done());
   return *count;
 }
 

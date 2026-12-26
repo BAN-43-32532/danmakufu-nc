@@ -15,9 +15,11 @@ struct EngineContext {
   explicit EngineContext(
     audio::audio_output_mode mode = audio::audio_output_mode::silent_virtual_clock,
     simd::Plan               plan = {},
-    bool                     mute = false
+    bool                     mute = false,
+    std::uint32_t            output_sample_rate = 0,
+    double                   tempo = 1
   ):
-    audio(mode, plan, mute) {}
+    audio(mode, plan, mute, output_sample_rate, tempo) {}
 
   // Drain while callbacks can still use audio. Members then unwind in reverse order.
   ~EngineContext() { jobs.stop(); }

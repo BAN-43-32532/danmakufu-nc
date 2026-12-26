@@ -59,6 +59,7 @@ class Decoder {
 enum class audio_output_mode : std::uint8_t { silent_virtual_clock, auto_xaudio2, offline_pcm };
 
 struct OutputStatus {
+  std::uint32_t        sample_rate{};
   audio_output_mode    mode{audio_output_mode::silent_virtual_clock};
   bool                 ready{true};
   std::int32_t         hresult{};
@@ -101,6 +102,8 @@ struct VoiceSnapshot {
   bool            playing{};
   bool            fade_delete{};
   bool            auto_delete{};
+  float           frequency_ratio{1};
+  double          tempo{1};
 };
 
 auto woo_gain(double rate) -> double;
@@ -110,7 +113,9 @@ class AudioSystem {
   explicit AudioSystem(
     audio_output_mode mode = audio_output_mode::silent_virtual_clock,
     simd::Plan        plan = {},
-    bool              mute = false
+    bool              mute = false,
+    std::uint32_t     output_sample_rate = 0,
+    double            tempo = 1
   );
   AudioSystem(AudioSystem&&) noexcept;
   auto operator=(AudioSystem&&) noexcept -> AudioSystem&;
@@ -129,6 +134,7 @@ class AudioSystem {
   auto               clear() -> void;
   auto               set_volume(VoiceHandle handle, double percent) -> status;
   auto               volume(VoiceHandle handle) const -> result<double>;
+  auto               set_frequency_ratio(VoiceHandle handle, float ratio) -> status;
   auto               set_pan(VoiceHandle handle, double pan) -> status;
   auto               set_division(VoiceHandle handle, division division) -> status;
   auto               set_division_volume(division division, double percent) -> status;
@@ -141,7 +147,7 @@ class AudioSystem {
   auto               set_suspended(bool suspended) -> void;
   [[nodiscard]] auto suspended() const noexcept -> bool;
   auto               advance(double dt_sec) -> status;
-  // Single-voice, interleaved float PCM before gain and pan, at the source sample rate.
+  // Single-voice, interleaved float PCM before gain and pan, at the requested rate (automatic uses the source rate).
   [[nodiscard]] auto render_offline(VoiceHandle handle, std::span<float> samples) -> result<std::size_t>;
 
  private:

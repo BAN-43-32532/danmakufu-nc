@@ -223,6 +223,74 @@ auto style(byte_buffer const& bytes, StreamInfo const& stream) -> PlayParams {
   return {.retrigger_if_playing = stream.uses_static_buffer(bytes.size())};
 }
 
+auto tempo_probe() -> void {
+  std::vector<float> signal(48000);
+  for (std::size_t i = 0; i < signal.size(); ++i)
+    signal[i] = .6f * static_cast<float>(std::sin(2 * std::numbers::pi * 440 * static_cast<double>(i) / 48000));
+  auto const raw = std::as_bytes(std::span(signal));
+  auto const wav = wave(3, 32, {raw.begin(), raw.end()}, 48000);
+  for (auto rate: {44100u, 48000u, 88200u, 96000u, 192000u}) {
+    AudioSystem offline{audio_output_mode::offline_pcm, {}, false, rate};
+    auto h = offline.create_voice(ByteSource::memory(wav)).value();
+    check(offline.sample_rate(h) == 48000 && offline.output_status().sample_rate == rate);
+    std::vector<float> samples(rate + 4);
+    check(offline.play(h) && offline.render_offline(h, samples) == rate && !offline.is_playing(h));
+    AudioSystem silent{audio_output_mode::silent_virtual_clock, {}, false, rate};
+    check(silent.output_status().sample_rate == rate);
+  }
+  AudioSystem fallback{audio_output_mode::offline_pcm, {}, false, 1};
+  check(fallback.create_voice(ByteSource::memory(wav)).has_value() && fallback.output_status().sample_rate == 48000);
+  for (double speed: {.25, .5, 1., 2., 4.}) {
+    AudioSystem offline{audio_output_mode::offline_pcm, {}, false, 48000, speed};
+    auto h = offline.create_voice(ByteSource::memory(wav)).value();
+    auto const count = static_cast<std::size_t>(48000. / speed);
+    std::vector<float> samples(count + 32);
+    check(offline.play(h) && offline.render_offline(h, samples) == count && !offline.is_playing(h));
+    samples.resize(count);
+    if (speed == 1.) check(samples == signal);
+    unsigned crossings{};
+    float peak_delta{};
+    for (std::size_t i = 1; i < count; ++i) {
+      crossings += samples[i] > 0 && samples[i - 1] <= 0;
+      peak_delta = std::max(peak_delta, std::abs(samples[i] - samples[i - 1]));
+    }
+    double const hz = crossings * speed;
+    std::println("tempo={} frames={} pitch={} Hz max_delta={:.5f}", speed, count, hz, peak_delta);
+    check(std::abs(hz - 440.) <= 5. && peak_delta < .1f);
+    check(offline.play(h).has_value());
+    std::array<float, 317> block{};
+    for (std::size_t i = 0; i < count; i += block.size()) {
+      auto n = std::min(block.size(), count - i);
+      check(offline.render_offline(h, block) == n);
+      check(std::ranges::equal(std::span(block).first(n), std::span(samples).subspan(i, n)));
+    }
+    check(offline.play(h, {.loop_enable = true, .loop_start = .1, .loop_end = .4}) && offline.seek(h, .38));
+    std::vector<float> loop(4800);
+    check(offline.render_offline(h, loop) == loop.size());
+    auto expected = .1 + std::fmod(.28 + .1 * speed, .3);
+    check(std::abs(offline.voice_snapshot(h)->position - expected) < 1e-8);
+    AudioSystem silent{audio_output_mode::silent_virtual_clock, {}, false, 48000, speed};
+    auto v = silent.create_voice(ByteSource::memory(wav)).value();
+    check(silent.play(v) && silent.set_frequency_ratio(v, 1.5f) && silent.advance(.1));
+    check(std::abs(silent.voice_snapshot(v)->position - .15 * speed) < 1e-8);
+  }
+  AudioSystem audio{audio_output_mode::offline_pcm};
+  runtime::SoundCatalog catalog{audio};
+  auto player = catalog.acquire("clock.wav", false, [&]() -> result<ByteSource> { return ByteSource::memory(wav); }).value();
+  check(player->start_voice_playback() && player->set_frequency_ratio(2.f) && player->set_fade_state(-20));
+  std::vector<VoiceActivity> voices;
+  audio.read_activity(voices);
+  VoiceHandle h{.index = 0, .generation = voices.front().generation};
+  for (int i = 0; i < 30; ++i) check(catalog.update(true, 1. / 120).has_value());
+  auto s = audio.voice_snapshot(h).value();
+  check(std::abs(s.position - .5) < 1e-8 && std::abs(s.volume - 95) < 1e-8);
+  std::vector<float> tail(14000);
+  check(audio.render_offline(h, tail) == 12000 && !audio.is_playing(h));
+  check(!audio.set_frequency_ratio(h, std::numeric_limits<float>::infinity()));
+  check(audio.set_frequency_ratio(h, 0) && audio.voice_snapshot(h)->frequency_ratio > 0);
+  check(audio.set_frequency_ratio(h, 2048) && audio.voice_snapshot(h)->frequency_ratio == 1024);
+}
+
 auto shared_se(byte_buffer const& bytes) -> void {
   AudioSystem           audio{audio_output_mode::offline_pcm};
   runtime::SoundCatalog catalog{audio};
@@ -582,6 +650,33 @@ void peak_limiter() {
   std::puts("peak_test,nonfinite,3,0,0,0");
   IXAPO_UnlockForProcess(limiter);
   check(IXAPO_Release(limiter) == 0);
+}
+
+auto device_tempo(byte_buffer const& bytes) -> void {
+  using namespace std::chrono_literals;
+  for (auto rate: {96000u, 1u}) {
+    AudioSystem device{audio_output_mode::auto_xaudio2, {}, true, rate, 4.};
+    for (int i = 0; i < 1000 && !device.output_status().ready; ++i) std::this_thread::sleep_for(2ms);
+    auto initial = device.output_status();
+    check(initial.ready);
+    if (initial.mode != audio_output_mode::auto_xaudio2) {
+      std::println("tempo device unavailable HRESULT={:08X}", static_cast<unsigned>(initial.hresult));
+      continue;
+    }
+    check(initial.sample_rate >= 1000 && initial.limiter_active);
+    std::array<VoiceHandle, 8> voices{};
+    for (auto& voice: voices) voice = device.create_voice(ByteSource::memory(bytes)).value();
+    auto const start = std::chrono::steady_clock::now();
+    for (auto voice: voices) check(device.play(voice, {.loop_enable = true}).has_value());
+    check(playback_progressed(device, voices.front()));
+    auto const elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+    check(device.set_frequency_ratio(voices.back(), 1.25f).has_value());
+    std::this_thread::sleep_for(120ms);
+    auto status = device.output_status();
+    check(status.mode == audio_output_mode::auto_xaudio2 && !status.hresult && status.source_starts == voices.size());
+    std::println("XAudio2 requested={} actual={} Hz tempo=4 voices={} first_progress_ms={} submitted={} frames={}",
+                 rate, status.sample_rate, status.source_starts, elapsed.count(), status.buffers_submitted, status.frames_played);
+  }
 }
 
 auto hardware(byte_buffer const& bytes) -> void {
@@ -997,6 +1092,7 @@ auto main(int argc, char** argv) -> int {
     }
     return 0;
   }
+  tempo_probe();
   granule_regression(tone("onset.ogg"));
   peak_limiter();
   for (auto format: {codec::wav, codec::ogg, codec::mp3})
@@ -1077,6 +1173,17 @@ auto main(int argc, char** argv) -> int {
   std::jthread ogg_playback([&] { hardware(short_ogg); });
   std::jthread wav_playback([&] { hardware(short_wav); });
   std::jthread transport_stress([&] { stress(ogg); });
+  device_tempo(short_wav);
+  for (double speed: {.25, 4.}) {
+    AudioSystem audio{audio_output_mode::offline_pcm, {}, false, 0, speed};
+    for (auto bytes: {&short_ogg, &long_ogg}) {
+      auto h = audio.create_voice(ByteSource::memory(*bytes)).value();
+      std::array<float, 512> original{}, restarted{};
+      check(audio.play(h) && audio.render_offline(h, original).value() > 0);
+      check(std::ranges::any_of(original, [](float x) { return std::abs(x) > .1f; }));
+      check(audio.stop(h) && audio.play(h) && audio.render_offline(h, restarted).value() > 0 && original == restarted);
+    }
+  }
   onsets(short_wav, true);
   shared_se(short_ogg);
   onsets(short_ogg, true);

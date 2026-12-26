@@ -117,6 +117,11 @@ bool SoundPlayerState::set_pan_rate(double value) {
   return bus && std::isfinite(value) && bus->system.set_pan(handle_, value);
 }
 
+bool SoundPlayerState::set_frequency_ratio(float ratio) {
+  auto bus = bus_.lock();
+  return bus && bus->system.set_frequency_ratio(handle_, ratio);
+}
+
 bool SoundPlayerState::set_fade_state(double value) {
   auto bus = bus_.lock();
   return bus && std::isfinite(value) && bus->system.set_fade(handle_, value);
@@ -164,9 +169,9 @@ auto SoundCatalog::acquire(std::string_view path, bool unique, std::function_ref
   return created;
 }
 
-auto SoundCatalog::update(bool advance) -> status {
+auto SoundCatalog::update(bool advance, double dt_sec) -> status {
   ++bus_->frame;
-  auto                result = advance ? bus_->system.advance(1.0 / 60.0) : status{};
+  auto                result = advance ? bus_->system.advance(dt_sec) : status{};
   std::vector<Player> retired;
   std::scoped_lock    lock(bus_->gate);
   bus_->system.read_activity(activity_);
