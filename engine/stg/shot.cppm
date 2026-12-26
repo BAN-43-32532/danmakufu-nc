@@ -38,6 +38,30 @@ struct QuadBatchBuilder {
 [[nodiscard]] auto modulate(Color, double, bool alpha_only) -> Color;
 [[nodiscard]] auto sprite_rotation(math::Vec3 angles, double roll) -> math::Mat4;
 
+struct ShotStyle {
+  struct Ramp {
+    double start{}, end{}, rate{1};
+    int    lerp{};
+
+    double evaluate(int remaining, int mode) const {
+      double t = rate ? remaining / rate : 0;
+      if (mode != 1) return std::min(start + t, end);
+      if (lerp == 3) t = 1 - (1 - t) * (1 - t);
+      if (lerp == 4) t *= t;
+      return std::lerp(start, end, t);
+    }
+  };
+
+  std::unordered_map<std::uint64_t, int> cooldown;
+  Ramp                                   size{.5, 2, 15}, alpha{1, 1, 15};
+  std::optional<bool>                    fixed, rounding;
+  double                                 scale_x{1}, scale_y{1}, velocity{}, extension{}, length{-1};
+  double                                 source_x{1}, source_y{1};
+  unsigned                               tint{};
+  int  mode{}, blend{}, graphic{-1}, expiry_type{-1}, end_graphic{-1}, limit{}, hit_interval{};
+  bool move{}, color_mix{}, scale_mix{}, end{}, cap{};
+};
+
 struct ShotDraw {
   Position                   position;
   double                     direction;
@@ -49,7 +73,14 @@ struct ShotDraw {
   world::LaserColumns const& beams;
   unsigned                   slot;
   world::CurveHistory const* curve;
+  ShotStyle const*           style{};
   bool                       subpixel{};
+  void                       render_end(
+    ShotDataEntry const&,
+    TextureSize,
+    math::Mat4 const&,
+    std::function_ref<QuadBatchBuilder*(int)> batch
+  ) const;
   void
   render(ShotDataEntry const&, TextureSize, math::Mat4 const&, std::function_ref<QuadBatchBuilder*(int)> batch) const;
 };
@@ -276,10 +307,16 @@ struct Collection {
     double   radius;
   };
 
+  struct ItemOptions {
+    int  mask{15};
+    bool intersection{true}, auto_delete{true}, default_motion{true};
+  };
+
+  std::unordered_map<int, ItemOptions> options;
   std::vector<Circle> circles;
   std::set<int>       types;
   bool                all{}, cancel{};
-  [[nodiscard]] auto  attracts(Collector const&, Position, int type) const -> bool;
+  [[nodiscard]] auto                   attracts(Collector const&, Position, int type, int mask = 15) const -> bool;
 
   void work(
     auto&            entries,
@@ -304,7 +341,9 @@ struct Collection {
       Position p{mover->get_position_x(), mover->get_position_y()};
       bool     active = normal();
       auto     dx = c.player.x - p.x, dy = c.player.y - p.y;
-      if (active && std::sqrt(dx * dx + dy * dy) <= c.radius) {
+      auto     config = options.find(entry.id);
+      auto     rule   = config == options.end() ? ItemOptions{} : config->second;
+      if (active && rule.intersection && std::sqrt(dx * dx + dy * dy) <= c.radius) {
         collect(entry.id);
         row = current(entry);
         if (!row) continue;
@@ -314,7 +353,7 @@ struct Collection {
       if (!active || cancel) {
         if (flags.attract) mover->refresh();
         flags.attract = false;
-      } else if (flags.permit && attracts(c, p, items.type[*row])) flags.attract = true;
+      } else if (flags.permit && attracts(c, p, items.type[*row], rule.mask)) flags.attract = true;
     }
     entries.resize(dst);
     circles.clear();

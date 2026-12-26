@@ -235,7 +235,7 @@ class MovePattern {
   void set_max_speed_y(double n) { parameter(Column::limit_y, max_speed_y_) = n; }
 
   void set_at_speed(Position destination, double speed);
-  void set_at_frame(Position destination, double frame);
+  void set_at_frame(Position destination, double frame, int easing = 0);
 
   struct Approach {
     double weight{}, max_speed{};
@@ -256,6 +256,7 @@ class MovePattern {
   bool        resident_{};
   // XY reuses the speed/angle and acceleration/turn pair as X/Y.
   double      speed_{}, ang_direction_{}, acceleration_{}, angular_velocity_{}, max_speed_{}, max_speed_y_{};
+  int         easing_{}, duration_{};
   double      weight_{}, to_x_{}, to_y_{};
   Position    pos_to_{};
   auto        parameter(Column column, double& fallback) -> double&;
@@ -300,6 +301,7 @@ class MotionBody {
 
   auto get_pattern() -> MovePattern* { return pattern_; }
 
+  void cancel_movement() { set_pattern({this, MovePattern::TYPE_ANGLE}); }
   void set_pattern(MovePattern pattern);
   void bind(MotionWorld& store, unsigned id, bool integrate);
   void refresh();

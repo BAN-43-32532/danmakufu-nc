@@ -14,6 +14,8 @@ import dnc.engine.core.utility;
 import dnc.engine.sim.ecs;
 import dnc.engine.core.job;
 import dnc.engine.simd;
+import dnc.engine.script.bind;
+import dnc.engine.script.dialect;
 import dnc.engine.script.vm;
 import dnc.engine.script.client;
 import dnc.engine.core.math;
@@ -77,13 +79,13 @@ enum class StgControlConstant : std::int16_t {
 };
 
 enum class StgControlConstantTail : int {
-  EV_USER_COUNT                 = 100000,
-  EV_USER                       = 1000000,
-  EV_USER_SYSTEM                = 2000000,
-  EV_USER_STAGE                 = 3000000,
-  EV_USER_PLAYER                = 4000000,
-  EV_USER_PACKAGE               = 5000000,
-  TYPE_SCRIPT_ALL               = -1,
+    EV_USER_COUNT       = 100000,
+    EV_USER             = 1000000,
+    EV_USER_SYSTEM      = 2000000,
+    EV_USER_STAGE       = 3000000,
+    EV_USER_PLAYER      = 4000000,
+    EV_USER_PACKAGE     = 5000000,
+    TYPE_SCRIPT_ALL     = -1,
   TYPE_SCRIPT_PLAYER            = 1,
   TYPE_SCRIPT_SINGLE            = 2,
   TYPE_SCRIPT_PLURAL            = 3,
@@ -136,7 +138,7 @@ enum class StgStageConstant : int {
   STATE_HIT                            = 1,
   STATE_DOWN                           = 2,
   STATE_END                            = 3,
-  ITEM_1UP                             = -65536,
+  ITEM_1UP                                                                                                = -65536,
   ITEM_1UP_S                           = -65535,
   ITEM_SPELL                           = -65534,
   ITEM_SPELL_S                         = -65533,
@@ -144,10 +146,10 @@ enum class StgStageConstant : int {
   ITEM_POWER_S                         = -65531,
   ITEM_POINT                           = -65530,
   ITEM_POINT_S                         = -65529,
-  ITEM_USER                            = 0,
+    ITEM_USER = 0,
   ITEM_MOVE_DOWN                       = 2,
   ITEM_MOVE_TOPLAYER                   = 3,
-  OBJ_PLAYER                           = 100,
+    OBJ_PLAYER = 100,
   OBJ_SPELL_MANAGE                     = 101,
   OBJ_SPELL                            = 102,
   OBJ_ENEMY                            = 103,
@@ -185,7 +187,7 @@ enum class StgStageConstant : int {
   INFO_BLEND                           = 135,
   INFO_COLLISION                       = 136,
   INFO_COLLISION_LIST                  = 137,
-  EV_REQUEST_LIFE                      = 1,
+    EV_REQUEST_LIFE = 1,
   EV_REQUEST_TIMER                     = 2,
   EV_REQUEST_IS_SPELL                  = 3,
   EV_REQUEST_IS_LAST_SPELL             = 4,
@@ -206,6 +208,23 @@ enum class StgStageConstant : int {
   TARGET_ENEMY                         = 22,
   TARGET_PLAYER                        = 23,
   NO_CHANGE                            = -16777216,
+  DELAY_LERP [[= script::ScriptConst{"DELAY_LERP", std::to_underlying(script::Dialect::ph3sx)}]]           = 1,
+  EV_CANCEL_ITEM [[= script::ScriptConst{"EV_CANCEL_ITEM", std::to_underlying(script::Dialect::ph3sx)}]]   = 1102,
+  EV_COLLECT_ITEM [[= script::ScriptConst{"EV_COLLECT_ITEM", std::to_underlying(script::Dialect::ph3sx)}]] = 1101,
+  EV_REQUEST_REQUIRE_ALL_DOWN[
+    [= script::ScriptConst{"EV_REQUEST_REQUIRE_ALL_DOWN", std::to_underlying(script::Dialect::ph3sx)}]] = 6,
+  INFO_ITEM_TYPE [[= script::ScriptConst{"INFO_ITEM_TYPE", std::to_underlying(script::Dialect::ph3sx)}]] = 35,
+  INFO_PATH [[= script::ScriptConst{"INFO_PATH", std::to_underlying(script::Dialect::ph3sx)}]]           = 37,
+  ITEM_AUTOCOLLECT_ALL [[= script::ScriptConst{"ITEM_AUTOCOLLECT_ALL", std::to_underlying(script::Dialect::ph3sx)}]] =
+    15,
+  OWNER_ENEMY [[= script::ScriptConst{"OWNER_ENEMY", std::to_underlying(script::Dialect::ph3sx)}]]              = 1,
+  ANGLE_ABSOLUTE [[= script::ScriptConst{"ANGLE_ABSOLUTE", std::to_underlying(script::Dialect::zlabel)}]]       = 4,
+  ANGLE_CENTER [[= script::ScriptConst{"ANGLE_CENTER", std::to_underlying(script::Dialect::zlabel)}]]           = 2,
+  ANGLE_FIXED [[= script::ScriptConst{"ANGLE_FIXED", std::to_underlying(script::Dialect::zlabel)}]]             = 0,
+  ANGLE_RELATIVE [[= script::ScriptConst{"ANGLE_RELATIVE", std::to_underlying(script::Dialect::zlabel)}]]       = 5,
+  ANGLE_ROTATE [[= script::ScriptConst{"ANGLE_ROTATE", std::to_underlying(script::Dialect::zlabel)}]]           = 1,
+  ORDER_ANGLE_SCALE [[= script::ScriptConst{"ORDER_ANGLE_SCALE", std::to_underlying(script::Dialect::zlabel)}]] = 0,
+  ORDER_SCALE_ANGLE [[= script::ScriptConst{"ORDER_SCALE_ANGLE", std::to_underlying(script::Dialect::zlabel)}]] = 1,
 };
 
 enum class StgStageSystemConstant : std::uint8_t {
@@ -213,9 +232,9 @@ enum class StgStageSystemConstant : std::uint8_t {
 };
 
 enum class StgStageItemConstant : std::uint16_t {
-  EV_GET_ITEM            = 1100,
-  EV_DELETE_SHOT_TO_ITEM = 19,
-  EV_GRAZE               = 1001,
+    EV_GET_ITEM = 1100,
+  EV_DELETE_SHOT_TO_ITEM   = 19,
+  EV_GRAZE         = 1001,
 };
 
 enum class StgStageShotConstant : std::uint8_t {
@@ -225,10 +244,10 @@ enum class StgStageShotConstant : std::uint8_t {
 };
 
 enum class StgStagePlayerConstant : std::uint16_t {
-  EV_REQUEST_SPELL = 1000,
+    EV_REQUEST_SPELL = 1000,
   EV_GRAZE         = 1001,
   EV_HIT           = 1002,
-  EV_GET_ITEM      = 1100,
+    EV_GET_ITEM = 1100,
 };
 
 template<class Base, class Stage, class World>
@@ -748,6 +767,10 @@ class ScriptManager: public runtime::ScriptManagerCore<ManagedScript, ScriptMana
   std::shared_ptr<ManagedScript> make_script(int type) { return make ? (*make)(type) : nullptr; }
 };
 
+// ph3sx inserted REQUIRE_ALL_DOWN and END_BOSS_SPELL in the stage event sequence.
+constexpr int extended_event(int id) { return id + (id >= 6) + (id >= 10); }
+
+int       stage_event(int classic_id);
 Services& context();
 
 struct SessionScope {
@@ -786,6 +809,8 @@ class MotionState: public engine::stg::MotionBody {
   StgStageController* stage_{};
 
  public:
+  bool   process_movement{true};
+  double rotation{}, rotation_rate{};
   explicit MotionState(StgStageController* stage): stage_(stage) {}
 
   void stage_move(bool selected = false);
@@ -1170,8 +1195,16 @@ class StgStageScriptManager: public StgControlScriptManager {
   std::int64_t                                 id_shot_script_{};
 };
 
+struct ShotPattern;
 class StgStageScriptObjectManager: public DxScriptObjectManager {
  public:
+  struct PatternOwner {
+    std::weak_ptr<dx::Object>    owner;
+    std::shared_ptr<ShotPattern> pattern;
+  };
+
+  std::unordered_map<int, PatternOwner> patterns;
+  std::unordered_set<int>               fixed_laser;
   StgStageScriptObjectManager(StgStageController* stage_controller);
   ~StgStageScriptObjectManager();
   StgStageScriptObjectManager(StgStageScriptObjectManager const&)            = delete;
@@ -1330,6 +1363,7 @@ class StgStageScript: public StgControlScript {
  protected:
   int& delay_blend();
 
+  auto pattern_shot(int id) -> ShotPattern*;
   auto stage_objects() -> StgStageScriptObjectManager& {
     return static_cast<StgStageScriptObjectManager&>(object_table());
   }
@@ -1502,6 +1536,502 @@ class StgStageScript: public StgControlScript {
   auto Func_SetForbidPlayerShot(bool b_forbid) -> void;
 
   auto Func_SetForbidPlayerSpell(bool b_forbid) -> void;
+
+  [[= script::ScriptFn{
+    "GetPlayerPosition",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::zlabel)
+  }]] auto api_GetPlayerPosition_0() -> std::vector<double>;
+
+  [[= script::ScriptFn{
+    "GetPlayerAutoItemCollectLine",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_GetPlayerAutoItemCollectLine_0() -> double;
+
+  [[= script::ScriptFn{
+    "SetPlayerItemScope",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_SetPlayerItemScope_1(double radius) -> void;
+
+  [[= script::ScriptFn{"KillPlayer", false, NumericBinding::none, std::to_underlying(script::Dialect::ph3sx)}]] auto
+    api_KillPlayer_0() -> void;
+
+  [[= script::ScriptFn{"GetAllItemID", false, NumericBinding::none, std::to_underlying(script::Dialect::ph3sx)}]] auto
+    api_GetAllItemID_0() -> std::vector<ScriptValue>;
+
+  [[= script::ScriptFn{
+    "SetItemAutoDeleteClip",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_SetItemAutoDeleteClip_4(double l, double t, double r, double b) -> void;
+
+  [[= script::ScriptFn{
+    "ObjItem_IsMoveToPlayer",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjItem_IsMoveToPlayer_1(int id) -> bool;
+
+  [[= script::ScriptFn{
+    "ObjItem_SetMoveToPlayer",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjItem_SetMoveToPlayer_2(int id, bool enable) -> void;
+
+  [[= script::ScriptFn{
+    "ObjItem_SetAutoCollectEnableFlags",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjItem_SetAutoCollectEnableFlags_2(int id, int flags) -> void;
+
+  [[= script::ScriptFn{
+    "ObjItem_SetIntersectionEnable",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjItem_SetIntersectionEnable_2(int id, bool enable) -> void;
+
+  [[= script::ScriptFn{
+    "ObjMove_GetPosition",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::zlabel)
+  }]] auto api_ObjMove_GetPosition_1(int id) -> std::vector<double>;
+
+  [[= script::ScriptFn{
+    "ObjMove_CancelMovement",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjMove_CancelMovement_1(int id) -> void;
+
+  [[= script::ScriptFn{
+    "ObjStLaser_GetPermitExpand",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjStLaser_GetPermitExpand_1(int id) -> bool;
+
+  [[= script::ScriptFn{
+    "ObjStLaser_SetPermitExpand",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjStLaser_SetPermitExpand_2(int id, bool enable) -> void;
+
+  [[= script::ScriptFn{
+    "ObjItem_SetAutoDelete",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjItem_SetAutoDelete_2(int id, bool enable) -> void;
+
+  [[= script::ScriptFn{
+    "ObjShot_GetIntersectionEnable",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjShot_GetIntersectionEnable_1(int id) -> bool;
+
+  [[= script::ScriptFn{
+    "ObjShot_SetGrazeFrame",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjShot_SetGrazeFrame_2(int id, int frame) -> void;
+
+  [[= script::ScriptFn{
+    "ObjMove_SetSpeedXY",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjMove_SetSpeedXY_3(int id, double x, double y) -> void;
+
+  [[= script::ScriptFn{
+    "ObjMove_SetSpeedX",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjMove_SetSpeedX_2(int id, double x) -> void;
+
+  [[= script::ScriptFn{
+    "ObjMove_SetSpeedY",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjMove_SetSpeedY_2(int id, double y) -> void;
+
+  [[= script::ScriptFn{
+    "ObjMove_GetSpeedX",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjMove_GetSpeedX_1(int id) -> double;
+
+  [[= script::ScriptFn{
+    "ObjMove_GetSpeedY",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjMove_GetSpeedY_1(int id) -> double;
+
+  [[= script::ScriptFn{
+    "SetPlayerRebirthPosition",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_SetPlayerRebirthPosition_2(double x, double y) -> void;
+
+  [[= script::ScriptFn{
+    "SetPlayerShootdownEventEnable",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_SetPlayerShootdownEventEnable_1(bool enable) -> void;
+
+  [[= script::ScriptFn{
+    "SetPlayerIntersectionEraseShot",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_SetPlayerIntersectionEraseShot_1(bool enable) -> void;
+
+  [[= script::ScriptFn{"GetAllShotID", false, NumericBinding::none, std::to_underlying(script::Dialect::ph3sx)}]] auto
+    api_GetAllShotID_1(int target) -> std::vector<ScriptValue>;
+
+  [[= script::ScriptFn{
+    "ObjEnemy_SetAutoDelete",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjEnemy_SetAutoDelete_2(int id, bool enable) -> void;
+
+  [[= script::ScriptFn{
+    "ObjEnemy_SetEnableIntersectionPositionFetching",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjEnemy_SetEnableIntersectionPositionFetching_2(int id, bool enable) -> void;
+
+  [[= script::ScriptFn{
+    "ObjEnemyBossScene_SetUnloadCache",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjEnemyBossScene_SetUnloadCache_2(int id, bool enable) -> void;
+
+  [[= script::ScriptFn{
+    "ObjItem_SetDefaultCollectMovement",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjItem_SetDefaultCollectMovement_2(int id, bool enable) -> void;
+
+  [[= script::ScriptFn{
+    "ObjMove_SetProcessMovement",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjMove_SetProcessMovement_2(int id, bool enable) -> void;
+
+  [[= script::ScriptFn{"CreateShotC1", false, NumericBinding::none, std::to_underlying(script::Dialect::ph3sx)}]] auto
+    api_CreateShotC1_7(double x, double y, double sx, double sy, double angle, int image, int delay) -> int;
+
+  [[= script::ScriptFn{"CreateShotC2", false, NumericBinding::none, std::to_underlying(script::Dialect::ph3sx)}]] auto
+    api_CreateShotC2_12(
+      double x,
+      double y,
+      double sx,
+      double sy,
+      double ax,
+      double ay,
+      double mx,
+      double my,
+      double angle,
+      double velocity,
+      int    image,
+      int    delay
+    ) -> int;
+
+  [[= script::ScriptFn{
+    "ObjShot_SetIntersectionScaleXY",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjShot_SetIntersectionScaleXY_2(int id, double scale) -> void;
+
+  [[= script::ScriptFn{
+    "ObjShot_SetSpinAngularVelocity",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjShot_SetSpinAngularVelocity_2(int id, double spin) -> void;
+
+  [[= script::ScriptFn{
+    "ObjStLaser_SetEndPosition",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::zlabel)
+  }]] auto api_ObjStLaser_SetEndPosition_3(int id, double x, double y) -> void;
+
+  [[= script::ScriptFn{
+    "ObjStLaser_GetEndPosition",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::zlabel)
+  }]] auto api_ObjStLaser_GetEndPosition_1(int id) -> std::vector<double>;
+
+  [[= script::ScriptFn{
+    "ObjShot_SetIntersectionScaleXY",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjShot_SetIntersectionScaleXY_3(int id, double x, double y) -> void;
+
+  [[= script::ScriptFn{
+    "ObjShot_SetFixedAngle",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjShot_SetFixedAngle_2(int id, bool enable) -> void;
+
+  [[= script::ScriptFn{
+    "ObjShot_SetPositionRounding",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjShot_SetPositionRounding_2(int id, bool enable) -> void;
+
+  [[= script::ScriptFn{
+    "ObjShot_SetFrameDeleteType",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjShot_SetFrameDeleteType_2(int id, int type) -> void;
+
+  [[= script::ScriptFn{
+    "ObjShot_SetEnemyIntersectionInvalidFrame",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjShot_SetEnemyIntersectionInvalidFrame_2(int id, int frame) -> void;
+
+  [[= script::ScriptFn{
+    "ObjShot_SetDelayAlphaParameter",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjShot_SetDelayAlphaParameter_4(int id, double x, double y, double z) -> void;
+
+  [[= script::ScriptFn{
+    "ObjShot_SetDelayAngularVelocity",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjShot_SetDelayAngularVelocity_2(int id, double velocity) -> void;
+
+  [[= script::ScriptFn{
+    "ObjShot_SetDelayBlendType",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjShot_SetDelayBlendType_2(int id, int blend) -> void;
+
+  [[= script::ScriptFn{
+    "ObjShot_SetDelayColor",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjShot_SetDelayColor_2(int id, std::int64_t color) -> void;
+
+  [[= script::ScriptFn{
+    "ObjShot_SetDelayColoringEnable",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjShot_SetDelayColoringEnable_2(int id, bool enable) -> void;
+
+  [[= script::ScriptFn{
+    "ObjShot_SetDelayGraphic",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjShot_SetDelayGraphic_2(int id, int image) -> void;
+
+  [[= script::ScriptFn{
+    "ObjShot_SetDelayMode",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjShot_SetDelayMode_4(int id, int mode, int scale, int alpha) -> void;
+
+  [[= script::ScriptFn{
+    "ObjShot_SetDelayMotionEnable",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjShot_SetDelayMotionEnable_2(int id, bool enable) -> void;
+
+  [[= script::ScriptFn{
+    "ObjShot_SetDelayScaleParameter",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjShot_SetDelayScaleParameter_4(int id, double x, double y, double z) -> void;
+
+  [[= script::ScriptFn{
+    "ObjShot_SetDelayScalingEnable",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjShot_SetDelayScalingEnable_2(int id, bool enable) -> void;
+
+  [[= script::ScriptFn{
+    "ObjLaser_SetExtendRate",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::zlabel)
+  }]] auto api_ObjLaser_SetExtendRate_2(int id, double rate) -> void;
+
+  [[= script::ScriptFn{
+    "ObjLaser_SetMaxLength",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::zlabel)
+  }]] auto api_ObjLaser_SetMaxLength_2(int id, int limit) -> void;
+
+  [[= script::ScriptFn{
+    "ObjStLaser_SetEnd",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjStLaser_SetEnd_2(int id, bool enable) -> void;
+
+  [[= script::ScriptFn{
+    "ObjStLaser_SetEndGraphic",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjStLaser_SetEndGraphic_2(int id, int image) -> void;
+
+  [[= script::ScriptFn{
+    "ObjStLaser_SetDelayScale",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjStLaser_SetDelayScale_3(int id, double x, double y) -> void;
+
+  [[= script::ScriptFn{
+    "ObjPatternShot_Create",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjPatternShot_Create_0() -> int;
+
+  [[= script::ScriptFn{
+    "ObjPatternShot_FireReturn",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjPatternShot_FireReturn_1(int id) -> std::vector<ScriptValue>;
+
+  [[= script::ScriptFn{
+    "ObjPatternShot_SetAngle",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjPatternShot_SetAngle_3(int id, double angle, double spread) -> void;
+
+  [[= script::ScriptFn{
+    "ObjPatternShot_SetGraphic",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjPatternShot_SetGraphic_2(int id, int image) -> void;
+
+  [[= script::ScriptFn{
+    "ObjPatternShot_SetInitialBlendMode",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjPatternShot_SetInitialBlendMode_2(int id, int blend) -> void;
+
+  [[= script::ScriptFn{
+    "ObjPatternShot_SetParentObject",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjPatternShot_SetParentObject_2(int id, int parent) -> void;
+
+  [[= script::ScriptFn{
+    "ObjPatternShot_SetPatternType",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjPatternShot_SetPatternType_2(int id, int kind) -> void;
+
+  [[= script::ScriptFn{
+    "ObjPatternShot_SetShootRadius",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjPatternShot_SetShootRadius_2(int id, double radius) -> void;
+
+  [[= script::ScriptFn{
+    "ObjPatternShot_SetShotCount",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjPatternShot_SetShotCount_3(int id, int way, int stack) -> void;
+
+  [[= script::ScriptFn{
+    "ObjPatternShot_SetShotType",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjPatternShot_SetShotType_2(int id, int type) -> void;
+
+  [[= script::ScriptFn{
+    "ObjPatternShot_SetSpeed",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjPatternShot_SetSpeed_3(int id, double speed, double last) -> void;
+
+  [[= script::ScriptFn{
+    "ObjCrLaser_SetTipCapping",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjCrLaser_SetTipCapping_2(int id, bool enable) -> void;
+
+  [[= script::ScriptFn{"CreateShotA2", false, NumericBinding::none, std::to_underlying(script::Dialect::ph3sx)}]] auto
+    api_CreateShotA2_9(
+      double x,
+      double y,
+      double speed,
+      double angle,
+      double accel,
+      double limit,
+      double turn,
+      int    image,
+      int    delay
+    ) -> int;
+
+  [[= script::ScriptFn{
+    "ObjMove_SetDestAtFrame",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjMove_SetDestAtFrame_5(int id, double x, double y, int frames, int mode) -> void;
 
   auto Func_GetPlayerX() -> double;
 
@@ -2933,6 +3463,8 @@ class StgEnemyManager {
 
 class StgEnemyObject: public DxScriptPrimitiveObject2D, public StgMoveObject, public StgIntersectionObject {
  public:
+  bool                    auto_delete{}, fetch_position{};
+  std::optional<Position> last_intersection;
   explicit StgEnemyObject(StgStageController* stage_controller);
   ~StgEnemyObject();
   StgEnemyObject(StgEnemyObject const&)            = delete;
@@ -2996,6 +3528,7 @@ class StgEnemyBossObject: public StgEnemyObject {
 
 class StgEnemyBossSceneData: public engine::stg::BossStepData {
  public:
+  bool require_all_down{true};
   StgEnemyBossSceneData() = default;
 
   std::string get_path() { return path; }
@@ -3061,6 +3594,7 @@ class StgEnemyBossSceneData: public engine::stg::BossStepData {
 
 class StgEnemyBossSceneObject: public DxScriptObjectBase {
  public:
+  bool unload_cache{};
   StgEnemyBossSceneObject(StgStageController* stage_controller);
   void simulate();
   void activate_now();
@@ -3124,7 +3658,13 @@ class StgStageScriptObjectManager;
 struct ShotView;
 struct ShotContact;
 
+struct ShotPattern {
+  int    parent{-1}, image{-1}, kind{}, shot{}, blend{}, way{1}, stack{1};
+  double angle{}, spread{}, speed{}, last{}, radius{};
+};
+
 struct ShotExtras {
+  engine::ecs::SparseSet<ShotStyle>                   styles;
   engine::ecs::SparseSet<engine::world::CurveHistory> curves;
   using Schedule = engine::world::ShotReservations;
   engine::ecs::SparseSet<Schedule>                     pending;
@@ -3242,6 +3782,7 @@ class StgShotManager {
   };
 
   void             delete_in_circle(AreaRequest request);
+  auto             shot_ids(int owner) -> std::vector<value>;
   std::vector<int> get_shot_id_in_circle(int owner_filter, int cx, int cy, int radius);
   int              get_shot_count(int owner_filter);
 
@@ -3526,6 +4067,18 @@ class StgItemManager {
 
   void set_image_ref(ImageSelection selection);
 
+  std::optional<std::array<double, 4>> clip;
+  std::vector<value>                   active_ids();
+  void                                 notify_move(int id, bool enable, int reason);
+
+  auto& options(int id) { return collection_.options[id]; }
+
+  bool default_motion(int id) const {
+    auto it = collection_.options.find(id);
+    return it == collection_.options.end() || it->second.default_motion;
+  }
+
+  void reset_item(int id) { collection_.options.erase(id); }
   int get_item_count() { return static_cast<int>(list_obj_.size()); }
 
   SpriteList2D* get_item_renderer() { return list_sprite_item_.get(); }
@@ -3732,6 +4285,9 @@ class StgPlayerObject: public DxScriptPrimitiveObject2D, public StgMoveObject, p
 
   double get_item_intersection_radius() { return core_.item_radius; }
 
+  std::optional<Position> rebirth_position;
+  bool                    notify_shootdown{true}, erase_on_contact{true};
+  void                    kill();
   void set_item_intersection_radius(double r) { core_.item_radius = r; }
 
   double get_life() { return info_player_->get_life(); }

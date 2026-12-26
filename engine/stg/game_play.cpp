@@ -218,7 +218,7 @@ void StgStageController::stage_setup_replay_target_common_data_area(std::int64_t
   auto base = script_manager_->get_script(id_script);
   if (base == nullptr) return;
   auto* script = static_cast<StgStageScript*>(base.get());
-  value res    = script->request_event(StgStageScript::EV_REQUEST_REPLAY_TARGET_COMMON_AREA);
+  value res    = script->request_event(stage_event(StgStageScript::EV_REQUEST_REPLAY_TARGET_COMMON_AREA));
   auto  areas  = engine::stg::requested_areas(res);
   if (areas.empty()) return;
   auto record = info_stage_->get_replay_data();

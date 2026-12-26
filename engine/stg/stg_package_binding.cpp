@@ -272,8 +272,10 @@ auto StgPackageScript::Func_PauseStageScene(bool b_pause) -> void {
   if (!stage_script_manager) return;
   std::shared_ptr<StgStageInformation> info_stage = stage_controller->get_stage_information();
   if (info_stage == nullptr) return;
-  if (b_pause && !info_stage->is_pause()) stage_script_manager->request_event_all(StgStageScript::EV_PAUSE_ENTER);
-  else if (!b_pause && info_stage->is_pause()) stage_script_manager->request_event_all(StgStageScript::EV_PAUSE_LEAVE);
+  if (b_pause && !info_stage->is_pause())
+    stage_script_manager->request_event_all(stage_event(StgStageScript::EV_PAUSE_ENTER));
+  else if (!b_pause && info_stage->is_pause())
+    stage_script_manager->request_event_all(stage_event(StgStageScript::EV_PAUSE_LEAVE));
 
   info_stage->set_pause(b_pause);
 }

@@ -123,6 +123,25 @@ auto MovePattern::get_direction_angle() const -> double {
 }
 
 void MovePattern::move_line() {
+  if (type_line_ == LineKind::frame && easing_ != 0 && duration_ > 0) {
+    double t = 1. - double(--frame_stop_) / duration_;
+    switch (easing_) {
+    case 1 : t = t * t * (3. - 2. * t); break;
+    case 2 : t = t * t * t * (10. + t * (6. * t - 15.)); break;
+    case 3 : t *= t; break;
+    case 4 : t = t * (2. - t); break;
+    default: break;
+    }
+    auto x = std::lerp(pos_to_.x, to_x_, t), y = std::lerp(pos_to_.y, to_y_, t);
+    speed_ = std::hypot(x - target_->get_position_x(), y - target_->get_position_y());
+    target_->set_position_x(x);
+    target_->set_position_y(y);
+    if (frame_stop_ <= 0) {
+      type_line_ = LineKind::none;
+      speed_     = 0;
+    }
+    return;
+  }
   if (type_line_ == LineKind::speed || type_line_ == LineKind::frame) {
     double ang        = radians(ang_direction_);
     auto const [s, c] = engine::simd::sincos(ang);
@@ -184,7 +203,7 @@ void MovePattern::set_at_speed(Position destination, double speed) {
   frame_stop_    = static_cast<int>(frames);
 }
 
-void MovePattern::set_at_frame(Position destination, double frame) {
+void MovePattern::set_at_frame(Position destination, double frame, int easing) {
   auto const [tx, ty] = destination;
   if (!target_ || !std::isfinite(tx) || !std::isfinite(ty)) {
     type_line_ = LineKind::none;
@@ -205,6 +224,9 @@ void MovePattern::set_at_frame(Position destination, double frame) {
   }
   ang_direction_ = degrees(::engine::math::atan2(ty - ny, tx - nx));
   frame_stop_    = static_cast<int>(frame);
+  easing_        = easing;
+  duration_      = frame_stop_;
+  if (easing_ != 0) pos_to_ = {nx, ny};
 }
 
 void MovePattern::set_at_wait(Position destination, Approach approach) {

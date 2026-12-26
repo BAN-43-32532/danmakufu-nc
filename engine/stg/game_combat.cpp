@@ -87,6 +87,22 @@ void deliver(Target const& target_a, Target const& target_b) {
     && target_b->get_target_type() == StgIntersectionTarget::TYPE_ENEMY
     && world->matches_generation(id, target_a->generation)
     && world->is_shot_slot(id)
+  ) {
+    if (auto* style = world->shot_extras().styles.find(id); style && style->hit_interval > 0) {
+      auto key = identity(target_b);
+      if (!style->cooldown.try_emplace(key, style->hit_interval).second) return;
+    }
+    if (auto enemy = target_b->get_object())
+      if (auto* obj = enemy->as_enemy(); obj && obj->fetch_position)
+        if (auto* movement = world->movement_at(id))
+          obj->last_intersection = Position{movement->get_position_x(), movement->get_position_y()};
+  }
+  if (
+    world
+    && target_a->get_target_type() == StgIntersectionTarget::TYPE_PLAYER_SHOT
+    && target_b->get_target_type() == StgIntersectionTarget::TYPE_ENEMY
+    && world->matches_generation(id, target_a->generation)
+    && world->is_shot_slot(id)
     && !world->shot_extras().contacts.find(id)
   ) {
     auto enemy = target_b->get_object();
@@ -359,6 +375,11 @@ void StgEnemyObject::simulate() {
   clear_intersected();
   core_.intersected_player_shot_count = 0;
   stage_move();
+  if (auto_delete && stage_controller_) {
+    auto r = stage_controller_->get_shot_manager()->get_shot_auto_delete_clip_rect();
+    if (pos_x_ < r.left || pos_x_ > r.right || pos_y_ < r.top || pos_y_ > r.bottom)
+      stage_controller_->get_main_object_manager()->delete_object(id_object_);
+  }
 }
 
 void StgEnemyObject::stage_move() {
@@ -429,7 +450,9 @@ bool StgEnemyBossSceneObject::stage_next_step() {
   auto* scripts = stage_controller_->get_script_manager_p();
   using Event   = engine::stg::BossEvent;
   return scene_.next([&](Event e) {
-    scripts->request_event_all(e == Event::end ? StgStageScript::EV_END_BOSS_STEP : StgStageScript::EV_START_BOSS_STEP);
+    scripts->request_event_all(
+      e == Event::end ? stage_event(StgStageScript::EV_END_BOSS_STEP) : stage_event(StgStageScript::EV_START_BOSS_STEP)
+    );
   }, [&](auto const& old, auto i, auto life) {
     auto obj = scene_.active->get_enemy_object_list()[i];
     obj->set_life(life);
@@ -448,17 +471,27 @@ void StgEnemyBossSceneObject::simulate() {
   scene_.work(
     {[&](Event e) {
     stage_controller_->get_script_manager_p()->request_event_all(
-      e == Event::timeout ? StgStageScript::EV_TIMEOUT : StgStageScript::EV_GAIN_SPELL
+      e == Event::timeout ? stage_event(StgStageScript::EV_TIMEOUT) : stage_event(StgStageScript::EV_GAIN_SPELL)
     );
   },
      [&] {
     for (auto& obj: enemies()) obj->set_life(0);
   },
-     [&] { return std::ranges::any_of(enemies(), [](auto& obj) { return obj->get_life() > 0; }); },
+     [&] {
+    auto alive = [](auto& obj) { return obj->get_life() > 0; };
+    return scene_.active->require_all_down ? std::ranges::any_of(enemies(), alive)
+                                           : std::ranges::all_of(enemies(), alive);
+  },
      [&] { return std::ranges::any_of(enemies(), [](auto& obj) { return !obj->is_deleted(); }); }},
     [&] { return stage_next_step(); },
     [&] {
     auto* manager = stage_controller_->get_enemy_manager();
+    if (unload_cache && stage_controller_->get_script_manager_p()) {
+      for (auto const& group: scene_.steps)
+        for (auto const& step: group)
+          if (auto script = stage_controller_->get_script_manager_p()->get_script(step->get_script_id()))
+            script->unload_cache(step->get_path());
+    }
     stage_controller_->get_main_object_manager()->delete_object(id_object_);
     manager->set_boss_scene_object(nullptr);
   }
@@ -479,10 +512,18 @@ void StgEnemyBossSceneObject::activate_now() {
       if (stage_controller_->get_system_information()->is_error()) continue;
       std::vector<double> list_life;
       value               v_life = script->request_event(StgStageScript::EV_REQUEST_LIFE);
-      if (script->is_real_value(v_life)) {
+      bool                extended = context().client.dialect && context().client.dialect->semantics.typed_int64;
+      if (extended) {
+        auto all = script->request_event(std::to_underlying(StgStageConstant::EV_REQUEST_REQUIRE_ALL_DOWN));
+        if (all.has_data()) data->require_all_down = all.as_boolean();
+      }
+      if (script->is_real_value(v_life) || (extended && v_life.is_integer())) {
         double life = v_life.as_real();
         list_life.push_back(life);
-      } else if (script->is_real_array_value(v_life)) {
+      } else if (
+        script->is_real_array_value(v_life)
+        || (extended && v_life.owns_array() && v_life.length_as_array() && v_life.index_as_array(0).is_integer())
+      ) {
         if (!std::in_range<int>(v_life.length_as_array())) return;
         int count = static_cast<int>(v_life.length_as_array());
         for (int i_life = 0; i_life < count; i_life++) {
@@ -496,14 +537,15 @@ void StgEnemyBossSceneObject::activate_now() {
         );
       data->set_life_list(list_life);
       value v_timer = script->request_event(StgStageScript::EV_REQUEST_TIMER);
-      if (script->is_real_value(v_timer)) {
+      if (script->is_real_value(v_timer) || (extended && v_timer.is_integer())) {
         data->set_original_spell_timer(number<int>(v_timer.as_real() * STANDARD_FPS));
       }
       value v_spell = script->request_event(StgStageScript::EV_REQUEST_IS_SPELL);
       if (script->is_boolean_value(v_spell)) { data->set_spell_card(v_spell.as_boolean()); }
       {
-        value v_score = script->request_event(StgStageScript::EV_REQUEST_SPELL_SCORE);
-        if (script->is_real_value(v_score)) data->set_spell_score(number<std::int64_t>(v_score.as_real()));
+        value v_score = script->request_event(stage_event(StgStageScript::EV_REQUEST_SPELL_SCORE));
+        if (extended && v_score.is_integer()) data->set_spell_score(v_score.as_int());
+        else if (script->is_real_value(v_score)) data->set_spell_score(number<std::int64_t>(v_score.as_real()));
         value v_last = script->request_event(StgStageScript::EV_REQUEST_IS_LAST_SPELL);
         if (script->is_boolean_value(v_last)) data->set_last_spell(v_last.as_boolean());
         value v_durable = script->request_event(StgStageScript::EV_REQUEST_IS_DURABLE_SPELL);
@@ -560,9 +602,24 @@ void StgPlayerObject::stage_initialize_rebirth() {
   RECT rc_stg_frame = stage_controller_->get_stage_information()->get_stg_frame_rect();
   int  stg_width    = rc_stg_frame.right - rc_stg_frame.left;
 
+  if (rebirth_position) {
+    set_x_value(rebirth_position->x);
+    set_y_value(rebirth_position->y);
+    return;
+  }
   auto const center = stg_width / 2;
   set_x_value(center);
   set_y_value(rc_stg_frame.bottom - 48);
+}
+
+void StgPlayerObject::kill() {
+  if (core_.state != PlayerState::normal || core_.invincibility_frame > 0 || !info_player_) return;
+  core_.state     = PlayerState::hit;
+  core_.countdown = info_player_->get_rebirth_frame();
+  if (script_) {
+    auto args = std::array{value::integer(DxScript::ID_INVALID)};
+    script_->request_event(StgStagePlayerScript::EV_HIT, args);
+  }
 }
 
 void StgPlayerObject::simulate() {
@@ -586,9 +643,11 @@ void StgPlayerObject::simulate() {
     boss->add_player_shoot_down_count();
     auto active = boss->get_active_data();
     return active && active->is_final_spell();
-  }, [&] { scripts->request_event_all(StgStagePlayerScript::EV_PLAYER_SHOOTDOWN); }, [&](bool visible) {
-    b_visible_ = visible;
-  }, [&] { stage_initialize_rebirth(); }, [&] { scripts->request_event_all(StgStageScript::EV_PLAYER_REBIRTH); }});
+  }, [&] {
+    if (notify_shootdown) scripts->request_event_all(stage_event(StgStagePlayerScript::EV_PLAYER_SHOOTDOWN));
+  }, [&](bool visible) { b_visible_ = visible; }, [&] { stage_initialize_rebirth(); }, [&] {
+    scripts->request_event_all(stage_event(StgStageScript::EV_PLAYER_REBIRTH));
+  }});
   list_grazed_shot_.clear();
 }
 
@@ -646,7 +705,7 @@ void StgPlayerObject::call_spell() {
   std::shared_ptr<StgEnemyBossSceneObject> obj_boss_scene = enemy_manager->get_boss_scene_object();
   if (obj_boss_scene != nullptr) { obj_boss_scene->add_player_spell_count(); }
   StgStageScriptManager* script_manager = stage_controller_->get_script_manager_p();
-  script_manager->request_event_all(StgStageScript::EV_PLAYER_SPELL);
+  script_manager->request_event_all(stage_event(StgStageScript::EV_PLAYER_SPELL));
 }
 
 void StgPlayerObject::handle_intersection(
@@ -660,7 +719,24 @@ void StgPlayerObject::handle_intersection(
     static_cast<collision::TargetType>(other_target->get_target_type()),
     own->is_graze_hit(),
     [&]() -> std::optional<int> {
-    if (auto* shot = other ? other->as_shot_contact() : nullptr) return shot->get_object_id();
+    if (auto* shot = other ? other->as_shot_contact() : nullptr) {
+      auto id = shot->get_object_id();
+      if (
+        erase_on_contact
+        && stage_controller_
+        && shot->live()
+        && context().client.dialect
+        && context().client.dialect->semantics.typed_int64
+      ) {
+        auto world = stage_controller_->get_main_object_manager();
+        if (world && world->is_shot_slot(id)) {
+          ShotView view(*world, id);
+          if (view.form() == ShotView::Beam::normal && view.get_life() != engine::stg::spell_resist)
+            view.delete_immediate();
+        }
+      }
+      return id;
+    }
     return {};
   },
     [&]() -> std::optional<int> {

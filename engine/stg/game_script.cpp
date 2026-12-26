@@ -9,6 +9,11 @@ SessionScope::SessionScope(Services& service): previous(std::exchange(bound, &se
 
 SessionScope::~SessionScope() { bound = previous; }
 
+int stage_event(int classic_id) {
+  auto const& profile = context().client.dialect;
+  return profile && profile->semantics.typed_int64 ? extended_event(classic_id) : classic_id;
+}
+
 Services& context() {
   if (bound) return *bound;
   // Offline metadata/registry construction has no window, worker pool or device.
@@ -157,6 +162,7 @@ std::shared_ptr<ManagedScript> StgStageScriptManager::get_shot_script() {
 }
 
 void MotionState::stage_move(bool selected) {
+  if (!process_movement) return;
   using Context = engine::stg::MotionContext;
   auto resolve  = [this](int id) -> Context::Point {
     auto* obj = stage_->get_main_object_manager()->movement_at(id);
@@ -170,11 +176,19 @@ void MotionState::stage_move(bool selected) {
   };
   auto attract = [this](unsigned id) {
     auto& objects = stage_->get_item_manager()->object_table();
-    return bool(objects.items_.flags[objects.row_index(id)].attract);
+    return stage_->get_item_manager()->default_motion(id) && bool(objects.items_.flags[objects.row_index(id)].attract);
   };
   Context context{resolve, player, +[] { return true; }, attract};
   if (selected) prepare_item(context);
-  else step(context);
+  else if (rotation != 0 || rotation_rate != 0) {
+    auto x = get_position_x(), y = get_position_y();
+    step(context);
+    auto a  = rotation * std::numbers::pi / 180.;
+    auto dx = get_position_x() - x, dy = get_position_y() - y;
+    set_position_x(x + std::cos(a) * dx - std::sin(a) * dy);
+    set_position_y(y + std::sin(a) * dx + std::cos(a) * dy);
+    rotation += rotation_rate;
+  } else step(context);
 }
 
 struct StgStageScriptObjectManager::Batch {
@@ -201,6 +215,7 @@ int StgStageScriptObjectManager::add_normal(std::int64_t owner, bool active, Sho
 int StgStageScriptObjectManager::insert_shot(std::int64_t owner, bool active, double pri, ShotView::Beam form) {
   ensure_slot_capacity();
   auto id = world_.insert(engine::world::Kind::shot);
+  fixed_laser.erase(id);
   detach(id);
   legacy_[id] = nullptr;
   auto i      = shots_.append({id, owner, ShotView::OWNER_ENEMY, DirectGraphics::MODE_BLEND_NONE, pri, false}, form);
@@ -221,6 +236,8 @@ void StgStageScriptObjectManager::stage_release_shot(unsigned id) {
   extras.contacts.erase(id);
   extras.records.erase(id);
   extras.curves.erase(id);
+  extras.styles.erase(id);
+  fixed_laser.erase(id);
   if (auto* children = extras.pending.find(id)) {
     auto remaining = std::move(*children);
     extras.pending.erase(id);
@@ -265,6 +282,7 @@ void StgStageScriptObjectManager::stage_compact_bodies(bool clear) {
 int StgStageScriptObjectManager::add_item(int type, std::int64_t owner) {
   ensure_slot_capacity();
   auto id = world_.insert(engine::world::Kind::item);
+  if (auto* items = stage_controller_->get_item_manager()) items->reset_item(id);
   detach(id);
   legacy_[id]  = nullptr;
   auto&  mover = batch_->item_motion.emplace_back(stage_controller_);
@@ -312,7 +330,14 @@ void StgStageScriptObjectManager::stage_work_active() {
   auto* ctx     = context().jobs ? &context() : nullptr;
   auto* manager = stage_controller_ ? stage_controller_->get_shot_manager() : nullptr;
   auto* tap     = context().trace;
-  if (!ctx || !manager || batch_->active || manager->events_enabled() || (tap && tap->scalar)) {
+  if (
+    (context().client.dialect && context().client.dialect->semantics.typed_int64)
+    || !ctx
+    || !manager
+    || batch_->active
+    || manager->events_enabled()
+    || (tap && tap->scalar)
+  ) {
     {
       bool const trace = context().trace != nullptr;
       work_active(trace, [&](unsigned id, engine::world::Handle ticket, engine::world::Kind kind, Entry& obj) {
