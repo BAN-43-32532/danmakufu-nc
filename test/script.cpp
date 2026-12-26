@@ -3,6 +3,7 @@
 #include <quadmath.h>
 #include <windows.h>
 import std;
+import dnc.engine.core.archive;
 import dnc.engine.core.directory;
 import dnc.engine.asset.unicode;
 import dnc.test.fixture;
@@ -2174,6 +2175,27 @@ void script_directories() {
     "#include \"./sub/child.txt\"\n"
     "@Last { SetScriptResult(GetCurrentScriptDirectory()); }\n"
   );
+  {
+    auto const archive = engine::io::utf8_path((root / "directory.dat").native());
+    std::array items{engine::archive::PackInput{engine::io::utf8_path(main.native()), "packed/sub/", "file.txt", fs::file_size(main)}};
+    check(engine::archive::pack(archive, items, {}).has_value());
+    engine::runtime::VfsHost files(engine::io::utf8_path(root.native()));
+    std::string conflict;
+    check(files.mount(archive, conflict).value_or(false));
+    for (auto profile: {DialectProfile::ph3sx_default(), DialectProfile::zlabel_default()}) {
+      engine::runtime::ScriptClientBase host({
+        .files = &files, .hooks = fixture::script_hooks(), .dialect = profile,
+        .archive_directory = [&files](std::string_view path) { return files.has_directory(path); }
+      });
+      check(host.set_source(R"(@Test {
+        SetScriptResult(IsDirectoryExists("packed/sub/") && IsDirectoryExists("packed")
+                        && !IsDirectoryExists("packed/missing") && !IsDirectoryExists("packed/sub/file.txt"));
+      })"));
+      check(host.compile_source_unit() && host.run_script("Test") && host.get_result_value().as_boolean());
+    }
+    files.clear();
+    check(fs::remove(root / "directory.dat"));
+  }
   split_line_text(root);
   host_profiles(root, main);
   fixture::ScriptClientBase client;

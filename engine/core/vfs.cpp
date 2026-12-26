@@ -422,6 +422,11 @@ auto FileSystem::mount(std::string const& path, std::string* conflict) -> result
   if (narrow) ++narrow_count_;
   auto& names = group_info.names;
   for (auto& e: *entries) {
+    if (!e.directory.empty()) {
+      auto dir = std::filesystem::path(io::native_path(e.directory)).lexically_normal().relative_path();
+      if (!dir.has_filename()) dir = dir.parent_path();
+      if (!dir.empty()) group_info.directories.insert(io::utf8_path(dir.native()) + '\\');
+    }
     auto& group = by_name_[e.name];
     if (group.empty()) names.push_back(e.name);
     group.push_back(std::move(e));
@@ -453,6 +458,25 @@ auto FileSystem::unmount(std::string const& path) -> bool {
   narrow_only_.store(narrow_count_ != 0 && narrow_count_ == mounts_.size());
   mounted_paths_.clear();
   return true;
+}
+
+auto FileSystem::has_directory(std::string_view path, std::string_view module) -> bool {
+  if (path.empty() || path.contains('\0')) return false;
+  auto dir = std::filesystem::path(io::native_path(path)).lexically_normal();
+  if (dir.is_absolute()) {
+    if (module.empty()) return false;
+    dir = dir.lexically_relative(std::filesystem::path(io::native_path(module)).lexically_normal());
+  }
+  if (!dir.has_filename()) dir = dir.parent_path();
+  if (dir.empty() || dir.has_root_path() || *dir.begin() == L"..") return false;
+  auto const prefix = dir == L"." ? std::string{} : io::utf8_path(dir.native()) + '\\';
+  std::scoped_lock lock(mutex_);
+  for (auto const& [key, group]: mounts_) {
+    if (prefix.empty() && !group.names.empty()) return true;
+    auto const it = group.directories.lower_bound(prefix);
+    if (it != group.directories.end() && it->starts_with(prefix)) return true;
+  }
+  return false;
 }
 
 auto FileSystem::resolve(std::string const& path, std::string_view module) -> result<Entry> {

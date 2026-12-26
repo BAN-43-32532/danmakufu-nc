@@ -72,6 +72,7 @@ class FileSystem {
 
   struct Mount {
     std::vector<std::string> names;
+    std::set<std::string, std::less<>> directories;
     bool                      narrow{};
   };
 
@@ -87,6 +88,7 @@ class FileSystem {
   [[nodiscard]] auto mount(std::string const& path, std::string* conflict = nullptr) -> result<bool>;
   auto               clear() -> bool;
   auto               unmount(std::string const& path) -> bool;
+  [[nodiscard]] auto has_directory(std::string_view path, std::string_view module = {}) -> bool;
   [[nodiscard]] auto resolve(std::string const& path, std::string_view module = {}) -> result<Entry>;
   [[nodiscard]] auto open(std::string const& path, std::string_view module = {}) -> result<ByteSource>;
 };

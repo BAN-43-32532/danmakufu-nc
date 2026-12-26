@@ -3,6 +3,7 @@ import dnc.engine.platform;
 import dnc.engine.core.directory;
 import dnc.engine.core.archive;
 import dnc.engine.core.vfs;
+import dnc.engine.session.vfs_host;
 import dnc.engine.asset.unicode;
 import dnc.engine.graphics.imgui_host;
 import dnc.vendor.sdl;
@@ -70,6 +71,18 @@ auto round_trip(fs::path const& root, arc::Format format, bool compressed) -> vo
   engine::vfs::FileSystem mounted;
   auto                    result = mounted.mount(path);
   check(result && *result && vfs && vfs->size() == items.size());
+  auto const module = engine::io::utf8_path(root.native());
+  engine::runtime::VfsHost host(module);
+  std::string conflict;
+  check(host.mount(path, conflict).value_or(false));
+  auto const& nested = std::ranges::max_element(items, {}, [](auto const& item) { return item.directory.size(); })->directory;
+  auto const prefix = nested.substr(0, nested.find_first_of("/\\"));
+  check(!prefix.empty() && mounted.has_directory(prefix) && host.has_directory(prefix + "/"));
+  check(host.has_directory(nested) && host.has_directory(module + "\\" + nested + "./"));
+  check(host.has_directory(prefix + "/unused/../") && !host.has_directory(prefix + "-not-a-parent"));
+  check(!host.has_directory(nested + "image.PNG") && !host.has_directory("../" + prefix));
+  host.unmount(path);
+  check(!host.has_directory(prefix));
   for (std::size_t i = 0; i < items.size(); ++i) {
     auto const& item  = items[i];
     auto const& entry = info->entries[i];

@@ -107,6 +107,7 @@ class VfsHost {
     -> result<bool>;
   void               unmount(std::string const& path);
   void               clear();
+  [[nodiscard]] auto has_directory(std::string_view path) const -> bool;
   [[nodiscard]] auto resolve(std::string const& path) const -> result<ResourceReader>;
   [[nodiscard]] auto open(std::string const& path) const -> result<ByteSource>;
   [[nodiscard]] auto cached(std::string const& path, unsigned length, IncludeBatch& batch) const

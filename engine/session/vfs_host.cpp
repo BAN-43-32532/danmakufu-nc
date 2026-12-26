@@ -104,6 +104,10 @@ void VfsHost::clear() {
   ++epoch_;
 }
 
+auto VfsHost::has_directory(std::string_view path) const -> bool {
+  return mounts().files.has_directory(path, root_);
+}
+
 auto VfsHost::resolve(std::string const& path) const -> result<ResourceReader> { return resolve(mounts(), path); }
 
 auto VfsHost::resolve(Mounts target, std::string const& path) const -> result<ResourceReader> {
