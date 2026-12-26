@@ -319,6 +319,13 @@ void standard_library() {
       continue;
     }
     for (auto name : shared) check(registered(name));
+    for (auto id: {NumericBinding::min, NumericBinding::max}) {
+      auto name = id == NumericBinding::min ? "min" : "max";
+      auto entries = host.registered_functions();
+      check(std::ranges::count(entries, name, &NativeFunction::name) == 1);
+      auto entry = std::ranges::find(entries, name, &NativeFunction::name);
+      check(entry->leaf && entry->numeric == id && entry->arguments == 2);
+    }
     engine::stg::game::ManagedScript managed(engine::runtime::ClientServices{
       .files = &fixture::files, .hooks = fixture::script_hooks(), .dialect = profile});
     for (auto const& [name, count] : std::to_array<std::pair<std::string_view, int>>({
@@ -355,6 +362,8 @@ void standard_library() {
       assert(IsDirectoryExists("archive-dir") && !IsDirectoryExists("missing-child-dir"), "directory");
       assert(GetParentScriptDirectory() == "親/😀/" && GetFileName("親/😀.txt") == "😀.txt", "UTF-8 path");
       assert(GetFileNameWithoutExtension("親/😀.txt") == "😀" && GetFileExtension("親/😀.txt") == ".txt", "file parts");
+      assert(RegexReplace("a1b2c", "[0-9]", "[$`]") == "a[a]b[a1b]c", "whole prefix");
+      assert(StringFormat("%08.2f|%08.2f","ff",1.0/0.0,-1.0/0.0) == "     inf|    -inf", "nonfinite padding");
       assert(StringFormat("%.2s","s","A😀B") == "A😀", "scalar precision");
       assert(RegexMatch("A😀B","^A(.)B$")[1] == "😀" && RegexReplace("A😀B","😀","字") == "A字B", "scalar regex");
       assert(M_PI > 3.14 && M_PI_X2 == M_PI * 2 && VAR_STRING == 64 && VAR_INT == 1, "constants");

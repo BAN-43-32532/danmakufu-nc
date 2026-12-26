@@ -42,14 +42,6 @@ struct StandardLibrary {
   static value call_Float_CopySign_2(script_machine* vm, int n, value const* a) {
     return static_cast<ScriptClientBase*>(vm->data)->standard("Float_CopySign", *vm, {a, static_cast<std::size_t>(n)});
   }
-  [[= script::ScriptFn{"min", false, {}, sx, 2}]]
-  static value call_min_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("min", *vm, {a, static_cast<std::size_t>(n)});
-  }
-  [[= script::ScriptFn{"max", false, {}, sx, 2}]]
-  static value call_max_2(script_machine* vm, int n, value const* a) {
-    return static_cast<ScriptClientBase*>(vm->data)->standard("max", *vm, {a, static_cast<std::size_t>(n)});
-  }
   [[= script::ScriptFn{"clamp", false, {}, sx, 3}]]
   static value call_clamp_3(script_machine* vm, int n, value const* a) {
     return static_cast<ScriptClientBase*>(vm->data)->standard("clamp", *vm, {a, static_cast<std::size_t>(n)});
@@ -2035,8 +2027,6 @@ auto ScriptClientBase::standard(std::string_view name, script_machine& vm, std::
   if (name == "Float_IsInf") return boolean(std::isinf(x));
   if (name == "Float_Classify")
     return integer(std::fpclassify(x));
-  if (name == "min") return real(std::min(x, y));
-  if (name == "max") return real(std::max(x, y));
   if (name == "Float_GetSign") return real(std::signbit(x) ? -1. : 1.);
   if (name == "Float_CopySign") return real(std::copysign(x, y));
   if (name == "clamp") return real(std::min(std::max(x, y), z));
@@ -2457,7 +2447,7 @@ auto ScriptClientBase::standard(std::string_view name, script_machine& vm, std::
           auto ch = replacement[++i];
           if (ch == '$') output += '$';
           else if (ch == '&') output += groups[0];
-          else if (ch == 96) output.append(input, head, begin - head);
+          else if (ch == 96) output.append(input, 0, begin);
           else if (ch == 39) output.append(input, end);
           else if (ch >= '0' && ch <= '9') {
             unsigned index = ch - '0';
@@ -2537,7 +2527,7 @@ auto ScriptClientBase::standard(std::string_view name, script_machine& vm, std::
         if (precision >= 0 && std::cmp_less(precision, part.size())) part.resize(precision);
       } else if (kind == 'f' && std::u32string_view{U"fFeEgG"}.contains(code)) {
         double v = item.as_real();
-        numeric = true;
+        numeric = std::isfinite(v);
         sign(std::signbit(v));
         if (precision < 0) precision = 6;
         auto style = code == 'e' || code == 'E' ? std::chars_format::scientific :
