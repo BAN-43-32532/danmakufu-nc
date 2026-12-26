@@ -114,8 +114,8 @@ void theme_options(std::string_view program) {
     if (size) check(bytes && std::string_view(static_cast<char const*>(bytes.get()), size) == output);
   };
   check(config::defaults().at("game_mode") == "auto");
-  for (auto value: {"auto", "woo", "ph3"}) check(config::valid("game_mode", value));
-  for (auto value: {"", "ph3sx", "Woo", "1"}) check(!config::valid("game_mode", value));
+  for (auto value: {"auto", "woo", "ph3", "ph3sx", "zlabel"}) check(config::valid("game_mode", value));
+  for (auto value: {"", "Woo", "1"}) check(!config::valid("game_mode", value));
   process("--get-game-mode", 0, "game_mode=auto\n");
   process("--game-mode=ph3", 0, "");
   process("--get-game-mode", 0, "game_mode=ph3\n");
