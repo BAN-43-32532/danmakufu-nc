@@ -5,6 +5,9 @@ import dnc.vendor.sdl;
 namespace engine::runtime {
 auto GraphicsHost::open(SDL_Window* window, session::Extent logical, session::Extent client) -> bool {
   if (logical.width <= 0 || logical.height <= 0 || client.width < 0 || client.height < 0) return false;
+  monitor = logical;
+  if (window) if (auto* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window)))
+    monitor = {mode->w, mode->h};
   width                = logical.width;
   height               = logical.height;
   device.window = window;

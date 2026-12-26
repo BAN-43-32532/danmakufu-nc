@@ -465,6 +465,7 @@ class ScenePool {
   world::SlotTable                          world_;
   std::vector<LegacyRef>                    legacy_;
   world::ObjPropStore<script::ScriptValue>  properties_;
+  std::unordered_map<unsigned, std::unordered_map<std::int64_t, script::ScriptValue>> integer_properties;
   std::vector<unsigned>                     props_;
   Columns                                   sprites_;
   world::ItemColumns<math::Vec3, ShaderRef> items_;
@@ -563,6 +564,7 @@ class ScenePool {
 
   void erase_columns(unsigned id) {
     if (world_.kind(id) == world::Kind::sprite) sprites_.erase(world_.row(id));
+    integer_properties.erase(id);
     properties_.release(props_[id]);
     if (world_.erase(id)) world_.recycle(id);
   }
@@ -578,6 +580,7 @@ class ScenePool {
     shots_      = {};
     items_      = {};
     sprites_    = {};
+    integer_properties.clear();
     properties_ = {};
     props_.assign(world_.capacity(), 0);
     buckets_.clear_buckets();
@@ -1097,6 +1100,13 @@ class TextureCatalog {
     entry->image.reset();
     return entry;
   }();
+
+  [[nodiscard]] bool loading() const {
+    std::scoped_lock lock{index_->gate};
+    for (auto const& [name, weak]: index_->entries)
+      if (auto entry = weak.lock(); entry && !entry->loaded()) return true;
+    return false;
+  }
   TextureCatalog() = default;
 
   explicit TextureCatalog(Callback<void(std::string const&)> log) { index_->released.emplace(std::move(log)); }
@@ -1124,6 +1134,8 @@ class TextureCatalog {
 
 export namespace engine::runtime {
 struct GraphicsHost: session::RenderSession {
+  session::Extent           monitor{};
+  std::optional<math::Mat4> display_transform;
   using RenderSession::RenderSession;
   enum class CapturePhase : std::uint8_t { read, write };
 

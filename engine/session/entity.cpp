@@ -194,6 +194,7 @@ math::Vec3 Primitive::get_vertex_position(int index) {
 }
 
 void Object::set_rgb_components(int r, int g, int b) {
+  render_tint = session::pack_argb(session::get_color_a(render_tint), r, g, b);
   if (kind == Class::label) return static_cast<Text&>(*this).tint({r, g, b});
   if (kind == Class::trail) {
     static_cast<Trail&>(*this).trail.color = session::pack_argb(255, r, g, b);
@@ -208,6 +209,7 @@ void Object::set_rgb_components(int r, int g, int b) {
 }
 
 void Object::set_opacity(int a) {
+  render_tint = session::set_color_a(render_tint, a);
   auto alpha = [&](auto& color) { color = session::set_color_a(color, a); };
   if (kind == Class::list) alpha(static_cast<List&>(*this).buffer.color);
   else if (kind == Class::mesh) alpha(static_cast<Model&>(*this).color_);
@@ -314,6 +316,8 @@ void Object::render_frame() {
   if (!device || !device->services.graphics || !render_part_ || kind == Class::effect) return;
   auto&      graphics = *device->services.graphics;
   auto const fog      = graphics.fog.enabled;
+  auto       previous_target = render_target ? device->get_render_target() : Image{};
+  if (render_target) device->set_render_target(render_target);
   if (kind == Class::plane || kind == Class::list || kind == Class::label) graphics.fog.enabled = false;
   set_render_state();
   auto* camera = device->services.camera2d;
@@ -322,12 +326,32 @@ void Object::render_frame() {
   auto* matrix = camera && camera->b_enable_ ? &view : nullptr;
   if (auto* prim = prim_part()) {
     auto* texture = prim->image ? prim->image->data.get() : nullptr;
+    auto  draw    = [&](session::VertexStream stream) {
+      if (!prim->indices.empty()) {
+        if (std::ranges::any_of(prim->indices, [&](short i) {
+          return static_cast<unsigned short>(i) >= prim->get_vertex_count();
+        }))
+          return;
+        stream.indices = prim->indices;
+        stream.count   = session::primitive_count(stream.primitive, static_cast<int>(stream.indices.size()));
+      }
+      if (filters[0] >= 0 || filters[1] >= 0) stream.linear = std::max(filters[0], filters[1]) >= 2;
+      device->draw(stream, texture, shader);
+    };
     if (prim->flat()) {
       auto&               plane = static_cast<Plane&>(*this);
       runtime::RenderHost host{graphics, plane.camera ? matrix : nullptr};
-      device->draw(
-        host.expand(plane.buffer, transform(), {prim->topology, kind == Class::list, plane.item_quads}), texture, shader
-      );
+      auto                emit = [&](session::Transform3D const& pose) {
+        draw(host.expand(plane.buffer, pose, {prim->topology, kind == Class::list, plane.item_quads}));
+      };
+      if (auto* list = prim->particles.get()) {
+        for (auto const& instance: list->instances) {
+          for (auto& v: plane.buffer.vertices()) v.diffuse_color = instance.color;
+          emit(instance.pose);
+        }
+        list->instances.clear();
+      } else emit(transform());
+      if (kind == Class::list && static_cast<List&>(*this).auto_clear) static_cast<List&>(*this).reset_vertex_count();
     } else {
       auto& space = static_cast<Space&>(*this);
       auto  pose  = transform();
@@ -340,7 +364,15 @@ void Object::render_frame() {
         pose.mat_relative_ = static_cast<Model&>(*target).bone(name_relative_bone_);
       graphics.world = kind == Class::billboard ? space.buffer.world(pose, space.billboard ? &graphics.view : nullptr)
                                                 : pose.calculate_world_matrix();
-      device->draw(space.buffer.stream(prim->topology, space.buffer.vertices()), texture, shader);
+      auto emit      = [&] { draw(space.buffer.stream(prim->topology, space.buffer.vertices())); };
+      if (auto* list = prim->particles.get()) {
+        for (auto const& instance: list->instances) {
+          graphics.world = instance.pose.calculate_world_matrix();
+          for (auto& v: space.buffer.vertices()) v.diffuse_color = instance.color;
+          emit();
+        }
+        list->instances.clear();
+      } else emit();
     }
   } else if (kind == Class::label) {
     auto& label = static_cast<Text&>(*this);
@@ -372,6 +404,7 @@ void Object::render_frame() {
       );
     }
   }
+  if (render_target) device->set_render_target(previous_target);
   if (fog) graphics.fog.enabled = true;
 }
 

@@ -1,6 +1,7 @@
 module dnc.engine.session.dx;
 import std;
 import dnc.engine.script.bind;
+import dnc.engine.script.dialect;
 
 namespace engine::dx {
 namespace {
@@ -93,8 +94,10 @@ constexpr auto constants =
   script::collect_enum_constants<DxScript::DxConstant, script::NativeFunction, [](std::string_view name, auto n) {
   return script::dx_constant<decltype(n)::value>(name);
 }>();
-static_assert(entries.size() == 222);
-static_assert(constants.size() == 175);
+constexpr auto classic = [](auto const& entry) { return entry.dialects == std::to_underlying(script::Dialect::core); };
+static_assert(std::ranges::count_if(entries, classic) == 222);
+static_assert(std::ranges::count_if(constants, classic) == 175);
+static_assert(entries.size() == 293 && constants.size() == 183);
 }  // namespace
 
 auto dx_functions() noexcept -> std::span<script::NativeFunction const> { return entries; }

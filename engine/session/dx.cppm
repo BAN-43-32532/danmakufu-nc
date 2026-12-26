@@ -2,6 +2,8 @@ export module dnc.engine.session.dx;
 import std;
 export import dnc.engine.session.entity;
 export import dnc.engine.script.client;
+import dnc.engine.script.bind;
+import dnc.engine.script.dialect;
 import dnc.engine.script.vm;
 import dnc.engine.script.file;
 import dnc.engine.session.render_session;
@@ -259,6 +261,16 @@ class DxScript: public runtime::ScriptClientBase {
     KEY_APPS                = 221,
     KEY_POWER               = 222,
     KEY_SLEEP               = 223,
+    COLOR_PERMUTE_RGB [[= script::ScriptConst{"COLOR_PERMUTE_RGB", std::to_underlying(script::Dialect::ph3sx)}]] = 620,
+    COLOR_PERMUTE_RGBA [[= script::ScriptConst{"COLOR_PERMUTE_RGBA", std::to_underlying(script::Dialect::ph3sx)}]] = 876,
+    FILTER_NONE [[= script::ScriptConst{"FILTER_NONE", std::to_underlying(script::Dialect::ph3sx)}]]               = 0,
+    FILTER_ANISOTROPIC [[= script::ScriptConst{"FILTER_ANISOTROPIC", std::to_underlying(script::Dialect::ph3sx)}]] = 3,
+    IFF_PNG [[= script::ScriptConst{"IFF_PNG", std::to_underlying(script::Dialect::ph3sx)}]]                       = 3,
+    INFO_SAMPLE_RATE [[= script::ScriptConst{"INFO_SAMPLE_RATE", std::to_underlying(script::Dialect::ph3sx)}]]     = 2,
+    OBJ_PARTICLE_LIST_2D [[= script::ScriptConst{"OBJ_PARTICLE_LIST_2D", std::to_underlying(script::Dialect::ph3sx)}]] =
+      9,
+    OBJ_PARTICLE_LIST_3D [[= script::ScriptConst{"OBJ_PARTICLE_LIST_3D", std::to_underlying(script::Dialect::ph3sx)}]] =
+      10,
   };
 
   using ShaderRef                  = Effect;
@@ -347,6 +359,10 @@ class DxScript: public runtime::ScriptClientBase {
   };
 
   std::shared_ptr<dx::Objects>                            obj_manager_ = std::make_unique<dx::Objects>();
+  std::map<std::string, Effect>                           shader_cache_;
+  std::uint32_t                                           render_color(int id);
+  void                                                    set_filter(int id, unsigned slot, int filter);
+  ParticleList*                                           particle(int id);
   std::map<std::string, Image>                           map_texture_;
   std::uint64_t                                           sound_failures_{};
   ScriptValue                                             last_texture_key_;
@@ -594,6 +610,445 @@ class DxScript: public runtime::ScriptClientBase {
   std::vector<double> Func_Get2dPosition(double px, double py, double pz);
 
   void Func_Obj_Delete(int id);
+
+  [[= script::ScriptFn{"Obj_Create", false, NumericBinding::none, std::to_underlying(script::Dialect::ph3sx)}]] auto
+    api_Obj_Create_0() -> int;
+
+  [[= script::ScriptFn{"Obj_IsExists", true, NumericBinding::none, std::to_underlying(script::Dialect::ph3sx)}]] auto
+    api_Obj_IsExists_1(int id) -> bool;
+
+  [[= script::ScriptFn{"GetMonitorWidth", true, NumericBinding::none, std::to_underlying(script::Dialect::ph3sx)}]] auto
+    api_GetMonitorWidth_0() -> int;
+
+  [[= script::ScriptFn{
+    "GetMonitorHeight",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_GetMonitorHeight_0() -> int;
+
+  [[= script::ScriptFn{
+    "IsLoadThreadLoading",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::zlabel)
+  }]] auto api_IsLoadThreadLoading_0() -> bool;
+
+  [[= script::ScriptFn{"MatrixMultiply", false, NumericBinding::none, std::to_underlying(script::Dialect::ph3sx)}]] auto
+    api_MatrixMultiply_2(ScriptValue const& a, ScriptValue const& b) -> std::vector<double>;
+
+  [[= script::ScriptFn{
+    "SetFullscreenDisplayMatrix",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_SetFullscreenDisplayMatrix_1(ScriptValue const& mat) -> void;
+
+  [[= script::ScriptFn{"ColorHSVtoRGB", false, NumericBinding::none, std::to_underlying(script::Dialect::ph3sx)}]] auto
+    api_ColorHSVtoRGB_3(double h, double s, double v) -> ScriptValue;
+
+  [[= script::ScriptFn{
+    "ColorHSVtoHexRGB",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ColorHSVtoHexRGB_3(double h, double s, double v) -> std::int64_t;
+
+  [[= script::ScriptFn{"ColorHexToARGB", false, NumericBinding::none, std::to_underlying(script::Dialect::ph3sx)}]] auto
+    api_ColorHexToARGB_1(std::int64_t color) -> ScriptValue;
+
+  [[= script::ScriptFn{"ColorHexToARGB", false, NumericBinding::none, std::to_underlying(script::Dialect::ph3sx)}]] auto
+    api_ColorHexToARGB_2(std::int64_t color, int permute) -> ScriptValue;
+
+  [[= script::ScriptFn{"ColorARGBToHex", false, NumericBinding::none, std::to_underlying(script::Dialect::ph3sx)}]] auto
+    api_ColorARGBToHex_1(ScriptValue const& values) -> std::int64_t;
+
+  [[= script::ScriptFn{"ColorARGBToHex", false, NumericBinding::none, std::to_underlying(script::Dialect::ph3sx)}]] auto
+    api_ColorARGBToHex_4(int a, int r, int g, int b) -> std::int64_t;
+
+  [[= script::ScriptFn{
+    "CreateRenderTargetEx",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_CreateRenderTargetEx_3(std::string_view name, int width, int height) -> bool;
+
+  [[= script::ScriptFn{
+    "ClearRenderTargetA1",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ClearRenderTargetA1_1(std::string_view name) -> bool;
+
+  [[= script::ScriptFn{"LoadShader", false, NumericBinding::none, std::to_underlying(script::Dialect::ph3sx)}]] auto
+    api_LoadShader_1(std::string_view path) -> bool;
+
+  [[= script::ScriptFn{
+    "ObjRender_GetAlpha",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjRender_GetAlpha_1(int id) -> int;
+
+  [[= script::ScriptFn{
+    "ObjRender_GetColorHex",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjRender_GetColorHex_1(int id) -> std::int64_t;
+
+  [[= script::ScriptFn{
+    "ObjRender_GetPosition",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::zlabel)
+  }]] auto api_ObjRender_GetPosition_1(int id) -> std::vector<double>;
+
+  [[= script::ScriptFn{
+    "ObjRender_SetRenderTarget",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjRender_SetRenderTarget_2(int id, std::string_view name) -> void;
+
+  [[= script::ScriptFn{
+    "ObjRender_SetTextureFilterMin",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjRender_SetTextureFilterMin_2(int id, int filter) -> void;
+
+  [[= script::ScriptFn{
+    "ObjRender_SetTextureFilterMag",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjRender_SetTextureFilterMag_2(int id, int filter) -> void;
+
+  [[= script::ScriptFn{
+    "ObjRender_SetTextureFilterMip",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjRender_SetTextureFilterMip_2(int id, int filter) -> void;
+
+  [[= script::ScriptFn{
+    "ObjRender_SetVertexShaderRenderingMode",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjRender_SetVertexShaderRenderingMode_2(int id, bool enable) -> void;
+
+  [[= script::ScriptFn{
+    "ObjPrim_SetVertexColorHSV",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjPrim_SetVertexColorHSV_5(int id, int index, double h, double s, double v) -> void;
+
+  [[= script::ScriptFn{
+    "ObjPrim_SetVertexIndex",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjPrim_SetVertexIndex_2(int id, ScriptValue const& values) -> void;
+
+  [[= script::ScriptFn{
+    "ObjSpriteList2D_SetAutoClearVertexCount",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjSpriteList2D_SetAutoClearVertexCount_2(int id, bool enable) -> void;
+
+  [[= script::ScriptFn{
+    "ObjText_SetFontCharacterSet",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjText_SetFontCharacterSet_2(int id, int charset) -> void;
+
+  [[= script::ScriptFn{
+    "ObjSound_GetInfo",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjSound_GetInfo_2(int id, int info) -> ScriptValue;
+
+  [[= script::ScriptFn{
+    "ObjSound_SeekSampleCount",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjSound_SeekSampleCount_2(int id, std::int64_t sample) -> void;
+
+  [[= script::ScriptFn{
+    "ObjSound_SetFrequency",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjSound_SetFrequency_2(int id, double frequency) -> void;
+
+  [[= script::ScriptFn{
+    "ObjSound_SetResumeEnable",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjSound_SetResumeEnable_2(int id, bool enable) -> void;
+
+  [[= script::ScriptFn{
+    "ObjParticleList_Create",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjParticleList_Create_1(int type) -> int;
+
+  [[= script::ScriptFn{
+    "ObjParticleList_AddInstance",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjParticleList_AddInstance_1(int id) -> void;
+
+  [[= script::ScriptFn{
+    "ObjParticleList_SetPosition",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjParticleList_SetPosition_4(int id, double x, double y, double z) -> void;
+
+  [[= script::ScriptFn{
+    "ObjParticleList_SetScale",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjParticleList_SetScale_2(int id, double s) -> void;
+
+  [[= script::ScriptFn{
+    "ObjParticleList_SetScale",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjParticleList_SetScale_4(int id, double x, double y, double z) -> void;
+
+  [[= script::ScriptFn{
+    "ObjParticleList_SetAngle",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjParticleList_SetAngle_4(int id, double x, double y, double z) -> void;
+
+  [[= script::ScriptFn{
+    "ObjParticleList_SetColor",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjParticleList_SetColor_2(int id, std::int64_t color) -> void;
+
+  [[= script::ScriptFn{
+    "ObjParticleList_SetColor",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjParticleList_SetColor_4(int id, int r, int g, int b) -> void;
+
+  [[= script::ScriptFn{
+    "ObjParticleList_SetAlpha",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjParticleList_SetAlpha_2(int id, int alpha) -> void;
+
+  [[= script::ScriptFn{
+    "ObjParticleList_SetExtraData",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjParticleList_SetExtraData_4(int id, double x, double y, double z) -> void;
+
+  [[= script::ScriptFn{
+    "IsIntersected_Point_Circle",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_IsIntersected_Point_Circle_5(double x, double y, double cx, double cy, double r) -> bool;
+
+  [[= script::ScriptFn{
+    "IsIntersected_Point_Ellipse",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_IsIntersected_Point_Ellipse_6(double x, double y, double cx, double cy, double rx, double ry) -> bool;
+
+  [[= script::ScriptFn{
+    "GetObjectDeltaAngle",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_GetObjectDeltaAngle_2(int a, int b) -> double;
+
+  [[= script::ScriptFn{"Obj_GetValueI", true, NumericBinding::none, std::to_underlying(script::Dialect::ph3sx)}]] auto
+    api_Obj_GetValueI_2(int id, std::int64_t key) -> ScriptValue;
+
+  [[= script::ScriptFn{"Obj_GetValueI", true, NumericBinding::none, std::to_underlying(script::Dialect::ph3sx)}]] auto
+    api_Obj_GetValueI_3(int id, std::int64_t key, ScriptValue const& fallback) -> ScriptValue;
+
+  [[= script::ScriptFn{"Obj_GetValueDI", true, NumericBinding::none, std::to_underlying(script::Dialect::ph3sx)}]] auto
+    api_Obj_GetValueDI_3(int id, std::int64_t key, ScriptValue const& fallback) -> ScriptValue;
+
+  [[= script::ScriptFn{"Obj_SetValueI", true, NumericBinding::none, std::to_underlying(script::Dialect::ph3sx)}]] auto
+    api_Obj_SetValueI_3(int id, std::int64_t key, ScriptValue const& data) -> void;
+
+  [[= script::ScriptFn{
+    "Obj_IsValueExistsI",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_Obj_IsValueExistsI_2(int id, std::int64_t key) -> bool;
+
+  [[= script::ScriptFn{
+    "ObjShader_GetFloatArray",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjShader_GetFloatArray_2(int id, std::string_view name) -> std::vector<double>;
+
+  [[= script::ScriptFn{
+    "SaveRenderedTextureA3",
+    false,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto
+    api_SaveRenderedTextureA3_7(std::string_view name, std::string_view path, int l, int t, int r, int b, int format)
+      -> bool;
+
+  [[= script::ScriptFn{
+    "ObjParticleList_SetAngleX",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjParticleList_SetAngleX_2(int id, double value) -> void;
+
+  [[= script::ScriptFn{
+    "ObjParticleList_SetAngleY",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjParticleList_SetAngleY_2(int id, double value) -> void;
+
+  [[= script::ScriptFn{
+    "ObjParticleList_SetAngleZ",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjParticleList_SetAngleZ_2(int id, double value) -> void;
+
+  [[= script::ScriptFn{
+    "ObjParticleList_SetScaleX",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjParticleList_SetScaleX_2(int id, double value) -> void;
+
+  [[= script::ScriptFn{
+    "ObjParticleList_SetScaleY",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjParticleList_SetScaleY_2(int id, double value) -> void;
+
+  [[= script::ScriptFn{
+    "ObjRender_SetScaleXYZ",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjRender_SetScaleXYZ_2(int id, double scale) -> void;
+
+  [[= script::ScriptFn{
+    "ObjRender_SetColor",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjRender_SetColor_2(int id, std::int64_t color) -> void;
+
+  [[= script::ScriptFn{
+    "ObjPrim_SetVertexColor",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjPrim_SetVertexColor_3(int id, int index, std::int64_t color) -> void;
+
+  [[= script::ScriptFn{
+    "ObjText_SetFontColorTop",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjText_SetFontColorTop_2(int id, std::int64_t color) -> void;
+
+  [[= script::ScriptFn{
+    "ObjText_SetFontColorBottom",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjText_SetFontColorBottom_2(int id, std::int64_t color) -> void;
+
+  [[= script::ScriptFn{
+    "ObjText_SetFontBorderColor",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjText_SetFontBorderColor_2(int id, std::int64_t color) -> void;
+
+  [[= script::ScriptFn{"SetFogParam", true, NumericBinding::none, std::to_underlying(script::Dialect::ph3sx)}]] auto
+    api_SetFogParam_3(double start, double end, std::int64_t color) -> void;
+
+  [[= script::ScriptFn{
+    "ObjSprite2D_SetSourceRect",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjSprite2D_SetSourceRect_2(int id, ScriptValue const& rect) -> void;
+
+  [[= script::ScriptFn{
+    "ObjSprite2D_SetDestRect",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjSprite2D_SetDestRect_2(int id, ScriptValue const& rect) -> void;
+
+  [[= script::ScriptFn{
+    "ObjSpriteList2D_SetSourceRect",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjSpriteList2D_SetSourceRect_2(int id, ScriptValue const& rect) -> void;
+
+  [[= script::ScriptFn{
+    "ObjSpriteList2D_SetDestRect",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjSpriteList2D_SetDestRect_2(int id, ScriptValue const& rect) -> void;
+
+  [[= script::ScriptFn{
+    "ObjSprite3D_SetSourceRect",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjSprite3D_SetSourceRect_2(int id, ScriptValue const& rect) -> void;
+
+  [[= script::ScriptFn{
+    "ObjSprite3D_SetDestRect",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjSprite3D_SetDestRect_2(int id, ScriptValue const& rect) -> void;
+
+  [[= script::ScriptFn{
+    "ObjSprite3D_SetSourceDestRect",
+    true,
+    NumericBinding::none,
+    std::to_underlying(script::Dialect::ph3sx)
+  }]] auto api_ObjSprite3D_SetSourceDestRect_2(int id, ScriptValue const& rect) -> void;
 
   bool Func_Obj_IsDeleted(int id);
 
