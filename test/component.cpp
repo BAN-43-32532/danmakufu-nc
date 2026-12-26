@@ -1981,7 +1981,11 @@ void concrete_objects() {
   model::DxScript client(context);
   auto&           pool = client.object_table();
   pool.set_max_object(32);
-  check(model::dx_functions().size() == 222);
+  auto const entries = model::dx_functions();
+  check(entries.size() == 293);
+  check(std::ranges::count_if(entries, [](auto const& entry) {
+    return entry.dialects == std::to_underlying(engine::script::Dialect::core);
+  }) == 222);
   auto primitive = client.Func_ObjPrimitive_Create(client.OBJ_PRIMITIVE_2D);
   check(primitive >= 0);
   client.Func_ObjPrimitive_SetVertexCount({primitive, 4});
@@ -1992,6 +1996,23 @@ void concrete_objects() {
   check(label >= 0 && static_cast<model::Text&>(*pool.get_object(label)).get_total_width() == 0);
   auto sound = client.Func_ObjSound_Create();
   check(sound >= 0 && !static_cast<model::Sound&>(*pool.get_object(sound)).get_player());
+  {
+    engine::audio::AudioSystem audio{engine::audio::audio_output_mode::silent_virtual_clock};
+    engine::runtime::SoundCatalog sounds{audio};
+    auto wav = std::filesystem::path(__FILE__).parent_path() / "packed.wav";
+    auto& obj = static_cast<model::Sound&>(*pool.get_object(sound));
+    obj.player_ = sounds.acquire("probe", true, [&] {
+      return engine::ByteSource::file(wav.c_str(), {0, std::filesystem::file_size(wav)});
+    }).value();
+    auto const rate = obj.player_->sample_rate();
+    check(rate > 0 && client.api_ObjSound_GetInfo_2(sound, 2).as_int() == rate);
+    client.api_ObjSound_SetFrequency_2(sound, rate * 1.5);
+    check(obj.player_->snapshot()->frequency_ratio == 1.5f);
+    client.api_ObjSound_SeekSampleCount_2(sound, rate / 2);
+    client.api_ObjSound_SetResumeEnable_2(sound, true);
+    check(obj.style_.get_start_time() == .5 && obj.style_.resume.value_or(false));
+    obj.stop_binding();
+  }
   client.delete_object(sound);
   auto obj = std::shared_ptr<model::Object>(std::make_unique<model::Object>());
   int  id  = pool.add_object(obj);

@@ -310,6 +310,266 @@ void standard_library() {
       return std::ranges::any_of(host.registered_functions(), [&](auto const& f) { return f.name == name; });
     };
     bool label = profile.active == Dialect::zlabel;
+    engine::stg::game::Services device{};
+    device.client = {.files = &fixture::files, .hooks = fixture::script_hooks(), .dialect = profile};
+    engine::stg::game::SessionScope   scope{device};
+    engine::stg::game::StgStageScript stage{nullptr};
+
+    struct Symbol {
+      std::string_view name;
+      int              value;
+      bool             label_only;
+    };
+
+    auto visible = [&](Symbol symbol, int arity) {
+      auto found = std::ranges::any_of(stage.registered_functions(), [&](auto const& entry) {
+        return entry.name == symbol.name && entry.arguments == static_cast<unsigned>(arity);
+      });
+      check(found == (symbol.label_only ? label : profile.semantics.typed_int64));
+      return found;
+    };
+    for (auto symbol: std::to_array<Symbol>({
+           {                                    "Obj_Create",  0, false},
+           {                                  "Obj_IsExists",  1, false},
+           {                               "GetMonitorWidth",  0, false},
+           {                              "GetMonitorHeight",  0, false},
+           {                           "IsLoadThreadLoading",  0,  true},
+           {                                "MatrixMultiply",  2, false},
+           {                    "SetFullscreenDisplayMatrix",  1, false},
+           {                                 "ColorHSVtoRGB",  3, false},
+           {                              "ColorHSVtoHexRGB",  3, false},
+           {                                "ColorHexToARGB",  1, false},
+           {                                "ColorHexToARGB",  2, false},
+           {                                "ColorARGBToHex",  1, false},
+           {                                "ColorARGBToHex",  4, false},
+           {                          "CreateRenderTargetEx",  3, false},
+           {                           "ClearRenderTargetA1",  1, false},
+           {                                    "LoadShader",  1, false},
+           {                            "ObjRender_GetAlpha",  1, false},
+           {                         "ObjRender_GetColorHex",  1, false},
+           {                         "ObjRender_GetPosition",  1,  true},
+           {                     "ObjRender_SetRenderTarget",  2, false},
+           {                 "ObjRender_SetTextureFilterMin",  2, false},
+           {                 "ObjRender_SetTextureFilterMag",  2, false},
+           {                 "ObjRender_SetTextureFilterMip",  2, false},
+           {        "ObjRender_SetVertexShaderRenderingMode",  2, false},
+           {                     "ObjPrim_SetVertexColorHSV",  5, false},
+           {                        "ObjPrim_SetVertexIndex",  2, false},
+           {       "ObjSpriteList2D_SetAutoClearVertexCount",  2, false},
+           {                   "ObjText_SetFontCharacterSet",  2, false},
+           {                              "ObjSound_GetInfo",  2, false},
+           {                      "ObjSound_SeekSampleCount",  2, false},
+           {                         "ObjSound_SetFrequency",  2, false},
+           {                      "ObjSound_SetResumeEnable",  2, false},
+           {                        "ObjParticleList_Create",  1, false},
+           {                   "ObjParticleList_AddInstance",  1, false},
+           {                   "ObjParticleList_SetPosition",  4, false},
+           {                      "ObjParticleList_SetScale",  2, false},
+           {                      "ObjParticleList_SetScale",  4, false},
+           {                      "ObjParticleList_SetAngle",  4, false},
+           {                      "ObjParticleList_SetColor",  2, false},
+           {                      "ObjParticleList_SetColor",  4, false},
+           {                      "ObjParticleList_SetAlpha",  2, false},
+           {                  "ObjParticleList_SetExtraData",  4, false},
+           {                    "IsIntersected_Point_Circle",  5, false},
+           {                   "IsIntersected_Point_Ellipse",  6, false},
+           {                           "GetObjectDeltaAngle",  2, false},
+           {                             "GetPlayerPosition",  0,  true},
+           {                  "GetPlayerAutoItemCollectLine",  0, false},
+           {                            "SetPlayerItemScope",  1, false},
+           {                                    "KillPlayer",  0, false},
+           {                                  "GetAllItemID",  0, false},
+           {                         "SetItemAutoDeleteClip",  4, false},
+           {                        "ObjItem_IsMoveToPlayer",  1, false},
+           {                       "ObjItem_SetMoveToPlayer",  2, false},
+           {             "ObjItem_SetAutoCollectEnableFlags",  2, false},
+           {                 "ObjItem_SetIntersectionEnable",  2, false},
+           {                           "ObjMove_GetPosition",  1,  true},
+           {                        "ObjMove_CancelMovement",  1, false},
+           {                    "ObjStLaser_GetPermitExpand",  1, false},
+           {                    "ObjStLaser_SetPermitExpand",  2, false},
+           {                         "ObjItem_SetAutoDelete",  2, false},
+           {                 "ObjShot_GetIntersectionEnable",  1, false},
+           {                         "ObjShot_SetGrazeFrame",  2, false},
+           {                            "ObjMove_SetSpeedXY",  3, false},
+           {                             "ObjMove_SetSpeedX",  2, false},
+           {                             "ObjMove_SetSpeedY",  2, false},
+           {                             "ObjMove_GetSpeedX",  1, false},
+           {                             "ObjMove_GetSpeedY",  1, false},
+           {                                 "Obj_GetValueI",  2, false},
+           {                                 "Obj_GetValueI",  3, false},
+           {                                "Obj_GetValueDI",  3, false},
+           {                                 "Obj_SetValueI",  3, false},
+           {                            "Obj_IsValueExistsI",  2, false},
+           {                       "ObjShader_GetFloatArray",  2, false},
+           {                         "SaveRenderedTextureA3",  7, false},
+           {                     "ObjParticleList_SetAngleX",  2, false},
+           {                     "ObjParticleList_SetAngleY",  2, false},
+           {                     "ObjParticleList_SetAngleZ",  2, false},
+           {                     "ObjParticleList_SetScaleX",  2, false},
+           {                     "ObjParticleList_SetScaleY",  2, false},
+           {                      "SetPlayerRebirthPosition",  2, false},
+           {                 "SetPlayerShootdownEventEnable",  1, false},
+           {                "SetPlayerIntersectionEraseShot",  1, false},
+           {                                  "GetAllShotID",  1, false},
+           {                        "ObjEnemy_SetAutoDelete",  2, false},
+           {"ObjEnemy_SetEnableIntersectionPositionFetching",  2, false},
+           {              "ObjEnemyBossScene_SetUnloadCache",  2, false},
+           {             "ObjItem_SetDefaultCollectMovement",  2, false},
+           {                    "ObjMove_SetProcessMovement",  2, false},
+           {                                  "CreateShotC1",  7, false},
+           {                                  "CreateShotC2", 12, false},
+           {                "ObjShot_SetIntersectionScaleXY",  2, false},
+           {                "ObjShot_SetSpinAngularVelocity",  2, false},
+           {                     "ObjStLaser_SetEndPosition",  3,  true},
+           {                     "ObjStLaser_GetEndPosition",  1,  true},
+           {                "ObjShot_SetIntersectionScaleXY",  3, false},
+           {                         "ObjShot_SetFixedAngle",  2, false},
+           {                   "ObjShot_SetPositionRounding",  2, false},
+           {                    "ObjShot_SetFrameDeleteType",  2, false},
+           {      "ObjShot_SetEnemyIntersectionInvalidFrame",  2, false},
+           {                "ObjShot_SetDelayAlphaParameter",  4, false},
+           {               "ObjShot_SetDelayAngularVelocity",  2, false},
+           {                     "ObjShot_SetDelayBlendType",  2, false},
+           {                         "ObjShot_SetDelayColor",  2, false},
+           {                "ObjShot_SetDelayColoringEnable",  2, false},
+           {                       "ObjShot_SetDelayGraphic",  2, false},
+           {                          "ObjShot_SetDelayMode",  4, false},
+           {                  "ObjShot_SetDelayMotionEnable",  2, false},
+           {                "ObjShot_SetDelayScaleParameter",  4, false},
+           {                 "ObjShot_SetDelayScalingEnable",  2, false},
+           {                        "ObjLaser_SetExtendRate",  2,  true},
+           {                         "ObjLaser_SetMaxLength",  2,  true},
+           {                             "ObjStLaser_SetEnd",  2, false},
+           {                      "ObjStLaser_SetEndGraphic",  2, false},
+           {                      "ObjStLaser_SetDelayScale",  3, false},
+           {                         "ObjPatternShot_Create",  0, false},
+           {                     "ObjPatternShot_FireReturn",  1, false},
+           {                       "ObjPatternShot_SetAngle",  3, false},
+           {                     "ObjPatternShot_SetGraphic",  2, false},
+           {            "ObjPatternShot_SetInitialBlendMode",  2, false},
+           {                "ObjPatternShot_SetParentObject",  2, false},
+           {                 "ObjPatternShot_SetPatternType",  2, false},
+           {                 "ObjPatternShot_SetShootRadius",  2, false},
+           {                   "ObjPatternShot_SetShotCount",  3, false},
+           {                    "ObjPatternShot_SetShotType",  2, false},
+           {                       "ObjPatternShot_SetSpeed",  3, false},
+           {                      "ObjCrLaser_SetTipCapping",  2, false},
+           {                         "ObjRender_SetScaleXYZ",  2, false},
+           {                            "ObjRender_SetColor",  2, false},
+           {                        "ObjPrim_SetVertexColor",  3, false},
+           {                       "ObjText_SetFontColorTop",  2, false},
+           {                    "ObjText_SetFontColorBottom",  2, false},
+           {                    "ObjText_SetFontBorderColor",  2, false},
+           {                                   "SetFogParam",  3, false},
+           {                     "ObjSprite2D_SetSourceRect",  2, false},
+           {                       "ObjSprite2D_SetDestRect",  2, false},
+           {                 "ObjSpriteList2D_SetSourceRect",  2, false},
+           {                   "ObjSpriteList2D_SetDestRect",  2, false},
+           {                     "ObjSprite3D_SetSourceRect",  2, false},
+           {                       "ObjSprite3D_SetDestRect",  2, false},
+           {                 "ObjSprite3D_SetSourceDestRect",  2, false},
+           {                                  "CreateShotA2",  9, false},
+           {                        "ObjMove_SetDestAtFrame",  5, false},
+    }))
+      visible(symbol, symbol.value);
+    std::string probe{"@Test {"};
+    for (auto symbol: std::to_array<Symbol>({
+           {          "COLOR_PERMUTE_RGB",  620, false},
+           {         "COLOR_PERMUTE_RGBA",  876, false},
+           {                "FILTER_NONE",    0, false},
+           {         "FILTER_ANISOTROPIC",    3, false},
+           {                    "IFF_PNG",    3, false},
+           {           "INFO_SAMPLE_RATE",    2, false},
+           {       "OBJ_PARTICLE_LIST_2D",    9, false},
+           {       "OBJ_PARTICLE_LIST_3D",   10, false},
+           {                 "DELAY_LERP",    1, false},
+           {             "EV_CANCEL_ITEM", 1102, false},
+           {            "EV_COLLECT_ITEM", 1101, false},
+           {"EV_REQUEST_REQUIRE_ALL_DOWN",    6, false},
+           {             "INFO_ITEM_TYPE",   35, false},
+           {                  "INFO_PATH",   37, false},
+           {       "ITEM_AUTOCOLLECT_ALL",   15, false},
+           {                "OWNER_ENEMY",    1, false},
+           {             "ANGLE_ABSOLUTE",    4,  true},
+           {               "ANGLE_CENTER",    2,  true},
+           {                "ANGLE_FIXED",    0,  true},
+           {             "ANGLE_RELATIVE",    5,  true},
+           {               "ANGLE_ROTATE",    1,  true},
+           {          "ORDER_ANGLE_SCALE",    0,  true},
+           {          "ORDER_SCALE_ANGLE",    1,  true},
+    }))
+      if (visible(symbol, 0)) probe += std::format("assert({} == {},\"{}\");", symbol.name, symbol.value, symbol.name);
+    if (profile.semantics.typed_int64) {
+      probe += R"(
+        assert(EV_REQUEST_SPELL_SCORE==7 && EV_REQUEST_REQUIRE_ALL_DOWN==6 && EV_PLAYER_SHOOTDOWN==15,"events");
+        let c = ColorHexToARGB(0x80402010);
+        assert(length(c)==4 && c[0]==128 && c[3]==16, "ARGB");
+        assert(ColorARGBToHex(c)==0x80402010, "roundtrip");
+        let rgb=ColorHexToARGB(0x80402010,COLOR_PERMUTE_RGB);
+        assert(length(rgb)==3 && rgb[0]==64 && rgb[2]==16, "RGB");
+        assert(ColorHSVtoHexRGB(120,255,255)==65280, "HSV");
+        let m=MatrixMultiply([1,0,0,0,0,1,0,0,0,0,1,0,2,3,0,1],[2,0,0,0,0,3,0,0,0,0,1,0,0,0,0,1]);
+        assert(m[12]==4 && m[13]==9, "order");
+      )";
+    }
+    if (profile.semantics.typed_int64) {
+      std::shared_ptr<engine::stg::game::StgStageScriptObjectManager> world =
+        std::make_unique<engine::stg::game::StgStageScriptObjectManager>(nullptr);
+      world->set_max_object(32);
+      stage.set_object_manager(world);
+      auto shot = world->insert_shot(0, true, .5);
+      stage.Func_ObjMove_SetPosition({shot, 1.5, -3.25});
+      check(stage.api_ObjMove_GetPosition_1(shot) == std::vector<double>{1.5, -3.25});
+      stage.api_ObjMove_SetSpeedXY_3(shot, 3., 4.);
+      check(std::abs(stage.api_ObjMove_GetSpeedX_1(shot) - 3) < 1e-6);
+      check(std::abs(stage.api_ObjMove_GetSpeedY_1(shot) - 4) < 1e-6);
+      stage.api_ObjMove_CancelMovement_1(shot);
+      check(stage.api_ObjMove_GetSpeedX_1(shot) == 0);
+      stage.api_ObjShot_SetDelayMode_4(shot, 1, 3, 4);
+      stage.api_ObjShot_SetDelayScaleParameter_4(shot, 1, 5, 10);
+      auto& style = world->shot_extras().styles.get(shot);
+      check(style.size.evaluate(5, style.mode) == 4.);
+      stage.api_ObjShot_SetIntersectionScaleXY_2(shot, 1.25);
+      check(style.scale_x == 1.25 && style.scale_y == 1.25);
+      auto particle = stage.api_ObjParticleList_Create_1(engine::dx::DxScript::OBJ_PARTICLE_LIST_2D);
+      check(particle >= 0 && stage.api_Obj_IsExists_1(particle));
+      stage.api_ObjParticleList_SetScale_2(particle, 2.);
+      stage.api_ObjParticleList_SetPosition_4(particle, 1., 2., 3.);
+      stage.api_ObjParticleList_SetColor_2(particle, 0x123456);
+      stage.api_ObjParticleList_SetAlpha_2(particle, 128);
+      stage.api_ObjParticleList_AddInstance_1(particle);
+      stage.api_ObjParticleList_SetScale_4(particle, 3., 4., 5.);
+      auto& list = *stage.get_object_pointer(particle)->prim_part()->particles;
+      check(list.instances.size() == 1 && list.instances[0].color == 0x80123456u);
+      check(
+        list.instances[0].pose.position_.z == 3 && list.instances[0].pose.scale_.x == 2 && list.next.pose.scale_.z == 5
+      );
+      check(stage.api_GetPlayerPosition_0() == std::vector<double>{0., 0.});
+      stage.api_ObjItem_SetMoveToPlayer_2(shot, true);
+      check(!stage.api_ObjItem_IsMoveToPlayer_1(shot));
+      stage.api_ObjRender_SetScaleXYZ_2(particle, 2.5);
+      stage.api_ObjRender_SetColor_2(particle, 0x1256ef);
+      check((stage.api_ObjRender_GetColorHex_1(particle) & 0xffffff) == 0x1256ef);
+      stage.api_ObjSound_SetFrequency_2(-1, 0.);
+      check(stage.api_ObjSound_GetInfo_2(-1, 2).as_int() == 0);
+      check(!stage.api_ObjSound_GetInfo_2(-1, 10).get_type());
+      probe += R"(
+        let o=Obj_Create();
+        assert(Obj_IsExists(o), "create");
+        Obj_SetValueI(o,0x1000000000000001,22);
+        assert(Obj_GetValueI(o,0x1000000000000001)==22 && Obj_GetValueDI(o,1,-3)==-3,"keys");
+        Obj_Delete(o);
+        assert(!Obj_IsExists(o),"delete");
+      )";
+    }
+    probe += "SetScriptResult(1);}";
+    check(
+      stage.set_source(probe)
+      && stage.compile_source_unit()
+      && stage.run_script("Test")
+      && stage.get_result_value().as_real() == 1
+    );
     for (auto name : exclusive) check(registered(name) == label);
     for (auto name : constants) check(registered(name) == profile.semantics.typed_int64);
     check(!registered("M_SQRT1_2") && !registered("abs") && !registered("FLOAT_CLASSIFY_ZERO"));
@@ -489,9 +749,11 @@ void reflected_bindings() {
   }
   check(common.size() == 48 && math == 11);
   auto dx = engine::dx::dx_functions();
-  check(dx.size() == 222);
+  check(dx.size() == 293);
+  check(std::ranges::count(dx, std::to_underlying(Dialect::core), &NativeFunction::dialects) == 222);
   unsigned numeric = 0, direct = 0;
   for (auto const& fn: dx) {
+    if (fn.dialects != std::to_underlying(Dialect::core)) continue;
     if (fn.numeric != NumericBinding::none) {
       ++numeric;
       check(fn.leaf && !fn.direct);
@@ -2262,6 +2524,39 @@ void script_directories() {
 }  // namespace
 
 int main(int argc, char** argv) {
+  if (argc >= 5 && argc % 2 == 1 && std::string_view(argv[1]) == "--check-script") {
+    using namespace engine::stg::game;
+    auto dialect = std::string_view(argv[2]);
+    if (dialect != "zlabel" && dialect != "ph3sx") return 2;
+    Services device{};
+    device.client = {
+      .files   = &fixture::files,
+      .hooks   = fixture::script_hooks(),
+      .dialect = dialect == "zlabel" ? DialectProfile::zlabel_default() : DialectProfile::ph3sx_default()
+    };
+    SessionScope scope{device};
+    int          failed{};
+    for (int i = 3; i < argc; i += 2) {
+      std::string_view kind{argv[i]};
+      auto             path    = std::filesystem::absolute(std::filesystem::path{argv[i + 1]});
+      auto             compile = [&]<class Host>() {
+        Host host{nullptr};
+        if (host.set_source_from_file(path.native()) && host.compile_source_unit())
+          std::println("PASS {}", argv[i + 1]);
+        else {
+          ++failed;
+          std::println("FAIL {} {}", argv[i + 1], engine::text::to_utf8(host.error_message_text()).value_or(""));
+        }
+      };
+      if (kind == "package") compile.template operator()<StgPackageScript>();
+      else if (kind == "stage") compile.template operator()<StgStageScript>();
+      else if (kind == "system") compile.template operator()<StgStageSystemScript>();
+      else if (kind == "player") compile.template operator()<StgStagePlayerScript>();
+      else if (kind == "item") compile.template operator()<StgStageItemScript>();
+      else return 2;
+    }
+    return failed ? 1 : 0;
+  }
   if (argc == 3 && std::string_view(argv[1]) == "--binding-names") {
     bool label = std::string_view(argv[2]) == "zlabel";
     engine::stg::game::ManagedScript host(engine::runtime::ClientServices{
