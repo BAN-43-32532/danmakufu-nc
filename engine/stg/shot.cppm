@@ -52,6 +52,18 @@ struct ShotStyle {
     }
   };
 
+  struct Node {
+    std::int64_t handle{};
+    float        width{1};
+  };
+
+  std::deque<Node> nodes;
+  bool             track_nodes{};
+
+  auto find_node(std::int64_t handle) const -> std::size_t {
+    auto it = std::ranges::find(nodes, handle, &Node::handle);
+    return static_cast<std::size_t>(it - nodes.begin());
+  }
   std::unordered_map<std::uint64_t, int> cooldown;
   Ramp                                   size{.5, 2, 15}, alpha{1, 1, 15};
   std::optional<bool>                    fixed, rounding;

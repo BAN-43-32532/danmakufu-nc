@@ -207,8 +207,10 @@ void ShotDraw::render(
       }
       for (unsigned j = i ? 2u : 0u; j < 4; ++j) {
         auto const   signed_width = j % 2 ? beams.width[slot] : -beams.width[slot];
-        double const half_width   = subpixel ? static_cast<double>(signed_width) * .5
-                                             : static_cast<double>(signed_width / 2);
+        double half_width = subpixel ? static_cast<double>(signed_width) * .5 : static_cast<double>(signed_width / 2);
+        auto   node       = i + std::size_t(j >= 2);
+        if (style && node < style->nodes.size())
+          half_width = std::copysign(std::max(1., std::abs(half_width) * style->nodes[node].width), half_width);
         auto vt = vertex(
           {double(j % 2 ? src.right : src.left), j < 2 ? top : bottom},
           size,

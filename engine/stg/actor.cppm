@@ -234,6 +234,19 @@ class MovePattern {
 
   void set_max_speed_y(double n) { parameter(Column::limit_y, max_speed_y_) = n; }
 
+  void reserve_line(Position destination, double frames, int easing) {
+    pos_to_         = destination;
+    pending_frames_ = frames;
+    easing_         = easing;
+    reserved_line_  = true;
+  }
+
+  void set_angular_ramp(double accel, double limit) {
+    angular_accel_  = accel;
+    angular_limit_  = limit;
+    extended_angle_ = true;
+  }
+
   void set_at_speed(Position destination, double speed);
   void set_at_frame(Position destination, double frame, int easing = 0);
 
@@ -257,6 +270,8 @@ class MovePattern {
   // XY reuses the speed/angle and acceleration/turn pair as X/Y.
   double      speed_{}, ang_direction_{}, acceleration_{}, angular_velocity_{}, max_speed_{}, max_speed_y_{};
   int         easing_{}, duration_{};
+  double      pending_frames_{}, angular_accel_{}, angular_limit_{};
+  bool        reserved_line_{}, extended_angle_{};
   double      weight_{}, to_x_{}, to_y_{};
   Position    pos_to_{};
   auto        parameter(Column column, double& fallback) -> double&;

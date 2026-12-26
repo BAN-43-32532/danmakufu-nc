@@ -476,6 +476,12 @@ void ShotView::run_frame_step() {
   }, [&](int id) { set_shot_data_id(id); }, [&] { stage_add_reserved_shot_work(); }, [&] { check_end(true); }, [&] {
     return is_deleted();
   }});
+  if (valid() && form() == Beam::curve) {
+    if (auto* style = objects->shot_extras().styles.find(id_object_); style && style->track_nodes) {
+      style->nodes.push_front({++objects->node_serial});
+      style->nodes.resize(history().size());
+    }
+  }
   if (fixed && valid() && form() == Beam::straight) data.lasers.growth[slot()] = growth;
 }
 
