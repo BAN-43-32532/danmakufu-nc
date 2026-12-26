@@ -9,6 +9,10 @@ import tempfile
 if len(sys.argv) < 2:
     raise SystemExit('usage: check-native.py <dnc_cache/script> ...')
 
+cache_header = struct.Struct('<6Q')
+native_header = struct.Struct('<9Q')
+header_size = cache_header.size + native_header.size
+
 for root in map(Path, sys.argv[1:]):
     for isa in ('sse2', 'avx2'):
         images = sorted(root.rglob('*.' + isa))
@@ -20,15 +24,17 @@ for root in map(Path, sys.argv[1:]):
             with path.open('wb') as stream:
                 for image in images:
                     data = image.read_bytes()
-                    if len(data) < 112:
+                    if len(data) < header_size:
                         raise ValueError(f'{image}: truncated native header')
-                    (magic, version, key, length, _, abi, wide, size,
-                     fixes, pool, loops, expr, source, build) = struct.unpack_from('<14Q', data)
-                    if (magic != 0x3152495449524353 or version != 24 or length != len(data) - 40
+                    magic, version, cache_build, key, length, _ = cache_header.unpack_from(data)
+                    (abi, wide, size, fixes, pool, loops, expr, source, build) = native_header.unpack_from(
+                        data, cache_header.size)
+                    if (magic != 0x3152495449524353 or version != 25 or length != len(data) - cache_header.size
+                            or cache_build != build
                             or wide >= 4 or wide & 1 != (isa == 'avx2')
                             or abi != 0x444e48000000000d or source != key or not build):
                         raise ValueError(f'{image}: invalid cache version, key or ISA')
-                    start = 112 + 8 * (fixes + pool) + 4 * (loops + expr)
+                    start = header_size + 8 * (fixes + pool) + 4 * (loops + expr)
                     # Native ABI 13: LoopRecord has five input slots and SiteRecord has nine words.
                     trailer = 4 * ((3 + 4 * 5) * loops + 9 * expr) + 32
                     if not size or start + size + trailer != len(data):
