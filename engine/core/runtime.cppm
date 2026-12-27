@@ -49,6 +49,7 @@ class FrameControl {
 
  public:
   FrameStats         stats;
+  unsigned           resume_guard{};
   int                base_fps{60}, speed_percent{100}, skip_rate{20};
   bool               high_refresh{true};
   [[nodiscard]] auto effective_logic_hz() const noexcept -> double {
@@ -63,6 +64,7 @@ class FrameControl {
   void               end(std::int64_t stamp, bool sync, bool presented, bool skip, std::function_ref<void()> advance, unsigned steps = 1);
   void               wait(std::function_ref<bool(std::uint64_t)> step);
   void               reset();
+  void               resume();
   void               advance_fixed() noexcept;
   void               advance_auto(std::int64_t work, std::int64_t period) noexcept;
   void               advance_auto();

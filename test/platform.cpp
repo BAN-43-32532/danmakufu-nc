@@ -322,6 +322,11 @@ auto timing() -> void {
   FramePacer blocked;
   blocked.begin_at(100 * tick);
   blocked.finish_at(101 * tick, tick - 1'500'000, {});
+  check(blocked.last_work_ns() == 1'500'000 && !blocked.work_p99_ns() && !blocked.dynamic_delay_ns());
+  for (int i = 1; i <= 60; ++i) {
+    blocked.begin_at((100 + i) * tick);
+    blocked.finish_at((101 + i) * tick, tick - 1'500'000, {});
+  }
   check(blocked.work_p99_ns() == 1'500'000 && blocked.dynamic_delay_ns() == tick - 2'000'000);
   for (auto config: {Pacing{.fast_mode = true}, Pacing{.pseudo_slow = .5}, Pacing{.uncapped = true}}) {
     check(bool(blocked.configure(config)));

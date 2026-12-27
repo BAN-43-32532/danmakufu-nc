@@ -2,6 +2,7 @@
 import std;
 import dnc.engine.core.pacing;
 import dnc.engine.platform;
+import dnc.engine.core.runtime;
 
 namespace {
 void check(bool ok, std::source_location loc = std::source_location::current()) {
@@ -39,6 +40,7 @@ int main() {
     for (int scenario: {0, 1, 2}) {
       engine::platform::FramePacer resumed;
       check(bool(resumed.configure({})));
+      for (int i = 0; i < 4; ++i) resumed.record_work(12'000'000);
       resumed.begin_at(start);
       resumed.finish_at(start + 12'000'000, 0, {});
       check(resumed.work_p99_ns() == 12'000'000 && !resumed.present_due(30, true));
@@ -59,17 +61,70 @@ int main() {
         }
         auto const blank = epoch + (now + 3'000'000 - epoch) / period * period;
         auto next = resumed.finish_at(now + 3'000'000, 1'000'000, {blank, period});
-        auto const error = std::abs(next - now - period);
+        auto const error = std::abs(next - epoch - (i + 1) * period - resumed.dynamic_delay_ns());
         peak = std::max<std::int64_t>(peak, error);
         check(error <= 250'000 && resumed.last_work_ns() == 2'000'000);
-        if (i >= 12) check(error == 0);
-        check(resumed.work_p99_ns() == 2'000'000 && resumed.dynamic_delay_ns() == period - 2'500'000);
+        check(error == 0 && resumed.work_p99_ns() == (i < 2 ? 0 : 2'000'000));
+        if (i >= 50) check(resumed.dynamic_delay_ns() == period - 2'500'000);
         now = next;
       }
       std::println("pause={}s scenario={} ticks=120 period={} peak_error={} p99={} delay={}", seconds, scenario, period, peak,
                    resumed.work_p99_ns(), resumed.dynamic_delay_ns());
     }
   }
+
+  std::mt19937 random{0xdac};
+  for (double hz: {60., 144.}) {
+    for (auto spike: {500'000, 25'000'000}) {
+      for (int trial = 0; trial < 64; ++trial) {
+        engine::platform::FramePacer clock;
+        check(bool(clock.configure({.high_refresh = true, .display_hz = hz})));
+        clock.reset_deadline();
+        auto const refresh = clock.period_ns();
+        auto now = start + std::uniform_int_distribution<int>{1'000'000, 8'000'000}(random);
+        unsigned rendered{};
+        for (int i = 0; i < 160; ++i) {
+          clock.begin_at(now);
+          bool const draw = clock.schedule().logic_steps != 0;
+          auto const done = now + (i == 0 ? spike : draw ? 3'000'000 : 100'000);
+          auto const blank = start + (done - start) / refresh * refresh;
+          auto const before = clock.dynamic_delay_ns();
+          auto const previous_work = clock.last_work_ns();
+          auto const next = clock.finish_at(done, 0, {blank, refresh}, draw);
+          if (!i) check(next >= done && next < done + refresh);
+          auto const delay = clock.dynamic_delay_ns();
+          check((next - delay - start) % refresh == 0);
+          if (i) check(next - now == refresh + delay - before);
+          if (draw) ++rendered;
+          else check(delay == before && clock.last_work_ns() == previous_work);
+          check(clock.work_p99_ns() == (rendered <= 2 ? 0 : 3'000'000));
+          check(delay >= before && delay - before <= std::llround(double(refresh) * .02));
+          if (rendered <= 4) check(!delay);
+          now = next;
+        }
+        check(clock.dynamic_delay_ns() == refresh - 3'500'000);
+      }
+    }
+  }
+  engine::runtime::FrameControl control;
+  control.automatic = 9;
+  control.resume();
+  for (unsigned i = 0; i < 4; ++i) {
+    check(control.begin(60));
+    control.end(0, false, true, false, [&] { control.advance_auto(80'000'000, period); });
+    check(!control.automatic && control.resume_guard == 3 - i);
+    bool drained{};
+    control.wait([&](std::uint64_t) {
+      drained = true;
+      return false;
+    });
+    check(drained);
+    check(control.begin(60, 144));
+    control.end(0, false, true, false, [] { check(false); }, 0);
+    check(control.resume_guard == 3 - i);
+  }
+  control.advance_auto(80'000'000, period);
+  check(control.automatic == 4);
 
   for (int display: {120, 144, 165, 240, 360}) {
     engine::platform::FramePacer timer;

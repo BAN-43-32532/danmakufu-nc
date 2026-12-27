@@ -192,7 +192,11 @@ auto FramePacer::target_delay_ns() const -> std::int64_t {
 
 auto FramePacer::record_work(std::int64_t work_and_render_ns) -> void {
   if (config_.fast_mode || config_.pseudo_slow != 1) return;
-  auto const first  = count_ == 0;
+  auto const warming = warmup_ != 0;
+  if (warming) {
+    --warmup_;
+    if (warmup_ >= warmup_frames - 2) return;  // Ignore both wake-up samples.
+  }
   samples_[cursor_] = std::max<std::int64_t>(0, work_and_render_ns);
   cursor_           = (cursor_ + 1) % samples_.size();
   count_            = std::min(count_ + 1, samples_.size());
@@ -202,10 +206,7 @@ auto FramePacer::record_work(std::int64_t work_and_render_ns) -> void {
   std::ranges::nth_element(sorted.begin(), nth, sorted.begin() + static_cast<std::ptrdiff_t>(count_));
   p99_              = *nth;
   auto const target = target_delay_ns();
-  if (first) {
-    delay_ = target;
-    return;
-  }
+  if (warming) return;
   auto const max_rise =
     std::max<std::int64_t>(1, std::llround(static_cast<double>(period_) * config_.policy.rise_ratio));
   auto const max_fall =
@@ -267,12 +268,7 @@ auto FramePacer::correction(std::int64_t target, VBlankSample sample, std::int64
     error_ns           = nearest * refresh / divisor - offset;
   }
   auto const limit = std::min<std::int64_t>(vblank_clamp_ns, period_ / 50);
-  if (initial) {
-    auto const step = divided ? refresh / divisor : refresh;
-    if (error_ns < -limit && target - period_ + error_ns < now && error_ns + step <= std::max(period_, step))
-      error_ns += step;
-    return error_ns;
-  }
+  if (initial) return error_ns;
   return std::clamp(error_ns, -limit, limit);
 }
 
@@ -302,13 +298,13 @@ auto FramePacer::present_due(double display_hz, bool rendered) noexcept -> bool 
   return true;
 }
 
-auto FramePacer::end_frame(std::int64_t present_ns, bool sync) -> std::int64_t {
+auto FramePacer::end_frame(std::int64_t present_ns, bool sync, bool rendered) -> std::int64_t {
   auto const end   = now_ns();
   auto const align = sync && !config_.uncapped && !config_.fast_mode && config_.pseudo_slow == 1;
-  return finish_at(end, present_ns, align ? clock_.vblank() : VBlankSample{});
+  return finish_at(end, present_ns, align ? clock_.vblank() : VBlankSample{}, rendered);
 }
 
-auto FramePacer::finish_at(std::int64_t end, std::int64_t present_ns, VBlankSample sample) -> std::int64_t {
+auto FramePacer::finish_at(std::int64_t end, std::int64_t present_ns, VBlankSample sample, bool rendered) -> std::int64_t {
   auto const elapsed = std::max<std::int64_t>(0, end - start_);
   if (elapsed > 21 * period_) {
     // The clock stopped between begin and present. Never turn this gap into work or skipped ticks.
@@ -316,18 +312,24 @@ auto FramePacer::finish_at(std::int64_t end, std::int64_t present_ns, VBlankSamp
     origin_ = end + period_;
     return config_.uncapped ? end : origin_;
   }
-  work_              = elapsed - std::clamp<std::int64_t>(present_ns, 0, elapsed);
-  auto const first   = count_ == 0;
-  record_work(work_);
+  if (rendered || !split_) work_ = elapsed - std::clamp<std::int64_t>(present_ns, 0, elapsed);
+  if (rendered) record_work(work_);
   if (config_.uncapped) return end;
   // Apply the delay as a phase offset, never as an extra wait on every tick.
-  if (first) origin_ -= dynamic_delay_ns();
   origin_ += period_;
-  auto adjustment = correction(origin_ + period_, sample, end);
-  // Reacquiring vblank must not add a refresh interval to the first delayed tick.
-  if (first && dynamic_delay_ns() > 0)
-    adjustment = std::clamp(adjustment, -vblank_clamp_ns, vblank_clamp_ns);
-  origin_ += adjustment;
+  bool const acquiring = !anchored_;
+  origin_ += correction(origin_, sample, end);
+  if (acquiring && anchored_) {
+    // A blocking Present may have crossed several edges. Keep the first usable
+    // deadline, including an edge exactly at completion, without adding a tick.
+    auto const refresh = sample.refresh_ns;
+    auto const divisor = (refresh + period_ / 2) / period_;
+    auto const divided = divisor >= 2 && std::abs(refresh - divisor * period_) <= divisor * period_ / cadence_precision;
+    auto const step = divided ? refresh / divisor : refresh;
+    auto const delay = dynamic_delay_ns();
+    auto const phase = (origin_ + delay - end) % step;
+    origin_ = end + (phase < 0 ? phase + step : phase) - delay;
+  }
   origin_  = std::max(origin_, end - 2 * period_);
   return origin_ + dynamic_delay_ns();
 }

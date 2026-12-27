@@ -130,6 +130,7 @@ class FramePacer {
 
   auto reset_deadline() -> void {
     reset_phase();
+    warmup_ = warmup_frames;
     count_ = cursor_ = 0;
     start_ = work_ = p99_ = delay_ = 0;
     // record_work only examines the populated prefix, so old samples are unreachable.
@@ -149,8 +150,8 @@ class FramePacer {
 
  public:
   auto               begin_frame() -> void;
-  auto               end_frame(std::int64_t present_ns = 0, bool sync = false) -> std::int64_t;
-  auto               finish_at(std::int64_t end, std::int64_t present_ns, VBlankSample sample) -> std::int64_t;
+  auto               end_frame(std::int64_t present_ns = 0, bool sync = false, bool rendered = true) -> std::int64_t;
+  auto               finish_at(std::int64_t end, std::int64_t present_ns, VBlankSample sample, bool rendered = true) -> std::int64_t;
   auto               begin_at(std::int64_t now) -> void;
   [[nodiscard]] auto correction(std::int64_t target, VBlankSample sample, std::int64_t now) -> std::int64_t;
 
@@ -185,6 +186,8 @@ class FramePacer {
  private:
   auto target_delay_ns() const -> std::int64_t;
 
+  static constexpr unsigned warmup_frames{4};
+  unsigned warmup_{warmup_frames};
   FrameClock                    clock_;
   VBlankSample                  previous_{};
   bool                          anchored_{};

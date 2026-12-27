@@ -57,7 +57,12 @@ auto measure(Device& renderer, RenderFrame& frame, bool delayed, bool fixed) -> 
   check(
     bool(pacer.configure({.tick_hz = 60, .frame_delay = delayed, .safety_margin_ns = fixed ? 1'500'000 : 500'000}))
   );
-  if (fixed) pacer.record_work(1'000'000);
+  if (fixed) {
+    // This benchmark measures steady-state latency. The pulse train is shorter
+    // than the recovery ramp, which is independently exercised by pacing.cpp.
+    for (int i = 0; i < 60; ++i) pacer.record_work(1'000'000);
+    check(pacer.dynamic_delay_ns() == (delayed ? pacer.period_ns() - 2'500'000 : 0));
+  }
   InputState                       state;
   GamepadHub                       hub;
   std::atomic<bool>                done{};

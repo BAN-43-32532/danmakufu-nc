@@ -172,6 +172,15 @@ void FrameControl::reset() {
   pacer().reset_deadline();
 }
 
+void FrameControl::resume() {
+  reset();
+  reset_skip();
+  automatic = 0;
+  critical = true;
+  resume_guard = 4;
+  stats = {.epoch = pacer().now_ns()};
+}
+
 void FrameControl::wait(std::function_ref<bool(std::uint64_t)> step) {
   constexpr std::int64_t reserve = 2'000'000;
   if (automatic > 0 || deadline_ <= reserve) return;
@@ -184,8 +193,8 @@ void FrameControl::wait(std::function_ref<bool(std::uint64_t)> step) {
 
 void
 FrameControl::end(std::int64_t stamp, bool sync, bool presented, bool skip_frame, std::function_ref<void()> advance, unsigned steps) {
-  deadline_  = pacer().end_frame(stamp, sync);
   bool shown = presented && (queried_ ? due_ : !skip_frame);
+  deadline_  = pacer().end_frame(stamp, sync, steps && shown);
   if (steps) {
     advance();
     critical = false;
@@ -199,12 +208,16 @@ bool FrameControl::skip() const noexcept {
 }
 
 void FrameControl::advance_fixed() noexcept {
+  if (resume_guard) --resume_guard;
   auto interval = fast ? 10u : static_cast<unsigned>(std::max(0, rate));
   skipped_      = (skipped_ + 1) % (interval + 1);
 }
 
 void FrameControl::advance_auto(std::int64_t work, std::int64_t period) noexcept {
-  if (critical) automatic = 0;
+  if (resume_guard || critical) {
+    if (resume_guard) --resume_guard;
+    automatic = 0;
+  }
   else if (automatic > 0) --automatic;
   else automatic = period > 0 ? static_cast<int>(std::clamp<std::int64_t>(work / period, 0, 20)) : 0;
 }

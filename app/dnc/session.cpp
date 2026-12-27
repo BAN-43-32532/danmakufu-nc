@@ -531,7 +531,7 @@ auto executor::event(void* state, SDL_Event* event) -> SDL_AppResult {
     if (!session.core.overlay.event(*event)) session.core.input.consume(*event, session.core.pads);
     if (focus_change) {
       session.core.window.set_ime_focus(event->type == SDL_EVENT_WINDOW_FOCUS_GAINED);
-      app->resume_timing();
+      if (!app->pause_on_blur || app->sampling) app->resume_timing();
     }
     if (event->type == SDL_EVENT_KEY_DOWN && event->key.scancode == SDL_SCANCODE_F3)
       session.core.window.set_ime_text_input(session.core.overlay.wants_text_input());

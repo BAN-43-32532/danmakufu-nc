@@ -69,11 +69,7 @@ void Application::dump_projected_layers(std::string const& path) {
 }
 
 void Application::resume_timing() {
-  timing.reset();
-  timing.reset_skip();
-  timing.automatic = 0;
-  timing.critical = true;
-  timing.stats = {.epoch = core.pacer.now_ns()};
+  timing.resume();
   graphics.present_ns = 0;
 }
 
@@ -103,8 +99,11 @@ bool Application::iterate() {
     timing.end(std::exchange(graphics.present_ns, 0), backend_request.vsync, true, false, [] {}, 0);
     return running;
   }
-  for (unsigned i = 0; i < schedule.logic_steps; ++i)
+  for (unsigned i = 0; i < schedule.logic_steps; ++i) {
+    bool const paused = stage_paused;
     if (!logic_step(i + 1 == schedule.logic_steps, schedule.logic_steps)) return false;
+    if (paused && !stage_paused) break;  // Discard catch-up steps from the paused clock.
+  }
   return running;
 }
 
@@ -225,7 +224,16 @@ bool Application::logic_step(bool final_step, unsigned steps) {
     }
     screenshot = false;
   }
-  if (!final_step) {
+  bool resumed{};
+  if (!headless && stage_paused) {
+    auto* stage = system ? system->get_stage_controller() : nullptr;
+    auto const data = stage ? stage->get_stage_information() : nullptr;
+    resumed = !data || !data->is_pause();
+  }
+  if (resumed) {
+    stage_paused = false;
+    resume_timing();
+  } else if (!final_step) {
     if (automatic) timing.advance_auto(0, 0);
     else timing.advance_fixed();
   } else if (!headless)
