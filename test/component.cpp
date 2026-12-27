@@ -256,6 +256,37 @@ void files(std::filesystem::path const& root) {
   check(text.file_.open_bytes(std::as_bytes(std::span(gbk))) && text.get_line(1) == L"简体中文[r]第二行");
   engine::text::set_script_codepage(previous == engine::text::CodepagePreference::cp932 ? "cp932" :
                                     previous == engine::text::CodepagePreference::cp936 ? "cp936" : "auto");
+  {
+    auto read_raw = [&](std::wstring const& file) {
+      ScriptBinaryFile raw;
+      check(raw.open_read(file));
+      auto bytes = raw.read_bytes(raw.size());
+      return std::string(reinterpret_cast<char const*>(bytes.data()), bytes.size());
+    };
+    auto utf16_bytes = [](std::wstring s, bool be) {
+      if (be) for (auto& ch: s) ch = static_cast<wchar_t>(std::byteswap(static_cast<std::uint16_t>(ch)));
+      return std::string(reinterpret_cast<char const*>(s.data()), s.size() * sizeof(wchar_t));
+    };
+    auto const u8_bom = std::string("\xef\xbb\xbf") + engine::text::to_utf8(L"一行\n二行").value();
+    auto const u16le  = std::string("\xff\xfe") + utf16_bytes(L"一行\r\n二行", false);
+    auto const u16be  = std::string("\xfe\xff") + utf16_bytes(L"一行\n二行", true);
+    auto const cp932  = engine::text::to_codepage(L"音楽\nテスト", 932);
+    for (auto const& sample: {u8_bom, u16le, u16be, cp932}) {
+      check(text.file_.open_bytes(std::as_bytes(std::span(sample))));
+      check(text.file_.open_write({.path = path, .allowed_root = root.wstring()}));
+      check(text.file_.store());
+      text.file_.close();
+      check(read_raw(path) == sample);
+    }
+    // Adding an unencodable Unicode character to a CP932 file safely upgrades to UTF-8.
+    check(text.file_.open_bytes(std::as_bytes(std::span(cp932))));
+    text.file_.set_line(1, L"简体字🌟");
+    check(text.file_.open_write({.path = path, .allowed_root = root.wstring()}));
+    check(text.file_.store());
+    text.file_.close();
+    check(text.file_.open_read(path) && text.get_line(1) == L"简体字🌟" && text.get_line(2) == L"テスト");
+    check(std::filesystem::remove(path));
+  }
 }
 
 void catalogs() {

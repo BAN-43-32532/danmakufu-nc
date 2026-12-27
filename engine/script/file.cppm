@@ -16,8 +16,10 @@ struct WriteTarget {
 
 class ScriptTextFile {
   std::vector<std::wstring> lines_;
-  io::File                 output_;
-  std::uint64_t            size_{};
+  io::File                  output_;
+  std::uint64_t             size_{};
+  text::Encoding            encoding_{text::Encoding::utf8};
+  bool                      crlf_{true};
 
  public:
   [[nodiscard]] auto open_read(std::wstring_view path) -> bool;
@@ -31,6 +33,10 @@ class ScriptTextFile {
 
   [[nodiscard]] auto line_count() const noexcept -> std::size_t { return lines_.size(); }
 
+  [[nodiscard]] auto encoding() const noexcept -> text::Encoding { return encoding_; }
+
+  [[nodiscard]] auto uses_crlf() const noexcept -> bool { return crlf_; }
+
   [[nodiscard]] auto line(int one_based) const noexcept -> std::wstring_view {
     if (one_based <= 0 || static_cast<std::size_t>(one_based) > lines_.size()) return {};
     return lines_[static_cast<std::size_t>(one_based - 1)];
@@ -43,7 +49,11 @@ class ScriptTextFile {
 
   void add_line(std::wstring line) { lines_.push_back(std::move(line)); }
 
-  void clear_lines() { lines_.clear(); }
+  void clear_lines() {
+    lines_.clear();
+    encoding_ = text::Encoding::utf8;
+    crlf_     = true;
+  }
 };
 
 class ScriptBinaryFile {

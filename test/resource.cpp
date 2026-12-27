@@ -363,6 +363,44 @@ auto archives(fs::path const& root) -> void {
     verify(vfs.open("media/sound/bgm/bgm_title.ogg", io::utf8_path(root.native())), "override");
     vfs.clear();
   }
+  {
+    // Two distinct archives with the same basename in different subdirectories must coexist.
+    auto make_one = [&](std::wstring_view dir, std::wstring_view name, std::string payload) {
+      auto field = [](std::wstring_view s) {
+        auto data = word(static_cast<unsigned>(s.size()));
+        for (auto b: std::as_bytes(std::span(s))) data.push_back(static_cast<char>(b));
+        return data;
+      };
+      auto meta = field(dir) + field(name);
+      auto const off = static_cast<unsigned>(40 + meta.size());
+      return "ArchiveFile" + word(1) + '\0' + word(0) + word(static_cast<unsigned>(meta.size() + 16))
+           + meta + word(0) + word(static_cast<unsigned>(payload.size())) + word(0) + word(off) + payload;
+    };
+    auto const pack_a = root / "split_a.dat", pack_b = root / "split_b.dat", pack_dup = root / "split_dup.dat";
+    put(pack_a, make_one(L"bgm/a/", L"bgm_title.ogg", "alpha"));
+    put(pack_b, make_one(L"bgm/b/", L"bgm_title.ogg", "beta"));
+    put(pack_dup, make_one(L"BGM/A/", L"BGM_TITLE.OGG", "dup"));
+    check(mount(io::utf8_path(pack_a.native())));
+    // Unique basename lookup is case-insensitive when only one archive entry shares it.
+    verify(vfs.open("unused/BGM_TITLE.OGG", "C:/mod/"), "alpha");
+    check(mount(io::utf8_path(pack_b.native())));
+    check(!vfs.mount(io::utf8_path(pack_dup.native())));
+    verify(vfs.open("bgm/a/bgm_title.ogg", "C:/mod/"), "alpha");
+    verify(vfs.open("bgm/b/bgm_title.ogg", "C:/mod/"), "beta");
+    check(vfs.unmount(io::utf8_path(pack_a.native())));
+    // After unmounting pack_a, only pack_b's entry remains, so unique-basename fallback resolves to "beta".
+    verify(vfs.open("bgm/a/bgm_title.ogg", "C:/mod/"), "beta");
+    verify(vfs.open("bgm/b/bgm_title.ogg", "C:/mod/"), "beta");
+    vfs.clear();
+  }
+  {
+    // Loose relative file lookup must still fall back to CWD when absent under module root.
+    auto const rel_dir = fs::path("vfs_cwd_fallback_test");
+    fs::create_directories(rel_dir);
+    put(rel_dir / "probe.txt", "cwd");
+    verify(vfs.open("vfs_cwd_fallback_test/probe.txt", "C:/nonexistent_module_root/"), "cwd");
+    fs::remove_all(rel_dir);
+  }
   auto const file = root / "woo.txt", pack = root / "writer.dat";
   put(file, "writer");
   for (bool compressed: {true, false}) {

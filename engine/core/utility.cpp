@@ -30,6 +30,21 @@ auto split(std::string_view source, std::string_view separators) -> std::vector<
        | std::ranges::to<std::vector>();
 }
 
+auto split_pattern(std::wstring_view source, std::wstring_view pattern) -> std::vector<std::wstring> {
+  std::vector<std::wstring> result;
+  if (pattern.empty()) {
+    result.emplace_back(source);
+    return result;
+  }
+  std::size_t begin{};
+  for (std::size_t found; (found = source.find(pattern, begin)) != source.npos;) {
+    result.emplace_back(source.substr(begin, found - begin));
+    begin = found + pattern.size();
+  }
+  result.emplace_back(source.substr(begin));
+  return result;
+}
+
 std::string replace(ReplaceBytes spec) {
   auto [s, p, r, count, first, last] = spec;
   if (p.empty() || first < 0) return std::string(s);

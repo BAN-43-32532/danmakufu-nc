@@ -412,6 +412,12 @@ auto archive_relative(fs::path path, std::string_view module) -> fs::path {
   if (!path.empty() && *path.begin() == L"..") return {};
   return path;
 }
+
+auto entry_full_key(Entry const& e) -> std::string {
+  auto const rel = (fs::path(io::native_path(e.directory)) / io::native_path(e.name))
+                     .lexically_normal().relative_path();
+  return fold_path(rel.native());
+}
 }  // namespace
 
 auto FileSystem::is_mounted(std::string_view path) -> bool {
@@ -440,23 +446,26 @@ auto FileSystem::mount(std::string const& path, std::string* conflict) -> result
   if (already_mounted()) return false;
   if (!entries) return std::unexpected(entries.error());
   for (auto const& e: *entries)
-    if (by_name_.contains(fold_path(io::native_path(e.name)))) {
-      if (conflict) *conflict = e.name;
+    if (mounted_entries_.contains(entry_full_key(e))) {
+      if (conflict) *conflict = e.directory.empty() ? e.name : e.directory + e.name;
       return std::unexpected(error::invalid_argument);
     }
   auto& group_info  = mounts_[key];
   group_info.narrow = narrow;
   if (narrow) ++narrow_count_;
   auto& names = group_info.names;
+  auto& full_paths = group_info.full_paths;
   for (auto& e: *entries) {
     if (!e.directory.empty()) {
       auto dir = std::filesystem::path(io::native_path(e.directory)).lexically_normal().relative_path();
       if (!dir.has_filename()) dir = dir.parent_path();
       if (!dir.empty()) group_info.directories.insert(fold_path(dir.native()) + '\\');
     }
+    auto full_key = entry_full_key(e);
+    if (mounted_entries_.insert(full_key).second) full_paths.push_back(std::move(full_key));
     auto name = fold_path(io::native_path(e.name));
     auto& group = by_name_[name];
-    if (group.empty()) names.push_back(std::move(name));
+    if (std::ranges::find(names, name) == names.end()) names.push_back(name);
     group.push_back(std::move(e));
   }
   remember();
@@ -468,6 +477,7 @@ auto FileSystem::clear() -> bool {
   std::scoped_lock const lock(mutex_);
   if (mounts_.empty()) return false;
   by_name_.clear();
+  mounted_entries_.clear();
   mounts_.clear();
   narrow_count_ = 0;
   narrow_only_.store(false);
@@ -480,7 +490,13 @@ auto FileSystem::unmount(std::string const& path) -> bool {
   std::scoped_lock const lock(mutex_);
   auto const             item = mounts_.find(key);
   if (item == mounts_.end()) return false;
-  for (auto const& name: item->second.names) by_name_.erase(name);
+  for (auto const& full_key: item->second.full_paths) mounted_entries_.erase(full_key);
+  for (auto const& name: item->second.names) {
+    if (auto const it = by_name_.find(name); it != by_name_.end()) {
+      std::erase_if(it->second, [&](Entry const& e) { return mount_key(e.path) == key; });
+      if (it->second.empty()) by_name_.erase(it);
+    }
+  }
   if (item->second.narrow) --narrow_count_;
   mounts_.erase(item);
   narrow_only_.store(narrow_count_ != 0 && narrow_count_ == mounts_.size());
@@ -506,16 +522,18 @@ auto FileSystem::has_directory(std::string_view path, std::string_view module) -
 auto FileSystem::resolve(std::string const& path, std::string_view module) -> result<Entry> {
   auto const input = fs::path(io::native_path(path)).lexically_normal();
   if (!input.has_filename()) return std::unexpected(error::read_failed);
-  auto const disk = input.is_relative() && !module.empty()
-    ? (fs::path(io::native_path(module)) / input).lexically_normal() : input;
-  if (auto const size = io::file_size(disk.native())) return Entry{io::utf8_path(disk.native()), {}, {}, 0, *size};
+  if (input.is_relative() && !module.empty()) {
+    auto const rooted = (fs::path(io::native_path(module)) / input).lexically_normal();
+    if (auto const size = io::file_size(rooted.native())) return Entry{io::utf8_path(rooted.native()), {}, {}, 0, *size};
+  }
+  if (auto const size = io::file_size(input.native())) return Entry{io::utf8_path(input.native()), {}, {}, 0, *size};
 
   auto const name = input.filename().native();
   std::scoped_lock const lock(mutex_);
   auto const it = by_name_.find(fold_path(name));
   if (it == by_name_.end()) return std::unexpected(error::read_failed);
   // Woo accepts a unique basename irrespective of the requested directory.
-  if (it->second.size() == 1 && it->second.front().name == io::utf8_path(name)) return it->second.front();
+  if (it->second.size() == 1) return it->second.front();
 
   bool const unrooted = input.is_absolute() && module.empty();
   auto const rel = unrooted ? input.relative_path() : archive_relative(input, module);

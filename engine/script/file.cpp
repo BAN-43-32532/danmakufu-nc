@@ -42,6 +42,10 @@ auto ScriptTextFile::open_bytes(std::span<std::byte const> bytes) -> bool {
   size_ = bytes.size();
   auto decoded = text::decode_script_text(bytes);
   if (!decoded) return false;
+  encoding_ = decoded->encoding;
+  if (decoded->text.contains(L"\r\n")) crlf_ = true;
+  else if (decoded->text.contains(L'\n')) crlf_ = false;
+  else crlf_ = true;
   std::wstring_view input{decoded->text};
   if (input.empty()) return true;
   for (;;) {
@@ -84,12 +88,67 @@ auto ScriptTextFile::open_write(WriteTarget target) -> bool {
 auto ScriptTextFile::store() -> bool {
   if (!output_) return false;
   auto write = [&](std::string_view data) {
+    if (data.empty()) return true;
     if (!output_.write(size_, std::as_bytes(std::span(data)))) return false;
     size_ += data.size();
     return true;
   };
+  auto effective = encoding_;
+  auto encode_cp = [&](unsigned page) -> std::optional<std::string> {
+    std::string out;
+    for (std::size_t i = 0; i < lines_.size(); ++i) {
+      if (i) out += crlf_ ? "\r\n" : "\n";
+      auto const& line = lines_[i];
+      if (line.empty()) continue;
+      auto mbcs = text::to_codepage(line, page);
+      if (mbcs.empty() || text::from_codepage(mbcs, page) != line) return std::nullopt;
+      out += mbcs;
+    }
+    return out;
+  };
+  if (effective == text::Encoding::cp932 || effective == text::Encoding::cp936) {
+    unsigned const page = effective == text::Encoding::cp936 ? 936u : 932u;
+    if (auto mbcs = encode_cp(page)) return write(*mbcs);
+    // Avoid silently corrupting Unicode lines added after loading a legacy file.
+    effective = text::Encoding::utf8;
+  }
+  auto const sep = crlf_ ? std::wstring_view{L"\r\n"} : std::wstring_view{L"\n"};
+  auto write_utf16 = [&](bool big_endian) {
+    for (std::size_t i = 0; i < lines_.size(); ++i) {
+      auto const emit = [&](std::wstring_view piece) {
+        if (piece.empty()) return true;
+        std::string buf;
+        buf.reserve(piece.size() * 2);
+        for (auto ch: piece) {
+          auto const unit = static_cast<std::uint16_t>(ch);
+          auto const lo = static_cast<char>(unit & 0xffu);
+          auto const hi = static_cast<char>(unit >> 8u);
+          if (big_endian) {
+            buf.push_back(hi);
+            buf.push_back(lo);
+          } else {
+            buf.push_back(lo);
+            buf.push_back(hi);
+          }
+        }
+        return write(buf);
+      };
+      if (i && !emit(sep)) return false;
+      if (!emit(lines_[i])) return false;
+    }
+    return true;
+  };
+  switch (effective) {
+  case text::Encoding::utf8_bom:
+    if (!write("\xef\xbb\xbf")) return false;
+    break;
+  case text::Encoding::utf16_le: return write_utf16(false);
+  case text::Encoding::utf16_le_bom: return write("\xff\xfe") && write_utf16(false);
+  case text::Encoding::utf16_be_bom: return write("\xfe\xff") && write_utf16(true);
+  default: break;
+  }
   for (std::size_t i = 0; i < lines_.size(); ++i) {
-    if (i && !write("\r\n")) return false;
+    if (i && !write(crlf_ ? "\r\n" : "\n")) return false;
     auto utf8 = text::to_utf8(lines_[i]);
     if (!utf8 || !write(*utf8)) return false;
   }

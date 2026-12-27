@@ -2993,8 +2993,10 @@ void split_line_text(std::filesystem::path const& root) {
     check(paths.index_as_array(0).as_string() == L"IMG/a.png");
     check(paths.index_as_array(1).as_string() == L"IMG/b.png");
     auto const single = client.Func_ObjFileT_SplitLineText({vm, id, 2, L"|"});
-    check(single.length_as_array() == 1 && single.index_as_array(0).as_string() == (truncate ? L"" : L"x"));
-    check(client.Func_ObjFileT_SplitLineText({vm, id, 3, L"|"}).length_as_array() == 0);
+    check(single.length_as_array() == (mode.semantics.typed_int64 ? 2 : 1));
+    check(single.index_as_array(0).as_string() == (truncate ? L"" : L"x"));
+    auto const empty_sep = client.Func_ObjFileT_SplitLineText({vm, id, 3, L"|"});
+    check(empty_sep.length_as_array() == (mode.semantics.typed_int64 ? 3 : 0));
   }
   check(std::filesystem::remove(path));
 
@@ -3036,6 +3038,11 @@ void split_line_text(std::filesystem::path const& root) {
       auto parts = reader.Func_ObjFileT_SplitLineText({vm, id, 1, L"|"});
       check(parts.length_as_array() == 4 && parts.index_as_array(3).as_string() == L"超古代の生き血");
       check(reader.Func_ObjFileT_SplitLineText({vm, id, 2, L"|"}).index_as_array(0).as_string() == note);
+      reader.ObjFileT_SetLineText(id, 1, L"a::b:c::::d");
+      auto pat = reader.Func_ObjFileT_SplitLineText({vm, id, 1, L"::"});
+      check(pat.length_as_array() == 4 && pat.index_as_array(0).as_string() == L"a"
+            && pat.index_as_array(1).as_string() == L"b:c" && pat.index_as_array(2).as_string().empty()
+            && pat.index_as_array(3).as_string() == L"d");
       reader.ObjFileT_SetLineText(id, 1, L"音楽☆简体");
       reader.Func_ObjFileT_AddLine(id, L"尾声");
       check(reader.Func_ObjFileT_GetLineText({id, 1}) == L"音楽☆简体");

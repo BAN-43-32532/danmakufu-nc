@@ -1943,8 +1943,10 @@ ScriptValue DxScript::Func_ObjFileT_SplitLineText(ObjFileT_SplitLineTextArgs par
   auto* obj                      = dx_cast<DxTextFileObject>(ports_, get_object_pointer(id));
   if (obj == nullptr) return ScriptValue(vm.get_engine()->get_string_type(), std::wstring());
 
-  auto list = utility::split(obj->file_.line(pos), delimiter);
-  if (vm.get_engine()->dialect_profile().semantics.split_line_truncates_tail) {
+  auto const& semantics = vm.get_engine()->dialect_profile().semantics;
+  auto list = semantics.typed_int64 ? utility::split_pattern(obj->file_.line(pos), delimiter)
+                                    : utility::split(obj->file_.line(pos), delimiter);
+  if (semantics.split_line_truncates_tail) {
     for (auto& token: list) {
       if (token.empty()) continue;
       auto const last = token.back();

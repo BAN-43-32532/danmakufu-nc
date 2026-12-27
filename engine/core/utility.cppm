@@ -8,6 +8,7 @@ import dnc.engine.core.vfs;
 export namespace engine::utility {
 [[nodiscard]] auto split(std::wstring_view source, std::wstring_view separators) -> std::vector<std::wstring>;
 [[nodiscard]] auto split(std::string_view source, std::string_view separators) -> std::vector<std::string>;
+[[nodiscard]] auto split_pattern(std::wstring_view source, std::wstring_view pattern) -> std::vector<std::wstring>;
 
 struct ReplaceBytes {
   std::string_view source{}, pattern{}, replacement{};
