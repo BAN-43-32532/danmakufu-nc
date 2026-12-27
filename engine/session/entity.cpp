@@ -595,7 +595,7 @@ void Objects::draw_sprite(unsigned id) {
   auto                                               matrix = permit ? camera->matrix(subpixel) : math::identity();
   session::VertexStorage<session::TransformedVertex> scratch;
   session::Transform3D pose{graphics.display_position(sprites_.position[row]), sprites_.angle[row], sprites_.scale[row]};
-  auto src      = session::Primitive2DBuffer::expand(
+  auto                 src = session::Primitive2DBuffer::expand(
     sprite.vertices(), scratch, pose, permit ? &matrix : nullptr, true, subpixel, sprites_.flags[row].pivot_offset
   );
   auto effect   = sprites_.shader[row];

@@ -414,8 +414,8 @@ auto archive_relative(fs::path path, std::string_view module) -> fs::path {
 }
 
 auto entry_full_key(Entry const& e) -> std::string {
-  auto const rel = (fs::path(io::native_path(e.directory)) / io::native_path(e.name))
-                     .lexically_normal().relative_path();
+  auto const rel =
+    (fs::path(io::native_path(e.directory)) / io::native_path(e.name)).lexically_normal().relative_path();
   return fold_path(rel.native());
 }
 }  // namespace
@@ -523,10 +523,12 @@ auto FileSystem::resolve(std::string const& path, std::string_view module) -> re
   auto const input = fs::path(io::native_path(path)).lexically_normal();
   if (!input.has_filename()) return std::unexpected(error::read_failed);
   if (input.is_relative() && !module.empty()) {
-    auto const rooted = (fs::path(io::native_path(module)) / input).lexically_normal();
-    if (auto const size = io::file_size(rooted.native())) return Entry{io::utf8_path(rooted.native()), {}, {}, 0, *size};
+    auto const rooted{(fs::path{io::native_path(module)} / input).lexically_normal()};
+    if (auto const size{io::file_size(rooted.native())})
+      return Entry{.path = io::utf8_path(rooted.native()), .size = *size};
   }
-  if (auto const size = io::file_size(input.native())) return Entry{io::utf8_path(input.native()), {}, {}, 0, *size};
+  if (auto const size{io::file_size(input.native())})
+    return Entry{.path = io::utf8_path(input.native()), .size = *size};
 
   auto const name = input.filename().native();
   std::scoped_lock const lock(mutex_);

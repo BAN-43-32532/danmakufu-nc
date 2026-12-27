@@ -1930,7 +1930,7 @@ auto script_target() -> void {
       };
       paint(31.5, 159.5, 8., 0, 128, 64, 192);
       paint(31.5, 31.5, 8., 0, 0, 64, 64);
-      // Real closed-grid 0..30 sprite spanning pixels 128..158 has pixel-index center (143.0, 15.0) = edge (143.5, 15.5).
+      // Real closed-grid 0..30 sprite over pixels 128..158 has pixel center (143.0, 15.0) = edge (143.5, 15.5).
       paint(143.0, 15.0, 6., 128, 0, 159, 31);
       auto marker = gpu.create_texture(256, 256, pixel_format::rgba8_unorm, std::as_bytes(std::span(meta.pixels.rgba)));
       check(bool(marker));
@@ -1964,7 +1964,9 @@ auto script_target() -> void {
               Readback pixels;
               check(gpu.submit({{layer}}) && gpu.readback_rgba(*rt, pixels.width, pixels.height, pixels.pixels));
               auto const actual = centroid(pixels);
-              peak = std::max(peak, std::hypot(actual[0] / factor - pose.position_.x, actual[1] / factor - pose.position_.y));
+              auto const dx{actual[0] / factor - pose.position_.x};
+              auto const dy{actual[1] / factor - pose.position_.y};
+              peak = std::max(peak, std::hypot(dx, dy));
             }
           }
           std::println("WARP symmetry pivot {}x rect=({},{},{},{}) peak centroid error={:.6f}",

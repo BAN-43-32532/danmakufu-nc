@@ -331,14 +331,24 @@ void geometry() {
       img.pixels.rgba.assign(std::size_t(tw) * th * 4uz, 0);
       return img;
     };
-    auto set_px = [](engine::preload::GpuImage& img, int x, int y, std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a) {
+    auto set_px = [](
+      engine::preload::GpuImage& img,
+      int                        x,
+      int                        y,
+      std::uint8_t               r,
+      std::uint8_t               g,
+      std::uint8_t               b,
+      std::uint8_t               a
+    ) {
       auto const i = (std::size_t(y) * img.pixels.width + std::size_t(x)) * 4uz;
       img.pixels.rgba[i + 0] = r;
       img.pixels.rgba[i + 1] = g;
       img.pixels.rgba[i + 2] = b;
       img.pixels.rgba[i + 3] = a;
     };
-    auto paint_circle = [&](engine::preload::GpuImage& img, double cx, double cy, double rad, int x0, int y0, int x1, int y1) {
+    auto paint_circle = [&](
+      engine::preload::GpuImage& img, double cx, double cy, double rad, int x0, int y0, int x1, int y1
+    ) {
       for (int y = y0; y < y1; ++y)
         for (int x = x0; x < x1; ++x)
           if (std::hypot(x - cx, y - cy) <= rad) set_px(img, x, y, 255, 255, 255, 255);
@@ -348,7 +358,7 @@ void geometry() {
     paint_circle(atlas, 31.5, 159.5, 8.0, 0, 128, 64, 192);
     // 1..64 closed-grid circle centered at 31.5 -> pivot_offset (-0.5, -0.5).
     paint_circle(atlas, 31.5, 31.5, 8.0, 0, 0, 64, 64);
-    // 0..30 non-(%8==7) closed-grid circle spanning pixels 128..158 centered at pixel 143.0 (edge 143.5) -> (+0.5, +0.5).
+    // 0..30 non-(%8==7) closed-grid circle over pixels 128..158 centered at 143.0 (edge 143.5) -> (+0.5, +0.5).
     paint_circle(atlas, 143.0, 15.0, 6.0, 128, 0, 159, 31);
     // Solid 63x63 opaque UI box -> must stay {0, 0}.
     for (int y = 64; y < 127; ++y)

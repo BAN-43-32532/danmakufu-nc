@@ -140,16 +140,16 @@ void ShotDraw::render(
     tint = modulate(tint, std::clamp(style->alpha.evaluate(delay, style->mode), 0., 1.), true);
   }
   auto const shifted_rect = [&](RectI r) -> RectF {
-    auto f = centered_f(r);
-    f.left -= pivot_offset[0];
-    f.right -= pivot_offset[0];
-    f.top -= pivot_offset[1];
+    auto f    = centered_f(r);
+    f.left   -= pivot_offset[0];
+    f.right  -= pivot_offset[0];
+    f.top    -= pivot_offset[1];
     f.bottom -= pivot_offset[1];
     return f;
   };
   if (form == Beam::curve) {
     if (delayed) {
-      auto v            = subpixel ? corners(src, size, shifted_rect(src), tint) : corners(src, size, rect, tint);
+      auto v = subpixel ? corners(src, size, shifted_rect(src), tint) : corners(src, size, rect, tint);
       auto const [s, c] = simd::sincos(style && style->custom_spin ? radians(float(style->velocity * age)) : direction + radians(270.f));
       for (auto& p: v) {
         double x = p.position.x * expansion, y = p.position.y * expansion;
@@ -272,11 +272,16 @@ void ShotDraw::render(
   };
   if (!source_only && subpixel) {
     auto const  half_width = regular ? 0.f : static_cast<float>(beams.width[slot] * .5);
-    RectF       float_rect = regular || delayed ? shifted_rect(src)
-      : form == Beam::straight ? RectF{-half_width, static_cast<float>(beams.length[slot]), half_width, 0}
-                               : RectF{-half_width, 0, half_width,
-                                       static_cast<float>(std::hypot(beams.tail_x[slot] - position.x,
-                                                                     beams.tail_y[slot] - position.y))};
+    RectF       float_rect =
+      regular || delayed ? shifted_rect(src)
+      : form == Beam::straight
+        ? RectF{-half_width, static_cast<float>(beams.length[slot]), half_width, 0}
+        : RectF{
+            -half_width,
+            0,
+            half_width,
+            static_cast<float>(std::hypot(beams.tail_x[slot] - position.x, beams.tail_y[slot] - position.y))
+          };
     dest->quad(src, float_rect, size, tint, matrix(factors), true);
   } else if (!source_only) dest->quad(src, rect, size, tint, matrix(factors));
   if (!body_only && form == Beam::straight && beams.source[slot] && fade < 0) {

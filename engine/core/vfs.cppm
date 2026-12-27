@@ -72,13 +72,13 @@ class FileSystem {
 
   struct Mount {
     std::vector<std::string> names;
-    std::vector<std::string> full_paths;
+    std::vector<std::string>           full_paths;
     std::set<std::string, std::less<>> directories;
     bool                      narrow{};
   };
 
   std::map<std::string, Mount>       mounts_;
-  std::set<std::string, std::less<>> mounted_entries_;
+  std::set<std::string, std::less<>>  mounted_entries_;
   std::size_t                         narrow_count_{};
   std::atomic<bool>                   narrow_only_{};
   std::set<std::string, std::less<>> mounted_paths_;

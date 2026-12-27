@@ -340,9 +340,8 @@ struct VertexColor {
 void               set_rgb(std::span<TransformedVertex> vertices, int r, int g, int b);
 void set_uv_rect(std::span<TransformedVertex> vertices, double l, double t, double r, double b, float w, float h);
 void set_xy_rect(std::span<TransformedVertex> vertices, double l, double t, double r, double b);
-auto center_rect(
-  std::span<TransformedVertex> vertices, Extent size, preload::GpuImage const* image = nullptr
-) -> std::array<float, 2>;
+auto center_rect(std::span<TransformedVertex> vertices, Extent size, preload::GpuImage const* image = nullptr)
+  -> std::array<float, 2>;
 
 template<class TextureRef, class ShaderRef>
 struct SpriteRowView {
@@ -1007,8 +1006,8 @@ struct Primitive2DBuffer: PrimitiveBuffer<TransformedVertex> {
     Transform3D const&                 transform,
     math::Mat4 const*                  camera,
     bool                               apply_local = true,
-    bool                               subpixel = false,
-    std::array<float, 2>               pivot = {}
+    bool                               subpixel    = false,
+    std::array<float, 2>               pivot       = {}
   ) -> std::span<TransformedVertex const>;
 
   auto expand(

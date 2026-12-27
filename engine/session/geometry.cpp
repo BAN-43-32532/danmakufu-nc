@@ -247,8 +247,8 @@ auto Primitive2DBuffer::expand(
   std::array<float, 2>               pivot
 ) -> std::span<TransformedVertex const> {
   if (!camera && !transform.changed() && !(subpixel && (pivot[0] != 0.f || pivot[1] != 0.f))) return input;
-  auto const dx = subpixel ? (.5f - pivot[0]) : 0.f;
-  auto const dy = subpixel ? (.5f - pivot[1]) : 0.f;
+  auto const dx  = subpixel ? (.5f - pivot[0]) : 0.f;
+  auto const dy  = subpixel ? (.5f - pivot[1]) : 0.f;
   auto mat = apply_local ? transform.local() : math::identity();
   if (camera) mat = mul(mat, *camera);
   auto dest = scratch.resize(input.size());
@@ -277,10 +277,10 @@ void SpriteList2DBuffer::add_vertex(Extent size, Transform3D const& transform, b
     bool  right = (i & 1u) != 0, bottom = (i & 2u) != 0;
     auto const coordinate_x = right ? destination.right : destination.left;
     auto const coordinate_y = bottom ? destination.bottom : destination.top;
-    auto  x = subpixel ? static_cast<float>(coordinate_x) - pivot_offset[0]
-                       : static_cast<float>(static_cast<int>(coordinate_x)) - .5f;
-    auto  y = subpixel ? static_cast<float>(coordinate_y) - pivot_offset[1]
-                       : static_cast<float>(static_cast<int>(coordinate_y)) - .5f;
+    auto       x            = subpixel ? static_cast<float>(coordinate_x) - pivot_offset[0]
+                                       : static_cast<float>(static_cast<int>(coordinate_x)) - .5f;
+    auto       y            = subpixel ? static_cast<float>(coordinate_y) - pivot_offset[1]
+                                       : static_cast<float>(static_cast<int>(coordinate_y)) - .5f;
     float u    = static_cast<float>(right ? source.right : source.left) / static_cast<float>(size.width);
     float v    = static_cast<float>(bottom ? source.bottom : source.top) / static_cast<float>(size.height);
     auto p = mul(Vec4{x, y, 1, 1}, mat);

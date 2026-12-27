@@ -639,11 +639,16 @@ void ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
     auto const& tex = image->get_texture();
     if (!tex) return;
     if (subpixel && (draw.form == Beam::normal || draw.delay > 0)) {
-      auto const src = (draw.delay > 0 && (!draw.style || draw.style->graphic < 0))
-        ? image->entry().delay_rect : image->entry().rect_at(draw.age);
+      auto const src = (draw.delay > 0 && (!draw.style || draw.style->graphic < 0)) ? image->entry().delay_rect
+                                                                                    : image->entry().rect_at(draw.age);
       draw.pivot_offset = session::pivot_offset(
         tex->data ? tex->data->asset().get() : nullptr,
-        {double(src.left), double(src.top), double(src.right), double(src.bottom)}
+        session::Rect{
+          .left   = static_cast<double>(src.left),
+          .top    = static_cast<double>(src.top),
+          .right  = static_cast<double>(src.right),
+          .bottom = static_cast<double>(src.bottom)
+        }
       );
     } else {
       draw.pivot_offset = {};
