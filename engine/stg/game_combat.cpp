@@ -391,7 +391,8 @@ void StgEnemyObject::simulate() {
   stage_move();
   if (auto_delete && stage_controller_) {
     auto r = stage_controller_->get_stage_information()->get_stg_frame_rect();
-    if (pos_x_ < -64 || pos_x_ > r.right - r.left + 64 || pos_y_ < -64 || pos_y_ > r.bottom - r.top + 64)
+    auto const& [left, top, right, bottom] = stage_controller_->get_enemy_manager()->delete_clip;
+    if (pos_x_ < left || pos_x_ > r.right - r.left + right || pos_y_ < top || pos_y_ > r.bottom - r.top + bottom)
       stage_controller_->get_main_object_manager()->delete_object(id_object_);
   }
 }
@@ -503,9 +504,9 @@ void StgEnemyBossSceneObject::simulate() {
     [&] { return stage_next_step(); },
     [&] {
     auto* manager = stage_controller_->get_enemy_manager();
-    if (unload_cache && stage_controller_->get_script_manager_p()) {
-      if (auto owner = std::move(cache_owner))
-        for (auto const& path: loaded_paths) owner->unload_cache(path);
+    if (auto* system = stage_controller_->get_system_controller(); unload_cache && system) {
+      if (auto* cache = system->get_script_engine_cache().get())
+        for (auto const& path: loaded_paths) cache->unload(path);
     }
     stage_controller_->get_main_object_manager()->delete_object(id_object_);
     manager->set_boss_scene_object(nullptr);
@@ -526,7 +527,6 @@ void StgEnemyBossSceneObject::activate_now() {
         return script_manager->record_error(std::format("Script not loaded: {}", data->get_path().c_str()));
       if (stage_controller_->get_system_information()->is_error()) continue;
       loaded_paths.push_back(data->get_path());
-      cache_owner = script;
       std::vector<double> list_life;
       value               v_life = script->request_event(StgStageScript::EV_REQUEST_LIFE);
       bool                extended = context().client.dialect && context().client.dialect->semantics.typed_int64;

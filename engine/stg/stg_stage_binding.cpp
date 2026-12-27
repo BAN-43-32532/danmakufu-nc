@@ -2775,6 +2775,12 @@ auto StgStageScript::GetAllItemID() -> std::vector<ScriptValue> {
   return items ? items->active_ids() : std::vector<ScriptValue>{};
 }
 
+auto StgStageScript::SetEnemyAutoDeleteClip(int l, int t, int r, int b) -> void {
+  if (stage_controller_)
+    if (auto* m = stage_controller_->get_enemy_manager())
+      m->delete_clip = {-double(l), -double(t), double(r), double(b)};
+}
+
 auto StgStageScript::SetItemAutoDeleteClip(double l, double t, double r, double b) -> void {
   if (stage_controller_)
     if (auto* m = stage_controller_->get_item_manager()) m->clip.emplace(std::array{l, t, r, b});

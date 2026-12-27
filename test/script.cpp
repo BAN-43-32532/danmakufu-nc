@@ -2416,9 +2416,9 @@ void routed_events() {
       check(caller->request_event(41).as_int() == 10);
 
       game::StgStageController stage{nullptr};
-      std::shared_ptr<game::StgStageInformation> info = std::make_unique<game::StgStageInformation>();
+      auto info = std::make_unique<game::StgStageInformation>();
       info->set_stg_frame_rect({32, 16, 416, 464});
-      stage.initialize_combat(info);
+      stage.initialize_combat(std::move(info));
       auto world = stage.get_main_object_manager();
       world->set_max_object(16);
       auto* items = stage.get_item_manager();
@@ -2451,9 +2451,7 @@ void routed_events() {
         }
       )";
       auto* scripts = stage.get_script_manager_p();
-      std::shared_ptr<game::ManagedScript> receiver = std::make_unique<game::ManagedScript>(device.client);
-      receiver->set_script_manager(scripts);
-      auto receiver_id = scripts->load_script_file(path.wstring(), receiver);
+      auto receiver_id = scripts->load_script_file(path.wstring(), game::StgStageScript::TYPE_ITEM);
       check(receiver_id >= 0);
       scripts->set_item_script_id(receiver_id);
       scripts->start_loaded_script(receiver_id);
@@ -2464,7 +2462,7 @@ void routed_events() {
         auto code = game::stage_event(17 + bit);
         stage.get_shot_manager()->set_delete_event_enable_by_type(code, true);
         shot.stage_send_delete_event(bit);
-        check(receiver->request_event(999).as_int() == code);
+        check(scripts->get_script(receiver_id)->request_event(999).as_int() == code);
       }
     }
   }

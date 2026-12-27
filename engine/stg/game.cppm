@@ -1658,6 +1658,9 @@ class StgStageScript: public StgControlScript {
   [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto
     SetItemAutoDeleteClip(double l, double t, double r, double b) -> void;
 
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto
+    SetEnemyAutoDeleteClip(int l, int t, int r, int b) -> void;
+
   [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto ObjItem_IsMoveToPlayer(int id) -> bool;
 
   [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto ObjItem_SetMoveToPlayer(int id, bool enable) -> void;
@@ -3236,6 +3239,8 @@ class StgEnemyManager {
   void             run_frame_step();
   void             regist_intersection_target();
 
+  std::array<double, 4> delete_clip{-64., -64., 64., 64.};
+
   void add_enemy(std::shared_ptr<StgEnemyObject> obj) { roster_.entries.push_back(std::move(obj)); }
 
   int get_enemy_count() { return static_cast<int>(roster_.entries.size()); }
@@ -3385,7 +3390,6 @@ class StgEnemyBossSceneObject: public DxScriptObjectBase {
  public:
   bool unload_cache{};
   std::vector<std::string> loaded_paths;
-  std::shared_ptr<ManagedScript> cache_owner;
   StgEnemyBossSceneObject(StgStageController* stage_controller);
   void simulate();
   void activate_now();
