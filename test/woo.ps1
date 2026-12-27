@@ -143,6 +143,12 @@ function Read-Settings([string]$path) {
 }
 
 function Test-BackendSettings {
+    # Match default_ui_language for a fresh profile and invalid persisted values.
+    $defaultLanguage = switch ((Get-UICulture).TwoLetterISOLanguageName) {
+        'zh' { 'zh-CN' }
+        'ja' { 'ja' }
+        default { 'en' }
+    }
     $native = Join-Path $work 'config.dat'
     $path = Join-Path $work 'dnc_config.dat'
     $available = ConvertFrom-StringData (Invoke-Config '--list-backends')
@@ -165,7 +171,7 @@ function Test-BackendSettings {
     if ($first.Count -ne 47 -or $first.separate_text.value -ne 1 -or $first.subpixel.value -ne 1 -or $first.game_mode.value -cne 'auto' -or $first.window_size.value -cne '' -or $first.hdr_mode.value -cne 'off' -or $first.hdr_black_nits.value -cne 'auto' -or $first.hdr_display_id.value -cne '' -or $first.ui_theme.value -cne 'auto' -or
         $first.disable_ime.value -ne 1 -or $first.skip_key.value -ne 1 -or
         $first.auto_update.value -ne 1 -or $first.ignored_update_version.value -ne '' -or
-        $first.ui_language.value -cne 'en' -or $first.script_codepage.value -cne 'auto' -or
+        $first.ui_language.value -cne $defaultLanguage -or $first.script_codepage.value -cne 'auto' -or
         $first.sprite_filter.value -ne 'bicubic' -or $first.bLogFile.value -ne 1 -or $first.ContainsKey('gpu_boost') -or $first.ContainsKey('preset')) {
         throw 'Unexpected dnc_config.dat fields or defaults'
     }
@@ -178,7 +184,7 @@ function Test-BackendSettings {
     }
     Invoke-Config '--disable_ime=1' | Out-Null
     if ((Invoke-Config '--get-ime') -cne 'disable_ime=1' -or
-        (Invoke-Config '--get-options') -cne 'ui_language=en script_codepage=auto' -or
+        (Invoke-Config '--get-options') -cne "ui_language=$defaultLanguage script_codepage=auto" -or
         (Get-FileHash $native).Hash -ne $nativeHash) { throw 'IME config isolation' }
     Invoke-Config '--auto_update=0 --ignored_update_version=1.2.3' | Out-Null
     $changed = Read-Settings $path
@@ -198,8 +204,8 @@ function Test-BackendSettings {
     $saved = Read-Settings $path
     $raw[$saved.ui_language.offset] = [byte][char]'x'
     [IO.File]::WriteAllBytes($path, $raw)
-    if ((Invoke-Config '--get-options') -cne 'ui_language=en script_codepage=auto' -or
-        (Get-Item "$work/config.err").Length) { throw 'Invalid UI language did not silently fall back to English' }
+    if ((Invoke-Config '--get-options') -cne "ui_language=$defaultLanguage script_codepage=auto" -or
+        (Get-Item "$work/config.err").Length) { throw 'Invalid UI language did not silently fall back to the system default' }
     foreach ($bad in '--ui_language=de','--ui_language=zh-cn','--script_codepage=gbk','--script_codepage=') {
         Invoke-Config $bad 2 | Out-Null
     }
