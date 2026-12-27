@@ -346,7 +346,8 @@ ShotContact::ShotContact(StgStageScriptObjectManager& owner, int key):
 bool ShotContact::live() const { return world && world->matches_generation(id, ticket); }
 
 bool ShotContact::accept_hit(std::uint64_t enemy) {
-  if (!live()) return false;
+  // Retired contacts carry their original damage. Never consult a recycled slot.
+  if (!live()) return true;
   auto* style = world->shot_extras().styles.find(id);
   return !style || style->hit_interval <= 0 || style->cooldown.try_emplace(enemy, style->hit_interval).second;
 }
@@ -472,6 +473,7 @@ void ShotView::run_frame_step() {
       style->length  = style->extension > 0 ? std::min(style->length, double(style->limit))
                                             : std::max(style->length, double(style->limit));
       laser.set_length(slot(), static_cast<int>(std::clamp(style->length, 0., 2147483647.)));
+      if (form() == Beam::curve) history().trim(laser.length[slot()]);
     }
   }
   auto* delay_style = objects->shot_extras().styles.find(id_object_);

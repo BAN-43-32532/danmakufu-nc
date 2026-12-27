@@ -1091,12 +1091,6 @@ auto StgStageScript::Func_CreateLooseLaserA1(CreateLooseLaserA1Args params) -> d
     obj.motion()->set_speed_value(speed);
     obj.motion()->set_direction_angle(angle);
     obj.data.lasers.set_length(obj.slot(), length);
-  auto* style = stage_objects().shot_extras().styles.find(id);
-  if (style) style->length = length;
-  if (obj.form() == ShotView::Beam::curve) {
-    obj.history().trim(length);
-    if (style && style->track_nodes) style->nodes.resize(obj.history().size());
-  }
     obj.data.lasers.set_width(obj.slot(), width);
     obj->set_shot_data_id(id_shot);
     obj->set_delay(delay);
@@ -2301,6 +2295,12 @@ auto StgStageScript::Func_ObjLaser_SetLength(ObjLaser_SetLengthArgs params) -> v
   if (obj.form() == ShotView::Beam::normal) return;
 
   obj.data.lasers.set_length(obj.slot(), length);
+  auto* style = stage_objects().shot_extras().styles.find(id);
+  if (style) style->length = length;
+  if (obj.form() == ShotView::Beam::curve) {
+    obj.history().trim(length);
+    if (style && style->track_nodes) style->nodes.resize(obj.history().size());
+  }
 }
 
 auto StgStageScript::Func_ObjLaser_SetRenderWidth(ObjLaser_SetRenderWidthArgs params) -> void {

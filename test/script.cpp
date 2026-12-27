@@ -674,6 +674,10 @@ void standard_library() {
       stage.ObjCrLaser_SetNodeWidthScale(curve, handle, 2.);
       check(stage.ObjCrLaser_GetNodePosition(curve, handle) == std::vector<double>{7., 11.});
       check(stage.ObjCrLaser_GetNodePointerList(child).empty());
+      beam.history().push({8., 12.}, 32);
+      stage.Func_ObjLaser_SetLength({curve, 1});
+      check(beam.history().size() == 1 && beam.history()[0].x == 8.);
+      check(world->shot_extras().styles.find(curve)->length == 1);
       auto particle = stage.ObjParticleList_Create(engine::dx::DxScript::OBJ_PARTICLE_LIST_2D);
       check(particle >= 0 && stage.Obj_IsExists(particle));
       check(stage.ObjParticleList_Create(engine::dx::DxScript::OBJ_TEXT) == -1);
