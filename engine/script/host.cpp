@@ -140,8 +140,22 @@ struct Scanner {
 };
 }  // namespace
 
+static auto decode_script(std::span<char const> bytes) {
+  auto const pref = text::script_codepage();
+  auto decoded = text::decode_text(std::as_bytes(bytes), pref);
+  if (decoded || bytes.empty()) return decoded;
+  std::string_view raw{bytes.data(), bytes.size()};
+  if (raw.contains('\0') || raw.starts_with("\xff\xfe") || raw.starts_with("\xfe\xff") ||
+      raw.starts_with("\xef\xbb\xbf")) return decoded;
+  bool const chinese = pref == text::CodepagePreference::cp936;
+  auto wide = text::from_codepage(raw, chinese ? 936 : 932);
+  if (!wide.empty()) decoded = text::DecodedText{.text = std::move(wide),
+    .encoding = chinese ? text::Encoding::cp936 : text::Encoding::cp932};
+  return decoded;
+}
+
 auto IncludeExpander::normalize(std::span<char const> bytes) -> std::vector<char> {
-  auto decoded = text::decode_text(std::as_bytes(bytes), text::script_codepage());
+  auto decoded = decode_script(bytes);
   if (!decoded) return {};
   return encode(decoded->text);
 }
@@ -209,7 +223,7 @@ auto IncludeExpander::expand(
   }
   manifest        = {};
   manifest.digest = out.seed;
-  auto root       = text::decode_text(std::as_bytes(source), text::script_codepage());
+  auto root       = decode_script(source);
   if (!root) return std::unexpected(IncludeError{L"Invalid text encoding: " + path, 0, {}});
   auto&                  body = root->text;
   std::set<std::wstring> seen;

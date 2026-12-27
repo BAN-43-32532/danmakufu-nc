@@ -420,7 +420,7 @@ class ScriptGroup {
       std::size_t ordinal{};
       for (auto const& owner: live) {
         Subscription sub{.ordinal = ordinal++, .owner = owner};
-        if (owner->accepts_wildcard_events()) wildcard.push_back(sub);
+        if (owner->accepts_wildcard_events() || owner->event_ordered()) wildcard.push_back(sub);
         else for (auto const& arm: owner->subscribed_events().arms) by_event[arm.code].push_back(sub);
       }
       indexed_size = live.size();
@@ -1438,7 +1438,7 @@ class ManagedClient: public Base {
 
   bool take_object_delete() { return pending_object_delete_.exchange(false, std::memory_order_acq_rel); }
 
-  [[nodiscard]] bool event_ordered() const noexcept { return this->machine_ && this->machine_->ordered(); }
+  [[nodiscard]] bool event_ordered() const noexcept { return this->client_ports().event.has_value() || (this->machine_ && this->machine_->ordered()); }
   [[nodiscard]] bool accepts_wildcard_events() const noexcept {
     return this->machine_ && this->machine_->accepts_wildcard_events();
   }
@@ -1461,7 +1461,7 @@ class ManagedClient: public Base {
     )
       return {};
     auto const& mark = this->client_ports().event;
-    if (this->b_error_ || !this->machine_->listens() || (!event_ordered() && !this->machine_->handles_event(type))) {
+    if (this->b_error_ || !this->machine_->listens() || (!this->machine_->ordered() && !this->machine_->handles_event(type))) {
       if (mark) (*mark)(type, count);
       return {};
     }

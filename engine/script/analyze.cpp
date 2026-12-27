@@ -593,15 +593,9 @@ auto infer(Program& p, Region& r, Captures const& writes) -> std::expected<void,
       c.primitive = subroutine.primitive;
       if (subroutine.kind == Routine::binding) result.kind = binding_result(subroutine);
       if (c.primitive == successor || c.primitive == predecessor) result.kind = b.kind;
-      if (c.primitive == index && a.constant && a.kind == Kind::array && b.constant && b.kind == Kind::real) {
-        auto const  n    = p.literals[b.literal].number;
-        auto const& lit  = p.literals[a.literal];
-        auto const  size = lit.form == Literal::Form::string ? text::code_point_count(lit.text) : lit.numbers.size();
-        if (n < 0 || n != std::trunc(n) || n >= static_cast<double>(size))
-          return std::unexpected(Diagnostic{c.line, "Array index out of bounds."});
-      }
       auto const arithmetic = c.primitive >= add && c.primitive <= negate;
       c.numeric             = arithmetic && b.kind == Kind::real && (c.primitive == negate || a.kind == Kind::real);
+      if (subroutine.name == "$length") result.kind = Kind::integer;
       if (c.numeric || c.primitive == length || c.primitive == compare) result.kind = Kind::real;
       if (
         c.numeric
@@ -727,6 +721,7 @@ auto contract(Region const& b) -> Types {
   if (b.kind == Routine::binding) return domain(binding_result(b));
   if (n == "as_int" || n == "typeof" || n == "ftypeof") return domain(Kind::integer);
   if (n == "as_float") return domain(Kind::real);
+  if (n == "$length") return domain(Kind::integer);
   if (n == "append" || n == "concatenate" || n == "slice" || n == "erase") return domain(Kind::array);
   if (n == "not") return domain(Kind::boolean);
   if (n == "index_" || n == "index!" || n == "assert") return unknown;

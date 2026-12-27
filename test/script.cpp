@@ -1717,7 +1717,21 @@ void portable_literals_and_switches() {
   std::filesystem::remove(dir);
 
   fixture::script_engine invalid(&types, "let bad = [1,2][5];", 0, nullptr);
-  check(invalid.get_error() && invalid.get_error_message() == L"Array index out of bounds.");
+  check(!invalid.get_error());
+  fixture::script_machine bad_index(&invalid);
+  bad_index.run();
+  check(bad_index.get_error());
+  fixture::script_engine cow(&types, R"(
+    let a = [1,2];
+    function modify() { a[1] = 9; return 5; }
+    a[0] = modify();
+    if (false) { let dead = "ab"[2]; }
+    assert(a == [5,9], "writable");
+  )", 0, nullptr);
+  check(!cow.get_error());
+  fixture::script_machine mutations(&cow);
+  mutations.run();
+  check(!mutations.get_error());
 }
 
 void local_frames() {
@@ -1816,7 +1830,7 @@ void syntax() {
     check(vm.get_error() && vm.get_error_message().starts_with(L"you are using a variable that has not been set yet."));
   }
   check(compile("let y=length();")->get_error());
-  check(compile("let y=\"ab\"[2];")->get_error());
+  check(!compile("let y=\"ab\"[2];")->get_error());
   check(compile("let y=1;let y=2;")->get_error());
   check(!compile("let x = 1; // eof")->get_error());
   check(!compile("task T(){let a=\"}\";/* { */ loop(2){ // }\n yield; }} T();")->get_error());
@@ -2288,7 +2302,7 @@ void nested_events() {
     check(route.enabled && !route.dynamic_fallback && !route.others && route.arms.size() == 7);
     check(route.find(102) && route.find(102)->const_literal != ~0u);
     check(route.find(107) && route.find(107)->spawns_task);
-    check(route.find(101) && !route.find(101)->may_yield && !route.find(101)->spawns_task);
+    check(route.find(101) && route.find(101)->may_yield && !route.find(101)->spawns_task);
     int built{};
     auto build_args = [&] { ++built; return std::span<ScriptValue const>{}; };
     check(!script->request_event_lazy(999, build_args).has_data() && built == 0);
@@ -2363,6 +2377,36 @@ void routed_events() {
     )");
     check(dynamic->subscribed_events().dynamic_fallback && dynamic->accepts_wildcard_events());
     check(dynamic->request_event(44).as_int() == 1 && dynamic->request_event(44).as_int() == 2);
+    if (profile.semantics.typed_int64) {
+      auto peer = load(R"(
+        @Event {
+          alternative(GetEventType())
+          case(42) {
+            PauseScript(GetEventArgument(0), true);
+            prand_int(0, 0);
+            SetScriptResult(8);
+          }
+        }
+      )");
+      auto caller = load(R"(
+        let total = 0;
+        @Event {
+          alternative(GetEventType())
+          case(40) {
+            reset_count_prand();
+            prand(0,1);
+            let n = NotifyEvent(GetEventArgument(0), 42, GetOwnScriptID());
+            total = n + count_prand();
+          }
+          case(41) { SetScriptResult(total); }
+        }
+      )");
+      auto id = ScriptValue::integer(peer->get_script_id());
+      (void)caller->request_event(40, {&id, 1});
+      check(caller->paused() && !manager.is_error());
+      caller->pause_script(false);
+      check(caller->request_event(41).as_int() == 10);
+    }
   }
   check(fs::remove(path));
 }
@@ -2943,6 +2987,9 @@ void script_directories() {
   check(bad.set_source(std::string("@First {\n  RaiseError(\"explicit failure\");\n}")));
   check(bad.compile_source_unit() && !bad.run_script("First") && bad.is_error());
   check(bad.error_message_text().contains(L"explicit failure") && bad.error_message_text().contains(L"line(行)=2"));
+  fixture::ScriptClientBase legacy;
+  check(legacy.set_source(std::string("@First {} // broken comment: \x81")));
+  check(legacy.compile_source_unit() && legacy.run_script("First"));
   std::vector<char> invalid{char(0xff), char(0xfe), 'a'};
   check(
     !bad.set_source(invalid)

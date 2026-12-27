@@ -1762,7 +1762,7 @@ void Native::prepare(Program const& p, Cache const& cache, Options const& option
     state_.reset();
     return;
   }
-  if (!ready && p.indexed && options.mode != Jit::offline) {
+  if (!ready && p.indexed && options.mode != Jit::offline && options.mode != Jit::eager) {
     state.deferred.store(true, std::memory_order_relaxed);
     return;
   }
@@ -1779,7 +1779,7 @@ void Native::prepare(Program const& p, Cache const& cache, Options const& option
     state.index_sites(p);
   }
   state.requested = ready;
-  if (!loaded && options.mode == Jit::offline) {
+  if (!loaded && (options.mode == Jit::offline || options.mode == Jit::eager)) {
     state.requested = true;
     (void) state.build();
   }

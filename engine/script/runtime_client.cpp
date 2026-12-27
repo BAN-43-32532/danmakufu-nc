@@ -459,6 +459,7 @@ auto ScriptClientBase::Func_ToString(script_machine& vm, value const& input) -> 
   auto*      type   = vm.get_engine()->get_string_type();
   auto const points = input.points();
   if (input.get_type() == type && !points.empty() && std::ranges::all_of(points, engine::text::scalar)) return {input};
+  if (!input.has_data() && profile_.semantics.typed_int64) return {value(type, std::wstring{L"(NULL)"})};
   return {value(type, input.as_string())};
 }
 

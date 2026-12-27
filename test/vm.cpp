@@ -363,13 +363,10 @@ void scalar_regions(TypeRegistry& types, Jit mode) {
   fault.run();
   check(!fault.get_error());
   fault.call("Try");
-  check(fault.get_error() && fault.get_error_line() == 4 && !captured.has_data());
-  check(fault.get_error_message() == L"length requires an array");
+  check(!fault.get_error() && captured.has_data() && captured.as_real() == 0.);
 
-  // The checked length call must report the original PC and stop before Capture.
   for (auto bad:
-       {"let a=2;\nlet n=length(a);\nCapture(n);",
-        "let a=[1];\nlet n=ceil(a[1]);\nCapture(n);",
+       {"let a=[1];\nlet n=ceil(a[1]);\nCapture(n);",
         "let v=1;let n=trunc(v);\nn=\"bad\";\nCapture(n);"}) {
     CompiledScript reject;
     check(reject.compile(types, std::string_view(bad), functions, {}));
@@ -727,7 +724,7 @@ void event_routes(TypeRegistry& types, fs::path const& directory) {
     check(!code.accepts_wildcard_events() && !code.handles_event(-1) && code.handles_event(9));
     check(router.find(1)->const_literal != ~0u && router.find(2)->const_literal != ~0u);
     check(!router.find(3)->may_yield && router.find(4)->may_yield && router.find(5)->spawns_task);
-    check(!router.find(10)->may_yield && !router.find(10)->spawns_task);
+    check(router.find(10)->may_yield && !router.find(10)->spawns_task);
     EventTest state;
     VirtualMachine vm(&code);
     vm.data = &state;
@@ -735,7 +732,7 @@ void event_routes(TypeRegistry& types, fs::path const& directory) {
     vm.run();
     check(!vm.notify_event(999, state.result));
     std::array args{ScriptValue::integer(71), ScriptValue::integer(36)};
-    check(code.handles_event(2069) && state.send(vm, 2069, args).as_int() == 71);
+    check(code.handles_event(2069) && state.send(vm, 2069, args).as_int() == 36);
     for (int n{}; n < 16; ++n) {
       check(state.send(vm, 1).as_int() == 9007199254740993LL);
       check(state.send(vm, 2).as_string() == L"literal");
@@ -928,6 +925,23 @@ void typed_execution(TypeRegistry& types, DialectProfile profile, Cache cache = 
       assert(-7 % 3 == 2 && 7 % -3 == -2 && -7 ~/ 3 == -2 && 7 / 2 == 3.5, "division");
       assert(lo % -1 == 0 && lo ~/ -1 == lo && 2 ^ 10 == 1024 && (-2) ^ 3 == -7, "edges");
       assert((~0) == -1 && (0b10_11 ^^ 0o7) == 12 && (lo >> 63) == -1, "bits");
+      assert(length([1][2..3]) == 0 && [1,2,3][5..1] == [3,2], "slice clamp");
+      let rings = [];
+      ascent(i in 0 .. 4) {
+        rings = rings ~ [[]];
+        ascent(j in 0 .. 3) { rings[i] = rings[i] ~ [wide + j]; }
+      }
+      assert(rings[3][2] == wide + 2 && rings[0][0] == wide, "empty child concat");
+      let matrixRing = [[[]]];
+      matrixRing[0][0] = matrixRing[0][0] ~ [wide];
+      assert(matrixRing[0][0][0] == wide, "matrixRing replacement");
+      matrixRing[0][0] = [];
+      assert(length(matrixRing[0][0]) == 0, "clear child");
+      let nums = [45,35];
+      assert(nums[-1] == 35 && [45,35][-1] == 35 && nums[0.25] == 45, "index");
+      nums[-1] = 3.7;
+      let floats = [1.0, 2.0]; floats[-2] = 42;
+      assert(nums[1] == 3 && floats[0] == 42 && length(1) == 0, "coerce");
       int mask = 3; mask <<= 4; mask |= 2; mask &= 0x32; mask >>= 1; mask ^= 2;
       assert(mask == 625 && 1 + 2.5 == 3.5, "compound");
       float f = 4; bool b = as_bool(-1); char c = as_char(65); string text = "ab";
@@ -995,7 +1009,7 @@ void typed_cases(TypeRegistry& types, Runtime& runtime, fs::path const& path) {
   auto saved = runtime.options;
   engine::jobs::JobSystem jobs;
   check(jobs.start().has_value());
-  for (auto mode: {Jit::off, Jit::sync, Jit::async}) {
+  for (auto mode: {Jit::off, Jit::sync, Jit::async, Jit::eager}) {
     runtime.options.mode = mode;
     runtime.options.jobs = mode == Jit::async ? &jobs : nullptr;
     for (auto profile: {sx, zlabel}) typed_execution(types, profile);
@@ -1032,7 +1046,7 @@ void typed_cases(TypeRegistry& types, Runtime& runtime, fs::path const& path) {
     check(!bound.get_error());
   }
   runtime.options.mode = Jit::off;
-  for (std::string_view invalid: {"var x=1 % 0;", "var x=1 ~/ 0;", "var x=[1][-1..1];", "var x=[1][2..3];"}) {
+  for (std::string_view invalid: {"var x=1 % 0;", "var x=1 ~/ 0;", "var x=[1][-1..1];"}) {
     CompiledScript code;
     check(code.compile(types, invalid, functions, {}, sx));
     VirtualMachine vm(&code);

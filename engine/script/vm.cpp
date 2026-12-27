@@ -450,77 +450,40 @@ ScriptValue not_(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unu
 
 ScriptValue length(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
   ::engine::diag::invariant(argc == 1);
-  if (!argv[0].has_data() || argv[0].get_type()->get_kind() != TypeData::tk_array) {
-    machine->raise_error(L"length requires an array");
-    return ScriptValue();
-  }
-  return ScriptValue(machine->get_engine()->get_real_type(), static_cast<double>(argv[0].length_as_array()));
+  auto const size = argv[0].owns_array() ? argv[0].length_as_array() : 0u;
+  if (machine->get_engine()->dialect_profile().semantics.typed_int64) return ScriptValue::integer(size);
+  return ScriptValue(machine->get_engine()->get_real_type(), static_cast<double>(size));
 }
 
-ScriptValue index(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
-  ::engine::diag::invariant(argc == 2);
-
-  if (argv[0].get_type()->get_kind() != TypeData::tk_array) {
-    std::wstring diagnostic;
-    diagnostic += L"This variables does not allow to array index operation.\r\n";
-    diagnostic += L"(配列以外にindexを使いました)";
-    machine->raise_error(diagnostic);
-    return ScriptValue();
+auto subscript(VirtualMachine* vm, ScriptValue const& base, ScriptValue const& key) -> std::optional<unsigned> {
+  if (!base.owns_array()) {
+    vm->raise_error(L"This variables does not allow to array index operation.\r\n(配列以外にindexを使いました)");
+    return {};
   }
-
-  double index = argv[1].as_real();
-
-  if (!std::isfinite(index) || index != std::trunc(index)) {
-    std::wstring diagnostic;
-    diagnostic += L"Array index access does not allow to period.\r\n";
-    diagnostic += L"(小数点以下があります)";
-    machine->raise_error(diagnostic);
-    return ScriptValue();
+  auto const size = base.length_as_array();
+  if (vm->get_engine()->dialect_profile().semantics.typed_int64) {
+    auto i = key.as_int();
+    if (i < 0) i += size;
+    if (i >= 0 && std::cmp_less(i, size)) return static_cast<unsigned>(i);
+  } else {
+    auto const i = key.as_real();
+    if (!std::isfinite(i) || i != std::trunc(i)) {
+      vm->raise_error(L"Array index access does not allow to period.\r\n(小数点以下があります)");
+      return {};
+    }
+    if (i >= 0 && i < size) return static_cast<unsigned>(i);
   }
-
-  if (index < 0 || index >= argv[0].length_as_array()) {
-    std::wstring diagnostic;
-    diagnostic += L"Array index out of bounds.\r\n";
-    diagnostic += L"(配列のサイズを超えています)";
-    machine->raise_error(diagnostic);
-    return ScriptValue();
-  }
-
-  ScriptValue const& result = argv[0].index_as_array(static_cast<unsigned>(index));
-  return result;
+  vm->raise_error(L"Array index out of bounds.\r\n(配列のサイズを超えています)");
+  return {};
 }
 
-ScriptValue
-index_writable(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
-  ::engine::diag::invariant(argc == 2);
+ScriptValue index(VirtualMachine* vm, int, ScriptValue const* args) {
+  auto const i = subscript(vm, args[0], args[1]);
+  return i ? args[0].index_as_array(*i) : ScriptValue{};
+}
 
-  if (argv[0].get_type()->get_kind() != TypeData::tk_array) {
-    std::wstring diagnostic;
-    diagnostic += L"This variables does not allow to array index operation.\r\n";
-    diagnostic += L"(配列以外にindex!を使いました)";
-    machine->raise_error(diagnostic);
-    return ScriptValue();
-  }
-
-  double index = argv[1].as_real();
-
-  if (!std::isfinite(index) || index != std::trunc(index)) {
-    std::wstring diagnostic;
-    diagnostic += L"Array index access does not allow to period.\r\n";
-    diagnostic += L"(小数点以下があります)";
-    machine->raise_error(diagnostic);
-    return ScriptValue();
-  }
-
-  if (index < 0 || index >= argv[0].length_as_array()) {
-    std::wstring diagnostic;
-    diagnostic += L"Array index out of bounds.\r\n";
-    diagnostic += L"(配列のサイズを超えています)";
-    machine->raise_error(diagnostic);
-    return ScriptValue();
-  }
-
-  return argv[0].index_as_array(static_cast<unsigned>(index));
+ScriptValue index_writable(VirtualMachine* vm, int argc, ScriptValue const* args) {
+  return index(vm, argc, args);
 }
 
 ScriptValue slice(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
@@ -537,7 +500,8 @@ ScriptValue slice(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_un
   if (machine->get_engine()->dialect_profile().semantics.typed_int64) {
     auto const size = argv[0].length_as_array();
     auto const a = argv[1].as_int(), b = argv[2].as_int();
-    if (a < 0 || b < 0 || std::min(a, b) > size) {
+    if (a == b || !size) return ScriptValue::from_cell(Value::sequence(argv[0].get_type()));
+    if (a < 0 || b < 0) {
       machine->raise_error(L"Array index out of bounds.");
       return {};
     }
@@ -595,30 +559,43 @@ ScriptValue erase(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_un
     return ScriptValue();
   }
 
-  double         index_1 = argv[1].as_real();
-  unsigned const length  = argv[0].length_as_array();
-
-  if (!std::isfinite(index_1) || index_1 != std::trunc(index_1)) {
-    std::wstring diagnostic;
-    diagnostic += L"Array erasing does not allow to period.\r\n";
-    diagnostic += L"(削除位置に小数点以下があります)";
-    machine->raise_error(diagnostic);
-    return ScriptValue();
-  }
-
-  if (index_1 < 0 || index_1 >= length) {
-    std::wstring diagnostic;
-    diagnostic += L"Array index out of bounds.\r\n";
-    diagnostic += L"(配列のサイズを超えています)";
-    machine->raise_error(diagnostic);
-    return ScriptValue();
-  }
-
-  ScriptValue    result(argv[0].get_type(), std::wstring());
-  unsigned const pos = static_cast<unsigned>(index_1);
+  auto const position = subscript(machine, argv[0], argv[1]);
+  if (!position) return {};
+  unsigned const length = argv[0].length_as_array();
+  auto result = ScriptValue::from_cell(Value::sequence(argv[0].get_type()));
+  auto const pos = *position;
   for (unsigned i = 0; i < pos; ++i) { result.append(result.get_type(), argv[0].index_as_array(i)); }
   for (unsigned i = pos + 1; i < length; ++i) { result.append(result.get_type(), argv[0].index_as_array(i)); }
   return result;
+}
+
+bool coerce_element(TypeData* target, ScriptValue& item) {
+  if (!target || target == item.get_type()) return true;
+  if (target == &real_descriptor && item.is_integer()) {
+    item = ScriptValue(target, item.as_real());
+    return true;
+  }
+  if (target == &int_descriptor && item.numeric()) {
+    item = ScriptValue::integer(item.as_int());
+    return true;
+  }
+  if (target->get_kind() != TypeData::tk_array || !item.owns_array()) return false;
+  if (!target->get_element() || !item.get_type()->get_element() || !item.length_as_array()) return true;
+  auto converted = ScriptValue::from_cell(Value::sequence(target));
+  for (unsigned i{}; i < item.length_as_array(); ++i) {
+    auto element = item.index_as_array(i);
+    if (!coerce_element(target->get_element(), element)) return false;
+    converted.append(target, element);
+  }
+  item = std::move(converted);
+  return true;
+}
+
+// Empty array literals have no element constraint, even when represented by
+// a concrete empty descriptor. Use the actual child, not its parent's prototype.
+bool coerce_assignment(ScriptValue const& old, ScriptValue& item) {
+  if (old.owns_array() && !old.length_as_array() && item.owns_array()) return true;
+  return coerce_element(old.get_type(), item);
 }
 
 ScriptValue append(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
@@ -628,12 +605,15 @@ ScriptValue append(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_u
     machine->raise_error(L"This variables does not allow to array append operation.\r\n(配列以外にappendを使いました)");
     return {};
   }
-  if (argv[0].length_as_array() && argv[0].get_type()->get_element() != argv[1].get_type()) {
+  auto item = argv[1];
+  if (argv[0].length_as_array() && argv[0].get_type()->get_element() != item.get_type() &&
+      (!machine->get_engine()->dialect_profile().semantics.typed_int64 ||
+       !coerce_element(argv[0].get_type()->get_element(), item))) {
     machine->raise_error(L"variable type mismatch\r\n(型が一致しません)");
     return {};
   }
   ScriptValue result = argv[0];
-  result.append(machine->get_engine()->get_array_type(argv[1].get_type()), argv[1]);
+  result.append(machine->get_engine()->get_array_type(item.get_type()), item);
   return result;
 }
 
@@ -648,7 +628,9 @@ ScriptValue concatenate(VirtualMachine* machine, [[maybe_unused]] int argc, [[ma
     return ScriptValue();
   }
 
-  if (argv[0].length_as_array() > 0 && argv[1].length_as_array() > 0 && argv[0].get_type() != argv[1].get_type()) {
+  auto tail = argv[1];
+  if (argv[0].length_as_array() > 0 && tail.length_as_array() > 0 && argv[0].get_type() != tail.get_type() &&
+      (!machine->get_engine()->dialect_profile().semantics.typed_int64 || !coerce_element(argv[0].get_type(), tail))) {
     std::wstring diagnostic;
     diagnostic += L"variable type mismatch\r\n";
     diagnostic += L"(型が一致しません)";
@@ -657,7 +639,7 @@ ScriptValue concatenate(VirtualMachine* machine, [[maybe_unused]] int argc, [[ma
   }
 
   ScriptValue result = argv[0];
-  result.concatenate(argv[1]);
+  result.concatenate(tail);
   return result;
 }
 
@@ -820,7 +802,7 @@ V cast(VirtualMachine* vm, int, V const* args) {
     return {&char_descriptor, static_cast<char32_t>(ch)};
   }
   if constexpr (type == TypeData::tk_boolean) return {&bool_descriptor, args->as_boolean()};
-  return {vm->get_engine()->get_string_type(), args->as_string()};
+  return {vm->get_engine()->get_string_type(), args->has_data() ? args->as_string() : std::wstring{L"(NULL)"}};
 }
 
 template<TypeData::type_kind kind>
@@ -852,12 +834,14 @@ V array_cast(VirtualMachine* vm, int, V const* args) {
 
 V replace_element(VirtualMachine* vm, int, V const* args) {
   auto result = args[0];
-  auto const index = static_cast<unsigned>(args[1].as_int());
-  if (index >= result.length_as_array() || result.index_as_array(index).get_type() != args[2].get_type()) {
+  auto const index = builtin::subscript(vm, result, args[1]);
+  if (!index) return {};
+  auto next = args[2];
+  if (!builtin::coerce_assignment(result.index_as_array(*index), next)) {
     vm->raise_error(L"Invalid nested array assignment");
     return {};
   }
-  result.write_index(index, args[2]);
+  result.write_index(*index, next);
   return result;
 }
 
@@ -1044,7 +1028,7 @@ constexpr NativeFunction variable(NativeFunction f) {
 }
 
 V typed_length(VirtualMachine* vm, int argc, V const* args) {
-  return V::integer(builtin::length(vm, argc, args).as_int());
+  return builtin::length(vm, argc, args);
 }
 }  // namespace
 
@@ -1521,6 +1505,8 @@ struct NativeCalls {
       batch->failed = true;
       return false;
     }
+    for (auto& op: vm.writes_)
+      if (&op.owner->variables.at[op.slot] == &dst) op.rebound = true;
     dst = std::move(src);
     return true;
   }
@@ -1704,10 +1690,9 @@ void CompiledScript::route_events() {
         visited[op.operand] = generation;
         auto const& callee = *targets[op.operand];
         if (callee.func) {
-          // A nested notification has its own dispatch boundary. Unknown
-          // callbacks and indirect calls cannot promise synchronous return.
-          if (callee.event_op == EventOp::none &&
-              (callee.func == indirect || callee.effects.suspends || callee.woo_broadcast))
+          // A notification can reenter and stop this VM. Keep its continuation.
+          if (callee.event_op == EventOp::notify || (callee.event_op == EventOp::none &&
+              (callee.func == indirect || callee.effects.suspends || callee.woo_broadcast)))
             arm.may_yield = true;
         } else if (callee.kind == bk_microthread && !callee.fast) {
           arm.spawns_task = true;
@@ -1973,6 +1958,7 @@ VirtualMachine::environment* VirtualMachine::new_environment(environment* parent
 
 void VirtualMachine::release_frame(environment* frame) {
   while (--frame->ref_count == 0) {
+    if (!writes_.empty()) std::erase_if(writes_, [frame](auto const& op) { return op.frame == frame; });
     auto* parent = frame->parent;
     bool const borrowed = frame->sub->borrowed;
     arena.recycle(frame);
@@ -2036,16 +2022,15 @@ auto VirtualMachine::event_value(EventOp op, ScriptValue const* args) -> ScriptV
                                                          : ScriptValue(&real_descriptor, static_cast<double>(n));
   }
   case EventOp::argument: {
-    // Match the int binding conversion, including truncation of fractional
-    // indices. ScriptValue::as_int() adds an epsilon for script arithmetic.
-    int index{};
-    if (args->is_integer()) index = static_cast<int>(args->as_int());
-    else {
-      auto const n = args->as_real();
-      if (n >= std::numeric_limits<int>::min() && n <= std::numeric_limits<int>::max()) index = static_cast<int>(n);
+    auto const n = args->as_real();
+    if (std::isfinite(n)) {
+      if (engine->dialect_profile().semantics.typed_int64) {
+        auto const idx = args->as_int();
+        if (idx >= 0 && std::cmp_less(idx, events_->args.size())) return events_->args[static_cast<std::size_t>(idx)];
+      } else if (n >= 0 && n < static_cast<double>(events_->args.size())) {
+        return events_->args[static_cast<std::size_t>(n)];
+      }
     }
-    if (index >= 0 && std::cmp_less(index, events_->args.size()))
-      return events_->args[static_cast<std::size_t>(index)];
     raise_error(L"Invalid script argument index");
     return {};
   }
@@ -2509,6 +2494,8 @@ slow_operand:
               error_line  = c->line;
               raise_error(diagnostic);
             }
+            for (auto& write: writes_)
+              if (write.owner == owner && write.slot == c->arg) write.rebound = true;
             *dest = std::move(*src);
             stack->pop_back();
           } break;
@@ -2517,7 +2504,9 @@ slow_operand:
             error_line  = c->line;
             auto& stack = current->stack;
             // Keep the checked base and subscript alive across calls or a yielding RHS.
-            builtin::index_writable(this, 2, stack.at + stack.length - 2);
+            if (auto pos = builtin::subscript(this, stack.at[stack.length - 2], stack.back())) {
+              if (engine->dialect_.semantics.typed_int64) stack.back() = ScriptValue::integer(*pos);
+            }
             break;
           }
           case CompiledScript::pc_assign_writable: {
@@ -2526,12 +2515,18 @@ slow_operand:
             auto  next  = std::move(stack.back());
             stack.pop_back();
             auto const index = static_cast<unsigned>(stack.back().as_real());
+            auto pending = std::ranges::find(writes_, current, &PendingWrite::frame);
+            ::engine::diag::invariant(pending != writes_.end());
+            bool const rebound = pending->rebound;
+            writes_.erase(pending);
             stack.pop_back();
             auto       checked = std::move(stack.back());
             auto const old     = checked.index_as_array(index);
             stack.pop_back();
             if (
-              old.get_type() != next.get_type()
+              engine->dialect_.semantics.typed_int64
+              ? !builtin::coerce_assignment(old, next)
+              : old.get_type() != next.get_type()
               && !(
                 old.get_type()->get_kind() == TypeData::tk_array
                 && next.get_type()->get_kind() == TypeData::tk_array
@@ -2544,7 +2539,7 @@ slow_operand:
             for (auto* i = current; i; i = i->parent)
               if (i->sub->level == c->operand) {
                 auto& dest = i->variables.at[c->arg];
-                if (!dest.shares(checked)) break;
+                if (rebound && !dest.shares(checked)) break;
                 checked = ScriptValue{};
                 if (index >= dest.length_as_array()) raise_error(L"Array index out of bounds.");
                 else dest.write_index(index, next);
@@ -2643,8 +2638,8 @@ slow_operand:
             }
             if (c->primitive != none && c->command == CompiledScript::pc_call_and_push_result) {
               auto* a = current_stack->at + current_stack->length - c->arg;
-              if (c->primitive == length && a->has_data() && a->get_type()->get_kind() == TypeData::tk_array) {
-                a->set(&real_descriptor, static_cast<double>(a->length_as_array()));
+              if (c->primitive == length) {
+                *a = builtin::length(this, 1, a);
                 break;
               }
               if (
@@ -3209,7 +3204,8 @@ slow:
                       break;
                     }
                   }
-                  if (c->command == CompiledScript::pc_push_variable_writable) var->unique();
+                  if (c->command == CompiledScript::pc_push_variable_writable)
+                    writes_.push_back({.frame = current, .owner = owner, .slot = c->arg});
                   current->stack.push_back(*var);
                 }
               }

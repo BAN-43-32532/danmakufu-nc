@@ -4,7 +4,7 @@ import dnc.engine.script;
 import dnc.engine.core.job;
 
 export namespace engine::script {
-enum class Jit : std::uint8_t { off, sync, async, offline };
+enum class Jit : std::uint8_t { off, sync, async, offline, eager };
 enum class Isa : std::uint8_t { sse2, avx2 };
 
 struct SigningKey {

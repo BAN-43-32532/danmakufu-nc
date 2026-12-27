@@ -667,6 +667,14 @@ class VirtualMachine {
   using stack_t     = variables_t;
   using environment = FlatTask<ScriptValue, CompiledScript::block>;
   FramePool<environment> arena;
+  // A logical lvalue survives COW detachment but not a whole-slot assignment.
+  struct PendingWrite {
+    environment* frame{};
+    environment* owner{};
+    unsigned slot{};
+    bool rebound{};
+  };
+  std::vector<PendingWrite> writes_;
   world::Events<ScriptValue>* events_{};
   ScriptValue* result_{};
   environment* synchronous_{};
