@@ -68,26 +68,65 @@ void Device::set_render_target(Image const& image_ref) {
 auto Device::with_render_target(Image const& image_ref, std::function_ref<void()> render) -> void {
   auto* host{services.graphics};
   if (!host) return;
-  auto const previous{target};
-  auto const projection{services.camera ? *services.camera : session::Camera3D{}};
-  auto const plane{services.camera2d ? *services.camera2d : session::Camera2D{}};
-  auto states{std::tie(
-    host->viewport, host->world, host->view, host->projection, host->fog, host->lighting, host->cull,
-    host->blend, host->depth, host->write_depth, host->filter, host->threshold, host->comparison, host->object_filters
-  )};
-  auto const saved{std::apply([](auto const&... value) { return std::make_tuple(value...); }, states)};
+
+  struct SavedState {
+    session::Viewport       viewport{};
+    math::Mat4              world{}, view{}, projection{};
+    graphics::FogParams     fog{};
+    bool                    lighting{}, depth{}, write_depth{};
+    unsigned                cull{}, blend{}, filter{};
+    float                   threshold{};
+    graphics::alpha_compare comparison{};
+    std::array<int, 3>      object_filters{};
+  };
+
+  auto const       previous{target};
+  auto const       projection{services.camera ? *services.camera : session::Camera3D{}};
+  auto const       plane{services.camera2d ? *services.camera2d : session::Camera2D{}};
+  SavedState const saved{
+    .viewport       = host->viewport,
+    .world          = host->world,
+    .view           = host->view,
+    .projection     = host->projection,
+    .fog            = host->fog,
+    .lighting       = host->lighting,
+    .depth          = host->depth,
+    .write_depth    = host->write_depth,
+    .cull           = host->cull,
+    .blend          = host->blend,
+    .filter         = host->filter,
+    .threshold      = host->threshold,
+    .comparison     = host->comparison,
+    .object_filters = host->object_filters,
+  };
   set_render_target(image_ref);
   if (target != image_ref) return;
   auto restore = [&] {
     set_render_target(previous);
-    states = saved;
+    host->viewport       = saved.viewport;
+    host->world          = saved.world;
+    host->view           = saved.view;
+    host->projection     = saved.projection;
+    host->fog            = saved.fog;
+    host->lighting       = saved.lighting;
+    host->depth          = saved.depth;
+    host->write_depth    = saved.write_depth;
+    host->cull           = saved.cull;
+    host->blend          = saved.blend;
+    host->filter         = saved.filter;
+    host->threshold      = saved.threshold;
+    host->comparison     = saved.comparison;
+    host->object_filters = saved.object_filters;
     if (services.camera) *services.camera = projection;
     if (services.camera2d) *services.camera2d = plane;
   };
+
   struct Scope {
     decltype(restore)& action;
+
     ~Scope() { action(); }
   } scope{restore};
+
   render();
 }
 

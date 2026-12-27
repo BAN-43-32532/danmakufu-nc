@@ -683,7 +683,7 @@ auto ShotContact::graze_payload(ScriptClientBase& client, std::span<std::shared_
   }
   auto count{
     typed ? value::integer(static_cast<std::int64_t>(contacts.size()))
-          : client.create_real_value(double(contacts.size()))
+          : client.create_real_value(static_cast<double>(contacts.size()))
   };
   return {count, ids, client.create_value_array_value(positions)};
 }
@@ -814,7 +814,7 @@ auto StgPlayerObject::handle_intersection(
     if (!core_.enable_graze_invincible && core_.invincibility_frame > 0) return;
     if (!shot || !shot->is_valid_graze()) return;
     list_grazed_shot_.push_back(std::static_pointer_cast<ShotContact>(other));
-    stage_controller_->get_stage_information()->add_graze(1);
+    if (auto info{stage_controller_ ? stage_controller_->get_stage_information() : nullptr}) info->add_graze(1);
     return;
   }
   if (!core_.extended) {

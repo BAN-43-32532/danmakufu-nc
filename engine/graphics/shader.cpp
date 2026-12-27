@@ -357,26 +357,33 @@ struct Compiler {
       else if (decl_kind == "static" || decl_kind == "const")
         globals += (decl_kind == "const" ? "static " : "") + tokens.join(decl_start, i + 1) + "\n";
       else {
-        bool seen_assign = false;
-        int  depth       = 0;
+        bool seen_assign{};
+        bool seen_colon{};
+        view var_name{};
+        int  depth{};
         for (auto k = decl_start; k < i; ++k) {
           auto const tok = tokens[k];
           if (tok == "(" || tok == "[" || tok == "{") ++depth;
           else if (tok == ")" || tok == "]" || tok == "}") --depth;
           else if (!depth) {
             if (tok == "=") seen_assign = true;
-            else if (tok == ",") seen_assign = false;
-            else if (!seen_assign && tok == ":") {
+            else if (tok == ",") {
+              seen_assign = false;
+              seen_colon  = false;
+              var_name    = {};
+            } else if (!seen_assign && tok == ":") {
+              seen_colon = true;
               if (k + 2 < i && lower(tokens[k + 1]) == "register" && tokens[k + 2] == "(") k = tokens.close(k + 2);
               else if (k + 1 < i) {
                 auto semantic{std::string{tokens[k + 1]}};
                 for (auto& c: semantic)
                   if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
-                if (k > decl_start && identifier(tokens[k - 1].front()))
-                  semantics.emplace(tokens[k - 1], std::move(semantic));
+                if (!var_name.empty()) semantics.emplace(var_name, std::move(semantic));
                 ++k;
               }
               continue;
+            } else if (!seen_assign && !seen_colon && identifier(tok.front())) {
+              var_name = tok;
             }
           }
           constants += tok;

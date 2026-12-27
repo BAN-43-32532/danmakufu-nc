@@ -2162,7 +2162,7 @@ auto render_semantics() -> void {
   check(fixed.camera.view == m::mul(pose.local(&rotation), host.view));
   auto program{fx::compile(R"fx(
     uniform row_major float4x4 objectMatrix : world : register(c0);
-    float4x4 cameraMatrix : VIEW, clipMatrix : PROJECTION;
+    float4x4 cameraMatrix : VIEW, clipMatrix : register(c4) : PROJECTION;
     float4x4 vp : VIEWPROJECTION, combined : WORLDVIEWPROJ;
     bool enabled : FOGENABLE;
     float3 mist : FOGCOLOR;
