@@ -64,6 +64,10 @@ struct FontKey {
 struct Face {
   Com<IDWriteFontFace> font;
   unsigned             id{};
+  std::wstring         family;
+  DWRITE_FONT_WEIGHT   weight{DWRITE_FONT_WEIGHT_NORMAL};
+  DWRITE_FONT_STRETCH  stretch{DWRITE_FONT_STRETCH_NORMAL};
+  DWRITE_FONT_STYLE    style{DWRITE_FONT_STYLE_NORMAL};
 };
 
 struct GlyphKey {
@@ -91,6 +95,7 @@ constexpr unsigned gutter = 2;
 struct GlyphAtlas::Impl {
   Com<IDWriteFactory2>               factory;
   Com<IDWriteFontCollection>         collection;
+  Com<IDWriteFontSet>                font_set;
   Com<IDWriteFactory5>               custom;
   Com<IDWriteInMemoryFontFileLoader> loader;
   std::vector<Com<IDWriteFontFile>>  files;
@@ -165,6 +170,7 @@ struct GlyphAtlas::Impl {
     )
       return unavailable;
     collection         = std::move(replacement);
+    font_set           = std::move(combined);
     collection_pending = false;
     return {};
   }
@@ -198,32 +204,98 @@ struct GlyphAtlas::Impl {
       || FAILED(IDWriteFactory2_GetSystemFontCollection(factory.get(), collection.put(), false))
     )
       return;
+    Com<IDWriteFontCollection1> system;
+    if (SUCCEEDED(IDWriteFontCollection_QueryInterface(collection.get(), IID_IDWriteFontCollection1, system.address())))
+      IDWriteFontCollection1_GetFontSet(system.get(), font_set.put());
     side = extent;
     data->resize(std::size_t{side} * side);
   }
 
+  // A Win32/full name can select a single weight inside a larger WWS family.
+  // Resolve both the collection name and the face attributes before shaping.
+  auto family_name(IDWriteFontSet* matches, UINT32 candidate, UINT32& index) const -> std::wstring {
+    for (auto property: {DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME, DWRITE_FONT_PROPERTY_ID_FAMILY_NAME}) {
+      Com<IDWriteLocalizedStrings> names;
+      BOOL exists{};
+      if (FAILED(IDWriteFontSet_GetPropertyValues(matches, candidate, property, &exists, names.put())) || !exists)
+        continue;
+      for (UINT32 i{}; i < IDWriteLocalizedStrings_GetCount(names.get()); ++i) {
+        UINT32 length{};
+        if (FAILED(IDWriteLocalizedStrings_GetStringLength(names.get(), i, &length)) || !length) continue;
+        std::wstring name(length + 1, L'\0');
+        if (FAILED(IDWriteLocalizedStrings_GetString(names.get(), i, name.data(), length + 1))) continue;
+        name.resize(length);
+        if (SUCCEEDED(IDWriteFontCollection_FindFamilyName(collection.get(), name.c_str(), &index, &exists)) && exists)
+          return name;
+      }
+    }
+    return {};
+  }
+
+  bool resolve_alias(FontKey const& key, Face& face, UINT32& index) const {
+    if (!font_set.get()) return false;
+    for (auto property: {DWRITE_FONT_PROPERTY_ID_WIN32_FAMILY_NAME, DWRITE_FONT_PROPERTY_ID_FULL_NAME,
+                         DWRITE_FONT_PROPERTY_ID_PREFERRED_FAMILY_NAME, DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME}) {
+      DWRITE_FONT_PROPERTY query{.propertyId = property, .propertyValue = key.name.c_str(), .localeName = nullptr};
+      Com<IDWriteFontSet> matches;
+      if (FAILED(IDWriteFontSet_GetMatchingFonts(font_set.get(), &query, 1, matches.put()))) continue;
+      int best = std::numeric_limits<int>::max();
+      auto const count = IDWriteFontSet_GetFontCount(matches.get());
+      for (UINT32 i{}; i < count; ++i) {
+        Com<IDWriteFontFaceReference> reference;
+        Com<IDWriteFontFace3> candidate;
+        if (FAILED(IDWriteFontSet_GetFontFaceReference(matches.get(), i, reference.put()))
+            || FAILED(IDWriteFontFaceReference_CreateFontFace(reference.get(), candidate.put()))) continue;
+        auto weight = IDWriteFontFace3_GetWeight(candidate.get());
+        auto style = IDWriteFontFace3_GetStyle(candidate.get());
+        auto stretch = IDWriteFontFace3_GetStretch(candidate.get());
+        auto distance = std::abs(int(weight) - (key.bold ? 700 : 400))
+                      + (style == (key.italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL) ? 0 : 1000)
+                      + std::abs(int(stretch) - int(DWRITE_FONT_STRETCH_NORMAL));
+        if (distance >= best) continue;
+        UINT32 family_index{};
+        auto name = family_name(matches.get(), i, family_index);
+        if (name.empty()) continue;
+        best = distance;
+        index = family_index;
+        face.family = std::move(name);
+        face.weight = key.bold && weight < DWRITE_FONT_WEIGHT_BOLD ? DWRITE_FONT_WEIGHT_BOLD : weight;
+        face.style = key.italic ? DWRITE_FONT_STYLE_ITALIC : style;
+        face.stretch = stretch;
+      }
+      if (best != std::numeric_limits<int>::max()) return true;
+    }
+    return false;
+  }
+
   auto font(FontKey const& key) -> Face* {
-    if (auto it = fonts.find(key); it != fonts.end()) return &it->second;
+    if (key.name.empty()) return nullptr;
+    if (auto it = fonts.find(key); it != fonts.end()) return it->second.font.get() ? &it->second : nullptr;
     UINT32 index{};
     BOOL   exists{};
-    if (FAILED(IDWriteFontCollection_FindFamilyName(collection.get(), key.name.c_str(), &index, &exists)) || !exists)
+    Face   face;
+    if (FAILED(IDWriteFontCollection_FindFamilyName(collection.get(), key.name.c_str(), &index, &exists)))
       return nullptr;
+    if (exists) {
+      face.family = key.name;
+      if (key.bold) face.weight = DWRITE_FONT_WEIGHT_BOLD;
+      if (key.italic) face.style = DWRITE_FONT_STYLE_ITALIC;
+    } else if (!resolve_alias(key, face, index)) {
+      // Negative entries are invalidated along with faces when a font is installed.
+      fonts.try_emplace(key);
+      return nullptr;
+    }
     Com<IDWriteFontFamily> family;
-    Com<IDWriteFont>       match;
-    Face                   face;
-    if (
-      FAILED(IDWriteFontCollection_GetFontFamily(collection.get(), index, family.put()))
-      || FAILED(IDWriteFontFamily_GetFirstMatchingFont(
-        family.get(),
-        key.bold ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
-        DWRITE_FONT_STRETCH_NORMAL,
-        key.italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL,
-        match.put()
-      ))
-      || FAILED(IDWriteFont_CreateFontFace(match.get(), face.font.put()))
-    )
-      return nullptr;
+    Com<IDWriteFont> match;
+    if (FAILED(IDWriteFontCollection_GetFontFamily(collection.get(), index, family.put()))
+        || FAILED(IDWriteFontFamily_GetFirstMatchingFont(
+          family.get(), face.weight, face.stretch, face.style, match.put()
+        ))
+        || FAILED(IDWriteFont_CreateFontFace(match.get(), face.font.put()))) return nullptr;
     face.id = static_cast<unsigned>(fonts.size());
+    if (GetEnvironmentVariableW(L"DNC_TRACE_FONT", nullptr, 0))
+      io::diagnostic(std::format("font requested={} family={} weight={} face={}\n",
+        to_utf8(key.name).value_or(""), to_utf8(face.family).value_or(""), int(IDWriteFont_GetWeight(match.get())), face.id));
     return &fonts.emplace(key, std::move(face)).first->second;
   }
 
@@ -326,17 +398,19 @@ struct GlyphAtlas::Impl {
       widen(style.family), L"Yu Gothic UI", L"Segoe UI", L"Meiryo", L"Microsoft YaHei", L"MS Gothic"
     };
     auto const find_face = [&](std::wstring const& name) { return font({name, style.bold, style.italic}); };
-    auto const primary   = std::ranges::find_if(names, find_face);
-    if (primary == names.end()) return unavailable;
+    Face* primary{};
+    for (auto const& name: names)
+      if ((primary = find_face(name))) break;
+    if (!primary) return unavailable;
     Com<IDWriteTextFormat> format;
     if (
       FAILED(IDWriteFactory2_CreateTextFormat(
         factory.get(),
-        primary->c_str(),
+        primary->family.c_str(),
         collection.get(),
-        style.bold ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
-        style.italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL,
-        DWRITE_FONT_STRETCH_NORMAL,
+        primary->weight,
+        primary->style,
+        primary->stretch,
         style.font_size_px,
         L"ja-JP",
         format.put()
@@ -368,15 +442,17 @@ struct GlyphAtlas::Impl {
       for (auto const& name: names) {
         auto* face = find_face(name);
         if (!face || FAILED(IDWriteFontFace_GetGlyphIndices(face->font.get(), &cp, 1, &glyph)) || !glyph) continue;
-        if (
-          name != *primary
-          && FAILED(IDWriteTextLayout_SetFontFamilyName(layout.get(), name.c_str(), DWRITE_TEXT_RANGE{pos, i - pos}))
-        )
-          return unavailable;
+        if (face != primary) {
+          DWRITE_TEXT_RANGE range{.startPosition = pos, .length = i - pos};
+          if (FAILED(IDWriteTextLayout_SetFontFamilyName(layout.get(), face->family.c_str(), range))
+              || FAILED(IDWriteTextLayout_SetFontWeight(layout.get(), face->weight, range))
+              || FAILED(IDWriteTextLayout_SetFontStyle(layout.get(), face->style, range))
+              || FAILED(IDWriteTextLayout_SetFontStretch(layout.get(), face->stretch, range))) return unavailable;
+        }
         characters.push_back({face, glyph, pos});
         break;
       }
-      if (characters.empty() || characters.back().position != pos) characters.push_back({find_face(*primary), 0, pos});
+      if (characters.empty() || characters.back().position != pos) characters.push_back({primary, 0, pos});
     }
     if (style.max_width > 0) {
       auto const align = style.align == alignment::center   ? DWRITE_TEXT_ALIGNMENT_CENTER
@@ -488,14 +564,8 @@ auto GlyphAtlas::side() const -> std::uint32_t { return impl_->side; }
 auto GlyphAtlas::install_font(std::span<std::byte const> bytes) -> status { return impl_->install(bytes); }
 
 auto GlyphAtlas::has_family(std::string_view family) const -> bool {
-  UINT32 index{};
-  BOOL   exists{};
-  return impl_->refresh()
-      && impl_->collection.get()
-      && SUCCEEDED(
-           IDWriteFontCollection_FindFamilyName(impl_->collection.get(), widen(family).c_str(), &index, &exists)
-      )
-      && exists;
+  return impl_->collection.get() && impl_->refresh()
+      && impl_->font({.name = widen(family), .bold = false, .italic = false});
 }
 
 auto GlyphAtlas::reset() -> void { impl_->reset(); }

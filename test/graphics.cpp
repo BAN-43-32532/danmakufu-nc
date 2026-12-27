@@ -606,11 +606,42 @@ auto geometry(auto& r, PixelComparison& comparison_log) -> void {
   );
 }
 
+void named_weight(std::filesystem::path const& directory) {
+  text::GlyphAtlas atlas;
+  check(atlas.has_family("Segoe UI Bold"));
+  // Light and Semibold have different Win32 names within the same typographic family.
+  // Bold shares the regular Win32 name and exercises the full-name lookup.
+  for (auto name: {"segoeuib.ttf", "segoeui.ttf", "seguisb.ttf", "segoeuil.ttf"}) {
+    auto const file = test_files::read(directory / "Fonts" / name);
+    check(!file.empty() && atlas.install_font(std::as_bytes(std::span(file))));
+  }
+  auto ink = [&](std::string const& name) {
+    check(atlas.has_family(name));
+    auto run = atlas.layout("H", {.family = name, .font_size_px = 56, .bold = false});
+    check(run && run->instances.size() == 1);
+    auto const& q = run->instances.front();
+    auto px = [&](float uv) { return static_cast<unsigned>(std::lround(uv * static_cast<float>(atlas.side()))); };
+    unsigned sum{};
+    for (auto y = px(q.v0); y < px(q.v1); ++y)
+      for (auto x = px(q.u0); x < px(q.u1); ++x) sum += atlas.pixels()[y * atlas.side() + x];
+    return sum;
+  };
+  auto const light = ink("Segoe UI Light");
+  auto const semibold = ink("Segoe UI Semibold");
+  check(light > 0 && semibold * 10 > light * 11);
+  auto const regular = ink("Segoe UI");
+  auto const before = atlas.rasterizations();
+  auto const bold = ink("Segoe UI Bold");
+  check(regular > 0 && bold * 10 > regular * 11 && atlas.rasterizations() == before + 1);
+  check(ink("Segoe UI Bold") == bold && ink("Segoe UI") == regular && atlas.rasterizations() == before + 1);
+}
+
 auto lettering(auto& r, PixelComparison& comparison_log) -> void {
   comparison_log.label = "lettering";
   text::GlyphAtlas atlas;
   auto const*      directory = std::getenv("WINDIR");
   check(directory != nullptr);
+  named_weight(directory);
   auto const font = test_files::read(std::filesystem::path(directory) / "Fonts/segoeui.ttf");
   check(!font.empty() && atlas.install_font(std::as_bytes(std::span(font))) && atlas.has_family("Segoe UI"));
   check(!atlas.install_font({}));
