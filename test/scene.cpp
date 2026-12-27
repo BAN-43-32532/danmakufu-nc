@@ -324,13 +324,66 @@ void geometry() {
   }
   check(std::abs(center.x - 99.8f) < 1e-4f && std::abs(center.y - 100.2f) < 1e-4f);
   {
+    auto make_atlas = [](int tw, int th) {
+      engine::preload::GpuImage img;
+      img.pixels.width  = static_cast<unsigned>(tw);
+      img.pixels.height = static_cast<unsigned>(th);
+      img.pixels.rgba.assign(std::size_t(tw) * th * 4uz, 0);
+      return img;
+    };
+    auto set_px = [](engine::preload::GpuImage& img, int x, int y, std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a) {
+      auto const i = (std::size_t(y) * img.pixels.width + std::size_t(x)) * 4uz;
+      img.pixels.rgba[i + 0] = r;
+      img.pixels.rgba[i + 1] = g;
+      img.pixels.rgba[i + 2] = b;
+      img.pixels.rgba[i + 3] = a;
+    };
+    auto paint_circle = [&](engine::preload::GpuImage& img, double cx, double cy, double rad, int x0, int y0, int x1, int y1) {
+      for (int y = y0; y < y1; ++y)
+        for (int x = x0; x < x1; ++x)
+          if (std::hypot(x - cx, y - cy) <= rad) set_px(img, x, y, 255, 255, 255, 255);
+    };
+    auto atlas = make_atlas(256, 256);
+    // 0..63 closed-grid circle centered at 31.5 -> pivot_offset (+0.5, +0.5).
+    paint_circle(atlas, 31.5, 159.5, 8.0, 0, 128, 64, 192);
+    // 1..64 closed-grid circle centered at 31.5 -> pivot_offset (-0.5, -0.5).
+    paint_circle(atlas, 31.5, 31.5, 8.0, 0, 0, 64, 64);
+    // 0..30 non-(%8==7) closed-grid circle spanning pixels 128..158 centered at pixel 143.0 (edge 143.5) -> (+0.5, +0.5).
+    paint_circle(atlas, 143.0, 15.0, 6.0, 128, 0, 159, 31);
+    // Solid 63x63 opaque UI box -> must stay {0, 0}.
+    for (int y = 64; y < 127; ++y)
+      for (int x = 64; x < 127; ++x) set_px(atlas, x, y, 200, 200, 200, 255);
+    // True odd 15x15 circle centered at 7.0 -> {0, 0}.
+    paint_circle(atlas, 207.0, 7.0, 5.0, 200, 0, 215, 15);
+    // Asymmetric wedge -> {0, 0}.
+    for (int y = 200; y < 220; ++y)
+      for (int x = 200; x <= 200 + (y - 200) / 2; ++x) set_px(atlas, x, y, 255, 100, 0, 255);
+    // Single-axis symmetric arrow centered at x=16.0 inside [0, 31) (w=31, symmetric at dx=+0.5).
+    for (int y = 200; y < 220; ++y) {
+      int const half = std::max(0, (y - 200) / 3);
+      for (int x = 16 - half; x <= 16 + half; ++x) set_px(atlas, x, y, 255, 255, 255, 255);
+    }
+
+    check(pivot_offset(&atlas, {0, 128, 63, 191}) == std::array{.5f, .5f});
+    check(pivot_offset(&atlas, {1, 1, 64, 64}) == std::array{-.5f, -.5f});
+    check(pivot_offset(&atlas, {128, 0, 158, 30}) == std::array{.5f, .5f});
+    check(pivot_offset(&atlas, {64, 64, 127, 127}) == std::array{0.f, 0.f});
+    check(pivot_offset(&atlas, {200, 0, 215, 15}) == std::array{0.f, 0.f});
+    check(pivot_offset(&atlas, {200, 200, 231, 231}) == std::array{0.f, 0.f});
+    check(pivot_offset(&atlas, {0, 200, 31, 231}) == std::array{.5f, 0.f});
+
+    // After GPU upload clears pixels, cache hits remain valid and encoded fallback decodes lazily.
+    atlas.pixels.rgba.clear();
+    check(pivot_offset(&atlas, {0, 128, 63, 191}) == std::array{.5f, .5f});
+    check(pivot_offset(&atlas, {1, 1, 64, 64}) == std::array{-.5f, -.5f});
+
     Primitive2DBuffer sprite;
     sprite.set_vertex_count(4);
     constexpr Rect source{0, 128, 63, 191};
     constexpr Extent size{256, 256};
     sprite.set_source_rect(source, size);
-    sprite.set_dest_center(size);
-    check(sprite.pivot_mask == 3);
+    sprite.set_dest_center(size, &atlas);
+    check(sprite.pivot_offset == std::array{.5f, .5f});
     check(sprite.expand({}, nullptr, true)[0].position.x == -32.5f);
     for (float angle: {0.f, 45.f, 90.f, 180.f, 270.f}) {
       Transform3D pose;
@@ -351,35 +404,34 @@ void geometry() {
       }
       SpriteList2DBuffer batch;
       batch.source = source;
-      batch.center_list();
+      batch.center_list(&atlas);
       batch.add_vertex(size, pose, true);
       verify(*batch.vertex(0), *batch.vertex(2), *batch.vertex(1), true);
       batch.set_list_rect({0, 0, 63, 63});
-      check(!batch.pivot_mask);
+      check(batch.pivot_offset == std::array{0.f, 0.f});
     }
     sprite.set_dest_rect({0, 0, 63, 63});
-    check(!sprite.pivot_mask && sprite.expand({}, nullptr, true)[0].position.x == -.5f);
-    sprite.set_dest_center(size);
+    check(sprite.pivot_offset == std::array{0.f, 0.f} && sprite.expand({}, nullptr, true)[0].position.x == -.5f);
+    sprite.set_dest_center(size, &atlas);
     sprite.set_vertex_position(0, {1, 1, 1, 1});
-    check(!sprite.pivot_mask);
-    for (auto rect: {Rect{0, 0, 64, 64}, Rect{1, 1, 14, 14}, Rect{1, 1, 16, 16}}) {
+    check(sprite.pivot_offset == std::array{0.f, 0.f});
+    for (auto rect: {Rect{0, 0, 64, 64}, Rect{64, 64, 127, 127}, Rect{200, 0, 215, 15}}) {
       sprite.set_source_rect(rect, size);
-      sprite.set_dest_center(size);
-      check(!sprite.pivot_mask);
+      sprite.set_dest_center(size, &atlas);
+      check(sprite.pivot_offset == std::array{0.f, 0.f});
       check(sprite.dest_rect().left == -(rect.right - rect.left) / 2);
     }
-    check(closed_grid_mask({64, 0, 127, 64}) == 1 && closed_grid_mask({0, 128, 64, 191}) == 2);
     using Row = SpriteRowView<int, int>;
     Row::Columns columns;
     Row row{columns, columns.append({1, 1, 0, 0, white_vertex()})};
     row.set_source_rect(0, 128, 63, 191, 256, 256);
-    row.set_dest_center(256, 256);
-    check(columns.flags[row.row].pivot_mask == 3);
+    row.set_dest_center(256, 256, &atlas);
+    check(columns.flags[row.row].pivot_offset == std::array{.5f, .5f});
     row.set_vertex_position(0, 1, 2);
-    check(!columns.flags[row.row].pivot_mask);
-    row.set_dest_center(256, 256);
+    check(columns.flags[row.row].pivot_offset == std::array{0.f, 0.f});
+    row.set_dest_center(256, 256, &atlas);
     row.set_dest_rect(0, 0, 63, 63);
-    check(!columns.flags[row.row].pivot_mask);
+    check(columns.flags[row.row].pivot_offset == std::array{0.f, 0.f});
   }
   buffer.indices = {0, 2, 1, 1, 2, 3};
   check(buffer.stream(Primitive::triangles, buffer.vertices()).count == 2);

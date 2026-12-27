@@ -52,6 +52,7 @@ struct GpuImage {
   unsigned                     rt_width{}, rt_height{};
   graphics::RenderTargetHandle rt{};
   graphics::pixel_format       rt_format{};
+  mutable std::map<std::array<int, 4>, std::array<float, 2>> pivot_cache;
 };
 
 struct GpuEffect {

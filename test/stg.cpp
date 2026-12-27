@@ -524,6 +524,28 @@ void projectiles() {
       check(std::abs(center.x - 99.8f) < 1e-4f && std::abs(center.y - 100.2f) < 1e-4f);
     }
   }
+  for (auto offset: {std::array{.5f, .5f}, std::array{-.5f, -.5f}}) {
+    def.rect = offset[0] > 0 ? RectI{0, 128, 63, 191} : RectI{1, 1, 64, 64};
+    centered_draw.pivot_offset = offset;
+    centered_draw.delay = 0;
+    centered_draw.scale = {1, 1, 1};
+    for (float angle: {0.f, 45.f, 90.f, 180.f, 270.f}) {
+      centered_draw.angle.z = angle;
+      batch.clear();
+      centered_draw.render(def, {256, 256}, engine::math::identity(), [&](int) { return &batch; });
+      check(batch.vertices.size() == 6);
+      auto const& a = batch.vertices[0];
+      auto const& b = batch.vertices[2];
+      auto const& c = batch.vertices[1];
+      auto const u = (32. / 256. - a.texcoord.x) / (b.texcoord.x - a.texcoord.x);
+      auto const v = ((offset[0] > 0 ? 160. : 32.) / 256. - a.texcoord.y) / (c.texcoord.y - a.texcoord.y);
+      auto const px = a.position.x + u * (b.position.x - a.position.x) + v * (c.position.x - a.position.x) + .5;
+      auto const py = a.position.y + u * (b.position.y - a.position.y) + v * (c.position.y - a.position.y) + .5;
+      check(std::abs(px - 100.3) < 1e-4 && std::abs(py - 100.7) < 1e-4);
+    }
+  }
+  def.rect = {0, 0, 15, 15};
+  centered_draw.pivot_offset = {};
   batch.clear();
   batch.quad({0, 0, 15, 15}, RectF{-7.5f, -7.5f, 7.5f, 7.5f}, {64, 64}, 0xffffffffu,
              engine::math::identity(), true);

@@ -236,8 +236,9 @@ void Primitive::set_destination_rect(session::Rect rect) {
 
 void Plane::set_destination_center() {
   if (!image) return;
-  if (kind == Class::list) buffer.center_list();
-  else buffer.set_dest_center(extent());
+  auto const* gpu = image->data ? image->data->asset().get() : nullptr;
+  if (kind == Class::list) buffer.center_list(gpu);
+  else buffer.set_dest_center(extent(), gpu);
 }
 
 void List::append_vertex() {
@@ -595,7 +596,7 @@ void Objects::draw_sprite(unsigned id) {
   session::VertexStorage<session::TransformedVertex> scratch;
   session::Transform3D pose{graphics.display_position(sprites_.position[row]), sprites_.angle[row], sprites_.scale[row]};
   auto src      = session::Primitive2DBuffer::expand(
-    sprite.vertices(), scratch, pose, permit ? &matrix : nullptr, true, subpixel, sprites_.flags[row].pivot_mask
+    sprite.vertices(), scratch, pose, permit ? &matrix : nullptr, true, subpixel, sprites_.flags[row].pivot_offset
   );
   auto effect   = sprites_.shader[row];
   auto topology = static_cast<session::Primitive>(type);

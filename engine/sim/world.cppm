@@ -515,7 +515,7 @@ class SpriteColumns {
  public:
   struct Flags {
     bool z_write{}, z_test{}, fog{};
-    std::uint8_t pivot_mask{};
+    std::array<float, 2> pivot_offset{};
     int  cull{};
   };
 

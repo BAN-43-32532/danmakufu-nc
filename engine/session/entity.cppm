@@ -398,7 +398,7 @@ class DxObjectTable: public session::ScenePool<Entry, TextureRef, ShaderRef>, pu
 
     void set_destination_center() {
       if (auto* image = get_texture().get(); image && image->get_width() > 0 && image->get_height() > 0)
-        set_dest_center(image->get_width(), image->get_height());
+        set_dest_center(image->get_width(), image->get_height(), image->asset().get());
     }
   };
 

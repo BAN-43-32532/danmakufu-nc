@@ -90,6 +90,7 @@ struct ShotDraw {
   world::CurveHistory const* curve;
   ShotStyle const*           style{};
   bool                       subpixel{};
+  std::array<float, 2>       pivot_offset{};
   bool                       body_only{}, source_only{};
   void                       render_end(
     ShotDataEntry const&,

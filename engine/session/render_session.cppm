@@ -340,7 +340,9 @@ struct VertexColor {
 void               set_rgb(std::span<TransformedVertex> vertices, int r, int g, int b);
 void set_uv_rect(std::span<TransformedVertex> vertices, double l, double t, double r, double b, float w, float h);
 void set_xy_rect(std::span<TransformedVertex> vertices, double l, double t, double r, double b);
-auto center_rect(std::span<TransformedVertex> vertices, Extent size) -> std::uint8_t;
+auto center_rect(
+  std::span<TransformedVertex> vertices, Extent size, preload::GpuImage const* image = nullptr
+) -> std::array<float, 2>;
 
 template<class TextureRef, class ShaderRef>
 struct SpriteRowView {
@@ -356,7 +358,7 @@ struct SpriteRowView {
 
   void set_vertex_count(int count) {
     if (count < 0) return;
-    cols.flags[row].pivot_mask = 0;
+    cols.flags[row].pivot_offset = {};
     cols.vertex_count[row] = count;
     cols.extra[row].resize(count > 4 ? static_cast<unsigned>(count) : 0u);
     std::ranges::fill(vertices(), white_vertex());
@@ -366,7 +368,7 @@ struct SpriteRowView {
 
   void set_vertex_position(int i, float x, float y, float z = 1.f) {
     if (auto span = vertices(); static_cast<unsigned>(i) < span.size()) {
-      cols.flags[row].pivot_mask = 0;
+      cols.flags[row].pivot_offset = {};
       span[i].position = {x - .5f, y - .5f, z, 1};
     }
   }
@@ -404,12 +406,12 @@ struct SpriteRowView {
   }
 
   void set_dest_rect(double l, double t, double r, double b) {
-    cols.flags[row].pivot_mask = 0;
+    cols.flags[row].pivot_offset = {};
     set_xy_rect(vertices(), l, t, r, b);
   }
 
-  void set_dest_center(int width, int height) {
-    cols.flags[row].pivot_mask = center_rect(vertices(), {width, height});
+  void set_dest_center(int width, int height, preload::GpuImage const* image = nullptr) {
+    cols.flags[row].pivot_offset = center_rect(vertices(), {width, height}, image);
   }
 };
 
@@ -876,7 +878,7 @@ void               submit(RenderSession& session, VertexStream stream, std::shar
 [[nodiscard]] auto pack_argb(int a, int r, int g, int b) noexcept -> PackedColor;
 [[nodiscard]] auto replace_rgb(PackedColor color, int r, int g, int b) noexcept -> PackedColor;
 [[nodiscard]] auto replace_alpha(PackedColor color, int alpha) noexcept -> PackedColor;
-[[nodiscard]] auto closed_grid_mask(Rect src) noexcept -> std::uint8_t;
+[[nodiscard]] auto pivot_offset(preload::GpuImage const* image, Rect src) -> std::array<float, 2>;
 [[nodiscard]] auto centered(Rect src) noexcept -> Rect;
 
 template<class V>
@@ -896,12 +898,12 @@ struct VertexStorage {
 
 template<class V>
 struct PrimitiveBuffer: VertexStorage<V> {
-  std::uint8_t pivot_mask{};
+  std::array<float, 2>       pivot_offset{};
   std::vector<std::uint16_t> indices;
 
   void set_vertex_count(int n) {
     if (n < 0) return;
-    pivot_mask = 0;
+    pivot_offset = {};
     auto dest = this->resize(static_cast<std::size_t>(n));
     for (auto& v: dest) {
       v.position = {};
@@ -917,7 +919,7 @@ struct PrimitiveBuffer: VertexStorage<V> {
 
   void set_vertex(int i, V const& v) {
     if (auto* p = vertex(i)) {
-      pivot_mask = 0;
+      pivot_offset = {};
       *p = v;
     }
   }
@@ -925,7 +927,7 @@ struct PrimitiveBuffer: VertexStorage<V> {
   void set_vertex_position(int i, math::Vec4 coordinates) {
     auto const [x, y, z, w] = coordinates;
     if (auto* p = vertex(i)) {
-      pivot_mask = 0;
+      pivot_offset = {};
       if constexpr (std::same_as<V, TransformedVertex>) p->position = {x - .5f, y - .5f, z, w};
       else p->position = {x - .5f, y - .5f, z};
     }
@@ -997,7 +999,7 @@ struct PrimitiveBuffer: VertexStorage<V> {
 
 struct Primitive2DBuffer: PrimitiveBuffer<TransformedVertex> {
   VertexStorage<TransformedVertex> transformed;
-  void                             set_dest_center(Extent size);
+  void                             set_dest_center(Extent size, preload::GpuImage const* image = nullptr);
   [[nodiscard]] auto               dest_rect() -> Rect;
   [[nodiscard]] static auto        expand(
     std::span<TransformedVertex const> input,
@@ -1006,13 +1008,13 @@ struct Primitive2DBuffer: PrimitiveBuffer<TransformedVertex> {
     math::Mat4 const*                  camera,
     bool                               apply_local = true,
     bool                               subpixel = false,
-    std::uint8_t                       mask = 0
+    std::array<float, 2>               pivot = {}
   ) -> std::span<TransformedVertex const>;
 
   auto expand(
     Transform3D const& transform, math::Mat4 const* camera = nullptr, bool subpixel = false
   ) -> std::span<TransformedVertex const> {
-    return expand(vertices(), transformed, transform, camera, true, subpixel, pivot_mask);
+    return expand(vertices(), transformed, transform, camera, true, subpixel, pivot_offset);
   }
 };
 
@@ -1021,13 +1023,17 @@ struct SpriteList2DBuffer: Primitive2DBuffer {
   PackedColor color{0xffffffffu};
   bool        closed{};
   void set_list_rect(Rect rect) {
-    pivot_mask = 0;
+    pivot_offset = {};
     destination = rect;
   }
 
-  void center_list() {
+  void center_list(preload::GpuImage const* image = nullptr) {
     destination = centered(source);
-    pivot_mask = closed_grid_mask(source);
+    pivot_offset = pivot_offset_for(image);
+  }
+
+  [[nodiscard]] auto pivot_offset_for(preload::GpuImage const* image) const -> std::array<float, 2> {
+    return session::pivot_offset(image, source);
   }
 
   void        add_vertex(Extent size, Transform3D const& transform = {}, bool subpixel = false);

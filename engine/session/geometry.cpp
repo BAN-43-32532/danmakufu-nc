@@ -227,7 +227,9 @@ auto centered(Rect src) noexcept -> Rect {
   return {-x, -y, x, y};
 }
 
-void Primitive2DBuffer::set_dest_center(Extent size) { pivot_mask = center_rect(vertices(), size); }
+void Primitive2DBuffer::set_dest_center(Extent size, preload::GpuImage const* image) {
+  pivot_offset = center_rect(vertices(), size, image);
+}
 
 auto Primitive2DBuffer::dest_rect() -> Rect {
   if (count < 4) return {};
@@ -242,11 +244,11 @@ auto Primitive2DBuffer::expand(
   Mat4 const*                        camera,
   bool                               apply_local,
   bool                               subpixel,
-  std::uint8_t                       mask
+  std::array<float, 2>               pivot
 ) -> std::span<TransformedVertex const> {
-  if (!camera && !transform.changed() && !(subpixel && mask)) return input;
-  auto const dx = subpixel && !(mask & 1u) ? .5f : 0.f;
-  auto const dy = subpixel && !(mask & 2u) ? .5f : 0.f;
+  if (!camera && !transform.changed() && !(subpixel && (pivot[0] != 0.f || pivot[1] != 0.f))) return input;
+  auto const dx = subpixel ? (.5f - pivot[0]) : 0.f;
+  auto const dy = subpixel ? (.5f - pivot[1]) : 0.f;
   auto mat = apply_local ? transform.local() : math::identity();
   if (camera) mat = mul(mat, *camera);
   auto dest = scratch.resize(input.size());
@@ -275,9 +277,9 @@ void SpriteList2DBuffer::add_vertex(Extent size, Transform3D const& transform, b
     bool  right = (i & 1u) != 0, bottom = (i & 2u) != 0;
     auto const coordinate_x = right ? destination.right : destination.left;
     auto const coordinate_y = bottom ? destination.bottom : destination.top;
-    auto  x = subpixel ? static_cast<float>(coordinate_x) - ((pivot_mask & 1u) ? .5f : 0.f)
+    auto  x = subpixel ? static_cast<float>(coordinate_x) - pivot_offset[0]
                        : static_cast<float>(static_cast<int>(coordinate_x)) - .5f;
-    auto  y = subpixel ? static_cast<float>(coordinate_y) - ((pivot_mask & 2u) ? .5f : 0.f)
+    auto  y = subpixel ? static_cast<float>(coordinate_y) - pivot_offset[1]
                        : static_cast<float>(static_cast<int>(coordinate_y)) - .5f;
     float u    = static_cast<float>(right ? source.right : source.left) / static_cast<float>(size.width);
     float v    = static_cast<float>(bottom ? source.bottom : source.top) / static_cast<float>(size.height);
