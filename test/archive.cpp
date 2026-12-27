@@ -305,12 +305,13 @@ auto capture_archive() -> void {
   check(bool(target));
   for (auto theme: {config_ui::ThemeMode::light, config_ui::ThemeMode::dark}) {
     imgui::apply_theme(theme, 1);
-    for (int state = 0; state < 4; ++state) {
+    for (int state = 0; state < 5; ++state) {
       archive_app::View view;
       view.palette  = config_ui::palette_for(theme);
       view.language = 1;
       auto& model   = view.model;
       if (state == 1 || state == 3) {
+        model.roots = {"D:/project/image"};
         for (int i = 0; i < 16; ++i) {
           auto name = std::format("frame_{:02}.png", i);
           model.sources.push_back({
@@ -345,6 +346,18 @@ auto capture_archive() -> void {
         model.toggle(0, false);
         model.toggle(2, false);
       }
+      if (state == 4) {
+        archive_app::FolderIndex index;
+        index.root = "D:/project/素材";
+        for (auto path: {"角色/a.dat", "背景/a.dat", "背景/二面/b.dat"}) {
+          index.packages.push_back(
+            {.relative = path, .output = {}, .format = arc::Format::ph3sx, .raw = 243512, .stored = 174521}
+          );
+        }
+        index.skip("config.dat");
+        model.install(std::move(index));
+        model.toggle(0, false);
+      }
       if (state == 3) {
         view.busy     = true;
         view.status   = labels::packing;
@@ -370,6 +383,57 @@ auto capture_archive() -> void {
     gpu.telemetry().debug_layer_active,
     gpu.telemetry().debug_error_count
   );
+}
+
+auto folder_unpack(fs::path const& root) -> void {
+  using archive_app::path_text;
+  using archive_app::process_folder;
+  auto tree = root / "tree", target = root / "output-folder";
+  auto character = engine::io::native_path("角色");
+  fs::create_directories(tree / character);
+  fs::create_directories(tree / "other" / "a");
+  fs::create_directories(target);
+  for (auto const& relative:
+       {fs::path{character} / "a.dat", fs::path{"other/a.DAT"}, fs::path{"extra.bin"}, fs::path{"other/a/nested.dat"}})
+    fs::create_hard_link(root / "cli.dat", tree / relative);
+  write(tree / "other" / "plain.txt", "plain");
+  write(tree / "bad.dat", "invalid");
+  auto               source = path_text(tree);
+  archive_app::Model model;
+  model.browsing = true;
+  check(model.drop(std::array{source}) && model.browsing && model.batch());
+  check(model.names.size() == 4 && model.folder.skipped == 1 && model.folder.first_skipped == "bad.dat");
+  model.sort(true, {.column = 4, .descending = true});
+  model.filter("other/");
+  model.select(true);
+  auto subset = model.package_selection(model.selected_indices());
+  check(subset.size() == 2 && model.raw(0) == 3 && model.stored(0) == 3);
+  auto          all = model.package_selection({});
+  std::string   destination, failed;
+  arc::Progress latest;
+  auto          report = [&](arc::Progress const& current) { latest = current; };
+  check(bool(process_folder(source, all, destination, {}, {}, report, failed)));
+  check(latest.completed_items == 4 && latest.completed_bytes == 12 && failed.empty());
+  destination = path_text(target);
+  check(bool(process_folder(source, subset, destination, {}, {}, report, failed)));
+  check(destination == path_text(target / "tree") && !fs::exists(target / "tree" / character));
+  auto sample = read(root / "cli" / "sample.png");
+  check(read(target / "tree" / "other" / "a (2)" / "cli" / "sample.png") == sample);
+  check(read(target / "tree" / "other" / "a" / "nested" / "cli" / "sample.png") == sample);
+  write(target / "tree" / "marker", "keep");
+  destination = path_text(target);
+  check(bool(process_folder(source, all, destination, {}, {}, report, failed)));
+  check(destination == path_text(target / "tree (2)") && fs::file_size(target / "tree" / "marker") == 4);
+  check(read(target / "tree (2)" / character / "a" / "cli" / "sample.png") == sample);
+  check(read(target / "tree (2)" / "extra" / "cli" / "sample.png") == sample);
+  std::stop_source stop;
+  stop.request_stop();
+  check(archive_app::scan_folder(source, {}, stop.get_token()).error() == engine::error::cancelled);
+  check(
+    process_folder(source, all, destination, {}, stop.get_token(), report, failed).error() == engine::error::cancelled
+  );
+  model.close_archive();
+  check(!model.batch() && model.names.empty() && model.folder.root.empty());
 }
 
 auto model_and_view(fs::path const& root) -> void {
@@ -400,6 +464,7 @@ auto model_and_view(fs::path const& root) -> void {
   check(model.roots.empty() && model.sources.empty());
   auto path = engine::io::utf8_path((root / "cli.dat").native());
   using archive_app::path_text;
+  folder_unpack(root);
   auto folder = path_text(dir);
   auto batch  = std::array<std::string_view, 2>{path, folder};
   check(archive_app::gui_paths(batch).size() == 2);

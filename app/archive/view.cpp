@@ -168,7 +168,7 @@ auto View::table(float height) -> void {
   gui::TableSetupColumn(label(browse ? l::path : l::file), ImGuiTableColumnFlags_DefaultSort, browse ? 2.8f : 1.6f);
   gui::TableSetupColumn(label(browse ? l::raw_size : l::directory), 0, 1.35f);
   gui::TableSetupColumn(label(browse ? l::stored : l::size), 0, 1.2f);
-  gui::TableSetupColumn(label(browse ? l::method : l::source), 0, browse ? 1.f : 1.7f);
+  gui::TableSetupColumn(label(browse ? (model.batch() ? l::format : l::method) : l::source), 0, browse ? 1.f : 1.7f);
   gui::TableHeadersRow();
   if (auto* specs = gui::TableGetSortSpecs(); specs && specs->SpecsCount) {
     auto const& by = specs->Specs[0];
@@ -232,14 +232,17 @@ auto View::table(float height) -> void {
       gui::SetCursorPos(origin);
       gui::AlignTextToFramePadding();
       if (browse) {
-        auto const& entry = model.archive.entries[i];
         cell(model.names[i]);
         gui::TableNextColumn();
-        size_cell(entry.size);
+        size_cell(model.raw(i));
         gui::TableNextColumn();
-        size_cell(stored_size(entry));
+        size_cell(model.stored(i));
         gui::TableNextColumn();
-        gui::TextUnformatted(label(entry.compression == arc::Compression::none ? l::raw : l::zlib));
+        gui::TextUnformatted(label(
+          model.batch()                                                    ? format_id(model.folder.packages[i].format)
+          : model.archive.entries[i].compression == arc::Compression::none ? l::raw
+                                                                           : l::zlib
+        ));
       } else {
         auto const& input = model.sources[i].input;
         cell(input.name);
@@ -271,7 +274,10 @@ void View::key_field() {
   gui::Checkbox(label(l::show_key), &show_key);
   if (retry) {
     bool pressed = gui::Button(label(l::retry));
-    if (pressed || enter) loaded(model.retry(archive_key.data()));
+    if (pressed || enter) {
+      if (model.batch() && model.pending_archive_path.empty()) row_action = l::retry;
+      else loaded(model.retry(archive_key.data()));
+    }
     if (!model.pending_archive_path.empty()) {
       gui::SameLine();
       gui::AlignTextToFramePadding();
@@ -363,10 +369,14 @@ auto View::draw() -> labels::Id {
       cell(
         std::format(
           "{}   {} / {}   {}",
-          label(format_id(archive.format)),
+          model.batch() ? label(l::batch) : label(format_id(archive.format)),
           display_size(archive.total_raw_bytes),
           display_size(archive.total_stored_bytes),
-          model.archive_path
+          model.folder.skipped
+            ? std::format(
+                "{} {}  {}  {}", label(l::skipped), model.folder.skipped, model.archive_path, model.folder.first_skipped
+              )
+            : model.archive_path
         )
       );
     }
@@ -421,8 +431,14 @@ auto View::draw() -> labels::Id {
     auto const amount = progress.total_bytes
                         ? double(progress.completed_bytes) / double(progress.total_bytes)
                         : double(progress.completed_items) / double(std::max<std::uint64_t>(1, progress.total_items));
-    auto       detail = std::format("{}  {} / {}", label(status), progress.completed_items, progress.total_items);
-    gui::ProgressBar(static_cast<float>(amount), {area.x - button_width - gap, gui::GetFrameHeight()}, detail.c_str());
+    auto       detail = status == l::scanning
+                        ? std::format("{}  {}", label(status), progress.completed_items)
+                        : std::format("{}  {} / {}", label(status), progress.completed_items, progress.total_items);
+    gui::ProgressBar(
+      status == l::scanning ? 0.f : static_cast<float>(amount),
+      {area.x - button_width - gap, gui::GetFrameHeight()},
+      detail.c_str()
+    );
     gui::SameLine();
     if (button(l::cancel)) action = l::cancel;
   } else {
@@ -432,7 +448,7 @@ auto View::draw() -> labels::Id {
       for (std::size_t i = 0; i < model.checked.size(); ++i)
         if (model.checked[i]) {
           ++count;
-          bytes += model.archive.entries[i].size;
+          bytes += model.raw(i);
         }
     } else {
       for (auto const& row: model.sources)

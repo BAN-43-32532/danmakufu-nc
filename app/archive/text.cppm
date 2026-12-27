@@ -84,6 +84,9 @@ enum Id {
   seek_error,
   write_error,
   handoff,
+  scanning,
+  batch,
+  skipped,
   count
 };
 
@@ -119,8 +122,7 @@ inline constexpr auto strings = std::to_array<Text>({
   {                                                                  "Verify",            "校验完整性",                                                                "整合性検証"},
   {                                                        "Unpack Selected…",           "解包选中项…",                                                           "選択項目を展開…"},
   {                                                             "Unpack All…",             "全部解包…",                                                               "すべて展開…"},
-  {                        "Drop a .dat archive here, or click Open Archive.",
-   "可将 .dat 归档拖入此处，或点击右侧“打开归档”。", ".dat ファイルをドロップするか「アーカイブを開く」をクリックしてください。"                                                   },
+  {"Drop an archive or a folder to find archives in its subfolders.", "拖入归档或文件夹，自动查找所有子目录中的归档。", "ファイルかフォルダーをドロップすると、サブフォルダー内も検索します。"},
   {                                                                    "File",                "文件名",                                                                "ファイル名"},
   {                                                               "Directory",              "归档目录",                                                              "ディレクトリ"},
   {                                                                    "Path",                  "路径",                                                                      "パス"},
@@ -167,7 +169,10 @@ inline constexpr auto strings = std::to_array<Text>({
   {"System service unavailable", "系统服务不可用", "システム機能が利用できません"},
   {"Cannot seek in file", "文件定位失败", "ファイル内を移動できません"},
   {"Cannot write file", "文件写入失败", "ファイルに書き込めません"},
-  {"Could not send the paths to the open archive window.", "未能将路径传递给已打开的归档窗口。", "開いているアーカイブウィンドウにパスを送信できませんでした。"}
+  {"Could not send the paths to the open archive window.", "未能将路径传递给已打开的归档窗口。", "開いているアーカイブウィンドウにパスを送信できませんでした。"},
+  {"Scanning files", "正在扫描文件", "ファイルを検索中"},
+  {"Archives", "批量解包", "一括展開"},
+  {"Skipped", "已跳过", "スキップ"}
 });
 static_assert(std::size(strings) == count);
 }  // namespace archive_app::labels

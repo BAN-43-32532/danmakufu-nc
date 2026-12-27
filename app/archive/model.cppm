@@ -72,6 +72,151 @@ struct Inbox {
   }
 };
 
+// Rows in a folder view identify source archives, never entries inside them.
+struct Package {
+  std::string   relative, output;
+  arc::Format   format{};
+  std::uint64_t raw{}, stored{};
+};
+
+struct FolderIndex {
+  std::string          root;
+  std::vector<Package> packages;
+  std::size_t          skipped{};
+  std::string          first_skipped;
+
+  auto skip(std::string const& path) -> void {
+    ++skipped;
+    if (first_skipped.empty()) first_skipped = path;
+  }
+};
+
+inline auto scan_folder(
+  std::string                          root,
+  std::string_view                     key,
+  std::stop_token                      stop,
+  std::optional<arc::ProgressCallback> notify = {}
+) -> engine::result<FolderIndex> {
+  FolderIndex result;
+  result.root = std::move(root);
+  std::vector<std::string> directories(1);
+  std::set<std::string>    occupied;
+  auto                     native = fs::path{engine::io::native_path(result.root)};
+  std::uint64_t            scanned{};
+  while (!directories.empty()) {
+    if (stop.stop_requested()) return std::unexpected(engine::error::cancelled);
+    auto prefix = std::move(directories.back());
+    directories.pop_back();
+    auto entries = engine::io::list_directory(path_text(native / engine::io::native_path(prefix)));
+    if (!entries) {
+      if (prefix.empty()) return std::unexpected(entries.error());
+      result.skip(prefix);
+      continue;
+    }
+    for (auto const& item: *entries) {
+      if (stop.stop_requested()) return std::unexpected(engine::error::cancelled);
+      auto name = prefix + item.name;
+      if (item.is_reparse_point) continue;
+      if (item.is_directory) {
+        directories.push_back(name + "/");
+        occupied.insert(arc::folded(name));
+        continue;
+      }
+      if (!item.is_regular_file) continue;
+      auto file = fs::path{engine::io::native_path(name)};
+      auto path = path_text(native / file);
+      auto info = arc::inspect(path, arc::Format::auto_detect, key);
+      if (info) {
+        result.packages.push_back(
+          {.relative = name,
+           .output   = {},
+           .format   = info->format,
+           .raw      = info->total_raw_bytes,
+           .stored   = info->total_stored_bytes}
+        );
+      } else if (arc::folded(path_text(file.extension())) == ".DAT") result.skip(name);
+      ++scanned;
+      if (notify) (*notify)({.completed_items = scanned});
+    }
+  }
+  // Reserve actual directory names first. Two archives with the same stem must
+  // never write into one another's output, even on case-insensitive volumes.
+  std::ranges::sort(result.packages, {}, &Package::relative);
+  for (auto& item: result.packages) {
+    auto file = fs::path{engine::io::native_path(item.relative)};
+    file.replace_extension();
+    auto base = path_text(file);
+    if (base.empty() || base.ends_with('.') || base.ends_with(' ')) base = item.relative;
+    item.output = base;
+    for (int n = 2; !occupied.insert(arc::folded(item.output)).second; ++n)
+      item.output = std::format("{} ({})", base, n);
+  }
+  return result;
+}
+
+inline auto process_folder(
+  std::string const&       source,
+  std::span<Package const> packages,
+  std::string&             destination,
+  std::string_view         key,
+  std::stop_token          stop,
+  arc::ProgressCallback    notify,
+  std::string&             failed
+) -> engine::status {
+  if (packages.empty()) return std::unexpected(engine::error::invalid_argument);
+  if (stop.stop_requested()) return std::unexpected(engine::error::cancelled);
+  auto     root   = fs::path{engine::io::native_path(source)}.lexically_normal();
+  auto     verify = destination.empty();
+  fs::path output;
+  if (!verify) {
+    auto parent = fs::path{engine::io::native_path(destination)};
+    auto name   = root.filename();
+    if (name.empty()) name = root.parent_path().filename();
+    if (name.empty() || name == "." || name == "..") name = "archive";
+    for (int n = 1;; ++n) {
+      if (stop.stop_requested()) return std::unexpected(engine::error::cancelled);
+      output = parent / name;
+      if (n != 1) output += engine::io::native_path(std::format(" ({})", n));
+      std::error_code ec;
+      if (fs::create_directory(engine::io::extended_path(output.native()), ec)) break;
+      if (ec && ec != std::errc::file_exists) return std::unexpected(engine::error::write_failed);
+    }
+    destination = path_text(output);
+  }
+  arc::Progress progress{.total_items = packages.size()};
+  for (auto const& item: packages) progress.total_bytes += item.raw;
+  for (auto const& item: packages) {
+    if (stop.stop_requested()) return std::unexpected(engine::error::cancelled);
+    failed      = item.relative;
+    auto path   = path_text(root / engine::io::native_path(item.relative));
+    auto update = [&](arc::Progress const& inner) {
+      auto current             = progress;
+      current.completed_bytes += std::min(inner.completed_bytes, item.raw);
+      notify(current);
+    };
+    if (verify) {
+      std::string entry;
+      auto        result = arc::verify(path, arc::Format::auto_detect, 0, stop, update, &entry, key);
+      if (!result) {
+        if (!entry.empty()) failed += " / " + entry;
+        return std::unexpected(result.error());
+      }
+    } else {
+      auto relative = fs::path{engine::io::native_path(item.output)}.lexically_normal();
+      if (relative.empty() || relative.has_root_path() || *relative.begin() == ".." || relative == ".")
+        return std::unexpected(engine::error::invalid_argument);
+      auto target = path_text(output / relative);
+      auto result = arc::unpack(path, target, {}, {.overwrite = false, .key = std::string{key}}, stop, update);
+      if (!result) return result;
+    }
+    ++progress.completed_items;
+    progress.completed_bytes += item.raw;
+    notify(progress);
+  }
+  failed.clear();
+  return {};
+}
+
 struct Model {
   static constexpr std::array formats{
     arc::Format::classic_utf16, arc::Format::classic_cp932, arc::Format::classic_cp936,
@@ -94,17 +239,34 @@ struct Model {
   std::vector<bool>          checked;
   std::vector<std::size_t>   visible;
 
+  FolderIndex folder;
+
+  auto batch() const -> bool { return !folder.packages.empty(); }
+
+  auto raw(std::size_t i) const -> std::uint64_t { return batch() ? folder.packages[i].raw : archive.entries[i].size; }
+
+  auto stored(std::size_t i) const -> std::uint64_t {
+    return batch() ? folder.packages[i].stored : stored_size(archive.entries[i]);
+  }
+
+  auto package_selection(std::span<std::size_t const> indices) const -> std::vector<Package> {
+    if (!batch() || indices.empty()) return folder.packages;
+    std::vector<Package> result;
+    for (auto i: indices) result.push_back(folder.packages.at(i));
+    return result;
+  }
+
   auto sort(bool browse, Sort order) -> void {
     (browse ? archive_sort : source_sort) = order;
     auto compare                          = [&](std::size_t i, std::size_t j) {
       if (browse) {
-        auto const& a = archive.entries[i];
-        auto const& b = archive.entries[j];
         switch (order.column) {
         case 1: return search_names[i] <=> search_names[j];
-        case 2: return a.size <=> b.size;
-        case 3: return stored_size(a) <=> stored_size(b);
-        case 4: return a.compression <=> b.compression;
+        case 2: return raw(i) <=> raw(j);
+        case 3: return stored(i) <=> stored(j);
+        case 4:
+          return batch() ? folder.packages[i].format <=> folder.packages[j].format
+                         : archive.entries[i].compression <=> archive.entries[j].compression;
         }
       } else {
         auto const& a = sources[i].input;
@@ -270,6 +432,7 @@ struct Model {
   auto close_archive() -> void {
     archive_path.clear();
     pending_archive_path.clear();
+    folder  = {};
     archive = {};
     names.clear();
     search_names.clear();
@@ -278,6 +441,26 @@ struct Model {
     archive_sort = {};
     anchor_entry.reset();
     last_error.reset();
+  }
+
+  auto install(FolderIndex index) -> bool {
+    if (index.packages.empty()) {
+      browsing = false;
+      return add(std::array{index.root});
+    }
+    close_archive();
+    browsing     = true;
+    folder       = std::move(index);
+    archive_path = folder.root;
+    for (auto const& package: folder.packages) {
+      names.push_back(package.relative);
+      search_names.push_back(arc::folded(package.relative));
+      archive.total_raw_bytes    += package.raw;
+      archive.total_stored_bytes += package.stored;
+    }
+    checked.assign(names.size(), false);
+    filter({});
+    return true;
   }
 
   auto install(std::string path, arc::ArchiveSummary summary) -> bool {
@@ -314,6 +497,12 @@ struct Model {
       auto const&     path = paths.front();
       std::error_code ec;
       auto            native = engine::io::native_path(path);
+      if (browsing && fs::is_directory(engine::io::extended_path(native), ec)) {
+        auto index = scan_folder(path, key, {});
+        if (index) return install(std::move(*index));
+        last_error = index.error();
+        return false;
+      }
       if (fs::is_regular_file(engine::io::extended_path(native), ec)) {
         if (arc::folded(path_text(fs::path{native}.extension())) == ".DAT") return open(path, key);
         if (auto result = arc::inspect(path, arc::Format::auto_detect, key)) return install(path, std::move(*result));
@@ -338,9 +527,9 @@ struct Model {
   }
 
   auto directory(std::size_t index, bool value) -> void {
-    auto const& entries = archive.entries;
-    for (std::size_t i = 0; i < entries.size(); ++i)
-      if (entries[i].directory == entries[index].directory) checked[i] = value;
+    auto parent = [](std::string_view path) { return path.substr(0, path.find_last_of("/\\") + 1); };
+    for (std::size_t i = 0; i < names.size(); ++i)
+      if (parent(names[i]) == parent(names[index])) checked[i] = value;
   }
 
   auto select(bool value) -> void {

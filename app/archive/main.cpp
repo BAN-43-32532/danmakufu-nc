@@ -53,6 +53,7 @@ auto wake() -> void {
 struct Mailbox {
   std::mutex                               mutex;
   std::optional<std::vector<std::string>> paths;
+  std::optional<FolderIndex>               folder;
   std::string                              error_detail, output_path;
   bool                                     error{};
   arc::Progress                            progress;
@@ -149,6 +150,7 @@ struct Session {
   }
 
   auto start(labels::Id action, std::string destination = {}) -> void {
+    bool  scanning = action == labels::scanning || action == labels::retry;
     bool  pack    = action == labels::start;
     bool  verify  = action == labels::verify;
     auto& state   = view.model;
@@ -162,7 +164,7 @@ struct Session {
     if (action == labels::unpack_selected && indices.empty()) return;
     view.reset_status();
     view.busy     = true;
-    view.status   = pack ? labels::packing : verify ? labels::verifying : labels::unpacking;
+    view.status = scanning ? labels::scanning : pack ? labels::packing : verify ? labels::verifying : labels::unpacking;
     view.progress = {};
     {
       std::scoped_lock lock(box->mutex);
@@ -175,11 +177,14 @@ struct Session {
                            language = view.language,
                            pack,
                            verify,
-                           inputs  = std::move(inputs),
-                           indices = std::move(indices),
-                           target  = std::move(destination),
-                           options = view.job_options(pack),
-                           path    = state.archive_path](std::stop_token stop) {
+                           scanning,
+                           retry    = action == labels::retry,
+                           packages = pack || scanning ? std::vector<Package>{} : state.package_selection(indices),
+                           inputs   = std::move(inputs),
+                           indices  = std::move(indices),
+                           target   = std::move(destination),
+                           options  = view.job_options(pack),
+                           path     = state.archive_path](std::stop_token stop) mutable {
       auto next   = std::chrono::steady_clock::now();
       auto notify = [&](arc::Progress const& progress) {
         auto now = std::chrono::steady_clock::now();
@@ -193,14 +198,26 @@ struct Session {
       };
       std::string    failed_entry;
       engine::status result;
-      if (pack) result = arc::pack(target, inputs, options, stop, notify);
+      std::optional<FolderIndex> found;
+      if (scanning) {
+        auto index = scan_folder(target, options.key, stop, notify);
+        if (!index) result = std::unexpected(index.error());
+        else if (retry && index->packages.empty()) result = std::unexpected(engine::error::invalid_stream);
+        else found.emplace(std::move(*index));
+        if (!result) failed_entry = target;
+      } else if (!packages.empty()) {
+        result = process_folder(path, packages, target, options.key, stop, notify, failed_entry);
+      } else if (pack) result = arc::pack(target, inputs, options, stop, notify);
       else if (verify) {
         auto report = arc::verify(path, arc::Format::auto_detect, 0, stop, notify, &failed_entry, options.key);
         if (!report) result = std::unexpected(report.error());
       } else result = arc::unpack(path, target, indices, {.key = options.key}, stop, notify);
       {
         std::scoped_lock lock(mail->mutex);
-        if (result) {
+        if (found) {
+          mail->folder = std::move(found);
+          mail->result = labels::scanning;
+        } else if (result) {
           mail->result = pack ? labels::created : verify ? labels::verified : labels::unpacked;
           if (!verify) mail->output_path = target;
         } else if (result.error() == engine::error::cancelled || stop.stop_requested()) {
@@ -233,6 +250,10 @@ struct Session {
       return;
     }
     view.reset_status();
+    if (action == labels::retry) {
+      start(action, view.model.archive_path);
+      return;
+    }
     if (action == labels::verify) {
       start(action);
       return;
@@ -259,6 +280,16 @@ struct Session {
   auto load(std::span<std::string const> paths, bool launch) -> void {
     if (paths.empty()) return;
     recent_open = parent(paths.front());
+    std::error_code ec;
+    if (
+      view.model.browsing
+      && paths.size() == 1
+      && fs::is_directory(engine::io::extended_path(engine::io::native_path(paths.front())), ec)
+    ) {
+      start(labels::scanning, paths.front());
+      dirty = 2;
+      return;
+    }
     view.loaded(view.model.drop(paths, view.archive_key.data(), launch));
     dirty = 2;
   }
@@ -270,6 +301,7 @@ struct Session {
   }
 
   auto poll() -> void {
+    std::optional<FolderIndex>               found;
     std::optional<std::vector<std::string>> reply;
     bool                                     error{};
     {
@@ -278,6 +310,7 @@ struct Session {
         view.progress = box->progress;
         dirty         = std::max(dirty, 1);
         if (box->result != labels::ready) {
+          found             = std::exchange(box->folder, std::nullopt);
           view.status = box->result;
           view.error_detail = std::move(box->error_detail);
           if (!box->output_path.empty()) {
@@ -291,6 +324,7 @@ struct Session {
       reply = std::exchange(box->paths, std::nullopt);
       error = box->error;
     }
+    if (found) view.loaded(view.model.install(std::move(*found)));
     if (!reply) return;
     view.dialog = false;
     dirty       = 2;
