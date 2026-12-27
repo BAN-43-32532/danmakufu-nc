@@ -292,6 +292,9 @@ auto luminance(ImVec4 c) -> double {
 
 auto capture_archive() -> void {
   using namespace engine;
+  std::error_code ec;
+  fs::create_directories("build/ux", ec);
+  check(!ec);
   presentation::Output output;
   auto                 renderer = std::make_unique<graphics::Renderer<graphics::D3d11Backend>>();
   auto&                gpu      = *renderer;
@@ -368,11 +371,44 @@ auto capture_archive() -> void {
         check(view.draw() == labels::ready);
         check(bool(host.submit(output, stats, *target)) && stats.draws);
       }
+      // Read back before sending pointer input to keep captures free of hover colors.
       unsigned                  w{}, h{};
       std::vector<std::uint8_t> pixels;
       check(bool(gpu.readback_rgba(*target, w, h, pixels)) && w == width && h == height);
       auto file = std::format("build/ux/archive-{}-{}.rgba", std::to_underlying(theme), state);
       check(io::atomic_write(io::native_path(file), std::as_bytes(std::span(pixels))).has_value());
+      if (state == 1) {
+        auto& io    = gui::GetIO();
+        auto  frame = [&] {
+          host.begin({width, height, 1});
+          check(view.draw() == labels::ready);
+          gui::EndFrame();
+        };
+        auto click = [&](float x, float y) {
+          io.AddMousePosEvent(x, y);
+          frame();
+          for (bool down: {true, false}) {
+            io.AddMouseButtonEvent(0, down);
+            frame();
+          }
+        };
+        // Hit a different column from the filename, then toggle only its checkbox.
+        click(390, 235);
+        check(!model.sources[0].selected && model.sources[1].selected && !model.sources[1].checked);
+        click(45, 235);
+        check(model.sources[1].selected && model.sources[1].checked);
+        io.AddKeyEvent(ImGuiMod_Ctrl, true);
+        click(105, 194);
+        io.AddKeyEvent(ImGuiMod_Ctrl, false);
+        frame();
+        check(model.sources[0].selected && model.sources[1].selected);
+        io.AddKeyEvent(ImGuiKey_Delete, true);
+        frame();
+        io.AddKeyEvent(ImGuiKey_Delete, false);
+        io.AddMousePosEvent(-1, -1);
+        frame();
+        check(model.sources.size() == 14 && model.sources.front().input.name == "frame_02.png");
+      }
     }
   }
   check(bool(gpu.destroy_render_target(*target)));
@@ -578,10 +614,21 @@ auto model_and_view(fs::path const& root) -> void {
   model.select(false);
   check(model.selected_indices().empty());
   engine::imgui::Host host;
-  for (auto theme: {engine::config_ui::ThemeMode::light, engine::config_ui::ThemeMode::dark}) {
+  for (auto theme:
+       {engine::config_ui::ThemeMode::light,
+        engine::config_ui::ThemeMode::dark,
+        engine::config_ui::ThemeMode::high_contrast}) {
     view.palette = engine::config_ui::palette_for(theme);
     engine::imgui::apply_theme(theme, 1);
     auto const& colors = gui::GetStyle().Colors;
+    auto        matches = [&](int id, std::uint32_t rgb) {
+      auto expected = engine::imgui::color(rgb);
+      auto actual   = colors[id];
+      check(actual.x == expected.x && actual.y == expected.y && actual.z == expected.z);
+    };
+    matches(ImGuiCol_Header, view.palette.control_hover);
+    matches(ImGuiCol_HeaderHovered, view.palette.control_active);
+    matches(ImGuiCol_CheckboxSelectedBg, view.palette.control_active);
     auto        fg = luminance(colors[ImGuiCol_Text]), bar = luminance(colors[ImGuiCol_PlotHistogram]);
     check((std::max(fg, bar) + .05) / (std::min(fg, bar) + .05) >= 4.5);
     if (theme == engine::config_ui::ThemeMode::dark) {

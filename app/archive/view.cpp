@@ -41,8 +41,32 @@ auto primary_button(char const* text, ImVec2 size, engine::config_ui::ThemePalet
   return pressed;
 }
 
+auto section(char const* title, engine::config_ui::ThemePalette const& palette) -> bool {
+  gui::PushStyleColor(ImGuiCol_Header, color(palette.control_bg));
+  gui::PushStyleColor(ImGuiCol_HeaderHovered, color(palette.control_hover));
+  gui::PushStyleColor(ImGuiCol_HeaderActive, color(palette.control_active));
+  bool open = gui::CollapsingHeader(title);
+  gui::PopStyleColor(3);
+  return open;
+}
+
 auto cell(std::string const& value) -> void {
-  gui::TextUnformatted(value.c_str());
+  auto width = gui::GetContentRegionAvail().x;
+  if (gui::CalcTextSize(value.c_str()).x <= width) {
+    gui::TextUnformatted(value.c_str());
+    return;
+  }
+  // Keep the last visible glyph intact when a column is narrow.
+  auto        budget = width - gui::CalcTextSize("…").x;
+  std::size_t low{}, high = value.size();
+  while (low < high) {
+    auto end = std::midpoint(low, high);
+    while (end > low && (value[end] & 0xc0) == 0x80) --end;
+    if (end == low) break;
+    if (gui::CalcTextSize(value.data(), value.data() + end).x <= budget) low = end;
+    else high = end;
+  }
+  gui::TextUnformatted((value.substr(0, low) + "…").c_str());
   if (gui::IsItemHovered()) gui::SetTooltip("%s", value.c_str());
 }
 
@@ -139,7 +163,9 @@ auto View::table(float height) -> void {
   bool const browse = model.browsing;
   auto const& indices = browse ? model.visible : model.source_visible;
   if (browse ? model.archive_path.empty() : model.sources.empty()) {
+    gui::PushStyleColor(ImGuiCol_ChildBg, color(palette.panel_bg));
     gui::BeginChild("empty", {0, height}, ImGuiChildFlags_Borders);
+    gui::PopStyleColor();
     auto const hint  = label(browse ? l::drop_archive : l::drop_files);
     auto const width = gui::GetContentRegionAvail().x;
     auto const size  = gui::CalcTextSize(hint, nullptr, false, width);
@@ -150,7 +176,7 @@ auto View::table(float height) -> void {
     return;
   }
   if (!gui::BeginTable(
-        browse ? "entries" : "sources",
+        browse ? (model.batch() ? "packages" : "entries") : "sources",
         5,
         ImGuiTableFlags_SizingStretchSame
           | ImGuiTableFlags_Resizable
@@ -168,7 +194,9 @@ auto View::table(float height) -> void {
   gui::TableSetupColumn(label(browse ? l::path : l::file), ImGuiTableColumnFlags_DefaultSort, browse ? 2.8f : 1.6f);
   gui::TableSetupColumn(label(browse ? l::raw_size : l::directory), 0, 1.35f);
   gui::TableSetupColumn(label(browse ? l::stored : l::size), 0, 1.2f);
-  gui::TableSetupColumn(label(browse ? (model.batch() ? l::format : l::method) : l::source), 0, browse ? 1.f : 1.7f);
+  gui::TableSetupColumn(
+    label(browse ? (model.batch() ? l::format : l::method) : l::source), 0, browse ? (model.batch() ? 1.4f : 1.f) : 1.9f
+  );
   gui::TableHeadersRow();
   if (auto* specs = gui::TableGetSortSpecs(); specs && specs->SpecsCount) {
     auto const& by = specs->Specs[0];
@@ -201,6 +229,9 @@ auto View::table(float height) -> void {
       gui::TableNextColumn();
       auto origin   = gui::GetCursorPos();
       bool selected = browse ? model.checked[i] : model.sources[i].selected;
+      // Selectable adds the baseline inherited from the checkbox column.
+      // Offset only the hit rectangle, keeping the text on that baseline.
+      gui::SetCursorPosY(origin.y - gui::GetStyle().FramePadding.y);
       if (gui::Selectable("##row", selected, ImGuiSelectableFlags_SpanAllColumns, {0, gui::GetFrameHeight()})) {
         if (browse) model.toggle(pos, io.KeyShift);
         else model.choose(pos, io.KeyCtrl, io.KeyShift);
@@ -238,7 +269,7 @@ auto View::table(float height) -> void {
         gui::TableNextColumn();
         size_cell(model.stored(i));
         gui::TableNextColumn();
-        gui::TextUnformatted(label(
+        cell(label(
           model.batch()                                                    ? format_id(model.folder.packages[i].format)
           : model.archive.entries[i].compression == arc::Compression::none ? l::raw
                                                                            : l::zlib
@@ -262,7 +293,10 @@ auto View::table(float height) -> void {
 void View::key_field() {
   bool retry = model.browsing && (!model.pending_archive_path.empty() || !model.archive_path.empty());
   auto width = gui::CalcTextSize(label(l::show_key)).x + gui::GetFrameHeight() + gui::GetStyle().ItemInnerSpacing.x;
-  gui::SetNextItemWidth(-width - gui::GetStyle().ItemSpacing.x);
+  auto const gap   = gui::GetStyle().ItemSpacing.x;
+  auto const retry_width  = gui::CalcTextSize(label(l::retry)).x + 2 * gui::GetStyle().FramePadding.x;
+  bool       inline_retry = retry && gui::GetContentRegionAvail().x >= width + retry_width + 2 * gap + 165 * scale;
+  gui::SetNextItemWidth(-width - gap - (inline_retry ? retry_width + gap : 0.f));
   bool enter = gui::InputTextWithHint(
     "##archive_key",
     label(l::key_hint),
@@ -273,21 +307,18 @@ void View::key_field() {
   gui::SameLine();
   gui::Checkbox(label(l::show_key), &show_key);
   if (retry) {
+    if (inline_retry) gui::SameLine();
     bool pressed = gui::Button(label(l::retry));
     if (pressed || enter) {
       if (model.batch() && model.pending_archive_path.empty()) row_action = l::retry;
       else loaded(model.retry(archive_key.data()));
     }
-    if (!model.pending_archive_path.empty()) {
-      gui::SameLine();
-      gui::AlignTextToFramePadding();
-      cell(label(l::retry_hint));
-    }
+    if (!model.pending_archive_path.empty()) { gui::TextWrapped("%s", label(l::retry_hint)); }
   }
 }
 
 auto View::settings() -> void {
-  advanced = gui::CollapsingHeader(label(l::advanced));
+  advanced = section(label(l::advanced), palette);
   if (!advanced) return;
   auto& options = model.options;
   gui::SetNextItemWidth(226 * scale);
@@ -330,39 +361,41 @@ auto View::draw() -> labels::Id {
   );
   auto const gap          = gui::GetStyle().ItemSpacing.x;
   auto const line         = gui::GetFrameHeightWithSpacing();
-  auto const button_width = 168 * scale;
+  auto const button_width =
+    std::max(168 * scale, gui::CalcTextSize(label(l::close)).x + gui::GetStyle().FramePadding.x * 2);
+  ImVec2 tab{std::floor((gui::GetContentRegionAvail().x - gap) * .5f), 38 * scale};
   gui::BeginDisabled(busy || dialog);
   for (bool inspect: {false, true}) {
     if (inspect) gui::SameLine();
     auto title = label(inspect ? l::browse : l::create);
-    if (model.browsing == inspect ? primary_button(title, {0, 0}, palette) : gui::Button(title)) {
+    if (model.browsing == inspect ? primary_button(title, tab, palette) : gui::Button(title, tab)) {
       model.browsing = inspect;
       reset_status();
       if (inspect && !model.pending_archive_path.empty()) expand_key = true;
     }
   }
-  gui::SameLine();
-  auto const lang_width = 112 * scale;
-  gui::SetCursorPosX(
-    gui::GetCursorPosX()
-    + std::max(0.f, gui::GetContentRegionAvail().x - lang_width - gap - gui::CalcTextSize(label(l::language)).x)
-  );
-  gui::AlignTextToFramePadding();
-  gui::TextUnformatted(label(l::language));
-  gui::SameLine();
-  gui::SetNextItemWidth(lang_width);
-  language = combo("##language", language, [](auto i) { return l::languages[i].data(); });
-  gui::Separator();
   bool const browse = model.browsing;
-  auto const area   = gui::GetContentRegionAvail();
-  auto const height = std::max(line, area.y - line * 1.5f);
-  auto const left   = area.x - button_width - gap;
+  auto const  area           = gui::GetContentRegionAvail();
+  auto const  left           = area.x - button_width - gap;
+  auto const& style          = gui::GetStyle();
+  auto        width_of       = [&](l::Id id) { return gui::CalcTextSize(label(id)).x + 2 * style.FramePadding.x; };
+  auto        primary        = browse ? l::unpack_all : l::start;
+  auto        extra          = browse ? width_of(l::unpack_selected) + gap : 0.f;
+  bool        completed      = (status == l::created || status == l::unpacked) && !output_path.empty();
+  auto        output_width   = completed ? width_of(l::show_folder) + gap : 0.f;
+  auto        primary_width  = std::max(button_width, width_of(primary));
+  auto        lang_width     = 110 * scale;
+  auto        language_space = gui::CalcTextSize(label(l::language)).x + style.ItemInnerSpacing.x + lang_width;
+  auto        room           = area.x - primary_width - gap - extra - output_width;
+  bool        stacked        = !busy && room - language_space - gap < 208 * scale;
+  auto        height         = std::max(line, area.y - line * (stacked ? 2 : 1) - style.ItemSpacing.y - 1);
+  gui::PushStyleColor(ImGuiCol_ChildBg, color(palette.window_bg));
   gui::BeginChild("main", {left, height});
   filter_field();
   if (!busy && !dialog && escape && (browse ? query : source_query)[0]) clear_filter();
   if (browse) {
     if (std::exchange(expand_key, false)) gui::SetNextItemOpen(true);
-    if (gui::CollapsingHeader(label(l::archive_key))) key_field();
+    if (section(label(l::archive_key), palette)) key_field();
     if (!model.pending_archive_path.empty()) cell(model.pending_archive_path);
     else if (!model.archive_path.empty()) {
       auto const& archive = model.archive;
@@ -405,7 +438,6 @@ auto View::draw() -> labels::Id {
     if (button(l::add_folder)) action = l::add_folder;
     if (button(l::rescan, !model.roots.empty())) loaded(model.rescan());
   }
-  gui::Separator();
   for (bool value: {true, false}) {
     if (button(value ? l::select_all : l::clear_selection, !(browse ? model.visible : model.source_visible).empty())) {
       if (browse) model.select(value);
@@ -413,7 +445,6 @@ auto View::draw() -> labels::Id {
     }
   }
   if (!browse) {
-    gui::Separator();
     if (button(l::remove_selected, model.has_selection())) {
       model.remove();
       reset_status();
@@ -435,8 +466,13 @@ auto View::draw() -> labels::Id {
                         ? std::format("{}  {}", label(status), progress.completed_items)
                         : std::format("{}  {} / {}", label(status), progress.completed_items, progress.total_items);
     gui::ProgressBar(
-      status == l::scanning ? 0.f : static_cast<float>(amount),
-      {area.x - button_width - gap, gui::GetFrameHeight()},
+      status == l::scanning ? 0.f : static_cast<float>(amount), {area.x - button_width - gap, gui::GetFrameHeight()}, ""
+    );
+    auto const lower = gui::GetItemRectMin(), upper = gui::GetItemRectMax();
+    auto const extent = gui::CalcTextSize(detail.c_str());
+    gui::GetWindowDrawList()->AddText(
+      {(lower.x + upper.x - extent.x) * .5f, (lower.y + upper.y - extent.y) * .5f},
+      gui::GetColorU32(ImGuiCol_Text),
       detail.c_str()
     );
     gui::SameLine();
@@ -457,7 +493,6 @@ auto View::draw() -> labels::Id {
           bytes += row.input.size;
         }
     }
-    bool completed = (status == l::created || status == l::unpacked) && !output_path.empty();
     auto details   = std::string{label(status)};
     if (status == l::ready)
       details = std::format(
@@ -471,23 +506,24 @@ auto View::draw() -> labels::Id {
       );
     else if (!error_detail.empty()) details = error_detail;
     else if (completed) details += "  " + output_path;
-    auto  width_of      = [&](l::Id id) { return gui::CalcTextSize(label(id)).x + 2 * gui::GetStyle().FramePadding.x; };
-    auto  primary       = browse ? l::unpack_all : l::start;
-    auto  extra         = browse ? width_of(l::unpack_selected) + gap : 0.f;
-    auto  output_width  = completed ? width_of(l::show_folder) + gap : 0.f;
-    float primary_width = std::max(118.f * scale, width_of(primary));
-    gui::BeginChild(
-      "status",
-      {std::max(1.f, area.x - primary_width - gap - extra - output_width), gui::GetFrameHeight()},
-      0,
-      ImGuiWindowFlags_NoScrollbar
-    );
+    auto status_width = stacked ? area.x - output_width : room - language_space - gap;
+    gui::BeginChild("status", {status_width, gui::GetFrameHeight()}, 0, ImGuiWindowFlags_NoScrollbar);
     gui::AlignTextToFramePadding();
     cell(details);
     gui::EndChild();
-    gui::SameLine();
     gui::BeginDisabled(dialog);
-    if (completed) {
+    if (stacked && completed) {
+      gui::SameLine();
+      if (gui::Button(label(l::show_folder))) action = l::show_folder;
+    }
+    if (!stacked) gui::SameLine();
+    gui::AlignTextToFramePadding();
+    gui::TextUnformatted(label(l::language));
+    gui::SameLine(0, style.ItemInnerSpacing.x);
+    gui::SetNextItemWidth(lang_width);
+    language = combo("##language", language, [](auto i) { return l::languages[i].data(); });
+    gui::SameLine(style.WindowPadding.x + room + gap + (stacked ? output_width : 0.f));
+    if (!stacked && completed) {
       if (gui::Button(label(l::show_folder))) action = l::show_folder;
       gui::SameLine();
     }
@@ -503,6 +539,7 @@ auto View::draw() -> labels::Id {
     gui::EndDisabled();
     gui::EndDisabled();
   }
+  gui::PopStyleColor();
   gui::End();
   return action;
 }

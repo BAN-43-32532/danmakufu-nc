@@ -563,6 +563,11 @@ auto main(int argc, char** argv) -> int {
   verify.template operator()<VulkanBackend>(2);
   theme_options(arguments_view[0]);
   bool                 warp_capture = arguments_view.size() == 2 && arguments_view[1] == "--capture-warp";
+  if (warp_capture) {
+    std::error_code ec;
+    std::filesystem::create_directories("build/ux", ec);
+    check(!ec);
+  }
   bool                 capture = arguments_view.size() == 2 && arguments_view[1] == "--capture";
   presentation::Output output;
   auto                 renderer = std::make_unique<graphics::Renderer<graphics::D3d11Backend>>();
