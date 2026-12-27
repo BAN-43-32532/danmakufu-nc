@@ -2569,7 +2569,7 @@ auto save_png(std::string const& path, image::Image const& pixels) -> bool {
   if (!width || !height || pixels.rgba.size() / height != stride || pixels.rgba.size() % height) return false;
   std::vector<std::uint8_t> scan(pixels.rgba.size() + height);
   for (std::size_t i{}; i < height; ++i)
-    std::copy_n(pixels.rgba.data() + i * stride, stride, scan.data() + i * (stride + 1) + 1);
+    std::ranges::copy_n(pixels.rgba.data() + i * stride, stride, scan.data() + i * (stride + 1) + 1);
   std::unique_ptr<libdeflate_compressor, decltype(&libdeflate_free_compressor)> codec{
     libdeflate_alloc_compressor(6), libdeflate_free_compressor
   };

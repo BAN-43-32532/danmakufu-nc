@@ -698,6 +698,7 @@ class CurveHistory {
  public:
   auto size() const noexcept -> std::size_t { return count_; }
 
+  auto operator[](std::size_t i) noexcept -> Point& { return points_[(head_ + i) % points_.size()]; }
   auto operator[](std::size_t i) const noexcept -> Point const& { return points_[(head_ + i) % points_.size()]; }
 
   void trim(int length) noexcept { count_ = std::min(count_, static_cast<std::size_t>(std::max(0, length))); }

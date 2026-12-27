@@ -906,6 +906,7 @@ class Parser {
 
   std::unordered_map<char const*, Cursor> closing_braces;
   CompiledScript*                         engine;
+  std::string const                       result_key{engine->dialect_.semantics.typed_int64 ? "\x01" : "result"};
   bool                                    error;
   std::wstring                            error_message;
   int                                     error_line{};
@@ -1012,6 +1013,8 @@ Parser::Parser(CompiledScript* e, Scanner* s, int funcc, NativeFunction const* f
 
   if (!advance()) return;
 
+  // Native symbols have their own lookup scope, but no VM activation record.
+  frame.emplace_back(CompiledScript::bk_normal);
   scan_current_scope(0, nullptr, false);
   if (error) return;
   parse_statements(engine->main_block);
@@ -1098,7 +1101,7 @@ auto Parser::resolve(CompiledScript::block* target, int arguments) const -> Comp
 
 Parser::symbol* Parser::search_result() {
   for (int i = static_cast<int>(frame.size()) - 1; i >= 0; --i) {
-    if (frame[i].find("result") != frame[i].end()) return &(frame[i]["result"]);
+    if (auto it = frame[i].find(result_key); it != frame[i].end()) return &it->second;
     if (frame[i].kind == CompiledScript::bk_sub || frame[i].kind == CompiledScript::bk_microthread) return nullptr;
   }
   return nullptr;
@@ -1190,7 +1193,7 @@ void Parser::scan_current_scope(int level, std::vector<std::string> const* args,
     s.sub      = nullptr;
     s.variable = var;
     ++var;
-    (*current_frame)["result"] = s;
+    (*current_frame)[result_key] = s;
   }
 
   if (args != nullptr) {
@@ -1200,7 +1203,8 @@ void Parser::scan_current_scope(int level, std::vector<std::string> const* args,
       s.sub      = nullptr;
       s.variable = var;
       ++var;
-      (*current_frame)[(*args)[i]] = s;
+      if (!current_frame->try_emplace((*args)[i], s).second)
+        return fail(L"Duplicate parameter: " + to_wide((*args)[i]), lex2.line);
     }
   }
 
@@ -1230,19 +1234,23 @@ void Parser::scan_current_scope(int level, std::vector<std::string> const* args,
         auto const pos = lex2.current;
         auto sig = signature(lex2);
         if (error) return;
+        if (frame.front().contains(sig.name))
+          return fail(L"Cannot overload builtin: " + to_wide(sig.name), lex2.line);
         auto kind = token == tk_function ? CompiledScript::bk_function
                   : token == tk_task ? CompiledScript::bk_microthread : CompiledScript::bk_sub;
         auto* target = engine->new_block(level + 1, kind);
         target->name = sig.name;
         if (audit && !level) audit->declarations.insert(sig.name);
         target->arguments = static_cast<int>(sig.args.size());
-        auto& slot = (*current_frame)[sig.name];
-        if (slot.sub) {
+        auto [it, added] = current_frame->try_emplace(sig.name, symbol{.level = level, .sub = target, .variable = -1});
+        if (!added) {
+          auto& slot = it->second;
+          if (slot.variable >= 0) return fail(L"Duplicate symbol: " + to_wide(sig.name), lex2.line);
           if (!engine->dialect_.semantics.varargs_and_overload || resolve(slot.sub, target->arguments))
             return fail(L"Duplicate routine signature", lex2.line);
           overloads.emplace(target, slot.sub);
+          slot.sub = target;
         }
-        slot = {level, target, -1};
         routines[pos] = target;
         parameters[target] = std::move(sig.types);
         returns[target] = std::move(sig.result);
@@ -1305,7 +1313,9 @@ void Parser::scan_current_scope(int level, std::vector<std::string> const* args,
       lex2.advance();
       if (failed(lex2)) return;
       if (cur == 0) {
-        if ((*current_frame).find(lex2.word) != (*current_frame).end()) {
+        if (frame.front().contains(lex2.word))
+          return fail(L"Cannot overload builtin: " + to_wide(lex2.word), lex2.line);
+        if (current_frame->contains(lex2.word)) {
           std::wstring diagnostic;
           diagnostic += L"Functions and variables of the same name are declared in the same scope.\r\n";
           diagnostic += L"(同じスコープで同名のルーチンが複数宣言されています)";
@@ -1378,7 +1388,10 @@ void Parser::scan_current_scope(int level, std::vector<std::string> const* args,
 void Parser::write_operation(CompiledScript::block* block, char const* name, int clauses) {
   symbol* s = nullptr;
   if (engine->dialect_.semantics.typed_int64) s = search(std::string("$") + name);
-  if (!s) s = search(name);
+  if (!s) {
+    auto const it = frame.front().find(name);
+    if (it != frame.front().end()) s = &it->second;
+  }
   if (!s || !s->sub) return fail(to_wide(name) + L" is not defined as an operator.", lex->line);
   if (s->sub->arguments != clauses) {
     std::wstring diagnostic;
@@ -1927,7 +1940,7 @@ void Parser::parse_for(CompiledScript::block* parent) {
   auto const step_end = block->codes.size();
   parse_inline_block(block, CompiledScript::bk_loop);
   if (error) return;
-  std::rotate(block->codes.begin() + start, block->codes.begin() + step_end, block->codes.end());
+  std::ranges::rotate(block->codes.begin() + start, block->codes.begin() + step_end, block->codes.end());
   block->codes.emplace_back(lex->line, CompiledScript::pc_loop_back, ip);
   frame.pop_back();
   parent->codes.emplace_back(lex->line, CompiledScript::pc_call, block, 0);
@@ -2496,7 +2509,7 @@ void Parser::parse_block(CompiledScript::block* block, std::vector<std::string> 
   }
   if (error) return;
 
-  if (adding_result && returns.contains(block)) frame.back().at("result").declaration = returns.at(block);
+  if (adding_result && returns.contains(block)) frame.back().at(result_key).declaration = returns.at(block);
   if (args != nullptr) {
     for (unsigned i = 0; i < args->size(); ++i) {
       symbol* s = search((*args)[i]);

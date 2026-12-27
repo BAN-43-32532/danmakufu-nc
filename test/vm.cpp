@@ -842,6 +842,138 @@ void nested_events(TypeRegistry& types, Jit mode) {
   }
 }
 
+auto conditional_includes(TypeRegistry& types) -> void {
+  constexpr std::string_view root  = "#define ROOT 1\r\n"
+                                     "#ifdef _DNH_PH3SX_\r\n"
+                                     "\r\n"
+                                     "  #ifndef OMIT\r\n"
+                                     "  #include \"./child\"\r\n"
+                                     "  #else\r\n"
+                                     "    #define LEAK\r\n"
+                                     "    #ifndef MISSING\r\n"
+                                     "    #include \"missing\"\r\n"
+                                     "    #endif\r\n"
+                                     "  #endif\r\n"
+                                     "#else\r\n"
+                                     "  #include \"missing\"\r\n"
+                                     "#endif\r\n"
+                                     "#ifdef CHILD\r\n"
+                                     "Capture(value);\r\n"
+                                     "#endif\r\n"
+                                     "#ifdef LEAK\r\n"
+                                     "#include \"missing\"\r\n"
+                                     "#endif";
+  std::string_view           child = "#ifndef ROOT\n"
+                                     "#include \"missing\"\n"
+                                     "#else\n"
+                                     "#define CHILD\n"
+                                     "#ifdef _DNH_PH3SX_ZLABEL_\n"
+                                     "#ifdef _DNH_ZLABEL_\n"
+                                     "let value = 42;\n"
+                                     "#endif\n"
+                                     "#else\n"
+                                     "#ifndef _DNH_ZLABEL_\n"
+                                     "let value = 17;\n"
+                                     "#endif\n"
+                                     "#endif\n"
+                                     "#endif";
+  LineMap                    lines{};
+  int                        reads{};
+  auto read = [&](std::wstring const& path, std::optional<unsigned>) -> std::expected<IncludeInput, ReadError> {
+    ++reads;
+    if (path != L"/child") return std::unexpected(ReadError::missing);
+    return IncludeInput{.normalized = IncludeExpander::normalize(child), .digest = 1, .size = unsigned(child.size())};
+  };
+  auto identity = [](std::wstring path) { return path; };
+  auto expand   = [&](std::string_view source, DialectProfile profile) {
+    reads = 0;
+    return IncludeExpander::expand({read, identity, identity, L"/"}, L"/main", source, lines, {}, profile);
+  };
+  for (auto profile: {DialectProfile::ph3sx_default(), DialectProfile::zlabel_default()}) {
+    auto const expanded = expand(root, profile);
+    check(expanded && reads == 1 && expanded->root_lines == 20 && expanded->dependencies.inputs.size() == 1);
+    auto const& source   = expanded->source;
+    auto const  label    = profile.active == Dialect::zlabel;
+    auto const  selected = label ? 11 : 15;
+    check(error_source(source, 3).empty());
+    check(error_source(source, selected) == (label ? L"let value = 42;" : L"let value = 17;"));
+    check(error_source(source, label ? 15 : 11).find_first_not_of(L' ') == std::wstring::npos);
+    check(error_source(source, 29) == L"Capture(value);");
+    auto const included = lines.lookup(selected);
+    check(
+      included.path_ == L"/child" && included.line_start_original_ + selected - included.line_start_ == selected - 4
+    );
+    auto const tail = lines.lookup(29);
+    check(tail.path_ == L"/main" && tail.line_start_original_ + 29 - tail.line_start_ == 16);
+    CompiledScript code{};
+    check(code.compile(types, source, functions, {}, profile));
+    ScriptValue    result{};
+    VirtualMachine vm{&code};
+    vm.data = &result;
+    vm.run();
+    check(!vm.get_error() && result.as_int() == (label ? 42 : 17));
+
+    auto const clean =
+      expand("/*\n#ifdef BAD\n*/\nlet s = \"#else\";\n#ifdef CHILD\n#include \"missing\"\n#endif", profile);
+    check(clean && reads == 0);
+    auto const skipped = expand("#ifdef NEVER /* disabled */\n\"invalid\n#include invalid\n#endif", profile);
+    check(skipped && reads == 0);
+    for (auto bad: {"#else", "#endif", "#ifdef", "#ifndef X\n#else\n#else\n#endif", "#ifdef X\n"}) {
+      auto const failure = expand(bad, profile);
+      check(!failure && failure.error().line > 0);
+    }
+  }
+  auto const classic = expand("#ifdef _DNH_PH3SX_\n#include \"missing\"\n#endif", {});
+  check(!classic && reads == 1 && classic.error().line == 2);
+  child          = "#ifndef UNDEFINED\nlet x = 1;";
+  auto const bad = expand("\n#include \"./child\"\n", DialectProfile::ph3sx_default());
+  check(!bad && bad.error().line == 2 && lines.path_at(2) == L"/child");
+}
+
+auto frontend_scopes(TypeRegistry& types) -> void {
+  for (auto profile:
+       {DialectProfile::ph3_woo_default(),
+        DialectProfile::dnh_012m_default(),
+        DialectProfile::ph3sx_default(),
+        DialectProfile::zlabel_default()}) {
+    auto run = [&](std::string_view source, int expected) {
+      CompiledScript code{};
+      check(code.compile(types, source, functions, {}, profile));
+      ScriptValue    result{};
+      VirtualMachine vm{&code};
+      vm.data = &result;
+      vm.run();
+      check(!vm.get_error() && result.as_int() == expected);
+    };
+    run(
+      "let length = 17; let Arity = 25; let add = 0; function Total(){return length + Arity + add;} Capture(Total());",
+      42
+    );
+    if (profile.semantics.typed_int64) {
+      run(
+        R"(
+        function<int> Local() { let result = 10; return result + 1.5; }
+        function<int> Param(int result) { return result + 3; }
+        function Nested() { if (true) { int result = 20; return result + 1; } return 0; }
+        Capture(Local() + Param(7) + Nested());
+      )",
+        42
+      );
+    } else run("function Legacy(x){result = x + 1;} Capture(Legacy(41));", 42);
+    for (auto source:
+         {"function length(a,b){return a;}",
+          "function Arity(){return 1;}",
+          "let clash = 1; function clash(){return 2;}",
+          "function clash(){return 2;} let clash = 1;",
+          "function Outer(){let clash = 1; task clash(){} return clash;}"}) {
+      CompiledScript code{};
+      check(!code.compile(types, std::string_view{source}, functions, {}, profile));
+      auto const& diagnostic = code.error_message();
+      check(diagnostic.contains(L"Duplicate") || diagnostic.contains(L"same name") || diagnostic.contains(L"overload"));
+    }
+  }
+}
+
 void utf16_include_owner() {
   auto const woo = DialectProfile::ph3_woo_default();
   auto strict = woo;
@@ -1212,6 +1344,8 @@ int main(int argc, char** argv) {
   auto const expected_tasks = task_order(types);
   conversions(types);
   lexical(types);
+  conditional_includes(types);
+  frontend_scopes(types);
   errors(types);
   nested_events(types, Jit::off);
   nested_events(types, Jit::sync);

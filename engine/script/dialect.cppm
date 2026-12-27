@@ -125,7 +125,11 @@ struct DialectProfile {
   }
 
   [[nodiscard]] auto fingerprint(std::uint64_t seed = 14695981039346656037ULL) const noexcept -> std::uint64_t {
-    std::array<std::uint64_t, 4> fields{std::to_underlying(active), enabled, syntax.bits(), semantics.bits()};
+    // Invalidate manifests and IR built before conditional expansion and native scope isolation.
+    constexpr std::uint64_t frontend_revision{1};
+    std::array<std::uint64_t, 5> fields{
+      std::to_underlying(active), enabled, syntax.bits(), semantics.bits(), frontend_revision
+    };
     return ::engine::script::fingerprint(std::as_bytes(std::span(fields)), seed);
   }
 };
