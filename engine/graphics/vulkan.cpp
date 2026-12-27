@@ -1100,7 +1100,7 @@ struct VulkanBackend::Impl: Device {
       } else return false;
     } else if (key.kind == stream_kind::sprites) {
       if (name == "COLOR" && index <= 1) {
-        a.format = rgba;
+        a.format = VK_FORMAT_B8G8R8A8_UNORM;
         a.offset = index ? 56 : 48;
       } else if (name == "TEXCOORD" && index <= 3) {
         static constexpr auto formats = std::to_array<VkFormat>({xy, xyz, xyzw, VK_FORMAT_R8_UINT});
@@ -1109,7 +1109,7 @@ struct VulkanBackend::Impl: Device {
         a.offset = offsets[index];
       } else return false;
     } else if (name == "COLOR" && !index) {
-      a.format = rgba;
+      a.format = VK_FORMAT_B8G8R8A8_UNORM;
       a.offset = key.kind == stream_kind::mesh ? 32 : 20;
     } else if (name == "TEXCOORD" && !index) {
       a.format = xy;
@@ -1556,7 +1556,7 @@ struct VulkanBackend::Impl: Device {
       };
       if (draw.fog_enable && pass.fog.enabled) {
         values.fog     = pass.fog.color;
-        values.options = {pass.fog.start, 1 / (pass.fog.end - pass.fog.start), 0, 0};
+        values.options = pass.fog.options();
       }
       bind(mesh_key(draw, samples).for_target(target.format), draw.texture, values);
       Size const zero{};
@@ -1602,9 +1602,9 @@ struct VulkanBackend::Impl: Device {
         texture_alpha(draw.blend, draw.legacy_blend),
         draw.blend == blend_mode::premultiplied_alpha ? 1u : 0u
       };
-      if (draw.projected && draw.fog.enabled && draw.fog.end != draw.fog.start) {
+      if (draw.projected && draw.fog.enabled) {
         values.fog     = draw.fog.color;
-        values.options = {draw.fog.start, 1 / (draw.fog.end - draw.fog.start), 0, 1};
+        values.options = draw.fog.options();
       }
       if (draw.alpha_threshold >= 0) {
         values.options[2]  = draw.alpha_threshold;

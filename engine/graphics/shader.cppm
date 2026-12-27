@@ -47,6 +47,7 @@ struct Constant {
   std::uint32_t offset{}, size{}, rows{}, columns{}, elements{};
   bool          row_major{};
   scalar_type   type{};
+  std::string   semantic{};
 
   // A script passes floats even when the shader declares integral components.
   auto set_float(std::size_t relative, std::span<std::byte> bytes, float value) const -> void {

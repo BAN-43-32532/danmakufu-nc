@@ -469,7 +469,7 @@ auto batched_draws(auto& r, PixelComparison& comparison_log) -> void {
     draw.camera.projection = mul(draw.camera.view, ortho_off_center_lh(0, 40, 32, 0, 0, 1));
     if (i % 2)
       draw.fog = {
-        true, 0, 0.5f, {0, 1, 0, 1}
+        true, 0, i % 4 == 1 ? 0.f : 0.5f, {0, 1, 0, 1}
       };
     draw.depth_test = i % 3 == 0;
   }
@@ -567,6 +567,10 @@ auto geometry(auto& r, PixelComparison& comparison_log) -> void {
   };
   auto const fog = render(r, comparison_log, pass).at(16, 16);
   check(std::abs(fog[0] - 128) <= 1 && fog[1] == 0 && std::abs(fog[2] - 128) <= 1);
+  for (auto start: {0.f, 1.f}) {
+    pass.fog = {true, start, 0, {0, 0, 1, 1}};
+    check(render(r, comparison_log, pass).at(16, 16) == rgba8{0, 0, 255, 255});
+  }
   draw.fog_enable = false;
   std::array<rgba8, 64> checker{};
   for (unsigned i = 0; i < 64; ++i) checker[i] = ((i / 8 + i) % 2) ? rgba8{255, 255, 255, 255} : rgba8{0, 0, 0, 255};
@@ -591,11 +595,11 @@ auto geometry(auto& r, PixelComparison& comparison_log) -> void {
   pass.target  = *single;
   draw.texture = {};
   check(render(r, comparison_log, pass).at(16, 16) == rgba8{255, 0, 0, 255});
-  check(r.telemetry().mesh_uploads == before.mesh_uploads + 1 && r.telemetry().mesh_draws == before.mesh_draws + 7);
+  check(r.telemetry().mesh_uploads == before.mesh_uploads + 1 && r.telemetry().mesh_draws == before.mesh_draws + 9);
   check(r.destroy_mesh(*mesh) && !r.destroy_mesh(*mesh) && !r.submit({{pass}}));
   check(r.destroy_texture(*texture) && r.destroy_render_target(*target) && r.destroy_render_target(*single));
   std::print(
-    "mesh uploads=1 draws=7 depth=near fog={:d},{:d},{:d} mip={:d} base={:d} MSAA4x partial={:d} "
+    "mesh uploads=1 draws=9 depth=near fog={:d},{:d},{:d} mip={:d} base={:d} MSAA4x partial={:d} "
     "resolve=readback+sample\n",
     fog[0],
     fog[1],
@@ -1786,7 +1790,7 @@ auto regression_checks(auto& r, PixelComparison& comparison_log) -> void {
     check(!s && s.error() == error::invalid_argument);
 
     auto bad_fog = rectangle(0, 0, 4, 4, 0xffffffff);
-    bad_fog.fog  = {true, 5.f, 5.f, {}};
+    bad_fog.fog  = {true, std::numeric_limits<float>::quiet_NaN(), 5.f, {}};
     s            = r.submit({{{*rt, {}, {bad_fog}}}});
     check(!s && s.error() == error::invalid_argument);
     bad_fog.fog = {true, 0.f, std::numeric_limits<float>::infinity(), {}};

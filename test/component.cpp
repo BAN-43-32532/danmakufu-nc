@@ -2043,6 +2043,208 @@ void run() {
 }  // namespace coordination
 }  // namespace
 
+auto render_semantics() -> void {
+  namespace dx = engine::dx;
+  namespace m = engine::math;
+  namespace gfx = engine::graphics;
+  namespace fx = engine::shader;
+  engine::runtime::GraphicsHost host{{}};
+  host.request.name = "d3d11";
+  host.device.prefer_warp = true;
+  host.device.prewarm = false;
+  check(host.open(nullptr, {640, 480}, {640, 480}));
+  engine::session::Camera3D camera;
+  engine::session::Camera2D plane;
+  engine::runtime::TextureCatalog textures;
+  dx::Device device;
+  device.client.dialect = engine::script::DialectProfile::zlabel_default();
+  device.services = {.textures = &textures, .graphics = &host, .camera = &camera, .camera2d = &plane};
+  dx::DxScript api{device};
+  api.set_max_object(16);
+  api.Func_SetCameraRadius(0);
+  check(camera.view().m[3][3] == 1);
+  api.SetCameraMode(api.CAMERA_LOOKAT);
+  api.SetCameraPosEye(1, 2, 3);
+  api.SetCameraPosLookAt(5, 2, 3);
+  check(camera.position() == m::Vec3{1, 2, 3});
+  check(camera.view() == m::look_at_lh({1, 2, 3}, {5, 2, 3}, {0, 1, 0}));
+  host.reset_state(camera.view());
+  host.set_viewport({32, 16, 384, 448});
+  camera.set_projection(384, 448, 10, 2000);
+  api.Func_SetCameraPerspectiveClip(16, 8192);
+  auto const projection{camera.mat_projection_};
+  check(host.projection == projection && camera.clip_near_ == 16 && camera.clip_far_ == 8192);
+  check(std::abs(projection.m[1][1] / projection.m[0][0] - 384.f / 448) < 1e-6f);
+  auto target = [&](std::string const& name) {
+    dx::Image image{std::make_unique<dx::Texture>()};
+    image->data = textures.target(name, {640, 480}, true).entry;
+    return image;
+  };
+  auto outer{target("outer")}, inner{target("inner")};
+  host.cull = 3;
+  host.depth = host.write_depth = true;
+  host.set_fog(true, 0xff1248c0, {8, 100});
+  auto preserved = [&] {
+    auto const& vp{host.viewport};
+    check(vp.X == 32 && vp.Y == 16 && vp.Width == 384 && vp.Height == 448);
+    check(host.view == camera.view() && host.projection == projection && camera.mat_projection_ == projection);
+    check(host.cull == 3 && host.depth && host.write_depth && host.fog.enabled && host.blend == 1);
+  };
+  device.set_render_target(outer);
+  check(host.target == outer->data->asset());
+  preserved();
+  device.with_render_target(inner, [&] {
+    preserved();
+    host.reset_state(m::identity());
+    camera.set_projection(640, 480, 1, 2);
+  });
+  check(device.target == outer && host.target == outer->data->asset());
+  preserved();
+  device.set_render_target({});
+  preserved();
+
+  auto const flat{api.ObjParticleList_Create(api.OBJ_PARTICLE_LIST_2D)};
+  auto const space{api.ObjParticleList_Create(api.OBJ_PARTICLE_LIST_3D)};
+  auto* sprite{api.get_object_pointer(flat)->prim_part()};
+  auto* billboard{api.get_object_pointer(space)->prim_part()};
+  check(sprite->kind == dx::Class::plane && static_cast<dx::Plane*>(sprite)->actor_sprite());
+  check(billboard->kind == dx::Class::billboard);
+  for (auto* object: {sprite, billboard}) {
+    check(object->get_vertex_count() == 4 && object->topology == engine::session::Primitive::triangle_strip);
+    object->image = outer;
+  }
+  api.Func_ObjSprite2D_SetSourceRect({flat, 0, 0, 16, 32});
+  api.Func_ObjSprite2D_SetDestCenter(flat);
+  check(sprite->get_vertex_position(0).x == -8);
+  api.Func_ObjSprite2D_SetDestRect({flat, 0, 0, 16, 32});
+  api.Func_ObjRender_SetPosition(flat, 99, 88, 0);
+  api.ObjParticleList_SetPosition(flat, 64, 48, 0);
+  api.ObjParticleList_AddInstance(flat);
+  sprite->render_target = inner;
+  for (auto mode: {api.CULL_CW, api.CULL_CCW}) {
+    api.Func_ObjRender_SetCullingMode(flat, mode);
+    sprite->render_frame();
+    preserved();
+    check(!device.target && !host.target);
+    auto const& draw{host.frame.passes.back().draws.back()};
+    check(draw.cull == (mode == api.CULL_CW ? gfx::cull_mode::front : gfx::cull_mode::back));
+    check(draw.scratch.front().x == 32 && draw.scratch.front().y == 32);
+  }
+  api.Func_ObjSprite3D_SetSourceDestRect({space, 0, 0, 16, 32});
+  auto& quad{static_cast<dx::Billboard&>(*billboard)};
+  check(quad.buffer.vertices()[3].texcoord == m::Vec2{15.f / 640, 31.f / 480});
+  check(quad.get_vertex_position(3) - quad.get_vertex_position(0) == m::Vec3{16, 32, 0});
+  api.Func_ObjSprite3D_SetBillboard(space, true);
+  api.Func_ObjRender_SetPosition(space, 90, 80, 70);
+  api.ObjParticleList_SetPosition(space, 12, 34, 56);
+  api.ObjParticleList_SetAngle(space, 30, 60, 90);
+  api.ObjParticleList_AddInstance(space);
+  api.Func_SetFogParam(0, 0, 18, 72, 192);
+  auto& objects{api.object_table()};
+  host.set_fog(objects.is_fog_enable(), objects.get_fog_color(), {objects.get_fog_start(), objects.get_fog_end()});
+  billboard->render_frame();
+  auto const& fixed{host.frame.passes.back().draws.back()};
+  check(fixed.fog.enabled && fixed.fog.start == 0 && fixed.fog.end == 0);
+  check(std::ranges::all_of(fixed.fog.options(), [](float v) { return std::isfinite(v); }));
+  auto rotation{m::transpose(host.view)};
+  rotation.m[0][3] = rotation.m[1][3] = rotation.m[2][3] = 0;
+  auto const& pose{billboard->particles->instances.front().pose};
+  check(fixed.camera.view == m::mul(pose.local(&rotation), host.view));
+  auto program{fx::compile(R"fx(
+    uniform row_major float4x4 objectMatrix : world : register(c0);
+    float4x4 cameraMatrix : VIEW, clipMatrix : PROJECTION;
+    float4x4 vp : VIEWPROJECTION, combined : WORLDVIEWPROJ;
+    bool enabled : FOGENABLE;
+    float3 mist : FOGCOLOR;
+    float2 limits : FOGDIST;
+    float4 tint : ICOLOR;
+    struct Input {
+      float3 position:POSITION; float4 color:COLOR0; float4 instanceColor:COLOR1;
+      float4 offset:TEXCOORD1; float4 angles:TEXCOORD2; float4 extra:TEXCOORD3;
+    };
+    struct Output { float4 position:POSITION; float4 color:COLOR0; };
+    Output vs(Input v) {
+      Output o;
+      o.position=mul(float4(v.position,1),combined);
+      o.color=v.color*tint*v.instanceColor + v.offset + v.angles + v.extra;
+      return o;
+    }
+    float4 ps(Output v):COLOR0 {return v.color;}
+    technique draw {pass p {VertexShader=compile vs_3_0 vs(); PixelShader=compile ps_3_0 ps();}}
+  )fx")};
+  if (!program) std::println("{}", program.error());
+  check(program.has_value());
+  auto cached{fx::detail::decode_program(fx::detail::encode_program(*program))};
+  check(cached && *cached == *program);
+  dx::Effect effect{std::make_unique<dx::Shader>()};
+  effect->device = &device;
+  effect->effect = std::make_unique<engine::preload::GpuEffect>();
+  effect->effect->program = std::move(*cached);
+  auto const& fields{effect->effect->program.techniques.front().passes.front().constants};
+  auto field = [&](std::string_view name, std::string_view key = {}) -> fx::Constant const& {
+    auto const it{std::ranges::find(fields, name, &fx::Constant::name)};
+    check(it != fields.end() && it->semantic == key);
+    return *it;
+  };
+  auto value = [&](fx::Constant const& c, unsigned index = 0) {
+    auto const& bytes{host.frame.passes.back().draws.back().shader.cbuffer_bytes};
+    auto const offset{c.offset + 4 * index};
+    check(offset + 4 <= bytes.size());
+    std::array<std::byte, 4> word{};
+    std::ranges::copy_n(bytes.begin() + offset, 4, word.begin());
+    return std::bit_cast<float>(word);
+  };
+  auto matrix = [&](fx::Constant const& c, m::Mat4 const& expected) {
+    for (unsigned i{}; i < 4; ++i)
+      for (unsigned j{}; j < 4; ++j)
+        check(value(c, c.row_major ? 4 * i + j : 4 * j + i) == expected.m[i][j]);
+  };
+  host.set_fog(true, 0xff1248c0, {8, 100});
+  billboard->shader = effect;
+  billboard->vertex_shader = true;
+  billboard->set_rgb_components(196, 49, 23);
+  billboard->render_frame();
+  check(!host.failed);
+  matrix(field("objectMatrix", "WORLD"), rotation);
+  matrix(field("cameraMatrix", "VIEW"), host.view);
+  matrix(field("clipMatrix", "PROJECTION"), projection);
+  matrix(field("vp", "VIEWPROJECTION"), m::mul(host.view, projection));
+  matrix(field("combined", "WORLDVIEWPROJ"), m::mul(rotation, m::mul(host.view, projection)));
+  check(std::bit_cast<unsigned>(value(field("enabled", "FOGENABLE"))) == 1);
+  check(value(field("mist", "FOGCOLOR"), 2) == host.fog.color.b);
+  check(value(field("limits", "FOGDIST")) == 8 && value(field("limits", "FOGDIST"), 1) == 100);
+  check(value(field("tint", "ICOLOR")) == 196.f / 255);
+  auto const& angles{field("i_yz_scale_xy_ang")};
+  check(std::abs(value(angles, 2) + m::to_radians(30)) < 1e-6);
+  check(std::abs(value(angles, 3) + m::to_radians(60)) < 1e-6);
+  check(std::abs(value(field("i_z_ang_extra")) + m::to_radians(90)) < 1e-6);
+  api.Func_ObjSprite3D_SetBillboard(space, false);
+  billboard->render_frame();
+  matrix(field("objectMatrix", "WORLD"), m::identity());
+  plane.reset({640, 480});
+  plane.b_enable_ = true;
+  plane.ratio_x_ = 2;
+  sprite->shader = effect;
+  sprite->vertex_shader = true;
+  sprite->render_frame();
+  auto const ortho{m::ortho_off_center_lh(32, 416, 464, 16, 0, 1)};
+  matrix(field("objectMatrix", "WORLD"), m::identity());
+  matrix(field("vp", "VIEWPROJECTION"), ortho);
+  matrix(field("combined", "WORLDVIEWPROJ"), m::mul(plane.matrix(), ortho));
+  auto const id{api.Func_ObjPrimitive_Create(api.OBJ_SPRITE_2D)};
+  auto* object{api.get_object_pointer(id)};
+  api.Func_ObjSprite2D_SetDestRect({id, 0, 0, 32, 32});
+  api.Func_ObjRender_SetPosition(id, 40, 30, 0);
+  object->vertex_shader = true;
+  object->shader = effect;
+  object->render_frame();
+  matrix(field("objectMatrix", "WORLD"), m::mul(m::translation(40, 30, 0), plane.matrix()));
+  matrix(field("combined", "WORLDVIEWPROJ"), m::mul(plane.matrix(), ortho));
+  auto const& raw{host.frame.passes.back().draws.back().scratch.front()};
+  check(raw.x == 0 && raw.y == 0);
+  check(host.finish(false));
+}
+
 void concrete_objects() {
   namespace model = engine::dx;
   {
@@ -2082,7 +2284,7 @@ void concrete_objects() {
   auto&           pool = client.object_table();
   pool.set_max_object(32);
   auto const entries = model::dx_functions();
-  check(entries.size() == 299);
+  check(entries.size() == 302);
   check(std::ranges::count_if(entries, [](auto const& entry) {
     return entry.dialects == std::to_underlying(engine::script::Dialect::core);
   }) == 222);
@@ -2396,6 +2598,7 @@ int main() {
         && parsed->current_file == "folder  main.dnh");
   check(!engine::diag::parse_progress_line("precompile progress done=x total=3 scripts=0 shaders=0 fragments=0 failures=0 file="));
   concrete_scene();
+  render_semantics();
   concrete_objects();
   native::run();
   native::review();

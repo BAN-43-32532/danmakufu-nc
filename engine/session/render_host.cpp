@@ -66,7 +66,7 @@ auto skin_source() noexcept -> std::string_view {
          "\t\t\to.diffuse.w = materialAmbient.w * materialDiffuse.w;\r\n"
          "\t\t\r\n"
          "\t\t\to.tex0 = i.tex0;\r\n"
-         "\t\t\to.fog = 1.0f - (o.pos.z - fogNear) / (fogFar - fogNear);\r\n"
+         "\t\t\to.fog = fogFar <= fogNear ? (o.pos.z < fogFar ? 1.0f : 0.0f) : 1.0f - (o.pos.z - fogNear) / (fogFar - fogNear);\r\n"
          "\t\t\r\n"
          "\t\t\treturn o;\r\n"
          "\t\t}\r\n"
@@ -207,7 +207,31 @@ auto ShaderHost::texture_at(std::string_view name) const -> TextureRef {
   return slot && slot->index < textures_.size() ? textures_[slot->index] : nullptr;
 }
 
-auto ShaderHost::bind(GraphicsHost& host, std::shared_ptr<preload::GpuEffect> const& effect, int pass) const -> bool {
+auto VertexContext::constants(GraphicsHost const& host) const -> shader::VertexConstants {
+  auto const& vp{host.viewport};
+  auto const left{static_cast<float>(vp.X)}, top{static_cast<float>(vp.Y)};
+  auto const ortho{math::ortho_off_center_lh(
+    left, left + static_cast<float>(std::max(1, vp.Width)), top + static_cast<float>(std::max(1, vp.Height)), top, 0, 1
+  )};
+  auto const transform{world ? *world : math::identity()};
+  auto const view_projection{spatial ? math::mul(host.view, host.projection) : ortho};
+  return {
+    .world = transform,
+    .view = spatial ? host.view : math::identity(),
+    .projection = spatial ? host.projection : ortho,
+    .view_projection = view_projection,
+    .world_view_projection = spatial ? math::mul(transform, view_projection)
+                                     : camera ? math::mul(*camera, ortho) : ortho,
+    .tint = math::Color::from_argb_u32(tint),
+    .fog_color = host.fog.color,
+    .fog_distance = {host.fog.start, host.fog.end},
+    .fog_enabled = spatial && host.fog.enabled
+  };
+}
+
+auto ShaderHost::bind(
+  GraphicsHost& host, std::shared_ptr<preload::GpuEffect> const& effect, int pass, VertexContext context
+) const -> bool {
   if (!effect || pass < 0) return false;
   auto        selected = state_.select(effect->program);
   auto const& list     = effect->program.techniques;
@@ -221,7 +245,11 @@ auto ShaderHost::bind(GraphicsHost& host, std::shared_ptr<preload::GpuEffect> co
   b.technique = *selected;
   b.pass      = static_cast<unsigned>(pass);
   b.textures  = {};
-  state_.constants(code, b.cbuffer_bytes);
+  b.vertex    = !code.vertex.empty();
+  if (b.vertex) {
+    auto const vertex{context.constants(host)};
+    state_.constants(code, b.cbuffer_bytes, &vertex);
+  } else state_.constants(code, b.cbuffer_bytes);
   for (auto const& t: code.textures) {
     if (auto entry = texture_at(t.name); entry && t.slot < b.textures.size())
       b.textures[t.slot] = host.resolve(entry->asset());
@@ -232,6 +260,7 @@ auto ShaderHost::bind(GraphicsHost& host, std::shared_ptr<preload::GpuEffect> co
 void ShaderHost::unbind(GraphicsHost& host) {
   auto& b     = host.binding;
   b.shader    = {};
+  b.vertex    = false;
   b.technique = b.pass = 0;
   b.cbuffer_bytes.clear();
   b.textures = {};

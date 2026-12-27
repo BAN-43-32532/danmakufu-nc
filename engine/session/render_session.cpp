@@ -943,7 +943,7 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
                : sampler;
   if (draw.projected) {
     draw.fog =
-      fog.enabled && std::isfinite(fog.start) && std::isfinite(fog.end) && fog.end > fog.start ? fog : gfx::FogParams{};
+      fog.enabled && std::isfinite(fog.start) && std::isfinite(fog.end) ? fog : gfx::FogParams{};
     draw.camera.view       = math::mul(world, view);
     draw.camera.projection = math::mul(draw.camera.view, projection);
     // D3D9 projected vertices have integer sample centers. The fixed-function
@@ -986,8 +986,8 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
       // Transformed positions already include the camera clip origin. The hardware viewport adds it back once.
       auto& v              = static_cast<TransformedVertex const*>(vertices)[i];
       vertices_out[next++] = {
-        gfx::pixel_edge(v.position.x, viewport.X),
-        gfx::pixel_edge(v.position.y, viewport.Y),
+        gfx::pixel_edge(v.position.x, binding.vertex ? 0 : viewport.X),
+        gfx::pixel_edge(v.position.y, binding.vertex ? 0 : viewport.Y),
         v.position.z,
         v.texcoord.x,
         v.texcoord.y,

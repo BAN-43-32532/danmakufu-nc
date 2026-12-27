@@ -908,13 +908,14 @@ struct Device {
   [[nodiscard]] Image get_render_target() const { return target; }
 
   void set_render_target(Image const&);
+  auto with_render_target(Image const& image, std::function_ref<void()> render) -> void;
   void clear_render_target();
 
   void save_surface(Texture* texture, std::string const& path, Rectangle const* rect) {
     if (save && rect) (*save)(texture, path, *rect);
   }
 
-  void draw(session::VertexStream, runtime::TextureEntry const*, Effect const&);
+  auto draw(session::VertexStream, runtime::TextureEntry const*, Effect const&, runtime::VertexContext = {}) -> void;
   void activate(Shader*, int);
 };
 
@@ -1040,6 +1041,7 @@ class Object: public script::DxObjectState, public script::DxRenderState {
   void                 set_shader(Effect);
   void                 run_frame_step();
   void                 render_frame();
+  auto                 draw_object() -> void;
   void                 set_render_state();
 
   [[nodiscard]] session::Transform3D transform() const { return {position_, angle_, scale_}; }
@@ -1120,9 +1122,13 @@ struct Billboard: Space {
 
   [[nodiscard]] Billboard* get_sprite_pointer() { return this; }
 
-  void set_source_dest_rect(session::Rect rect) {
+  auto set_source_dest_rect(session::Rect rect, bool inset) -> void {
+    auto const destination{session::centered(rect)};
+    if (inset) {
+      rect = {std::trunc(rect.left), std::trunc(rect.top), std::trunc(rect.right) - 1, std::trunc(rect.bottom) - 1};
+    }
     set_source_rectangle(rect);
-    set_destination_rect(session::centered(rect));
+    set_destination_rect(destination);
   }
 
   void set_billboard_enable(bool enabled) { billboard = enabled; }

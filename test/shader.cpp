@@ -45,11 +45,20 @@ auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated) -> vo
  v.pos=float4(pos.x*scale-1,1-pos.y*scale,0,1);v.uv=uv;return v;
  }
  float4 paired(link_data v):COLOR0{return tex2D(left_sample,v.uv);}
+ struct colored { float4 pos:POSITION; float4 tint:COLOR0; };
+ colored color_vertex(float3 pos:POSITION, float4 tint:COLOR0) {
+   colored v;
+   v.pos=float4(pos.x*0.25-1,1-pos.y*0.25,0,1);
+   v.tint=tint;
+   return v;
+ }
+ float4 color_pixel(colored v):COLOR0{return v.tint;}
  technique initial {pass p0 { PixelShader=compile ps_2_0 shade(0.5); }}
  technique second_tech {
  pass p1 { PixelShader=compile ps_3_0 shade(1); }
  pass p2 { PixelShader=compile ps_3_0 shade(0.25); }
  pass pair { VertexShader=compile vs_3_0 transform(0.25); PixelShader=compile ps_2_0 paired(); }
+ pass color_input { VertexShader=compile vs_3_0 color_vertex(); PixelShader=compile ps_3_0 color_pixel(); }
  }
  )fx");
   if (!program) std::print(stderr, "{}", program.error());
@@ -148,6 +157,12 @@ auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated) -> vo
   draw.shader.technique = 1;
   draw.shader.cbuffer_bytes.clear();
   verify({192, 0, 0, 128});
+  diff.label = "custom VS COLOR0";
+  draw.shader.pass = 3;
+  for (auto& vertex: draw.vertices) vertex.color = 0xffc43117u;
+  verify({196, 49, 23, 255});
+  for (auto& vertex: draw.vertices) vertex.color = 0xffffffffu;
+  draw.shader.pass = 2;
   require(r.telemetry().pipelines_created == warmed);
   require(r.destroy_shader(*handle) && !r.destroy_shader(*handle) && !r.submit({{pass}}));
   auto invert = fx::compile(R"fx(

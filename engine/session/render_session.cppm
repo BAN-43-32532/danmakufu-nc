@@ -830,7 +830,8 @@ struct Rect {
 };
 
 struct Camera3D {
-  math::Vec3         pos_{};
+  math::Vec3         pos_{}, look_at{};
+  bool               look_at_mode{};
   float              radius_{500}, angle_azimuth_{15}, angle_elevation_{45};
   math::Mat4         mat_projection_{};
   float              yaw_{}, pitch_{}, roll_{};
@@ -1252,6 +1253,15 @@ struct ShaderSource {
 
 [[nodiscard]] auto compile_shader(GraphicsHost& host, VfsHost* files, ShaderSource input) -> shader::BuildResult;
 
+struct VertexContext {
+  math::Mat4 const* world{};
+  math::Mat4 const* camera{};
+  std::uint32_t tint{0xffffffffu};
+  bool spatial{};
+
+  [[nodiscard]] auto constants(GraphicsHost const& host) const -> shader::VertexConstants;
+};
+
 class ShaderHost {
   shader::ShaderInstanceState state_;
   std::vector<TextureRef>     textures_;
@@ -1269,8 +1279,9 @@ class ShaderHost {
   void               set(std::string name, std::vector<math::Mat4> value);
   void               texture(std::string name, TextureRef value);
   [[nodiscard]] auto texture_at(std::string_view name) const -> TextureRef;
-  [[nodiscard]] auto bind(GraphicsHost& host, std::shared_ptr<preload::GpuEffect> const& effect, int pass) const
-    -> bool;
+  [[nodiscard]] auto bind(
+    GraphicsHost& host, std::shared_ptr<preload::GpuEffect> const& effect, int pass, VertexContext context = {}
+  ) const -> bool;
   static void unbind(GraphicsHost& host);
 };
 

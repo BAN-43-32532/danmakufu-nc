@@ -89,7 +89,7 @@ auto ShaderInstanceState::select(Program const& program) const -> std::optional<
   return static_cast<unsigned>(it - list.begin());
 }
 
-auto ShaderInstanceState::constants(Pass const& pass, bytecode& bytes) const -> void {
+auto ShaderInstanceState::constants(Pass const& pass, bytecode& bytes, VertexConstants const* vertex) const -> void {
   bytes = pass.defaults;
   bytes.resize(pass.cbuffer_size);
   for (auto const& c: pass.constants) {
@@ -100,6 +100,31 @@ auto ShaderInstanceState::constants(Pass const& pass, bytecode& bytes) const -> 
         for (std::size_t k = 0; k < c.columns; ++k)
           put(c.row_major ? (i * c.rows + r) * 16 + k * 4 : (i * c.columns + k) * 16 + r * 4, m.m[r][k]);
     };
+    auto inject = [&] {
+      if (!vertex) return false;
+      auto const& key{c.semantic};
+      auto color = [&](math::Color value) {
+        put(0, value.r);
+        put(4, value.g);
+        put(8, value.b);
+        put(12, value.a);
+      };
+      if (key == "WORLD" || (key.empty() && c.name == "matWorld")) write_matrix(vertex->world, 0);
+      else if (key == "VIEW") write_matrix(vertex->view, 0);
+      else if (key == "PROJECTION") write_matrix(vertex->projection, 0);
+      else if (key == "VIEWPROJECTION") write_matrix(vertex->view_projection, 0);
+      else if (key == "WORLDVIEWPROJ" || (key.empty() && c.name == "WORLDVIEWPROJ"))
+        write_matrix(vertex->world_view_projection, 0);
+      else if (key == "FOGENABLE") put(0, vertex->fog_enabled ? 1.f : 0.f);
+      else if (key == "FOGCOLOR") color(vertex->fog_color);
+      else if (key == "FOGDIST") {
+        put(0, vertex->fog_distance.x);
+        put(4, vertex->fog_distance.y);
+      } else if (key == "ICOLOR") color(vertex->tint);
+      else return false;
+      return true;
+    };
+    if (inject()) continue;
     if (auto const* v = scalar(c.name)) {
       put(0, *v);
     } else if (auto const* vec = vector(c.name)) {

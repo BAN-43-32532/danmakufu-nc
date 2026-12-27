@@ -13,7 +13,7 @@ import dnc.engine.core.type;
 namespace engine::shader {
 namespace {
 using Bytes                   = std::span<std::byte const>;
-constexpr std::uint64_t magic = 0x3145484341434e44ull, version = 4, dxbc_sm5 = 1, spirv_13 = 2;
+constexpr std::uint64_t magic = 0x3145484341434e44ull, version = 5, dxbc_sm5 = 1, spirv_13 = 2;
 constexpr auto          limit = 64uz << 20u;
 
 auto fnv1a(Bytes data, std::uint64_t seed = 14695981039346656037ull) noexcept -> std::uint64_t {
@@ -233,7 +233,7 @@ struct Codec {
   auto fields(auto&... v) -> void { (field(v), ...); }
 
   auto field(Constant& c) -> void {
-    fields(c.name, c.offset, c.size, c.rows, c.columns, c.elements, c.row_major, c.type);
+    fields(c.name, c.offset, c.size, c.rows, c.columns, c.elements, c.row_major, c.type, c.semantic);
   }
 
   auto field(Texture& t) -> void { fields(t.name, t.slot); }
