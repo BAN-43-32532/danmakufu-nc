@@ -91,6 +91,7 @@ void GraphicsHost::reset_targets() {
   stack.clear();
   target.reset();
   current = canvas;
+  offscreen_scale = 1.f;
 }
 
 auto GraphicsHost::select_target(std::shared_ptr<preload::GpuImage> const& image) -> bool {
@@ -101,6 +102,7 @@ auto GraphicsHost::select_target(std::shared_ptr<preload::GpuImage> const& image
     current = image->rt;
     ++targets;
   } else current = canvas;
+  offscreen_scale = image ? image->target_scale : 1.f;
   target = image;
   return true;
 }

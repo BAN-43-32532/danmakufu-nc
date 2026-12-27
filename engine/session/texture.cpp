@@ -186,6 +186,7 @@ auto TextureCatalog::target(std::string const& name, session::Extent screen, boo
     std::shared_ptr<preload::GpuImage> gpu = std::make_unique<preload::GpuImage>();
     ticket.entry->explicit_target          = exact;
     gpu->target                            = true;
+    gpu->auto_scale                        = !exact;
     gpu->pixels                            = {w, h, {}};
     if (!publish(ticket.entry, std::move(gpu), {w, h})) return {};
   }

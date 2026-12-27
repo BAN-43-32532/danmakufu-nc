@@ -150,9 +150,26 @@ auto RenderSession::resize(unsigned w, unsigned h, bool refresh) -> void {
   }
   device.width  = w;
   device.height = h;
+  auto const old_scale = scale;
   scale         = std::min(float(w) / float(width), float(h) / float(height));
   if (gfx::uses_logical_canvas(present.filter)) scale = 1;
   present.canvas_scale = scale;
+  if (old_scale != scale) {
+    for (auto const& image: images) {
+      if (!image->auto_scale || !image->rt.generation) continue;
+      bool const selected = current == image->rt;
+      release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(image->rt); }));
+      image->handle = {};
+      image->rt = {};
+      image->rt_width = image->rt_height = 0;
+      image->target_scale = 1.f;
+      if (selected) {
+        resolve(image);
+        current = image->rt;
+        offscreen_scale = image->target_scale;
+      }
+    }
+  }
   canvas = checked(with_renderer([&](auto& gpu) {
     auto const active_hdr = gpu.telemetry().active_hdr;
     auto const output_hdr = device.window ? active_hdr : present.output_override.value_or(active_hdr);
@@ -245,11 +262,18 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
     engine::image::apply_color_key(*decoded, image->keyed);
     p = std::move(*decoded);
   }
-  if (!image->mip.generation && !image->handle.generation) images.push_back(image);
+  // Invalidated targets keep their residency entry across resize.
+  if (!image->mip.generation && !image->handle.generation && (!image->auto_scale || !std::ranges::contains(images, image)))
+    images.push_back(image);
   if (image->target) {
+    auto const s = image->auto_scale && scale > 1.f && !gfx::uses_logical_canvas(present.filter)
+      ? std::max(1.f, std::min({scale, 4096.f / float(p.width), 4096.f / float(p.height)})) : 1.f;
+    image->target_scale = s;
+    image->rt_width = unsigned(std::lround(float(p.width) * s));
+    image->rt_height = unsigned(std::lround(float(p.height) * s));
     image->rt_format = gfx::pixel_format::rgba8_unorm;
     image->rt        = checked(with_renderer([&](auto& gpu) {
-      return gpu.create_render_target({p.width, p.height, true, 1, image->rt_format});
+      return gpu.create_render_target({image->rt_width, image->rt_height, true, 1, image->rt_format});
     }));
     if (!image->rt.generation) return {};
     h                 = checked(with_renderer([&](auto& gpu) { return gpu.render_target_texture(image->rt); }));
@@ -291,7 +315,7 @@ auto RenderSession::collect() -> void {
 }
 
 auto RenderSession::area(gfx::Region r) const -> gfx::Region {
-  float s     = current == canvas ? scale : 1;
+  auto const s = active_scale();
   auto  pixel = [s](long v) { return int(std::lround(float(v) * s)); };
   return {pixel(r.left), pixel(r.top), pixel(r.right), pixel(r.bottom)};
 }
@@ -348,8 +372,8 @@ auto RenderSession::scratch_for(gfx::RenderTargetHandle target) -> gfx::RenderTa
       return {};
     }
     format = (*it)->rt_format;
-    w      = (*it)->pixels.width;
-    h      = (*it)->pixels.height;
+    w      = (*it)->rt_width;
+    h      = (*it)->rt_height;
   }
   for (auto const& entry: scratch_)
     if (entry.width == w && entry.height == h && entry.format == format) return entry.target;
@@ -565,6 +589,38 @@ auto RenderSession::readback(gfx::RenderTargetHandle handle, image::Image& image
   auto& h    = image.height;
   auto& data = image.rgba;
   if (!with_renderer([&](auto& gpu) { return gpu.readback_rgba(handle, w, h, data); })) return false;
+  // Only script targets expose logical pixels. Keep raw canvas/output captures physical.
+  auto const it = std::ranges::find_if(images, [&](auto const& item) {
+    return item->rt == handle && item->target_scale > 1.f;
+  });
+  if (it != images.end()) {
+    auto const& target = **it;
+    int const right = int(target.pixels.width), bottom = int(target.pixels.height);
+    auto const crop = rect.value_or(gfx::Region{0, 0, right, bottom});
+    int const x0 = std::max(0, crop.left), y0 = std::max(0, crop.top);
+    int const x1 = std::min(right, crop.right), y1 = std::min(bottom, crop.bottom);
+    if (x0 >= x1 || y0 >= y1 || w != target.rt_width || h != target.rt_height) return false;
+    // Round absolute edges so adjacent crops share a boundary even at fractional scales.
+    auto edge = [&](int n) { return unsigned(std::lround(float(n) * target.target_scale)); };
+    auto const stride = w;
+    w = unsigned(x1 - x0);
+    h = unsigned(y1 - y0);
+    for (int y = y0; y < y1; ++y) {
+      auto const top = edge(y), end = edge(y + 1);
+      for (int x = x0; x < x1; ++x) {
+        auto const left = edge(x), limit = edge(x + 1);
+        auto const count = (limit - left) * (end - top);
+        std::array<unsigned, 4> sum{};
+        for (auto v = top; v < end; ++v)
+          for (auto u = left; u < limit; ++u)
+            for (unsigned c = 0; c < 4; ++c) sum[c] += data[4uz * (v * stride + u) + c];
+        auto const dst = 4uz * (unsigned(y - y0) * w + unsigned(x - x0));
+        for (unsigned c = 0; c < 4; ++c) data[dst + c] = std::uint8_t((sum[c] + count / 2) / count);
+      }
+    }
+    data.resize(4uz * w * h);
+    return true;
+  }
   if (rect) {
     gfx::Region r{
       std::max(0, rect->left), std::max(0, rect->top), std::min(int(w), rect->right), std::min(int(h), rect->bottom)

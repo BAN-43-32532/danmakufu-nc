@@ -47,6 +47,9 @@ struct GpuImage {
   bool                         target{}, glyph{}, pending_clear{};
   text::glyph_page             page;
   graphics::TextureHandle      handle{}, mip{};
+  bool                         auto_scale{};
+  float                        target_scale{1.f};
+  unsigned                     rt_width{}, rt_height{};
   graphics::RenderTargetHandle rt{};
   graphics::pixel_format       rt_format{};
 };

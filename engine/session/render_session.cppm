@@ -117,8 +117,10 @@ struct RenderSession: engine::preload::Residency {
 
   auto active() const -> bool { return device_owner_->active(); }
 
+  [[nodiscard]] auto active_scale() const noexcept -> float { return current == canvas ? scale : offscreen_scale; }
+
   [[nodiscard]] auto scaled_canvas() const noexcept -> bool {
-    return current == canvas && !gfx::uses_logical_canvas(present.filter) && scale > 1.f;
+    return !gfx::uses_logical_canvas(present.filter) && active_scale() > 1.f;
   }
 
   float interpolation_alpha{1.f};
@@ -258,7 +260,7 @@ struct RenderSession: engine::preload::Residency {
     return p;
   }
 
-  float                    threshold{-1}, scale{1}, dpi{1};
+  float                    threshold{-1}, scale{1}, offscreen_scale{1}, dpi{1};
   int                      width{}, height{};
   gfx::FogParams           fog{};
   engine::text::GlyphAtlas atlas{2048};

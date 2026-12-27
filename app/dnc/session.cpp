@@ -179,7 +179,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
       if (arg == "--pulse-frame") pulse = n;
       else if (arg == "--stage-seed") stage_seed = n;
       else if (arg == "--warp-scale") {
-        if (n > 2) return SDL_APP_FAILURE;
+        if (n > 3) return SDL_APP_FAILURE;
         warp_scale = n;
       } else (arg == "--capture-frame" ? captures : stage_captures).emplace(n, n);
     } else if (arg == "--dump-layers") dump_layers = true;
