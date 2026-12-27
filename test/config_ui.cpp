@@ -562,6 +562,7 @@ auto main(int argc, char** argv) -> int {
   verify.template operator()<D3d11Backend>(1);
   verify.template operator()<VulkanBackend>(2);
   theme_options(arguments_view[0]);
+  bool                 warp_capture = arguments_view.size() == 2 && arguments_view[1] == "--capture-warp";
   bool                 capture = arguments_view.size() == 2 && arguments_view[1] == "--capture";
   presentation::Output output;
   auto                 renderer = std::make_unique<graphics::Renderer<graphics::D3d11Backend>>();
@@ -588,8 +589,9 @@ auto main(int argc, char** argv) -> int {
         view.draft.graphics["ui_language"] = lang;
         for (auto tab: {ConfigTab::device, ConfigTab::graphics, ConfigTab::key, ConfigTab::option}) {
           view.tab = tab;
-          bool pixels_needed =
-            capture || (dpi == 1 && lang == "en" && (tab == ConfigTab::device || tab == ConfigTab::graphics));
+          bool pixels_needed = capture
+                            || (warp_capture && dpi == 1 && lang == "zh-CN" && tab == ConfigTab::device)
+                            || (dpi == 1 && lang == "en" && (tab == ConfigTab::device || tab == ConfigTab::graphics));
           for (int i = 0; i < 3; ++i) {
             host.begin({w, h, 1});
             if (tab == ConfigTab::option) {
@@ -636,6 +638,13 @@ auto main(int argc, char** argv) -> int {
             sample(static_cast<int>(float(32 + std::to_underlying(tab) * 222) * dpi), static_cast<int>(30 * dpi))
             == view.palette.accent
           );
+          if (
+            warp_capture && dpi == 1 && lang == "zh-CN" && tab == ConfigTab::device && mode != ThemeMode::high_contrast
+          ) {
+            check(gpu.telemetry().debug_layer_active);
+            auto file = std::format("build/ux/config-{}.rgba", std::to_underlying(mode));
+            check(io::atomic_write(io::native_path(file), std::as_bytes(std::span(pixels))).has_value());
+          }
           if (capture) {
             auto file = std::format(
               "build/config4/{}-{}-{}-{}.rgba",
@@ -1101,6 +1110,13 @@ auto main(int argc, char** argv) -> int {
     && gpu.destroy_texture(view.sprite)
   );
   std::println("243 HDR wizard layouts, device fallback, inputs, rollback and FP16 levels verified");
+  if (warp_capture)
+    std::println(
+      "config WARP={} debug={} errors={}",
+      gpu.telemetry().is_warp,
+      gpu.telemetry().debug_layer_active,
+      gpu.telemetry().debug_error_count
+    );
   check(bool(gpu.wait_idle()) && !gpu.telemetry().debug_error_count);
   std::println("108 footer layouts, including 27 extreme narrow viewports");
   std::println("108 UI layouts, three palettes, three DPI levels, three languages, four tabs. Debug errors 0");

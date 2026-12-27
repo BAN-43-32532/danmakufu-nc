@@ -30,12 +30,18 @@ void apply_theme(config_ui::ThemeMode mode, float scale) {
   c[ImGuiCol_ChildBg] = c[ImGuiCol_PopupBg] = color(palette.panel_bg);
   c[ImGuiCol_Text]                          = color(palette.text);
   c[ImGuiCol_TextDisabled]                  = color(palette.muted_text);
-  c[ImGuiCol_Border] = c[ImGuiCol_TableBorderLight] = c[ImGuiCol_TableBorderStrong] = c[ImGuiCol_Separator] =
-    color(palette.border);
+  bool const dark = mode == config_ui::ThemeMode::dark;
+  bool const light = mode == config_ui::ThemeMode::light;
+  c[ImGuiCol_Border] = c[ImGuiCol_TableBorderLight] = c[ImGuiCol_Separator] = color(palette.border);
+  c[ImGuiCol_TableBorderStrong] = color(dark ? 0x697181 : light ? 0xb3b9c3 : palette.border);
+  c[ImGuiCol_TableRowBg] = color(palette.panel_bg);
+  c[ImGuiCol_TableRowBgAlt] = color(dark ? 0x21252c : light ? 0xf5f6f8 : 0x181818);
   c[ImGuiCol_TableHeaderBg] = c[ImGuiCol_Button] = c[ImGuiCol_FrameBg] = color(palette.control_bg);
-  c[ImGuiCol_HeaderHovered] = c[ImGuiCol_ButtonHovered] = c[ImGuiCol_FrameBgHovered] = color(palette.control_hover);
-  c[ImGuiCol_Header] = c[ImGuiCol_HeaderActive] = c[ImGuiCol_ButtonActive] = c[ImGuiCol_FrameBgActive] =
-    color(palette.control_active);
+  c[ImGuiCol_ButtonHovered] = c[ImGuiCol_FrameBgHovered] = color(palette.control_hover);
+  c[ImGuiCol_ButtonActive] = c[ImGuiCol_FrameBgActive] = color(palette.control_active);
+  c[ImGuiCol_Header] = color(dark ? 0x31445b : light ? 0xdce8f6 : 0x303030);
+  c[ImGuiCol_HeaderHovered] = color(dark ? 0x3c536e : light ? 0xcbdff4 : 0x484848);
+  c[ImGuiCol_HeaderActive] = color(dark ? 0x49627e : light ? 0xbad3ee : 0x606060);
   c[ImGuiCol_TextLink] = c[ImGuiCol_CheckMark] = c[ImGuiCol_SliderGrab] = c[ImGuiCol_SliderGrabActive] =
     c[ImGuiCol_NavCursor]                                               = color(palette.accent);
   c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgCollapsed] = c[ImGuiCol_MenuBarBg] = c[ImGuiCol_TabDimmed] =
@@ -51,7 +57,13 @@ void apply_theme(config_ui::ThemeMode mode, float scale) {
     c[ImGuiCol_InputTextCursor] = c[ImGuiCol_PlotLinesHovered] = c[ImGuiCol_PlotHistogramHovered] =
       c[ImGuiCol_DragDropTarget] = c[ImGuiCol_UnsavedMarker] = c[ImGuiCol_NavWindowingHighlight] =
         color(palette.accent);
-  c[ImGuiCol_TabDimmedSelectedOverline] = c[ImGuiCol_PlotLines] = c[ImGuiCol_PlotHistogram] = color(palette.muted_text);
+  c[ImGuiCol_TabDimmedSelectedOverline] = c[ImGuiCol_PlotLines] = color(palette.muted_text);
+  c[ImGuiCol_PlotHistogram] = c[ImGuiCol_PlotHistogramHovered] = color(dark ? 0x2b5b8a : light ? 0x92bce6 : 0x00558a);
+  c[ImGuiCol_ScrollbarGrab] = color(dark ? 0x697181 : light ? 0xaeb5bf : 0x888888);
+  c[ImGuiCol_ScrollbarGrabHovered] = color(dark ? 0x8991a0 : light ? 0x9199a6 : 0xcccccc);
+  c[ImGuiCol_ScrollbarGrabActive] = color(dark ? 0xb2b7c2 : light ? 0x737d8a : 0xffffff);
+  c[ImGuiCol_CheckboxSelectedBg] = c[ImGuiCol_PlotHistogram];
+  s.DisabledAlpha = .68f;
   c[ImGuiCol_TreeLines]                                                                     = color(palette.border);
   auto selection                                                                            = color(palette.accent);
   selection.w                                                                               = .22f;

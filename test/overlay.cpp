@@ -41,7 +41,7 @@ void overlay_themes(engine::presentation::Output& output, engine::graphics::Rend
   check(
     colors_of(dark)
     == std::array{
-      0x111214u, 0x191a1du, 0x24262au, 0x303338u, 0x3c4047u, 0x32353bu, 0xf2f3f5u, 0x9a9ea6u, 0xeaecefu, 0x111214u
+      0x121417u, 0x1a1d22u, 0x272b33u, 0x343a45u, 0x434a58u, 0x515765u, 0xf2f3f5u, 0xb2b7c2u, 0xeaecefu, 0x121417u
     }
   );
   check(
@@ -68,7 +68,7 @@ void overlay_themes(engine::presentation::Output& output, engine::graphics::Rend
     matches(ImGuiCol_Text, palette.text);
     matches(ImGuiCol_CheckMark, palette.accent);
     matches(ImGuiCol_TitleBgActive, palette.control_bg);
-    matches(ImGuiCol_ScrollbarGrab, palette.control_bg);
+    matches(ImGuiCol_ScrollbarGrab, mode == dark ? 0x697181 : mode == light ? 0xaeb5bf : 0x888888);
     matches(ImGuiCol_ResizeGripHovered, palette.control_hover);
     matches(ImGuiCol_TabSelectedOverline, palette.accent);
     matches(ImGuiCol_TabDimmed, palette.panel_bg);

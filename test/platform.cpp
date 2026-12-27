@@ -48,6 +48,23 @@ auto configuration() -> void {
   static_assert(resolve_theme(2, false, "unknown") == ThemeMode::dark);
   constexpr auto light = palette_for(ThemeMode::light), dark = palette_for(ThemeMode::dark),
                  high = palette_for(ThemeMode::high_contrast);
+  auto contrast       = [](std::uint32_t a, std::uint32_t b) {
+    auto luminance = [](std::uint32_t rgb) {
+      auto channel = [](unsigned v) {
+        auto s = double(v & 255) / 255.;
+        return s <= .04045 ? s / 12.92 : std::pow((s + .055) / 1.055, 2.4);
+      };
+      return .2126 * channel(rgb >> 16) + .7152 * channel(rgb >> 8) + .0722 * channel(rgb);
+    };
+    double x = luminance(a), y = luminance(b);
+    return (std::max(x, y) + .05) / (std::min(x, y) + .05);
+  };
+  for (auto bg: {dark.panel_bg, dark.control_bg}) {
+    check(contrast(dark.text, bg) >= 7);
+    check(contrast(dark.muted_text, bg) >= 4.5);
+  }
+  check(contrast(dark.accent_text, dark.accent) >= 7);
+  check(dark.border > dark.control_bg && contrast(dark.border, dark.control_bg) >= 1.5);
   static_assert(light.text < light.window_bg && dark.text > dark.window_bg && dark.panel_bg != light.panel_bg);
   static_assert(high.window_bg == 0 && high.text == 0xffffff && high.accent == 0xffff00);
   check(localized_key_name(14, Language::zh_cn) == "退格" && localized_key_name(0x70, Language::en) == "Kana");
@@ -549,6 +566,12 @@ auto gamepad() -> void {
 
 auto main(int argc, char** argv) -> int {
   auto arguments = engine::platform::normalize_arguments(argc, argv);
+  auto incoming  = std::vector<std::string>{"C:/archive test/中文.dat", "C:/archive test/日本語"};
+  if (arguments.size() == 2 && arguments[1] == "--forward") {
+    SingleInstance sender;
+    if (sender.acquire("dnc_platform_forward", process::module_directory())) return 1;
+    return sender.forward(incoming) ? 0 : 2;
+  }
   constexpr DWORD fault{0xc0000005u};
   if (arguments.size() == 2 && arguments[1] == "--probe-crash") {
     RaiseException(fault, EXCEPTION_NONCONTINUABLE, 0, nullptr);
@@ -634,8 +657,42 @@ auto main(int argc, char** argv) -> int {
     check(hwnd && IsWindow(hwnd) && !IsWindowVisible(hwnd));
     same_directory.release();
     check(first.acquire("dnc_platform_test", directory));
+    std::vector<std::string> received;
+    check(first.listen(window.sdl_window(), [&](auto batch) {
+      received = std::move(batch);
+      return true;
+    }));
     first.publish_window(window.sdl_window());
     check(!same_directory.acquire("dnc_platform_test", variant));
+    check(!same_directory.forward({}) && !same_directory.forward(std::array{std::string{"relative"}}));
+    check(same_directory.forward(incoming) && received == incoming && !IsWindowVisible(hwnd));
+    first.release();
+    SingleInstance receiver;
+    auto           dir = process::module_directory();
+    check(receiver.acquire("dnc_platform_forward", dir));
+    received.clear();
+    check(receiver.listen(window.sdl_window(), [&](auto batch) {
+      received = std::move(batch);
+      return true;
+    }));
+    receiver.publish_window(window.sdl_window());
+    std::atomic_bool done{};
+    bool accepted{};
+    std::jthread sender{[&] {
+      auto result = process::run(dir, dir + "dnc_platform_test.exe", "dnc_platform_test.exe --forward", {});
+      accepted = result && result->code == 0;
+      done.store(true);
+    }};
+    while (!done.load()) {
+      MsgWaitForMultipleObjects(0, nullptr, FALSE, 10, QS_SENDMESSAGE);
+      MSG message{};
+      PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE);
+    }
+    sender.join();
+    check(accepted && received == incoming && !IsWindowVisible(hwnd));
+    receiver.release();
+    check(first.acquire("dnc_platform_test", directory));
+    first.publish_window(window.sdl_window());
     check(same_directory.activate_existing() && !IsWindowVisible(hwnd));
     first.release();
     check(!same_directory.activate_existing() && !IsWindowVisible(hwnd));

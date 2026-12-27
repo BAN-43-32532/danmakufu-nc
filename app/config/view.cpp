@@ -50,6 +50,8 @@ auto select(
 }
 
 auto primary_button(char const* text, ImVec2 size, model::ThemePalette const& palette) -> bool {
+  // BeginDisabled already dims text. Avoid fading the inverted accent on top of it.
+  if (gui::GetStyle().Alpha < 1.f) return gui::Button(text, size);
   auto const accent     = color(palette.accent);
   auto const text_color = color(palette.accent_text);
   auto       shade      = [&](float t) {

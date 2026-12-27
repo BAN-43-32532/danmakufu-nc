@@ -167,6 +167,17 @@ export using ::ImVec2;
 export using ::ImVec4;
 export using ::ImWchar;
 
+export using ::ImGuiKey_F;
+export using ::ImGuiKey_O;
+export using ::ImGuiKey_W;
+export using ::ImGuiInputTextFlags_Password;
+export using ::ImGuiSortDirection_Descending;
+export using ::ImGuiTableFlags_Sortable;
+export using ::ImGuiTableColumnFlags_NoSort;
+export using ::ImGuiTableColumnFlags_DefaultSort;
+export using ::ImGuiSelectableFlags_AllowOverlap;
+export using ::ImGuiStyleVar_DisabledAlpha;
+
 export namespace gui {
 using ::ImGui::AlignTextToFramePadding;
 using ::ImGui::Begin;
@@ -259,4 +270,13 @@ using ::ImGui::TextLink;
 using ::ImGui::TextUnformatted;
 using ::ImGui::TextWrapped;
 using ::ImGui::Unindent;
+using ::ImGui::SetNextItemOpen;
+using ::ImGui::SetKeyboardFocusHere;
+using ::ImGui::SetClipboardText;
+using ::ImGui::TableGetSortSpecs;
+using ::ImGui::BeginPopupContextItem;
+using ::ImGui::PushStyleVar;
+using ::ImGui::PopStyleVar;
+using ::ImGui::GetCursorPos;
+using ::ImGui::SetCursorPos;
 }  // namespace gui
