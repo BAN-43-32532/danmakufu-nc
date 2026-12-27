@@ -2052,7 +2052,6 @@ class StgStageScript: public StgControlScript {
     int    delay{};
   };
 
-  [[= script::ScriptFn{.dialects = std::to_underlying(script::Dialect::overlay), .name = "StgStraightLaserA1"}]]
   auto Func_StgStraightLaserA1(StgStraightLaserA1Args params) -> double;
 
   struct SetShotIntersectionCircleArgs {
@@ -2094,10 +2093,8 @@ class StgStageScript: public StgControlScript {
 
   auto Func_GetShotIdInCircleA2(GetShotIdInCircleA2Args params) -> std::vector<double>;
 
-  [[= script::ScriptFn{.dialects = std::to_underlying(script::Dialect::overlay), .name = "GetShotDelayRenderBlendType", .leaf = true}]]
   auto Func_GetShotDelayRenderBlendType() -> int;
 
-  [[= script::ScriptFn{.dialects = std::to_underlying(script::Dialect::overlay), .name = "SetShotDelayRenderBlendType", .leaf = true}]]
   auto Func_SetShotDelayRenderBlendType(int blend) -> void;
 
   struct ObjShot_SetGrazeInvalidFrameArgs {
@@ -2106,7 +2103,6 @@ class StgStageScript: public StgControlScript {
     int frames{};
   };
 
-  [[= script::ScriptFn{.dialects = sx_mask, .name = "ObjShot_SetGrazeInvalidFrame", .leaf = true}]]
   auto Func_ObjShot_SetGrazeInvalidFrame(ObjShot_SetGrazeInvalidFrameArgs params) -> void;
 
   auto Func_GetShotCount(int target) -> double;

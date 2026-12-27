@@ -38,7 +38,7 @@ constexpr std::array<script::BindingTrait, 1> stg_package_traits{
    }
 };
 
-constexpr std::array<script::BindingTrait, 129> stg_stage_traits{
+constexpr std::array<script::BindingTrait, 132> stg_stage_traits{
   {
    {"Func_GetStgFrameRenderPriorityMinI", "", true},
    {"Func_GetStgFrameRenderPriorityMaxI", "", true},
@@ -79,6 +79,9 @@ constexpr std::array<script::BindingTrait, 129> stg_stage_traits{
    {"Func_GetPlayerScriptID", "", true},
    {"Func_GetEnemyBossSceneObjectID", "", true},
    {"Func_CreateShotA1", "", true, script::NumericBinding::shot_a1},
+   {"Func_GetShotDelayRenderBlendType", "", true},
+   {"Func_SetShotDelayRenderBlendType", "", true},
+   {"Func_ObjShot_SetGrazeInvalidFrame", "", true},
    {"Func_GetShotCount", "", true},
    {"Func_SetShotAutoDeleteClip", "", true},
    {"Func_GetShotDataInfoA1", "", true},
@@ -240,7 +243,7 @@ static_assert(ctrl_fns.size() == 50);
 static_assert(ctrl_consts.size() == 16 && ctrl_consts_tail.size() == 37);
 static_assert(pkg_fns.size() == 12 && pkg_consts.size() == 4);
 constexpr auto classic = [](auto const& entry) { return entry.dialects == std::to_underlying(script::Dialect::core); };
-static_assert(std::ranges::count_if(stage_fns, classic) == 181);
+static_assert(std::ranges::count_if(stage_fns, classic) == 185);
 static_assert(std::ranges::count_if(stage_consts, classic) == 82);
 static_assert(stage_fns.size() == 286 && stage_consts.size() == 123);
 static_assert(sys_consts.size() == 1 && item_consts.size() == 3);
