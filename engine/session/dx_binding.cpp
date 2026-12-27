@@ -2531,9 +2531,9 @@ auto DxScript::ObjShader_GetFloatArray(int id, std::string_view name) -> std::ve
               for (unsigned j = 0; j < field.columns; ++j) {
                 auto offset = std::size_t(field.offset) + i * 16 + j * sizeof(float);
                 if (offset + sizeof(float) > pass.defaults.size()) return {};
-                float component{};
-                std::memcpy(&component, pass.defaults.data() + offset, sizeof(float));
-                result.push_back(component);
+                std::array<std::byte, sizeof(float)> component{};
+                std::ranges::copy_n(pass.defaults.data() + offset, component.size(), component.begin());
+                result.push_back(std::bit_cast<float>(component));
               }
             return result;
           }
