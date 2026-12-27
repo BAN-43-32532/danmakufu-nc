@@ -185,6 +185,7 @@ void fold_constant_arrays(Program& p) {
       auto const& seed = p.literals[body[i].operand];
       if (seed.kind != Kind::array || seed.form != Form::string || !seed.text.empty()) continue;
       std::vector<double> elements;
+      std::vector<std::int64_t> integers;
       Kind                kind = Kind::empty;
       auto                end  = i + 1;
       while (end + 1 < body.size() && !jumps[end] && !jumps[end + 1]) {
@@ -200,16 +201,20 @@ void fold_constant_arrays(Program& p) {
         )
           break;
         auto const& item = p.literals[push.operand];
-        if (item.form != Form::scalar || item.kind >= Kind::array) break;
-        if (elements.empty()) kind = item.kind;
+        if (item.form != Form::scalar || item.kind == Kind::array || item.kind == Kind::empty) break;
+        if (kind == Kind::empty) kind = item.kind;
         if (item.kind != kind) break;
-        elements.push_back(item.number);
+        if (kind == Kind::integer) integers.push_back(item.integer);
+        else elements.push_back(item.number);
         end += 2;
       }
-      if (elements.empty()) continue;
-      auto form = kind == Kind::real ? Form::real_array : kind == Kind::boolean ? Form::bool_array : Form::char_array;
+      if (kind == Kind::empty) continue;
+      auto const form = kind == Kind::integer ? Form::integer_array
+                      : kind == Kind::real    ? Form::real_array
+                      : kind == Kind::boolean ? Form::bool_array
+                                              : Form::char_array;
       body[i].operand = static_cast<unsigned>(p.literals.size());
-      p.literals.emplace_back(Kind::array, form, 0., std::wstring{}, std::move(elements));
+      p.literals.emplace_back(Kind::array, form, 0., std::wstring{}, std::move(elements)).integers = std::move(integers);
       for (auto j = i + 1; j < end; ++j) body[j].command = pc_skip;
       ++p.folded;
       i = end - 1;
@@ -597,6 +602,11 @@ auto infer(Program& p, Region& r, Captures const& writes) -> std::expected<void,
       c.numeric             = arithmetic && b.kind == Kind::real && (c.primitive == negate || a.kind == Kind::real);
       if (subroutine.name == "$length") result.kind = Kind::integer;
       if (c.numeric || c.primitive == length || c.primitive == compare) result.kind = Kind::real;
+      if (c.primitive == compare && subroutine.return_kind == Kind::integer) {
+        // The floating-point folder would discard the typed comparison's integer tag.
+        c.numeric = false;
+        result.kind = Kind::integer;
+      }
       if (
         c.numeric
         && c.arg == 2
@@ -721,7 +731,7 @@ auto contract(Region const& b) -> Types {
   if (b.kind == Routine::binding) return domain(binding_result(b));
   if (n == "as_int" || n == "typeof" || n == "ftypeof") return domain(Kind::integer);
   if (n == "as_float") return domain(Kind::real);
-  if (n == "$length") return domain(Kind::integer);
+  if (n == "$length" || (b.primitive == compare && b.return_kind == Kind::integer)) return domain(Kind::integer);
   if (n == "append" || n == "concatenate" || n == "slice" || n == "erase") return domain(Kind::array);
   if (n == "not") return domain(Kind::boolean);
   if (n == "index_" || n == "index!" || n == "assert") return unknown;
@@ -1000,12 +1010,14 @@ auto analyze(Program& program, bool diagnostics) -> std::expected<void, Diagnost
   std::unordered_map<std::uint64_t, unsigned> numbers;
   std::unordered_map<std::int64_t, unsigned> integers;
   std::unordered_map<std::wstring, unsigned>  strings;
-  // Array identity includes the element kind and all binary64 bits, including signed zero.
-  auto                                        hash = [](Literal const* l) {
+  // Include all 64 bits of each integer or floating point element, including signed zero.
+  auto hash = [](Literal const* l) {
+    if (l->form == Literal::Form::integer_array)
+      return fingerprint(std::as_bytes(std::span{l->integers}), static_cast<unsigned>(l->form));
     return fingerprint(std::as_bytes(std::span(l->numbers)), static_cast<unsigned>(l->form));
   };
   auto equal = [](Literal const* a, Literal const* b) {
-    return a->form == b->form
+    return a->form == b->form && a->integers == b->integers
         && std::ranges::equal(std::as_bytes(std::span(a->numbers)), std::as_bytes(std::span(b->numbers)));
   };
   std::unordered_map<Literal const*, unsigned, decltype(hash), decltype(equal)> arrays;

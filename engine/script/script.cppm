@@ -630,13 +630,14 @@ struct Region {
 };
 
 struct Literal {
-  enum class Form : std::uint8_t { scalar, string, real_array, bool_array, char_array };
+  enum class Form : std::uint8_t { scalar, string, real_array, bool_array, char_array, null_array, integer_array };
   Kind                kind{};
   Form                form{Form::scalar};
   double              number{};
   std::int64_t        integer{};
   std::wstring        text;
   std::vector<double> numbers;
+  std::vector<std::int64_t> integers;
 
   Literal() = default;
 

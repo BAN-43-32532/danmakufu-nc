@@ -28,6 +28,8 @@ class Random {
     std::int64_t high  = std::numeric_limits<std::int64_t>::max(),
     Observe      trace = nullptr
   );
+  [[nodiscard]] auto ph3_int(int low, int high, Observe trace = nullptr) -> int;
+  [[nodiscard]] auto ph3_int64(std::int64_t low, std::int64_t high, Observe trace = nullptr) -> std::int64_t;
   [[nodiscard]] auto ph3_real(double low, double high, Observe trace = nullptr) -> double;
   [[nodiscard]] double real(double low = 0, double high = 3.402822e+38, Observe trace = nullptr);
 };

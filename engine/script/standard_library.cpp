@@ -402,7 +402,7 @@ struct ScriptApi {
 
   static auto blend(script_machine& vm, value const& l, value const& r, double f, unsigned depth = 64) -> value {
     if (!depth) return bad(vm);
-    if (!l.owns_array() || !r.owns_array()) return real(l.as_real() + (r.as_real() - l.as_real()) * f);
+    if (!l.owns_array() || !r.owns_array()) return real(l.as_real(true) + (r.as_real(true) - l.as_real(true)) * f);
     if (l.length_as_array() != r.length_as_array()) return bad(vm);
     std::vector<value> out;
     for (unsigned i{}; i < l.length_as_array(); ++i) {
@@ -1209,6 +1209,13 @@ struct ScriptApi {
       while (i < format.size() && std::u32string_view{U"+-0# "}.contains(format[i])) ++i;
       auto options = std::u32string_view{format}.substr(flags, i - flags);
       auto number_field = [&] {
+        if (i < format.size() && format[i] == '*') {
+          ++i;
+          if (arg >= types.size() || (types[arg] != 'd' && types[arg] != 'l')) return 4097;
+          auto const field = (arg ? tail[arg - 1] : first).as_int();
+          ++arg;
+          return field < -4096 || field > 4096 ? 4097 : static_cast<int>(field);
+        }
         int n{};
         while (i < format.size() && format[i] >= '0' && format[i] <= '9') {
           n = n * 10 + format[i++] - '0';
@@ -1217,12 +1224,15 @@ struct ScriptApi {
         return n;
       };
       auto width = number_field();
+      bool const left = width < 0 || options.contains('-');
+      if (width < 0) width = -width;
       int precision = -1;
       if (i < format.size() && format[i] == '.') {
         ++i;
         precision = number_field();
       }
       if (width > 4096 || precision > 4096) return invalid();
+      if (arg >= types.size()) return string("[invalid argc]");
       while (i < format.size() && std::u32string_view{U"hlI64"}.contains(format[i])) ++i;
       if (i == format.size()) return invalid();
       auto code = format[i];
@@ -1238,24 +1248,30 @@ struct ScriptApi {
       if (kind == 's' && code == 's') {
         part = codepoints(item);
         if (precision >= 0 && std::cmp_less(precision, part.size())) part.resize(precision);
-      } else if (kind == 'f' && std::u32string_view{U"fFeEgG"}.contains(code)) {
-        double v = item.as_real();
+      } else if (kind == 'f' && std::u32string_view{U"fFeEgGaA"}.contains(code)) {
+        double v = item.as_real(true);
         numeric = std::isfinite(v);
         sign(std::signbit(v));
-        if (precision < 0) precision = 6;
-        auto style = code == 'e' || code == 'E' ? std::chars_format::scientific :
+        bool const hex = code == 'a' || code == 'A';
+        if (precision < 0) precision = hex ? 13 : 6;
+        if (hex && numeric) prefix += code == 'a' ? U"0x" : U"0X";
+        auto style = hex ? std::chars_format::hex : code == 'e' || code == 'E' ? std::chars_format::scientific :
                      code == 'g' || code == 'G' ? std::chars_format::general : std::chars_format::fixed;
-        std::array<char, 4608> text{};
+        std::string text;
+        text.resize(static_cast<std::size_t>(precision) + 320);
         auto [last, ec] = std::to_chars(text.data(), text.data() + text.size(), std::abs(v), style, precision);
         if (ec != std::errc{}) return invalid();
         part.assign(text.data(), last);
         if (ascii::upper(code)) for (auto& ch : part) ch = ascii::to_upper(ch);
-        if (options.contains('#') && precision == 0 && style == std::chars_format::fixed) part += '.';
+        if (options.contains('#') && precision == 0 && numeric && !part.contains('.'))
+          part.insert(std::min(part.size(), part.find_first_of(U"eEpP")), 1, '.');
       } else if (kind == 'd' || kind == 'l') {
         auto v = item.as_int();
-        if (kind == 'd') v = static_cast<std::int32_t>(v);
-        if (code == 'c') part += static_cast<char32_t>(v);
-        else {
+        if (code == 'c') {
+          if (v < 0 || v > 0x10ffff || !text::scalar(static_cast<char32_t>(v))) return invalid();
+          part += static_cast<char32_t>(v);
+        } else {
+          if (kind == 'd') v = static_cast<std::int32_t>(v);
           if (!std::u32string_view{U"diuoxX"}.contains(code)) return invalid();
           bool decimal = code == 'i' || code == 'd';
           numeric = precision < 0;
@@ -1264,7 +1280,8 @@ struct ScriptApi {
           if (decimal && v < 0) magnitude = 0 - magnitude;
           if (!decimal && kind == 'd') magnitude = static_cast<std::uint32_t>(magnitude);
           int base = code == 'o' ? 8 : code == 'x' || code == 'X' ? 16 : 10;
-          std::array<char, 32> text{};
+          std::string text;
+          text.resize(std::numeric_limits<std::uint64_t>::digits);
           auto result = std::to_chars(text.data(), text.data() + text.size(), magnitude, base);
           if (precision || magnitude) part.assign(text.data(), result.ptr);
           if (code == 'X') for (auto& ch : part) ch = ascii::to_upper(ch);
@@ -1275,7 +1292,7 @@ struct ScriptApi {
       } else return invalid();
       auto size = prefix.size() + part.size();
       if (std::cmp_greater(width, size)) {
-        if (options.contains('-')) part.append(width - size, ' ');
+        if (left) part.append(width - size, ' ');
         else if (numeric && options.contains('0')) part.insert(0, width - size, '0');
         else out.append(width - size, ' ');
       }
@@ -1323,7 +1340,7 @@ struct ScriptApi {
 
   [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = read}]]
   auto GetFileDirectoryFromModule(std::string_view path) -> std::string {
-    return PathProperty::reduce_module_directory(PathProperty::get_file_directory(path));
+    return PathProperty::get_directory_without_module_directory(path);
   }
 
   [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = read}]]
@@ -1449,8 +1466,6 @@ static_assert(standard_function.size() == 180);
 
 void ScriptClientBase::register_standard() {
   // Called by ScriptClientBase after allocating the two independent streams.
-  mt_->set_mode(profile_.semantics.rng);
-  private_random_.set_mode(profile_.semantics.rng);
   auto const seed = static_cast<std::uint32_t>(mt_->get_seed());
   mt_->initialize_state(seed ^ 0xc3c3c3c3u);
   private_random_.initialize_state(((seed ^ 0xf27ea021u) << 11) ^ ((seed ^ 0x8b56c1b5u) >> 11));

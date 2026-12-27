@@ -44,7 +44,7 @@ void text_files(fs::path const& root) {
   text.add_line(L"one");
   text.add_line(L"");
   text.add_line(L"two");
-  check(text.store() && text.size() == 10);
+  check(text.store() && text.store() && text.size() == 10 && fs::file_size(out) == 10);
   text.close();
   ScriptBinaryFile raw;
   check(raw.open_read(out.wstring()) && raw.size() == 10);
@@ -53,6 +53,14 @@ void text_files(fs::path const& root) {
   check(text.open_write({.path = out.wstring(), .allowed_root = root.wstring()}));
   text.close();
   check(text.open_read(out.wstring()) && !text.line_count() && !text.size());
+  constexpr std::string_view bom = "\xef\xbb\xbf" "longer";
+  check(text.open_bytes(std::as_bytes(std::span{bom})));
+  check(text.open_write({.path = out.wstring(), .allowed_root = root.wstring()}));
+  check(text.store());
+  text.set_line(1, L"x");
+  check(text.store() && text.size() == 4 && fs::file_size(out) == 4);
+  text.close();
+  check(text.open_read(out.wstring()) && text.line(1) == L"x");
   check(!text.open_read((root / "missing").wstring()));
   check(fs::remove(in) && fs::remove(out) && fs::remove(out.parent_path()));
 }
@@ -98,14 +106,27 @@ void binary_files(fs::path const& root) {
   check(file.read_string(2, Page::utf16_be) == L"\u8868");
   check(file.position() == data.size() && file.read_i64() == 0);
   file.seek(data.size() - 1);
-  check(!file.readable(std::numeric_limits<std::size_t>::max()) && file.read_bytes(2).empty());
-  check(file.read_string(2, Page::utf8).empty() && file.position() == data.size() - 1);
+  check(!file.readable(std::numeric_limits<std::size_t>::max()) && file.read_bytes(2).size() == 1);
+  check(file.last_read_size() == 1 && file.position() == data.size());
+  check(file.read_string(2, Page::utf8).empty() && file.last_read_size() == 0);
   file.seek(data.size() + 1);
   check(!file.readable(1));
   file.seek(0);
   check(file.read_bool());
   file.close();
   check(!file.size() && !file.position() && fs::remove(path));
+  check(file.open_rw({.path = path.wstring(), .allowed_root = root.wstring()}));
+  file.set_byte_order(ByteOrder::big);
+  check(file.write_i64(-9007199254740993LL) && file.write_f64(2.25) && file.write_string(L"表", Page::utf8));
+  check(file.write_u8(42) && file.store());
+  check(file.open_rw({.path = path.wstring(), .allowed_root = root.wstring()}));
+  file.set_byte_order(ByteOrder::big);
+  check(file.read_i64() == -9007199254740993LL && file.read_f64() == 2.25);
+  check(file.read_string(3, Page::utf8) == L"表");
+  check(file.read_u16() == 42 * 256 && file.last_read_size() == 1);
+  check(file.read_u16() == 0 && file.last_read_size() == 0);
+  file.close();
+  check(fs::remove(path));
 }
 
 void scene() {

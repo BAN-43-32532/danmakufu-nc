@@ -82,7 +82,7 @@ struct DxAdapter {
   }
 
   template<class T>
-  static decltype(auto) decode(ScriptValue const& arg) {
+  static decltype(auto) decode(ScriptValue const& arg, bool typed = false) {
     if constexpr (std::is_same_v<T, ScriptValue const&>) return (arg);
     else if constexpr (std::is_same_v<std::remove_cvref_t<T>, std::wstring>) return arg.as_string();
     else if constexpr (std::is_same_v<std::remove_cvref_t<T>, std::string>) return arg.utf8();
@@ -91,7 +91,9 @@ struct DxAdapter {
       static_assert(scalar<T>);
       if constexpr (std::integral<T>)
         if (arg.is_integer()) return static_cast<T>(arg.as_int());
-      return number<T>(arg.as_real());
+      if constexpr (std::floating_point<T>)
+        if (typed) return static_cast<T>(arg.as_real(true));
+      return number<T>(arg.as_real(typed));
     }
   }
 
@@ -177,12 +179,14 @@ struct DxAdapter {
         // Script conversions preserve nonfinite doubles and the VM's integer rounding rules.
         auto const& arg = args[I - contexts];
         if constexpr (std::same_as<Input, ScriptValue>) {
-          if constexpr (std::same_as<T, double>) return arg.as_real();
+          if constexpr (std::same_as<T, double>) return arg.as_real(true);
           else return arg.as_int();
         } else if constexpr (std::same_as<T, double>) return double(arg);
         else return ScriptValue(&real_descriptor, arg).as_int();
       } else if constexpr (Numeric) return number<T>(args[I - contexts].number());
-      else if constexpr (std::is_same_v<Input, ScriptValue>) return decode<T>(args[I - contexts]);
+      else if constexpr (std::is_same_v<Input, ScriptValue>) return decode<T>(
+        args[I - contexts], vm && vm->get_engine()->dialect_profile().semantics.typed_int64
+      );
       else return number<T>(args[I - contexts]);
     }
 
@@ -478,6 +482,27 @@ class ScriptGroup {
 
   [[nodiscard]] Registry& table() noexcept { return node_->table; }
 
+  auto search(bool relative, auto query) const {
+    auto result = query(node_->table);
+    if (!result && relative) {
+      for (auto const& link: links_) {
+        auto other = link.lock();
+        if (!other || !other->attached) continue;
+        result = query(other->table);
+        if (result) break;
+      }
+    }
+    return result;
+  }
+
+  auto get_script(std::int64_t id, bool search_load, bool search_relative) const -> Owner {
+    return search(search_relative, [&](auto& registry) { return registry.find(id, search_load); });
+  }
+
+  auto get_script_result(std::int64_t id, bool search_load, bool search_relative) const -> Cell {
+    return search(search_relative, [&](auto& registry) { return registry.saved_result(id, search_load); }).value_or(Cell{});
+  }
+
   void link(ScriptGroup& other) { links_.emplace_back(other.node_); }
 
   static void mutual(ScriptGroup& a, ScriptGroup& b) {
@@ -621,15 +646,15 @@ struct ExpansionRequest {
 source_error(script::LineMap const& lines, int line, std::wstring_view message, std::wstring_view source)
   -> std::wstring;
 using CommonFields = world::Slots<script::ScriptValue>::Map;
-[[nodiscard]] auto read_common(record::RecordBuffer const& record, script::TypeRegistry& types, bool replay)
+[[nodiscard]] auto read_common(record::RecordBuffer const& record, script::TypeRegistry& types, bool replay, bool typed = false)
   -> std::optional<CommonFields>;
 
-[[nodiscard]] auto write_common(record::RecordBuffer& record, auto const& rows) -> bool {
+[[nodiscard]] auto write_common(record::RecordBuffer& record, auto const& rows, bool typed = false) -> bool {
   for (auto const& [key, item]: rows) {
-    auto bytes = script::encode_record(item.cell());
+    auto bytes = script::encode_record(item.cell(), typed);
     if (bytes.empty() || bytes.size() > std::numeric_limits<int>::max()) return false;
     if (
-      !record.set_record_as_integer(std::string(key.c_str()) + "_size", static_cast<int>(bytes.size()))
+      (!typed && !record.set_record_as_integer(std::string(key.c_str()) + "_size", static_cast<int>(bytes.size())))
       || !record.set_record(key, bytes.data(), bytes.size())
     )
       return false;
@@ -667,6 +692,10 @@ class ScriptManagerHost: public script::ScriptGroup<Owner, script::ScriptValue, 
 
   void start_script(std::int64_t id, bool worker, auto&& load, auto&& fail, bool unload = true) {
     this->table().start(id, worker, load, [&](Owner const& item) {
+      if (item->typed_script() && (!item->reset() || !item->run_script())) {
+        fail(item->error_message_text());
+        return false;
+      }
       if (item->is_event_exists("Initialize") && !item->run_script("Initialize")) fail(item->error_message_text());
       return !item->is_error();
     }, unload);
@@ -738,6 +767,11 @@ class ScriptRandom {
   [[nodiscard]] auto get_seed() const noexcept -> int { return random_.seed(); }
 
   auto seed_rng() -> int {
+    if (mode_ == Mode::ph3_mt_u32) {
+      auto const seed = get_int();
+      initialize_state(static_cast<std::uint32_t>(seed));
+      return seed;
+    }
     if (mode_ != Mode::ph3sx_xoshiro256ss) return random_.reseed(observe_);
     initialize_state(static_cast<std::uint32_t>(random_.next_u64() >> 1));
     return get_seed();
@@ -745,6 +779,7 @@ class ScriptRandom {
 
   auto get_int(int low = 0, int high = std::numeric_limits<int>::max()) -> int {
     if (mode_ == Mode::ph3sx_xoshiro256ss) return static_cast<int>(get_real(low, high));
+    if (mode_ == Mode::ph3_mt_u32) return random_.ph3_int(low, high, observe_);
     return random_.integer(low, high, observe_);
   }
 
@@ -754,6 +789,7 @@ class ScriptRandom {
       if (n >= 0x1p63) return std::numeric_limits<std::int64_t>::max();
       return static_cast<std::int64_t>(n);
     }
+    if (mode_ == Mode::ph3_mt_u32) return random_.ph3_int64(low, high, observe_);
     return random_.integer64(low, high, observe_);
   }
 
@@ -840,6 +876,8 @@ class ScriptClientBase {
   void set_path(std::wstring path) { engine_->set_path(std::move(path)); }
 
   bool compile_source_unit();
+  [[nodiscard]] auto typed_script() const noexcept -> bool { return profile_.semantics.typed_int64; }
+  auto reset() -> bool;
   bool run_script();
   bool run_script(std::string target);
   bool is_event_exists(std::string const& name);
@@ -1306,7 +1344,9 @@ class ScriptManagerCore {
 
   [[nodiscard]] auto issue_script_id() { return registry_.issue(); }
 
-  [[nodiscard]] auto get_script(std::int64_t id) { return registry_.find(id); }
+  [[nodiscard]] auto get_script(std::int64_t id, bool search_load = true, bool search_relative = false) -> Owner {
+    return group_.get_script(id, search_load, search_relative);
+  }
 
   void run_frame_step(int type) {
     group_.dispatch(type, [&](std::wstring message) { host().record_error(std::move(message)); });
@@ -1318,7 +1358,9 @@ class ScriptManagerCore {
     });
   }
 
-  bool running_script(std::int64_t id) { return registry_.running(id); }
+  auto running_script(std::int64_t id, bool relative = false) -> bool {
+    return group_.search(relative, [&](auto& registry) { return registry.running(id); });
+  }
   void unload_script(std::int64_t id) { registry_.unload(id); }
 
   void start_loaded_script(std::int64_t id, bool unload = true) {
@@ -1386,7 +1428,9 @@ class ScriptManagerCore {
 
   void request_event_all(int type, std::span<value const> args = {}) { group_.notify(type, args); }
 
-  [[nodiscard]] value get_script_result(std::int64_t id) { return registry_.result(id); }
+  [[nodiscard]] auto get_script_result(std::int64_t id, bool search_load = true, bool search_relative = false) -> value {
+    return group_.get_script_result(id, search_load, search_relative);
+  }
 
   static void add_relative_script_manager_mutual(auto const& first, auto const& second) {
     if (first != nullptr && second != nullptr) first->group_.mutual(first->group_, second->group_);
@@ -1425,6 +1469,14 @@ class ManagedClient: public Base {
   }
 
   int get_script_type() { return type_script_; }
+
+  auto reset() -> bool {
+    b_end_script_ = false;
+    pending_object_delete_ = false;
+    event_.type = 0;
+    event_.args = {};
+    return Base::reset();
+  }
 
   bool is_load() { return b_load_; }
 
@@ -1479,22 +1531,22 @@ class ManagedClient: public Base {
   }
 
  private:
-  double load(std::wstring const& path, bool worker) {
-    if (!script_manager_) return -1.;
+  auto load(std::wstring const& path, bool worker) -> std::int64_t {
+    if (!script_manager_) return -1;
     auto target = script_manager_->make_script(get_script_type());
-    if (!target) return -1.;
+    if (!target) return -1;
     auto const id =
       worker ? script_manager_->load_script_in_thread(path, target) : script_manager_->load_script_file(path, target);
     if (id < 0) this->report_script_error(script_manager_->load_error());
-    return static_cast<double>(id);
+    return id;
   }
 
  public:
   [[= script::ScriptFn{.name = "LoadScript"}]]
-  double Func_LoadScript(std::wstring path) { return load(path, false); }
+  auto Func_LoadScript(std::wstring path) -> std::int64_t { return load(path, false); }
 
   [[= script::ScriptFn{.name = "LoadScriptInThread"}]]
-  double Func_LoadScriptInThread(std::wstring path) { return load(path, true); }
+  auto Func_LoadScriptInThread(std::wstring path) -> std::int64_t { return load(path, true); }
 
   [[= script::ScriptFn{.name = "StartScript"}]]
   void Func_StartScript(std::int64_t id) {
@@ -1511,10 +1563,14 @@ class ManagedClient: public Base {
   }
 
   [[= script::ScriptFn{.name = "IsCloseScript", .leaf = true}]]
-  bool Func_IsCloseScript(std::int64_t id) { return !script_manager_ || script_manager_->is_close_script(id); }
+  auto Func_IsCloseScript(std::int64_t id) -> bool {
+    if (!script_manager_ || !this->typed_script()) return !script_manager_ || script_manager_->is_close_script(id);
+    auto target = script_manager_->get_script(id, true, true);
+    return !target || target->is_end_script();
+  }
 
   [[= script::ScriptFn{.name = "GetOwnScriptID", .leaf = true}]]
-  double Func_GetOwnScriptID() { return static_cast<double>(this->get_script_id()); }
+  auto Func_GetOwnScriptID() -> std::int64_t { return this->get_script_id(); }
 
   [[= script::ScriptFn{.name = "GetEventType", .leaf = true}]]
   int Func_GetEventType() { return event_.type; }
@@ -1539,7 +1595,7 @@ class ManagedClient: public Base {
   void Func_SetScriptArgument(SetScriptArgumentArgs params) {
     auto const& [id, index, argument] = params;
     if (!script_manager_) return;
-    auto target = script_manager_->get_script(id);
+    auto target = script_manager_->get_script(id, true, this->typed_script());
     if (!target) return;
     if (!(index >= 0 && index < std::numeric_limits<int>::max()))
       return this->report_script_error(L"Invalid script argument index.");
@@ -1548,7 +1604,7 @@ class ManagedClient: public Base {
 
   [[= script::ScriptFn{.name = "GetScriptResult"}]]
   value Func_GetScriptResult(std::int64_t id) {
-    return script_manager_ ? script_manager_->get_script_result(id) : value{};
+    return script_manager_ ? script_manager_->get_script_result(id, !this->typed_script(), this->typed_script()) : value{};
   }
 
   [[= script::ScriptFn{.name = "SetAutoDeleteObject", .leaf = true}]]
@@ -1565,7 +1621,7 @@ class ManagedClient: public Base {
   value Func_NotifyEvent(NotifyEventArgs params) {
     auto const& [id, type, argument] = params;
     if (!script_manager_ || !this->check_run_in_main_thread()) return {};
-    auto target = script_manager_->get_script(id);
+    auto target = script_manager_->get_script(id, !this->typed_script(), this->typed_script());
     if (!target) return {};
     return target->request_event(type, {&argument, 1});
   }
@@ -1584,7 +1640,7 @@ class ManagedClient: public Base {
     if (!this->check_run_in_main_thread()) return;
     if (id == this->get_script_id()) return this->report_script_error(L"A script cannot pause itself");
     if (script_manager_)
-      if (auto target = script_manager_->get_script(id)) target->pause_script(pause);
+      if (auto target = script_manager_->get_script(id, false, true)) target->pause_script(pause);
   }
 
   [[= script::ScriptFn{.dialects = std::to_underlying(script::Dialect::ph3sx), .name = "UnloadScriptFromCache"}]]
@@ -1600,12 +1656,12 @@ class ManagedClient: public Base {
   [[= script::ScriptFn{.dialects = std::to_underlying(script::Dialect::ph3sx), .name = "GetScriptStatus"}]]
   int script_status(std::int64_t id) {
     if (!script_manager_) return 0;
-    auto target = script_manager_->get_script(id);
+    auto target = script_manager_->get_script(id, true, true);
     if (!target) return 0;
     if (target->is_end_script()) return 5;
-    if (target->paused()) return 4;
     if (!target->is_load()) return 1;
-    return script_manager_->running_script(id) ? 3 : 2;
+    if (!script_manager_->running_script(id, true)) return 2;
+    return target->paused() ? 4 : 3;
   }
 
   [[= script::ScriptFn{.dialects = std::to_underlying(script::Dialect::ph3sx), .name = "StartScript"}]]
@@ -1647,7 +1703,7 @@ class ManagedClient: public Base {
     static value notify(script_machine* vm, int n, value const* args) {
       auto& self = *static_cast<ManagedClient*>(vm->data);
       if (!self.script_manager_ || !self.check_run_in_main_thread()) return {};
-      auto target = self.script_manager_->get_script(args[0].as_int());
+      auto target = self.script_manager_->get_script(args[0].as_int(), false, true);
       if (!target) return {};
       return target->request_event(static_cast<int>(args[1].as_int()), {args + 2, static_cast<std::size_t>(n - 2)});
     }

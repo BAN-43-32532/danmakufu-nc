@@ -90,6 +90,7 @@ struct DialectProfile {
   [[nodiscard]] static constexpr auto dnh_012m_default() noexcept -> DialectProfile {
     DialectProfile profile{};
     profile.active                              = Dialect::dnh_012m;
+    profile.syntax.script_version_2              = true;
     profile.enabled                             = Dialect::core | Dialect::dnh_012m;
     profile.semantics.split_line_truncates_tail = true;
     profile.semantics.legacy_utf16_include_line_count = false;
@@ -126,7 +127,7 @@ struct DialectProfile {
 
   [[nodiscard]] auto fingerprint(std::uint64_t seed = 14695981039346656037ULL) const noexcept -> std::uint64_t {
     // Invalidate manifests and IR built before conditional expansion and native scope isolation.
-    constexpr std::uint64_t frontend_revision{1};
+    constexpr std::uint64_t frontend_revision{2};
     std::array<std::uint64_t, 5> fields{
       std::to_underlying(active), enabled, syntax.bits(), semantics.bits(), frontend_revision
     };
@@ -151,6 +152,7 @@ struct DialectProfile {
   auto profile = mode == presentation::GameMode::zlabel ? DialectProfile::zlabel_default()
                : mode == presentation::GameMode::ph3sx ? DialectProfile::ph3sx_default()
                                                        : DialectProfile::ph3_woo_default();
+  if (mode == presentation::GameMode::ph3) profile.semantics.rng = RngMode::ph3_mt_u32;
   if (multiline == "on" || multiline == "off")
     profile.semantics.legacy_multiline_string_line_offset = multiline == "on";
   return profile;
@@ -162,6 +164,13 @@ struct ApiOverlayEntry {
   bool        allow_override{};
   DialectMask dialects{std::to_underlying(Dialect::core)};
 };
+
+template<class Entry>
+constexpr auto binding_conflict(Entry const& left, Entry const& right) -> bool {
+  return left.name == right.name
+      && (left.arguments == right.arguments || (left.variadic && left.arguments < right.arguments)
+          || (right.variadic && right.arguments < left.arguments));
+}
 
 // Resolve into a private table. A rejected extension must leave every slot untouched.
 template<class Entry>
@@ -179,7 +188,10 @@ template<class Entry>
   }
   for (auto const& spec: overlays) {
     if (!(profile.enabled & spec.dialects)) continue;
-    auto const it = std::ranges::find(result, spec.entry.name, &Entry::name);
+    auto const it = std::ranges::find_if(result, [&](auto const& entry) {
+      if constexpr (requires { entry.arguments; entry.variadic; }) return binding_conflict(entry, spec.entry);
+      else return entry.name == spec.entry.name;
+    });
     if (it == result.end()) result.push_back(spec.entry);
     else if (spec.allow_override) *it = spec.entry;
     else if (profile.semantics.strict_overlay_conflict)
@@ -221,7 +233,6 @@ template<class Entry>
     (name == "ObjRender_GetAngleX"
      || name == "ObjRender_GetAngleY"
      || name == "ObjRender_GetAngleZ"
-     || name == "ObjRender_GetBlendType"
      || name == "ObjRender_GetScaleX"
      || name == "ObjRender_GetScaleY"
      || name == "ObjRender_GetScaleZ"

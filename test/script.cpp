@@ -268,6 +268,17 @@ static_assert(binding_conflict(variadic_overlap[0], variadic_overlap[0]));
 static_assert(!binding_conflict(overload_bindings[0], overload_bindings[1]));
 
 void check_streams() {
+  auto ph3 = DialectProfile::ph3_woo_default();
+  ph3.semantics.rng = RngMode::ph3_mt_u32;
+  engine::runtime::ScriptClientBase classic{
+    {.files = &fixture::files, .hooks = fixture::script_hooks(), .seed = 5489u, .dialect = ph3}
+  };
+  check(classic.set_source("@Test { SetScriptResult([rand(0,1),rand(0,1)]); }")
+        && classic.compile_source_unit() && classic.run_script("Test"));
+  auto const draws = classic.get_result_value();
+  constexpr double scale{1. / 4294967295.};
+  check(draws.index_as_array(0).as_real() == 3499211612u * scale);
+  check(draws.index_as_array(1).as_real() == 581869302u * scale);
   // ver-tcl RandProvider, seed 314159. Compare IEEE-754 bits rather than rounded script output.
   constexpr std::array<std::uint64_t, 16> bits{
     0x3fe29c0696ff65a7ULL,
@@ -910,6 +921,16 @@ void standard_library() {
       assert(RegexReplace("a1b2c", "[0-9]", "[$`]") == "a[a]b[a1b]c", "whole prefix");
       assert(StringFormat("%08.2f|%08.2f","ff",1.0/0.0,-1.0/0.0) == "     inf|    -inf", "nonfinite padding");
       assert(StringFormat("%.2s","s","A😀B") == "A😀", "scalar precision");
+      assert(StringFormat("%*.*f","ddf",-6,2,1.5) == "1.50  ", "dynamic width");
+      assert(StringFormat("%.1a %.1A","ff",1.5,1.5) == "0x1.8p+0 0X1.8P+0", "hex float");
+      assert(StringFormat("%c","d",128512) == "😀" && StringFormat("%c","d",55296) == "[invalid format]", "scalar");
+      assert(StringFormat("%c","l",4294967361) == "[invalid format]", "wide scalar");
+      assert(vtos("d",9007199254740993) == "9007199254740993" && vtos("s","😀") == "😀", "vtos");
+      assert(vtos("q",1) == "[invalid format]" && rtos("0..0",1) == "[invalid format]", "invalid format");
+      assert(Float_IsInf(ator("-inf")) && Float_IsNan(ator("nan")) && ator("0x1.8p2") == 6, "ator");
+      assert(Float_IsInf(as_float("inf")) && Float_IsNan(as_float("nan")), "float conversion");
+      assert(SplitString(",a|,b,",",|") == ["","a","","b",""] && SplitString("",",") == [""], "split fields");
+      assert(GetFileDirectoryFromModule("abc/xyz.txt") == "abc/", "relative directory");
       assert(RegexMatch("A😀B","^A(.)B$")[1] == "😀" && RegexReplace("A😀B","😀","字") == "A字B", "scalar regex");
       assert(M_PI > 3.14 && M_PI_X2 == M_PI * 2 && VAR_STRING == 64 && VAR_INT == 1, "constants");
       assert(Float_IsInf(INF) && Float_IsNan(NAN) && Float_Classify(0) == FLOAT_TYPE_ZERO, "floats");
@@ -1232,6 +1253,7 @@ void cells() {
     auto alias = list;
     list.replace(0, Value{std::int64_t{12}});
     check(alias.at(0).integer() == number && list.at(0).integer() == 12);
+    check(alias.element_kind() == Kind::integer);
     check(Value(std::bit_cast<double>(boxed ? Value::wide_integer_tag : Value::integer_tag)).is_real());
   }
   static_assert(Value::empty_tag < Value::boolean_tag);
@@ -2322,7 +2344,7 @@ void nested_events() {
       let completed = false;
       let posted = false;
       let frames = 0;
-      @Initialize { Go(); }
+      @Initialize { assert(typeof(GetOwnScriptID()) == 1, "integer id"); Go(); }
       task Spawn() { yield; posted = true; }
       task Go() {
         yield;
@@ -2565,6 +2587,32 @@ void routed_events() {
       check(!manager.is_error());
       return script;
     };
+    if (profile.semantics.typed_int64) {
+      std::ofstream file{path, std::ios::binary};
+      file << R"(
+        let runs = 41;
+        @Initialize { runs++; SetScriptResult(runs); }
+        @MainLoop { runs++; SetScriptResult(runs); }
+      )";
+      file.close();
+      std::shared_ptr<game::ManagedScript> script = std::make_unique<game::ManagedScript>(device.client);
+      script->set_script_manager(&manager);
+      auto const id = manager.load_script_file(path.wstring(), script);
+      check(id >= 0 && !manager.get_script(id, false) && manager.get_script(id, true) == script);
+      script->pause_script(true);
+      check(script->script_status(id) == 2);
+      for (int attempt{}; attempt < 2; ++attempt) {
+        script->start_with_policy(id, false);
+        check(!manager.is_error() && script->script_status(id) == 3);
+        check(script->get_result_value().as_int() == 42);
+        manager.run_frame_step(-1);
+        check(script->get_result_value().as_int() == 43);
+        manager.close_script(id);
+        manager.run_frame_step(-1);
+        check(!manager.running_script(id));
+      }
+      manager.unload_script(id);
+    }
     auto target = load(R"(
       @Event {
         alternative(GetEventType())
@@ -2852,6 +2900,13 @@ void host_profiles(std::filesystem::path const& root, std::filesystem::path cons
   constexpr auto answer = [](fixture::script_machine*, int, fixture::value const*) -> fixture::value {
     return fixture::value(nullptr, 42.);
   };
+  std::array const base{fixture::function{"Overload", answer, 1}};
+  Spec overload{{"Overload", answer, 2}};
+  auto slots = resolve_bindings<fixture::function>(base, {&overload, 1}, profile);
+  check(slots && slots->size() == 2);
+  overload.entry.arguments = 0;
+  overload.entry.variadic = true;
+  check(!resolve_bindings<fixture::function>(base, {&overload, 1}, profile));
   Spec replace{
     {"GetScriptArgumentCount", answer, 0}
   };
@@ -2965,6 +3020,16 @@ void host_values() {
   auto        type = [&](Value const&) -> void* { return &descriptor; };
   RecordTypes types{&descriptor, type};
   check(encode_record(decode_record(bytes, types)) == bytes);
+  auto flags = Value::sequence(&descriptor);
+  flags.append(&descriptor, Value{true});
+  check(flags.element_kind() == Kind::boolean);
+  auto const number = Value{std::int64_t{0x0102030405060708}};
+  constexpr std::array<unsigned char, 9> wire{1, 8, 7, 6, 5, 4, 3, 2, 1};
+  check(std::ranges::equal(encode_record(number, true), std::as_bytes(std::span{wire})));
+  for (auto const& item: {number, flags, value, Value::sequence(&descriptor), Value{3.5}}) {
+    auto const encoded = encode_record(item, true);
+    check(!encoded.empty() && encode_record(decode_record(encoded, types, true), true) == encoded);
+  }
   bytes.pop_back();
   check(decode_record(bytes, types).kind() == Kind::empty);
   for (auto x: {Value(true), Value(4.25), Value(U'\U0001f600'), Value::numbers(&descriptor, std::array{1., 2.})}) {

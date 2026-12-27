@@ -357,7 +357,7 @@ constexpr bool typed_arithmetic(std::string_view name) {
     "$add", "$subtract", "$multiply", "$divide", "$quotient", "$remainder", "$power", "$negative",
     "$left", "$right", "$and", "$or", "$xor", "$invert",
     "add", "subtract", "multiply", "divide", "negative", "remainder", "power",
-    "as_int", "as_float", "successor", "predecessor", "bit_and", "bit_or", "bit_xor", "bit_not", "bit_left", "bit_right"
+    "modc", "compare", "as_int", "as_float", "successor", "predecessor", "bit_and", "bit_or", "bit_xor", "bit_not", "bit_left", "bit_right"
   });
   return std::ranges::contains(names, name);
 }

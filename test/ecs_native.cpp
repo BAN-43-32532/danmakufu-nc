@@ -927,15 +927,18 @@ void stage_bindings() {
   check(RegistryProbe<StgStageShotScript>{}.functions(4) == 1);
   check(RegistryProbe<StgStagePlayerScript>{}.functions(16) == 12);
   auto const& entries   = stage.entries();
-  auto const  first     = entries.size() - 267;
-  auto const  stage_fns = std::span(entries).subspan(first, 185);
+  auto const  first     = entries.size() - 263;
+  auto const  stage_fns = std::span(entries).subspan(first, 181);
   check(
     std::ranges::is_sorted(stage_fns, {}, &engine::script::NativeFunction::name)
     && std::ranges::any_of(stage_fns, [](auto const& fn) { return fn.name == "SaveCommonDataAreaToReplayFile"; })
   );
-  check(entries[first + 185].name == "SCREEN_WIDTH" && entries[first + 185].number == 640);
+  for (auto name: {"ObjShot_SetGrazeInvalidFrame", "StgStraightLaserA1", "GetShotDelayRenderBlendType",
+                   "SetShotDelayRenderBlendType"})
+    check(std::ranges::none_of(stage_fns, [&](auto const& fn) { return fn.name == name; }));
+  check(entries[first + 181].name == "SCREEN_WIDTH" && entries[first + 181].number == 640);
   unsigned numeric = 0, patterns = 0;
-  for (auto const& fn: std::span(entries).subspan(first, 185)) {
+  for (auto const& fn: std::span(entries).subspan(first, 181)) {
     if (fn.numeric != NumericBinding::none) {
       ++numeric;
       check(fn.leaf && !fn.direct);
@@ -1501,7 +1504,7 @@ auto main(int argc, char** argv) -> int {
     std::puts("surface,index,name,arity,leaf,numeric,direct,literal,value,kind,dialects");
     RegistryProbe<StgControlScript>{}.dump("Control", 103);
     RegistryProbe<StgPackageScript>{}.dump("Package", 16);
-    RegistryProbe<StgStageScript>{}.dump("Stage", 267);
+    RegistryProbe<StgStageScript>{}.dump("Stage", 263);
     RegistryProbe<StgStageSystemScript>{}.dump("StageSystem", 1);
     RegistryProbe<StgStageItemScript>{}.dump("StageItem", 3);
     RegistryProbe<StgStageShotScript>{}.dump("StageShot", 4);

@@ -539,7 +539,7 @@ void lexical(TypeRegistry& types) {
   reject("/* comment */", profile, L"disabled");
   profile.syntax.include_directive = false;
   reject("#include \"a\"", profile, L"disabled");
-  // Both readers historically inspect the immediately preceding backslash.
+  // The include scanner consumes pairs even when the legacy lexer rejects this literal.
   constexpr std::string_view trailing = R"(let x="foo\\";)";
   reject(trailing, {}, L"Unterminated string literal");
   LineMap lines;
@@ -549,7 +549,7 @@ void lexical(TypeRegistry& types) {
   auto identity = [](std::wstring path) { return path; };
   static_assert(std::is_empty_v<IncludeExpander>);
   auto expanded = IncludeExpander::expand({read, identity, identity, L"/"}, L"/main", trailing, lines, {}, {});
-  check(!expanded && expanded.error().line == 1 && expanded.error().message.contains(L"End-of-file"));
+  check(expanded && expanded->dependencies.inputs.empty());
   constexpr std::string_view quoted = R"(let a='\"'; let b='\''; let c='"'; let path="Screenshots/" ~ "x";)";
   auto literals = IncludeExpander::expand({read, identity, identity, L"/"}, L"/main", quoted, lines, {}, {});
   check(literals && literals->dependencies.inputs.empty());
@@ -959,7 +959,11 @@ auto frontend_scopes(TypeRegistry& types) -> void {
       )",
         42
       );
-    } else run("function Legacy(x){result = x + 1;} Capture(Legacy(41));", 42);
+    } else {
+      run("function Legacy(x){result = x + 1;} Capture(Legacy(41));", 42);
+      run(R"(let n=0; loop("2"){n++;} loop(1.5){n++;} Capture(n);)", 4);
+      run("function Outer(x){function Inner(){return x+1;} return Inner();} Capture(Outer(41));", 42);
+    }
     for (auto source:
          {"function length(a,b){return a;}",
           "function Arity(){return 1;}",
@@ -1050,6 +1054,34 @@ void typed_execution(TypeRegistry& types, DialectProfile profile, Cache cache = 
     function Plus(int a) { return a + 1; }
     function Trap() { Fail(0); return true; }
     @Verify {
+      let real = 0b101f + 0o10f + 0x10f;
+      assert(real == 29.0 && typeof(real) == 2 && 0xff == 255, "base suffix");
+      assert(12.75i == 12 && 2e3i == 2 && 9223372036854775808 == hi, "integer literal");
+      assert(typeof([]) == 16 && typeof("") == 64, "null array");
+      let exact = [9007199254740993, 9007199254740995];
+      assert(exact[1] == 9007199254740995 && typeof(exact[0]) == 1, "folded int array");
+      if (true) let branchValue = 1; else let branchValue = 2;
+      loop(1) let branchValue = 3;
+      while(false) let branchValue = 4;
+      times(1) let branchValue = 5;
+      for(int iter = 0; iter < 1; iter++) let branchValue = 6;
+      ascent(j in 0..1) let branchValue = 7;
+      descent(j in 0..1) let branchValue = 8;
+      int trips = 0;
+      loop(2.8) trips++;
+      loop("2") trips++;
+      assert(trips == 4, "loop count");
+      let scalar = 1; scalar = 3.75;
+      let converted = [1]; converted = [3.75];
+      assert(scalar == 3 && typeof(scalar) == 1 && converted == [3], "implicit assignment");
+      let steps = [[1, 2]]; steps++;
+      assert(steps == [[2, 3]], "array successor");
+      steps--;
+      assert(steps == [[1, 2]], "array predecessor");
+      assert(compare(true,'1') == 0, "char bool promotion");
+      assert(typeof(compare(1.2,2.3)) == 1, "compare result");
+      assert(typeof(bit_and(3,[1,2])) == 2 && bit_and(3,[1,2]) == 2, "array promotion");
+      assert(as_float([1,2,3]) == 3 && as_float("0x1.8p2") == 6, "typed number");
       assert(hi + 1 == lo && lo - 1 == hi && -lo == lo, "wrap");
       assert(hi > hi - 1 && wide > wide - 1 && wide - (1 << 60) == 3, "precision");
       assert(Plus(wide, 4) == wide + 4 && Plus(4) == 5, "overload");
@@ -1135,16 +1167,59 @@ void typed_execution(TypeRegistry& types, DialectProfile profile, Cache cache = 
   check(!vm.get_error() && result.is_integer() && result.as_int() == (1LL << 60) + 3);
 }
 
+auto typed_result_bytes(TypeRegistry& types, DialectProfile profile, Runtime& runtime) {
+  CompiledScript::Installation install{runtime, VmRuntimeHooks::observing<scalar_probe>(nullptr)};
+  CompiledScript code;
+  check(code.compile(types, R"(
+    let n = 9007199254740995;
+    function Check(x) { return modc(x, 7); }
+    let i = 0;
+    loop(3.5) { i += 1; }
+    let small = 4294967301;
+    let divisor = 7;
+    let m = 0;
+    let order = 0;
+    let converted = 1;
+    let source = 3.5;
+    @Calc {
+      m = modc(small, divisor);
+      order = compare(small, divisor);
+      converted = source;
+      Capture([Check(n), Check(-n), compare(n,n-1), i, m, order, converted]);
+    }
+  )", functions, {}, profile));
+  ScriptValue result;
+  VirtualMachine vm{&code};
+  vm.data = &result;
+  vm.run();
+  native_steps = 0;
+  vm.call("Calc");
+  check(!vm.get_error() && result.cell().element_kind() == Kind::integer);
+  if (runtime.options.mode == Jit::sync) check(native_steps != 0);
+  check(result.index_as_array(4).as_int() == 4294967301LL % 7);
+  check(result.index_as_array(5).as_int() == 1 && result.index_as_array(6).as_int() == 3);
+  check(result.index_as_array(0).as_int() == 9007199254740995LL % 7);
+  check(result.index_as_array(1).as_int() == -9007199254740995LL % 7);
+  check(result.index_as_array(3).as_int() == 3);
+  return encode_record(result.cell(), true);
+}
+
 void typed_cases(TypeRegistry& types, Runtime& runtime, fs::path const& path) {
   constexpr auto sx = DialectProfile::ph3sx_default();
   constexpr auto zlabel = DialectProfile::zlabel_default();
   auto saved = runtime.options;
   engine::jobs::JobSystem jobs;
   check(jobs.start().has_value());
+  runtime.options.mode = Jit::off;
+  auto const expected = typed_result_bytes(types, sx, runtime);
+  check(!expected.empty());
   for (auto mode: {Jit::off, Jit::sync, Jit::async, Jit::eager}) {
     runtime.options.mode = mode;
     runtime.options.jobs = mode == Jit::async ? &jobs : nullptr;
-    for (auto profile: {sx, zlabel}) typed_execution(types, profile);
+    for (auto profile: {sx, zlabel}) {
+      typed_execution(types, profile);
+      check(typed_result_bytes(types, profile, runtime) == expected);
+    }
   }
   jobs.stop();
   runtime.options = saved;
@@ -1178,7 +1253,9 @@ void typed_cases(TypeRegistry& types, Runtime& runtime, fs::path const& path) {
     check(!bound.get_error());
   }
   runtime.options.mode = Jit::off;
-  for (std::string_view invalid: {"var x=1 % 0;", "var x=1 ~/ 0;", "var x=[1][-1..1];"}) {
+  for (std::string_view invalid: {"var x=1 % 0;", "var x=1 ~/ 0;", "var x=[1][-1..1];",
+                                 "let x=1; x=[1];", "let x=[1]; x=[true];", "let x=contains([1],[1]);",
+                                 "let x=remove([1],[1]);", "let x=replace([1],[1],2);"}) {
     CompiledScript code;
     check(code.compile(types, invalid, functions, {}, sx));
     VirtualMachine vm(&code);
@@ -1186,12 +1263,14 @@ void typed_cases(TypeRegistry& types, Runtime& runtime, fs::path const& path) {
     check(vm.get_error());
   }
   for (std::string_view bad: {"const int a = 1; a = 2;", "int a = 0b102;", "int x = 0x;", "continue;",
-                             "int x = true ? 3;", "let a = __funcptr(B);"}) {
+                             "int x = true ? 3;", "let a = __funcptr(B);", "function F(){ @Nested{} }",
+                             "sub<int> F(){}", "sub F(int x){}", "@Event(int x){}", "ascent(const int i in 0..2){}",
+                             "descent(const int i in 0..2){}", "if(true) let x=1; Capture(x);"}) {
     CompiledScript code;
     check(!code.compile(types, bad, functions, {}, sx));
   }
   for (std::string_view bad: {"int a=1;", "let x=0x12;", "let x=true?1:2;", "let x=1<<3;",
-                             "for(;;){}", "wait(1);", "func A(){}", "let x=as_int(1);"}) {
+                             "for(;;){}", "wait(1);", "func A(){}", "let x=as_int(1);", "function F(){ @Nested{} }"}) {
     CompiledScript code;
     check(!code.compile(types, bad, functions));
   }

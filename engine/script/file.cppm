@@ -16,7 +16,7 @@ struct WriteTarget {
 
 class ScriptTextFile {
   std::vector<std::wstring> lines_;
-  io::File                  output_;
+  io::Path                  output_;
   std::uint64_t             size_{};
   text::Encoding            encoding_{text::Encoding::utf8};
   bool                      crlf_{true};
@@ -27,7 +27,7 @@ class ScriptTextFile {
   [[nodiscard]] auto open_write(WriteTarget target) -> bool;
   [[nodiscard]] auto store() -> bool;
 
-  void close() { output_ = {}; }
+  void close() { output_.clear(); }
 
   [[nodiscard]] auto size() const noexcept -> std::uint64_t { return size_; }
 
@@ -60,13 +60,22 @@ class ScriptBinaryFile {
   std::vector<std::byte> bytes_;
   std::size_t            cursor_{};
   ByteOrder              order_{};
+  io::Path               output_;
+  std::size_t            last_read_{};
+
+  template<class U>
+  auto write_unsigned(U n) -> bool {
+    if constexpr (sizeof(U) > 1)
+      if ((order_ == ByteOrder::big) != (std::endian::native == std::endian::big)) n = std::byteswap(n);
+    return write_bytes(std::as_bytes(std::span{&n, 1}));
+  }
 
   template<class U>
   auto read_unsigned() noexcept -> U {
     auto input = read_bytes(sizeof(U));
     if (input.empty()) return {};
-    U n;
-    std::memcpy(&n, input.data(), sizeof n);
+    U n{};
+    std::ranges::copy(input, std::as_writable_bytes(std::span{&n, 1}).begin());
     if constexpr (sizeof(U) > 1)
       if ((order_ == ByteOrder::big) != (std::endian::native == std::endian::big)) return std::byteswap(n);
     return n;
@@ -75,12 +84,32 @@ class ScriptBinaryFile {
  public:
   [[nodiscard]] auto open_read(std::wstring_view path) -> bool;
 
+  [[nodiscard]] auto open_rw(WriteTarget target) -> bool;
+  [[nodiscard]] auto store() -> bool;
+  [[nodiscard]] auto last_read_size() const noexcept -> std::size_t { return last_read_; }
+  auto write_bytes(std::span<std::byte const> data) -> bool;
+  auto write_string(std::wstring_view text, text::CodePage page) -> bool;
+  auto write_bool(bool v) -> bool { return write_u8(v ? 1 : 0); }
+  auto write_u8(std::uint8_t v) -> bool { return write_unsigned(v); }
+  auto write_i8(std::int8_t v) -> bool { return write_unsigned(std::bit_cast<std::uint8_t>(v)); }
+  auto write_u16(std::uint16_t v) -> bool { return write_unsigned(v); }
+  auto write_i16(std::int16_t v) -> bool { return write_unsigned(std::bit_cast<std::uint16_t>(v)); }
+  auto write_u32(std::uint32_t v) -> bool { return write_unsigned(v); }
+  auto write_i32(std::int32_t v) -> bool { return write_unsigned(std::bit_cast<std::uint32_t>(v)); }
+  auto write_u64(std::uint64_t v) -> bool { return write_unsigned(v); }
+  auto write_i64(std::int64_t v) -> bool { return write_unsigned(std::bit_cast<std::uint64_t>(v)); }
+  auto write_f32(float v) -> bool { return write_u32(std::bit_cast<std::uint32_t>(v)); }
+  auto write_f64(double v) -> bool { return write_u64(std::bit_cast<std::uint64_t>(v)); }
+
   void open_bytes(std::vector<std::byte> bytes) {
+    close();
     bytes_ = std::move(bytes);
     cursor_ = 0;
   }
 
   void close() {
+    output_.clear();
+    last_read_ = 0;
     bytes_.clear();
     cursor_ = 0;
   }
@@ -98,7 +127,8 @@ class ScriptBinaryFile {
   [[nodiscard]] auto byte_order() const noexcept -> ByteOrder { return order_; }
 
   auto read_bytes(std::size_t n) noexcept -> std::span<std::byte const> {
-    if (!readable(n)) return {};
+    n = std::min(n, size() - cursor_);
+    last_read_ = n;
     return std::span(bytes_).subspan(std::exchange(cursor_, cursor_ + n), n);
   }
 

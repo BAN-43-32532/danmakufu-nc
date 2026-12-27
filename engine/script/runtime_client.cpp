@@ -64,6 +64,8 @@ ScriptClientBase::ScriptClientBase(ClientServices const& services, script::Diale
 
   common_data_manager_ = std::make_unique<ScriptCommonDataManager>();
   mt_                  = std::make_unique<ScriptRandom>(services.seed, services.observe);
+  mt_->set_mode(profile_.semantics.rng);
+  private_random_.set_mode(profile_.semantics.rng);
   add_function<common_function>();
   add_function<common_constants>();
   if (profile_.enabled & (sx | zl)) register_standard();
@@ -241,6 +243,14 @@ bool ScriptClientBase::compile_source_unit() {
       cache_->publish(engine_->get_path(), engine_);
   }
 
+  return reset();
+}
+
+auto ScriptClientBase::reset() -> bool {
+  b_error_ = false;
+  client_error_.clear();
+  paused_ = false;
+  value_res_ = {};
   auto ok  = execution_.attach(engine_->compiled_engine(), this);
   machine_ = execution_.get();
   if (!machine_) return fail(L"Cannot create virtual machine");
@@ -470,16 +480,17 @@ auto ScriptClientBase::Func_ItoA(int number) -> std::wstring { return std::to_ws
 auto ScriptClientBase::Func_RtoA(double number) -> std::wstring { return std::format(L"{:.6f}", number); }
 
 auto ScriptClientBase::Func_RtoS(std::wstring const& format, double num) -> std::wstring {
+  auto const invalid = typed_script() ? L"[invalid format]" : L"error format";
   int  space{}, zero{}, fraction{};
   bool decimal{};
-  if (format.size() > 65536) return L"error format";
+  if (format.size() > 65536) return invalid;
   for (auto ch: format) {
-    if (ch > 127) return L"error format";
+    if (ch > 127 || (typed_script() && !std::wstring_view{L"#.0"}.contains(ch))) return invalid;
     if (ch == L'#') ++space;
-    if (ch == L'.' && std::exchange(decimal, true)) return L"error format";
+    if (ch == L'.' && std::exchange(decimal, true)) return invalid;
     if (ch == L'0') ++(decimal ? fraction : zero);
   }
-  if (!zero && !space) return {};
+  if (!zero && !space) return typed_script() ? invalid : L"";
   auto result =
     zero ? std::format(L"{:0{}.{}f}", num, zero, fraction) : std::format(L"{:{}.{}f}", num, space, fraction);
 
@@ -498,6 +509,7 @@ auto ScriptClientBase::Func_RtoS(std::wstring const& format, double num) -> std:
 }
 
 auto ScriptClientBase::Func_VtoS(std::wstring const& format, value const& input) -> std::wstring {
+  auto const invalid = typed_script() ? L"[invalid format]" : L"error format";
   std::wstring_view pattern = format;
   bool              left    = pattern.starts_with(L'-');
   if (left) pattern.remove_prefix(1);
@@ -513,28 +525,33 @@ auto ScriptClientBase::Func_VtoS(std::wstring const& format, value const& input)
   };
   int width     = read();
   int precision = -1;
-  if (width < 0) return L"error format";
+  if (width < 0) return invalid;
   if (pattern.starts_with(L'.')) {
     pattern.remove_prefix(1);
     precision = read();
-    if (precision < 0) return L"error format";
+    if (precision < 0) return invalid;
   }
-  if (pattern.empty()) return {};
+  if (pattern.empty()) return typed_script() ? invalid : L"";
   if (pattern == L"f") {
     if (precision < 0) precision = 6;
-    if (left) return std::format(L"{:<{}.{}f}", input.as_real(), width, precision);
-    if (pad) return std::format(L"{:0{}.{}f}", input.as_real(), width, precision);
-    return std::format(L"{:{}.{}f}", input.as_real(), width, precision);
+    if (left) return std::format(L"{:<{}.{}f}", input.as_real(typed_script()), width, precision);
+    if (pad) return std::format(L"{:0{}.{}f}", input.as_real(typed_script()), width, precision);
+    return std::format(L"{:{}.{}f}", input.as_real(typed_script()), width, precision);
   }
   if (pattern == L"s") {
-    auto bytes = to_mbcs(input.as_string());
-    if (precision >= 0 && std::cmp_less(precision, bytes.size())) bytes.resize(static_cast<unsigned>(precision));
+    auto bytes = typed_script() ? text::to_utf8(input.as_string()).value_or("") : to_mbcs(input.as_string());
+    if (precision >= 0 && std::cmp_less(precision, bytes.size())) {
+      auto end = static_cast<std::size_t>(precision);
+      if (typed_script())
+        while (end && (bytes[end] & 0xc0) == 0x80) --end;
+      bytes.resize(end);
+    }
     if (std::cmp_greater(width, bytes.size()))
       bytes.insert(left ? bytes.size() : 0, static_cast<unsigned>(width) - bytes.size(), ' ');
-    return to_wide(bytes);
+    return typed_script() ? text::from_utf8(bytes).value_or(L"") : to_wide(bytes);
   }
-  if (pattern != L"d") return L"error format";
-  auto n   = script::number<int>(input.as_real());
+  if (pattern != L"d") return invalid;
+  auto n   = typed_script() ? input.as_int() : script::number<int>(input.as_real());
   auto str = std::to_wstring(n);
   if (precision == 0 && n == 0) str.clear();
   auto digits = str.size() - static_cast<unsigned>(n < 0);
@@ -553,7 +570,9 @@ auto ScriptClientBase::Func_VtoS(std::wstring const& format, value const& input)
 
 auto ScriptClientBase::Func_AtoI(std::wstring const& text) -> int { return utility::number<int>(text); }
 
-auto ScriptClientBase::Func_AtoR(std::wstring const& text) -> double { return utility::number<double>(text); }
+auto ScriptClientBase::Func_AtoR(std::wstring const& input) -> double {
+  return script::parse_script_real(text::to_utf8(input).value_or(""), true);
+}
 
 auto ScriptClientBase::Func_TrimString(std::wstring const& text) -> std::wstring {
   return text::trim_legacy_wide(text);
@@ -561,7 +580,15 @@ auto ScriptClientBase::Func_TrimString(std::wstring const& text) -> std::wstring
 
 auto ScriptClientBase::Func_SplitString(std::wstring const& text, std::wstring const& delimiter)
   -> std::vector<std::wstring> {
-  return utility::split(text, delimiter);
+  if (!typed_script()) return utility::split(text, delimiter);
+  std::vector<std::wstring> parts;
+  std::size_t start{};
+  for (;;) {
+    auto const end = text.find_first_of(delimiter, start);
+    parts.emplace_back(text, start, end - start);
+    if (end == std::wstring::npos) return parts;
+    start = end + 1;
+  }
 }
 
 auto ScriptClientBase::Func_GetModuleDirectory() -> std::wstring { return PathProperty::get_module_directory(); }

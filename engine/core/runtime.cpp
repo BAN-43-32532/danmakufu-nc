@@ -89,6 +89,17 @@ std::int64_t Random::integer64(std::int64_t low, std::int64_t high, Observe trac
   return sample(std::uniform_int_distribution<std::int64_t>(low, high), generator_, trace);
 }
 
+auto Random::ph3_int(int low, int high, Observe trace) -> int {
+  return static_cast<int>(ph3_real(low, high, trace));
+}
+
+auto Random::ph3_int64(std::int64_t low, std::int64_t high, Observe trace) -> std::int64_t {
+  if (low == high) return low;
+  auto const draw = ph3_real(static_cast<double>(low), static_cast<double>(high), trace);
+  if (draw >= 0x1p63) return std::numeric_limits<std::int64_t>::max();
+  return std::clamp(static_cast<std::int64_t>(draw), std::min(low, high), std::max(low, high));
+}
+
 auto Random::ph3_real(double low, double high, Observe trace) -> double {
   if (!std::isfinite(low) || !std::isfinite(high)) return 0;
   if (low == high) return low;
@@ -103,6 +114,7 @@ auto Random::ph3_real(double low, double high, Observe trace) -> double {
 }
 
 double Random::real(double low, double high, Observe trace) {
+  if (low == high) return low;
   if (!std::isfinite(low) || !std::isfinite(high)) return 0;
   if (!std::isfinite(high - low))
     return std::lerp(low, high, sample(std::uniform_real_distribution<double>(0, 1), generator_, trace));

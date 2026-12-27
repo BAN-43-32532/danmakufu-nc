@@ -209,10 +209,14 @@ class Scanner {
 
   Scanner(Scanner const& source):
     next(source.next),
+    error_message(source.error_message),
     word(source.word),
     real_value(source.real_value),
     integer_value(source.integer_value),
+    char_value(source.char_value),
+    string_value(source.string_value),
     line(source.line),
+    literal_newlines(nullptr),
     syntax(source.syntax),
     encoding(source.encoding),
     current(source.current),
@@ -360,23 +364,36 @@ void Scanner::number() {
     }
     digits();
   }
-  if (ch == 'i' || ch == 'I' || ch == 'f' || ch == 'F') {
-    real = ch == 'f' || ch == 'F';
+  bool const force_integer = ch == 'i' || ch == 'I';
+  if (force_integer || ch == 'f' || ch == 'F') {
+    real = !force_integer;
     ch = next_char();
+  } else if (base == 16 && token.size() > 1 && (token.back() == 'f' || token.back() == 'F')
+             && ascii_digit(token[token.size() - 2])) {
+    // A trailing f after a decimal digit denotes a float. Keep hex runs such as 0xff intact.
+    token.pop_back();
+    real = true;
   }
   if (token.empty() || identifier_part(ch)) return fail(L"Invalid number literal");
   auto const end = token.data() + token.size();
-  if (real) {
-    auto parsed = std::from_chars(token.data(), end, real_value);
-    if (parsed.ec != std::errc{} || parsed.ptr != end) return fail(L"Invalid floating point literal");
-    next = tk_real;
-  } else {
+  if (base != 10) {
     std::uint64_t value{};
-    auto parsed = std::from_chars(token.data(), end, value, base);
+    auto const parsed = std::from_chars(token.data(), end, value, base);
     if (parsed.ec != std::errc{} || parsed.ptr != end) return fail(L"Invalid integer literal");
     integer_value = std::bit_cast<std::int64_t>(value);
-    next = tk_integer;
+    real_value = static_cast<double>(value);
+  } else if (real) {
+    auto const parsed = std::from_chars(token.data(), end, real_value);
+    if (parsed.ec != std::errc{} || parsed.ptr != end) return fail(L"Invalid floating point literal");
+  } else {
+    // An explicit i uses only the leading decimal digits, including before an exponent.
+    auto const last = force_integer ? token.data() + std::min(token.size(), token.find_first_of(".e")) : end;
+    integer_value = 0;
+    auto const parsed = std::from_chars(token.data(), last, integer_value);
+    if (parsed.ec == std::errc::result_out_of_range) integer_value = std::numeric_limits<std::int64_t>::max();
+    else if (parsed.ptr != last || (parsed.ec != std::errc{} && !force_integer)) return fail(L"Invalid integer literal");
   }
+  next = real ? tk_real : tk_integer;
 }
 
 void Scanner::advance() {
@@ -803,7 +820,7 @@ void Scanner::advance() {
           next = tk_loop;
           break;
         }
-        if (word == "real") {
+        if (!syntax.typed_declarations && word == "real") {
           next = tk_real_keyword;
           break;
         }
@@ -1139,9 +1156,14 @@ auto Parser::declaration(Scanner& scan) -> Declaration {
 }
 
 auto Parser::signature(Scanner& scan) -> Signature {
-  Signature sig;
+  Signature sig{};
+  bool const procedure = scan.next == tk_at || scan.next == tk_sub;
   scan.advance();
   if (scan.next == tk_l) {
+    if (procedure) {
+      fail(L"Events and subroutines cannot declare a return type", scan.line);
+      return {};
+    }
     scan.advance();
     sig.result = declaration(scan);
     if (scan.next != tk_g) {
@@ -1158,6 +1180,10 @@ auto Parser::signature(Scanner& scan) -> Signature {
   scan.advance();
   if (scan.next == tk_open_par) {
     scan.advance();
+    if (procedure && scan.next != tk_close_par) {
+      fail(L"Events and subroutines cannot declare parameters", scan.line);
+      return {};
+    }
     while (scan.next != tk_close_par && !error) {
       sig.types.push_back(declaration(scan));
       if (scan.next != tk_word) {
@@ -1218,15 +1244,27 @@ void Parser::scan_current_scope(int level, std::vector<std::string> const* args,
     }
     if (!cur && lex2.syntax.typed_declarations) {
       auto const token = lex2.next;
-      if (token == tk_for || token == tk_ascent || token == tk_descent) {
+      auto const control = [](token_kind kind) {
+        return kind == tk_if || kind == tk_else || kind == tk_while || kind == tk_loop || kind == tk_times
+            || kind == tk_for || kind == tk_ascent || kind == tk_descent;
+      };
+      if (control(token)) {
         lex2.advance();
-        if (lex2.next == tk_each) lex2.advance();
-        int depth{};
-        do {
-          if (lex2.next == tk_open_par) ++depth;
-          if (lex2.next == tk_close_par) --depth;
-          lex2.advance();
-        } while (depth > 0 && lex2.next != tk_end && lex2.next != tk_invalid);
+        if (token == tk_for && lex2.next == tk_each) lex2.advance();
+        if (token != tk_else && lex2.next == tk_open_par) {
+          int depth{};
+          do {
+            if (lex2.next == tk_open_par) ++depth;
+            if (lex2.next == tk_close_par) --depth;
+            lex2.advance();
+          } while (depth > 0 && lex2.next != tk_end && lex2.next != tk_invalid);
+        }
+        // Leave braces for the normal matching pass and chained controls for the next iteration.
+        if (!control(lex2.next)) {
+          while (lex2.next != tk_semicolon && lex2.next != tk_open_cur && lex2.next != tk_close_cur
+                 && lex2.next != tk_end && lex2.next != tk_invalid)
+            lex2.advance();
+        }
         if (failed(lex2)) return;
         continue;
       }
@@ -1513,9 +1551,9 @@ void Parser::parse_clause(CompiledScript::block* block) {
     }
   } else if (lex->next == tk_open_bra) {
     if (!advance()) return;
-    block->codes.push_back(
-      code(lex->line, CompiledScript::pc_push_value, ScriptValue(engine->get_string_type(), std::wstring()))
-    );
+    auto* seed = lex->syntax.typed_declarations && lex->next == tk_close_bra
+      ? engine->get_array_type(nullptr) : engine->get_string_type();
+    block->codes.emplace_back(lex->line, CompiledScript::pc_push_value, ScriptValue::from_cell(Value::sequence(seed)));
     while (lex->next != tk_close_bra) {
       parse_expression(block);
       if (error) return;
@@ -1873,7 +1911,8 @@ void Parser::parse_each(CompiledScript::block* parent) {
   if (pair && (lex->next != tk_close_par || !advance())) return fail(L"Expected ')' after counters", lex->line);
   if (lex->next != tk_in && lex->next != tk_colon) return fail(L"Expected 'in' or ':'", lex->line);
   if (!advance()) return;
-  if (lex->next == tk_word && lex->word == "ref" && !advance()) return;
+  bool const by_ref = lex->next == tk_word && lex->word == "ref";
+  if (by_ref && !advance()) return;
 
   // Retain the evaluated array in a private frame. The counter stays on the
   // stack across the body call, including continue and task suspension.
@@ -1886,6 +1925,7 @@ void Parser::parse_each(CompiledScript::block* parent) {
   if (lex->next != tk_close_par || !advance()) return fail(L"Expected ')' after array", lex->line);
   if (lex->next == tk_loop && !advance()) return;
   auto& ops = block->codes;
+  if (!by_ref) write_operation(block, "$unique", 1);
   ops.emplace_back(lex->line, CompiledScript::pc_assign, array);
   ops.emplace_back(lex->line, CompiledScript::pc_push_value, ScriptValue::integer(0));
   auto const ip = static_cast<int>(ops.size());
@@ -2192,7 +2232,10 @@ void Parser::parse_statements(CompiledScript::block* block, bool single) {
       if (!advance()) return;
 
       Declaration counter_type;
-      if (lex->syntax.typed_declarations) counter_type = declaration(*lex);
+      if (lex->syntax.typed_declarations) {
+        counter_type = declaration(*lex);
+        if (counter_type.fixed) return fail(L"Loop counter cannot be const", lex->line);
+      }
       else if (lex->next == tk_let || lex->next == tk_real_keyword) {
         if (!advance()) return;
       }
@@ -2396,6 +2439,7 @@ void Parser::parse_statements(CompiledScript::block* block, bool single) {
       auto* target = routines.at(lex->current);
       auto sig = signature(*lex);
       if (error) return;
+      if (event && target->level > 1) return fail(L"Events must be declared at top level", lex->line);
       if (event) events[target->name] = target;
       if (target->kind == CompiledScript::bk_function && target->level > 1) target->lexical_parent = block;
       parse_block(target, &sig.args, target->kind == CompiledScript::bk_function);
@@ -2466,6 +2510,7 @@ void Parser::parse_statements(CompiledScript::block* block, bool single) {
           if (!advance()) return;
         }
       }
+      if (s->sub->kind == CompiledScript::bk_function && s->sub->level > 1) s->sub->lexical_parent = block;
       parse_block(s->sub, &args, s->sub->kind == CompiledScript::bk_function);
       if (error) return;
       need_semicolon = false;
