@@ -1884,6 +1884,7 @@ void runtimes() {
         }
       } else if (mode == GameMode::woo) {
         Random expected{314159u};
+        check(expected.real(4, 4) == 4);
         for (int i{}; i < 4; ++i) {
           check(stream.get_real(1, 2) == expected.real(1, 2));
           check(stream.get_int(-33, 87) == expected.integer(-33, 87));

@@ -114,11 +114,10 @@ auto Random::ph3_real(double low, double high, Observe trace) -> double {
 }
 
 double Random::real(double low, double high, Observe trace) {
-  if (low == high) return low;
   if (!std::isfinite(low) || !std::isfinite(high)) return 0;
   if (!std::isfinite(high - low))
     return std::lerp(low, high, sample(std::uniform_real_distribution<double>(0, 1), generator_, trace));
-  if (high < low) return sample(std::uniform_real_distribution<double>(0, 1), generator_, trace) * (high - low) + low;
+  if (high <= low) return sample(std::uniform_real_distribution<double>(0, 1), generator_, trace) * (high - low) + low;
   return sample(std::uniform_real_distribution<double>(low, high), generator_, trace);
 }
 
