@@ -322,9 +322,13 @@ int main() {
   for(int i=0;i<13;++i)path.push({double(i),double(-i)},3);
   require(path.size()==3 && path[0].x==12. && path[2].y==-10.);
   path.push({13.,0.},1);
-  require(path.size()==3 && path[2].x==11.);
+  require(path.size()==1 && path[0].x==13.);
   for(int i=14;i<19;++i)path.push({double(i),0.},6);
   require(path.size()==6 && path[0].x==18. && path[5].x==13.);
+  path.push({19.,0.},3);
+  require(path.size()==3 && path[0].x==19. && path[1].x==18. && path[2].x==17.);
+  path.push({20.,0.},-1);
+  require(path.size()==0);
   SlotTable beam_ids;
   beam_ids.grow(4);
   ShotColumns<Rotation,std::shared_ptr<int>> beams;

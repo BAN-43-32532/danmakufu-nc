@@ -674,10 +674,64 @@ void standard_library() {
       stage.ObjCrLaser_SetNodeWidthScale(curve, handle, 2.);
       check(stage.ObjCrLaser_GetNodePosition(curve, handle) == std::vector<double>{7., 11.});
       check(stage.ObjCrLaser_GetNodePointerList(child).empty());
+      auto& trail = *world->shot_extras().styles.find(curve);
       beam.history().push({8., 12.}, 32);
+      // A raw history push bypasses the parallel handle insertion in run_frame_step.
+      trail.nodes.push_front({.handle = ++world->node_serial});
       stage.Func_ObjLaser_SetLength({curve, 1});
-      check(beam.history().size() == 1 && beam.history()[0].x == 8.);
-      check(world->shot_extras().styles.find(curve)->length == 1);
+      check(beam.data.lasers.length[beam.slot()] == 1 && trail.length == 1);
+      check(beam.history().size() == 2 && trail.nodes.size() == 2);
+      check(stage.ObjCrLaser_GetNodePosition(curve, handle) == std::vector<double>{7., 11.});
+      beam.history().push({15., 20.}, beam.data.lasers.length[beam.slot()]);
+      check(beam.history().size() == 1 && beam.history()[0].x == 15. && beam.history()[0].y == 20.);
+      beam.history().push({21., 22.}, 0);
+      check(beam.history().size() == 0);
+      trail.nodes.clear();
+
+      beam.set_automatic_deletion(false);
+      beam.set_delay(12);
+      stage.Func_ObjLaser_SetLength({curve, 4});
+      for (int i{}; i < 4; ++i) beam.run_frame_step();
+      check(beam.history().size() == 4 && trail.nodes.size() == 4);
+      stage.ObjLaser_SetMaxLength(curve, 1);
+      stage.ObjLaser_SetExtendRate(curve, -2.);
+      beam.run_frame_step();
+      check(beam.data.lasers.length[beam.slot()] == 2 && trail.length == 2);
+      check(beam.history().size() == 2 && trail.nodes.size() == 2);
+      stage.ObjShot_SetDelayMotionEnable(curve, false);
+      auto const head = trail.nodes.front().handle;
+      beam.run_frame_step();
+      check(beam.data.lasers.length[beam.slot()] == 2 && trail.nodes.front().handle == head);
+      stage.Func_ObjLaser_SetLength({curve, 1});
+      beam.run_frame_step();
+      check(beam.history().size() == 2 && trail.nodes.size() == 2 && trail.nodes.front().handle == head);
+      stage.ObjShot_SetDelayMotionEnable(curve, true);
+      beam.run_frame_step();
+      check(beam.history().size() == 1 && trail.nodes.size() == 1 && trail.nodes.front().handle != head);
+
+      auto straight = world->insert_shot(0, true, .5, engine::world::Beam::straight);
+      engine::stg::game::ShotView ray{*world, straight};
+      ray.set_automatic_deletion(false);
+      ray.set_delay(5);
+      stage.Func_ObjLaser_SetLength({straight, 3});
+      stage.ObjLaser_SetMaxLength(straight, 12);
+      stage.ObjLaser_SetExtendRate(straight, 2.);
+      ray.run_frame_step();
+      check(ray.data.lasers.length[ray.slot()] == 5);
+
+      auto loose = world->insert_shot(0, true, .5, engine::world::Beam::loose);
+      engine::stg::game::ShotView moving_ray{*world, loose};
+      moving_ray.set_automatic_deletion(false);
+      moving_ray.set_delay(5);
+      stage.Func_ObjLaser_SetLength({loose, 3});
+      stage.ObjLaser_SetMaxLength(loose, 12);
+      stage.ObjLaser_SetExtendRate(loose, 2.);
+      moving_ray.run_frame_step();
+      check(moving_ray.data.lasers.length[moving_ray.slot()] == 3);
+      stage.ObjShot_SetDelayMotionEnable(loose, true);
+      moving_ray.run_frame_step();
+      check(moving_ray.data.lasers.length[moving_ray.slot()] == 5);
+
       auto particle = stage.ObjParticleList_Create(engine::dx::DxScript::OBJ_PARTICLE_LIST_2D);
       check(particle >= 0 && stage.Obj_IsExists(particle));
       check(stage.ObjParticleList_Create(engine::dx::DxScript::OBJ_TEXT) == -1);

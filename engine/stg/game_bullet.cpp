@@ -461,24 +461,23 @@ void ShotView::check_end(bool clock) {
 }
 
 void ShotView::run_frame_step() {
-  if (auto* style = objects->shot_extras().styles.find(id_object_)) {
+  auto* const style = objects->shot_extras().styles.find(id_object_);
+  bool const delay_motion = style ? style->move.value_or(form() == Beam::curve) : form() == Beam::curve;
+  bool const advancing = data.delay[row] <= 0 || delay_motion;
+  if (style) {
     for (auto it = style->cooldown.begin(); it != style->cooldown.end();) {
       if (--it->second <= 0) it = style->cooldown.erase(it);
       else ++it;
     }
-    if (data.delay[row] <= 0 && form() != Beam::normal && style->extension != 0) {
+    if ((form() == Beam::straight || advancing) && form() != Beam::normal && style->extension != 0) {
       auto& laser = data.lasers;
       if (style->length < 0) style->length = laser.length[slot()];
       style->length += style->extension;
       style->length  = style->extension > 0 ? std::min(style->length, double(style->limit))
                                             : std::max(style->length, double(style->limit));
       laser.set_length(slot(), static_cast<int>(std::clamp(style->length, 0., 2147483647.)));
-      if (form() == Beam::curve) history().trim(laser.length[slot()]);
     }
   }
-  auto* delay_style = objects->shot_extras().styles.find(id_object_);
-  bool const delay_motion = delay_style ? delay_style->move.value_or(form() == Beam::curve) : form() == Beam::curve;
-  bool const advancing = data.delay[row] <= 0 || delay_motion;
   bool   fixed  = form() == Beam::straight && objects->fixed_laser.contains(id_object_);
   double growth = fixed ? data.lasers.growth[slot()] : 0;
   engine::stg::ShotCore{data, row}.advance(*motion(), form() == Beam::curve ? &history() : nullptr, {[&] {
@@ -487,9 +486,10 @@ void ShotView::run_frame_step() {
     return is_deleted();
   }}, delay_motion);
   if (advancing && valid() && form() == Beam::curve) {
-    if (auto* style = objects->shot_extras().styles.find(id_object_); style && style->track_nodes) {
-      style->nodes.push_front({++objects->node_serial});
-      style->nodes.resize(history().size());
+    // Advancement may run callbacks that change the style table.
+    if (auto* current = objects->shot_extras().styles.find(id_object_); current && current->track_nodes) {
+      current->nodes.push_front({.handle = ++objects->node_serial});
+      current->nodes.resize(history().size());
     }
   }
   if (fixed && valid() && form() == Beam::straight) data.lasers.growth[slot()] = std::max(.05, growth - .1);

@@ -2295,12 +2295,7 @@ auto StgStageScript::Func_ObjLaser_SetLength(ObjLaser_SetLengthArgs params) -> v
   if (obj.form() == ShotView::Beam::normal) return;
 
   obj.data.lasers.set_length(obj.slot(), length);
-  auto* style = stage_objects().shot_extras().styles.find(id);
-  if (style) style->length = length;
-  if (obj.form() == ShotView::Beam::curve) {
-    obj.history().trim(length);
-    if (style && style->track_nodes) style->nodes.resize(obj.history().size());
-  }
+  if (auto* style = stage_objects().shot_extras().styles.find(id)) style->length = length;
 }
 
 auto StgStageScript::Func_ObjLaser_SetRenderWidth(ObjLaser_SetRenderWidthArgs params) -> void {
