@@ -174,6 +174,7 @@ class MovePattern {
 
  public:
   // Integer names are part of the existing script binding ABI.
+  static constexpr int TYPE_NONE = -1;
   static constexpr int TYPE_OTHER = int(MoveKind::other), TYPE_ANGLE = int(MoveKind::angle),
                        TYPE_XY = int(MoveKind::xy), TYPE_LINE = int(MoveKind::line), NO_CHANGE = no_change;
   static constexpr int MOVE_NONE = int(ItemMoveKind::none), MOVE_TOPOSITION_A = int(ItemMoveKind::to_position_a),
@@ -222,6 +223,11 @@ class MovePattern {
 
   void set_relative_object_id(int id) { relative_id_ = id; }
 
+  void set_rotation(double angle, double velocity = 0) {
+    rotation_ = angle;
+    rotation_rate_ = velocity;
+  }
+
   void set_speed_x(double n) { set_speed_value(n); }
 
   void set_speed_y(double n) { set_direction_angle(n); }
@@ -269,6 +275,7 @@ class MovePattern {
   bool        resident_{};
   // XY reuses the speed/angle and acceleration/turn pair as X/Y.
   double      speed_{}, ang_direction_{}, acceleration_{}, angular_velocity_{}, max_speed_{}, max_speed_y_{};
+  double      rotation_{}, rotation_rate_{}, speed_rate_{};
   int         easing_{}, duration_{};
   double      pending_frames_{}, angular_accel_{}, angular_limit_{};
   bool        reserved_line_{}, extended_angle_{};
@@ -316,7 +323,7 @@ class MotionBody {
 
   auto get_pattern() -> MovePattern* { return pattern_; }
 
-  void cancel_movement() { set_pattern({this, MovePattern::TYPE_ANGLE}); }
+  void cancel_movement() { set_pattern({this, MovePattern::TYPE_NONE}); }
   void set_pattern(MovePattern pattern);
   void bind(MotionWorld& store, unsigned id, bool integrate);
   void refresh();
@@ -587,7 +594,7 @@ struct PlayerCore {
   }
 
   void accept_spell(PlayerStats&);
-  void tick(PlayerStats&, PlayerCallbacks);
+  void tick(PlayerStats&, PlayerCallbacks, bool notify_shootdown = true);
   static void
   circles(Position offset, std::optional<double> body, double graze, std::function_ref<void(HitCircle, bool)> add);
 };

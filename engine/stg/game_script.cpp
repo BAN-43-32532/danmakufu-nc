@@ -162,7 +162,8 @@ std::shared_ptr<ManagedScript> StgStageScriptManager::get_shot_script() {
 }
 
 void MotionState::stage_move(bool selected) {
-  if (!process_movement || (parent_id >= 0 && !moving_from_parent)) return;
+  if (parent_id >= 0 && !moving_from_parent) return;
+  if (!process_movement) return update_dependents();
   using Context = engine::stg::MotionContext;
   auto resolve  = [this](int id) -> Context::Point {
     auto* obj = stage_->get_main_object_manager()->movement_at(id);
@@ -180,15 +181,11 @@ void MotionState::stage_move(bool selected) {
   };
   Context context{resolve, player, +[] { return true; }, attract};
   if (selected) prepare_item(context);
-  else if (rotation != 0 || rotation_rate != 0) {
-    auto x = get_position_x(), y = get_position_y();
-    step(context);
-    auto a  = rotation * std::numbers::pi / 180.;
-    auto dx = get_position_x() - x, dy = get_position_y() - y;
-    set_position_x(x + std::cos(a) * dx - std::sin(a) * dy);
-    set_position_y(y + std::sin(a) * dx + std::cos(a) * dy);
-    rotation += rotation_rate;
-  } else step(context);
+  else step(context);
+  update_dependents();
+}
+
+void MotionState::update_dependents() {
   if (stage_ && !dependents.empty()) {
     auto world = stage_->get_main_object_manager();
     for (int id: dependents)
@@ -397,6 +394,12 @@ void StgStageScriptObjectManager::update_parent(MoveParent& p) {
     child->moving_from_parent = true;
     child->stage_move();
     child->moving_from_parent = false;
+    if (!resolve_slot(key.id).body()) {
+      if (auto* obj = render_at(key.id)) {
+        obj->set_x_value(child->get_position_x());
+        obj->set_y_value(child->get_position_y());
+      }
+    }
     if (child->speed_value() != 0) set_relative(p, *child);
     if (p.mode == 4 || p.mode == 5) {
       auto vx = child->get_position_x() - x0, vy = child->get_position_y() - y0;
@@ -432,9 +435,9 @@ void StgStageScriptObjectManager::maintain_parents() {
 }
 
 void StgStageScriptObjectManager::work_stage_objects(StgIntersectionManager& hits) {
-  if (!parents.empty()) maintain_parents();
   object_hits_ = &hits;
   work_object();
+  if (!parents.empty()) maintain_parents();
   hits.end_objects();
   object_hits_ = nullptr;
 }

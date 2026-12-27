@@ -2995,9 +2995,9 @@ void script_directories() {
   check(bad.set_source(std::string("@First {\n  RaiseError(\"explicit failure\");\n}")));
   check(bad.compile_source_unit() && !bad.run_script("First") && bad.is_error());
   check(bad.error_message_text().contains(L"explicit failure") && bad.error_message_text().contains(L"line(行)=2"));
-  fixture::ScriptClientBase legacy;
-  check(legacy.set_source(std::string("@First {} // broken comment: \x81")));
-  check(legacy.compile_source_unit() && legacy.run_script("First"));
+  fixture::ScriptClientBase damaged_comment;
+  check(damaged_comment.set_source(std::string("@First {} // broken comment: \x81")));
+  check(damaged_comment.compile_source_unit() && damaged_comment.run_script("First"));
   std::vector<char> invalid{char(0xff), char(0xfe), 'a'};
   check(
     !bad.set_source(invalid)

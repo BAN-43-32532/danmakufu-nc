@@ -218,6 +218,30 @@ enum class StgStageConstant : int {
   INFO_PATH [[= script::ScriptConst{.dialects = sx_mask}]]                   = 37,
   ITEM_AUTOCOLLECT_ALL [[= script::ScriptConst{.dialects = sx_mask}]]        = 15,
   OWNER_ENEMY [[= script::ScriptConst{.dialects = sx_mask}]]                 = 1,
+  ANGLE_FOLLOW [[= script::ScriptConst{.dialects = zl_mask}]] = 3,
+  OBJ_MOVE_PARENT [[= script::ScriptConst{.dialects = zl_mask}]] = 111,
+  OBJ_SHOT_PATTERN [[= script::ScriptConst{.dialects = sx_mask}]] = 112,
+  MOVE_NONE [[= script::ScriptConst{.dialects = sx_mask}]] = 0,
+  UNCAPPED_MAX [[= script::ScriptConst{.dialects = sx_mask}]] = 16777216,
+  REBIRTH_DEFAULT [[= script::ScriptConst{.dialects = sx_mask}]] = -99999,
+  PATTERN_BASEPOINT_RESET [[= script::ScriptConst{.dialects = sx_mask}]] = -65536,
+  PATTERN_FAN [[= script::ScriptConst{.dialects = sx_mask}]] = 0,
+  PATTERN_FAN_AIMED [[= script::ScriptConst{.dialects = sx_mask}]] = 1,
+  PATTERN_RING [[= script::ScriptConst{.dialects = sx_mask}]] = 2,
+  PATTERN_RING_AIMED [[= script::ScriptConst{.dialects = sx_mask}]] = 3,
+  PATTERN_ARROW [[= script::ScriptConst{.dialects = sx_mask}]] = 4,
+  PATTERN_ARROW_AIMED [[= script::ScriptConst{.dialects = sx_mask}]] = 5,
+  PATTERN_POLYGON [[= script::ScriptConst{.dialects = sx_mask}]] = 6,
+  PATTERN_POLYGON_AIMED [[= script::ScriptConst{.dialects = sx_mask}]] = 7,
+  PATTERN_ELLIPSE [[= script::ScriptConst{.dialects = sx_mask}]] = 8,
+  PATTERN_ELLIPSE_AIMED [[= script::ScriptConst{.dialects = sx_mask}]] = 9,
+  PATTERN_SCATTER_ANGLE [[= script::ScriptConst{.dialects = sx_mask}]] = 10,
+  PATTERN_SCATTER_SPEED [[= script::ScriptConst{.dialects = sx_mask}]] = 11,
+  PATTERN_SCATTER [[= script::ScriptConst{.dialects = sx_mask}]] = 12,
+  PATTERN_LINE [[= script::ScriptConst{.dialects = sx_mask}]] = 13,
+  PATTERN_LINE_AIMED [[= script::ScriptConst{.dialects = sx_mask}]] = 14,
+  PATTERN_ROSE [[= script::ScriptConst{.dialects = sx_mask}]] = 15,
+  PATTERN_ROSE_AIMED [[= script::ScriptConst{.dialects = sx_mask}]] = 16,
   ANGLE_ABSOLUTE [[= script::ScriptConst{.dialects = zl_mask}]]              = 4,
   ANGLE_CENTER [[= script::ScriptConst{.dialects = zl_mask}]]                = 2,
   ANGLE_FIXED [[= script::ScriptConst{.dialects = zl_mask}]]                 = 0,
@@ -814,7 +838,7 @@ class MotionState: public engine::stg::MotionBody {
   std::vector<int>      dependents;
   bool                  moving_from_parent{};
   bool   process_movement{true};
-  double rotation{}, rotation_rate{};
+  void update_dependents();
   explicit MotionState(StgStageController* stage): stage_(stage) {}
 
   void stage_move(bool selected = false);
@@ -1419,6 +1443,7 @@ class StgStageScript: public StgControlScript {
       world.set_axis(*motion, slot, true, y);
       if (render) render->set_y_value(y);
     }
+    if (auto* group = world.find_parent(motion->parent_id)) world.set_relative(*group, *motion);
   }
 
   struct Pattern {
@@ -1685,6 +1710,7 @@ class StgStageScript: public StgControlScript {
 
   [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjItem_SetDefaultCollectMovement(int id, bool enable) -> void;
 
+  [[= script::ScriptFn{.dialects = sx_mask}]] void SetShotDeleteEventEnable(int type, bool enable);
   [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjMove_SetProcessMovement(int id, bool enable) -> void;
 
   [[= script::ScriptFn{
@@ -3189,7 +3215,8 @@ class StgIntersectionManager {
   void add_enemy_target_to_shot(collision::Circle c, Weak const& obj);
   void add_enemy_target_to_player(collision::Circle c, Weak const& obj);
 
-  auto get_all_enemy_target_point() { return &space_.points(); }
+  auto get_all_enemy_target_point() -> std::vector<engine::stg::IntersectionPoint> const*;
+  std::vector<engine::stg::IntersectionPoint> enabled_points;
 
   auto visible(collision::Circle c) const { return space_.visible(c); }
 
@@ -3226,8 +3253,7 @@ class StgEnemyManager {
 
 class StgEnemyObject: public DxScriptPrimitiveObject2D, public StgMoveObject, public StgIntersectionObject {
  public:
-  bool                    auto_delete{}, fetch_position{};
-  std::optional<Position> last_intersection;
+  bool                    auto_delete{}, fetch_position{true};
   explicit StgEnemyObject(StgStageController* stage_controller);
   ~StgEnemyObject();
   StgEnemyObject(StgEnemyObject const&)            = delete;
@@ -3358,6 +3384,8 @@ class StgEnemyBossSceneData: public engine::stg::BossStepData {
 class StgEnemyBossSceneObject: public DxScriptObjectBase {
  public:
   bool unload_cache{};
+  std::vector<std::string> loaded_paths;
+  std::shared_ptr<ManagedScript> cache_owner;
   StgEnemyBossSceneObject(StgStageController* stage_controller);
   void simulate();
   void activate_now();

@@ -52,7 +52,7 @@ void PlayerCore::accept_spell(PlayerStats& stats) {
   stats.rebirth_frame = std::max(stats.rebirth_frame - rebirth_loss_frame, 0);
 }
 
-void PlayerCore::tick(PlayerStats& stats, PlayerCallbacks cb) {
+void PlayerCore::tick(PlayerStats& stats, PlayerCallbacks cb, bool notify_shootdown) {
   using enum PlayerState;
   // Transitions intentionally fall through to the later phases of this tick.
   if (state == normal) {
@@ -71,8 +71,11 @@ void PlayerCore::tick(PlayerStats& stats, PlayerCallbacks cb) {
     if (state == hit) --countdown;
     if (state == hit && countdown < 0) {
       if (!cb.last_spell()) --stats.life;
-      cb.shot_down();
-      if (stats.life >= 0) {
+      if (notify_shootdown) cb.shot_down();
+      if (!notify_shootdown) {
+        cb.respawn();
+        state = normal;
+      } else if (stats.life >= 0) {
         cb.visible(false);
         state     = down;
         countdown = down_state_frame;

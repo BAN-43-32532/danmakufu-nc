@@ -2105,6 +2105,33 @@ void concrete_scene() {
     game::StgStageController stage(&controller);
     stage.initialize_state(nullptr);
     check(!stage.get_stage_information());
+    {
+      auto info = std::make_shared<game::StgStageInformation>();
+      info->set_stg_frame_rect({0, 0, 384, 448});
+      stage.initialize_combat(info);
+      auto world = stage.get_main_object_manager();
+      world->set_max_object(32);
+      game::StgStageScript host(&stage);
+      host.set_object_manager(world);
+      int player_id = world->create_player_object();
+      auto player = stage.get_player_object();
+      auto enemy = std::make_shared<game::StgEnemyObject>(&stage);
+      int child = world->add_object(enemy);
+      check(player && child >= 0);
+      auto group = host.ObjMoveParent_Create();
+      check(group >= 0);
+      host.move_write<true, true>(player_id, {100, 150});
+      host.move_write<true, true>(child, {112, 157});
+      host.ObjMoveParent_SetParentObject(group, player_id);
+      host.ObjMoveParent_AddChild(group, child);
+      host.ObjMoveParent_SetParentObject(group, -1);
+      host.move_write<true, true>(child, {119, 153});
+      host.move_write<true, true>(player_id, {124, 160});
+      player->apply_movement();
+      check(enemy->get_position_x() == 143 && enemy->get_position_y() == 163);
+      check(enemy->get_position().x == 143 && enemy->get_position().y == 163);
+      host.ObjMoveParent_RemoveChildren(group);
+    }
     game::StgStageScript                               script(nullptr);
     std::shared_ptr<game::StgStageScriptObjectManager> objects =
       std::make_unique<game::StgStageScriptObjectManager>(nullptr);

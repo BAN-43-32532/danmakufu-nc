@@ -203,6 +203,7 @@ enum class StageEvent : int {
   EV_REQUEST_REPLAY_TARGET_COMMON_AREA[[= script::ScriptConst{.dialects = sx_mask}]] = extended_event(7),
   EV_TIMEOUT[[= script::ScriptConst{.dialects = sx_mask}]]                           = extended_event(8),
   EV_START_BOSS_SPELL[[= script::ScriptConst{.dialects = sx_mask}]]                  = extended_event(9),
+  EV_END_BOSS_SPELL[[= script::ScriptConst{.dialects = sx_mask}]] = extended_event(9) + 1,
   EV_GAIN_SPELL[[= script::ScriptConst{.dialects = sx_mask}]]                        = extended_event(10),
   EV_START_BOSS_STEP[[= script::ScriptConst{.dialects = sx_mask}]]                   = extended_event(11),
   EV_END_BOSS_STEP[[= script::ScriptConst{.dialects = sx_mask}]]                     = extended_event(12),
@@ -219,7 +220,7 @@ enum class ShotEvent : int {
   EV_DELETE_SHOT_FADE[[= script::ScriptConst{.dialects = sx_mask}]]      = extended_event(20),
 };
 constexpr auto shot_events = script::collect_enum_constants<ShotEvent, script::NativeFunction, make_const>();
-static_assert(event_constants.size() == 12 && shot_events.size() == 3);
+static_assert(event_constants.size() == 13 && shot_events.size() == 3);
 
 constexpr auto ctrl_consts = script::collect_enum_constants<StgControlConstant, script::NativeFunction, make_const>();
 constexpr auto ctrl_consts_tail =
@@ -244,7 +245,7 @@ static_assert(pkg_fns.size() == 12 && pkg_consts.size() == 4);
 constexpr auto classic = [](auto const& entry) { return entry.dialects == std::to_underlying(script::Dialect::core); };
 static_assert(std::ranges::count_if(stage_fns, classic) == 185);
 static_assert(std::ranges::count_if(stage_consts, classic) == 82);
-static_assert(stage_fns.size() == 281 && stage_consts.size() == 97);
+static_assert(stage_fns.size() == 282 && stage_consts.size() == 121);
 static_assert(sys_consts.size() == 1 && item_consts.size() == 3);
 static_assert(shot_fns.size() == 1 && shot_consts.size() == 3);
 static_assert(player_fns.size() == 12 && player_consts.size() == 4);

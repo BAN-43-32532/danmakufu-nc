@@ -269,6 +269,18 @@ void StgIntersectionManager::add_target(Target const& target) {
   else add_target(segment(target), owner);
 }
 
+auto StgIntersectionManager::get_all_enemy_target_point() -> std::vector<engine::stg::IntersectionPoint> const* {
+  auto const& points = space_.points();
+  if (!world || !context().client.dialect || !context().client.dialect->semantics.typed_int64) return &points;
+  enabled_points.clear();
+  for (auto const& point: points) {
+    auto obj = world->get_object_pointer(point.get_object_id());
+    auto* enemy = as_stg<StgEnemyObject>(obj);
+    if (!enemy || enemy->fetch_position) enabled_points.push_back(point);
+  }
+  return &enabled_points;
+}
+
 void StgIntersectionManager::add_enemy_target_to_shot(collision::Circle c, Weak const& obj) {
   add_target(c, obj, StgIntersectionTarget::TYPE_ENEMY, collision::enemy_to_shot);
 }
@@ -376,8 +388,8 @@ void StgEnemyObject::simulate() {
   core_.intersected_player_shot_count = 0;
   stage_move();
   if (auto_delete && stage_controller_) {
-    auto r = stage_controller_->get_shot_manager()->get_shot_auto_delete_clip_rect();
-    if (pos_x_ < r.left || pos_x_ > r.right || pos_y_ < r.top || pos_y_ > r.bottom)
+    auto r = stage_controller_->get_stage_information()->get_stg_frame_rect();
+    if (pos_x_ < -64 || pos_x_ > r.right - r.left + 64 || pos_y_ < -64 || pos_y_ > r.bottom - r.top + 64)
       stage_controller_->get_main_object_manager()->delete_object(id_object_);
   }
 }
@@ -450,6 +462,9 @@ bool StgEnemyBossSceneObject::stage_next_step() {
   auto* scripts = stage_controller_->get_script_manager_p();
   using Event   = engine::stg::BossEvent;
   return scene_.next([&](Event e) {
+    if (e == Event::end && scene_.active && scene_.active->is_spell_card() &&
+        context().client.dialect && context().client.dialect->semantics.typed_int64)
+      scripts->request_event_all(extended_event(9) + 1);
     scripts->request_event_all(
       e == Event::end ? stage_event(StgStageScript::EV_END_BOSS_STEP) : stage_event(StgStageScript::EV_START_BOSS_STEP)
     );
@@ -487,10 +502,8 @@ void StgEnemyBossSceneObject::simulate() {
     [&] {
     auto* manager = stage_controller_->get_enemy_manager();
     if (unload_cache && stage_controller_->get_script_manager_p()) {
-      for (auto const& group: scene_.steps)
-        for (auto const& step: group)
-          if (auto script = stage_controller_->get_script_manager_p()->get_script(step->get_script_id()))
-            script->unload_cache(step->get_path());
+      if (auto owner = std::move(cache_owner))
+        for (auto const& path: loaded_paths) owner->unload_cache(path);
     }
     stage_controller_->get_main_object_manager()->delete_object(id_object_);
     manager->set_boss_scene_object(nullptr);
@@ -510,6 +523,8 @@ void StgEnemyBossSceneObject::activate_now() {
       if (script == nullptr)
         return script_manager->record_error(std::format("Script not loaded: {}", data->get_path().c_str()));
       if (stage_controller_->get_system_information()->is_error()) continue;
+      loaded_paths.push_back(data->get_path());
+      cache_owner = script;
       std::vector<double> list_life;
       value               v_life = script->request_event(StgStageScript::EV_REQUEST_LIFE);
       bool                extended = context().client.dialect && context().client.dialect->semantics.typed_int64;
@@ -603,8 +618,8 @@ void StgPlayerObject::stage_initialize_rebirth() {
   int  stg_width    = rc_stg_frame.right - rc_stg_frame.left;
 
   if (rebirth_position) {
-    set_x_value(rebirth_position->x);
-    set_y_value(rebirth_position->y);
+    set_x_value(rebirth_position->x == -99999 ? stg_width / 2 : rebirth_position->x);
+    set_y_value(rebirth_position->y == -99999 ? rc_stg_frame.bottom - 48 : rebirth_position->y);
     return;
   }
   auto const center = stg_width / 2;
@@ -647,7 +662,7 @@ void StgPlayerObject::simulate() {
     if (notify_shootdown) scripts->request_event_all(stage_event(StgStagePlayerScript::EV_PLAYER_SHOOTDOWN));
   }, [&](bool visible) { b_visible_ = visible; }, [&] { stage_initialize_rebirth(); }, [&] {
     scripts->request_event_all(stage_event(StgStageScript::EV_PLAYER_REBIRTH));
-  }});
+  }}, notify_shootdown);
   list_grazed_shot_.clear();
 }
 
@@ -671,6 +686,11 @@ void StgPlayerObject::stage_move() {
   );
   set_x_value(pos.x);
   set_y_value(pos.y);
+  if (!dependents.empty()) {
+    set_position_x(pos.x);
+    set_position_y(pos.y);
+    update_dependents();
+  }
 }
 
 void StgPlayerObject::stage_add_intersection() {

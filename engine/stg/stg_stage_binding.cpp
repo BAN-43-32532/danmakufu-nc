@@ -1622,7 +1622,9 @@ auto StgStageScript::Func_ObjMove_SetDestAtFrame(ObjMove_SetDestAtFrameArgs para
   if (obj == nullptr) return;
 
   StgMovePattern pattern(obj, StgMovePattern::TYPE_LINE);
-  pattern.set_at_frame({tx, ty}, frame);
+  if (machine_ && machine_->get_engine()->dialect_profile().semantics.typed_int64)
+    pattern.set_at_frame({tx, ty}, std::max(1, frame), -1);
+  else pattern.set_at_frame({tx, ty}, frame);
   obj->set_pattern(pattern);
 }
 
@@ -1646,16 +1648,25 @@ auto StgStageScript::Func_ObjMove_AddPatternA1(ObjMove_AddPatternA1Args params) 
 
 auto StgStageScript::Func_ObjMove_AddPatternA2(ObjMove_AddPatternA2Args params) -> void {
   auto& [id, delay, speed, angle, acceleration, angular, limit] = params;
+  // Extended scripts pass max speed before turn speed, then graphic before target.
+  if (context().client.dialect && context().client.dialect->semantics.typed_int64)
+    return ObjMove_AddPatternA5(id, delay, speed, angle, acceleration, angular, limit, 0, 0, stg::MovePattern::NO_CHANGE, -1);
   plan_motion<false, 2>({id, delay, speed, angle, acceleration, angular, limit});
 }
 
 auto StgStageScript::Func_ObjMove_AddPatternA3(ObjMove_AddPatternA3Args params) -> void {
   auto& [id, delay, speed, angle, acceleration, angular, limit, shot] = params;
+  // Extended scripts pass max speed before turn speed, then graphic before target.
+  if (context().client.dialect && context().client.dialect->semantics.typed_int64)
+    return ObjMove_AddPatternA5(id, delay, speed, angle, acceleration, angular, limit, 0, 0, shot, -1);
   plan_motion<false, 3>({id, delay, speed, angle, acceleration, angular, limit, 0, shot});
 }
 
 auto StgStageScript::Func_ObjMove_AddPatternA4(ObjMove_AddPatternA4Args params) -> void {
   auto& [id, delay, speed, angle, acceleration, angular, limit, relative, shot] = params;
+  // Extended scripts pass max speed before turn speed, then graphic before target.
+  if (context().client.dialect && context().client.dialect->semantics.typed_int64)
+    return ObjMove_AddPatternA5(id, delay, speed, angle, acceleration, angular, limit, 0, 0, relative, shot);
   plan_motion<false, 4>({id, delay, speed, angle, acceleration, angular, limit, static_cast<double>(relative), shot});
 }
 
@@ -2544,6 +2555,11 @@ auto StgStageScript::Func_ObjCol_GetIntersectedCount(int id) -> double {
   return state ? double(state->get_intersected_id_list().size()) : 0.;
 }
 
+void StgStageScript::SetShotDeleteEventEnable(int type, bool enable) {
+  if (stage_controller_)
+    if (auto* manager = stage_controller_->get_shot_manager()) manager->set_delete_event_enable_by_type(type, enable);
+}
+
 auto StgStageShotScript::Func_SetShotDeleteEventEnable(SetShotDeleteEventEnableArgs params) -> void {
   auto& [type, b_enable] = params;
   if (!stage_controller_) return;
@@ -2815,6 +2831,11 @@ auto StgStageScript::ObjMove_SetSpeedXY(int id, double x, double y) -> void {
   if (!obj_manager_) return;
   if (auto* m = stage_objects().movement_at(id)) {
     auto* p = m->get_pattern();
+    if (p && p->type_code() == MovePattern::TYPE_ANGLE) {
+      p->set_speed_value(std::hypot(x, y));
+      p->set_direction_angle(std::atan2(y, x) * 180. / std::numbers::pi);
+      return;
+    }
     if (!p || p->type_code() != MovePattern::TYPE_XY) m->set_pattern({m, MovePattern::TYPE_XY});
     p = m->get_pattern();
     p->set_speed_x(x);
@@ -2889,7 +2910,7 @@ auto StgStageScript::ObjMove_SetProcessMovement(int id, bool enable) -> void {
 auto StgStageScript::CreateShotC1(double x, double y, double sx, double sy, double angle, int image, int delay) -> int {
   auto id = number<int>(Func_CreateShotB1({x, y, sx, sy, image, delay}));
   if (obj_manager_ && id >= 0)
-    if (auto* m = stage_objects().movement_at(id)) m->rotation = angle;
+    if (auto* m = stage_objects().movement_at(id)) if (auto* p = m->get_pattern()) p->set_rotation(angle);
   return id;
 }
 
@@ -2910,8 +2931,7 @@ auto StgStageScript::CreateShotC2(
   auto id = number<int>(Func_CreateShotB2({x, y, sx, sy, ax, ay, mx, my, image, delay}));
   if (obj_manager_ && id >= 0)
     if (auto* m = stage_objects().movement_at(id)) {
-      m->rotation      = angle;
-      m->rotation_rate = velocity;
+      if (auto* p = m->get_pattern()) p->set_rotation(angle, velocity);
     }
   return id;
 }
@@ -3283,7 +3303,7 @@ auto StgStageScript::ObjMove_SetDestAtFrame(int id, double x, double y, int fram
   if (!obj_manager_) return;
   if (auto* obj = stage_objects().movement_at(id)) {
     stg::MovePattern pattern(obj, stg::MovePattern::TYPE_LINE);
-    pattern.set_at_frame({x, y}, frames, mode);
+    pattern.set_at_frame({x, y}, std::max(1, frames), mode == 0 ? -1 : mode);
     obj->set_pattern(pattern);
   }
 }
@@ -3312,8 +3332,15 @@ auto StgStageScript::ObjMove_AddPatternA5(
   p.set_angular_velocity(turn);
   p.set_angular_ramp(ramp, cap);
   p.set_shot_data_id(image);
-  p.set_relative_object_id(relative);
+  p.set_relative_object_id(frame ? relative : -1);
   body->add_pattern(frame, p);
+  if (!frame && relative >= 0) {
+    if (auto* other = stage_objects().movement_at(relative)) {
+      double const dx = other->get_position_x() - body->get_position_x();
+      double const dy = other->get_position_y() - body->get_position_y();
+      body->set_direction_angle(body->get_direction_angle() + std::atan2(dy, dx) * 180. / std::numbers::pi);
+    }
+  }
 }
 
 auto StgStageScript::ObjMove_AddPatternD2(int id, int frame, double x, double y, double duration) -> void {
@@ -3381,11 +3408,13 @@ auto StgStageScript::ObjCrLaser_SetNodeWidthScale(int id, std::int64_t handle, d
 }
 
 auto StgStageScript::ObjMoveParent_Create() -> int {
-  if (!obj_manager_) return ID_INVALID;
+  if (!obj_manager_ || !check_run_in_main_thread()) return ID_INVALID;
   int id = Obj_Create();
   if (id < 0) return id;
   auto& w = stage_objects();
+  if (auto* obj = get_object_pointer(id)) obj->type_object_ = std::to_underlying(StgStageConstant::OBJ_MOVE_PARENT);
   auto& p = w.parents[id];
+  if (auto* old = w.resolve_motion(p.target)) std::erase(old->dependents, id);
   w.clear_children(p);
   p       = {};
   p.owner = w.motion_key(id);
@@ -3433,6 +3462,7 @@ auto StgStageScript::ObjMoveParent_SetParentObject(int id, int target) -> void {
   auto& w = stage_objects();
   auto* p = w.find_parent(id);
   if (!p) return;
+  if (!w.resolve_motion(w.motion_key(target))) return;
   if (auto* old = w.resolve_motion(p->target)) std::erase(old->dependents, id);
   p->target   = w.motion_key(target);
   p->position = {};
