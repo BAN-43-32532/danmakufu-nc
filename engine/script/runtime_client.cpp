@@ -451,7 +451,7 @@ auto ScriptClientBase::Func_Atan2(double x, double y) -> double {
 
 auto ScriptClientBase::api_rand(double low, double high) -> double {
   if (!check_run_in_main_thread()) return 0.;
-  if (profile_.enabled & sx) ++random_count_;
+  if (profile_.enabled & sx) ++counts().shared;
   return mt_->get_real(low, high);
 }
 

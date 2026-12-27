@@ -777,7 +777,11 @@ class ScriptClientBase {
   ClientServices services_;
   bool paused_{};
   ScriptRandom private_random_{};
-  std::uint64_t random_count_{}, private_count_{};
+  script::RandomCounts standalone_counts_{};
+  auto counts() noexcept -> script::RandomCounts& {
+    if (auto shared = script::CompiledScript::random_counts()) return *shared;
+    return standalone_counts_;
+  }
 
  private:
  public:

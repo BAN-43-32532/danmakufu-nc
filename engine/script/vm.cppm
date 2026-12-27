@@ -521,6 +521,10 @@ class CompiledScript {
     ~Installation() { active_ = previous_; }
   };
 
+  static auto random_counts() noexcept -> RandomCounts* {
+    return Installation::active_ ? &Installation::active_->runtime_.draws : nullptr;
+  }
+
   static auto script_sequence() noexcept -> std::atomic<std::int64_t>* {
     return Installation::active_ ? &Installation::active_->runtime_.script_id : nullptr;
   }

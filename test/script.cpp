@@ -897,6 +897,10 @@ void standard_library() {
       assert(acsch(1) == asinh(1) && acoth(2) == atanh(0.5), "inverse hyperbolic");
       assert(choose([3]) == 3 && pchoose([5]) == 5 && shuffle([1]) == [1], "choose");
       assert(rand_int_array(2,4,4) == [4,4] && prand_int_array(2,5,5) == [5,5] && length(rand_array(2,0,1)) == 2, "samples");
+      loop(1024) {
+        assert(rand_int(0,0) == 0 && prand_int(0,0) == 0, "truncation");
+        let x = rand_int(-5,-1); assert(x >= -5 && x <= 0, "signed truncation");
+      }
       assert(PolarToCartesian(2,0) == [2.0,0.0] && cosh(0) == 1 && sec(0) == 1, "trig");
       reset_count_prand();
       assert(DigitToArray(123) == [1,2,3] && DigitToArray(12,3) == [0,1,2], "digit overloads");

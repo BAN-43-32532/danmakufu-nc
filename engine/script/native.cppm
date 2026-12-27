@@ -243,9 +243,14 @@ class ReadAhead {
   void prime(Cache const&, Options const&);
 };
 
+struct RandomCounts {
+  std::atomic<std::int64_t> shared{}, local{};
+};
+
 struct Runtime {
   Options                   options;
   std::wstring              directory;
   std::atomic<std::int64_t> script_id{};
+  RandomCounts              draws{};
 };
 }  // namespace engine::script

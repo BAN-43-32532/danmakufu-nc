@@ -445,17 +445,19 @@ struct ScriptApi {
   }
 
   auto draw(bool local, double low, double high) -> double {
-    ++(local ? client.private_count_ : client.random_count_);
+    ++(local ? client.counts().local : client.counts().shared);
     return (local ? client.private_random_ : *client.mt_).get_real(low, high);
   }
 
   auto draw_int(bool local, std::int64_t low, std::int64_t high) -> std::int64_t {
-    return real(draw(local, double(low), double(high) + .9999999)).as_int();
+    double const sample = draw(local, double(low), double(high) + .9999999);
+    return sample >= -0x1p63 && sample < 0x1p63 ? static_cast<std::int64_t>(sample)
+                                               : std::numeric_limits<std::int64_t>::min();
   }
 
   template<class T>
   auto draws(script_machine& vm, bool local, std::int64_t n, T low, T high) -> value {
-    if (!local && !client.check_run_in_main_thread()) return {};
+    if (!client.check_run_in_main_thread()) return {};
     if (n < 0 || n > bound) return bad(vm);
     std::vector<value> result;
     result.reserve(static_cast<std::size_t>(n));
@@ -1055,10 +1057,10 @@ struct ScriptApi {
   auto GetPoints_EquidistantEllipse(script_machine& vm, double x, double y, std::int64_t n, double w, double ry, double start, double tilt) -> value { return ellipse(vm, x, y, n, w, ry, start, tilt, true); }
 
   [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = state}]]
-  auto count_rand() -> std::int64_t { return static_cast<std::int64_t>(client.random_count_); }
+  auto count_rand() -> std::int64_t { return static_cast<std::int64_t>(client.counts().shared); }
 
   [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = state}]]
-  auto reset_count_rand() -> void { client.random_count_ = 0; }
+  auto reset_count_rand() -> void { client.counts().shared = 0; }
 
   [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = state}]]
   auto rand_int(std::int64_t low, std::int64_t high) -> std::int64_t {
@@ -1079,10 +1081,10 @@ struct ScriptApi {
   auto shuffle(script_machine& vm, value const& input) -> value { return sample(vm, input, false, true); }
 
   [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = state}]]
-  auto count_prand() -> std::int64_t { return static_cast<std::int64_t>(client.private_count_); }
+  auto count_prand() -> std::int64_t { return static_cast<std::int64_t>(client.counts().local); }
 
   [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = state}]]
-  auto reset_count_prand() -> void { client.private_count_ = 0; }
+  auto reset_count_prand() -> void { client.counts().local = 0; }
 
   [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = state}]]
   auto prand_int(std::int64_t low, std::int64_t high) -> std::int64_t { return draw_int(true, low, high); }
