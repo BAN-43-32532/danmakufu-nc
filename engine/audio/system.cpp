@@ -1219,33 +1219,28 @@ auto AudioSystem::play(VoiceHandle handle, PlayParams params) -> status {
   auto& state = slot->state;
   if (state.playing && !params.retrigger_if_playing) return {};
   auto const duration = state.stream.duration();
-  if (params.loop_end == 0 || (params.loop_enable && params.loop_end > duration && std::isfinite(params.loop_end)))
-    params.loop_end = duration;
+  if (params.loop_end == 0 || params.loop_end > duration) params.loop_end = duration;
   if (params.loop_enable) {
-    if (!(params.loop_start >= 0 && params.loop_start < params.loop_end && params.loop_end <= duration))
-      return std::unexpected(error::invalid_argument);
+    params.loop_start = std::ranges::max(0.0, params.loop_start);
     auto const loop = pcm_loop(state.stream, params.loop_start, params.loop_end);
-    if (loop.end == 0 || loop.begin >= loop.end) return std::unexpected(error::invalid_argument);
+    params.loop_enable = params.loop_start < params.loop_end && loop.begin < loop.end;
   }
-  if (!state.playing && slot->paused && params.resume_from_pause) {
-    params.start_time = slot->playback.seconds;
-    if (params.loop_enable && params.start_time >= params.loop_end) {
-      params.start_time =
-        params.loop_start + std::fmod(params.start_time - params.loop_end, params.loop_end - params.loop_start);
-      if (!(params.start_time < params.loop_end)) params.start_time = params.loop_start;
-    } else if (!params.loop_enable && params.start_time >= duration) {
-      params.start_time = 0.0;
-    }
-  }
-  if (
-    !(params.start_time >= 0 && params.start_time < duration)
-    || (params.loop_enable && !(params.start_time < params.loop_end))
-  )
-    return std::unexpected(error::invalid_argument);
+  auto const resume = !params.start_time && !state.playing && slot->paused && params.resume_from_pause;
+  auto start = resume ? slot->playback.seconds : params.start_time.value_or(0.0);
+  if (!std::isfinite(start)) return std::unexpected(error::invalid_argument);
+  if (resume && params.loop_enable && start >= params.loop_end) {
+    start = params.loop_start + std::fmod(start - params.loop_end, params.loop_end - params.loop_start);
+    if (!(start < params.loop_end)) start = params.loop_start;
+  } else if (resume && start >= duration) start = 0;
+  // Do not round an out-of-range start straight back to EOF when the mixer converts to PCM.
+  auto const end = params.loop_enable ? pcm_frame(state.stream, params.loop_end) : state.stream.frames;
+  if (!end || !state.stream.sample_rate) return std::unexpected(error::invalid_stream);
+  start = std::ranges::clamp(start, 0.0, static_cast<double>(end - 1) / state.stream.sample_rate);
+  params.start_time = start;
   slot->paused   = false;
   slot->pcm.reset();
   slot->revision = ++impl_->revision;
-  slot->playback = {params.start_time};
+  slot->playback = {start};
   state.play     = params;
   ++impl_->output.voices_played;
   state.playing = true;

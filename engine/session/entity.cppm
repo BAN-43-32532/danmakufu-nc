@@ -184,7 +184,10 @@ struct DxTextState {
     b_change_ = true;
   }
 
-  void set_font_bold(bool b_bold) { text_.set_font_bold(b_bold); }
+  void set_font_bold(bool b_bold) {
+    text_.set_font_bold(b_bold);
+    b_change_ = true;
+  }
 
   void set_font_italic(bool b_italic) {
     text_.set_font_italic(b_italic);
@@ -253,7 +256,10 @@ struct DxTextState {
 
   void set_permit_camera(bool b_permit) { text_.set_permit_camera(b_permit); }
 
-  void set_syntactic_analysis(bool b_enable) { text_.set_syntactic_analysis(b_enable); }
+  void set_syntactic_analysis(bool b_enable) {
+    text_.set_syntactic_analysis(b_enable);
+    b_change_ = true;
+  }
 
   static auto opaque(std::array<int, 3> rgb) noexcept -> std::uint32_t {
     return 0xff000000u

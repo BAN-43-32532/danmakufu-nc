@@ -57,7 +57,8 @@ auto widen(std::string_view value) -> std::wstring { return from_utf8(value).val
 
 struct FontKey {
   std::wstring name;
-  bool         bold, italic;
+  int          weight{400};
+  bool         italic{};
   auto         operator<=>(FontKey const&) const = default;
 };
 
@@ -187,7 +188,7 @@ struct GlyphAtlas::Impl {
   auto reset() -> void {
     // Every glyph lies in the packed prefix. Consecutive font installs can
     // invalidate an already blank page without writing it all over again.
-    auto const rows = y + row_height;
+    auto const rows = std::ranges::max(y + row_height, side ? 1u : 0u);
     x = y = row_height = 0;
     cache.clear();
     // Quads that have not yet been submitted must retain the previous page.
@@ -251,9 +252,9 @@ struct GlyphAtlas::Impl {
         auto weight = IDWriteFontFace3_GetWeight(candidate.get());
         auto style = IDWriteFontFace3_GetStyle(candidate.get());
         auto stretch = IDWriteFontFace3_GetStretch(candidate.get());
-        auto distance = std::abs(int(weight) - (key.bold ? 700 : 400))
+        auto distance = std::abs(static_cast<int>(weight) - key.weight)
                       + (style == (key.italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL) ? 0 : 1000)
-                      + std::abs(int(stretch) - int(DWRITE_FONT_STRETCH_NORMAL));
+                      + std::abs(static_cast<int>(stretch) - static_cast<int>(DWRITE_FONT_STRETCH_NORMAL));
         if (distance >= best) continue;
         UINT32 family_index{};
         auto name = family_name(matches.get(), i, family_index);
@@ -261,7 +262,8 @@ struct GlyphAtlas::Impl {
         best = distance;
         index = family_index;
         face.family = std::move(name);
-        face.weight = key.bold && weight < DWRITE_FONT_WEIGHT_BOLD ? DWRITE_FONT_WEIGHT_BOLD : weight;
+        // Full names such as "Segoe UI Light" select their own face at the default weight.
+        face.weight = key.weight == 400 ? weight : static_cast<DWRITE_FONT_WEIGHT>(key.weight);
         face.style = key.italic ? DWRITE_FONT_STYLE_ITALIC : style;
         face.stretch = stretch;
       }
@@ -280,7 +282,7 @@ struct GlyphAtlas::Impl {
       return nullptr;
     if (exists) {
       face.family = key.name;
-      if (key.bold) face.weight = DWRITE_FONT_WEIGHT_BOLD;
+      face.weight = static_cast<DWRITE_FONT_WEIGHT>(key.weight);
       if (key.italic) face.style = DWRITE_FONT_STYLE_ITALIC;
     } else if (!resolve_alias(key, face, index)) {
       // Negative entries are invalidated along with faces when a font is installed.
@@ -315,9 +317,9 @@ struct GlyphAtlas::Impl {
         factory.get(),
         &run,
         nullptr,
-        DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
-        DWRITE_MEASURING_MODE_NATURAL,
-        DWRITE_GRID_FIT_MODE_DISABLED,
+        DWRITE_RENDERING_MODE_GDI_NATURAL,
+        DWRITE_MEASURING_MODE_GDI_NATURAL,
+        DWRITE_GRID_FIT_MODE_ENABLED,
         DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
         0,
         0,
@@ -356,22 +358,27 @@ struct GlyphAtlas::Impl {
       for (unsigned j = 0; j < height; ++j)
         std::ranges::copy_n(&coverage[std::size_t{j} * width], width, &(*data)[(glyph.y + j) * side + glyph.x]);
     } else {
-      std::array<unsigned, 129> spans{};
-      for (unsigned dy = 0; dy <= leading + radius; ++dy) {
-        auto const v = static_cast<int>(dy) - static_cast<int>(leading);
-        spans[dy] = key.shadow_border
-          ? radius - static_cast<unsigned>(std::abs(v))
-          : static_cast<unsigned>(std::sqrt(static_cast<double>(radius * radius - static_cast<unsigned>(v * v))));
-      }
+      // The opaque inner mask also backs antialiased ink. Drawing the glyph over it
+      // blends the two colors without making the edges translucent.
       for (unsigned j = 0; j < height; ++j)
         for (unsigned i = 0; i < width; ++i) {
           auto const alpha = coverage[std::size_t{j} * width + i];
           if (!alpha) continue;
           for (unsigned dy = 0; dy <= leading + radius; ++dy) {
-            auto const right = spans[dy];
-            auto const left  = std::min(leading, right);
-            auto const start = (glyph.y + j + dy) * side + glyph.x + i + leading - left;
-            for (unsigned k = 0; k <= left + right; ++k) (*data)[start + k] = std::max((*data)[start + k], alpha);
+            auto const vertical = dy < leading ? leading - dy : dy - leading;
+            auto const span = radius - vertical;
+            auto const left = leading - std::ranges::min(leading, span);
+            auto const row = (glyph.y + j + dy) * side + glyph.x + i;
+            for (unsigned dx = left; dx <= leading + span; ++dx) {
+              auto& dst = (*data)[row + dx];
+              auto const distance = vertical + (dx < leading ? leading - dx : dx - leading);
+              if (distance < radius) dst = 255;
+              else {
+                auto contribution = 2u * alpha / distance;
+                if (key.shadow_border && (dx <= leading || dy <= leading)) contribution /= 2;
+                dst = static_cast<BYTE>(std::ranges::min(255u, dst + contribution));
+              }
+            }
           }
         }
     }
@@ -400,9 +407,12 @@ struct GlyphAtlas::Impl {
     if (!refresh()) return unavailable;
     auto const                size_q16 = static_cast<unsigned>(std::lround(em * 16.f));
     std::vector<std::wstring> names{
-      widen(style.family), L"Yu Gothic UI", L"Segoe UI", L"Meiryo", L"Microsoft YaHei", L"MS Gothic"
+      widen(style.family), L"MS Gothic", L"Meiryo", L"Yu Gothic UI", L"Segoe UI", L"Microsoft YaHei"
     };
-    auto const find_face = [&](std::wstring const& name) { return font({name, style.bold, style.italic}); };
+    auto const weight = std::ranges::clamp(style.weight, 1, 999);
+    auto const find_face = [&](std::wstring const& name) {
+      return font({.name = name, .weight = weight, .italic = style.italic});
+    };
     Face* primary{};
     for (auto const& name: names)
       if ((primary = find_face(name))) break;
@@ -442,7 +452,10 @@ struct GlyphAtlas::Impl {
       UINT32 const cp   = take_point(rest);
       if (!scalar(cp)) return invalid;
       i = static_cast<UINT32>(value.size() - rest.size());
-      if (cp <= 32 || cp == 0x3000) continue;
+      if (cp <= 32 || cp == 0x3000) {
+        if (style.underline && (cp == 32 || cp == 0x3000)) characters.push_back({primary, 0, pos});
+        continue;
+      }
       UINT16 glyph{};
       for (auto const& name: names) {
         auto* face = find_face(name);
@@ -499,6 +512,27 @@ struct GlyphAtlas::Impl {
         item.color        = color.to_argb_u32();
         return item;
       };
+      if (style.underline && hit.width > 0) {
+        DWRITE_FONT_METRICS face_metrics{};
+        IDWriteFontFace_GetMetrics(ch.face->font.get(), &face_metrics);
+        auto const unit = style.font_size_px / face_metrics.designUnitsPerEm;
+        // Sample the center of the reserved corner texel, outside every glyph's gutter.
+        if (!data->front()) {
+          data->front() = 255;
+          dirty = true;
+        }
+        graphics::SpriteInstance rule;
+        rule.x = px;
+        rule.y = py + lines[line].baseline - face_metrics.underlinePosition * unit;
+        rule.w = hit.width;
+        rule.h = std::ranges::max(1.f / scale, face_metrics.underlineThickness * unit);
+        rule.u0 = rule.u1 = rule.v0 = rule.v1 = .5f / static_cast<float>(side);
+        rule.color = style.bottom_color.to_argb_u32();
+        rule.mode = graphics::sprite_mode::glyph;
+        body.push_back(rule);
+        body_pages.push_back(data);
+      }
+      if (!ch.glyph && (value[ch.position] == L' ' || value[ch.position] == 0x3000)) continue;
       GlyphKey key{.face = ch.face->id, .glyph = ch.glyph, .size_q16 = size_q16, .radius = 0};
       auto base = raster(*ch.face, key);
       if (!base) return std::unexpected(base.error());
@@ -514,10 +548,12 @@ struct GlyphAtlas::Impl {
       if (radius) {
         key.radius        = radius;
         key.shadow_border = style.shadow_border;
-        if (style.shadow_border) key.leading = static_cast<unsigned>(std::ceil(std::min(scale, float(radius))));
+        if (style.shadow_border) key.leading = static_cast<unsigned>(std::ceil(std::ranges::min(scale, static_cast<float>(radius))));
         auto outline = raster(*ch.face, key);
         if (!outline) return std::unexpected(outline.error());
-        strokes.push_back(quad(*outline, style.outline_color));
+        auto stroke = quad(*outline, style.outline_color);
+        stroke.color |= 0xff000000u;
+        strokes.push_back(stroke);
         stroke_pages.push_back(data);
       }
       auto item         = quad(*base, style.top_color);
@@ -574,7 +610,7 @@ auto GlyphAtlas::install_font(std::span<std::byte const> bytes) -> status { retu
 
 auto GlyphAtlas::has_family(std::string_view family) const -> bool {
   return impl_->collection.get() && impl_->refresh()
-      && impl_->font({.name = widen(family), .bold = false, .italic = false});
+      && impl_->font({.name = widen(family)});
 }
 
 auto GlyphAtlas::reset() -> void { impl_->reset(); }

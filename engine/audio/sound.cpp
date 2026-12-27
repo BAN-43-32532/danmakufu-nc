@@ -56,7 +56,7 @@ bool SoundPlayerState::start_voice_playback(PlayStyle const& style) {
     style.get_loop_start_time(),
     style.get_loop_end_time(),
     style.is_restart(),
-    snap->stream.uses_static_buffer(bytes_)
+    snap->stream.uses_static_buffer(source_->size())
   };
   if (!params.retrigger_if_playing) {
     auto             key = PathProperty::get_file_name(path_);
@@ -147,29 +147,39 @@ double SoundPlayerState::get_fade_volume_rate() const {
   return bus ? bus->system.fade_rate(handle_).value_or(0) : 0;
 }
 
-auto SoundCatalog::acquire(std::string_view path, bool unique, std::function_ref<result<ByteSource>()> open)
-  -> result<Player> {
+auto SoundCatalog::acquire(std::string_view path, bool unique, std::function_ref<result<ByteSource>()> open,
+                           bool isolated) -> result<Player> {
   if (path.empty()) return std::unexpected(error::invalid_argument);
+  std::shared_ptr<ByteSource const> source;
   auto find = [&]() -> Player {
-    if (!unique)
-      if (auto it = players_.find(path); it != players_.end())
-        for (auto const& player: it->second)
-          if (!player->deleted_.load() && player->sample_rate()) return player;
+    if (auto it = players_.find(path); it != players_.end()) {
+      for (auto const& player: it->second) {
+        if (player->deleted_.load() || !player->sample_rate()) continue;
+        if (!unique && !isolated && player->reservation_key_.empty()) return player;
+        if (!source) source = player->source_;
+        if (unique || isolated) break;
+      }
+    }
     return {};
   };
-  if (!unique) {
+  {
     std::scoped_lock lock(bus_->gate);
     if (auto p = find()) return p;
   }
-  auto source = open();
-  if (!source || source->size() <= 64) return std::unexpected(error::read_failed);
-  auto bytes  = source->size();
-  auto handle = bus_->system.create_voice(std::move(*source));
+  if (!source) {
+    auto input = open();
+    if (!input || !*input) return std::unexpected(error::read_failed);
+    if (input->size() < 44) return std::unexpected(error::invalid_stream);
+    source = std::make_unique<ByteSource>(std::move(*input));
+  }
+  auto handle = bus_->system.create_voice(ByteSource::shared(source));
   if (!handle) return std::unexpected(error::invalid_stream);
-  Player           created = std::make_unique<SoundPlayerState>(bus_, *handle, std::string{path}, bytes);
+  Player           created = std::make_unique<SoundPlayerState>(bus_, *handle, std::string{path}, source, isolated);
   std::scoped_lock lock(bus_->gate);
   bus_->live.insert_or_assign(handle->index, *handle);
-  if (auto p = find()) return p;
+  if (!unique && !isolated) {
+    if (auto p = find()) return p;
+  }
   players_[created->get_path()].emplace_back(created);
   return created;
 }
@@ -214,7 +224,7 @@ auto SoundCatalog::fade_all() -> bool {
   }
   bool ok = true;
   for (auto const& p: snapshot)
-    if (!p->start_fade_delete(20)) ok = false;
+    if (!p->start_fade_delete(-20)) ok = false;
   return ok;
 }
 

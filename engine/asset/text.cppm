@@ -12,7 +12,8 @@ enum class alignment : std::uint8_t { leading, center, trailing };
 struct TextStyle {
   std::string family{"Yu Gothic UI"};
   float       font_size_px{24}, raster_scale{1};
-  bool        bold{}, italic{};
+  int         weight{400};
+  bool        italic{}, underline{};
   float       max_width{};
   alignment   align{};
   math::Color top_color{1, 1, 1, 1}, bottom_color{1, 1, 1, 1};
@@ -69,7 +70,7 @@ enum class Border : std::uint8_t { none, outline, shadow };
 
 struct FontStyle {
   std::wstring  family;
-  int           height{}, width{}, escapement{}, orientation{}, weight{};
+  int           height{}, width{}, escapement{}, orientation{}, weight{400};
   std::uint8_t  italic{}, underline{}, strike{}, charset{}, output{}, clip{}, quality{}, pitch{};
   std::uint32_t top{0xff8080ff}, bottom{0xff2020ff}, edge{0x80ffffff};
   Border        border{};
@@ -114,7 +115,7 @@ struct LayoutOptions {
   int       width{std::numeric_limits<int>::max()}, height{std::numeric_limits<int>::max()};
   int       left{}, top{}, spacing{}, leading{4};
   Align     horizontal{Align::left}, vertical{Align::top};
-  bool      markup{true};
+  bool      markup{true}, extended{};
 };
 
 struct Extent {
@@ -123,7 +124,8 @@ struct Extent {
 
 struct Mark {
   std::size_t  index{};
-  int          size{};
+  FontStyle    font;
+  int          offset_x{}, offset_y{};
   std::wstring ruby;
   int          pitch{};
 };
@@ -145,10 +147,12 @@ struct Placement {
   int               x{}, y{}, size{};
   char32_t          code{};
   std::wstring_view ruby{};
-  int               pitch{}, leading{};
+  int               pitch{}, leading{}, weight{700};
+  std::uint8_t      italic{};
+  std::uint32_t     top{}, bottom{}, edge{};
 };
 
-using Measure = std::function_ref<Extent(std::wstring_view, int)>;
+using Measure = std::function_ref<Extent(std::wstring_view, FontStyle const&)>;
 [[nodiscard]] auto layout_text(
   std::wstring_view                         source,
   LayoutOptions const&                      options,

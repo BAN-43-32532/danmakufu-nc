@@ -108,6 +108,10 @@ struct Label {
   int           size{}, layout_count{};
   std::uint32_t color{0xffffffffu};
 
+  auto set_font_bold(bool value) -> void { bold = value; }
+  auto set_syntactic_analysis(bool value) -> void { markup = value; }
+  bool bold{}, markup{true};
+
   void set_font_size(int s) { size = s; }
 
   void set_vertex_tint(std::uint32_t c) { color = c; }
@@ -217,6 +221,12 @@ void objects() {
   check(*label.obj_render_ == 32 && label.text_.color == 0xffff0000u);
   label.update_text(2, 1);
   check(label.text_.layout_count == 3);
+  label.set_font_bold(true);
+  label.update_text(2, 1);
+  check(label.text_.bold && label.text_.layout_count == 4);
+  label.set_syntactic_analysis(false);
+  label.update_text(2, 1);
+  check(!label.text_.markup && label.text_.layout_count == 5);
   Table                 shader_table;
   DxShaderState<Effect> shader{effect};
   shader_table.buckets_.set_shader_range(shader.shader_, .5, .7);
@@ -760,7 +770,8 @@ void text_cases() {
   o.width          = 100;
   o.height         = 100;
   auto layout      = [&](std::wstring_view s) {
-    return layout_text(s, o, [](std::wstring_view v, int h) {
+    return layout_text(s, o, [](std::wstring_view v, FontStyle const& font) {
+      auto h = font.height;
       return Extent{static_cast<int>(v.size()) * h / 2, h};
     }, [](std::wstring_view r) { return static_cast<int>(r.size()); });
   };
@@ -810,7 +821,59 @@ void text_cases() {
   o.height      = 0;
   o.width       = 0;
   check(layout(L"X").lines.size() == 1);
+  o.font.height = 20;
+  check(!layout(L"]").diagnostic.empty());
+  check(layout(L"X//Y").lines.at(0).codes.size() == 1);
+  check(layout(L"[f sz=14]X").lines.at(0).codes.size() > 1);
+  o.extended = true;
+  if (auto const* archive = std::getenv("DNC_TEST_TEXT_ARCHIVE")) {
+    auto const* member = std::getenv("DNC_TEST_TEXT_MEMBER");
+    auto entries = engine::vfs::index_archive(archive);
+    check(member && entries.has_value());
+    auto it = std::ranges::find_if(*entries, [&](auto const& entry) {
+      return entry.directory + entry.name == member;
+    });
+    check(it != entries->end());
+    std::vector<std::byte> bytes(it->size);
+    check(it->read(bytes).has_value());
+    auto decoded = decode_script_text(bytes);
+    check(decoded && !decoded->text.empty());
+    auto sample = layout(decoded->text);
+    check(sample.diagnostic.empty() && !sample.lines.empty());
+    std::println("Text fixture: {} bytes, {} lines, no diagnostics", bytes.size(), sample.lines.size());
+  }
+  for (int bound: {0, -1}) {
+    o.height = o.width = bound;
+    info = layout(LR"([f sz=14 bc=(255,255,0)] //a/b/*b*/\]\[\\\q)");
+    check(info.lines.size() == 1 && info.diagnostic.empty());
+    check(std::ranges::equal(info.lines[0].codes, std::u32string_view{UR"( //a/b/*b*/][\\q)"}));
+    p = positions(info);
+    check(p.size() == info.lines[0].codes.size() && p[0].size == 14 && p[0].bottom == 0xffffff00u);
+  }
+  check(!layout(L"]").diagnostic.empty() && !layout(LR"(a\\])").diagnostic.empty());
+  info = layout(L"[font wg=500 it=true ox=-2 oy=3 tc=0x112233 oc=(1, 2, 3)]A[f bg=0 tr=255 ob=9]B[f rs]C");
+  p = positions(info);
+  check(p.size() == 3 && p[0].x == -2 && p[0].y == 3 && p[0].italic && p[0].weight == 500);
+  check(p[0].top == 0xff112233u && p[0].edge == 0x80010203u);
+  check(p[1].top == 0xffff2233u && p[1].edge == 0x80010209u && p[1].bottom == 0xff2000ffu);
+  check(!p[2].italic && p[2].weight == 400 && p[2].top == o.font.top);
+  info = layout(LR"([ruby rb="abcd" rt="xy" sz=2 wg=500 ox=2 oy=-1 op=3])");
+  p = positions(info);
+  check(p.size() == 5 && p[0].weight == 500 && p[0].size == 12 && p[0].pitch == 14 && p[0].x == 2 && p[0].y == -13);
+  o.width = 17;
+  for (auto reset: {L"r", L"rs", L"reset", L"c", L"clr", L"clear"}) {
+    info = layout(std::format(L"[f wg=600][f {}]X", reset));
+    p = positions(info);
+    check(p.size() == 1 && p.front().weight == o.font.weight);
+  }
+  info = layout(L"A[f sz=14 wg=500]BC");
+  info.first = 2;
+  p = positions(info);
+  check(p.size() == 2 && p[0].weight == 500 && p[1].size == 14);
   o.markup      = false;
+  o.width = o.height = 0;
+  info = layout(L"ABC");
+  check(info.lines.size() == 1 && info.width == 30 && info.height == 20 && positions(info).size() == 3);
   o.width       = 100;
   o.height      = 100;
   o.font.height = 10;
@@ -2294,7 +2357,7 @@ void concrete_objects() {
   auto&           pool = client.object_table();
   pool.set_max_object(32);
   auto const entries = model::dx_functions();
-  check(entries.size() == 302);
+  check(entries.size() == 305);
   check(std::ranges::count_if(entries, [](auto const& entry) {
     return entry.dialects == std::to_underlying(engine::script::Dialect::core);
   }) == 222);
@@ -2312,6 +2375,10 @@ void concrete_objects() {
   check(v.size() == 3 && v[0] == 12 && v[1] == 18);
   auto label = client.Func_ObjText_Create();
   check(label >= 0 && static_cast<model::Text&>(*pool.get_object(label)).get_total_width() == 0);
+  auto& text_object = static_cast<model::Text&>(*pool.get_object(label));
+  client.ObjText_SetFontWeight(label, 500);
+  client.ObjText_SetFontUnderLine(label, true);
+  check(text_object.text_.options.font.weight == 500 && text_object.text_.options.font.underline);
   auto sound = client.Func_ObjSound_Create();
   check(sound >= 0 && !static_cast<model::Sound&>(*pool.get_object(sound)).get_player());
   {
@@ -2331,6 +2398,8 @@ void concrete_objects() {
     auto const expected = std::min<std::uint64_t>(rate / 2, obj.player_->snapshot()->stream.frames);
     check(obj.style_.get_start_time() == double(expected) / rate && obj.style_.is_restart());
     check(client.ObjSound_GetInfo(sound, 7).as_int() == static_cast<std::int64_t>(expected));
+    client.ObjSound_Seek(sound, 0.0);
+    check(obj.style_.get_start_time() == 0.0 && obj.play() && obj.player_->snapshot()->position == 0);
     obj.stop_binding();
   }
   client.delete_object(sound);

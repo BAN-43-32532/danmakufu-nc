@@ -76,7 +76,7 @@ struct OutputStatus {
 enum class division : std::uint8_t { bgm, se, voice };
 
 struct PlayParams {
-  double start_time{};
+  std::optional<double> start_time{};
   bool   loop_enable{};
   double loop_start{};
   double loop_end{};  // Zero selects the end of the stream.

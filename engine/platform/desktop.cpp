@@ -151,18 +151,20 @@ struct Metrics {
     std::ranges::copy(f.family | std::views::take(LF_FACESIZE - 1), spec.lfFaceName);
   }
 
-  HGDIOBJ select(int height) {
+  auto select(engine::text::FontStyle const& font) -> HGDIOBJ {
     if (!dc) return nullptr;
-    if (!face || height != spec.lfHeight) {
-      spec.lfHeight = height;
+    if (!face || font.height != spec.lfHeight || font.weight != spec.lfWeight || font.italic != spec.lfItalic) {
+      spec.lfHeight = font.height;
+      spec.lfWeight = font.weight;
+      spec.lfItalic = font.italic;
       face.reset(CreateFontIndirectW(&spec));
     }
     return face ? SelectObject(dc.get(), face.get()) : nullptr;
   }
 
-  engine::text::Extent run(std::wstring_view s, int height) {
+  auto run(std::wstring_view s, engine::text::FontStyle const& font) -> engine::text::Extent {
     SIZE extent{};
-    if (auto old = select(height)) {
+    if (auto old = select(font)) {
       if (
         s.size() <= INT_MAX
         && !s.empty()
@@ -175,7 +177,7 @@ struct Metrics {
   }
 
   std::optional<rt::GlyphMetrics> glyph(engine::text::GlyphCacheKey const& k) {
-    auto old = select(k.font.height);
+    auto old = select(k.font);
     if (!old) return {};
     TEXTMETRICW  tm{};
     GLYPHMETRICS gm{};
@@ -202,7 +204,7 @@ auto with_metrics(
   std::function_ref<void(engine::text::Measure, MeasureGlyph)> layout
 ) -> void {
   Metrics metrics(font);
-  layout([&](auto run, int height) { return metrics.run(run, height); }, [&](auto const& key) {
+  layout([&](auto run, auto const& style) { return metrics.run(run, style); }, [&](auto const& key) {
     return metrics.glyph(key);
   });
 }
