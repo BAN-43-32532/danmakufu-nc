@@ -118,7 +118,6 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
     return ok ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
   }
   bool                    headless = false, warp = false, dump_layers = false;
-  unsigned                fuzz_seed{};
   int                     warp_from{}, warp_scale{1}, stage_seed{};
   bool                    sample_only{}, hold_shot{}, through_stages{};
   std::map<int, int>      captures, stage_captures;
@@ -170,7 +169,6 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
     else if (arg == "--hold-shot") hold_shot = true;
     else if (
       arg == "--pulse-frame"
-      || arg == "--fuzz-seed"
       || arg == "--stage-seed"
       || arg == "--capture-frame"
       || arg == "--capture-stage"
@@ -180,7 +178,6 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
       if (++i >= args.size() || !parse_pos_int(args[i], n)) return SDL_APP_FAILURE;
       if (arg == "--pulse-frame") pulse = n;
       else if (arg == "--stage-seed") stage_seed = n;
-      else if (arg == "--fuzz-seed") fuzz_seed = static_cast<unsigned>(n);
       else if (arg == "--warp-scale") {
         if (n > 2) return SDL_APP_FAILURE;
         warp_scale = n;
@@ -260,8 +257,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   if ((!warp && !dump.empty()) || (!headless && (warp || (!sampling && (!keys.empty() || stage_limit)))))
     return SDL_APP_FAILURE;
   if ((sampling && keys.empty()) || (pulse && !sampling)) return SDL_APP_FAILURE;
-  if (fuzz_seed && (!headless || !live_stage || hold_shot || pulse || !stage_keys.empty())) return SDL_APP_FAILURE;
-  if (through_stages && (!headless || !live_stage)) return SDL_APP_FAILURE;
+  if (through_stages && (!headless || !stage_limit)) return SDL_APP_FAILURE;
   if (invincible && (!headless || !live_stage)) return SDL_APP_FAILURE;
   if (!stage_keys.empty() && !live_stage) return SDL_APP_FAILURE;
   if (live_stage && ((!headless && !sampling) || !stage_limit)) return SDL_APP_FAILURE;
@@ -401,7 +397,6 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   app->warp_from       = warp_from;
   app->warp_scale      = warp_scale;
   app->sample_only     = sample_only;
-  app->fuzz_seed       = fuzz_seed;
   app->hold_shot       = hold_shot;
   app->through_stages  = through_stages;
   app->stage_seed      = stage_seed;
