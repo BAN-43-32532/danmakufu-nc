@@ -174,12 +174,19 @@ auto layout_text(View source, LayoutOptions const& options, Measure measure, std
       }
       if (source.empty()) break;
       if (source.front() != L'[') {
-        auto n   = source.find_first_of(L"[/", 1);
-        auto raw = source.substr(0, n);
-        if (raw.find(L']', 1) != raw.npos) {
+        std::size_t n = 1;
+        for (; n < source.size(); ++n) {
+          if (source[n] == L'/') break;
+          if (source[n] != L'[' && source[n] != L']') continue;
+          auto start = n;
+          while (start && source[start - 1] == L'\\') --start;
+          if ((n - start) % 2 == 0) break;
+        }
+        if (n < source.size() && source[n] == L']') {
           info.diagnostic = L"Unexpected closing tag in text.";
           break;
         }
+        auto raw = source.substr(0, n);
         source.remove_prefix(raw.size());
         visible = append(decode(raw, true));
         continue;

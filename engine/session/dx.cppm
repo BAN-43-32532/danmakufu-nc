@@ -1443,6 +1443,8 @@ class DxScript: public runtime::ScriptClientBase {
 
   ScriptValue Func_ObjFileT_SplitLineText(ObjFileT_SplitLineTextArgs params);
 
+  [[= script::ScriptFn{.dialects = sx_mask}]] void ObjFileT_SetLineText(int id, int pos, std::wstring const& line);
+
   void Func_ObjFileT_AddLine(int id, std::wstring const& line);
 
   void Func_ObjFileT_ClearLine(int id);

@@ -1931,9 +1931,11 @@ std::wstring DxScript::Func_ObjFileT_GetLineText(ObjFileT_GetLineTextArgs params
   auto* obj       = dx_cast<DxTextFileObject>(ports_, get_object_pointer(id));
   if (obj == nullptr) return std::wstring();
 
-  std::string  line = obj->get_line(pos);
-  std::wstring res  = to_wide(line);
-  return res;
+  return obj->get_line(pos);
+}
+
+void DxScript::ObjFileT_SetLineText(int id, int pos, std::wstring const& line) {
+  if (auto* obj = dx_cast<DxTextFileObject>(ports_, get_object_pointer(id))) obj->file_.set_line(pos, line);
 }
 
 ScriptValue DxScript::Func_ObjFileT_SplitLineText(ObjFileT_SplitLineTextArgs params) {
@@ -1941,12 +1943,13 @@ ScriptValue DxScript::Func_ObjFileT_SplitLineText(ObjFileT_SplitLineTextArgs par
   auto* obj                      = dx_cast<DxTextFileObject>(ports_, get_object_pointer(id));
   if (obj == nullptr) return ScriptValue(vm.get_engine()->get_string_type(), std::wstring());
 
-  std::string              delim = to_mbcs(delimiter);
-  std::string              line  = obj->get_line(pos);
-  std::vector<std::string> list  = utility::split(line, delim);
+  auto list = utility::split(obj->file_.line(pos), delimiter);
   if (vm.get_engine()->dialect_profile().semantics.split_line_truncates_tail) {
     for (auto& token: list) {
-      if (!token.empty()) token.pop_back();
+      if (token.empty()) continue;
+      auto const last = token.back();
+      token.pop_back();
+      if (last >= 0xdc00 && last <= 0xdfff && !token.empty()) token.pop_back();
     }
   }
 
@@ -1958,8 +1961,7 @@ void DxScript::Func_ObjFileT_AddLine(int id, std::wstring const& line) {
   auto* obj = dx_cast<DxTextFileObject>(ports_, get_object_pointer(id));
   if (obj == nullptr) return;
 
-  std::string str = to_mbcs(line);
-  obj->append_text_line(str);
+  obj->append_text_line(line);
 }
 
 void DxScript::Func_ObjFileT_ClearLine(int id) {
@@ -2092,12 +2094,9 @@ std::wstring DxScript::Func_ObjFileB_ReadString(ObjFileB_ReadStringArgs params) 
 
   switch (obj->code) {
   case CODE_ACP    : return obj->file.read_string(read_size, Page::shift_jis);
-  case CODE_UTF8   : return to_wide(engine::text::to_codepage(obj->file.read_string(read_size, Page::utf8), 0));
-  case CODE_UTF16LE:
-  case CODE_UTF16BE:
-    return to_wide(
-      to_mbcs(obj->file.read_string(read_size, obj->code == CODE_UTF16LE ? Page::utf16_le : Page::utf16_be))
-    );
+  case CODE_UTF8   : return obj->file.read_string(read_size, Page::utf8);
+  case CODE_UTF16LE: return obj->file.read_string(read_size, Page::utf16_le);
+  case CODE_UTF16BE: return obj->file.read_string(read_size, Page::utf16_be);
   default:
     if (obj->file.read_bytes(read_size).empty()) return {};
     return {};

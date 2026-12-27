@@ -249,6 +249,20 @@ auto set_script_codepage(std::string_view name) noexcept -> void {
 
 auto script_codepage() noexcept -> CodepagePreference { return selected.load(std::memory_order_relaxed); }
 
+auto decode_script_text(std::span<std::byte const> bytes) -> result<DecodedText> {
+  auto const pref = script_codepage();
+  auto decoded = decode_text(bytes, pref);
+  if (decoded || bytes.empty()) return decoded;
+  std::string_view raw{reinterpret_cast<char const*>(bytes.data()), bytes.size()};
+  if (raw.contains('\0') || raw.starts_with("\xff\xfe") || raw.starts_with("\xfe\xff") ||
+      raw.starts_with("\xef\xbb\xbf")) return decoded;
+  bool const chinese = pref == CodepagePreference::cp936;
+  auto wide = from_codepage(raw, chinese ? 936 : 932);
+  if (!wide.empty()) decoded = DecodedText{.text = std::move(wide),
+    .encoding = chinese ? Encoding::cp936 : Encoding::cp932};
+  return decoded;
+}
+
 auto decode_text(std::span<std::byte const> bytes, CodepagePreference pref) -> result<DecodedText> {
   if (bytes.empty()) return DecodedText{};
   std::string_view const data(reinterpret_cast<char const*>(bytes.data()), bytes.size());

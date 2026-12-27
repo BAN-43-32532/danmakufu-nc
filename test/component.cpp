@@ -227,12 +227,12 @@ void files(std::filesystem::path const& root) {
   DxTextFileState text;
   auto            path = (root / "dx.txt").wstring();
   check(text.file_.open_write({.path = path, .allowed_root = root.wstring()}));
-  text.append_text_line("AB");
-  text.append_text_line("CD");
+  text.append_text_line(L"AB");
+  text.append_text_line(L"CD");
   check(text.file_.store());
   text.file_.close();
   check(
-    text.file_.open_read(path) && text.get_line_count() == 2 && text.get_line(-1).empty() && text.get_line(2) == "CD"
+    text.file_.open_read(path) && text.get_line_count() == 2 && text.get_line(-1).empty() && text.get_line(2) == L"CD"
   );
   text.file_.close();
   DxBinaryFileState binary;
@@ -242,6 +242,20 @@ void files(std::filesystem::path const& root) {
   check(binary.file.read_u16() == 0x4443 && binary.file.read_u8() == 0);
   binary.file.close();
   check(std::filesystem::remove(path));
+  text.clear_line();
+  check(text.file_.open_write({.path = path, .allowed_root = root.wstring()}));
+  text.append_text_line(L"簡体字");
+  text.file_.set_line(1, L"简体字と音楽🌟");
+  check(text.file_.store());
+  text.file_.close();
+  check(text.file_.open_read(path) && text.get_line(1) == L"简体字と音楽🌟");
+  check(std::filesystem::remove(path));
+  auto const previous = engine::text::script_codepage();
+  engine::text::set_script_codepage("cp936");
+  auto gbk = engine::text::to_codepage(L"简体中文[r]第二行", 936);
+  check(text.file_.open_bytes(std::as_bytes(std::span(gbk))) && text.get_line(1) == L"简体中文[r]第二行");
+  engine::text::set_script_codepage(previous == engine::text::CodepagePreference::cp932 ? "cp932" :
+                                    previous == engine::text::CodepagePreference::cp936 ? "cp936" : "auto");
 }
 
 void catalogs() {
@@ -756,6 +770,10 @@ void text_cases() {
   check(!layout(L"[font size=abc]rest").diagnostic.empty());
   check(!layout(L"[ruby rb=0]").diagnostic.empty());
   check(!layout(L"bad]").diagnostic.empty());
+  check(!layout(LR"(a\\])").diagnostic.empty());
+  info = layout(LR"(a\[r\]b[r]c)");
+  check(info.diagnostic.empty() && info.lines.size() == 2);
+  check(std::ranges::equal(info.lines.front().codes, std::u32string_view(U"a[r]b")));
   check(layout(L"[r][r]").lines.size() == 2);
   o.font.height = 0;
   o.height      = 0;
@@ -2033,7 +2051,7 @@ void concrete_objects() {
   auto&           pool = client.object_table();
   pool.set_max_object(32);
   auto const entries = model::dx_functions();
-  check(entries.size() == 298);
+  check(entries.size() == 299);
   check(std::ranges::count_if(entries, [](auto const& entry) {
     return entry.dialects == std::to_underlying(engine::script::Dialect::core);
   }) == 222);

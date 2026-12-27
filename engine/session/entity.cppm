@@ -291,9 +291,9 @@ struct DxTextFileState {
     return static_cast<int>(std::min<std::size_t>(file_.line_count(), std::numeric_limits<int>::max()));
   }
 
-  [[nodiscard]] auto get_line(int index) const -> std::string { return std::string(file_.line(index)); }
+  [[nodiscard]] auto get_line(int index) const -> std::wstring { return std::wstring(file_.line(index)); }
 
-  void append_text_line(std::string line) { file_.add_line(std::move(line)); }
+  void append_text_line(std::wstring line) { file_.add_line(std::move(line)); }
 
   void clear_line() { file_.clear_lines(); }
 };

@@ -26,10 +26,10 @@ void text_files(fs::path const& root) {
   check(text.open_read(in.wstring()) && text.size() == data.size());
   check(
     text.line_count() == 5
-    && text.line(1) == "first"
-    && text.line(2) == "second"
-    && text.line(3) == "third"
-    && text.line(4) == "last"
+    && text.line(1) == L"first"
+    && text.line(2) == L"second"
+    && text.line(3) == L"third"
+    && text.line(4) == L"last"
     && text.line(5).empty()
   );
   for (auto i: {0, -1, std::numeric_limits<int>::min(), 6}) check(text.line(i).empty());
@@ -41,9 +41,9 @@ void text_files(fs::path const& root) {
   );
   check(text.open_write({.path = out.wstring(), .allowed_root = root.wstring()}));
   text.clear_lines();
-  text.add_line("one");
-  text.add_line("");
-  text.add_line("two");
+  text.add_line(L"one");
+  text.add_line(L"");
+  text.add_line(L"two");
   check(text.store() && text.size() == 10);
   text.close();
   ScriptBinaryFile raw;

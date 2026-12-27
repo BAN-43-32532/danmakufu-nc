@@ -1029,7 +1029,7 @@ void reflected_bindings() {
   }
   check(common.size() == 48 && math == 11);
   auto dx = engine::dx::dx_functions();
-  check(dx.size() == 298);
+  check(dx.size() == 299);
   check(std::ranges::count(dx, std::to_underlying(Dialect::core), &NativeFunction::dialects) == 222);
   unsigned numeric = 0, direct = 0;
   for (auto const& fn: dx) {
@@ -2997,6 +2997,64 @@ void split_line_text(std::filesystem::path const& root) {
     check(client.Func_ObjFileT_SplitLineText({vm, id, 3, L"|"}).length_as_array() == 0);
   }
   check(std::filesystem::remove(path));
+
+  namespace fs = std::filesystem;
+  using Dx = engine::dx::DxScript;
+  using engine::text::to_codepage;
+  auto const archive = engine::io::utf8_path((root / "unicode.dat").native());
+  constexpr std::wstring_view title = L"00|2|Super-Ancient Lifeblood|超古代の生き血";
+  constexpr std::wstring_view note = L"この曲を含め[r]全ての曲を";
+  auto const music = std::wstring(title) + L"\r\n" + std::wstring(note) + L"\n終\r曲";
+  auto utf16 = [](std::wstring text, bool big) {
+    if (big) for (auto& unit: text) unit = static_cast<wchar_t>(std::byteswap(static_cast<std::uint16_t>(unit)));
+    return std::string(reinterpret_cast<char const*>(text.data()), text.size() * sizeof(wchar_t));
+  };
+  auto const utf8 = engine::text::to_utf8(music).value();
+  auto const samples = std::array{utf8, "\xef\xbb\xbf" + utf8,
+    "\xff\xfe" + utf16(music, false), "\xfe\xff" + utf16(music, true), to_codepage(music, 932)};
+  std::vector<engine::archive::PackInput> items;
+  for (auto const& sample: samples) {
+    auto name = std::format("music{}.txt", items.size());
+    test_files::write(root / name, sample);
+    items.push_back({engine::io::utf8_path((root / name).native()), "packed/", name, sample.size()});
+  }
+  check(engine::archive::pack(archive, items, {}).has_value());
+  engine::runtime::VfsHost files(engine::io::utf8_path(root.native()));
+  std::string conflict;
+  check(files.mount(archive, conflict).value_or(false));
+  Dx reader({.files = &files, .hooks = fixture::script_hooks(), .dialect = sx});
+  auto id = reader.Func_ObjFile_Create(Dx::OBJ_FILE_TEXT);
+  fixture::script_engine code(Dx::get_default_script_type_manager(), "let i = 1;", 0, nullptr, sx);
+  fixture::script_machine vm(&code);
+  for (std::size_t i{}; i < samples.size(); ++i) {
+    auto name = std::format("music{}.txt", i);
+    for (auto const& input: {root / name, root / "packed" / name}) {
+      check(reader.Func_ObjFile_Open(id, engine::io::utf8_path(input.native())));
+      check(reader.Func_ObjFileT_GetLineCount(id) == 4);
+      check(reader.Func_ObjFileT_GetLineText({id, 1}) == title);
+      check(reader.Func_ObjFileT_GetLineText({id, 2}) == note);
+      auto parts = reader.Func_ObjFileT_SplitLineText({vm, id, 1, L"|"});
+      check(parts.length_as_array() == 4 && parts.index_as_array(3).as_string() == L"超古代の生き血");
+      check(reader.Func_ObjFileT_SplitLineText({vm, id, 2, L"|"}).index_as_array(0).as_string() == note);
+      reader.ObjFileT_SetLineText(id, 1, L"音楽☆简体");
+      reader.Func_ObjFileT_AddLine(id, L"尾声");
+      check(reader.Func_ObjFileT_GetLineText({id, 1}) == L"音楽☆简体");
+      check(reader.Func_ObjFileT_GetLineText({id, 5}) == L"尾声");
+    }
+    check(fs::remove(root / name));
+  }
+  files.clear();
+  check(fs::remove(engine::io::native_path(archive)));
+  auto binary = reader.Func_ObjFile_Create(Dx::OBJ_FILE_BINARY);
+  std::wstring const mixed = L"简体中文と音楽🌟";
+  for (auto page: {Dx::CODE_UTF8, Dx::CODE_UTF16LE, Dx::CODE_UTF16BE}) {
+    auto bytes = page == Dx::CODE_UTF8 ? engine::text::to_utf8(mixed).value() : utf16(mixed, page == Dx::CODE_UTF16BE);
+    test_files::write(path, bytes);
+    check(reader.Func_ObjFile_Open(binary, engine::io::utf8_path(path.native())));
+    reader.Func_ObjFileB_SetCharacterCode({binary, static_cast<double>(page)});
+    check(reader.Func_ObjFileB_ReadString({binary, static_cast<int>(bytes.size())}) == mixed);
+    check(fs::remove(path));
+  }
 }
 
 void multiline_literals() {

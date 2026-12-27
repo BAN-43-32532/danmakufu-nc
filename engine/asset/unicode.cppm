@@ -15,6 +15,7 @@ struct DecodedText {
   Encoding     encoding{};
 };
 
+[[nodiscard]] auto decode_script_text(std::span<std::byte const> bytes) -> result<DecodedText>;
 [[nodiscard]] auto decode_text(
   std::span<std::byte const> bytes,
   CodepagePreference         pref = CodepagePreference::automatic

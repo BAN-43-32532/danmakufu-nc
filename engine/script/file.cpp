@@ -31,39 +31,27 @@ auto inside(fs::path dir, fs::path const& root) -> bool {
 }  // namespace
 
 auto ScriptTextFile::open_read(std::wstring_view path) -> bool {
-  close();
-  clear_lines();
-  size_ = 0;
-  std::string bytes;
-  if (!load(path, bytes)) return false;
-  size_ = bytes.size();
-  if (bytes.empty()) return true;
-  std::size_t begin = 0;
-  while (true) {
-    auto const end = bytes.find_first_of("\r\n", begin);
-    lines_.push_back(bytes.substr(begin, end - begin));
-    if (end == bytes.npos) break;
-    begin = end + 1;
-    if (bytes[end] == '\r' && begin < bytes.size() && bytes[begin] == '\n') ++begin;
-  }
-  return true;
+  std::vector<std::byte> bytes;
+  bool const loaded = load(path, bytes);
+  return open_bytes(bytes) && loaded;
 }
 
 auto ScriptTextFile::open_bytes(std::span<std::byte const> bytes) -> bool {
   close();
   clear_lines();
   size_ = bytes.size();
-  if (bytes.empty()) return true;
-  auto decoded = text::decode_text(bytes, text::CodepagePreference::cp932);
+  auto decoded = text::decode_script_text(bytes);
   if (!decoded) return false;
-  auto utf8 = engine::text::to_utf8(decoded->text);
-  if (!utf8) return false;
-  for (std::size_t start{}; start < utf8->size();) {
-    auto end = utf8->find_first_of("\r\n", start);
-    lines_.push_back(utf8->substr(start, end - start));
-    if (end == utf8->npos) break;
-    start = end + 1;
-    if ((*utf8)[end] == '\r' && start < utf8->size() && (*utf8)[start] == '\n') ++start;
+  std::wstring_view input{decoded->text};
+  if (input.empty()) return true;
+  for (;;) {
+    auto end = input.find_first_of(L"\r\n");
+    lines_.emplace_back(input.substr(0, end));
+    if (end == input.npos) break;
+    input.remove_prefix(end);
+    input.remove_prefix(input.starts_with(L"\r\n") ? 2 : 1);
+    // LF terminates the last line. A lone CR retains the classic trailing empty field.
+    if (input.empty() && decoded->text.back() == L'\n') break;
   }
   return true;
 }
@@ -102,7 +90,8 @@ auto ScriptTextFile::store() -> bool {
   };
   for (std::size_t i = 0; i < lines_.size(); ++i) {
     if (i && !write("\r\n")) return false;
-    if (!write(lines_[i])) return false;
+    auto utf8 = text::to_utf8(lines_[i]);
+    if (!utf8 || !write(*utf8)) return false;
   }
   return true;
 }

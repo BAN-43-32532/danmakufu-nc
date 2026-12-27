@@ -15,7 +15,7 @@ struct WriteTarget {
 };
 
 class ScriptTextFile {
-  std::vector<std::string> lines_;
+  std::vector<std::wstring> lines_;
   io::File                 output_;
   std::uint64_t            size_{};
 
@@ -31,12 +31,17 @@ class ScriptTextFile {
 
   [[nodiscard]] auto line_count() const noexcept -> std::size_t { return lines_.size(); }
 
-  [[nodiscard]] auto line(int one_based) const noexcept -> std::string_view {
+  [[nodiscard]] auto line(int one_based) const noexcept -> std::wstring_view {
     if (one_based <= 0 || static_cast<std::size_t>(one_based) > lines_.size()) return {};
     return lines_[static_cast<std::size_t>(one_based - 1)];
   }
 
-  void add_line(std::string line) { lines_.push_back(std::move(line)); }
+  void set_line(int one_based, std::wstring line) {
+    if (one_based > 0 && std::cmp_less_equal(one_based, lines_.size()))
+      lines_[static_cast<std::size_t>(one_based - 1)] = std::move(line);
+  }
+
+  void add_line(std::wstring line) { lines_.push_back(std::move(line)); }
 
   void clear_lines() { lines_.clear(); }
 };

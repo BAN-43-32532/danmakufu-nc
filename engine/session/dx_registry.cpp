@@ -97,7 +97,7 @@ constexpr auto constants =
 constexpr auto classic = [](auto const& entry) { return entry.dialects == std::to_underlying(script::Dialect::core); };
 static_assert(std::ranges::count_if(entries, classic) == 222);
 static_assert(std::ranges::count_if(constants, classic) == 175);
-static_assert(entries.size() == 298 && constants.size() == 212);
+static_assert(entries.size() == 299 && constants.size() == 212);
 }  // namespace
 
 auto dx_functions() noexcept -> std::span<script::NativeFunction const> { return entries; }
