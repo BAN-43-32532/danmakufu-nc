@@ -2,6 +2,7 @@ module dnc.engine.stg.game;
 import std;
 import dnc.engine.core.directory;
 import dnc.engine.core.type;
+import dnc.engine.script;
 
 namespace engine::stg::game {
 auto StgIntersectionTarget::as_player_target() noexcept -> StgIntersectionTarget_Player* {
@@ -53,6 +54,11 @@ StgIntersectionManager::StgIntersectionManager(int width, int height):
 
 namespace {
 using Target = std::shared_ptr<StgIntersectionTarget>;
+
+auto extended_combat() -> bool {
+  auto const& dialect{context().client.dialect};
+  return dialect && dialect->semantics.typed_int64;
+}
 
 auto geometry(Target const& t) -> collision::Circle {
   auto& c = static_cast<StgIntersectionTarget_Circle*>(t.get())->get_circle();
@@ -264,9 +270,16 @@ void StgIntersectionManager::add_target(Target const& target) {
   if (!target) return;
   auto     type  = target->get_target_type();
   unsigned flags = collision::enemy_to_player | collision::enemy_to_shot;
-  if (auto* player = target ? target->as_player_target() : nullptr)
+  auto     object{target->get_object()};
+  if (auto* player{target->as_player_target()}) {
     flags = player->is_graze_hit() ? collision::player_graze : 0;
-  auto owner = slot(target->get_object(), type, flags, target);
+  } else if (type == StgIntersectionTarget::TYPE_PLAYER_SHOT || type == StgIntersectionTarget::TYPE_PLAYER_SPELL) {
+    flags = collision::enemy_to_shot;
+    auto* shot{object ? object->as_shot_contact() : nullptr};
+    auto* spell{object ? object->as_player_spell() : nullptr};
+    if ((shot && shot->is_erase_shot()) || (spell && spell->is_erase_shot())) flags |= collision::erase_shot;
+  }
+  auto owner{slot(object, type, flags, target)};
   if (target->get_shape() == StgIntersectionTarget::SHAPE_CIRCLE) add_target(geometry(target), owner);
   else add_target(segment(target), owner);
 }
@@ -300,6 +313,7 @@ void StgIntersectionObject::clear_intersection_relative_target() {
   if (!data) return;
   for (auto& target: data->targets) target->set_object({});
   data->targets.clear();
+  data->clear();
 }
 
 void StgIntersectionObject::add_intersection_relative_target(std::shared_ptr<StgIntersectionTarget> const& target) {
@@ -375,7 +389,10 @@ std::shared_ptr<StgEnemyBossSceneObject> StgEnemyManager::get_boss_scene_object(
 StgEnemyObject::~StgEnemyObject() = default;
 
 StgEnemyObject::StgEnemyObject(StgStageController* stage_controller):
-  DxScriptPrimitiveObject2D(Shape::sprite), StgMoveObject(stage_controller), StgIntersectionObject(Kind::enemy) {
+  DxScriptPrimitiveObject2D(Shape::sprite),
+  StgMoveObject(stage_controller),
+  StgIntersectionObject(Kind::enemy),
+  core_{.direct_rates = extended_combat()} {
   actor = true;
   axis.emplace([this](bool y, double v) { (y ? pos_y_ : pos_x_) = v; });
   tick.emplace([this] { simulate(); });
@@ -387,7 +404,7 @@ StgEnemyObject::StgEnemyObject(StgStageController* stage_controller):
 
 void StgEnemyObject::simulate() {
   clear_intersected();
-  core_.intersected_player_shot_count = 0;
+  core_.begin_frame();
   stage_move();
   if (auto_delete && stage_controller_) {
     auto r = stage_controller_->get_stage_information()->get_stg_frame_rect();
@@ -420,20 +437,23 @@ void StgEnemyObject::handle_intersection(
     auto* w  = other_target->world;
     int   id = other_target->normal;
     bool  spell{};
+    int   shot_data_id{};
     if (w) {
       if (!w->matches_generation(id, other_target->generation) || !w->is_shot_slot(id)) return;
-      auto row = w->row_index(id);
-      damage   = w->shots_.damage[row];
-      spell    = w->shots_.rules[row].spell;
+      auto row     = w->row_index(id);
+      damage       = w->shots_.damage[row];
+      spell        = w->shots_.rules[row].spell;
+      shot_data_id = w->shots_.image[row];
     } else {
       auto  target = other_target->get_object();
       auto* shot   = target ? target->as_shot_contact() : nullptr;
       if (!shot) return;
-      damage = shot->get_damage();
-      spell  = shot->is_spell_factor();
+      damage       = shot->get_damage();
+      spell        = shot->is_spell_factor();
+      shot_data_id = shot->get_shot_data_id();
     }
     using Hit = engine::stg::EnemyCore::Hit;
-    core_.apply_hit(spell ? Hit::spell_shot : Hit::shot, damage);
+    core_.apply_hit(spell ? Hit::spell_shot : Hit::shot, damage, shot_data_id);
   } else if (other_target->get_target_type() == StgIntersectionTarget::TYPE_PLAYER_SPELL) {
     auto  target = other_target->get_object();
     auto* spell  = target ? target->as_player_spell() : nullptr;
@@ -599,7 +619,12 @@ int StgEnemyBossSceneData::get_enemy_boss_id_in_create() {
 StgPlayerObject::~StgPlayerObject() = default;
 
 StgPlayerObject::StgPlayerObject(StgStageController* stage_controller):
-  DxScriptPrimitiveObject2D(Shape::sprite), StgMoveObject(stage_controller), StgIntersectionObject(Kind::player) {
+  DxScriptPrimitiveObject2D(Shape::sprite),
+  StgMoveObject(stage_controller),
+  StgIntersectionObject(Kind::player),
+  core_{.extended = extended_combat()} {
+  auto const system{stage_controller->get_system_information()};
+  if (core_.extended && system && system->is_package_mode()) core_.enable_state_end = false;
   actor = true;
   axis.emplace([this](bool y, double v) { (y ? pos_y_ : pos_x_) = v; });
   tick.emplace([this] { simulate(); });
@@ -629,51 +654,81 @@ void StgPlayerObject::stage_initialize_rebirth() {
   set_y_value(rc_stg_frame.bottom - 48);
 }
 
-void StgPlayerObject::kill() {
-  if (core_.state != PlayerState::normal || core_.invincibility_frame > 0 || !info_player_) return;
-  core_.state     = PlayerState::hit;
-  core_.countdown = info_player_->get_rebirth_frame();
-  if (script_) {
-    script_->request_event_lazy(StgStagePlayerScript::EV_HIT, [&] {
-      bool const typed = context().client.dialect && context().client.dialect->semantics.typed_int64;
-      return std::array{typed ? value::integer(DxScript::ID_INVALID) : script_->create_real_value(DxScript::ID_INVALID)};
-    }, 1);
-  }
+auto StgPlayerObject::send_hit_event(int id) -> void {
+  if (!script_) return;
+  script_->request_event_lazy(StgStagePlayerScript::EV_HIT, [&] {
+    return std::array{core_.extended ? value::integer(id) : script_->create_real_value(id)};
+  }, 1);
 }
 
-void StgPlayerObject::simulate() {
-  auto* input   = &context();
-  auto* scripts = stage_controller_->get_script_manager_p();
-  clear_intersected();
-  core_.tick(*info_player_, {[&](int id) {
-    script_->request_event_lazy(StgStagePlayerScript::EV_HIT, [&] {
-      bool const typed = input->client.dialect && input->client.dialect->semantics.typed_int64;
-      return std::array{typed ? value::integer(id) : script_->create_real_value(id)};
-    }, 1);
-  }, [&] {
-    if (list_grazed_shot_.empty()) return;
+auto StgPlayerObject::kill(int id) -> void {
+  if (info_player_ && core_.begin_hit(*info_player_)) send_hit_event(id);
+}
+
+auto ShotContact::graze_payload(ScriptClientBase& client, std::span<std::shared_ptr<ShotContact> const> contacts)
+  -> std::array<value, 3> {
+  bool const         typed{extended_combat()};
+  auto*              types{client.get_default_script_type_manager()};
+  auto*              type{types->get_array_type(typed ? types->get_int_type() : types->get_real_type())};
+  auto               ids{value::from_cell(script::Value::sequence(type))};
+  std::vector<value> positions;
+  positions.reserve(contacts.size());
+  for (auto const& contact: contacts) {
+    int const id{contact->get_object_id()};
+    ids.append(type, typed ? value::integer(id) : client.create_real_value(id));
+    auto const xy{
+      std::array{contact->get_position_x(), contact->get_position_y()}
+    };
+    positions.push_back(client.create_real_array_value(xy));
+  }
+  auto count{
+    typed ? value::integer(static_cast<std::int64_t>(contacts.size()))
+          : client.create_real_value(double(contacts.size()))
+  };
+  return {count, ids, client.create_value_array_value(positions)};
+}
+
+auto StgPlayerObject::send_graze_event() -> void {
+  if (list_grazed_shot_.empty()) return;
+  if (core_.extended) std::erase_if(list_grazed_shot_, [](auto const& shot) { return !shot->live(); });
+  if (script_ && !list_grazed_shot_.empty()) {
     std::optional<std::array<value, 3>> payload;
-    auto build = [&]() -> std::span<value const> {
+    auto                                build = [&]() -> std::span<value const> {
       if (!payload) payload = ShotContact::graze_payload(*script_, list_grazed_shot_);
       return *payload;
     };
     script_->request_event_lazy(StgStagePlayerScript::EV_GRAZE, build, 3);
     auto item = stage_controller_->get_script_manager_r()->get_item_script();
     if (item) item->request_event_lazy(StgStagePlayerScript::EV_GRAZE, build, 3);
-  }, [&] { return input->get_virtual_key_state(EDirectInput::KEY_BOMB) == KEY_PUSH; }, [&] { call_spell(); }, [&] {
-    stage_add_intersection();
-  }, [&] {
-    auto boss = stage_controller_->get_enemy_manager()->get_boss_scene_object();
-    if (boss == nullptr) return false;
-    boss->add_player_shoot_down_count();
-    auto active = boss->get_active_data();
-    return active && active->is_final_spell();
-  }, [&] {
-    if (notify_shootdown) scripts->request_event_all(stage_event(StgStagePlayerScript::EV_PLAYER_SHOOTDOWN));
-  }, [&](bool visible) { b_visible_ = visible; }, [&] { stage_initialize_rebirth(); }, [&] {
-    scripts->request_event_all(stage_event(StgStageScript::EV_PLAYER_REBIRTH));
-  }}, notify_shootdown);
+  }
   list_grazed_shot_.clear();
+}
+
+auto StgPlayerObject::simulate() -> void {
+  auto* input{&context()};
+  auto* scripts{stage_controller_->get_script_manager_p()};
+  clear_intersected();
+  core_.tick(
+    *info_player_,
+    {.hit           = [&](int id) { send_hit_event(id); },
+     .graze         = [&] { send_graze_event(); },
+     .bomb          = [&] { return input->get_virtual_key_state(EDirectInput::KEY_BOMB) == KEY_PUSH; },
+     .cast          = [&] { call_spell(); },
+     .register_hits = [&] { stage_add_intersection(); },
+     .last_spell = [&] {
+       auto boss{stage_controller_->get_enemy_manager()->get_boss_scene_object()};
+       if (!boss) return false;
+       boss->add_player_shoot_down_count();
+       auto active{boss->get_active_data()};
+       return active && active->is_final_spell();
+     },
+     .shot_down = [&] { scripts->request_event_all(stage_event(StgStageScript::EV_PLAYER_SHOOTDOWN)); },
+     .visible   = [&](bool visible) { b_visible_ = visible; },
+     .respawn   = [&] { stage_initialize_rebirth(); },
+     .rebirth   = [&] { scripts->request_event_all(stage_event(StgStageScript::EV_PLAYER_REBIRTH)); }},
+    notify_shootdown
+  );
+  if (!core_.extended) list_grazed_shot_.clear();
 }
 
 void StgPlayerObject::apply_movement() {
@@ -738,50 +793,42 @@ void StgPlayerObject::call_spell() {
   script_manager->request_event_all(stage_event(StgStageScript::EV_PLAYER_SPELL));
 }
 
-void StgPlayerObject::handle_intersection(
+auto StgPlayerObject::handle_intersection(
   std::shared_ptr<StgIntersectionTarget> const& own_target,
   std::shared_ptr<StgIntersectionTarget> const& other_target
-) {
-  auto* own = own_target ? own_target->as_player_target() : nullptr;
+) -> void {
+  auto* own{own_target ? own_target->as_player_target() : nullptr};
   if (!own || !other_target) return;
-  auto other = other_target->get_object();
-  core_.contact(
-    static_cast<collision::TargetType>(other_target->get_target_type()),
-    own->is_graze_hit(),
-    [&]() -> std::optional<int> {
-    if (auto* shot = other ? other->as_shot_contact() : nullptr) {
-      auto id = shot->get_object_id();
-      if (
-        erase_on_contact
-        && stage_controller_
-        && shot->live()
-        && context().client.dialect
-        && context().client.dialect->semantics.typed_int64
-      ) {
-        auto world = stage_controller_->get_main_object_manager();
-        if (world && world->is_shot_slot(id)) {
-          ShotView view(*world, id);
-          if (view.form() == ShotView::Beam::normal && view.get_life() != engine::stg::spell_resist)
-            view.delete_immediate();
-        }
-      }
-      return id;
-    }
-    return {};
-  },
-    [&]() -> std::optional<int> {
-    if (auto* enemy = other ? other->as_enemy() : nullptr) return enemy->get_object_id();
-    return {};
-  },
-    [&] {
-    auto* shot = other ? other->as_shot_contact() : nullptr;
-    if (!shot || !shot->is_valid_graze()) return;
-    auto info = stage_controller_ ? stage_controller_->get_stage_information() : nullptr;
-    if (!info) return;
-    list_grazed_shot_.push_back(std::static_pointer_cast<ShotContact>(other));
-    info->add_graze(1);
+  auto       other{other_target->get_object()};
+  auto const type{other_target->get_target_type()};
+  if (type == StgIntersectionTarget::TYPE_ENEMY) {
+    auto* enemy{other ? other->as_enemy() : nullptr};
+    if (!enemy || own->is_graze_hit()) return;
+    if (core_.extended) kill(enemy->get_object_id());
+    else core_.hit_id = enemy->get_object_id();
+    return;
   }
-  );
+  if (type != StgIntersectionTarget::TYPE_ENEMY_SHOT) return;
+  auto* shot{other ? other->as_shot_contact() : nullptr};
+  if (own->is_graze_hit()) {
+    if (!core_.enable_graze_invincible && core_.invincibility_frame > 0) return;
+    if (!shot || !shot->is_valid_graze()) return;
+    list_grazed_shot_.push_back(std::static_pointer_cast<ShotContact>(other));
+    stage_controller_->get_stage_information()->add_graze(1);
+    return;
+  }
+  if (!core_.extended) {
+    if (shot) core_.hit_id = shot->get_object_id();
+    return;
+  }
+  int const id{shot ? shot->get_object_id() : DxScript::ID_INVALID};
+  kill(id);
+  // EV_HIT may convert the shot to an item or recycle its slot.
+  if (!erase_on_contact || !shot || !shot->live()) return;
+  auto world{stage_controller_->get_main_object_manager()};
+  if (!world || !world->is_shot_slot(id)) return;
+  ShotView view{*world, id};
+  if (view.form() == ShotView::Beam::normal && view.get_life() != engine::stg::spell_resist) view.delete_immediate();
 }
 
 std::shared_ptr<StgPlayerObject> StgPlayerObject::get_own_object() {

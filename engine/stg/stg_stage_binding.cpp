@@ -1777,6 +1777,12 @@ auto StgStageScript::Func_ObjEnemy_GetInfo(ObjEnemy_GetInfoArgs params) -> Scrip
   if (obj_manager_ == nullptr) return {};
   auto& [vm, id, type] = params;
   StgEnemyObject* obj  = as_stg<StgEnemyObject>(get_object_pointer(id));
+  if (vm.get_engine()->dialect_profile().semantics.typed_int64) {
+    if (type == std::to_underlying(StgStageConstant::INFO_MAXIMUM_DAMAGE))
+      return ScriptValue{vm.get_engine()->get_real_type(), obj ? obj->maximum_damage() : 0.};
+    if (type == std::to_underlying(StgStageConstant::INFO_DAMAGE_PREVIOUS_FRAME))
+      return ScriptValue{vm.get_engine()->get_real_type(), obj ? obj->previous_damage() : 0.};
+  }
   if (obj == nullptr) {
     switch (type) {
     case INFO_LIFE             :
@@ -2893,6 +2899,11 @@ auto StgStageScript::SetPlayerShootdownEventEnable(bool enable) -> void {
     if (auto* p = stage_controller_->borrow_player()) p->notify_shootdown = enable;
 }
 
+auto StgStageScript::SetPlayerInvincibleGraze(bool enable) -> void {
+  if (stage_controller_)
+    if (auto* player{stage_controller_->borrow_player()}) player->set_invincible_graze(enable);
+}
+
 auto StgStageScript::SetPlayerIntersectionEraseShot(bool enable) -> void {
   if (stage_controller_)
     if (auto* p = stage_controller_->borrow_player()) p->erase_on_contact = enable;
@@ -2904,6 +2915,16 @@ auto StgStageScript::GetAllShotID(int target) -> std::vector<ScriptValue> {
             : target == TARGET_PLAYER ? ShotViewType::OWNER_PLAYER
                                       : ShotViewType::OWNER_NULL;
   return stage_controller_->get_shot_manager()->shot_ids(owner);
+}
+
+auto StgStageScript::ObjEnemy_SetDamageRateByShotDataID(int id, int data_id, double rate) -> void {
+  if (obj_manager_)
+    if (auto* enemy{as_stg<StgEnemyObject>(get_object_pointer(id))}) enemy->set_shot_data_rate(data_id, rate);
+}
+
+auto StgStageScript::ObjEnemy_SetMaximumDamage(int id, double damage) -> void {
+  if (obj_manager_)
+    if (auto* enemy{as_stg<StgEnemyObject>(get_object_pointer(id))}) enemy->set_maximum_damage(damage);
 }
 
 auto StgStageScript::ObjEnemy_SetAutoDelete(int id, bool enable) -> void {

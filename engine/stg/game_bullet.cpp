@@ -355,11 +355,12 @@ bool ShotContact::accept_hit(std::uint64_t enemy) {
 void ShotContact::retire(bool preserve_graze) {
   if (live()) {
     graze_valid = preserve_graze && is_valid_graze();
-    x      = get_position_x();
-    y      = get_position_y();
-    damage = get_damage();
-    spell  = is_spell_factor();
-    erase  = is_erase_shot();
+    x            = get_position_x();
+    y            = get_position_y();
+    damage       = get_damage();
+    shot_data_id = get_shot_data_id();
+    spell        = is_spell_factor();
+    erase        = is_erase_shot();
   }
   world = nullptr;
 }
@@ -373,6 +374,10 @@ double ShotContact::get_position_x() { return live() ? world->movement_at(id)->g
 double ShotContact::get_position_y() { return live() ? world->movement_at(id)->get_position_y() : y; }
 
 double ShotContact::get_damage() { return live() ? world->shots_.damage[world->row_index(id)] : damage; }
+
+auto ShotContact::get_shot_data_id() const -> int {
+  return live() ? world->shots_.image[world->row_index(id)] : shot_data_id;
+}
 
 bool ShotContact::is_spell_factor() { return live() ? world->shots_.rules[world->row_index(id)].spell : spell; }
 

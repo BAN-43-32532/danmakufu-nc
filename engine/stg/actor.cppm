@@ -418,13 +418,18 @@ struct EnemyRoster {
 };
 
 struct EnemyCore {
-  double life{}, rate_damage_shot{100}, rate_damage_spell{100};
-  int    intersected_player_shot_count{};
+  bool                  direct_rates{};
+  double                life{}, rate_damage_shot{direct_rates ? 1. : 100.}, rate_damage_spell{direct_rates ? 1. : 100.};
+  double                maximum_damage{16777216.}, frame_damage{}, previous_damage{};
+  std::optional<double> previous_life{};
+  std::unordered_map<int, double> shot_rates{};
+  int                             intersected_player_shot_count{};
   enum class Hit : std::uint8_t { other, shot, spell_shot, spell };
 
   void add_life(double amount) { life = std::max(life + amount, 0.); }
 
-  void apply_hit(Hit, double damage);
+  auto begin_frame() -> void;
+  auto apply_hit(Hit, double damage, int shot_data_id = -1) -> void;
 
   [[nodiscard]] auto dead() const -> bool { return life <= 0; }
 };
@@ -566,23 +571,19 @@ struct PlayerCallbacks {
 };
 
 struct PlayerCore {
-  void contact(collision::TargetType type, bool graze, auto&& shot_id, auto&& enemy_id, auto&& on_graze) {
-    using enum collision::TargetType;
-    if (graze) {
-      if (type == enemy_shot) on_graze();
-      return;
-    }
-    if (type == enemy_shot) {
-      if (auto id = shot_id()) hit_id = *id;
-    } else if (type == enemy) {
-      if (auto id = enemy_id()) hit_id = *id;
-    }
+  bool extended{}, enable_state_end{true}, enable_graze_invincible{true};
+
+  [[nodiscard]] auto begin_hit(PlayerStats const& stats) -> bool {
+    if (state != PlayerState::normal || invincibility_frame > 0) return false;
+    state     = PlayerState::hit;
+    countdown = stats.rebirth_frame;
+    return true;
   }
 
   PlayerState state{};
   PlayerClip  clip{};
   double      fast_speed{4}, slow_speed{1.6}, item_radius{24};
-  int         countdown{}, down_state_frame{120}, rebirth_max{15}, rebirth_loss_frame{3}, invincibility_frame{},
+  int countdown{}, down_state_frame{120}, rebirth_max{15}, rebirth_loss_frame{extended ? 0 : 3}, invincibility_frame{},
     auto_collect_line{-65536}, hit_id{-1};
   bool               forbid_shot{}, forbid_spell{};
   [[nodiscard]] auto move(Position pos, PlayerInput keys) const -> Position;
@@ -594,7 +595,7 @@ struct PlayerCore {
   }
 
   void accept_spell(PlayerStats&);
-  void tick(PlayerStats&, PlayerCallbacks, bool notify_shootdown = true);
+  auto tick(PlayerStats&, PlayerCallbacks, bool notify_shootdown = true) -> void;
   static void
   circles(Position offset, std::optional<double> body, double graze, std::function_ref<void(HitCircle, bool)> add);
 };

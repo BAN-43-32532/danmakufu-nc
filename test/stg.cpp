@@ -712,8 +712,82 @@ void pickups() {
   check(v.position.x == 16.5f && v.position.y == -.5f && v.texcoord.x == .25f && v.diffuse_color == 0x80ffffffu);
 }
 
+auto damage_rates() -> void {
+  using enum EnemyCore::Hit;
+  EnemyCore classic{.life = 200.};
+  check(classic.rate_damage_shot == 100. && classic.rate_damage_spell == 100.);
+  classic.apply_hit(shot, 10.);
+  classic.rate_damage_shot = 1.;
+  classic.apply_hit(shot, 100.);
+  check(classic.life == 189.);
+
+  EnemyCore sx{.direct_rates = true, .life = 200.};
+  check(sx.rate_damage_shot == 1. && sx.rate_damage_spell == 1. && sx.maximum_damage == 16777216.);
+  sx.begin_frame();
+  sx.apply_hit(shot, 10.);
+  sx.rate_damage_shot  = .075;
+  sx.rate_damage_spell = .5;
+  sx.shot_rates[7]     = 2.;
+  sx.apply_hit(shot, 100., 7);
+  sx.apply_hit(spell_shot, 10., 7);
+  sx.apply_hit(spell, 10.);
+  check(sx.life == 160. && sx.intersected_player_shot_count == 3);
+  sx.begin_frame();
+  check(sx.previous_damage == 40. && sx.intersected_player_shot_count == 0);
+  sx.maximum_damage = 12.;
+  sx.apply_hit(shot, 100., 8);
+  check(sx.life == 152.5);
+  sx.apply_hit(spell, 100.);
+  sx.apply_hit(shot, 100., 7);
+  check(sx.life == 148.);
+  sx.begin_frame();
+  check(sx.previous_damage == 12.);
+  sx.apply_hit(spell, 4.);
+  sx.begin_frame();
+  check(sx.previous_damage == 2.);
+  sx.begin_frame();
+  check(sx.previous_damage == 0.);
+}
+
+auto extended_player() -> void {
+  using enum PlayerState;
+  PlayerCore  player{.extended = true, .enable_state_end = false, .down_state_frame = 2, .rebirth_max = 10};
+  PlayerStats stats{.life = 0, .rebirth_frame = 0};
+  check(player.rebirth_loss_frame == 0 && PlayerCore{}.rebirth_loss_frame == 3);
+  int  deaths{}, rebirths{}, targets{};
+  bool bomb{};
+  auto frame{[&] {
+    player.tick(stats, {[](int) { check(false); }, [] { check(false); }, [&] { return bomb; }, [&] {
+      if (player.can_cast()) player.accept_spell(stats);
+    }, [&] { ++targets; }, [] { return false; }, [&] { ++deaths; }, [](bool) {}, [] {}, [&] {
+      ++rebirths;
+      player.invincibility_frame = 3;
+    }});
+  }};
+  check(player.begin_hit(stats) && !player.begin_hit(stats) && player.state == hit);
+  frame();
+  check(deaths == 1 && stats.life == -1 && stats.rebirth_frame == 10 && player.state == down && player.countdown == 2);
+  frame();
+  check(player.state == down && player.countdown == 1);
+  frame();
+  check(player.state == normal && rebirths == 1 && player.invincibility_frame == 3);
+  frame();
+  check(targets == 1 && !player.begin_hit(stats) && player.invincibility_frame == 2);
+  frame();
+  frame();
+  check(targets == 3 && player.invincibility_frame == 0 && player.begin_hit(stats));
+  bomb = true;
+  frame();
+  check(player.state == normal && deaths == 1 && stats.rebirth_frame == 10);
+  player.enable_state_end = true;
+  stats.rebirth_frame     = 0;
+  check(player.begin_hit(stats));
+  frame();
+  check(player.state == end && deaths == 2);
+}
+
 void actors() {
-  EnemyCore enemy{100, 50, 200};
+  EnemyCore enemy{.life = 100, .rate_damage_shot = 50, .rate_damage_spell = 200};
   using Hit = EnemyCore::Hit;
   enemy.apply_hit(Hit::shot, 10);
   enemy.apply_hit(Hit::spell_shot, 10);
@@ -1153,6 +1227,8 @@ int main() {
   tables();
   projectiles();
   pickups();
+  damage_rates();
+  extended_player();
   actors();
   replay_codec();
   metadata();

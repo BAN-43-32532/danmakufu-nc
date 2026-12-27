@@ -901,7 +901,7 @@ class PackageController {
   void render_frame() const noexcept {}
 };
 
-template<class System, class Manager>
+template<class System, class Manager, auto stage_event>
 class ExtensionController {
   using Step = ExtensionStep;
   System*                  system_{};
@@ -912,7 +912,7 @@ class ExtensionController {
   void release(Step op, auto const& stage) {
     if (op == Step::finalize) finish_extension(manager_);
     if (op == Step::leave && stage)
-      if (auto scripts = stage->get_script_manager_r(); scripts != nullptr) scripts->request_event_all(pause_leave);
+      if (auto scripts = stage->get_script_manager_r(); scripts != nullptr) scripts->request_event_all(stage_event(pause_leave));
   }
 
  public:
@@ -935,7 +935,7 @@ class ExtensionController {
       switch (op) {
       case Step::enter:
         if (stage)
-          if (auto scripts = stage->get_script_manager_r(); scripts != nullptr) scripts->request_event_all(pause_enter);
+          if (auto scripts = stage->get_script_manager_r(); scripts != nullptr) scripts->request_event_all(stage_event(pause_enter));
         break;
       case Step::manager: {
         manager_.reset();

@@ -245,7 +245,7 @@ static_assert(pkg_fns.size() == 12 && pkg_consts.size() == 4);
 constexpr auto classic = [](auto const& entry) { return entry.dialects == std::to_underlying(script::Dialect::core); };
 static_assert(std::ranges::count_if(stage_fns, classic) == 185);
 static_assert(std::ranges::count_if(stage_consts, classic) == 82);
-static_assert(stage_fns.size() == 283 && stage_consts.size() == 121);
+static_assert(stage_fns.size() == 286 && stage_consts.size() == 123);
 static_assert(sys_consts.size() == 1 && item_consts.size() == 3);
 static_assert(shot_fns.size() == 1 && shot_consts.size() == 3);
 static_assert(player_fns.size() == 12 && player_consts.size() == 4);

@@ -11,6 +11,8 @@ import dnc.app.diagnostic;
 import dnc.engine.core.type;
 import dnc.engine.sim.world;
 import dnc.engine.stg.game;
+import dnc.engine.stg.metadata;
+import dnc.engine.sim.ecs;
 import dnc.engine.script;
 import dnc.engine.script.host;
 import dnc.engine.core.job;
@@ -455,6 +457,9 @@ void standard_library() {
            {                  "GetPlayerAutoItemCollectLine",  0, false},
            {                            "SetPlayerItemScope",  1, false},
            {                                    "KillPlayer",  0, false},
+           {                        "SetPlayerInvincibleGraze",  1, false},
+           {             "ObjEnemy_SetDamageRateByShotDataID",  3, false},
+           {                     "ObjEnemy_SetMaximumDamage",  2, false},
            {                                  "GetAllItemID",  0, false},
            {                         "SetItemAutoDeleteClip",  4, false},
            {                        "ObjItem_IsMoveToPlayer",  1, false},
@@ -590,6 +595,8 @@ void standard_library() {
            {             "EV_CANCEL_ITEM", 1102, false},
            {            "EV_COLLECT_ITEM", 1101, false},
            {"EV_REQUEST_REQUIRE_ALL_DOWN",    6, false},
+           {        "INFO_MAXIMUM_DAMAGE",   13, false},
+           { "INFO_DAMAGE_PREVIOUS_FRAME",   14, false},
            {             "INFO_ITEM_TYPE",   35, false},
            {                  "INFO_PATH",   37, false},
            {       "ITEM_AUTOCOLLECT_ALL",   15, false},
@@ -2385,6 +2392,136 @@ void nested_events() {
   check(fs::remove(path));
 }
 
+auto combat_events(std::filesystem::path const& path) -> void {
+  namespace game = engine::stg::game;
+  using Player   = game::StgPlayerObject;
+  game::StgSystemController system;
+  system.initialize_state(std::make_unique<game::StgSystemInformation>());
+  engine::stg::ScriptMetadata main{};
+  main.type = engine::stg::ScriptType::package;
+  system.get_system_information()->set_main_script_information(std::make_unique<game::ScriptInformation>(main));
+  game::StgStageController stage{&system};
+  std::shared_ptr<game::StgStageInformation> info{std::make_unique<game::StgStageInformation>()};
+  info->set_stg_frame_rect({0, 0, 384, 448});
+  stage.initialize_combat(info);
+  auto world{stage.get_main_object_manager()};
+  world->set_max_object(32);
+  world->create_player_object();
+  auto player{stage.get_player_object()};
+  std::ofstream{path} << R"(
+    let sequence = 0;
+    @Initialize {
+      SetPlayerLife(0);
+      SetPlayerRebirthFrame(0);
+      SetPlayerDownStateFrame(2);
+      SetPlayerShootdownEventEnable(true);
+      SetPlayerInvincibleGraze(true);
+    }
+    @Event {
+      alternative(GetEventType())
+      case(EV_HIT) {
+        let culprit = GetEventArgument(0);
+        assert(GetPlayerState() == STATE_HIT && Obj_GetType(culprit) == OBJ_SHOT, "live hit");
+        ObjShot_ToItem(culprit);
+        sequence = sequence * 10 + 1;
+      }
+      case(EV_PLAYER_SHOOTDOWN) { sequence = sequence * 10 + 2; }
+      case(EV_PLAYER_REBIRTH) {
+        assert(GetPlayerState() == STATE_NORMAL, "rebirth");
+        SetPlayerInvincibilityFrame(3);
+        sequence = sequence * 10 + 3;
+      }
+      case(EV_GRAZE) {
+        assert(GetEventArgument(0) == 1 && length(GetEventArgument(1)) == 1, "graze");
+        sequence = sequence * 10 + 4;
+      }
+      case(991) { SetScriptResult(sequence); }
+      case(992) {
+        let enemy = GetEventArgument(0);
+        assert(ObjEnemy_GetInfo(enemy, INFO_DAMAGE_RATE_SHOT) == 1, "default rate");
+        ObjEnemy_SetDamageRate(enemy, 1, 0.5);
+        ObjEnemy_SetDamageRateByShotDataID(enemy, 73, 2);
+        ObjEnemy_SetMaximumDamage(enemy, 15);
+        SetScriptResult(ObjEnemy_GetInfo(enemy, INFO_MAXIMUM_DAMAGE));
+      }
+      case(993) { SetScriptResult(ObjEnemy_GetInfo(GetEventArgument(0), INFO_DAMAGE_PREVIOUS_FRAME)); }
+    }
+  )";
+  auto*      scripts{stage.get_script_manager_p()};
+  auto const id{scripts->load_script_file(path.wstring(), game::StgStageScript::TYPE_PLAYER)};
+  if (id < 0) std::println(stderr, "{}", engine::text::to_utf8(scripts->load_error()).value_or("load failed"));
+  check(id >= 0);
+  auto script{std::static_pointer_cast<game::StgStagePlayerScript>(scripts->get_script(id))};
+  scripts->set_player_script_id(id);
+  player->set_script(script.get());
+  scripts->start_loaded_script(id);
+  auto sequence{[&] { return script->request_event(991).as_int(); }};
+  check(!script->is_error() && player->get_rebirth_frame() == 0);
+  game::StgIntersectionManager hits{640, 480};
+  hits.world = world.get();
+  auto contact{[&](bool graze) {
+    int const      key{world->insert_shot(0, true, .5)};
+    game::ShotView bullet{*world, key};
+    bullet.set_owner_type(game::ShotView::OWNER_ENEMY);
+    bullet.set_item_change_enable(false);
+    std::shared_ptr<game::StgIntersectionTarget_Player> body{std::make_unique<game::StgIntersectionTarget_Player>(graze)};
+    body->set_object(player);
+    game::DxCircle circle{20., 30., 2.};
+    body->set_circle(circle);
+    hits.add_target(body);
+    hits.add_target(engine::collision::Circle{20., 30., 1.}, bullet.register_target());
+    hits.run_frame_step();
+    check(world->is_shot_slot(key) == graze);
+  }};
+  contact(false);
+  check(player->get_state() == Player::STATE_HIT && sequence() == 1);
+  player->simulate();
+  check(player->get_state() == Player::STATE_DOWN && player->get_life() == -1 && sequence() == 12);
+  player->simulate();
+  check(player->get_state() == Player::STATE_DOWN);
+  player->simulate();
+  check(player->get_state() == Player::STATE_NORMAL && sequence() == 123 && player->get_invincibility_frame() == 3);
+  player->simulate();
+  contact(false);
+  contact(true);
+  player->send_graze_event();
+  check(sequence() == 1234 && info->get_graze() == 1 && player->get_invincibility_frame() == 2);
+  script->SetPlayerInvincibleGraze(false);
+  contact(true);
+  player->send_graze_event();
+  check(sequence() == 1234 && info->get_graze() == 1);
+  player->simulate();
+  player->simulate();
+  contact(false);
+  check(sequence() == 12341 && player->get_state() == Player::STATE_HIT);
+
+  int const enemy_id{static_cast<int>(script->Func_ObjEnemy_Create(game::StgStageScript::OBJ_ENEMY))};
+  auto*     enemy{game::as_stg<game::StgEnemyObject>(world->get_object_pointer(enemy_id))};
+  auto      args{std::array{ScriptValue::integer(enemy_id)}};
+  check(enemy && script->request_event(992, args).as_real() == 15.);
+  enemy->set_life(100.);
+  enemy->simulate();
+  game::ShotView shot{*world, world->insert_shot(0, true, .5)};
+  shot.set_owner_type(game::ShotView::OWNER_PLAYER);
+  shot.set_shot_data_id(73);
+  shot.set_damage(10.);
+  std::shared_ptr<game::StgIntersectionTarget_Circle> target{std::make_unique<game::StgIntersectionTarget_Circle>()};
+  target->set_target_type(game::StgIntersectionTarget::TYPE_PLAYER_SHOT);
+  target->set_object(world->hit_target(shot.id_object_, true));
+  enemy->handle_intersection({}, target);
+  check(enemy->get_life() == 85.);
+  enemy->simulate();
+  check(script->request_event(993, args).as_real() == 15.);
+  enemy->simulate();
+  target->world      = world.get();
+  target->normal     = shot.id_object_;
+  target->generation = world->slot_ticket(shot.id_object_);
+  shot.set_spell_factor(true);
+  enemy->handle_intersection({}, target);
+  check(enemy->get_life() == 75. && script->request_event(993, args).as_real() == 0.);
+  check(!script->is_error());
+}
+
 void routed_events() {
   namespace fs = std::filesystem;
   namespace game = engine::stg::game;
@@ -2444,6 +2581,7 @@ void routed_events() {
     check(dynamic->subscribed_events().dynamic_fallback && dynamic->accepts_wildcard_events());
     check(dynamic->request_event(44).as_int() == 1 && dynamic->request_event(44).as_int() == 2);
     if (profile.semantics.typed_int64) {
+      combat_events(path);
       auto peer = load(R"(
         @Event {
           alternative(GetEventType())
