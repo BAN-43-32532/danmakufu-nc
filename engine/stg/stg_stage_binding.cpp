@@ -3420,10 +3420,7 @@ auto StgStageScript::ObjCrLaser_SetNodePosition(int id, std::int64_t handle, dou
     if (!style) return;
     auto index = style->find_node(handle);
     if (index >= style->nodes.size() || index >= beam.history().size()) return;
-    auto& history = beam.history();
-    // CurveHistory only exposes const indexing. This storage belongs to the mutable shot.
-    auto& point   = const_cast<engine::world::CurveHistory::Point&>(history[index]);
-    point         = {x, y};
+    beam.history()[index] = {.x = x, .y = y};
   });
 }
 

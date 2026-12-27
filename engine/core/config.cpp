@@ -48,10 +48,12 @@ Configuration::Configuration(std::string root, std::string_view override_page): 
     skip_rate_ = std::clamp(prop.get_integer("skip.rate", 20), 1, 50);
     unfocused_processing_ = prop.get_string("unfocused.processing", "false") == "true";
     auto sizes = prop.get_string("window.size.list");
-    std::istringstream size_stream(sizes);
-    for (std::string part; size_stream >> part;) {
+    for (auto& ch: sizes)
+      if (ch == '\t' || ch == '\r' || ch == '\n' || ch == '\v' || ch == '\f') ch = ' ';
+    for (auto token: std::string_view{sizes} | std::views::split(' ')) {
+      std::string_view const part{token};
       auto const separator = part.find('x');
-      if (separator == std::string::npos || separator == 0 || separator + 1 == part.size()) continue;
+      if (separator == part.npos || separator == 0 || separator + 1 == part.size()) continue;
       presentation::WindowExtent extent{};
       auto const width = std::from_chars(part.data(), part.data() + separator, extent.width);
       auto const height = std::from_chars(part.data() + separator + 1, part.data() + part.size(), extent.height);

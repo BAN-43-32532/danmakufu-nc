@@ -110,7 +110,7 @@ struct Scanner {
 
   auto skip_comment() noexcept -> void {
     if (peek(1) == L'/') {
-      while (peek() && peek() != L'\r' && peek() != L'\n') advance();
+      skip_line();
       return;
     }
     cursor += 2;
@@ -136,6 +136,75 @@ struct Scanner {
       advance();
     }
     return false;
+  }
+
+  auto word() noexcept -> std::wstring_view {
+    auto const first = cursor;
+    while ((peek() >= L'a' && peek() <= L'z')
+           || (peek() >= L'A' && peek() <= L'Z')
+           || (peek() >= L'0' && peek() <= L'9')
+           || peek() == L'_'
+           || peek() >= 0x80)
+      advance();
+    return text.substr(first, cursor - first);
+  }
+
+  auto skip_line() noexcept -> void {
+    while (peek() && peek() != L'\r' && peek() != L'\n') advance();
+  }
+};
+
+// Includes are spliced at the scanner cursor. Share definitions in source order,
+// but require each file to balance its own conditionals.
+struct Conditionals {
+  struct Branch {
+    int  line;
+    bool parent, selected, alternate{};
+  };
+
+  std::set<std::wstring, std::less<>> macros;
+  std::vector<Branch>                 branches;
+  std::size_t                         excluded{};
+
+  auto active() const noexcept -> bool { return branches.empty() || branches.back().selected; }
+
+  auto consume(Scanner& scan, std::wstring& body, LineMap const& lines, std::size_t start)
+    -> std::expected<bool, std::wstring> {
+    auto       next      = scan;
+    auto const directive = next.word();
+    bool const enabled   = active();
+    if (directive == L"define" || directive == L"ifdef" || directive == L"ifndef") {
+      next.spaces(false);
+      auto const name = next.word();
+      if (name.empty()) return std::unexpected(L"Missing macro name after #" + std::wstring{directive});
+      if (directive == L"define") {
+        if (enabled) macros.emplace(name);
+        next.skip_line();
+      } else {
+        bool const match = macros.contains(name) == (directive == L"ifdef");
+        branches.push_back({.line = scan.line, .parent = enabled, .selected = enabled && match});
+      }
+    } else if (directive == L"else" || directive == L"endif") {
+      if (branches.empty() || lines.path_at(branches.back().line) != lines.path_at(scan.line))
+        return std::unexpected(L"Unmatched #" + std::wstring{directive});
+      auto& branch = branches.back();
+      if (directive == L"else") {
+        if (branch.alternate) return std::unexpected(L"Duplicate #else directive");
+        branch.alternate = true;
+        branch.selected  = branch.parent && !branch.selected;
+      } else branches.pop_back();
+    } else return false;
+
+    next.spaces(true);
+    if (next.peek() && next.peek() != L'\r' && next.peek() != L'\n')
+      return std::unexpected(L"Unexpected text after #" + std::wstring{directive});
+
+    auto const first = enabled ? start : excluded;
+    for (auto& ch: std::span{body}.subspan(first, next.cursor - first))
+      if (ch != L'\r' && ch != L'\n') ch = L' ';
+    excluded = next.cursor;
+    scan     = next;
+    return true;
   }
 };
 }  // namespace
@@ -223,6 +292,14 @@ auto IncludeExpander::expand(
   std::optional<LineMap> legacy_lines;
   if (profile.semantics.legacy_utf16_include_line_count) legacy_lines = lines;
   auto const& syntax = profile.syntax;
+  Conditionals conditions{};
+  if (matches(profile.enabled, Dialect::ph3sx)) {
+    conditions.macros.emplace(L"_DNH_PH3SX_");
+    if (matches(profile.enabled, Dialect::zlabel)) {
+      conditions.macros.emplace(L"_DNH_PH3SX_ZLABEL_");
+      conditions.macros.emplace(L"_DNH_ZLABEL_");
+    }
+  }
   while (scan.peek()) {
     auto const start = scan.cursor;
     auto const line  = scan.line;
@@ -242,6 +319,10 @@ auto IncludeExpander::expand(
       }
     }
     if (scan.peek() == L'"') {
+      if (!conditions.active()) {
+        scan.skip_line();
+        continue;
+      }
       if (!scan.quoted()) return error(line, L"Scanner::Next: End-of-file already reached. -> " + body.substr(start));
       continue;
     }
@@ -256,6 +337,15 @@ auto IncludeExpander::expand(
     }
     scan.advance();
     scan.spaces(syntax.slash_comments);
+    if (matches(profile.enabled, Dialect::ph3sx)) {
+      auto const handled = conditions.consume(scan, body, lines, start);
+      if (!handled) return error(line, handled.error());
+      if (*handled) continue;
+      if (!conditions.active()) {
+        scan.skip_line();
+        continue;
+      }
+    }
     if (!scan.text.substr(scan.cursor).starts_with(L"include")) continue;
     scan.cursor  += 7;
     auto const ch = scan.peek();
@@ -341,6 +431,7 @@ auto IncludeExpander::expand(
     body.replace(start, end - start, replacement);
     scan = {body, restart, restart_line};
   }
+  if (!conditions.branches.empty()) return error(conditions.branches.back().line, L"Missing #endif");
   out.source = encode(body, true);
   if (!cache.directory.empty() && !path.empty() && !manifest.inputs.empty()) {
     CacheTimer timer(cache.times, 14);

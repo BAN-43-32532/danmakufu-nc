@@ -217,7 +217,7 @@ auto SingleInstance::forward([[maybe_unused]] std::span<std::string const> paths
 
 auto SingleInstance::activate_existing() const noexcept -> bool { return contact({}); }
 
-auto SingleInstance::contact([[maybe_unused]] std::string_view payload) const noexcept -> bool {
+auto SingleInstance::contact([[maybe_unused]] std::span<char> payload) const noexcept -> bool {
 #ifdef _WIN32
   if (!impl_ || locked()) return false;
   for (int attempt{}; attempt < (payload.empty() ? 50 : 250); ++attempt) {
@@ -232,7 +232,7 @@ auto SingleInstance::contact([[maybe_unused]] std::string_view payload) const no
         DWORD owner{};
         if (!IsWindow(hwnd) || !GetWindowThreadProcessId(hwnd, &owner) || owner != pid) return false;
         if (!payload.empty()) {
-          COPYDATASTRUCT request{path_batch, static_cast<DWORD>(payload.size()), const_cast<char*>(payload.data())};
+          COPYDATASTRUCT request{path_batch, static_cast<DWORD>(payload.size()), payload.data()};
           DWORD_PTR accepted{};
           if (!SendMessageTimeoutW(hwnd, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&request),
                                    SMTO_BLOCK | SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT, 3000, &accepted) || !accepted)

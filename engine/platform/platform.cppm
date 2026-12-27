@@ -48,7 +48,7 @@ class SingleInstance {
   [[nodiscard]] auto locked() const noexcept -> bool;
 
  private:
-  auto contact(std::string_view payload) const noexcept -> bool;
+  auto contact(std::span<char> payload) const noexcept -> bool;
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };

@@ -267,7 +267,7 @@ auto Value::utf8(std::span<char> buffer, std::string& overflow) const -> std::st
     if (buffer.size() - used < bytes) {
       // Preserve the encoded prefix and reserve enough space for every remaining scalar.
       overflow.resize(used + 4 * (text.size() - i));
-      if (used) std::copy_n(buffer.data(), used, overflow.data());
+      if (used) std::ranges::copy_n(buffer.data(), used, overflow.data());
       buffer = std::span<char>{overflow};
     }
     auto* next = buffer.data() + used;
