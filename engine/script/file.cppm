@@ -21,6 +21,7 @@ class ScriptTextFile {
 
  public:
   [[nodiscard]] auto open_read(std::wstring_view path) -> bool;
+  [[nodiscard]] auto open_bytes(std::span<std::byte const> bytes) -> bool;
   [[nodiscard]] auto open_write(WriteTarget target) -> bool;
   [[nodiscard]] auto store() -> bool;
 
@@ -58,6 +59,11 @@ class ScriptBinaryFile {
 
  public:
   [[nodiscard]] auto open_read(std::wstring_view path) -> bool;
+
+  void open_bytes(std::vector<std::byte> bytes) {
+    bytes_ = std::move(bytes);
+    cursor_ = 0;
+  }
 
   void close() {
     bytes_.clear();

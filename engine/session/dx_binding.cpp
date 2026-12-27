@@ -1737,6 +1737,7 @@ void DxScript::Func_ObjSound_Play(int id) {
   if (player == nullptr) return;
 
   object_table().reserve_sound(player, obj->play_style_ref());
+  if (profile_.semantics.typed_int64) obj->play_style_ref().set_start_time(0);
 }
 
 void DxScript::Func_ObjSound_Stop(int id) {
@@ -1820,8 +1821,6 @@ void DxScript::Func_ObjSound_SetLoopSampleCount(ObjSound_SetLoopSampleCountArgs 
 void DxScript::Func_ObjSound_SetRestartEnable(int id, bool b_restart) {
   auto* obj = dx_cast<DxSoundObject>(ports_, get_object_pointer(id));
   if (obj == nullptr) return;
-  runtime::Player player = obj->get_player();
-  if (player == nullptr) return;
 
   SoundPlayer::PlayStyle& style = obj->play_style_ref();
   style.set_restart(b_restart);
@@ -1884,22 +1883,14 @@ bool DxScript::Func_ObjFile_Open(int id, std::string path) {
   path = PathProperty::get_unique(std::move(path));
   if (obj->open_r(path)) return true;
   auto const& client = client_ports();
-  if (!client.files || !client.dialect || !client.dialect->semantics.typed_int64 || obj->kind != Class::lines)
-    return false;
+  if (!client.files || !client.dialect || !client.dialect->semantics.typed_int64) return false;
   auto reader = client.files->resolve(path);
   if (!reader || !reader->open() || reader->size() < 0) return false;
-  std::string bytes(static_cast<std::size_t>(reader->size()), '\0');
-  if (bytes.empty()) return true;
-  if (reader->read(std::as_writable_bytes(std::span{bytes})) != bytes.size()) return false;
-  auto&       lines = static_cast<Lines&>(*obj);
-  std::size_t start = bytes.starts_with("\xEF\xBB\xBF") ? 3 : 0;
-  while (start < bytes.size()) {
-    auto end = bytes.find_first_of("\r\n", start);
-    lines.append_text_line(bytes.substr(start, end - start));
-    if (end == std::string::npos) break;
-    start = end + 1;
-    if (bytes[end] == '\r' && start < bytes.size() && bytes[start] == '\n') ++start;
-  }
+  std::vector<std::byte> bytes(static_cast<std::size_t>(reader->size()));
+  if (!bytes.empty() && reader->read(bytes) != bytes.size()) return false;
+  if (obj->kind == Class::lines) return static_cast<Lines&>(*obj).file_.open_bytes(bytes);
+  if (obj->kind != Class::binary) return false;
+  static_cast<Binary&>(*obj).file.open_bytes(std::move(bytes));
   return true;
 }
 
@@ -2368,10 +2359,10 @@ auto DxScript::ObjSound_GetInfo(int id, int info) -> ScriptValue {
   auto* obj = dx_cast<Sound>(ports_, get_object_pointer(id));
   if (!obj || !obj->player_) return info >= 0 && info <= 9 ? ScriptValue::integer(0) : ScriptValue{};
   auto voice = obj->player_->snapshot();
-  if (!voice) return {};
+  if (!voice) return info >= 0 && info <= 9 ? ScriptValue::integer(0) : ScriptValue{};
   auto const& stream = voice->stream;
   auto        rate   = stream.sample_rate;
-  auto        block  = stream.channels * 2u;
+  auto const block = stream.block_align ? stream.block_align : stream.channels * (stream.bits_per_sample / 8u);
   switch (info) {
   case 0:
     return ScriptValue::integer(stream.codec == audio::codec::wav ? 1 : stream.codec == audio::codec::ogg ? 2 : 0);
@@ -2379,9 +2370,9 @@ auto DxScript::ObjSound_GetInfo(int id, int info) -> ScriptValue {
   case 2 : return ScriptValue::integer(rate);
   case 3 : return ScriptValue::integer(rate * block);
   case 4 : return ScriptValue::integer(block);
-  case 5 : return ScriptValue::integer(16);
+  case 5 : return ScriptValue::integer(stream.bits_per_sample);
   case 6 : return ScriptValue::integer(static_cast<std::int64_t>(voice->position));
-  case 7 : return ScriptValue::integer(static_cast<std::int64_t>(voice->position * rate));
+  case 7 : return ScriptValue::integer(std::llround(voice->position * rate));
   case 8 : return ScriptValue::integer(static_cast<std::int64_t>(stream.duration()));
   case 9 : return ScriptValue::integer(static_cast<std::int64_t>(stream.frames));
   default: return {};
@@ -2390,12 +2381,12 @@ auto DxScript::ObjSound_GetInfo(int id, int info) -> ScriptValue {
 
 auto DxScript::ObjSound_SeekSampleCount(int id, std::int64_t sample) -> void {
   auto* obj = dx_cast<Sound>(ports_, get_object_pointer(id));
-  if (!obj || !obj->player_ || sample < 0) return;
-  auto rate = obj->player_->sample_rate();
-  if (!rate) return;
-  double seconds = static_cast<double>(sample) / rate;
-  if (obj->player_->is_voice_playing()) obj->player_->seek_position(seconds);
-  else obj->style_.set_start_time(seconds);
+  if (!obj || !obj->player_) return;
+  auto voice = obj->player_->snapshot();
+  if (!voice || !voice->stream.sample_rate) return;
+  auto frame = std::min(static_cast<std::uint64_t>(std::max<std::int64_t>(sample, 0)), voice->stream.frames);
+  double seconds = static_cast<double>(frame) / voice->stream.sample_rate;
+  if (obj->player_->seek_position(seconds) && !voice->playing) obj->style_.set_start_time(seconds);
 }
 
 auto DxScript::ObjSound_SetFrequency(int id, double frequency) -> void {
@@ -2406,7 +2397,7 @@ auto DxScript::ObjSound_SetFrequency(int id, double frequency) -> void {
 }
 
 auto DxScript::ObjSound_SetResumeEnable(int id, bool enable) -> void {
-  if (auto* obj = dx_cast<Sound>(ports_, get_object_pointer(id))) obj->style_.resume = enable;
+  if (auto* obj = dx_cast<Sound>(ports_, get_object_pointer(id))) obj->style_.set_restart(enable);
 }
 
 auto DxScript::ObjParticleList_Create(int type) -> int {

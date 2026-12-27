@@ -49,6 +49,25 @@ auto ScriptTextFile::open_read(std::wstring_view path) -> bool {
   return true;
 }
 
+auto ScriptTextFile::open_bytes(std::span<std::byte const> bytes) -> bool {
+  close();
+  clear_lines();
+  size_ = bytes.size();
+  if (bytes.empty()) return true;
+  auto decoded = text::decode_text(bytes, text::CodepagePreference::cp932);
+  if (!decoded) return false;
+  auto utf8 = engine::text::to_utf8(decoded->text);
+  if (!utf8) return false;
+  for (std::size_t start{}; start < utf8->size();) {
+    auto end = utf8->find_first_of("\r\n", start);
+    lines_.push_back(utf8->substr(start, end - start));
+    if (end == utf8->npos) break;
+    start = end + 1;
+    if ((*utf8)[end] == '\r' && start < utf8->size() && (*utf8)[start] == '\n') ++start;
+  }
+  return true;
+}
+
 auto ScriptTextFile::open_write(WriteTarget target) -> bool {
   auto const [path, allowed_root] = target;
   close();

@@ -303,7 +303,8 @@ struct Decoder::Impl {
       || bytes % wav.alignment
     )
       return std::unexpected(error::invalid_stream);
-    info = {codec::wav, wav.rate, wav.channels, bytes / wav.alignment};
+    info = {.codec = codec::wav, .sample_rate = wav.rate, .channels = wav.channels,
+            .frames = bytes / wav.alignment, .bits_per_sample = wav.bits, .block_align = wav.alignment};
     return {};
   }
 

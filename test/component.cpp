@@ -2045,7 +2045,9 @@ void concrete_objects() {
     check(obj.player_->snapshot()->frequency_ratio == 1.5f);
     client.ObjSound_SeekSampleCount(sound, rate / 2);
     client.ObjSound_SetResumeEnable(sound, true);
-    check(obj.style_.get_start_time() == .5 && obj.style_.resume.value_or(false));
+    auto const expected = std::min<std::uint64_t>(rate / 2, obj.player_->snapshot()->stream.frames);
+    check(obj.style_.get_start_time() == double(expected) / rate && obj.style_.is_restart());
+    check(client.ObjSound_GetInfo(sound, 7).as_int() == static_cast<std::int64_t>(expected));
     obj.stop_binding();
   }
   client.delete_object(sound);

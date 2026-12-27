@@ -51,7 +51,6 @@ class SoundPlayerState {
  public:
   class PlayStyle {
    public:
-    std::optional<bool> resume;
     PlayStyle() = default;
 
     void set_loop_enable(bool b_loop) { b_loop_ = b_loop; }

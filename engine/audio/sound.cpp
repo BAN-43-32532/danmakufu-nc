@@ -55,7 +55,7 @@ bool SoundPlayerState::start_voice_playback(PlayStyle const& style) {
     style.is_loop_enable(),
     style.get_loop_start_time(),
     style.get_loop_end_time(),
-    style.resume.value_or(style.is_restart()),
+    style.is_restart(),
     snap->stream.uses_static_buffer(bytes_)
   };
   if (!params.retrigger_if_playing) {

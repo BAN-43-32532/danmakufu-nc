@@ -16,6 +16,7 @@ struct StreamInfo {
   std::uint32_t sample_rate{};
   std::uint32_t channels{};
   std::uint64_t frames{};
+  std::uint32_t bits_per_sample{16}, block_align{};
 
   [[nodiscard]] constexpr auto decoded_bytes_within(std::uint64_t limit) const noexcept -> bool {
     if (sample_rate == 0 || sample_rate > max_decoder_sample_rate) return false;

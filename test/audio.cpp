@@ -88,7 +88,8 @@ auto wave(unsigned format, unsigned bits, byte_buffer const& data, unsigned rate
 auto decode(byte_buffer const& bytes, codec codec) -> void {
   auto d = Decoder::open(ByteSource::memory(bytes));
   check(d && d->info().codec == codec);
-  auto const [kind, rate, channels, frames] = d->info();
+  auto const [kind, rate, channels, frames, bits, align] = d->info();
+  check(bits > 0 && (codec != codec::wav || align == channels * ((bits + 7) / 8)));
   check(frames > 500 && (codec == codec::wav ? rate == 8000 && channels == 1 : rate == 44100 && channels == 2));
   std::vector<float> reference(frames * channels), block(127 * channels);
   for (std::size_t n = 0; n < frames;) {
