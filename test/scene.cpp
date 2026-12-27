@@ -323,6 +323,64 @@ void geometry() {
     center.y += vertex.position.y / static_cast<float>(subpixel_out.size());
   }
   check(std::abs(center.x - 99.8f) < 1e-4f && std::abs(center.y - 100.2f) < 1e-4f);
+  {
+    Primitive2DBuffer sprite;
+    sprite.set_vertex_count(4);
+    constexpr Rect source{0, 128, 63, 191};
+    constexpr Extent size{256, 256};
+    sprite.set_source_rect(source, size);
+    sprite.set_dest_center(size);
+    check(sprite.pivot_mask == 3);
+    check(sprite.expand({}, nullptr, true)[0].position.x == -32.5f);
+    for (float angle: {0.f, 45.f, 90.f, 180.f, 270.f}) {
+      Transform3D pose;
+      pose.position_ = {100.25f, 150.75f, 0};
+      pose.angle_.z = angle;
+      auto verify = [&](auto const& a, auto const& b, auto const& c, bool subpixel) {
+        auto const u = (32. / 256 - a.texcoord.x) / (b.texcoord.x - a.texcoord.x);
+        auto const v = (160. / 256 - a.texcoord.y) / (c.texcoord.y - a.texcoord.y);
+        auto project = [&](double origin, double right, double bottom) {
+          return origin + u * (right - origin) + v * (bottom - origin) + (subpixel ? .5 : 0.);
+        };
+        check(std::abs(project(a.position.x, b.position.x, c.position.x) - pose.position_.x) < 1e-4);
+        check(std::abs(project(a.position.y, b.position.y, c.position.y) - pose.position_.y) < 1e-4);
+      };
+      for (bool subpixel: {false, true}) {
+        auto vertices = sprite.expand(pose, nullptr, subpixel);
+        verify(vertices[0], vertices[1], vertices[2], subpixel);
+      }
+      SpriteList2DBuffer batch;
+      batch.source = source;
+      batch.center_list();
+      batch.add_vertex(size, pose, true);
+      verify(*batch.vertex(0), *batch.vertex(2), *batch.vertex(1), true);
+      batch.set_list_rect({0, 0, 63, 63});
+      check(!batch.pivot_mask);
+    }
+    sprite.set_dest_rect({0, 0, 63, 63});
+    check(!sprite.pivot_mask && sprite.expand({}, nullptr, true)[0].position.x == -.5f);
+    sprite.set_dest_center(size);
+    sprite.set_vertex_position(0, {1, 1, 1, 1});
+    check(!sprite.pivot_mask);
+    for (auto rect: {Rect{0, 0, 64, 64}, Rect{1, 1, 14, 14}, Rect{1, 1, 16, 16}}) {
+      sprite.set_source_rect(rect, size);
+      sprite.set_dest_center(size);
+      check(!sprite.pivot_mask);
+      check(sprite.dest_rect().left == -(rect.right - rect.left) / 2);
+    }
+    check(closed_grid_mask({64, 0, 127, 64}) == 1 && closed_grid_mask({0, 128, 64, 191}) == 2);
+    using Row = SpriteRowView<int, int>;
+    Row::Columns columns;
+    Row row{columns, columns.append({1, 1, 0, 0, white_vertex()})};
+    row.set_source_rect(0, 128, 63, 191, 256, 256);
+    row.set_dest_center(256, 256);
+    check(columns.flags[row.row].pivot_mask == 3);
+    row.set_vertex_position(0, 1, 2);
+    check(!columns.flags[row.row].pivot_mask);
+    row.set_dest_center(256, 256);
+    row.set_dest_rect(0, 0, 63, 63);
+    check(!columns.flags[row.row].pivot_mask);
+  }
   buffer.indices = {0, 2, 1, 1, 2, 3};
   check(buffer.stream(Primitive::triangles, buffer.vertices()).count == 2);
   SpriteList2DBuffer list;

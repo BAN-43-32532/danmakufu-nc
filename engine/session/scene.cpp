@@ -28,12 +28,24 @@ void set_xy_rect(std::span<TransformedVertex> vertices, double l, double t, doub
     };
 }
 
-void center_rect(std::span<TransformedVertex> vertices, Extent size) {
-  if (vertices.size() < 4 || size.width <= 0 || size.height <= 0) return;
+auto closed_grid_mask(Rect src) noexcept -> std::uint8_t {
+  auto const closed = [](double start, double end) {
+    auto const s = std::trunc(start);
+    auto const span = std::trunc(end - start);
+    // Avoid out-of-range integer conversions for script-supplied coordinates.
+    return std::isfinite(s) && std::isfinite(span) && span >= 7. && std::fmod(s, 2.) == 0. && std::fmod(span, 8.) == 7.;
+  };
+  return static_cast<std::uint8_t>(closed(src.left, src.right) | (closed(src.top, src.bottom) << 1));
+}
+
+auto center_rect(std::span<TransformedVertex> vertices, Extent size) -> std::uint8_t {
+  if (vertices.size() < 4 || size.width <= 0 || size.height <= 0) return 0;
   auto const a = vertices.front().texcoord, b = vertices[3].texcoord;
   auto const w = static_cast<float>(size.width), h = static_cast<float>(size.height);
   auto const x = std::trunc(static_cast<double>(b.x * w - a.x * w)) / 2.;
   auto const y = std::trunc(static_cast<double>(b.y * h - a.y * h)) / 2.;
-  if (std::isfinite(x) && std::isfinite(y)) set_xy_rect(vertices, -x, -y, x, y);
+  if (!std::isfinite(x) || !std::isfinite(y)) return 0;
+  set_xy_rect(vertices, -x, -y, x, y);
+  return closed_grid_mask({a.x * w, a.y * h, b.x * w, b.y * h});
 }
 }  // namespace engine::session

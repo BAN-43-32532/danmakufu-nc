@@ -175,6 +175,7 @@ int Primitive::get_vertex_count() const {
 }
 
 void Primitive::set_vertex_coordinates(int index, float x, float y, float z) {
+  if (flat()) return static_cast<Plane&>(*this).buffer.set_vertex_position(index, {x, y, z, 1});
   vertices(*this, [&](auto v) { v.position(index, {x, y, z}); });
 }
 
@@ -228,14 +229,14 @@ void Primitive::set_source_rectangle(session::Rect rect) {
 }
 
 void Primitive::set_destination_rect(session::Rect rect) {
-  if (kind == Class::list) static_cast<List&>(*this).buffer.destination = rect;
+  if (kind == Class::list) static_cast<List&>(*this).buffer.set_list_rect(rect);
   else if (flat()) static_cast<Plane&>(*this).buffer.set_dest_rect(rect);
   else static_cast<Space&>(*this).buffer.set_dest_rect(rect);
 }
 
 void Plane::set_destination_center() {
   if (!image) return;
-  if (kind == Class::list) buffer.destination = session::centered(buffer.source);
+  if (kind == Class::list) buffer.center_list();
   else buffer.set_dest_center(extent());
 }
 
@@ -594,7 +595,7 @@ void Objects::draw_sprite(unsigned id) {
   session::VertexStorage<session::TransformedVertex> scratch;
   session::Transform3D pose{graphics.display_position(sprites_.position[row]), sprites_.angle[row], sprites_.scale[row]};
   auto src      = session::Primitive2DBuffer::expand(
-    sprite.vertices(), scratch, pose, permit ? &matrix : nullptr, true, subpixel
+    sprite.vertices(), scratch, pose, permit ? &matrix : nullptr, true, subpixel, sprites_.flags[row].pivot_mask
   );
   auto effect   = sprites_.shader[row];
   auto topology = static_cast<session::Primitive>(type);

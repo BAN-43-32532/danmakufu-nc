@@ -338,7 +338,7 @@ struct VertexColor {
 void               set_rgb(std::span<TransformedVertex> vertices, int r, int g, int b);
 void set_uv_rect(std::span<TransformedVertex> vertices, double l, double t, double r, double b, float w, float h);
 void set_xy_rect(std::span<TransformedVertex> vertices, double l, double t, double r, double b);
-void center_rect(std::span<TransformedVertex> vertices, Extent size);
+auto center_rect(std::span<TransformedVertex> vertices, Extent size) -> std::uint8_t;
 
 template<class TextureRef, class ShaderRef>
 struct SpriteRowView {
@@ -354,6 +354,7 @@ struct SpriteRowView {
 
   void set_vertex_count(int count) {
     if (count < 0) return;
+    cols.flags[row].pivot_mask = 0;
     cols.vertex_count[row] = count;
     cols.extra[row].resize(count > 4 ? static_cast<unsigned>(count) : 0u);
     std::ranges::fill(vertices(), white_vertex());
@@ -362,7 +363,10 @@ struct SpriteRowView {
   void set_primitive_type(int type) { cols.primitive[row] = type; }
 
   void set_vertex_position(int i, float x, float y, float z = 1.f) {
-    if (auto span = vertices(); static_cast<unsigned>(i) < span.size()) span[i].position = {x - .5f, y - .5f, z, 1};
+    if (auto span = vertices(); static_cast<unsigned>(i) < span.size()) {
+      cols.flags[row].pivot_mask = 0;
+      span[i].position = {x - .5f, y - .5f, z, 1};
+    }
   }
 
   auto vertex_position(int i) const -> math::Vec3 {
@@ -397,9 +401,14 @@ struct SpriteRowView {
     set_uv_rect(vertices(), l, t, r, b, w, h);
   }
 
-  void set_dest_rect(double l, double t, double r, double b) { set_xy_rect(vertices(), l, t, r, b); }
+  void set_dest_rect(double l, double t, double r, double b) {
+    cols.flags[row].pivot_mask = 0;
+    set_xy_rect(vertices(), l, t, r, b);
+  }
 
-  void set_dest_center(int width, int height) { center_rect(vertices(), {width, height}); }
+  void set_dest_center(int width, int height) {
+    cols.flags[row].pivot_mask = center_rect(vertices(), {width, height});
+  }
 };
 
 template<class ShaderRef>
@@ -865,6 +874,7 @@ void               submit(RenderSession& session, VertexStream stream, std::shar
 [[nodiscard]] auto pack_argb(int a, int r, int g, int b) noexcept -> PackedColor;
 [[nodiscard]] auto replace_rgb(PackedColor color, int r, int g, int b) noexcept -> PackedColor;
 [[nodiscard]] auto replace_alpha(PackedColor color, int alpha) noexcept -> PackedColor;
+[[nodiscard]] auto closed_grid_mask(Rect src) noexcept -> std::uint8_t;
 [[nodiscard]] auto centered(Rect src) noexcept -> Rect;
 
 template<class V>
@@ -884,10 +894,12 @@ struct VertexStorage {
 
 template<class V>
 struct PrimitiveBuffer: VertexStorage<V> {
+  std::uint8_t pivot_mask{};
   std::vector<std::uint16_t> indices;
 
   void set_vertex_count(int n) {
     if (n < 0) return;
+    pivot_mask = 0;
     auto dest = this->resize(static_cast<std::size_t>(n));
     for (auto& v: dest) {
       v.position = {};
@@ -902,12 +914,16 @@ struct PrimitiveBuffer: VertexStorage<V> {
   auto vertex(int i) -> V* { return static_cast<unsigned>(i) < this->count ? &this->vertices()[i] : nullptr; }
 
   void set_vertex(int i, V const& v) {
-    if (auto* p = vertex(i)) *p = v;
+    if (auto* p = vertex(i)) {
+      pivot_mask = 0;
+      *p = v;
+    }
   }
 
   void set_vertex_position(int i, math::Vec4 coordinates) {
     auto const [x, y, z, w] = coordinates;
     if (auto* p = vertex(i)) {
+      pivot_mask = 0;
       if constexpr (std::same_as<V, TransformedVertex>) p->position = {x - .5f, y - .5f, z, w};
       else p->position = {x - .5f, y - .5f, z};
     }
@@ -987,13 +1003,14 @@ struct Primitive2DBuffer: PrimitiveBuffer<TransformedVertex> {
     Transform3D const&                 transform,
     math::Mat4 const*                  camera,
     bool                               apply_local = true,
-    bool                               subpixel = false
+    bool                               subpixel = false,
+    std::uint8_t                       mask = 0
   ) -> std::span<TransformedVertex const>;
 
   auto expand(
     Transform3D const& transform, math::Mat4 const* camera = nullptr, bool subpixel = false
   ) -> std::span<TransformedVertex const> {
-    return expand(vertices(), transformed, transform, camera, true, subpixel);
+    return expand(vertices(), transformed, transform, camera, true, subpixel, pivot_mask);
   }
 };
 
@@ -1001,6 +1018,16 @@ struct SpriteList2DBuffer: Primitive2DBuffer {
   Rect        source{}, destination{};
   PackedColor color{0xffffffffu};
   bool        closed{};
+  void set_list_rect(Rect rect) {
+    pivot_mask = 0;
+    destination = rect;
+  }
+
+  void center_list() {
+    destination = centered(source);
+    pivot_mask = closed_grid_mask(source);
+  }
+
   void        add_vertex(Extent size, Transform3D const& transform = {}, bool subpixel = false);
   void        close_vertex(Transform3D& transform);
 

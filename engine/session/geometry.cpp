@@ -227,7 +227,7 @@ auto centered(Rect src) noexcept -> Rect {
   return {-x, -y, x, y};
 }
 
-void Primitive2DBuffer::set_dest_center(Extent size) { center_rect(vertices(), size); }
+void Primitive2DBuffer::set_dest_center(Extent size) { pivot_mask = center_rect(vertices(), size); }
 
 auto Primitive2DBuffer::dest_rect() -> Rect {
   if (count < 4) return {};
@@ -241,17 +241,18 @@ auto Primitive2DBuffer::expand(
   Transform3D const&                 transform,
   Mat4 const*                        camera,
   bool                               apply_local,
-  bool                               subpixel
+  bool                               subpixel,
+  std::uint8_t                       mask
 ) -> std::span<TransformedVertex const> {
-  if (!camera && !transform.changed()) return input;
+  if (!camera && !transform.changed() && !(subpixel && mask)) return input;
+  auto const dx = subpixel && !(mask & 1u) ? .5f : 0.f;
+  auto const dy = subpixel && !(mask & 2u) ? .5f : 0.f;
   auto mat = apply_local ? transform.local() : math::identity();
   if (camera) mat = mul(mat, *camera);
   auto dest = scratch.resize(input.size());
   for (std::size_t i = 0; i < input.size(); ++i) {
     auto& v = dest[i] = input[i];
-    auto  p = project_point(
-      {v.position.x + (subpixel ? .5f : 0.f), v.position.y + (subpixel ? .5f : 0.f), v.position.z}, mat
-    );
+    auto p = project_point({v.position.x + dx, v.position.y + dy, v.position.z}, mat);
     v.position.x      = p.x;
     v.position.y      = p.y;
     v.position.z      = p.z;
@@ -274,9 +275,9 @@ void SpriteList2DBuffer::add_vertex(Extent size, Transform3D const& transform, b
     bool  right = (i & 1u) != 0, bottom = (i & 2u) != 0;
     auto const coordinate_x = right ? destination.right : destination.left;
     auto const coordinate_y = bottom ? destination.bottom : destination.top;
-    auto  x = subpixel ? static_cast<float>(coordinate_x)
+    auto  x = subpixel ? static_cast<float>(coordinate_x) - ((pivot_mask & 1u) ? .5f : 0.f)
                        : static_cast<float>(static_cast<int>(coordinate_x)) - .5f;
-    auto  y = subpixel ? static_cast<float>(coordinate_y)
+    auto  y = subpixel ? static_cast<float>(coordinate_y) - ((pivot_mask & 2u) ? .5f : 0.f)
                        : static_cast<float>(static_cast<int>(coordinate_y)) - .5f;
     float u    = static_cast<float>(right ? source.right : source.left) / static_cast<float>(size.width);
     float v    = static_cast<float>(bottom ? source.bottom : source.top) / static_cast<float>(size.height);

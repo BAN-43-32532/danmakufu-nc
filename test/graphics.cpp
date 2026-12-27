@@ -1891,6 +1891,49 @@ auto script_target() -> void {
       check(sum > 0);
       return std::array{xsum / sum, ysum / sum};
     };
+    {
+      // Two counter-rotating layers share the texel boundary (32, 160).
+      std::vector<rgba8> atlas(256 * 256);
+      for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 64; ++x)
+          if (std::hypot(x - 31.5, y - 31.5) < 8.) atlas[(128 + y) * 256 + x] = {255, 255, 255, 255};
+      auto marker = gpu.create_texture(256, 256, pixel_format::rgba8_unorm, std::as_bytes(std::span(atlas)));
+      check(bool(marker));
+      engine::session::Primitive2DBuffer sprite;
+      sprite.set_vertex_count(4);
+      sprite.set_source_rect({0, 128, 63, 191}, {256, 256});
+      sprite.set_dest_center({256, 256});
+      for (unsigned factor: {2u, 3u}) {
+        auto rt = gpu.create_render_target(96 * factor, 96 * factor);
+        check(bool(rt));
+        double peak{};
+        for (int i = 0; i < 16; ++i) {
+          engine::session::Transform3D pose;
+          pose.position_ = {45.f + float(i) * .2f, 48.f, 0};
+          for (float sign: {-1.f, 1.f}) {
+            pose.angle_.z = sign * float(i) * 22.5f;
+            auto vertices = sprite.expand(pose, nullptr, true);
+            RenderPass layer{*rt};
+            layer.logical_width = layer.logical_height = 96;
+            auto& draw = layer.draws.emplace_back();
+            draw.texture = *marker;
+            draw.sampler = sampler_mode::linear_clamp;
+            for (unsigned j: {0u, 1u, 2u, 2u, 1u, 3u}) {
+              auto const& v = vertices[j];
+              draw.vertices.push_back({pixel_edge(v.position.x), pixel_edge(v.position.y), 0,
+                                       v.texcoord.x, v.texcoord.y, 0xffffffff});
+            }
+            Readback pixels;
+            check(gpu.submit({{layer}}) && gpu.readback_rgba(*rt, pixels.width, pixels.height, pixels.pixels));
+            auto const actual = centroid(pixels);
+            peak = std::max(peak, std::hypot(actual[0] / factor - pose.position_.x, actual[1] / factor - pose.position_.y));
+          }
+        }
+        std::println("WARP closed grid {}x peak centroid error={:.6f}", factor, peak);
+        check(peak < .05 && gpu.destroy_render_target(*rt));
+      }
+      check(bool(gpu.destroy_texture(*marker)));
+    }
     for (float scale: {2.f, 2.25f}) {
       unsigned const width = scale == 2.f ? 1280u : 1440u;
       unsigned const height = scale == 2.f ? 960u : 1080u;
