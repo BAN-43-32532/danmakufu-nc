@@ -20,6 +20,7 @@ struct TextStyle {
   math::Color outline_color{0, 0, 0, 1};
   float       shadow_offset_x{}, shadow_offset_y{};
   math::Color shadow_color{0, 0, 0, 0.5f};
+  bool        shadow_border{};
 };
 
 // Positions and metrics are logical pixels. UVs address the physical R8 atlas.

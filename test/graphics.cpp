@@ -636,12 +636,58 @@ void named_weight(std::filesystem::path const& directory) {
   check(ink("Segoe UI Bold") == bold && ink("Segoe UI") == regular && atlas.rasterizations() == before + 1);
 }
 
+void shadow_border() {
+  text::GlyphAtlas atlas;
+  auto verify = [&](auto const& run, int scale) {
+    check(run && run->instances.size() == 2);
+    auto const& stroke = run->instances.front();
+    auto const& body   = run->instances.back();
+    check(stroke.x == body.x - 1 && stroke.y == body.y - 1);
+    check(stroke.w == body.w + 3 && stroke.h == body.h + 3);
+    auto extent = [scale](float logical) { return static_cast<int>(std::lround(logical * static_cast<float>(scale))); };
+    auto alpha = [&](SpriteInstance const& q, int x, int y) -> std::uint8_t {
+      if (x < 0 || y < 0 || x >= extent(q.w) || y >= extent(q.h)) return 0;
+      auto px = [&](float uv) { return static_cast<int>(std::lround(uv * static_cast<float>(atlas.side()))); };
+      return atlas.pixels()[unsigned(px(q.v0) + y) * atlas.side() + unsigned(px(q.u0) + x)];
+    };
+    // Check the entire mask, including the clipped top-left and the transparent corners.
+    for (int y{}; y < extent(stroke.h); ++y)
+      for (int x{}; x < extent(stroke.w); ++x) {
+        std::uint8_t expected{};
+        for (int dy = -scale; dy <= 2 * scale; ++dy)
+          for (int dx = -scale; dx <= 2 * scale; ++dx)
+            if (std::abs(dx) + std::abs(dy) <= 2 * scale)
+              expected = std::max(expected, alpha(body, x - scale - dx, y - scale - dy));
+        check(alpha(stroke, x, y) == expected);
+      }
+  };
+  for (int scale: {1, 2}) {
+    text::TextStyle style{.family = "Segoe UI", .font_size_px = 40, .raster_scale = float(scale), .outline_width_px = 2};
+    auto full = atlas.layout("H", style);
+    check(full && full->instances.size() == 2 && full->instances[0].w == full->instances[1].w + 4);
+    auto const before = atlas.rasterizations();
+    style.shadow_border = true;
+    verify(atlas.layout("H", style), scale);
+    check(atlas.rasterizations() == before + 1);
+    text::GlyphCacheKey key{.code = U'H', .font = {.family = L"Segoe UI", .border = text::Border::shadow, .thickness = 2}};
+    text::RasterMetrics metrics{.pixels = 40, .scale = float(scale)};
+    verify(text::rasterize(atlas, key, metrics), scale);
+    check(atlas.rasterizations() == before + 1);
+    for (int thickness: {0, -1}) {
+      key.font.thickness = thickness;
+      auto plain = text::rasterize(atlas, key, metrics);
+      check(plain && plain->instances.size() == 1);
+    }
+  }
+}
+
 auto lettering(auto& r, PixelComparison& comparison_log) -> void {
   comparison_log.label = "lettering";
   text::GlyphAtlas atlas;
   auto const*      directory = std::getenv("WINDIR");
   check(directory != nullptr);
   named_weight(directory);
+  shadow_border();
   auto const font = test_files::read(std::filesystem::path(directory) / "Fonts/segoeui.ttf");
   check(!font.empty() && atlas.install_font(std::as_bytes(std::span(font))) && atlas.has_family("Segoe UI"));
   check(!atlas.install_font({}));

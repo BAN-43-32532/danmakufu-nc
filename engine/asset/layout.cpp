@@ -310,7 +310,10 @@ auto rasterize(GlyphAtlas& atlas, GlyphCacheKey const& key, RasterMetrics metric
   style.bottom_color  = math::Color::from_argb_u32(f.bottom);
   style.outline_color = style.shadow_color = math::Color::from_argb_u32(f.edge);
   if (f.border == Border::outline) style.outline_width_px = static_cast<float>(f.thickness);
-  if (f.border == Border::shadow) style.shadow_offset_x = style.shadow_offset_y = static_cast<float>(f.thickness);
+  if (f.border == Border::shadow && f.thickness > 0) {
+    style.outline_width_px = static_cast<float>(f.thickness);
+    style.shadow_border    = true;
+  }
   std::wstring glyph;
   append_point(glyph, key.code);
   auto bytes = to_utf8(glyph);

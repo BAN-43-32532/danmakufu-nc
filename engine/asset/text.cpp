@@ -75,6 +75,8 @@ struct GlyphKey {
   UINT16   glyph;
   unsigned size_q16;
   unsigned radius;
+  bool     shadow_border{};
+  unsigned leading{};
   auto     operator<=>(GlyphKey const&) const = default;
 };
 
@@ -330,7 +332,8 @@ struct GlyphAtlas::Impl {
     auto const width  = static_cast<unsigned>(rect.right - rect.left),
                height = static_cast<unsigned>(rect.bottom - rect.top);
     auto const radius = key.radius;
-    auto const w = width + 2 * radius, h = height + 2 * radius;
+    auto const leading = key.shadow_border ? key.leading : radius;
+    auto const w = width + leading + radius, h = height + leading + radius;
     if (w + 2 * gutter > side || h + 2 * gutter > side) return invalid;
     if (x + w + 2 * gutter > side) {
       x          = 0;
@@ -346,27 +349,29 @@ struct GlyphAtlas::Impl {
     )
       return unavailable;
     Glyph glyph{
-      x + gutter, y + gutter, w, h, rect.left - static_cast<int>(radius), rect.top - static_cast<int>(radius)
+      x + gutter, y + gutter, w, h, rect.left - static_cast<int>(leading), rect.top - static_cast<int>(leading)
     };
-    // Dilate the coverage mask with a circular kernel for the stroke.
+    // Shadow borders use a clipped Manhattan kernel in the same single coverage layer.
     if (!radius) {
       for (unsigned j = 0; j < height; ++j)
         std::ranges::copy_n(&coverage[std::size_t{j} * width], width, &(*data)[(glyph.y + j) * side + glyph.x]);
     } else {
       std::array<unsigned, 129> spans{};
-      for (unsigned dy = 0; dy <= 2 * radius; ++dy) {
-        auto const v = static_cast<int>(dy) - static_cast<int>(radius);
-        spans[dy] =
-          static_cast<unsigned>(std::sqrt(static_cast<double>(radius * radius - static_cast<unsigned>(v * v))));
+      for (unsigned dy = 0; dy <= leading + radius; ++dy) {
+        auto const v = static_cast<int>(dy) - static_cast<int>(leading);
+        spans[dy] = key.shadow_border
+          ? radius - static_cast<unsigned>(std::abs(v))
+          : static_cast<unsigned>(std::sqrt(static_cast<double>(radius * radius - static_cast<unsigned>(v * v))));
       }
       for (unsigned j = 0; j < height; ++j)
         for (unsigned i = 0; i < width; ++i) {
           auto const alpha = coverage[std::size_t{j} * width + i];
           if (!alpha) continue;
-          for (unsigned dy = 0; dy <= 2 * radius; ++dy) {
-            auto const span  = spans[dy];
-            auto const start = (glyph.y + j + dy) * side + glyph.x + i + radius - span;
-            for (unsigned k = 0; k <= span * 2; ++k) (*data)[start + k] = std::max((*data)[start + k], alpha);
+          for (unsigned dy = 0; dy <= leading + radius; ++dy) {
+            auto const right = spans[dy];
+            auto const left  = std::min(leading, right);
+            auto const start = (glyph.y + j + dy) * side + glyph.x + i + leading - left;
+            for (unsigned k = 0; k <= left + right; ++k) (*data)[start + k] = std::max((*data)[start + k], alpha);
           }
         }
     }
@@ -494,11 +499,12 @@ struct GlyphAtlas::Impl {
         item.color        = color.to_argb_u32();
         return item;
       };
-      auto base = raster(*ch.face, {ch.face->id, ch.glyph, size_q16, 0});
+      GlyphKey key{.face = ch.face->id, .glyph = ch.glyph, .size_q16 = size_q16, .radius = 0};
+      auto base = raster(*ch.face, key);
       if (!base) return std::unexpected(base.error());
       if (!base->width) continue;
       body_pages.push_back(data);
-      if (style.shadow_offset_x != 0 || style.shadow_offset_y != 0) {
+      if (!style.shadow_border && (style.shadow_offset_x != 0 || style.shadow_offset_y != 0)) {
         auto shadow = quad(*base, style.shadow_color);
         shadow.x   += style.shadow_offset_x;
         shadow.y   += style.shadow_offset_y;
@@ -506,7 +512,10 @@ struct GlyphAtlas::Impl {
         result.pages.push_back(data);
       }
       if (radius) {
-        auto outline = raster(*ch.face, {ch.face->id, ch.glyph, size_q16, radius});
+        key.radius        = radius;
+        key.shadow_border = style.shadow_border;
+        if (style.shadow_border) key.leading = static_cast<unsigned>(std::ceil(std::min(scale, float(radius))));
+        auto outline = raster(*ch.face, key);
         if (!outline) return std::unexpected(outline.error());
         strokes.push_back(quad(*outline, style.outline_color));
         stroke_pages.push_back(data);
