@@ -20,7 +20,12 @@ bool snapshot(ScriptCommonData& area, ReplayValues& values) {
   return true;
 }
 
-bool restore(ReplayValues& values, ScriptCommonData& area) {
+bool restore(ReplayValues& values, ScriptCommonData& area, bool typed) {
+  if (typed) {
+    for (auto const& [key, bytes]: values)
+      if (!area.read_typed_value(key, bytes)) return false;
+    return true;
+  }
   RecordBuffer record;
   for (auto& [key, bytes]: values) {
     if (
@@ -79,7 +84,8 @@ std::shared_ptr<ReplayInformation> adapt(ReplayData data) {
   std::shared_ptr<ReplayInformation> result = std::make_unique<ReplayInformation>();
   static_cast<ReplayHeader&>(*result)       = std::move(static_cast<ReplayHeader&>(data));
   ScriptCommonData values;
-  if (!restore(data.user_data, values)) return nullptr;
+  bool const typed = data.format != ReplayFormat::classic;
+  if (!restore(data.user_data, values, typed)) return nullptr;
   for (auto const& key: values.get_key_list()) result->set_user_data(key, values.get_value(key));
   for (auto& [id, source]: data.stages) {
     std::shared_ptr<ReplayInformation::StageData> stage  = std::make_unique<ReplayInformation::StageData>();
@@ -91,6 +97,7 @@ std::shared_ptr<ReplayInformation> adapt(ReplayData data) {
       || !record->set_record("data", source.key_record.data(), std::span(source.key_record).size_bytes())
     )
       return {};
+    stage->typed_common_data = typed;
     source.key_record                     = {};
     static_cast<StageReplayData&>(*stage) = std::move(source);
     result->set_stage_data(id, stage);
@@ -118,7 +125,7 @@ std::set<std::string> ReplayInformation::StageData::get_common_data_area_list() 
 std::shared_ptr<runtime::ScriptCommonData> ReplayInformation::StageData::get_common_data(std::string const& area) {
   std::shared_ptr<runtime::ScriptCommonData> result = std::make_unique<ScriptCommonData>();
   auto                                       it     = common_data.find(area);
-  if (it != common_data.end() && !restore(it->second, *result)) return nullptr;
+  if (it != common_data.end() && !restore(it->second, *result, typed_common_data)) return nullptr;
   return result;
 }
 
@@ -126,6 +133,7 @@ void ReplayInformation::StageData::set_common_data(
   std::string const&                                area,
   std::shared_ptr<runtime::ScriptCommonData> const& data
 ) {
+  typed_common_data = false;
   auto& values = common_data[area];
   values.clear();
   if (data != nullptr && !snapshot(*data, values)) values.clear();

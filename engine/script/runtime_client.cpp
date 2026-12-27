@@ -848,6 +848,19 @@ auto from_node(script_type_manager& types, Node const& node) -> value {
 }
 }  // namespace
 
+bool ScriptCommonData::read_typed_value(std::string const& key, std::span<std::byte const> bytes) {
+  value item;
+  if (!bytes.empty()) {
+    auto node = record::decode_common({reinterpret_cast<char const*>(bytes.data()), bytes.size()});
+    if (!node) return false;
+    item = from_node(*ScriptClientBase::get_default_script_type_manager(), *node);
+    if (!item.has_data()) return false;
+    item.publish();
+  }
+  set_value(key, std::move(item));
+  return true;
+}
+
 bool ScriptClientBase::common_file(std::string_view area, std::string_view path, bool save) {
   constexpr std::string_view magic{"DNHCDR\0\0", 8};
   if (path.empty() || path.contains('\0')) return false;

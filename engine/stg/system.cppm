@@ -87,6 +87,7 @@ class ReplayInformation: public ReplayHeader {
 class ReplayInformation::StageData: public StageReplayData {
  public:
   StageData();
+  bool typed_common_data{};
 
   std::string get_main_script_id() { return main_id; }
 

@@ -129,6 +129,16 @@ struct Reader {
 
   auto field(std::string_view key, std::string& value) const -> bool {
     if (auto data = get(key, Tag::wide)) {
+      // SX RecordBuffer converts wide strings to UTF-8. Earlier dnc builds
+      // emitted UTF-16LE, identifiable by embedded zero bytes in file names.
+      if (sx && !std::ranges::contains(*data, std::byte{})) {
+        auto input = chars(*data);
+        std::string_view utf8{input.data(), input.size()};
+        if (text::from_utf8(utf8)) {
+          value = utf8;
+          return true;
+        }
+      }
       if (data->size() % 2) return false;
       // The legacy record stores UTF-16LE code units, even for UTF-8 metadata.
       std::wstring wide(data->size() / sizeof(wchar_t), L'\0');
@@ -170,8 +180,13 @@ struct Reader {
   auto values(ReplayValues& dest) const -> bool {
     if (sx) {
       for (auto const& [key, item] : fields) {
-        if (!item.data.empty() && !record::decode_common(chars(item.data))) return false;
-        dest.emplace(key, std::ranges::to<ReplayBytes>(item.data));
+        // ScriptCommonData stores a uint32 length inside each record field.
+        // Older dnc recordings wrote the value directly.
+        Cursor cursor{item.data};
+        View payload{};
+        if (!cursor.block(payload) || !cursor.rest.empty()) payload = item.data;
+        if (!payload.empty() && !record::decode_common(chars(payload))) return false;
+        dest.emplace(key, std::ranges::to<ReplayBytes>(payload));
       }
       return true;
     }
@@ -236,6 +251,7 @@ struct Writer {
   }
 
   auto field(std::string const& key, std::string const& value) -> bool {
+    if (sx) return text::from_utf8(value).has_value() && add(key, Tag::narrow, bytes(value));
     auto wide = text::from_utf8(value);
     return wide && add(key, Tag::wide, bytes(*wide));
   }
@@ -251,8 +267,11 @@ struct Writer {
 
   auto values(ReplayValues const& source) -> bool {
     if (sx) {
-      for (auto const& [key, data] : source)
-        if ((!data.empty() && !record::decode_common(chars(data))) || !add(key, Tag::blob, data)) return false;
+      for (auto const& [key, data] : source) {
+        ReplayBytes field_data;
+        if ((!data.empty() && !record::decode_common(chars(data))) || !put(field_data, data)
+            || !add(key, Tag::blob, field_data)) return false;
+      }
       return true;
     }
     for (auto const& [key, data]: source)

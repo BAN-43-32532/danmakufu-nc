@@ -89,11 +89,12 @@ void extended_record(fs::path const& root) {
     data.format_version = version;
     data.average_fps = 59.125;
     data.player_id = "player";
+    data.user_name = "録画";
     data.total_score = huge;
     data.user_data = values;
     for (int i : {1, 4}) {
       auto& stage = data.stages[i];
-      stage.main_id = "main";
+      stage.main_id = "stage";
       stage.last_score = huge - i;
       stage.start_score = huge - 5;
       stage.graze = stage.point = huge;
@@ -105,13 +106,31 @@ void extended_record(fs::path const& root) {
     }
     auto packed = encode_replay(data);
     check(packed && !std::memcmp(packed->data(), "DNHRPY\0\0", 8));
+    auto raw = decode_untyped_record(
+      {reinterpret_cast<char const*>(packed->data()), packed->size()}, std::string_view{"DNHRPY\0\0", 8}
+    );
+    check(raw.has_value());
+    auto user = std::ranges::find(raw->entries, std::string{"userName"}, &UntypedRecordEntry::key);
+    check(user != raw->entries.end() && std::string_view(user->data.data(), user->data.size()) == data.user_name);
     auto replay = decode_replay(*packed);
+    check(replay && replay->user_name == data.user_name && replay->stages.at(4).main_id == "stage");
     check(replay && replay->format == format && replay->format_version == version);
     check(replay->average_fps == 59.125 && replay->stages.size() == 2 && replay->user_data == values);
     auto const& stage = replay->stages.at(4);
     check(stage.last_score == huge - 4 && stage.rand_seed == -1 && stage.fps.size() == 2);
     check(stage.key_record.size() == 2 && stage.key_record[1].frame == 17 && stage.key_record[1].id == 0x1d);
     check(stage.common_data.at("area") == values && encode_replay(*replay) == packed);
+    auto user_data = std::ranges::find(raw->entries, std::string{"userData"}, &UntypedRecordEntry::key);
+    check(user_data != raw->entries.end());
+    auto fields = decode_untyped_entries(user_data->data);
+    check(fields && fields->front().data.size() == 13 && fields->front().data.front() == 9);
+    auto recording = engine::io::utf8_path((root / (wide ? "sx64.dat" : "sx32.dat")).native());
+    check(save_replay(recording, data));
+    auto info = ReplayInformation::create_from_file(recording);
+    check(info && info->get_user_data("0").as_int() == huge);
+    auto area = info->get_stage_data(4)->get_common_data("area");
+    check(area && area->get_value("0").as_int() == huge && area->get_value("5").utf8() == "AB");
+    check(fs::remove(engine::io::native_path(recording)));
     for (auto n : {std::size_t{7}, std::size_t{15}, packed->size() - 1})
       check(!decode_replay(std::span(*packed).first(n)));
     packed->back() ^= std::byte{1};
