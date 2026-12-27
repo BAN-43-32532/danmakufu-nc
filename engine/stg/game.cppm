@@ -3482,6 +3482,7 @@ struct ShotContact: StgIntersectionObject {
 
   ShotContact(StgStageScriptObjectManager& owner, int key);
   bool   live() const;
+  bool   accept_hit(std::uint64_t enemy);
   void   retire(bool preserve_graze = false);
   int    get_object_id();
   bool   is_valid_graze();
@@ -3906,8 +3907,6 @@ class StgItemManager {
   void                         collect_pickup(int id);
   void                         draw_item(int id, engine::math::Mat4 mat, bool subpixel, bool snap);
   void                         draw_user(int id, engine::math::Mat4 mat, bool subpixel, bool snap);
-  void                         stage_notify_event_to_player_script(std::span<value const> args);
-  void                         stage_notify_event_to_item_script(std::span<value const> args);
   engine::stg::Collection      collection_;
   bool                         b_default_bonus_item_enable_{};
 };

@@ -345,6 +345,12 @@ ShotContact::ShotContact(StgStageScriptObjectManager& owner, int key):
 
 bool ShotContact::live() const { return world && world->matches_generation(id, ticket); }
 
+bool ShotContact::accept_hit(std::uint64_t enemy) {
+  if (!live()) return false;
+  auto* style = world->shot_extras().styles.find(id);
+  return !style || style->hit_interval <= 0 || style->cooldown.try_emplace(enemy, style->hit_interval).second;
+}
+
 void ShotContact::retire(bool preserve_graze) {
   if (live()) {
     graze_valid = preserve_graze && is_valid_graze();
@@ -459,8 +465,7 @@ void ShotView::run_frame_step() {
       if (--it->second <= 0) it = style->cooldown.erase(it);
       else ++it;
     }
-    if (data.delay[row] > 0 && style->move && form() != Beam::curve) motion()->stage_move();
-    if (form() != Beam::normal && style->extension != 0) {
+    if (data.delay[row] <= 0 && form() != Beam::normal && style->extension != 0) {
       auto& laser = data.lasers;
       if (style->length < 0) style->length = laser.length[slot()];
       style->length += style->extension;
@@ -469,35 +474,46 @@ void ShotView::run_frame_step() {
       laser.set_length(slot(), static_cast<int>(std::clamp(style->length, 0., 2147483647.)));
     }
   }
+  auto* delay_style = objects->shot_extras().styles.find(id_object_);
+  bool const delay_motion = delay_style ? delay_style->move.value_or(form() == Beam::curve) : form() == Beam::curve;
+  bool const advancing = data.delay[row] <= 0 || delay_motion;
   bool   fixed  = form() == Beam::straight && objects->fixed_laser.contains(id_object_);
   double growth = fixed ? data.lasers.growth[slot()] : 0;
   engine::stg::ShotCore{data, row}.advance(*motion(), form() == Beam::curve ? &history() : nullptr, {[&] {
     motion()->stage_move();
   }, [&](int id) { set_shot_data_id(id); }, [&] { stage_add_reserved_shot_work(); }, [&] { check_end(true); }, [&] {
     return is_deleted();
-  }});
-  if (valid() && form() == Beam::curve) {
+  }}, delay_motion);
+  if (advancing && valid() && form() == Beam::curve) {
     if (auto* style = objects->shot_extras().styles.find(id_object_); style && style->track_nodes) {
       style->nodes.push_front({++objects->node_serial});
       style->nodes.resize(history().size());
     }
   }
-  if (fixed && valid() && form() == Beam::straight) data.lasers.growth[slot()] = growth;
+  if (fixed && valid() && form() == Beam::straight) data.lasers.growth[slot()] = std::max(.05, growth - .1);
 }
 
 void ShotView::stage_send_delete_event(int bit, std::optional<POINT> snapshot) {
   if (!snapshot && data.side[row] != OWNER_ENEMY) return;
-  auto script_shot = stage_controller_->get_script_manager_p()->get_shot_script();
+  bool const typed = context().client.dialect && context().client.dialect->semantics.typed_int64;
+  auto* manager = stage_controller_->get_script_manager_p();
+  auto script_shot = typed ? manager->get_item_script() : manager->get_shot_script();
   if (script_shot == nullptr || !stage_controller_->get_shot_manager()->is_delete_event_enable(bit)) return;
   POINT        point = snapshot ? *snapshot : POINT{number<int>(get_position_x()), number<int>(get_position_y())};
   auto const list_pos = std::to_array<double>({double(point.x), double(point.y)});
   int         type_event = bit == StgShotManager::BIT_EV_DELETE_IMMEDIATE ? StgStageShotScript::EV_DELETE_SHOT_IMMEDIATE
                          : bit == StgShotManager::BIT_EV_DELETE_TO_ITEM   ? StgStageShotScript::EV_DELETE_SHOT_TO_ITEM
                                                                           : StgStageShotScript::EV_DELETE_SHOT_FADE;
-  auto const list_script_value = std::to_array<value>({
-    script_shot->create_real_value(id_object_), script_shot->create_real_array_value(list_pos)
-  });
-  script_shot->request_event(stage_event(type_event), list_script_value);
+  if (typed) {
+    script_shot->request_event_lazy(stage_event(type_event), [&] {
+      return std::array{value::integer(id_object_), script_shot->create_real_array_value(list_pos),
+                        value::integer(get_shot_data_id())};
+    }, 3);
+  } else {
+    script_shot->request_event_lazy(stage_event(type_event), [&] {
+      return std::array{script_shot->create_real_value(id_object_), script_shot->create_real_array_value(list_pos)};
+    }, 2);
+  }
 }
 
 StgShotData* ShotView::stage_get_shot_data() {
@@ -562,7 +578,20 @@ void ShotView::get_intersection_target_list(StgShapes& out) {
     .geometry(*motion(), form() == Beam::curve ? &history() : nullptr)
     .targets(out, shot_data->entry(), data.angle[row].z, get_owner_type() == OWNER_PLAYER);
   if (auto* style = objects->shot_extras().styles.find(id_object_)) {
-    for (auto& c: out.circles) { c.r *= (style->scale_x + style->scale_y) * .5; }
+    auto const sx = style->scale_x, sy = style->scale_y;
+    if (sx < .01 || sy < .01) return out.clear();
+    if (sx == 1 && sy == 1) return;
+    for (auto& c: out.circles) {
+      c.x = get_position_x() + (c.x - get_position_x()) * sx;
+      c.y = get_position_y() + (c.y - get_position_y()) * sy;
+      c.r *= (sx + sy) * .5;
+    }
+    for (auto& line: out.lines) {
+      auto scaled = collision::Segment{{line.x, line.y},
+        {line.x + (line.u - line.x) * sy, line.y + (line.v - line.y) * sy}, line.width * sx};
+      std::destroy_at(&line);
+      std::construct_at(&line, scaled);
+    }
   }
 }
 
@@ -570,7 +599,8 @@ void ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
   if (!data.flags[row].visible) return;
   auto* shot = stage_get_shot_data();
   auto* style = objects->shot_extras().styles.find(id_object_);
-  if (style && style->graphic >= 0 && data.delay[row] > 0) {
+  auto* body = shot;
+  if (style && style->graphic >= 0 && (data.delay[row] > 0 || form() == Beam::straight)) {
     auto* manager = stage_controller_->get_shot_manager();
     auto* list =
       get_owner_type() == OWNER_PLAYER ? manager->get_player_shot_data_list() : manager->get_enemy_shot_data_list();
@@ -603,10 +633,27 @@ void ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
     draw.position.x = std::trunc(draw.position.x);
     draw.position.y = std::trunc(draw.position.y);
   }
-  draw.render(shot->entry(), {float(texture->get_width()), float(texture->get_height())}, camera, [&](int mode) {
-    auto* renderer = shot->get_renderer_from_graphics_blend_type(mode);
-    return renderer ? &renderer->batch : nullptr;
-  });
+  auto submit = [&](auto* image) {
+    auto const& tex = image->get_texture();
+    if (!tex) return;
+    draw.render(image->entry(), {float(tex->get_width()), float(tex->get_height())}, camera, [&](int mode) {
+      auto* renderer = image->get_renderer_from_graphics_blend_type(mode);
+      return renderer ? &renderer->batch : nullptr;
+    });
+  };
+  if (body && form() == Beam::loose && draw.delay > 0 && style && style->move.value_or(false)) {
+    auto saved = std::exchange(draw.delay, 0);
+    submit(body);
+    draw.delay = saved;
+  }
+  if (body && form() == Beam::straight && style && style->graphic >= 0) {
+    draw.body_only = true;
+    submit(body);
+    draw.body_only = false;
+    draw.source_only = true;
+    submit(shot);
+    shot = body;
+  } else submit(shot);
   if (style && style->end && form() == Beam::straight) {
     auto* manager = stage_controller_->get_shot_manager();
     auto* list =
@@ -662,8 +709,16 @@ void ShotView::convert_beam() {
   auto  emit   = [&](double x, double y) {
     if (script == nullptr) return;
     auto const pos = std::to_array<double>({x, y});
-    auto const args = std::to_array<value>({script->create_real_value(id_object_), script->create_real_array_value(pos)});
-    script->request_event(stage_event(StgStageScript::EV_DELETE_SHOT_TO_ITEM), args);
+    int const event = stage_event(StgStageScript::EV_DELETE_SHOT_TO_ITEM);
+    if (context().client.dialect && context().client.dialect->semantics.typed_int64) {
+      script->request_event_lazy(event, [&] {
+        return std::array{value::integer(id_object_), script->create_real_array_value(pos), value::integer(get_shot_data_id())};
+      }, 3);
+    } else {
+      script->request_event_lazy(event, [&] {
+        return std::array{script->create_real_value(id_object_), script->create_real_array_value(pos)};
+      }, 2);
+    }
   };
   auto reward = [&](double x, double y) {
     if (items->is_default_bonus_item_enable()) items->grant_bonus({x, y});
@@ -744,11 +799,19 @@ void StgItemManager::notify_move(int id, bool enable, int reason) {
           }
       }
   }
-  auto args = std::to_array<value>(
-    {value::integer(id), value::integer(type), value::integer(reason), value(&real_descriptor, std::trunc(argument))}
-  );
-  if (enable) script_item->request_event(std::to_underlying(StgStageConstant::EV_COLLECT_ITEM), args);
-  else script_item->request_event(std::to_underlying(StgStageConstant::EV_CANCEL_ITEM), std::span{args}.first<3>());
+  if (enable) {
+    script_item->request_event_lazy(std::to_underlying(StgStageConstant::EV_COLLECT_ITEM), [&] {
+      // Upstream transports eventParam as uint64_t before creating the float.
+      auto const param = argument >= -0x1p63 && argument < 0x1p63
+        ? static_cast<std::uint64_t>(static_cast<std::int64_t>(argument)) : 0;
+      return std::array{value::integer(id), value::integer(type), value::integer(reason),
+                        value(&real_descriptor, double(param))};
+    }, 4);
+  } else {
+    script_item->request_event_lazy(std::to_underlying(StgStageConstant::EV_CANCEL_ITEM), [&] {
+      return std::array{value::integer(id), value::integer(type), value::integer(reason)};
+    }, 3);
+  }
 }
 
 void StgItemManager::grant_bonus(Position point) {
@@ -1004,6 +1067,13 @@ void StgItemManager::apply_clip(int id) {
   if (!m) return;
   auto entry = collection_.options.find(id);
   if (entry != collection_.options.end() && !entry->second.auto_delete) return;
+  if (context().client.dialect && context().client.dialect->semantics.typed_int64) {
+    auto frame = stage_controller_->get_stage_information()->get_stg_frame_rect();
+    double x = m->get_position_x(), y = m->get_position_y();
+    if (x < -(clip ? (*clip)[0] : 64) || x > frame.right - frame.left + (clip ? (*clip)[2] : 64)
+        || y > frame.bottom - frame.top + (clip ? (*clip)[3] : 64)) object_table().delete_object(id);
+    return;
+  }
   if (clip) {
     auto [l, t, r, b] = *clip;
     auto x = m->get_position_x(), y = m->get_position_y();
@@ -1024,11 +1094,6 @@ void StgItemManager::advance_single_item(int id) {
   auto& objects = object_table();
   auto* m       = objects.movement_at(id);
   if (!m || !stage_controller_) return;
-  if (!default_motion(id)) {
-    m->stage_move();
-    apply_clip(id);
-    return;
-  }
   engine::stg::tick_item(objects.items_, objects.row_index(id), *m, [&] {
     auto p = stage_controller_->get_player_object();
     if (!p) return engine::stg::Position{};
@@ -1036,7 +1101,7 @@ void StgItemManager::advance_single_item(int id) {
   }, [&] { m->stage_move(); }, [&] {
     auto player = stage_controller_->get_player_object();
     return player && player->get_state() == StgPlayerObject::STATE_NORMAL;
-  }, [&] { collect_pickup(id); }, [&] { objects.delete_object(id); }, [&] { apply_clip(id); });
+  }, [&] { collect_pickup(id); }, [&] { objects.delete_object(id); }, [&] { apply_clip(id); }, default_motion(id));
 }
 
 void StgItemManager::set_image_ref(ImageSelection selection) {
@@ -1066,28 +1131,18 @@ void StgItemManager::collect_pickup(int id) {
     m->set_position_y(y);
     items.score[objects.row_index(popup)] = value;
   }, [&](auto value) { stage_controller_->get_stage_information()->add_score(value); }, [&](int type, bool user) {
-    auto const args = std::to_array<value>({value(&real_descriptor, double(type)), value(&real_descriptor, double(id))});
-    if (!user) stage_notify_event_to_player_script(args);
-    stage_notify_event_to_item_script(args);
+    bool const typed = context().client.dialect && context().client.dialect->semantics.typed_int64;
+    auto args = [&] {
+      if (typed) return std::array{value::integer(type), value::integer(id)};
+      return std::array{value(&real_descriptor, double(type)), value(&real_descriptor, double(id))};
+    };
+    if (typed || !user)
+      if (auto player = stage_controller_->get_player_object())
+        if (auto* script = player->get_player_script())
+          script->request_event_lazy(StgStageItemScript::EV_GET_ITEM, args, 2);
+    if (auto* manager = stage_controller_->get_script_manager_p())
+      if (auto script = manager->get_item_script()) script->request_event_lazy(StgStageItemScript::EV_GET_ITEM, args, 2);
   }, [&] { objects.delete_object(id); }});
-}
-
-void StgItemManager::stage_notify_event_to_player_script(std::span<value const> args) {
-  std::shared_ptr<StgPlayerObject> player = stage_controller_->get_player_object();
-  if (!player) return;
-  auto* script_player = player->get_player_script();
-  if (!script_player) return;
-  script_player->request_event(StgStageItemScript::EV_GET_ITEM, args);
-}
-
-void StgItemManager::stage_notify_event_to_item_script(std::span<value const> args) {
-  StgStageScriptManager* stage_script_manager = stage_controller_->get_script_manager_p();
-  if (!stage_script_manager) return;
-  std::int64_t id_item_script = stage_script_manager->get_item_script_id();
-  if (id_item_script != StgControlScriptManager::ID_INVALID) {
-    std::shared_ptr<ManagedScript> script_item = stage_script_manager->get_script(id_item_script);
-    if (script_item != nullptr) { script_item->request_event(StgStageItemScript::EV_GET_ITEM, args); }
-  }
 }
 
 void StgItemManager::draw_item(int id, engine::math::Mat4 mat, bool subpixel, bool snap) {

@@ -46,6 +46,8 @@ struct ShotStyle {
     double evaluate(int remaining, int mode) const {
       double t = rate ? remaining / rate : 0;
       if (mode != 1) return std::min(start + t, end);
+      if (lerp == 1) t = t * t * (3 - 2 * t);
+      if (lerp == 2) t = t * t * t * (10 + t * (6 * t - 15));
       if (lerp == 3) t = 1 - (1 - t) * (1 - t);
       if (lerp == 4) t *= t;
       return std::lerp(start, end, t);
@@ -71,7 +73,8 @@ struct ShotStyle {
   double                                 source_x{1}, source_y{1};
   unsigned                               tint{};
   int  mode{}, blend{}, graphic{-1}, expiry_type{-1}, end_graphic{-1}, limit{}, hit_interval{};
-  bool move{}, color_mix{}, scale_mix{}, end{}, cap{};
+  std::optional<bool> move{};
+  bool custom_size{}, custom_spin{}, color_mix{}, scale_mix{}, end{}, cap{};
 };
 
 struct ShotDraw {
@@ -87,6 +90,7 @@ struct ShotDraw {
   world::CurveHistory const* curve;
   ShotStyle const*           style{};
   bool                       subpixel{};
+  bool                       body_only{}, source_only{};
   void                       render_end(
     ShotDataEntry const&,
     TextureSize,
@@ -179,7 +183,7 @@ struct ShotCore {
     };
   }
 
-  void advance(MotionBody& body, world::CurveHistory* curve, ShotCallbacks cb) {
+  void advance(MotionBody& body, world::CurveHistory* curve, ShotCallbacks cb, std::optional<bool> delay_motion = {}) {
     auto form = data.form(row);
     if (form == Beam::curve && !curve) return;
     auto& beams = data.lasers;
@@ -188,13 +192,16 @@ struct ShotCore {
       beams.tail_x[i] = body.get_position_x();
       beams.tail_y[i] = body.get_position_y();
     }
-    if (!data.delay[row] || form == Beam::curve) cb.move();
-    if (form == Beam::curve) curve->push({body.get_position_x(), body.get_position_y()}, beams.length[i]);
+    bool const moving = !data.delay[row] || delay_motion.value_or(form == Beam::curve);
+    if (moving) cb.move();
+    if (form == Beam::curve) {
+      if (moving) curve->push({body.get_position_x(), body.get_position_y()}, beams.length[i]);
+    }
     else if (form == Beam::normal || form == Beam::straight) {
       auto* p = body.get_pattern();
       if (p && p->get_shot_data_id() != no_change && p->get_shot_data_id() != data.image[row])
         cb.image(p->get_shot_data_id());
-    } else if (data.delay[row] <= 0) {
+    } else if (moving) {
       auto& x  = beams.tail_x[i];
       auto& y  = beams.tail_y[i];
       auto  dx = x - body.get_position_x(), dy = y - body.get_position_y();
@@ -412,9 +419,10 @@ void tick_item(
   auto&&      normal,
   auto&&      collect,
   auto&&      erase,
-  auto&&      clip
+  auto&&      clip,
+  bool        default_movement = true
 ) {
-  if (mover.get_pattern()->type_code() != MovePattern::TYPE_OTHER && items.flags[row].attract) {
+  if (default_movement && mover.get_pattern()->type_code() != MovePattern::TYPE_OTHER && items.flags[row].attract) {
     auto target = player();
     auto angle  = math::atan2(target.y - mover.get_position_y(), target.x - mover.get_position_x());
     mover.set_speed_value(8);

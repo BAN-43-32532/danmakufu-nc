@@ -116,19 +116,20 @@ void ShotDraw::render(
     else if (delayed && delay_blend) mode = alpha_mode = delay_blend;
     else if (!mode) mode = alpha_mode = delayed ? def.delay_render_blend : def.render_blend;
   } else {
+    if (delayed && style && style->blend) mode = style->blend;
     if (!mode) mode = 3;
     // Loose and curved beams use the original outer renderer index for alpha.
     alpha_mode = form == Beam::straight ? mode : 2;
   }
   auto* dest = batch(mode);
   if (!dest) return;
-  auto   src       = delayed ? def.delay_rect : def.rect_at(age);
+  auto   src       = delayed && (!style || style->graphic < 0) ? def.delay_rect : def.rect_at(age);
   auto   rect      = centered(src);
   double alpha     = fade >= 0 ? double(fade) / fade_frames : def.alpha / 255.;
   Color  tint      = delayed ? def.delay_color : modulate(color, alpha, alpha_blend(alpha_mode));
   auto   expansion = std::min(regular ? 2. : 3.5, .5 + double(delay) / 30.f * 2);
   if (style && delayed) {
-    expansion = style->size.evaluate(delay, style->mode);
+    if (regular || style->custom_size || style->mode) expansion = style->size.evaluate(delay, style->mode);
     if (style->tint) tint = style->tint;
     if (style->color_mix) {
       Color result{};
@@ -141,7 +142,7 @@ void ShotDraw::render(
   if (form == Beam::curve) {
     if (delayed) {
       auto v            = subpixel ? corners(src, size, centered_f(src), tint) : corners(src, size, rect, tint);
-      auto const [s, c] = simd::sincos(direction + radians(270.f));
+      auto const [s, c] = simd::sincos(style && style->custom_spin ? radians(float(style->velocity * age)) : direction + radians(270.f));
       for (auto& p: v) {
         double x = p.position.x * expansion, y = p.position.y * expansion;
         p.position = math::mul(
@@ -192,7 +193,6 @@ void ShotDraw::render(
       double c = radius > 0 ? dx / radius : 1., s = radius > 0 ? dy / radius : 0.;
       auto   increment = caps.empty() ? rate : caps[i];
       double top = src.top + offset, bottom = top + increment;
-      if (top == bottom) ++bottom;
       offset += increment;
       if (i > count / 2) opacity -= decay;
       else if (i < count / 2) {
@@ -238,10 +238,10 @@ void ShotDraw::render(
       factors.x *= scale.x;
       factors.y *= scale.y;
     }
-    roll += style->velocity * age;
+    if (style->custom_spin) roll = style->velocity * age;
   }
   if (!regular) {
-    roll = direction + 90;
+    if (!delayed || !style || !style->custom_spin) roll = direction + 90;
     if (!delayed) {
       auto w = beams.width[slot];
       if (form == Beam::straight) {
@@ -262,7 +262,7 @@ void ShotDraw::render(
     auto translation  = math::translation(float(position.x), float(position.y), z);
     return math::mul(math::mul(math::mul(scale_matrix, rot), translation), camera);
   };
-  if (subpixel) {
+  if (!source_only && subpixel) {
     auto const  half_width = regular ? 0.f : static_cast<float>(beams.width[slot] * .5);
     RectF       float_rect = regular || delayed ? centered_f(src)
       : form == Beam::straight ? RectF{-half_width, static_cast<float>(beams.length[slot]), half_width, 0}
@@ -270,14 +270,16 @@ void ShotDraw::render(
                                        static_cast<float>(std::hypot(beams.tail_x[slot] - position.x,
                                                                      beams.tail_y[slot] - position.y))};
     dest->quad(src, float_rect, size, tint, matrix(factors), true);
-  } else dest->quad(src, rect, size, tint, matrix(factors));
-  if (form == Beam::straight && beams.source[slot] && fade < 0) {
+  } else if (!source_only) dest->quad(src, rect, size, tint, matrix(factors));
+  if (!body_only && form == Beam::straight && beams.source[slot] && fade < 0) {
+    auto const source_rect = source_only ? def.rect_at(age) : def.delay_rect;
+    if (style && style->custom_spin) roll = style->velocity * age;
     float factor = style ? float(style->source_x) : 1.f;
-    if (auto* source = batch(source_blend ? source_blend : mode)) {
+    if (auto* source = batch(style && style->blend ? style->blend : (source_blend ? source_blend : mode))) {
       if (subpixel) {
         float const half_source = static_cast<float>(beams.width[slot]) * (2.f / 3.f);
         source->quad(
-          def.delay_rect,
+          source_rect,
           RectF{-half_source, -half_source, half_source, half_source},
           size,
           def.delay_color,
@@ -287,7 +289,7 @@ void ShotDraw::render(
       } else {
         auto width = beams.width[slot] * 2 / 3;
         source->quad(
-          def.delay_rect, {-width, -width, width, width}, size, def.delay_color, matrix({factor, factor, 1})
+          source_rect, {-width, -width, width, width}, size, def.delay_color, matrix({factor, factor, 1})
         );
       }
     }
@@ -307,6 +309,14 @@ void ShotDraw::render_end(
   auto length = beams.length[slot];
   auto translation =
     math::translation(float(position.x + length * std::cos(a)), float(position.y + length * std::sin(a)), z);
+  auto const src = def.rect_at(age);
+  auto tint = style->tint ? style->tint : def.delay_color;
+  if (style->color_mix) {
+    Color mixed{};
+    for (unsigned shift = 0; shift < 32; shift += 8)
+      mixed |= (((tint >> shift) & 255u) * ((color >> shift) & 255u) / 255u) << shift;
+    tint = mixed;
+  }
   float factor = float(style->source_y);
   auto  m      = math::mul(
     math::mul(math::mul(math::scale(factor, factor, 1), sprite_rotation({}, beams.direction[slot] + 270)), translation),
@@ -314,10 +324,10 @@ void ShotDraw::render_end(
   );
   if (subpixel) {
     float w = float(beams.width[slot]) * (2.f / 3.f);
-    dest->quad(def.delay_rect, RectF{-w, -w, w, w}, size, def.delay_color, m, true);
+    dest->quad(src, RectF{-w, -w, w, w}, size, tint, m, true);
   } else {
     int w = beams.width[slot] * 2 / 3;
-    dest->quad(def.delay_rect, {-w, -w, w, w}, size, def.delay_color, m);
+    dest->quad(src, {-w, -w, w, w}, size, tint, m);
   }
 }
 

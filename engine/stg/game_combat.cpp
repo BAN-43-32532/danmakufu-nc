@@ -81,6 +81,12 @@ void deliver(Target const& target_a, Target const& target_b) {
   auto  a = tap ? identity(target_a) : 0, b = tap ? identity(target_b) : 0;
   auto* world = target_a->world;
   auto  id    = target_a->normal;
+  if (!world && target_a->get_target_type() == StgIntersectionTarget::TYPE_PLAYER_SHOT
+      && target_b->get_target_type() == StgIntersectionTarget::TYPE_ENEMY) {
+    auto object = target_a->get_object();
+    auto* contact = object ? object->as_shot_contact() : nullptr;
+    if (contact && !contact->accept_hit(identity(target_b))) return;
+  }
   if (
     world
     && target_a->get_target_type() == StgIntersectionTarget::TYPE_PLAYER_SHOT
@@ -92,10 +98,6 @@ void deliver(Target const& target_a, Target const& target_b) {
       auto key = identity(target_b);
       if (!style->cooldown.try_emplace(key, style->hit_interval).second) return;
     }
-    if (auto enemy = target_b->get_object())
-      if (auto* obj = enemy->as_enemy(); obj && obj->fetch_position)
-        if (auto* movement = world->movement_at(id))
-          obj->last_intersection = Position{movement->get_position_x(), movement->get_position_y()};
   }
   if (
     world
@@ -632,8 +634,10 @@ void StgPlayerObject::kill() {
   core_.state     = PlayerState::hit;
   core_.countdown = info_player_->get_rebirth_frame();
   if (script_) {
-    auto args = std::array{value::integer(DxScript::ID_INVALID)};
-    script_->request_event(StgStagePlayerScript::EV_HIT, args);
+    script_->request_event_lazy(StgStagePlayerScript::EV_HIT, [&] {
+      bool const typed = context().client.dialect && context().client.dialect->semantics.typed_int64;
+      return std::array{typed ? value::integer(DxScript::ID_INVALID) : script_->create_real_value(DxScript::ID_INVALID)};
+    }, 1);
   }
 }
 
@@ -642,14 +646,20 @@ void StgPlayerObject::simulate() {
   auto* scripts = stage_controller_->get_script_manager_p();
   clear_intersected();
   core_.tick(*info_player_, {[&](int id) {
-    auto const args = std::to_array<value>({script_->create_real_value(id)});
-    script_->request_event(StgStagePlayerScript::EV_HIT, args);
+    script_->request_event_lazy(StgStagePlayerScript::EV_HIT, [&] {
+      bool const typed = input->client.dialect && input->client.dialect->semantics.typed_int64;
+      return std::array{typed ? value::integer(id) : script_->create_real_value(id)};
+    }, 1);
   }, [&] {
     if (list_grazed_shot_.empty()) return;
-    auto payload = ShotContact::graze_payload(*script_, list_grazed_shot_);
-    script_->request_event(StgStagePlayerScript::EV_GRAZE, payload);
+    std::optional<std::array<value, 3>> payload;
+    auto build = [&]() -> std::span<value const> {
+      if (!payload) payload = ShotContact::graze_payload(*script_, list_grazed_shot_);
+      return *payload;
+    };
+    script_->request_event_lazy(StgStagePlayerScript::EV_GRAZE, build, 3);
     auto item = stage_controller_->get_script_manager_r()->get_item_script();
-    if (item != nullptr) item->request_event(StgStagePlayerScript::EV_GRAZE, payload);
+    if (item) item->request_event_lazy(StgStagePlayerScript::EV_GRAZE, build, 3);
   }, [&] { return input->get_virtual_key_state(EDirectInput::KEY_BOMB) == KEY_PUSH; }, [&] { call_spell(); }, [&] {
     stage_add_intersection();
   }, [&] {

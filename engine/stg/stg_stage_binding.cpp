@@ -1091,6 +1091,12 @@ auto StgStageScript::Func_CreateLooseLaserA1(CreateLooseLaserA1Args params) -> d
     obj.motion()->set_speed_value(speed);
     obj.motion()->set_direction_angle(angle);
     obj.data.lasers.set_length(obj.slot(), length);
+  auto* style = stage_objects().shot_extras().styles.find(id);
+  if (style) style->length = length;
+  if (obj.form() == ShotView::Beam::curve) {
+    obj.history().trim(length);
+    if (style && style->track_nodes) style->nodes.resize(obj.history().size());
+  }
     obj.data.lasers.set_width(obj.slot(), width);
     obj->set_shot_data_id(id_shot);
     obj->set_delay(delay);
@@ -1289,6 +1295,23 @@ auto StgStageScript::Func_GetShotDataInfoA1(GetShotDataInfoA1Args params) -> Scr
       vm.get_engine()->get_string_type(),
       image && image->data ? std::string_view{image->data->name} : std::string_view{}
     );
+  }
+  if (shot_data == nullptr && vm.get_engine()->dialect_profile().semantics.typed_int64) {
+    auto zeros = [&](int n, int element) {
+      std::vector<ScriptValue> elements(n, ScriptValue::integer(element));
+      return create_value_array_value(elements);
+    };
+    switch (type) {
+    case INFO_RECT: return zeros(4, 0);
+    case INFO_DELAY_COLOR: return zeros(3, 255);
+    case INFO_BLEND: return ScriptValue::integer(0);
+    case INFO_COLLISION: return create_real_value(0.);
+    case INFO_COLLISION_LIST: {
+      std::vector<ScriptValue> circles{zeros(3, 0)};
+      return create_value_array_value(circles);
+    }
+    default: return create_boolean_value(false);
+    }
   }
   if (shot_data == nullptr) {
     report_script_error(script::to_script_text(ErrorUtility::error_message_text(ErrorUtility::ERROR_OUTOFRANGE_INDEX)));
@@ -2481,9 +2504,9 @@ auto StgStageScript::Func_ObjItem_GetInfo(ObjItem_GetInfoArgs params) -> ScriptV
   if (
     selector == std::to_underlying(StgStageConstant::INFO_ITEM_TYPE)
     && vm.get_engine()->dialect_profile().semantics.typed_int64
-    && manager.is_item_slot(id)
   )
-    return ScriptValue::integer(manager.items_.type[manager.row_index(id)]);
+    return ScriptValue::integer(manager.is_item_slot(id) ? manager.items_.type[manager.row_index(id)]
+                                                         : std::numeric_limits<int>::min());
   if (selector != INFO_ITEM_SCORE) return {};
   return ScriptValue(
     vm.get_engine()->get_real_type(),
@@ -3018,6 +3041,7 @@ auto StgStageScript::ObjShot_SetDelayAlphaParameter(int id, double x, double y, 
 auto StgStageScript::ObjShot_SetDelayAngularVelocity(int id, double velocity) -> void {
   shot_call(id, [&](auto&) {
     auto& s    = stage_objects().shot_extras().styles.get(id);
+    s.custom_spin = true;
     s.velocity = velocity;
   });
 }
@@ -3069,7 +3093,8 @@ auto StgStageScript::ObjShot_SetDelayMotionEnable(int id, bool enable) -> void {
 auto StgStageScript::ObjShot_SetDelayScaleParameter(int id, double x, double y, double z) -> void {
   shot_call(id, [&](auto&) {
     auto& s = stage_objects().shot_extras().styles.get(id);
-    s.size  = {x, y, z, s.size.lerp};
+    s.custom_size = true;
+    s.size = {.start = x, .end = y, .rate = z, .lerp = s.size.lerp};
   });
 }
 
@@ -3137,7 +3162,11 @@ auto StgStageScript::pattern_shot(int id) -> ShotPattern* {
 auto StgStageScript::ObjPatternShot_Create() -> int {
   if (!obj_manager_) return ID_INVALID;
   int id = Obj_Create();
-  if (id >= 0) stage_objects().patterns[id] = {object_table().get_object(id), std::make_unique<ShotPattern>()};
+  if (id >= 0) {
+    auto object = object_table().get_object(id);
+    object->type_object_ = std::to_underlying(StgStageConstant::OBJ_SHOT_PATTERN);
+    stage_objects().patterns[id] = {object, std::make_unique<ShotPattern>()};
+  }
   return id;
 }
 
@@ -3152,7 +3181,7 @@ auto StgStageScript::ObjPatternShot_FireReturn(int id) -> std::vector<ScriptValu
   double           x = Func_ObjMove_GetX(pattern.parent), y = Func_ObjMove_GetY(pattern.parent);
   constexpr double rad  = std::numbers::pi / 180;
   double           base = pattern.angle;
-  if ((kind < 10 && kind % 2) || kind == 14 || kind == 16)
+  if (stage_controller_->borrow_player() && ((kind < 10 && kind % 2) || kind == 14 || kind == 16))
     base += std::atan2(Func_GetPlayerY() - y, Func_GetPlayerX() - x) / rad;
   int  ways = pattern.way, stacks = pattern.stack;
   bool stack_first = kind == 4 || kind == 5 || kind >= 15;
@@ -3212,7 +3241,7 @@ auto StgStageScript::ObjPatternShot_FireReturn(int id) -> std::vector<ScriptValu
       case 136:
       case OBJ_STRAIGHT_LASER:
         shot = number<int>(
-          Func_CreateStraightLaserA1({px, py, angle, 64, 16, std::numeric_limits<int>::max(), pattern.image, 0})
+          Func_CreateStraightLaserA1({px, py, 0, 64, 16, -1, pattern.image, 0})
         );
         if (shot >= 0) {
           Func_ObjMove_SetSpeed({shot, speed});
@@ -3369,7 +3398,8 @@ auto StgStageScript::ObjCrLaser_GetNodePointerList(int id) -> std::vector<Script
 }
 
 auto StgStageScript::ObjCrLaser_GetNodePosition(int id, std::int64_t handle) -> std::vector<double> {
-  std::vector<double> out(2);
+  auto invalid = object_table().device ? object_table().device->invalid_position : std::array<double, 2>{};
+  std::vector<double> out{invalid[0], invalid[1]};
   shot_call(id, [&](auto& beam) {
     if (beam.form() != ShotViewType::Beam::curve) return;
     auto* style = stage_objects().shot_extras().styles.find(id);

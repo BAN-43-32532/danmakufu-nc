@@ -59,6 +59,34 @@ void movement() {
   auto old = body.address();
   body.detach();
   check(!body.is_bound_to_slot() && world.movers[10] == nullptr && body.speed_value() == 5);
+  {
+    MotionBody rotating;
+    MovePattern orbit(&rotating, MoveKind::xy);
+    orbit.set_speed_x(2);
+    orbit.set_rotation(0, 90);
+    rotating.set_pattern(orbit);
+    rotating.step({});
+    check(near(rotating.get_position_x(), 0) && near(rotating.get_position_y(), 2));
+    check(near(rotating.get_direction_angle(), 90));
+    rotating.cancel_movement();
+    check(rotating.get_pattern()->type_code() == MovePattern::TYPE_NONE && rotating.speed_value() == 0);
+    MovePattern ramp(&rotating, MoveKind::line);
+    ramp.set_at_frame({8, 2}, 2, 3);
+    rotating.set_pattern(ramp);
+    check(rotating.speed_value() == 0);
+    rotating.step({});
+    check(near(rotating.get_position_x(), 2) && near(rotating.speed_value(), 4));
+    rotating.step({});
+    check(near(rotating.speed_value(), 8));
+    rotating.step({});
+    check(rotating.speed_value() == 0);
+  }
+  {
+    ShotStyle::Ramp ramp{.start = 0, .end = 1, .rate = 4, .lerp = 1};
+    check(near(ramp.evaluate(1, 1), .15625));
+    ramp.lerp = 2;
+    check(near(ramp.evaluate(1, 1), .103515625));
+  }
   MotionBody replacement;
   replacement.set_speed_value(4);
   replacement.set_direction_angle(30);

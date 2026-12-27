@@ -2414,6 +2414,58 @@ void routed_events() {
       check(caller->paused() && !manager.is_error());
       caller->pause_script(false);
       check(caller->request_event(41).as_int() == 10);
+
+      game::StgStageController stage{nullptr};
+      auto info = std::make_shared<game::StgStageInformation>();
+      info->set_stg_frame_rect({32, 16, 416, 464});
+      stage.initialize_combat(info);
+      auto world = stage.get_main_object_manager();
+      world->set_max_object(16);
+      auto* items = stage.get_item_manager();
+      items->clip = std::array{8., 8., 8., 8.};
+      auto item = items->spawn_item(game::StgItemManager::ITEM_POINT);
+      auto* movement = world->movement_at(item);
+      check(movement != nullptr);
+      game::StgStageScript host{&stage};
+      host.set_object_manager(world);
+      host.Func_ObjMove_AddPatternA2({item, 0, -2., 90., .05, 1., 0.});
+      for (int i{}; i < 70; ++i) movement->stage_move();
+      check(movement->speed_value() == 1. && movement->get_direction_angle() == 90.);
+      movement->set_position_x(100);
+      movement->set_position_y(-1000);
+      items->apply_clip(item);
+      check(world->is_existing_object(item));
+      movement->set_position_x(393);
+      items->apply_clip(item);
+      check(!world->is_existing_object(item));
+
+      std::ofstream{path} << R"(
+        let last = 0;
+        @Event {
+          if (GetEventType() == 999) { SetScriptResult(last); }
+          else {
+            assert(GetEventArgumentCount() == 3 && GetEventArgument(2) == 73, "delete arguments");
+            assert(length(GetEventArgument(1)) == 2, "delete coordinates");
+            last = GetEventType();
+          }
+        }
+      )";
+      auto* scripts = stage.get_script_manager_p();
+      auto receiver = std::make_shared<game::ManagedScript>(device.client);
+      receiver->set_script_manager(scripts);
+      auto receiver_id = scripts->load_script_file(path.wstring(), receiver);
+      check(receiver_id >= 0);
+      scripts->set_item_script_id(receiver_id);
+      scripts->start_loaded_script(receiver_id);
+      game::ShotView shot{*world, world->insert_shot(0, true, .5)};
+      shot.set_owner_type(game::ShotView::OWNER_ENEMY);
+      shot.set_shot_data_id(73);
+      for (int bit = 1; bit <= 3; ++bit) {
+        auto code = game::stage_event(17 + bit);
+        stage.get_shot_manager()->set_delete_event_enable_by_type(code, true);
+        shot.stage_send_delete_event(bit);
+        check(receiver->request_event(999).as_int() == code);
+      }
     }
   }
   check(fs::remove(path));
