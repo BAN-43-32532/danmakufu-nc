@@ -216,7 +216,10 @@ enum class sampler_mode : std::uint8_t {
   point_wrap,
   linear_wrap,
   sharp_wrap,
-  bicubic_wrap
+  bicubic_wrap,
+  // Explicit min, mag and mip modes use two bits each, evaluated per fragment.
+  object_first = 64,
+  object_last = 127
 };
 enum class sprite_mode : std::uint8_t { solid, texture, glyph, gradient_glyph, transformed_quad };
 enum class cull_mode : std::uint8_t { none, front, back };
@@ -1419,7 +1422,8 @@ auto validate_frame(auto& backend, RenderFrame const& frame, std::size_t* index_
         ++draws > submission_capacity
         || static_cast<unsigned>(draw.blend) >= blend_count
         || draw.cull > cull_mode::back
-        || draw.sampler > sampler_mode::bicubic_wrap
+        || (draw.sampler > sampler_mode::bicubic_wrap && draw.sampler < sampler_mode::object_first)
+        || draw.sampler > sampler_mode::object_last
         || ((draw.depth_test || draw.depth_write) && !surface->depth)
         || (draw.fog_enable && pass.fog.enabled && (!std::isfinite(pass.fog.start) || !std::isfinite(pass.fog.end) || !(pass.fog.end > pass.fog.start)))
       )
@@ -1441,7 +1445,8 @@ auto validate_frame(auto& backend, RenderFrame const& frame, std::size_t* index_
         return std::unexpected(error::invalid_argument);
       if (
         draw.primitive > topology::points
-        || draw.sampler > sampler_mode::bicubic_wrap
+        || (draw.sampler > sampler_mode::bicubic_wrap && draw.sampler < sampler_mode::object_first)
+        || draw.sampler > sampler_mode::object_last
         || ((draw.depth_test || draw.depth_write) && !surface->depth)
       )
         return std::unexpected(error::invalid_argument);
@@ -1497,7 +1502,8 @@ auto validate_frame(auto& backend, RenderFrame const& frame, std::size_t* index_
         || draw.comparison > alpha_compare::always
         || !std::isfinite(draw.alpha_threshold)
         || !append(draw.instances)
-        || draw.sampler > sampler_mode::bicubic_wrap
+        || (draw.sampler > sampler_mode::bicubic_wrap && draw.sampler < sampler_mode::object_first)
+        || draw.sampler > sampler_mode::object_last
         || draw.scope > alpha_scope::premultiplied
       )
         return std::unexpected(error::invalid_argument);

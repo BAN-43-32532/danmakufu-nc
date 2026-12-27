@@ -584,8 +584,8 @@ void standard_library() {
            {         "FILTER_ANISOTROPIC",    3, false},
            {                    "IFF_PNG",    3, false},
            {           "INFO_SAMPLE_RATE",    2, false},
-           {       "OBJ_PARTICLE_LIST_2D",    9, false},
-           {       "OBJ_PARTICLE_LIST_3D",   10, false},
+           {       "OBJ_PARTICLE_LIST_2D",    13, false},
+           {       "OBJ_PARTICLE_LIST_3D",   14, false},
            {                 "DELAY_LERP",    1, false},
            {             "EV_CANCEL_ITEM", 1102, false},
            {            "EV_COLLECT_ITEM", 1101, false},
@@ -676,6 +676,12 @@ void standard_library() {
       check(stage.ObjCrLaser_GetNodePointerList(child).empty());
       auto particle = stage.ObjParticleList_Create(engine::dx::DxScript::OBJ_PARTICLE_LIST_2D);
       check(particle >= 0 && stage.Obj_IsExists(particle));
+      check(stage.ObjParticleList_Create(engine::dx::DxScript::OBJ_TEXT) == -1);
+      check(!stage.IsIntersected_Point_Ellipse(0, 0, 0, 0, -2, 4));
+      stage.ObjParticleList_SetScaleZ(particle, 7);
+      check(stage.get_object_pointer(particle)->prim_part()->particles->next.pose.scale_.z == 7);
+      stage.SetInvalidPositionReturn(-42, -84);
+      check(stage.ObjCrLaser_GetNodePosition(curve, -1) == std::vector<double>{-42, -84});
       stage.ObjParticleList_SetScale(particle, 2.);
       stage.ObjParticleList_SetPosition(particle, 1., 2., 3.);
       stage.ObjParticleList_SetColor(particle, 0x123456);
@@ -701,6 +707,8 @@ void standard_library() {
         assert(Obj_IsExists(o), "create");
         Obj_SetValueI(o,0x1000000000000001,22);
         assert(Obj_GetValueI(o,0x1000000000000001)==22 && Obj_GetValueDI(o,1,-3)==-3,"keys");
+        Obj_DeleteValueI(o,0x1000000000000001);
+        assert(!Obj_IsValueExistsI(o,0x1000000000000001),"delete integer key");
         Obj_Delete(o);
         assert(!Obj_IsExists(o),"delete");
       )";
@@ -963,7 +971,7 @@ void reflected_bindings() {
   }
   check(common.size() == 48 && math == 11);
   auto dx = engine::dx::dx_functions();
-  check(dx.size() == 294);
+  check(dx.size() == 298);
   check(std::ranges::count(dx, std::to_underlying(Dialect::core), &NativeFunction::dialects) == 222);
   unsigned numeric = 0, direct = 0;
   for (auto const& fn: dx) {

@@ -3,6 +3,12 @@ import std;
 import dnc.vendor.sdl;
 
 namespace engine::runtime {
+auto GraphicsHost::current_monitor() const -> session::Extent {
+  if (device.window)
+    if (auto* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(device.window))) return {mode->w, mode->h};
+  return monitor;
+}
+
 auto GraphicsHost::open(SDL_Window* window, session::Extent logical, session::Extent client) -> bool {
   if (logical.width <= 0 || logical.height <= 0 || client.width < 0 || client.height < 0) return false;
   monitor = logical;

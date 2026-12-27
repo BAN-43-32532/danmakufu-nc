@@ -77,7 +77,7 @@ struct VertexStream {
   Primitive              primitive;
   int                    count;
   void const*            vertices;
-  std::span<short const> indices;
+  std::span<std::uint16_t const> indices;
   int                    format;
   bool                   sprite, linear;
 };

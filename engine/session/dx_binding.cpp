@@ -253,7 +253,7 @@ bool DxScript::Func_LoadTextureInLoadThread(std::string path) {
 
 void DxScript::Func_RemoveTexture(std::string path) {
   if (path.empty()) return;
-  if (auto* catalog = ports_.services.textures; profile_.semantics.typed_int64 && catalog) {
+  if (auto* catalog = ports_.services.textures) {
     if (auto target = catalog->named(path); target && target->explicit_target) {
       catalog->release(path);
       return;
@@ -1000,12 +1000,13 @@ bool DxScript::Func_ObjShader_SetShaderF(int id, std::string path) {
   bool res = false;
   path     = PathProperty::get_unique(path);
   {
-    auto      cached = shader_cache_.find(path);
+    auto      cached = ports_.shaders->shaders.find(path);
     ShaderRef shader = dx_shader(ports_);
     if (shader == nullptr) return false;
-    if (cached != shader_cache_.end()) {
-      shader->effect = cached->second->effect;
-      res            = true;
+    if (cached != ports_.shaders->shaders.end()) {
+      if (!cached->second) return false;
+      *shader = *cached->second;
+      res = true;
     } else res = shader->create_from_file(path);
     object_table().set_object_shader(id, shader);
 
@@ -2162,7 +2163,11 @@ std::uint32_t DxScript::render_color(int id) {
 }
 
 void DxScript::set_filter(int id, unsigned slot, int filter) {
-  if (auto* p = object_table().render_at(id); p && filter >= 0 && filter <= 3) p->filters[slot] = filter;
+  if (!obj_manager_ || filter < 0 || filter > 3) return;
+  auto& objects = object_table();
+  if (objects.is_sprite_slot(id))
+    objects.sprite_filters.try_emplace(id, std::array{-1, -1, -1}).first->second[slot] = filter;
+  else if (auto* p = objects.render_at(id)) p->filters[slot] = filter;
 }
 
 ParticleList* DxScript::particle(int id) {
@@ -2184,12 +2189,12 @@ auto DxScript::Obj_IsExists(int id) -> bool { return !Func_Obj_IsDeleted(id); }
 
 auto DxScript::GetMonitorWidth() -> int {
   auto* host = ports_.services.graphics;
-  return host ? host->monitor.width : Func_GetScreenWidth();
+  return host ? host->current_monitor().width : Func_GetScreenWidth();
 }
 
 auto DxScript::GetMonitorHeight() -> int {
   auto* host = ports_.services.graphics;
-  return host ? host->monitor.height : Func_GetScreenHeight();
+  return host ? host->current_monitor().height : Func_GetScreenHeight();
 }
 
 auto DxScript::IsLoadThreadLoading() -> bool {
@@ -2249,7 +2254,7 @@ auto DxScript::ColorARGBToHex(int a, int r, int g, int b) -> std::int64_t {
 auto DxScript::CreateRenderTargetEx(std::string_view name, int width, int height) -> bool {
   auto*       catalog = ports_.services.textures;
   std::string key{name};
-  if (!catalog || width <= 0 || height <= 0 || map_texture_.contains(key) || catalog->named(key)) return false;
+  if (!catalog || width <= 0 || height <= 0 || width > 4096 || height > 4096 || map_texture_.contains(key) || catalog->named(key)) return false;
   auto ticket = catalog->target(key, {width, height}, true);
   if (!ticket.entry || !ticket.entry->loaded() || !ticket.entry->explicit_target) return false;
   // The upstream resource cache outlives its creating script. Retain the target until
@@ -2262,15 +2267,25 @@ auto DxScript::ClearRenderTargetA1(std::string_view name) -> bool {
   std::string key{name};
   auto        target = find_texture(key);
   if (!target && ports_.textures) target = ports_.textures->get_texture(key);
-  if (!target) return false;
-  Func_SetRenderTarget(key);
+  auto asset = target && target->data ? target->data->asset() : nullptr;
+  if (!asset || !asset->target || !ports_.graphics) return false;
+  if (!ports_.graphics->rendering()) asset->pending_clear = true;
+  else Func_SetRenderTarget(key);
   return true;
+}
+
+void DxScript::SetInvalidPositionReturn(double x, double y) {
+  if (ports_.graphics) ports_.graphics->invalid_position = {x, y};
+}
+
+void DxScript::RemoveShader(std::string_view path) {
+  if (ports_.shaders) ports_.shaders->shaders.erase(PathProperty::get_unique(std::string{path}));
 }
 
 auto DxScript::LoadShader(std::string_view path) -> bool {
   if (!ports_.shaders || path.empty()) return false;
   auto key = PathProperty::get_unique(std::string(path));
-  if (shader_cache_.contains(key)) return true;
+  if (ports_.shaders->shaders.contains(key)) return true;
   // FX files can be libraries of helper functions with no drawable technique.
   // Check such a source in a temporary pixel pass, never expose the pass to scripts.
   if (auto* files = client_ports().files) {
@@ -2278,21 +2293,25 @@ auto DxScript::LoadShader(std::string_view path) -> bool {
       std::string source(static_cast<std::size_t>(reader->size()), '\0');
       if (
         reader->read(std::as_writable_bytes(std::span{source})) == source.size()
-        && source.find("technique") == std::string::npos
-        && source.contains('{')
-        && source.contains('}')
+        && !source.empty()
       ) {
         source += R"fx(
           float4 dnc_validate_library() : COLOR0 {return float4(0,0,0,1);}
           technique validate {pass validation {PixelShader = compile ps_3_0 dnc_validate_library();}}
         )fx";
-        if (shader::compile(source)) return true;
+        if (auto* graphics = ports_.services.graphics) {
+          auto compiled = runtime::compile_shader(*graphics, files, {.key = key, .label = key, .text = &source});
+          if (compiled && compiled->techniques.size() == 1 && compiled->techniques.front().name == "validate") {
+            ports_.shaders->shaders.emplace(key, nullptr);
+            return true;
+          }
+        }
       }
     }
   }
   auto shader = dx_shader(ports_);
   if (!shader || !shader->create_from_file(key)) return false;
-  shader_cache_.emplace(key, std::move(shader));
+  ports_.shaders->shaders.emplace(key, std::move(shader));
   return true;
 }
 
@@ -2310,6 +2329,10 @@ auto DxScript::ObjRender_SetRenderTarget(int id, std::string_view name) -> void 
   std::string key{name};
   auto        image = name.empty() ? Image{} : find_texture(key);
   if (!image && !name.empty() && ports_.textures) image = ports_.textures->get_texture(key);
+  if (!name.empty()) {
+    auto asset = image && image->data ? image->data->asset() : nullptr;
+    if (!asset || !asset->target) return;
+  }
   obj->render_target = std::move(image);
 }
 
@@ -2333,12 +2356,12 @@ auto DxScript::ObjPrim_SetVertexColorHSV(int id, int index, double h, double s, 
 auto DxScript::ObjPrim_SetVertexIndex(int id, ScriptValue const& values) -> void {
   auto* obj  = get_object_pointer(id);
   auto* prim = obj ? obj->prim_part() : nullptr;
-  if (!prim) return;
-  std::vector<short> indices;
+  if (!prim || !values.owns_array()) return;
+  std::vector<std::uint16_t> indices;
   for (unsigned i{}; i < values.length_as_array(); ++i) {
     auto index = values.index_as_array(i).as_int();
-    if (index < 0 || index >= prim->get_vertex_count() || index > 65535) return;
-    indices.push_back(static_cast<short>(index));
+    if (!std::in_range<std::uint16_t>(index)) return;
+    indices.push_back(static_cast<std::uint16_t>(index));
   }
   prim->indices = std::move(indices);
 }
@@ -2411,7 +2434,7 @@ auto DxScript::ObjParticleList_Create(int type) -> int {
 }
 
 auto DxScript::ObjParticleList_AddInstance(int id) -> void {
-  if (auto* p = particle(id)) p->instances.push_back(p->next);
+  if (auto* p = particle(id); p && p->instances.size() < 32768) p->instances.push_back(p->next);
 }
 
 auto DxScript::ObjParticleList_SetPosition(int id, double x, double y, double z) -> void {
@@ -2450,10 +2473,11 @@ auto DxScript::IsIntersected_Point_Circle(double x, double y, double cx, double 
 }
 
 auto DxScript::IsIntersected_Point_Ellipse(double x, double y, double cx, double cy, double rx, double ry) -> bool {
-  return rx != 0 && ry != 0 && std::hypot((x - cx) / rx, (y - cy) / ry) <= 1;
+  return rx > 0 && ry > 0 && std::hypot((x - cx) / rx, (y - cy) / ry) <= 1;
 }
 
 auto DxScript::GetObjectDeltaAngle(int a, int b) -> double {
+  if (!obj_manager_ || !object_table().is_existing_object(a) || !object_table().is_existing_object(b)) return 0;
   return std::atan2(Func_ObjRender_GetY(b) - Func_ObjRender_GetY(a), Func_ObjRender_GetX(b) - Func_ObjRender_GetX(a))
        * 180.
        / std::numbers::pi;
@@ -2474,6 +2498,14 @@ auto DxScript::Obj_GetValueDI(int id, std::int64_t key, ScriptValue const& fallb
   return Obj_GetValueI(id, key, fallback);
 }
 
+void DxScript::Obj_DeleteValueI(int id, std::int64_t key) {
+  auto& table = object_table();
+  auto it = table.integer_properties.find(id);
+  if (it == table.integer_properties.end()) return;
+  it->second.erase(key);
+  if (it->second.empty()) table.integer_properties.erase(it);
+}
+
 auto DxScript::Obj_SetValueI(int id, std::int64_t key, ScriptValue const& data) -> void {
   auto& table = object_table();
   if (table.is_existing_object(id)) table.integer_properties[id][key] = data;
@@ -2486,9 +2518,27 @@ auto DxScript::Obj_IsValueExistsI(int id, std::int64_t key) -> bool {
 }
 
 auto DxScript::ObjShader_GetFloatArray(int id, std::string_view name) -> std::vector<double> {
-  if (auto shader = object_table().shader_slot_at(id))
+  if (auto shader = object_table().shader_slot_at(id)) {
     if (auto it = shader->float_arrays.find(name); it != shader->float_arrays.end())
       return {it->second.begin(), it->second.end()};
+    if (shader->effect) {
+      for (auto const& technique: shader->effect->program.techniques)
+        for (auto const& pass: technique.passes)
+          for (auto const& field: pass.constants) {
+            if (field.name != name || field.type != engine::shader::scalar_type::float_type) continue;
+            std::vector<double> result;
+            for (unsigned i = 0; i < std::max(1u, field.elements); ++i)
+              for (unsigned j = 0; j < field.columns; ++j) {
+                auto offset = std::size_t(field.offset) + i * 16 + j * sizeof(float);
+                if (offset + sizeof(float) > pass.defaults.size()) return {};
+                float component{};
+                std::memcpy(&component, pass.defaults.data() + offset, sizeof(float));
+                result.push_back(component);
+              }
+            return result;
+          }
+    }
+  }
   return {};
 }
 
@@ -2551,7 +2601,7 @@ DxScript::SaveRenderedTextureA3(std::string_view name, std::string_view path, in
     || t >= b
     || l < 0
     || t < 0
-    || (format != 0 && format != IFF_PNG)
+    || (format != IFF_BMP && format != IFF_PNG)
   )
     return false;
   std::string key{name};
@@ -2567,7 +2617,9 @@ DxScript::SaveRenderedTextureA3(std::string_view name, std::string_view path, in
   host->flush();
   image::Image pixels;
   if (!host->readback(asset->rt, pixels, graphics::Region{l, t, r, b})) return false;
-  return format == IFF_PNG ? save_png(dest, pixels) : host->save_bitmap(dest, pixels);
+  if (format == IFF_PNG) return save_png(dest, pixels);
+  auto encoded = image::encode_bmp(pixels);
+  return encoded && vfs::write_file_atomic(dest, *encoded, false);
 }
 
 auto DxScript::ObjParticleList_SetAngleX(int id, double value) -> void {
@@ -2584,6 +2636,10 @@ auto DxScript::ObjParticleList_SetAngleZ(int id, double value) -> void {
 
 auto DxScript::ObjParticleList_SetScaleX(int id, double value) -> void {
   if (auto* p = particle(id)) p->next.pose.scale_.x = static_cast<float>(value);
+}
+
+void DxScript::ObjParticleList_SetScaleZ(int id, double value) {
+  if (auto* p = particle(id)) p->next.pose.scale_.z = static_cast<float>(value);
 }
 
 auto DxScript::ObjParticleList_SetScaleY(int id, double value) -> void {

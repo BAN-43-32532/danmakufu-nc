@@ -168,6 +168,24 @@ float4 sample_atlas(float2 uv,float4 bounds,uint mode) {
    color=atlas.SampleLevel(point_wrap,(texel+0.5)/size,0);
  }
  else if(control.y==2)color=atlas.Sample(anisotropic_wrap,uv);
+ else if(control.y>=64){
+   uint w,h;
+   atlas.GetDimensions(w,h);
+   float2 p=uv*float2(w,h);
+   float2 dx=ddx(p),dy=ddy(p);
+   float lod=0.5*log2(max(1e-12,max(dot(dx,dx),dot(dy,dy))));
+   float bits=float(control.y-64);
+   float mip=floor(bits/16);
+   float spatial=floor(frac(bits*(lod>0?0.25:0.0625))*4);
+   float level=mip==0?0:(mip==1?floor(lod+0.5):lod);
+   if(spatial==3 && mip>=2)color=atlas.SampleGrad(anisotropic_wrap,uv,ddx(uv),ddy(uv));
+   else if(spatial>=2)color=atlas.SampleLevel(linear_wrap,uv,level);
+   else {
+     float lo=floor(max(level,0.0));
+     color=atlas.SampleLevel(point_wrap,uv,lo);
+     if(mip>=2)color=lerp(color,atlas.SampleLevel(point_wrap,uv,lo+1),frac(max(level,0.0)));
+   }
+ }
  else {
    uint w,h;
    atlas.GetDimensions(w,h);

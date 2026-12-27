@@ -1996,19 +1996,21 @@ void concrete_objects() {
       auto target = catalog.named("shared");
       check(target && target->get_width() == 512 && target->get_height() == 317);
       check(!api.CreateRenderTargetEx("shared", 1, 1));
-      check(api.CreateRenderTargetEx("large", 9999, 123));
-      check(catalog.named("large")->get_width() == 4096);
+      check(!api.CreateRenderTargetEx("large", 9999, 123) && !catalog.named("large"));
       api.Func_RemoveTexture("shared");
       check(!catalog.named("shared") && target->asset());
     }
     check(!catalog.find("shared"));
     auto&           objects = api.object_table();
     objects.set_max_object(8);
+    check(api.ObjParticleList_Create(model::DxScript::OBJ_TEXT) == model::DxScript::ID_INVALID);
+    check(api.ObjParticleList_Create(model::DxScript::OBJ_SOUND) == model::DxScript::ID_INVALID);
     auto id = api.ObjParticleList_Create(model::DxScript::OBJ_PARTICLE_LIST_2D);
     check(id >= 0);
+    api.ObjParticleList_SetScaleZ(id, 3);
     api.ObjParticleList_AddInstance(id);
     auto const& instances = api.get_object_pointer(id)->prim_part()->particles->instances;
-    check(instances.size() == 1);
+    check(instances.size() == 1 && instances.front().pose.scale_.z == 3.f);
     objects.work_object();
     check(instances.empty());
   }
@@ -2017,12 +2019,18 @@ void concrete_objects() {
   auto&           pool = client.object_table();
   pool.set_max_object(32);
   auto const entries = model::dx_functions();
-  check(entries.size() == 294);
+  check(entries.size() == 298);
   check(std::ranges::count_if(entries, [](auto const& entry) {
     return entry.dialects == std::to_underlying(engine::script::Dialect::core);
   }) == 222);
   auto primitive = client.Func_ObjPrimitive_Create(client.OBJ_PRIMITIVE_2D);
   check(primitive >= 0);
+  auto& indices = client.get_object_pointer(primitive)->prim_part()->indices;
+  client.ObjPrim_SetVertexIndex(primitive, client.create_real_array_value(std::array{0., 32768., 65535.}));
+  check(indices.size() == 3 && indices[1] == 32768 && indices.back() == 65535);
+  client.ObjPrim_SetVertexIndex(primitive, client.create_real_value(7));
+  client.ObjPrim_SetVertexIndex(primitive, client.create_real_array_value(std::array{65536.}));
+  check(indices.size() == 3 && indices.back() == 65535);
   client.Func_ObjPrimitive_SetVertexCount({primitive, 4});
   client.Func_ObjPrimitive_SetVertexPosition({primitive, 0, 12, 18, 1});
   auto v = client.Func_ObjPrimitive_GetVertexPosition({primitive, 0});

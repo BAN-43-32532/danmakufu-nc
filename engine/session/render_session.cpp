@@ -203,6 +203,11 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
   }
   auto& h = mip && !image->target ? image->mip : image->handle;
   epoch_.touch(image->stamp);
+  if (image->target && std::exchange(image->pending_clear, false) && h.generation) {
+    auto& clear = initial_clears_.emplace_back();
+    clear.target = image->rt;
+    clear.clear.color = {0, 0, 0, 0};
+  }
   if (h.generation) return h;
   auto& p = image->pixels;
   if (!image->target && !image->handle.generation && !image->mip.generation) {
@@ -356,11 +361,11 @@ auto RenderSession::scratch_for(gfx::RenderTargetHandle target) -> gfx::RenderTa
 auto RenderSession::display_quad(math::Mat4 const& matrix, float w, float h) -> std::array<gfx::Vertex2d, 4> {
   auto vertex = [&](float u, float v) {
     auto const& m = matrix.m;
-    float       x = w * u - .5f, y = h * v - .5f;
+    float       x = w * u, y = h * v;
     auto        row = [&](unsigned i) { return x * m[0][i] + y * m[1][i] + m[3][i]; };
     auto        div = row(3);
     if (!std::isfinite(div) || div == 0) return gfx::Vertex2d{};
-    return gfx::Vertex2d{row(0) / div + .5f, row(1) / div + .5f, row(2) / div, u, v, 0xffffffffu};
+    return gfx::Vertex2d{row(0) / div, row(1) / div, row(2) / div, u, v, 0xffffffffu};
   };
   return {vertex(0, 0), vertex(1, 0), vertex(0, 1), vertex(1, 1)};
 }
@@ -377,12 +382,14 @@ void RenderSession::transform_canvas(math::Mat4 const& matrix) {
   copy.clear.enabled = copy.clear_depth.enabled = false;
   auto& output_pass                             = frame.passes.emplace_back();
   output_pass.target                            = canvas;
+  output_pass.clear.enabled                     = true;
   output_pass.clear_depth.enabled               = false;
   output_pass.logical_width                     = float(width);
   output_pass.logical_height                    = float(height);
   output_pass.viewport = {0, 0, int(std::lround(float(width) * scale)), int(std::lround(float(height) * scale))};
   auto& draw           = output_pass.draws.emplace_back();
   draw.primitive       = gfx::topology::triangle_strip;
+  draw.cull            = gfx::cull_mode::none;
   draw.texture         = texture;
   draw.sampler         = gfx::sampler_mode::linear_clamp;
   auto quad            = display_quad(matrix, float(width), float(height));
@@ -715,24 +722,14 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
     else pending_.push_back({batches_.size(), frame.passes.size() - 1, rows.size() - 1, owner, mip});
   };
   auto sampler     = format ? gfx::sampler_mode::anisotropic_wrap : gfx::resolve_sprite_sampler(sprite_filter, linear);
-  auto filter_mode = object_filters[0];
-  if (!format && image && required >= 3 && indices.empty()) {
-    auto        v = static_cast<TransformedVertex const*>(vertices);
-    auto const& p = image->pixels;
-    for (int i = 1; i <= 2; ++i) {
-      auto dx = v[i].position.x - v[0].position.x, dy = v[i].position.y - v[0].position.y;
-      auto du = (v[i].texcoord.x - v[0].texcoord.x) * float(p.width),
-           dv = (v[i].texcoord.y - v[0].texcoord.y) * float(p.height);
-      if (dx * dx + dy * dy > du * du + dv * dv) {
-        filter_mode = object_filters[1];
-        break;
-      }
-    }
+  if (std::ranges::any_of(object_filters, [](int f) { return f >= 0; })) {
+    unsigned const fallback = format ? 3u : sampler == gfx::sampler_mode::point_wrap ? 1u : 2u;
+    auto filter_id = [&](unsigned i, unsigned default_mode) {
+      return object_filters[i] < 0 ? default_mode : static_cast<unsigned>(object_filters[i]);
+    };
+    sampler = static_cast<gfx::sampler_mode>(64u | filter_id(0, fallback) | (filter_id(1, fallback) << 2) |
+                                              (filter_id(2, mip ? 2u : 0u) << 4));
   }
-  if (filter_mode >= 0)
-    sampler = filter_mode >= 3 ? gfx::sampler_mode::anisotropic_wrap
-            : filter_mode == 2 ? gfx::sampler_mode::linear_wrap
-                               : gfx::sampler_mode::point_wrap;
   bool strip = type == Primitive::triangle_strip && count == 2, list = type == Primitive::triangles && count % 2 == 0;
   if (
     !format
@@ -839,7 +836,7 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
   draw.projected = format != 0;
   // Legacy samplers wrap scrolling UVs. Glyph atlas pages always clamp.
   draw.sampler =
-    draw.glyph ? (!present.separate_text && gfx::uses_logical_canvas(present.filter) ? gfx::sampler_mode::point_clamp
+    draw.glyph && sampler < gfx::sampler_mode::object_first ? (!present.separate_text && gfx::uses_logical_canvas(present.filter) ? gfx::sampler_mode::point_clamp
                                                                                      : gfx::sampler_mode::linear_clamp)
                : sampler;
   if (draw.projected) {

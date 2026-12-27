@@ -23,7 +23,7 @@ struct ElfreinaMaterial {
 struct Part {
   std::wstring                name;
   std::vector<ElfreinaVertex> vertices;
-  std::vector<short>          indices;
+  std::vector<std::uint16_t>          indices;
   std::size_t                 material{}, depth_bone{};
 };
 

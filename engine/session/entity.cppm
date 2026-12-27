@@ -779,6 +779,7 @@ struct Texture {
 using Image = std::shared_ptr<Texture>;
 
 struct Shader: runtime::ShaderHost {
+  std::string path;
   Device*                             device{};
   std::shared_ptr<preload::GpuEffect> effect;
   bool                                create_from_file(std::string const&);
@@ -834,6 +835,8 @@ struct TextGeometry {
 };
 
 struct Device {
+  std::map<std::string, Effect, std::less<>> shaders;
+  std::array<double, 2> invalid_position{};
   std::optional<Callback<int(std::string_view)>>                                        units;
   runtime::Services                                                                      services{};
   runtime::ClientServices                                                                client{};
@@ -1050,11 +1053,11 @@ struct ParticleInstance {
 
 struct ParticleList {
   ParticleInstance              next;
-  std::vector<ParticleInstance> instances;
+  std::vector<ParticleInstance> instances, previous;
 };
 
 struct Primitive: Object {
-  std::vector<short>            indices;
+  std::vector<std::uint16_t>            indices;
   std::unique_ptr<ParticleList> particles;
   explicit Primitive(Class);
   Image              image;
@@ -1095,6 +1098,7 @@ struct Plane: Primitive {
 
 struct List: Plane {
   bool auto_clear{};
+  session::SpriteList2DBuffer previous;
   List(): Plane(Shape::list) {}
 
   [[nodiscard]] List* get_sprite_pointer() { return this; }
@@ -1246,6 +1250,12 @@ struct Objects: Table {
   void               clear_object();
   void               work_object();
   void               advance_active();
+  void               drain_transient();
+  void               clear_render_object() {
+    dx::Table::clear_render_object();
+    drain_transient();
+  }
+  std::unordered_map<int, std::array<int, 3>> sprite_filters;
   void               prepare_render_object();
   void               draw_priority_bucket(int, bool* cleared = nullptr);
   void               draw_sprite(unsigned);

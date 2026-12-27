@@ -316,9 +316,36 @@ void Object::set_render_state() {
 void Object::render_frame() {
   if (!device || !device->services.graphics || !render_part_ || kind == Class::effect) return;
   auto&      graphics = *device->services.graphics;
+  auto const saved_filters = std::exchange(graphics.object_filters, filters);
   auto const fog      = graphics.fog.enabled;
   auto       previous_target = render_target ? device->get_render_target() : Image{};
   if (render_target) device->set_render_target(render_target);
+  auto modulate = [](auto dst, auto src, std::uint32_t tint) {
+    for (std::size_t i = 0; i < dst.size(); ++i) {
+      std::uint32_t color{};
+      for (unsigned shift = 0; shift < 32; shift += 8)
+        color |= (((src[i].diffuse_color >> shift) & 255u) * ((tint >> shift) & 255u) / 255u) << shift;
+      dst[i].diffuse_color = color;
+    }
+  };
+  auto bind_instance = [&](ParticleInstance const& instance) {
+    if (!shader || !shader->effect) return false;
+    auto const& techniques = shader->effect->program.techniques;
+    bool const instanced = std::ranges::any_of(techniques, [](auto const& technique) {
+      return std::ranges::any_of(technique.passes, [](auto const& pass) {
+        return std::ranges::any_of(pass.constants, [](auto const& field) { return field.name == "i_xyz_pos_x_scale"; });
+      });
+    });
+    auto const& pose = instance.pose;
+    auto radians = [](float angle) { return static_cast<float>(math::to_radians(angle)); };
+    shader->set("i_z_ang_extra", math::Vec4{-radians(pose.angle_.z), instance.extra.x, instance.extra.y, instance.extra.z});
+    if (!instanced) return false;
+    auto channel = [&](unsigned shift) { return static_cast<float>((instance.color >> shift) & 255u) / 255.f; };
+    shader->set("i_color", math::Vec4{channel(16), channel(8), channel(0), channel(24)});
+    shader->set("i_xyz_pos_x_scale", math::Vec4{pose.position_.x, pose.position_.y, pose.position_.z, pose.scale_.x});
+    shader->set("i_yz_scale_xy_ang", math::Vec4{pose.scale_.y, pose.scale_.z, radians(pose.angle_.x), radians(pose.angle_.y)});
+    return true;
+  };
   if (kind == Class::plane || kind == Class::list || kind == Class::label) graphics.fog.enabled = false;
   set_render_state();
   auto* camera = device->services.camera2d;
@@ -329,38 +356,43 @@ void Object::render_frame() {
     auto* texture = prim->image ? prim->image->data.get() : nullptr;
     auto  draw    = [&](session::VertexStream stream) {
       if (!prim->indices.empty()) {
-        if (std::ranges::any_of(prim->indices, [&](short i) {
-          return static_cast<unsigned short>(i) >= prim->get_vertex_count();
+        if (std::ranges::any_of(prim->indices, [&](std::uint16_t i) {
+          return std::cmp_greater_equal(i, prim->get_vertex_count());
         }))
           return;
         stream.indices = prim->indices;
         stream.count   = session::primitive_count(stream.primitive, static_cast<int>(stream.indices.size()));
       }
-      auto previous = std::exchange(graphics.object_filters, filters);
       device->draw(stream, texture, shader);
-      graphics.object_filters = previous;
     };
     if (prim->flat()) {
       auto&               plane = static_cast<Plane&>(*this);
       runtime::RenderHost host{graphics, plane.camera ? matrix : nullptr};
-      auto                emit = [&](session::Transform3D const& pose) {
+      auto& active = kind == Class::list && !plane.buffer.count && graphics.target
+        ? static_cast<List&>(*this).previous : plane.buffer;
+      auto emit = [&](auto& buffer, session::Transform3D const& pose) {
         if (vertex_shader && shader) {
-          shader->set("matWorld", pose.screen_matrix(graphics, host.camera));
-          draw(plane.buffer.stream(prim->topology, plane.buffer.vertices(), plane.item_quads));
-        } else draw(host.expand(plane.buffer, pose, {prim->topology, kind == Class::list, plane.item_quads}));
+          auto world_matrix = pose.screen_matrix(graphics, host.camera);
+          shader->set("WORLDVIEWPROJ", world_matrix);
+          shader->set("matWorld", world_matrix);
+          draw(buffer.stream(prim->topology, buffer.vertices(), plane.item_quads));
+        } else draw(host.expand(buffer, pose, {prim->topology, kind == Class::list, plane.item_quads}));
       };
       if (auto* list = prim->particles.get()) {
-        for (auto const& instance: list->instances) {
-          if (shader)
-            shader->set(
-              "i_z_ang_extra", math::Vec4{instance.pose.angle_.z, instance.extra.x, instance.extra.y, instance.extra.z}
-            );
-          for (auto& v: plane.buffer.vertices()) v.diffuse_color = instance.color;
-          emit(instance.pose);
+        auto buffer = active;
+        auto parent = transform().calculate_world_matrix();
+        if (host.camera) parent = math::mul(parent, *host.camera);
+        host.camera = &parent;
+        for (auto const& instance: list->instances.empty() && graphics.target ? list->previous : list->instances) {
+          if (bind_instance(instance)) {
+            shader->set("WORLDVIEWPROJ", session::Transform3D{}.screen_matrix(graphics, host.camera));
+            draw(active.stream(prim->topology, active.vertices(), plane.item_quads));
+            continue;
+          }
+          modulate(buffer.vertices(), active.vertices(), instance.color);
+          emit(buffer, instance.pose);
         }
-        list->instances.clear();
-      } else emit(transform());
-      if (kind == Class::list && static_cast<List&>(*this).auto_clear) static_cast<List&>(*this).reset_vertex_count();
+      } else emit(active, transform());
     } else {
       auto& space = static_cast<Space&>(*this);
       auto  pose  = transform();
@@ -373,23 +405,38 @@ void Object::render_frame() {
         pose.mat_relative_ = static_cast<Model&>(*target).bone(name_relative_bone_);
       graphics.world = kind == Class::billboard ? space.buffer.world(pose, space.billboard ? &graphics.view : nullptr)
                                                 : pose.calculate_world_matrix();
-      auto emit      = [&] { draw(space.buffer.stream(prim->topology, space.buffer.vertices())); };
-      if (auto* list = prim->particles.get()) {
-        for (auto const& instance: list->instances) {
-          if (shader)
-            shader->set(
-              "i_z_ang_extra", math::Vec4{instance.pose.angle_.z, instance.extra.x, instance.extra.y, instance.extra.z}
-            );
-          graphics.world = instance.pose.calculate_world_matrix();
-          for (auto& v: space.buffer.vertices()) v.diffuse_color = instance.color;
-          emit();
+      auto emit = [&](auto& buffer) {
+        if (vertex_shader && shader) {
+          shader->set("WORLDVIEWPROJ", math::mul(math::mul(graphics.world, graphics.view), graphics.projection));
+          shader->set("matWorld", graphics.world);
         }
-        list->instances.clear();
-      } else emit();
+        draw(buffer.stream(prim->topology, buffer.vertices()));
+      };
+      if (auto* list = prim->particles.get()) {
+        auto buffer = space.buffer;
+        auto const parent = graphics.world;
+        for (auto const& instance: list->instances.empty() && graphics.target ? list->previous : list->instances) {
+          if (bind_instance(instance)) {
+            graphics.world = parent;
+            shader->set("WORLDVIEWPROJ", math::mul(math::mul(parent, graphics.view), graphics.projection));
+            emit(space.buffer);
+            continue;
+          }
+          graphics.world = math::mul(instance.pose.local(), parent);
+          modulate(buffer.vertices(), space.buffer.vertices(), instance.color);
+          emit(buffer);
+        }
+        graphics.world = parent;
+      } else emit(space.buffer);
     }
   } else if (kind == Class::label) {
     auto& label = static_cast<Text&>(*this);
     label.measure();
+    if (vertex_shader && shader) {
+      auto world_matrix = transform().screen_matrix(graphics, label.text_.camera ? matrix : nullptr);
+      shader->set("WORLDVIEWPROJ", world_matrix);
+      shader->set("matWorld", world_matrix);
+    }
     label.obj_render_.draw(
       {graphics, label.text_.camera ? matrix : nullptr},
       {subpixel ? position_.x : static_cast<float>(pixel(position_.x)),
@@ -404,7 +451,7 @@ void Object::render_frame() {
   } else if (kind == Class::mesh) {
     auto& model = static_cast<Model&>(*this);
     if (auto mesh = model.mesh_) {
-      auto effect = mesh->skinned ? mesh->skin : mesh->shader_;
+      auto effect = vertex_shader && shader ? shader : (mesh->skinned ? mesh->skin : mesh->shader_);
       mesh->draw(
         {
           {    graphics,                           matrix},
@@ -412,11 +459,16 @@ void Object::render_frame() {
           effect.get()
       },
         [&](session::VertexStream stream, runtime::TextureEntry const* texture) {
+        if (vertex_shader && effect) {
+          effect->set("WORLDVIEWPROJ", math::mul(math::mul(graphics.world, graphics.view), graphics.projection));
+          effect->set("matWorld", graphics.world);
+        }
         device->draw(stream, texture, effect);
       }
       );
     }
   }
+  graphics.object_filters = saved_filters;
   if (render_target) device->set_render_target(previous_target);
   if (fog) graphics.fog.enabled = true;
 }
@@ -453,6 +505,7 @@ void Objects::add_object(int id, Entry const& obj, bool active) {
 }
 
 void Objects::delete_object(int id) {
+  sprite_filters.erase(id);
   if (id < 0) return;
   auto index = static_cast<unsigned>(id);
   if (!is_existing_object(index)) return;
@@ -494,17 +547,27 @@ void Objects::work_object() {
     && device->client.warn
   )
     (*device->client.warn)(L"Sound reservation could not be started.");
-  // A headless frame skips render_frame, including the drain of transient vertex streams.
-  if (device && device->client.dialect && device->client.dialect->semantics.typed_int64 && !device->rendering()) {
-    work_active(true, [](unsigned, world::Handle, world::Kind, Entry const& obj) {
-      if (!obj) return;
-      auto* prim = obj->prim_part();
-      if (!prim) return;
-      if (prim->particles) prim->particles->instances.clear();
-      if (obj->kind == Class::list && static_cast<List&>(*obj).auto_clear)
-        static_cast<List&>(*obj).reset_vertex_count();
-    });
-  }
+  if (device && !device->rendering()) drain_transient();
+}
+
+void Objects::drain_transient() {
+  if (!device || !device->client.dialect || !device->client.dialect->semantics.typed_int64) return;
+  work_active(true, [](unsigned, world::Handle, world::Kind, Entry const& obj) {
+    if (!obj) return;
+    auto* prim = obj->prim_part();
+    if (!prim) return;
+    if (auto* list = prim->particles.get()) {
+      list->previous.swap(list->instances);
+      list->instances.clear();
+    }
+    if (obj->kind == Class::list) {
+      auto& list = static_cast<List&>(*obj);
+      if (list.auto_clear) {
+        std::swap(list.previous, list.buffer);
+        list.reset_vertex_count();
+      }
+    }
+  });
 }
 
 void Objects::prepare_render_object() {
@@ -535,11 +598,14 @@ void Objects::draw_sprite(unsigned id) {
   );
   auto effect   = sprites_.shader[row];
   auto topology = static_cast<session::Primitive>(type);
+  auto saved_filters = graphics.object_filters;
+  if (auto it = sprite_filters.find(static_cast<int>(id)); it != sprite_filters.end()) graphics.object_filters = it->second;
   device->draw(
     {topology, session::primitive_count(topology, sprite.get_vertex_count()), src.data(), {}, 0, !effect, false},
     sprites_.texture[row].get(),
     effect
   );
+  graphics.object_filters = saved_filters;
   if (fog) graphics.fog.enabled = true;
 }
 

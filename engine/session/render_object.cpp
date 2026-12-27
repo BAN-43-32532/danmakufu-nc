@@ -25,7 +25,7 @@ auto Matrices::palette(math::Mat4 const& world) const -> std::vector<math::Mat4>
 bool SkinBatch::valid() const noexcept {
   return !vertices.empty()
       && indices.size() <= std::numeric_limits<int>::max()
-      && std::ranges::all_of(indices, [&](short index) {
+      && std::ranges::all_of(indices, [&](std::uint16_t index) {
     return static_cast<unsigned short>(index) < vertices.size();
   });
 }

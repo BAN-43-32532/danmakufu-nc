@@ -82,24 +82,69 @@ auto skin_source() noexcept -> std::string_view {
          "\t";
 }
 
+namespace {
+auto shader_text(VfsHost& files, std::string const& key) -> std::expected<std::string, std::string> {
+  auto reader = files.resolve(key);
+  if (!reader || !reader->open()) return std::unexpected("ShaderManager: Failed to load shader [" + key + "]");
+  if (reader->size() < 0 || reader->size() > 16 * 1024 * 1024) return std::unexpected("Invalid shader size: " + key);
+  std::vector<std::byte> bytes(static_cast<std::size_t>(reader->size()));
+  if (reader->read(bytes) != bytes.size()) return std::unexpected("Cannot read shader: " + key);
+  auto decoded = text::decode_text(bytes, text::script_codepage());
+  if (!decoded) return std::unexpected("Invalid shader encoding: " + key);
+  auto utf = text::to_utf8(decoded->text);
+  if (!utf) return std::unexpected("Invalid shader encoding: " + key);
+  return std::move(*utf);
+}
+
+// Expand includes through the same mounts as the effect. Hash the expanded
+// source so that a change to a helper also invalidates its consumers.
+auto expand_shader(VfsHost& files, std::string const& key, std::string_view text, std::string& output, unsigned depth)
+  -> bool {
+  if (depth > 32) return false;
+  auto trim = [](std::string_view s) {
+    return s.substr(std::min(s.find_first_not_of(" \t"), s.size()));
+  };
+  while (!text.empty()) {
+    auto line = text.substr(0, text.find('\n'));
+    text.remove_prefix(std::min(line.size() + 1, text.size()));
+    auto part = trim(line);
+    if (part.starts_with('#')) {
+      part = trim(part.substr(1));
+      if (part.starts_with("include")) {
+        part = trim(part.substr(7));
+        if (part.empty() || (part.front() != '"' && part.front() != '<')) return false;
+        auto end = part.find(part.front() == '"' ? '"' : '>', 1);
+        if (end == std::string_view::npos) return false;
+        auto child = key.substr(0, key.find_last_of("/\\") + 1);
+        child += part.substr(1, end - 1);
+        auto source = shader_text(files, child);
+        if (!source || !expand_shader(files, child, *source, output, depth + 1)) return false;
+        continue;
+      }
+    }
+    output.append(line).push_back('\n');
+    if (output.size() > 16 * 1024 * 1024) return false;
+  }
+  return true;
+}
+}  // namespace
+
 auto compile_shader(GraphicsHost& host, VfsHost* files, ShaderSource input) -> shader::BuildResult {
-  auto const label = input.label;
-  std::string source;
+  auto const& label = input.label;
+  std::string source, expanded;
   if (!input.text) {
     if (!files) return std::unexpected("ShaderManager: Failed to load shader [" + label + "]");
-    auto reader = files->resolve(input.key);
-    if (!reader || !reader->open())
-      return std::unexpected("ShaderManager: Failed to load shader [" + label + "]");
-    if (reader->size() <= 0) return std::unexpected("Invalid shader size: " + label);
-    std::vector<std::byte> bytes(static_cast<std::size_t>(reader->size()));
-    if (reader->read(bytes) != bytes.size()) return std::unexpected("Cannot read shader: " + label);
-    auto decoded = text::decode_text(bytes, text::script_codepage());
-    if (!decoded) return std::unexpected("Invalid shader encoding: " + label);
-    auto utf = text::to_utf8(decoded->text);
-    if (!utf) return std::unexpected("Invalid shader encoding: " + label);
-    source = std::move(*utf);
+    auto decoded = shader_text(*files, input.key);
+    if (!decoded) return std::unexpected(decoded.error());
+    source = std::move(*decoded);
   }
-  auto result = host.shader_cache.compile(input.text ? *input.text : source);
+  auto const* program = input.text ? input.text : &source;
+  if (files && program->contains('#')) {
+    if (!expand_shader(*files, input.key, *program, expanded, 0))
+      return std::unexpected("Invalid shader include: " + label);
+    program = &expanded;
+  }
+  auto result = host.shader_cache.compile(*program);
   if (!result)
     return std::unexpected(
       "ShaderManager: Shader compile failed ["

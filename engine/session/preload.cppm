@@ -44,7 +44,7 @@ struct GpuImage {
   bool                         keyed{};
   graphics::SceneEpoch::Stamp  stamp;
   std::uint64_t                cost{}, ticket{}, queue_id{};
-  bool                         target{}, glyph{};
+  bool                         target{}, glyph{}, pending_clear{};
   text::glyph_page             page;
   graphics::TextureHandle      handle{}, mip{};
   graphics::RenderTargetHandle rt{};

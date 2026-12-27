@@ -275,7 +275,7 @@ struct Parser {
             expect(j ? ":" : ",");
             auto v = number<unsigned>();
             if (v >= vertices) return fail();
-            part.indices.push_back(std::bit_cast<short>(static_cast<std::uint16_t>(v)));
+            part.indices.push_back(static_cast<std::uint16_t>(v));
           }
         }
         expect("}");

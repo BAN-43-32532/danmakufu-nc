@@ -150,7 +150,8 @@ auto append(std::string& target, parts const&... fragments) -> void {
 struct Compiler {
   Diagnostics*                              diagnostics{};
   Tokens                                    tokens;
-  std::string                               constants, globals, resources;
+  std::string                               constants, globals, resources, world_parameter;
+  std::map<index, std::string>              instance_fields;
   std::vector<Resource>                     samplers;
   std::vector<std::string>                  textures;
   std::vector<Group>                        groups;
@@ -366,7 +367,10 @@ struct Compiler {
             else if (tok == ",") seen_assign = false;
             else if (!seen_assign && tok == ":") {
               if (k + 2 < i && lower(tokens[k + 1]) == "register" && tokens[k + 2] == "(") k = tokens.close(k + 2);
-              else if (k + 1 < i) ++k;
+              else if (k + 1 < i) {
+                if (lower(tokens[k + 1]) == "worldviewproj") world_parameter = tokens[decl_start + 1];
+                ++k;
+              }
               continue;
             }
           }
@@ -378,6 +382,29 @@ struct Compiler {
       ++i;
     }
     if (groups.empty()) return std::unexpected("No techniques");
+    // Draws are submitted one instance at a time. Lower the second vertex
+    // stream to per-draw constants, with one shared layout for VS and PS.
+    for (auto const& [name, fields]: structures) {
+      std::map<index, std::string> attributes;
+      for (auto k = fields.begin; k + 4 < fields.end; ++k) {
+        if (tokens[k] != "float4" || tokens[k + 2] != ":" || tokens[k + 4] != ";") continue;
+        auto const semantic = lower(tokens[k + 3]);
+        if (semantic == "color1") attributes[k] = "i_color";
+        if (semantic == "texcoord1") attributes[k] = "i_xyz_pos_x_scale";
+        if (semantic == "texcoord2") attributes[k] = "i_yz_scale_xy_ang";
+        if (semantic == "texcoord3") attributes[k] = "i_z_ang_extra";
+      }
+      if (attributes.size() != 4) continue;
+      bool input{};
+      for (auto const& group: groups)
+        for (auto const& stage: group.passes)
+          if (auto it = functions.find(stage.vs.name); it != functions.end())
+            for (auto arg: arguments(it->second.begin + 2))
+              if (tokens[arg.begin] == name || (tokens[arg.begin] == "in" && tokens[arg.begin + 1] == name)) input = true;
+      if (input) instance_fields.merge(attributes);
+    }
+    if (!instance_fields.empty())
+      constants += "float4 i_color, i_xyz_pos_x_scale, i_yz_scale_xy_ang, i_z_ang_extra;\n";
     return slots();
   }
 
@@ -434,6 +461,15 @@ bool dnc_passes(float alpha) {
     std::vector<std::string> words;
     words.reserve(tokens.data.size());
     for (auto const& token: tokens.data) words.emplace_back(token.text);
+    for (auto const& [k, parameter]: instance_fields) {
+      for (auto i = k; i < k + 5; ++i) words[i].clear();
+      for (index i = 2; i < words.size(); ++i) {
+        if (tokens[i] != tokens[k + 1] || tokens[i - 1] != ".") continue;
+        words[i - 2].clear();
+        words[i - 1].clear();
+        words[i] = parameter;
+      }
+    }
     auto adjust = [&](index i, bool position) {
       auto const name = lower(tokens[i]);
       if (position && (name == "position" || name == "position0")) words[i] = "SV_Position";
@@ -648,7 +684,7 @@ bool dnc_passes(float alpha) {
             static_cast<std::byte const*>(var.DefaultValue), var.Size, pass.defaults.data() + var.StartOffset
           );
         pass.constants.push_back(
-          {var.Name,
+          {world_parameter == var.Name ? "WORLDVIEWPROJ" : var.Name,
            var.StartOffset,
            var.Size,
            shape.Rows,

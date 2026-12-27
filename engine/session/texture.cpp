@@ -166,12 +166,22 @@ auto TextureCatalog::complete(
 }
 
 auto TextureCatalog::target(std::string const& name, session::Extent screen, bool exact) -> Ticket {
-  if (screen.width <= 0 || screen.height <= 0) return {};
+  if (screen.width <= 0 || screen.height <= 0 || (exact && (screen.width > 4096 || screen.height > 4096))) return {};
   // The classic API pads the canvas. CreateRenderTargetEx supplies actual pixel dimensions.
-  auto extent = [exact](unsigned n) { return exact ? std::min(n, 4096u) : graphics::target_extent(n); };
+  auto extent = [exact](unsigned n) { return exact ? n : graphics::target_extent(n); };
   auto w = extent(screen.width), h = extent(screen.height);
   if (!w || !h) return {};
   auto ticket = reserve(name);
+  if (exact && ticket.entry && !ticket.fresh && ticket.entry->loaded() &&
+      (ticket.entry->get_width() != screen.width || ticket.entry->get_height() != screen.height)) {
+    {
+      std::scoped_lock lock(index_->gate);
+      if (index_->named.contains(name)) return {};
+      auto it = index_->entries.find(name);
+      if (it != index_->entries.end() && it->second.lock() == ticket.entry) index_->entries.erase(it);
+    }
+    ticket = reserve(name);
+  }
   if (ticket.fresh) {
     std::shared_ptr<preload::GpuImage> gpu = std::make_unique<preload::GpuImage>();
     ticket.entry->explicit_target          = exact;

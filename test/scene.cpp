@@ -201,7 +201,7 @@ void geometry_boundaries() {
   check(!raw.projected && raw.scratch[0].x == -31.5f && raw.scratch[0].y == -15.5f);
   session.submit_vertices(
     {
-      Primitive::triangles, 1, &lit, std::array<short, 2>{0, 0},
+      Primitive::triangles, 1, &lit, std::array<std::uint16_t, 2>{0, 0},
           1, false, false
   },
     {}

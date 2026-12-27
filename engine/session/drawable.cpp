@@ -17,8 +17,11 @@ Image Device::get_texture(std::string const& path) {
   return ref;
 }
 
-bool Shader::create_from_file(std::string const& path) {
-  return device && device->program && (*device->program)(*this, path);
+bool Shader::create_from_file(std::string const& file) {
+  if (!device || !device->program || !(*device->program)(*this, file) || !effect) return false;
+  path = file;
+  if (!effect->program.techniques.empty()) set_technique(effect->program.techniques.front().name);
+  return true;
 }
 
 bool Mesh::create_from_file(std::string const& path) {

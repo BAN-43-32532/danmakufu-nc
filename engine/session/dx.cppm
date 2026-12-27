@@ -267,10 +267,39 @@ class DxScript: public runtime::ScriptClientBase {
     COLOR_PERMUTE_RGBA [[= script::ScriptConst{.dialects = sx_mask}]]   = 876,
     FILTER_NONE [[= script::ScriptConst{.dialects = sx_mask}]]          = 0,
     FILTER_ANISOTROPIC [[= script::ScriptConst{.dialects = sx_mask}]]   = 3,
+    OBJ_BASE [[= script::ScriptConst{.dialects = sx_mask}]] = 0,
+    IFF_BMP [[= script::ScriptConst{.dialects = sx_mask}]] = 0,
+    IFF_JPG [[= script::ScriptConst{.dialects = sx_mask}]] = 1,
+    IFF_TGA [[= script::ScriptConst{.dialects = sx_mask}]] = 2,
+    IFF_DDS [[= script::ScriptConst{.dialects = sx_mask}]] = 4,
+    IFF_PPM [[= script::ScriptConst{.dialects = sx_mask}]] = 5,
+    SOUND_UNKNOWN [[= script::ScriptConst{.dialects = sx_mask}]] = 0,
+    SOUND_WAVE [[= script::ScriptConst{.dialects = sx_mask}]] = 1,
+    SOUND_OGG [[= script::ScriptConst{.dialects = sx_mask}]] = 2,
+    INFO_FORMAT [[= script::ScriptConst{.dialects = sx_mask}]] = 0,
+    INFO_CHANNEL [[= script::ScriptConst{.dialects = sx_mask}]] = 1,
+    INFO_AVG_BYTE_PER_SEC [[= script::ScriptConst{.dialects = sx_mask}]] = 3,
+    INFO_BLOCK_ALIGN [[= script::ScriptConst{.dialects = sx_mask}]] = 4,
+    INFO_BIT_PER_SAMPLE [[= script::ScriptConst{.dialects = sx_mask}]] = 5,
+    INFO_POSITION [[= script::ScriptConst{.dialects = sx_mask}]] = 6,
+    INFO_POSITION_SAMPLE [[= script::ScriptConst{.dialects = sx_mask}]] = 7,
+    INFO_LENGTH [[= script::ScriptConst{.dialects = sx_mask}]] = 8,
+    INFO_LENGTH_SAMPLE [[= script::ScriptConst{.dialects = sx_mask}]] = 9,
+    CHARSET_ANSI [[= script::ScriptConst{.dialects = sx_mask}]] = 0,
+    CHARSET_DEFAULT [[= script::ScriptConst{.dialects = sx_mask}]] = 1,
+    CHARSET_SHIFTJIS [[= script::ScriptConst{.dialects = sx_mask}]] = 128,
+    CHARSET_HANGUL [[= script::ScriptConst{.dialects = sx_mask}]] = 129,
+    CHARSET_JOHAB [[= script::ScriptConst{.dialects = sx_mask}]] = 130,
+    CHARSET_CHINESEBIG5 [[= script::ScriptConst{.dialects = sx_mask}]] = 136,
+    CHARSET_TURKISH [[= script::ScriptConst{.dialects = sx_mask}]] = 162,
+    CHARSET_VIETNAMESE [[= script::ScriptConst{.dialects = sx_mask}]] = 163,
+    CHARSET_HEBREW [[= script::ScriptConst{.dialects = sx_mask}]] = 177,
+    CHARSET_ARABIC [[= script::ScriptConst{.dialects = sx_mask}]] = 178,
+    CHARSET_THAI [[= script::ScriptConst{.dialects = sx_mask}]] = 222,
     IFF_PNG [[= script::ScriptConst{.dialects = sx_mask}]]              = 3,
     INFO_SAMPLE_RATE [[= script::ScriptConst{.dialects = sx_mask}]]     = 2,
-    OBJ_PARTICLE_LIST_2D [[= script::ScriptConst{.dialects = sx_mask}]] = 9,
-    OBJ_PARTICLE_LIST_3D [[= script::ScriptConst{.dialects = sx_mask}]] = 10,
+    OBJ_PARTICLE_LIST_2D [[= script::ScriptConst{.dialects = sx_mask}]] = 13,
+    OBJ_PARTICLE_LIST_3D [[= script::ScriptConst{.dialects = sx_mask}]] = 14,
   };
 
   using ShaderRef                  = Effect;
@@ -359,7 +388,6 @@ class DxScript: public runtime::ScriptClientBase {
   };
 
   std::shared_ptr<dx::Objects>                            obj_manager_ = std::make_unique<dx::Objects>();
-  std::map<std::string, Effect>                           shader_cache_;
   std::uint32_t                                           render_color(int id);
   void                                                    set_filter(int id, unsigned slot, int filter);
   ParticleList*                                           particle(int id);
@@ -643,6 +671,8 @@ class DxScript: public runtime::ScriptClientBase {
 
   [[= script::ScriptFn{.dialects = sx_mask}]] auto ClearRenderTargetA1(std::string_view name) -> bool;
 
+  [[= script::ScriptFn{.dialects = sx_mask}]] void SetInvalidPositionReturn(double x, double y);
+  [[= script::ScriptFn{.dialects = sx_mask}]] void RemoveShader(std::string_view path);
   [[= script::ScriptFn{.dialects = sx_mask}]] auto LoadShader(std::string_view path) -> bool;
 
   [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto ObjRender_GetAlpha(int id) -> int;
@@ -709,6 +739,8 @@ class DxScript: public runtime::ScriptClientBase {
   [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto
     IsIntersected_Point_Ellipse(double x, double y, double cx, double cy, double rx, double ry) -> bool;
 
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] void Obj_DeleteValueI(int id, std::int64_t key);
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] void ObjParticleList_SetScaleZ(int id, double value);
   [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto GetObjectDeltaAngle(int a, int b) -> double;
 
   [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto Obj_GetValueI(int id, std::int64_t key) -> ScriptValue;

@@ -46,9 +46,10 @@ struct RenderSession: engine::preload::Residency {
     if (!result && hooks_.failure) (*hooks_.failure)("Invalid GPU resource retirement");
   }
 
-  auto checked(auto r) -> typename decltype(r)::value_type {
+  auto checked(auto r, std::source_location where = std::source_location::current()) -> typename decltype(r)::value_type {
     if (!r) {
-      if (hooks_.failure) (*hooks_.failure)("GPU resource allocation failed");
+      if (hooks_.failure) (*hooks_.failure)(std::format("GPU resource allocation failed at {}:{} error={}",
+        where.function_name(), where.line(), std::to_underlying(r.error())));
       return {};
     }
     return *r;
@@ -648,7 +649,7 @@ struct BlendVertex {
 
 struct SkinBatch {
   std::vector<graphics::SkinVertex> vertices;
-  std::vector<short>                indices;
+  std::vector<std::uint16_t>                indices;
   [[nodiscard]] bool                valid() const noexcept;
 };
 
@@ -883,7 +884,7 @@ struct VertexStorage {
 
 template<class V>
 struct PrimitiveBuffer: VertexStorage<V> {
-  std::vector<short> indices;
+  std::vector<std::uint16_t> indices;
 
   void set_vertex_count(int n) {
     if (n < 0) return;
@@ -1140,6 +1141,7 @@ class TextureCatalog {
 export namespace engine::runtime {
 struct GraphicsHost: session::RenderSession {
   session::Extent           monitor{};
+  [[nodiscard]] auto current_monitor() const -> session::Extent;
   std::optional<math::Mat4> display_transform;
   using RenderSession::RenderSession;
   enum class CapturePhase : std::uint8_t { read, write };
