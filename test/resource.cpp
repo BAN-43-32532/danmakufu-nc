@@ -313,6 +313,56 @@ auto archives(fs::path const& root) -> void {
     verify(vfs.open("c:/mod/alt/A.txt", mixed_root), "packed");
     vfs.clear();
   }
+  {
+    auto const path = root / "collision.dat";
+    struct Asset { std::wstring_view dir, name; std::string payload; };
+    std::array const assets{
+      Asset{L"media/sound/bgm/", L"bgm_title.ogg", "new"},
+      Asset{L"media/sound/bgm_old/", L"bgm_title.ogg", "old"},
+      Asset{L"media/sound/old_bgm/", L"bgm_title.ogg", "alternate"},
+      Asset{L"media/img/face/sanae/", L"face_0.png", "sanae"},
+      Asset{L"media/img/face/reimu/", L"face_0.png", "reimu"},
+      Asset{L"bgm/", L"bgm_title.ogg", "short"}
+    };
+    auto field = [](std::wstring_view name) {
+      auto data = word(static_cast<unsigned>(name.size()));
+      for (auto b: std::as_bytes(std::span(name))) data.push_back(static_cast<char>(b));
+      return data;
+    };
+    std::string table = "ArchiveFile" + word(assets.size()) + '\0' + word(0), payload;
+    auto offset = table.size();
+    for (auto const& a: assets) offset += 20 + field(a.dir).size() + field(a.name).size();
+    for (auto const& a: assets) {
+      auto meta = field(a.dir) + field(a.name);
+      table += word(static_cast<unsigned>(meta.size() + 16)) + meta + word(0)
+             + word(static_cast<unsigned>(a.payload.size())) + word(0) + word(static_cast<unsigned>(offset));
+      payload += a.payload;
+      offset += a.payload.size();
+    }
+    put(path, table + payload);
+    check(mount(io::utf8_path(path.native())));
+    for (auto const& base: {std::string{"C:/a/b/"}, "C:/" + std::string(80, 'x') + "/"}) {
+      for (auto const& a: assets) {
+        auto rel = io::utf8_path(a.dir) + io::utf8_path(a.name);
+        for (auto const& query: {rel, "./" + rel, base + rel, "prefix/" + rel}) {
+          auto hit = vfs.resolve(query, base);
+          check(hit && hit->directory == io::utf8_path(a.dir));
+          verify(vfs.open(query, base), a.payload);
+        }
+      }
+      verify(vfs.open("media\\SOUND\\bgm_old\\..\\BGM\\BGM_TITLE.ogg", base), "new");
+      check(!vfs.resolve("other/old_bgm/bgm_title.ogg", base));
+      check(!vfs.resolve("media/img/face/unknown/face_0.png", base));
+      check(vfs.has_directory("media/./img/face/REIMU/", base));
+      check(vfs.has_directory(base + "MEDIA/sound/../img/face", base));
+      check(!vfs.has_directory(base + "media/img/fac", base));
+    }
+    auto local = root / "media" / "sound" / "bgm";
+    fs::create_directories(local);
+    put(local / "bgm_title.ogg", "override");
+    verify(vfs.open("media/sound/bgm/bgm_title.ogg", io::utf8_path(root.native())), "override");
+    vfs.clear();
+  }
   auto const file = root / "woo.txt", pack = root / "writer.dat";
   put(file, "writer");
   for (bool compressed: {true, false}) {

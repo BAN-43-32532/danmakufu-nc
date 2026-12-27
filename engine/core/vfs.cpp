@@ -359,14 +359,9 @@ auto Entry::open() const -> result<ByteSource> {
 }
 
 namespace {
-auto mount_key(std::string const& input) -> std::string {
-  auto const path = io::native_path(input);
-  // Use the same absolute Win32 spelling as file opening, including . and ..
-  auto         size = GetFullPathNameW(path.c_str(), 0, nullptr, nullptr);
-  std::wstring key(size, L'\0');
-  auto         used = size ? GetFullPathNameW(path.c_str(), size, key.data(), nullptr) : 0;
-  if (used && used < size) key.resize(used);
-  else key = path;
+namespace fs = std::filesystem;
+
+auto fold_path(std::wstring key) -> std::string {
   std::ranges::replace(key, L'/', L'\\');
   if (!key.empty() && key.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max())) {
     auto const src_len = static_cast<int>(key.size());
@@ -384,6 +379,38 @@ auto mount_key(std::string const& input) -> std::string {
     }
   }
   return io::utf8_path(key);
+}
+
+auto mount_key(std::string const& input) -> std::string {
+  auto const path = io::native_path(input);
+  // Use the same absolute Win32 spelling as file opening, including . and ..
+  auto         size = GetFullPathNameW(path.c_str(), 0, nullptr, nullptr);
+  std::wstring key(size, L'\0');
+  auto         used = size ? GetFullPathNameW(path.c_str(), size, key.data(), nullptr) : 0;
+  if (used && used < size) key.resize(used);
+  else key = path;
+  return fold_path(std::move(key));
+}
+
+// Strip the module by components only for absolute paths. A relative archive
+// name already lives in module space, independent of the current directory.
+auto archive_relative(fs::path path, std::string_view module) -> fs::path {
+  if (path.is_absolute()) {
+    if (module.empty()) return {};
+    auto const root = fs::path(io::native_path(module)).lexically_normal();
+    auto part = path.begin();
+    for (auto const& component: root) {
+      if (component.empty()) continue;
+      if (part == path.end() || fold_path(component.native()) != fold_path(part->native())) return {};
+      ++part;
+    }
+    fs::path rel;
+    for (; part != path.end(); ++part) rel /= *part;
+    return rel.empty() ? fs::path(L".") : rel;
+  }
+  path = path.relative_path();
+  if (!path.empty() && *path.begin() == L"..") return {};
+  return path;
 }
 }  // namespace
 
@@ -413,7 +440,7 @@ auto FileSystem::mount(std::string const& path, std::string* conflict) -> result
   if (already_mounted()) return false;
   if (!entries) return std::unexpected(entries.error());
   for (auto const& e: *entries)
-    if (by_name_.contains(e.name)) {
+    if (by_name_.contains(fold_path(io::native_path(e.name)))) {
       if (conflict) *conflict = e.name;
       return std::unexpected(error::invalid_argument);
     }
@@ -425,10 +452,11 @@ auto FileSystem::mount(std::string const& path, std::string* conflict) -> result
     if (!e.directory.empty()) {
       auto dir = std::filesystem::path(io::native_path(e.directory)).lexically_normal().relative_path();
       if (!dir.has_filename()) dir = dir.parent_path();
-      if (!dir.empty()) group_info.directories.insert(io::utf8_path(dir.native()) + '\\');
+      if (!dir.empty()) group_info.directories.insert(fold_path(dir.native()) + '\\');
     }
-    auto& group = by_name_[e.name];
-    if (group.empty()) names.push_back(e.name);
+    auto name = fold_path(io::native_path(e.name));
+    auto& group = by_name_[name];
+    if (group.empty()) names.push_back(std::move(name));
     group.push_back(std::move(e));
   }
   remember();
@@ -462,14 +490,10 @@ auto FileSystem::unmount(std::string const& path) -> bool {
 
 auto FileSystem::has_directory(std::string_view path, std::string_view module) -> bool {
   if (path.empty() || path.contains('\0')) return false;
-  auto dir = std::filesystem::path(io::native_path(path)).lexically_normal();
-  if (dir.is_absolute()) {
-    if (module.empty()) return false;
-    dir = dir.lexically_relative(std::filesystem::path(io::native_path(module)).lexically_normal());
-  }
+  auto dir = archive_relative(fs::path(io::native_path(path)).lexically_normal(), module);
   if (!dir.has_filename()) dir = dir.parent_path();
   if (dir.empty() || dir.has_root_path() || *dir.begin() == L"..") return false;
-  auto const prefix = dir == L"." ? std::string{} : io::utf8_path(dir.native()) + '\\';
+  auto const prefix = dir == L"." ? std::string{} : fold_path(dir.native()) + '\\';
   std::scoped_lock lock(mutex_);
   for (auto const& [key, group]: mounts_) {
     if (prefix.empty() && !group.names.empty()) return true;
@@ -480,27 +504,42 @@ auto FileSystem::has_directory(std::string_view path, std::string_view module) -
 }
 
 auto FileSystem::resolve(std::string const& path, std::string_view module) -> result<Entry> {
-  if (auto const size = io::file_size(io::native_path(path))) return Entry{path, {}, {}, 0, *size};
-  // Woo gives loose files priority. Archive basenames are case-sensitive;
-  // only a non-unique basename needs a directory match, in record order.
+  auto const input = fs::path(io::native_path(path)).lexically_normal();
+  if (!input.has_filename()) return std::unexpected(error::read_failed);
+  auto const disk = input.is_relative() && !module.empty()
+    ? (fs::path(io::native_path(module)) / input).lexically_normal() : input;
+  if (auto const size = io::file_size(disk.native())) return Entry{io::utf8_path(disk.native()), {}, {}, 0, *size};
+
+  auto const name = input.filename().native();
   std::scoped_lock const lock(mutex_);
-  auto const             it = by_name_.find(std::string_view(path).substr(path.find_last_of("/\\") + 1));
+  auto const it = by_name_.find(fold_path(name));
   if (it == by_name_.end()) return std::unexpected(error::read_failed);
-  if (it->second.size() == 1) return it->second.front();
-  auto target = path;
-  std::ranges::replace(target, '\\', '/');
-  if (!module.empty()) {
-    std::string prefix(module);
-    std::ranges::replace(prefix, '\\', '/');
-    auto const folded_target = mount_key(target);
-    auto const folded_prefix = mount_key(prefix);
-    if (folded_target.starts_with(folded_prefix) && target.size() >= prefix.size()) target.erase(0, prefix.size());
-  }
+  // Woo accepts a unique basename irrespective of the requested directory.
+  if (it->second.size() == 1 && it->second.front().name == io::utf8_path(name)) return it->second.front();
+
+  bool const unrooted = input.is_absolute() && module.empty();
+  auto const rel = unrooted ? input.relative_path() : archive_relative(input, module);
+  if (rel.empty()) return std::unexpected(error::read_failed);
+  auto const folded = fold_path(rel.native());
+  Entry const* exact{};
+  Entry const* suffix{};
+  std::size_t longest{};
   for (auto const& e: it->second) {
-    auto dir = e.directory;
-    std::ranges::replace(dir, '\\', '/');
-    if (target.contains(dir)) return e;
+    auto const candidate = (fs::path(io::native_path(e.directory)) / io::native_path(e.name))
+                             .lexically_normal().relative_path();
+    if (candidate == rel) return e;
+    auto const key = fold_path(candidate.native());
+    if (key == folded && !exact) exact = &e;
+    // Without a module root, retain Woo's case-sensitive basename for suffix lookups.
+    if (unrooted && candidate.filename() != input.filename()) continue;
+    if (key.size() > longest && folded.size() > key.size() && folded.ends_with(key)
+        && folded[folded.size() - key.size() - 1] == '\\') {
+      suffix = &e;
+      longest = key.size();
+    }
   }
+  if (exact) return *exact;
+  if (suffix) return *suffix;
   return std::unexpected(error::read_failed);
 }
 
