@@ -367,12 +367,7 @@ void Scanner::number() {
   bool const force_integer = ch == 'i' || ch == 'I';
   if (force_integer || ch == 'f' || ch == 'F') {
     real = !force_integer;
-    ch = next_char();
-  } else if (base == 16 && token.size() > 1 && (token.back() == 'f' || token.back() == 'F')
-             && ascii_digit(token[token.size() - 2])) {
-    // A trailing f after a decimal digit denotes a float. Keep hex runs such as 0xff intact.
-    token.pop_back();
-    real = true;
+    ch   = next_char();
   }
   if (token.empty() || identifier_part(ch)) return fail(L"Invalid number literal");
   auto const end = token.data() + token.size();

@@ -1054,8 +1054,8 @@ void typed_execution(TypeRegistry& types, DialectProfile profile, Cache cache = 
     function Plus(int a) { return a + 1; }
     function Trap() { Fail(0); return true; }
     @Verify {
-      let real = 0b101f + 0o10f + 0x10f;
-      assert(real == 29.0 && typeof(real) == 2 && 0xff == 255, "base suffix");
+      let real = 0b101f + 0o10f;
+      assert(real == 13.0 && typeof(real) == 2 && 0xff == 255 && 0x10f == 271 && typeof(0x10f) == 1 && 0x7f == 127 && 0x0f == 15, "base suffix");
       assert(12.75i == 12 && 2e3i == 2 && 9223372036854775808 == hi, "integer literal");
       assert(typeof([]) == 16 && typeof("") == 64, "null array");
       let exact = [9007199254740993, 9007199254740995];
