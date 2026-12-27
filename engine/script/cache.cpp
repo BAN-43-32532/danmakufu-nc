@@ -246,14 +246,16 @@ auto decode(std::span<std::byte const> bytes, Program& p, bool scoped) -> bool {
     if (x.kind == Kind::integer) d.scalar(x.integer);
     else d.scalar(x.number);
     d.sequence(x.text);
-    d.sequence(x.numbers);
+    if (x.form == Form::integer_array) d.sequence(x.integers);
+    else d.sequence(x.numbers);
     if (
       !d.valid
       || x.kind == Kind::empty || x.kind > Kind::integer
-      || x.form > Form::char_array
+      || x.form > Form::integer_array
       || (x.kind == Kind::array) != (x.form != Form::scalar)
       || (x.form != Form::string && !x.text.empty())
-      || (x.form <= Form::string) != x.numbers.empty()
+      || (x.form == Form::integer_array) != !x.integers.empty()
+      || (x.form >= Form::real_array && x.form <= Form::char_array) != !x.numbers.empty()
     )
       return false;
     auto valid_char = [](double n) { return n >= 0 && n <= 0x10ffff && n == std::trunc(n); };
@@ -519,7 +521,8 @@ void Cache::write(Program const& p) const {
     if (x.kind == Kind::integer) e.scalar(x.integer);
     else e.scalar(x.number);
     e.sequence(x.text);
-    e.sequence(x.numbers);
+    if (x.form == Literal::Form::integer_array) e.sequence(x.integers);
+    else e.sequence(x.numbers);
   }
   if (version == scope_revision) e.sequence(p.literal_newlines);
   write_file(*this, L".ir", e.data, version);

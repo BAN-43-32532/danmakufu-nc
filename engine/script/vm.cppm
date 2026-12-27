@@ -45,6 +45,8 @@ inline TypeData real_descriptor(TypeData::tk_real);
 inline TypeData char_descriptor(TypeData::tk_char);
 inline TypeData bool_descriptor(TypeData::tk_boolean);
 
+[[nodiscard]] auto parse_script_real(std::string_view input, bool allow_nonfinite) -> double;
+
 class ScriptValue {
   using Cell = Value;
   Cell cell_;
@@ -123,13 +125,13 @@ class ScriptValue {
 
   void concatenate(ScriptValue const& x) { cell_.concat(x.cell_); }
 
-  double as_real() const {
+  auto as_real(bool typed = false) const -> double {
     if (numeric()) return number();
     if (is_integer()) return static_cast<double>(cell_.integer());
-    return cell_.is_array() ? array_number() : static_cast<double>(cell_.scalar());
+    return cell_.is_array() ? array_number(typed) : static_cast<double>(cell_.scalar());
   }
 
-  double   array_number() const;
+  auto array_number(bool typed) const -> double;
   char32_t as_char() const;
 
   bool as_boolean() const {

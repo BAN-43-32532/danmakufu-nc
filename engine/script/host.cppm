@@ -349,8 +349,8 @@ struct RecordTypes {
   std::function_ref<void*(Value const&)> array_type;
 };
 
-[[nodiscard]] auto encode_record(Value const& item) -> std::vector<std::byte>;
-[[nodiscard]] auto decode_record(std::span<std::byte const> bytes, RecordTypes types) -> Value;
+[[nodiscard]] auto encode_record(Value const& item, bool typed = false) -> std::vector<std::byte>;
+[[nodiscard]] auto decode_record(std::span<std::byte const> bytes, RecordTypes types, bool typed = false) -> Value;
 
 // Load callbacks and Initialize may synchronously start another script. Never
 // hold the registry mutex across user code or a wait for a worker publication.
@@ -377,8 +377,9 @@ class ScriptRegistry {
   std::map<Id, Cell> results_;
   bool               closing_{};
 
-  auto lookup(Id id) const -> Owner {
-    if (auto it = loads_.find(id); it != loads_.end()) return it->second.owner;
+  auto lookup(Id id, bool search_load = true) const -> Owner {
+    if (search_load)
+      if (auto it = loads_.find(id); it != loads_.end()) return it->second.owner;
     for (auto const& item: starting_)
       if (Hooks::id(item) == id) return item;
     for (auto const& item: ready_)
@@ -437,9 +438,9 @@ class ScriptRegistry {
     return !error_.empty();
   }
 
-  auto find(Id id) const -> Owner {
+  auto find(Id id, bool search_load = true) const -> Owner {
     std::lock_guard guard(mutex_);
-    return lookup(id);
+    return lookup(id, search_load);
   }
 
   auto enqueue(Owner const& owner, std::wstring path) -> std::uint64_t {
@@ -603,12 +604,14 @@ class ScriptRegistry {
     return owner == nullptr || Hooks::ended(owner);
   }
 
-  auto result(Id id) const -> Cell {
+  auto saved_result(Id id, bool search_load) const -> std::optional<Cell> {
     std::lock_guard guard(mutex_);
-    auto            owner = lookup(id);
+    auto            owner = lookup(id, search_load);
     if (owner != nullptr && Hooks::loaded(owner) && !Hooks::initializing(owner)) return Hooks::result(owner);
     if (auto it = results_.find(id); it != results_.end()) return it->second;
     return {};
   }
+
+  auto result(Id id) const -> Cell { return saved_result(id, true).value_or(Cell{}); }
 };
 }  // namespace engine::script

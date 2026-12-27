@@ -729,6 +729,9 @@ void dialect_cases() {
   for (auto mode: requested)
     for (auto engine: detected) {
       auto const resolved = resolve_dialect(mode, engine);
+      if (mode == GameMode::ph3) check(resolved.semantics.rng == RngMode::ph3_mt_u32);
+      if (mode == GameMode::woo) check(resolved.semantics.rng == RngMode::woo_std_uniform);
+      if (mode == GameMode::ph3sx) check(resolved.semantics.rng == RngMode::ph3sx_xoshiro256ss);
       auto expected = mode == GameMode::zlabel ? Dialect::zlabel
                     : mode == GameMode::ph3sx ? Dialect::ph3sx
                     : mode == GameMode::woo || mode == GameMode::ph3 ? Dialect::ph3_woo
@@ -991,6 +994,12 @@ void native_hosts(std::filesystem::path const& root) {
   auto restored = read_common(records, types, true);
   check(restored && restored->at("value").as_real() == 4.25);
   check(records.set_record_as_integer("value_size", -1) && !read_common(records, types, true));
+  record::RecordBuffer typed;
+  values["integer"] = script::ScriptValue::integer(9007199254740993LL);
+  check(write_common(typed, values, true));
+  auto decoded = read_common(typed, types, false, true);
+  check(decoded && decoded->at("integer").is_integer() && decoded->at("integer").as_int() == 9007199254740993LL);
+  check(decoded->at("value").as_real() == 4.25);
   record::RecordBuffer bad;
   check(bad.set_record_as_integer("missing_size", 1) && !read_common(bad, types, true));
 
@@ -1699,6 +1708,8 @@ void clients() {
     Group peer(&ids);
     Group::mutual(root, peer);
     auto third = attach(peer);
+    check(!root.get_script(third, true, false) && root.get_script(third, false, true)->id == third);
+    check(root.get_script_result(third, false, true).real() == static_cast<double>(third));
     peer.pause(true);
     root.broadcast(send);
     check(calls == std::vector{first, second});
@@ -1779,6 +1790,31 @@ void runtimes() {
   using Row  = std::array<std::uint64_t, 7>;
   check(bytes && bytes->size() == 2000 * sizeof(Row));
   {
+    using engine::presentation::GameMode;
+    using engine::script::DetectedEngine;
+    for (auto mode: {GameMode::ph3, GameMode::woo, GameMode::ph3sx}) {
+      ScriptRandom stream{314159u};
+      stream.set_mode(engine::script::resolve_dialect(mode, DetectedEngine::classic).semantics.rng);
+      check(stream.get_real(4, 4) == 4);
+      if (mode == GameMode::ph3) {
+        std::mt19937 mt{314159u};
+        for (int i{}; i < 4; ++i) {
+          check(stream.get_int(-33, 87) == static_cast<int>(mt() * (120. / 4294967295.) - 33));
+          check(stream.get_int64(0, 1000) == static_cast<std::int64_t>(mt() * (1000. / 4294967295.)));
+        }
+      } else if (mode == GameMode::woo) {
+        Random expected{314159u};
+        for (int i{}; i < 4; ++i) {
+          check(stream.get_real(1, 2) == expected.real(1, 2));
+          check(stream.get_int(-33, 87) == expected.integer(-33, 87));
+        }
+      } else {
+        constexpr std::array<std::uint64_t, 4> expected{
+          0x3fe29c0696ff65a7ULL, 0x3fee9a6ae47473b4ULL, 0x3fdca24a25b05afdULL, 0x3fd2635a6c701fe4ULL
+        };
+        for (auto bits: expected) check(std::bit_cast<std::uint64_t>(stream.get_real(0, 1)) == bits);
+      }
+    }
     ScriptRandom replay{5489u};
     replay.use_ph3_real(true);
     check(replay.get_real(7, 7) == 7);

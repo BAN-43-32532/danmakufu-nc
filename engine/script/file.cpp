@@ -60,99 +60,114 @@ auto ScriptTextFile::open_bytes(std::span<std::byte const> bytes) -> bool {
   return true;
 }
 
-auto ScriptTextFile::open_write(WriteTarget target) -> bool {
+namespace {
+auto writable_path(WriteTarget target) -> io::Path {
   auto const [path, allowed_root] = target;
-  close();
-  size_ = 0;
-  if (path.empty() || allowed_root.empty() || path.contains(L'\0') || allowed_root.contains(L'\0')) return false;
+  if (path.empty() || allowed_root.empty() || path.contains(L'\0') || allowed_root.contains(L'\0')) return {};
   std::error_code ec;
   auto            root = fs::canonical(fs::path(allowed_root), ec);
-  if (ec || !fs::is_directory(root, ec)) return false;
+  if (ec || !fs::is_directory(root, ec)) return {};
   fs::path file(path);
   if (file.is_relative()) file = root / file;
   file = fs::weakly_canonical(file, ec);
-  if (ec || !file.has_filename() || file.filename().native().find(':') != fs::path::string_type::npos) return false;
+  if (ec || !file.has_filename() || file.filename().native().find(':') != fs::path::string_type::npos) return {};
   auto const dir = file.parent_path();
-  if (!inside(dir, root)) return false;
+  if (!inside(dir, root)) return {};
   fs::create_directories(dir, ec);
-  if (ec) return false;
+  if (ec) return {};
   auto const resolved = fs::canonical(dir, ec);
-  if (ec || !inside(resolved, root)) return false;
-  if (!io::atomic_write(file.native(), {})) return false;
-  auto output = io::File::append(file.native());
-  if (!output) return false;
-  output_ = std::move(*output);
+  if (ec || !inside(resolved, root)) return {};
+  return file.native();
+}
+}  // namespace
+
+auto ScriptTextFile::open_write(WriteTarget target) -> bool {
+  close();
+  size_ = 0;
+  auto path = writable_path(target);
+  if (path.empty() || !io::atomic_write(path, {})) return false;
+  output_ = std::move(path);
   return true;
 }
 
 auto ScriptTextFile::store() -> bool {
-  if (!output_) return false;
-  auto write = [&](std::string_view data) {
-    if (data.empty()) return true;
-    if (!output_.write(size_, std::as_bytes(std::span(data)))) return false;
-    size_ += data.size();
+  if (output_.empty()) return false;
+  std::wstring joined{};
+  for (std::size_t i{}; i < lines_.size(); ++i) {
+    if (i) joined += crlf_ ? L"\r\n" : L"\n";
+    joined += lines_[i];
+  }
+
+  std::string contents{};
+  if (encoding_ == text::Encoding::utf16_le || encoding_ == text::Encoding::utf16_le_bom
+      || encoding_ == text::Encoding::utf16_be_bom) {
+    if (encoding_ != text::Encoding::utf16_le) joined.insert(0, 1, L'\ufeff');
+    bool const big = encoding_ == text::Encoding::utf16_be_bom;
+    if (big != (std::endian::native == std::endian::big))
+      for (auto& unit: joined) unit = std::byteswap(unit);
+    auto const bytes = std::as_bytes(std::span{joined});
+    if (!io::atomic_write(output_, bytes)) return false;
+    size_ = bytes.size();
     return true;
-  };
-  auto       effective = encoding_;
-  auto const encode_cp{[&](unsigned page) -> std::optional<std::string> {
-    auto out{std::string{}};
-    for (auto i{0uz}; i < lines_.size(); ++i) {
-      if (i) out += crlf_ ? "\r\n" : "\n";
-      auto const& line{lines_[i]};
-      if (line.empty()) continue;
-      auto const mbcs{text::to_codepage(line, page)};
-      if (mbcs.empty() || text::from_codepage(mbcs, page) != line) return std::nullopt;
-      out += mbcs;
-    }
-    return out;
-  }};
-  if (effective == text::Encoding::cp932 || effective == text::Encoding::cp936) {
-    auto const page{effective == text::Encoding::cp936 ? 936u : 932u};
-    if (auto const mbcs{encode_cp(page)}) return write(*mbcs);
-    // Avoid silently corrupting Unicode lines added after loading a legacy file.
-    effective = text::Encoding::utf8;
   }
-  auto const sep{crlf_ ? std::wstring_view{L"\r\n"} : std::wstring_view{L"\n"}};
-  auto const write_utf16{[&](bool big_endian) {
-    for (auto i{0uz}; i < lines_.size(); ++i) {
-      auto const emit{[&](std::wstring_view piece) {
-        if (piece.empty()) return true;
-        auto buf{std::string{}};
-        buf.reserve(piece.size() * 2uz);
-        for (auto const ch: piece) {
-          auto const unit{static_cast<std::uint16_t>(ch)};
-          auto const lo{static_cast<char>(unit & 0xffu)};
-          auto const hi{static_cast<char>(unit >> 8u)};
-          if (big_endian) {
-            buf.push_back(hi);
-            buf.push_back(lo);
-          } else {
-            buf.push_back(lo);
-            buf.push_back(hi);
-          }
-        }
-        return write(buf);
-      }};
-      if (i && !emit(sep)) return false;
-      if (!emit(lines_[i])) return false;
-    }
-    return true;
-  }};
-  switch (effective) {
-  case text::Encoding::utf8_bom:
-    if (!write("\xef\xbb\xbf")) return false;
-    break;
-  case text::Encoding::utf16_le    : return write_utf16(false);
-  case text::Encoding::utf16_le_bom: return write("\xff\xfe") && write_utf16(false);
-  case text::Encoding::utf16_be_bom: return write("\xfe\xff") && write_utf16(true);
-  default                          : break;
+  if (encoding_ == text::Encoding::cp932 || encoding_ == text::Encoding::cp936) {
+    auto const page = encoding_ == text::Encoding::cp936 ? 936u : 932u;
+    contents = text::to_codepage(joined, page);
+    // Fall back to UTF-8 if a new line cannot round-trip through the original code page.
+    if (text::from_codepage(contents, page) != joined) contents.clear();
   }
-  for (auto i{0uz}; i < lines_.size(); ++i) {
-    if (i && !write(crlf_ ? "\r\n" : "\n")) return false;
-    auto const utf8{text::to_utf8(lines_[i])};
-    if (!utf8 || !write(*utf8)) return false;
+  if (contents.empty()) {
+    if (encoding_ == text::Encoding::utf8_bom) joined.insert(0, 1, L'\ufeff');
+    auto utf8 = text::to_utf8(joined);
+    if (!utf8) return false;
+    contents = std::move(*utf8);
   }
+  if (!io::atomic_write(output_, std::as_bytes(std::span{contents}))) return false;
+  size_ = contents.size();
   return true;
+}
+
+auto ScriptBinaryFile::open_rw(WriteTarget target) -> bool {
+  close();
+  auto path = writable_path(target);
+  if (path.empty()) return false;
+  std::error_code ec{};
+  if (fs::exists(path, ec)) {
+    if (!load(path, bytes_)) return false;
+  } else if (ec || !io::atomic_write(path, {})) return false;
+  output_ = std::move(path);
+  return true;
+}
+
+auto ScriptBinaryFile::store() -> bool {
+  return !output_.empty() && io::atomic_write(output_, bytes_).has_value();
+}
+
+auto ScriptBinaryFile::write_bytes(std::span<std::byte const> data) -> bool {
+  if (output_.empty() || data.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()) - cursor_) return false;
+  // A caller can write back a view obtained from read_bytes(), even across a resize.
+  std::vector<std::byte> snapshot{};
+  if (!data.empty() && !bytes_.empty() && !std::less{}(data.data(), bytes_.data())
+      && std::less{}(data.data(), bytes_.data() + size())) {
+    snapshot.assign_range(data);
+    data = snapshot;
+  }
+  auto const end = cursor_ + data.size();
+  if (end > size()) bytes_.resize(end);
+  std::ranges::copy(data, bytes_.begin() + static_cast<std::ptrdiff_t>(cursor_));
+  cursor_ = end;
+  return true;
+}
+
+auto ScriptBinaryFile::write_string(std::wstring_view value, text::CodePage page) -> bool {
+  if (page == text::CodePage::utf16_le || page == text::CodePage::utf16_be) {
+    std::wstring units{value};
+    if ((page == text::CodePage::utf16_be) != (std::endian::native == std::endian::big))
+      for (auto& unit: units) unit = std::byteswap(unit);
+    return write_bytes(std::as_bytes(std::span{units}));
+  }
+  auto const data = text::to_codepage(value, std::to_underlying(page));
+  return (value.empty() || !data.empty()) && write_bytes(std::as_bytes(std::span{data}));
 }
 
 auto ScriptBinaryFile::open_read(std::wstring_view path) -> bool {
@@ -168,7 +183,7 @@ auto ScriptBinaryFile::read_string(std::size_t bytes, text::CodePage page) -> st
     return text::from_codepage(std::string(std::from_range, chars), std::to_underlying(page));
   }
   std::wstring result;
-  result.reserve(bytes / 2);
+  result.reserve(input.size() / 2);
   for (std::size_t i = 0; i + 1 < input.size(); i += 2) {
     std::uint16_t unit;
     std::memcpy(&unit, &input[i], sizeof unit);

@@ -134,31 +134,29 @@ auto source_error(script::LineMap const& lines, int line, std::wstring_view mess
   );
 }
 
-auto read_common(record::RecordBuffer const& record, script::TypeRegistry& types, bool replay)
+auto read_common(record::RecordBuffer const& record, script::TypeRegistry& types, bool replay, bool typed)
   -> std::optional<CommonFields> {
   CommonFields values;
   using Entry = record::RecordEntry;
   for (auto const& key: record.get_key_list()) {
     auto size_key = key + "_size";
-    if (!record.is_exists(size_key)) {
+    if (!typed && !record.is_exists(size_key)) {
       if (replay && (!key.ends_with("_size") || !record.is_exists(key.substr(0, key.size() - 5)))) return {};
       continue;
     }
     auto* entry = record.get_entry(key);
-    if (
-      !entry
-      || record.get_entry_size(size_key) != sizeof(int)
-      || record.get_entry_type(size_key) != Entry::TYPE_INTEGER
-      || entry->type != Entry::TYPE_UNKNOWN
-    )
-      return {};
-    int size = record.get_record_as_integer(size_key);
-    if (size < 0 || size != entry->buffer.get_size()) return {};
+    if (!entry || entry->type != Entry::TYPE_UNKNOWN) return {};
+    if (!typed) {
+      if (record.get_entry_size(size_key) != sizeof(int) || record.get_entry_type(size_key) != Entry::TYPE_INTEGER)
+        return {};
+      auto const size = record.get_record_as_integer(size_key);
+      if (size < 0 || size != entry->buffer.get_size()) return {};
+    }
     auto array_type = [&](script::Value const& cell) -> void* {
       return types.get_array_type(script::ScriptValue::from_cell(cell).get_type());
     };
     auto item = script::ScriptValue::from_cell(
-      script::decode_record(std::as_bytes(entry->buffer.bytes()), {types.get_string_type(), array_type})
+      script::decode_record(std::as_bytes(entry->buffer.bytes()), {types.get_string_type(), array_type}, typed)
     );
     if (!item.has_data()) return {};
     item.publish();

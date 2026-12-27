@@ -17,7 +17,6 @@ engine/platform/input_map.cpp|std::memcpy(&e, bytes.data(), sizeof(e));
 engine/script/bind.cppm|std::abort();
 engine/script/client.cpp|if (!text.empty()) std::memcpy(text.data(), bytes.data() + 2, text.size() * sizeof(wchar_t));
 engine/script/file.cpp|std::memcpy(&unit, &input[i], sizeof unit);
-engine/script/file.cppm|std::memcpy(&n, input.data(), sizeof n);
 engine/script/host.cpp|if (!text.empty()) std::memcpy(bytes.data() + 2, text.data(), text.size() * 2);
 engine/script/host.cpp|if (!result.empty()) std::memcpy(result.data(), bytes.data() + 2, result.size() * 2);
 engine/script/host.cpp|std::memcpy(&value, bytes.data(), sizeof(T));

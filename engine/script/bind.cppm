@@ -87,13 +87,6 @@ constexpr auto binding_less(Entry const& left, Entry const& right) -> bool {
 }
 
 template<class Entry>
-constexpr auto binding_conflict(Entry const& left, Entry const& right) -> bool {
-  return left.name == right.name
-      && (left.arguments == right.arguments || (left.variadic && left.arguments < right.arguments)
-          || (right.variadic && right.arguments < left.arguments));
-}
-
-template<class Entry>
 consteval void sort_bindings(std::span<Entry> entries) {
   std::ranges::sort(entries, binding_less<Entry>);
   // Sorted by minimum arity, a variadic binding overlaps every following namesake.

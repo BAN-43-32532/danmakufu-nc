@@ -95,12 +95,14 @@ void StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
   }
       ))
     return info_system_->record_error("invalid replay key record");
-  bool const use_ph3_rng = system_controller_->replay_rng_ph3.has_value()
-    ? (info_stage_->is_replay() && *system_controller_->replay_rng_ph3)
-    : (system_controller_->game_mode == engine::presentation::GameMode::ph3
-       || system_controller_->game_mode == engine::presentation::GameMode::ph3sx
-       || system_controller_->game_mode == engine::presentation::GameMode::zlabel);
-  if (!extended) info_stage_->get_mersenne_twister()->use_ph3_real(use_ph3_rng);
+  if (!extended) {
+    auto const mode = profile ? profile->semantics.rng
+                              : script::resolve_dialect(system_controller_->game_mode, script::DetectedEngine::classic).semantics.rng;
+    bool const ph3 = system_controller_->replay_rng_ph3
+      ? info_stage_->is_replay() && *system_controller_->replay_rng_ph3
+      : mode == script::RngMode::ph3_mt_u32;
+    info_stage_->get_mersenne_twister()->use_ph3_real(ph3);
+  }
   initialize_combat(info_stage_);
   pause_manager_                           = std::make_unique<StgPauseScene>(system_controller_);
   StgPackageController* package_controller = system_controller_->get_package_controller();

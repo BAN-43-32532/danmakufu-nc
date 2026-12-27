@@ -340,7 +340,13 @@ auto Value::element_kind() const noexcept -> Kind {
   case ArrayStorage::StorageMode::real:
   case ArrayStorage::StorageMode::small_real: return Kind::real;
   case ArrayStorage::StorageMode::character: return Kind::character;
-  case ArrayStorage::StorageMode::array: return Kind::array;
+  case ArrayStorage::StorageMode::array: {
+    auto const& values = storage()->values;
+    if (values.empty()) return Kind::empty;
+    auto const kind = values.front().kind();
+    if (kind != Kind::integer && kind != Kind::boolean) return Kind::array;
+    return std::ranges::all_of(values, [kind](Value const& v) { return v.kind() == kind; }) ? kind : Kind::array;
+  }
   case ArrayStorage::StorageMode::empty: return Kind::empty;
   }
   std::unreachable();

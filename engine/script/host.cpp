@@ -129,7 +129,12 @@ struct Scanner {
   auto quoted() -> bool {
     ++cursor;
     while (peek()) {
-      if (peek() == L'"' && text[cursor - 1] != L'\\') {
+      if (peek() == L'\\' && peek(1)) {
+        advance();
+        advance();
+        continue;
+      }
+      if (peek() == L'"') {
         ++cursor;
         return true;
       }
@@ -442,10 +447,12 @@ auto IncludeExpander::expand(
 
 namespace {
 // The on-disk tags predate Kind. In particular, character precedes boolean.
-// Wire tags occupy exactly four bytes in replay and save records.
-enum class Tag : std::uint8_t { real, character, boolean, array };
+// Classic tags are four-byte ordinals. Typed records use one-byte flags.
+enum class Tag : std::uint8_t { real, character, boolean, array, integer };
+constexpr auto typed_tags = std::to_array<std::uint8_t>({2, 4, 8, 16, 1});
 
 struct Decoder {
+  bool typed{};
   std::span<std::byte const> bytes;
 
   template<class T>
@@ -457,10 +464,18 @@ struct Decoder {
   }
 
   auto read(unsigned depth, RecordTypes const& types) -> Value {
-    if (depth > 128 || bytes.size() < sizeof(std::int32_t)) return {};
-    auto const raw = take<std::int32_t>();
-    if (raw < 0 || raw > std::to_underlying(Tag::array)) return {};
-    auto const tag = static_cast<Tag>(raw);
+    if (depth > 128 || bytes.size() < (typed ? 1uz : sizeof(std::int32_t))) return {};
+    Tag tag{};
+    if (typed) {
+      auto const it = std::ranges::find(typed_tags, take<std::uint8_t>());
+      if (it == typed_tags.end()) return {};
+      tag = static_cast<Tag>(it - typed_tags.begin());
+    } else {
+      auto const raw = take<std::int32_t>();
+      if (raw < 0 || raw > std::to_underlying(Tag::array)) return {};
+      tag = static_cast<Tag>(raw);
+    }
+    if (tag == Tag::integer && bytes.size() >= sizeof(std::int64_t)) return Value{take<std::int64_t>()};
     if (tag == Tag::real && bytes.size() >= sizeof(double)) return Value(take<double>());
     if (tag == Tag::boolean && !bytes.empty()) {
       auto const bit = take<std::uint8_t>();
@@ -477,7 +492,8 @@ struct Decoder {
     }
     if (tag != Tag::array || bytes.size() < 4) return {};
     auto const count = take<std::uint32_t>();
-    if (count > bytes.size() / 5) return {};
+    if (count > bytes.size() / (typed ? 2uz : 5uz)) return {};
+    if (!count && typed) return Value::sequence(types.array_type(Value{}));
     Value        array;
     std::wstring units;
     for (std::uint32_t i = 0; i < count; ++i) {
@@ -496,6 +512,7 @@ struct Decoder {
 };
 
 struct Encoder {
+  bool typed{};
   std::vector<std::byte> bytes;
 
   auto put(auto value) -> void {
@@ -503,39 +520,49 @@ struct Encoder {
     bytes.insert(bytes.end(), data.begin(), data.end());
   }
 
-  auto write(Value const& item) -> bool {
+  auto tag(Tag kind) -> void {
+    if (typed) put(typed_tags[std::to_underlying(kind)]);
+    else put(static_cast<std::int32_t>(kind));
+  }
+
+  auto write(Value const& item, unsigned depth = 0) -> bool {
+    if (depth > 128) return false;
     switch (item.kind()) {
-    case Kind::integer: // Classic records have no lossless integer tag.
+    case Kind::integer:
+      if (!typed) return false;
+      tag(Tag::integer);
+      put(item.integer());
+      break;
     case Kind::empty: return false;
     case Kind::real:
-      put(static_cast<std::int32_t>(Tag::real));
+      tag(Tag::real);
       put(item.real());
       break;
     case Kind::boolean:
-      put(static_cast<std::int32_t>(Tag::boolean));
+      tag(Tag::boolean);
       put(std::uint8_t(item.scalar()));
       break;
     case Kind::character: {
-      put(static_cast<std::int32_t>(Tag::character));
+      tag(Tag::character);
       std::wstring units;
       text::append_point(units, char32_t(item.scalar()));
       for (auto unit: units) put(unit);
       break;
     }
     case Kind::array:
-      put(static_cast<std::int32_t>(Tag::array));
+      tag(Tag::array);
       if (item.element_kind() == Kind::character) {
         std::wstring units;
         for (auto cp: item.points()) text::append_point(units, cp);
         put(std::uint32_t(units.size()));
         for (auto unit: units) {
-          put(static_cast<std::int32_t>(Tag::character));
+          tag(Tag::character);
           put(unit);
         }
       } else {
         put(std::uint32_t(item.size()));
         for (std::size_t i = 0; i < item.size(); ++i)
-          if (!write(item.at(i))) return false;
+          if (!write(item.at(i), depth + 1)) return false;
       }
       break;
     }
@@ -544,14 +571,14 @@ struct Encoder {
 };
 }  // namespace
 
-auto encode_record(Value const& item) -> std::vector<std::byte> {
-  Encoder encoder;
+auto encode_record(Value const& item, bool typed) -> std::vector<std::byte> {
+  Encoder encoder{.typed = typed, .bytes = {}};
   if (!encoder.write(item)) return {};
   return std::move(encoder.bytes);
 }
 
-auto decode_record(std::span<std::byte const> bytes, RecordTypes types) -> Value {
-  Decoder decoder{bytes};
+auto decode_record(std::span<std::byte const> bytes, RecordTypes types, bool typed) -> Value {
+  Decoder decoder{.typed = typed, .bytes = bytes};
   auto    result = decoder.read(0, types);
   if (!decoder.bytes.empty()) return {};
   return result;
