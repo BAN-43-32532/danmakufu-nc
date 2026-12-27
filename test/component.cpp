@@ -1388,7 +1388,7 @@ void scenes() {
   check(mounts == std::vector<std::string>{"main.dat", "player.dat"});
   check(host.get_stage_controller() && system->scene == stg::Scene::stage);
   auto                                          info = host.get_stage_controller()->get_stage_information();
-  stg::ExtensionController<System, SceneScript> pause(&host, stg::Extension::pause);
+  stg::ExtensionController<System, SceneScript, stg::game::stage_event> pause{&host, stg::Extension::pause};
   pause.start_scene();
   auto current = pause.get_script_manager();
   auto stage   = host.stage_owner();
@@ -1397,6 +1397,16 @@ void scenes() {
   pause.tick([&] { reset = true; });
   check(reset && !info->paused && current->finalized && !pause.get_script_manager());
   check(stage->script->events == std::vector<int>{16, 17});
+  for (auto profile : {script::DialectProfile::ph3sx_default(), script::DialectProfile::zlabel_default()}) {
+    stg::game::Services services;
+    services.client.dialect = profile;
+    stg::game::SessionScope scope{services};
+    stage->script->events.clear();
+    pause.start_scene();
+    check(info->paused && stage->script->events == std::vector<int>{18});
+    pause.tick([] {});
+    check(!info->paused && stage->script->events == std::vector<int>{18, 19});
+  }
   stg::PackageController<System, SceneScript, stg::PackageInformation<StageInfo>> package(&host);
   package.initialize(0, [](auto const& path) { check(path == "test/main.dnh"); }, [] { return 123; });
   check(package.get_script_manager()->started && package.get_package_information()->get_package_start_time() == 123);

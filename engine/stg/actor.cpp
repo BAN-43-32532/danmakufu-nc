@@ -2,10 +2,28 @@ module dnc.engine.stg.actor;
 import std;
 
 namespace engine::stg {
-void EnemyCore::apply_hit(Hit kind, double damage) {
-  if (kind == Hit::shot || kind == Hit::spell_shot) ++intersected_player_shot_count;
-  damage = kind == Hit::other ? 0 : damage * (kind == Hit::shot ? rate_damage_shot : rate_damage_spell) / 100;
-  life   = std::max(life - damage, 0.);
+auto EnemyCore::begin_frame() -> void {
+  intersected_player_shot_count = 0;
+  if (!direct_rates) return;
+  previous_damage = previous_life.value_or(life) - life;
+  previous_life   = life;
+  frame_damage    = 0.;
+}
+
+auto EnemyCore::apply_hit(Hit kind, double damage, int shot_data_id) -> void {
+  if (kind == Hit::other) return;
+  bool const shot{kind == Hit::shot || kind == Hit::spell_shot};
+  if (shot) ++intersected_player_shot_count;
+  damage *= kind == Hit::shot ? rate_damage_shot : rate_damage_spell;
+  if (direct_rates) {
+    if (shot) {
+      auto const it{shot_rates.find(shot_data_id)};
+      if (it != shot_rates.end()) damage *= it->second;
+    }
+    damage        = std::min(damage, std::max(0., maximum_damage - frame_damage));
+    frame_damage += damage;
+  } else damage /= 100.;
+  add_life(-damage);
 }
 
 auto BossStepData::current_score() const -> std::int64_t {
@@ -52,46 +70,55 @@ void PlayerCore::accept_spell(PlayerStats& stats) {
   stats.rebirth_frame = std::max(stats.rebirth_frame - rebirth_loss_frame, 0);
 }
 
-void PlayerCore::tick(PlayerStats& stats, PlayerCallbacks cb, bool notify_shootdown) {
+auto PlayerCore::tick(PlayerStats& stats, PlayerCallbacks cb, bool notify_shootdown) -> void {
   using enum PlayerState;
-  // Transitions intentionally fall through to the later phases of this tick.
-  if (state == normal) {
-    if (hit_id != -1) {
-      state     = hit;
-      countdown = stats.rebirth_frame;
-      cb.hit(hit_id);
-    } else {
-      cb.graze();
+  // Count down before callbacks so a new extended spell or rebirth gets its full duration.
+  if (extended && invincibility_frame > 0) --invincibility_frame;
+  switch (state) {
+  case normal:
+    if (extended || hit_id == -1) {
+      if (!extended) cb.graze();
       if (cb.bomb()) cb.cast();
-      if (invincibility_frame <= 0) cb.register_hits();
+      if (extended || invincibility_frame <= 0) cb.register_hits();
+      break;
     }
-  }
-  if (state == hit) {
+    // Classic collisions are consumed on the following tick, including its deathbomb check.
+    state     = hit;
+    countdown = stats.rebirth_frame;
+    cb.hit(hit_id);
+    [[fallthrough]];
+  case hit:
     if (cb.bomb()) cb.cast();
-    if (state == hit) --countdown;
-    if (state == hit && countdown < 0) {
-      if (!cb.last_spell()) --stats.life;
-      if (notify_shootdown) cb.shot_down();
-      if (!notify_shootdown) {
-        cb.respawn();
-        state = normal;
-      } else if (stats.life >= 0) {
-        cb.visible(false);
-        state     = down;
-        countdown = down_state_frame;
-      } else state = end;
+    if (state != hit || --countdown >= 0) break;
+    if (!cb.last_spell()) --stats.life;
+    if (extended) stats.rebirth_frame = rebirth_max;
+    if (!notify_shootdown) {
+      cb.respawn();
+      state = normal;
+      break;
     }
+    cb.shot_down();
+    cb.visible(false);
+    if (stats.life < 0 && enable_state_end) {
+      state = end;
+      break;
+    }
+    state     = down;
+    countdown = down_state_frame;
+    if (extended) break;
+    [[fallthrough]];
+  case down:
+    if (--countdown <= 0) {
+      cb.visible(true);
+      cb.respawn();
+      state = normal;
+      cb.rebirth();
+    }
+    break;
+  case end: cb.visible(false); break;
   }
-  if (state == down) --countdown;
-  if (state == down && countdown <= 0) {
-    cb.visible(true);
-    cb.respawn();
-    state = normal;
-    cb.rebirth();
-  }
-  if (state == end) cb.visible(false);
-  invincibility_frame = std::max(invincibility_frame - 1, 0);
-  hit_id              = -1;
+  if (!extended) invincibility_frame = std::max(invincibility_frame - 1, 0);
+  hit_id = -1;
 }
 
 void PlayerCore::circles(

@@ -281,7 +281,11 @@ void StgStageController::run_frame_step() {
       break;
     case P::shot_hits  : shot_manager_->regist_intersection_target(); break;
     case P::collisions : intersection_manager_->run_frame_step(); break;
-    case P::finish_hits: phase(0); break;
+    case P::finish_hits:
+      phase(0);
+      if (input->client.dialect && input->client.dialect->semantics.typed_int64)
+        if (auto player{get_player_object()}) player->send_graze_event();
+      break;
     case P::sample     : info_stage_->get_replay_data()->add_frame_per_second(context().get_current_fps()); break;
     default            : break;
     }

@@ -214,6 +214,8 @@ enum class StgStageConstant : int {
   EV_CANCEL_ITEM [[= script::ScriptConst{.dialects = sx_mask}]]              = 1102,
   EV_COLLECT_ITEM [[= script::ScriptConst{.dialects = sx_mask}]]             = 1101,
   EV_REQUEST_REQUIRE_ALL_DOWN [[= script::ScriptConst{.dialects = sx_mask}]] = 6,
+  INFO_MAXIMUM_DAMAGE [[= script::ScriptConst{.dialects = sx_mask}]]          = 13,
+  INFO_DAMAGE_PREVIOUS_FRAME [[= script::ScriptConst{.dialects = sx_mask}]]   = 14,
   INFO_ITEM_TYPE [[= script::ScriptConst{.dialects = sx_mask}]]              = 35,
   INFO_PATH [[= script::ScriptConst{.dialects = sx_mask}]]                   = 37,
   ITEM_AUTOCOLLECT_ALL [[= script::ScriptConst{.dialects = sx_mask}]]        = 15,
@@ -1700,9 +1702,16 @@ class StgStageScript: public StgControlScript {
 
   [[= script::ScriptFn{.dialects = sx_mask}]] auto SetPlayerShootdownEventEnable(bool enable) -> void;
 
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto SetPlayerInvincibleGraze(bool enable) -> void;
+
   [[= script::ScriptFn{.dialects = sx_mask}]] auto SetPlayerIntersectionEraseShot(bool enable) -> void;
 
   [[= script::ScriptFn{.dialects = sx_mask}]] auto GetAllShotID(int target) -> std::vector<ScriptValue>;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjEnemy_SetDamageRateByShotDataID(int id, int data_id, double rate)
+    -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjEnemy_SetMaximumDamage(int id, double damage) -> void;
 
   [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjEnemy_SetAutoDelete(int id, bool enable) -> void;
 
@@ -3294,6 +3303,14 @@ class StgEnemyObject: public DxScriptPrimitiveObject2D, public StgMoveObject, pu
     core_.rate_damage_spell      = rate_spell;
   }
 
+  auto set_shot_data_rate(int id, double rate) -> void { core_.shot_rates[id] = rate; }
+
+  auto set_maximum_damage(double damage) -> void { core_.maximum_damage = damage; }
+
+  auto maximum_damage() const -> double { return core_.maximum_damage; }
+
+  auto previous_damage() const -> double { return core_.previous_damage; }
+
   double get_shot_damage_rate() { return core_.rate_damage_shot; }
 
   double get_spell_damage_rate() { return core_.rate_damage_spell; }
@@ -3469,20 +3486,8 @@ struct ShotExtras {
 };
 
 struct ShotContact: StgIntersectionObject {
-  static auto graze_payload(ScriptClientBase& script, auto const& contacts) {
-    std::vector<double> ids;
-    std::vector<value>  positions;
-    for (auto const& contact: contacts) {
-      auto xy = std::to_array<double>({contact->get_position_x(), contact->get_position_y()});
-      ids.push_back(contact->get_object_id());
-      positions.push_back(script.create_real_array_value(xy));
-    }
-    return std::array{
-      script.create_real_value(double(ids.size())),
-      script.create_real_array_value(ids),
-      script.create_value_array_value(positions)
-    };
-  }
+  static auto graze_payload(ScriptClientBase& client, std::span<std::shared_ptr<ShotContact> const> contacts)
+    -> std::array<value, 3>;
 
   ShotContact(StgStageScriptObjectManager& owner, int key);
   bool   live() const;
@@ -3493,6 +3498,7 @@ struct ShotContact: StgIntersectionObject {
   double get_position_x();
   double get_position_y();
   double get_damage();
+  auto   get_shot_data_id() const -> int;
   bool   is_spell_factor();
   bool   is_erase_shot();
   void   handle_intersection(
@@ -3504,6 +3510,7 @@ struct ShotContact: StgIntersectionObject {
   StgStageScriptObjectManager* world{};
   int                          id{};
   engine::world::Handle        ticket{};
+  int                          shot_data_id{-1};
   double                       x{}, y{}, damage{};
   bool                         spell{}, erase{}, graze_valid{};
 };
@@ -4081,7 +4088,9 @@ class StgPlayerObject: public DxScriptPrimitiveObject2D, public StgMoveObject, p
 
   std::optional<Position> rebirth_position;
   bool                    notify_shootdown{true}, erase_on_contact{true};
-  void                    kill();
+  auto kill(int id = DxScript::ID_INVALID) -> void;
+  auto send_graze_event() -> void;
+  auto set_invincible_graze(bool enable) -> void { core_.enable_graze_invincible = enable; }
   void set_item_intersection_radius(double r) { core_.item_radius = r; }
 
   double get_life() { return info_player_->get_life(); }
@@ -4115,6 +4124,7 @@ class StgPlayerObject: public DxScriptPrimitiveObject2D, public StgMoveObject, p
   bool is_wait_last_spell();
 
  protected:
+  auto send_hit_event(int id) -> void;
   void                                        stage_initialize_rebirth();
   void                                        stage_move();
   void                                        stage_add_intersection();
@@ -4176,7 +4186,7 @@ class StgPlayerSpellObject: public DxScriptPrimitiveObject2D, public StgIntersec
 class StgUserExtendSceneScriptManager;
 
 class StgUserExtendScene:
-  public engine::stg::ExtensionController<StgSystemController, StgUserExtendSceneScriptManager> {
+  public engine::stg::ExtensionController<StgSystemController, StgUserExtendSceneScriptManager, stage_event> {
  public:
   using ExtensionController::ExtensionController;
   void run_frame_step();

@@ -652,6 +652,65 @@ void enemy_points() {
   check(player_shot.data.life[player_shot.row] == 0);
 }
 
+auto relative_targets() -> void {
+  struct Boxes final: StgIntersectionObject {
+    auto origins() -> StgHitboxes& { return boxes_.require_state(); }
+  };
+
+  std::shared_ptr<Boxes> boxes{std::make_unique<Boxes>()};
+  std::shared_ptr<StgIntersectionTarget_Circle> circle{std::make_unique<StgIntersectionTarget_Circle>()};
+  std::shared_ptr<StgIntersectionTarget_Line> line{std::make_unique<StgIntersectionTarget_Line>()};
+  game::DxWidthLine segment{1, 2, 3, 4, 5};
+  line->set_line(segment);
+  for (int offset: {1, 17}) {
+    game::DxCircle shape{float(offset), 4, 3};
+    circle->set_circle(shape);
+    circle->set_object(boxes);
+    line->set_object(boxes);
+    boxes->add_intersection_relative_target(circle);
+    boxes->add_intersection_relative_target(line);
+    boxes->update_intersection_relative_target(100, 200, 0);
+    check(circle->get_circle().x_value() == 100 + offset && circle->get_circle().y_value() == 204);
+    boxes->clear_intersection_relative_target();
+    check(!circle->get_object() && !line->get_object());
+    check(boxes->get_intersection_relative_target_count() == 0);
+    check(boxes->origins().circles.empty() && boxes->origins().lines.empty());
+  }
+}
+
+auto erase_targets() -> void {
+  game::StgStageController stage{nullptr};
+  stage.initialize_combat(std::make_unique<game::StgStageInformation>());
+  auto& world{*stage.get_main_object_manager()};
+  world.set_max_object(16);
+  StgIntersectionManager hits{640, 480};
+  hits.world = &world;
+  ShotView shot{world, world.insert_shot(0, true, .5)};
+  shot.set_owner_type(ShotView::OWNER_PLAYER);
+  shot.set_life(10.);
+  std::shared_ptr<game::StgPlayerSpellObject> spell{std::make_unique<game::StgPlayerSpellObject>(&stage)};
+  for (bool erase: {false, true}) {
+    shot.set_erase_shot(erase);
+    spell->set_erase_shot(erase);
+    for (auto type: {StgIntersectionTarget::TYPE_PLAYER_SHOT, StgIntersectionTarget::TYPE_PLAYER_SPELL}) {
+      std::shared_ptr<StgIntersectionTarget_Circle> target{std::make_unique<StgIntersectionTarget_Circle>()};
+      target->set_target_type(type);
+      if (type == StgIntersectionTarget::TYPE_PLAYER_SHOT) target->set_object(world.hit_target(shot.id_object_, true));
+      else target->set_object(spell);
+      game::DxCircle shape{10, 20, 2};
+      target->set_circle(shape);
+      hits.add_target(target);
+      int const id{world.insert_shot(0, true, .5)};
+      ShotView  bullet{world, id};
+      bullet.set_owner_type(ShotView::OWNER_ENEMY);
+      bullet.set_item_change_enable(false);
+      hits.add_target(collision::Circle{10, 20, 2}, bullet.register_target());
+      hits.run_frame_step();
+      check(world.is_shot_slot(id) == !erase);
+    }
+  }
+}
+
 void retirement_frame() {
   game::StgStageController stage{nullptr};
   stage.initialize_combat(std::make_unique<game::StgStageInformation>());
@@ -1468,6 +1527,8 @@ auto main(int argc, char** argv) -> int {
   lifetime();
   using enum engine::world::Beam;
   enemy_points();
+  relative_targets();
+  erase_targets();
   retirement_frame();
   for (auto form: {normal, loose, straight, curve}) retained_contact(form);
   for (auto form: {loose, straight, curve}) laser_motion(form);
