@@ -1802,7 +1802,15 @@ void syntax() {
   for (int i = 0; i < 3; ++i) waiting.call("MainLoop");
   waiting.call("Verify");
   check(!waiting.get_error());
-  check(compile("function F(){let x;return x;}")->get_error());
+  {
+    auto unset = compile("function F(){let x;return x;} @Call{F();}");
+    check(!unset->get_error());
+    fixture::script_machine vm(unset.get());
+    vm.run();
+    check(!vm.get_error());
+    vm.call("Call");
+    check(vm.get_error() && vm.get_error_message().starts_with(L"you are using a variable that has not been set yet."));
+  }
   check(compile("let y=length();")->get_error());
   check(compile("let y=\"ab\"[2];")->get_error());
   check(compile("let y=1;let y=2;")->get_error());
@@ -1960,6 +1968,22 @@ void native_bindings() {
     failure("let i=0.5;\nlet a=[1,2];\nlet n=a[i];", L"Array index access");
     failure("let n=1;\nlet a=2;\nn=Packet();", L"A variable was changing");
     failure("let n=1;\nlet a=2;\nFail(\"abc\");", L"failed binding");
+    failure(
+      "let dummy = 600;\nlet graphic = 1;\nlet l_graphic = l_graphic + (graphic - 1) % 16;",
+      L"you are using a variable that has not been set yet."
+    );
+    {
+      auto code = make(
+        "task dead(graphic) { let dummy = 600; let l_graphic = l_graphic + (graphic - 1) % 16; }\n"
+        "@Event { let x = 1; }"
+      );
+      check(!code->get_error());
+      script_machine vm(code.get());
+      vm.data = &client;
+      vm.run();
+      vm.notify();
+      check(!vm.get_error());
+    }
     check(profile.nesting.empty());
     // pair() reuses the allocation only if every returned owner was released.
     client.held.pair(type, 7., 8.);

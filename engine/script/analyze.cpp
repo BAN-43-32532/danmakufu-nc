@@ -541,7 +541,6 @@ auto infer(Program& p, Region& r, Captures const& writes) -> std::expected<void,
     }
   };
   bool reachable = true;
-  auto straight  = true;
   for (std::size_t i = 0; i < code.size(); ++i) {
     auto& c = code[i];
     if (auto it = incoming.find(i); it != incoming.end()) {
@@ -550,17 +549,13 @@ auto infer(Program& p, Region& r, Captures const& writes) -> std::expected<void,
       incoming.erase(it);
       reachable = true;
       stack.clear();
-      straight = false;
     }
     Fact result;
     switch (c.command) {
     case pc_push_value   : result = {p.literals[c.operand].kind, c.operand, true}; break;
     case pc_push_variable:
     case pc_push_variable_writable:
-      if (c.operand != r.level) break;
-      else if (c.arg < locals.size()) result.kind = locals[c.arg].kind;
-      else if (straight && r.level > 0 && r.kind != Routine::loop)
-        return std::unexpected(Diagnostic{c.line, "Variable has not been set yet"});
+      if (c.operand == r.level && c.arg < locals.size()) result.kind = locals[c.arg].kind;
       break;
     case pc_assign: {
       auto const rhs = pop();
@@ -592,7 +587,6 @@ auto infer(Program& p, Region& r, Captures const& writes) -> std::expected<void,
       if (subroutine.kind != Routine::builtin) {
         // Reentry can replace captured variables. Values already on the
         // operand stack remain snapshots, but locals must be read afresh.
-        straight = false;
         invalidate();
       }
       if (c.command == pc_call) continue;
@@ -634,7 +628,6 @@ auto infer(Program& p, Region& r, Captures const& writes) -> std::expected<void,
         return std::unexpected(Diagnostic{c.line, "Native routine cannot suspend as script bytecode"});
       r.may_yield        = true;
       r.effects.suspends = true;
-      straight           = false;
       invalidate();
       continue;
     case pc_compare_e :
@@ -677,11 +670,9 @@ auto infer(Program& p, Region& r, Captures const& writes) -> std::expected<void,
         if (!added) meet(it->second, locals);
       }
       if (c.command == pc_case_next || c.command == pc_loop_back) reachable = false;
-      straight = false;
       stack.clear();
       continue;
     default:
-      straight = false;
       stack.clear();
       invalidate();
       continue;
