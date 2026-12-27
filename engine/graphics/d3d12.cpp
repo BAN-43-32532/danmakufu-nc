@@ -302,7 +302,7 @@ auto binary(ID3DBlob* blob) -> D3D12_SHADER_BYTECODE {
   return {ID3D10Blob_GetBufferPointer(blob), ID3D10Blob_GetBufferSize(blob)};
 }
 
-consteval auto blend_state(blend_mode mode) -> D3D12_RENDER_TARGET_BLEND_DESC {
+constexpr auto blend_state(blend_mode mode, blend_profile profile = {}) -> D3D12_RENDER_TARGET_BLEND_DESC {
   constexpr auto factors = std::to_array<D3D12_BLEND>({
     D3D12_BLEND_ZERO,
     D3D12_BLEND_ONE,
@@ -317,7 +317,7 @@ consteval auto blend_state(blend_mode mode) -> D3D12_RENDER_TARGET_BLEND_DESC {
   constexpr auto operations = std::to_array<D3D12_BLEND_OP>({
     D3D12_BLEND_OP_ADD, D3D12_BLEND_OP_SUBTRACT, D3D12_BLEND_OP_REV_SUBTRACT, D3D12_BLEND_OP_MIN, D3D12_BLEND_OP_MAX
   });
-  auto const spec = blend_spec(mode);
+  auto const     spec       = blend_spec(mode, profile);
   return {
     mode != blend_mode::opaque,
     false,
@@ -331,12 +331,6 @@ consteval auto blend_state(blend_mode mode) -> D3D12_RENDER_TARGET_BLEND_DESC {
     D3D12_COLOR_WRITE_ENABLE_ALL
   };
 }
-
-constexpr auto blends = []() consteval {
-  std::array<D3D12_RENDER_TARGET_BLEND_DESC, blend_count> states;
-  for (unsigned i = 0; i < blend_count; ++i) states[i] = blend_state(static_cast<blend_mode>(i));
-  return states;
-}();
 
 struct Effect {
   shader::Program                                 program;
@@ -545,7 +539,9 @@ struct D3d12Backend::Impl {
       item.ShaderRegister = i;
       item.AddressU = item.AddressV = item.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
     }
-    for (unsigned i = 0; i < 5; ++i) samplers[i].ShaderRegister = shader_slots + i;
+    samplers[5]        = wrap;
+    samplers[5].MaxLOD = 0;
+    for (unsigned i = 0; i < 6; ++i) samplers[i].ShaderRegister = shader_slots + i;
     if (program) {
       samplers.insert(samplers.begin(), shader_slots, sampler);
       params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
@@ -554,6 +550,8 @@ struct D3d12Backend::Impl {
       constexpr auto address     = [](shader::address_mode mode) {
         if (mode == shader::address_mode::wrap) return D3D12_TEXTURE_ADDRESS_MODE_WRAP;
         if (mode == shader::address_mode::mirror) return D3D12_TEXTURE_ADDRESS_MODE_MIRROR;
+        if (mode == shader::address_mode::border) return D3D12_TEXTURE_ADDRESS_MODE_BORDER;
+        if (mode == shader::address_mode::mirror_once) return D3D12_TEXTURE_ADDRESS_MODE_MIRROR_ONCE;
         return D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
       };
       for (unsigned i = 0; i < shader_slots; ++i) {
@@ -564,16 +562,20 @@ struct D3d12Backend::Impl {
         item.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
         item.AddressW = item.AddressU = address(state.u);
         item.AddressV                 = address(state.v);
-        item.Filter                   = static_cast<D3D12_FILTER>(
-          (state.min_linear ? 16u : 0u) | (state.mag_linear ? 4u : 0u) | (state.mip_linear ? 1u : 0u)
-        );
+        item.Filter = state.anisotropic
+                      ? D3D12_FILTER_ANISOTROPIC
+                      : static_cast<D3D12_FILTER>(
+                          (state.min_linear ? 16u : 0u) | (state.mag_linear ? 4u : 0u) | (state.mip_linear ? 1u : 0u)
+                        );
+        item.MaxAnisotropy = state.anisotropic ? 16u : 1u;
+        item.BorderColor   = D3D12_STATIC_BORDER_COLOR_TRANSPARENT_BLACK;
         if (!state.mip_enabled) item.MaxLOD = 0;
       }
     }
     D3D12_ROOT_SIGNATURE_DESC signature{
       program ? 3u : 2u,
       params.data(),
-      program ? shader_slots + 5u : 5u,
+      program ? shader_slots + 6u : 6u,
       samplers.data(),
       D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT
     };
@@ -588,14 +590,12 @@ struct D3d12Backend::Impl {
 
   auto warm_effect(ShaderHandle id, pixel_format format) -> bool {
     return prewarm_effect(id, effects[id.index].program, format, [&](PipelineKey key, ShaderBinding const& b) {
-      auto const&                vertex  = effects[id.index].program.techniques[b.technique].passes[b.pass].vertex;
-      constexpr std::string_view weights = "BLENDWEIGHT";
-      bool skin = !vertex.empty() && std::ranges::contains_subrange(vertex, std::as_bytes(std::span(weights)));
+      bool const skin = effects[id.index].program.techniques[b.technique].passes[b.pass].skin;
       if (skin) {
         if (key.kind == stream_kind::sprites) return true;
         key.skin = true;
       }
-      return bool(prepare(key, b));
+      return prepare(key, b) || !stats.device_removed;
     });
   }
 
@@ -628,7 +628,7 @@ struct D3d12Backend::Impl {
   }
 
   auto prepare(PipelineKey key, ShaderBinding const& binding = {}) -> bool {
-    if (static_cast<unsigned>(key.blend) >= blends.size() || key.cull > cull_mode::back) return false;
+    if (static_cast<unsigned>(key.blend) >= blend_count || key.cull > cull_mode::back) return false;
     auto* effect  = binding.shader.generation ? &effects[binding.shader.index] : nullptr;
     auto& cache   = effect ? effect->pipelines : pipelines;
     key.technique = binding.technique;
@@ -658,7 +658,7 @@ struct D3d12Backend::Impl {
     constexpr D3D12_DEPTH_STENCILOP_DESC face{
       D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_COMPARISON_FUNC_ALWAYS
     };
-    constexpr auto                     off = blends[0];
+    constexpr auto                     off           = blend_state(blend_mode::opaque);
     auto const&                        code          = builtin::bytecode();
     auto const                         vertex_shader = code.vertices[static_cast<unsigned>(key.kind)];
     auto const pixel_shader = key.skin ? code.skin : key.kind == stream_kind::present ? code.present : code.pixel;
@@ -705,12 +705,7 @@ struct D3d12Backend::Impl {
     if (key.primitive == topology::points) desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT;
     if (key.kind == stream_kind::mesh) desc.InputLayout = {mesh.data(), 3};
     if (key.kind == stream_kind::present) desc.InputLayout = {};
-    desc.BlendState.RenderTarget[0] = blends[static_cast<unsigned>(key.blend)];
-    if (
-      key.legacy
-      && (key.blend == blend_mode::alpha || key.blend == blend_mode::add_argb || key.blend == blend_mode::subtract)
-    )
-      desc.BlendState.RenderTarget[0].SrcBlendAlpha = D3D12_BLEND_SRC_ALPHA;
+    desc.BlendState.RenderTarget[0] = blend_state(key.blend, key.profile);
     desc.SampleDesc.Count = key.samples;
     if (key.wireframe) desc.RasterizerState.FillMode = D3D12_FILL_MODE_WIREFRAME;
     desc.RasterizerState.DepthClipEnable   = key.depth_clip();
@@ -802,7 +797,9 @@ struct D3d12Backend::Impl {
     requested_hdr = config.hdr;
     if (
       requested_hdr != hdr_mode::off
-      && !configure_swap(swap.get(), requested_hdr, target_window, back_count, config.width, config.height, swap_flags(), stats)
+      && !check(configure_swap(
+        swap.get(), requested_hdr, target_window, back_count, config.width, config.height, swap_flags(), stats
+      ))
     )
       return false;
     latency = IDXGISwapChain3_GetFrameLatencyWaitableObject(swap.get());
@@ -1253,7 +1250,7 @@ struct D3d12Backend::Impl {
       values.control = {
         draw.texture.generation != 0,
         static_cast<unsigned>(draw.sampler),
-        texture_alpha(draw.blend, false),
+        texture_alpha(draw.blend, draw.profile),
         draw.blend == blend_mode::premultiplied_alpha
       };
       if (draw.fog_enable && pass.fog.enabled) {
@@ -1302,7 +1299,7 @@ struct D3d12Backend::Impl {
       values.control     = {
         draw.glyph ? 2u : static_cast<unsigned>(draw.texture.generation != 0),
         static_cast<unsigned>(draw.sampler),
-        texture_alpha(draw.blend, draw.legacy_blend),
+        texture_alpha(draw.blend, draw.profile),
         draw.blend == blend_mode::premultiplied_alpha ? 1u : 0u
       };
       if (draw.projected && draw.fog.enabled) {
@@ -1359,7 +1356,7 @@ struct D3d12Backend::Impl {
       values.control     = {
         0,
         static_cast<unsigned>(draw.sampler),
-        texture_alpha(draw.blend, draw.legacy_blend, draw.scope),
+        texture_alpha(draw.blend, draw.profile, draw.scope),
         draw.blend == blend_mode::premultiplied_alpha
       };
       if (draw.alpha_threshold >= 0) {
@@ -1438,7 +1435,9 @@ auto D3d12Backend::resize(std::uint32_t width, std::uint32_t height) -> status {
   if (!d.idle()) return unavailable;
   for (auto& b: d.buffers) b.resource.reset();
   if (
-    !configure_swap(d.swap.get(), d.requested_hdr, d.target_window, back_count, width, height, d.swap_flags(), d.stats)
+    !d.check(
+      configure_swap(d.swap.get(), d.requested_hdr, d.target_window, back_count, width, height, d.swap_flags(), d.stats)
+    )
     || !d.acquire({width, height})
     || (d.prewarm_enabled && d.stats.active_hdr != hdr_output::sdr && !d.prewarm_pipelines(pixel_format::rgba16_float))
   )
@@ -1576,8 +1575,8 @@ auto D3d12Backend::create_shader(shader::Program const& program) -> result<Shade
   effect.root    = std::move(root);
   auto id        = ShaderHandle{index, effect.generation};
   if (
-    !impl_->warm_effect(id, pixel_format::rgba8_unorm)
-    || (impl_->requested_hdr != hdr_mode::off && !impl_->warm_effect(id, pixel_format::rgba16_float))
+    impl_->prewarm_enabled
+    && (!impl_->warm_effect(id, pixel_format::rgba8_unorm) || (impl_->requested_hdr != hdr_mode::off && !impl_->warm_effect(id, pixel_format::rgba16_float)))
   ) {
     if (auto cleanup = destroy_shader(id); !cleanup) return std::unexpected(cleanup.error());
     return unavailable;
@@ -1691,7 +1690,7 @@ auto D3d12Backend::retirement_backlog() -> RetirementBacklog {
   auto& d = *impl_;
 
   // Entries follow queue submission order. Probe only the completed prefix, without a flush or wait.
-  auto const        first = std::partition_point(d.retired.begin(), d.retired.end(), [&](auto const& item) {
+  auto const        first = std::ranges::partition_point(d.retired, [&](auto const& item) {
     return d.graphics.complete(item.graphics) && d.copy.complete(item.copy);
   });
   RetirementBacklog result{

@@ -3,7 +3,7 @@ import std;
 import dnc.vendor.vulkan;
 
 export namespace engine::graphics::vk {
-enum class Preference : std::uint8_t { automatic, high_performance, integrated };
+enum class Preference : std::uint8_t { automatic, high_performance, integrated, software };
 
 struct Instance {
   void*                      library{};

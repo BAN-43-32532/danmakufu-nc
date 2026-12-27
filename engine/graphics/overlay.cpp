@@ -266,7 +266,8 @@ auto Overlay::copy_text() const -> std::string {
   return text;
 }
 
-void Overlay::attach(log::FileLog& file, std::string version, bool open, bool hide_cursor) {
+void Overlay::attach(log::FileLog& file, std::string version, bool open, bool hide_cursor, SDL_Window* window) {
+  window_ = window;
   ring_ = std::make_unique<log::Ring>();
   if (file_) file_->remove_sink(sink_id_);
   show(false);
@@ -334,7 +335,7 @@ auto Overlay::render(
   if (!visible_ || !output.active() || width <= 0 || height <= 0) return {};
   auto& s = *state_;
   s.host.activate();
-  auto* window = SDL_GetKeyboardFocus();
+  auto* window = window_;
   dpi          = std::max(dpi, 1.f);
   if (s.scale != dpi) {
     imgui::apply_theme(theme_, dpi);

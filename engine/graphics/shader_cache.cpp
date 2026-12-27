@@ -13,7 +13,7 @@ import dnc.engine.core.type;
 namespace engine::shader {
 namespace {
 using Bytes                   = std::span<std::byte const>;
-constexpr std::uint64_t magic = 0x3145484341434e44ull, version = 5, dxbc_sm5 = 1, spirv_13 = 2;
+constexpr std::uint64_t magic = 0x3145484341434e44ull, version = 6, dxbc_sm5 = 1, spirv_13 = 2;
 constexpr auto          limit = 64uz << 20u;
 
 auto fnv1a(Bytes data, std::uint64_t seed = 14695981039346656037ull) noexcept -> std::uint64_t {
@@ -147,7 +147,7 @@ constexpr auto max_enum_value() noexcept -> std::uint8_t {
   if constexpr (std::same_as<E, scalar_type>) return std::to_underlying(scalar_type::bool_type);
   else if constexpr (std::same_as<E, ShaderStage>) return std::to_underlying(ShaderStage::pixel);
   else if constexpr (std::same_as<E, DescriptorKind>) return std::to_underlying(DescriptorKind::sampler);
-  else if constexpr (std::same_as<E, address_mode>) return std::to_underlying(address_mode::clamp);
+  else if constexpr (std::same_as<E, address_mode>) return std::to_underlying(address_mode::mirror_once);
   else static_assert(false, "Unhandled enum in shader cache Codec");
 }
 
@@ -239,13 +239,13 @@ struct Codec {
   auto field(Texture& t) -> void { fields(t.name, t.slot); }
 
   auto field(Pass& p) -> void {
-    fields(p.name, p.vertex, p.pixel, p.defaults, p.cbuffer_size, p.constants, p.textures);
+    fields(p.name, p.vertex, p.pixel, p.defaults, p.cbuffer_size, p.constants, p.textures, p.skin);
   }
 
   auto field(Technique& t) -> void { fields(t.name, t.passes); }
 
   auto field(Program& p) -> void {
-    for (auto& s: p.samplers) fields(s.u, s.v, s.min_linear, s.mag_linear, s.mip_linear, s.mip_enabled);
+    for (auto& s: p.samplers) fields(s.u, s.v, s.min_linear, s.mag_linear, s.mip_linear, s.mip_enabled, s.anisotropic);
     field(p.techniques);
   }
 
@@ -277,21 +277,54 @@ auto validate_cached(Program const& p) -> bool {
 
 auto validate_cached(SpirvModule const& m) -> bool {
   if (!validate_spirv(m.words)) return false;
+  std::set<std::uint32_t>                bindings;
+  std::map<std::uint32_t, std::uint32_t> locations, builtins;
+  std::set<std::uint32_t>                incoming;
+  for (std::size_t pos{5}; pos < m.words.size(); pos += m.words[pos] >> 16) {
+    auto const  op   = m.words[pos] & 65535u;
+    auto const* args = m.words.data() + pos + 1;
+    if (op == spv::entry_point && args[0] != (m.stage == ShaderStage::vertex ? 0u : 4u)) return false;
+    if (op == spv::variable && args[2] == spv::input) incoming.insert(args[1]);
+    if (op != spv::decorate) continue;
+    if (args[1] == 34 && args[2]) return false;
+    if (args[1] == 33 && !bindings.insert(args[2]).second) return false;
+    if (args[1] == 30) locations.emplace(args[0], args[2]);
+    if (args[1] == 11 && args[2] != 1) builtins.emplace(args[0], args[2]);
+  }
+  for (auto const& field: m.interfaces) {
+    bool const builtin = field.builtin != std::numeric_limits<std::uint32_t>::max();
+    auto&      table   = builtin ? builtins : locations;
+    if (
+      field.semantic.empty()
+      || field.semantic.size() > 255
+      || !field.mask
+      || field.mask > 15
+      || field.reg >= (field.builtin == 22 ? 33u : 32u)
+      || field.location >= 32
+    )
+      return false;
+    auto const found = std::ranges::find_if(table, [&](auto const& item) {
+      return item.second == (builtin ? field.builtin : field.location) && incoming.contains(item.first) == field.input;
+    });
+    if (found == table.end()) return false;
+    table.erase(found);
+  }
+  if (!locations.empty() || !builtins.empty()) return false;
   for (auto const& b: m.bindings) {
-    if (b.bytes > 65536u) return false;
+    if (b.set || !bindings.erase(b.binding) || b.bytes > 65536u) return false;
     switch (b.kind) {
     case DescriptorKind::uniform_buffer:
-      if (b.slot >= 2u || (b.bytes % 16u) != 0u) return false;
+      if (b.slot >= 2u || b.binding != b.slot || (b.bytes % 16u) != 0u) return false;
       break;
     case DescriptorKind::sampled_image:
-      if (b.slot > 8u || b.binding != (b.slot == 8 ? 23u : 2 + b.slot)) return false;
+      if (b.slot > 8u || b.binding != (b.slot == 8 ? 24u : 2 + b.slot)) return false;
       break;
     case DescriptorKind::sampler:
-      if (b.slot >= 13u) return false;
+      if (b.slot >= 14u || b.binding != b.slot + 10) return false;
       break;
     }
   }
-  return true;
+  return bindings.empty();
 }
 
 template<class Value>

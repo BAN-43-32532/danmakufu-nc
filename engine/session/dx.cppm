@@ -109,6 +109,7 @@ class DxScript: public runtime::ScriptClientBase {
     BLEND_SUBTRACT          = 5,
     BLEND_SHADOW            = 6,
     BLEND_INV_DESTRGB       = 7,
+    BLEND_ALPHA_INV [[= script::ScriptConst{.dialects = sx_mask}]] = 8,
     CAMERA_NORMAL [[= script::ScriptConst{.dialects = sx_mask}]] = 0,
     CAMERA_LOOKAT [[= script::ScriptConst{.dialects = sx_mask}]] = 1,
     CULL_NONE               = 1,
@@ -981,6 +982,17 @@ class DxScript: public runtime::ScriptClientBase {
   };
 
   void Func_ObjShader_SetVector(ObjShader_SetVectorArgs const& params);
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjShader_SetInt(int id, std::string const& parameter, int value) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjShader_SetIntArray(int id, std::string const& parameter, ScriptValue const& values) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjRender_SetLightingEnable(int id, bool enable, bool specular) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjRender_SetLightingDirection(int id, double x, double y, double z) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjRender_SetLightingDiffuseColor(int id, int r, int g, int b) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjRender_SetLightingDiffuseColor(int id, std::int64_t packed) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjRender_SetLightingAmbientColor(int id, int r, int g, int b) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjRender_SetLightingAmbientColor(int id, std::int64_t packed) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjRender_SetLightingSpecularColor(int id, int r, int g, int b) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjRender_SetLightingSpecularColor(int id, std::int64_t packed) -> void;
 
   void Func_ObjShader_SetFloat(int id, std::string const& parameter, float v_value);
 

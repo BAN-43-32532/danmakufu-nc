@@ -18,6 +18,8 @@ auto erase_key(Map& map, std::string_view name) -> void {
 }  // namespace
 
 auto ShaderInstanceState::erase_parameter(std::string_view name) -> void {
+  erase_key(integers_, name);
+  erase_key(integer_arrays_, name);
   erase_key(scalars_, name);
   erase_key(vectors_, name);
   erase_key(matrices_, name);
@@ -29,6 +31,16 @@ auto ShaderInstanceState::erase_parameter(std::string_view name) -> void {
 auto ShaderInstanceState::technique(std::string name) -> void { technique_ = std::move(name); }
 
 auto ShaderInstanceState::clear_parameter(std::string_view name) -> void { erase_parameter(name); }
+
+auto ShaderInstanceState::set(std::string name, std::int32_t value) -> void {
+  erase_parameter(name);
+  integers_.insert_or_assign(std::move(name), value);
+}
+
+auto ShaderInstanceState::set(std::string name, std::vector<std::int32_t> value) -> void {
+  erase_parameter(name);
+  integer_arrays_.insert_or_assign(std::move(name), std::move(value));
+}
 
 auto ShaderInstanceState::set(std::string name, float value) -> void {
   erase_parameter(name);
@@ -58,6 +70,14 @@ auto ShaderInstanceState::set(std::string name, std::vector<math::Mat4> value) -
 auto ShaderInstanceState::set(std::string name, TextureSlot slot) -> void {
   erase_parameter(name);
   textures_.insert_or_assign(std::move(name), slot);
+}
+
+auto ShaderInstanceState::integer(std::string_view name) const -> std::int32_t const* {
+  return find_value(integers_, name);
+}
+
+auto ShaderInstanceState::integer_array(std::string_view name) const -> std::vector<std::int32_t> const* {
+  return find_value(integer_arrays_, name);
 }
 
 auto ShaderInstanceState::scalar(std::string_view name) const -> float const* { return find_value(scalars_, name); }
@@ -125,7 +145,13 @@ auto ShaderInstanceState::constants(Pass const& pass, bytecode& bytes, VertexCon
       return true;
     };
     if (inject()) continue;
-    if (auto const* v = scalar(c.name)) {
+    if (auto const* value = integer(c.name)) {
+      c.set_int(0, bytes, *value);
+    } else if (auto const* integers = integer_array(c.name)) {
+      auto const columns = std::max(1u, c.columns);
+      for (std::size_t i{}; i < integers->size() && i < bytes.size() / 4; ++i)
+        c.set_int(c.elements ? (i / columns) * 16 + (i % columns) * 4 : i * 4, bytes, (*integers)[i]);
+    } else if (auto const* v = scalar(c.name)) {
       put(0, *v);
     } else if (auto const* vec = vector(c.name)) {
       put(0, vec->x);

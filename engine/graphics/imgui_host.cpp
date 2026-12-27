@@ -144,6 +144,7 @@ auto key(SDL_Scancode code) -> ImGuiKey {
 }
 
 auto upload(ImDrawData& data, auto& gpu, bool rebuilt, Stats& stats) -> status {
+  if (!data.Textures) return {};
   for (auto* t: *data.Textures) {
     if (t->Status == ImTextureStatus_Destroyed) continue;
     if (!rebuilt && t->Status == ImTextureStatus_OK) continue;
@@ -273,7 +274,27 @@ struct Host::State {
     if (!font.MergeMode) io.Fonts->AddFontDefault();
   }
 
-  ~State() { gui::DestroyContext(context); }
+  presentation::Output* owner{};
+  std::weak_ptr<int>    lifetime;
+
+  auto release() -> void {
+    if (!owner || lifetime.expired() || !owner->active() || owner->generation() != generation) return;
+    owner->visit([](auto& gpu) {
+      for (auto* texture: gui::GetPlatformIO().Textures) {
+        if (texture->TexID == invalid_texture_id) continue;
+        auto result = gpu.destroy_texture(std::bit_cast<gfx::TextureHandle>(texture->TexID));
+        if (result) texture->SetTexID(invalid_texture_id);
+      }
+    });
+  }
+
+  ~State() {
+    auto* previous = gui::GetCurrentContext();
+    gui::SetCurrentContext(context);
+    release();
+    gui::DestroyContext(context);
+    if (previous != context) gui::SetCurrentContext(previous);
+  }
 };
 
 Host::Host(): state_(std::make_unique<State>()) {}
@@ -351,8 +372,15 @@ auto Host::submit(
   gui::Render();
   auto& s    = *state_;
   auto& data = *gui::GetDrawData();
+  bool const changed = s.owner != &output || s.lifetime.expired() || s.generation != output.generation();
+  if (changed) {
+    s.release();
+    s.owner      = &output;
+    s.lifetime   = output.lifetime();
+    s.generation = output.generation();
+  }
   return output.visit([&](auto& gpu) -> status {
-    auto updated = upload(data, gpu, s.generation != output.generation(), stats);
+    auto updated = upload(data, gpu, changed, stats);
     if (!updated) return updated;
     s.generation = output.generation();
     auto& frame  = s.frame;

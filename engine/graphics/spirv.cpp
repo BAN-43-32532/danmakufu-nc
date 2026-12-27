@@ -13,8 +13,10 @@ enum class Dx : std::uint8_t {
   and_op                 = 1,
   break_op               = 2,
   breakc_op              = 3,
+  case_op                = 6,
   continue_op            = 7,
   continuec_op           = 8,
+  default_op             = 10,
   deriv_rtx_op           = 11,
   deriv_rty_op           = 12,
   discard_op             = 13,
@@ -25,6 +27,7 @@ enum class Dx : std::uint8_t {
   else_op                = 18,
   endif_op               = 21,
   endloop_op             = 22,
+  endswitch_op           = 23,
   eq_op                  = 24,
   exp_op                 = 25,
   frc_op                 = 26,
@@ -68,6 +71,7 @@ enum class Dx : std::uint8_t {
   round_z_op             = 67,
   rsq_op                 = 68,
   sample_op              = 69,
+  switch_op              = 76,
   sample_l_op            = 72,
   sample_d_op            = 73,
   sample_b_op            = 74,
@@ -99,7 +103,9 @@ enum class Dx : std::uint8_t {
   dcl_indexable_temp_op  = 105,
   dcl_global_flags_op    = 106,
   deriv_rtx_coarse_op    = 122,
+  deriv_rtx_fine_op      = 123,
   deriv_rty_coarse_op    = 124,
+  deriv_rty_fine_op      = 125,
   rcp_op                 = 129
 };
 
@@ -108,23 +114,19 @@ using enum Dx;
 [[nodiscard]] constexpr auto supported(Word value) noexcept -> bool {
   // Reserved slots and opcodes outside the translated subset must fail before reading operands.
   return value <= 129
-      && value != 53
-      && (value < 107 || value == 122 || value == 124 || value == 129)
+      && (value < 107 || (value >= 122 && value <= 125) || value == 129)
       && (value < 91 || value > 94)
-      && (value < 4 || value > 6)
+      && (value < 4 || value > 5)
       && value != 9
-      && value != 10
       && value != 19
       && value != 20
-      && value != 23
       && (value < 44 || value > 46)
       && value != 70
-      && value != 71
-      && value != 76;
+      && value != 71;
 }
 
 static_assert(
-  supported(std::to_underlying(sample_l_op)) && !supported(std::to_underlying(customdata_op)) && !supported(2047)
+  supported(std::to_underlying(sample_l_op)) && supported(std::to_underlying(customdata_op)) && !supported(2047)
 );
 
 [[nodiscard]] constexpr auto control_mask(Dx op) noexcept -> Word {
@@ -170,6 +172,8 @@ static_assert(
   case rcp_op                :
   case itof_op               :
   case utof_op               :
+  case deriv_rtx_fine_op     :
+  case deriv_rty_fine_op     :
   case deriv_rtx_coarse_op   :
   case deriv_rty_coarse_op   :
   case deriv_rtx_op          :
@@ -301,6 +305,8 @@ struct Builder {
     entry.insert(entry.end(), interfaces.begin(), interfaces.end());
     append(words, entry_point, entry);
     if (pixel) put(words, execution_mode, {main_id, 7});
+    if (std::ranges::any_of(result.interfaces, [](auto const& field) { return field.builtin == 22; }))
+      put(words, execution_mode, {main_id, 12});
     for (auto const* part: {&annotations, &types, &body}) words.insert(words.end(), part->begin(), part->end());
   }
 };
@@ -314,6 +320,8 @@ struct Operand {
 
 struct Block {
   Word merge{}, otherwise{}, header{}, next{};
+  std::size_t dispatch{};
+  Words       cases{};
 };
 
 struct Buffer {
@@ -326,9 +334,11 @@ struct Translator: Builder {
   std::size_t offset{};
   Word        token{}, opcode{};
   View        rest;
-  Words       inputs = Words(32), outputs = Words(32), temps, textures = Words(9), samplers = Words(13), interfaces;
+  Words       inputs = Words(32), outputs = Words(33), temps, textures = Words(9), samplers = Words(14), interfaces;
   std::vector<Buffer> buffers = std::vector<Buffer>(2), arrays = std::vector<Buffer>(4096);
   std::vector<Block>  blocks;
+  Buffer              immediate{};
+  Word                sample_offset{};
   bool                started{}, terminated{}, query{};
 
   auto fail(std::string_view text, TranslationError code = TranslationError::malformed_dxbc) -> Word {
@@ -356,7 +366,7 @@ struct Translator: Builder {
       if (
         item[0] < (2 + data[0] * 6) * 4
         || item[0] >= bytes.size()
-        || item[4] >= 32
+        || (item[4] >= 32 && (incoming || item[4] != 0xffffffffu))
         || item[3] < 1
         || item[3] > 3
         || !(item[5] & 15u)
@@ -382,13 +392,17 @@ struct Translator: Builder {
                                         : scalar_type::uint_type;
       auto const  vertex = result.stage == ShaderStage::vertex;
       auto const& name   = field.semantic;
-      if (name.empty()) {
+      if (name.empty() || (field.reg >= 32 && name != "SV_DEPTH")) {
         fail("empty semantic");
         return;
       }
       if (name == "SV_POSITION" && vertex != incoming && field.mask == 15 && item[3] == 3)
         field.builtin = vertex ? 0 : 15;
-      else if (name == "SV_VERTEXID" && vertex && incoming && field.mask == 1 && item[3] == 1) field.builtin = 42;
+      else if (name == "SV_ISFRONTFACE" && !vertex && incoming && field.mask == 1) field.builtin = 17;
+      else if (name == "SV_DEPTH" && !vertex && !incoming && field.mask == 1) {
+        field.builtin = 22;
+        field.reg     = 32;
+      } else if (name == "SV_VERTEXID" && vertex && incoming && field.mask == 1 && item[3] == 1) field.builtin = 42;
       else if (
         (name == "SV_TARGET" && !vertex && !incoming && field.index < 8)
         || (name == "TEXCOORD" && vertex != incoming && field.index < 8)
@@ -401,6 +415,7 @@ struct Translator: Builder {
 
       else if (name == "COLOR" && field.index < 4) field.location = 8 + field.index;
       else if (name == "FOG" && !field.index) field.location = 12;
+      else if (vertex != incoming && field.reg < 19) field.location = 13 + field.reg;
       else {
         unsupported("unmapped varying semantic");
         return;
@@ -421,6 +436,7 @@ struct Translator: Builder {
   }
 
   auto interface_type(ShaderInterface const& field) -> Word {
+    if (field.builtin == 17) return boolean;
     auto const scalar = field.type == scalar_type::float_type ? f : field.type == scalar_type::int_type ? i : u;
     return vec(scalar, static_cast<Word>(std::popcount(field.mask)));
   }
@@ -445,7 +461,9 @@ struct Translator: Builder {
       if (!field.input) continue;
       auto const count  = static_cast<Word>(std::popcount(field.mask));
       auto const value  = emit(interface_type(field), load, {interfaces[n]});
-      auto const data   = field.type == scalar_type::uint_type ? value : emit(vec(u, count), bitcast, {value});
+      auto const data   = field.builtin == 17 ? emit(u, select, {value, number(0xffffffffu), number(0)})
+                        : field.type == scalar_type::uint_type ? value
+                                                               : emit(vec(u, count), bitcast, {value});
       auto const var    = inputs[field.reg];
       auto       packed = emit(raw, load, {var});
       Word       index{};
@@ -468,13 +486,13 @@ struct Translator: Builder {
       auto const value = emit(raw, load, {outputs[field.reg]});
       auto const first = static_cast<Word>(std::countr_zero(field.mask));
       auto const count = static_cast<Word>(std::popcount(field.mask));
-      if ((field.mask >> first) != (1u << count) - 1) {
-        fail("non-contiguous output");
-        return;
-      }
+      std::array<Word, 4> lanes{};
+      Word                index{};
+      for (Word lane{}; lane < 4; ++lane)
+        if (field.mask & (1u << lane)) lanes[index++] = lane;
       auto const data = count == 1 ? emit(u, extract, {value, first})
-                      : count == 2 ? emit(vec(u, 2), shuffle, {value, value, first, first + 1})
-                      : count == 3 ? emit(vec(u, 3), shuffle, {value, value, first, first + 1, first + 2})
+                      : count == 2 ? emit(vec(u, 2), shuffle, {value, value, lanes[0], lanes[1]})
+                      : count == 3 ? emit(vec(u, 3), shuffle, {value, value, lanes[0], lanes[1], lanes[2]})
                                    : value;
       put(
         body,
@@ -514,7 +532,7 @@ struct Translator: Builder {
       }
       if (rep != 2) (n ? a.index : a.slot) = take();
       if (rep) {
-        if (nested || !started || n != 1 || (a.kind != 8 && a.kind != 3)) {
+        if (nested || !started || (a.kind == 9 ? n != 0 : n != 1 || (a.kind != 8 && a.kind != 3))) {
           unsupported("relative operand");
           return a;
         }
@@ -531,6 +549,12 @@ struct Translator: Builder {
       }
       a.immediate = rest.first(count);
       rest        = rest.subspan(count);
+    }
+    if (a.kind == 12 && !a.dimensions && size == 1 && result.stage == ShaderStage::pixel) {
+      a.kind = 2;
+      a.slot = 32;
+      a.mask = 1;
+      return a;
     }
     auto const dims = a.kind == 4 || a.kind == 13 ? 0u : a.kind == 8 || a.kind == 3 ? 2u : 1u;
     if (a.dimensions != dims) fail("wrong operand dimension");
@@ -558,7 +582,7 @@ struct Translator: Builder {
         return;
       }
       textures[a.slot] = global(uniform_constant, image);
-      bind(textures[a.slot], {DescriptorKind::sampled_image, a.slot, 0, a.slot == 8 ? 23u : 2 + a.slot});
+      bind(textures[a.slot], {DescriptorKind::sampled_image, a.slot, 0, a.slot == 8 ? 24u : 2 + a.slot});
     } else if (op == dcl_sampler_op) {
       if (a.kind != 6 || a.slot >= samplers.size() || samplers[a.slot]) {
         fail("invalid sampler slot");
@@ -616,7 +640,7 @@ struct Translator: Builder {
     auto const incoming = op < dcl_output_op;
     if (op != dcl_input_op && op != dcl_input_ps_op && op != dcl_output_op) {
       auto const system = take();
-      if (system != 1 && system != 6) unsupported("unsupported system value");
+      if (system != 1 && system != 6 && system != 9) unsupported("unsupported system value");
     }
     if (a.kind != (incoming ? 1u : 2u) || !a.mask) {
       fail("invalid interface declaration");
@@ -639,6 +663,11 @@ struct Translator: Builder {
   }
 
   auto address(Operand const& a) -> Word {
+    if (a.kind == 9) {
+      if (!immediate.var || (!a.relative && a.slot >= immediate.count)) return fail("invalid immediate buffer index");
+      auto const index = a.relative ? emit(u, iadd, {a.relative, number(a.slot)}) : number(a.slot);
+      return emit(ptr(private_data, raw), access_chain, {immediate.var, index});
+    }
     if (a.kind == 3 || a.kind == 8) {
       auto const& list = a.kind == 3 ? arrays : buffers;
       if (a.slot >= list.size() || !list[a.slot].var || (!a.relative && a.index >= list[a.slot].count))
@@ -720,12 +749,16 @@ struct Translator: Builder {
       auto const size = emit(vec(u, 2), query_size, {img, emit(u, extract, {coords, 0})});
       auto const dims = emit(raw, construct, {size, number(0), emit(u, query_levels, {img})});
       auto const mode = (token >> 11u) & 3u;
-      if (mode != 0 && mode != 2) {
+      if (mode > 2) {
         unsupported("resinfo return type");
         return;
       }
       auto const val = permute(raw, dims, t.swizzle);
-      if (mode == 2) write(dest, raw, val);
+      if (mode == 1) {
+        auto converted  = emit(floats, from_uint, {dims});
+        auto reciprocal = emit(floats, fdiv, {cast(floats, literal(0x3f800000)), converted});
+        write(dest, floats, permute(floats, emit(floats, shuffle, {reciprocal, converted, 0, 1, 6, 7}), t.swizzle));
+      } else if (mode == 2) write(dest, raw, val);
       else write(dest, floats, emit(floats, from_uint, {val}));
       return;
     }
@@ -746,7 +779,12 @@ struct Translator: Builder {
       dy = xy(source(floats));
     }
     auto const pair  = emit(combined, sampled_image, {img, emit(sampler, load, {samplers[s.slot]})});
-    auto const color = op == sample_op   ? emit(floats, sample_implicit, {pair, uv})
+    auto const color = sample_offset
+                       ? (op == sample_op     ? emit(floats, sample_implicit, {pair, uv, 8, sample_offset})
+                          : op == sample_d_op ? emit(floats, sample_explicit, {pair, uv, 12, dx, dy, sample_offset})
+                          : op == sample_l_op ? emit(floats, sample_explicit, {pair, uv, 10, lod, sample_offset})
+                                              : emit(floats, sample_implicit, {pair, uv, 9, lod, sample_offset}))
+                     : op == sample_op   ? emit(floats, sample_implicit, {pair, uv})
                      : op == sample_d_op ? emit(floats, sample_explicit, {pair, uv, 4, dx, dy})
                      : op == sample_l_op ? emit(floats, sample_explicit, {pair, uv, 2, lod})
                                          : emit(floats, sample_implicit, {pair, uv, 1, lod});
@@ -771,6 +809,16 @@ struct Translator: Builder {
   auto flow(Dx op) -> void {
     if (op == ret_op) {
       return_outputs();
+      return;
+    }
+    if (op == switch_op) {
+      auto const selector  = emit(u, extract, {source(raw), 0});
+      auto&      selection = blocks.emplace_back();
+      selection.merge      = id();
+      put(body, selection_merge, {selection.merge, 0});
+      selection.dispatch = body.size();
+      selection.cases    = {selector, selection.merge};
+      terminated         = true;
       return;
     }
     if (op == if_op) {
@@ -810,6 +858,37 @@ struct Translator: Builder {
       return;
     }
     auto& block = blocks.back();
+    if (op == case_op || op == default_op || op == endswitch_op) {
+      if (!block.dispatch) {
+        fail("case outside switch");
+        return;
+      }
+      if (op == endswitch_op) {
+        go(block.merge);
+        Words dispatch;
+        append(dispatch, switch_branch, block.cases);
+        body.insert(body.begin() + static_cast<std::ptrdiff_t>(block.dispatch), dispatch.begin(), dispatch.end());
+        mark(block.merge);
+        blocks.pop_back();
+        return;
+      }
+      auto const target = id();
+      if (op == default_op) {
+        if (block.cases[1] != block.merge) fail("duplicate default");
+        block.cases[1] = target;
+      } else {
+        auto const value = operand();
+        if (value.immediate.size() != 1 || block.cases.size() >= 65532) {
+          fail("invalid switch case");
+          return;
+        }
+        block.cases.push_back(value.immediate.front());
+        block.cases.push_back(target);
+      }
+      go(target);
+      mark(target);
+      return;
+    }
     if (op == endloop_op) {
       if (!block.header) {
         fail("expected endif");
@@ -823,7 +902,7 @@ struct Translator: Builder {
       return;
     }
     if (op == else_op || op == endif_op) {
-      if (block.header || (op == else_op && !block.otherwise)) {
+      if (block.dispatch || block.header || (op == else_op && !block.otherwise)) {
         fail("unmatched else/endif");
         return;
       }
@@ -840,7 +919,7 @@ struct Translator: Builder {
       return;
     }
     for (auto const& loop: std::views::reverse(blocks)) {
-      if (!loop.header) continue;
+      if (!loop.header && !(loop.dispatch && (op == break_op || op == breakc_op))) continue;
       auto const target = op == break_op || op == breakc_op ? loop.merge : loop.next;
       if (op == break_op || op == continue_op) go(target);
       else {
@@ -955,6 +1034,8 @@ struct Translator: Builder {
       {ftou_op, fp, ui, to_uint, 0, true},
       {itof_op, si, fp, from_int, 0, true},
       {utof_op, ui, fp, from_uint, 0, true},
+      {deriv_rtx_fine_op, fp, fp, ddx_fine, 0, true},
+      {deriv_rty_fine_op, fp, fp, ddy_fine, 0, true},
       {deriv_rtx_coarse_op, fp, fp, ddx_coarse, 0, true},
       {deriv_rty_coarse_op, fp, fp, ddy_coarse, 0, true},
       {deriv_rtx_op, fp, fp, ddx, 0, true},
@@ -978,9 +1059,9 @@ struct Translator: Builder {
     auto const type = [&](Kind k) { return k == fp ? floats : k == si ? ints : k == mask ? flags : raw; };
     for (auto const& rule: rules) {
       if (rule.code != op) continue;
-      bool const coarse   = op == deriv_rtx_coarse_op || op == deriv_rty_coarse_op;
-      derivative_control |= coarse;
-      if ((coarse || op == deriv_rtx_op || op == deriv_rty_op) && result.stage != ShaderStage::pixel) {
+      bool const controlled = op >= deriv_rtx_coarse_op && op <= deriv_rty_fine_op;
+      derivative_control   |= controlled;
+      if ((controlled || op == deriv_rtx_op || op == deriv_rty_op) && result.stage != ShaderStage::pixel) {
         fail("vertex derivatives");
         return;
       }
@@ -1008,10 +1089,22 @@ struct Translator: Builder {
       unsupported("unsupported instruction controls");
       return;
     }
+    sample_offset = 0;
     auto ext = token;
     while (ext >> 31u) {
       ext             = take();
       auto const info = ext & 0x7fffffffu;
+      if ((info & 63u) == 1 && !(info & 0x7ffe0000u) && op >= sample_op && op <= sample_b_op) {
+        auto component = [&](Word shift) {
+          auto const component_id = id();
+          auto const value        = ((info >> shift) & 15u) ^ 8u;
+          put(types, constant, {i, component_id, value - 8u});
+          return component_id;
+        };
+        sample_offset = id();
+        put(types, constant_composite, {vec(i, 2), sample_offset, component(9), component(13)});
+        continue;
+      }
       if (info != 0xc2 && info != 0x155543) {
         unsupported("instruction extension");
         return;
@@ -1023,12 +1116,24 @@ struct Translator: Builder {
       return;
     }
     if (!started) begin();
-    if (terminated && op != else_op && op != endif_op && op != endloop_op) {
+    if (
+      terminated
+      && op != case_op
+      && op != default_op
+      && op != endswitch_op
+      && op != else_op
+      && op != endif_op
+      && op != endloop_op
+    ) {
       fail("instruction after terminator");
       return;
     }
     switch (op) {
     case nop_op      : return;
+    case switch_op   :
+    case case_op     :
+    case default_op  :
+    case endswitch_op:
     case loop_op     :
     case endloop_op  :
     case break_op    :
@@ -1112,8 +1217,31 @@ struct Translator: Builder {
       offset          = static_cast<std::size_t>(code.data() - data.data()) + pos;
       token           = code[pos];
       opcode          = token & 2047u;
+      if (opcode == std::to_underlying(customdata_op)) {
+        if (token >> 11u != 3 || started || immediate.var || pos + 2 > code.size()) {
+          unsupported("unexpected custom data");
+          return;
+        }
+        auto const length = code[pos + 1];
+        if (length < 6 || length > code.size() - pos || (length - 2) % 4 || length > 16386) {
+          fail("invalid immediate constant buffer");
+          return;
+        }
+        immediate.count    = (length - 2) / 4;
+        auto const type    = declare(type_array, {raw, number(immediate.count)});
+        auto const initial = id();
+        Words      values{type, initial};
+        for (auto j = pos + 2; j < pos + length; j += 4)
+          values.push_back(composite({code[j], code[j + 1], code[j + 2], code[j + 3]}));
+        append(types, constant_composite, values);
+        immediate.var = id();
+        put(types, variable, {ptr(private_data, type), immediate.var, private_data, initial});
+        result.opcodes.push_back(opcode);
+        pos += length;
+        continue;
+      }
       auto const size = (token >> 24u) & 127u;
-      if (!supported(opcode) || (model < 0x50 && (opcode == 122 || opcode == 124))) {
+      if (!supported(opcode) || (model < 0x50 && (opcode >= 122 && opcode <= 125))) {
         unsupported("unimplemented DXBC opcode");
         return;
       }

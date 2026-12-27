@@ -137,6 +137,18 @@ auto Camera2D::left_top(Vec2 focus, double ratio_x, double ratio_y, Viewport cli
 
 auto Camera2D::matrix(bool subpixel) const -> Mat4 {
   auto p     = origin(subpixel);
+  if (sx) {
+    auto const x = pos_.x - p.x, y = pos_.y - p.y;
+    auto const c = std::cos(radians(angle_z_)), sine = std::sin(radians(angle_z_));
+    auto       result = math::identity();
+    result.m[0][0]    = c * static_cast<float>(ratio_x_);
+    result.m[0][1]    = -sine;
+    result.m[1][0]    = sine;
+    result.m[1][1]    = c * static_cast<float>(ratio_y_);
+    result.m[3][0]    = -c * x - sine * y + x + p.x;
+    result.m[3][1]    = sine * x - c * y + y + p.y;
+    return result;
+  }
   auto scale = math::scale(static_cast<float>(ratio_x_), static_cast<float>(ratio_y_), 1);
   auto angle = math::identity();
   if (angle_z_ != 0) {

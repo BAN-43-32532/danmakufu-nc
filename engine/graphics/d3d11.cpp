@@ -28,7 +28,7 @@ constexpr auto unavailable  = std::unexpected(error::platform_unavailable);
 constexpr auto bad_argument = std::unexpected(error::invalid_argument);
 constexpr auto bad_handle   = std::unexpected(error::invalid_handle);
 
-consteval auto blend_state(blend_mode mode) -> D3D11_RENDER_TARGET_BLEND_DESC {
+constexpr auto blend_state(blend_mode mode, blend_profile profile = {}) -> D3D11_RENDER_TARGET_BLEND_DESC {
   static constexpr auto factors = std::to_array<D3D11_BLEND>({
     D3D11_BLEND_ZERO,
     D3D11_BLEND_ONE,
@@ -43,7 +43,7 @@ consteval auto blend_state(blend_mode mode) -> D3D11_RENDER_TARGET_BLEND_DESC {
   static constexpr auto operations = std::to_array<D3D11_BLEND_OP>({
     D3D11_BLEND_OP_ADD, D3D11_BLEND_OP_SUBTRACT, D3D11_BLEND_OP_REV_SUBTRACT, D3D11_BLEND_OP_MIN, D3D11_BLEND_OP_MAX
   });
-  auto const spec = blend_spec(mode);
+  auto const            spec       = blend_spec(mode, profile);
   return {
     mode != blend_mode::opaque,
     factors[static_cast<unsigned>(spec.color_src)],
@@ -56,11 +56,6 @@ consteval auto blend_state(blend_mode mode) -> D3D11_RENDER_TARGET_BLEND_DESC {
   };
 }
 
-constexpr auto blends = []() consteval {
-  std::array<D3D11_RENDER_TARGET_BLEND_DESC, blend_count> states;
-  for (unsigned i = 0; i < blend_count; ++i) states[i] = blend_state(static_cast<blend_mode>(i));
-  return states;
-}();
 constexpr unsigned shader_slots = 8;
 constexpr auto     depth_format = DXGI_FORMAT_D24_UNORM_S8_UINT;
 constexpr auto     color_format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -131,7 +126,7 @@ struct Effect {
 
 struct BlendKey {
   blend_mode blend{};
-  bool       legacy{};
+  blend_profile profile{};
   auto       operator<=>(BlendKey const&) const = default;
 };
 
@@ -220,7 +215,7 @@ struct D3d11Backend::Impl {
   Com<ID3D11Buffer>                                       vertices, index_buffer, scene;
   unsigned                                                vertex_capacity{}, index_capacity{};
   std::map<unsigned, ParameterBuffer>              parameters;
-  std::array<Com<ID3D11SamplerState>, 5>           samplers;
+  std::array<Com<ID3D11SamplerState>, 6>                  samplers;
   std::array<ID3D11ShaderResourceView*, shader_slots + 1> views{};
   std::array<ID3D11SamplerState*, shader_slots>           states{};
   bool                                                    has_pipeline{}, has_scene_constants{}, has_sampler_shader{};
@@ -423,7 +418,9 @@ struct D3d11Backend::Impl {
     requested_hdr = config.hdr;
     if (
       requested_hdr != hdr_mode::off
-      && !configure_swap(swap.get(), requested_hdr, target_window, back_count, config.width, config.height, swap_flags(), stats)
+      && !check(configure_swap(
+        swap.get(), requested_hdr, target_window, back_count, config.width, config.height, swap_flags(), stats
+      ))
     )
       return false;
     latency = IDXGISwapChain3_GetFrameLatencyWaitableObject(swap.get());
@@ -453,13 +450,13 @@ struct D3d11Backend::Impl {
 
     for (unsigned i = 0; i < samplers.size(); ++i) {
       auto desc     = default_sampler;
-      desc.Filter   = i == 2           ? D3D11_FILTER_ANISOTROPIC
+      desc.Filter   = i == 2 || i == 5 ? D3D11_FILTER_ANISOTROPIC
                     : i == 1 || i == 4 ? D3D11_FILTER_MIN_MAG_MIP_LINEAR
                                        : D3D11_FILTER_MIN_MAG_MIP_POINT;
       desc.AddressU = desc.AddressV = desc.AddressW = i >= 2 ? D3D11_TEXTURE_ADDRESS_WRAP : D3D11_TEXTURE_ADDRESS_CLAMP;
-      desc.MaxAnisotropy                            = i == 2 ? 16 : 1;
+      desc.MaxAnisotropy                            = i == 2 || i == 5 ? 16 : 1;
       desc.ComparisonFunc                           = D3D11_COMPARISON_ALWAYS;
-      desc.MaxLOD                                   = D3D11_FLOAT32_MAX;
+      desc.MaxLOD                                   = i == 5 ? 0 : D3D11_FLOAT32_MAX;
       if (!check(ID3D11Device_CreateSamplerState(device.get(), &desc, samplers[i].put()))) return false;
       auto* state = samplers[i].get();
       ID3D11DeviceContext_PSSetSamplers(context.get(), shader_slots + i, 1, &state);
@@ -476,7 +473,7 @@ struct D3d11Backend::Impl {
   }
 
   auto prepare(PipelineKey key, ShaderBinding const& binding = {}) -> bool {
-    if (static_cast<unsigned>(key.blend) >= blends.size() || key.cull > cull_mode::back) return false;
+    if (static_cast<unsigned>(key.blend) >= blend_count || key.cull > cull_mode::back) return false;
     auto* effect  = binding.shader.generation ? &effects[binding.shader.index] : nullptr;
     auto& cache   = effect ? effect->pipelines : pipelines;
     key.technique = binding.technique;
@@ -572,17 +569,13 @@ struct D3d11Backend::Impl {
       item.layout = layout_slot.get();
     }
 
-    bool const effective_legacy =
-      key.legacy
-      && (key.blend == blend_mode::alpha || key.blend == blend_mode::add_argb || key.blend == blend_mode::subtract);
-    auto& blend_slot = blend_states[{key.blend, effective_legacy}];
+    auto& blend_slot = blend_states[{key.blend, key.profile}];
     if (!blend_slot.get()) {
-      constexpr auto   off = blends[0];
+      constexpr auto   off = blend_state(blend_mode::opaque);
       D3D11_BLEND_DESC desc{
         false, false, {off, off, off, off, off, off, off, off}
       };
-      desc.RenderTarget[0] = blends[static_cast<unsigned>(key.blend)];
-      if (effective_legacy) desc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_SRC_ALPHA;
+      desc.RenderTarget[0] = blend_state(key.blend, key.profile);
       if (!check(ID3D11Device_CreateBlendState(dev, &desc, blend_slot.put()))) return false;
     }
     item.blend = blend_slot.get();
@@ -1008,7 +1001,7 @@ struct D3d11Backend::Impl {
       values.control = {
         draw.texture.generation != 0,
         static_cast<unsigned>(draw.sampler),
-        texture_alpha(draw.blend, false),
+        texture_alpha(draw.blend, draw.profile),
         draw.blend == blend_mode::premultiplied_alpha
       };
       if (draw.fog_enable && pass.fog.enabled) {
@@ -1057,7 +1050,7 @@ struct D3d11Backend::Impl {
       values.control     = {
         draw.glyph ? 2u : static_cast<unsigned>(draw.texture.generation != 0),
         static_cast<unsigned>(draw.sampler),
-        texture_alpha(draw.blend, draw.legacy_blend),
+        texture_alpha(draw.blend, draw.profile),
         draw.blend == blend_mode::premultiplied_alpha ? 1u : 0u
       };
       if (draw.projected && draw.fog.enabled) {
@@ -1104,7 +1097,7 @@ struct D3d11Backend::Impl {
       values.control     = {
         0,
         static_cast<unsigned>(draw.sampler),
-        texture_alpha(draw.blend, draw.legacy_blend, draw.scope),
+        texture_alpha(draw.blend, draw.profile, draw.scope),
         draw.blend == blend_mode::premultiplied_alpha
       };
       if (draw.alpha_threshold >= 0) {
@@ -1180,7 +1173,9 @@ auto D3d11Backend::resize(std::uint32_t width, std::uint32_t height) -> status {
   if (!d.idle()) return unavailable;
   d.back = {};
   if (
-    !configure_swap(d.swap.get(), d.requested_hdr, d.target_window, back_count, width, height, d.swap_flags(), d.stats)
+    !d.check(
+      configure_swap(d.swap.get(), d.requested_hdr, d.target_window, back_count, width, height, d.swap_flags(), d.stats)
+    )
     || !d.acquire({width, height})
   )
     return unavailable;
@@ -1269,6 +1264,8 @@ auto D3d11Backend::create_shader(shader::Program const& program) -> result<Shade
   auto address = [](shader::address_mode mode) {
     if (mode == shader::address_mode::wrap) return D3D11_TEXTURE_ADDRESS_WRAP;
     if (mode == shader::address_mode::mirror) return D3D11_TEXTURE_ADDRESS_MIRROR;
+    if (mode == shader::address_mode::border) return D3D11_TEXTURE_ADDRESS_BORDER;
+    if (mode == shader::address_mode::mirror_once) return D3D11_TEXTURE_ADDRESS_MIRROR_ONCE;
     return D3D11_TEXTURE_ADDRESS_CLAMP;
   };
   for (unsigned i = 0; i < shader_slots; ++i) {
@@ -1277,11 +1274,13 @@ auto D3d11Backend::create_shader(shader::Program const& program) -> result<Shade
     desc.AddressU     = address(state.u);
     desc.AddressV     = address(state.v);
     desc.AddressW     = desc.AddressU;
-    desc.Filter       = static_cast<D3D11_FILTER>(
-      (state.min_linear ? 16u : 0u) | (state.mag_linear ? 4u : 0u) | (state.mip_linear ? 1u : 0u)
-    );
+    desc.Filter       = state.anisotropic
+                        ? D3D11_FILTER_ANISOTROPIC
+                        : static_cast<D3D11_FILTER>(
+                            (state.min_linear ? 16u : 0u) | (state.mag_linear ? 4u : 0u) | (state.mip_linear ? 1u : 0u)
+                          );
     desc.ComparisonFunc = D3D11_COMPARISON_ALWAYS;
-    desc.MaxAnisotropy  = 1;
+    desc.MaxAnisotropy  = state.anisotropic ? 16u : 1u;
     desc.MaxLOD         = state.mip_enabled ? D3D11_FLOAT32_MAX : 0;
     if (!d.check(ID3D11Device_CreateSamplerState(d.device.get(), &desc, item.samplers[i].put()))) {
       cleanup_unused_parameters();
@@ -1411,8 +1410,7 @@ auto D3d11Backend::retirement_backlog() -> RetirementBacklog {
   auto& d = *impl_;
 
   // Entries follow queue submission order. Probe only the completed prefix, without a flush or wait.
-  auto const first =
-    std::partition_point(d.retired.begin(), d.retired.end(), [&](auto const& item) { return d.signalled(item); });
+  auto const first = std::ranges::partition_point(d.retired, [&](auto const& item) { return d.signalled(item); });
   RetirementBacklog result{
     static_cast<std::size_t>(first - d.retired.begin()), static_cast<std::size_t>(d.retired.end() - first)
   };

@@ -80,6 +80,8 @@ enum Op : std::uint8_t {
   bit_not            = 200,
   ddx                = 207,
   ddy                = 208,
+  ddx_fine           = 210,
+  ddy_fine           = 211,
   ddx_coarse         = 213,
   ddy_coarse         = 214,
   loop_merge         = 246,
@@ -87,6 +89,7 @@ enum Op : std::uint8_t {
   label              = 248,
   branch             = 249,
   conditional        = 250,
+  switch_branch      = 251,
   kill               = 252,
   ret                = 253,
   unreachable        = 255

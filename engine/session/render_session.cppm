@@ -197,7 +197,7 @@ struct RenderSession: engine::preload::Residency {
   } slot;
 
   auto wait_for_slot() -> void {
-    if (!slot.consume() || device_owner_->backend() == backend_kind::vulkan) return;
+    if (!slot.consume()) return;
     if (!with_renderer([](auto& r) { return r.wait_for_frame(); })) failed = true;
   }
 
@@ -230,6 +230,7 @@ struct RenderSession: engine::preload::Residency {
   void        transform_canvas(math::Mat4 const& matrix);
   gfx::ShaderBinding      binding;
   math::Mat4              world = math::identity(), view = world, projection = world;
+  gfx::blend_profile      profile{gfx::blend_profile::ph3_legacy};
   Light                   light;
   Material                material{};
   Viewport                viewport{};
@@ -847,6 +848,7 @@ struct Camera3D {
 };
 
 struct Camera2D {
+  bool                      sx{};
   bool                      b_enable_{};
   math::Vec2                pos_{400, 300};
   double                    ratio_x_{1}, ratio_y_{1}, angle_z_{};
@@ -1160,7 +1162,7 @@ class TextureCatalog {
   void               release(std::string const&);
   [[nodiscard]] auto reserve(std::string const& key) -> Ticket;
   [[nodiscard]] auto request(std::string path) -> Ticket;
-  [[nodiscard]] auto target(std::string const&, session::Extent, bool exact = false) -> Ticket;
+  [[nodiscard]] auto target(std::string const&, session::Extent, bool exact = false, bool strict_gt = true) -> Ticket;
   [[nodiscard]] auto complete(TextureRef const&, session::RenderSession*, std::function_ref<ImageBytes(bool)> read)
     -> LoadResult;
   [[nodiscard]] auto probe(TextureRef const&, ImageBytes) -> LoadResult;
@@ -1272,6 +1274,8 @@ class ShaderHost {
  public:
   void technique(std::string name) { state_.technique(std::move(name)); }
 
+  auto               set(std::string name, std::int32_t value) -> void;
+  auto               set(std::string name, std::vector<std::int32_t> value) -> void;
   void               set(std::string name, float value);
   void               set(std::string name, math::Vec4 value);
   void               set(std::string name, math::Mat4 const& value);

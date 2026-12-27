@@ -14,14 +14,15 @@ void skin_parameters(
   session::Matrices const& matrices,
   session::PackedColor     color
 ) {
-  shader.technique("BasicTec");
   shader.set("mViewProj", math::mul(device.view, device.projection));
   auto                 vector = [](session::ColorValue c) { return math::Vec4{c.r, c.g, c.b, c.a}; };
-  constexpr math::Vec4 white{1, 1, 1, 1};
-  shader.set("lightDirection", white);
-  shader.set("lightDiffuse", white);
-  shader.set("materialDiffuse", vector(session::lit_color(device.material.Diffuse, device.light.Diffuse, color)));
-  shader.set("materialAmbient", vector(session::lit_color(device.material.Ambient, device.light.Ambient, color)));
+  auto const           dir    = math::normalize(device.light.direction);
+  shader.set("lightDirection", math::Vec4{-dir.x, -dir.y, -dir.z, 0});
+  shader.set("lightDiffuse", vector(device.light.Diffuse));
+  auto const diffuse = session::lit_color(device.material.Diffuse, device.light.Diffuse, color);
+  auto const ambient = session::lit_color(device.material.Ambient, device.light.Ambient, color);
+  shader.set("materialDiffuse", device.lighting ? vector(diffuse) : math::Vec4{0, 0, 0, 1});
+  shader.set("materialAmbient", device.lighting ? vector(ambient) : math::Vec4{1, 1, 1, 1});
   shader.set("fogNear", device.fog.start);
   shader.set("fogFar", device.fog.end);
   shader.set("mWorldMatrixArray", matrices.palette(device.world));

@@ -1,6 +1,7 @@
 module dnc.engine.session.render_session;
 import std;
 import dnc.engine.asset.unicode;
+import dnc.engine.core.utility;
 
 namespace engine::runtime {
 auto skin_source() noexcept -> std::string_view {
@@ -96,37 +97,21 @@ auto shader_text(VfsHost& files, std::string const& key) -> std::expected<std::s
   return std::move(*utf);
 }
 
-// Expand includes through the same mounts as the effect. Hash the expanded
-// source so that a change to a helper also invalidates its consumers.
-auto expand_shader(VfsHost& files, std::string const& key, std::string_view text, std::string& output, unsigned depth)
-  -> bool {
-  if (depth > 32) return false;
-  auto trim = [](std::string_view s) {
-    return s.substr(std::min(s.find_first_not_of(" \t"), s.size()));
-  };
-  while (!text.empty()) {
-    auto line = text.substr(0, text.find('\n'));
-    text.remove_prefix(std::min(line.size() + 1, text.size()));
-    auto part = trim(line);
-    if (part.starts_with('#')) {
-      part = trim(part.substr(1));
-      if (part.starts_with("include")) {
-        part = trim(part.substr(7));
-        if (part.empty() || (part.front() != '"' && part.front() != '<')) return false;
-        auto end = part.find(part.front() == '"' ? '"' : '>', 1);
-        if (end == std::string_view::npos) return false;
-        auto child = key.substr(0, key.find_last_of("/\\") + 1);
-        child += part.substr(1, end - 1);
-        auto source = shader_text(files, child);
-        if (!source || !expand_shader(files, child, *source, output, depth + 1)) return false;
-        continue;
-      }
-    }
-    output.append(line).push_back('\n');
-    if (output.size() > 16 * 1024 * 1024) return false;
+struct ShaderInclude final: shader::IncludeResolver {
+  VfsHost& files;
+
+  explicit ShaderInclude(VfsHost& host): files{host} {}
+
+  auto resolve(std::string_view name, std::string_view parent, bool system)
+    -> std::expected<std::pair<std::string, std::string>, std::string> override {
+    auto child   = system ? utility::PathProperty::module_directory()
+                          : std::string{parent.substr(0, parent.find_last_of("/\\") + 1)};
+    child       += name;
+    auto content = shader_text(files, child);
+    if (!content) return std::unexpected(content.error());
+    return std::pair{std::move(child), std::move(*content)};
   }
-  return true;
-}
+};
 }  // namespace
 
 auto compile_shader(GraphicsHost& host, VfsHost* files, ShaderSource input) -> shader::BuildResult {
@@ -140,8 +125,10 @@ auto compile_shader(GraphicsHost& host, VfsHost* files, ShaderSource input) -> s
   }
   auto const* program = input.text ? input.text : &source;
   if (files && program->contains('#')) {
-    if (!expand_shader(*files, input.key, *program, expanded, 0))
-      return std::unexpected("Invalid shader include: " + label);
+    ShaderInclude includes{*files};
+    auto          result = shader::preprocess(*program, input.key, &includes);
+    if (!result) return std::unexpected("Invalid shader include: " + label + " " + result.error());
+    expanded = std::move(*result);
     program = &expanded;
   }
   auto result = host.shader_cache.compile(*program);
@@ -160,6 +147,16 @@ void ShaderHost::release_texture_slot(std::string_view name) {
     textures_[slot->index].reset();
     available_.push_back(slot->index);
   }
+}
+
+auto ShaderHost::set(std::string name, std::int32_t value) -> void {
+  release_texture_slot(name);
+  state_.set(std::move(name), value);
+}
+
+auto ShaderHost::set(std::string name, std::vector<std::int32_t> value) -> void {
+  release_texture_slot(name);
+  state_.set(std::move(name), std::move(value));
 }
 
 void ShaderHost::set(std::string name, float value) {

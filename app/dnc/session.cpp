@@ -335,7 +335,10 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
     session->theme_preference = config->graphics.at("ui_theme");
     apply_window_theme(core, session->theme_preference);
   }
-  if (!headless) core.overlay.attach(core.context.log, version, config->is_log_window(), !config->is_mouse_visible());
+  if (!headless)
+    core.overlay.attach(
+      core.context.log, version, config->is_log_window(), !config->is_mouse_visible(), core.window.sdl_window()
+    );
   auto const requested = engine::presentation::parse_game_mode(engine::presentation::option_value(options, "game_mode"));
   auto const effective_mode = engine::script::effective_game_mode(requested, config->detected_engine());
   engine::overlay::startup(

@@ -29,6 +29,7 @@ SamplerState linear_clamp : register(s9);
 SamplerState anisotropic_wrap : register(s10);
 SamplerState point_wrap : register(s11);
 SamplerState linear_wrap : register(s12);
+SamplerState anisotropic_base : register(s13);
 
 struct Vertex {
  float4 position : SV_Position;
@@ -125,7 +126,7 @@ float4 filtered(float2 uv,float2 size,bool straight,bool tile,float2 lo,float2 h
 float4 bicubic(float2 uv,float2 size,bool tile,float2 lo,float2 hi,uint mode){
  float2 p=uv*size;
  float2 fw=max(abs(ddx(p)),abs(ddy(p)));
- bool straight=mode<2 && control.z==0;
+ bool straight=mode<2 && (control.z==0 || control.z==4);
  float4 sum=0;
  if(max(fw.x,fw.y)>=1)sum=filtered(tile?clamp(uv,lo,hi):uv,size,straight,tile,lo,hi);
  else if(straight){
@@ -161,7 +162,7 @@ float4 bicubic(float2 uv,float2 size,bool tile,float2 lo,float2 hi,uint mode){
 float4 sample_atlas(float2 uv,float4 bounds,uint mode) {
  float4 color=0;
  if(control.y==0)color=atlas.Sample(point_clamp,uv);
- else if(control.y==1 && (mode>=2 || control.z!=0))color=atlas.Sample(linear_clamp,uv);
+ else if(control.y==1 && (mode>=2 || (control.z!=0 && control.z!=4)))color=atlas.Sample(linear_clamp,uv);
  else if(control.y==3){
    // A fragment exactly on a texel boundary can interpolate a few ULPs below it.
    // Resolve ties toward the positive texel before the hardware nearest lookup.
@@ -182,7 +183,8 @@ float4 sample_atlas(float2 uv,float4 bounds,uint mode) {
    float mip=floor(bits/16);
    float spatial=floor(frac(bits*(lod>0?0.25:0.0625))*4);
    float level=mip==0?0:(mip==1?floor(lod+0.5):lod);
-   if(spatial==3 && mip>=2)color=atlas.SampleGrad(anisotropic_wrap,uv,ddx(uv),ddy(uv));
+   if(spatial==3 && mip==0)color=atlas.SampleGrad(anisotropic_base,uv,ddx(uv),ddy(uv));
+   else if(spatial==3)color=atlas.SampleGrad(anisotropic_wrap,uv,ddx(uv),ddy(uv));
    else if(spatial>=2)color=atlas.SampleLevel(linear_wrap,uv,level);
    else {
      float lo=floor(max(level,0.0));
@@ -202,7 +204,7 @@ float4 sample_atlas(float2 uv,float4 bounds,uint mode) {
    float2 lo=min(mid,bounds.xy+0.5/size),hi=max(mid,bounds.zw-0.5/size);
    if(control.y==6)color=bicubic(uv,size,tile,lo,hi,mode);
    else {
-     if(control.y==1)uv=clamp(uv,0.5/size,1-0.5/size);
+     if(control.y==1){tile=true;lo=0.5/size;hi=1-lo;uv=clamp(uv,lo,hi);}
      if(control.y==5){
        float2 p=uv*size;
        float2 dpx=ddx(p),dpy=ddy(p);
@@ -212,7 +214,7 @@ float4 sample_atlas(float2 uv,float4 bounds,uint mode) {
        float2 edge=0.5-0.5*inv_scale;
        uv=(floor(p)+0.5+(delta-clamp(delta,-edge,edge))/inv_scale)/size;
      }
-     color=filtered(tile?clamp(uv,lo,hi):uv,size,mode<2 && control.z==0,tile,lo,hi);
+     color=filtered(tile?clamp(uv,lo,hi):uv,size,mode<2 && (control.z==0 || control.z==4),tile,lo,hi);
    }
  }
  return color;
@@ -300,12 +302,13 @@ float4 ps_main(Vertex v):SV_Target{
  float4 texel=sample_atlas(v.uv,v.bounds,v.mode);
  if(v.mode>=2) result.a*=texel.r;
  else {
+ if(control.z==4)texel.rgb=1.0-texel.rgb;
  if(control.z==2)result.a=1;
  if(control.z==1)texel.rgb=texel.a>0?texel.rgb/texel.a:0;
  result*=texel;
  }
  }
- if(control.z==2 || result.a>0)result.rgb=lerp(result.rgb,fog_color.rgb,v.fog);
+ if(control.z!=1 || result.a>0)result.rgb=lerp(result.rgb,fog_color.rgb,v.fog);
  if((control.w&1)!=0)result.rgb*=result.a;
  if(!passes_alpha(result.a))discard;
  result=finish_draw(result,v.position.xy);
@@ -316,10 +319,18 @@ float4 ps_main(Vertex v):SV_Target{
 struct SkinOutput {float4 position:SV_Position;float4 diffuse:COLOR;float2 uv:TEXCOORD0;float fog:FOG;};
 float4 ps_skin(SkinOutput v):SV_Target{
  float4 result=v.diffuse;
- if(control.x!=0)result*=sample_atlas(v.uv,0,1);
+ if(control.x!=0){
+   float4 texel=sample_atlas(v.uv,0,1);
+   if(control.z==4)texel.rgb=1.0-texel.rgb;
+   if(control.z==2)result.a=1;
+   if(control.z==1)texel.rgb=texel.a>0?texel.rgb/texel.a:0;
+   result*=texel;
+ }
+ if(control.z!=1 || result.a>0)result.rgb=lerp(result.rgb,fog_color.rgb,saturate(1-v.fog)*options.w);
+ if((control.w&1)!=0)result.rgb*=result.a;
  if(!passes_alpha(result.a))discard;
- if(control.z==2 || result.a>0)result.rgb=lerp(result.rgb,fog_color.rgb,saturate(1-v.fog)*options.w);
  result=finish_draw(result,v.position.xy);
+ if(hdr_balance.z>0)result.rgb=encode_light(linear_light(result.rgb)*hdr_balance.y,(uint)hdr_balance.z);
  return result;
 }
 struct Screen {float4 position:SV_Position;float2 uv:TEXCOORD;};

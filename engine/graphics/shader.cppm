@@ -72,6 +72,13 @@ struct Constant {
     std::ranges::copy(std::as_bytes(std::span(&word, 1)), bytes.data() + offset + relative);
   }
 
+  auto set_int(std::size_t relative, std::span<std::byte> bytes, std::int32_t value) const -> void {
+    if (type == scalar_type::float_type) return set_float(relative, bytes, static_cast<float>(value));
+    if (offset > bytes.size() || size > bytes.size() - offset || relative > size || size - relative < 4) return;
+    if (type == scalar_type::bool_type) value = value != 0;
+    std::ranges::copy(std::as_bytes(std::span{&value, 1}), bytes.data() + offset + relative);
+  }
+
   auto operator==(Constant const&) const -> bool = default;
 };
 
@@ -80,11 +87,11 @@ struct Texture {
   std::uint32_t slot{};
   auto          operator==(Texture const&) const -> bool = default;
 };
-enum class address_mode : std::uint8_t { wrap, mirror, clamp };
+enum class address_mode : std::uint8_t { wrap, mirror, clamp, border, mirror_once };
 
 struct Sampler {
   address_mode u{address_mode::wrap}, v{address_mode::wrap};
-  bool         min_linear{true}, mag_linear{true}, mip_linear{}, mip_enabled{};
+  bool         min_linear{true}, mag_linear{true}, mip_linear{}, mip_enabled{}, anisotropic{};
   auto         operator==(Sampler const&) const -> bool = default;
 };
 
@@ -94,6 +101,7 @@ struct Pass {
   std::uint32_t         cbuffer_size{};
   std::vector<Constant> constants;
   std::vector<Texture>  textures;
+  bool                  skin{};
   auto                  operator==(Pass const&) const -> bool = default;
 };
 
@@ -113,6 +121,14 @@ struct Diagnostics {
   std::string translated, warnings;
 };
 
+struct IncludeResolver {
+  virtual auto resolve(std::string_view name, std::string_view parent, bool system)
+    -> std::expected<std::pair<std::string, std::string>, std::string> = 0;
+};
+
+auto preprocess(std::string_view source, std::string_view path = {}, IncludeResolver* resolver = nullptr)
+  -> std::expected<std::string, std::string>;
+
 auto compile(std::string_view source, Diagnostics* diagnostics = nullptr) -> std::expected<Program, std::string>;
 
 // An empty directory disables disk access. No process-wide cache state.
@@ -125,7 +141,7 @@ struct Cache {
 
 namespace detail {
 // Bump when either the injected effect wrapper or its compile flags change.
-inline constexpr std::uint64_t effect_wrapper_revision = 3;
+inline constexpr std::uint64_t effect_wrapper_revision = 4;
 // Only for freshly compiled, trusted built-ins. External bytecode also requires validation.
 [[nodiscard]] auto translate_builtin(std::span<std::byte const> bytes) -> std::expected<SpirvModule, ShaderError>;
 [[nodiscard]] auto encode_program(Program value) -> bytecode;

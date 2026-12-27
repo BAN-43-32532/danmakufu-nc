@@ -46,10 +46,10 @@ auto RenderSession::start() -> bool {
   output                      = {};
   current                     = {};
   device_owner_->reset();
-  auto const profile = hooks_.profiling && (*hooks_.profiling)();
-  auto       begin   = profile ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-  auto       record  = [&](char const* phase) {
-    if (!profile) return;
+  auto const profiling = hooks_.profiling && (*hooks_.profiling)();
+  auto       begin     = profiling ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+  auto       record    = [&](char const* phase) {
+    if (!profiling) return;
     auto end = std::chrono::steady_clock::now();
     io::diagnostic(
       std::format("graphics {}={:.4f}\n", phase, std::chrono::duration<double, std::milli>(end - begin).count())
@@ -79,7 +79,7 @@ auto RenderSession::start() -> bool {
   };
   // Initialization already tests the actual adapter and falls back on failure.
   // An independent capability probe can create a second device on a different GPU.
-  bool const direct = !profile || !hooks_.profile_probe;
+  bool const direct = !profiling || !hooks_.profile_probe;
   auto       result = graphics_backends::start(request.name, device, attempt, direct);
   if (!result && !request.strict && request.name != "auto" && !request.name.empty()) {
     io::diagnostic(std::format("Configured backend {} unavailable, falling back to auto\n", request.name.c_str()));
@@ -103,7 +103,7 @@ auto RenderSession::start() -> bool {
       if (hooks_.message) (*hooks_.message)(message, true);
     }
   }
-  if (profile)
+  if (profiling)
     io::diagnostic(
       std::format(
         "adapter={} warp={} window={}\n",
@@ -112,7 +112,7 @@ auto RenderSession::start() -> bool {
         int(device.window != nullptr)
       )
     );
-  if (profile && device_owner_->backend() == backend_kind::d3d11)
+  if (profiling && device_owner_->backend() == backend_kind::d3d11)
     io::diagnostic(
       std::format(
         "d3d11 factory={:.4f} create={:.4f} builtin={:.4f} states={:.4f}\n",
@@ -884,6 +884,7 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
         auto const& back = rows.back();
         return back.instance_count
             && back.blend == mode
+            && back.profile == profile
             && back.sampler == sampler
             && back.alpha_threshold == threshold
             && back.comparison == comparison;
@@ -892,7 +893,7 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
         auto& run           = rows.emplace_back();
         run.instance_offset = instances_.size();
         run.blend           = mode;
-        run.legacy_blend    = true;
+        run.profile         = profile;
         run.sampler         = sampler;
         run.alpha_threshold = threshold;
         run.comparison      = comparison;
@@ -928,7 +929,7 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
   auto& draw           = rows.emplace_back();
   draw.shader          = binding;
   draw.glyph           = image && image->glyph;
-  draw.legacy_blend    = true;
+  draw.profile         = profile;
   draw.blend           = mode;
   draw.depth_test      = depth;
   draw.depth_write     = depth && write_depth;
@@ -1001,17 +1002,28 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
       return;
     }
     auto& v = static_cast<NormalVertex const*>(vertices)[i];
-    float lambert{};
+    float lambert{}, highlight{};
     if (lighting) {
-      auto n  = math::mul(math::Vec4{v.normal.x, v.normal.y, v.normal.z, 0}, normal_mat);
-      lambert = std::max(0.f, -math::dot(math::normalize(math::Vec3{n.x, n.y, n.z}), light_dir));
+      auto const n      = math::mul(math::Vec4{v.normal.x, v.normal.y, v.normal.z, 0}, normal_mat);
+      auto const normal = math::normalize(math::Vec3{n.x, n.y, n.z});
+      lambert           = std::max(0.f, -math::dot(normal, light_dir));
+      if (specular && lambert > 0 && material.Power > 0) {
+        auto const half_vector = math::normalize(
+          math::Vec3{-view.m[0][2] - light_dir.x, -view.m[1][2] - light_dir.y, -view.m[2][2] - light_dir.z}
+        );
+        highlight = std::pow(std::max(0.f, math::dot(normal, half_vector)), material.Power);
+      }
     }
-    auto d = material.Diffuse, a = material.Ambient, e = material.Emissive;
-    auto channel = [&](float diffuse, float ambient, float emission) {
-      return lighting ? emission + diffuse * lambert * .5f + ambient * (.5f + 192.f / 255) : 1.f;
+    auto channel = [&](float ColorValue::* component) {
+      if (!lighting) return 1.f;
+      return material.Emissive.*component
+           + material.Diffuse.*component * lambert * (light.Diffuse.*component)
+           + material.Ambient.*component * (light.Ambient.*component)
+           + material.Specular.*component * highlight * (light.Specular.*component);
     };
-    auto color =
-      math::Color{channel(d.r, a.r, e.r), channel(d.g, a.g, e.g), channel(d.b, a.b, e.b), lighting ? d.a : 1.f};
+    math::Color const color{
+      channel(&ColorValue::r), channel(&ColorValue::g), channel(&ColorValue::b), lighting ? material.Diffuse.a : 1.f
+    };
     vertices_out[next++] = {v.position.x, v.position.y, v.position.z, v.texcoord.x, v.texcoord.y, color.to_argb_u32()};
   };
   if (atlas_strip) {
