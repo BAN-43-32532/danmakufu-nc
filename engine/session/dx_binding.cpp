@@ -1,5 +1,7 @@
 module dnc.engine.session.dx;
 import std;
+import dnc.vendor.deflate;
+import dnc.engine.core.vfs;
 import dnc.engine.core.directory;
 import dnc.engine.core.type;
 import dnc.engine.core.utility;
@@ -8,8 +10,10 @@ import dnc.engine.core.math;
 import dnc.engine.sim.world;
 import dnc.engine.session.render_session;
 import dnc.engine.session.render_type;
+import dnc.engine.session.vfs_host;
 import dnc.engine.session.input;
 import dnc.engine.platform;
+import dnc.engine.audio;
 import dnc.engine.audio.sound;
 import dnc.engine.script.file;
 import dnc.engine.script.vm;
@@ -249,6 +253,12 @@ bool DxScript::Func_LoadTextureInLoadThread(std::string path) {
 
 void DxScript::Func_RemoveTexture(std::string path) {
   if (path.empty()) return;
+  if (auto* catalog = ports_.services.textures; profile_.semantics.typed_int64 && catalog) {
+    if (auto target = catalog->named(path); target && target->explicit_target) {
+      catalog->release(path);
+      return;
+    }
+  }
   path = PathProperty::get_unique(std::move(path));
   if (map_texture_.erase(path)) ++map_texture_version_;
 }
@@ -990,9 +1000,13 @@ bool DxScript::Func_ObjShader_SetShaderF(int id, std::string path) {
   bool res = false;
   path     = PathProperty::get_unique(path);
   {
+    auto      cached = shader_cache_.find(path);
     ShaderRef shader = dx_shader(ports_);
     if (shader == nullptr) return false;
-    res = shader->create_from_file(path);
+    if (cached != shader_cache_.end()) {
+      shader->effect = cached->second->effect;
+      res            = true;
+    } else res = shader->create_from_file(path);
     object_table().set_object_shader(id, shader);
 
     if (!res) {
@@ -1153,7 +1167,11 @@ int DxScript::Func_ObjPrimitive_Create(int type) {
   if (type == OBJ_PRIMITIVE_2D) {
     create.template operator()<DxScriptPrimitiveObject2D>();
   } else if (type == OBJ_SPRITE_2D) {
-    return object_table().insert_sprite(get_script_id());
+    if (!profile_.semantics.typed_int64) return object_table().insert_sprite(get_script_id());
+    auto sprite          = std::make_unique<Plane>(Plane::Shape::sprite);
+    sprite->device       = ports_.graphics;
+    sprite->type_object_ = OBJ_SPRITE_2D;
+    obj                  = std::move(sprite);
   } else if (type == OBJ_SPRITE_LIST_2D) {
     create.template operator()<DxScriptSpriteListObject2D>();
   } else if (type == OBJ_PRIMITIVE_3D) {
@@ -1863,7 +1881,26 @@ bool DxScript::Func_ObjFile_Open(int id, std::string path) {
   auto* obj = dx_cast<DxFileObject>(ports_, get_object_pointer(id));
   if (obj == nullptr) return false;
 
-  return obj->open_r(PathProperty::get_unique(std::move(path)));
+  path = PathProperty::get_unique(std::move(path));
+  if (obj->open_r(path)) return true;
+  auto const& client = client_ports();
+  if (!client.files || !client.dialect || !client.dialect->semantics.typed_int64 || obj->kind != Class::lines)
+    return false;
+  auto reader = client.files->resolve(path);
+  if (!reader || !reader->open() || reader->size() < 0) return false;
+  std::string bytes(static_cast<std::size_t>(reader->size()), '\0');
+  if (bytes.empty()) return true;
+  if (reader->read(std::as_writable_bytes(std::span{bytes})) != bytes.size()) return false;
+  auto&       lines = static_cast<Lines&>(*obj);
+  std::size_t start = bytes.starts_with("\xEF\xBB\xBF") ? 3 : 0;
+  while (start < bytes.size()) {
+    auto end = bytes.find_first_of("\r\n", start);
+    lines.append_text_line(bytes.substr(start, end - start));
+    if (end == std::string::npos) break;
+    start = end + 1;
+    if (bytes[end] == '\r' && start < bytes.size() && bytes[start] == '\n') ++start;
+  }
+  return true;
 }
 
 bool DxScript::Func_ObjFile_OpenNW(int id, std::string path) {
@@ -2073,5 +2110,570 @@ std::wstring DxScript::Func_ObjFileB_ReadString(ObjFileB_ReadStringArgs params) 
     if (obj->file.read_bytes(read_size).empty()) return {};
     return {};
   }
+}
+
+namespace {
+math::Vec3 vector3(double x, double y, double z) {
+  return {static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)};
+}
+
+auto unpack(ScriptValue const& input) -> std::optional<math::Mat4> {
+  math::Mat4 matrix{};
+  auto       length = input.length_as_array();
+  if (length != 16 && length != 4) return {};
+  for (unsigned i{}; i < 4; ++i) {
+    auto row = length == 4 ? input.index_as_array(i) : input;
+    if (row.length_as_array() != length) return {};
+    for (unsigned j{}; j < 4; ++j)
+      matrix.m[i][j] = static_cast<float>(row.index_as_array(length == 4 ? j : i * 4 + j).as_real());
+  }
+  return matrix;
+}
+
+auto channels(std::uint32_t color, unsigned control) -> std::vector<ScriptValue> {
+  std::vector<ScriptValue> result;
+  for (unsigned i{}; i <= ((control >> 8) & 3); ++i) {
+    auto channel = (control >> (6 - 2 * i)) & 3;
+    result.push_back(ScriptValue::integer((color >> (24 - 8 * channel)) & 255));
+  }
+  return result;
+}
+
+auto hsv_color(double hue, double saturation, double value) -> std::uint32_t {
+  int   h = (number<int>(hue) % 360 + 360) % 360;
+  float s = static_cast<float>(number<int>(saturation) & 255) / 255.f;
+  int   v = number<int>(value) & 255;
+  float f = static_cast<float>(h % 60) / 60.f;
+  int   p = static_cast<int>(static_cast<float>(v) * (1 - s));
+  int   q = static_cast<int>(static_cast<float>(v) * (1 - s * f));
+  int   t = static_cast<int>(static_cast<float>(v) * (1 - s * (1 - f)));
+  switch (h / 60) {
+  case 0 : return session::pack_argb(0, v, t, p);
+  case 1 : return session::pack_argb(0, q, v, p);
+  case 2 : return session::pack_argb(0, p, v, t);
+  case 3 : return session::pack_argb(0, p, q, v);
+  case 4 : return session::pack_argb(0, t, p, v);
+  default: return session::pack_argb(0, v, p, q);
+  }
+}
+}  // namespace
+
+std::uint32_t DxScript::render_color(int id) {
+  auto& manager = object_table();
+  auto  slot    = manager.resolve_slot(id);
+  if (slot.kind() == world::Kind::sprite) {
+    auto vertices = manager.sprite_row(slot).vertices();
+    return vertices.empty() ? 0xffffffffu : vertices.front().diffuse_color;
+  }
+  if (slot.body()) return manager.body_color(slot);
+  if (auto* render = manager.render_at(id)) return render->render_tint;
+  return 0;
+}
+
+void DxScript::set_filter(int id, unsigned slot, int filter) {
+  if (auto* p = object_table().render_at(id); p && filter >= 0 && filter <= 3) p->filters[slot] = filter;
+}
+
+ParticleList* DxScript::particle(int id) {
+  auto* obj  = get_object_pointer(id);
+  auto* prim = obj ? obj->prim_part() : nullptr;
+  return prim ? prim->particles.get() : nullptr;
+}
+
+auto DxScript::Obj_Create() -> int {
+  if (!check_run_in_main_thread()) return ID_INVALID;
+  auto obj            = dx_create<Object>(ports_);
+  obj->type_object_   = 0;
+  obj->render_part_   = true;
+  obj->requires_tick_ = false;
+  return add_object(obj);
+}
+
+auto DxScript::Obj_IsExists(int id) -> bool { return !Func_Obj_IsDeleted(id); }
+
+auto DxScript::GetMonitorWidth() -> int {
+  auto* host = ports_.services.graphics;
+  return host ? host->monitor.width : Func_GetScreenWidth();
+}
+
+auto DxScript::GetMonitorHeight() -> int {
+  auto* host = ports_.services.graphics;
+  return host ? host->monitor.height : Func_GetScreenHeight();
+}
+
+auto DxScript::IsLoadThreadLoading() -> bool {
+  auto* files = client_ports().files;
+  return (files && !files->idle()) || (ports_.services.textures && ports_.services.textures->loading());
+}
+
+auto DxScript::MatrixMultiply(ScriptValue const& a, ScriptValue const& b) -> std::vector<double> {
+  auto left = unpack(a), right = unpack(b);
+  if (!left || !right) {
+    report_script_error(script::to_script_text("Expected two 4x4 matrices"));
+    return {};
+  }
+  std::vector<double> result;
+  for (auto const& row: left->m)
+    for (unsigned j{}; j < 4; ++j) {
+      float sum{};
+      for (unsigned k{}; k < 4; ++k) sum += row[k] * right->m[k][j];
+      result.push_back(sum);
+    }
+  return result;
+}
+
+auto DxScript::SetFullscreenDisplayMatrix(ScriptValue const& mat) -> void {
+  auto matrix = unpack(mat);
+  if (!matrix) return report_script_error(script::to_script_text("Expected a 4x4 matrix"));
+  if (auto* host = ports_.services.graphics) host->display_transform = *matrix;
+}
+
+auto DxScript::ColorHSVtoRGB(double h, double s, double v) -> ScriptValue {
+  auto values = channels(hsv_color(h, s, v), COLOR_PERMUTE_RGB);
+  return create_value_array_value(values);
+}
+
+auto DxScript::ColorHSVtoHexRGB(double h, double s, double v) -> std::int64_t { return hsv_color(h, s, v); }
+
+auto DxScript::ColorHexToARGB(std::int64_t color) -> ScriptValue {
+  auto values = channels(static_cast<std::uint32_t>(color), 0x31b);
+  return create_value_array_value(values);
+}
+
+auto DxScript::ColorHexToARGB(std::int64_t color, int permute) -> ScriptValue {
+  auto values = channels(static_cast<std::uint32_t>(color), permute);
+  return create_value_array_value(values);
+}
+
+auto DxScript::ColorARGBToHex(ScriptValue const& values) -> std::int64_t {
+  if (values.length_as_array() < 4) return 0xffffffffLL;
+  auto at = [&](unsigned i) { return static_cast<int>(values.index_as_array(i).as_int()); };
+  return ColorARGBToHex(at(0), at(1), at(2), at(3));
+}
+
+auto DxScript::ColorARGBToHex(int a, int r, int g, int b) -> std::int64_t {
+  return session::pack_argb(a & 255, r & 255, g & 255, b & 255);
+}
+
+auto DxScript::CreateRenderTargetEx(std::string_view name, int width, int height) -> bool {
+  auto*       catalog = ports_.services.textures;
+  std::string key{name};
+  if (!catalog || width <= 0 || height <= 0 || map_texture_.contains(key) || catalog->named(key)) return false;
+  auto ticket = catalog->target(key, {width, height}, true);
+  if (!ticket.entry || !ticket.entry->loaded() || !ticket.entry->explicit_target) return false;
+  // The upstream resource cache outlives its creating script. Retain the target until
+  // RemoveTexture or session teardown, including between the package and stage scripts.
+  catalog->add(key, ticket.entry);
+  return true;
+}
+
+auto DxScript::ClearRenderTargetA1(std::string_view name) -> bool {
+  std::string key{name};
+  auto        target = find_texture(key);
+  if (!target && ports_.textures) target = ports_.textures->get_texture(key);
+  if (!target) return false;
+  Func_SetRenderTarget(key);
+  return true;
+}
+
+auto DxScript::LoadShader(std::string_view path) -> bool {
+  if (!ports_.shaders || path.empty()) return false;
+  auto key = PathProperty::get_unique(std::string(path));
+  if (shader_cache_.contains(key)) return true;
+  // FX files can be libraries of helper functions with no drawable technique.
+  // Check such a source in a temporary pixel pass, never expose the pass to scripts.
+  if (auto* files = client_ports().files) {
+    if (auto reader = files->resolve(key); reader && reader->open() && reader->size() > 0) {
+      std::string source(static_cast<std::size_t>(reader->size()), '\0');
+      if (
+        reader->read(std::as_writable_bytes(std::span{source})) == source.size()
+        && source.find("technique") == std::string::npos
+        && source.contains('{')
+        && source.contains('}')
+      ) {
+        source += R"fx(
+          float4 dnc_validate_library() : COLOR0 {return float4(0,0,0,1);}
+          technique validate {pass validation {PixelShader = compile ps_3_0 dnc_validate_library();}}
+        )fx";
+        if (shader::compile(source)) return true;
+      }
+    }
+  }
+  auto shader = dx_shader(ports_);
+  if (!shader || !shader->create_from_file(key)) return false;
+  shader_cache_.emplace(key, std::move(shader));
+  return true;
+}
+
+auto DxScript::ObjRender_GetAlpha(int id) -> int { return session::get_color_a(render_color(id)); }
+
+auto DxScript::ObjRender_GetColorHex(int id) -> std::int64_t { return render_color(id) & 0xffffffu; }
+
+auto DxScript::ObjRender_GetPosition(int id) -> std::vector<double> {
+  return {Func_ObjRender_GetX(id), Func_ObjRender_GetY(id), Func_ObjRender_GetZ(id)};
+}
+
+auto DxScript::ObjRender_SetRenderTarget(int id, std::string_view name) -> void {
+  auto* obj = object_table().render_at(id);
+  if (!obj) return;
+  std::string key{name};
+  auto        image = name.empty() ? Image{} : find_texture(key);
+  if (!image && !name.empty() && ports_.textures) image = ports_.textures->get_texture(key);
+  obj->render_target = std::move(image);
+}
+
+auto DxScript::ObjRender_SetTextureFilterMin(int id, int filter) -> void { set_filter(id, 0, filter); }
+
+auto DxScript::ObjRender_SetTextureFilterMag(int id, int filter) -> void { set_filter(id, 1, filter); }
+
+auto DxScript::ObjRender_SetTextureFilterMip(int id, int filter) -> void { set_filter(id, 2, filter); }
+
+auto DxScript::ObjRender_SetVertexShaderRenderingMode(int id, bool enable) -> void {
+  if (auto* p = object_table().render_at(id)) p->vertex_shader = enable;
+}
+
+auto DxScript::ObjPrim_SetVertexColorHSV(int id, int index, double h, double s, double v) -> void {
+  auto c = hsv_color(h, s, v);
+  Func_ObjPrimitive_SetVertexColor(
+    {id, index, session::get_color_r(c), session::get_color_g(c), session::get_color_b(c)}
+  );
+}
+
+auto DxScript::ObjPrim_SetVertexIndex(int id, ScriptValue const& values) -> void {
+  auto* obj  = get_object_pointer(id);
+  auto* prim = obj ? obj->prim_part() : nullptr;
+  if (!prim) return;
+  std::vector<short> indices;
+  for (unsigned i{}; i < values.length_as_array(); ++i) {
+    auto index = values.index_as_array(i).as_int();
+    if (index < 0 || index >= prim->get_vertex_count() || index > 65535) return;
+    indices.push_back(static_cast<short>(index));
+  }
+  prim->indices = std::move(indices);
+}
+
+auto DxScript::ObjSpriteList2D_SetAutoClearVertexCount(int id, bool enable) -> void {
+  if (auto* p = dx_cast<List>(ports_, get_object_pointer(id))) p->auto_clear = enable;
+}
+
+auto DxScript::ObjText_SetFontCharacterSet(int id, int charset) -> void {
+  if (auto* p = dx_cast<Text>(ports_, get_object_pointer(id))) {
+    p->charset                    = std::clamp(charset, 0, 255);
+    p->text_.options.font.charset = static_cast<std::uint8_t>(p->charset);
+    p->b_change_                  = true;
+  }
+}
+
+auto DxScript::ObjSound_GetInfo(int id, int info) -> ScriptValue {
+  auto* obj = dx_cast<Sound>(ports_, get_object_pointer(id));
+  if (!obj || !obj->player_) return info >= 0 && info <= 9 ? ScriptValue::integer(0) : ScriptValue{};
+  auto voice = obj->player_->snapshot();
+  if (!voice) return {};
+  auto const& stream = voice->stream;
+  auto        rate   = stream.sample_rate;
+  auto        block  = stream.channels * 2u;
+  switch (info) {
+  case 0:
+    return ScriptValue::integer(stream.codec == audio::codec::wav ? 1 : stream.codec == audio::codec::ogg ? 2 : 0);
+  case 1 : return ScriptValue::integer(stream.channels);
+  case 2 : return ScriptValue::integer(rate);
+  case 3 : return ScriptValue::integer(rate * block);
+  case 4 : return ScriptValue::integer(block);
+  case 5 : return ScriptValue::integer(16);
+  case 6 : return ScriptValue::integer(static_cast<std::int64_t>(voice->position));
+  case 7 : return ScriptValue::integer(static_cast<std::int64_t>(voice->position * rate));
+  case 8 : return ScriptValue::integer(static_cast<std::int64_t>(stream.duration()));
+  case 9 : return ScriptValue::integer(static_cast<std::int64_t>(stream.frames));
+  default: return {};
+  }
+}
+
+auto DxScript::ObjSound_SeekSampleCount(int id, std::int64_t sample) -> void {
+  auto* obj = dx_cast<Sound>(ports_, get_object_pointer(id));
+  if (!obj || !obj->player_ || sample < 0) return;
+  auto rate = obj->player_->sample_rate();
+  if (!rate) return;
+  double seconds = static_cast<double>(sample) / rate;
+  if (obj->player_->is_voice_playing()) obj->player_->seek_position(seconds);
+  else obj->style_.set_start_time(seconds);
+}
+
+auto DxScript::ObjSound_SetFrequency(int id, double frequency) -> void {
+  auto* obj = dx_cast<Sound>(ports_, get_object_pointer(id));
+  if (!obj || !obj->player_ || !std::isfinite(frequency) || frequency < 0) return;
+  auto rate = obj->player_->sample_rate();
+  if (rate) obj->player_->set_frequency_ratio(frequency ? static_cast<float>(frequency / rate) : 1.f);
+}
+
+auto DxScript::ObjSound_SetResumeEnable(int id, bool enable) -> void {
+  if (auto* obj = dx_cast<Sound>(ports_, get_object_pointer(id))) obj->style_.resume = enable;
+}
+
+auto DxScript::ObjParticleList_Create(int type) -> int {
+  if (!check_run_in_main_thread() || (type != OBJ_PARTICLE_LIST_2D && type != OBJ_PARTICLE_LIST_3D)) return ID_INVALID;
+  std::shared_ptr<Primitive> obj;
+  if (type == OBJ_PARTICLE_LIST_2D) obj = dx_create<Plane>(ports_);
+  else obj = dx_create<Space>(ports_);
+  obj->type_object_ = type;
+  obj->particles    = std::make_unique<ParticleList>();
+  return add_object(obj);
+}
+
+auto DxScript::ObjParticleList_AddInstance(int id) -> void {
+  if (auto* p = particle(id)) p->instances.push_back(p->next);
+}
+
+auto DxScript::ObjParticleList_SetPosition(int id, double x, double y, double z) -> void {
+  if (auto* p = particle(id)) p->next.pose.position_ = vector3(x, y, z);
+}
+
+auto DxScript::ObjParticleList_SetScale(int id, double s) -> void { ObjParticleList_SetScale(id, s, s, s); }
+
+auto DxScript::ObjParticleList_SetScale(int id, double x, double y, double z) -> void {
+  if (auto* p = particle(id)) p->next.pose.scale_ = vector3(x, y, z);
+}
+
+auto DxScript::ObjParticleList_SetAngle(int id, double x, double y, double z) -> void {
+  if (auto* p = particle(id)) p->next.pose.angle_ = vector3(x, y, z);
+}
+
+auto DxScript::ObjParticleList_SetColor(int id, std::int64_t color) -> void {
+  if (auto* p = particle(id))
+    p->next.color = (p->next.color & 0xff000000u) | (static_cast<std::uint32_t>(color) & 0xffffffu);
+}
+
+auto DxScript::ObjParticleList_SetColor(int id, int r, int g, int b) -> void {
+  ObjParticleList_SetColor(id, session::pack_argb(255, r, g, b));
+}
+
+auto DxScript::ObjParticleList_SetAlpha(int id, int alpha) -> void {
+  if (auto* p = particle(id)) p->next.color = session::set_color_a(p->next.color, alpha);
+}
+
+auto DxScript::ObjParticleList_SetExtraData(int id, double x, double y, double z) -> void {
+  if (auto* p = particle(id)) p->next.extra = vector3(x, y, z);
+}
+
+auto DxScript::IsIntersected_Point_Circle(double x, double y, double cx, double cy, double r) -> bool {
+  return std::hypot(x - cx, y - cy) <= r;
+}
+
+auto DxScript::IsIntersected_Point_Ellipse(double x, double y, double cx, double cy, double rx, double ry) -> bool {
+  return rx != 0 && ry != 0 && std::hypot((x - cx) / rx, (y - cy) / ry) <= 1;
+}
+
+auto DxScript::GetObjectDeltaAngle(int a, int b) -> double {
+  return std::atan2(Func_ObjRender_GetY(b) - Func_ObjRender_GetY(a), Func_ObjRender_GetX(b) - Func_ObjRender_GetX(a))
+       * 180.
+       / std::numbers::pi;
+}
+
+auto DxScript::Obj_GetValueI(int id, std::int64_t key) -> ScriptValue { return Obj_GetValueI(id, key, {}); }
+
+auto DxScript::Obj_GetValueI(int id, std::int64_t key, ScriptValue const& fallback) -> ScriptValue {
+  auto& table = object_table();
+  if (!table.is_existing_object(id)) return fallback;
+  auto it = table.integer_properties.find(id);
+  if (it == table.integer_properties.end()) return fallback;
+  auto found = it->second.find(key);
+  return found == it->second.end() ? fallback : found->second;
+}
+
+auto DxScript::Obj_GetValueDI(int id, std::int64_t key, ScriptValue const& fallback) -> ScriptValue {
+  return Obj_GetValueI(id, key, fallback);
+}
+
+auto DxScript::Obj_SetValueI(int id, std::int64_t key, ScriptValue const& data) -> void {
+  auto& table = object_table();
+  if (table.is_existing_object(id)) table.integer_properties[id][key] = data;
+}
+
+auto DxScript::Obj_IsValueExistsI(int id, std::int64_t key) -> bool {
+  auto& table = object_table();
+  auto  it    = table.integer_properties.find(id);
+  return table.is_existing_object(id) && it != table.integer_properties.end() && it->second.contains(key);
+}
+
+auto DxScript::ObjShader_GetFloatArray(int id, std::string_view name) -> std::vector<double> {
+  if (auto shader = object_table().shader_slot_at(id))
+    if (auto it = shader->float_arrays.find(name); it != shader->float_arrays.end())
+      return {it->second.begin(), it->second.end()};
+  return {};
+}
+
+namespace {
+auto save_png(std::string const& path, image::Image const& pixels) -> bool {
+  auto width = pixels.width, height = pixels.height;
+  auto stride = std::size_t(width) * 4;
+  if (!width || !height || pixels.rgba.size() / height != stride || pixels.rgba.size() % height) return false;
+  std::vector<std::uint8_t> scan(pixels.rgba.size() + height);
+  for (std::size_t i{}; i < height; ++i)
+    std::copy_n(pixels.rgba.data() + i * stride, stride, scan.data() + i * (stride + 1) + 1);
+  std::unique_ptr<libdeflate_compressor, decltype(&libdeflate_free_compressor)> codec{
+    libdeflate_alloc_compressor(6), libdeflate_free_compressor
+  };
+  if (!codec) return false;
+  std::vector<std::uint8_t> packed(libdeflate_zlib_compress_bound(codec.get(), scan.size()));
+  auto size = libdeflate_zlib_compress(codec.get(), scan.data(), scan.size(), packed.data(), packed.size());
+  if (!size || size > 0x7fff'ffffu) return false;
+  packed.resize(size);
+  std::vector<std::byte> data;
+  auto                   byte = [&](auto b) { data.push_back(static_cast<std::byte>(b)); };
+  for (auto c: std::string_view{"\x89PNG\r\n\x1a\n"}) byte(c);
+  auto word = [&](std::uint32_t v) {
+    for (int shift = 24; shift >= 0; shift -= 8) byte((v >> shift) & 255);
+  };
+  auto chunk = [&](std::string_view name, std::uint32_t length, auto emit) {
+    word(length);
+    auto pos = data.size();
+    for (auto c: name) byte(c);
+    emit();
+    word(libdeflate_crc32(0, data.data() + pos, data.size() - pos));
+  };
+  chunk("IHDR", 13, [&] {
+    word(width);
+    word(height);
+    byte(8);
+    byte(6);
+    byte(0);
+    byte(0);
+    byte(0);
+  });
+  chunk("IDAT", static_cast<std::uint32_t>(size), [&] {
+    for (auto b: packed) byte(b);
+  });
+  chunk("IEND", 0, [] {});
+  return bool(vfs::write_file_atomic(path, data, false));
+}
+}  // namespace
+
+auto
+DxScript::SaveRenderedTextureA3(std::string_view name, std::string_view path, int l, int t, int r, int b, int format)
+  -> bool {
+  auto* host = ports_.services.graphics;
+  if (
+    !ports_.textures
+    || !host
+    || !host->active()
+    || path.empty()
+    || l >= r
+    || t >= b
+    || l < 0
+    || t < 0
+    || (format != 0 && format != IFF_PNG)
+  )
+    return false;
+  std::string key{name};
+  auto        texture = find_texture(key);
+  if (!texture) texture = ports_.textures->get_texture(key);
+  if (!texture) return false;
+  auto* img   = dx_pointer(ports_, texture);
+  auto  asset = img && img->data ? img->data->asset() : nullptr;
+  if (!asset || !asset->target) return false;
+  auto dest = PathProperty::get_unique(std::string{path});
+  if (!dx_directory(ports_, PathProperty::get_file_directory(dest))) return false;
+  host->resolve(asset);
+  host->flush();
+  image::Image pixels;
+  if (!host->readback(asset->rt, pixels, graphics::Region{l, t, r, b})) return false;
+  return format == IFF_PNG ? save_png(dest, pixels) : host->save_bitmap(dest, pixels);
+}
+
+auto DxScript::ObjParticleList_SetAngleX(int id, double value) -> void {
+  if (auto* p = particle(id)) p->next.pose.angle_.x = static_cast<float>(value);
+}
+
+auto DxScript::ObjParticleList_SetAngleY(int id, double value) -> void {
+  if (auto* p = particle(id)) p->next.pose.angle_.y = static_cast<float>(value);
+}
+
+auto DxScript::ObjParticleList_SetAngleZ(int id, double value) -> void {
+  if (auto* p = particle(id)) p->next.pose.angle_.z = static_cast<float>(value);
+}
+
+auto DxScript::ObjParticleList_SetScaleX(int id, double value) -> void {
+  if (auto* p = particle(id)) p->next.pose.scale_.x = static_cast<float>(value);
+}
+
+auto DxScript::ObjParticleList_SetScaleY(int id, double value) -> void {
+  if (auto* p = particle(id)) p->next.pose.scale_.y = static_cast<float>(value);
+}
+
+auto DxScript::ObjRender_SetScaleXYZ(int id, double scale) -> void {
+  Func_ObjRender_SetScaleXYZ(id, scale, scale, scale);
+}
+
+auto DxScript::ObjRender_SetColor(int id, std::int64_t color) -> void {
+  auto c = static_cast<std::uint32_t>(color);
+  Func_ObjRender_SetColor({id, session::get_color_r(c), session::get_color_g(c), session::get_color_b(c)});
+}
+
+auto DxScript::ObjPrim_SetVertexColor(int id, int index, std::int64_t color) -> void {
+  auto c = static_cast<std::uint32_t>(color);
+  Func_ObjPrimitive_SetVertexColor(
+    {id, index, session::get_color_r(c), session::get_color_g(c), session::get_color_b(c)}
+  );
+}
+
+auto DxScript::ObjText_SetFontColorTop(int id, std::int64_t color) -> void {
+  auto c = static_cast<std::uint32_t>(color);
+  Func_ObjText_SetFontColorTop({id, session::get_color_r(c), session::get_color_g(c), session::get_color_b(c)});
+}
+
+auto DxScript::ObjText_SetFontColorBottom(int id, std::int64_t color) -> void {
+  auto c = static_cast<std::uint32_t>(color);
+  Func_ObjText_SetFontColorBottom({id, session::get_color_r(c), session::get_color_g(c), session::get_color_b(c)});
+}
+
+auto DxScript::ObjText_SetFontBorderColor(int id, std::int64_t color) -> void {
+  auto c = static_cast<std::uint32_t>(color);
+  Func_ObjText_SetFontBorderColor({id, session::get_color_r(c), session::get_color_g(c), session::get_color_b(c)});
+}
+
+auto DxScript::SetFogParam(double start, double end, std::int64_t color) -> void {
+  auto c = static_cast<std::uint32_t>(color);
+  Func_SetFogParam(start, end, session::get_color_r(c), session::get_color_g(c), session::get_color_b(c));
+}
+
+auto DxScript::ObjSprite2D_SetSourceRect(int id, ScriptValue const& rect) -> void {
+  if (rect.length_as_array() != 4) return;
+  auto at = [&](unsigned i) { return rect.index_as_array(i).as_real(); };
+  Func_ObjSprite2D_SetSourceRect({id, at(0), at(1), at(2), at(3)});
+}
+
+auto DxScript::ObjSprite2D_SetDestRect(int id, ScriptValue const& rect) -> void {
+  if (rect.length_as_array() != 4) return;
+  auto at = [&](unsigned i) { return rect.index_as_array(i).as_real(); };
+  Func_ObjSprite2D_SetDestRect({id, at(0), at(1), at(2), at(3)});
+}
+
+auto DxScript::ObjSpriteList2D_SetSourceRect(int id, ScriptValue const& rect) -> void {
+  if (rect.length_as_array() != 4) return;
+  auto at = [&](unsigned i) { return rect.index_as_array(i).as_real(); };
+  Func_ObjSpriteList2D_SetSourceRect({id, at(0), at(1), at(2), at(3)});
+}
+
+auto DxScript::ObjSpriteList2D_SetDestRect(int id, ScriptValue const& rect) -> void {
+  if (rect.length_as_array() != 4) return;
+  auto at = [&](unsigned i) { return rect.index_as_array(i).as_real(); };
+  Func_ObjSpriteList2D_SetDestRect({id, at(0), at(1), at(2), at(3)});
+}
+
+auto DxScript::ObjSprite3D_SetSourceRect(int id, ScriptValue const& rect) -> void {
+  if (rect.length_as_array() != 4) return;
+  auto at = [&](unsigned i) { return rect.index_as_array(i).as_real(); };
+  Func_ObjSprite3D_SetSourceRect({id, at(0), at(1), at(2), at(3)});
+}
+
+auto DxScript::ObjSprite3D_SetDestRect(int id, ScriptValue const& rect) -> void {
+  if (rect.length_as_array() != 4) return;
+  auto at = [&](unsigned i) { return rect.index_as_array(i).as_real(); };
+  Func_ObjSprite3D_SetDestRect({id, at(0), at(1), at(2), at(3)});
+}
+
+auto DxScript::ObjSprite3D_SetSourceDestRect(int id, ScriptValue const& rect) -> void {
+  if (rect.length_as_array() != 4) return;
+  auto at = [&](unsigned i) { return rect.index_as_array(i).as_real(); };
+  Func_ObjSprite3D_SetSourceDestRect({id, at(0), at(1), at(2), at(3)});
 }
 }  // namespace engine::dx

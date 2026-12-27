@@ -14,8 +14,10 @@ void Pickup::collect(ItemCallbacks cb) const {
   cb.erase();
 }
 
-auto Collection::attracts(Collector const& c, Position p, int type) const -> bool {
-  if (all || (c.auto_collect_line >= 0 && c.player.y <= c.auto_collect_line) || types.contains(type)) return true;
+auto Collection::attracts(Collector const& c, Position p, int type, int mask) const -> bool {
+  if ((mask&2) && (all || types.contains(type))) return true;
+  if ((mask&4) && c.auto_collect_line >= 0 && c.player.y <= c.auto_collect_line) return true;
+  if (!(mask&8)) return false;
   for (auto circle: circles) {
     auto x = p.x - circle.center.x, y = p.y - circle.center.y;
     if (std::sqrt(x * x + y * y) <= circle.radius) return true;

@@ -608,6 +608,11 @@ void pickups() {
     }
     );
   };
+  collection.options[1].intersection = false;
+  collection.options[1].mask = 0;
+  work(true);
+  check(!taken && !items.flags[r].attract);
+  collection.options[1] = {};
   work(true);
   check(taken == 1 && items.flags[r].attract);
   work(false);

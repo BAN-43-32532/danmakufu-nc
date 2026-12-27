@@ -73,6 +73,7 @@ struct RenderSession: engine::preload::Residency {
   struct PendingImage {
     std::size_t               batch, pass, draw;
     std::shared_ptr<GpuImage> image;
+    bool                      mip{};
   };
 
   std::vector<PendingImage>        pending_;
@@ -221,6 +222,9 @@ struct RenderSession: engine::preload::Residency {
   gfx::sprite_filter      sprite_filter{gfx::sprite_filter::linear};
   gfx::RenderTargetHandle canvas{}, output{}, current{};
   gfx::RenderFrame        frame;
+  std::array<int, 3>      object_filters{-1, -1, -1};
+  static auto display_quad(math::Mat4 const& matrix, float width, float height) -> std::array<gfx::Vertex2d, 4>;
+  void        transform_canvas(math::Mat4 const& matrix);
   gfx::ShaderBinding      binding;
   math::Mat4              world = math::identity(), view = world, projection = world;
   Light                   light;
@@ -465,6 +469,7 @@ class ScenePool {
   world::SlotTable                          world_;
   std::vector<LegacyRef>                    legacy_;
   world::ObjPropStore<script::ScriptValue>  properties_;
+  std::unordered_map<unsigned, std::unordered_map<std::int64_t, script::ScriptValue>> integer_properties;
   std::vector<unsigned>                     props_;
   Columns                                   sprites_;
   world::ItemColumns<math::Vec3, ShaderRef> items_;
@@ -563,6 +568,7 @@ class ScenePool {
 
   void erase_columns(unsigned id) {
     if (world_.kind(id) == world::Kind::sprite) sprites_.erase(world_.row(id));
+    integer_properties.erase(id);
     properties_.release(props_[id]);
     if (world_.erase(id)) world_.recycle(id);
   }
@@ -578,6 +584,7 @@ class ScenePool {
     shots_      = {};
     items_      = {};
     sprites_    = {};
+    integer_properties.clear();
     properties_ = {};
     props_.assign(world_.capacity(), 0);
     buckets_.clear_buckets();
@@ -1059,6 +1066,7 @@ struct TextureEntry {
   mutable std::mutex                 mutex;
   mutable std::condition_variable    ready;
 
+  bool             explicit_target{};
   std::atomic_bool published{true};
 
   [[nodiscard]] auto loaded() const noexcept -> bool { return published.load(std::memory_order_acquire); }
@@ -1097,6 +1105,13 @@ class TextureCatalog {
     entry->image.reset();
     return entry;
   }();
+
+  [[nodiscard]] bool loading() const {
+    std::scoped_lock lock{index_->gate};
+    for (auto const& [name, weak]: index_->entries)
+      if (auto entry = weak.lock(); entry && !entry->loaded()) return true;
+    return false;
+  }
   TextureCatalog() = default;
 
   explicit TextureCatalog(Callback<void(std::string const&)> log) { index_->released.emplace(std::move(log)); }
@@ -1109,7 +1124,7 @@ class TextureCatalog {
   void               release(std::string const&);
   [[nodiscard]] auto reserve(std::string const& key) -> Ticket;
   [[nodiscard]] auto request(std::string path) -> Ticket;
-  [[nodiscard]] auto target(std::string const&, session::Extent) -> Ticket;
+  [[nodiscard]] auto target(std::string const&, session::Extent, bool exact = false) -> Ticket;
   [[nodiscard]] auto complete(TextureRef const&, session::RenderSession*, std::function_ref<ImageBytes(bool)> read)
     -> LoadResult;
   [[nodiscard]] auto probe(TextureRef const&, ImageBytes) -> LoadResult;
@@ -1124,6 +1139,8 @@ class TextureCatalog {
 
 export namespace engine::runtime {
 struct GraphicsHost: session::RenderSession {
+  session::Extent           monitor{};
+  std::optional<math::Mat4> display_transform;
   using RenderSession::RenderSession;
   enum class CapturePhase : std::uint8_t { read, write };
 

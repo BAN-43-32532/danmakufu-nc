@@ -29,6 +29,11 @@ SoundPlayerState::~SoundPlayerState() {
   }
 }
 
+auto SoundPlayerState::snapshot() const -> std::optional<audio::VoiceSnapshot> {
+  if(auto bus=bus_.lock()) if(auto snap=bus->system.voice_snapshot(handle_,false)) return *snap;
+  return {};
+}
+
 auto SoundPlayerState::sample_rate() const -> std::uint32_t {
   auto bus = bus_.lock();
   return bus ? bus->system.sample_rate(handle_).value_or(0) : 0;
@@ -50,7 +55,7 @@ bool SoundPlayerState::start_voice_playback(PlayStyle const& style) {
     style.is_loop_enable(),
     style.get_loop_start_time(),
     style.get_loop_end_time(),
-    style.is_restart(),
+    style.resume.value_or(style.is_restart()),
     snap->stream.uses_static_buffer(bytes_)
   };
   if (!params.retrigger_if_playing) {

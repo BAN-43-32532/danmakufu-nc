@@ -5,6 +5,9 @@ import dnc.vendor.sdl;
 namespace engine::runtime {
 auto GraphicsHost::open(SDL_Window* window, session::Extent logical, session::Extent client) -> bool {
   if (logical.width <= 0 || logical.height <= 0 || client.width < 0 || client.height < 0) return false;
+  monitor = logical;
+  if (window) if (auto* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window)))
+    monitor = {mode->w, mode->h};
   width                = logical.width;
   height               = logical.height;
   device.window = window;
@@ -39,6 +42,8 @@ auto GraphicsHost::finish(bool display) -> bool {
   auto const slot_begin = std::chrono::steady_clock::now();
   if (display) {
     session.wait_for_slot();
+    if (display_transform && (!device.window || (SDL_GetWindowFlags(device.window) & sdl::window_fullscreen)))
+      transform_canvas(*display_transform);
     session.frame.presents.push_back({session.canvas, session.output, session.present});
   }
   auto const waited = std::chrono::steady_clock::now() - slot_begin;

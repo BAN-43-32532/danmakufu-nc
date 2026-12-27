@@ -718,29 +718,50 @@ struct ClientServices {
 class ScriptRandom {
   Random          random_;
   Random::Observe observe_{};
-  bool            ph3_real_{};
+  using Mode = ::engine::script::RngMode;
+  Mode mode_{Mode::woo_std_uniform};
 
  public:
   explicit ScriptRandom(std::uint32_t seed = 0, Random::Observe trace = {}): random_(seed), observe_(trace) {}
 
-  void initialize_state(std::uint32_t seed) { random_.initialize(seed); }
+  void initialize_state(std::uint32_t seed) {
+    if (mode_ == Mode::ph3sx_xoshiro256ss) random_.initialize_xoshiro(seed);
+    else random_.initialize(seed);
+  }
+
+  void set_mode(Mode mode) {
+    if (mode_ == mode) return;
+    mode_ = mode;
+    initialize_state(std::bit_cast<std::uint32_t>(get_seed()));
+  }
 
   [[nodiscard]] auto get_seed() const noexcept -> int { return random_.seed(); }
 
-  auto seed_rng() -> int { return random_.reseed(observe_); }
+  auto seed_rng() -> int {
+    if (mode_ != Mode::ph3sx_xoshiro256ss) return random_.reseed(observe_);
+    initialize_state(static_cast<std::uint32_t>(random_.next_u64() >> 1));
+    return get_seed();
+  }
 
   auto get_int(int low = 0, int high = std::numeric_limits<int>::max()) -> int {
+    if (mode_ == Mode::ph3sx_xoshiro256ss) return static_cast<int>(get_real(low, high));
     return random_.integer(low, high, observe_);
   }
 
   auto get_int64(std::int64_t low = 0, std::int64_t high = std::numeric_limits<std::int64_t>::max()) -> std::int64_t {
+    if (mode_ == Mode::ph3sx_xoshiro256ss) {
+      double const n = get_real(static_cast<double>(low), static_cast<double>(high));
+      if (n >= 0x1p63) return std::numeric_limits<std::int64_t>::max();
+      return static_cast<std::int64_t>(n);
+    }
     return random_.integer64(low, high, observe_);
   }
 
-  void use_ph3_real(bool enabled) noexcept { ph3_real_ = enabled; }
+  void use_ph3_real(bool enabled) noexcept { set_mode(enabled ? Mode::ph3_mt_u32 : Mode::woo_std_uniform); }
 
   auto get_real(double low = 0, double high = 3.402822e+38) -> double {
-    return ph3_real_ ? random_.ph3_real(low, high, observe_) : random_.real(low, high, observe_);
+    if (mode_ == Mode::ph3sx_xoshiro256ss) return random_.xoshiro_real(low, high, observe_);
+    return mode_ == Mode::ph3_mt_u32 ? random_.ph3_real(low, high, observe_) : random_.real(low, high, observe_);
   }
 };
 class ScriptCommonDataManager;

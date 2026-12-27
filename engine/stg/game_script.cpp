@@ -9,6 +9,11 @@ SessionScope::SessionScope(Services& service): previous(std::exchange(bound, &se
 
 SessionScope::~SessionScope() { bound = previous; }
 
+int stage_event(int classic_id) {
+  auto const& profile = context().client.dialect;
+  return profile && profile->semantics.typed_int64 ? extended_event(classic_id) : classic_id;
+}
+
 Services& context() {
   if (bound) return *bound;
   // Offline metadata/registry construction has no window, worker pool or device.
@@ -157,6 +162,7 @@ std::shared_ptr<ManagedScript> StgStageScriptManager::get_shot_script() {
 }
 
 void MotionState::stage_move(bool selected) {
+  if (!process_movement || (parent_id >= 0 && !moving_from_parent)) return;
   using Context = engine::stg::MotionContext;
   auto resolve  = [this](int id) -> Context::Point {
     auto* obj = stage_->get_main_object_manager()->movement_at(id);
@@ -170,11 +176,25 @@ void MotionState::stage_move(bool selected) {
   };
   auto attract = [this](unsigned id) {
     auto& objects = stage_->get_item_manager()->object_table();
-    return bool(objects.items_.flags[objects.row_index(id)].attract);
+    return stage_->get_item_manager()->default_motion(id) && bool(objects.items_.flags[objects.row_index(id)].attract);
   };
   Context context{resolve, player, +[] { return true; }, attract};
   if (selected) prepare_item(context);
-  else step(context);
+  else if (rotation != 0 || rotation_rate != 0) {
+    auto x = get_position_x(), y = get_position_y();
+    step(context);
+    auto a  = rotation * std::numbers::pi / 180.;
+    auto dx = get_position_x() - x, dy = get_position_y() - y;
+    set_position_x(x + std::cos(a) * dx - std::sin(a) * dy);
+    set_position_y(y + std::sin(a) * dx + std::cos(a) * dy);
+    rotation += rotation_rate;
+  } else step(context);
+  if (stage_ && !dependents.empty()) {
+    auto world = stage_->get_main_object_manager();
+    for (int id: dependents)
+      if (auto* group = world->find_parent(id); group && world->resolve_motion(group->target) == this)
+        world->update_parent(*group);
+  }
 }
 
 struct StgStageScriptObjectManager::Batch {
@@ -201,6 +221,7 @@ int StgStageScriptObjectManager::add_normal(std::int64_t owner, bool active, Sho
 int StgStageScriptObjectManager::insert_shot(std::int64_t owner, bool active, double pri, ShotView::Beam form) {
   ensure_slot_capacity();
   auto id = world_.insert(engine::world::Kind::shot);
+  fixed_laser.erase(id);
   detach(id);
   legacy_[id] = nullptr;
   auto i      = shots_.append({id, owner, ShotView::OWNER_ENEMY, DirectGraphics::MODE_BLEND_NONE, pri, false}, form);
@@ -221,6 +242,8 @@ void StgStageScriptObjectManager::stage_release_shot(unsigned id) {
   extras.contacts.erase(id);
   extras.records.erase(id);
   extras.curves.erase(id);
+  extras.styles.erase(id);
+  fixed_laser.erase(id);
   if (auto* children = extras.pending.find(id)) {
     auto remaining = std::move(*children);
     extras.pending.erase(id);
@@ -265,6 +288,7 @@ void StgStageScriptObjectManager::stage_compact_bodies(bool clear) {
 int StgStageScriptObjectManager::add_item(int type, std::int64_t owner) {
   ensure_slot_capacity();
   auto id = world_.insert(engine::world::Kind::item);
+  if (auto* items = stage_controller_->get_item_manager()) items->reset_item(id);
   detach(id);
   legacy_[id]  = nullptr;
   auto&  mover = batch_->item_motion.emplace_back(stage_controller_);
@@ -298,7 +322,117 @@ void StgStageScriptObjectManager::advance_item_slot(int id) {
   if (auto* items = stage_controller_ ? stage_controller_->get_item_manager() : nullptr) items->advance_single_item(id);
 }
 
+auto StgStageScriptObjectManager::motion_key(int id) -> MotionKey {
+  if (id < 0 || !is_existing_object(id)) return {};
+  return {id, slot_ticket(id)};
+}
+
+auto StgStageScriptObjectManager::resolve_motion(MotionKey const& key) -> MotionState* {
+  return key.id >= 0 && is_existing_object(key.id) && world_.valid(key.id, key.ticket) ? movement_at(key.id) : nullptr;
+}
+
+auto StgStageScriptObjectManager::find_parent(int id) -> MoveParent* {
+  auto it = parents.find(id);
+  return it != parents.end() && is_existing_object(id) && world_.valid(id, it->second.owner.ticket) ? &it->second
+                                                                                                    : nullptr;
+}
+
+void StgStageScriptObjectManager::clear_children(MoveParent& parent) {
+  for (auto key: parent.children)
+    if (auto* child = resolve_motion(key); child && child->parent_id == parent.owner.id) child->parent_id = -1;
+  parent.children.clear();
+}
+
+void StgStageScriptObjectManager::remove_parent(int id) {
+  if (auto* child = resolve_motion(motion_key(id))) {
+    if (auto* group = find_parent(child->parent_id))
+      std::erase_if(group->children, [&](auto key) { return key.id == id; });
+    child->parent_id = -1;
+  }
+}
+
+void StgStageScriptObjectManager::rotate_child(int id, MotionState& child, double degrees, bool laser, bool delta) {
+  child.set_direction_angle(degrees + (delta ? child.get_direction_angle() : 0.));
+  if (laser && is_shot_slot(id)) {
+    ShotView view(*this, id);
+    if (view.form() == ShotView::Beam::straight) {
+      auto& direction = view.data.lasers.direction[view.slot()];
+      direction       = degrees + (delta ? direction : 0.);
+    }
+  }
+}
+
+void StgStageScriptObjectManager::set_relative(MoveParent const& p, MotionState& child) {
+  double x = child.get_position_x() - p.position.x - p.offset.x;
+  double y = child.get_position_y() - p.position.y - p.offset.y;
+  double a = -p.angle * std::numbers::pi / 180.;
+  double c = std::cos(a), s = std::sin(a);
+  double kx = p.scale_x == 0 ? 1e-6 : p.scale_x, ky = p.scale_y == 0 ? 1e-6 : p.scale_y;
+  // Match ver-tcl's asymmetric inverse for nonuniform scale.
+  if (p.order == 1 && kx != ky) child.relative = {c * x / kx - s * y / ky, s * x / kx + c * y / ky};
+  else child.relative = {(c * x - s * y) / kx, (s * x + c * y) / ky};
+}
+
+void StgStageScriptObjectManager::update_parent(MoveParent& p) {
+  if (p.updating) return;
+  p.updating   = true;
+  auto  old    = p.position;
+  auto* target = resolve_motion(p.target);
+  p.position   = {target ? target->get_position_x() : 0., target ? target->get_position_y() : 0.};
+  auto   a     = p.angle * std::numbers::pi / 180.;
+  double c = std::cos(a), s = std::sin(a);
+  for (auto key: p.children) {
+    auto* child = resolve_motion(key);
+    if (!child || child->moving_from_parent || child->parent_id != p.owner.id) continue;
+    auto   x0 = child->get_position_x(), y0 = child->get_position_y();
+    auto   x = child->relative.x, y = child->relative.y;
+    double dx = p.order == 1 ? c * x * p.scale_x - s * y * p.scale_y : (c * x - s * y) * p.scale_x;
+    double dy = p.order == 1 ? s * x * p.scale_x + c * y * p.scale_y : (s * x + c * y) * p.scale_y;
+    child->set_position_x(p.position.x + p.offset.x + dx);
+    child->set_position_y(p.position.y + p.offset.y + dy);
+    auto face = [&](double degrees) { rotate_child(key.id, *child, degrees + p.arg, p.rotate_laser, false); };
+    if (p.mode == 0 && p.arg != StgMovePattern::NO_CHANGE) face(0);
+    if (p.mode == 2) face(std::atan2(dy, dx) * 180 / std::numbers::pi);
+    if (p.mode == 3 && target) face(target->get_direction_angle());
+    child->moving_from_parent = true;
+    child->stage_move();
+    child->moving_from_parent = false;
+    if (child->speed_value() != 0) set_relative(p, *child);
+    if (p.mode == 4 || p.mode == 5) {
+      auto vx = child->get_position_x() - x0, vy = child->get_position_y() - y0;
+      if (p.mode == 5) {
+        vx -= p.position.x - old.x;
+        vy -= p.position.y - old.y;
+      }
+      if (vx != 0 || vy != 0) face(std::atan2(vy, vx) * 180 / std::numbers::pi);
+    }
+  }
+  p.updating = false;
+}
+
+void StgStageScriptObjectManager::maintain_parents() {
+  for (auto it = parents.begin(); it != parents.end();) {
+    auto& p      = it->second;
+    bool  alive  = find_parent(it->first) != nullptr;
+    auto* target = resolve_motion(p.target);
+    std::erase_if(p.children, [&](auto key) { return !resolve_motion(key); });
+    if (!target && p.delete_children)
+      for (auto key: p.children)
+        if (resolve_motion(key)) delete_object(key.id);
+    if (!alive || (!target && p.auto_delete)) {
+      if (target) std::erase(target->dependents, it->first);
+      clear_children(p);
+      if (alive) delete_object(it->first);
+      it = parents.erase(it);
+    } else {
+      if (!target) update_parent(p);
+      ++it;
+    }
+  }
+}
+
 void StgStageScriptObjectManager::work_stage_objects(StgIntersectionManager& hits) {
+  if (!parents.empty()) maintain_parents();
   object_hits_ = &hits;
   work_object();
   hits.end_objects();
@@ -312,7 +446,14 @@ void StgStageScriptObjectManager::stage_work_active() {
   auto* ctx     = context().jobs ? &context() : nullptr;
   auto* manager = stage_controller_ ? stage_controller_->get_shot_manager() : nullptr;
   auto* tap     = context().trace;
-  if (!ctx || !manager || batch_->active || manager->events_enabled() || (tap && tap->scalar)) {
+  if (
+    (context().client.dialect && context().client.dialect->semantics.typed_int64)
+    || !ctx
+    || !manager
+    || batch_->active
+    || manager->events_enabled()
+    || (tap && tap->scalar)
+  ) {
     {
       bool const trace = context().trace != nullptr;
       work_active(trace, [&](unsigned id, engine::world::Handle ticket, engine::world::Kind kind, Entry& obj) {

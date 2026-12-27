@@ -51,6 +51,7 @@ class SoundPlayerState {
  public:
   class PlayStyle {
    public:
+    std::optional<bool> resume;
     PlayStyle() = default;
 
     void set_loop_enable(bool b_loop) { b_loop_ = b_loop; }
@@ -92,6 +93,7 @@ class SoundPlayerState {
 
   [[nodiscard]] auto get_path() const noexcept -> std::string const& { return path_; }
 
+  [[nodiscard]] auto snapshot() const -> std::optional<audio::VoiceSnapshot>;
   [[nodiscard]] auto sample_rate() const -> std::uint32_t;
   bool               start_voice_playback(PlayStyle const&);
 

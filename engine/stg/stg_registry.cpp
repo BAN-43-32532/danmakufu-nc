@@ -1,6 +1,7 @@
 module dnc.engine.stg.game;
 import std;
 import dnc.engine.script.bind;
+import dnc.engine.script.dialect;
 
 namespace engine::stg::game {
 namespace {
@@ -197,6 +198,29 @@ constexpr auto shot_fns =
 constexpr auto player_fns =
   script::collect_prefixed_bindings<StgStagePlayerScript, script::DxAdapter, "Func_", stg_stageplayer_traits>();
 
+enum class StageEvent : int {
+  EV_REQUEST_SPELL_SCORE[[= script::ScriptConst{.dialects = sx_mask}]]               = extended_event(6),
+  EV_REQUEST_REPLAY_TARGET_COMMON_AREA[[= script::ScriptConst{.dialects = sx_mask}]] = extended_event(7),
+  EV_TIMEOUT[[= script::ScriptConst{.dialects = sx_mask}]]                           = extended_event(8),
+  EV_START_BOSS_SPELL[[= script::ScriptConst{.dialects = sx_mask}]]                  = extended_event(9),
+  EV_GAIN_SPELL[[= script::ScriptConst{.dialects = sx_mask}]]                        = extended_event(10),
+  EV_START_BOSS_STEP[[= script::ScriptConst{.dialects = sx_mask}]]                   = extended_event(11),
+  EV_END_BOSS_STEP[[= script::ScriptConst{.dialects = sx_mask}]]                     = extended_event(12),
+  EV_PLAYER_SHOOTDOWN[[= script::ScriptConst{.dialects = sx_mask}]]                  = extended_event(13),
+  EV_PLAYER_SPELL[[= script::ScriptConst{.dialects = sx_mask}]]                      = extended_event(14),
+  EV_PLAYER_REBIRTH[[= script::ScriptConst{.dialects = sx_mask}]]                    = extended_event(15),
+  EV_PAUSE_ENTER[[= script::ScriptConst{.dialects = sx_mask}]]                       = extended_event(16),
+  EV_PAUSE_LEAVE[[= script::ScriptConst{.dialects = sx_mask}]]                       = extended_event(17),
+};
+constexpr auto event_constants = script::collect_enum_constants<StageEvent, script::NativeFunction, make_const>();
+enum class ShotEvent : int {
+  EV_DELETE_SHOT_IMMEDIATE[[= script::ScriptConst{.dialects = sx_mask}]] = extended_event(18),
+  EV_DELETE_SHOT_TO_ITEM[[= script::ScriptConst{.dialects = sx_mask}]]   = extended_event(19),
+  EV_DELETE_SHOT_FADE[[= script::ScriptConst{.dialects = sx_mask}]]      = extended_event(20),
+};
+constexpr auto shot_events = script::collect_enum_constants<ShotEvent, script::NativeFunction, make_const>();
+static_assert(event_constants.size() == 12 && shot_events.size() == 3);
+
 constexpr auto ctrl_consts = script::collect_enum_constants<StgControlConstant, script::NativeFunction, make_const>();
 constexpr auto ctrl_consts_tail =
   script::collect_enum_constants<StgControlConstantTail, script::NativeFunction, make_const>();
@@ -217,7 +241,10 @@ constexpr std::array save_marker{dx_constant<0>("__stgReplaySaveFunction__")};
 static_assert(ctrl_fns.size() == 50);
 static_assert(ctrl_consts.size() == 16 && ctrl_consts_tail.size() == 37);
 static_assert(pkg_fns.size() == 12 && pkg_consts.size() == 4);
-static_assert(stage_fns.size() == 185 && stage_consts.size() == 82);
+constexpr auto classic = [](auto const& entry) { return entry.dialects == std::to_underlying(script::Dialect::core); };
+static_assert(std::ranges::count_if(stage_fns, classic) == 185);
+static_assert(std::ranges::count_if(stage_consts, classic) == 82);
+static_assert(stage_fns.size() == 281 && stage_consts.size() == 97);
 static_assert(sys_consts.size() == 1 && item_consts.size() == 3);
 static_assert(shot_fns.size() == 1 && shot_consts.size() == 3);
 static_assert(player_fns.size() == 12 && player_consts.size() == 4);
@@ -237,14 +264,19 @@ void register_stg_package_bindings(StgPackageScript& s) {
 void register_stg_stage_bindings(StgStageScript& s) {
   s.add_function<stage_fns>();
   s.add_function<stage_consts>();
+  s.add_function<event_constants>();
 }
 
 void register_stg_stagesystem_constants(StgStageSystemScript& s) { s.add_function<sys_consts>(); }
 
-void register_stg_stageitem_constants(StgStageItemScript& s) { s.add_function<item_consts>(); }
+void register_stg_stageitem_constants(StgStageItemScript& s) {
+  s.add_function<item_consts>();
+  s.add_function<shot_events>();
+}
 
 void register_stg_stageshot_bindings(StgStageShotScript& s) {
   s.add_function<shot_consts>();
+  s.add_function<shot_events>();
   s.add_function<shot_fns>();
 }
 

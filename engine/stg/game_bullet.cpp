@@ -151,6 +151,18 @@ std::vector<int> StgShotManager::get_shot_id_in_circle(int owner, int cx, int cy
   return ids;
 }
 
+auto StgShotManager::shot_ids(int owner) -> std::vector<value> {
+  std::vector<value> ids;
+  auto&              world = *stage_controller_->get_main_object_manager();
+  for (auto const& entry: list_obj_) {
+    if (!world.matches_generation(entry.id, entry.ticket)) continue;
+    ShotView shot{world, entry.id};
+    if (shot.valid() && !shot.is_deleted() && (owner == ShotView::OWNER_NULL || owner == shot.get_owner_type()))
+      ids.push_back(value::integer(entry.id));
+  }
+  return ids;
+}
+
 int StgShotManager::get_shot_count(int owner_filter) {
   int   res   = 0;
   auto& world = *stage_controller_->get_main_object_manager();
@@ -179,6 +191,7 @@ auto StgShotManager::visible_priorities() const -> RenderPriorities {
 
 void StgShotManager::set_delete_event_enable_by_type(int type, bool b_enable) {
   int bit = 0;
+  if (stage_event(18) == 20) type -= 2;
   switch (type) {
   case StgStageShotScript::EV_DELETE_SHOT_IMMEDIATE: bit = StgShotManager::BIT_EV_DELETE_IMMEDIATE; break;
   case StgStageShotScript::EV_DELETE_SHOT_TO_ITEM  : bit = StgShotManager::BIT_EV_DELETE_TO_ITEM; break;
@@ -423,7 +436,15 @@ void ShotView::check_end(bool clock) {
       .outside({int(r.left), int(r.top), int(r.right), int(r.bottom)});
   });
   using enum engine::stg::Removal;
+  if (clock && data.expiry[row] <= 0 && !data.delay[row] && (result == immediate || result == fade)) {
+    if (auto* style = objects->shot_extras().styles.find(id_object_)) {
+      if (style->expiry_type == StgStageScript::TYPE_FADE) result = fade;
+      if (style->expiry_type == StgStageScript::TYPE_ITEM) result = to_item;
+      if (style->expiry_type == StgStageScript::TYPE_IMMEDIATE) result = immediate;
+    }
+  }
   switch (result) {
+  case to_item  : convert_to_item(); break;
   case immediate: delete_immediate(); break;
   case fade     : start_fade_delete(); break;
   case faded    : stage_send_delete_event(StgShotManager::BIT_EV_DELETE_FADE); [[fallthrough]];
@@ -433,11 +454,35 @@ void ShotView::check_end(bool clock) {
 }
 
 void ShotView::run_frame_step() {
+  if (auto* style = objects->shot_extras().styles.find(id_object_)) {
+    for (auto it = style->cooldown.begin(); it != style->cooldown.end();) {
+      if (--it->second <= 0) it = style->cooldown.erase(it);
+      else ++it;
+    }
+    if (data.delay[row] > 0 && style->move && form() != Beam::curve) motion()->stage_move();
+    if (form() != Beam::normal && style->extension != 0) {
+      auto& laser = data.lasers;
+      if (style->length < 0) style->length = laser.length[slot()];
+      style->length += style->extension;
+      style->length  = style->extension > 0 ? std::min(style->length, double(style->limit))
+                                            : std::max(style->length, double(style->limit));
+      laser.set_length(slot(), static_cast<int>(std::clamp(style->length, 0., 2147483647.)));
+    }
+  }
+  bool   fixed  = form() == Beam::straight && objects->fixed_laser.contains(id_object_);
+  double growth = fixed ? data.lasers.growth[slot()] : 0;
   engine::stg::ShotCore{data, row}.advance(*motion(), form() == Beam::curve ? &history() : nullptr, {[&] {
     motion()->stage_move();
   }, [&](int id) { set_shot_data_id(id); }, [&] { stage_add_reserved_shot_work(); }, [&] { check_end(true); }, [&] {
     return is_deleted();
   }});
+  if (valid() && form() == Beam::curve) {
+    if (auto* style = objects->shot_extras().styles.find(id_object_); style && style->track_nodes) {
+      style->nodes.push_front({++objects->node_serial});
+      style->nodes.resize(history().size());
+    }
+  }
+  if (fixed && valid() && form() == Beam::straight) data.lasers.growth[slot()] = growth;
 }
 
 void ShotView::stage_send_delete_event(int bit, std::optional<POINT> snapshot) {
@@ -452,7 +497,7 @@ void ShotView::stage_send_delete_event(int bit, std::optional<POINT> snapshot) {
   auto const list_script_value = std::to_array<value>({
     script_shot->create_real_value(id_object_), script_shot->create_real_array_value(list_pos)
   });
-  script_shot->request_event(type_event, list_script_value);
+  script_shot->request_event(stage_event(type_event), list_script_value);
 }
 
 StgShotData* ShotView::stage_get_shot_data() {
@@ -516,34 +561,45 @@ void ShotView::get_intersection_target_list(StgShapes& out) {
   engine::stg::ShotCore{data, row}
     .geometry(*motion(), form() == Beam::curve ? &history() : nullptr)
     .targets(out, shot_data->entry(), data.angle[row].z, get_owner_type() == OWNER_PLAYER);
+  if (auto* style = objects->shot_extras().styles.find(id_object_)) {
+    for (auto& c: out.circles) { c.r *= (style->scale_x + style->scale_y) * .5; }
+  }
 }
 
 void ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel, bool snap) {
   if (!data.flags[row].visible) return;
   auto* shot = stage_get_shot_data();
+  auto* style = objects->shot_extras().styles.find(id_object_);
+  if (style && style->graphic >= 0 && data.delay[row] > 0) {
+    auto* manager = stage_controller_->get_shot_manager();
+    auto* list =
+      get_owner_type() == OWNER_PLAYER ? manager->get_player_shot_data_list() : manager->get_enemy_shot_data_list();
+    if (auto override_data = list->get_data(style->graphic)) shot = override_data.get();
+  }
   if (!shot) return;
   auto const& texture = shot->get_texture();
   if (!texture) return;
   engine::stg::ShotDraw draw{
-    .position = {get_position_x(), get_position_y()},
-    .direction = get_direction_angle(),
-    .z = data.z[row],
-    .angle = data.angle[row],
-    .scale = data.scale[row],
-    .color = data.color[row],
-    .age = data.age[row],
-    .delay = data.delay[row],
-    .fade = data.fade[row],
-    .blend = data.blend[row],
+    .position     = {get_position_x(), get_position_y()},
+    .direction    = get_direction_angle(),
+    .z            = data.z[row],
+    .angle        = data.angle[row],
+    .scale        = data.scale[row],
+    .color        = data.color[row],
+    .age          = data.age[row],
+    .delay        = data.delay[row],
+    .fade         = data.fade[row],
+    .blend        = data.blend[row],
     .source_blend = data.source_blend[row],
-    .delay_blend = stage_controller_->get_shot_manager()->delay_blend,
-    .form = form(),
-    .beams = data.lasers,
-    .slot = slot(),
-    .curve = form() == Beam::curve ? &history() : nullptr,
-    .subpixel = subpixel
+    .delay_blend  = stage_controller_->get_shot_manager()->delay_blend,
+    .form         = form(),
+    .beams        = data.lasers,
+    .slot         = slot(),
+    .curve        = form() == Beam::curve ? &history() : nullptr,
+    .style        = style,
+    .subpixel     = subpixel
   };
-  if (snap && draw.form == Beam::normal) {
+  if ((draw.style ? draw.style->rounding.value_or(snap) : snap) && draw.form == Beam::normal) {
     draw.position.x = std::trunc(draw.position.x);
     draw.position.y = std::trunc(draw.position.y);
   }
@@ -551,6 +607,18 @@ void ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
     auto* renderer = shot->get_renderer_from_graphics_blend_type(mode);
     return renderer ? &renderer->batch : nullptr;
   });
+  if (style && style->end && form() == Beam::straight) {
+    auto* manager = stage_controller_->get_shot_manager();
+    auto* list =
+      get_owner_type() == OWNER_PLAYER ? manager->get_player_shot_data_list() : manager->get_enemy_shot_data_list();
+    auto  alternate = style->end_graphic >= 0 ? list->get_data(style->end_graphic) : nullptr;
+    auto* image     = alternate ? alternate.get() : shot;
+    if (auto const& tex = image->get_texture())
+      draw.render_end(image->entry(), {float(tex->get_width()), float(tex->get_height())}, camera, [&](int mode) {
+        auto* renderer = image->get_renderer_from_graphics_blend_type(mode);
+        return renderer ? &renderer->batch : nullptr;
+      });
+  }
 }
 
 void ShotView::handle_intersection(
@@ -595,7 +663,7 @@ void ShotView::convert_beam() {
     if (script == nullptr) return;
     auto const pos = std::to_array<double>({x, y});
     auto const args = std::to_array<value>({script->create_real_value(id_object_), script->create_real_array_value(pos)});
-    script->request_event(StgStageScript::EV_DELETE_SHOT_TO_ITEM, args);
+    script->request_event(stage_event(StgStageScript::EV_DELETE_SHOT_TO_ITEM), args);
   };
   auto reward = [&](double x, double y) {
     if (items->is_default_bonus_item_enable()) items->grant_bonus({x, y});
@@ -646,6 +714,43 @@ void StgItemManager::add_item(int id) {
   objects.set_object_active(id, true);
 }
 
+std::vector<value> StgItemManager::active_ids() {
+  std::vector<value> ids;
+  for (auto [id, ticket]: list_obj_)
+    if (object_table().current_item(id, ticket)) ids.push_back(value::integer(id));
+  return ids;
+}
+
+void StgItemManager::notify_move(int id, bool enable, int reason) {
+  auto* manager = stage_controller_->get_script_manager_p();
+  if (!manager) return;
+  auto script_item = manager->get_item_script();
+  if (!script_item || !object_table().is_item_slot(id)) return;
+  int    type = object_table().items_.type[object_table().row_index(id)];
+  double argument{};
+  if (enable) {
+    if (auto* player = stage_controller_->borrow_player()) {
+      if (reason == 0) argument = player->get_item_intersection_radius();
+      if (reason == 1) argument = player->get_auto_item_collect_y();
+    }
+    if (reason == 2)
+      if (auto* m = object_table().movement_at(id)) {
+        for (auto const& circle: collection_.circles)
+          if (
+            std::hypot(m->get_position_x() - circle.center.x, m->get_position_y() - circle.center.y) <= circle.radius
+          ) {
+            argument = circle.radius;
+            break;
+          }
+      }
+  }
+  auto args = std::to_array<value>(
+    {value::integer(id), value::integer(type), value::integer(reason), value(&real_descriptor, std::trunc(argument))}
+  );
+  if (enable) script_item->request_event(std::to_underlying(StgStageConstant::EV_COLLECT_ITEM), args);
+  else script_item->request_event(std::to_underlying(StgStageConstant::EV_CANCEL_ITEM), std::span{args}.first<3>());
+}
+
 void StgItemManager::grant_bonus(Position point) {
   auto [x, y] = point;
   auto* move  = object_table().movement_at(spawn_item(ITEM_BONUS));
@@ -656,6 +761,70 @@ void StgItemManager::grant_bonus(Position point) {
 
 void StgItemManager::run_frame_step() {
   auto player = stage_controller_->get_player_object();
+  if (player && context().client.dialect && context().client.dialect->semantics.typed_int64) {
+    auto& objects = object_table();
+    std::erase_if(list_obj_, [&](auto entry) {
+      if (objects.current_item(entry.id, entry.ticket)) return false;
+      objects.drop_item(entry.id, entry.ticket);
+      return true;
+    });
+    // Event handlers can append objects or retire and reuse a slot.
+    auto count = list_obj_.size();
+    for (std::size_t i{}; i < count; ++i) {
+      auto [id, ticket] = list_obj_[i];
+      if (!objects.current_item(id, ticket)) continue;
+      auto* m = objects.movement_at(id);
+      if (!m) continue;
+      auto   row    = objects.row_index(id);
+      auto&  flags  = objects.items_.flags[row];
+      auto   option = collection_.options.find(id);
+      auto   rule   = option == collection_.options.end() ? Collection::ItemOptions{} : option->second;
+      bool   alive  = player->get_state() == StgPlayerObject::STATE_NORMAL;
+      auto   x = m->get_position_x(), y = m->get_position_y();
+      auto   dx = player->x_value() - x, dy = player->y_value() - y;
+      double distance = std::trunc(dx * dx + dy * dy);
+      if (alive && rule.intersection && distance <= 16 * 16) {
+        collect_pickup(id);
+        continue;
+      }
+      if (flags.attract) {
+        if (!alive || collection_.cancel) {
+          flags.attract = false;
+          m->refresh();
+          notify_move(id, false, alive ? 1 : 0);
+        }
+        continue;
+      }
+      if (!alive || !flags.permit) continue;
+      auto scope  = player->get_item_intersection_radius();
+      int  line   = player->get_auto_item_collect_y();
+      int  reason = -1;
+      if ((rule.mask & 1) && distance <= scope * scope) reason = 0;
+      else if ((rule.mask & 2) && (collection_.all || collection_.types.contains(objects.items_.type[row]))) reason = 3;
+      else if ((rule.mask & 4) && line >= 0 && player->y_value() <= line) reason = 1;
+      else if (
+        (rule.mask & 8)
+        && collection_.attracts(
+          {
+            {player->x_value(), player->y_value()},
+            scope, line
+      },
+          {x, y},
+          objects.items_.type[row],
+          8
+        )
+      )
+        reason = 2;
+      if (reason >= 0) {
+        flags.attract = true;
+        notify_move(id, true, reason);
+      }
+    }
+    collection_.circles.clear();
+    collection_.types.clear();
+    collection_.all = collection_.cancel = false;
+    return;
+  }
   if (player != nullptr)
     engine::stg::update_items(
       collection_, list_obj_, *player, object_table(), StgPlayerObject::STATE_NORMAL, [&](int id) {
@@ -833,6 +1002,15 @@ void StgItemRenderer::render_frame() {
 void StgItemManager::apply_clip(int id) {
   auto* m = object_table().movement_at(id);
   if (!m) return;
+  auto entry = collection_.options.find(id);
+  if (entry != collection_.options.end() && !entry->second.auto_delete) return;
+  if (clip) {
+    auto [l, t, r, b] = *clip;
+    auto x = m->get_position_x(), y = m->get_position_y();
+    if (x < -l || y < -t || x > context().get_screen_width() + r || y > context().get_screen_height() + b)
+      object_table().delete_object(id);
+    return;
+  }
   auto* g = &context();
   if (
     engine::stg::ItemFrame{
@@ -846,6 +1024,11 @@ void StgItemManager::advance_single_item(int id) {
   auto& objects = object_table();
   auto* m       = objects.movement_at(id);
   if (!m || !stage_controller_) return;
+  if (!default_motion(id)) {
+    m->stage_move();
+    apply_clip(id);
+    return;
+  }
   engine::stg::tick_item(objects.items_, objects.row_index(id), *m, [&] {
     auto p = stage_controller_->get_player_object();
     if (!p) return engine::stg::Position{};

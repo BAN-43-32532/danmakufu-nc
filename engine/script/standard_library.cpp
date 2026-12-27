@@ -472,7 +472,8 @@ struct ScriptApi {
     if (!input.owns_array()) return bad(vm);
     auto n = input.length_as_array();
     auto pick = [&](unsigned size) {
-      return std::min(size - 1, static_cast<unsigned>(draw(local, 0, size - .0000001)));
+      auto const limit = shuffle_all ? double(n) - .0000001 - (n - size) : double(size - 1) + .9999999;
+      return std::min(size - 1, static_cast<unsigned>(draw(local, 0, limit)));
     };
     if (!shuffle_all) return n ? input.index_as_array(pick(n)) : bad(vm);
     std::vector<value> src, out;
@@ -1445,6 +1446,12 @@ static_assert(standard_function.size() == 180);
 }  // namespace
 
 void ScriptClientBase::register_standard() {
+  // Called by ScriptClientBase after allocating the two independent streams.
+  mt_->set_mode(profile_.semantics.rng);
+  private_random_.set_mode(profile_.semantics.rng);
+  auto const seed = static_cast<std::uint32_t>(mt_->get_seed());
+  mt_->initialize_state(seed ^ 0xc3c3c3c3u);
+  private_random_.initialize_state(((seed ^ 0xf27ea021u) << 11) ^ ((seed ^ 0x8b56c1b5u) >> 11));
   add_function<standard_function>();
   add_function<standard_constants>();
 }

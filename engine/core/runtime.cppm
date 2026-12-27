@@ -6,12 +6,18 @@ export namespace engine::runtime {
 class Random {
   std::mt19937 generator_;
   int          seed_{};
+  std::array<std::uint64_t, 4> states_{};
 
  public:
   explicit Random(std::uint32_t initial): generator_(initial), seed_(std::bit_cast<int>(initial)) {}
 
   using Observe = void (*)(std::uint32_t);
   void                 initialize(std::uint32_t seed) noexcept;
+
+  void initialize_xoshiro(std::uint32_t seed) noexcept;
+  [[nodiscard]] auto next_u64() noexcept -> std::uint64_t;
+  [[nodiscard]] double xoshiro_real() noexcept;
+  [[nodiscard]] double xoshiro_real(double low, double high, Observe trace = nullptr) noexcept;
 
   [[nodiscard]] int seed() const noexcept { return seed_; }
 

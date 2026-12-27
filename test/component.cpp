@@ -932,6 +932,11 @@ void native_hosts(std::filesystem::path const& root) {
   check(bad.set_record_as_integer("missing_size", 1) && !read_common(bad, types, true));
 
   GraphicsHost graphics(session::RenderHooks{});
+  auto         display = engine::math::identity();
+  display.m[3][0]      = 7.f;
+  display.m[3][1]      = -3.f;
+  auto quad            = session::RenderSession::display_quad(display, 640.f, 480.f);
+  check(quad[0].x == 7 && quad[0].y == -3 && quad[3].x == 647 && quad[3].y == 477 && quad[3].v == 1);
   RenderHost   host_draw{graphics};
   ShaderHost   shader;
   check(!shader.bind(graphics, {}, -1));
@@ -1977,11 +1982,45 @@ void run() {
 
 void concrete_objects() {
   namespace model = engine::dx;
+  {
+    model::Device headless;
+    headless.client.dialect = engine::script::DialectProfile::zlabel_default();
+    engine::runtime::TextureCatalog catalog;
+    headless.services.textures = &catalog;
+    {
+      model::DxScript creator(headless);
+      check(creator.CreateRenderTargetEx("shared", 512, 317));
+    }
+    model::DxScript api(headless);
+    {
+      auto target = catalog.named("shared");
+      check(target && target->get_width() == 512 && target->get_height() == 317);
+      check(!api.CreateRenderTargetEx("shared", 1, 1));
+      check(api.CreateRenderTargetEx("large", 9999, 123));
+      check(catalog.named("large")->get_width() == 4096);
+      api.Func_RemoveTexture("shared");
+      check(!catalog.named("shared") && target->asset());
+    }
+    check(!catalog.find("shared"));
+    auto&           objects = api.object_table();
+    objects.set_max_object(8);
+    auto id = api.ObjParticleList_Create(model::DxScript::OBJ_PARTICLE_LIST_2D);
+    check(id >= 0);
+    api.ObjParticleList_AddInstance(id);
+    auto const& instances = api.get_object_pointer(id)->prim_part()->particles->instances;
+    check(instances.size() == 1);
+    objects.work_object();
+    check(instances.empty());
+  }
   model::Device   context;
   model::DxScript client(context);
   auto&           pool = client.object_table();
   pool.set_max_object(32);
-  check(model::dx_functions().size() == 222);
+  auto const entries = model::dx_functions();
+  check(entries.size() == 294);
+  check(std::ranges::count_if(entries, [](auto const& entry) {
+    return entry.dialects == std::to_underlying(engine::script::Dialect::core);
+  }) == 222);
   auto primitive = client.Func_ObjPrimitive_Create(client.OBJ_PRIMITIVE_2D);
   check(primitive >= 0);
   client.Func_ObjPrimitive_SetVertexCount({primitive, 4});
@@ -1992,6 +2031,23 @@ void concrete_objects() {
   check(label >= 0 && static_cast<model::Text&>(*pool.get_object(label)).get_total_width() == 0);
   auto sound = client.Func_ObjSound_Create();
   check(sound >= 0 && !static_cast<model::Sound&>(*pool.get_object(sound)).get_player());
+  {
+    engine::audio::AudioSystem audio{engine::audio::audio_output_mode::silent_virtual_clock};
+    engine::runtime::SoundCatalog sounds{audio};
+    auto wav = std::filesystem::path(__FILE__).parent_path() / "packed.wav";
+    auto& obj = static_cast<model::Sound&>(*pool.get_object(sound));
+    obj.player_ = sounds.acquire("probe", true, [&] {
+      return engine::ByteSource::file(wav.c_str(), {0, std::filesystem::file_size(wav)});
+    }).value();
+    auto const rate = obj.player_->sample_rate();
+    check(rate > 0 && client.ObjSound_GetInfo(sound, 2).as_int() == rate);
+    client.ObjSound_SetFrequency(sound, rate * 1.5);
+    check(obj.player_->snapshot()->frequency_ratio == 1.5f);
+    client.ObjSound_SeekSampleCount(sound, rate / 2);
+    client.ObjSound_SetResumeEnable(sound, true);
+    check(obj.style_.get_start_time() == .5 && obj.style_.resume.value_or(false));
+    obj.stop_binding();
+  }
   client.delete_object(sound);
   auto obj = std::shared_ptr<model::Object>(std::make_unique<model::Object>());
   int  id  = pool.add_object(obj);

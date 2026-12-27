@@ -445,6 +445,7 @@ class DxObjectTable: public session::ScenePool<Entry, TextureRef, ShaderRef>, pu
     if (!this->exists(id)) return;
     auto slot  = world_.resolve(id);
     auto token = world_.current(id);
+    this->integer_properties.erase(id);
     properties_.release(props_[id]);
     auto keep = acquire(id);
     if (keep != nullptr) {
@@ -663,6 +664,7 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
     if (obj == nullptr) return;
     if (!world_.capacity()) this->grow(this->limit_);
     if (id >= world_.capacity()) return;
+    this->integer_properties.erase(id);
     this->properties_.release(property_set_index(id));
     if (is_sprite_slot(id)) sprites_.erase(row_index(id));
     if (is_shot_slot(id)) host.release_shot(id);
@@ -795,7 +797,12 @@ struct Shader: runtime::ShaderHost {
 
   void set_vector(std::string key, math::Vec4 value) { set(std::move(key), value); }
 
-  void set_float_array(std::string key, std::vector<float> value) { set(std::move(key), std::move(value)); }
+  std::map<std::string, std::vector<float>, std::less<>> float_arrays;
+
+  void set_float_array(std::string key, std::vector<float> value) {
+    float_arrays[key] = value;
+    set(std::move(key), std::move(value));
+  }
 };
 
 using Effect = std::shared_ptr<Shader>;
@@ -994,6 +1001,10 @@ class Object: public script::DxObjectState, public script::DxRenderState {
   StgTag                                      stg_tag{StgTag::none};
   Objects*                                    manager_{};
   Device*                                     device{};
+  Image                                       render_target;
+  std::array<int, 3>                          filters{-1, -1, -1};
+  bool                                        vertex_shader{};
+  std::uint32_t                               render_tint{0xffffffffu};
   Effect                                      shader;
   std::optional<Callback<void()>>             tick;
   std::optional<Callback<void(bool, double)>> axis;
@@ -1031,7 +1042,20 @@ class Object: public script::DxObjectState, public script::DxRenderState {
   [[nodiscard]] session::Transform3D transform() const { return {position_, angle_, scale_}; }
 };
 
+struct ParticleInstance {
+  session::Transform3D pose{};
+  std::uint32_t        color{0xffffffffu};
+  math::Vec3           extra{};
+};
+
+struct ParticleList {
+  ParticleInstance              next;
+  std::vector<ParticleInstance> instances;
+};
+
 struct Primitive: Object {
+  std::vector<short>            indices;
+  std::unique_ptr<ParticleList> particles;
   explicit Primitive(Class);
   Image              image;
   session::Primitive topology{session::Primitive::triangles};
@@ -1070,6 +1094,7 @@ struct Plane: Primitive {
 };
 
 struct List: Plane {
+  bool auto_clear{};
   List(): Plane(Shape::list) {}
 
   [[nodiscard]] List* get_sprite_pointer() { return this; }
@@ -1121,6 +1146,7 @@ struct Model: Object, script::DxMeshState<std::shared_ptr<Mesh>> {
 };
 
 struct Text: Object, script::DxTextState<Label, text::TextInfo, runtime::TextBatch> {
+  int charset{};
   Text();
 
   void set_vertex_tint(std::uint32_t value) { text_.color = value; }

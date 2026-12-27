@@ -2,6 +2,8 @@ export module dnc.engine.session.dx;
 import std;
 export import dnc.engine.session.entity;
 export import dnc.engine.script.client;
+import dnc.engine.script.bind;
+import dnc.engine.script.dialect;
 import dnc.engine.script.vm;
 import dnc.engine.script.file;
 import dnc.engine.session.render_session;
@@ -17,6 +19,8 @@ import dnc.engine.sim.world;
 export namespace engine::dx {
 using script::dx_constant;
 using script::NumericBinding;
+inline constexpr auto sx_mask = std::to_underlying(script::Dialect::ph3sx);
+inline constexpr auto zl_mask = std::to_underlying(script::Dialect::zlabel);
 using script::Parameters;
 using script::ScriptString;
 using script::ScriptValue;
@@ -259,6 +263,14 @@ class DxScript: public runtime::ScriptClientBase {
     KEY_APPS                = 221,
     KEY_POWER               = 222,
     KEY_SLEEP               = 223,
+    COLOR_PERMUTE_RGB [[= script::ScriptConst{.dialects = sx_mask}]]    = 620,
+    COLOR_PERMUTE_RGBA [[= script::ScriptConst{.dialects = sx_mask}]]   = 876,
+    FILTER_NONE [[= script::ScriptConst{.dialects = sx_mask}]]          = 0,
+    FILTER_ANISOTROPIC [[= script::ScriptConst{.dialects = sx_mask}]]   = 3,
+    IFF_PNG [[= script::ScriptConst{.dialects = sx_mask}]]              = 3,
+    INFO_SAMPLE_RATE [[= script::ScriptConst{.dialects = sx_mask}]]     = 2,
+    OBJ_PARTICLE_LIST_2D [[= script::ScriptConst{.dialects = sx_mask}]] = 9,
+    OBJ_PARTICLE_LIST_3D [[= script::ScriptConst{.dialects = sx_mask}]] = 10,
   };
 
   using ShaderRef                  = Effect;
@@ -347,6 +359,10 @@ class DxScript: public runtime::ScriptClientBase {
   };
 
   std::shared_ptr<dx::Objects>                            obj_manager_ = std::make_unique<dx::Objects>();
+  std::map<std::string, Effect>                           shader_cache_;
+  std::uint32_t                                           render_color(int id);
+  void                                                    set_filter(int id, unsigned slot, int filter);
+  ParticleList*                                           particle(int id);
   std::map<std::string, Image>                           map_texture_;
   std::uint64_t                                           sound_failures_{};
   ScriptValue                                             last_texture_key_;
@@ -595,6 +611,182 @@ class DxScript: public runtime::ScriptClientBase {
 
   void Func_Obj_Delete(int id);
 
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto Obj_Create() -> int;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto Obj_IsExists(int id) -> bool;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto GetMonitorWidth() -> int;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto GetMonitorHeight() -> int;
+
+  [[= script::ScriptFn{.dialects = zl_mask, .leaf = true}]] auto IsLoadThreadLoading() -> bool;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto MatrixMultiply(ScriptValue const& a, ScriptValue const& b)
+    -> std::vector<double>;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto SetFullscreenDisplayMatrix(ScriptValue const& mat) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ColorHSVtoRGB(double h, double s, double v) -> ScriptValue;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ColorHSVtoHexRGB(double h, double s, double v) -> std::int64_t;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ColorHexToARGB(std::int64_t color) -> ScriptValue;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ColorHexToARGB(std::int64_t color, int permute) -> ScriptValue;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ColorARGBToHex(ScriptValue const& values) -> std::int64_t;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ColorARGBToHex(int a, int r, int g, int b) -> std::int64_t;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto CreateRenderTargetEx(std::string_view name, int width, int height)
+    -> bool;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ClearRenderTargetA1(std::string_view name) -> bool;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto LoadShader(std::string_view path) -> bool;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto ObjRender_GetAlpha(int id) -> int;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto ObjRender_GetColorHex(int id) -> std::int64_t;
+
+  [[= script::ScriptFn{.dialects = zl_mask}]] auto ObjRender_GetPosition(int id) -> std::vector<double>;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjRender_SetRenderTarget(int id, std::string_view name) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjRender_SetTextureFilterMin(int id, int filter) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjRender_SetTextureFilterMag(int id, int filter) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjRender_SetTextureFilterMip(int id, int filter) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjRender_SetVertexShaderRenderingMode(int id, bool enable) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto
+    ObjPrim_SetVertexColorHSV(int id, int index, double h, double s, double v) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjPrim_SetVertexIndex(int id, ScriptValue const& values) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto
+    ObjSpriteList2D_SetAutoClearVertexCount(int id, bool enable) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjText_SetFontCharacterSet(int id, int charset) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjSound_GetInfo(int id, int info) -> ScriptValue;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjSound_SeekSampleCount(int id, std::int64_t sample) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjSound_SetFrequency(int id, double frequency) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjSound_SetResumeEnable(int id, bool enable) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjParticleList_Create(int type) -> int;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjParticleList_AddInstance(int id) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjParticleList_SetPosition(int id, double x, double y, double z)
+    -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjParticleList_SetScale(int id, double s) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjParticleList_SetScale(int id, double x, double y, double z)
+    -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjParticleList_SetAngle(int id, double x, double y, double z)
+    -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjParticleList_SetColor(int id, std::int64_t color) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjParticleList_SetColor(int id, int r, int g, int b) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjParticleList_SetAlpha(int id, int alpha) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjParticleList_SetExtraData(int id, double x, double y, double z)
+    -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto
+    IsIntersected_Point_Circle(double x, double y, double cx, double cy, double r) -> bool;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto
+    IsIntersected_Point_Ellipse(double x, double y, double cx, double cy, double rx, double ry) -> bool;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto GetObjectDeltaAngle(int a, int b) -> double;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto Obj_GetValueI(int id, std::int64_t key) -> ScriptValue;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto
+    Obj_GetValueI(int id, std::int64_t key, ScriptValue const& fallback) -> ScriptValue;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto
+    Obj_GetValueDI(int id, std::int64_t key, ScriptValue const& fallback) -> ScriptValue;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto
+    Obj_SetValueI(int id, std::int64_t key, ScriptValue const& data) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto Obj_IsValueExistsI(int id, std::int64_t key) -> bool;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjShader_GetFloatArray(int id, std::string_view name)
+    -> std::vector<double>;
+
+  [[= script::ScriptFn{
+    .dialects = sx_mask
+  }]] auto SaveRenderedTextureA3(std::string_view name, std::string_view path, int l, int t, int r, int b, int format)
+    -> bool;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto ObjParticleList_SetAngleX(int id, double value)
+    -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto ObjParticleList_SetAngleY(int id, double value)
+    -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto ObjParticleList_SetAngleZ(int id, double value)
+    -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto ObjParticleList_SetScaleX(int id, double value)
+    -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto ObjParticleList_SetScaleY(int id, double value)
+    -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto ObjRender_SetScaleXYZ(int id, double scale) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto ObjRender_SetColor(int id, std::int64_t color) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto
+    ObjPrim_SetVertexColor(int id, int index, std::int64_t color) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto ObjText_SetFontColorTop(int id, std::int64_t color)
+    -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto ObjText_SetFontColorBottom(int id, std::int64_t color)
+    -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto ObjText_SetFontBorderColor(int id, std::int64_t color)
+    -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto
+    SetFogParam(double start, double end, std::int64_t color) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto
+    ObjSprite2D_SetSourceRect(int id, ScriptValue const& rect) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto
+    ObjSprite2D_SetDestRect(int id, ScriptValue const& rect) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto
+    ObjSpriteList2D_SetSourceRect(int id, ScriptValue const& rect) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto
+    ObjSpriteList2D_SetDestRect(int id, ScriptValue const& rect) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto
+    ObjSprite3D_SetSourceRect(int id, ScriptValue const& rect) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto
+    ObjSprite3D_SetDestRect(int id, ScriptValue const& rect) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto
+    ObjSprite3D_SetSourceDestRect(int id, ScriptValue const& rect) -> void;
+
   bool Func_Obj_IsDeleted(int id);
 
   void Func_Obj_SetVisible(int id, bool visible);
@@ -622,6 +814,11 @@ class DxScript: public runtime::ScriptClientBase {
   double Func_Obj_GetRenderPriorityI(int id);
 
   enum class PropertyOp : std::uint8_t { read, fallback, write, erase, exists };
+
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] ScriptValue
+    Obj_GetValue(VirtualMachine& vm, int id, ScriptValue const& key, ScriptValue const& fallback) {
+    return Func_Obj_GetValueD(vm, id, key, fallback);
+  }
 
   ScriptValue Func_Obj_GetValue(VirtualMachine& vm, int id, ScriptValue const& key);
 
