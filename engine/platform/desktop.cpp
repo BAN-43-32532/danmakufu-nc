@@ -3,6 +3,7 @@ module;
 #include <windows.h>
 
 // WinMM declarations require the Win32 types above.
+#include <shellapi.h>
 #include <mmsystem.h>
 module dnc.engine.platform.desktop;
 import std;
@@ -18,6 +19,13 @@ import dnc.engine.session.render_session;
 namespace engine::platform::desktop {
 namespace rt = engine::runtime;
 static_assert(bold == FW_BOLD && default_charset == DEFAULT_CHARSET);
+
+auto open_folder(std::string_view path) -> bool {
+  std::error_code ec;
+  auto folder = std::filesystem::absolute(io::native_path(path), ec);
+  if (ec || !std::filesystem::is_directory(folder, ec)) return false;
+  return reinterpret_cast<std::intptr_t>(ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
+}
 
 auto output(std::string_view text) -> void {
   auto handle = GetStdHandle(STD_OUTPUT_HANDLE);

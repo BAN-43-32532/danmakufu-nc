@@ -39,12 +39,16 @@ class SingleInstance {
   auto operator=(SingleInstance const&) -> SingleInstance& = delete;
 
   [[nodiscard]] auto acquire(std::string_view app_id, std::string_view directory_utf8) -> bool;
+  using ReceivePaths = std::function<bool(std::vector<std::string>)>;
+  [[nodiscard]] auto listen(SDL_Window* window, ReceivePaths receive) -> bool;
+  [[nodiscard]] auto forward(std::span<std::string const> paths) const -> bool;
   auto               publish_window(SDL_Window* window) noexcept -> void;
   [[nodiscard]] auto activate_existing() const noexcept -> bool;
   auto               release() noexcept -> void;
   [[nodiscard]] auto locked() const noexcept -> bool;
 
  private:
+  auto contact(std::string_view payload) const noexcept -> bool;
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };

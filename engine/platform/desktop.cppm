@@ -7,6 +7,7 @@ import dnc.engine.session.render_session;
 
 export namespace engine::platform::desktop {
 auto output(std::string_view text) -> void;
+auto open_folder(std::string_view path) -> bool;
 auto exists(std::string_view path) -> bool;
 auto environment(std::string_view key) -> std::string;
 auto ticks() noexcept -> std::uint32_t;

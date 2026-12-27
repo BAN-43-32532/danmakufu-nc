@@ -2,6 +2,7 @@ module;
 #include <version>
 #ifdef _WIN32
 #  include <windows.h>
+#  include <commctrl.h>
 #else
 #  include <fcntl.h>
 #  include <sys/file.h>
@@ -12,6 +13,9 @@ module;
 module dnc.engine.platform;
 import std;
 import dnc.vendor.sdl;
+
+import dnc.engine.asset.unicode;
+import dnc.engine.core.directory;
 
 namespace engine::platform {
 namespace {
@@ -33,6 +37,24 @@ auto instance_key(std::string_view app, std::string_view directory) -> std::stri
 }
 
 #ifdef _WIN32
+// A versioned batch of NUL-terminated absolute UTF-8 paths. No commands or keys.
+constexpr ULONG_PTR path_batch = 0x444e4301;
+constexpr std::size_t max_batch = 1024 * 1024;
+struct Subclass {
+  HMODULE module{LoadLibraryExW(L"comctl32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)};
+  template<class F> auto resolve(char const* name) const -> F {
+    return module ? std::bit_cast<F>(GetProcAddress(module, name)) : nullptr;
+  }
+  decltype(&SetWindowSubclass) install{resolve<decltype(install)>("SetWindowSubclass")};
+  decltype(&RemoveWindowSubclass) remove{resolve<decltype(remove)>("RemoveWindowSubclass")};
+  decltype(&DefSubclassProc) next{resolve<decltype(next)>("DefSubclassProc")};
+  ~Subclass(){if(module) FreeLibrary(module);}
+};
+auto subclass() -> Subclass const& {
+  static Subclass const api;
+  return api;
+}
+
 struct SharedWindow {
   std::uint32_t pid{};
   std::uint64_t hwnd{};
@@ -51,10 +73,40 @@ using Handle = std::unique_ptr<void, Close>;
 
 struct SingleInstance::Impl {
 #ifdef _WIN32
+  HWND listening{};
+  ReceivePaths receive;
+  static LRESULT CALLBACK message(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR data) noexcept {
+    auto& self = *reinterpret_cast<Impl*>(data);
+    if (msg == WM_NCDESTROY) {
+      subclass().remove(hwnd, message, id);
+      self.listening = nullptr;
+    }
+    if (msg == WM_COPYDATA && l) {
+      auto const& copy = *reinterpret_cast<COPYDATASTRUCT const*>(l);
+      if (copy.dwData == path_batch) {
+        if (!copy.lpData || !copy.cbData || copy.cbData > max_batch) return FALSE;
+        {
+          std::string_view bytes{static_cast<char const*>(copy.lpData), copy.cbData};
+          std::vector<std::string> paths;
+          while (!bytes.empty()) {
+            auto end = bytes.find('\0');
+            if (!end || end == bytes.npos || paths.size() >= 4096) return FALSE;
+            auto path = bytes.substr(0,end);
+            if (!text::from_utf8(path) || !std::filesystem::path{io::native_path(path)}.is_absolute()) return FALSE;
+            paths.emplace_back(path);
+            bytes.remove_prefix(end+1);
+          }
+          return self.receive(std::move(paths)) ? TRUE : FALSE;
+        }
+      }
+    }
+    return subclass().next(hwnd,msg,w,l);
+  }
   std::wstring mapping_name;
   Handle mutex, mapping;
   std::unique_ptr<SharedWindow, Unmap> shared;
   ~Impl() {
+    if (listening) subclass().remove(listening, message, path_batch);
     if (shared && shared->pid == GetCurrentProcessId()) *shared = {};
     shared.reset();
     mapping.reset();
@@ -135,10 +187,40 @@ auto SingleInstance::publish_window([[maybe_unused]] SDL_Window* window) noexcep
 #endif
 }
 
-auto SingleInstance::activate_existing() const noexcept -> bool {
+auto SingleInstance::listen([[maybe_unused]] SDL_Window* window, [[maybe_unused]] ReceivePaths receive) -> bool {
+#ifdef _WIN32
+  auto target = static_cast<HWND>(native_window_handle(window));
+  auto const& api = subclass();
+  if (!locked() || impl_->listening || !target || !receive || !api.install || !api.remove || !api.next) return false;
+  impl_->receive = std::move(receive);
+  if (!api.install(target, Impl::message, path_batch, reinterpret_cast<DWORD_PTR>(impl_.get()))) return false;
+  impl_->listening = target;
+  return true;
+#else
+  return false;
+#endif
+}
+
+auto SingleInstance::forward([[maybe_unused]] std::span<std::string const> paths) const -> bool {
+#ifdef _WIN32
+  if (paths.empty() || paths.size() > 4096) return false;
+  std::string payload;
+  for (auto const& path: paths) {
+    if (path.empty() || path.find('\0') != path.npos || path.size() >= max_batch - payload.size()) return false;
+    payload.append(path).push_back('\0');
+  }
+  return contact(payload);
+#else
+  return false;
+#endif
+}
+
+auto SingleInstance::activate_existing() const noexcept -> bool { return contact({}); }
+
+auto SingleInstance::contact([[maybe_unused]] std::string_view payload) const noexcept -> bool {
 #ifdef _WIN32
   if (!impl_ || locked()) return false;
-  for (int attempt{}; attempt < 50; ++attempt) {
+  for (int attempt{}; attempt < (payload.empty() ? 50 : 250); ++attempt) {
     Handle mapping{OpenFileMappingW(FILE_MAP_READ, FALSE, impl_->mapping_name.c_str())};
     if (mapping) {
       std::unique_ptr<SharedWindow const, Unmap> shared{static_cast<SharedWindow const*>(
@@ -149,11 +231,18 @@ auto SingleInstance::activate_existing() const noexcept -> bool {
         auto const hwnd = reinterpret_cast<HWND>(static_cast<std::uintptr_t>(shared->hwnd));
         DWORD owner{};
         if (!IsWindow(hwnd) || !GetWindowThreadProcessId(hwnd, &owner) || owner != pid) return false;
+        if (!payload.empty()) {
+          COPYDATASTRUCT request{path_batch, static_cast<DWORD>(payload.size()), const_cast<char*>(payload.data())};
+          DWORD_PTR accepted{};
+          if (!SendMessageTimeoutW(hwnd, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&request),
+                                   SMTO_BLOCK | SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT, 3000, &accepted) || !accepted)
+            return false;
+        }
         // Never show an intentionally hidden window. Foreground permission belongs to Windows.
         if (!IsWindowVisible(hwnd)) return true;
         AllowSetForegroundWindow(pid);
         if (IsIconic(hwnd)) ShowWindowAsync(hwnd, SW_RESTORE);
-        return SetForegroundWindow(hwnd) != 0;
+        return SetForegroundWindow(hwnd) != 0 || !payload.empty();
       }
     }
     Sleep(20);
