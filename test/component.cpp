@@ -2106,7 +2106,7 @@ void concrete_scene() {
     stage.initialize_state(nullptr);
     check(!stage.get_stage_information());
     {
-      auto info = std::make_shared<game::StgStageInformation>();
+      std::shared_ptr<game::StgStageInformation> info = std::make_unique<game::StgStageInformation>();
       info->set_stg_frame_rect({0, 0, 384, 448});
       stage.initialize_combat(info);
       auto world = stage.get_main_object_manager();
@@ -2115,7 +2115,7 @@ void concrete_scene() {
       host.set_object_manager(world);
       int player_id = world->create_player_object();
       auto player = stage.get_player_object();
-      auto enemy = std::make_shared<game::StgEnemyObject>(&stage);
+      std::shared_ptr<game::StgEnemyObject> enemy = std::make_unique<game::StgEnemyObject>(&stage);
       int child = world->add_object(enemy);
       check(player && child >= 0);
       auto group = host.ObjMoveParent_Create();

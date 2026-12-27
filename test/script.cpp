@@ -2416,7 +2416,7 @@ void routed_events() {
       check(caller->request_event(41).as_int() == 10);
 
       game::StgStageController stage{nullptr};
-      auto info = std::make_shared<game::StgStageInformation>();
+      std::shared_ptr<game::StgStageInformation> info = std::make_unique<game::StgStageInformation>();
       info->set_stg_frame_rect({32, 16, 416, 464});
       stage.initialize_combat(info);
       auto world = stage.get_main_object_manager();
@@ -2451,7 +2451,7 @@ void routed_events() {
         }
       )";
       auto* scripts = stage.get_script_manager_p();
-      auto receiver = std::make_shared<game::ManagedScript>(device.client);
+      std::shared_ptr<game::ManagedScript> receiver = std::make_unique<game::ManagedScript>(device.client);
       receiver->set_script_manager(scripts);
       auto receiver_id = scripts->load_script_file(path.wstring(), receiver);
       check(receiver_id >= 0);
