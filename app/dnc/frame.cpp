@@ -126,6 +126,74 @@ bool Application::logic_step(bool final_step, unsigned steps) {
     auto inject = [this](int id, int state) {
       if (auto key_it = bindings.find(id); key_it != bindings.end()) key_it->second.set_key_state(state);
     };
+    if (fuzz_seed && system) {
+      using Key = game::Services;
+      auto* stage = system->get_stage_controller();
+      auto data = stage ? stage->get_stage_information() : nullptr;
+      auto player = stage ? stage->get_player_object() : nullptr;
+      bool const live = data && !data->is_replay() && !data->is_end() && player && sampled_frame > 0;
+      unsigned next{};
+      auto press = [&](int id, bool active) {
+        if (active) next |= 1u << id;
+      };
+      if (live) {
+        bool const paused = data->is_pause();
+        if (paused != (fuzz_pause_ticks != 0))
+          journal.write(std::format("fuzz frame={} paused={}", frames, paused));
+        if (paused) {
+          ++fuzz_pause_ticks;
+          press(Key::KEY_OK, fuzz_pause_ticks % 90 == 60);
+          press(Key::KEY_PAUSE, fuzz_pause_ticks % 180 == 120);
+        } else {
+          fuzz_pause_ticks = 0;
+          auto const t = static_cast<unsigned>(sampled_frame);
+          auto const phase = t + fuzz_seed;
+          auto const area = data->get_stg_frame_rect();
+          double const width = area.right - area.left;
+          double const height = area.bottom - area.top;
+          auto const x = player->get_position_x(), y = player->get_position_y();
+          double target = width * (.1 + .8 * std::abs(static_cast<int>(phase % 400) - 200) / 200.);
+          double best{};
+          if (auto* manager = stage->get_enemy_manager()) {
+            for (auto const& enemy: manager->get_enemy_list()) {
+              if (!enemy || enemy->is_deleted() || enemy->get_life() <= best) continue;
+              double const ex = enemy->get_position_x();
+              if (ex < 0 || ex > width || enemy->get_position_y() > y) continue;
+              best = enemy->get_life();
+              target = ex + static_cast<int>(phase / 21 % 7) - 3;
+            }
+          }
+          // Keep the test stream independent of the game's RNG and replay input.
+          auto const sweep = phase % 1531;
+          bool const collect = sweep >= 1140 && sweep < 1250;
+          bool const fire = t % 31 != 0;
+          if (!fuzz_paused && t >= 1200) {
+            fuzz_paused = true;
+            press(Key::KEY_PAUSE, true);
+          }
+          press(Key::KEY_LEFT, x > target + 2);
+          press(Key::KEY_RIGHT, x < target - 2);
+          press(Key::KEY_UP, collect && y > height * .16);
+          press(Key::KEY_DOWN, !collect && y < height * .84);
+          press(Key::KEY_SLOWMOVE, !collect && std::abs(x - target) < 35 && phase % 211 < 138);
+          press(Key::KEY_USER1, phase % 557 == 0);
+          press(Key::KEY_BOMB, phase % 1823 == 0);
+          press(Key::KEY_SHOT, fire);
+          press(Key::KEY_OK, t % 31 == 1);
+          if (t % 3000 == 0)
+            journal.write(std::format("fuzz frame={} stage={} x={:.1f} y={:.1f} keys={:x}", frames, t, x, y, next));
+        }
+      } else if (through_stages && fuzz_paused && (!data || !data->is_replay())) {
+        press(Key::KEY_OK, frames % 30 == 0);
+        press(Key::KEY_SHOT, frames % 30 == 0);
+      }
+      for (int id = Key::KEY_LEFT; id <= Key::KEY_PAUSE; ++id) {
+        unsigned const bit = 1u << id;
+        if ((next | fuzz_keys) & bit)
+          inject(id, next & bit ? (fuzz_keys & bit ? KEY_HOLD : KEY_PUSH) : KEY_PULL);
+      }
+      fuzz_keys = next;
+    }
     if (pulse && sampled_frame + 1 == pulse) inject(game::Services::KEY_USER1, KEY_PUSH);
     if (pulse && sampled_frame == pulse) inject(game::Services::KEY_USER1, KEY_PULL);
     if (hold_shot && sampled_frame) inject(game::Services::KEY_SHOT, sampled_frame == 1 ? KEY_PUSH : KEY_HOLD);
@@ -254,7 +322,11 @@ bool Application::logic_step(bool final_step, unsigned steps) {
     bool const tracking     = live_stage ? data != nullptr && !replay : replay;
     int        stage_frames = tracking ? data->get_current_frame() : 0;
     // Package scripts may start temporary stages before activating a replay.
-    if (stage) keys.clear();
+    if (stage && !through_stages) keys.clear();
+    if (through_stages && sampled_frame && (!tracking || stage_frames < sampled_frame)) {
+      journal.write(std::format("headless stage boundary frame={} stage_frames={}", frames, sampled_frame));
+      sampled_frame = 0;
+    }
     auto*      shots      = stage ? stage->get_shot_manager() : nullptr;
     auto const shot_count = shots ? shots->get_shot_count_all() : 0;
     if (tracking && info && !info->is_error() && stage_frames > sampled_frame) {
@@ -336,7 +408,7 @@ bool Application::logic_step(bool final_step, unsigned steps) {
       if (probe->pulse_only && probe->op_detail) probe->report_pulse();
       last_sample = end;
     }
-    bool const more =
+    bool const more = through_stages ? !failed && running && frames < frame_limit :
       stage_limit && !failed && !ended && stage_frames < stage_limit && frames - stage_frames < frame_limit;
     if (more) {
       if (!headless || warp || checkpoints.empty()) return true;
@@ -345,8 +417,8 @@ bool Application::logic_step(bool final_step, unsigned steps) {
       checkpoints.erase(where);
     }
     exit_code =
-      !more && (failed || (stage_limit && (!tracking || !stage_frames || (!ended && stage_frames < stage_limit))));
-    if (warp && !capture(graphics.output, dump, {}, true)) exit_code = 1;
+      !more && (failed || (!through_stages && stage_limit && (!tracking || !stage_frames || (!ended && stage_frames < stage_limit))));
+    if (warp && (!through_stages || draw) && !capture(graphics.output, dump, {}, true)) exit_code = 1;
     double life = 0;
     if (stage && !failed) {
       auto player = stage->get_player_object();

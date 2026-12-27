@@ -160,7 +160,7 @@ export struct Application {
   std::int64_t                         last_sample{};
   bool                                 headless = false, warp = false, dump_layers = false;
   int                                  warp_from{}, warp_scale{1};
-  bool                                 sample_only{}, hold_shot{};
+  bool                                 sample_only{}, hold_shot{}, through_stages{};
   std::map<int, int>                   captures, stage_captures;
   double                               sync_display_hz{};
   engine::presentation::BackendRequest backend_request;
@@ -172,6 +172,8 @@ export struct Application {
   engine::script::DialectProfile       dialect{};
   engine::presentation::GameMode       game_mode{engine::presentation::GameMode::automatic};
   std::optional<bool>                  replay_rng_ph3{};
+  unsigned                             fuzz_seed{}, fuzz_keys{}, fuzz_pause_ticks{};
+  bool                                 fuzz_paused{};
   bool                                 live_stage{};
   std::vector<int>                     checkpoints;
   int                                  stage_seed{}, stage_limit = 0, max_shots = 0, sampled_frame = 0;
