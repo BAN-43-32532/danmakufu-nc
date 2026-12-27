@@ -1916,45 +1916,61 @@ auto script_target() -> void {
       return std::array{xsum / sum, ysum / sum};
     };
     {
-      // Two counter-rotating layers share the texel boundary (32, 160).
-      std::vector<rgba8> atlas(256 * 256);
-      for (int y = 0; y < 64; ++y)
-        for (int x = 0; x < 64; ++x)
-          if (std::hypot(x - 31.5, y - 31.5) < 8.) atlas[(128 + y) * 256 + x] = {255, 255, 255, 255};
-      auto marker = gpu.create_texture(256, 256, pixel_format::rgba8_unorm, std::as_bytes(std::span(atlas)));
-      check(bool(marker));
-      engine::session::Primitive2DBuffer sprite;
-      sprite.set_vertex_count(4);
-      sprite.set_source_rect({0, 128, 63, 191}, {256, 256});
-      sprite.set_dest_center({256, 256});
-      for (unsigned factor: {2u, 3u}) {
-        auto rt = gpu.create_render_target(96 * factor, 96 * factor);
-        check(bool(rt));
-        double peak{};
-        for (int i = 0; i < 16; ++i) {
-          engine::session::Transform3D pose;
-          pose.position_ = {45.f + float(i) * .2f, 48.f, 0};
-          for (float sign: {-1.f, 1.f}) {
-            pose.angle_.z = sign * float(i) * 22.5f;
-            auto vertices = sprite.expand(pose, nullptr, true);
-            RenderPass layer{*rt};
-            layer.logical_width = layer.logical_height = 96;
-            auto& draw = layer.draws.emplace_back();
-            draw.texture = *marker;
-            draw.sampler = sampler_mode::linear_clamp;
-            for (unsigned j: {0u, 1u, 2u, 2u, 1u, 3u}) {
-              auto const& v = vertices[j];
-              draw.vertices.push_back({pixel_edge(v.position.x), pixel_edge(v.position.y), 0,
-                                       v.texcoord.x, v.texcoord.y, 0xffffffff});
+      // Counter-rotating sprites aligned by pixel symmetry for 0..63, 1..64, and non-(%8==7) 0..30 rects.
+      engine::preload::GpuImage meta;
+      meta.pixels.width = meta.pixels.height = 256;
+      meta.pixels.rgba.assign(256uz * 256 * 4, 0);
+      auto paint = [&](double cx, double cy, double rad, int x0, int y0, int x1, int y1) {
+        for (int y = y0; y < y1; ++y)
+          for (int x = x0; x < x1; ++x)
+            if (std::hypot(x - cx, y - cy) < rad) {
+              auto const k = (std::size_t(y) * 256 + x) * 4uz;
+              meta.pixels.rgba[k] = meta.pixels.rgba[k + 1] = meta.pixels.rgba[k + 2] = meta.pixels.rgba[k + 3] = 255;
             }
-            Readback pixels;
-            check(gpu.submit({{layer}}) && gpu.readback_rgba(*rt, pixels.width, pixels.height, pixels.pixels));
-            auto const actual = centroid(pixels);
-            peak = std::max(peak, std::hypot(actual[0] / factor - pose.position_.x, actual[1] / factor - pose.position_.y));
+      };
+      paint(31.5, 159.5, 8., 0, 128, 64, 192);
+      paint(31.5, 31.5, 8., 0, 0, 64, 64);
+      // Real closed-grid 0..30 sprite spanning pixels 128..158 has pixel-index center (143.0, 15.0) = edge (143.5, 15.5).
+      paint(143.0, 15.0, 6., 128, 0, 159, 31);
+      auto marker = gpu.create_texture(256, 256, pixel_format::rgba8_unorm, std::as_bytes(std::span(meta.pixels.rgba)));
+      check(bool(marker));
+      for (auto const rect: std::array{engine::session::Rect{0, 128, 63, 191},
+                                       engine::session::Rect{1, 1, 64, 64},
+                                       engine::session::Rect{128, 0, 158, 30}}) {
+        engine::session::Primitive2DBuffer sprite;
+        sprite.set_vertex_count(4);
+        sprite.set_source_rect(rect, {256, 256});
+        sprite.set_dest_center({256, 256}, &meta);
+        for (unsigned factor: {2u, 3u}) {
+          auto rt = gpu.create_render_target(96 * factor, 96 * factor);
+          check(bool(rt));
+          double peak{};
+          for (int i = 0; i < 16; ++i) {
+            engine::session::Transform3D pose;
+            pose.position_ = {45.f + float(i) * .2f, 48.f, 0};
+            for (float sign: {-1.f, 1.f}) {
+              pose.angle_.z = sign * float(i) * 22.5f;
+              auto vertices = sprite.expand(pose, nullptr, true);
+              RenderPass layer{*rt};
+              layer.logical_width = layer.logical_height = 96;
+              auto& draw = layer.draws.emplace_back();
+              draw.texture = *marker;
+              draw.sampler = sampler_mode::linear_clamp;
+              for (unsigned j: {0u, 1u, 2u, 2u, 1u, 3u}) {
+                auto const& v = vertices[j];
+                draw.vertices.push_back({pixel_edge(v.position.x), pixel_edge(v.position.y), 0,
+                                         v.texcoord.x, v.texcoord.y, 0xffffffff});
+              }
+              Readback pixels;
+              check(gpu.submit({{layer}}) && gpu.readback_rgba(*rt, pixels.width, pixels.height, pixels.pixels));
+              auto const actual = centroid(pixels);
+              peak = std::max(peak, std::hypot(actual[0] / factor - pose.position_.x, actual[1] / factor - pose.position_.y));
+            }
           }
+          std::println("WARP symmetry pivot {}x rect=({},{},{},{}) peak centroid error={:.6f}",
+                       factor, rect.left, rect.top, rect.right, rect.bottom, peak);
+          check(peak < .05 && gpu.destroy_render_target(*rt));
         }
-        std::println("WARP closed grid {}x peak centroid error={:.6f}", factor, peak);
-        check(peak < .05 && gpu.destroy_render_target(*rt));
       }
       check(bool(gpu.destroy_texture(*marker)));
     }
@@ -2095,12 +2111,20 @@ auto script_target() -> void {
     check(!session.readback(original, crop, Region{1024, 0, 1025, 1}));
     auto& feedback = session.pass();
     feedback.draws.push_back(rectangle(0, 0, 640, 480, 0xffffffff, screen->handle));
+    feedback.draws.push_back(rectangle(20, 20, 28, 28, 0xff1020f0));
     session.flush();
+    engine::image::Image before_crop;
+    check(session.readback(original, before_crop, Region{22, 22, 26, 26}));
+    check(before_crop.width == 4 && before_crop.height == 4 && before_crop.rgba[3] == 255
+          && (before_crop.rgba[0] || before_crop.rgba[2]));
     check(!session.failed && session.pop_target());
     session.resize(1920, 1440);
-    check(!screen->rt.generation && !screen->handle.generation);
+    // Persistent auto_scale target must survive resize with its rendered content intact.
+    check(screen->rt.generation && screen->handle.generation && screen->rt != original);
+    check(screen->target_scale == 3 && screen->rt_width == 3072 && screen->rt_height == 1536);
+    check(session.readback(screen->rt, crop, Region{22, 22, 26, 26}));
+    check(crop.width == before_crop.width && crop.height == before_crop.height && crop.rgba == before_crop.rgba);
     check(session.push_target(screen) && screen->rt != original && screen->target_scale == 3);
-    check(screen->rt_width == 3072 && screen->rt_height == 1536);
     session.resize(1440, 1080, true);
     check(session.current == screen->rt && screen->target_scale == 2.25f);
     check(session.area({0, 0, 640, 480}) == Region{0, 0, 1440, 1080});

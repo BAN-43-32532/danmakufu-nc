@@ -158,15 +158,54 @@ auto RenderSession::resize(unsigned w, unsigned h, bool refresh) -> void {
     for (auto const& image: images) {
       if (!image->auto_scale || !image->rt.generation) continue;
       bool const selected = current == image->rt;
-      release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(image->rt); }));
-      image->handle = {};
-      image->rt = {};
-      image->rt_width = image->rt_height = 0;
-      image->target_scale = 1.f;
+      auto const s = scale > 1.f && !gfx::uses_logical_canvas(present.filter)
+        ? std::max(1.f, std::min({scale, 4096.f / float(image->pixels.width), 4096.f / float(image->pixels.height)}))
+        : 1.f;
+      auto const new_w = unsigned(std::lround(float(image->pixels.width) * s));
+      auto const new_h = unsigned(std::lround(float(image->pixels.height) * s));
+      if (new_w == image->rt_width && new_h == image->rt_height && s == image->target_scale) continue;
+      auto const old_rt = image->rt;
+      auto const old_handle = image->handle;
+      auto const new_rt = checked(with_renderer([&](auto& gpu) {
+        return gpu.create_render_target({new_w, new_h, true, 1, image->rt_format});
+      }));
+      if (!new_rt.generation) {
+        failed = true;
+        continue;
+      }
+      if (!image->pending_clear && old_handle.generation) {
+        gfx::RenderFrame copy_frame;
+        auto& copy_pass = copy_frame.passes.emplace_back();
+        copy_pass.target = new_rt;
+        copy_pass.clear.enabled = true;
+        copy_pass.clear.color = {0, 0, 0, 0};
+        copy_pass.clear_depth.enabled = false;
+        copy_pass.logical_width = float(image->pixels.width);
+        copy_pass.logical_height = float(image->pixels.height);
+        copy_pass.viewport = {0, 0, int(new_w), int(new_h)};
+        auto& draw = copy_pass.draws.emplace_back();
+        draw.primitive = gfx::topology::triangle_strip;
+        draw.cull = gfx::cull_mode::none;
+        draw.blend = gfx::blend_mode::opaque;
+        draw.texture = old_handle;
+        draw.sampler = gfx::sampler_mode::linear_clamp;
+        auto quad = display_quad(math::identity(), float(image->pixels.width), float(image->pixels.height));
+        draw.vertices.assign(quad.begin(), quad.end());
+        if (!with_renderer([&](auto& gpu) { return gpu.submit(copy_frame); })) failed = true;
+      } else {
+        auto& clear = initial_clears_.emplace_back();
+        clear.target = new_rt;
+        clear.clear.color = {0, 0, 0, 0};
+      }
+      release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(old_rt); }));
+      image->rt = new_rt;
+      image->handle = checked(with_renderer([&](auto& gpu) { return gpu.render_target_texture(new_rt); }));
+      image->rt_width = new_w;
+      image->rt_height = new_h;
+      image->target_scale = s;
       if (selected) {
-        resolve(image);
-        current = image->rt;
-        offscreen_scale = image->target_scale;
+        current = new_rt;
+        offscreen_scale = s;
       }
     }
   }
