@@ -10,6 +10,7 @@ import dnc.engine.asset.unicode;
 import dnc.engine.session.presentation;
 import dnc.archive.cli;
 import dnc.engine.platform.console;
+import dnc.engine.platform.desktop;
 import dnc.archive.view;
 
 static_assert(sizeof(void*) == 8);
@@ -52,6 +53,7 @@ auto wake() -> void {
 struct Mailbox {
   std::mutex                               mutex;
   std::optional<std::vector<std::string>> paths;
+  std::string                              error_detail, output_path;
   bool                                     error{};
   arc::Progress                            progress;
   labels::Id                               result{labels::ready};
@@ -84,6 +86,8 @@ struct Session {
   int                                  width{}, height{}, dirty{2};
   bool                                 quit{}, focused{}, text_input_active{}, iterating{};
   labels::Id                           pending{labels::ready};
+  Inbox                                inbox;
+  std::string                          recent_open, recent_save, recent_extract, default_location;
   std::vector<std::string>            dropped;
   std::shared_ptr<Mailbox>             box{new Mailbox};
   std::jthread                         worker;
@@ -150,16 +154,25 @@ struct Session {
     auto& state   = view.model;
     auto  inputs  = pack ? state.selected_inputs() : std::vector<arc::PackInput>{};
     auto  indices = action == labels::unpack_selected ? state.selected_indices() : std::vector<std::size_t>{};
+    if (action == labels::unpack_one) {
+      if (!view.single_entry || *view.single_entry >= state.names.size()) return;
+      indices.push_back(*view.single_entry);
+      view.single_entry.reset();
+    }
     if (action == labels::unpack_selected && indices.empty()) return;
+    view.reset_status();
     view.busy     = true;
     view.status   = pack ? labels::packing : verify ? labels::verifying : labels::unpacking;
     view.progress = {};
     {
       std::scoped_lock lock(box->mutex);
+      box->error_detail.clear();
+      box->output_path.clear();
       box->progress = {};
       box->result   = labels::ready;
     }
-    worker = std::jthread([mail = box,
+    worker = std::jthread([mail     = box,
+                           language = view.language,
                            pack,
                            verify,
                            inputs  = std::move(inputs),
@@ -178,16 +191,27 @@ struct Session {
         }
         wake();
       };
-      auto ok = pack   ? arc::pack(target, inputs, options, stop, notify).has_value()
-              : verify ? arc::verify(path, arc::Format::auto_detect, 0, stop, notify, nullptr, options.key).has_value()
-                       : arc::unpack(path, target, indices, {.key = options.key}, stop, notify).has_value();
+      std::string    failed_entry;
+      engine::status result;
+      if (pack) result = arc::pack(target, inputs, options, stop, notify);
+      else if (verify) {
+        auto report = arc::verify(path, arc::Format::auto_detect, 0, stop, notify, &failed_entry, options.key);
+        if (!report) result = std::unexpected(report.error());
+      } else result = arc::unpack(path, target, indices, {.key = options.key}, stop, notify);
       {
         std::scoped_lock lock(mail->mutex);
-        mail->result = ok                    ? (pack     ? labels::created
-                                                : verify ? labels::verified
-                                                         : labels::unpacked)
-                     : stop.stop_requested() ? labels::cancelled
-                                             : labels::failed;
+        if (result) {
+          mail->result = pack ? labels::created : verify ? labels::verified : labels::unpacked;
+          if (!verify) mail->output_path = target;
+        } else if (result.error() == engine::error::cancelled || stop.stop_requested()) {
+          mail->result = labels::cancelled;
+        } else {
+          mail->result        = labels::failed;
+          auto const& context = !failed_entry.empty()                                   ? failed_entry
+                              : (pack || result.error() == engine::error::write_failed) ? target
+                                                                                        : path;
+          mail->error_detail  = describe_error(result.error(), context, language);
+        }
       }
       wake();
     });
@@ -200,6 +224,15 @@ struct Session {
       worker.request_stop();
       return;
     }
+    if (action == labels::show_folder || action == labels::show_source) {
+      auto const& path = action == labels::show_folder ? view.output_directory : view.folder_request;
+      if (!engine::platform::desktop::open_folder(path)) {
+        view.status       = labels::failed;
+        view.error_detail = view.error_message(engine::error::platform_unavailable, path);
+      }
+      return;
+    }
+    view.reset_status();
     if (action == labels::verify) {
       start(action);
       return;
@@ -208,19 +241,32 @@ struct Session {
     view.dialog                                   = true;
     auto                                  context = new std::shared_ptr<Mailbox>(box);
     static constexpr SDL_DialogFileFilter dat{"*.dat", "dat"};
-    if (action == labels::start) SDL_ShowSaveFileDialog(receive, context, window, &dat, 1, nullptr);
-    else if (action == labels::open) SDL_ShowOpenFileDialog(receive, context, window, &dat, 1, nullptr, false);
-    else if (action == labels::add_files) SDL_ShowOpenFileDialog(receive, context, window, nullptr, 0, nullptr, true);
-    else SDL_ShowOpenFolderDialog(receive, context, window, nullptr, false);
+    bool extract = action == labels::unpack_all || action == labels::unpack_selected || action == labels::unpack_one;
+    if (action == labels::start) default_location = view.model.suggested_path(recent_save);
+    else if (extract) default_location = recent_extract.empty() ? parent(view.model.archive_path) : recent_extract;
+    else default_location = recent_open;
+    auto location = default_location.empty() ? nullptr : default_location.c_str();
+    if (action == labels::start) SDL_ShowSaveFileDialog(receive, context, window, &dat, 1, location);
+    else if (action == labels::open) SDL_ShowOpenFileDialog(receive, context, window, &dat, 1, location, false);
+    else if (action == labels::add_files) SDL_ShowOpenFileDialog(receive, context, window, nullptr, 0, location, true);
+    else SDL_ShowOpenFolderDialog(receive, context, window, location, false);
   }
 
-  auto load(std::span<std::string const> paths) -> void {
-    if (!view.model.drop(paths, view.archive_key.data())) view.status = view.model.browsing ? labels::invalid_archive : labels::failed;
-    else {
-      view.status = labels::ready;
-      if (view.model.browsing) view.query.fill('\0');
-    }
+  static auto parent(std::string const& path) -> std::string {
+    return path_text(fs::path{engine::io::native_path(path)}.parent_path());
+  }
+
+  auto load(std::span<std::string const> paths, bool launch) -> void {
+    if (paths.empty()) return;
+    recent_open = parent(paths.front());
+    view.loaded(view.model.drop(paths, view.archive_key.data(), launch));
     dirty = 2;
+  }
+
+  auto enqueue(std::vector<std::string> paths, bool launch) -> bool {
+    if (quit || !inbox.push(std::move(paths), launch)) return false;
+    wake();
+    return true;
   }
 
   auto poll() -> void {
@@ -233,6 +279,11 @@ struct Session {
         dirty         = std::max(dirty, 1);
         if (box->result != labels::ready) {
           view.status = box->result;
+          view.error_detail = std::move(box->error_detail);
+          if (!box->output_path.empty()) {
+            view.output_path      = std::move(box->output_path);
+            view.output_directory = view.status == labels::created ? parent(view.output_path) : view.output_path;
+          }
           view.busy   = false;
           dirty       = 2;
         }
@@ -245,11 +296,25 @@ struct Session {
     dirty       = 2;
     if (error) view.status = labels::failed;
     else if (reply->empty()) view.status = labels::cancelled;
-    else if (pending == labels::start || pending == labels::unpack_all || pending == labels::unpack_selected) {
+    else if (
+      pending == labels::start
+      || pending == labels::unpack_all
+      || pending == labels::unpack_selected
+      || pending == labels::unpack_one
+    ) {
       auto& path = reply->front();
       if (pending == labels::start && !std::filesystem::path(engine::io::native_path(path)).has_extension()) path += ".dat";
+      if (pending == labels::start) recent_save = parent(path);
+      else recent_extract = path;
       start(pending, std::move(path));
-    } else load(*reply);
+    } else {
+      recent_open = parent(reply->front());
+      if (pending == labels::open) view.loaded(view.model.open(reply->front(), view.archive_key.data()));
+      else {
+        view.model.browsing = false;
+        view.loaded(view.model.add(*reply));
+      }
+    }
   }
 
   auto consume(SDL_Event const& event) -> void {
@@ -261,11 +326,14 @@ struct Session {
       return;
     case SDL_EVENT_DROP_BEGIN: dropped.clear(); return;
     case SDL_EVENT_DROP_FILE:
-      if (event.drop.data && !view.dialog && !view.busy)
+      if (event.drop.data)
         if (engine::text::from_utf8(event.drop.data)) dropped.emplace_back(event.drop.data);
       return;
     case SDL_EVENT_DROP_COMPLETE:
-      if (!dropped.empty() && !view.dialog && !view.busy) load(dropped);
+      if (!dropped.empty() && !enqueue(std::move(dropped), false)) {
+        view.status = labels::handoff;
+        dirty       = 2;
+      }
       dropped.clear();
       return;
     case SDL_EVENT_WINDOW_FOCUS_GAINED:
@@ -301,6 +369,7 @@ struct Session {
 
   auto iterate() -> SDL_AppResult {
     poll();
+    if (auto request = inbox.take(view.busy, view.dialog)) load(request->paths, request->launch);
     if (dirty) {
       --dirty;
       if (!draw()) return SDL_APP_FAILURE;
@@ -342,7 +411,9 @@ struct Application {
   std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window{nullptr, SDL_DestroyWindow};
   std::optional<Session>                                    session;
 
-  auto start() -> bool {
+  ~Application() { instance.release(); }
+
+  auto start(std::span<std::string const> paths) -> bool {
     SDL_SetHint("SDL_WINDOWS_DPI_AWARENESS", "permonitorv2");
     if (!SDL_Init(sdl::init_video)) return false;
     window.reset(SDL_CreateWindow(
@@ -352,7 +423,13 @@ struct Application {
     SDL_SetWindowPosition(window.get(), sdl::windowpos_centered, sdl::windowpos_centered);
     auto& ui = session.emplace(config, window.get());
     // Count the hidden first frame towards the same two-frame layout budget.
-    if (!ui.initialize() || ui.iterate() != SDL_APP_CONTINUE || !SDL_ShowWindow(window.get())) return false;
+    if (!ui.initialize()) return false;
+    if (instance.locked() && !instance.listen(ui.window, [&ui](auto batch) {
+      return ui.enqueue(std::move(batch), true);
+    }))
+      return false;
+    ui.load(paths, true);
+    if (ui.iterate() != SDL_APP_CONTINUE || !SDL_ShowWindow(window.get())) return false;
     if (instance.locked()) instance.publish_window(ui.window);
     return true;
   }
@@ -363,7 +440,8 @@ std::optional<Application> application;
 }  // namespace
 auto init(void** state, std::span<std::string_view const> args) -> SDL_AppResult {
   auto [filtered, allow_multiple] = engine::platform::startup_arguments(args);
-  if (!filtered.empty()) {
+  auto paths                      = gui_paths(filtered);
+  if (!filtered.empty() && paths.empty()) {
     int code = archive_app::cli(filtered);
     if (code == 2) engine::platform::console::invalid_arguments();
     return code ? SDL_APP_FAILURE : SDL_APP_SUCCESS;
@@ -373,11 +451,18 @@ auto init(void** state, std::span<std::string_view const> args) -> SDL_AppResult
   if (root.empty()) return SDL_APP_FAILURE;
   auto& app = archive_app::application.emplace(std::move(root));
   if (!allow_multiple && !app.instance.acquire("dnc_archive", app.instance_directory)) {
-    [[maybe_unused]] auto activated = app.instance.activate_existing();
+    bool sent = paths.empty() ? app.instance.activate_existing() : app.instance.forward(paths);
+    if (!sent && !paths.empty()) {
+      auto lang  = engine::platform::default_ui_language();
+      auto index = lang == "zh-CN" ? 1uz : lang == "ja" ? 2uz : 0uz;
+      engine::platform::show_error_dialog(
+        {.title = labels::strings[labels::title][index], .heading = labels::strings[labels::handoff][index]}
+      );
+    }
     archive_app::application.reset();
-    return SDL_APP_SUCCESS;
+    return (sent || paths.empty()) ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
   }
-  if (!app.start()) return SDL_APP_FAILURE;
+  if (!app.start(paths)) return SDL_APP_FAILURE;
   *state = &*app.session;
   return SDL_APP_CONTINUE;
 }

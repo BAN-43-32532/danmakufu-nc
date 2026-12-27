@@ -20,6 +20,8 @@ namespace l = labels;
 using engine::imgui::color;
 
 auto primary_button(char const* text, ImVec2 size, engine::config_ui::ThemePalette const& palette) -> bool {
+  // BeginDisabled already dims text. Avoid fading the inverted accent on top of it.
+  if (gui::GetStyle().Alpha < 1.f) return gui::Button(text, size);
   auto const accent     = color(palette.accent);
   auto const text_color = color(palette.accent_text);
   auto       shade      = [&](float t) {
@@ -62,10 +64,81 @@ auto format_id(arc::Format format) -> l::Id {
 }
 }  // namespace
 
+auto View::reset_status() -> void {
+  status = l::ready;
+  error_detail.clear();
+}
+
+auto describe_error(engine::error code, std::string_view path, std::size_t language) -> std::string {
+  using enum engine::error;
+  auto reason = l::failed;
+  switch (code) {
+  case invalid_argument    : reason = l::bad_argument; break;
+  case invalid_handle      : reason = l::bad_handle; break;
+  case invalid_stream      : reason = l::bad_stream; break;
+  case unsupported_format  : reason = l::unsupported; break;
+  case read_failed         : reason = l::read_error; break;
+  case platform_unavailable: reason = l::unavailable; break;
+  case seek_failed         : reason = l::seek_error; break;
+  case cancelled           : reason = l::cancelled; break;
+  case write_failed        : reason = l::write_error; break;
+  }
+  return std::format("{}  {}", l::strings[reason][language], path);
+}
+
+auto View::loaded(bool success) -> void {
+  reset_status();
+  if (success) {
+    if (model.browsing) query.fill(0);
+    return;
+  }
+  status = model.browsing ? l::invalid_archive : l::failed;
+  if (model.last_error) error_detail = error_message(*model.last_error, model.pending_archive_path);
+  expand_key = model.browsing;
+}
+
+auto View::close_archive() -> void {
+  model.close_archive();
+  query.fill(0);
+  single_entry.reset();
+  expand_key = focus_filter = show_key = false;
+  reset_status();
+}
+
+auto View::clear_filter() -> void {
+  if (model.browsing) {
+    query.fill(0);
+    model.filter({});
+  } else {
+    source_query.fill(0);
+    model.filter_sources({});
+  }
+}
+
+auto View::filter_field() -> void {
+  auto& buffer = model.browsing ? query : source_query;
+  auto  h      = gui::GetFrameHeight();
+  bool  filled = buffer[0] != 0;
+  gui::SetNextItemWidth(filled ? -h - gui::GetStyle().ItemSpacing.x : -1);
+  if (std::exchange(focus_filter, false)) gui::SetKeyboardFocusHere();
+  if (
+    gui::InputTextWithHint(
+      model.browsing ? "##filter" : "##source_filter", label(l::filter), buffer.data(), buffer.size()
+    )
+  ) {
+    if (model.browsing) model.filter(buffer.data());
+    else model.filter_sources(buffer.data());
+  }
+  if (filled) {
+    gui::SameLine();
+    if (gui::Button("×##clear", {h, h})) clear_filter();
+  }
+}
+
 auto View::table(float height) -> void {
   bool const browse = model.browsing;
-  auto const count  = browse ? model.visible.size() : model.sources.size();
-  if ((browse && model.archive_path.empty()) || (!browse && !count)) {
+  auto const& indices = browse ? model.visible : model.source_visible;
+  if (browse ? model.archive_path.empty() : model.sources.empty()) {
     gui::BeginChild("empty", {0, height}, ImGuiChildFlags_Borders);
     auto const hint  = label(browse ? l::drop_archive : l::drop_files);
     auto const width = gui::GetContentRegionAvail().x;
@@ -83,46 +156,93 @@ auto View::table(float height) -> void {
           | ImGuiTableFlags_Resizable
           | ImGuiTableFlags_RowBg
           | ImGuiTableFlags_Borders
-          | ImGuiTableFlags_ScrollY,
+          | ImGuiTableFlags_ScrollY
+          | ImGuiTableFlags_Sortable,
         {0, height}
       ))
     return;
   gui::TableSetupScrollFreeze(0, 1);
-  gui::TableSetupColumn("##sel", ImGuiTableColumnFlags_WidthFixed, gui::GetFrameHeight());
-  gui::TableSetupColumn(label(browse ? l::path : l::file), 0, browse ? 2.8f : 1.4f);
-  gui::TableSetupColumn(label(browse ? l::raw_size : l::directory), 0, 1.2f);
-  gui::TableSetupColumn(label(browse ? l::stored : l::size), 0, 1.f);
-  gui::TableSetupColumn(label(browse ? l::method : l::source), 0, browse ? 1.f : 1.6f);
+  gui::TableSetupColumn(
+    "##sel", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoSort, gui::GetFrameHeight()
+  );
+  gui::TableSetupColumn(label(browse ? l::path : l::file), ImGuiTableColumnFlags_DefaultSort, browse ? 2.8f : 1.6f);
+  gui::TableSetupColumn(label(browse ? l::raw_size : l::directory), 0, 1.35f);
+  gui::TableSetupColumn(label(browse ? l::stored : l::size), 0, 1.2f);
+  gui::TableSetupColumn(label(browse ? l::method : l::source), 0, browse ? 1.f : 1.7f);
   gui::TableHeadersRow();
+  if (auto* specs = gui::TableGetSortSpecs(); specs && specs->SpecsCount) {
+    auto const& by = specs->Specs[0];
+    if (specs->SpecsDirty || !(browse ? model.archive_sort : model.source_sort).column)
+      model.sort(browse, {.column = by.ColumnIndex, .descending = by.SortDirection == ImGuiSortDirection_Descending});
+    specs->SpecsDirty = false;
+  }
+  if (indices.empty()) {
+    gui::TableNextRow();
+    gui::TableNextColumn();
+    gui::TableNextColumn();
+    gui::TextUnformatted(label(l::no_match));
+  }
   ImGuiListClipper clip;
-  clip.Begin(static_cast<int>(count));
-  while (clip.Step())
+  clip.Begin(static_cast<int>(indices.size()));
+  auto const& io = gui::GetIO();
+  while (clip.Step()) {
     for (int row = clip.DisplayStart; row < clip.DisplayEnd; ++row) {
-      auto i = static_cast<std::size_t>(row);
-      gui::PushID(row);
+      auto pos = static_cast<std::size_t>(row);
+      auto i   = indices[pos];
+      gui::PushID(static_cast<int>(i));
       gui::TableNextRow();
       gui::TableNextColumn();
+      bool checked = browse ? model.checked[i] : model.sources[i].checked;
+      if (gui::Checkbox("##include", &checked)) {
+        if (browse) model.toggle(pos, io.KeyShift);
+        else model.sources[i].checked = checked;
+      }
+      if (!browse && gui::IsItemHovered()) gui::SetTooltip("%s", label(l::check_hint));
+      gui::TableNextColumn();
+      auto origin   = gui::GetCursorPos();
+      bool selected = browse ? model.checked[i] : model.sources[i].selected;
+      if (gui::Selectable("##row", selected, ImGuiSelectableFlags_SpanAllColumns, {0, gui::GetFrameHeight()})) {
+        if (browse) model.toggle(pos, io.KeyShift);
+        else model.choose(pos, io.KeyCtrl, io.KeyShift);
+      }
+      if (gui::BeginPopupContextItem("item")) {
+        if (browse) {
+          if (gui::MenuItem(label(l::unpack_one))) {
+            single_entry = i;
+            row_action   = l::unpack_one;
+          }
+          if (gui::MenuItem(label(l::include_dir))) model.directory(i, true);
+          if (gui::MenuItem(label(l::exclude_dir))) model.directory(i, false);
+          if (gui::MenuItem(label(l::copy_path))) gui::SetClipboardText(model.names[i].c_str());
+        } else {
+          if (!model.sources[i].selected) model.choose(pos, false, false);
+          for (bool value: {true, false})
+            if (gui::MenuItem(label(value ? l::check_rows : l::uncheck_rows)))
+              for (auto j: indices)
+                if (model.sources[j].selected) model.sources[j].checked = value;
+          if (gui::MenuItem(label(l::remove_selected))) row_action = l::remove_selected;
+          if (gui::MenuItem(label(l::show_source))) {
+            folder_request =
+              path_text(fs::path{engine::io::native_path(model.sources[i].input.source_path)}.parent_path());
+            row_action = l::show_source;
+          }
+        }
+        gui::EndPopup();
+      }
+      gui::SetCursorPos(origin);
+      gui::AlignTextToFramePadding();
       if (browse) {
-        auto        j       = model.visible[i];
-        auto const& entry   = model.archive.entries[j];
-        bool        checked = model.checked[j];
-        if (gui::Checkbox("##include", &checked)) model.checked[j] = checked;
-        gui::TableNextColumn();
-        cell(model.names[j]);
+        auto const& entry = model.archive.entries[i];
+        cell(model.names[i]);
         gui::TableNextColumn();
         size_cell(entry.size);
         gui::TableNextColumn();
-        size_cell(entry.compression == arc::Compression::none ? entry.size : entry.packed);
+        size_cell(stored_size(entry));
         gui::TableNextColumn();
         gui::TextUnformatted(label(entry.compression == arc::Compression::none ? l::raw : l::zlib));
       } else {
-        auto&       source = model.sources[i];
-        auto const& input  = source.input;
-        gui::Checkbox("##include", &source.checked);
-        gui::TableNextColumn();
-        auto name = input.name;
-        if (gui::Selectable(name.c_str(), model.highlighted == i)) model.highlighted = i;
-        if (gui::IsItemHovered()) gui::SetTooltip("%s", name.c_str());
+        auto const& input = model.sources[i].input;
+        cell(input.name);
         gui::TableNextColumn();
         cell(input.directory);
         gui::TableNextColumn();
@@ -132,14 +252,32 @@ auto View::table(float height) -> void {
       }
       gui::PopID();
     }
+  }
   gui::EndTable();
 }
 
 void View::key_field() {
-  gui::TextUnformatted(label(l::archive_key));
-  gui::SetNextItemWidth(-1);
-  constexpr int password = 1 << 10;  // ImGuiInputTextFlags_Password in the pinned ImGui version.
-  gui::InputTextWithHint("##archive_key", label(l::key_hint), archive_key.data(), archive_key.size(), password);
+  bool retry = model.browsing && (!model.pending_archive_path.empty() || !model.archive_path.empty());
+  auto width = gui::CalcTextSize(label(l::show_key)).x + gui::GetFrameHeight() + gui::GetStyle().ItemInnerSpacing.x;
+  gui::SetNextItemWidth(-width - gui::GetStyle().ItemSpacing.x);
+  bool enter = gui::InputTextWithHint(
+    "##archive_key",
+    label(l::key_hint),
+    archive_key.data(),
+    archive_key.size(),
+    (show_key ? 0 : ImGuiInputTextFlags_Password) | ImGuiInputTextFlags_EnterReturnsTrue
+  );
+  gui::SameLine();
+  gui::Checkbox(label(l::show_key), &show_key);
+  if (retry) {
+    bool pressed = gui::Button(label(l::retry));
+    if (pressed || enter) loaded(model.retry(archive_key.data()));
+    if (!model.pending_archive_path.empty()) {
+      gui::SameLine();
+      gui::AlignTextToFramePadding();
+      cell(label(l::retry_hint));
+    }
+  }
 }
 
 auto View::settings() -> void {
@@ -162,6 +300,23 @@ auto View::settings() -> void {
 
 auto View::draw() -> labels::Id {
   auto action = l::ready;
+  auto const& io     = gui::GetIO();
+  row_action         = l::ready;
+  auto key           = [&](ImGuiKey k) { return gui::IsKeyPressed(k, false); };
+  bool escape        = key(ImGuiKey_Escape) && !gui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
+  if (busy && escape) action = l::cancel;
+  if (!busy && !dialog && !gui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
+    if (io.KeyCtrl && key(ImGuiKey_F)) focus_filter = true;
+    if (!io.WantTextInput) {
+      if (io.KeyCtrl && key(ImGuiKey_O)) action = l::open;
+      if (io.KeyCtrl && key(ImGuiKey_W) && model.browsing) close_archive();
+      if (io.KeyCtrl && key(ImGuiKey_A)) {
+        if (model.browsing) model.select(true);
+        else model.include_visible(true);
+      }
+      if (!model.browsing && key(ImGuiKey_Delete)) model.remove();
+    }
+  }
   gui::SetNextWindowPos({0, 0});
   gui::SetNextWindowSize(gui::GetIO().DisplaySize);
   gui::Begin(
@@ -169,14 +324,15 @@ auto View::draw() -> labels::Id {
   );
   auto const gap          = gui::GetStyle().ItemSpacing.x;
   auto const line         = gui::GetFrameHeightWithSpacing();
-  auto const button_width = 124 * scale;
+  auto const button_width = 168 * scale;
   gui::BeginDisabled(busy || dialog);
   for (bool inspect: {false, true}) {
     if (inspect) gui::SameLine();
     auto title = label(inspect ? l::browse : l::create);
     if (model.browsing == inspect ? primary_button(title, {0, 0}, palette) : gui::Button(title)) {
       model.browsing = inspect;
-      status         = l::ready;
+      reset_status();
+      if (inspect && !model.pending_archive_path.empty()) expand_key = true;
     }
   }
   gui::SameLine();
@@ -196,33 +352,30 @@ auto View::draw() -> labels::Id {
   auto const height = std::max(line, area.y - line * 1.5f);
   auto const left   = area.x - button_width - gap;
   gui::BeginChild("main", {left, height});
+  filter_field();
+  if (!busy && !dialog && escape && (browse ? query : source_query)[0]) clear_filter();
   if (browse) {
-    if (gui::CollapsingHeader(label(l::advanced))) key_field();
-    auto const& archive      = model.archive;
-    auto        summary      = model.archive_path.empty() ? std::string{}
-                                                          : std::format(
-                                                              "{}   {}   {} / {}   {}",
-                                                              label(format_id(archive.format)),
-                                                              archive.entries.size(),
-                                                              display_size(archive.total_raw_bytes),
-                                                              display_size(archive.total_stored_bytes),
-                                                              model.archive_path
-                                                            );
-    auto const  filter_width = 126 * scale;
-    gui::BeginChild(
-      "summary", {std::max(1.f, left - filter_width - gap), gui::GetFrameHeight()}, 0, ImGuiWindowFlags_NoScrollbar
-    );
-    gui::AlignTextToFramePadding();
-    cell(summary);
-    gui::EndChild();
-    gui::SameLine();
-    gui::SetNextItemWidth(filter_width);
-    if (gui::InputTextWithHint("##filter", label(l::filter), query.data(), query.size())) model.filter(query.data());
-  }
-  auto const settings_lines = model.options.format == arc::Format::ph3sx ? 6.f : 5.f;
-  auto const options_height = browse ? 0.f : line * (advanced ? settings_lines : 1.f);
-  table(std::max(line * 2, gui::GetContentRegionAvail().y - options_height));
-  if (!browse) settings();
+    if (std::exchange(expand_key, false)) gui::SetNextItemOpen(true);
+    if (gui::CollapsingHeader(label(l::archive_key))) key_field();
+    if (!model.pending_archive_path.empty()) cell(model.pending_archive_path);
+    else if (!model.archive_path.empty()) {
+      auto const& archive = model.archive;
+      cell(
+        std::format(
+          "{}   {} / {}   {}",
+          label(format_id(archive.format)),
+          display_size(archive.total_raw_bytes),
+          display_size(archive.total_stored_bytes),
+          model.archive_path
+        )
+      );
+    }
+  } else settings();
+  gui::BeginDisabled(browse && !model.pending_archive_path.empty());
+  table(std::max(line * 2, gui::GetContentRegionAvail().y));
+  gui::EndDisabled();
+  if (row_action == l::remove_selected) model.remove();
+  else if (row_action != l::ready) action = row_action;
   gui::EndChild();
   gui::SameLine();
   gui::BeginChild("actions", {0, height});
@@ -232,20 +385,33 @@ auto View::draw() -> labels::Id {
     gui::EndDisabled();
     return pressed;
   };
-  bool const loaded = !model.archive_path.empty();
+  bool const loaded_archive = !model.archive_path.empty();
   if (browse) {
     if (button(l::open)) action = l::open;
-    if (button(l::select_all, loaded)) model.select(true);
-    if (button(l::clear_selection, loaded)) model.select(false);
-    if (button(l::verify, loaded)) action = l::verify;
+    if (button(l::close, loaded_archive)) close_archive();
+    if (button(l::verify, !model.archive_path.empty() && model.pending_archive_path.empty())) action = l::verify;
   } else {
     if (button(l::add_files)) action = l::add_files;
     if (button(l::add_folder)) action = l::add_folder;
-    if (button(l::rescan, !model.roots.empty())) status = model.rescan() ? l::ready : l::failed;
-    if (button(l::remove_selected, model.highlighted.has_value())) model.remove();
+    if (button(l::rescan, !model.roots.empty())) loaded(model.rescan());
+  }
+  gui::Separator();
+  for (bool value: {true, false}) {
+    if (button(value ? l::select_all : l::clear_selection, !(browse ? model.visible : model.source_visible).empty())) {
+      if (browse) model.select(value);
+      else model.include_visible(value);
+    }
+  }
+  if (!browse) {
+    gui::Separator();
+    if (button(l::remove_selected, model.has_selection())) {
+      model.remove();
+      reset_status();
+    }
     if (button(l::clear, !model.roots.empty())) {
       model.clear();
-      status = l::ready;
+      clear_filter();
+      reset_status();
     }
   }
   gui::EndChild();
@@ -262,37 +428,63 @@ auto View::draw() -> labels::Id {
   } else {
     std::uint64_t bytes{};
     std::size_t   count{};
-    if (!browse)
+    if (browse) {
+      for (std::size_t i = 0; i < model.checked.size(); ++i)
+        if (model.checked[i]) {
+          ++count;
+          bytes += model.archive.entries[i].size;
+        }
+    } else {
       for (auto const& row: model.sources)
         if (row.checked) {
           ++count;
           bytes += row.input.size;
         }
-    auto const extra =
-      browse
-        ? std::max(button_width, gui::CalcTextSize(label(l::unpack_selected)).x + 2 * gui::GetStyle().FramePadding.x)
-            + gap
-        : 0.f;
+    }
+    bool completed = (status == l::created || status == l::unpacked) && !output_path.empty();
+    auto details   = std::string{label(status)};
+    if (status == l::ready)
+      details = std::format(
+        "{} {} / {}   {} {}   {}",
+        label(l::selected),
+        count,
+        browse ? model.names.size() : model.sources.size(),
+        label(l::shown),
+        browse ? model.visible.size() : model.source_visible.size(),
+        display_size(bytes)
+      );
+    else if (!error_detail.empty()) details = error_detail;
+    else if (completed) details += "  " + output_path;
+    auto  width_of      = [&](l::Id id) { return gui::CalcTextSize(label(id)).x + 2 * gui::GetStyle().FramePadding.x; };
+    auto  primary       = browse ? l::unpack_all : l::start;
+    auto  extra         = browse ? width_of(l::unpack_selected) + gap : 0.f;
+    auto  output_width  = completed ? width_of(l::show_folder) + gap : 0.f;
+    float primary_width = std::max(118.f * scale, width_of(primary));
     gui::BeginChild(
-      "status", {area.x - button_width - gap - extra, gui::GetFrameHeight()}, 0, ImGuiWindowFlags_NoScrollbar
+      "status",
+      {std::max(1.f, area.x - primary_width - gap - extra - output_width), gui::GetFrameHeight()},
+      0,
+      ImGuiWindowFlags_NoScrollbar
     );
     gui::AlignTextToFramePadding();
-    cell(
-      !browse && status == l::ready
-        ? std::format("{}   {} / {}   {}", label(status), count, model.sources.size(), display_size(bytes))
-        : label(status)
-    );
+    cell(details);
     gui::EndChild();
     gui::SameLine();
-    gui::BeginDisabled(dialog || (browse ? !loaded : !count));
+    gui::BeginDisabled(dialog);
+    if (completed) {
+      if (gui::Button(label(l::show_folder))) action = l::show_folder;
+      gui::SameLine();
+    }
+    bool can_unpack = !model.archive_path.empty() && model.pending_archive_path.empty();
     if (browse) {
-      gui::BeginDisabled(std::ranges::find(model.checked, true) == model.checked.end());
-      if (gui::Button(label(l::unpack_selected), {extra - gap, 0})) action = l::unpack_selected;
+      gui::BeginDisabled(!count || !can_unpack);
+      if (gui::Button(label(l::unpack_selected))) action = l::unpack_selected;
       gui::EndDisabled();
       gui::SameLine();
     }
-    auto const primary = browse ? l::unpack_all : l::start;
-    if (primary_button(label(primary), {button_width, 0}, palette)) action = primary;
+    gui::BeginDisabled(browse ? !can_unpack : !count);
+    if (primary_button(label(primary), {primary_width, 0}, palette)) action = primary;
+    gui::EndDisabled();
     gui::EndDisabled();
   }
   gui::End();

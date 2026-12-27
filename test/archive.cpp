@@ -8,6 +8,7 @@ import dnc.engine.asset.unicode;
 import dnc.engine.graphics.imgui_host;
 import dnc.vendor.sdl;
 import dnc.vendor.imgui;
+import dnc.engine.session.presentation;
 import dnc.archive.view;
 
 namespace {
@@ -284,6 +285,93 @@ auto command_line(fs::path const& root, fs::path const& exe) -> void {
   run({"verify", automatic}, 0);
 }
 
+auto luminance(ImVec4 c) -> double {
+  auto linear = [](double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); };
+  return .2126 * linear(c.x) + .7152 * linear(c.y) + .0722 * linear(c.z);
+}
+
+auto capture_archive() -> void {
+  using namespace engine;
+  presentation::Output output;
+  auto                 renderer = std::make_unique<graphics::Renderer<graphics::D3d11Backend>>();
+  auto&                gpu      = *renderer;
+  check(bool(gpu.initialize({.prefer_warp = true, .enable_debug_layer = true, .prewarm = false})));
+  check(gpu.telemetry().is_warp && gpu.telemetry().debug_layer_active);
+  output.install(std::move(renderer));
+  imgui::Host   host;
+  imgui::Stats  stats;
+  constexpr int width = 820, height = 548;
+  auto          target = gpu.create_render_target(width, height);
+  check(bool(target));
+  for (auto theme: {config_ui::ThemeMode::light, config_ui::ThemeMode::dark}) {
+    imgui::apply_theme(theme, 1);
+    for (int state = 0; state < 4; ++state) {
+      archive_app::View view;
+      view.palette  = config_ui::palette_for(theme);
+      view.language = 1;
+      auto& model   = view.model;
+      if (state == 1 || state == 3) {
+        for (int i = 0; i < 16; ++i) {
+          auto name = std::format("frame_{:02}.png", i);
+          model.sources.push_back({
+            .input =
+              {.source_path = "D:/project/image/" + name,
+                      .directory   = "image/",
+                      .name        = name,
+                      .size        = static_cast<std::uint64_t>(28150 + i * 1143)},
+            .checked  = i != 1 && i != 4,
+            .selected = i == 0 || i == 2,
+            .search = arc::folded(name)
+          });
+        }
+        model.filter_sources({});
+      }
+      if (state == 2) {
+        arc::ArchiveSummary summary{};
+        summary.format=arc::Format::ph3sx;
+        for (int i = 0; i < 12; ++i) {
+          auto name = std::format("stage_{:02}.dnh", i);
+          summary.entries.push_back(
+            {.directory = "script/", .name = name, .size = 8192, .packed = 2048, .compression = arc::Compression::zlib}
+          );
+        }
+        summary.entries.push_back({.directory = "image/", .name = "logo.png", .size = 4096});
+        summary.total_raw_bytes    = 12 * 8192 + 4096;
+        summary.total_stored_bytes = 12 * 2048 + 4096;
+        model.install("D:/project/game.dat", std::move(summary));
+        view.expand_key = true;
+        std::ranges::copy(std::string_view{"stage"}, view.query.begin());
+        model.filter(view.query.data());
+        model.toggle(0, false);
+        model.toggle(2, false);
+      }
+      if (state == 3) {
+        view.busy     = true;
+        view.status   = labels::packing;
+        view.progress = {.completed_items = 9, .total_items = 14};
+      }
+      for (int i = 0; i < 3; ++i) {
+        host.begin({width, height, 1});
+        check(view.draw() == labels::ready);
+        check(bool(host.submit(output, stats, *target)) && stats.draws);
+      }
+      unsigned                  w{}, h{};
+      std::vector<std::uint8_t> pixels;
+      check(bool(gpu.readback_rgba(*target, w, h, pixels)) && w == width && h == height);
+      auto file = std::format("build/ux/archive-{}-{}.rgba", std::to_underlying(theme), state);
+      check(io::atomic_write(io::native_path(file), std::as_bytes(std::span(pixels))).has_value());
+    }
+  }
+  check(bool(gpu.destroy_render_target(*target)));
+  check(bool(gpu.wait_idle()) && !gpu.telemetry().debug_error_count);
+  std::println(
+    "archive WARP={} debug={} errors={}",
+    gpu.telemetry().is_warp,
+    gpu.telemetry().debug_layer_active,
+    gpu.telemetry().debug_error_count
+  );
+}
+
 auto model_and_view(fs::path const& root) -> void {
   for (auto const& text: labels::strings)
     for (auto value: text) check(!value.empty() && engine::text::from_utf8(value).has_value());
@@ -305,19 +393,108 @@ auto model_and_view(fs::path const& root) -> void {
     && !model.sources[0].checked
     && model.sources[1].checked
   );
-  model.highlighted = 1;
+  model.choose(1, false, false);
   model.remove();
   check(model.rescan() && model.sources.size() == 1);
   model.clear();
   check(model.roots.empty() && model.sources.empty());
   auto path = engine::io::utf8_path((root / "cli.dat").native());
-  check(model.drop(std::array{path}) && model.sources.size() == 1 && model.archive_path.empty());
-  model.browsing = true;
+  using archive_app::path_text;
+  auto folder = path_text(dir);
+  auto batch  = std::array<std::string_view, 2>{path, folder};
+  check(archive_app::gui_paths(batch).size() == 2);
+  for (auto word: {"pack", "unpack", "inspect", "verify", "list", "help", "--help", "-h", "--bogus"})
+    check(archive_app::gui_paths(std::array<std::string_view, 2>{word, path}).empty());
+  check(archive_app::gui_paths(std::array<std::string_view, 2>{path, "-h"}).empty());
+  check(archive_app::gui_paths(std::array<std::string_view, 1>{"not-present"}).empty());
+  archive_app::Inbox inbox;
+  check(inbox.push({path}, true) && inbox.push({folder}, false));
+  check(!inbox.take(true, false) && !inbox.take(false, true));
+  auto first = inbox.take(false, false);
+  check(first && first->launch && first->paths.front() == path);
+  auto second = inbox.take(false, false);
+  check(second && !second->launch && second->paths.front() == folder && !inbox.take(false, false));
+  check(model.drop(std::array{path}) && model.browsing && model.archive_path == path && model.sources.empty());
+  model.toggle(0, false);
+  model.sort(true, {.column = 2, .descending = true});
+  check(model.visible.front() == 1 && model.checked[0]);
+  model.toggle(0, true);
+  check(model.selected_indices().size() == 2);
+  model.directory(1, false);
+  check(model.selected_indices().empty());
+  model.sort(true, {.column = 3, .descending = false});
+  check(model.visible.front() == 0);
+  model.directory(0, true);
+  check(model.selected_indices().size() == 2);
+  view.query.front() = 'x';
+  view.close_archive();
+  check(
+    model.archive_path.empty()
+    && model.archive.entries.empty()
+    && model.names.empty()
+    && model.search_names.empty()
+    && model.checked.empty()
+    && model.visible.empty()
+    && !model.anchor_entry
+    && !model.archive_sort.column
+    && model.pending_archive_path.empty()
+    && !model.last_error
+    && !view.query.front()
+  );
+  check(model.drop(std::array{folder}) && !model.browsing && model.sources.size() == 2);
+  check(model.suggested_path() == path_text(root / "inputs.dat"));
+  check(model.drop(std::array{path}) && !model.browsing && model.sources.size() == 3);
+  check(model.drop(std::array{path}, {}, true) && model.browsing && model.sources.size() == 3);
+  auto renamed = path_text(root / "other.xyz");
+  fs::create_hard_link(root / "cli.dat", root / "other.xyz");
+  check(model.drop(std::array{renamed}) && model.browsing);
+  check(model.drop(std::array{path_text(dir / "c.txt")}) && !model.browsing);
+  model.clear();
+  check(model.drop(std::array{folder, path}) && !model.browsing && model.sources.size() == 3);
+  model.sort(false, {.column = 1, .descending = false});
+  model.choose(0, false, false);
+  model.choose(1, true, false);
+  check(model.sources[model.source_visible[0]].selected && model.sources[model.source_visible[1]].selected);
+  model.filter_sources("C.TXT");
+  check(model.source_visible.size() == 1);
+  model.include_visible(false);
+  check(model.selected_inputs().size() == 2);
+  model.include_visible(true);
+  model.remove();
+  check(model.sources.size() == 2 && !model.has_selection());
+  model.filter_sources({});
+  check(model.has_selection() && model.selected_inputs().size() == 2);
+  model.choose(0, false, false);
+  model.choose(1, false, true);
+  model.remove();
+  check(model.sources.empty() && !model.anchor_source);
+  model.clear();
+  check(model.drop(std::array{folder}));
+  model.filter_sources("INPUTS");
+  check(model.source_visible.size() == 2);
+  model.filter_sources({});
+  model.choose(0, false, false);
+  model.remove();
+  check(model.has_selection() && model.sources.size() == 1);
+  model.clear();
+  auto nested_file = path_text(dir / "c.txt");
+  check(model.add(std::array{folder, nested_file}) && model.sources.size() == 3);
+  model.choose(0, false, false);
+  model.filter_sources("inputs/c.txt");
+  check(!model.has_selection());
+  model.remove();
+  check(model.sources.size() == 3);
+  model.clear();
+  model.browsing   = true;
   auto const keyed = engine::io::utf8_path((root / "cli-ph3sx.dat").native());
   check(model.drop(std::array{keyed}, view.archive_key.data()));
-  check(!model.drop(std::array{keyed}, "wrong"));
+  view.loaded(model.drop(std::array{keyed}, "wrong"));
+  check(model.pending_archive_path == keyed && model.last_error && view.expand_key && !view.error_detail.empty());
   std::ranges::copy(std::string_view{"fixture secret"}, view.archive_key.begin());
-  check(model.drop(std::array{keyed}, view.archive_key.data()));
+  view.loaded(model.retry(view.archive_key.data()));
+  check(
+    !model.last_error && model.pending_archive_path.empty() && model.archive_path == keyed && view.error_detail.empty()
+  );
   check(view.job_options(true).key.empty());
   model.options.format = arc::Format::ph3sx;
   auto snapshot = view.job_options(true);
@@ -339,6 +516,13 @@ auto model_and_view(fs::path const& root) -> void {
   for (auto theme: {engine::config_ui::ThemeMode::light, engine::config_ui::ThemeMode::dark}) {
     view.palette = engine::config_ui::palette_for(theme);
     engine::imgui::apply_theme(theme, 1);
+    auto const& colors = gui::GetStyle().Colors;
+    auto        fg = luminance(colors[ImGuiCol_Text]), bar = luminance(colors[ImGuiCol_PlotHistogram]);
+    check((std::max(fg, bar) + .05) / (std::min(fg, bar) + .05) >= 4.5);
+    if (theme == engine::config_ui::ThemeMode::dark) {
+      check(luminance(colors[ImGuiCol_HeaderHovered]) > luminance(colors[ImGuiCol_Header]));
+      check(luminance(colors[ImGuiCol_HeaderActive]) > luminance(colors[ImGuiCol_HeaderHovered]));
+    }
     for (view.language = 0; view.language < 3; ++view.language)
       for (bool browse: {false, true}) {
         model.browsing = browse;
@@ -394,6 +578,7 @@ auto main(int argc, char** argv) -> int {
   }
   failures(root);
   command_line(root, fs::path(options[0]).parent_path() / "dnc_archive.exe");
+  if (options.size() == 2 && options[1] == "--capture-warp") capture_archive();
   model_and_view(root);
   check(root.parent_path() == fs::current_path() && root.filename().string().starts_with("archive-test-"));
   check(fs::remove_all(root) > 0);

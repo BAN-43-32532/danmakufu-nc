@@ -7,6 +7,8 @@ import dnc.engine.platform.config_ui;
 export namespace archive_app {
 [[nodiscard]] auto display_size(std::uint64_t bytes) -> std::string;
 
+auto describe_error(engine::error code, std::string_view path, std::size_t language) -> std::string;
+
 struct View {
   Model                           model;
   engine::config_ui::ThemePalette palette{};
@@ -17,6 +19,23 @@ struct View {
   arc::Progress                   progress;
   std::array<char, 512>           query{};
   std::array<char, 256>           archive_key{};
+  std::array<char, 512>           source_query{};
+  bool                            show_key{}, expand_key{}, focus_filter{};
+  std::string                     error_detail, output_path, output_directory;
+  std::optional<std::size_t>      single_entry;
+  std::string                     folder_request;
+  labels::Id                      row_action{labels::ready};
+
+  auto close_archive() -> void;
+  auto loaded(bool success) -> void;
+
+  auto error_message(engine::error code, std::string_view path) const -> std::string {
+    return describe_error(code, path, language);
+  }
+
+  auto reset_status() -> void;
+  auto clear_filter() -> void;
+  auto filter_field() -> void;
   void key_field();
 
   [[nodiscard]] auto job_options(bool packing) const -> arc::PackOptions {
