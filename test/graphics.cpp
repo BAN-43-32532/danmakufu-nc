@@ -1874,6 +1874,30 @@ auto script_target() -> void {
   check(renderer->initialize({.prefer_warp = true, .enable_debug_layer = true, .prewarm = false}).has_value());
   auto& gpu = *renderer;
   if constexpr (std::same_as<Backend, D3d11Backend>) {
+    // A vertical edge between two midtones exercises the CAS contrast limiter.
+    auto edge = gpu.create_render_target(48, 24);
+    auto output = gpu.create_render_target(48, 24);
+    check(edge && output);
+    RenderPass edge_pass{*edge};
+    edge_pass.draws.push_back(rectangle(0, 0, 24, 24, 0xff505050));
+    edge_pass.draws.push_back(rectangle(24, 0, 48, 24, 0xffb0b0b0));
+    check(bool(gpu.submit({{edge_pass}})));
+    for (float factor: {1.f, 2.f, 3.f}) {
+      PresentConfig config;
+      config.filter = present_filter::sharp_bilinear;
+      config.enable_cas = true;
+      config.canvas_scale = factor;
+      RenderFrame frame;
+      frame.presents.push_back({*edge, *output, config});
+      Readback pixels;
+      check(gpu.submit(frame) && gpu.readback_rgba(*output, pixels.width, pixels.height, pixels.pixels));
+      auto channel = [&](unsigned x) { return int(pixels.at(x, 12)[0]); };
+      std::println("CAS scale={} edge={},{},{},{},{},{},{},{}", factor, channel(20), channel(21), channel(22),
+                   channel(23), channel(24), channel(25), channel(26), channel(27));
+      check(channel(23) < channel(20) && channel(24) > channel(27));
+      check(channel(22) == channel(20) && channel(25) == channel(27));
+    }
+    check(gpu.destroy_render_target(*edge) && gpu.destroy_render_target(*output));
     std::array<rgba8, 15 * 15> texels{};
     for (unsigned y = 3; y < 12; ++y)
       for (unsigned x = 3; x < 12; ++x) texels[y * 15 + x] = {255, 255, 255, 255};
