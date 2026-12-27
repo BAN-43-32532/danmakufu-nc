@@ -464,13 +464,13 @@ auto StgControlScript::Func_RenderToTextureA1(RenderToTextureA1Args const& param
   }
   if (texture == nullptr) return;
 
-  graphics->set_render_target(texture);
-  graphics->begin_scene(b_clear);
+  graphics->with_render_target(texture, [&] {
+    graphics->begin_scene(b_clear);
 
-  system_controller->render_script_object(pri_min, pri_max);
+    system_controller->render_script_object(pri_min, pri_max);
 
-  graphics->end_scene();
-  graphics->set_render_target(nullptr);
+    graphics->end_scene();
+  });
 }
 
 auto StgControlScript::Func_RenderToTextureB1(RenderToTextureB1Args const& params) -> void {
@@ -495,14 +495,14 @@ auto StgControlScript::Func_RenderToTextureB1(RenderToTextureB1Args const& param
   }
   if (texture == nullptr) return;
 
-  graphics->set_render_target(texture);
-  graphics->begin_scene(b_clear);
+  graphics->with_render_target(texture, [&] {
+    graphics->begin_scene(b_clear);
 
-  if (obj) obj->render_frame();
-  else object_table().draw_sprite(static_cast<unsigned>(id));
+    if (obj) obj->render_frame();
+    else object_table().draw_sprite(static_cast<unsigned>(id));
 
-  graphics->end_scene();
-  graphics->set_render_target(nullptr);
+    graphics->end_scene();
+  });
 }
 
 auto StgControlScript::Func_SaveSnapShotA1(std::string const& path) -> void {

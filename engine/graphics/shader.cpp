@@ -150,7 +150,8 @@ auto append(std::string& target, parts const&... fragments) -> void {
 struct Compiler {
   Diagnostics*                              diagnostics{};
   Tokens                                    tokens;
-  std::string                               constants, globals, resources, world_parameter;
+  std::string                               constants, globals, resources;
+  std::map<view, std::string>               semantics;
   std::map<index, std::string>              instance_fields;
   std::vector<Resource>                     samplers;
   std::vector<std::string>                  textures;
@@ -368,7 +369,11 @@ struct Compiler {
             else if (!seen_assign && tok == ":") {
               if (k + 2 < i && lower(tokens[k + 1]) == "register" && tokens[k + 2] == "(") k = tokens.close(k + 2);
               else if (k + 1 < i) {
-                if (lower(tokens[k + 1]) == "worldviewproj") world_parameter = tokens[decl_start + 1];
+                auto semantic{std::string{tokens[k + 1]}};
+                for (auto& c: semantic)
+                  if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+                if (k > decl_start && identifier(tokens[k - 1].front()))
+                  semantics.emplace(tokens[k - 1], std::move(semantic));
                 ++k;
               }
               continue;
@@ -683,8 +688,9 @@ bool dnc_passes(float alpha) {
           std::ranges::copy_n(
             static_cast<std::byte const*>(var.DefaultValue), var.Size, pass.defaults.data() + var.StartOffset
           );
+        auto const semantic{semantics.find(var.Name)};
         pass.constants.push_back(
-          {world_parameter == var.Name ? "WORLDVIEWPROJ" : var.Name,
+          {var.Name,
            var.StartOffset,
            var.Size,
            shape.Rows,
@@ -694,7 +700,8 @@ bool dnc_passes(float alpha) {
            shape.Type == D3D_SVT_INT    ? scalar_type::int_type
            : shape.Type == D3D_SVT_UINT ? scalar_type::uint_type
            : shape.Type == D3D_SVT_BOOL ? scalar_type::bool_type
-                                        : scalar_type::float_type}
+                                        : scalar_type::float_type,
+           semantic == semantics.end() ? std::string{} : semantic->second}
         );
       }
     }

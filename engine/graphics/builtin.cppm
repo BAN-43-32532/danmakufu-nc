@@ -38,15 +38,19 @@ struct Vertex {
  float fog : TEXCOORD2;
  nointerpolation float4 bounds : TEXCOORD3;
 };
+float fog_amount(float z){
+ if(options.w==0)return 0;
+ return options.y==0 ? (z>=options.x ? 1.0 : 0.0) : saturate((z-options.x)*options.y);
+}
 Vertex vs_main(float3 pos:POSITION,float2 uv:TEXCOORD,float4 color:COLOR){
  Vertex v;
  v.position=mul(float4(pos,1),projection);
  v.uv=uv;
- v.color=color.bgra;
+ v.color=color;
  v.mode=control.x;
  v.fog=0;
  v.bounds=hdr_params;
- if(options.w>0){float4 eye=mul(float4(pos,1),model_view);v.fog=saturate((eye.z-options.x)*options.y);}
+ if(options.w>0){float4 eye=mul(float4(pos,1),model_view);v.fog=fog_amount(eye.z);}
  return v;
 }
 float2 corner(uint id){
@@ -78,7 +82,7 @@ Vertex vs_mesh(float3 pos:POSITION,float2 uv:TEXCOORD,float4 color:COLOR){
  float4 eye=mul(float4(pos,1),model_view);
  Vertex v=vs_main(pos,uv,color);
  v.position=mul(eye,projection);
- v.fog=saturate((eye.z-options.x)*options.y);
+ v.fog=fog_amount(eye.z);
  return v;
 }
 float4 cubic(float t){

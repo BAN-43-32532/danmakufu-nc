@@ -109,6 +109,8 @@ class DxScript: public runtime::ScriptClientBase {
     BLEND_SUBTRACT          = 5,
     BLEND_SHADOW            = 6,
     BLEND_INV_DESTRGB       = 7,
+    CAMERA_NORMAL [[= script::ScriptConst{.dialects = sx_mask}]] = 0,
+    CAMERA_LOOKAT [[= script::ScriptConst{.dialects = sx_mask}]] = 1,
     CULL_NONE               = 1,
     CULL_CW                 = 2,
     CULL_CCW                = 3,
@@ -567,6 +569,10 @@ class DxScript: public runtime::ScriptClientBase {
 
   void Func_SetCameraFocusXYZ(SetCameraFocusXYZArgs params);
 
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto SetCameraMode(int mode) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto SetCameraPosEye(double x, double y, double z) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto SetCameraPosLookAt(double x, double y, double z) -> void;
+
   void Func_SetCameraRadius(double setting);
 
   void Func_SetCameraAzimuthAngle(double setting);
@@ -930,7 +936,7 @@ class DxScript: public runtime::ScriptClientBase {
 
   void Func_ObjRender_SetFogEnable(int id, bool setting);
 
-  void Func_ObjRender_SetCullingMode(int id, bool setting);
+  auto Func_ObjRender_SetCullingMode(int id, int setting) -> void;
 
   struct ObjRender_SetRalativeObjectArgs {
     using Signature = Parameters<int, int, std::string>;

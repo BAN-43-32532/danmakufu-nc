@@ -4,6 +4,13 @@ import dnc.engine.core.math;
 import dnc.engine.graphics.shader;
 
 export namespace engine::shader {
+struct VertexConstants {
+  math::Mat4 world, view, projection, view_projection, world_view_projection;
+  math::Color tint, fog_color;
+  math::Vec2 fog_distance;
+  bool fog_enabled{};
+};
+
 struct TextureSlot {
   std::size_t index{};
   auto        operator==(TextureSlot const&) const -> bool = default;
@@ -38,7 +45,7 @@ class ShaderInstanceState {
   [[nodiscard]] auto matrix_array(std::string_view name) const -> std::vector<math::Mat4> const*;
   [[nodiscard]] auto texture(std::string_view name) const -> TextureSlot const*;
   [[nodiscard]] auto select(Program const& program) const -> std::optional<unsigned>;
-  auto               constants(Pass const& pass, bytecode& bytes) const -> void;
+  auto               constants(Pass const& pass, bytecode& bytes, VertexConstants const* vertex = nullptr) const -> void;
 };
 
 template<class Id>

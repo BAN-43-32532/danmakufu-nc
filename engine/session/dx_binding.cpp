@@ -442,6 +442,18 @@ void DxScript::Func_SetCameraFocusXYZ(SetCameraFocusXYZArgs params) {
   ports_.services.camera->pos_.z = z;
 }
 
+auto DxScript::SetCameraMode(int mode) -> void {
+  if (auto* camera{ports_.services.camera}) camera->look_at_mode = mode == CAMERA_LOOKAT;
+}
+
+auto DxScript::SetCameraPosEye(double x, double y, double z) -> void {
+  Func_SetCameraFocusXYZ({.x = number<float>(x), .y = number<float>(y), .z = number<float>(z)});
+}
+
+auto DxScript::SetCameraPosLookAt(double x, double y, double z) -> void {
+  if (auto* camera{ports_.services.camera}) camera->look_at = {number<float>(x), number<float>(y), number<float>(z)};
+}
+
 void DxScript::Func_SetCameraRadius(double setting) {
   if (!ports_.services.camera) return;
   float r                         = number<float>(setting);
@@ -552,13 +564,17 @@ double DxScript::Func_GetCameraRoll() {
 
 void DxScript::Func_SetCameraPerspectiveClip(double clip_near, double clip_far) {
   if (!ports_.services.camera || !ports_.services.graphics) return;
-  int width  = ports_.services.graphics->width;
-  int height = ports_.services.graphics->height;
-
-  if (width <= 0 || height <= 0 || clip_far == clip_near) return;
-  ports_.services.camera->set_projection(
-    number<float>(width), number<float>(height), number<float>(clip_near), number<float>(clip_far)
+  auto& camera{*ports_.services.camera};
+  auto& graphics{*ports_.services.graphics};
+  if (clip_near == clip_far || !std::isfinite(clip_near) || !std::isfinite(clip_far)) return;
+  auto size{camera.screen};
+  if (size.width <= 0 || size.height <= 0) size = {graphics.viewport.Width, graphics.viewport.Height};
+  if (size.width <= 0 || size.height <= 0) size = {graphics.width, graphics.height};
+  if (size.width <= 0 || size.height <= 0) return;
+  camera.set_projection(
+    number<float>(size.width), number<float>(size.height), number<float>(clip_near), number<float>(clip_far)
   );
+  graphics.projection = camera.mat_projection_;
 }
 
 void DxScript::Func_Set2DCameraFocusX(double setting) {
@@ -945,11 +961,11 @@ void DxScript::Func_ObjRender_SetFogEnable(int id, bool setting) {
   else if (auto* render = manager.render_at(id)) render->b_fog_enable_ = setting;
 }
 
-void DxScript::Func_ObjRender_SetCullingMode(int id, bool setting) {
+auto DxScript::Func_ObjRender_SetCullingMode(int id, int setting) -> void {
   auto& manager = object_table();
-  if (manager.is_sprite_slot(id)) manager.sprites_.flags[manager.row_index(id)].cull = number<int>(setting);
-  else if (manager.is_body_slot(id)) manager.body_columns(id).flags[manager.row_index(id)].cull = number<int>(setting);
-  else if (auto* render = manager.render_at(id)) render->mode_culling_ = number<int>(setting);
+  if (manager.is_sprite_slot(id)) manager.sprites_.flags[manager.row_index(id)].cull = setting;
+  else if (manager.is_body_slot(id)) manager.body_columns(id).flags[manager.row_index(id)].cull = setting;
+  else if (auto* render = manager.render_at(id)) render->mode_culling_ = setting;
 }
 
 void DxScript::Func_ObjRender_SetRalativeObject(ObjRender_SetRalativeObjectArgs const& params) {
@@ -1428,7 +1444,7 @@ void DxScript::Func_ObjSprite3D_SetSourceDestRect(ObjSprite3D_SetSourceDestRectA
   RECT_D rc_src = {
     static_cast<double>(left), static_cast<double>(top), static_cast<double>(right), static_cast<double>(bottom)
   };
-  obj->get_sprite_pointer()->set_source_dest_rect(rc_src);
+  obj->get_sprite_pointer()->set_source_dest_rect(rc_src, profile_.semantics.typed_int64);
 }
 
 void DxScript::Func_ObjSprite3D_SetBillboard(int id, bool b_enable) {
@@ -2427,8 +2443,11 @@ auto DxScript::ObjSound_SetResumeEnable(int id, bool enable) -> void {
 auto DxScript::ObjParticleList_Create(int type) -> int {
   if (!check_run_in_main_thread() || (type != OBJ_PARTICLE_LIST_2D && type != OBJ_PARTICLE_LIST_3D)) return ID_INVALID;
   std::shared_ptr<Primitive> obj;
-  if (type == OBJ_PARTICLE_LIST_2D) obj = dx_create<Plane>(ports_);
-  else obj = dx_create<Space>(ports_);
+  if (type == OBJ_PARTICLE_LIST_2D) {
+    obj = std::make_unique<Plane>(Plane::Shape::sprite);
+    obj->device = ports_.graphics;
+    obj->requires_tick_ = false;
+  } else obj = dx_create<Billboard>(ports_);
   obj->type_object_ = type;
   obj->particles    = std::make_unique<ParticleList>();
   return add_object(obj);

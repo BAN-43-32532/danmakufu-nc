@@ -236,6 +236,7 @@ struct ShaderBinding {
   std::uint32_t                technique{}, pass{};
   std::vector<std::byte>       cbuffer_bytes{};
   std::array<TextureHandle, 8> textures{};
+  bool                         vertex{};
 };
 
 struct MeshHandle {
@@ -309,6 +310,13 @@ struct FogParams {
   bool        enabled{};
   float       start{}, end{1};
   math::Color color{};
+
+  [[nodiscard]] auto options() const noexcept -> std::array<float, 4> {
+    // A zero reciprocal selects a step at the far boundary.
+    auto const span{end - start};
+    if (span < std::numeric_limits<float>::min()) return {end, 0, 0, 1};
+    return {start, 1.f / span, 0, 1};
+  }
 };
 
 struct ClearDepth {
@@ -1425,7 +1433,7 @@ auto validate_frame(auto& backend, RenderFrame const& frame, std::size_t* index_
         || (draw.sampler > sampler_mode::bicubic_wrap && draw.sampler < sampler_mode::object_first)
         || draw.sampler > sampler_mode::object_last
         || ((draw.depth_test || draw.depth_write) && !surface->depth)
-        || (draw.fog_enable && pass.fog.enabled && (!std::isfinite(pass.fog.start) || !std::isfinite(pass.fog.end) || !(pass.fog.end > pass.fog.start)))
+        || (draw.fog_enable && pass.fog.enabled && (!std::isfinite(pass.fog.start) || !std::isfinite(pass.fog.end)))
       )
         return std::unexpected(error::invalid_argument);
       if (!backend.prepare(mesh_key(draw, samples).for_target(surface->format)))
@@ -1440,7 +1448,7 @@ auto validate_frame(auto& backend, RenderFrame const& frame, std::size_t* index_
         || draw.comparison < alpha_compare::never
         || draw.comparison > alpha_compare::always
         || !std::isfinite(draw.alpha_threshold)
-        || (draw.fog.enabled && (!std::isfinite(draw.fog.start) || !std::isfinite(draw.fog.end) || !(draw.fog.end > draw.fog.start)))
+        || (draw.fog.enabled && (!std::isfinite(draw.fog.start) || !std::isfinite(draw.fog.end)))
       )
         return std::unexpected(error::invalid_argument);
       if (

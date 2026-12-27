@@ -70,12 +70,12 @@ foreach($cache in @(Get-ChildItem "$dir/dnc_cache/script" -File -Filter '*.ir') 
 if(!(Test-Path "$dir/dnc_cache/shader/spv-*.bin")){throw 'SPIR-V cache absent'}
 foreach($cache in Get-ChildItem "$dir/dnc_cache/shader" -File -Filter '*.bin'){
     $bytes=[IO.File]::ReadAllBytes($cache.FullName)
-    [BitConverter]::GetBytes([UInt64]3).CopyTo($bytes,8)
+    [BitConverter]::GetBytes([UInt64]4).CopyTo($bytes,8)
     [IO.File]::WriteAllBytes($cache.FullName,$bytes)
 }
 $shaderStale=Invoke-Engine stale-shader '--precompile . --simd=avx2'
 foreach($cache in Get-ChildItem "$dir/dnc_cache/shader" -File -Filter '*.bin'){
-    if([BitConverter]::ToUInt64([IO.File]::ReadAllBytes($cache.FullName),8) -ne 4){throw "stale shader cache remained $($cache.Name) $shaderStale"}
+    if([BitConverter]::ToUInt64([IO.File]::ReadAllBytes($cache.FullName),8) -ne 5){throw "stale shader cache remained $($cache.Name) $shaderStale"}
 }
 foreach($mode in 'sync','async','off'){
     $out=Invoke-Engine $mode "--headless --frames 6 --profile --simd=sse2 --jit=$mode"

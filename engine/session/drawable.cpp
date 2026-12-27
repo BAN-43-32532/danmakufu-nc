@@ -63,7 +63,32 @@ void Device::set_render_target(Image const& image_ref) {
     return;
   }
   target = image_ref;
-  graphics->reset_state(services.camera ? services.camera->view() : math::identity());
+}
+
+auto Device::with_render_target(Image const& image_ref, std::function_ref<void()> render) -> void {
+  auto* host{services.graphics};
+  if (!host) return;
+  auto const previous{target};
+  auto const projection{services.camera ? *services.camera : session::Camera3D{}};
+  auto const plane{services.camera2d ? *services.camera2d : session::Camera2D{}};
+  auto states{std::tie(
+    host->viewport, host->world, host->view, host->projection, host->fog, host->lighting, host->cull,
+    host->blend, host->depth, host->write_depth, host->filter, host->threshold, host->comparison, host->object_filters
+  )};
+  auto const saved{std::apply([](auto const&... value) { return std::make_tuple(value...); }, states)};
+  set_render_target(image_ref);
+  if (target != image_ref) return;
+  auto restore = [&] {
+    set_render_target(previous);
+    states = saved;
+    if (services.camera) *services.camera = projection;
+    if (services.camera2d) *services.camera2d = plane;
+  };
+  struct Scope {
+    decltype(restore)& action;
+    ~Scope() { action(); }
+  } scope{restore};
+  render();
 }
 
 void Device::clear_render_target() {
@@ -73,16 +98,23 @@ void Device::clear_render_target() {
   }
 }
 
-void Device::draw(session::VertexStream stream, runtime::TextureEntry const* entry, Effect const& effect) {
+auto Device::draw(
+  session::VertexStream stream, runtime::TextureEntry const* entry, Effect const& effect, runtime::VertexContext context
+) -> void {
   auto* graphics = services.graphics;
   if (!graphics) return;
-  if (effect) effect->begin_effect();
+  // An object may reuse the active layer effect with different per-draw constants.
+  engine::graphics::ShaderBinding previous;
+  if (effect) {
+    previous = std::move(graphics->binding);
+    if (!effect->bind(*graphics, effect->effect, 0, context)) runtime::ShaderHost::unbind(*graphics);
+  }
   constexpr unsigned linear_filter = 10;
   stream.linear                    = graphics->filter == linear_filter;
   graphics->submit_draw(stream, entry, [this](session::VertexStream vertices) {
     if (observe) (*observe)(vertices);
   });
-  if (effect) effect->end_effect();
+  if (effect) graphics->binding = std::move(previous);
 }
 
 Label::Label() {

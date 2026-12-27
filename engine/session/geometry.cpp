@@ -68,6 +68,7 @@ void Camera3D::reset() noexcept {
 }
 
 auto Camera3D::position() const -> Vec3 {
+  if (look_at_mode) return pos_;
   auto azimuth = radians(angle_azimuth_), elevation = radians(angle_elevation_);
   return {
     pos_.x + radius_ * std::cos(elevation) * std::cos(azimuth),
@@ -80,10 +81,18 @@ auto Camera3D::view() const -> Mat4 {
   auto eye = position();
   auto yaw = camera_angle(yaw_), pitch = camera_angle(pitch_);
   auto up     = project_point({0, 1, 0}, orientation({yaw, pitch, camera_angle(roll_)}));
-  auto first  = math::translation(-eye.x, -eye.y, -eye.z);
-  auto second = math::translation(eye.x, eye.y, eye.z);
-  auto target = project_point(pos_, mul(mul(first, orientation({yaw, pitch, 0})), second));
-  return math::look_at_lh(eye, target, up);
+  auto direction{look_at_mode ? look_at - eye : pos_ - eye};
+  if (direction == Vec3{}) {
+    // Preserve the orbit direction even when the eye reaches the focus.
+    auto unit{*this};
+    unit.pos_ = {};
+    unit.radius_ = 1;
+    direction = look_at_mode ? Vec3{0, 0, 1} : Vec3{} - unit.position();
+  }
+  if (!look_at_mode) direction = project_point(direction, orientation({yaw, pitch, 0}));
+  if (math::cross(up, direction) == Vec3{})
+    up = direction.x == 0 ? Vec3{1, 0, 0} : Vec3{0, 1, 0};
+  return math::look_at_lh(eye, eye + direction, up);
 }
 
 void Camera3D::set_projection(float width, float height, float near_z, float far_z) {

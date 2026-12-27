@@ -488,20 +488,20 @@ struct D3d11Backend::Impl {
       {"TEXCOORD", 0,       DXGI_FORMAT_R32G32_FLOAT, 0, 12, instance, 1},
       {"TEXCOORD", 1,    DXGI_FORMAT_R32G32B32_FLOAT, 0, 20, instance, 1},
       {"TEXCOORD", 2, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 32, instance, 1},
-      {   "COLOR", 0,                   color_format, 0, 48, instance, 1},
+      {   "COLOR", 0, DXGI_FORMAT_B8G8R8A8_UNORM, 0, 48, instance, 1},
       {"TEXCOORD", 3,            DXGI_FORMAT_R8_UINT, 0, 52, instance, 1},
-      {   "COLOR", 1,                   color_format, 0, 56, instance, 1}
+      {   "COLOR", 1, DXGI_FORMAT_B8G8R8A8_UNORM, 0, 56, instance, 1}
     });
     constexpr auto                            vertex = D3D11_INPUT_PER_VERTEX_DATA;
     static constexpr auto mesh = std::to_array<D3D11_INPUT_ELEMENT_DESC>({
       {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0,  0, vertex, 0},
       {"TEXCOORD", 0,    DXGI_FORMAT_R32G32_FLOAT, 0, 24, vertex, 0},
-      {   "COLOR", 0,                color_format, 0, 32, vertex, 0}
+      {   "COLOR", 0, DXGI_FORMAT_B8G8R8A8_UNORM, 0, 32, vertex, 0}
     });
     static constexpr auto layout = std::to_array<D3D11_INPUT_ELEMENT_DESC>({
       {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0,  0, D3D11_INPUT_PER_VERTEX_DATA, 0},
       {"TEXCOORD", 0,    DXGI_FORMAT_R32G32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0},
-      {   "COLOR", 0,                color_format, 0, 20, D3D11_INPUT_PER_VERTEX_DATA, 0}
+      {   "COLOR", 0, DXGI_FORMAT_B8G8R8A8_UNORM, 0, 20, D3D11_INPUT_PER_VERTEX_DATA, 0}
     });
     static constexpr auto skin_layout = std::to_array<D3D11_INPUT_ELEMENT_DESC>({
       {    "POSITION", 0,    DXGI_FORMAT_R32G32B32_FLOAT, 0,  0, vertex, 0},
@@ -1013,7 +1013,7 @@ struct D3d11Backend::Impl {
       };
       if (draw.fog_enable && pass.fog.enabled) {
         values.fog     = pass.fog.color;
-        values.options = {pass.fog.start, 1 / (pass.fog.end - pass.fog.start), 0, 0};
+        values.options = pass.fog.options();
       }
       bind(mesh_key(draw, samples).for_target(target.format), draw.texture, values);
       auto*              vb     = mesh.resource.get();
@@ -1060,9 +1060,9 @@ struct D3d11Backend::Impl {
         texture_alpha(draw.blend, draw.legacy_blend),
         draw.blend == blend_mode::premultiplied_alpha ? 1u : 0u
       };
-      if (draw.projected && draw.fog.enabled && draw.fog.end != draw.fog.start) {
+      if (draw.projected && draw.fog.enabled) {
         values.fog     = draw.fog.color;
-        values.options = {draw.fog.start, 1 / (draw.fog.end - draw.fog.start), 0, 1};
+        values.options = draw.fog.options();
       }
       if (draw.alpha_threshold >= 0) {
         values.options[2]  = draw.alpha_threshold;
