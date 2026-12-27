@@ -147,6 +147,12 @@ void extended_record(fs::path const& root) {
     constexpr std::string_view sample_text{"A\xf0\x9f\x98\x80" "B"};
     store.get_data("A")->set_value("text", value(types->get_string_type(), sample_text));
     store.get_data("A")->set_value("flag", value(types->get_boolean_type(), true));
+    auto source = store.get_data("A");
+    source->set_value("minus", value::integer(-1));
+    source->set_value("real", area->get_value("1"));
+    source->set_value("char", area->get_value("3"));
+    source->set_value("nested", area->get_value("6"));
+    source->set_value("empty", {});
     check(host.common_file("A", path, true));
     store.get_data("A")->delete_value("score");
     auto next = store.load_handle("A", "score", &cell);
@@ -162,11 +168,55 @@ void extended_record(fs::path const& root) {
     auto entry = std::ranges::find(saved->entries, std::string{"text"}, &UntypedRecordEntry::key);
     check(entry != saved->entries.end());
     // Four UTF-16LE tk_char values in the file, three Unicode scalars in the VM.
-    constexpr std::string_view wire{"\x10\x04\0\0\0\x04\x41\0\x04\x3d\xd8\x04\0\xde\x04\x42\0", 17};
+    constexpr std::string_view wire{"\x11\0\0\0\x10\x04\0\0\0\x04\x41\0\x04\x3d\xd8\x04\0\xde\x04\x42\0", 21};
     check(std::ranges::equal(entry->data, wire));
+    auto check_values = [&](auto const& a) {
+      check(a && a->get_value("minus").as_int() == -1 && a->get_value("score").as_int() == huge);
+      check(a->get_value("text").utf8() == sample_text && a->get_value("flag").as_boolean());
+      check(a->get_value("real").as_real() == 3.125 && a->get_value("char").as_char() == L'字');
+      check(a->get_value("nested").index_as_array(0).index_as_array(0).as_int() == huge);
+      check(a->is_exists("empty") && !a->get_value("empty").has_data());
+    };
+    check_values(store.get_data("A"));
+    auto legacy = *saved;
+    for (auto& field: legacy.entries) {
+      auto& bytes = field.data;
+      check(bytes.size() >= 4);
+      auto size = static_cast<std::uint32_t>(bytes.size() - 4);
+      check(std::ranges::equal(std::span(bytes).first(4), std::bit_cast<std::array<char, 4>>(size)));
+      if (field.key == "empty") check(!size);
+      if (field.key == "minus")
+        check(std::ranges::equal(bytes, std::string_view{"\x09\0\0\0\x01\xff\xff\xff\xff\xff\xff\xff\xff", 13}));
+      bytes.erase(bytes.begin(), bytes.begin() + 4);
+    }
+    auto old = encode_untyped_record(legacy, magic);
+    check(old && engine::io::atomic_write(engine::io::native_path(path),
+                std::as_bytes(std::span(*old)), true, {}, {}).has_value());
+    check(host.common_file("A", path, false));
+    check_values(store.get_data("A"));
+
+    auto script = engine::io::utf8_path((root / "Typed.dnh").native());
+    auto output = ReplayCatalog(script).path(1);
+    fs::create_directories(root / "replay");
+    info->set_user_data("minus", value::integer(-1));
+    info->set_user_data("title", restored_text);
+    info->get_stage_data(4)->set_common_data("extra", store.get_data("A"));
+    for (int pass: {0, 1}) {
+      if (pass) info->get_stage_data(4)->set_common_data("area", store.get_data("A"));
+      check(info->save_to_file(script, 1));
+      info = ReplayInformation::create_from_file(output);
+      check(info && info->format == format && info->get_user_data("0").as_int() == huge);
+      check(info->get_user_data("minus").as_int() == -1 && info->get_user_data("title").utf8() == sample_text);
+      check(info->get_user_data("1").as_real() == 3.125);
+      check_values(info->get_stage_data(4)->get_common_data("extra"));
+      if (pass) check_values(info->get_stage_data(4)->get_common_data("area"));
+      else check(info->get_stage_data(4)->get_common_data("area")->get_value("0").as_int() == huge);
+      check(info->get_stage_data(1)->get_common_data("area")->get_value("5").utf8() == "AB");
+    }
+    check(fs::remove(engine::io::native_path(output)));
     auto id = store.load_handle("A", "score", nullptr);
     // Unpaired high and low surrogates must not replace the live area.
-    for (auto corrupt : {10u, 13u}) {
+    for (auto corrupt : {14u, 17u}) {
       entry->data[corrupt] = 0;
       auto malformed = encode_untyped_record(*saved, magic);
       check(malformed && engine::io::atomic_write(engine::io::native_path(path),

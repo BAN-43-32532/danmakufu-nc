@@ -39,6 +39,8 @@ struct StageReplayData {
   [[nodiscard]] auto                  fps_at(int frame) const noexcept -> float;
 };
 
+enum class ReplayFormat : std::uint8_t { classic, ph3sx, zlabel };
+
 struct ReplayHeader {
   std::string player_id{};
   std::string player_file{};
@@ -50,13 +52,11 @@ struct ReplayHeader {
   ReplayDate   date{};
 
   std::string path;
+  ReplayFormat  format{ReplayFormat::classic};
+  std::uint64_t format_version{};
 };
 
-enum class ReplayFormat : std::uint8_t { classic, ph3sx, zlabel };
-
 struct ReplayData: ReplayHeader {
-  ReplayFormat format{ReplayFormat::classic};
-  std::uint64_t format_version{};
   ReplayValues                   user_data;
   std::map<int, StageReplayData> stages;
 };

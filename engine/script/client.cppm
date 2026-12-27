@@ -1133,7 +1133,8 @@ class ScriptCommonData: public engine::script::CommonArea<value, CommonMutex> {
 
   auto get_key_list() { return keys(); }
 
-  bool read_typed_value(std::string const& key, std::span<std::byte const> bytes);
+  auto typed_value(std::string const& key, unsigned& budget) -> result<std::optional<record::CommonValue>>;
+  bool read_typed_value(std::string const& key, std::optional<record::CommonValue> const& node);
   bool read_record(RecordBuffer& record, bool replay = false);
   bool write_record(RecordBuffer& record);
 };

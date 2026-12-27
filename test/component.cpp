@@ -445,6 +445,20 @@ void utility_cases() {
   raw.seek_position(20);
   check(raw.write_integer(4) && record.set_record_as_integer("count", 2) && !play.read(record));
 
+  {
+    using namespace engine::record;
+    constexpr std::string_view original{"\x09\0\0\0\x01\xff\xff\xff\xff\xff\xff\xff\xff", 13};
+    for (auto bytes: {original, original.substr(4)}) {
+      auto decoded_value = decode_common_entry(bytes);
+      check(decoded_value && *decoded_value);
+      auto standard = encode_common_entry(*decoded_value);
+      check(standard && std::ranges::equal(*standard, original));
+    }
+    auto empty_value = encode_common_entry(std::nullopt);
+    check(empty_value && *empty_value == std::vector<char>(4, 0));
+    check(!decode_common_entry(*empty_value)->has_value() && !decode_common_entry({})->has_value());
+    check(!decode_common_entry(original.substr(0, 12)));
+  }
   auto encode_untyped = [](std::uint32_t count) {
     std::vector<char> bytes;
     auto append = [&](std::span<char const> value) { bytes.insert(bytes.end(), value.begin(), value.end()); };

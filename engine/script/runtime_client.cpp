@@ -848,14 +848,19 @@ auto from_node(script_type_manager& types, Node const& node) -> value {
 }
 }  // namespace
 
-bool ScriptCommonData::read_typed_value(std::string const& key, std::span<std::byte const> bytes) {
+auto ScriptCommonData::typed_value(std::string const& key, unsigned& budget) -> result<std::optional<Node>> {
+  auto item = get_value(key);
+  if (!item.has_data()) return std::nullopt;
+  auto node = to_node(item, 64, budget);
+  if (!node) return std::unexpected(error::invalid_stream);
+  return node;
+}
+
+bool ScriptCommonData::read_typed_value(std::string const& key, std::optional<Node> const& node) {
   value item;
-  if (!bytes.empty()) {
-    auto node = record::decode_common({reinterpret_cast<char const*>(bytes.data()), bytes.size()});
-    if (!node) return false;
+  if (node) {
     item = from_node(*ScriptClientBase::get_default_script_type_manager(), *node);
     if (!item.has_data()) return false;
-    item.publish();
   }
   set_value(key, std::move(item));
   return true;
@@ -876,14 +881,11 @@ bool ScriptClientBase::common_file(std::string_view area, std::string_view path,
       if (!src) return false;
       unsigned budget = 1u << 20;
       for (auto const& key : src->get_key_list()) {
-        auto item = src->get_value(key);
-        auto& entry = data.entries.emplace_back(key, std::vector<char>{});
-        if (!item.has_data()) continue;
-        auto node = to_node(item, 64, budget);
+        auto node = src->typed_value(key, budget);
         if (!node) return false;
-        auto encoded = record::encode_common(*node);
+        auto encoded = record::encode_common_entry(*node);
         if (!encoded) return false;
-        entry.data = std::move(*encoded);
+        data.entries.emplace_back(key, std::move(*encoded));
       }
     }
     auto encoded = record::encode_untyped_record(data, magic);
@@ -901,14 +903,8 @@ bool ScriptClientBase::common_file(std::string_view area, std::string_view path,
     if (!classic.read_from_file(path) || !dest->read_record(classic)) return false;
   } else {
     for (auto const& [key, bytes] : data->entries) {
-      value item;
-      if (!bytes.empty()) {
-        auto node = record::decode_common(bytes);
-        if (!node) return false;
-        item = from_node(*get_default_script_type_manager(), *node);
-        if (!item.has_data()) return false;
-      }
-      dest->set_value(key, std::move(item));
+      auto node = record::decode_common_entry(bytes);
+      if (!node || !dest->read_typed_value(key, *node)) return false;
     }
   }
   manager.set_data(name, std::move(dest));

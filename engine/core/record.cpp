@@ -158,6 +158,31 @@ auto decode_common(Bytes src) -> result<CommonValue> {
   return node;
 }
 
+auto encode_common_entry(std::optional<CommonValue> const& node) -> result<Buffer> {
+  static_assert(std::endian::native == std::endian::little);
+  Buffer out(sizeof(std::uint32_t), 0);
+  if (node) {
+    unsigned budget = max_items;
+    if (!write_value(out, *node, 64, budget)) return invalid;
+    auto const size = static_cast<std::uint32_t>(out.size() - sizeof(std::uint32_t));
+    std::ranges::copy(std::bit_cast<std::array<char, sizeof(size)>>(size), out.begin());
+  }
+  return out;
+}
+
+auto decode_common_entry(Bytes src) -> result<std::optional<CommonValue>> {
+  Reader in{src};
+  std::uint32_t size{};
+  if (in.take(&size, sizeof(size)) && size == in.rest.size()) {
+    if (!size) return std::nullopt;
+    if (auto node = decode_common(in.rest)) return std::move(*node);
+  }
+  // Early dnc files omitted the inner size. Never allocate from an untrusted size.
+  if (src.empty()) return std::nullopt;
+  if (auto node = decode_common(src)) return std::move(*node);
+  return invalid;
+}
+
 auto encode_untyped_entries(UntypedEntries const& entries) -> result<Buffer> {
   if (entries.size() > max_items) return invalid;
   Buffer out;

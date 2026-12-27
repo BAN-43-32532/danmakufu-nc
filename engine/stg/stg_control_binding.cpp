@@ -55,6 +55,7 @@ auto StgControlScript::Func_SaveCommonDataAreaA1(std::string const& area) -> boo
   if (main_info == nullptr) return {};
   std::string path_main = main_info->get_script_path();
   std::string path_save = EPathProperty::get_common_data_path(path_main, area);
+  if (profile_.semantics.typed_int64) return common_file(area, path_save, true);
   std::string dir_save  = PathProperty::get_file_directory(path_save);
 
   File f_dir(dir_save);
@@ -80,6 +81,7 @@ auto StgControlScript::Func_LoadCommonDataAreaA1(std::string const& area) -> boo
   if (main_info == nullptr) return {};
   std::string path_main = main_info->get_script_path();
   std::string path_save = EPathProperty::get_common_data_path(path_main, area);
+  if (profile_.semantics.typed_int64) return common_file(area, path_save, false);
   RecordBuffer record;
   bool         res = record.read_from_file(path_save);
   if (!res) return false;
@@ -95,6 +97,7 @@ auto StgControlScript::Func_LoadCommonDataAreaA1(std::string const& area) -> boo
 auto StgControlScript::Func_SaveCommonDataAreaA2(SaveCommonDataAreaA2Args const& params) -> bool {
   auto& [area_name, path_save] = params;
   if (!system_controller_) return {};
+  if (profile_.semantics.typed_int64) return common_file(area_name, path_save, true);
 
   std::string              area                = common_key(script::to_script_text(area_name));
   ScriptCommonDataManager* common_data_manager = get_common_data_manager();
@@ -117,6 +120,7 @@ auto StgControlScript::Func_SaveCommonDataAreaA2(SaveCommonDataAreaA2Args const&
 auto StgControlScript::Func_LoadCommonDataAreaA2(LoadCommonDataAreaA2Args const& params) -> bool {
   auto& [area_name, path_save] = params;
   if (!system_controller_) return {};
+  if (profile_.semantics.typed_int64) return common_file(area_name, path_save, false);
 
   std::string              area                = common_key(script::to_script_text(area_name));
   ScriptCommonDataManager* common_data_manager = get_common_data_manager();

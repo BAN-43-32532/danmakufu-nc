@@ -18,6 +18,9 @@ struct CommonValue {
 };
 [[nodiscard]] auto encode_common(CommonValue const&) -> result<std::vector<char>>;
 [[nodiscard]] auto decode_common(Bytes) -> result<CommonValue>;
+// DNHCDR and DNHRPY use the same length-prefixed ScriptCommonData fields.
+[[nodiscard]] auto encode_common_entry(std::optional<CommonValue> const&) -> result<std::vector<char>>;
+[[nodiscard]] auto decode_common_entry(Bytes) -> result<std::optional<CommonValue>>;
 [[nodiscard]] auto encode_untyped_entries(UntypedEntries const&) -> result<std::vector<char>>;
 [[nodiscard]] auto decode_untyped_entries(Bytes) -> result<UntypedEntries>;
 

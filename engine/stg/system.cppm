@@ -87,7 +87,9 @@ class ReplayInformation: public ReplayHeader {
 class ReplayInformation::StageData: public StageReplayData {
  public:
   StageData();
-  bool typed_common_data{};
+  // Keep snapshots in the VM value domain until the destination format is known.
+  bool import_areas(bool typed);
+  bool export_areas(StageReplayData& target, bool typed);
 
   std::string get_main_script_id() { return main_id; }
 
@@ -168,6 +170,7 @@ class ReplayInformation::StageData: public StageReplayData {
   void set_player_rebirth_frame(int input) { rebirth_frame = input; }
 
  private:
+  std::map<std::string, runtime::ScriptCommonData> areas_;
   std::shared_ptr<record::RecordBuffer> record_key_;
 };
 

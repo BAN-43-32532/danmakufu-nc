@@ -7,7 +7,21 @@ using record::RecordEntry;
 using runtime::ScriptCommonData;
 
 namespace {
-bool snapshot(ScriptCommonData& area, ReplayValues& values) {
+bool snapshot(ScriptCommonData& area, ReplayValues& values, bool typed) {
+  if (typed) {
+    unsigned budget = 1u << 20;
+    for (auto const& key: area.get_key_list()) {
+      auto node = area.typed_value(key, budget);
+      if (!node) return false;
+      auto& payload = values[key];
+      if (*node) {
+        auto encoded = record::encode_common(**node);
+        if (!encoded) return false;
+        payload.append_range(std::as_bytes(std::span(*encoded)));
+      }
+    }
+    return true;
+  }
   RecordBuffer record;
   if (!area.write_record(record)) return false;
   for (auto const& key: record.get_key_list()) {
@@ -22,8 +36,15 @@ bool snapshot(ScriptCommonData& area, ReplayValues& values) {
 
 bool restore(ReplayValues& values, ScriptCommonData& area, bool typed) {
   if (typed) {
-    for (auto const& [key, bytes]: values)
-      if (!area.read_typed_value(key, bytes)) return false;
+    for (auto const& [key, bytes]: values) {
+      std::optional<record::CommonValue> node;
+      if (!bytes.empty()) {
+        auto decoded = record::decode_common({reinterpret_cast<char const*>(bytes.data()), bytes.size()});
+        if (!decoded) return false;
+        node = std::move(*decoded);
+      }
+      if (!area.read_typed_value(key, node)) return false;
+    }
     return true;
   }
   RecordBuffer record;
@@ -63,12 +84,14 @@ bool ReplayInformation::is_user_data_exists(std::string const& key) { return use
 bool ReplayInformation::save_to_file(std::string const& script_path, int index) {
   ReplayData data;
   static_cast<ReplayHeader&>(data) = *this;
-  if (index <= 0 || !snapshot(*user_data_, data.user_data)) return false;
+  bool const typed = data.format != ReplayFormat::classic;
+  if (index <= 0 || !snapshot(*user_data_, data.user_data, typed)) return false;
   for (auto& [id, source]: map_stage_data_) {
     if (source == nullptr) return false;
     auto keys = source->get_replay_key_record();
     if (keys == nullptr || !input::KeyReplayManager::valid(*keys)) return false;
     auto& stage = data.stages[id] = *source;
+    if (!source->export_areas(stage, typed)) return false;
     stage.key_record.resize(static_cast<std::size_t>(keys->get_record_as_integer("count")));
     if (
       !stage.key_record.empty()
@@ -97,9 +120,9 @@ std::shared_ptr<ReplayInformation> adapt(ReplayData data) {
       || !record->set_record("data", source.key_record.data(), std::span(source.key_record).size_bytes())
     )
       return {};
-    stage->typed_common_data = typed;
     source.key_record                     = {};
     static_cast<StageReplayData&>(*stage) = std::move(source);
+    if (!stage->import_areas(typed)) return {};
     result->set_stage_data(id, stage);
   }
   return result;
@@ -118,14 +141,26 @@ std::shared_ptr<ReplayInformation> ReplayInformation::create_from_file(std::stri
 
 double ReplayInformation::StageData::get_frame_per_second_average() { return average_fps(); }
 
+bool ReplayInformation::StageData::import_areas(bool typed) {
+  for (auto& [name, values]: common_data)
+    if (!restore(values, areas_[name], typed)) return false;
+  common_data.clear();
+  return true;
+}
+
+bool ReplayInformation::StageData::export_areas(StageReplayData& target, bool typed) {
+  for (auto& [name, area]: areas_)
+    if (!snapshot(area, target.common_data[name], typed)) return false;
+  return true;
+}
+
 std::set<std::string> ReplayInformation::StageData::get_common_data_area_list() {
-  return common_data | std::views::keys | std::ranges::to<std::set<std::string>>();
+  return areas_ | std::views::keys | std::ranges::to<std::set<std::string>>();
 }
 
 std::shared_ptr<runtime::ScriptCommonData> ReplayInformation::StageData::get_common_data(std::string const& area) {
   std::shared_ptr<runtime::ScriptCommonData> result = std::make_unique<ScriptCommonData>();
-  auto                                       it     = common_data.find(area);
-  if (it != common_data.end() && !restore(it->second, *result, typed_common_data)) return nullptr;
+  if (auto it = areas_.find(area); it != areas_.end()) result->copy(it->second);
   return result;
 }
 
@@ -133,10 +168,9 @@ void ReplayInformation::StageData::set_common_data(
   std::string const&                                area,
   std::shared_ptr<runtime::ScriptCommonData> const& data
 ) {
-  typed_common_data = false;
-  auto& values = common_data[area];
-  values.clear();
-  if (data != nullptr && !snapshot(*data, values)) values.clear();
+  auto& snapshot_area = areas_[area];
+  if (data) snapshot_area.copy(*data);
+  else snapshot_area.clear();
 }
 
 void ReplayInformationManager::update_information_list(std::string const& script) {

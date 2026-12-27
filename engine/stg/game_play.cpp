@@ -692,6 +692,10 @@ void StgSystemController::start_stg_scene(std::shared_ptr<StgStageStartData> con
 }
 
 std::shared_ptr<ReplayInformation> StgSystemController::create_replay_information() {
-  return record_replay([] { return context().date ? (*context().date)() : ReplayDate{}; });
+  auto recording = record_replay([] { return context().date ? (*context().date)() : ReplayDate{}; });
+  auto const& profile = context().client.dialect;
+  if (recording && profile && profile->semantics.typed_int64)
+    recording->format = profile->active == script::Dialect::zlabel ? ReplayFormat::zlabel : ReplayFormat::ph3sx;
+  return recording;
 }
 }  // namespace engine::stg::game

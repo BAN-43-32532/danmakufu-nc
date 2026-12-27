@@ -180,13 +180,14 @@ struct Reader {
   auto values(ReplayValues& dest) const -> bool {
     if (sx) {
       for (auto const& [key, item] : fields) {
-        // ScriptCommonData stores a uint32 length inside each record field.
-        // Older dnc recordings wrote the value directly.
-        Cursor cursor{item.data};
-        View payload{};
-        if (!cursor.block(payload) || !cursor.rest.empty()) payload = item.data;
-        if (!payload.empty() && !record::decode_common(chars(payload))) return false;
-        dest.emplace(key, std::ranges::to<ReplayBytes>(payload));
+        auto entry = record::decode_common_entry(chars(item.data));
+        if (!entry) return false;
+        auto& payload = dest[key];
+        if (*entry) {
+          auto encoded = record::encode_common(**entry);
+          if (!encoded) return false;
+          payload.append_range(bytes(*encoded));
+        }
       }
       return true;
     }
@@ -268,9 +269,14 @@ struct Writer {
   auto values(ReplayValues const& source) -> bool {
     if (sx) {
       for (auto const& [key, data] : source) {
-        ReplayBytes field_data;
-        if ((!data.empty() && !record::decode_common(chars(data))) || !put(field_data, data)
-            || !add(key, Tag::blob, field_data)) return false;
+        std::optional<record::CommonValue> node;
+        if (!data.empty()) {
+          auto decoded = record::decode_common(chars(data));
+          if (!decoded) return false;
+          node = std::move(*decoded);
+        }
+        auto field_data = record::encode_common_entry(node);
+        if (!field_data || !add(key, Tag::blob, bytes(*field_data))) return false;
       }
       return true;
     }
