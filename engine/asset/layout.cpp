@@ -31,18 +31,21 @@ auto skip(View& s) -> bool {
   return true;
 }
 
-auto decode(View raw, bool remove_slashes) -> std::wstring {
+auto decode(View raw, bool remove_slashes, bool extended = false) -> std::wstring {
   std::wstring out;
   for (; !raw.empty();) {
     auto c = raw.front();
-    if (c == L'&') {
+    if (extended && c == L'\\' && raw.size() > 1 && View{L"[]\\"}.contains(raw[1])) {
+      raw.remove_prefix(1);
+      c = raw.front();
+    } else if (c == L'&') {
       if (raw.starts_with(L"&nbsp;")) c = L' ';
       else if (raw.starts_with(L"&quot;")) c = L'"';
       else if (raw.starts_with(L"&osb;")) c = L'[';
       else if (raw.starts_with(L"&csb;")) c = L']';
       if (c != L'&') raw.remove_prefix(c == L' ' || c == L'"' ? 5 : 4);
     }
-    if (c != L'\r' && c != L'\n' && c != L'\t' && (!remove_slashes || c != L'\\')) out.push_back(c);
+    if (c != L'\r' && c != L'\n' && c != L'\t' && (extended || !remove_slashes || c != L'\\')) out.push_back(c);
     raw.remove_prefix(1);
   }
   return out;
@@ -62,44 +65,111 @@ auto integer(View s) -> std::optional<int> {
   return value;
 }
 
-struct Tag {
-  std::wstring       id, base, ruby, literal{L"["};
-  std::optional<int> size;
-  bool               clear{}, invalid{};
+auto color_value(View value) -> std::optional<std::uint32_t> {
+  std::uint32_t rgb{};
+  if (value.starts_with(L"0x") || value.starts_with(L"0X")) {
+    value.remove_prefix(2);
+    if (value.empty() || value.size() > 8) return {};
+    for (auto c: value) {
+      auto digit = View{L"0123456789abcdefABCDEF"}.find(c);
+      if (digit == View::npos) return {};
+      rgb = rgb * 16 + static_cast<std::uint32_t>(digit >= 16 ? digit - 6 : digit);
+    }
+  } else if (value.starts_with(L'(') && value.ends_with(L')')) {
+    value.remove_prefix(1);
+    value.remove_suffix(1);
+    for (int i{}; i < 3; ++i) {
+      auto end = value.find(L',');
+      if ((end == View::npos) != (i == 2)) return {};
+      auto channel = integer(value.substr(0, end));
+      if (!channel) return {};
+      rgb = rgb * 256 + static_cast<std::uint32_t>(std::ranges::clamp(*channel, 0, 255));
+      if (end != View::npos) value.remove_prefix(end + 1);
+    }
+  } else {
+    auto number = integer(value);
+    if (!number) return {};
+    rgb = static_cast<std::uint32_t>(*number);
+  }
+  return rgb & 0xffffffu;
+}
 
-  auto read(View& s) -> bool {
+struct Tag {
+  std::wstring id, base, ruby, literal{L"["};
+  FontStyle font;
+  int offset_x{}, offset_y{}, pitch{}, size_offset{};
+  bool clear{}, invalid{};
+
+  auto parse(std::vector<std::wstring> const& words, bool extended) -> void {
+    if (words.empty()) return;
+    id = words.front();
+    if (extended && id == L"f") id = L"font";
+    if (id != L"font" && id != L"ruby") return;
+    if (id == L"ruby") font.weight = 700;
+    for (std::size_t i = 1; i < words.size(); ++i) {
+      View key = words[i];
+      if (key == L"clear" || (extended && (key == L"r" || key == L"rs" || key == L"reset"
+                                          || key == L"c" || key == L"clr"))) {
+        clear = true;
+        continue;
+      }
+      bool const color = extended && key.size() == 2 && View{L"bto"}.contains(key[0])
+                         && View{L"rgbc"}.contains(key[1]);
+      if (key != L"rb" && key != L"rt" && key != L"size" && !color
+          && !(extended && (key == L"sz" || key == L"wg" || key == L"it" || key == L"ox"
+                            || key == L"oy" || key == L"op"))) continue;
+      if (i + 2 >= words.size() || words[i + 1] != L"=") {
+        invalid = true;
+        return;
+      }
+      i += 2;
+      View value = words[i];
+      if (key == L"rb" || key == L"rt") {
+        if (value.size() < 2 || value.front() != L'"' || value.back() != L'"') invalid = true;
+        else (key == L"rb" ? base : ruby) = value.substr(1, value.size() - 2);
+      } else if (color) {
+        auto& dst = key[0] == L'b' ? font.bottom : key[0] == L't' ? font.top : font.edge;
+        if (key[1] == L'c') {
+          if (auto rgb = color_value(value)) dst = (dst & 0xff000000u) | *rgb;
+          else invalid = true;
+        } else if (auto n = integer(value)) {
+          auto shift = key[1] == L'r' ? 16 : key[1] == L'g' ? 8 : 0;
+          auto channel = static_cast<std::uint32_t>(std::ranges::clamp(*n, 0, 255));
+          dst = (dst & ~(255u << shift)) | (channel << shift);
+        } else invalid = true;
+      } else if (key == L"it") font.italic = value == L"1" || value == L"true";
+      else if (auto n = integer(value)) {
+        if (key == L"wg") font.weight = *n;
+        else if (key == L"ox") offset_x = *n;
+        else if (key == L"oy") offset_y = *n;
+        else if (key == L"op") pitch = *n;
+        else if (id == L"ruby") size_offset = extended ? *n : 0;
+        else font.height = *n;
+      } else invalid = true;
+    }
+  }
+
+  auto read(View& s, bool extended) -> bool {
     std::vector<std::wstring> words;
     while (!s.empty()) {
-      if (!skip(s) || s.empty()) break;
+      if (extended) {
+        while (!s.empty() && space(s.front())) s.remove_prefix(1);
+      } else if (!skip(s)) return false;
+      if (s.empty()) break;
       if (s.front() == L']') {
         s.remove_prefix(1);
         literal += L']';
-        if (words.empty()) return true;
-        id = words.front();
-        for (std::size_t i = 1; i < words.size(); ++i) {
-          auto const& key = words[i];
-          if (key == L"clear") {
-            clear = true;
-            continue;
-          }
-          if (key != L"size" && key != L"rb" && key != L"rt") continue;
-          if (i + 2 >= words.size() || words[i + 1] != L"=") {
-            invalid = true;
-            break;
-          }
-          auto const& value = words[i + 2];
-          i                += 2;
-          if (key == L"size") {
-            size = integer(value);
-            if (!size) invalid = true;
-          } else if (value.size() >= 2 && value.front() == L'"' && value.back() == L'"')
-            (key == L"rb" ? base : ruby) = value.substr(1, value.size() - 2);
-          else invalid = true;
-        }
+        parse(words, extended);
         return true;
       }
       auto& word = words.emplace_back();
-      if (s.front() == L'"') {
+      if (extended && s.front() == L'(') {
+        auto end = s.find_first_of(L")]");
+        if (end == View::npos || s[end] != L')') return false;
+        for (auto c: s.substr(0, end + 1))
+          if (!space(c)) word.push_back(c);
+        s.remove_prefix(end + 1);
+      } else if (s.front() == L'"') {
         word += L'"';
         s.remove_prefix(1);
         bool closed{};
@@ -119,7 +189,7 @@ struct Tag {
         }
         if (!closed) return false;
       } else {
-        auto n = s.find_first_of(L" \t=\"[]/");
+        auto n = s.find_first_of(extended ? L" \t=\"[]," : L" \t=\"[]/");
         if (!n) n = 1;
         word = s.substr(0, n);
         s.remove_prefix(word.size());
@@ -136,24 +206,28 @@ auto layout_text(View source, LayoutOptions const& options, Measure measure, std
   TextInfo info;
   Line     line;
   line.width  = options.left;
-  int  size   = options.font.height;
+  Mark current{.font = options.font, .ruby = {}};
   auto border = options.font.inset();
   auto finish = [&](bool advance) {
     info.width  = std::max(info.width, line.width);
     info.height = clamp_pixel(std::int64_t{info.height} + line.height + (advance ? options.leading : 0));
     info.lines.emplace_back(std::move(line));
     line = Line{};
+    if (advance && (current.font != options.font || current.offset_x || current.offset_y)) {
+      current.index = 0;
+      line.marks.push_back(current);
+    }
   };
   auto append = [&](View input) {
     while (!input.empty() && input.front() != 0) {
       auto before = input;
       auto code   = take_point(input);
-      auto extent = measure(before.substr(0, before.size() - input.size()), size);
+      auto extent = measure(before.substr(0, before.size() - input.size()), current.font);
       int  extra{};
-      if (!input.empty() && View(L"」、。").contains(input.front())) extra = measure(input.substr(0, 1), size).width;
+      if (!input.empty() && View(L"」、。").contains(input.front())) extra = measure(input.substr(0, 1), current.font).width;
       auto width = std::int64_t{extent.width} + border + options.spacing;
-      if (!line.codes.empty() && line.width + width + extra >= options.width) finish(true);
-      if (std::int64_t{info.height} + extent.height > options.height) return false;
+      if (options.width > 0 && !line.codes.empty() && line.width + width + extra >= options.width) finish(true);
+      if (options.height > 0 && std::int64_t{info.height} + extent.height > options.height) return false;
       line.width  = clamp_pixel(line.width + width);
       line.height = std::max(line.height, extent.height);
       line.codes.push_back(code);
@@ -162,21 +236,20 @@ auto layout_text(View source, LayoutOptions const& options, Measure measure, std
   };
   source = source.substr(0, source.find(L'\0'));
   if (!options.markup) {
-    // Plain mode counts wrapped lines in the total but only retains the last line for drawing.
     auto text = decode(source, false);
-    if (!text.empty() && append(text)) info.lines.emplace_back(std::move(line));
+    if (!text.empty() && append(text)) finish(false);
   } else {
     bool visible = true;
     while (visible && !source.empty()) {
-      if (!skip(source)) {
+      if (!options.extended && !skip(source)) {
         info.diagnostic = L"Unclosed text comment";
         break;
       }
       if (source.empty()) break;
       if (source.front() != L'[') {
-        std::size_t n = 1;
+        std::size_t n{};
         for (; n < source.size(); ++n) {
-          if (source[n] == L'/') break;
+          if (!options.extended && n && source[n] == L'/') break;
           if (source[n] != L'[' && source[n] != L']') continue;
           auto start = n;
           while (start && source[start - 1] == L'\\') --start;
@@ -188,12 +261,13 @@ auto layout_text(View source, LayoutOptions const& options, Measure measure, std
         }
         auto raw = source.substr(0, n);
         source.remove_prefix(raw.size());
-        visible = append(decode(raw, true));
+        visible = append(decode(raw, true, options.extended));
         continue;
       }
       source.remove_prefix(1);
-      Tag tag;
-      if (!tag.read(source)) {
+      Tag tag{};
+      tag.font = options.extended ? current.font : options.font;
+      if (!tag.read(source, options.extended)) {
         info.diagnostic = L"Next(Text): End-of-file already reached.";
         break;
       }
@@ -208,8 +282,9 @@ auto layout_text(View source, LayoutOptions const& options, Measure measure, std
           info.diagnostic = L"DxTextToken::GetInterger: Incorrect token type";
           continue;
         }
-        size = tag.clear ? options.font.height : tag.size.value_or(options.font.height);
-        line.marks.push_back({line.codes.size(), size, {}, 0});
+        current = {.index = line.codes.size(), .font = tag.clear ? options.font : std::move(tag.font),
+                   .offset_x = tag.clear ? 0 : tag.offset_x, .offset_y = tag.clear ? 0 : tag.offset_y, .ruby = {}};
+        line.marks.push_back(current);
       } else if (tag.id == L"ruby") {
         if (tag.invalid) {
           info.diagnostic = L"DxTextToken::GetString: Incorrect token type";
@@ -220,11 +295,23 @@ auto layout_text(View source, LayoutOptions const& options, Measure measure, std
         visible    = append(tag.base);
         auto units = ruby_units(tag.ruby);
         if (visible && units > 0 && !tag.ruby.empty()) {
-          auto  half  = options.font.height / 2;
-          auto  pitch = std::max(0, clamp_pixel(std::int64_t{measure(tag.base, size).width} / units - half));
-          auto& first = start < info.lines.size() ? info.lines[start] : line;
-          if (index == first.codes.size()) line.marks.push_back({0, half, std::move(tag.ruby), pitch});
-          else first.marks.push_back({index, half, std::move(tag.ruby), pitch});
+          auto const half = std::ranges::max(1, clamp_pixel(std::int64_t{options.font.height / 2} + tag.size_offset));
+          auto const width = measure(tag.base, current.font).width;
+          auto pitch = std::ranges::max(0, clamp_pixel(std::int64_t{width} / units - half));
+          if (options.extended) {
+            auto const span = std::ranges::max(std::int64_t{}, std::int64_t{width} - half / 2);
+            auto const gap = span / units - half / 2;
+            pitch = clamp_pixel(std::ranges::clamp(gap, std::int64_t{}, std::int64_t{half} * 6 / 5) + tag.pitch);
+          }
+          auto line_at = [&](std::size_t i) -> Line& { return i < info.lines.size() ? info.lines[i] : line; };
+          if (start < info.lines.size() && index == line_at(start).codes.size()) {
+            ++start;
+            index = 0;
+          }
+          tag.font.height = half;
+          line_at(start).marks.push_back({.index = index, .font = std::move(tag.font),
+                                          .offset_x = options.extended ? tag.offset_x : pitch / 2,
+                                          .offset_y = tag.offset_y, .ruby = std::move(tag.ruby), .pitch = pitch});
         }
       } else visible = append(decode(tag.literal, false));
     }
@@ -242,35 +329,36 @@ auto
 place_text(TextInfo const& info, LayoutOptions const& options, std::function_ref<std::optional<int>(Placement)> draw)
   -> void {
   std::int64_t y = options.top;
-  if (options.vertical == Align::center) y += std::int64_t{options.height / 2} - info.height / 2;
-  if (options.vertical == Align::bottom) y += std::int64_t{options.height} - info.height;
-  int height{}, size = options.font.height;
+  if (options.height > 0 && options.vertical == Align::center) y += std::int64_t{options.height / 2} - info.height / 2;
+  if (options.height > 0 && options.vertical == Align::bottom) y += std::int64_t{options.height} - info.height;
+  int height{};
   for (int i = std::max(1, info.first) - 1; i < info.last && std::cmp_less(i, info.lines.size()); ++i) {
     auto const&  line = info.lines[i];
     std::int64_t x    = i ? 0 : options.left;
     if (options.horizontal == Align::left && i && info.indent) x = options.font.height;
-    if (options.horizontal == Align::center) x += std::int64_t{options.width / 2} - line.width / 2;
-    if (options.horizontal == Align::right) x += std::int64_t{options.width} - line.width;
+    if (options.width > 0 && options.horizontal == Align::center) x += std::int64_t{options.width / 2} - line.width / 2;
+    if (options.width > 0 && options.horizontal == Align::right) x += std::int64_t{options.width} - line.width;
     auto delta = std::int64_t{line.height} + options.leading;
-    if (height + delta > options.height) break;
+    if (options.height > 0 && height + delta > options.height) break;
     height = clamp_pixel(height + delta);
     std::size_t mark{};
+    auto const* font = &options.font;
+    int offset_x{}, offset_y{};
     for (std::size_t j = 0; j < line.codes.size(); ++j) {
       while (mark < line.marks.size() && line.marks[mark].index == j) {
         auto const& tag = line.marks[mark++];
-        if (tag.ruby.empty()) size = tag.size;
-        else if (!draw(
-                   {clamp_pixel(x + tag.pitch / 2),
-                    clamp_pixel(y - tag.size),
-                    tag.size,
-                    0,
-                    tag.ruby,
-                    tag.pitch,
-                    clamp_pixel(std::int64_t{options.leading} + options.font.height - tag.size)}
-                 ))
-          return;
+        if (tag.ruby.empty()) {
+          font = &tag.font;
+          offset_x = tag.offset_x;
+          offset_y = tag.offset_y;
+        } else if (!draw({.x = clamp_pixel(x + tag.offset_x), .y = clamp_pixel(y - tag.font.height + tag.offset_y),
+                          .size = tag.font.height, .ruby = tag.ruby, .pitch = tag.pitch,
+                          .leading = clamp_pixel(std::int64_t{options.leading} + options.font.height - tag.font.height),
+                          .weight = tag.font.weight})) return;
       }
-      auto advance = draw({clamp_pixel(x), clamp_pixel(y), size, line.codes[j]});
+      auto advance = draw({.x = clamp_pixel(x + offset_x), .y = clamp_pixel(y + offset_y), .size = font->height,
+                           .code = line.codes[j], .weight = font->weight, .italic = font->italic,
+                           .top = font->top, .bottom = font->bottom, .edge = font->edge});
       if (!advance) return;
       x = clamp_pixel(x + *advance);
     }
@@ -309,7 +397,8 @@ auto rasterize(GlyphAtlas& atlas, GlyphCacheKey const& key, RasterMetrics metric
   if (!family || !std::isfinite(metrics.scale) || metrics.scale <= 0) return {};
   TextStyle style;
   style.family        = std::move(*family);
-  style.bold          = f.weight >= 700;
+  style.weight        = f.weight;
+  style.underline     = f.underline != 0;
   style.italic        = f.italic != 0;
   style.font_size_px  = static_cast<float>(std::max(1, metrics.pixels));
   style.raster_scale  = metrics.scale;

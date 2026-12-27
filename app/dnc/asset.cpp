@@ -26,7 +26,8 @@ Application::layout(std::string const& text, engine::text::LayoutOptions const& 
     opt.width       = spec.width;
     opt.spacing     = glyph.pitch;
     opt.leading     = glyph.leading;
-    opt.font.weight = engine::platform::desktop::bold;
+    opt.extended    = spec.extended;
+    opt.font.weight = glyph.weight;
     opt.font.italic = opt.font.underline = 0;
     opt.font.height                      = glyph.size;
     opt.font.thickness                  /= 2;
@@ -171,7 +172,7 @@ void Application::connect_assets() {
   api.sound.emplace([this](auto const& name, bool create) -> rt::Player {
     if (name.empty()) return {};
     auto path   = PathProperty::get_unique(name);
-    auto result = sounds->acquire(path, create, [&] { return files.open(path); });
+    auto result = sounds->acquire(path, create, [&] { return files.open(path); }, dialect.semantics.typed_int64);
     if (result) return *result;
     if (result.error() == engine::error::read_failed) warn(game::ErrorUtility::get_file_not_found_error_message(path));
     else journal.write("Audio decode failed: " + PathProperty::reduce_module_directory(path), Level::error);
@@ -223,7 +224,10 @@ void Application::connect_assets() {
   // UTF-8 batch 2: the script host still expects UTF-16 diagnostics.
   api.last_error.emplace([this] { return programs.last_error(); });
   api.font.emplace([this](auto const& path) { return install(path); });
-  api.layout.emplace([this](auto const& text, auto const& spec) { return layout(text, spec); });
+  api.layout.emplace([this](auto const& text, auto spec) {
+    spec.extended = dialect.semantics.typed_int64;
+    return layout(text, spec);
+  });
   api.save.emplace([this](auto* img, auto const& path, auto const& area) {
     auto asset = img && img->data ? img->data->asset() : nullptr;
     if (asset && graphics.active()) {

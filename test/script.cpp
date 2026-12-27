@@ -436,7 +436,10 @@ void standard_library() {
            {                        "ObjPrim_SetVertexIndex",  2, false},
            {       "ObjSpriteList2D_SetAutoClearVertexCount",  2, false},
            {                   "ObjText_SetFontCharacterSet",  2, false},
+           {                         "ObjText_SetFontWeight",  2, false},
+           {                      "ObjText_SetFontUnderLine",  2, false},
            {                              "ObjSound_GetInfo",  2, false},
+           {                                 "ObjSound_Seek",  2, false},
            {                      "ObjSound_SeekSampleCount",  2, false},
            {                         "ObjSound_SetFrequency",  2, false},
            {                      "ObjSound_SetResumeEnable",  2, false},
@@ -1041,7 +1044,7 @@ void reflected_bindings() {
   }
   check(common.size() == 48 && math == 11);
   auto dx = engine::dx::dx_functions();
-  check(dx.size() == 302);
+  check(dx.size() == 305);
   check(std::ranges::count(dx, std::to_underlying(Dialect::core), &NativeFunction::dialects) == 222);
   unsigned numeric = 0, direct = 0;
   for (auto const& fn: dx) {

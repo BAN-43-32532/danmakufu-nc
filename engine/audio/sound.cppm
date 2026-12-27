@@ -45,7 +45,8 @@ class SoundPlayerState {
   std::weak_ptr<SoundBus> bus_;
   VoiceHandle             handle_{};
   std::string             path_;
-  std::uint64_t           bytes_{};
+  std::shared_ptr<ByteSource const> source_;
+  std::string                      reservation_key_;
   std::atomic_bool        deleted_{}, reported_{};
 
  public:
@@ -67,7 +68,9 @@ class SoundPlayerState {
 
     void set_start_time(double time) { time_start_ = time; }
 
-    double get_start_time() const { return time_start_; }
+    auto get_start_time() const -> std::optional<double> { return time_start_; }
+
+    auto clear_start_time() -> void { time_start_.reset(); }
 
     bool is_restart() const { return b_restart_; }
 
@@ -77,12 +80,20 @@ class SoundPlayerState {
     bool   b_loop_{};
     double time_loop_start_{};
     double time_loop_end_{};
-    double time_start_{};
+    std::optional<double> time_start_;
     bool   b_restart_{};
   };
 
-  SoundPlayerState(std::shared_ptr<SoundBus> const& owner, VoiceHandle handle, std::string path, std::uint64_t bytes):
-    bus_(owner), handle_(handle), path_(std::move(path)), bytes_(bytes) {}
+  SoundPlayerState(
+    std::shared_ptr<SoundBus> const& owner, VoiceHandle handle, std::string path,
+    std::shared_ptr<ByteSource const> source, bool isolated
+  ): bus_(owner), handle_(handle), path_(std::move(path)), source_(std::move(source)) {
+    if (isolated) reservation_key_ = path_ + '\0' + std::format("{}:{}", handle.index, handle.generation);
+  }
+
+  [[nodiscard]] auto reservation_key() const noexcept -> std::string const& {
+    return reservation_key_.empty() ? path_ : reservation_key_;
+  }
 
   SoundPlayerState(SoundPlayerState const&)                    = delete;
   SoundPlayerState(SoundPlayerState&&)                         = delete;
@@ -129,7 +140,8 @@ class SoundCatalog {
   explicit SoundCatalog(audio::AudioSystem& device, SoundEvents events = {}):
     bus_(std::make_unique<SoundBus>(device, std::move(events))) {}
 
-  [[nodiscard]] auto acquire(std::string_view path, bool unique, std::function_ref<result<ByteSource>()> open)
+  [[nodiscard]] auto acquire(std::string_view path, bool unique, std::function_ref<result<ByteSource>()> open,
+                             bool isolated = false)
     -> result<Player>;
   [[nodiscard]] auto update(bool advance, double dt_sec = 1.0 / 60.0) -> status;
   [[nodiscard]] auto clear() -> bool;

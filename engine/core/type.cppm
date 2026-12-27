@@ -135,6 +135,7 @@ class ByteSource {
 
   auto operator=(ByteSource&& other) noexcept -> ByteSource& {
     if (this != &other) {
+      backing_ = std::move(other.backing_);
       view_   = std::exchange(other.view_, {});
       bytes_  = std::move(other.bytes_);
       file_   = std::move(other.file_);
@@ -160,6 +161,16 @@ class ByteSource {
     result.length_ = bytes.size();
     result.bytes_  = std::move(bytes);
     result.valid_  = true;
+    return result;
+  }
+
+  // Share immutable memory or a positional file slice, never a decoder's cursor.
+  [[nodiscard]] static auto shared(std::shared_ptr<ByteSource const> backing) noexcept -> ByteSource {
+    if (!backing || !*backing) return {};
+    ByteSource result;
+    result.length_  = backing->size();
+    result.valid_   = true;
+    result.backing_ = std::move(backing);
     return result;
   }
 
@@ -199,27 +210,35 @@ class ByteSource {
   [[nodiscard]] auto tell() const noexcept -> std::uint64_t { return cursor_; }
 
   [[nodiscard]] auto read(std::span<std::byte> out) noexcept -> std::size_t {
-    if (!valid_) return 0;
-    auto const  count = std::min(out.size(), length_ - cursor_);
-    std::size_t done{};
-    while (done < count) {
-      auto const chunk = std::min(count - done, limit_);
-      if (!chunk) break;
-      auto const part = out.subspan(done, chunk);
-      auto       n    = chunk;
-      if (file_) n = file_.read(start_ + cursor_, part).value_or(0);
-      else {
-        auto const bytes = view_.empty() ? std::span<std::byte const>{bytes_.data(), bytes_.size()} : view_;
-        std::ranges::copy(bytes.subspan(cursor_, chunk), part.begin());
-      }
-      if (!n) break;
-      done    += n;
-      cursor_ += n;
-    }
+    auto const done = read_at(cursor_, out);
+    cursor_ += done;
     return done;
   }
 
  private:
+  auto read_at(std::uint64_t offset, std::span<std::byte> out) const noexcept -> std::size_t {
+    if (!valid_) return 0;
+    auto const count = std::ranges::min(std::uint64_t{out.size()}, length_ - offset);
+    std::size_t done{};
+    while (done < count) {
+      auto const chunk = std::ranges::min(count - done, limit_);
+      if (!chunk) break;
+      auto const part = out.subspan(done, chunk);
+      auto       n    = chunk;
+      if (backing_) n = backing_->read_at(offset, part);
+      else if (file_) n = file_.read(start_ + offset, part).value_or(0);
+      else {
+        auto const bytes = view_.empty() ? std::span<std::byte const>{bytes_.data(), bytes_.size()} : view_;
+        std::ranges::copy(bytes.subspan(offset, chunk), part.begin());
+      }
+      if (!n) break;
+      done    += n;
+      offset  += n;
+    }
+    return done;
+  }
+
+  std::shared_ptr<ByteSource const> backing_;
   std::span<std::byte const> view_;
   std::vector<std::byte>     bytes_;
   io::File                   file_;

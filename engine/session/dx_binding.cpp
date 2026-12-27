@@ -1742,6 +1742,11 @@ ScriptValue DxScript::Func_ObjSound_Load(VirtualMachine& vm, int id, std::string
   auto* obj = dx_cast<DxSoundObject>(ports_, get_object_pointer(id));
   if (obj == nullptr) return ScriptValue();
 
+  if (profile_.semantics.typed_int64 && obj->get_player()) {
+    object_table().delete_reserved_sound(obj->get_player());
+    obj->stop_binding();
+    obj->play_style_ref().clear_start_time();
+  }
   bool b_load = obj->load(std::move(path));
 
   return ScriptValue(vm.get_engine()->get_boolean_type(), b_load);
@@ -1754,7 +1759,7 @@ void DxScript::Func_ObjSound_Play(int id) {
   if (player == nullptr) return;
 
   object_table().reserve_sound(player, obj->play_style_ref());
-  if (profile_.semantics.typed_int64) obj->play_style_ref().set_start_time(0);
+  if (profile_.semantics.typed_int64) obj->play_style_ref().clear_start_time();
 }
 
 void DxScript::Func_ObjSound_Stop(int id) {
@@ -2395,6 +2400,17 @@ auto DxScript::ObjText_SetFontCharacterSet(int id, int charset) -> void {
   }
 }
 
+auto DxScript::ObjText_SetFontWeight(int id, int weight) -> void {
+  if (auto* obj = dx_cast<Text>(ports_, get_object_pointer(id))) {
+    obj->text_.options.font.weight = std::ranges::clamp(weight, 1, 999);
+    obj->b_change_ = true;
+  }
+}
+
+auto DxScript::ObjText_SetFontUnderLine(int id, bool enable) -> void {
+  if (auto* obj = dx_cast<Text>(ports_, get_object_pointer(id))) obj->set_font_under_line(enable);
+}
+
 auto DxScript::ObjSound_GetInfo(int id, int info) -> ScriptValue {
   auto* obj = dx_cast<Sound>(ports_, get_object_pointer(id));
   if (!obj || !obj->player_) return info >= 0 && info <= 9 ? ScriptValue::integer(0) : ScriptValue{};
@@ -2419,14 +2435,19 @@ auto DxScript::ObjSound_GetInfo(int id, int info) -> ScriptValue {
   }
 }
 
+auto DxScript::ObjSound_Seek(int id, double seconds) -> void {
+  auto* obj = dx_cast<Sound>(ports_, get_object_pointer(id));
+  if (!obj || !obj->player_ || !std::isfinite(seconds)) return;
+  auto voice = obj->player_->snapshot();
+  if (!voice) return;
+  seconds = std::ranges::clamp(seconds, 0.0, voice->stream.duration());
+  if (obj->player_->seek_position(seconds) && !voice->playing) obj->style_.set_start_time(seconds);
+}
+
 auto DxScript::ObjSound_SeekSampleCount(int id, std::int64_t sample) -> void {
   auto* obj = dx_cast<Sound>(ports_, get_object_pointer(id));
   if (!obj || !obj->player_) return;
-  auto voice = obj->player_->snapshot();
-  if (!voice || !voice->stream.sample_rate) return;
-  auto frame = std::min(static_cast<std::uint64_t>(std::max<std::int64_t>(sample, 0)), voice->stream.frames);
-  double seconds = static_cast<double>(frame) / voice->stream.sample_rate;
-  if (obj->player_->seek_position(seconds) && !voice->playing) obj->style_.set_start_time(seconds);
+  if (auto rate = obj->player_->sample_rate()) ObjSound_Seek(id, static_cast<double>(sample) / rate);
 }
 
 auto DxScript::ObjSound_SetFrequency(int id, double frequency) -> void {

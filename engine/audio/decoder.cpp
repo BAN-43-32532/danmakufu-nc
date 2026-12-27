@@ -282,6 +282,7 @@ struct Decoder::Impl {
         payload = start;
         bytes   = size;
       }
+      if (bytes && wav.format) break;
       if (!input.seek(start + skip)) return std::unexpected(error::seek_failed);
     }
     if (!bytes || !wav.format) return std::unexpected(error::invalid_stream);
@@ -300,9 +301,10 @@ struct Decoder::Impl {
       || !wav.rate
       || wav.rate > max_decoder_sample_rate
       || wav.alignment != wav.channels * (wav.bits / 8)
-      || bytes % wav.alignment
+      || bytes < wav.alignment
     )
       return std::unexpected(error::invalid_stream);
+    input.length = (bytes / wav.alignment) * wav.alignment;
     info = {.codec = codec::wav, .sample_rate = wav.rate, .channels = wav.channels,
             .frames = bytes / wav.alignment, .bits_per_sample = wav.bits, .block_align = wav.alignment};
     return {};

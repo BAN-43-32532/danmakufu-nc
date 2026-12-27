@@ -707,8 +707,13 @@ class DxScript: public runtime::ScriptClientBase {
 
   [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjText_SetFontCharacterSet(int id, int charset) -> void;
 
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjText_SetFontWeight(int id, int weight) -> void;
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjText_SetFontUnderLine(int id, bool enable) -> void;
+
   [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjSound_GetInfo(int id, int info) -> ScriptValue;
 
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjSound_Seek(int id, double seconds) -> void;
   [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjSound_SeekSampleCount(int id, std::int64_t sample) -> void;
 
   [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjSound_SetFrequency(int id, double frequency) -> void;

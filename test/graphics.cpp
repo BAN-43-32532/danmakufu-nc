@@ -621,7 +621,7 @@ void named_weight(std::filesystem::path const& directory) {
   }
   auto ink = [&](std::string const& name) {
     check(atlas.has_family(name));
-    auto run = atlas.layout("H", {.family = name, .font_size_px = 56, .bold = false});
+    auto run = atlas.layout("H", {.family = name, .font_size_px = 56, .weight = 400});
     check(run && run->instances.size() == 1);
     auto const& q = run->instances.front();
     auto px = [&](float uv) { return static_cast<unsigned>(std::lround(uv * static_cast<float>(atlas.side()))); };
@@ -638,6 +638,54 @@ void named_weight(std::filesystem::path const& directory) {
   auto const bold = ink("Segoe UI Bold");
   check(regular > 0 && bold * 10 > regular * 11 && atlas.rasterizations() == before + 1);
   check(ink("Segoe UI Bold") == bold && ink("Segoe UI") == regular && atlas.rasterizations() == before + 1);
+}
+
+auto japanese_weight_and_outline() -> void {
+  text::GlyphAtlas atlas;
+  auto const* directory = std::getenv("DNC_TEST_FONT_DIR");
+  if (directory) {
+    for (auto file: {"GenShinGothic-P-Medium.ttf", "GenShinGothic-P-Bold.ttf"}) {
+      auto font = test_files::read(std::filesystem::path{directory} / file);
+      check(!font.empty() && atlas.install_font(std::as_bytes(std::span{font})));
+    }
+    check(atlas.has_family("Gen Shin Gothic P Medium") && atlas.has_family("Gen Shin Gothic P Bold"));
+  }
+  text::TextStyle style{.family = directory ? "Gen Shin Gothic P" : "Segoe UI", .font_size_px = 36,
+                        .weight = 500, .outline_width_px = 2};
+  check(atlas.has_family(style.family));
+  auto ink = [&] {
+    auto run = atlas.layout(directory ? "堂" : "H", style);
+    check(run && run->instances.size() == 2);
+    auto const& stroke = run->instances.front();
+    auto const& body = run->instances.back();
+    auto at = [&](auto const& q, unsigned x, unsigned y) {
+      auto px = [&](float v) { return static_cast<unsigned>(std::lround(v * static_cast<float>(atlas.side()))); };
+      return atlas.pixels()[(px(q.v0) + y) * atlas.side() + px(q.u0) + x];
+    };
+    unsigned sum{};
+    for (unsigned y{}; y < static_cast<unsigned>(body.h); ++y)
+      for (unsigned x{}; x < static_cast<unsigned>(body.w); ++x) {
+        if (auto a = at(body, x, y)) {
+          check(at(stroke, x + 2, y + 2) == 255 && (stroke.color >> 24) == 255);
+          sum += a;
+        }
+      }
+    return sum;
+  };
+  auto medium = ink();
+  style.weight = 700;
+  auto bold = ink();
+  check(medium && bold > medium);
+  if (directory) {
+    style.weight = 400;
+    style.family = "Gen Shin Gothic P Medium";
+    check(ink() == medium);
+    style.family = "Gen Shin Gothic P Bold";
+    check(ink() == bold);
+  }
+  style.underline = true;
+  auto rule = atlas.layout(" ", style);
+  check(rule && rule->instances.size() == 1 && rule->instances[0].w > 0 && rule->instances[0].h >= 1);
 }
 
 void shadow_border() {
@@ -657,12 +705,16 @@ void shadow_border() {
     // Check the entire mask, including the clipped top-left and the transparent corners.
     for (int y{}; y < extent(stroke.h); ++y)
       for (int x{}; x < extent(stroke.w); ++x) {
-        std::uint8_t expected{};
+        int expected{};
         for (int dy = -scale; dy <= 2 * scale; ++dy)
-          for (int dx = -scale; dx <= 2 * scale; ++dx)
-            if (std::abs(dx) + std::abs(dy) <= 2 * scale)
-              expected = std::max(expected, alpha(body, x - scale - dx, y - scale - dy));
-        check(alpha(stroke, x, y) == expected);
+          for (int dx = -scale; dx <= 2 * scale; ++dx) {
+            auto const distance = std::abs(dx) + std::abs(dy);
+            auto const a = alpha(body, x - scale - dx, y - scale - dy);
+            if (!a || distance > 2 * scale) continue;
+            if (distance < 2 * scale) expected = 255;
+            else expected += (2 * a / distance) / (dx <= 0 || dy <= 0 ? 2 : 1);
+          }
+        check(alpha(stroke, x, y) == std::ranges::min(255, expected));
       }
   };
   for (int scale: {1, 2}) {
@@ -691,6 +743,7 @@ auto lettering(auto& r, PixelComparison& comparison_log) -> void {
   auto const*      directory = std::getenv("WINDIR");
   check(directory != nullptr);
   named_weight(directory);
+  japanese_weight_and_outline();
   shadow_border();
   auto const font = test_files::read(std::filesystem::path(directory) / "Fonts/segoeui.ttf");
   check(!font.empty() && atlas.install_font(std::as_bytes(std::span(font))) && atlas.has_family("Segoe UI"));
@@ -774,7 +827,7 @@ auto lettering(auto& r, PixelComparison& comparison_log) -> void {
   wrapped.align        = text::alignment::trailing;
   wrapped.max_width    = 120;
   wrapped.raster_scale = 1.5f;
-  wrapped.bold         = true;
+  wrapped.weight       = 700;
   wrapped.italic       = true;
   auto lines           = atlas.layout("A\nB", wrapped);
   check(

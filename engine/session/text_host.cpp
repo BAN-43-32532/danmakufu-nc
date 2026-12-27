@@ -162,6 +162,11 @@ auto TextHost::build(
         return 0;
       }
       style.height = placement.size;
+      style.weight = placement.weight;
+      style.italic = placement.italic;
+      style.top    = placement.top;
+      style.bottom = placement.bottom;
+      style.edge   = placement.edge;
       auto entry   = glyph(graphics, {placement.code, style}, measure);
       if (!entry) return 0;
       auto side = graphics.atlas.side();

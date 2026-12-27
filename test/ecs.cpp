@@ -38,6 +38,30 @@ void check(bool ok, std::source_location loc = std::source_location::current()) 
   }
 }
 
+auto inline_text_bridge(Application& app) -> void {
+  auto const classic = app.dialect.semantics.typed_int64;
+  app.dialect.semantics.typed_int64 = true;
+  engine::dx::Text label;
+  label.device = &app.api;
+  label.set_font_type("Segoe UI");
+  label.set_max_width(0);
+  label.set_max_height(0);
+  label.set_text("[f sz=14][f bc=(255,255,0) tc=(255,255,0)]A[f reset]B");
+  label.measure();
+  check(!label.b_change_ && label.obj_render_.sprites.size() == 2);
+  auto const& first = label.obj_render_.sprites.front();
+  check(first.top == 0xffffff00u && first.bottom == first.top && label.obj_render_.sprites.back().top == 0xffffffffu);
+  label.set_font_bold(true);
+  check(label.b_change_);
+  label.measure();
+  check(!label.b_change_ && label.text_info_.lines.at(0).marks.front().font.weight == 700);
+  label.set_syntactic_analysis(false);
+  check(label.b_change_);
+  label.measure();
+  check(!label.b_change_ && label.obj_render_.sprites.size() > 2);
+  app.dialect.semantics.typed_int64 = classic;
+}
+
 void sound_bridge(Application& app) {
   auto& files      = app.files;
   auto& textures   = app.textures;
@@ -175,6 +199,24 @@ void sound_bridge(Application& app) {
   check(current->start_voice_playback() && current->stop_voice_playback());
   script.work_object();
   check(!independent->is_voice_playing());
+  auto const classic = app.dialect.semantics.typed_int64;
+  app.dialect.semantics.typed_int64 = true;
+  auto const first_id = script.Func_ObjSound_Create();
+  auto const second_id = script.Func_ObjSound_Create();
+  check(script.Func_LoadSound(a) && script.Func_ObjSound_Load(vm, first_id, a).as_boolean()
+        && script.Func_ObjSound_Load(vm, second_id, a).as_boolean());
+  script.Func_PlaySE(a);
+  script.Func_ObjSound_Play(first_id);
+  script.Func_ObjSound_Play(second_id);
+  check(manager->pending() == 3);
+  script.work_object();
+  check(script.Func_ObjSound_IsPlaying(vm, first_id).as_boolean());
+  script.Func_ObjSound_Stop(first_id);
+  check(!script.Func_ObjSound_IsPlaying(vm, first_id).as_boolean());
+  check(script.Func_ObjSound_IsPlaying(vm, second_id).as_boolean());
+  script.Func_RemoveSound(a);
+  script.clear_object();
+  app.dialect.semantics.typed_int64 = classic;
   auto const sprite = script.Func_ObjPrimitive_Create(DxScript::OBJ_SPRITE_2D);
   auto const prim   = script.Func_ObjPrimitive_Create(DxScript::OBJ_PRIMITIVE_2D);
   auto const empty  = script.create_string_value(L"");
@@ -495,6 +537,7 @@ void check_async_and_render_object() {
     app.connect();
     shader_file_cache(app);
     graphics_pipeline(graphics);
+    inline_text_bridge(app);
     sound_bridge(app);
     check_texture_bindings(app);
     constexpr auto background = engine::dx::ImageRequest::background;
