@@ -170,7 +170,8 @@ struct Device: vk::Instance {
   }
 
   [[nodiscard]] auto connect(DeviceConfig const& config) -> bool {
-    auto const preference = config.gpu == gpu_preference::integrated       ? vk::Preference::integrated
+    auto const preference = config.prefer_warp && !config.require_gpu      ? vk::Preference::software
+                          : config.gpu == gpu_preference::integrated       ? vk::Preference::integrated
                           : config.gpu == gpu_preference::high_performance ? vk::Preference::high_performance
                                                                            : vk::Preference::automatic;
     if (!start(static_cast<HWND>(platform::native_window_handle(config.window)), config.enable_debug_layer, preference)) return false;
@@ -242,12 +243,14 @@ struct Device: vk::Instance {
       && enumerate(physical, nullptr, &count, nullptr) == VK_SUCCESS
     ) {
       std::vector<VkExtensionProperties> available(count);
-      if (
-        enumerate(physical, nullptr, &count, available.data()) == VK_SUCCESS
-        && std::ranges::any_of(available, [](auto const& ext) {
+      if (enumerate(physical, nullptr, &count, available.data()) != VK_SUCCESS) return false;
+      if (std::ranges::any_of(available, [](auto const& ext) {
+        return std::string_view{ext.extensionName} == VK_KHR_SAMPLER_MIRROR_CLAMP_TO_EDGE_EXTENSION_NAME;
+      }))
+        extensions.push_back(VK_KHR_SAMPLER_MIRROR_CLAMP_TO_EDGE_EXTENSION_NAME);
+      if (std::ranges::any_of(available, [](auto const& ext) {
         return std::string_view{ext.extensionName} == VK_KHR_MAINTENANCE_4_EXTENSION_NAME;
-      })
-      ) {
+      })) {
         auto supported  = info<VkPhysicalDeviceFeatures2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2);
         supported.pNext = &maintenance;
         query_features(physical, &supported);
@@ -441,7 +444,7 @@ struct Swap {
 };
 
 struct DescriptorScratch {
-  std::array<VkDescriptorImageInfo, 22> images{};
+  std::array<VkDescriptorImageInfo, 23> images{};
   std::array<VkDescriptorBufferInfo, 2> buffers{};
   std::array<VkWriteDescriptorSet, 4>   writes{};
   std::array<TextureHandle, 9>          textures{};
@@ -488,7 +491,7 @@ auto recycle(auto& item) -> void {
   return (value + alignment - 1) & ~(alignment - 1);
 }
 
-constexpr auto blend_states = []() consteval {
+constexpr auto blend_state(blend_mode mode, blend_profile profile) -> VkPipelineColorBlendAttachmentState {
   constexpr auto factors = std::to_array<VkBlendFactor>({
     VK_BLEND_FACTOR_ZERO,
     VK_BLEND_FACTOR_ONE,
@@ -500,27 +503,23 @@ constexpr auto blend_states = []() consteval {
     VK_BLEND_FACTOR_DST_ALPHA,
     VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA
   });
-  std::array<VkPipelineColorBlendAttachmentState, blend_count> states{};
-  for (unsigned i = 0; i < blend_count; ++i) {
-    auto const b = blend_spec(static_cast<blend_mode>(i));
-    states[i]    = {
-      i != 0,
-      factors[unsigned(b.color_src)],
-      factors[unsigned(b.color_dst)],
-      static_cast<VkBlendOp>(b.color_op),
-      factors[unsigned(b.alpha_src)],
-      factors[unsigned(b.alpha_dst)],
-      static_cast<VkBlendOp>(b.alpha_op),
-      15
-    };
-  }
-  return states;
-}();
+  auto const     b       = blend_spec(mode, profile);
+  return {
+    mode != blend_mode::opaque,
+    factors[static_cast<unsigned>(b.color_src)],
+    factors[static_cast<unsigned>(b.color_dst)],
+    static_cast<VkBlendOp>(b.color_op),
+    factors[static_cast<unsigned>(b.alpha_src)],
+    factors[static_cast<unsigned>(b.alpha_dst)],
+    static_cast<VkBlendOp>(b.alpha_op),
+    15
+  };
+}
 }  // namespace
 
 struct VulkanBackend::Impl: Device {
   static constexpr unsigned                              ring_size = 3;
-  std::function<decltype(shader::translate_dxbc)>        disk_cache{};
+  shader::Cache                                          disk_cache{};
   bool                                                   initialized{}, tearing{}, rebuild{}, preparing_depth{};
   unsigned                                               width{}, height{};
   Size                                                   alignment{};
@@ -532,7 +531,7 @@ struct VulkanBackend::Impl: Device {
   std::uint64_t                                          submitted{}, retired_serial{};
   Frame*                                                 current{};
   VkCommandBuffer                                        cmd{};
-  std::array<VkSampler, 5>                               samplers{};
+  std::array<VkSampler, 6>                               samplers{};
   std::array<Stage, 7>                                   builtin_stages{};
   SDL_Window* target_window{};
   hdr_mode                                               requested_hdr{};
@@ -839,8 +838,17 @@ struct VulkanBackend::Impl: Device {
     );
   }
 
+  struct LayoutChange {
+    Image*        image;
+    VkImageLayout before;
+  };
+
+  std::vector<LayoutChange>  changes;
+  std::vector<LayoutChange>* recording{};
+
   auto move_image(Image& img, VkImageLayout after, VkImageAspectFlags aspect = color) const -> void {
     if (img.layout == after) return;
+    if (recording) recording->push_back({&img, img.layout});
     transition(img.handle, range(aspect, img.levels), {img.layout, after});
     img.layout = after;
   }
@@ -902,6 +910,22 @@ struct VulkanBackend::Impl: Device {
     ci.pAttachments             = attachments.data();
     ci.subpassCount             = 1;
     ci.pSubpasses               = &sub;
+    constexpr VkPipelineStageFlags attachment_stages = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                                                     | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+                                                     | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+    constexpr VkAccessFlags        writes =
+      VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    VkSubpassDependency const reuse{
+      VK_SUBPASS_EXTERNAL,
+      0,
+      attachment_stages,
+      attachment_stages,
+      writes,
+      writes | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT,
+      VK_DEPENDENCY_BY_REGION_BIT
+    };
+    ci.dependencyCount = 1;
+    ci.pDependencies   = &reuse;
     if (!check(create_render_pass(device, &ci, nullptr, &pass))) return {};
     return pass;
   }
@@ -951,7 +975,7 @@ struct VulkanBackend::Impl: Device {
   [[nodiscard]] auto
   make_stage(Stage& stage, std::span<std::byte const> bytes, decltype(shader::translate_dxbc)& translate) -> bool {
     if (bytes.empty()) return true;
-    auto result = disk_cache ? disk_cache(bytes) : translate(bytes);
+    auto result = disk_cache.directory.empty() ? translate(bytes) : disk_cache.translate_dxbc(bytes);
     if (!result) {
       io::diagnostic(std::format("DXBC to SPIR-V: {} (opcode {})\n", result.error().message, result.error().opcode));
       return false;
@@ -976,6 +1000,8 @@ struct VulkanBackend::Impl: Device {
 
   [[nodiscard]] auto sampler(VkSampler& out, shader::Sampler const& s, bool anisotropic = false) -> bool {
     auto const mode = [](shader::address_mode a) {
+      if (a == shader::address_mode::border) return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+      if (a == shader::address_mode::mirror_once) return VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE;
       return a == shader::address_mode::wrap   ? VK_SAMPLER_ADDRESS_MODE_REPEAT
            : a == shader::address_mode::mirror ? VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT
                                                : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
@@ -987,7 +1013,7 @@ struct VulkanBackend::Impl: Device {
     ci.magFilter                      = s.mag_linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
     ci.mipmapMode                     = s.mip_linear ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
     ci.maxLod                         = s.mip_enabled ? VK_LOD_CLAMP_NONE : 0;
-    ci.anisotropyEnable               = anisotropic && features.samplerAnisotropy;
+    ci.anisotropyEnable               = (anisotropic || s.anisotropic) && features.samplerAnisotropy;
     ci.maxAnisotropy = ci.anisotropyEnable ? std::min(16.f, properties.limits.maxSamplerAnisotropy) : 1.f;
     return check(create_sampler(device, &ci, nullptr, &out));
   }
@@ -1026,24 +1052,24 @@ struct VulkanBackend::Impl: Device {
     pool.queueFamilyIndex = family;
     pool.flags            = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
     if (!check(create_command_pool(device, &pool, nullptr, &commands))) return false;
-    std::vector<VkDescriptorSetLayoutBinding> bindings(24);
+    std::vector<VkDescriptorSetLayoutBinding> bindings(25);
     for (unsigned i = 0; i < bindings.size(); ++i) {
       auto const type = i < 2             ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC
-                      : i < 10 || i == 23 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE
+                      : i < 10 || i == 24 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE
                                           : VK_DESCRIPTOR_TYPE_SAMPLER;
       bindings[i]     = {i, type, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
-      if (i != 0 && i != 2 && i != 10 && i != 23) continue;
+      if (i != 0 && i != 2 && i != 10 && i != 24) continue;
       // Consecutive bindings have identical stage flags and descriptor types.
       auto& write           = scratch.writes[i == 0 ? 0 : i == 2 ? 1 : i == 10 ? 2 : 3];
       write.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
       write.dstBinding      = i;
       write.descriptorType  = type;
-      write.descriptorCount = i == 0 ? 2 : i == 2 ? 8 : i == 10 ? 13 : 1;
+      write.descriptorCount = i == 0 ? 2 : i == 2 ? 8 : i == 10 ? 14 : 1;
       if (i == 0) write.pBufferInfo = scratch.buffers.data();
       else write.pImageInfo = &scratch.images[i - 2];
     }
     auto sets         = info<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
-    sets.bindingCount = 24;
+    sets.bindingCount = static_cast<unsigned>(bindings.size());
     sets.pBindings    = bindings.data();
     if (!check(create_descriptor_set_layout(device, &sets, nullptr, &descriptors))) return false;
     layouts.fill(descriptors);
@@ -1053,13 +1079,14 @@ struct VulkanBackend::Impl: Device {
     if (!check(create_pipeline_layout(device, &pipes, nullptr, &layout))) return false;
     sizes[0] = {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, submission_capacity * 2};
     sizes[1] = {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, submission_capacity * 9};
-    sizes[2] = {VK_DESCRIPTOR_TYPE_SAMPLER, submission_capacity * 13};
+    sizes[2] = {VK_DESCRIPTOR_TYPE_SAMPLER, submission_capacity * 14};
     for (auto& f: frames)
       if (!setup_frame(f)) return false;
-    for (unsigned i = 0; i < 5; ++i) {
+    for (unsigned i = 0; i < samplers.size(); ++i) {
       auto const address_mode = i < 2 ? shader::address_mode::clamp : shader::address_mode::wrap;
       auto const linear       = i != 0 && i != 3;
-      if (!sampler(samplers[i], {address_mode, address_mode, linear, linear, linear, true}, i == 2)) return false;
+      if (!sampler(samplers[i], {address_mode, address_mode, linear, linear, linear, i != 5}, i == 2 || i == 5))
+        return false;
     }
     black.width = black.height = 1;
     constexpr unsigned empty{};
@@ -1166,11 +1193,7 @@ struct VulkanBackend::Impl: Device {
     depth.depthWriteEnable = k.write;
     depth.depthCompareOp   = k.test ? VK_COMPARE_OP_LESS_OR_EQUAL : VK_COMPARE_OP_ALWAYS;
     auto blend = info<VkPipelineColorBlendStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO);
-    auto attachment = blend_states[static_cast<unsigned>(k.blend)];
-    if (
-      k.legacy && (k.blend == blend_mode::alpha || k.blend == blend_mode::add_argb || k.blend == blend_mode::subtract)
-    )
-      attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+    auto attachment       = blend_state(k.blend, k.profile);
     blend.attachmentCount = 1;
     blend.pAttachments    = &attachment;
     static constexpr auto dynamic_states = std::to_array<VkDynamicState>({VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR});
@@ -1217,9 +1240,10 @@ struct VulkanBackend::Impl: Device {
         key.skin = true;
       }
       preparing_depth = true;
-      if (!prepare(key, b)) return false;
+      auto const prepared = prepare(key, b);
       preparing_depth = false;
-      return bool(prepare(key, b));
+      if (!prepared && stats.device_removed) return false;
+      return prepare(key, b) || !stats.device_removed;
     });
   }
 
@@ -1420,9 +1444,9 @@ struct VulkanBackend::Impl: Device {
         scratch.images[i + 8].sampler =
           binding.shader.generation ? effects[binding.shader.index].samplers[i] : samplers[0];
       }
-      for (unsigned i = 0; i < 5; ++i) scratch.images[i + 16].sampler = samplers[i];
+      for (unsigned i = 0; i < samplers.size(); ++i) scratch.images[i + 16].sampler = samplers[i];
       auto const snapshot = scratch.textures[8];
-      scratch.images[21]  = {{}, snapshot.generation ? surfaces[snapshot.index].image.view : black.image.view, sampled};
+      scratch.images[22]  = {{}, snapshot.generation ? surfaces[snapshot.index].image.view : black.image.view, sampled};
       auto const set      = current->sets[current->used++];
       for (auto& write: scratch.writes) write.dstSet = set;
       update_descriptor_sets(device, 4, scratch.writes.data(), 0, nullptr);
@@ -1551,7 +1575,7 @@ struct VulkanBackend::Impl: Device {
       values.control = {
         draw.texture.generation != 0,
         static_cast<unsigned>(draw.sampler),
-        texture_alpha(draw.blend, false),
+        texture_alpha(draw.blend, draw.profile),
         draw.blend == blend_mode::premultiplied_alpha
       };
       if (draw.fog_enable && pass.fog.enabled) {
@@ -1599,7 +1623,7 @@ struct VulkanBackend::Impl: Device {
       values.control     = {
         draw.glyph ? 2u : static_cast<unsigned>(draw.texture.generation != 0),
         static_cast<unsigned>(draw.sampler),
-        texture_alpha(draw.blend, draw.legacy_blend),
+        texture_alpha(draw.blend, draw.profile),
         draw.blend == blend_mode::premultiplied_alpha ? 1u : 0u
       };
       if (draw.projected && draw.fog.enabled) {
@@ -1637,7 +1661,7 @@ struct VulkanBackend::Impl: Device {
       values.control     = {
         0,
         static_cast<unsigned>(draw.sampler),
-        texture_alpha(draw.blend, draw.legacy_blend, draw.scope),
+        texture_alpha(draw.blend, draw.profile, draw.scope),
         draw.blend == blend_mode::premultiplied_alpha
       };
       if (draw.alpha_threshold >= 0) {
@@ -1807,6 +1831,7 @@ struct VulkanBackend::Impl: Device {
 
   [[nodiscard]] auto display() -> bool {
     if (rebuild) {
+      stats.display_hdr   = query_display_hdr(target_window);
       auto prior_encoding = stats.active_hdr;
       if (!recreate()) return false;
       if (prior_encoding != stats.active_hdr) {
@@ -2038,8 +2063,8 @@ auto VulkanBackend::create_shader(shader::Program const& program, decltype(shade
   auto const i  = insert(d.effects, item, [](auto const& e) { return e.program.techniques.empty(); });
   auto       id = ShaderHandle{i, d.effects[i].generation};
   if (
-    !impl_->warm_effect(id, pixel_format::rgba8_unorm)
-    || (impl_->requested_hdr != hdr_mode::off && !impl_->warm_effect(id, pixel_format::rgba16_float))
+    impl_->prewarm_enabled
+    && (!impl_->warm_effect(id, pixel_format::rgba8_unorm) || (impl_->requested_hdr != hdr_mode::off && !impl_->warm_effect(id, pixel_format::rgba16_float)))
   ) {
     if (auto cleanup = destroy_shader(id); !cleanup) return std::unexpected(cleanup.error());
     return unavailable;
@@ -2057,9 +2082,8 @@ auto VulkanBackend::retirement_backlog() -> RetirementBacklog {
   auto& d = *impl_;
   if (!d.retired.empty()) d.update_retired_serial();
   // Entries follow queue submission order. Probe only the completed prefix, without a flush or wait.
-  auto const        first = std::partition_point(d.retired.begin(), d.retired.end(), [&](auto const& item) {
-    return item.serial <= d.retired_serial;
-  });
+  auto const first =
+    std::ranges::partition_point(d.retired, [&](auto const& item) { return item.serial <= d.retired_serial; });
   RetirementBacklog result{
     static_cast<std::size_t>(first - d.retired.begin()), static_cast<std::size_t>(d.retired.end() - first)
   };
@@ -2107,13 +2131,15 @@ auto VulkanBackend::submit(RenderFrame const& frame) -> status {
     || !d.begin(*bytes + draws * (sizeof(Constants) + 2 * d.alignment))
   )
     return unavailable;
+  d.changes.clear();
+  d.recording = &d.changes;
   for (auto h: d.fresh)
     if (auto* s = d.find(h)) d.move_image(s->image, sampled);
   for (auto const& pass: frame.passes) d.record(pass);
   for (auto const& pass: frame.presents) d.record(pass);
+  d.recording = nullptr;
   if (!d.send()) {
-    for (auto h: d.fresh)
-      if (auto* s = d.find(h)) s->image.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    for (auto const& change: d.changes | std::views::reverse) change.image->layout = change.before;
     return unavailable;
   }
   d.fresh.clear();
@@ -2122,8 +2148,7 @@ auto VulkanBackend::submit(RenderFrame const& frame) -> status {
 
 auto VulkanBackend::wait_for_frame() -> status {
   if (!impl_ || !impl_->valid()) return unavailable;
-  for (auto& frame: impl_->frames)
-    if (!impl_->wait(frame)) return unavailable;
+  if (!impl_->wait(impl_->frames[impl_->submitted % impl_->frames.size()])) return unavailable;
   return {};
 }
 

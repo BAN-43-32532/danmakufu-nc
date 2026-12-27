@@ -20,6 +20,8 @@ struct TextureSlot {
 // small scalars never carry matrix or vector-array storage overhead.
 class ShaderInstanceState {
   std::string                                                 technique_;
+  std::map<std::string, std::int32_t, std::less<>>              integers_;
+  std::map<std::string, std::vector<std::int32_t>, std::less<>> integer_arrays_;
   std::map<std::string, float, std::less<>>                   scalars_;
   std::map<std::string, math::Vec4, std::less<>>              vectors_;
   std::map<std::string, math::Mat4, std::less<>>              matrices_;
@@ -32,12 +34,16 @@ class ShaderInstanceState {
  public:
   auto               technique(std::string name) -> void;
   auto               clear_parameter(std::string_view name) -> void;
+  auto               set(std::string name, std::int32_t value) -> void;
+  auto               set(std::string name, std::vector<std::int32_t> value) -> void;
   auto               set(std::string name, float value) -> void;
   auto               set(std::string name, math::Vec4 value) -> void;
   auto               set(std::string name, math::Mat4 const& value) -> void;
   auto               set(std::string name, std::vector<float> value) -> void;
   auto               set(std::string name, std::vector<math::Mat4> value) -> void;
   auto               set(std::string name, TextureSlot slot) -> void;
+  [[nodiscard]] auto integer(std::string_view name) const -> std::int32_t const*;
+  [[nodiscard]] auto integer_array(std::string_view name) const -> std::vector<std::int32_t> const*;
   [[nodiscard]] auto scalar(std::string_view name) const -> float const*;
   [[nodiscard]] auto vector(std::string_view name) const -> math::Vec4 const*;
   [[nodiscard]] auto matrix(std::string_view name) const -> math::Mat4 const*;
@@ -62,7 +68,7 @@ class PassStack {
 
   auto begin(Id shader, int pass, std::function_ref<void(Id)> stop, std::function_ref<void(Id, int)> activate) -> void {
     Id previous = empty() ? Id{} : stack_.back().id;
-    if (previous != shader) {
+    if (previous != shader || (!empty() && stack_.back().pass != pass)) {
       if (previous != Id{}) stop(previous);
       if (shader != Id{}) activate(shader, pass);
     }
@@ -72,9 +78,10 @@ class PassStack {
   [[nodiscard]] auto end(Id shader, std::function_ref<void(Id)> stop, std::function_ref<void(Id, int)> activate)
     -> bool {
     if (empty() || stack_.back().id != shader) return false;
+    auto const pass = stack_.back().pass;
     stack_.pop_back();
     auto previous = empty() ? Frame{} : stack_.back();
-    if (previous.id != shader) {
+    if (previous.id != shader || previous.pass != pass) {
       if (shader != Id{}) stop(shader);
       if (previous.id != Id{}) activate(previous.id, previous.pass);
     }

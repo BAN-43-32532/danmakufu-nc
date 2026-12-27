@@ -238,6 +238,7 @@ using ::ImGui::Render;
 using ::ImGui::SameLine;
 using ::ImGui::Selectable;
 using ::ImGui::Separator;
+using ::ImGui::GetCurrentContext;
 using ::ImGui::SetCurrentContext;
 using ::ImGui::SetCursorPosX;
 using ::ImGui::SetItemDefaultFocus;

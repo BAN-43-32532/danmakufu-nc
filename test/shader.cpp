@@ -7,6 +7,8 @@
 import std;
 import dnc.engine.platform;
 import dnc.engine.core.directory;
+import dnc.engine.core.vfs;
+import dnc.engine.asset.unicode;
 import dnc.test.fixture;
 import dnc.engine.session.render_session;
 import dnc.test.dxbc;
@@ -75,7 +77,9 @@ auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated) -> vo
     && (integrated ? !r.telemetry().is_warp : r.telemetry().is_warp || std::same_as<backend_type, VulkanBackend>)
   );
   std::println("adapter={}", r.telemetry().adapter_name);
+  auto const cold    = r.telemetry().pipelines_created;
   auto handle  = r.create_shader(*program);
+  require(r.telemetry().pipelines_created == cold);
   auto rt      = r.create_render_target(8, 8);
   auto texture = [&](std::array<std::uint8_t, 4> rgba) {
     return r.create_texture(1, 1, pixel_format::rgba8_unorm, std::as_bytes(std::span(rgba)));
@@ -124,17 +128,29 @@ auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated) -> vo
     diff.record(pixels);
     for (std::size_t i = 0; i < pixels.size(); ++i) require(pixels[i] == expected[i % 4]);
   };
+  diff.label   = "inverted alpha texture";
+  draw.shader  = {};
+  draw.texture = *red;
+  draw.profile = blend_profile::ph3sx_separate;
+  draw.blend   = blend_mode::alpha_inv;
+  verify({32, 128, 128, 128});
+  draw.blend   = blend_mode::opaque;
+  draw.texture = {};
+  draw.profile = blend_profile::native;
+  draw.shader  = binding;
   auto view = r.render_target_texture(*rt);
   require(view.has_value());
   draw.shader.textures[7] = *view;
   require(!r.submit({{pass}}));
   draw.shader = binding;
-  auto warmed = r.telemetry().pipelines_created;
   diff.label  = "FX resources";
   verify({48, 80, 0, 128});
-  draw.legacy_blend    = true;
+  draw.blend = blend_mode::premultiplied_alpha;
+  verify({24, 40, 0, 128});
+  draw.blend           = blend_mode::opaque;
+  draw.profile         = engine::graphics::blend_profile::ph3_legacy;
   auto& sprites        = pass.sprites.emplace_back();
-  sprites.legacy_blend = true;
+  sprites.profile      = engine::graphics::blend_profile::ph3_legacy;
   sprites.instances.push_back({.w = 8, .h = 8});
   sprites.blend = blend_mode::opaque;
   set("gain", 0, 0.25F);
@@ -152,7 +168,7 @@ auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated) -> vo
   glowing.sprites.front().blend = blend_mode::add_argb;
   require(r.submit({{glowing}}).has_value());
   pass.sprites.clear();
-  draw.legacy_blend     = false;
+  draw.profile          = engine::graphics::blend_profile::native;
   draw.shader.pass      = 2;
   draw.shader.technique = 1;
   draw.shader.cbuffer_bytes.clear();
@@ -163,6 +179,9 @@ auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated) -> vo
   verify({196, 49, 23, 255});
   for (auto& vertex: draw.vertices) vertex.color = 0xffffffffu;
   draw.shader.pass = 2;
+  auto const warmed = r.telemetry().pipelines_created;
+  if constexpr (!std::same_as<backend_type, D3d11Backend>) require(warmed > cold);
+  verify({192, 0, 0, 128});
   require(r.telemetry().pipelines_created == warmed);
   require(r.destroy_shader(*handle) && !r.destroy_shader(*handle) && !r.submit({{pass}}));
   auto invert = fx::compile(R"fx(
@@ -186,13 +205,14 @@ auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated) -> vo
   ring.clear.color           = {2, .25f, 0, .25f};
   auto& fx_draw              = ring.draws.front();
   fx_draw.blend              = blend_mode::inv_destrgb;
-  fx_draw.legacy_blend       = true;
+  fx_draw.profile            = engine::graphics::blend_profile::ph3_legacy;
   fx_draw.shader             = {*inverse};
   fx_draw.shader.textures[1] = *red;
-  auto               ready   = r.telemetry().pipelines_created;
   std::vector<float> fp16;
   unsigned           w{}, h{};
   require(r.submit({{ring}}) && r.readback_rgba16f(*hdr, w, h, fp16) && fp16.size() == 256);
+  auto const ready = r.telemetry().pipelines_created;
+  require(r.submit({{ring}}) && r.readback_rgba16f(*hdr, w, h, fp16));
   require(r.telemetry().pipelines_created == ready);
   for (std::size_t i = 0; i < fp16.size(); i += 4) {
     require(std::abs(fp16[i] - 2.f * (1.f - 192.f / 255.f)) < .001f);
@@ -341,7 +361,7 @@ technique main {pass p0 {PixelShader=compile ps_3_0 shade();}}
     stats.retired_resources,
     stats.pending_retirements
   );
-  require(stats.pending_retirements == 0 && stats.retired_resources == 11 && stats.debug_error_count == 0);
+  require(stats.pending_retirements == 0 && stats.retired_resources == 12 && stats.debug_error_count == 0);
   auto next = r.create_shader(*program);
   require(
     next && next->index == handle->index && *next != *handle && !r.destroy_shader(*handle) && r.destroy_shader(*next)
@@ -382,13 +402,13 @@ auto translation() -> void {
       }));
       binding(module, sampled_image, 0, 2);
       binding(module, sampled_image, 1, 3);
-      for (unsigned n = 8; n <= 12; ++n) binding(module, sampler, n, n + 10);
+      for (unsigned n = 8; n <= 13; ++n) binding(module, sampler, n, n + 10);
       require(std::ranges::any_of(module.interfaces, [](auto const& field) {
         return field.input && field.reg == 1 && field.mask == 4 && field.location == 2;
       }));
     }
   }
-  static_assert(fx::detail::effect_wrapper_revision == 3);
+  static_assert(fx::detail::effect_wrapper_revision == 4);
   fx::Diagnostics compiled;
   auto const      custom = fx::compile(fixtures::effect, &compiled);
   if (!custom) std::print(stderr, "{}", custom.error());
@@ -513,7 +533,7 @@ auto translation() -> void {
   }
   auto const shader = fixtures::translate(pass.pixel);
   binding(shader, uniform_buffer, 0, 0, 224);
-  binding(shader, sampled_image, 8, 23);
+  binding(shader, sampled_image, 8, 24);
   binding(shader, sampler, 8, 18);
   binding(shader, uniform_buffer, 1, 1, 80);
   binding(shader, sampled_image, 0, 2);
@@ -646,7 +666,7 @@ auto translation() -> void {
       ++sets;
     }
     if (op == 71 && words[k + 2] == 33) {
-      require(words[k + 3] < 24);
+      require(words[k + 3] < 25);
       slots |= 1u << words[k + 3];
     }
   }
@@ -654,7 +674,7 @@ auto translation() -> void {
     strides == 2
     && offsets == 2
     && sets == 8
-    && slots == (7u | (1u << 9) | (1u << 10) | (1u << 17) | (1u << 18) | (1u << 23))
+    && slots == (7u | (1u << 9) | (1u << 10) | (1u << 17) | (1u << 18) | (1u << 24))
   );
   reject(0, 0);
   reject(1, 0x10500);
@@ -671,15 +691,179 @@ auto translation() -> void {
   std::print("SPIR-V builtins=7 typed FX, VPOS, discard, loop, sampler slots and invalid modules verified\n");
 }
 
+auto effect_compatibility() -> void {
+  auto verify = [](std::string_view source) {
+    fx::Diagnostics diag;
+    auto            program = fx::compile(source, &diag);
+    if (!program) std::println(stderr, "{}", program.error());
+    require(program.has_value());
+    for (auto const& pass: program->techniques.front().passes)
+      for (auto const* bytes: {&pass.vertex, &pass.pixel})
+        if (!bytes->empty()) {
+          auto module = fx::translate_dxbc(*bytes);
+          if (!module)
+            std::println(
+              stderr, "{} opcode {} at {}", module.error().message, module.error().opcode, module.error().word_offset
+            );
+          require(module.has_value());
+        }
+    require(diag.translated.contains("dnc_control.w&1"));
+    return std::move(*program);
+  };
+  auto        program = verify(R"fx(
+    #define FACTOR 0.5
+    /* #include "missing" */
+    #if 0
+    #include "unused.fx"
+    #endif
+    #ifdef FACTOR
+    texture a, b;
+    sampler2D left = sampler_state {Texture = a; AddressU = Border; AddressV = 5; MinFilter = Anisotropic;};
+    float amount <string UIName="factor";> = FACTOR;
+    float4 helper(sampler2D tex, float2 uv){return tex2D(tex,uv);}
+    void main_ps(float2 uv:TEXCOORD, out float4 result:COLOR0){result=helper(left,uv)*amount;}
+    technique {pass {ZEnable=true; VertexShader=NULL; PixelShader=compile ps_1_4 main_ps();}}
+    #endif
+  )fx");
+  auto const& sampler = program.samplers.front();
+  require(sampler.anisotropic && sampler.u == fx::address_mode::border && sampler.v == fx::address_mode::mirror_once);
+  for (auto type: {"float2", "float3", "float4"}) {
+    auto source =
+      std::string{"float4 vs(float4 p:POSITION):POSITION{return p;} float4 ps("} + type + R"fx( p:VPOS):COLOR{
+      return float4(p.xy,0,1);
+    }
+    technique V { pass {VertexShader=compile vs_1_1 vs(); PixelShader=compile ps_2_a ps();}
+                  pass {PixelShader=compile ps_3_0 ps();} }
+    )fx";
+    verify(source);
+  }
+  verify(R"fx(
+    struct Result {float4 color:COLOR0;float z:DEPTH;};
+    Result face(float side:VFACE,float2 uv:TEXCOORD0) {
+      Result o; o.z=uv.x; o.color=side>0?uv.x:uv.y;return o;
+    }
+    technique V {pass {PixelShader=compile ps_3_0 face();}}
+  )fx");
+  auto code   = fixtures::compile("features", R"(
+    Texture2D img; SamplerState smp;
+    float4 features(float2 uv:TEXCOORD0):SV_Target {
+      static const float table[6]={0.1,0.35,0.2,0.99,0.45,0.83};
+      int n=uv.x*6;
+      float4 c=img.Sample(smp,uv,int2(1,-2))*table[n];
+      [forcecase] switch(n) {
+        case 1: c+=0.2;break;
+        case 3: c*=0.5;break;
+        default: c-=0.1;break;
+      }
+      return c+ddx_fine(uv.x)+ddy_fine(uv.y);
+    })");
+  auto module = fx::translate_dxbc(code);
+  if (!module)
+    std::println(
+      stderr, "{} opcode {} at {}", module.error().message, module.error().opcode, module.error().word_offset
+    );
+  require(module.has_value());
+  for (auto op: {53u, 76u, 123u, 125u}) require(std::ranges::contains(module->opcodes, op));
+  auto corrupt = [&](fx::SpirvModule m) { require(!fx::detail::decode_spirv(fx::detail::encode_spirv(std::move(m)))); };
+  auto bad     = *module;
+  bad.stage    = fx::ShaderStage::vertex;
+  corrupt(bad);
+  bad                      = *module;
+  bad.bindings.front().set = 1;
+  corrupt(bad);
+  bad                         = *module;
+  bad.interfaces.front().mask = 0;
+  corrupt(bad);
+}
+
 auto corpus(std::filesystem::path const& root) -> int {
-  int total = 0, passed = 0;
-  for (auto const& item: std::filesystem::recursive_directory_iterator(root)) {
-    if (!item.is_regular_file() || item.path().extension() != ".fx") continue;
-    auto const source  = test_files::read(item.path());
-    auto       program = fx::compile(source);
+  namespace gfx = engine::graphics;
+  gfx::Renderer<gfx::D3d11Backend>  dx11;
+  gfx::Renderer<gfx::D3d12Backend>  dx12;
+  gfx::Renderer<gfx::VulkanBackend> vk;
+  gfx::DeviceConfig                 config{.prefer_warp = true, .prewarm = false};
+  require(dx11.initialize(config).has_value() && dx12.initialize(config).has_value());
+  config.prefer_warp = false;
+  require(vk.initialize(config).has_value());
+  int  total{}, passed{};
+  auto check_source = [&](std::string const& name, std::string_view source) {
+    auto program = fx::compile(source);
+    if (!program && program.error() == "No techniques" && !source.empty() && name.ends_with(".hlsl")) {
+      std::println("{} HLSL library (no technique)", name);
+      return;
+    }
     ++total;
-    if (program) ++passed;
-    std::println("{:?} {}", item.path().lexically_relative(root).string(), program ? "OK" : program.error());
+    if (!program) {
+      std::println("{} {}", name, program.error());
+      return;
+    }
+    for (auto const& technique: program->techniques)
+      for (auto const& pass: technique.passes)
+        for (auto const* code: {&pass.vertex, &pass.pixel}) {
+          if (code->empty()) continue;
+          if (auto module = fx::translate_dxbc(*code); !module) {
+            std::println(
+              "{} SPIR-V opcode={} offset={} {}",
+              name,
+              module.error().opcode,
+              module.error().word_offset,
+              module.error().message
+            );
+            return;
+          }
+        }
+    auto load = [&](auto& renderer) {
+      auto shader = renderer.create_shader(*program);
+      if (!shader) return false;
+      auto target = renderer.create_render_target(8, 8);
+      require(target.has_value());
+      gfx::RenderFrame frame;
+      auto& render = frame.passes.emplace_back();
+      render.target = *target;
+      unsigned technique_index{};
+      for (auto const& technique: program->techniques) {
+        unsigned pass_index{};
+        for (auto const& pass: technique.passes) {
+          auto& draw = render.draws.emplace_back();
+          draw.profile = gfx::blend_profile::ph3sx_separate;
+          draw.shader.shader = *shader;
+          draw.shader.technique = technique_index;
+          draw.shader.pass = pass_index++;
+          draw.shader.cbuffer_bytes = pass.defaults;
+          if (pass.skin) draw.skin.resize(3);
+          else draw.vertices.resize(3);
+        }
+        ++technique_index;
+      }
+      bool const submitted = renderer.submit(frame).has_value();
+      require(renderer.wait_idle().has_value());
+      require(renderer.destroy_render_target(*target).has_value());
+      require(renderer.destroy_shader(*shader).has_value());
+      return submitted;
+    };
+    bool const a = load(dx11), b = load(dx12), c = load(vk);
+    if (a && b && c) ++passed;
+    std::println("{} D3D11={} D3D12={} Vulkan={}", name, a, b, c);
+  };
+  if (std::filesystem::is_regular_file(root)) {
+    auto entries = engine::vfs::index_archive(engine::io::utf8_path(root.native()));
+    require(entries.has_value());
+    for (auto const& entry: *entries) {
+      if (!entry.name.ends_with(".hlsl") && !entry.name.ends_with(".fx")) continue;
+      require(entry.size <= 16 * 1024 * 1024);
+      std::vector<std::byte> bytes(static_cast<std::size_t>(entry.size));
+      require(entry.read(bytes).has_value());
+      auto text = engine::text::decode_text(bytes, engine::text::script_codepage());
+      require(text.has_value());
+      auto utf = engine::text::to_utf8(text->text);
+      require(utf.has_value());
+      check_source(entry.directory + entry.name, *utf);
+    }
+  } else {
+    for (auto const& item: std::filesystem::recursive_directory_iterator(root)) {
+      if (!item.is_regular_file() || (item.path().extension() != ".fx" && item.path().extension() != ".hlsl")) continue;
+      check_source(engine::io::utf8_path(item.path().lexically_relative(root).native()), test_files::read(item.path()));
+    }
   }
   std::println("Shader corpus {}/{}", passed, total);
   return passed == total && total > 0 ? 0 : 1;
@@ -702,6 +886,7 @@ auto main(int argc, char** argv) -> int {
         "technique t {pass{PixelShader=compile ps_3_0 absent();}}",
         "sampler x:register(s8);technique t{pass{PixelShader=compile ps_2_0 P();}}"})
     if (fx::compile(malformed)) return 1;
+  effect_compatibility();
   translation();
   auto skin = fx::compile(engine::runtime::skin_source());
   if (!skin) {

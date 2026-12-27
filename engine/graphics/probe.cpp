@@ -108,25 +108,27 @@ auto query_display_hdr(SDL_Window* window) noexcept -> DisplayHdrInfo {
 auto detail::configure_swap(
   void*           swap,
   hdr_mode        mode,
-  SDL_Window* window,
+  SDL_Window*     window,
   unsigned        count,
   unsigned        width,
   unsigned        height,
   unsigned        flags,
   FrameTelemetry& stats
-) -> bool {
+) -> HRESULT {
   auto* chain   = static_cast<IDXGISwapChain3*>(swap);
   auto& display = stats.display_hdr;
   display       = query_display_hdr(window);
-  auto resize   = [&](DXGI_FORMAT format) {
-    return SUCCEEDED(IDXGISwapChain3_ResizeBuffers(chain, count, width, height, format, flags));
+  HRESULT hr{S_OK};
+  auto    resize = [&](DXGI_FORMAT format) {
+    hr = IDXGISwapChain3_ResizeBuffers(chain, count, width, height, format, flags);
+    return SUCCEEDED(hr);
   };
   auto enable = [&](DXGI_FORMAT format, DXGI_COLOR_SPACE_TYPE space) {
     UINT support{};
     return resize(format)
-        && SUCCEEDED(IDXGISwapChain3_CheckColorSpaceSupport(chain, space, &support))
+        && SUCCEEDED(hr = IDXGISwapChain3_CheckColorSpaceSupport(chain, space, &support))
         && (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT)
-        && SUCCEEDED(IDXGISwapChain3_SetColorSpace1(chain, space));
+        && SUCCEEDED(hr = IDXGISwapChain3_SetColorSpace1(chain, space));
   };
   auto previous    = stats.active_hdr;
   stats.active_hdr = hdr_output::sdr;
@@ -134,17 +136,18 @@ auto detail::configure_swap(
     display.scrgb_supported = enable(DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709);
     if (display.scrgb_supported) {
       stats.active_hdr = hdr_output::scrgb;
-      return true;
+      return S_OK;
     }
+    if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) return hr;
     display.hdr10_supported = enable(DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020);
     if (display.hdr10_supported) {
       stats.active_hdr = hdr_output::hdr10_pq;
-      return true;
+      return S_OK;
     }
+    if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) return hr;
   }
-  if (!resize(DXGI_FORMAT_R8G8B8A8_UNORM)) return false;
-  return previous == hdr_output::sdr
-      || SUCCEEDED(IDXGISwapChain3_SetColorSpace1(chain, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709));
+  if (!resize(DXGI_FORMAT_R8G8B8A8_UNORM) || previous == hdr_output::sdr) return hr;
+  return IDXGISwapChain3_SetColorSpace1(chain, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
 }
 
 namespace {

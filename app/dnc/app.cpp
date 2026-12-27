@@ -136,9 +136,7 @@ bool Application::start(SDL_Window* window) {
   graphics.request                   = backend_request;
   graphics.dpi                       = initial_dpi;
   graphics.shader_cache.directory    = core.config.shaders;
-  graphics.device.shader_cache       = [cache = graphics.shader_cache](std::span<std::byte const> bytes) {
-    return cache.translate_dxbc(bytes);
-  };
+  graphics.device.shader_cache       = graphics.shader_cache;
   graphics.device.prefer_warp        = warp && backend_request.gpu == gfx::gpu_preference::automatic;
   graphics.device.hdr                = present.hdr.mode;
   graphics.device.gpu                = backend_request.gpu;
@@ -200,6 +198,9 @@ bool Application::start(SDL_Window* window) {
 void Application::connect() {
   api.services = {&textures, sounds.get(), &graphics, &input, &api.backup3, &api.backup2};
   api.client   = client_services(files, dialect);
+  api.backup2.sx = dialect.semantics.typed_int64;
+  using enum engine::graphics::blend_profile;
+  graphics.profile = api.backup2.sx ? ph3sx_separate : ph3_legacy;
   api.jobs     = &core.context.jobs;
   api.plan     = core.config.plan;
   api.pad      = config.get_pad_index();

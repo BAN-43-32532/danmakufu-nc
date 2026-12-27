@@ -121,7 +121,7 @@ auto GraphicsHost::pop_target() -> bool {
 }
 
 void GraphicsHost::set_blend(unsigned mode) noexcept {
-  if (mode <= 7) blend = mode;
+  if (mode <= 8) blend = mode;
 }
 
 void GraphicsHost::set_filter(unsigned mode) noexcept {

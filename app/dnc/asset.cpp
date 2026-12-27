@@ -85,7 +85,9 @@ bool Application::install(std::string const& name) {
 rt::TextureRef Application::image(std::string const& path, Request request) {
   if (request == Request::named) return textures.named(path);
   if (request == Request::target) {
-    auto [data, fresh] = textures.target(path, {graphics.width, graphics.height});
+    auto [data, fresh] = textures.target(
+      path, {graphics.width, graphics.height}, false, dialect.active == engine::script::Dialect::ph3_woo
+    );
     if (fresh)
       journal.write("TextureManager: Render target created. [" + PathProperty::reduce_module_directory(path) + "]");
     return data;

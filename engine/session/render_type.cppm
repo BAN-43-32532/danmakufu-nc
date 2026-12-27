@@ -18,6 +18,7 @@ struct Material {
 struct Light {
   ColorValue Diffuse{.5f, .5f, .5f, 1}, Ambient{.5f, .5f, .5f, 1};
   math::Vec3 direction{-1, -1, -1};
+  ColorValue Specular{1, 1, 1, 1};
 };
 
 struct Viewport {

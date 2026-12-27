@@ -25,6 +25,7 @@ using namespace engine;
 using namespace engine::graphics;
 using namespace engine::math;
 static_assert(render_backend<D3d12Backend>);
+static_assert(target_extent(1024, false) == 1024 && target_extent(1024) == 2048);
 static_assert(target_extent(640) == 1024 && target_extent(480) == 512 && target_extent(512) == 1024);
 static_assert(pixel_edge(-0.5f) == 0 && pixel_edge(639.5f) == 640);
 static_assert(pixel_edge(223.5f, 32) == 192 && pixel_edge(239.5f, 16) == 224);
@@ -70,7 +71,7 @@ auto rectangle(
 
 using backend_list = BackendList<D3d12Backend, D3d11Backend, VulkanBackend>;
 static_assert(backend_list::window_flags("vulkan") == 0x10000000ULL && !backend_list::window_flags("missing"));
-static_assert(render_backend<D3d11Backend> && valid_blends() && blend_count == 18);
+static_assert(render_backend<D3d11Backend> && valid_blends() && blend_count == 19);
 static_assert(sizeof(MeshHandle) == 8 && sizeof(Vertex3d) == 36 && sizeof(SpriteInstance) == 60);
 static_assert(D3d12Backend::sdl_window_flags == 0 && D3d11Backend::sdl_window_flags == 0);
 
@@ -306,6 +307,7 @@ auto reference(blend_mode mode, double src, double dst, double sa, double da, bo
   using enum blend_mode;
   switch (mode) {
   case opaque             : return src;
+  case alpha_inv          :
   case blend_mode::alpha  : return (is_alpha ? sa : src * sa) + dst * (1 - sa);
   case add_rgb            : return src + dst;
   case add_argb           : return (is_alpha ? sa : src * sa) + dst;
@@ -328,26 +330,27 @@ auto reference(blend_mode mode, double src, double dst, double sa, double da, bo
 }
 
 auto blending(auto& r, PixelComparison& comparison_log) -> void {
-  constexpr auto names = std::to_array<char const*>({
-    "opaque",
-    "alpha",
-    "add_rgb",
-    "add_argb",
-    "multiply",
-    "subtract",
-    "shadow",
-    "inv_destrgb",
-    "premultiplied_alpha",
-    "screen",
-    "darken",
-    "lighten",
-    "subtract_rgb",
-    "source_minus_dest",
-    "dest_over",
-    "source_in",
-    "dest_in",
-    "exclusive_or"
-  });
+  constexpr auto names = std::to_array<char const*>(
+    {"opaque",
+     "alpha",
+     "add_rgb",
+     "add_argb",
+     "multiply",
+     "subtract",
+     "shadow",
+     "inv_destrgb",
+     "alpha_inv",
+     "premultiplied_alpha",
+     "screen",
+     "darken",
+     "lighten",
+     "subtract_rgb",
+     "source_minus_dest",
+     "dest_over",
+     "source_in",
+     "dest_in",
+     "exclusive_or"}
+  );
   static_assert(std::size(names) == blend_count);
   auto target = r.create_render_target(8, 8);
   check(target.has_value());
@@ -373,8 +376,23 @@ auto blending(auto& r, PixelComparison& comparison_log) -> void {
           worst = std::max(worst, static_cast<unsigned>(error));
         }
   }
+  for (auto mode:
+       {blend_mode::alpha,
+        blend_mode::add_rgb,
+        blend_mode::add_argb,
+        blend_mode::multiply,
+        blend_mode::subtract,
+        blend_mode::shadow,
+        blend_mode::inv_destrgb,
+        blend_mode::alpha_inv}) {
+    RenderPass pass{*target, {Color::from_rgba8(dst)}, {rectangle(0, 0, 8, 8, 0x6342c684u, {}, mode)}};
+    pass.draws.front().profile = blend_profile::ph3sx_separate;
+    auto       pixel           = render(r, comparison_log, pass).at(4, 4);
+    auto const alpha           = mode == blend_mode::add_rgb ? 255 : 99 + std::lround(173 * (1 - 99 / 255.));
+    check(std::abs(pixel[3] - alpha) <= 1);
+  }
   check(r.destroy_render_target(*target).has_value());
-  std::print("blend=18/18 channels=4608 max_error={:d} LSB\n", worst);
+  std::print("blend=19/19 channels=4864 max_error={:d} LSB\n", worst);
 }
 
 auto instancing(auto& r, PixelComparison& comparison_log) -> void {
@@ -384,11 +402,11 @@ auto instancing(auto& r, PixelComparison& comparison_log) -> void {
   for (auto mode: {blend_mode::alpha, blend_mode::add_argb, blend_mode::subtract}) {
     constexpr auto tint = 0x69c65732u;
     RenderPass     plain{*target, {Color::from_argb_u32(0x7f8294a6u)}, {rectangle(0, 0, 64, 32, tint, {}, mode)}};
-    plain.draws.front().legacy_blend = true;
+    plain.draws.front().profile      = engine::graphics::blend_profile::ph3_legacy;
     auto expected                    = render(r, comparison_log, plain);
     plain.draws.clear();
     auto& inst        = plain.sprites.emplace_back();
-    inst.legacy_blend = true;
+    inst.profile      = engine::graphics::blend_profile::ph3_legacy;
     inst.blend        = mode;
     inst.instances    = {
       {.w = 32, .h = 32, .color = tint},
@@ -399,7 +417,7 @@ auto instancing(auto& r, PixelComparison& comparison_log) -> void {
       for (unsigned x = 0; x < 64; ++x) check(expected.at(x, y) == actual.at(x, y));
     plain.sprites.clear();
     auto& run           = plain.draws.emplace_back();
-    run.legacy_blend    = true;
+    run.profile         = engine::graphics::blend_profile::ph3_legacy;
     run.blend           = mode;
     run.alpha_threshold = 0;
     std::vector<SpriteInstance> sequence;
@@ -1108,7 +1126,7 @@ auto transformed_edges(auto& r, PixelComparison& diff) -> void {
       }
   }
   check(bool(r.destroy_texture(*tile)));
-  // RGB additions use hidden color, while fog must not illuminate zero-alpha samples.
+  // Straight RGB additions fog hidden color without raising coverage.
   RenderPass fog{*target};
   auto&      plane        = fog.draws.emplace_back(rectangle(0, 0, 64, 64, 0xffffffff, *cutout, blend_mode::add_rgb));
   plane.projected         = true;
@@ -1120,7 +1138,7 @@ auto transformed_edges(auto& r, PixelComparison& diff) -> void {
   };
   diff.label  = "transparent fog";
   auto pixels = render(r, diff, fog);
-  check(pixels.at(4, 4) == dirty && pixels.at(32, 32) == green);
+  check(pixels.at(4, 4) == rgba8{0, 255, 0, 0} && pixels.at(32, 32) == green);
 
   auto scene = r.create_render_target({64, 64, false, 1, pixel_format::rgba16_float});
   auto out   = r.create_render_target({128, 128, false, 1, pixel_format::rgba16_float});
@@ -1620,7 +1638,7 @@ auto legacy_paths(auto& r, PixelComparison& comparison_log) -> void {
     {0, 0, 0, 0}
   };
   quad                 = rectangle(0, 0, 8, 8, 0x80ff0000, {}, blend_mode::alpha);
-  quad.legacy_blend    = true;
+  quad.profile         = engine::graphics::blend_profile::ph3_legacy;
   comparison_log.label = "back cull";
   quad.cull            = cull_mode::back;
   pass.draws           = {quad};
@@ -2493,7 +2511,7 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
           blend_mode::premultiplied_alpha,
           blend_mode::lighten}) {
       auto& d        = warm.draws.emplace_back(rectangle(0, 0, 16, 16, 0xffffffff, {}, blend));
-      d.legacy_blend = true;
+      d.profile      = engine::graphics::blend_profile::ph3_legacy;
       d.depth_test   = true;
       auto& sprite   = warm.sprites.emplace_back();
       sprite.blend   = blend;

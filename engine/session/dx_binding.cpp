@@ -1128,6 +1128,65 @@ void DxScript::Func_ObjShader_SetVector(ObjShader_SetVectorArgs const& params) {
   shader->set_vector(name, vect4);
 }
 
+auto DxScript::ObjShader_SetInt(int id, std::string const& parameter, int value) -> void {
+  if (auto effect = object_table().shader_slot_at(id)) effect->set(parameter, value);
+}
+
+auto DxScript::ObjShader_SetIntArray(int id, std::string const& parameter, ScriptValue const& values) -> void {
+  auto effect = object_table().shader_slot_at(id);
+  if (!effect || !values.get_type() || values.get_type()->get_kind() != TypeData::tk_array) return;
+  std::vector<std::int32_t> integers;
+  auto const                count = values.length_as_array();
+  integers.reserve(count);
+  for (unsigned i{}; i < count; ++i) integers.push_back(static_cast<std::int32_t>(values.index_as_array(i).as_int()));
+  effect->set(parameter, std::move(integers));
+}
+
+auto DxScript::ObjRender_SetLightingEnable(int id, bool enable, bool specular) -> void {
+  if (auto* obj = dx_cast<DxScriptMeshObject>(ports_, get_object_pointer(id))) {
+    obj->lighting.enabled  = enable;
+    obj->lighting.specular = specular;
+  }
+}
+
+auto DxScript::ObjRender_SetLightingDirection(int id, double x, double y, double z) -> void {
+  if (auto* obj = dx_cast<DxScriptMeshObject>(ports_, get_object_pointer(id)))
+    obj->lighting.direction = math::Vec3{number<float>(x), number<float>(y), number<float>(z)};
+}
+
+auto DxScript::ObjRender_SetLightingDiffuseColor(int id, int r, int g, int b) -> void {
+  ObjRender_SetLightingDiffuseColor(id, argb(255, r, g, b));
+}
+
+auto DxScript::ObjRender_SetLightingDiffuseColor(int id, std::int64_t packed) -> void {
+  if (auto* obj = dx_cast<DxScriptMeshObject>(ports_, get_object_pointer(id))) {
+    auto const c          = math::Color::from_argb_u32(static_cast<std::uint32_t>(packed));
+    obj->lighting.diffuse = session::ColorValue{c.r, c.g, c.b, 1.f};
+  }
+}
+
+auto DxScript::ObjRender_SetLightingAmbientColor(int id, int r, int g, int b) -> void {
+  ObjRender_SetLightingAmbientColor(id, argb(255, r, g, b));
+}
+
+auto DxScript::ObjRender_SetLightingAmbientColor(int id, std::int64_t packed) -> void {
+  if (auto* obj = dx_cast<DxScriptMeshObject>(ports_, get_object_pointer(id))) {
+    auto const c          = math::Color::from_argb_u32(static_cast<std::uint32_t>(packed));
+    obj->lighting.ambient = session::ColorValue{c.r, c.g, c.b, 1.f};
+  }
+}
+
+auto DxScript::ObjRender_SetLightingSpecularColor(int id, int r, int g, int b) -> void {
+  ObjRender_SetLightingSpecularColor(id, argb(255, r, g, b));
+}
+
+auto DxScript::ObjRender_SetLightingSpecularColor(int id, std::int64_t packed) -> void {
+  if (auto* obj = dx_cast<DxScriptMeshObject>(ports_, get_object_pointer(id))) {
+    auto const c            = math::Color::from_argb_u32(static_cast<std::uint32_t>(packed));
+    obj->lighting.highlight = session::ColorValue{c.r, c.g, c.b, 1.f};
+  }
+}
+
 void DxScript::Func_ObjShader_SetFloat(int id, std::string const& parameter, float v_value) {
   ShaderRef shader = object_table().shader_slot_at(id);
   if (shader == nullptr) return;
@@ -1507,7 +1566,10 @@ ScriptValue DxScript::Func_ObjMesh_Load(VirtualMachine& vm, int id, std::string 
     mesh = dx_mesh(ports_, true);
     res  = mesh->create_from_file(path);
   }
-  if (res) { obj->mesh_ = std::move(mesh); }
+  if (res) {
+    mesh->shader_ = obj->get_shader();
+    obj->mesh_    = std::move(mesh);
+  }
   return ScriptValue(vm.get_engine()->get_boolean_type(), res);
 }
 

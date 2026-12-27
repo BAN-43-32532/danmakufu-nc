@@ -80,14 +80,15 @@ void Object::set_scale_z(double v) { scale_.z = coordinate(v); }
 void Object::set_shader(Effect effect) {
   if (kind == Class::mesh) {
     auto& mesh = static_cast<Model&>(*this).mesh_;
-    if (mesh) mesh->shader_ = std::move(effect);
-    return;
+    if (mesh) mesh->shader_ = effect;
   }
   if (kind == Class::label) static_cast<Text&>(*this).b_change_ = true;
   shader = std::move(effect);
 }
 
-Effect Object::get_shader() const { return primitive_part_ || kind == Class::effect ? shader : nullptr; }
+Effect Object::get_shader() const {
+  return primitive_part_ || kind == Class::effect || kind == Class::label || kind == Class::mesh ? shader : nullptr;
+}
 
 Primitive::Primitive(Class type): Object(type) {}
 
@@ -448,7 +449,17 @@ auto Object::draw_object() -> void {
   } else if (kind == Class::mesh) {
     auto& model = static_cast<Model&>(*this);
     if (auto mesh = model.mesh_) {
-      auto effect = vertex_shader && shader ? shader : (mesh->skinned ? mesh->skin : mesh->shader_);
+      auto effect = shader ? shader : mesh->skin;
+      if (!shader && effect) effect->technique("BasicTec");
+      auto const  previous = graphics.light;
+      auto const  enabled = graphics.lighting, specular_enabled = graphics.specular;
+      auto const& lighting     = model.lighting;
+      graphics.lighting        = lighting.enabled.value_or(enabled);
+      graphics.specular        = lighting.specular.value_or(specular_enabled);
+      graphics.light.Diffuse   = lighting.diffuse.value_or(previous.Diffuse);
+      graphics.light.Ambient   = lighting.ambient.value_or(previous.Ambient);
+      graphics.light.Specular  = lighting.highlight.value_or(previous.Specular);
+      graphics.light.direction = lighting.direction.value_or(previous.direction);
       mesh->draw(
         {
           {    graphics,                           matrix},
@@ -459,6 +470,9 @@ auto Object::draw_object() -> void {
           device->draw(stream, texture, effect, {.world = &graphics.world, .tint = render_tint, .spatial = true});
         }
       );
+      graphics.light    = previous;
+      graphics.lighting = enabled;
+      graphics.specular = specular_enabled;
     }
   }
   graphics.object_filters = saved_filters;

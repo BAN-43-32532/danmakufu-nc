@@ -1,6 +1,8 @@
 module dnc.engine.session.dx;
 import std;
 import dnc.engine.core.type;
+import dnc.engine.graphics;
+import dnc.engine.session.render_session;
 import dnc.engine.core.vfs;
 import dnc.engine.core.utility;
 import dnc.engine.script.vm;
@@ -61,6 +63,10 @@ DxScript::DxScript(Ports const& adapters): ScriptClientBase(runtime::ClientServi
 void DxScript::connect(Device& context) {
   ports_               = {&context, &context, &context, &context, &context, &context, context.services};
   obj_manager_->device = &context;
+  auto const sx        = context.client.dialect && context.client.dialect->semantics.typed_int64;
+  if (auto* camera = context.services.camera2d) camera->sx = sx;
+  if (auto* host = context.services.graphics)
+    host->profile = sx ? graphics::blend_profile::ph3sx_separate : graphics::blend_profile::ph3_legacy;
 }
 
 DxScript::~DxScript() { clear_resources(); }

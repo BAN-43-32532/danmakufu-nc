@@ -1143,6 +1143,23 @@ void shader_cases() {
   using engine::math::Mat4;
   using engine::math::Vec4;
   ShaderInstanceState state;
+  {
+    Pass typed;
+    typed.cbuffer_size = 48;
+    typed.constants    = {
+      {.name = "key", .size = 4, .columns = 1, .type = scalar_type::int_type},
+      {.name = "ids", .offset = 16, .size = 20, .columns = 1, .elements = 2, .type = scalar_type::uint_type}
+    };
+    state.set("key", 16777217);
+    state.set("ids", std::vector<std::int32_t>{-1, 16777219});
+    check(state.integer("key") && *state.integer("key") == 16777217);
+    check(state.integer_array("ids") && state.integer_array("ids")->back() == 16777219);
+    bytecode packed;
+    state.constants(typed, packed);
+    std::array<std::int32_t, 12> values{};
+    std::memcpy(values.data(), packed.data(), packed.size());
+    check(values[0] == 16777217 && values[4] == -1 && values[8] == 16777219);
+  }
   check(!state.scalar("missing") && !state.vector("missing") && !state.matrix("missing"));
   check(!state.scalar_array("missing") && !state.matrix_array("missing") && !state.texture("missing"));
   auto id = engine::math::identity();
@@ -1194,7 +1211,7 @@ void shader_cases() {
   check(!stack.empty() && stack.end(1, stop, start));
   stack.begin(2, 1, stop, start);
   check(!stack.end(1, stop, start) && stack.end(2, stop, start) && stack.end(1, stop, start) && stack.empty());
-  check(sequence == std::vector<int>{12, -1, 21, -2, 12, -1});
+  check(sequence == std::vector<int>{12, -1, 13, -1, 12, -1, 21, -2, 12, -1});
   ShaderRegistry    registry;
   NamedShaders<int> names;
   auto              key = ShaderRegistry::text_key(std::string(100, 'x'));
@@ -2071,6 +2088,21 @@ auto render_semantics() -> void {
   device.services = {.textures = &textures, .graphics = &host, .camera = &camera, .camera2d = &plane};
   dx::DxScript api{device};
   api.set_max_object(16);
+  check(plane.sx && host.profile == gfx::blend_profile::ph3sx_separate);
+  plane.angle_z_     = 90;
+  plane.ratio_x_     = 2;
+  plane.ratio_y_     = 3;
+  auto const rotated = plane.matrix();
+  check(std::abs(rotated.m[0][1] + 1) < 1e-6f && std::abs(rotated.m[1][0] - 1) < 1e-6f);
+  plane.angle_z_ = 0;
+  plane.ratio_x_ = plane.ratio_y_ = 1;
+  dx::Effect custom{std::make_unique<dx::Shader>()};
+  dx::Text   label;
+  dx::Model  model;
+  model.mesh_ = std::make_unique<dx::Mesh>();
+  label.set_shader(custom);
+  model.set_shader(custom);
+  check(label.get_shader() == custom && model.get_shader() == custom && model.mesh_->shader_ == custom);
   api.Func_SetCameraRadius(0);
   check(camera.view().m[3][3] == 1);
   api.SetCameraMode(api.CAMERA_LOOKAT);
@@ -2140,8 +2172,11 @@ auto render_semantics() -> void {
     check(draw.cull == (mode == api.CULL_CW ? gfx::cull_mode::front : gfx::cull_mode::back));
     check(draw.scratch.front().x == 32 && draw.scratch.front().y == 32);
   }
-  api.Func_ObjSprite3D_SetSourceDestRect({space, 0, 0, 16, 32});
   auto& quad{static_cast<dx::Billboard&>(*billboard)};
+  quad.set_vertex_coordinates(0, 2, 5, 8);
+  check(quad.buffer.vertices().front().position == m::Vec3{1.5f, 4.5f, 8});
+  check(quad.get_vertex_position(0) == m::Vec3{2, 5, 8});
+  api.Func_ObjSprite3D_SetSourceDestRect({space, 0, 0, 16, 32});
   check(quad.buffer.vertices()[3].texcoord == m::Vec2{15.f / 640, 31.f / 480});
   check(quad.get_vertex_position(3) - quad.get_vertex_position(0) == m::Vec3{16, 32, 0});
   api.Func_ObjSprite3D_SetBillboard(space, true);
@@ -2294,7 +2329,7 @@ void concrete_objects() {
   auto&           pool = client.object_table();
   pool.set_max_object(32);
   auto const entries = model::dx_functions();
-  check(entries.size() == 302);
+  check(entries.size() == 312);
   check(std::ranges::count_if(entries, [](auto const& entry) {
     return entry.dialects == std::to_underlying(engine::script::Dialect::core);
   }) == 222);

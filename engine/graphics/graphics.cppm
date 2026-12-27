@@ -122,6 +122,7 @@ enum class blend_mode : std::uint8_t {
   subtract,
   shadow,
   inv_destrgb,
+  alpha_inv,
   premultiplied_alpha,
   screen,
   darken,
@@ -137,6 +138,8 @@ enum class blend_mode : std::uint8_t {
 constexpr auto subtractive(blend_mode mode) noexcept -> bool {
   return mode == blend_mode::subtract || mode == blend_mode::subtract_rgb || mode == blend_mode::source_minus_dest;
 }
+
+enum class blend_profile : std::uint8_t { native, ph3_legacy, ph3sx_separate };
 
 enum class blend_factor : std::uint8_t {
   zero,
@@ -160,7 +163,7 @@ struct BlendSpec {
 
 constexpr unsigned blend_count = static_cast<unsigned>(blend_mode::exclusive_or) + 1;
 
-consteval auto blend_spec(blend_mode mode) -> BlendSpec {
+constexpr auto blend_spec(blend_mode mode, blend_profile profile = {}) -> BlendSpec {
   using enum blend_factor;
   using enum blend_operation;
   // Straight RGB uses source coverage once. Alpha always uses scalar coverage factors.
@@ -173,6 +176,7 @@ consteval auto blend_spec(blend_mode mode) -> BlendSpec {
     {     src_alpha,           one, reverse_subtract,            one,           one, reverse_subtract},
     {          zero, inv_src_color,              add,           zero, inv_src_alpha,              add},
     {inv_dest_color, inv_src_color,              add, inv_dest_alpha, inv_src_alpha,              add},
+    {     src_alpha, inv_src_alpha,              add,            one, inv_src_alpha,              add},
     {           one, inv_src_alpha,              add,            one, inv_src_alpha,              add},
     {           one, inv_src_color,              add,            one, inv_src_alpha,              add},
     {           one,           one,          minimum,            one,           one,          minimum},
@@ -185,7 +189,18 @@ consteval auto blend_spec(blend_mode mode) -> BlendSpec {
     {inv_dest_alpha, inv_src_alpha,              add, inv_dest_alpha, inv_src_alpha,              add}
   });
   static_assert(sizeof(specs) / sizeof(BlendSpec) == blend_count);
-  return specs[static_cast<unsigned>(mode)];
+  auto spec = specs[static_cast<unsigned>(mode)];
+  if (
+    profile == blend_profile::ph3_legacy
+    && (mode == blend_mode::alpha || mode == blend_mode::add_argb || mode == blend_mode::subtract)
+  )
+    spec.alpha_src = src_alpha;
+  if (profile == blend_profile::ph3sx_separate && mode != blend_mode::opaque && mode <= blend_mode::alpha_inv) {
+    spec.alpha_src = one;
+    spec.alpha_dst = mode == blend_mode::add_rgb ? one : inv_src_alpha;
+    spec.alpha_op  = add;
+  }
+  return spec;
 }
 
 consteval auto valid_blends() -> bool {
@@ -207,7 +222,7 @@ consteval auto valid_blends() -> bool {
   return true;
 }
 
-static_assert(blend_count == 18 && valid_blends());
+static_assert(blend_count == 19 && valid_blends());
 enum class alpha_scope : std::uint8_t { straight, premultiplied };
 enum class sampler_mode : std::uint8_t {
   point_clamp,
@@ -279,7 +294,7 @@ struct DrawSprites2d {
   // Describes the texture data. Vertex tint is always straight.
   alpha_scope                 scope{};
   ShaderBinding               shader{};
-  bool                        legacy_blend{};
+  blend_profile               profile{};
   float                       alpha_threshold{-1};
   alpha_compare               comparison{alpha_compare::greater};
 };
@@ -332,6 +347,7 @@ struct DrawMesh3d {
   sampler_mode  sampler{sampler_mode::anisotropic_wrap};
   bool          depth_test{true}, depth_write{true}, fog_enable{};
   cull_mode     cull{};
+  blend_profile profile{};
 };
 enum class sprite_filter : std::uint8_t { linear, sharp, point, bicubic };
 enum class present_filter : std::uint8_t { compat_bilinear, integer_nearest, sharp_bilinear, bicubic_lanczos, easu };
@@ -400,7 +416,8 @@ struct SkinVertex {
 
 static_assert(sizeof(SkinVertex) == 64);
 
-constexpr auto target_extent(unsigned logical) -> unsigned {
+constexpr auto target_extent(unsigned logical, bool strict_gt = true) -> unsigned {
+  if (!strict_gt) return logical <= 16384 ? std::bit_ceil(std::max(logical, 1u)) : 0;
   return logical && logical < 16384 ? std::bit_ceil(logical + 1) : 0;
 }
 
@@ -470,7 +487,8 @@ struct Draw2d {
   sampler_mode                    sampler{};
   topology                        primitive{};
   cull_mode                       cull{};
-  bool                            depth_test{}, depth_write{}, projected{}, glyph{}, legacy_blend{}, wireframe{};
+  bool                            depth_test{}, depth_write{}, projected{}, glyph{}, wireframe{};
+  blend_profile                   profile{};
   float                           alpha_threshold{-1};
   std::vector<SkinVertex>         skin{};
   Camera3d                        camera{};
@@ -510,7 +528,7 @@ struct Draw2d {
       && eligible(b)
       && a.scissor == b.scissor
       && a.blend == b.blend
-      && a.legacy_blend == b.legacy_blend
+      && a.profile == b.profile
       && a.sampler == b.sampler
       && a.depth_test == b.depth_test
       && a.depth_write == b.depth_write
@@ -688,7 +706,7 @@ struct DeviceConfig {
   SDL_Window* window{};
   std::uint32_t width{}, height{};
   bool          prefer_warp{}, enable_debug_layer{}, enable_gbv{}, allow_tearing{true};
-  std::function<decltype(shader::translate_dxbc)> shader_cache{};
+  shader::Cache                                   shader_cache{};
   gpu_preference                                  gpu{};
   hdr_mode                                        hdr{};
   bool                                            require_gpu{};  // One hardware class only, without software fallback.
@@ -1154,7 +1172,9 @@ struct PipelineKey {
   cull_mode    cull{};
   unsigned     technique{}, pass{};
   topology     primitive{};
-  bool         skin{}, legacy{}, projected{}, wireframe{};
+  bool          skin{};
+  blend_profile profile{};
+  bool          projected{}, wireframe{};
   pixel_format format{};
 
   [[nodiscard]] constexpr auto for_target(pixel_format f) const -> PipelineKey {
@@ -1175,11 +1195,21 @@ inline auto prewarm_core(pixel_format format, auto&& prepare) -> bool {
   using enum blend_mode;
   for (auto kind: {stream_kind::triangles, stream_kind::sprites})
     for (auto blend:
-         {opaque, alpha, add_rgb, add_argb, multiply, subtract, shadow, inv_destrgb, premultiplied_alpha, lighten})
-      for (bool legacy: {false, true})
+         {opaque,
+          alpha,
+          add_rgb,
+          add_argb,
+          multiply,
+          subtract,
+          shadow,
+          inv_destrgb,
+          alpha_inv,
+          premultiplied_alpha,
+          lighten})
+      for (auto profile: {blend_profile::native, blend_profile::ph3_legacy, blend_profile::ph3sx_separate})
         for (int depth: {0, 1, 2}) {
           PipelineKey key{kind, blend, 1, depth > 0, depth == 2};
-          key.legacy = legacy;
+          key.profile = profile;
           key.format = format;
           if (!prepare(key)) return false;
         }
@@ -1199,8 +1229,8 @@ inline auto prewarm_effect(ShaderHandle shader_id, shader::Program const& progra
         for (auto blend: {blend_mode::opaque, blend_mode::alpha, blend_mode::add_rgb, blend_mode::add_argb}) {
           PipelineKey key{kind, blend};
           key.format = format;
-          for (bool legacy: {false, true}) {
-            key.legacy = legacy;
+          for (auto profile: {blend_profile::native, blend_profile::ph3_legacy, blend_profile::ph3sx_separate}) {
+            key.profile = profile;
             if (!prepare(key, b)) return false;
           }
         }
@@ -1212,18 +1242,19 @@ inline auto prewarm_effect(ShaderHandle shader_id, shader::Program const& progra
 
 inline auto sprite_key(DrawSprites2d const& draw, unsigned samples) -> PipelineKey {
   PipelineKey key{stream_kind::sprites, draw.blend, samples};
-  key.legacy = draw.legacy_blend;
+  key.profile = draw.profile;
   return key;
 }
 
 // Legacy RGB-only draws ignore vertex alpha (2). Other RGB additions keep alpha
 // for testing and output, but their texture RGB is independent of coverage (3).
-inline auto texture_alpha(blend_mode blend, bool legacy, alpha_scope scope = {}) -> unsigned {
+inline auto texture_alpha(blend_mode blend, blend_profile profile, alpha_scope scope = {}) -> unsigned {
   if (
-    legacy
+    profile == blend_profile::ph3_legacy
     && (blend == blend_mode::opaque || blend == blend_mode::add_rgb || blend == blend_mode::multiply || blend == blend_mode::shadow)
   )
     return 2;
+  if (blend == blend_mode::alpha_inv) return 4;
   if (scope == alpha_scope::premultiplied) return 1;
   return blend == blend_mode::add_rgb ? 3u : 0u;
 }
@@ -1231,7 +1262,9 @@ inline auto texture_alpha(blend_mode blend, bool legacy, alpha_scope scope = {})
 // Draw shaders reuse the present-only hdr_params register for 2D vertex UV bounds.
 // Instanced sprites supply their own rectangle. Projected and scrolling UVs wrap.
 inline auto mesh_key(DrawMesh3d const& draw, unsigned samples) -> PipelineKey {
-  return {stream_kind::mesh, draw.blend, samples, draw.depth_test, draw.depth_write, draw.cull};
+  PipelineKey key{stream_kind::mesh, draw.blend, samples, draw.depth_test, draw.depth_write, draw.cull};
+  key.profile = draw.profile;
+  return key;
 }
 
 inline auto draw_key(Draw2d const& draw, unsigned samples) -> PipelineKey {
@@ -1246,7 +1279,7 @@ inline auto draw_key(Draw2d const& draw, unsigned samples) -> PipelineKey {
     0,
     draw.primitive,
     !draw.skin.empty(),
-    draw.legacy_blend,
+    draw.profile,
     draw.projected,
     draw.wireframe
   };
@@ -1606,13 +1639,13 @@ inline void set_draw_light(Constants& values, RenderPass const& pass, pixel_form
 auto configure_swap(
   void*           swap,
   hdr_mode        mode,
-  SDL_Window* window,
+  SDL_Window*     window,
   unsigned        count,
   unsigned        width,
   unsigned        height,
   unsigned        flags,
   FrameTelemetry& stats
-) -> bool;
+) -> long;
 
 inline auto unpack_float(std::vector<std::uint8_t> const& bytes, std::vector<float>& out) -> void {
   out.resize(bytes.size() / 2);

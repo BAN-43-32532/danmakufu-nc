@@ -89,6 +89,7 @@ struct Verifier {
       }
       return true;
     case execution_mode:
+      if (model == 4 && origin && a.size() == 2 && a[0] == entry && a[1] == 12) return advance(6);
       if (!advance(6) || model != 4 || origin || a.size() != 2 || a[0] != entry || a[1] != 7) return false;
       origin = true;
       return true;
@@ -113,7 +114,7 @@ struct Verifier {
         if (a.size() != 3) return false;
         if (a[1] == 11) {
           if (model == 0 && a[2] > 1 && a[2] != 42) return false;
-          if (model == 4 && a[2] != 15) return false;
+          if (model == 4 && a[2] != 15 && a[2] != 17 && a[2] != 22) return false;
           ids[a[0]].builtin = a[2];
         }
         if (ids[a[0]].decorated) return false;
@@ -177,7 +178,10 @@ struct Verifier {
         || ids[a[3]].type != ids[a[0]].type
       )
         return false;
-    } else if (!advance(8) || a[2] == local || a.size() != 3) return false;
+    } else if (!advance(8) || a[2] == local
+               || (a.size() != 3 && !(a.size() == 4 && a[2] == private_data && is(a[3], Role::value)
+                                      && ids[a[3]].type == ids[a[0]].type)))
+      return false;
     return define(a[1], {Role::address, ids[a[0]].type, a[2]});
   }
 
@@ -226,11 +230,15 @@ struct Verifier {
         if (op != sample_implicit) return false;
       } else if (
         !((a.size() == 6 && a[4] == (op == sample_implicit ? 1u : 2u))
-          || (a.size() == 7 && a[4] == 4 && op == sample_explicit))
+          || (a.size() == 7 && a[4] == 4 && op == sample_explicit)
+          || (op == sample_implicit && ((a.size() == 6 && a[4] == 8) || (a.size() == 7 && a[4] == 9)))
+          || (op == sample_explicit && ((a.size() == 7 && a[4] == 10) || (a.size() == 8 && a[4] == 12))))
         || !values(a.subspan(5))
       )
         return false;
       break;
+    case ddx_fine  :
+    case ddy_fine  :
     case ddx_coarse:
     case ddy_coarse:
       if (!derivative_control || model != 4) return false;
@@ -317,7 +325,13 @@ struct Verifier {
     }
     if (!block || terminated) return false;
     variables = false;
-    if (merge && op != conditional && (merge != loop_merge || op != branch)) return false;
+    if (
+      merge
+      && !(merge == selection_merge && op == switch_branch)
+      && op != conditional
+      && (merge != loop_merge || op != branch)
+    )
+      return false;
     merge = 0;
     switch (op) {
     case loop_merge:
@@ -331,6 +345,16 @@ struct Verifier {
       if (a.size() != 1) return false;
       targets.push_back(a[0]);
       break;
+    case switch_branch: {
+      if (a.size() < 2 || a.size() % 2 || !is(a[0], Role::value) || ids[ids[a[0]].type].type != type_int) return false;
+      std::set<Word> cases;
+      targets.push_back(a[1]);
+      for (std::size_t k{2}; k < a.size(); k += 2) {
+        if (!cases.insert(a[k]).second) return false;
+        targets.push_back(a[k + 1]);
+      }
+      break;
+    }
     case conditional:
       if (a.size() != 3 || !is(a[0], Role::value) || ids[ids[a[0]].type].type != type_bool) return false;
       targets.push_back(a[1]);
@@ -363,7 +387,10 @@ struct Verifier {
     for (auto const& def: ids) {
       auto const io = def.role == Role::address && (def.storage == input || def.storage == output);
       if (io != def.interface || io != def.decorated) return false;
-      if (def.builtin != std::numeric_limits<Word>::max() && def.storage != (def.builtin <= 1 ? output : input))
+      if (
+        def.builtin != std::numeric_limits<Word>::max()
+        && def.storage != (def.builtin <= 1 || def.builtin == 22 ? output : input)
+      )
         return false;
     }
     return true;

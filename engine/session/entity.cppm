@@ -46,14 +46,14 @@ struct DxVertices {
     if (!valid(i)) return;
     if constexpr (std::same_as<Vertex, session::TransformedVertex>)
       vertices[i].position = {value.x - .5f, value.y - .5f, value.z, 1.f};
-    else vertices[i].position = value;
+    else vertices[i].position = {value.x - .5f, value.y - .5f, value.z};
   }
 
   [[nodiscard]] auto position(int i) const noexcept -> math::Vec3 {
     if (!valid(i)) return {};
     auto const& p = vertices[i].position;
     if constexpr (std::same_as<Vertex, session::TransformedVertex>) return {p.x + .5f, p.y + .5f, 0};
-    else return p;
+    else return {p.x + .5f, p.y + .5f, p.z};
   }
 };
 
@@ -1147,7 +1147,14 @@ struct Trail: Space {
   void set_complement_count(int count) { trail.subdivisions = count; }
 };
 
+struct DirectionalLightingState {
+  std::optional<bool>                enabled, specular;
+  std::optional<math::Vec3>          direction;
+  std::optional<session::ColorValue> diffuse, ambient, highlight;
+};
+
 struct Model: Object, script::DxMeshState<std::shared_ptr<Mesh>> {
+  DirectionalLightingState lighting;
   Model();
 
   [[nodiscard]] auto get_mesh() const { return mesh_; }

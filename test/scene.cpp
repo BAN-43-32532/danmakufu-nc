@@ -196,6 +196,19 @@ void geometry_boundaries() {
   check(clip.m[3][0] == 1.f / 384 && clip.m[3][1] == -1.f / 448);
   check(clip.m[2][0] == 2.f / 384 && clip.m[2][1] == -2.f / 448 && clip.m[2][3] == 2.f);
   session.projection = m::identity();
+  session.lighting         = true;
+  session.light.direction  = {0, 0, -2};
+  session.light.Diffuse    = {1, 0, 0, 1};
+  session.light.Ambient    = {0, 1, 0, 1};
+  session.material.Diffuse = {1, 1, 1, 1};
+  session.material.Ambient = {0, 1, 1, 1};
+  normal.normal            = {0, 0, 1};
+  session.submit_vertices({Primitive::points, 1, &normal, {}, 2, false, false}, {});
+  check(session.frame.passes.back().draws.back().scratch.front().color == 0xffffff00u);
+  session.light.direction.z = 1;
+  session.submit_vertices({Primitive::points, 1, &normal, {}, 2, false, false}, {});
+  check(session.frame.passes.back().draws.back().scratch.front().color == 0xff00ff00u);
+  session.lighting = false;
   session.submit_vertices({Primitive::points, 1, &flat, {}, 0, false, false}, {});
   auto const& raw = session.frame.passes.back().draws.back();
   check(!raw.projected && raw.scratch[0].x == -31.5f && raw.scratch[0].y == -15.5f);
@@ -206,7 +219,7 @@ void geometry_boundaries() {
   },
     {}
   );
-  check(session.failed && session.frame.passes.back().draws.size() == 2);
+  check(session.failed && session.frame.passes.back().draws.size() == 4);
   Primitive2DBuffer quad;
   quad.set_vertex_count(4);
   quad.set_vertex_uv(0, {1, 2});

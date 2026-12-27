@@ -140,7 +140,9 @@ auto Instance::select_device(Preference preference) -> bool {
     if (props.apiVersion < VK_API_VERSION_1_1) continue;
     bool const integrated = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
     bool const discrete   = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
-    auto const score      = integrated || discrete ? (integrated == (preference == Preference::integrated) ? 3 : 2) : 1;
+    auto const score      = preference == Preference::software && props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU ? 4
+                          : integrated || discrete ? (integrated == (preference == Preference::integrated) ? 3 : 2)
+                                                   : 1;
     if (score <= best && surface) continue;
     if (surface) {
       if (extensions(gpu, nullptr, &count, nullptr) != VK_SUCCESS) continue;

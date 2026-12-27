@@ -44,6 +44,7 @@ class Overlay {
   struct State;
   std::unique_ptr<State>     state_;
   std::shared_ptr<log::Ring> ring_;
+  SDL_Window*                window_{};
   log::FileLog*              file_{};  // Owned by the enclosing engine context.
   log::SinkId                sink_id_{};
   std::string                version_;
@@ -55,7 +56,7 @@ class Overlay {
   Overlay();
   ~Overlay();
   Info snapshot;
-  void attach(log::FileLog& file, std::string version, bool show, bool hide_cursor);
+  void attach(log::FileLog& file, std::string version, bool show, bool hide_cursor, SDL_Window* window = nullptr);
   void show(bool open);
   void set_theme(config_ui::ThemeMode mode) noexcept;
 

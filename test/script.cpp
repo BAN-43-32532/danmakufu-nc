@@ -543,6 +543,13 @@ void standard_library() {
            {                       "ObjText_SetFontColorTop",  2, false},
            {                    "ObjText_SetFontColorBottom",  2, false},
            {                    "ObjText_SetFontBorderColor",  2, false},
+           {                              "ObjShader_SetInt",  3, false},
+           {                         "ObjShader_SetIntArray",  3, false},
+           {                   "ObjRender_SetLightingEnable",  3, false},
+           {                "ObjRender_SetLightingDirection",  4, false},
+           {             "ObjRender_SetLightingDiffuseColor",  4, false},
+           {            "ObjRender_SetLightingSpecularColor",  2, false},
+           {             "ObjRender_SetLightingAmbientColor",  2, false},
            {                                 "SetCameraMode",  1, false},
            {                               "SetCameraPosEye",  3, false},
            {                            "SetCameraPosLookAt",  3, false},
@@ -586,6 +593,7 @@ void standard_library() {
       visible(symbol, symbol.value);
     std::string probe{"@Test {"};
     for (auto symbol: std::to_array<Symbol>({
+           {             "BLEND_ALPHA_INV",    8, false},
            {               "CAMERA_NORMAL",    0, false},
            {               "CAMERA_LOOKAT",    1, false},
            {          "COLOR_PERMUTE_RGB",  620, false},
@@ -1041,7 +1049,7 @@ void reflected_bindings() {
   }
   check(common.size() == 48 && math == 11);
   auto dx = engine::dx::dx_functions();
-  check(dx.size() == 302);
+  check(dx.size() == 312);
   check(std::ranges::count(dx, std::to_underlying(Dialect::core), &NativeFunction::dialects) == 222);
   unsigned numeric = 0, direct = 0;
   for (auto const& fn: dx) {
