@@ -13,8 +13,17 @@ using Request = engine::dx::ImageRequest;
 auto legacy_units(std::wstring_view text) -> int { return engine::platform::desktop::units(engine::text::to_utf8(text).value_or("")); }
 }  // namespace
 
-engine::dx::TextGeometry
-Application::layout(std::string const& text, engine::text::LayoutOptions const& spec, unsigned depth) {
+auto Application::layout(std::string const& text, engine::text::LayoutOptions const& spec, unsigned depth)
+  -> engine::dx::TextGeometry {
+  auto       effective = spec;
+  auto&      font      = effective.font;
+  auto const available = [&](std::wstring_view name) {
+    return !name.empty() && graphics.atlas.has_family(engine::text::to_utf8(name).value_or(""));
+  };
+  if (!available(font.family)) {
+    auto mapped = engine::platform::desktop::resolve_font_face(font);
+    if (available(mapped)) font.family = std::move(mapped);
+  }
   engine::dx::TextGeometry result;
   auto                     append_ruby = [&](engine::text::Placement glyph, rt::TextBatch& batch) {
     if (depth >= 32) {
@@ -22,11 +31,11 @@ Application::layout(std::string const& text, engine::text::LayoutOptions const& 
       return;
     }
     engine::text::LayoutOptions opt;
-    opt.font        = spec.font;
-    opt.width       = spec.width;
+    opt.font        = effective.font;
+    opt.width       = effective.width;
     opt.spacing     = glyph.pitch;
     opt.leading     = glyph.leading;
-    opt.extended    = spec.extended;
+    opt.extended    = effective.extended;
     opt.font.weight = glyph.weight;
     opt.font.italic = opt.font.underline = 0;
     opt.font.height                      = glyph.size;
@@ -36,11 +45,14 @@ Application::layout(std::string const& text, engine::text::LayoutOptions const& 
     auto ruby                            = layout(engine::text::to_utf8(glyph.ruby).value_or(""), opt, depth + 1);
     batch.sprites.append_range(ruby.batch.sprites | std::views::as_rvalue);
   };
-  engine::platform::desktop::with_metrics(spec.font, [&](engine::text::Measure run, engine::platform::desktop::MeasureGlyph glyph) {
-    result.info = engine::text::layout_text(engine::text::from_utf8(text).value_or(std::wstring{}), spec, run, legacy_units);
+  engine::platform::desktop::with_metrics(
+    effective.font, [&](engine::text::Measure run, engine::platform::desktop::MeasureGlyph glyph) {
+    result.info =
+      engine::text::layout_text(engine::text::from_utf8(text).value_or(std::wstring{}), effective, run, legacy_units);
     if (!result.info.diagnostic.empty()) journal.report(engine::text::to_utf8(result.info.diagnostic).value_or(""));
-    result.batch = glyphs.build(graphics, result.info, spec, glyph, append_ruby);
-  });
+    result.batch = glyphs.build(graphics, result.info, effective, glyph, append_ruby);
+  }
+  );
   return result;
 }
 
