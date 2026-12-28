@@ -53,10 +53,8 @@ function(dnc_configure_gui_app target description rc_file ico_file)
     set(resource "${PROJECT_BINARY_DIR}/${target}_version.rc")
     configure_file(cmake/platform/version.rc.in "${resource}" @ONLY)
     target_sources(${target} PRIVATE "${rc_file}" "${resource}")
-    foreach(game IN LISTS DNC_PLAYTEST_GAMES)
-        add_custom_command(TARGET ${target} POST_BUILD
-            COMMAND "${CMAKE_COMMAND}" "-Dconfig=$<CONFIG>" "-Dsource=$<TARGET_FILE:${target}>"
-                "-Dgame=${game}" "-Droot=${PROJECT_SOURCE_DIR}/playtest"
-                -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/deploy.cmake" VERBATIM)
-    endforeach()
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" "-Dconfig=$<CONFIG>" "-Dsource=$<TARGET_FILE:${target}>"
+            "-Dgames=${DNC_PLAYTEST_GAMES}" "-Droot=${PROJECT_SOURCE_DIR}/playtest"
+            -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/deploy.cmake" VERBATIM)
 endfunction()

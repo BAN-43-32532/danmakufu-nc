@@ -6,7 +6,7 @@ set_property(CACHE DNC_PGO_MODE PROPERTY STRINGS OFF GENERATE USE)
 
 option(DNC_ENABLE_COVERAGE "Build with GCC coverage instrumentation" OFF)
 set(DNC_LTO_JOBS 10 CACHE STRING "Parallel LTO workers")
-set(DNC_PLAYTEST_GAMES "hsob;dlw;thrss" CACHE STRING "Playtest directories receiving runtime binaries")
+set(DNC_PLAYTEST_GAMES "*" CACHE STRING "Playtest directories receiving runtime binaries ('*' syncs every directory containing th_dnh.def)")
 set(DNC_UPDATE_PUBLIC_KEY "981efb027b07ddb36fc80ba3913f3308f16c6ac7d409a4d15cd6c18544df98026cf49fee4f5dda133518b912a71d3fc121f9bb29f743bcfb1f9c98ad2a9616ea" CACHE STRING "ECDSA P-256 public X and Y coordinates in hex")
 set(DNC_COMPILE_JOBS 14 CACHE STRING "Maximum concurrent compilation jobs")
 set(DNC_LTO_LINK_JOBS 1 CACHE STRING "Maximum concurrent LTO link jobs")

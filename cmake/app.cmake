@@ -37,3 +37,18 @@ endforeach()
 dnc_configure_gui_app(dnc "Danmakufu: New Classic" cmake/platform/dnc.rc dnc.ico)
 dnc_configure_gui_app(dnc_config "Danmakufu: New Classic Config" app/config/dnc_config.rc dnc_config.ico)
 dnc_configure_gui_app(dnc_archive "Danmakufu: New Classic Archive Tool" app/archive/dnc_archive.rc dnc.ico)
+
+if(WIN32)
+    add_custom_target(dnc_deploy_playtest
+        COMMAND "${CMAKE_COMMAND}" "-Dconfig=$<CONFIG>" "-Dsource=$<TARGET_FILE:dnc>"
+            "-Dgames=${DNC_PLAYTEST_GAMES}" "-Droot=${PROJECT_SOURCE_DIR}/playtest"
+            -P "${PROJECT_SOURCE_DIR}/cmake/platform/deploy.cmake"
+        COMMAND "${CMAKE_COMMAND}" "-Dconfig=$<CONFIG>" "-Dsource=$<TARGET_FILE:dnc_config>"
+            "-Dgames=${DNC_PLAYTEST_GAMES}" "-Droot=${PROJECT_SOURCE_DIR}/playtest"
+            -P "${PROJECT_SOURCE_DIR}/cmake/platform/deploy.cmake"
+        COMMAND "${CMAKE_COMMAND}" "-Dconfig=$<CONFIG>" "-Dsource=$<TARGET_FILE:dnc_archive>"
+            "-Dgames=${DNC_PLAYTEST_GAMES}" "-Droot=${PROJECT_SOURCE_DIR}/playtest"
+            -P "${PROJECT_SOURCE_DIR}/cmake/platform/deploy.cmake"
+        DEPENDS dnc dnc_config dnc_archive
+        VERBATIM)
+endif()
