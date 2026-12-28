@@ -1327,6 +1327,7 @@ inline auto draw_key(Draw2d const& draw, unsigned samples) -> PipelineKey {
   // Preweight RGB in the shader, preserving the profile-specific alpha equation.
   key.fused = draw.scope == alpha_scope::premultiplied
            && key.path != sampling::generic
+           && draw.texture.generation
            && draw.profile != blend_profile::ph3_legacy
            && !draw.projected
            && !draw.glyph
@@ -1775,8 +1776,13 @@ inline constexpr unsigned scene_words = sizeof(Constants) / sizeof(float);
   };
 }
 
-static_assert(sizeof(Constants) == 60 * sizeof(float) && alignof(Constants) == 16);
-static_assert(std::meta::offset_of(^^Constants::inv_tex_size).bytes == 56 * sizeof(float));
+static_assert(
+  std::is_standard_layout_v<Constants>
+  && sizeof(Constants) == 60 * sizeof(float)
+  && alignof(Constants) == 16
+  && sizeof(math::Mat4) * 2 + sizeof(std::array<unsigned, 4>) + sizeof(math::Color) + sizeof(std::array<float, 4>) * 4
+       == 56 * sizeof(float)
+);
 
 inline auto next_level(std::span<std::byte const> rgba, Extent parent, unsigned channels) -> std::vector<std::byte> {
   auto const [parent_width, parent_height] = parent;

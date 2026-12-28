@@ -1,6 +1,7 @@
 export module dnc.engine.session.preload;
 import std;
 export import dnc.engine.core.pacing;
+import dnc.engine.core.type;
 import dnc.engine.session.content;
 import dnc.engine.core.job;
 import dnc.engine.asset.image;
@@ -226,7 +227,7 @@ struct Residency {
   }
 
   // Bound copies to one 4096-square RGBA8 page, also charged to normal residency.
-  static constexpr std::uint64_t premult_budget{4096ull * 4096 * 4};
+  static constexpr std::uint64_t premult_budget{limit::max_premult_cache_bytes};
   std::uint64_t                  premult_bytes{};
 
   auto cache_alpha(auto& gpu, GpuImage& item) -> void {

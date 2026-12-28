@@ -211,7 +211,6 @@ class ByteBuffer {
 
   auto write_integer(int value) -> bool { return write_buffer_bytes(&value, sizeof(value)) == sizeof(value); }
 
-  [[nodiscard]] auto char_sequence(std::uint32_t count) const noexcept -> bool;
   [[nodiscard]] auto read_integer() noexcept -> int {
     int value{};
     return read_into(&value, sizeof(value)) == sizeof(value) ? value : 0;

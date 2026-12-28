@@ -90,10 +90,8 @@ auto path_less(std::string_view left, std::string_view right) -> bool {
 }
 
 namespace {
-// Budget for 16 families with 16 size/style combinations each, shared by all atlases.
-constexpr std::size_t max_font_resolve_cache_entries = 256;
-std::mutex            font_resolve_mutex;
-FontFaceCache         resolved_faces;
+std::mutex    font_resolve_mutex;
+FontFaceCache resolved_faces;
 }  // namespace
 
 auto RemoveFont::operator()(void* handle) const noexcept -> void {
@@ -252,7 +250,7 @@ auto resolve_font_face(engine::text::FontStyle const& font) -> std::wstring {
   }
   SelectObject(metrics.dc.get(), old);
   if (!name.empty()) {
-    if (resolved_faces.size() >= max_font_resolve_cache_entries) resolved_faces.clear();
+    if (resolved_faces.size() >= limit::max_font_resolve_cache_entries) resolved_faces.clear();
     resolved_faces.emplace(font, name);
   }
   return name;

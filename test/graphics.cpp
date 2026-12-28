@@ -129,7 +129,7 @@ auto visual_presets() -> void {
     && resolve_sprite_sampler(sprite_filter::bicubic, true) == sampler_mode::bicubic_wrap
   );
   auto options = default_options();
-  check(match_visual_preset(options) == hd_smooth && options.size() == 37);
+  check(match_visual_preset(options) == hd_smooth && options.size() == 38);
   check(options.at("separate_text") == "1" && is_flag("separate_text") && make_present_config({}).separate_text);
   check(valid_option("separate_text", "0") && valid_option("separate_text", "1") && !valid_option("separate_text", "2"));
   check(options.at("subpixel") == "1" && is_flag("subpixel") && make_present_config({}).subpixel);
@@ -1189,89 +1189,6 @@ auto optimized_samples(auto& r) -> void {
   );
   check(std::ranges::max(cubic) <= 1 && !discard_error && sampling_error <= 1 && std::ranges::max(premult) <= 1);
   check(r.destroy_render_target(*target).has_value());
-}
-
-auto additive_samples(std::string_view backend) -> void {
-  session::RenderSession render{{}};
-  render.width   = 33;
-  render.height  = 23;
-  render.device  = {.width = 33, .height = 23, .prefer_warp = true, .prewarm = false};
-  render.request = {.name = std::string{backend}, .strict = true, .offscreen = true};
-  check(render.start());
-  render.viewport = {0, 0, 33, 23};
-  render.current  = render.canvas;
-  std::array<SpriteInstance, session::accum_min_instances + 1> items{};
-  Draw2d                                                       guard{};
-  guard.instances = items;
-  guard.blend     = blend_mode::add_argb;
-  check(session::additive_run(guard));
-  guard.profile = blend_profile::ph3sx_separate;
-  check(!session::additive_run(guard));
-  guard.blend   = blend_mode::add_rgb;
-  guard.profile = blend_profile::ph3_legacy;
-  check(!session::additive_run(guard));
-  guard.profile         = blend_profile::native;
-  guard.alpha_threshold = 0;
-  check(!session::additive_run(guard));
-  guard.alpha_threshold = -1;
-  guard.depth_test      = true;
-  check(!session::additive_run(guard));
-  guard.depth_test  = false;
-  guard.fog.enabled = true;
-  check(!session::additive_run(guard));
-  guard.fog.enabled              = false;
-  guard.shader.shader.generation = 1;
-  check(!session::additive_run(guard));
-  for (auto mode: {blend_mode::add_rgb, blend_mode::add_argb}) {
-    for (bool over: {false, true}) {
-      for (std::size_t i{}; i < items.size(); ++i) {
-        auto const offset{static_cast<float>(i % 4)};
-        items[i] = {
-          .x     = offset,
-          .y     = offset,
-          .w     = 33 - 2 * offset,
-          .h     = 23 - 2 * offset,
-          .color = over                        ? 0x91ce8055u
-                 : mode == blend_mode::add_rgb ? 0x03040102u
-                                               : 0x06a04820u
-        };
-      }
-      auto const sample{[&](std::size_t count, bool direct) {
-        auto& pass{render.pass()};
-        pass.clear = {Color::from_argb_u32(0x15192329)};
-        auto& run{pass.draws.emplace_back()};
-        run.blend     = mode;
-        run.instances = std::span{items}.first(count);
-        // An always-passing test blocks accumulation while preserving the source.
-        if (direct) {
-          run.alpha_threshold = 0;
-          run.comparison      = alpha_compare::always;
-        }
-        render.prepare_frame();
-        check(render.frame.passes.size() == (direct || count < session::accum_min_instances ? 1 : 3));
-        render.flush();
-        image::Image out;
-        check(!render.failed && render.readback(render.canvas, out, {}));
-        check(out.width == 33 && out.height == 23 && out.rgba.front() > 25);
-        render.collect();
-        return out.rgba;
-      }};
-      auto const small{sample(session::accum_min_instances - 1, false)};
-      check(small == sample(session::accum_min_instances - 1, true));
-      check(pixel_delta(sample(session::accum_min_instances, false), sample(session::accum_min_instances, true)) <= 2);
-      auto const ref{sample(items.size(), true)};
-      auto const actual{sample(items.size(), false)};
-      auto const diff{pixel_delta(ref, actual)};
-      std::println(
-        "{} accumulation {} {} max_abs_diff={}/255",
-        backend,
-        mode == blend_mode::add_argb ? "ARGB" : "RGB",
-        over ? "overexposed" : "SDR",
-        diff
-      );
-      check(diff <= 2);
-    }
-  }
 }
 
 auto bicubic_samples(auto& r) -> void {
@@ -2969,7 +2886,6 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
   );
   check(!extra.device_removed && extra.debug_error_count == 0);
   optimized_samples(r);
-  additive_samples(backend_type::backend_name);
   check(r.wait_idle().has_value());
   while (r.drain_retired_step()) {}
   // One target, four straight source textures, and one premultiplied copy.

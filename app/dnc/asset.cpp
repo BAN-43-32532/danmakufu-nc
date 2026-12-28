@@ -14,9 +14,8 @@ auto legacy_units(std::wstring_view text) -> int { return engine::platform::desk
 }  // namespace
 
 auto Application::resolve_layout_font(engine::text::FontStyle& font) -> void {
-  // Keep up to eight families at eight sizes/styles per atlas. Empty means no substitution.
-  constexpr std::size_t max_layout_font_cache_entries = 64;
-  std::scoped_lock      lock{font_gate};
+  // Empty cached substitution means no available replacement family.
+  std::scoped_lock lock{font_gate};
   if (auto const it = layout_faces.find(font); it != layout_faces.end()) {
     if (!it->second.empty()) font.family = it->second;
     return;
@@ -29,7 +28,7 @@ auto Application::resolve_layout_font(engine::text::FontStyle& font) -> void {
     mapped = engine::platform::desktop::resolve_font_face(font);
     if (!available(mapped)) mapped.clear();
   }
-  if (layout_faces.size() >= max_layout_font_cache_entries) layout_faces.clear();
+  if (layout_faces.size() >= engine::limit::max_layout_font_cache_entries) layout_faces.clear();
   layout_faces.emplace(font, mapped);
   if (!mapped.empty()) font.family = std::move(mapped);
 }
@@ -40,7 +39,7 @@ auto Application::layout(std::string const& text, engine::text::LayoutOptions co
   resolve_layout_font(effective.font);
   engine::dx::TextGeometry result;
   auto                     append_ruby = [&](engine::text::Placement glyph, rt::TextBatch& batch) {
-    if (depth >= 32) {
+    if (depth >= engine::limit::max_ruby_depth) {
       journal.report("Ruby nesting limit exceeded");
       return;
     }

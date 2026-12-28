@@ -17,6 +17,13 @@ inline constexpr std::uint32_t max_ruby_depth                 = 32;
 // Limit resident samples and metadata separately, including libraries of tiny effects.
 inline constexpr std::size_t   max_static_audio_cache_bytes   = 64u << 20;
 inline constexpr std::uint32_t max_static_audio_cache_entries = 512;
+// Cap premultiplied alpha copies to one 4096-square RGBA8 page.
+inline constexpr std::uint64_t max_premult_cache_bytes        = 4096ull * 4096ull * 4ull;
+// Catmull-Rom touches two texels on each side of the sample center.
+inline constexpr std::uint32_t sprite_trim_margin_texels      = 2;
+// Budget for 16 families x 16 size/style combinations shared across atlases, and 8 x 8 per atlas.
+inline constexpr std::size_t   max_font_resolve_cache_entries = 256;
+inline constexpr std::size_t   max_layout_font_cache_entries  = 64;
 }  // namespace engine::limit
 
 // --- merged from engine/core/file.cppm ---

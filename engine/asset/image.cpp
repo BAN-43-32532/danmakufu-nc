@@ -22,7 +22,7 @@ using byte                       = std::uint8_t;
 using bytes_view                 = std::span<byte const>;
 using pixel                      = std::array<byte, 4>;
 constexpr auto        invalid    = std::unexpected(error::invalid_stream);
-constexpr std::size_t max_pixels = 16384ull * 16384;
+constexpr std::size_t max_pixels = limit::max_image_pixels;
 
 auto le16(byte const* p) -> unsigned { return p[0] | (unsigned{p[1]} << 8u); }
 

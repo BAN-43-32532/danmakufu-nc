@@ -482,9 +482,15 @@ void config_recovery() {
   check(!legacy.is_exists("game_mode") && full.get_record_as_string_a("game_mode") == "ph3");
   check(!legacy.is_exists("subpixel") && full.get_record_as_boolean("subpixel"));
   check(!legacy.is_exists("separate_text") && full.get_record_as_boolean("separate_text"));
-  check(full.get_entry_count() == 47 && full.is_exists("hdr_display_id") && full.is_exists("hdr_black_nits")
-        && full.is_exists("window_size") && full.is_exists("hdr_mode") && full.is_exists("sprite_filter")
-        && !full.is_exists("preset"));
+  check(
+    full.get_entry_count() == 48
+    && full.is_exists("hdr_display_id")
+    && full.is_exists("hdr_black_nits")
+    && full.is_exists("window_size")
+    && full.is_exists("hdr_mode")
+    && full.is_exists("sprite_filter")
+    && !full.is_exists("preset")
+  );
   for (auto const& [name, setting]: graphics) check(full.is_exists(name));
   check(fs::last_write_time(cfg_path) >= fs::last_write_time(native));
 

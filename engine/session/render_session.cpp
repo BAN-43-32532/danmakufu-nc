@@ -452,11 +452,6 @@ auto RenderSession::release_scratch() noexcept -> void {
   for (auto const& entry: scratch_)
     if (!with_renderer([&](auto& gpu) { return gpu.destroy_render_target(entry.target); })) failed = true;
   scratch_.clear();
-  if (accumulation_.generation) {
-    release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(accumulation_); }));
-    accumulation_ = {};
-    accumulated_  = {};
-  }
   if (text_layer_.generation) {
     release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(text_layer_); }));
     text_layer_ = {};
@@ -530,113 +525,6 @@ auto RenderSession::transform_canvas(math::Mat4 const& matrix, bool effect) -> v
   draw.vertices.assign(quad.begin(), quad.end());
 }
 
-auto additive_run(gfx::Draw2d const& draw) noexcept -> bool {
-  if (
-    draw.instances.size() < accum_min_instances
-    || draw.depth_test
-    || draw.depth_write
-    || draw.projected
-    || draw.fog.enabled
-    || draw.shader.shader.generation
-    || draw.glyph
-    || draw.alpha_threshold >= 0
-    || draw.profile == gfx::blend_profile::ph3_legacy
-    || draw.pre_encoded
-    || draw.wireframe
-  )
-    return false;
-  // Separate alpha on ADD_ARGB attenuates destination coverage. It cannot be summed.
-  return draw.blend == gfx::blend_mode::add_rgb
-      || (draw.blend == gfx::blend_mode::add_argb && draw.profile == gfx::blend_profile::native);
-}
-
-auto RenderSession::accumulate(gfx::RenderFrame& batch) -> void {
-  if (!canvas.generation || canvas_antialias || canvas_format_ != gfx::pixel_format::rgba8_unorm) return;
-  auto const  w{static_cast<int>(std::lround(static_cast<float>(width) * scale))};
-  auto const  h{static_cast<int>(std::lround(static_cast<float>(height) * scale))};
-  auto const  eligible{[&](gfx::RenderPass const& pass) {
-    return pass.target == canvas
-        && !pass.copy_source.generation
-        && !pass.backdrop.generation
-        && !pass.fog.enabled
-        && !pass.ui_nits
-        && pass.sprites.empty()
-        && pass.meshes.empty()
-        && pass.viewport == gfx::Region{0, 0, w, h}
-        && pass.logical_width > 0
-        && pass.logical_height > 0;
-  }};
-  std::size_t runs{}, commands{batch.presents.size()};
-  for (auto const& pass: batch.passes) {
-    commands += pass.draws.size() + pass.meshes.size() + pass.sprites.size();
-    if (eligible(pass)) runs += static_cast<std::size_t>(std::ranges::count_if(pass.draws, additive_run));
-  }
-  if (!runs || commands + runs >= gfx::submission_capacity) return;
-  // Splitting a pass in the high-resolution text tail would insert a barrier
-  // and move preceding glyphs back to the logical canvas.
-  if (text_scale() > 1 && std::ranges::any_of(batch.passes, [](auto const& pass) {
-    return std::ranges::any_of(pass.draws, &gfx::Draw2d::glyph);
-  }))
-    return;
-
-  // Cache a single canvas-sized, 1:1 RGBA8 target. Matching the blend precision
-  // retains per-fragment rounding. For nonnegative integer increments, saturated
-  // addition is associative (maximum saturation-order difference 0/255).
-  if (!accumulation_.generation) {
-    auto const created{with_renderer([&](auto& gpu) {
-      return gpu.create_render_target({static_cast<unsigned>(w), static_cast<unsigned>(h), false, 1, canvas_format_});
-    })};
-    if (!created) return;
-    auto const texture{with_renderer([&](auto& gpu) { return gpu.render_target_texture(*created); })};
-    if (!texture) {
-      release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(*created); }));
-      return;
-    }
-    accumulation_ = *created;
-    accumulated_  = *texture;
-  }
-
-  std::vector<gfx::RenderPass> ordered;
-  ordered.reserve(batch.passes.size() + 2 * runs);
-  for (auto& pass: batch.passes) {
-    if (!eligible(pass) || std::ranges::none_of(pass.draws, additive_run)) {
-      ordered.push_back(std::move(pass));
-      continue;
-    }
-    auto draws_in_order{std::exchange(pass.draws, {})};
-    auto segment{pass};
-    pass.clear.enabled = pass.clear_depth.enabled = false;
-    for (auto& run: draws_in_order) {
-      if (!additive_run(run)) {
-        segment.draws.push_back(std::move(run));
-        continue;
-      }
-      if (segment.clear.enabled || segment.clear_depth.enabled || !segment.draws.empty())
-        ordered.push_back(std::move(segment));
-      auto& layer{ordered.emplace_back()};
-      layer.target              = accumulation_;
-      layer.clear.color         = {0, 0, 0, 0};
-      layer.clear_depth.enabled = false;
-      layer.viewport            = pass.viewport;
-      layer.logical_width       = pass.logical_width;
-      layer.logical_height      = pass.logical_height;
-      layer.draws.push_back(std::move(run));
-      segment = pass;
-      auto& composite{segment.draws.emplace_back()};
-      composite.texture   = accumulated_;
-      composite.blend     = gfx::blend_mode::add_rgb;
-      composite.primitive = gfx::topology::triangle_strip;
-      composite.sampler   = gfx::sampler_mode::point_clamp;
-      auto const quad{display_quad(math::identity(), pass.logical_width, pass.logical_height)};
-      auto       vertices{arena_.allocate<gfx::Vertex2d>(quad.size())};
-      std::ranges::copy(quad, vertices.begin());
-      composite.scratch = vertices;
-    }
-    ordered.push_back(std::move(segment));
-  }
-  batch.passes = std::move(ordered);
-}
-
 auto RenderSession::prepare_frame() -> void {
   auto before = drill ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   for (auto const& item: pending_) {
@@ -661,7 +549,6 @@ auto RenderSession::prepare_frame() -> void {
     for (auto& pass: batch.passes)
       for (auto& run: pass.draws)
         if (run.instance_count) run.instances = std::span(instances_).subspan(run.instance_offset, run.instance_count);
-    accumulate(batch);
     snapshots_ += gfx::snapshot_feedback(batch, [&](auto target) {
       return checked(with_renderer([&](auto& gpu) { return gpu.render_target_texture(target); }));
     }, [&](auto target) { return scratch_for(target); }, [&](auto target) {
