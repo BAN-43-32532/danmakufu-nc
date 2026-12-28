@@ -11,19 +11,19 @@ import dnc.engine.session.render_type;
 
 namespace engine::dx {
 namespace {
-float coordinate(double n) noexcept {
+auto coordinate(double n) noexcept -> float {
   constexpr auto limit = std::numeric_limits<float>::max();
   return n >= -limit && n <= limit ? static_cast<float>(n) : 0.f;
 }
 
-int pixel(float n) noexcept {
+auto pixel(float n) noexcept -> int {
   return static_cast<double>(n) >= std::numeric_limits<int>::min()
           && static_cast<double>(n) <= std::numeric_limits<int>::max()
          ? static_cast<int>(n)
          : 0;
 }
 
-void stop_sound(Entry const& object, Objects& table) {
+auto stop_sound(Entry const& object, Objects& table) -> void {
   if (!object || object->kind != Class::sound) return;
   auto& sound = static_cast<Sound&>(*object);
   table.cancel(sound.get_player());
@@ -42,42 +42,42 @@ Object::~Object() {
   if (manager_) manager_->recycle(this);
 }
 
-void Object::set_object_manager(Objects* manager) {
+auto Object::set_object_manager(Objects* manager) -> void {
   manager_ = manager;
   device   = manager ? manager->device : nullptr;
 }
 
-int Object::get_render_priority_i() const {
+auto Object::get_render_priority_i() const -> int {
   return manager_ ? priority_index(manager_->get_render_bucket_capacity()) : 0;
 }
 
-Primitive* Object::prim_part() noexcept { return primitive_part_ ? static_cast<Primitive*>(this) : nullptr; }
+auto Object::prim_part() noexcept -> Primitive* { return primitive_part_ ? static_cast<Primitive*>(this) : nullptr; }
 
-void Object::set_x_value(double v) {
+auto Object::set_x_value(double v) -> void {
   if (axis) (*axis)(false, v);
   position_.x = coordinate(v);
 }
 
-void Object::set_y_value(double v) {
+auto Object::set_y_value(double v) -> void {
   if (axis) (*axis)(true, v);
   position_.y = coordinate(v);
 }
 
-void Object::set_z(double v) { position_.z = coordinate(v); }
+auto Object::set_z(double v) -> void { position_.z = coordinate(v); }
 
-void Object::set_angle_x(double v) { angle_.x = coordinate(v); }
+auto Object::set_angle_x(double v) -> void { angle_.x = coordinate(v); }
 
-void Object::set_angle_y(double v) { angle_.y = coordinate(v); }
+auto Object::set_angle_y(double v) -> void { angle_.y = coordinate(v); }
 
-void Object::set_angle_z(double v) { angle_.z = coordinate(v); }
+auto Object::set_angle_z(double v) -> void { angle_.z = coordinate(v); }
 
-void Object::set_scale_x(double v) { scale_.x = coordinate(v); }
+auto Object::set_scale_x(double v) -> void { scale_.x = coordinate(v); }
 
-void Object::set_scale_y(double v) { scale_.y = coordinate(v); }
+auto Object::set_scale_y(double v) -> void { scale_.y = coordinate(v); }
 
-void Object::set_scale_z(double v) { scale_.z = coordinate(v); }
+auto Object::set_scale_z(double v) -> void { scale_.z = coordinate(v); }
 
-void Object::set_shader(Effect effect) {
+auto Object::set_shader(Effect effect) -> void {
   if (kind == Class::mesh) {
     auto& mesh = static_cast<Model&>(*this).mesh_;
     if (mesh) mesh->shader_ = effect;
@@ -86,7 +86,7 @@ void Object::set_shader(Effect effect) {
   shader = std::move(effect);
 }
 
-Effect Object::get_shader() const {
+auto Object::get_shader() const -> Effect {
   return primitive_part_ || kind == Class::effect || kind == Class::label || kind == Class::mesh ? shader : nullptr;
 }
 
@@ -126,12 +126,12 @@ Lines::Lines(): FileObject(Class::lines) {}
 
 Binary::Binary(): FileObject(Class::binary) {}
 
-bool FileObject::open_r(std::string const& path) {
+auto FileObject::open_r(std::string const& path) -> bool {
   return kind == Class::lines ? static_cast<Lines&>(*this).file_.open_read(io::native_path(path))
                               : static_cast<Binary&>(*this).file.open_read(io::native_path(path));
 }
 
-bool FileObject::open_w(std::string const& path) {
+auto FileObject::open_w(std::string const& path) -> bool {
   if (kind == Class::binary)
     return static_cast<Binary&>(*this).file.open_rw(
       {.path = io::native_path(path), .allowed_root = utility::PathProperty::get_module_directory()}
@@ -151,7 +151,7 @@ auto FileObject::size() const -> std::uint64_t {
                               : static_cast<Binary const&>(*this).file.size();
 }
 
-bool Sound::load(std::string path) {
+auto Sound::load(std::string path) -> bool {
   return script::DxSoundState::load(std::move(path), [this](auto const& key) {
     return device ? device->get_player(key) : nullptr;
   });
@@ -165,44 +165,44 @@ auto vertices(Primitive& prim, auto apply) {
 }
 }  // namespace
 
-void Primitive::set_primitive_kind(int type) {
+auto Primitive::set_primitive_kind(int type) -> void {
   if (type >= 1 && type <= 6) topology = static_cast<session::Primitive>(type);
 }
 
-void Primitive::resize_vertices(int n) {
+auto Primitive::resize_vertices(int n) -> void {
   if (n < 0) return;
   if (flat()) static_cast<Plane&>(*this).buffer.set_vertex_count(n);
   else if (kind != Class::trail) static_cast<Space&>(*this).buffer.set_vertex_count(n);
 }
 
-int Primitive::get_vertex_count() const {
+auto Primitive::get_vertex_count() const -> int {
   if (kind == Class::trail) return 0;
   return flat() ? static_cast<Plane const&>(*this).buffer.vertex_count()
                 : static_cast<Space const&>(*this).buffer.vertex_count();
 }
 
-void Primitive::set_vertex_coordinates(int index, float x, float y, float z) {
+auto Primitive::set_vertex_coordinates(int index, float x, float y, float z) -> void {
   if (flat()) return static_cast<Plane&>(*this).buffer.set_vertex_position(index, {x, y, z, 1});
   vertices(*this, [&](auto v) { v.position(index, {x, y, z}); });
 }
 
-void Primitive::set_vertex_texcoord(int index, float u, float v) {
+auto Primitive::set_vertex_texcoord(int index, float u, float v) -> void {
   vertices(*this, [&](auto edit) { edit.uv(index, {u, v}); });
 }
 
-void Primitive::set_vertex_tint(int index, int r, int g, int b) {
+auto Primitive::set_vertex_tint(int index, int r, int g, int b) -> void {
   vertices(*this, [&](auto v) { v.tint({r, g, b}, index); });
 }
 
-void Primitive::set_vertex_opacity(int index, int alpha) {
+auto Primitive::set_vertex_opacity(int index, int alpha) -> void {
   vertices(*this, [&](auto v) { v.alpha(alpha, index); });
 }
 
-math::Vec3 Primitive::get_vertex_position(int index) {
+auto Primitive::get_vertex_position(int index) -> math::Vec3 {
   return vertices(*this, [&](auto v) { return v.position(index); });
 }
 
-void Object::set_rgb_components(int r, int g, int b) {
+auto Object::set_rgb_components(int r, int g, int b) -> void {
   render_tint = session::pack_argb(session::get_color_a(render_tint), r, g, b);
   if (kind == Class::label) return static_cast<Text&>(*this).tint({r, g, b});
   if (kind == Class::trail) {
@@ -217,7 +217,7 @@ void Object::set_rgb_components(int r, int g, int b) {
   else if (auto* prim = prim_part()) vertices(*prim, [&](auto v) { v.tint({r, g, b}); });
 }
 
-void Object::set_opacity(int a) {
+auto Object::set_opacity(int a) -> void {
   render_tint = session::set_color_a(render_tint, a);
   auto alpha = [&](auto& color) { color = session::set_color_a(color, a); };
   if (kind == Class::list) alpha(static_cast<List&>(*this).buffer.color);
@@ -227,7 +227,7 @@ void Object::set_opacity(int a) {
   } else if (auto* prim = prim_part(); prim && kind != Class::trail) vertices(*prim, [&](auto v) { v.alpha(a); });
 }
 
-void Primitive::set_source_rectangle(session::Rect rect) {
+auto Primitive::set_source_rectangle(session::Rect rect) -> void {
   if (kind == Class::list) static_cast<List&>(*this).buffer.source = rect;
   else if (image) {
     if (flat()) static_cast<Plane&>(*this).buffer.set_source_rect(rect, extent());
@@ -235,20 +235,20 @@ void Primitive::set_source_rectangle(session::Rect rect) {
   }
 }
 
-void Primitive::set_destination_rect(session::Rect rect) {
+auto Primitive::set_destination_rect(session::Rect rect) -> void {
   if (kind == Class::list) static_cast<List&>(*this).buffer.set_list_rect(rect);
   else if (flat()) static_cast<Plane&>(*this).buffer.set_dest_rect(rect);
   else static_cast<Space&>(*this).buffer.set_dest_rect(rect);
 }
 
-void Plane::set_destination_center() {
+auto Plane::set_destination_center() -> void {
   if (!image) return;
   auto const* gpu = image->data ? image->data->asset().get() : nullptr;
   if (kind == Class::list) buffer.center_list(gpu);
   else buffer.set_dest_center(extent(), gpu);
 }
 
-void List::append_vertex() {
+auto List::append_vertex() -> void {
   buffer.sx = device && device->client.dialect && device->client.dialect->semantics.typed_int64;
   if (image)
     buffer.add_vertex(
@@ -256,7 +256,7 @@ void List::append_vertex() {
     );
 }
 
-void List::freeze_vertices() {
+auto List::freeze_vertices() -> void {
   buffer.sx = device && device->client.dialect && device->client.dialect->semantics.typed_int64;
   buffer.close_vertex();
   if (buffer.sx) {
@@ -268,7 +268,7 @@ void List::freeze_vertices() {
   scale_    = {1, 1, 1};
 }
 
-void Text::measure() {
+auto Text::measure() -> void {
   if (!device || !device->layout || !device->services.graphics) return;
   auto& graphics = *device->services.graphics;
   if (!b_change_ && atlas_epoch == graphics.atlas.epoch() && raster_scale == graphics.raster_scale()) return;
@@ -280,12 +280,14 @@ void Text::measure() {
   b_change_    = false;
 }
 
-std::vector<int> Text::get_text_count_cu() {
+auto Text::get_text_count_cu() -> std::vector<int> {
   measure();
   std::vector<int> result;
   result.reserve(text_info_.lines.size());
   for (auto const& line: text_info_.lines)
-    result.push_back(static_cast<int>(std::min<std::size_t>(line.codes.size(), std::numeric_limits<int>::max())));
+    result.push_back(
+      static_cast<int>(std::ranges::min(line.codes.size(), static_cast<std::size_t>(std::numeric_limits<int>::max())))
+    );
   return result;
 }
 
@@ -309,7 +311,7 @@ auto SpriteAnimation::advance() -> session::Rect {
   return frame.source;
 }
 
-void Object::run_frame_step() {
+auto Object::run_frame_step() -> void {
   if (auto* sprite{prim_part()}; sprite && sprite->animation && sprite->animation->play.active)
     sprite->set_source_rectangle(sprite->animation->advance());
   if (tick) {
@@ -327,7 +329,7 @@ void Object::run_frame_step() {
   trail.advance();
 }
 
-void Object::set_render_state() {
+auto Object::set_render_state() -> void {
   if (!device || !device->services.graphics || !render_part_ || kind == Class::effect) return;
   auto& graphics = *device->services.graphics;
   bool  flat     = kind == Class::label || kind == Class::plane || kind == Class::list;
@@ -345,7 +347,7 @@ void Object::set_render_state() {
   graphics.cull = static_cast<unsigned>(mode_culling_);
 }
 
-void Object::render_frame() {
+auto Object::render_frame() -> void {
   if (!device || !device->services.graphics || !render_part_ || kind == Class::effect) return;
   if (render_target) device->with_render_target(render_target, [&] { draw_object(); });
   else draw_object();
@@ -492,9 +494,9 @@ auto Object::draw_object() -> void {
       auto const& lighting     = model.lighting;
       graphics.lighting        = lighting.enabled.value_or(enabled);
       graphics.specular        = lighting.specular.value_or(specular_enabled);
-      graphics.light.Diffuse   = lighting.diffuse.value_or(previous.Diffuse);
-      graphics.light.Ambient   = lighting.ambient.value_or(previous.Ambient);
-      graphics.light.Specular  = lighting.highlight.value_or(previous.Specular);
+      graphics.light.diffuse   = lighting.diffuse.value_or(previous.diffuse);
+      graphics.light.ambient   = lighting.ambient.value_or(previous.ambient);
+      graphics.light.specular  = lighting.highlight.value_or(previous.specular);
       graphics.light.direction = lighting.direction.value_or(previous.direction);
       mesh->draw(
         {
@@ -515,7 +517,7 @@ auto Object::draw_object() -> void {
   if (fog) graphics.fog.enabled = true;
 }
 
-bool Objects::object_position(int id, math::Vec3& pos) {
+auto Objects::object_position(int id, math::Vec3& pos) -> bool {
   if (id < 0) return false;
   auto index = static_cast<unsigned>(id);
   if (is_sprite_slot(index)) pos = sprites_.position[row_index(index)];
@@ -531,22 +533,22 @@ bool Objects::object_position(int id, math::Vec3& pos) {
   return true;
 }
 
-int Objects::insert_sprite(std::int64_t owner) {
+auto Objects::insert_sprite(std::int64_t owner) -> int {
   auto id = add_sprite(owner, 1, 5, [this](unsigned index) { detach(index); });
   return std::in_range<int>(id) ? static_cast<int>(id) : -1;
 }
 
-int Objects::add_object(Entry const& obj, bool active) {
+auto Objects::add_object(Entry const& obj, bool active) -> int {
   auto id = insert(this, obj, active);
   if (id >= 0 && attached) (*attached)(obj);
   return id;
 }
 
-void Objects::add_object(int id, Entry const& obj, bool active) {
+auto Objects::add_object(int id, Entry const& obj, bool active) -> void {
   if (id >= 0) assign(*this, static_cast<unsigned>(id), obj, active);
 }
 
-void Objects::delete_object(int id) {
+auto Objects::delete_object(int id) -> void {
   sprite_filters.erase(id);
   slot_targets.erase(id);
   untransformed.erase(id);
@@ -564,11 +566,11 @@ void Objects::delete_object(int id) {
   });
 }
 
-void Objects::delete_object_by_script_id(std::int64_t owner) {
+auto Objects::delete_object_by_script_id(std::int64_t owner) -> void {
   erase_owned(owner, [this](unsigned id) { delete_object(static_cast<int>(id)); });
 }
 
-void Objects::clear_object() {
+auto Objects::clear_object() -> void {
   sprite_filters.clear();
   slot_targets.clear();
   untransformed.clear();
@@ -576,7 +578,7 @@ void Objects::clear_object() {
   release_all(*this, [this](Entry const& obj) { stop_sound(obj, *this); });
 }
 
-void Objects::advance_active() {
+auto Objects::advance_active() -> void {
   work_active(worked.has_value(), [this](unsigned id, world::Handle ticket, world::Kind type, Entry const& object) {
     if (worked) (*worked)(static_cast<int>(id), type == world::Kind::sprite ? 2 : object ? object->type_object_ : -1);
     if (object && world_.valid(id, ticket)) object->run_frame_step();
@@ -588,7 +590,7 @@ auto Objects::advance_frames() -> void {
   work_active(true, [this](unsigned id, world::Handle, world::Kind, Entry const&) { ++exist_frames[id]; });
 }
 
-void Objects::work_object() {
+auto Objects::work_object() -> void {
   if (device && device->client.dialect && device->client.dialect->semantics.typed_int64) advance_frames();
   if (
     !update(
@@ -605,7 +607,7 @@ void Objects::work_object() {
   if (device && !device->rendering()) drain_transient();
 }
 
-void Objects::drain_transient() {
+auto Objects::drain_transient() -> void {
   if (!device || !device->client.dialect || !device->client.dialect->semantics.typed_int64) return;
   work_active(true, [](unsigned, world::Handle, world::Kind, Entry const& obj) {
     if (!obj) return;
@@ -618,14 +620,14 @@ void Objects::drain_transient() {
     if (obj->kind == Class::list) {
       auto& list = static_cast<List&>(*obj);
       if (list.auto_clear) {
-        std::swap(list.previous, list.buffer);
+        std::ranges::swap(list.previous, list.buffer);
         list.reset_vertex_count();
       }
     }
   });
 }
 
-void Objects::prepare_render_object() {
+auto Objects::prepare_render_object() -> void {
   if (auto invalid = prepare_render(); invalid && device && device->failure)
     (*device->failure)("Render priority out of range [0,1]");
 }
@@ -640,7 +642,7 @@ auto Objects::draw_slot(int id, std::function_ref<void()> draw) -> void {
   filters = saved;
 }
 
-void Objects::draw_sprite(unsigned id) {
+auto Objects::draw_sprite(unsigned id) -> void {
   if (!device || !device->services.graphics || !is_sprite_slot(id)) return;
   auto sprite = sprite_row(id);
   auto row    = sprite.row;
@@ -651,7 +653,7 @@ void Objects::draw_sprite(unsigned id) {
   graphics.fog.enabled = false;
   graphics.lighting = graphics.write_depth = graphics.depth = false;
   graphics.set_blend(static_cast<unsigned>(sprites_.blend[row]));
-  graphics.cull = static_cast<unsigned>(std::max(1, sprites_.flags[row].cull));
+  graphics.cull = static_cast<unsigned>(std::ranges::max(1, sprites_.flags[row].cull));
   auto*                                              camera = device->services.camera2d;
   bool                                               permit = camera && camera->b_enable_ && sprites_.camera[row];
   if (untransformed.contains(static_cast<int>(id))) permit = false;
@@ -676,7 +678,7 @@ void Objects::draw_sprite(unsigned id) {
   if (fog) graphics.fog.enabled = true;
 }
 
-void Objects::draw_priority_bucket(int index, bool* cleared) {
+auto Objects::draw_priority_bucket(int index, bool* cleared) -> void {
   if (index < 0 || static_cast<std::size_t>(index) >= buckets_.size() || !device || !device->services.graphics) return;
   auto& graphics = *device->services.graphics;
   graphics.break_sprites();
@@ -698,7 +700,7 @@ void Objects::draw_priority_bucket(int index, bool* cleared) {
   graphics.break_sprites();
 }
 
-void Objects::render_object() {
+auto Objects::render_object() -> void {
   if (!device || !device->services.graphics) return;
   prepare_render_object();
   device->services.graphics->set_fog(

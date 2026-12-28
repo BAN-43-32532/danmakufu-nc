@@ -65,7 +65,7 @@ class Catalog {
     return true;
   }
 
-  void close() {
+  auto close() -> void {
     decltype(stamps_) retired;
     std::scoped_lock  guard(mutex_);
     retired.swap(stamps_);

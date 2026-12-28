@@ -15,32 +15,32 @@ auto argb(int alpha, int red, int green, int blue) noexcept -> std::uint32_t {
 
 auto square(int n) noexcept -> double { return static_cast<double>(n) * n; }
 
-Image dx_texture(Ports const& ports, runtime::TextureRef data) {
+auto dx_texture(Ports const& ports, runtime::TextureRef data) -> Image {
   auto result    = std::make_unique<Texture>();
   result->device = ports.textures;
   result->data   = std::move(data);
   return result;
 }
 
-Effect dx_shader(Ports const& ports) {
+auto dx_shader(Ports const& ports) -> Effect {
   auto result    = std::make_unique<Shader>();
   result->device = ports.shaders;
   return result;
 }
 
-std::shared_ptr<Mesh> dx_mesh(Ports const& ports, bool skinned) {
+auto dx_mesh(Ports const& ports, bool skinned) -> std::shared_ptr<Mesh> {
   auto result     = std::make_unique<Mesh>();
   result->device  = ports.graphics;
   result->skinned = skinned;
   return result;
 }
 
-bool dx_directory(Ports const&, std::string const& path) {
+auto dx_directory(Ports const&, std::string const& path) -> bool {
   auto dir = utility::PathProperty::get_file_directory(path);
   return dir.empty() || vfs::create_directories(dir);
 }
 
-int dx_text_width(Ports const& ports, std::string const& text) {
+auto dx_text_width(Ports const& ports, std::string const& text) -> int {
   if (ports.fonts && ports.fonts->units) return (*ports.fonts->units)(text);
   int count{};
   for (auto c: script::to_script_text(text)) {
@@ -58,7 +58,7 @@ DxScript::DxScript(Ports const& adapters): ScriptClientBase(runtime::ClientServi
   register_dx_bindings(*this);
 }
 
-void DxScript::connect(Device& context) {
+auto DxScript::connect(Device& context) -> void {
   ports_               = {&context, &context, &context, &context, &context, &context, context.services};
   obj_manager_->device = &context;
   auto const sx        = context.client.dialect && context.client.dialect->semantics.typed_int64;
@@ -72,7 +72,7 @@ void DxScript::connect(Device& context) {
 
 DxScript::~DxScript() { clear_resources(); }
 
-int DxScript::add_object(Entry const& obj, bool active) {
+auto DxScript::add_object(Entry const& obj, bool active) -> int {
   if (!obj) return ID_INVALID;
   obj->id_script_ = id_script_;
   return object_table().add_object(obj, active);

@@ -802,16 +802,13 @@ class ScriptClientBase {
     return standalone_counts_;
   }
 
- private:
+  static inline script_type_manager default_types_{};
+
  public:
   static constexpr std::int64_t ID_SCRIPT_FREE = -1;
 
-  static auto get_default_script_type_manager() -> script_type_manager* {
-    static script_type_manager registry;
-    return &registry;
-  }
+  static auto get_default_script_type_manager() -> script_type_manager* { return &default_types_; }
 
- public:
   explicit ScriptClientBase(ClientServices const& services = {}, script::DialectProfile profile = {});
   ScriptClientBase(ScriptClientBase const&)                    = delete;
   ScriptClientBase(ScriptClientBase&&)                         = delete;

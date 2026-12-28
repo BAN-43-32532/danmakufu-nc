@@ -65,7 +65,9 @@ auto RenderSession::start() -> bool {
     if (!ok) {
       if (selected.require_gpu && candidate->telemetry().adapter_name.empty()) return ok;
       auto message = std::string("Backend initialization failed: ") + backend_type::backend_name.data();
-      io::diagnostic(std::format("{} (hr=0x{:08x})\n", message.c_str(), unsigned(candidate->telemetry().last_hresult)));
+      io::diagnostic(
+        std::format("{} (hr=0x{:08x})\n", message.c_str(), static_cast<unsigned>(candidate->telemetry().last_hresult))
+      );
       if (hooks_.message) (*hooks_.message)(message, true);
       return ok;
     }
@@ -108,8 +110,8 @@ auto RenderSession::start() -> bool {
       std::format(
         "adapter={} warp={} window={}\n",
         info.adapter_name.c_str(),
-        int(info.is_warp),
-        int(device.window != nullptr)
+        static_cast<int>(info.is_warp),
+        static_cast<int>(device.window != nullptr)
       )
     );
   if (profiling && device_owner_->backend() == backend_kind::d3d11)
@@ -151,7 +153,9 @@ auto RenderSession::resize(unsigned w, unsigned h, bool refresh) -> void {
   device.width  = w;
   device.height = h;
   auto const old_scale = scale;
-  scale         = std::min(float(w) / float(width), float(h) / float(height));
+  scale                = std::ranges::min(
+    static_cast<float>(w) / static_cast<float>(width), static_cast<float>(h) / static_cast<float>(height)
+  );
   if (gfx::uses_logical_canvas(present.filter)) scale = 1;
   present.canvas_scale = scale;
   if (old_scale != scale) {
@@ -162,7 +166,7 @@ auto RenderSession::resize(unsigned w, unsigned h, bool refresh) -> void {
       auto const logical_h{static_cast<float>(image->pixels.height)};
       auto const s{
         scale > 1.f && !gfx::uses_logical_canvas(present.filter)
-          ? std::max(1.f, std::min({scale, 4096.f / logical_w, 4096.f / logical_h}))
+          ? std::ranges::max(1.f, std::ranges::min({scale, 4096.f / logical_w, 4096.f / logical_h}))
           : 1.f
       };
       auto const new_w{static_cast<unsigned>(std::lround(logical_w * s))};
@@ -223,8 +227,8 @@ auto RenderSession::resize(unsigned w, unsigned h, bool refresh) -> void {
     canvas_format_ = output_hdr == gfx::hdr_output::sdr ? gfx::pixel_format::rgba8_unorm
                                                          : gfx::pixel_format::rgba16_float;
     return gpu.create_render_target(
-      {unsigned(std::lround(float(width) * scale)),
-       unsigned(std::lround(float(height) * scale)),
+      {static_cast<unsigned>(std::lround(static_cast<float>(width) * scale)),
+       static_cast<unsigned>(std::lround(static_cast<float>(height) * scale)),
        true,
        static_cast<std::uint8_t>(canvas_antialias ? 4 : 1),
        canvas_format_}
@@ -344,11 +348,15 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
   if (!image->mip.generation && !image->handle.generation && (!image->auto_scale || !std::ranges::contains(images, image)))
     images.push_back(image);
   if (image->target) {
-    auto const s = image->auto_scale && scale > 1.f && !gfx::uses_logical_canvas(present.filter)
-      ? std::max(1.f, std::min({scale, 4096.f / float(p.width), 4096.f / float(p.height)})) : 1.f;
+    auto const s =
+      image->auto_scale && scale > 1.f && !gfx::uses_logical_canvas(present.filter)
+        ? std::ranges::max(
+            1.f, std::ranges::min({scale, 4096.f / static_cast<float>(p.width), 4096.f / static_cast<float>(p.height)})
+          )
+        : 1.f;
     image->target_scale = s;
-    image->rt_width = unsigned(std::lround(float(p.width) * s));
-    image->rt_height = unsigned(std::lround(float(p.height) * s));
+    image->rt_width     = static_cast<unsigned>(std::lround(static_cast<float>(p.width) * s));
+    image->rt_height    = static_cast<unsigned>(std::lround(static_cast<float>(p.height) * s));
     image->rt_format = gfx::pixel_format::rgba8_unorm;
     image->rt        = checked(with_renderer([&](auto& gpu) {
       return gpu.create_render_target({image->rt_width, image->rt_height, true, 1, image->rt_format});
@@ -395,7 +403,7 @@ auto RenderSession::collect() -> void {
 
 auto RenderSession::area(gfx::Region r) const -> gfx::Region {
   auto const s = active_scale();
-  auto  pixel = [s](long v) { return int(std::lround(float(v) * s)); };
+  auto       pixel = [s](long v) { return static_cast<int>(std::lround(static_cast<float>(v) * s)); };
   return {pixel(r.left), pixel(r.top), pixel(r.right), pixel(r.bottom)};
 }
 
@@ -408,8 +416,8 @@ auto RenderSession::pass(bool clearing) -> gfx::RenderPass& {
     if (
       last.target == current
       && last.viewport == rect
-      && last.logical_width == float(w)
-      && last.logical_height == float(h)
+      && last.logical_width == static_cast<float>(w)
+      && last.logical_height == static_cast<float>(h)
     )
       return last;
   }
@@ -422,8 +430,8 @@ auto RenderSession::pass(bool clearing) -> gfx::RenderPass& {
     return with_renderer([](auto& gpu) { return gpu.telemetry().display_hdr; });
   });
   p.viewport       = rect;
-  p.logical_width  = float(w);
-  p.logical_height = float(h);
+  p.logical_width  = static_cast<float>(w);
+  p.logical_height = static_cast<float>(h);
   return p;
 }
 
@@ -442,8 +450,8 @@ auto RenderSession::scratch_for(gfx::RenderTargetHandle target) -> gfx::RenderTa
   auto     format = target == canvas ? canvas_format_ : gfx::pixel_format::rgba8_unorm;
   unsigned w = device.width, h = device.height;
   if (target == canvas) {
-    w = unsigned(std::lround(float(width) * scale));
-    h = unsigned(std::lround(float(height) * scale));
+    w = static_cast<unsigned>(std::lround(static_cast<float>(width) * scale));
+    h = static_cast<unsigned>(std::lround(static_cast<float>(height) * scale));
   } else if (target != output) {
     auto const it = std::ranges::find_if(images, [&](auto const& image) { return image->rt == target; });
     if (it == images.end()) {
@@ -473,7 +481,7 @@ auto RenderSession::display_quad(math::Mat4 const& matrix, float w, float h) -> 
   return {vertex(0, 0), vertex(1, 0), vertex(0, 1), vertex(1, 1)};
 }
 
-void RenderSession::transform_canvas(math::Mat4 const& matrix, bool effect) {
+auto RenderSession::transform_canvas(math::Mat4 const& matrix, bool effect) -> void {
   if (!canvas.generation || (!effect && matrix.m == math::identity().m)) return;
   auto temp = scratch_for(canvas);
   if (!temp.generation) return;
@@ -487,16 +495,21 @@ void RenderSession::transform_canvas(math::Mat4 const& matrix, bool effect) {
   output_pass.target                            = canvas;
   output_pass.clear.enabled                     = true;
   output_pass.clear_depth.enabled               = false;
-  output_pass.logical_width                     = float(width);
-  output_pass.logical_height                    = float(height);
-  output_pass.viewport = {0, 0, int(std::lround(float(width) * scale)), int(std::lround(float(height) * scale))};
+  output_pass.logical_width                     = static_cast<float>(width);
+  output_pass.logical_height                    = static_cast<float>(height);
+  output_pass.viewport                          = {
+    0,
+    0,
+    static_cast<int>(std::lround(static_cast<float>(width) * scale)),
+    static_cast<int>(std::lround(static_cast<float>(height) * scale))
+  };
   auto& draw           = output_pass.draws.emplace_back();
   draw.primitive       = gfx::topology::triangle_strip;
   draw.cull            = gfx::cull_mode::none;
   if (effect) draw.shader = binding;
   draw.texture         = texture;
   draw.sampler         = gfx::sampler_mode::linear_clamp;
-  auto quad            = display_quad(matrix, float(width), float(height));
+  auto quad            = display_quad(matrix, static_cast<float>(width), static_cast<float>(height));
   draw.vertices.assign(quad.begin(), quad.end());
 }
 
@@ -547,7 +560,7 @@ auto RenderSession::prepare_frame() -> void {
 
 // Scale the scene once, then continue the ordered 2D draw stream at output resolution.
 // Never move glyphs past a depth dependency, canvas readback or offscreen pass.
-void RenderSession::compose_text() {
+auto RenderSession::compose_text() -> void {
   auto const factor = text_scale();
   if (factor <= 1 || frame.presents.size() != 1 || frame.presents.front().source != canvas) return;
   auto first = frame.passes.size();
@@ -577,13 +590,13 @@ void RenderSession::compose_text() {
     }));
     if (!text_layer_.generation) return;
   }
-  auto const x = (float(device.width) - float(width) * factor) * .5f;
-  auto const y = (float(device.height) - float(height) * factor) * .5f;
+  auto const x        = (static_cast<float>(device.width) - static_cast<float>(width) * factor) * .5f;
+  auto const y        = (static_cast<float>(device.height) - static_cast<float>(height) * factor) * .5f;
   auto map_rect = [&](gfx::Region r) -> gfx::Region {
     if (!(r.right > r.left && r.bottom > r.top)) r = {0, 0, width, height};
     auto pixel = [&](int v, float origin) {
       if (present.filter == gfx::present_filter::integer_nearest) origin = std::floor(origin);
-      return static_cast<int>(std::lround(origin + float(v) * factor));
+      return static_cast<int>(std::lround(origin + static_cast<float>(v) * factor));
     };
     return {pixel(r.left, x), pixel(r.top, y), pixel(r.right, x), pixel(r.bottom, y)};
   };
@@ -595,8 +608,8 @@ void RenderSession::compose_text() {
     dst.target = text_layer_;
     dst.clear.enabled = dst.clear_depth.enabled = false;
     dst.viewport = map_rect(src.viewport);
-    dst.logical_width = src.logical_width > 0 ? src.logical_width : float(width);
-    dst.logical_height = src.logical_height > 0 ? src.logical_height : float(height);
+    dst.logical_width                           = src.logical_width > 0 ? src.logical_width : static_cast<float>(width);
+    dst.logical_height = src.logical_height > 0 ? src.logical_height : static_cast<float>(height);
     dst.emissive_gain = src.emissive_gain;
     dst.ui_nits = src.ui_nits;
     auto const begin = src.draws.begin() + static_cast<std::ptrdiff_t>(i == first ? offset : 0);
@@ -624,7 +637,7 @@ void RenderSession::compose_text() {
 }
 
 // A display-only slot must not re-enter script rendering or lose the composited text layer.
-bool RenderSession::repeat_present() {
+auto RenderSession::repeat_present() -> bool {
   if (!last_present_ || failed) return false;
   wait_for_slot();
   gfx::RenderFrame repeat;
@@ -675,16 +688,16 @@ auto RenderSession::readback(gfx::RenderTargetHandle handle, image::Image& image
   });
   if (it != images.end()) {
     auto const& target = **it;
-    int const right = int(target.pixels.width), bottom = int(target.pixels.height);
+    int const   right = static_cast<int>(target.pixels.width), bottom = static_cast<int>(target.pixels.height);
     auto const crop = rect.value_or(gfx::Region{0, 0, right, bottom});
-    int const x0 = std::max(0, crop.left), y0 = std::max(0, crop.top);
-    int const x1 = std::min(right, crop.right), y1 = std::min(bottom, crop.bottom);
+    int const   x0 = std::ranges::max(0, crop.left), y0 = std::ranges::max(0, crop.top);
+    int const   x1 = std::ranges::min(right, crop.right), y1 = std::ranges::min(bottom, crop.bottom);
     if (x0 >= x1 || y0 >= y1 || w != target.rt_width || h != target.rt_height) return false;
     // Round absolute edges so adjacent crops share a boundary even at fractional scales.
-    auto edge = [&](int n) { return unsigned(std::lround(float(n) * target.target_scale)); };
+    auto edge = [&](int n) { return static_cast<unsigned>(std::lround(static_cast<float>(n) * target.target_scale)); };
     auto const stride = w;
-    w = unsigned(x1 - x0);
-    h = unsigned(y1 - y0);
+    w                 = static_cast<unsigned>(x1 - x0);
+    h                 = static_cast<unsigned>(y1 - y0);
     for (int y = y0; y < y1; ++y) {
       auto const top = edge(y), end = edge(y + 1);
       for (int x = x0; x < x1; ++x) {
@@ -694,8 +707,8 @@ auto RenderSession::readback(gfx::RenderTargetHandle handle, image::Image& image
         for (auto v = top; v < end; ++v)
           for (auto u = left; u < limit; ++u)
             for (unsigned c = 0; c < 4; ++c) sum[c] += data[4uz * (v * stride + u) + c];
-        auto const dst = 4uz * (unsigned(y - y0) * w + unsigned(x - x0));
-        for (unsigned c = 0; c < 4; ++c) data[dst + c] = std::uint8_t((sum[c] + count / 2) / count);
+        auto const dst = 4uz * (static_cast<unsigned>(y - y0) * w + static_cast<unsigned>(x - x0));
+        for (unsigned c = 0; c < 4; ++c) data[dst + c] = static_cast<std::uint8_t>((sum[c] + count / 2) / count);
       }
     }
     data.resize(4uz * w * h);
@@ -703,7 +716,10 @@ auto RenderSession::readback(gfx::RenderTargetHandle handle, image::Image& image
   }
   if (rect) {
     gfx::Region r{
-      std::max(0, rect->left), std::max(0, rect->top), std::min(int(w), rect->right), std::min(int(h), rect->bottom)
+      std::ranges::max(0, rect->left),
+      std::ranges::max(0, rect->top),
+      std::ranges::min(static_cast<int>(w), rect->right),
+      std::ranges::min(static_cast<int>(h), rect->bottom)
     };
     if (r.left >= r.right || r.top >= r.bottom) return false;
     auto stride = w;
@@ -729,13 +745,13 @@ auto RenderSession::save_image(std::string const& path, image::Image const& imag
 auto RenderSession::report_capture(image::Image const& pixels, std::string& report) -> bool {
   auto const& data = pixels.rgba;
   auto const  w = pixels.width, h = pixels.height;
-  if (!w || !h || data.size() % 4 || std::uint64_t(w) * h != data.size() / 4) return false;
+  if (!w || !h || data.size() % 4 || static_cast<std::uint64_t>(w) * h != data.size() / 4) return false;
   unsigned           nonblack = 0, colored = 0;
   unsigned long long sum = 0;
   for (std::size_t i = 0; i < data.size(); i += 4) {
     int r = data[i], g = data[i + 1], b = data[i + 2];
     nonblack += r + g + b != 0;
-    colored  += std::max({r, g, b}) - std::min({r, g, b}) > 8;
+    colored  += std::ranges::max({r, g, b}) - std::ranges::min({r, g, b}) > 8;
     sum      += 54 * r + 183 * g + 19 * b;
   }
   release_scratch();
@@ -745,7 +761,7 @@ auto RenderSession::report_capture(image::Image const& pixels, std::string& repo
   for (auto const& image: images) {
     cpu     += image->pixels.rgba.capacity();
     encoded += image->encoded.capacity();
-    if (!image->target) baseline += std::size_t(image->pixels.width) * image->pixels.height * 4;
+    if (!image->target) baseline += static_cast<std::size_t>(image->pixels.width) * image->pixels.height * 4;
   }
   report += std::format(
     "memory local={} used={} nonlocal={} shared_used={} uma={} soft={} rgba_baseline={} rgba_retained={} encoded={} "
@@ -754,7 +770,7 @@ auto RenderSession::report_capture(image::Image const& pixels, std::string& repo
     budget_.used,
     budget_.shared,
     budget_.shared_used,
-    int(budget_.uma),
+    static_cast<int>(budget_.uma),
     budget_.soft_limit(),
     baseline,
     cpu,
@@ -775,18 +791,18 @@ auto RenderSession::report_capture(image::Image const& pixels, std::string& repo
     : device_owner_->backend() == backend_kind::d3d12 ? "d3d12"
                                                       : "d3d11",
     t.adapter_name.c_str(),
-    int(t.is_warp),
-    int(t.debug_layer_active),
+    static_cast<int>(t.is_warp),
+    static_cast<int>(t.debug_layer_active),
     t.debug_error_count,
     t.pending_retirements,
-    int(t.device_removed),
+    static_cast<int>(t.device_removed),
     recoveries,
     frames,
     w,
     h,
     nonblack,
     colored,
-    double(sum) / (256. * w * h),
+    static_cast<double>(sum) / (256. * w * h),
     draws,
     meshes,
     shaders,
@@ -808,7 +824,7 @@ auto RenderSession::report_capture(image::Image const& pixels, std::string& repo
       && !failed;
 }
 
-void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImage> const& owner) {
+auto RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImage> const& owner) -> void {
   auto const [type, count, vertices, indices, format, sprite, linear] = stream;
   if (count == 0) return;
   if (
@@ -822,7 +838,7 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
   bool const atlas_strip = type == Primitive::triangle_strip && count == 2 && image && !format
                         && fill == fill_solid && !image->glyph && !binding.shader.generation;
   auto const size = atlas_strip ? 4uz
-                    : std::size_t(count) * (type == Primitive::points ? 1 : type <= Primitive::line_strip ? 2 : 3);
+                    : static_cast<std::size_t>(count) * (type == Primitive::points ? 1 : type <= Primitive::line_strip ? 2 : 3);
   auto const bytes =
     size * (format == 3 ? sizeof(gfx::SkinVertex) : sizeof(gfx::Vertex2d)) + binding.cbuffer_bytes.size() + 512;
   auto const required = type == Primitive::line_strip     ? static_cast<std::size_t>(count) + 1
@@ -835,7 +851,7 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
   auto const     mode  = static_cast<gfx::blend_mode>(blend);
   bool const     hdr   = current == canvas && canvas_format_ == gfx::pixel_format::rgba16_float;
   // A subtraction run can require an extra MAX draw before the next draw or at batch end.
-  unsigned const slots = 1u + unsigned(hdr && gfx::subtractive(mode));
+  unsigned const slots = 1u + static_cast<unsigned>(hdr && gfx::subtractive(mode));
   if (queued_draws + slots >= gfx::submission_capacity || queued_bytes > std::numeric_limits<unsigned>::max() - bytes) {
     batches_.push_back(std::move(frame));
     frame        = {};
@@ -886,14 +902,14 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
   ) {
     auto src     = static_cast<TransformedVertex const*>(vertices);
     auto corners = [&](int i) {
-      auto* v = src + std::ptrdiff_t(i) * 3;
+      auto* v = src + static_cast<std::ptrdiff_t>(i) * 3;
       return std::array{v[0], v[list ? 2 : 1], v[list ? 1 : 2], v[list ? 5 : 3]};
     };
     // A shared corner must match bit for bit, including signed zero.
     auto bits  = [](TransformedVertex const& vertex) { return std::bit_cast<std::array<std::uint32_t, 7>>(vertex); };
     bool valid = true;
     for (int i = 0; i < count; i += 2) {
-      auto const* q = src + std::ptrdiff_t(i) * 3;
+      auto const* q = src + static_cast<std::ptrdiff_t>(i) * 3;
       if (q[0].diffuse_color != q[1].diffuse_color || (list && q[1].position.x != q[4].position.x)) {
         valid = false;
         break;
@@ -941,8 +957,8 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
       rows.back().instance_count += count / 2;
       for (int j = 0; j < count; j += 2) {
         auto v = corners(j);
-        auto x = [&](int i) { return gfx::pixel_edge(v[i].position.x, viewport.X); };
-        auto y = [&](int i) { return gfx::pixel_edge(v[i].position.y, viewport.Y); };
+        auto x = [&](int i) { return gfx::pixel_edge(v[i].position.x, viewport.x); };
+        auto y = [&](int i) { return gfx::pixel_edge(v[i].position.y, viewport.y); };
         instances_.push_back(
           {x(0),
            y(0),
@@ -988,9 +1004,9 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
     // D3D9 projected vertices have integer sample centers. The fixed-function
     // path needs half a logical pixel in clip space, scaled by each vertex's w.
     // Pre-transformed vertices already go through pixel_edge. Effects own their projection.
-    if (!draw.shader.shader.generation && viewport.Width > 0 && viewport.Height > 0) {
-      auto const dx = 1.f / static_cast<float>(viewport.Width);
-      auto const dy = 1.f / static_cast<float>(viewport.Height);
+    if (!draw.shader.shader.generation && viewport.width > 0 && viewport.height > 0) {
+      auto const dx = 1.f / static_cast<float>(viewport.width);
+      auto const dy = 1.f / static_cast<float>(viewport.height);
       for (auto& row: draw.camera.projection.m) {
         row[0] += row[3] * dx;
         row[1] -= row[3] * dy;
@@ -1025,8 +1041,8 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
       // Transformed positions already include the camera clip origin. The hardware viewport adds it back once.
       auto& v              = static_cast<TransformedVertex const*>(vertices)[i];
       vertices_out[next++] = {
-        gfx::pixel_edge(v.position.x, binding.vertex ? 0 : viewport.X),
-        gfx::pixel_edge(v.position.y, binding.vertex ? 0 : viewport.Y),
+        gfx::pixel_edge(v.position.x, binding.vertex ? 0 : viewport.x),
+        gfx::pixel_edge(v.position.y, binding.vertex ? 0 : viewport.y),
         v.position.z,
         v.texcoord.x,
         v.texcoord.y,
@@ -1044,23 +1060,23 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
     if (lighting) {
       auto const n      = math::mul(math::Vec4{v.normal.x, v.normal.y, v.normal.z, 0}, normal_mat);
       auto const normal = math::normalize(math::Vec3{n.x, n.y, n.z});
-      lambert           = std::max(0.f, -math::dot(normal, light_dir));
-      if (specular && lambert > 0 && material.Power > 0) {
+      lambert           = std::ranges::max(0.f, -math::dot(normal, light_dir));
+      if (specular && lambert > 0 && material.power > 0) {
         auto const half_vector = math::normalize(
           math::Vec3{-view.m[0][2] - light_dir.x, -view.m[1][2] - light_dir.y, -view.m[2][2] - light_dir.z}
         );
-        highlight = std::pow(std::max(0.f, math::dot(normal, half_vector)), material.Power);
+        highlight = std::pow(std::ranges::max(0.f, math::dot(normal, half_vector)), material.power);
       }
     }
     auto channel = [&](float ColorValue::* component) {
       if (!lighting) return 1.f;
-      return material.Emissive.*component
-           + material.Diffuse.*component * lambert * (light.Diffuse.*component)
-           + material.Ambient.*component * (light.Ambient.*component)
-           + material.Specular.*component * highlight * (light.Specular.*component);
+      return material.emissive.*component
+           + material.diffuse.*component * lambert * (light.diffuse.*component)
+           + material.ambient.*component * (light.ambient.*component)
+           + material.specular.*component * highlight * (light.specular.*component);
     };
     math::Color const color{
-      channel(&ColorValue::r), channel(&ColorValue::g), channel(&ColorValue::b), lighting ? material.Diffuse.a : 1.f
+      channel(&ColorValue::r), channel(&ColorValue::g), channel(&ColorValue::b), lighting ? material.diffuse.a : 1.f
     };
     vertices_out[next++] = {v.position.x, v.position.y, v.position.z, v.texcoord.x, v.texcoord.y, color.to_argb_u32()};
   };
@@ -1101,7 +1117,7 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
   }
   publish(draw);
   meshes  += format >= 2;
-  shaders += bool(binding.shader.generation);
+  shaders += static_cast<bool>(binding.shader.generation);
   letters += draw.glyph;
 }
 }  // namespace engine::session

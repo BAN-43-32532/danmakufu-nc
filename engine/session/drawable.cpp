@@ -5,30 +5,30 @@ import dnc.engine.core.type;
 import dnc.engine.core.math;
 
 namespace engine::dx {
-bool Texture::request(std::string const& path, ImageRequest mode) {
+auto Texture::request(std::string const& path, ImageRequest mode) -> bool {
   data = device && device->image ? (*device->image)(path, mode) : nullptr;
   return data != nullptr;
 }
 
-Image Device::get_texture(std::string const& path) {
+auto Device::get_texture(std::string const& path) -> Image {
   auto ref    = std::make_unique<Texture>();
   ref->device = this;
   if (!ref->request(path, ImageRequest::named)) return {};
   return ref;
 }
 
-bool Shader::create_from_file(std::string const& file) {
+auto Shader::create_from_file(std::string const& file) -> bool {
   if (!device || !device->program || !(*device->program)(*this, file) || !effect) return false;
   path = file;
   if (!effect->program.techniques.empty()) set_technique(effect->program.techniques.front().name);
   return true;
 }
 
-bool Mesh::create_from_file(std::string const& path) {
+auto Mesh::create_from_file(std::string const& path) -> bool {
   return device && device->model && (*device->model)(*this, path);
 }
 
-void Device::activate(Shader* shader, int pass) {
+auto Device::activate(Shader* shader, int pass) -> void {
   if (
     auto* graphics = services.graphics;
     graphics && (!shader || !shader->effect || !shader->bind(*graphics, shader->effect, pass))
@@ -36,21 +36,21 @@ void Device::activate(Shader* shader, int pass) {
     runtime::ShaderHost::unbind(*graphics);
 }
 
-void Shader::begin_effect(int pass) {
+auto Shader::begin_effect(int pass) -> void {
   if (device)
     device->passes.begin(this, pass, [this](Shader*) { device->activate(nullptr, 0); }, [this](Shader* s, int p) {
       device->activate(s, p);
     });
 }
 
-void Shader::end_effect() {
+auto Shader::end_effect() -> void {
   if (device && !device->passes.end(this, [this](Shader*) { device->activate(nullptr, 0); }, [this](Shader* s, int p) {
     device->activate(s, p);
   }) && device->failure)
     (*device->failure)("EndShader failed");
 }
 
-void Device::set_render_target(Image const& image_ref) {
+auto Device::set_render_target(Image const& image_ref) -> void {
   if (!allow_target_change && target && image_ref != target) return;
   if (select) {
     (*select)(image_ref);
@@ -132,7 +132,7 @@ auto Device::with_render_target(Image const& image_ref, std::function_ref<void()
   render();
 }
 
-void Device::clear_render_target() {
+auto Device::clear_render_target() -> void {
   if (auto* graphics = services.graphics) {
     auto const surface{target && target->data ? target->data->asset() : nullptr};
     auto const w{surface ? static_cast<int>(surface->pixels.width) : graphics->width};
@@ -169,7 +169,7 @@ Label::Label() {
   options.font.thickness                                     = 0;
 }
 
-void Label::set_font_type(std::string_view name) {
+auto Label::set_font_type(std::string_view name) -> void {
   options.font.family  = io::native_path(name).substr(0, 31);
   options.font.charset = std::ranges::all_of(name, [](char c) {
     return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')

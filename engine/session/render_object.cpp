@@ -6,13 +6,15 @@ import dnc.engine.core.math;
 import dnc.engine.asset.mesh;
 
 namespace engine::session {
-void Matrices::set_size(int size) { bones_.assign(size > 0 ? static_cast<std::size_t>(size) : 0, math::identity()); }
+auto Matrices::set_size(int size) -> void {
+  bones_.assign(size > 0 ? static_cast<std::size_t>(size) : 0, math::identity());
+}
 
-void Matrices::set_matrix(int index, math::Mat4 const& value) noexcept {
+auto Matrices::set_matrix(int index, math::Mat4 const& value) noexcept -> void {
   if (index >= 0 && index < get_size()) bones_[index] = value;
 }
 
-math::Mat4 Matrices::get_matrix(int index) const noexcept {
+auto Matrices::get_matrix(int index) const noexcept -> math::Mat4 {
   return index >= 0 && index < get_size() ? bones_[index] : math::identity();
 }
 
@@ -22,7 +24,7 @@ auto Matrices::palette(math::Mat4 const& world) const -> std::vector<math::Mat4>
        | std::ranges::to<std::vector>();
 }
 
-bool SkinBatch::valid() const noexcept {
+auto SkinBatch::valid() const noexcept -> bool {
   return !vertices.empty()
       && indices.size() <= std::numeric_limits<int>::max()
       && std::ranges::all_of(indices, [&](std::uint16_t index) {
@@ -30,25 +32,25 @@ bool SkinBatch::valid() const noexcept {
   });
 }
 
-void Fade::start(int frames, FadeDirection direction) noexcept {
+auto Fade::start(int frames, FadeDirection direction) noexcept -> void {
   bool out = direction == FadeDirection::out;
   alpha_   = out ? 255 : 0;
-  delta_   = (out ? -255.0 : 255.0) / std::max(frames, 1);
+  delta_   = (out ? -255.0 : 255.0) / std::ranges::max(frames, 1);
   if (frames <= 0) alpha_ = out ? 0 : 255;
 }
 
-int Fade::step() noexcept {
-  alpha_ = std::clamp(alpha_ + delta_, 0., 255.);
+auto Fade::step() noexcept -> int {
+  alpha_ = std::ranges::clamp(alpha_ + delta_, 0., 255.);
   return alpha();
 }
 
-PackedColor hsv(PackedColor color, Hsv input) noexcept {
+auto hsv(PackedColor color, Hsv input) noexcept -> PackedColor {
   float h = static_cast<float>(input.hue) / 60.f, s = static_cast<float>(input.saturation) / 255.f,
         v       = static_cast<float>(input.value);
   auto  sector  = std::floor(h);
   auto  f       = h - sector;
   auto  rounded = [](float n) {
-    return static_cast<int>(std::clamp(std::floor(static_cast<double>(n) + 0.5), 0., 255.));
+    return static_cast<int>(std::ranges::clamp(std::floor(static_cast<double>(n) + 0.5), 0., 255.));
   };
   int p = rounded(v * (1 - s)), q = rounded(v * (1 - s * f)), t = rounded(v * (1 - s * (1 - f)));
   int a = input.value;
@@ -65,17 +67,17 @@ PackedColor hsv(PackedColor color, Hsv input) noexcept {
   return set_color_b(set_color_g(set_color_r(color, r), g), b);
 }
 
-PackedColor fade_color(PackedColor color, Opacity opacity) noexcept {
+auto fade_color(PackedColor color, Opacity opacity) noexcept -> PackedColor {
   double scale = opacity.scale;
   if (!std::isfinite(scale)) return 0;
-  auto channel = [&](int value) { return static_cast<int>(std::clamp(value * scale, 0., 255.)); };
+  auto channel = [&](int value) { return static_cast<int>(std::ranges::clamp(value * scale, 0., 255.)); };
   auto result  = set_color_a(color, channel(get_color_a(color)));
   result       = set_color_r(result, channel(get_color_r(color)));
   result       = set_color_g(result, channel(get_color_g(color)));
   return set_color_b(result, channel(get_color_b(color)));
 }
 
-ColorValue tint(ColorValue base, PackedColor color) noexcept {
+auto tint(ColorValue base, PackedColor color) noexcept -> ColorValue {
   return {
     base.r * (static_cast<float>(get_color_r(color)) / 255.f),
     base.g * (static_cast<float>(get_color_g(color)) / 255.f),
@@ -84,24 +86,24 @@ ColorValue tint(ColorValue base, PackedColor color) noexcept {
   };
 }
 
-Material tint(Material base, PackedColor color) noexcept {
+auto tint(Material base, PackedColor color) noexcept -> Material {
   return {
-    tint(base.Diffuse, color),
-    tint(base.Ambient, color),
-    tint(base.Specular, color),
-    tint(base.Emissive, color),
-    base.Power
+    tint(base.diffuse, color),
+    tint(base.ambient, color),
+    tint(base.specular, color),
+    tint(base.emissive, color),
+    base.power
   };
 }
 
-ColorValue lit_color(ColorValue base, ColorValue light, PackedColor color) noexcept {
-  base.r = std::min(base.r + light.r, 1.f);
-  base.g = std::min(base.g + light.g, 1.f);
-  base.b = std::min(base.b + light.b, 1.f);
+auto lit_color(ColorValue base, ColorValue light, PackedColor color) noexcept -> ColorValue {
+  base.r = std::ranges::min(base.r + light.r, 1.f);
+  base.g = std::ranges::min(base.g + light.g, 1.f);
+  base.b = std::ranges::min(base.b + light.b, 1.f);
   return tint(base, color);
 }
 
-math::Vec4 transform_point(math::Vec4 p, math::Mat4 const& transform) noexcept {
+auto transform_point(math::Vec4 p, math::Mat4 const& transform) noexcept -> math::Vec4 {
   auto at = [&](int i) {
     auto const& m = transform.m;
     return p.x * m[0][i] + p.y * m[1][i] + p.z * m[2][i] + m[3][i];
@@ -109,7 +111,7 @@ math::Vec4 transform_point(math::Vec4 p, math::Mat4 const& transform) noexcept {
   return {at(0), at(1), at(2), at(3)};
 }
 
-bool inside(math::Vec2 point, std::span<math::Vec2 const> polygon) noexcept {
+auto inside(math::Vec2 point, std::span<math::Vec2 const> polygon) noexcept -> bool {
   if (polygon.size() < 3) return false;
   auto prev = polygon.back();
   for (auto curr: polygon) {
@@ -121,7 +123,7 @@ bool inside(math::Vec2 point, std::span<math::Vec2 const> polygon) noexcept {
   return true;
 }
 
-std::optional<math::Vec3> crossing(Ray line, Triangle const& vertices) noexcept {
+auto crossing(Ray line, Triangle const& vertices) noexcept -> std::optional<math::Vec3> {
   auto [a, b, c] = vertices;
   auto axis      = math::cross(b - a, c - a);
   if (!(math::dot(axis, axis) > 0)) return {};
@@ -137,7 +139,7 @@ std::optional<math::Vec3> crossing(Ray line, Triangle const& vertices) noexcept 
   return hit;
 }
 
-std::optional<MeshObjects> metasequoia(std::span<std::byte const> bytes, std::string_view directory) {
+auto metasequoia(std::span<std::byte const> bytes, std::string_view directory) -> std::optional<MeshObjects> {
   auto model = mesh::parse_mqo(bytes);
   if (!model) return {};
   MeshObjects result;
@@ -162,8 +164,9 @@ std::optional<MeshObjects> metasequoia(std::span<std::byte const> bytes, std::st
   return result;
 }
 
-void
-triangles(int count, std::function_ref<NormalVertex const*(int)> vertex, std::function_ref<void(Triangle const&)> add) {
+auto
+triangles(int count, std::function_ref<NormalVertex const*(int)> vertex, std::function_ref<void(Triangle const&)> add)
+  -> void {
   for (int i = 0; i < count / 3; ++i) {
     auto* a = vertex(i * 3);
     auto* b = vertex(i * 3 + 1);

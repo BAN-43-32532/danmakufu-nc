@@ -18,10 +18,10 @@ auto center_of(std::span<GlyphSprite const> sprites, bool subpixel = false) -> m
     double left{}, top{}, right{}, bottom{};
     for (auto const& sprite: sprites) {
       auto const& rect = sprite.destination;
-      left             = std::min(left, rect.left);
-      top              = std::min(top, rect.top);
-      right            = std::max(right, rect.right);
-      bottom           = std::max(bottom, rect.bottom);
+      left             = std::ranges::min(left, rect.left);
+      top              = std::ranges::min(top, rect.top);
+      right            = std::ranges::max(right, rect.right);
+      bottom           = std::ranges::max(bottom, rect.bottom);
     }
     return {static_cast<float>((right + left) * .5), static_cast<float>((bottom + top) * .5)};
   }
@@ -35,10 +35,10 @@ auto center_of(std::span<GlyphSprite const> sprites, bool subpixel = false) -> m
   for (auto const& sprite: sprites) {
     buffer.set_dest_rect(sprite.destination);
     auto rect = buffer.dest_rect();
-    left      = std::min(left, pixel(rect.left));
-    top       = std::min(top, pixel(rect.top));
-    right     = std::max(right, pixel(rect.right));
-    bottom    = std::max(bottom, pixel(rect.bottom));
+    left      = std::ranges::min(left, pixel(rect.left));
+    top       = std::ranges::min(top, pixel(rect.top));
+    right     = std::ranges::max(right, pixel(rect.right));
+    bottom    = std::ranges::max(bottom, pixel(rect.bottom));
   }
   auto const x = (std::int64_t{right} + left) / 2;
   auto const y = (std::int64_t{bottom} + top) / 2;
@@ -98,7 +98,7 @@ auto TextBatch::draw(
   }
 }
 
-void TextHost::sync(GraphicsHost& graphics) {
+auto TextHost::sync(GraphicsHost& graphics) -> void {
   auto scale = graphics.raster_scale();
   if (scale_ != scale) {
     if (scale_ != 0) graphics.atlas.reset();

@@ -142,7 +142,7 @@ auto compile_shader(GraphicsHost& host, VfsHost* files, ShaderSource input) -> s
   return std::move(*result);
 }
 
-void ShaderHost::release_texture_slot(std::string_view name) {
+auto ShaderHost::release_texture_slot(std::string_view name) -> void {
   if (auto slot = state_.texture(name); slot && slot->index < textures_.size()) {
     textures_[slot->index].reset();
     available_.push_back(slot->index);
@@ -159,32 +159,32 @@ auto ShaderHost::set(std::string name, std::vector<std::int32_t> value) -> void 
   state_.set(std::move(name), std::move(value));
 }
 
-void ShaderHost::set(std::string name, float value) {
+auto ShaderHost::set(std::string name, float value) -> void {
   release_texture_slot(name);
   state_.set(std::move(name), value);
 }
 
-void ShaderHost::set(std::string name, math::Vec4 value) {
+auto ShaderHost::set(std::string name, math::Vec4 value) -> void {
   release_texture_slot(name);
   state_.set(std::move(name), value);
 }
 
-void ShaderHost::set(std::string name, math::Mat4 const& value) {
+auto ShaderHost::set(std::string name, math::Mat4 const& value) -> void {
   release_texture_slot(name);
   state_.set(std::move(name), value);
 }
 
-void ShaderHost::set(std::string name, std::vector<float> value) {
+auto ShaderHost::set(std::string name, std::vector<float> value) -> void {
   release_texture_slot(name);
   state_.set(std::move(name), std::move(value));
 }
 
-void ShaderHost::set(std::string name, std::vector<math::Mat4> value) {
+auto ShaderHost::set(std::string name, std::vector<math::Mat4> value) -> void {
   release_texture_slot(name);
   state_.set(std::move(name), std::move(value));
 }
 
-void ShaderHost::texture(std::string name, TextureRef value) {
+auto ShaderHost::texture(std::string name, TextureRef value) -> void {
   if (auto slot = state_.texture(name); slot && slot->index < textures_.size()) {
     textures_[slot->index] = std::move(value);
     return;
@@ -206,9 +206,14 @@ auto ShaderHost::texture_at(std::string_view name) const -> TextureRef {
 
 auto VertexContext::constants(GraphicsHost const& host) const -> shader::VertexConstants {
   auto const& vp{host.viewport};
-  auto const left{static_cast<float>(vp.X)}, top{static_cast<float>(vp.Y)};
-  auto const ortho{math::ortho_off_center_lh(
-    left, left + static_cast<float>(std::max(1, vp.Width)), top + static_cast<float>(std::max(1, vp.Height)), top, 0, 1
+  auto const  left{static_cast<float>(vp.x)}, top{static_cast<float>(vp.y)};
+  auto const  ortho{math::ortho_off_center_lh(
+    left,
+    left + static_cast<float>(std::ranges::max(1, vp.width)),
+    top + static_cast<float>(std::ranges::max(1, vp.height)),
+    top,
+    0,
+    1
   )};
   auto const transform{world ? *world : math::identity()};
   auto const view_projection{spatial ? math::mul(host.view, host.projection) : ortho};
@@ -254,7 +259,7 @@ auto ShaderHost::bind(
   return true;
 }
 
-void ShaderHost::unbind(GraphicsHost& host) {
+auto ShaderHost::unbind(GraphicsHost& host) -> void {
   auto& b     = host.binding;
   b.shader    = {};
   b.vertex    = false;

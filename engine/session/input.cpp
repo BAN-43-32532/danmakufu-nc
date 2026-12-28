@@ -31,19 +31,19 @@ auto InputHost::pad(PadButton button) const noexcept -> int {
   return code >= 0 && std::cmp_less(code, row.size()) ? row[static_cast<unsigned>(code)] : 0;
 }
 
-void InputHost::reset_pads() {
+auto InputHost::reset_pads() -> void {
   if (!state || !pads) return;
   state->reset_pads();
   if (!woo_reset) {
     pads_state = {};
     return;
   }
-  auto count = std::min<std::size_t>(pads->count(), pads_state.size());
+  auto count = std::ranges::min(static_cast<std::size_t>(pads->count()), pads_state.size());
   // Woo resets only the first count buttons of each of the first count pads.
   for (auto& row: pads_state | std::views::take(count)) std::ranges::fill(row | std::views::take(count), 0);
 }
 
-void InputHost::update() {
+auto InputHost::update() -> void {
   if (!state || !pads) return;
   pads->poll(*state);
   state->commit_frame();

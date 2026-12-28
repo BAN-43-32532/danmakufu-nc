@@ -11,18 +11,18 @@ struct ColorValue {
 };
 
 struct Material {
-  ColorValue Diffuse, Ambient, Specular, Emissive;
-  float      Power{};
+  ColorValue diffuse, ambient, specular, emissive;
+  float      power{};
 };
 
 struct Light {
-  ColorValue Diffuse{.5f, .5f, .5f, 1}, Ambient{.5f, .5f, .5f, 1};
+  ColorValue diffuse{.5f, .5f, .5f, 1}, ambient{.5f, .5f, .5f, 1};
   math::Vec3 direction{-1, -1, -1};
-  ColorValue Specular{1, 1, 1, 1};
+  ColorValue specular{1, 1, 1, 1};
 };
 
 struct Viewport {
-  int X{}, Y{}, Width{}, Height{};
+  int x{}, y{}, width{}, height{};
 };
 
 struct TransformedVertex {
@@ -51,8 +51,8 @@ inline auto inverse(math::Mat4* out, std::nullptr_t, math::Mat4 const* matrix) -
       if (std::abs(a.m[j][i]) > std::abs(a.m[k][i])) k = j;
     if (a.m[k][i] == 0) return nullptr;
     if (i != k) {
-      std::swap(a.m[i], a.m[k]);
-      std::swap(inv.m[i], inv.m[k]);
+      std::ranges::swap(a.m[i], a.m[k]);
+      std::ranges::swap(inv.m[i], inv.m[k]);
     }
     float divisor = a.m[i][i];
     for (int j = 0; j < 4; ++j) {

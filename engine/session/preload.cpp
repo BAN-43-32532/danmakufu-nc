@@ -93,7 +93,7 @@ Queue::configure(jobs::JobSystem& jobs, content::Catalog& catalog, vfs::FileSyst
   std::string const content(std::from_range, *bytes | std::views::transform([](std::byte b) {
     return std::bit_cast<char>(b);
   }));
-  std::string_view  input(content);
+  std::string_view  input{content};
   while (!input.empty()) {
     auto const end  = input.find('\n');
     auto       line = input.substr(0, end);

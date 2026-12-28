@@ -37,7 +37,7 @@ class Output {
   [[nodiscard]] auto lifetime() const noexcept -> std::weak_ptr<int> { return lifetime_; }
   [[nodiscard]] auto generation() const noexcept -> std::uint64_t { return generation_; }
 
-  void reset() noexcept {
+  auto reset() noexcept -> void {
     ++generation_;
     dx12_.reset();
     dx11_.reset();
@@ -48,17 +48,17 @@ class Output {
 
   auto backend() const noexcept -> Backend { return vk_ ? Backend::vulkan : dx11_ ? Backend::d3d11 : Backend::d3d12; }
 
-  void install(std::unique_ptr<graphics::Renderer<graphics::D3d12Backend>> next) {
+  auto install(std::unique_ptr<graphics::Renderer<graphics::D3d12Backend>> next) -> void {
     reset();
     dx12_ = std::move(next);
   }
 
-  void install(std::unique_ptr<graphics::Renderer<graphics::D3d11Backend>> next) {
+  auto install(std::unique_ptr<graphics::Renderer<graphics::D3d11Backend>> next) -> void {
     reset();
     dx11_ = std::move(next);
   }
 
-  void install(std::unique_ptr<graphics::Renderer<graphics::VulkanBackend>> next) {
+  auto install(std::unique_ptr<graphics::Renderer<graphics::VulkanBackend>> next) -> void {
     reset();
     vk_ = std::move(next);
   }
@@ -166,8 +166,8 @@ struct WindowExtent {
   sizes.push_back({screen_width, screen_height});
   for (int h: {600, 720, 960, 1080, 1200, 1440, 1920, 2160}) {
     if (h <= screen_height || (h == 600 && (screen_width != 640 || screen_height != 480))) continue;
-    auto w = (std::int64_t(screen_width) * h + screen_height / 2) / screen_height;
-    if (w >= 320 && w <= 3840) sizes.push_back({int(w), h});
+    auto w = (static_cast<std::int64_t>(screen_width) * h + screen_height / 2) / screen_height;
+    if (w >= 320 && w <= 3840) sizes.push_back({static_cast<int>(w), h});
   }
   return sizes;
 }
@@ -177,13 +177,16 @@ struct WindowExtent {
   if (saved.fits(bounds)) return saved;
   for (auto size: sizes | std::views::reverse)
     if (size.fits(bounds) && size.fits(saved)) return size;
-  double sx = double(bounds.width) / saved.width, sy = double(bounds.height) / saved.height;
+  double sx = static_cast<double>(bounds.width) / saved.width, sy = static_cast<double>(bounds.height) / saved.height;
   auto   scale = sx < sy ? sx : sy;
-  return {std::max(1, int(std::lround(saved.width * scale))), std::max(1, int(std::lround(saved.height * scale)))};
+  return {
+    std::ranges::max(1, static_cast<int>(std::lround(saved.width * scale))),
+    std::ranges::max(1, static_cast<int>(std::lround(saved.height * scale)))
+  };
 }
 
 // The original six indices only scale a 640 x 480 logical canvas.
-inline void choose_window(WindowExtent logical, WindowExtent size, int& index, std::string& value) {
+inline auto choose_window(WindowExtent logical, WindowExtent size, int& index, std::string& value) -> void {
   value       = format_window_size(size);
   index       = 0;
   int nearest = std::numeric_limits<int>::max();
@@ -239,12 +242,12 @@ inline constexpr auto hdr_styles = std::to_array<std::string_view>({"accurate", 
   return value < 0 ? "auto" : std::format("{:.2f}", value);
 }
 
-inline void reset_brightness(Options& options) {
+inline auto reset_brightness(Options& options) -> void {
   for (auto key: {"hdr_black_nits", "hdr_paper_white", "hdr_peak_nits", "hdr_ui_nits"}) options[key] = "auto";
   options["hdr_display_id"].clear();
 }
 
-inline void reset_hdr(Options& options) {
+inline auto reset_hdr(Options& options) -> void {
   reset_brightness(options);
   options["hdr_mode"]  = "off";
   options["hdr_style"] = "danmaku_glow";
@@ -384,8 +387,8 @@ struct LaunchMode {
   if (style != std::end(hdr_styles)) h.style = static_cast<graphics::hdr_style>(style - hdr_styles.begin());
   auto number = [&](unsigned i) {
     auto setting = light_settings[i];
-    return float(light_value(setting, option_value(options, setting.key))
-                   .value_or(light_value(setting, setting.initial).value_or(0)));
+    return static_cast<float>(light_value(setting, option_value(options, setting.key))
+                                .value_or(light_value(setting, setting.initial).value_or(0)));
   };
   h.black_nits       = parse_black_nits(option_value(options, "hdr_black_nits")).value_or(-1.f);
   h.display_id       = option_value(options, "hdr_display_id");

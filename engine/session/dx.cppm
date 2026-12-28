@@ -47,7 +47,7 @@ auto dx_create(Ports const& ports) -> std::shared_ptr<T> {
 }
 
 template<class T>
-T* dx_cast(Ports const&, Object* obj) {
+auto dx_cast(Ports const&, Object* obj) -> T* {
   if (!obj) return nullptr;
   if constexpr (std::same_as<T, Object>) return obj->render_part();
   else if constexpr (std::same_as<T, FileObject>) {
@@ -73,11 +73,11 @@ T* dx_cast(Ports const&, Object* obj) {
 
 [[nodiscard]] auto dx_pointer(Ports const&, auto const& ref) { return ref.get(); }
 
-[[nodiscard]] Image                 dx_texture(Ports const&, runtime::TextureRef);
-[[nodiscard]] Effect                dx_shader(Ports const&);
-[[nodiscard]] std::shared_ptr<Mesh> dx_mesh(Ports const&, bool);
-[[nodiscard]] bool                  dx_directory(Ports const&, std::string const&);
-[[nodiscard]] int                   dx_text_width(Ports const&, std::string const&);
+[[nodiscard]] auto dx_texture(Ports const&, runtime::TextureRef) -> Image;
+[[nodiscard]] auto dx_shader(Ports const&) -> Effect;
+[[nodiscard]] auto dx_mesh(Ports const&, bool) -> std::shared_ptr<Mesh>;
+[[nodiscard]] auto dx_directory(Ports const&, std::string const&) -> bool;
+[[nodiscard]] auto dx_text_width(Ports const&, std::string const&) -> int;
 
 // One script owns these maps and runs on one VM thread. Shared assets synchronize in the catalogs.
 class DxScript: public runtime::ScriptClientBase {
@@ -375,11 +375,11 @@ class DxScript: public runtime::ScriptClientBase {
   ~DxScript();
   DxScript(DxScript const&)            = delete;
   DxScript(DxScript&&)                 = delete;
-  DxScript& operator=(DxScript const&) = delete;
-  DxScript& operator=(DxScript&&)      = delete;
-  void      connect(Device&);
+  auto operator=(DxScript const&) -> DxScript& = delete;
+  auto operator=(DxScript&&) -> DxScript&      = delete;
+  auto connect(Device&) -> void;
 
-  void set_object_manager(std::shared_ptr<dx::Objects> manager) {
+  auto set_object_manager(std::shared_ptr<dx::Objects> manager) -> void {
     if (manager) obj_manager_ = std::move(manager);
   }
 
@@ -387,31 +387,31 @@ class DxScript: public runtime::ScriptClientBase {
 
   [[nodiscard]] auto& object_table() { return *obj_manager_; }
 
-  void set_max_object(int max) { object_table().set_max_object(max); }
+  auto set_max_object(int max) -> void { object_table().set_max_object(max); }
 
-  void set_render_bucket_capacity(int n) { object_table().set_render_bucket_capacity(n); }
+  auto set_render_bucket_capacity(int n) -> void { object_table().set_render_bucket_capacity(n); }
 
-  int add_object(Entry const&, bool active = true);
+  auto add_object(Entry const&, bool active = true) -> int;
 
-  void set_object_active(int id, bool active) {
+  auto set_object_active(int id, bool active) -> void {
     if (id >= 0) object_table().set_object_active(id, active);
   }
 
-  [[nodiscard]] Entry get_object(int id) { return object_table().get_object(id); }
+  [[nodiscard]] auto get_object(int id) -> Entry { return object_table().get_object(id); }
 
-  [[nodiscard]] Object* get_object_pointer(int id) {
+  [[nodiscard]] auto get_object_pointer(int id) -> Object* {
     return id < 0 ? nullptr : object_table().get_object_pointer(static_cast<unsigned>(id));
   }
 
-  void delete_object(int id) { object_table().delete_object(id); }
+  auto delete_object(int id) -> void { object_table().delete_object(id); }
 
-  void clear_object() { object_table().clear_object(); }
+  auto clear_object() -> void { object_table().clear_object(); }
 
-  void work_object() { object_table().work_object(); }
+  auto work_object() -> void { object_table().work_object(); }
 
-  void render_object() { object_table().render_object(); }
+  auto render_object() -> void { object_table().render_object(); }
 
-  void add_mesh_resource(std::string name, std::shared_ptr<Mesh> mesh) {
+  auto add_mesh_resource(std::string name, std::shared_ptr<Mesh> mesh) -> void {
     map_mesh_.insert_or_assign(std::move(name), std::move(mesh));
   }
 
@@ -429,9 +429,9 @@ class DxScript: public runtime::ScriptClientBase {
   };
 
   std::shared_ptr<dx::Objects>                            obj_manager_ = std::make_unique<dx::Objects>();
-  std::uint32_t                                           render_color(int id);
-  void                                                    set_filter(int id, unsigned slot, int filter);
-  ParticleList*                                           particle(int id);
+  auto                                                    render_color(int id) -> std::uint32_t;
+  auto                                                    set_filter(int id, unsigned slot, int filter) -> void;
+  auto                                                    particle(int id) -> ParticleList*;
   std::map<std::string, Image>                           map_texture_;
   std::uint64_t                                           sound_failures_{};
   ScriptValue                                             last_texture_key_;
@@ -445,7 +445,7 @@ class DxScript: public runtime::ScriptClientBase {
   enum class Transform : std::uint8_t { position, angle, scale };
 
   template<Transform part, auto axis>
-  float render_component(int id) {
+  auto render_component(int id) -> float {
     auto& manager = object_table();
     float result  = 0;
     if constexpr (part == Transform::position) {
@@ -477,33 +477,33 @@ class DxScript: public runtime::ScriptClientBase {
     return result;
   }
 
-  float Func_ObjRender_GetX(int id);
+  auto Func_ObjRender_GetX(int id) -> float;
 
-  float Func_ObjRender_GetY(int id);
+  auto Func_ObjRender_GetY(int id) -> float;
 
-  float Func_ObjRender_GetZ(int id);
+  auto Func_ObjRender_GetZ(int id) -> float;
 
-  float Func_ObjRender_GetAngleX(int id);
+  auto Func_ObjRender_GetAngleX(int id) -> float;
 
-  float Func_ObjRender_GetAngleY(int id);
+  auto Func_ObjRender_GetAngleY(int id) -> float;
 
-  float Func_ObjRender_GetAngleZ(int id);
+  auto Func_ObjRender_GetAngleZ(int id) -> float;
 
-  float Func_ObjRender_GetScaleX(int id);
+  auto Func_ObjRender_GetScaleX(int id) -> float;
 
-  float Func_ObjRender_GetScaleY(int id);
+  auto Func_ObjRender_GetScaleY(int id) -> float;
 
-  float Func_ObjRender_GetScaleZ(int id);
+  auto Func_ObjRender_GetScaleZ(int id) -> float;
 
-  void clear_resources();
+  auto clear_resources() -> void;
 
-  Image find_texture(std::string const& name);
+  auto find_texture(std::string const& name) -> Image;
 
-  bool Func_InstallFont(std::string const& path);
+  auto Func_InstallFont(std::string const& path) -> bool;
 
-  bool Func_LoadSound(std::string path);
+  auto Func_LoadSound(std::string path) -> bool;
 
-  void Func_RemoveSound(std::string path);
+  auto Func_RemoveSound(std::string path) -> void;
 
   struct PlayBGMArgs {
     using Signature = Parameters<std::string, double, double>;
@@ -512,49 +512,49 @@ class DxScript: public runtime::ScriptClientBase {
     double       loop_end_frame{};
   };
 
-  void Func_PlayBGM(PlayBGMArgs params);
+  auto Func_PlayBGM(PlayBGMArgs params) -> void;
 
-  void Func_PlaySE(std::string path);
+  auto Func_PlaySE(std::string path) -> void;
 
-  void Func_StopSound(std::string path);
+  auto Func_StopSound(std::string path) -> void;
 
-  double Func_GetKeyState(int key);
+  auto Func_GetKeyState(int key) -> double;
 
-  double Func_GetMouseX();
+  auto Func_GetMouseX() -> double;
 
-  double Func_GetMouseY();
+  auto Func_GetMouseY() -> double;
 
-  double Func_GetMouseMoveZ();
+  auto Func_GetMouseMoveZ() -> double;
 
-  double Func_GetMouseState(double button);
+  auto Func_GetMouseState(double button) -> double;
 
-  double Func_GetVirtualKeyState(double key);
+  auto Func_GetVirtualKeyState(double key) -> double;
 
-  void Func_SetVirtualKeyState(double key, double input_state);
+  auto Func_SetVirtualKeyState(double key, double input_state) -> void;
 
-  int Func_GetScreenWidth();
+  auto Func_GetScreenWidth() -> int;
 
-  int Func_GetScreenHeight();
+  auto Func_GetScreenHeight() -> int;
 
-  bool Func_LoadTexture(std::string path);
+  auto Func_LoadTexture(std::string path) -> bool;
 
-  bool Func_LoadTextureInLoadThread(std::string path);
+  auto Func_LoadTextureInLoadThread(std::string path) -> bool;
 
-  void Func_RemoveTexture(std::string path);
+  auto Func_RemoveTexture(std::string path) -> void;
 
-  double Func_GetTextureWidth(std::string path);
+  auto Func_GetTextureWidth(std::string path) -> double;
 
-  double Func_GetTextureHeight(std::string path);
+  auto Func_GetTextureHeight(std::string path) -> double;
 
-  void Func_SetFogEnable(bool b_enable);
+  auto Func_SetFogEnable(bool b_enable) -> void;
 
-  void Func_SetFogParam(double start, double end, int r, int g, int b);
+  auto Func_SetFogParam(double start, double end, int r, int g, int b) -> void;
 
-  bool Func_CreateRenderTarget(std::string const& name);
+  auto Func_CreateRenderTarget(std::string const& name) -> bool;
 
-  void Func_SetRenderTarget(std::string const& name);
+  auto Func_SetRenderTarget(std::string const& name) -> void;
 
-  std::string Func_GetTransitionRenderTargetName();
+  auto Func_GetTransitionRenderTargetName() -> std::string;
 
   struct SaveRenderedTextureA1Args {
     using Signature = Parameters<std::string, std::string>;
@@ -562,7 +562,7 @@ class DxScript: public runtime::ScriptClientBase {
     std::string path{};
   };
 
-  void Func_SaveRenderedTextureA1(SaveRenderedTextureA1Args params);
+  auto Func_SaveRenderedTextureA1(SaveRenderedTextureA1Args params) -> void;
 
   struct SaveRenderedTextureA2Args {
     using Signature = Parameters<std::string, std::string, int, int, int, int>;
@@ -574,7 +574,7 @@ class DxScript: public runtime::ScriptClientBase {
     int          rc_bottom{};
   };
 
-  void Func_SaveRenderedTextureA2(SaveRenderedTextureA2Args params);
+  auto Func_SaveRenderedTextureA2(SaveRenderedTextureA2Args params) -> void;
 
   struct IsPixelShaderSupportedArgs {
     using Signature = Parameters<double, double>;
@@ -582,7 +582,7 @@ class DxScript: public runtime::ScriptClientBase {
     double minor_version{};
   };
 
-  bool Func_IsPixelShaderSupported(IsPixelShaderSupportedArgs params);
+  auto Func_IsPixelShaderSupported(IsPixelShaderSupportedArgs params) -> bool;
 
   struct SetShaderArgs {
     using Signature = Parameters<int, double, double>;
@@ -591,19 +591,19 @@ class DxScript: public runtime::ScriptClientBase {
     double max{};
   };
 
-  void Func_SetShader(SetShaderArgs params);
+  auto Func_SetShader(SetShaderArgs params) -> void;
 
-  void Func_SetShaderI(int id, double first, double last);
+  auto Func_SetShaderI(int id, double first, double last) -> void;
 
-  void Func_ResetShader(double min, double max);
+  auto Func_ResetShader(double min, double max) -> void;
 
-  void Func_ResetShaderI(double first, double last);
+  auto Func_ResetShaderI(double first, double last) -> void;
 
-  void Func_SetCameraFocusX(double setting);
+  auto Func_SetCameraFocusX(double setting) -> void;
 
-  void Func_SetCameraFocusY(double setting);
+  auto Func_SetCameraFocusY(double setting) -> void;
 
-  void Func_SetCameraFocusZ(double setting);
+  auto Func_SetCameraFocusZ(double setting) -> void;
 
   struct SetCameraFocusXYZArgs {
     using Signature = Parameters<float, float, float>;
@@ -612,83 +612,83 @@ class DxScript: public runtime::ScriptClientBase {
     float z{};
   };
 
-  void Func_SetCameraFocusXYZ(SetCameraFocusXYZArgs params);
+  auto Func_SetCameraFocusXYZ(SetCameraFocusXYZArgs params) -> void;
 
   [[= script::ScriptFn{.dialects = sx_mask}]] auto SetCameraMode(int mode) -> void;
   [[= script::ScriptFn{.dialects = sx_mask}]] auto SetCameraPosEye(double x, double y, double z) -> void;
   [[= script::ScriptFn{.dialects = sx_mask}]] auto SetCameraPosLookAt(double x, double y, double z) -> void;
 
-  void Func_SetCameraRadius(double setting);
+  auto Func_SetCameraRadius(double setting) -> void;
 
-  void Func_SetCameraAzimuthAngle(double setting);
+  auto Func_SetCameraAzimuthAngle(double setting) -> void;
 
-  void Func_SetCameraElevationAngle(double setting);
+  auto Func_SetCameraElevationAngle(double setting) -> void;
 
-  void Func_SetCameraYaw(double setting);
+  auto Func_SetCameraYaw(double setting) -> void;
 
-  void Func_SetCameraPitch(double setting);
+  auto Func_SetCameraPitch(double setting) -> void;
 
-  void Func_SetCameraRoll(double setting);
+  auto Func_SetCameraRoll(double setting) -> void;
 
-  double Func_GetCameraX();
+  auto Func_GetCameraX() -> double;
 
-  double Func_GetCameraY();
+  auto Func_GetCameraY() -> double;
 
-  double Func_GetCameraZ();
+  auto Func_GetCameraZ() -> double;
 
-  double Func_GetCameraFocusX();
+  auto Func_GetCameraFocusX() -> double;
 
-  double Func_GetCameraFocusY();
+  auto Func_GetCameraFocusY() -> double;
 
-  double Func_GetCameraFocusZ();
+  auto Func_GetCameraFocusZ() -> double;
 
-  double Func_GetCameraRadius();
+  auto Func_GetCameraRadius() -> double;
 
-  double Func_GetCameraAzimuthAngle();
+  auto Func_GetCameraAzimuthAngle() -> double;
 
-  double Func_GetCameraElevationAngle();
+  auto Func_GetCameraElevationAngle() -> double;
 
-  double Func_GetCameraYaw();
+  auto Func_GetCameraYaw() -> double;
 
-  double Func_GetCameraPitch();
+  auto Func_GetCameraPitch() -> double;
 
-  double Func_GetCameraRoll();
+  auto Func_GetCameraRoll() -> double;
 
-  void Func_SetCameraPerspectiveClip(double clip_near, double clip_far);
+  auto Func_SetCameraPerspectiveClip(double clip_near, double clip_far) -> void;
 
-  void Func_Set2DCameraFocusX(double setting);
+  auto Func_Set2DCameraFocusX(double setting) -> void;
 
-  void Func_Set2DCameraFocusY(double setting);
+  auto Func_Set2DCameraFocusY(double setting) -> void;
 
-  void Func_Set2DCameraAngleZ(double setting);
+  auto Func_Set2DCameraAngleZ(double setting) -> void;
 
-  void Func_Set2DCameraRatio(double setting);
+  auto Func_Set2DCameraRatio(double setting) -> void;
 
-  void Func_Set2DCameraRatioX(double setting);
+  auto Func_Set2DCameraRatioX(double setting) -> void;
 
-  void Func_Set2DCameraRatioY(double setting);
+  auto Func_Set2DCameraRatioY(double setting) -> void;
 
-  void Func_Reset2DCamera();
+  auto Func_Reset2DCamera() -> void;
 
-  double Func_Get2DCameraX();
+  auto Func_Get2DCameraX() -> double;
 
-  double Func_Get2DCameraY();
+  auto Func_Get2DCameraY() -> double;
 
-  double Func_Get2DCameraAngleZ();
+  auto Func_Get2DCameraAngleZ() -> double;
 
-  double Func_Get2DCameraRatio();
+  auto Func_Get2DCameraRatio() -> double;
 
-  double Func_Get2DCameraRatioX();
+  auto Func_Get2DCameraRatioX() -> double;
 
-  double Func_Get2DCameraRatioY();
+  auto Func_Get2DCameraRatioY() -> double;
 
-  double Func_GetObjectDistance(int id1, int id2);
+  auto Func_GetObjectDistance(int id1, int id2) -> double;
 
-  std::vector<double> Func_GetObject2dPosition(int id);
+  auto Func_GetObject2dPosition(int id) -> std::vector<double>;
 
-  std::vector<double> Func_Get2dPosition(double px, double py, double pz);
+  auto Func_Get2dPosition(double px, double py, double pz) -> std::vector<double>;
 
-  void Func_Obj_Delete(int id);
+  auto Func_Obj_Delete(int id) -> void;
 
   [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpriteAnim_StartAnimation"}]] auto
     sprite_start_animation(int id, int animation, bool reversed, int loops) -> void;
@@ -937,8 +937,8 @@ class DxScript: public runtime::ScriptClientBase {
 
   [[= script::ScriptFn{.dialects = sx_mask}]] auto ClearRenderTargetA1(std::string_view name) -> bool;
 
-  [[= script::ScriptFn{.dialects = sx_mask}]] void SetInvalidPositionReturn(double x, double y);
-  [[= script::ScriptFn{.dialects = sx_mask}]] void RemoveShader(std::string_view path);
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto SetInvalidPositionReturn(double x, double y) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto RemoveShader(std::string_view path) -> void;
   [[= script::ScriptFn{.dialects = sx_mask}]] auto LoadShader(std::string_view path) -> bool;
 
   [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto ObjRender_GetAlpha(int id) -> int;
@@ -1010,8 +1010,9 @@ class DxScript: public runtime::ScriptClientBase {
   [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto
     IsIntersected_Point_Ellipse(double x, double y, double cx, double cy, double rx, double ry) -> bool;
 
-  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] void Obj_DeleteValueI(int id, std::int64_t key);
-  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] void ObjParticleList_SetScaleZ(int id, double value);
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto Obj_DeleteValueI(int id, std::int64_t key) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto ObjParticleList_SetScaleZ(int id, double value)
+    -> void;
   [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto GetObjectDeltaAngle(int a, int b) -> double;
 
   [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto Obj_GetValueI(int id, std::int64_t key) -> ScriptValue;
@@ -1090,11 +1091,11 @@ class DxScript: public runtime::ScriptClientBase {
   [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto
     ObjSprite3D_SetSourceDestRect(int id, ScriptValue const& rect) -> void;
 
-  bool Func_Obj_IsDeleted(int id);
+  auto Func_Obj_IsDeleted(int id) -> bool;
 
-  void Func_Obj_SetVisible(int id, bool visible);
+  auto Func_Obj_SetVisible(int id, bool visible) -> void;
 
-  bool Func_Obj_IsVisible(int id);
+  auto Func_Obj_IsVisible(int id) -> bool;
 
   struct Obj_SetRenderPriorityArgs {
     using Signature = Parameters<int, double>;
@@ -1102,7 +1103,7 @@ class DxScript: public runtime::ScriptClientBase {
     double priority{};
   };
 
-  void Func_Obj_SetRenderPriority(Obj_SetRenderPriorityArgs params);
+  auto Func_Obj_SetRenderPriority(Obj_SetRenderPriorityArgs params) -> void;
 
   struct Obj_SetRenderPriorityIArgs {
     using Signature = Parameters<int, double>;
@@ -1110,11 +1111,11 @@ class DxScript: public runtime::ScriptClientBase {
     double priority{};
   };
 
-  void Func_Obj_SetRenderPriorityI(Obj_SetRenderPriorityIArgs params);
+  auto Func_Obj_SetRenderPriorityI(Obj_SetRenderPriorityIArgs params) -> void;
 
-  double Func_Obj_GetRenderPriority(int id);
+  auto Func_Obj_GetRenderPriority(int id) -> double;
 
-  double Func_Obj_GetRenderPriorityI(int id);
+  auto Func_Obj_GetRenderPriorityI(int id) -> double;
 
   enum class PropertyOp : std::uint8_t { read, fallback, write, erase, exists };
 
@@ -1123,41 +1124,41 @@ class DxScript: public runtime::ScriptClientBase {
     return Func_Obj_GetValueD(vm, id, key, fallback);
   }
 
-  ScriptValue Func_Obj_GetValue(VirtualMachine& vm, int id, ScriptValue const& key);
+  auto Func_Obj_GetValue(VirtualMachine& vm, int id, ScriptValue const& key) -> ScriptValue;
 
-  ScriptValue Func_Obj_GetValueD(VirtualMachine& vm, int id, ScriptValue const& key, ScriptValue const& data);
+  auto Func_Obj_GetValueD(VirtualMachine& vm, int id, ScriptValue const& key, ScriptValue const& data) -> ScriptValue;
 
-  void Func_Obj_SetValue(VirtualMachine& vm, int id, ScriptValue const& key, ScriptValue const& data);
+  auto Func_Obj_SetValue(VirtualMachine& vm, int id, ScriptValue const& key, ScriptValue const& data) -> void;
 
-  void Func_Obj_DeleteValue(VirtualMachine& vm, int id, ScriptValue const& key);
+  auto Func_Obj_DeleteValue(VirtualMachine& vm, int id, ScriptValue const& key) -> void;
 
-  ScriptValue Func_Obj_IsValueExists(VirtualMachine& vm, int id, ScriptValue const& key);
+  auto Func_Obj_IsValueExists(VirtualMachine& vm, int id, ScriptValue const& key) -> ScriptValue;
 
-  double Func_Obj_GetType(int id);
+  auto Func_Obj_GetType(int id) -> double;
 
-  void Func_ObjRender_SetX(int id, double setting);
+  auto Func_ObjRender_SetX(int id, double setting) -> void;
 
-  void Func_ObjRender_SetY(int id, double setting);
+  auto Func_ObjRender_SetY(int id, double setting) -> void;
 
-  void Func_ObjRender_SetZ(int id, double setting);
+  auto Func_ObjRender_SetZ(int id, double setting) -> void;
 
-  void Func_ObjRender_SetPosition(int id, double x, double y, double z);
+  auto Func_ObjRender_SetPosition(int id, double x, double y, double z) -> void;
 
-  void Func_ObjRender_SetAngleX(int id, double setting);
+  auto Func_ObjRender_SetAngleX(int id, double setting) -> void;
 
-  void Func_ObjRender_SetAngleY(int id, double setting);
+  auto Func_ObjRender_SetAngleY(int id, double setting) -> void;
 
-  void Func_ObjRender_SetAngleZ(int id, double setting);
+  auto Func_ObjRender_SetAngleZ(int id, double setting) -> void;
 
-  void Func_ObjRender_SetAngleXYZ(int id, double x, double y, double z);
+  auto Func_ObjRender_SetAngleXYZ(int id, double x, double y, double z) -> void;
 
-  void Func_ObjRender_SetScaleX(int id, double setting);
+  auto Func_ObjRender_SetScaleX(int id, double setting) -> void;
 
-  void Func_ObjRender_SetScaleY(int id, double setting);
+  auto Func_ObjRender_SetScaleY(int id, double setting) -> void;
 
-  void Func_ObjRender_SetScaleZ(int id, double setting);
+  auto Func_ObjRender_SetScaleZ(int id, double setting) -> void;
 
-  void Func_ObjRender_SetScaleXYZ(int id, double x, double y, double z);
+  auto Func_ObjRender_SetScaleXYZ(int id, double x, double y, double z) -> void;
 
   struct ObjRender_SetColorArgs {
     using Signature = Parameters<int, int, int, int>;
@@ -1167,7 +1168,7 @@ class DxScript: public runtime::ScriptClientBase {
     int blue{};
   };
 
-  void Func_ObjRender_SetColor(ObjRender_SetColorArgs params);
+  auto Func_ObjRender_SetColor(ObjRender_SetColorArgs params) -> void;
 
   struct ObjRender_SetColorHSVArgs {
     using Signature = Parameters<int, int, int, int>;
@@ -1177,7 +1178,7 @@ class DxScript: public runtime::ScriptClientBase {
     int brightness{};
   };
 
-  void Func_ObjRender_SetColorHSV(ObjRender_SetColorHSVArgs params);
+  auto Func_ObjRender_SetColorHSV(ObjRender_SetColorHSVArgs params) -> void;
 
   struct ObjRender_SetAlphaArgs {
     using Signature = Parameters<int, int>;
@@ -1185,7 +1186,7 @@ class DxScript: public runtime::ScriptClientBase {
     int alpha{};
   };
 
-  void Func_ObjRender_SetAlpha(ObjRender_SetAlphaArgs params);
+  auto Func_ObjRender_SetAlpha(ObjRender_SetAlphaArgs params) -> void;
 
   struct ObjRender_SetBlendTypeArgs {
     using Signature = Parameters<int, int>;
@@ -1193,13 +1194,13 @@ class DxScript: public runtime::ScriptClientBase {
     int blend{};
   };
 
-  void Func_ObjRender_SetBlendType(ObjRender_SetBlendTypeArgs params);
+  auto Func_ObjRender_SetBlendType(ObjRender_SetBlendTypeArgs params) -> void;
 
-  void Func_ObjRender_SetZWrite(int id, bool setting);
+  auto Func_ObjRender_SetZWrite(int id, bool setting) -> void;
 
-  void Func_ObjRender_SetZTest(int id, bool setting);
+  auto Func_ObjRender_SetZTest(int id, bool setting) -> void;
 
-  void Func_ObjRender_SetFogEnable(int id, bool setting);
+  auto Func_ObjRender_SetFogEnable(int id, bool setting) -> void;
 
   auto Func_ObjRender_SetCullingMode(int id, int setting) -> void;
 
@@ -1210,25 +1211,25 @@ class DxScript: public runtime::ScriptClientBase {
     std::string name_bone{};
   };
 
-  void Func_ObjRender_SetRalativeObject(ObjRender_SetRalativeObjectArgs const& params);
+  auto Func_ObjRender_SetRalativeObject(ObjRender_SetRalativeObjectArgs const& params) -> void;
 
-  void Func_ObjRender_SetPermitCamera(int id, bool b_enable);
+  auto Func_ObjRender_SetPermitCamera(int id, bool b_enable) -> void;
 
-  double Func_ObjRender_GetBlendType(int id);
+  auto Func_ObjRender_GetBlendType(int id) -> double;
 
-  int Func_ObjShader_Create();
+  auto Func_ObjShader_Create() -> int;
 
-  bool Func_ObjShader_SetShaderF(int id, std::string path);
+  auto Func_ObjShader_SetShaderF(int id, std::string path) -> bool;
 
-  bool Func_ObjShader_SetShaderO(int id1, int id2);
+  auto Func_ObjShader_SetShaderO(int id1, int id2) -> bool;
 
-  void Func_ObjShader_ResetShader(int id);
+  auto Func_ObjShader_ResetShader(int id) -> void;
 
-  void Func_ObjShader_SetTechnique(int id, std::string const& technique);
+  auto Func_ObjShader_SetTechnique(int id, std::string const& technique) -> void;
 
-  void Func_ObjShader_SetMatrix(int id, std::string const& parameter, ScriptValue const& matrix_arg);
+  auto Func_ObjShader_SetMatrix(int id, std::string const& parameter, ScriptValue const& matrix_arg) -> void;
 
-  void Func_ObjShader_SetMatrixArray(int id, std::string const& parameter, ScriptValue const& matrices);
+  auto Func_ObjShader_SetMatrixArray(int id, std::string const& parameter, ScriptValue const& matrices) -> void;
 
   struct ObjShader_SetVectorArgs {
     using Signature = Parameters<int, std::string, double, double, double, double>;
@@ -1240,7 +1241,7 @@ class DxScript: public runtime::ScriptClientBase {
     double       w{};
   };
 
-  void Func_ObjShader_SetVector(ObjShader_SetVectorArgs const& params);
+  auto Func_ObjShader_SetVector(ObjShader_SetVectorArgs const& params) -> void;
 
   [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjShader_SetInt(int id, std::string const& parameter, int value) -> void;
   [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjShader_SetIntArray(int id, std::string const& parameter, ScriptValue const& values) -> void;
@@ -1253,9 +1254,9 @@ class DxScript: public runtime::ScriptClientBase {
   [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjRender_SetLightingSpecularColor(int id, int r, int g, int b) -> void;
   [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjRender_SetLightingSpecularColor(int id, std::int64_t packed) -> void;
 
-  void Func_ObjShader_SetFloat(int id, std::string const& parameter, float v_value);
+  auto Func_ObjShader_SetFloat(int id, std::string const& parameter, float v_value) -> void;
 
-  void Func_ObjShader_SetFloatArray(int id, std::string const& parameter, ScriptValue const& values);
+  auto Func_ObjShader_SetFloatArray(int id, std::string const& parameter, ScriptValue const& values) -> void;
 
   struct ObjShader_SetTextureArgs {
     using Signature = Parameters<int, std::string, std::string>;
@@ -1264,9 +1265,9 @@ class DxScript: public runtime::ScriptClientBase {
     std::string path{};
   };
 
-  void Func_ObjShader_SetTexture(ObjShader_SetTextureArgs params);
+  auto Func_ObjShader_SetTexture(ObjShader_SetTextureArgs params) -> void;
 
-  int Func_ObjPrimitive_Create(int type);
+  auto Func_ObjPrimitive_Create(int type) -> int;
 
   struct ObjPrimitive_SetPrimitiveTypeArgs {
     using Signature = Parameters<int, int>;
@@ -1274,7 +1275,7 @@ class DxScript: public runtime::ScriptClientBase {
     int primitive{};
   };
 
-  void Func_ObjPrimitive_SetPrimitiveType(ObjPrimitive_SetPrimitiveTypeArgs params);
+  auto Func_ObjPrimitive_SetPrimitiveType(ObjPrimitive_SetPrimitiveTypeArgs params) -> void;
 
   struct ObjPrimitive_SetVertexCountArgs {
     using Signature = Parameters<int, int>;
@@ -1282,11 +1283,11 @@ class DxScript: public runtime::ScriptClientBase {
     int count{};
   };
 
-  void Func_ObjPrimitive_SetVertexCount(ObjPrimitive_SetVertexCountArgs params);
+  auto Func_ObjPrimitive_SetVertexCount(ObjPrimitive_SetVertexCountArgs params) -> void;
 
-  void Func_ObjPrimitive_SetTexture(int id, ScriptValue const& path);
+  auto Func_ObjPrimitive_SetTexture(int id, ScriptValue const& path) -> void;
 
-  int Func_ObjPrimitive_GetVertexCount(int id);
+  auto Func_ObjPrimitive_GetVertexCount(int id) -> int;
 
   struct ObjPrimitive_SetVertexPositionArgs {
     using Signature = Parameters<int, int, double, double, double>;
@@ -1297,7 +1298,7 @@ class DxScript: public runtime::ScriptClientBase {
     double z{};
   };
 
-  void Func_ObjPrimitive_SetVertexPosition(ObjPrimitive_SetVertexPositionArgs params);
+  auto Func_ObjPrimitive_SetVertexPosition(ObjPrimitive_SetVertexPositionArgs params) -> void;
 
   struct ObjPrimitive_SetVertexUVArgs {
     using Signature = Parameters<int, int, double, double>;
@@ -1307,7 +1308,7 @@ class DxScript: public runtime::ScriptClientBase {
     double v{};
   };
 
-  void Func_ObjPrimitive_SetVertexUV(ObjPrimitive_SetVertexUVArgs params);
+  auto Func_ObjPrimitive_SetVertexUV(ObjPrimitive_SetVertexUVArgs params) -> void;
 
   struct ObjPrimitive_SetVertexUVTArgs {
     using Signature = Parameters<int, int, double, double>;
@@ -1317,7 +1318,7 @@ class DxScript: public runtime::ScriptClientBase {
     double v{};
   };
 
-  void Func_ObjPrimitive_SetVertexUVT(ObjPrimitive_SetVertexUVTArgs params);
+  auto Func_ObjPrimitive_SetVertexUVT(ObjPrimitive_SetVertexUVTArgs params) -> void;
 
   struct ObjPrimitive_SetVertexColorArgs {
     using Signature = Parameters<int, int, int, int, int>;
@@ -1328,7 +1329,7 @@ class DxScript: public runtime::ScriptClientBase {
     int blue{};
   };
 
-  void Func_ObjPrimitive_SetVertexColor(ObjPrimitive_SetVertexColorArgs params);
+  auto Func_ObjPrimitive_SetVertexColor(ObjPrimitive_SetVertexColorArgs params) -> void;
 
   struct ObjPrimitive_SetVertexAlphaArgs {
     using Signature = Parameters<int, int, int>;
@@ -1337,7 +1338,7 @@ class DxScript: public runtime::ScriptClientBase {
     int alpha{};
   };
 
-  void Func_ObjPrimitive_SetVertexAlpha(ObjPrimitive_SetVertexAlphaArgs params);
+  auto Func_ObjPrimitive_SetVertexAlpha(ObjPrimitive_SetVertexAlphaArgs params) -> void;
 
   struct ObjPrimitive_GetVertexPositionArgs {
     using Signature = Parameters<int, int>;
@@ -1345,7 +1346,7 @@ class DxScript: public runtime::ScriptClientBase {
     int index{};
   };
 
-  std::vector<double> Func_ObjPrimitive_GetVertexPosition(ObjPrimitive_GetVertexPositionArgs params);
+  auto Func_ObjPrimitive_GetVertexPosition(ObjPrimitive_GetVertexPositionArgs params) -> std::vector<double>;
 
   struct ObjSprite2D_SetSourceRectArgs {
     using Signature = Parameters<int, double, double, double, double>;
@@ -1356,7 +1357,7 @@ class DxScript: public runtime::ScriptClientBase {
     double bottom{};
   };
 
-  void Func_ObjSprite2D_SetSourceRect(ObjSprite2D_SetSourceRectArgs params);
+  auto Func_ObjSprite2D_SetSourceRect(ObjSprite2D_SetSourceRectArgs params) -> void;
 
   struct ObjSprite2D_SetDestRectArgs {
     using Signature = Parameters<int, double, double, double, double>;
@@ -1367,9 +1368,9 @@ class DxScript: public runtime::ScriptClientBase {
     double bottom{};
   };
 
-  void Func_ObjSprite2D_SetDestRect(ObjSprite2D_SetDestRectArgs params);
+  auto Func_ObjSprite2D_SetDestRect(ObjSprite2D_SetDestRectArgs params) -> void;
 
-  void Func_ObjSprite2D_SetDestCenter(int id);
+  auto Func_ObjSprite2D_SetDestCenter(int id) -> void;
 
   struct ObjSpriteList2D_SetSourceRectArgs {
     using Signature = Parameters<int, double, double, double, double>;
@@ -1380,7 +1381,7 @@ class DxScript: public runtime::ScriptClientBase {
     double bottom{};
   };
 
-  void Func_ObjSpriteList2D_SetSourceRect(ObjSpriteList2D_SetSourceRectArgs params);
+  auto Func_ObjSpriteList2D_SetSourceRect(ObjSpriteList2D_SetSourceRectArgs params) -> void;
 
   struct ObjSpriteList2D_SetDestRectArgs {
     using Signature = Parameters<int, double, double, double, double>;
@@ -1391,15 +1392,15 @@ class DxScript: public runtime::ScriptClientBase {
     double bottom{};
   };
 
-  void Func_ObjSpriteList2D_SetDestRect(ObjSpriteList2D_SetDestRectArgs params);
+  auto Func_ObjSpriteList2D_SetDestRect(ObjSpriteList2D_SetDestRectArgs params) -> void;
 
-  void Func_ObjSpriteList2D_SetDestCenter(int id);
+  auto Func_ObjSpriteList2D_SetDestCenter(int id) -> void;
 
-  void Func_ObjSpriteList2D_AddVertex(int id);
+  auto Func_ObjSpriteList2D_AddVertex(int id) -> void;
 
-  void Func_ObjSpriteList2D_CloseVertex(int id);
+  auto Func_ObjSpriteList2D_CloseVertex(int id) -> void;
 
-  void Func_ObjSpriteList2D_ClearVertexCount(int id);
+  auto Func_ObjSpriteList2D_ClearVertexCount(int id) -> void;
 
   struct ObjSprite3D_SetSourceRectArgs {
     using Signature = Parameters<int, double, double, double, double>;
@@ -1410,7 +1411,7 @@ class DxScript: public runtime::ScriptClientBase {
     double bottom{};
   };
 
-  void Func_ObjSprite3D_SetSourceRect(ObjSprite3D_SetSourceRectArgs params);
+  auto Func_ObjSprite3D_SetSourceRect(ObjSprite3D_SetSourceRectArgs params) -> void;
 
   struct ObjSprite3D_SetDestRectArgs {
     using Signature = Parameters<int, double, double, double, double>;
@@ -1421,7 +1422,7 @@ class DxScript: public runtime::ScriptClientBase {
     double bottom{};
   };
 
-  void Func_ObjSprite3D_SetDestRect(ObjSprite3D_SetDestRectArgs params);
+  auto Func_ObjSprite3D_SetDestRect(ObjSprite3D_SetDestRectArgs params) -> void;
 
   struct ObjSprite3D_SetSourceDestRectArgs {
     using Signature = Parameters<int, double, double, double, double>;
@@ -1432,9 +1433,9 @@ class DxScript: public runtime::ScriptClientBase {
     double bottom{};
   };
 
-  void Func_ObjSprite3D_SetSourceDestRect(ObjSprite3D_SetSourceDestRectArgs params);
+  auto Func_ObjSprite3D_SetSourceDestRect(ObjSprite3D_SetSourceDestRectArgs params) -> void;
 
-  void Func_ObjSprite3D_SetBillboard(int id, bool b_enable);
+  auto Func_ObjSprite3D_SetBillboard(int id, bool b_enable) -> void;
 
   struct ObjTrajectory3D_SetInitialPointArgs {
     using Signature = Parameters<int, double, double, double, double, double, double>;
@@ -1447,7 +1448,7 @@ class DxScript: public runtime::ScriptClientBase {
     double z2{};
   };
 
-  void Func_ObjTrajectory3D_SetInitialPoint(ObjTrajectory3D_SetInitialPointArgs params);
+  auto Func_ObjTrajectory3D_SetInitialPoint(ObjTrajectory3D_SetInitialPointArgs params) -> void;
 
   struct ObjTrajectory3D_SetAlphaVariationArgs {
     using Signature = Parameters<int, double>;
@@ -1455,7 +1456,7 @@ class DxScript: public runtime::ScriptClientBase {
     double variation{};
   };
 
-  void Func_ObjTrajectory3D_SetAlphaVariation(ObjTrajectory3D_SetAlphaVariationArgs params);
+  auto Func_ObjTrajectory3D_SetAlphaVariation(ObjTrajectory3D_SetAlphaVariationArgs params) -> void;
 
   struct ObjTrajectory3D_SetComplementCountArgs {
     using Signature = Parameters<int, double>;
@@ -1463,11 +1464,11 @@ class DxScript: public runtime::ScriptClientBase {
     double count{};
   };
 
-  void Func_ObjTrajectory3D_SetComplementCount(ObjTrajectory3D_SetComplementCountArgs params);
+  auto Func_ObjTrajectory3D_SetComplementCount(ObjTrajectory3D_SetComplementCountArgs params) -> void;
 
-  int Func_ObjMesh_Create();
+  auto Func_ObjMesh_Create() -> int;
 
-  ScriptValue Func_ObjMesh_Load(VirtualMachine& vm, int id, std::string path);
+  auto Func_ObjMesh_Load(VirtualMachine& vm, int id, std::string path) -> ScriptValue;
 
   struct ObjMesh_SetColorArgs {
     using Signature = Parameters<int, double, double, double>;
@@ -1477,7 +1478,7 @@ class DxScript: public runtime::ScriptClientBase {
     double blue{};
   };
 
-  void Func_ObjMesh_SetColor(ObjMesh_SetColorArgs params);
+  auto Func_ObjMesh_SetColor(ObjMesh_SetColorArgs params) -> void;
 
   struct ObjMesh_SetAlphaArgs {
     using Signature = Parameters<int, double>;
@@ -1485,19 +1486,19 @@ class DxScript: public runtime::ScriptClientBase {
     double alpha{};
   };
 
-  void Func_ObjMesh_SetAlpha(ObjMesh_SetAlphaArgs params);
+  auto Func_ObjMesh_SetAlpha(ObjMesh_SetAlphaArgs params) -> void;
 
-  void Func_ObjMesh_SetAnimation(int id, std::string anime, double frame);
+  auto Func_ObjMesh_SetAnimation(int id, std::string anime, double frame) -> void;
 
-  void Func_ObjMesh_SetCoordinate2D(int id, bool b_enable);
+  auto Func_ObjMesh_SetCoordinate2D(int id, bool b_enable) -> void;
 
-  std::string Func_ObjMesh_GetPath(int id);
+  auto Func_ObjMesh_GetPath(int id) -> std::string;
 
-  int Func_ObjText_Create();
+  auto Func_ObjText_Create() -> int;
 
-  void Func_ObjText_SetText(int id, std::string wstr);
+  auto Func_ObjText_SetText(int id, std::string wstr) -> void;
 
-  void Func_ObjText_SetFontType(int id, std::string const& wstr);
+  auto Func_ObjText_SetFontType(int id, std::string const& wstr) -> void;
 
   struct ObjText_SetFontSizeArgs {
     using Signature = Parameters<int, int>;
@@ -1505,9 +1506,9 @@ class DxScript: public runtime::ScriptClientBase {
     int size{};
   };
 
-  void Func_ObjText_SetFontSize(ObjText_SetFontSizeArgs params);
+  auto Func_ObjText_SetFontSize(ObjText_SetFontSizeArgs params) -> void;
 
-  void Func_ObjText_SetFontBold(int id, bool b_bold);
+  auto Func_ObjText_SetFontBold(int id, bool b_bold) -> void;
 
   struct ObjText_SetFontColorTopArgs {
     using Signature = Parameters<int, int, int, int>;
@@ -1517,7 +1518,7 @@ class DxScript: public runtime::ScriptClientBase {
     int b{};
   };
 
-  void Func_ObjText_SetFontColorTop(ObjText_SetFontColorTopArgs params);
+  auto Func_ObjText_SetFontColorTop(ObjText_SetFontColorTopArgs params) -> void;
 
   struct ObjText_SetFontColorBottomArgs {
     using Signature = Parameters<int, int, int, int>;
@@ -1527,7 +1528,7 @@ class DxScript: public runtime::ScriptClientBase {
     int b{};
   };
 
-  void Func_ObjText_SetFontColorBottom(ObjText_SetFontColorBottomArgs params);
+  auto Func_ObjText_SetFontColorBottom(ObjText_SetFontColorBottomArgs params) -> void;
 
   struct ObjText_SetFontBorderWidthArgs {
     using Signature = Parameters<int, int>;
@@ -1535,7 +1536,7 @@ class DxScript: public runtime::ScriptClientBase {
     int width{};
   };
 
-  void Func_ObjText_SetFontBorderWidth(ObjText_SetFontBorderWidthArgs params);
+  auto Func_ObjText_SetFontBorderWidth(ObjText_SetFontBorderWidthArgs params) -> void;
 
   struct ObjText_SetFontBorderTypeArgs {
     using Signature = Parameters<int, int>;
@@ -1543,7 +1544,7 @@ class DxScript: public runtime::ScriptClientBase {
     int type{};
   };
 
-  void Func_ObjText_SetFontBorderType(ObjText_SetFontBorderTypeArgs params);
+  auto Func_ObjText_SetFontBorderType(ObjText_SetFontBorderTypeArgs params) -> void;
 
   struct ObjText_SetFontBorderColorArgs {
     using Signature = Parameters<int, int, int, int>;
@@ -1553,7 +1554,7 @@ class DxScript: public runtime::ScriptClientBase {
     int b{};
   };
 
-  void Func_ObjText_SetFontBorderColor(ObjText_SetFontBorderColorArgs params);
+  auto Func_ObjText_SetFontBorderColor(ObjText_SetFontBorderColorArgs params) -> void;
 
   struct ObjText_SetMaxWidthArgs {
     using Signature = Parameters<int, int>;
@@ -1561,7 +1562,7 @@ class DxScript: public runtime::ScriptClientBase {
     int width{};
   };
 
-  void Func_ObjText_SetMaxWidth(ObjText_SetMaxWidthArgs params);
+  auto Func_ObjText_SetMaxWidth(ObjText_SetMaxWidthArgs params) -> void;
 
   struct ObjText_SetMaxHeightArgs {
     using Signature = Parameters<int, int>;
@@ -1569,7 +1570,7 @@ class DxScript: public runtime::ScriptClientBase {
     int height{};
   };
 
-  void Func_ObjText_SetMaxHeight(ObjText_SetMaxHeightArgs params);
+  auto Func_ObjText_SetMaxHeight(ObjText_SetMaxHeightArgs params) -> void;
 
   struct ObjText_SetLinePitchArgs {
     using Signature = Parameters<int, int>;
@@ -1577,7 +1578,7 @@ class DxScript: public runtime::ScriptClientBase {
     int pitch{};
   };
 
-  void Func_ObjText_SetLinePitch(ObjText_SetLinePitchArgs params);
+  auto Func_ObjText_SetLinePitch(ObjText_SetLinePitchArgs params) -> void;
 
   struct ObjText_SetSidePitchArgs {
     using Signature = Parameters<int, int>;
@@ -1585,7 +1586,7 @@ class DxScript: public runtime::ScriptClientBase {
     int pitch{};
   };
 
-  void Func_ObjText_SetSidePitch(ObjText_SetSidePitchArgs params);
+  auto Func_ObjText_SetSidePitch(ObjText_SetSidePitchArgs params) -> void;
 
   struct ObjText_SetVertexColorArgs {
     using Signature = Parameters<int, int, int, int, int>;
@@ -1596,7 +1597,7 @@ class DxScript: public runtime::ScriptClientBase {
     int b{};
   };
 
-  void Func_ObjText_SetVertexColor(ObjText_SetVertexColorArgs params);
+  auto Func_ObjText_SetVertexColor(ObjText_SetVertexColorArgs params) -> void;
 
   struct ObjText_SetTransCenterArgs {
     using Signature = Parameters<int, double, double>;
@@ -1605,9 +1606,9 @@ class DxScript: public runtime::ScriptClientBase {
     double center_y{};
   };
 
-  void Func_ObjText_SetTransCenter(ObjText_SetTransCenterArgs params);
+  auto Func_ObjText_SetTransCenter(ObjText_SetTransCenterArgs params) -> void;
 
-  void Func_ObjText_SetAutoTransCenter(int id, bool b_auto_center);
+  auto Func_ObjText_SetAutoTransCenter(int id, bool b_auto_center) -> void;
 
   struct ObjText_SetHorizontalAlignmentArgs {
     using Signature = Parameters<int, int>;
@@ -1615,27 +1616,27 @@ class DxScript: public runtime::ScriptClientBase {
     int align{};
   };
 
-  void Func_ObjText_SetHorizontalAlignment(ObjText_SetHorizontalAlignmentArgs params);
+  auto Func_ObjText_SetHorizontalAlignment(ObjText_SetHorizontalAlignmentArgs params) -> void;
 
-  void Func_ObjText_SetSyntacticAnalysis(int id, bool b_enable);
+  auto Func_ObjText_SetSyntacticAnalysis(int id, bool b_enable) -> void;
 
-  ScriptValue Func_ObjText_GetTextLength(VirtualMachine& vm, int id);
+  auto Func_ObjText_GetTextLength(VirtualMachine& vm, int id) -> ScriptValue;
 
-  ScriptValue Func_ObjText_GetTextLengthCU(VirtualMachine& vm, int id);
+  auto Func_ObjText_GetTextLengthCU(VirtualMachine& vm, int id) -> ScriptValue;
 
-  ScriptValue Func_ObjText_GetTextLengthCUL(int id);
+  auto Func_ObjText_GetTextLengthCUL(int id) -> ScriptValue;
 
-  ScriptValue Func_ObjText_GetTotalWidth(VirtualMachine& vm, int id);
+  auto Func_ObjText_GetTotalWidth(VirtualMachine& vm, int id) -> ScriptValue;
 
-  ScriptValue Func_ObjText_GetTotalHeight(VirtualMachine& vm, int id);
+  auto Func_ObjText_GetTotalHeight(VirtualMachine& vm, int id) -> ScriptValue;
 
-  int Func_ObjSound_Create();
+  auto Func_ObjSound_Create() -> int;
 
-  ScriptValue Func_ObjSound_Load(VirtualMachine& vm, int id, std::string path);
+  auto Func_ObjSound_Load(VirtualMachine& vm, int id, std::string path) -> ScriptValue;
 
-  void Func_ObjSound_Play(int id);
+  auto Func_ObjSound_Play(int id) -> void;
 
-  void Func_ObjSound_Stop(int id);
+  auto Func_ObjSound_Stop(int id) -> void;
 
   struct ObjSound_SetVolumeRateArgs {
     using Signature = Parameters<int, double>;
@@ -1643,7 +1644,7 @@ class DxScript: public runtime::ScriptClientBase {
     double rate{};
   };
 
-  void Func_ObjSound_SetVolumeRate(ObjSound_SetVolumeRateArgs params);
+  auto Func_ObjSound_SetVolumeRate(ObjSound_SetVolumeRateArgs params) -> void;
 
   struct ObjSound_SetPanRateArgs {
     using Signature = Parameters<int, double>;
@@ -1651,7 +1652,7 @@ class DxScript: public runtime::ScriptClientBase {
     double rate{};
   };
 
-  void Func_ObjSound_SetPanRate(ObjSound_SetPanRateArgs params);
+  auto Func_ObjSound_SetPanRate(ObjSound_SetPanRateArgs params) -> void;
 
   struct ObjSound_SetFadeArgs {
     using Signature = Parameters<int, double>;
@@ -1659,9 +1660,9 @@ class DxScript: public runtime::ScriptClientBase {
     double fade{};
   };
 
-  void Func_ObjSound_SetFade(ObjSound_SetFadeArgs params);
+  auto Func_ObjSound_SetFade(ObjSound_SetFadeArgs params) -> void;
 
-  void Func_ObjSound_SetLoopEnable(int id, bool b_loop);
+  auto Func_ObjSound_SetLoopEnable(int id, bool b_loop) -> void;
 
   struct ObjSound_SetLoopTimeArgs {
     using Signature = Parameters<int, double, double>;
@@ -1670,7 +1671,7 @@ class DxScript: public runtime::ScriptClientBase {
     double ending_time{};
   };
 
-  void Func_ObjSound_SetLoopTime(ObjSound_SetLoopTimeArgs params);
+  auto Func_ObjSound_SetLoopTime(ObjSound_SetLoopTimeArgs params) -> void;
 
   struct ObjSound_SetLoopSampleCountArgs {
     using Signature = Parameters<int, double, double>;
@@ -1679,9 +1680,9 @@ class DxScript: public runtime::ScriptClientBase {
     double end_sample{};
   };
 
-  void Func_ObjSound_SetLoopSampleCount(ObjSound_SetLoopSampleCountArgs params);
+  auto Func_ObjSound_SetLoopSampleCount(ObjSound_SetLoopSampleCountArgs params) -> void;
 
-  void Func_ObjSound_SetRestartEnable(int id, bool b_restart);
+  auto Func_ObjSound_SetRestartEnable(int id, bool b_restart) -> void;
 
   struct ObjSound_SetSoundDivisionArgs {
     using Signature = Parameters<int, int>;
@@ -1689,23 +1690,23 @@ class DxScript: public runtime::ScriptClientBase {
     int div{};
   };
 
-  void Func_ObjSound_SetSoundDivision(ObjSound_SetSoundDivisionArgs params);
+  auto Func_ObjSound_SetSoundDivision(ObjSound_SetSoundDivisionArgs params) -> void;
 
-  ScriptValue Func_ObjSound_IsPlaying(VirtualMachine& vm, int id);
+  auto Func_ObjSound_IsPlaying(VirtualMachine& vm, int id) -> ScriptValue;
 
-  ScriptValue Func_ObjSound_GetVolumeRate(VirtualMachine& vm, int id);
+  auto Func_ObjSound_GetVolumeRate(VirtualMachine& vm, int id) -> ScriptValue;
 
-  int Func_ObjFile_Create(int type);
+  auto Func_ObjFile_Create(int type) -> int;
 
-  bool Func_ObjFile_Open(int id, std::string path);
+  auto Func_ObjFile_Open(int id, std::string path) -> bool;
 
-  bool Func_ObjFile_OpenNW(int id, std::string path);
+  auto Func_ObjFile_OpenNW(int id, std::string path) -> bool;
 
-  ScriptValue Func_ObjFile_Store(VirtualMachine& vm, int id);
+  auto Func_ObjFile_Store(VirtualMachine& vm, int id) -> ScriptValue;
 
-  double Func_ObjFile_GetSize(int id);
+  auto Func_ObjFile_GetSize(int id) -> double;
 
-  double Func_ObjFileT_GetLineCount(int id);
+  auto Func_ObjFileT_GetLineCount(int id) -> double;
 
   struct ObjFileT_GetLineTextArgs {
     using Signature = Parameters<int, int>;
@@ -1713,7 +1714,7 @@ class DxScript: public runtime::ScriptClientBase {
     int pos{};
   };
 
-  std::wstring Func_ObjFileT_GetLineText(ObjFileT_GetLineTextArgs params);
+  auto Func_ObjFileT_GetLineText(ObjFileT_GetLineTextArgs params) -> std::wstring;
 
   struct ObjFileT_SplitLineTextArgs {
     using Signature = Parameters<VirtualMachine&, int, int, std::wstring>;
@@ -1723,13 +1724,14 @@ class DxScript: public runtime::ScriptClientBase {
     std::wstring    delimiter{};
   };
 
-  ScriptValue Func_ObjFileT_SplitLineText(ObjFileT_SplitLineTextArgs params);
+  auto Func_ObjFileT_SplitLineText(ObjFileT_SplitLineTextArgs params) -> ScriptValue;
 
-  [[= script::ScriptFn{.dialects = sx_mask}]] void ObjFileT_SetLineText(int id, int pos, std::wstring const& line);
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjFileT_SetLineText(int id, int pos, std::wstring const& line)
+    -> void;
 
-  void Func_ObjFileT_AddLine(int id, std::wstring const& line);
+  auto Func_ObjFileT_AddLine(int id, std::wstring const& line) -> void;
 
-  void Func_ObjFileT_ClearLine(int id);
+  auto Func_ObjFileT_ClearLine(int id) -> void;
 
   struct ObjFileB_SetByteOrderArgs {
     using Signature = Parameters<int, int>;
@@ -1737,7 +1739,7 @@ class DxScript: public runtime::ScriptClientBase {
     int order{};
   };
 
-  void Func_ObjFileB_SetByteOrder(ObjFileB_SetByteOrderArgs params);
+  auto Func_ObjFileB_SetByteOrder(ObjFileB_SetByteOrderArgs params) -> void;
 
   struct ObjFileB_SetCharacterCodeArgs {
     using Signature = Parameters<int, double>;
@@ -1745,9 +1747,9 @@ class DxScript: public runtime::ScriptClientBase {
     double encoding{};
   };
 
-  void Func_ObjFileB_SetCharacterCode(ObjFileB_SetCharacterCodeArgs params);
+  auto Func_ObjFileB_SetCharacterCode(ObjFileB_SetCharacterCodeArgs params) -> void;
 
-  double Func_ObjFileB_GetPointer(int id);
+  auto Func_ObjFileB_GetPointer(int id) -> double;
 
   struct ObjFileB_SeekArgs {
     using Signature = Parameters<int, int>;
@@ -1755,21 +1757,21 @@ class DxScript: public runtime::ScriptClientBase {
     int pos{};
   };
 
-  void Func_ObjFileB_Seek(ObjFileB_SeekArgs params);
+  auto Func_ObjFileB_Seek(ObjFileB_SeekArgs params) -> void;
 
-  ScriptValue Func_ObjFileB_ReadBoolean(VirtualMachine& vm, int id);
+  auto Func_ObjFileB_ReadBoolean(VirtualMachine& vm, int id) -> ScriptValue;
 
-  double Func_ObjFileB_ReadByte(int id);
+  auto Func_ObjFileB_ReadByte(int id) -> double;
 
-  double Func_ObjFileB_ReadShort(int id);
+  auto Func_ObjFileB_ReadShort(int id) -> double;
 
-  double Func_ObjFileB_ReadInteger(int id);
+  auto Func_ObjFileB_ReadInteger(int id) -> double;
 
-  double Func_ObjFileB_ReadLong(int id);
+  auto Func_ObjFileB_ReadLong(int id) -> double;
 
-  double Func_ObjFileB_ReadFloat(int id);
+  auto Func_ObjFileB_ReadFloat(int id) -> double;
 
-  double Func_ObjFileB_ReadDouble(int id);
+  auto Func_ObjFileB_ReadDouble(int id) -> double;
 
   struct ObjFileB_ReadStringArgs {
     using Signature = Parameters<int, int>;
@@ -1777,7 +1779,7 @@ class DxScript: public runtime::ScriptClientBase {
     int read_size{};
   };
 
-  std::wstring Func_ObjFileB_ReadString(ObjFileB_ReadStringArgs params);
+  auto Func_ObjFileB_ReadString(ObjFileB_ReadStringArgs params) -> std::wstring;
 };
 
 [[nodiscard]] auto dx_functions() noexcept -> std::span<script::NativeFunction const>;
