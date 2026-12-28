@@ -122,20 +122,25 @@ struct Parser {
     return number<unsigned>();
   }
 
-  auto name() -> std::wstring {
-    expect("=");
+  auto quoted_name() -> std::wstring {
     if (!token.starts_with('"')) {
       fail(L"Expected quoted name");
       return {};
     }
     auto v       = take();
     auto inner   = v.substr(1, v.size() - 2);
+    if (auto utf8 = text::from_utf8(inner)) return std::move(*utf8);
     auto decoded = text::decode_text(std::as_bytes(std::span(inner)), text::script_codepage());
     if (!decoded) {
       fail(L"Invalid text encoding");
       return {};
     }
     return std::move(decoded->text);
+  }
+
+  auto name() -> std::wstring {
+    expect("=");
+    return quoted_name();
   }
 
   auto vec() -> Vec3 {
@@ -146,13 +151,16 @@ struct Parser {
     return {x, y, real()};
   }
 
-  auto matrix() -> Mat4 {
+  auto matrix(bool flexible = false) -> Mat4 {
     Mat4 m{};
-    int  index{};
+    bool first = true;
     for (auto& row: m.m)
       for (auto& value: row) {
-        if (index++) expect(":");
+        if (flexible) {
+          while (token == ":" || token == "," || token == ";") next();
+        } else if (!first) expect(":");
         value = real();
+        first = false;
       }
     return m;
   }
@@ -222,11 +230,9 @@ struct Parser {
       }
       double sum{};
       for (auto v: values) sum += v.weight;
-      if (sum <= 0) return fail(L"Empty bone weights");
       for (std::size_t j = 0; j < values.size(); ++j) {
         auto v = values[j];
-        if (sum > std::numeric_limits<float>::max() || static_cast<float>(sum) != 1.f)
-          v.weight = static_cast<float>(v.weight / sum);
+        if (sum > 1.) v.weight = static_cast<float>(v.weight / sum);
         dest[j]        = v;
         total[v.bone] += v.weight;
       }
@@ -317,12 +323,7 @@ struct Parser {
       else if (key == "BoneNames") {
         expect("{");
         for (auto& bone: model.bones) {
-          if (!token.starts_with('"')) return fail();
-          auto v     = take();
-          auto inner = v.substr(1, v.size() - 2);
-          auto w     = text::decode_text(std::as_bytes(std::span(inner)), text::script_codepage());
-          if (!w) return fail();
-          bone.name = std::move(w->text);
+          bone.name = quoted_name();
           if (token == ",") next();
         }
         expect("}");
@@ -330,7 +331,8 @@ struct Parser {
         expect("{");
         if (offsets) return fail();
         offsets = true;
-        for (auto& bone: model.bones) bone.offset = matrix();
+        for (auto& bone: model.bones) bone.offset = matrix(true);
+        if (token == "," || token == ";") next();
         expect("}");
       } else if (key == "Materials") {
         expect("{");
@@ -402,13 +404,7 @@ struct Parser {
         }
       } else skip();
     }
-    if (
-      index < 0
-      || std::cmp_greater_equal(index, a.tracks.size())
-      || !t.valid()
-      || t.times.empty()
-      || !a.tracks[index].times.empty()
-    )
+    if (index < 0 || std::cmp_greater_equal(index, a.tracks.size()) || !t.valid())
       return fail(L"Invalid animation keys");
     a.tracks[index] = std::move(t);
   }

@@ -380,11 +380,20 @@ auto TextStepper::source(std::wstring text) -> void {
 auto TextStepper::advance() -> void {
   if (!pending()) return;
   auto rest = std::wstring_view(source_).substr(next_);
-  if (rest.front() == L'[') {
-    auto close = rest.find(L']');
-    auto n     = close == rest.npos ? rest.size() : close + 1;
-    text_     += rest.substr(0, n);
-    next_     += n;
+  if (rest.size() >= 2 && rest.front() == L'\\' && View{L"[]\\"}.contains(rest[1])) {
+    text_ += rest.substr(0, 2);
+    next_ += 2;
+  } else if (rest.front() == L'[') {
+    bool        quoted{};
+    std::size_t n{1};
+    while (n < rest.size()) {
+      auto const ch = rest[n++];
+      if (ch == L'\\' && n < rest.size()) ++n;
+      else if (ch == L'"') quoted = !quoted;
+      else if (ch == L']' && !quoted) break;
+    }
+    text_ += rest.substr(0, n);
+    next_ += n;
   } else {
     append_point(text_, take_point(rest));
     next_ = source_.size() - rest.size();

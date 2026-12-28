@@ -32,8 +32,8 @@ auto be16(byte const* p) -> unsigned { return (unsigned{p[0]} << 8u) | p[1]; }
 
 auto be32(byte const* p) -> unsigned { return (be16(p) << 16u) | be16(p + 2); }
 
-// Restrict WIC to the system JPEG decoder. Other Woo formats stay on their native paths.
-[[nodiscard]] auto jpeg(bytes_view data, Image* output) -> result<ImageInfo> {
+// Select a specific system decoder after identifying the signature.
+[[nodiscard]] auto wic(bytes_view data, image_format format, Image* output) -> result<ImageInfo> {
   using graphics::detail::Com;
   if (data.size() > std::numeric_limits<unsigned int>::max()) return invalid;
 
@@ -50,12 +50,12 @@ auto be32(byte const* p) -> unsigned { return (be16(p) << 16u) | be16(p + 2); }
   *stream.put() = SHCreateMemStream(data.data(), static_cast<UINT>(data.size()));
   Com<IWICBitmapDecoder>     decoder;
   Com<IWICBitmapFrameDecode> frame;
-  ImageInfo                  info{image_format::jpeg, 0, 0, 3};
+  bool const                 gif        = format == image_format::gif;
+  auto const&                decoder_id = gif ? CLSID_WICGifDecoder : CLSID_WICJpegDecoder;
+  ImageInfo                  info{format, 0, 0, static_cast<byte>(gif ? 4 : 3)};
   if (
     !stream
-    || FAILED(
-      CoCreateInstance(CLSID_WICJpegDecoder, nullptr, CLSCTX_INPROC_SERVER, IID_IWICBitmapDecoder, decoder.address())
-    )
+    || FAILED(CoCreateInstance(decoder_id, nullptr, CLSCTX_INPROC_SERVER, IID_IWICBitmapDecoder, decoder.address()))
     || FAILED(IWICBitmapDecoder_Initialize(decoder.get(), stream.get(), WICDecodeMetadataCacheOnDemand))
     || FAILED(IWICBitmapDecoder_GetFrame(decoder.get(), 0, frame.put()))
     || FAILED(IWICBitmapFrameDecode_GetSize(frame.get(), &info.width, &info.height))
@@ -82,23 +82,51 @@ auto be32(byte const* p) -> unsigned { return (be16(p) << 16u) | be16(p + 2); }
   return info;
 }
 
-auto header(bytes_view data) -> result<ImageInfo> {
+auto dds_pitch(byte const* p) -> std::size_t {
+  return le32(p + 8) & 8u ? le32(p + 20) : std::size_t{le32(p + 16)} * (le32(p + 88) / 8);
+}
+
+auto dds_header(bytes_view data) -> result<ImageInfo> {
   auto const* p = data.data();
-  if (data.size() >= 4 && std::ranges::equal(data.first(4), std::string_view("DDS "))) {
-    if (data.size() < 128 || le32(p + 4) != 124 || le32(p + 76) != 32) return invalid;
-    if (
-      !(le32(p + 80) & 4u)
-      || !std::ranges::equal(data.subspan(84, 4), std::string_view("DXT5"))
-      || le32(p + 112)
-      || le32(p + 24) > 1
-    )
-      return std::unexpected(error::unsupported_format);
-    auto const w = le32(p + 16), h = le32(p + 12);
-    // Only the top 2D surface is consumed. Some writers store a row pitch in dwLinearSize.
+  if (data.size() < 128 || le32(p + 4) != 124 || le32(p + 76) != 32) return invalid;
+  if (le32(p + 112) || le32(p + 24) > 1) return std::unexpected(error::unsupported_format);
+  auto const w = le32(p + 16), h = le32(p + 12), flags = le32(p + 80);
+  if (!w || !h || std::size_t{w} * h > max_pixels) return invalid;
+  if (flags & 4u) {
+    auto const   code = data.subspan(84, 4);
+    image_format format{};
+    if (std::ranges::equal(code, std::string_view{"DXT1"})) format = image_format::dds_bc1;
+    else if (std::ranges::equal(code, std::string_view{"DXT3"})) format = image_format::dds_bc2;
+    else if (std::ranges::equal(code, std::string_view{"DXT5"})) format = image_format::dds_bc3;
+    else return std::unexpected(error::unsupported_format);
     auto const blocks = ((w + 3uz) / 4) * ((h + 3uz) / 4);
-    if (blocks > (data.size() - 128) / 16) return invalid;
-    return ImageInfo{image_format::dds_bc3, w, h, 4};
+    if (blocks > (data.size() - 128) / (format == image_format::dds_bc1 ? 8 : 16)) return invalid;
+    return ImageInfo{format, w, h, 4};
   }
+  auto const depth = le32(p + 88), alpha = le32(p + 104);
+  if (
+    !(flags & 0x40u)
+    || (depth != 24 && depth != 32)
+    || le32(p + 92) != 0xff0000
+    || le32(p + 96) != 0xff00
+    || le32(p + 100) != 0xff
+    || (alpha && (depth != 32 || alpha != 0xff000000))
+    || ((flags & 1u) && !alpha)
+  )
+    return std::unexpected(error::unsupported_format);
+  auto const pitch = dds_pitch(p);
+  if (pitch < std::size_t{w} * (depth / 8) || pitch > (data.size() - 128) / h) return invalid;
+  return ImageInfo{image_format::dds_rgb, w, h, static_cast<byte>(depth / 8)};
+}
+
+auto header(bytes_view data, Image* output) -> result<ImageInfo> {
+  auto const* p = data.data();
+  if (std::ranges::starts_with(data, std::string_view{"DDS "})) return dds_header(data);
+  if (
+    std::ranges::starts_with(data, std::string_view{"GIF87a"})
+    || std::ranges::starts_with(data, std::string_view{"GIF89a"})
+  )
+    return wic(data, image_format::gif, output);
   constexpr auto signature = std::to_array<byte>({137, 80, 78, 71, 13, 10, 26, 10});
   if (std::ranges::starts_with(data, signature)) {
     if (data.size() < 33 || be32(p + 8) != 13 || be32(p + 12) != 0x49484452 || p[26] || p[27] || p[28] > 1)
@@ -117,16 +145,26 @@ auto header(bytes_view data) -> result<ImageInfo> {
       return invalid;
     return ImageInfo{image_format::png, be32(p + 16), be32(p + 20), channels[type]};
   }
-  if (data.size() >= 3 && p[0] == 255 && p[1] == 216 && p[2] == 255) return jpeg(data, nullptr);
+  if (data.size() >= 3 && p[0] == 255 && p[1] == 216 && p[2] == 255) return wic(data, image_format::jpeg, output);
   if (data.size() >= 2 && p[0] == 'B' && p[1] == 'M') {
     if (data.size() < 54 || le32(p + 14) < 40 || le32(p + 14) > data.size() - 14 || le16(p + 26) != 1) return invalid;
     auto const depth = le16(p + 28), kind = le32(p + 30), h = le32(p + 22);
-    if ((depth != 24 && depth != 32 && !(depth == 8 && kind == 0)) || (kind != 0 && kind != 3))
+    bool const indexed = depth == 1 || depth == 4 || depth == 8;
+    bool const rgb     = depth == 16 || depth == 24 || depth == 32;
+    bool const rle     = (depth == 4 && kind == 2) || (depth == 8 && kind == 1);
+    if (!(indexed && !kind) && !(rgb && (kind == 0 || kind == 3)) && !rle)
       return std::unexpected(error::unsupported_format);
-    return ImageInfo{image_format::bmp, le32(p + 18), h >> 31u ? 0u - h : h, static_cast<byte>(depth / 8)};
+    if (rle && (h >> 31u)) return invalid;
+    return ImageInfo{image_format::bmp, le32(p + 18), h >> 31u ? 0u - h : h, static_cast<byte>((depth + 7) / 8)};
   }
-  if (data.size() >= 18 && !p[1] && (p[2] == 2 || p[2] == 10) && (p[16] == 24 || p[16] == 32) && !(p[17] & 192u))
-    return ImageInfo{image_format::tga, le16(p + 12), le16(p + 14), static_cast<byte>(p[16] / 8)};
+  if (data.size() >= 18 && !(p[17] & 192u)) {
+    auto const kind    = p[2] & ~8u;
+    auto const depth   = p[16];
+    auto const rgb     = [](byte bits) { return bits == 15 || bits == 16 || bits == 24 || bits == 32; };
+    bool const indexed = kind == 1 && p[1] == 1 && le16(p + 5) && rgb(p[7]) && (depth == 8 || depth == 16);
+    if (indexed || (!p[1] && ((kind == 2 && rgb(depth)) || (kind == 3 && (depth == 8 || depth == 16)))))
+      return ImageInfo{image_format::tga, le16(p + 12), le16(p + 14), static_cast<byte>((depth + 7) / 8)};
+  }
   return std::unexpected(error::unsupported_format);
 }
 
@@ -134,34 +172,59 @@ auto put(Image& image, unsigned x, unsigned y, pixel const& color) -> void {
   std::ranges::copy(color, image.rgba.data() + 4uz * (y * image.width + x));
 }
 
+auto expand5(unsigned value) -> byte { return static_cast<byte>((value << 3u) | (value >> 2u)); }
+
 auto rgb565(unsigned word) -> pixel {
-  auto const r = word >> 11u, g = (word >> 5u) & 63u, b = word & 31u;
-  return {byte((r << 3u) | (r >> 2u)), byte((g << 2u) | (g >> 4u)), byte((b << 3u) | (b >> 2u)), 255};
+  auto const green = (word >> 5u) & 63u;
+  return {expand5(word >> 11u), static_cast<byte>((green << 2u) | (green >> 4u)), expand5(word & 31u), 255};
 }
 
-auto bc3(bytes_view blocks, Image& image) -> void {
+auto decode_blocks(bytes_view blocks, Image& image, image_format format) -> void {
+  bool const bc1 = format == image_format::dds_bc1;
+  bool const bc3 = format == image_format::dds_bc3;
   image.rgba.resize(4uz * image.width * image.height);
   for (unsigned y = 0; y < image.height; y += 4) {
-    for (unsigned x = 0; x < image.width; x += 4, blocks = blocks.subspan(16)) {
-      auto const*         p = blocks.data();
-      std::array<byte, 8> alpha{p[0], p[1], 0, 0, 0, 0, 0, 255};
-      auto const          steps = p[0] > p[1] ? 7u : 5u;
-      for (unsigned i = 1; i < steps; ++i) alpha[i + 1] = byte(((steps - i) * p[0] + i * p[1]) / steps);
-      // BC3 always uses four colors, including when endpoint 0 <= endpoint 1.
-      std::array<pixel, 4> colors{rgb565(le16(p + 8)), rgb565(le16(p + 10)), {}, {}};
-      for (unsigned i = 0; i < 3; ++i) {
-        colors[2][i] = byte((2 * colors[0][i] + colors[1][i]) / 3);
-        colors[3][i] = byte((colors[0][i] + 2 * colors[1][i]) / 3);
+    for (unsigned x = 0; x < image.width; x += 4, blocks = blocks.subspan(bc1 ? 8 : 16)) {
+      auto const*          p     = blocks.data();
+      auto const*          rgb   = p + (bc1 ? 0 : 8);
+      auto const           first = le16(rgb), second = le16(rgb + 2);
+      bool const           transparent = bc1 && first <= second;
+      std::array<pixel, 4> colors{rgb565(first), rgb565(second), {}, {}};
+      for (unsigned i{}; i < 3; ++i) {
+        auto const a = colors[0][i], b = colors[1][i];
+        colors[2][i] = static_cast<byte>(transparent ? (a + b) / 2 : (2 * a + b) / 3);
+        colors[3][i] = static_cast<byte>(transparent ? 0 : (a + 2 * b) / 3);
       }
-      auto const a = std::uint64_t{le32(p + 2)} | (std::uint64_t{le16(p + 6)} << 32u);
-      auto const c = le32(p + 12);
-      for (unsigned i = 0; i < 16; ++i) {
+      colors[2][3] = 255;
+      colors[3][3] = transparent ? 0 : 255;
+      std::array<byte, 8> alpha{p[0], p[1], 0, 0, 0, 0, 0, 255};
+      if (bc3) {
+        auto const steps = p[0] > p[1] ? 7u : 5u;
+        for (unsigned i = 1; i < steps; ++i) alpha[i + 1] = static_cast<byte>(((steps - i) * p[0] + i * p[1]) / steps);
+      }
+      auto const indices = le32(rgb + 4);
+      auto const bits    = std::uint64_t{le32(p + 2)} | (std::uint64_t{le16(p + 6)} << 32u);
+      for (unsigned i{}; i < 16; ++i) {
         auto const u = x + i % 4, v = y + i / 4;
         if (u >= image.width || v >= image.height) continue;
-        auto color = colors[(c >> (2 * i)) & 3u];
-        color[3]   = alpha[(a >> (3 * i)) & 7u];
+        auto color = colors[(indices >> (2 * i)) & 3u];
+        if (bc3) color[3] = alpha[(bits >> (3 * i)) & 7u];
+        else if (!bc1) color[3] = static_cast<byte>(((p[i / 2] >> (4 * (i % 2))) & 15u) * 17);
         put(image, u, v, color);
       }
+    }
+  }
+}
+
+auto dds_rgb(bytes_view data, Image& image, unsigned stride) -> void {
+  auto const pitch = dds_pitch(data.data());
+  bool const alpha = le32(data.data() + 104) != 0;
+  image.rgba.resize(4uz * image.width * image.height);
+  for (unsigned y{}; y < image.height; ++y) {
+    auto const* row = data.data() + 128 + y * pitch;
+    for (unsigned x{}; x < image.width; ++x) {
+      auto const* src = row + x * stride;
+      put(image, x, y, {src[2], src[1], src[0], alpha ? src[3] : byte{255}});
     }
   }
 }
@@ -512,32 +575,87 @@ struct Png {
   }
 };
 
+auto bmp_rle(bytes_view data, Image& image, std::span<pixel const> palette, bool packed) -> bool {
+  // Validate first, before a corrupt header can force allocation of a large surface.
+  auto walk = [&](bool emit) {
+    unsigned x{}, y{};
+    auto     stream = data;
+    while (stream.size() >= 2) {
+      auto const count = stream[0], value = stream[1];
+      stream = stream.subspan(2);
+      if (!count && value == 1) return x != 0 || y != 0;
+      if (y >= image.height) return false;
+      if (!count && !value) {
+        x = 0;
+        ++y;
+        continue;
+      }
+      if (!count && value == 2) {
+        if (stream.size() < 2 || stream[0] >= image.width - x || stream[1] >= image.height - y) return false;
+        x     += stream[0];
+        y     += stream[1];
+        stream = stream.subspan(2);
+        continue;
+      }
+      unsigned const n       = count ? count : value;
+      unsigned const size    = count ? 0 : packed ? (n + 1) / 2 : n;
+      auto const     aligned = (size + 1u) & ~1u;
+      if (n > image.width - x || aligned > stream.size()) return false;
+      for (unsigned i{}; i < n; ++i) {
+        auto const raw   = count ? value : stream[packed ? i / 2 : i];
+        auto const index = packed ? (raw >> (i % 2 ? 0 : 4)) & 15u : raw;
+        if (index >= palette.size()) return false;
+        if (emit) put(image, x, image.height - 1 - y, palette[index]);
+        ++x;
+      }
+      stream = stream.subspan(aligned);
+    }
+    return false;
+  };
+  if (!walk(false)) return false;
+  image.rgba.resize(4uz * image.width * image.height);
+  // Skipped pixels (delta, early end of line or bitmap) use palette entry zero.
+  for (std::size_t i{}; i < image.rgba.size(); i += 4) std::ranges::copy(palette.front(), image.rgba.data() + i);
+  return walk(true);
+}
+
 auto bmp(bytes_view data, Image& image, unsigned stride) -> bool {
   auto const* p      = data.data();
-  auto const  offset = le32(p + 10), dib = le32(p + 14), pitch = (image.width * stride + 3) & ~3u;
-  auto const  end = offset + std::size_t{pitch} * image.height;
-  if (offset < 14ull + dib || end > data.size() || (le32(p + 2) && (end > le32(p + 2) || le32(p + 2) > data.size())))
-    return false;
-  if (stride == 1) {
-    auto const count = le32(p + 46) ? le32(p + 46) : 256u;
-    if (count > 256 || 14ull + dib + 4ull * count > offset) return false;
-    auto const* palette = p + 14 + dib;
-    image.rgba.resize(4ull * image.width * image.height);
-    for (unsigned y = 0; y < image.height; ++y) {
-      auto const* row = p + offset + std::size_t{pitch} * y;
-      for (unsigned x = 0; x < image.width; ++x) {
-        if (row[x] >= count) return false;
-        auto const* entry = palette + 4uz * row[x];
-        put(image, x, le32(p + 22) >> 31u ? y : image.height - y - 1, {entry[2], entry[1], entry[0], 255});
+  auto const  offset = le32(p + 10), dib = le32(p + 14), depth = le16(p + 28), kind = le32(p + 30);
+  // bfSize is advisory. Bound all reads by the actual file and the DIB/pixel offsets.
+  if (offset < 14uz + dib || offset > data.size()) return false;
+  auto const pitch      = ((std::size_t{image.width} * depth + 31) / 32) * 4;
+  bool const compressed = kind == 1 || kind == 2;
+  if (!compressed && pitch > (data.size() - offset) / image.height) return false;
+  if (depth <= 8) {
+    auto const limit = 1u << depth;
+    auto const count = le32(p + 46) ? le32(p + 46) : limit;
+    if (count > limit || 14uz + dib + 4uz * count > offset) return false;
+    std::vector<pixel> palette;
+    palette.reserve(count);
+    for (unsigned i{}; i < count; ++i) {
+      auto const* entry = p + 14 + dib + i * 4;
+      palette.push_back({entry[2], entry[1], entry[0], 255});
+    }
+    if (compressed) return bmp_rle(data.subspan(offset), image, palette, depth == 4);
+    image.rgba.resize(4uz * image.width * image.height);
+    for (unsigned y{}; y < image.height; ++y) {
+      auto const* row = p + offset + pitch * y;
+      for (unsigned x{}; x < image.width; ++x) {
+        auto const bit   = x * depth;
+        auto const index = (row[bit / 8] >> (8 - depth - bit % 8)) & (limit - 1);
+        if (index >= count) return false;
+        put(image, x, le32(p + 22) >> 31u ? y : image.height - y - 1, palette[index]);
       }
     }
     return true;
   }
   std::array<unsigned, 4> masks{0xff0000, 0xff00, 0xff, stride == 4 ? 0xff000000u : 0u};
-  if (le32(p + 30) == 3) {
+  if (depth == 16) masks = {0x7c00, 0x03e0, 0x001f, 0};
+  if (kind == 3) {
     if (offset < 66 || (dib != 40 && dib < 52)) return false;
     masks         = {le32(p + 54), le32(p + 58), le32(p + 62), dib >= 56 ? le32(p + 66) : 0u};
-    unsigned used = stride == 4 ? 0u : 0xff000000;
+    unsigned used = depth == 32 ? 0u : ~((1u << depth) - 1);
     for (unsigned i = 0; i < 4; ++i) {
       auto const mask = masks[i];
       if (!mask && i == 3) break;
@@ -552,7 +670,7 @@ auto bmp(bytes_view data, Image& image, unsigned stride) -> bool {
     auto const* row = p + offset + std::size_t{pitch} * y;
     for (unsigned x = 0; x < image.width; ++x) {
       auto const*    src  = row + std::size_t{x} * stride;
-      unsigned const word = stride == 4 ? le32(src) : le16(src) | (unsigned{src[2]} << 16u);
+      unsigned const word = stride == 4 ? le32(src) : stride == 2 ? le16(src) : le16(src) | (unsigned{src[2]} << 16u);
       pixel          color{0, 0, 0, 255};
       for (unsigned i = 0; i < 4; ++i)
         if (auto const mask = masks[i]) {
@@ -564,29 +682,56 @@ auto bmp(bytes_view data, Image& image, unsigned stride) -> bool {
       put(image, x, le32(p + 22) >> 31u ? y : image.height - y - 1, color);
     }
   }
-  if (stride == 4 && le32(p + 30) == 0 && !any_alpha)
+  if (stride == 4 && kind == 0 && !any_alpha)
     for (std::size_t i = 3; i < image.rgba.size(); i += 4) image.rgba[i] = 255;
   return true;
 }
 
+auto tga_color(byte const* src, unsigned depth, bool alpha) -> pixel {
+  if (depth <= 16) {
+    auto const word = le16(src);
+    return {
+      expand5((word >> 10) & 31u),
+      expand5((word >> 5) & 31u),
+      expand5(word & 31u),
+      static_cast<byte>(depth == 16 && alpha && !(word & 0x8000) ? 0 : 255)
+    };
+  }
+  return {src[2], src[1], src[0], depth == 32 ? src[3] : byte{255}};
+}
+
 auto tga(bytes_view data, Image& image, unsigned stride) -> bool {
-  auto const  flags   = data[17];
-  auto const  count   = image.width * image.height;
-  std::size_t pos     = 18u + data[0];
-  auto const  minimum = data[2] == 10 ? ((count + 127) / 128) * (stride + 1) : count * stride;
-  if (pos + minimum > data.size()) return false;
-  bool any_alpha = false;
-  image.rgba.resize(4ull * count);
-  for (unsigned i = 0; i < count;) {
+  auto const flags      = data[17];
+  auto const count      = std::size_t{image.width} * image.height;
+  bool const rle        = data[2] & 8u;
+  bool const indexed    = data[1] == 1;
+  bool const grayscale  = (data[2] & ~8u) == 3;
+  auto const first      = le16(data.data() + 3);
+  auto const entries    = indexed ? le16(data.data() + 5) : 0;
+  auto const entry_size = (data[7] + 7uz) / 8;
+  auto const start      = 18uz + data[0];
+  auto       pos        = start + entries * entry_size;
+  auto const minimum    = rle ? ((count + 127) / 128) * (stride + 1) : count * stride;
+  if (pos > data.size() || minimum > data.size() - pos) return false;
+  bool any_alpha{};
+  image.rgba.resize(4uz * count);
+  for (unsigned i{}; i < count;) {
     if (pos >= data.size()) return false;
-    unsigned const packet = data[2] == 10 ? data[pos++] : 0;
+    unsigned const packet = rle ? data[pos++] : 0;
     auto const     n      = (packet & 127u) + 1;
     if (n > count - i) return false;
     pixel color{};
-    for (unsigned j = 0; j < n; ++j, ++i) {
+    for (unsigned j{}; j < n; ++j, ++i) {
       if (!j || !(packet & 128u)) {
         if (data.size() - pos < stride) return false;
-        color = {data[pos + 2], data[pos + 1], data[pos], stride == 4 ? data[pos + 3] : byte{255}};
+        auto const* src = data.data() + pos;
+        if (indexed) {
+          auto const id = stride == 1 ? src[0] : le16(src);
+          if (id < first || id - first >= entries) return false;
+          color = tga_color(data.data() + start + (id - first) * entry_size, data[7], flags & 15u);
+        } else if (grayscale) {
+          color = {src[0], src[0], src[0], stride == 2 ? src[1] : byte{255}};
+        } else color = tga_color(src, data[16], flags & 15u);
         if (color[3]) any_alpha = true;
         pos += stride;
       }
@@ -594,26 +739,26 @@ auto tga(bytes_view data, Image& image, unsigned stride) -> bool {
       put(image, flags & 16u ? image.width - x - 1 : x, flags & 32u ? y : image.height - y - 1, color);
     }
   }
-  if (stride == 4 && !(flags & 15u) && !any_alpha)
+  if (!indexed && stride == 4 && !(flags & 15u) && !any_alpha)
     for (std::size_t i = 3; i < image.rgba.size(); i += 4) image.rgba[i] = 255;
   return true;
+}
+
+auto inspect(bytes_view data, Image* output) -> result<ImageInfo> {
+  auto info = header(data, output);
+  if (info && (!info->width || !info->height || std::size_t{info->width} * info->height > max_pixels)) return invalid;
+  return info;
 }
 }  // namespace
 
 auto probe(std::span<std::byte const> bytes) -> result<ImageInfo> {
-  auto info = header({reinterpret_cast<byte const*>(bytes.data()), bytes.size()});
-  if (info && (!info->width || !info->height || std::size_t{info->width} * info->height > max_pixels)) return invalid;
-  return info;
+  return inspect({reinterpret_cast<byte const*>(bytes.data()), bytes.size()}, nullptr);
 }
 
 auto decode(std::span<std::byte const> bytes) -> result<Image> {
   bytes_view data{reinterpret_cast<byte const*>(bytes.data()), bytes.size()};
   Image      image{};
-  if (data.size() >= 3 && data[0] == 255 && data[1] == 216 && data[2] == 255) {
-    if (auto ok = jpeg(data, &image); !ok) return std::unexpected(ok.error());
-    return image;
-  }
-  auto info = probe(bytes);
+  auto       info = inspect(data, &image);
   if (!info) return std::unexpected(info.error());
   auto const [format, w, h, channels] = *info;
   image.width                         = w;
@@ -623,8 +768,12 @@ auto decode(std::span<std::byte const> bytes) -> result<Image> {
   case image_format::png    : ok = Png{data[24], data[25], channels, {}, {}, {}}.decode(data, image); break;
   case image_format::bmp    : ok = bmp(data, image, channels); break;
   case image_format::tga    : ok = tga(data, image, channels); break;
-  case image_format::dds_bc3: bc3(data.subspan(128), image); return image;
-  case image_format::jpeg   : std::unreachable();
+  case image_format::dds_bc1:
+  case image_format::dds_bc2:
+  case image_format::dds_bc3: decode_blocks(data.subspan(128), image, format); return image;
+  case image_format::dds_rgb: dds_rgb(data, image, channels); return image;
+  case image_format::gif    :
+  case image_format::jpeg   : return image;
   }
   if (!ok) return invalid;
   return image;

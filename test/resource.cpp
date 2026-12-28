@@ -431,7 +431,68 @@ auto archives(fs::path const& root) -> void {
   }
 }
 
+auto extended_models() -> void {
+  std::string src{R"(Material 1 {
+ "base" col(1 0.5 1 0.5) dif(1) amb(1) spc(1) emi(1) tex("base.png")
+}
+Object "pentagon" {
+ color 0.5 0.5 0
+ color_type 1
+ vertex 5 {
+ 0 0 1
+ 2 0 1
+ 2 1 1
+ 1 2 1
+ 0 1 1
+ }
+ face 2 {
+ 5 V(0 1 2 3 4) M(0) UV(0 0 1 0 2 0 3 0 4 0)
+ 4 V(0 1 2 3) M(0) UV(0 0 1 0 2 0 3 0)
+ }
+}
+Object "uncolored" {
+ color 0 0 0
+ color_type 0
+ vertex 3 {
+ 0 0 0
+ 1 0 0
+ 0 1 0
+ }
+ face 1 {
+ 3 V(0 1 2) M(0)
+ }
+}
+)"};
+  auto const  model = mesh::parse_mqo(bytes(src));
+  check(model && model->materials.size() == 2 && model->batches.size() == 2);
+  check(model->batches[0].material == 1 && model->batches[1].material == 0);
+  auto const& tinted = model->materials[1];
+  auto const& base   = model->materials[0].surface.diffuse;
+  check(tinted.texture == L"base.png" && base.r == 1 && base.g == .5f);
+  check(tinted.surface.diffuse.r == .5f && tinted.surface.ambient.g == .25f && tinted.surface.emissive.b == 0);
+  check(tinted.surface.diffuse.a == base.a);
+  auto const& vertices = model->batches[0].vertices;
+  auto const  indices  = std::array{0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 1, 3, 1, 2, 3};
+  check(vertices.size() == indices.size());
+  for (std::size_t i{}; i < indices.size(); ++i)
+    check(
+      vertices[i].uv.x == static_cast<float>(indices[i]) && vertices[i].position.z == -1 && vertices[i].normal.z == 1
+    );
+  auto const pos = src.rfind("M(0)");
+  src.replace(pos, 4, "M(1)");
+  check(!mesh::parse_mqo(bytes(src)));
+  src.replace(pos, 4, "M(-2)");
+  for (auto mode: {mesh::MqoMode::classic, mesh::MqoMode::extended}) check(!mesh::parse_mqo(bytes(src), mode));
+  src.replace(pos, 5, "M(-1)");
+  auto const unassigned = mesh::parse_mqo(bytes(src));
+  check(unassigned && unassigned->batches[1].material == -1);
+  src.replace(src.find("M(0)"), 4, "M(-1)");
+  auto const standalone = mesh::parse_mqo(bytes(src));
+  check(standalone && standalone->batches.front().material == 1 && standalone->materials[1].surface.diffuse.r == .5f);
+}
+
 auto models() -> void {
+  extended_models();
   std::string const src   = R"(Metasequoia Document
 Material 1 {
  "test" col(1 0.5 0 1) dif(0.5) amb(1) spc(1) emi(1) power(3) tex("a.png") bump("b.png")
@@ -460,7 +521,7 @@ Object "hidden" {
  }
 }
 )";
-  auto const        model = mesh::parse_mqo(bytes(src));
+  auto const        model = mesh::parse_mqo(bytes(src), mesh::MqoMode::classic);
   check(model && model->batches.size() == 1 && model->materials.size() == 1);
   auto const& m = model->materials.front();
   check(m.texture == L"a.png" && m.name == L"b.png" && m.surface.diffuse.g == .25f && m.surface.power == 3);
@@ -527,14 +588,14 @@ Object "single_line_blocks" {
   check(skipped_model && skipped_model->batches.size() == 1 && skipped_model->batches[0].vertices.size() == 3);
 }
 
-using PngBytes = std::vector<std::uint8_t>;
+using ImageBytes = std::vector<std::uint8_t>;
 
-auto png_stream(unsigned width, unsigned height, unsigned stride, PngBytes const& rows) -> PngBytes {
-  auto const append32 = [](PngBytes& out, std::uint32_t x) {
+auto png_stream(unsigned width, unsigned height, unsigned stride, ImageBytes const& rows) -> ImageBytes {
+  auto const append32 = [](ImageBytes& out, std::uint32_t x) {
     for (int shift: {24, 16, 8, 0}) out.push_back(static_cast<std::uint8_t>(x >> shift));
   };
-  PngBytes   png{137, 80, 78, 71, 13, 10, 26, 10};
-  auto const chunk = [&](std::string_view tag, PngBytes const& payload) {
+  ImageBytes png{137, 80, 78, 71, 13, 10, 26, 10};
+  auto const chunk = [&](std::string_view tag, ImageBytes const& payload) {
     append32(png, static_cast<std::uint32_t>(payload.size()));
     auto const start = png.size();
     png.insert(png.end(), tag.begin(), tag.end());
@@ -542,14 +603,14 @@ auto png_stream(unsigned width, unsigned height, unsigned stride, PngBytes const
     append32(png, libdeflate_crc32(0, png.data() + start, png.size() - start));
   };
   constexpr std::array<std::uint8_t, 4> types{0, 4, 2, 6};
-  PngBytes               header;
+  ImageBytes                            header;
   append32(header, width);
   append32(header, height);
   header.insert(header.end(), {8, types[stride - 1], 0, 0, 0});
   chunk("IHDR", header);
 
   // Emit stored DEFLATE blocks with zlib checksums.
-  PngBytes encoded{0x78, 1};
+  ImageBytes encoded{0x78, 1};
   for (std::size_t pos = 0; pos < rows.size();) {
     auto const n = std::min(65535uz, rows.size() - pos);
     encoded.push_back(pos + n == rows.size());
@@ -569,7 +630,7 @@ auto png_stream(unsigned width, unsigned height, unsigned stride, PngBytes const
 auto check_png(unsigned width, unsigned height, unsigned stride, int filter) -> void {
   constexpr std::array<std::uint8_t, 6> edges{0, 1, 127, 128, 254, 255};
   auto const             pitch = width * stride;
-  PngBytes               pixels(pitch * height);
+  ImageBytes                            pixels(pitch * height);
   std::uint32_t          seed = 0x81462573;
   for (std::size_t i = 0; i < pixels.size(); ++i) {
     seed      = seed * 1664525u + 1013904223u;
@@ -577,7 +638,7 @@ auto check_png(unsigned width, unsigned height, unsigned stride, int filter) -> 
   }
 
   // Forward-filter the original samples using the scalar PNG predictor.
-  PngBytes rows, expected;
+  ImageBytes rows, expected;
   rows.reserve((pitch + 1uz) * height);
   expected.reserve(4uz * width * height);
   for (unsigned y = 0; y < height; ++y) {
@@ -667,7 +728,7 @@ auto dds_bc3() -> void {
   set(112, 0x200);
   check(!image::probe(bytes(data)));
   set(112, 0);
-  data[87] = '1';
+  data[87] = '9';
   check(!image::decode(bytes(data)));
   data[87] = '5';
   set(12, 0xffffffff);
@@ -676,7 +737,181 @@ auto dds_bc3() -> void {
   for (auto n: {159uz, 127uz, 4uz}) check(!image::decode(bytes(data).first(n)));
 }
 
+auto expect_pixels(
+  ImageBytes const&    data,
+  image::image_format  format,
+  ImageBytes const&    rgba,
+  std::source_location loc = std::source_location::current()
+) -> void {
+  auto const info    = image::probe(bytes(data));
+  auto const decoded = image::decode(bytes(data));
+  check(
+    info
+      && info->format == format
+      && decoded
+      && decoded->width == info->width
+      && decoded->height == info->height
+      && decoded->rgba == rgba,
+    loc
+  );
+}
+
+auto dds_formats() -> void {
+  using enum image::image_format;
+  ImageBytes data(128);
+  data[0]  = 'D';
+  data[1]  = 'D';
+  data[2]  = 'S';
+  data[3]  = ' ';
+  data[4]  = 124;
+  data[12] = 1;
+  data[16] = 4;
+  data[76] = 32;
+  data[80] = 4;
+  data[84] = 'D';
+  data[85] = 'X';
+  data[86] = 'T';
+  data[87] = '1';
+  data.insert(data.end(), {31, 0, 0, 248, 228, 0, 0, 0});
+  expect_pixels(data, dds_bc1, {0, 0, 255, 255, 255, 0, 0, 255, 127, 0, 127, 255, 0, 0, 0, 0});
+  check(!image::decode(bytes(data).first(135)));
+  data[87] = '3';
+  data.insert(data.begin() + 128, {0xf0, 0x18, 0, 0, 0, 0, 0, 0});
+  expect_pixels(data, dds_bc2, {0, 0, 255, 0, 255, 0, 0, 255, 85, 0, 170, 136, 170, 0, 85, 17});
+  check(!image::decode(bytes(data).first(143)));
+
+  data.resize(128);
+  data[8]  = 8;
+  data[12] = 2;
+  data[16] = 1;
+  data[20] = 4;
+  data[80] = 0x40;
+  std::ranges::fill(std::span{data}.subspan(84, 4), 0);
+  data[88] = 24;
+  // R8G8B8 masks with four-byte row alignment.
+  data[94] = data[97] = data[100] = 255;
+  data.insert(data.end(), {3, 2, 1, 4, 7, 6, 5, 8});
+  expect_pixels(data, dds_rgb, {1, 2, 3, 255, 5, 6, 7, 255});
+  data[88] = 32;
+  expect_pixels(data, dds_rgb, {1, 2, 3, 255, 5, 6, 7, 255});
+  data[80]  = 0x41;
+  data[107] = 255;
+  expect_pixels(data, dds_rgb, {1, 2, 3, 4, 5, 6, 7, 8});
+  data[20] = 3;
+  check(!image::decode(bytes(data)));
+}
+
+auto bitmap_formats() -> void {
+  using enum image::image_format;
+  ImageBytes data(54);
+  data[0]  = 'B';
+  data[1]  = 'M';
+  data[10] = 54;
+  data[14] = 40;
+  data[18] = 2;
+  data[22] = 1;
+  data[26] = 1;
+  data[28] = 16;
+  data.insert(data.end(), {0, 124, 31, 0});
+  for (auto size: std::to_array<std::uint8_t>({0, 57, 60})) {
+    data[2] = size;
+    expect_pixels(data, bmp, {255, 0, 0, 255, 0, 0, 255, 255});
+  }
+  check(!image::decode(bytes(data).first(57)));
+  data[10] = 53;
+  check(!image::decode(bytes(data)));
+  data[10] = 66;
+  data[30] = 3;
+  data.resize(54);
+  data.insert(data.end(), {0, 248, 0, 0, 224, 7, 0, 0, 31, 0, 0, 0, 224, 7, 31, 0});
+  expect_pixels(data, bmp, {0, 255, 0, 255, 0, 0, 255, 255});
+
+  data.resize(54);
+  data[10] = 62;
+  data[18] = 3;
+  data[28] = 1;
+  data[30] = 0;
+  data[46] = 2;
+  data.insert(data.end(), {0, 0, 0, 0, 0, 0, 255, 0, 0xa0, 0, 0, 0});
+  ImageBytes const alternating{255, 0, 0, 255, 0, 0, 0, 255, 255, 0, 0, 255};
+  expect_pixels(data, bmp, alternating);
+  data[28] = 4;
+  data[62] = data[63] = 0x10;
+  expect_pixels(data, bmp, alternating);
+  data[30] = 2;
+  data[62] = 3;
+  data[65] = 1;
+  expect_pixels(data, bmp, alternating);
+  data[62] = 4;
+  check(!image::decode(bytes(data)));
+  data[62] = 0;
+  data[63] = 1;
+  check(!image::decode(bytes(data)));
+  data.resize(62);
+  data[18] = 5;
+  // Five literals occupy three packed bytes and a word-alignment byte.
+  data.insert(data.end(), {0, 5, 0x10, 0x10, 0x10, 0, 0, 0, 0, 1});
+  expect_pixels(data, bmp, {255, 0, 0, 255, 0, 0, 0, 255, 255, 0, 0, 255, 0, 0, 0, 255, 255, 0, 0, 255});
+  data.resize(62);
+  data[18] = 3;
+  data[22] = 2;
+  data[28] = 8;
+  data[30] = 1;
+  // Bottom row in absolute mode, top row starts with a delta and a run.
+  data.insert(data.end(), {0, 3, 1, 0, 1, 0, 0, 0, 0, 2, 1, 0, 2, 1, 0, 1});
+  expect_pixels(
+    data, bmp, {0, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 0, 0, 0, 255, 255, 0, 0, 255}
+  );
+  check(!image::decode(bytes(data).first(67)));
+  data[72] = 3;
+  check(!image::decode(bytes(data)));
+  data[72] = 1;
+  data[64] = 2;
+  check(!image::decode(bytes(data)));
+}
+
+auto tga_formats() -> void {
+  using enum image::image_format;
+  ImageBytes data{0, 1, 9, 5, 0, 2, 0, 24, 0, 0, 0, 0, 2, 0, 1, 0, 8, 48, 0, 0, 255, 255, 0, 0, 1, 5, 6};
+  expect_pixels(data, tga, {0, 0, 255, 255, 255, 0, 0, 255});
+  data.back() = 4;
+  check(!image::decode(bytes(data)));
+  data.back() = 7;
+  check(!image::decode(bytes(data)));
+  data.resize(18);
+  data[1]  = 0;
+  data[2]  = 11;
+  data[17] = 32;
+  data.insert(data.end(), {129, 72});
+  expect_pixels(data, tga, {72, 72, 72, 255, 72, 72, 72, 255});
+  data[18] = 130;
+  check(!image::decode(bytes(data)));
+  data[2]  = 3;
+  data[16] = 16;
+  data[17] = 40;
+  data.insert(data.end(), {95, 0});
+  expect_pixels(data, tga, {130, 130, 130, 72, 95, 95, 95, 0});
+  data[2]  = 2;
+  data[17] = 33;
+  data.resize(18);
+  data.insert(data.end(), {0, 252, 31, 0});
+  expect_pixels(data, tga, {255, 0, 0, 255, 0, 0, 255, 0});
+  data.pop_back();
+  check(!image::decode(bytes(data)));
+}
+
+auto gif_frame() -> void {
+  ImageBytes const data{'G', 'I', 'F', '8', '9', 'a', 1, 0, 1, 0, 128, 0, 0, 255, 0, 0, 0, 0,
+                        0,   44,  0,   0,   0,   0,   1, 0, 1, 0, 0,   2, 2, 68,  1, 0, 59};
+  expect_pixels(data, image::image_format::gif, {255, 0, 0, 255});
+  check(!image::decode(bytes(data).first(9)));
+}
+
 auto images() -> void {
+  dds_formats();
+  bitmap_formats();
+  tga_formats();
+  gif_frame();
   dds_bc3();
   auto make_bmp32 = [](std::array<std::uint8_t, 4> p0, std::array<std::uint8_t, 4> p1) {
     std::vector<std::byte> bmp(62);

@@ -31,6 +31,24 @@ void expect(std::string_view bytes, Encoding encoding, std::wstring_view expecte
   check(r && r->encoding == encoding && r->text == expected);
 }
 
+auto bomless_utf8() -> void {
+  using enum Encoding;
+  expect("\xc3\xbd", utf8, L"ý");
+  expect("\xc2\xb0", utf8, L"°");
+  expect("\xca\xb0", utf8, L"\u02b0");
+  expect("éüñ ©×± ΩЯ", utf8, L"éüñ ©×± ΩЯ");
+  expect("\xc2\x81\x41", cp932, L"ﾂ、");
+}
+
+auto replacement_cases() -> void {
+  check(replace_all({.source = L"ababa", .pattern = L"a", .replacement = L"X"}) == L"XbXbX");
+  check(replace_all({.source = L"ababa", .pattern = L"a", .replacement = L"X", .limit = 2, .start = 1}) == L"abXbX");
+  check(replace_all({.source = L"abc", .pattern = L"", .replacement = L"X"}) == L"abc");
+  check(replace_all({.source = L"", .pattern = L"", .replacement = L"X"}).empty());
+  check(replace_all({.source = L"abc", .pattern = L"a", .replacement = L"X", .limit = 0}) == L"abc");
+  check(replace_all({.source = L"abc", .pattern = L"a", .replacement = L"X", .start = 4}) == L"abc");
+}
+
 auto script_encodings(std::wstring_view text) {
   auto utf8 = to_utf8(text).value();
   auto le   = utf16_le_bytes(text);
@@ -97,9 +115,10 @@ int main() {
   check(preferred("\xc3\xbd", gbk)->text == L"ý");
   expect("\xb6\x93\xfa\x96\x7b", cp932, L"ｶ日本");
   expect("\xc0\xaf", cp932, L"ﾀｯ");
-  expect("\xc3\xbd", cp932, L"ﾃｽ");
-  expect("\xc2\xb0", cp932, L"ﾂｰ");
-  expect("\xca\xb0", cp932, L"ﾊｰ");
+  bomless_utf8();
+  check(preferred("\xc3\xbd", forced932)->text == L"ﾃｽ");
+  check(preferred("\xc2\xb0", forced932)->text == L"ﾂｰ");
+  check(preferred("\xca\xb0", forced932)->text == L"ﾊｰ");
   expect("\x83\x65\x83\x58\x83\x67", cp932, L"テスト");
   expect("A𠀋🌟日", utf8, L"A𠀋🌟日");
   expect("日本語UTF8", utf8, L"日本語UTF8");
@@ -138,8 +157,7 @@ int main() {
   auto const sjis = to_codepage(L"確認", 932);
   check(!sjis.empty() && from_codepage(sjis, 932) == L"確認");
   check(!win32_error_message(0).empty());
-  check(replace_all({.source = L"ababa", .pattern = L"a", .replacement = L"X"}) == L"XbXbX");
-  check(replace_all({.source = L"ababa", .pattern = L"a", .replacement = L"X", .limit = 2, .start = 1}) == L"abXbX");
+  replacement_cases();
   check(trim_legacy_wide(L" \t hello \r\n ") == L"hello");
   auto const timed = parse_timed_tokens(" 10 SHOT\n 25 OK \r\n");
   check(timed && timed->size() == 2 && (*timed)[0].frame == 10 && (*timed)[0].token == "SHOT");
