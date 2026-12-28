@@ -68,26 +68,31 @@ struct ArchiveIndex {
 
 class FileSystem {
   std::mutex                                              mutex_;
-  std::map<std::string, std::vector<Entry>, std::less<>> by_name_;
 
   struct Mount {
     std::vector<std::string> names;
     std::vector<std::string>           full_paths;
     std::set<std::string, std::less<>> directories;
-    bool                      narrow{};
+    std::string                        external_base;
+    bool                               narrow{};
   };
 
+  struct MountedEntry: Entry {
+    Mount const* mount{};
+  };
+
+  std::map<std::string, std::vector<MountedEntry>, std::less<>> by_name_;
   std::map<std::string, Mount>       mounts_;
   std::set<std::string, std::less<>>  mounted_entries_;
   std::size_t                         narrow_count_{};
   std::atomic<bool>                   narrow_only_{};
-  std::set<std::string, std::less<>> mounted_paths_;
 
  public:
   [[nodiscard]] bool narrow_archives_only() const noexcept { return narrow_only_.load(); }
 
   [[nodiscard]] auto is_mounted(std::string_view path) -> bool;
-  [[nodiscard]] auto mount(std::string const& path, std::string* conflict = nullptr) -> result<bool>;
+  [[nodiscard]] auto mount(std::string const& path, std::string* conflict = nullptr, std::string_view module = {})
+    -> result<bool>;
   auto               clear() -> bool;
   auto               unmount(std::string const& path) -> bool;
   [[nodiscard]] auto has_directory(std::string_view path, std::string_view module = {}) -> bool;

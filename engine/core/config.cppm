@@ -81,7 +81,7 @@ class Configuration {
 
   [[nodiscard]] int get_fps_type() const { return fps_type_; }
 
-  void set_fps_type(int type) { fps_type_ = type == FPS_AUTO ? FPS_AUTO : FPS_NORMAL; }
+  void set_fps_type(int type) { fps_type_ = type >= FPS_NORMAL && type <= FPS_AUTO ? type : 0; }
 
   [[nodiscard]] int get_pad_index() const { return pad_index_; }
 

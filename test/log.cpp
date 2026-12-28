@@ -317,6 +317,10 @@ int main() {
     check(sanitize_path({.path = R"(\\server\share)", .root = root}) == "<external>");
     check(sanitize_path({.path = "c:/é/音.wav", .root = "C:/É"}) == "音.wav");
     check(sanitize_message(R"(File [D:\Users\a b\file] [C:\Games\dnc\s\p])", root) == "File [<external>/file] [s/p]");
+    check(
+      sanitize_message("https://example.com/a/b http://localhost/p", root)
+      == "https://example.com/a/b http://localhost/p"
+    );
     check(sanitize_message("路径 C:/Games/Dnc/脚本.dnh", "C:/Games/Dnc") == "路径 脚本.dnh");
     FileLog file;
     auto    startup_path = temp_dir / "startup.log";

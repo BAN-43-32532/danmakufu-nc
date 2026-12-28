@@ -261,14 +261,17 @@ struct Session {
     pending                                       = action;
     view.dialog                                   = true;
     auto                                  context = new std::shared_ptr<Mailbox>(box);
-    static constexpr SDL_DialogFileFilter dat{"*.dat", "dat"};
+    static constexpr std::array<SDL_DialogFileFilter, 2> filters{
+      {{"*.dat", "dat"}, {"All Files", "*"}}
+    };
     bool extract = action == labels::unpack_all || action == labels::unpack_selected || action == labels::unpack_one;
     if (action == labels::start) default_location = view.model.suggested_path(recent_save);
     else if (extract) default_location = recent_extract.empty() ? parent(view.model.archive_path) : recent_extract;
     else default_location = recent_open;
     auto location = default_location.empty() ? nullptr : default_location.c_str();
-    if (action == labels::start) SDL_ShowSaveFileDialog(receive, context, window, &dat, 1, location);
-    else if (action == labels::open) SDL_ShowOpenFileDialog(receive, context, window, &dat, 1, location, false);
+    if (action == labels::start) SDL_ShowSaveFileDialog(receive, context, window, filters.data(), 1, location);
+    else if (action == labels::open)
+      SDL_ShowOpenFileDialog(receive, context, window, filters.data(), 2, location, false);
     else if (action == labels::add_files) SDL_ShowOpenFileDialog(receive, context, window, nullptr, 0, location, true);
     else SDL_ShowOpenFolderDialog(receive, context, window, location, false);
   }

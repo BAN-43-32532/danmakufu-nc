@@ -124,6 +124,10 @@ function Invoke-Cache([string]$flag) {
     if ($flag -eq '--precompile-cache' -and $status -notmatch 'Precompile complete.*Scripts 1  Shaders 1  Native images \d+  Skipped fragments \d+') { throw $status }
     $status.Trim()
 }
+Set-Content "$dir/invalid.DaT" 'not an archive' -Encoding ascii
+$mixed = Invoke-Engine mixed '--precompile invalid.DaT' 1
+if ($mixed -notmatch 'cannot open archive') { throw $mixed }
+Remove-Item -LiteralPath "$dir/invalid.DaT"
 foreach($name in 'config.dat','save.dat','test_replay1.dat'){Set-Content "$dir/$name" $name -Encoding ascii}
 $original=@(Get-FileHash "$dir/*.dnh","$dir/*.dat","$dir/*.fx","$dir/th_dnh.def")
 $null = New-Item -ItemType Directory -Path "$dir/dnc_script_cache","$dir/dnc_shader_cache"
@@ -170,7 +174,9 @@ Set-Content "$dir/draft.dnh" -Encoding utf8 -Value @'
 $batch=Invoke-Engine draft_batch '--precompile . --simd=auto'
 if($batch -notmatch 'scripts=1 shaders=1 fragments=2 warnings=1 .*failures=0' -or
    (Get-Content "$dir/draft_batch.err" -Raw) -notmatch 'precompile warning: .*draft\.dnh \| fragment \| .+'){throw $batch}
-Invoke-Cache '--precompile-cache'
+Rename-Item -LiteralPath "$dir/dnc.exe" -NewName 'th_dnh.exe'
+try { Invoke-Cache '--precompile-cache' }
+finally { Rename-Item -LiteralPath "$dir/th_dnh.exe" -NewName 'dnc.exe' }
 if((Get-Content "$dir/config.out" -Raw) -notmatch 'Precompile complete \(warnings: 1\)'){throw 'missing warning count'}
 $single=Invoke-Engine draft_single '--precompile draft.dnh' 1
 if($single -notmatch 'failures=1' -or $single -notmatch 'precompile error: .*draft\.dnh \| script \| .*MissingDraftFunction'){throw $single}

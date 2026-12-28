@@ -54,7 +54,8 @@ auto CALLBACK on_dialog(HWND window, UINT event, WPARAM button, LPARAM, LONG_PTR
   // NOLINTNEXTLINE(performance-no-int-to-ptr)
   auto& data = *reinterpret_cast<DialogData*>(context);
   if (button == copy_error) {
-    return copy_report(window, data.report) ? S_FALSE : E_FAIL;
+    copy_report(window, data.report);
+    return S_FALSE;
   } else if (button == open_log && !data.log.empty()) {
     ShellExecuteW(window, L"open", data.log.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
   } else return S_OK;
@@ -62,7 +63,7 @@ auto CALLBACK on_dialog(HWND window, UINT event, WPARAM button, LPARAM, LONG_PTR
 }
 
 auto native_dialog(ErrorDialogSpec const& spec, std::string const& report) -> bool {
-  auto const library = LoadLibraryW(L"comctl32.dll");
+  auto const library = LoadLibraryExW(L"comctl32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
   if (!library) return false;
 
   struct Library {
@@ -136,7 +137,9 @@ auto show_error_dialog(ErrorDialogSpec const& spec) -> DialogAction {
       {sdl::messagebox_button_returnkey_default | sdl::messagebox_button_escapekey_default,    IDCLOSE, close.c_str()}
     });
     std::string const        title(content.title);
-    SDL_MessageBoxData const box{sdl::messagebox_error, nullptr, title.c_str(), report.c_str(), 2, buttons.data(), nullptr};
+    SDL_MessageBoxData const       box{
+      sdl::messagebox_error, spec.owner, title.c_str(), report.c_str(), 2, buttons.data(), nullptr
+    };
     int                      selected{};
     if (SDL_ShowMessageBox(&box, &selected) && selected == copy_error)
       copy_report(static_cast<HWND>(native_window_handle(spec.owner)), report);

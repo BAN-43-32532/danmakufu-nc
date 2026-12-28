@@ -408,6 +408,17 @@ void records(std::filesystem::path const& root) {
     && inner.get_record_as_string("a") == "abc"
     && inner.get_entry_size("raw") == 4
   );
+  check(inner.get_record_as_integer("raw") == 73 && inner.get_record_as_double("raw") == 0);
+  auto const flag    = true;
+  auto const real    = 1.5f;
+  auto const precise = 0.25;
+  check(inner.set_record("flag", &flag, sizeof(flag)) && inner.get_record_as_boolean("flag"));
+  check(inner.set_record("real", &real, sizeof(real)) && inner.get_record_as_float("real") == real);
+  check(inner.set_record("precise", &precise, sizeof(precise)) && inner.get_record_as_double("precise") == precise);
+  engine::text::set_script_codepage("cp936");
+  check(inner.get_record_as_string_a("w") == "\xb0\xd7");
+  check(inner.set_record_as_string_a("gbk", "\xb0\xd7") && inner.get_record_as_string("gbk") == "白");
+  engine::text::set_script_codepage("auto");
   for (std::size_t i = 0; i < bytes->size(); ++i) check(!unpacked.decode(std::span(*bytes).first(i)));
   auto damaged = *bytes;
   damaged[19]  = 127;  // Nested count crosses the entry boundary.
@@ -472,7 +483,8 @@ void utility_cases() {
     && prop.get_string("window.title") == "Example"
     && prop.get_string("absent", "default") == "default"
   );
-  check(!prop.parse(std::string_view("a = \"unclosed")));
+  check(prop.parse(std::string_view("before = 1\na = \"unclosed\nafter = 2")));
+  check(prop.get_integer("before") == 1 && prop.get_string("a") == "\"unclosed" && prop.get_integer("after") == 2);
   engine::input::KeyReplayManager events, play;
   events.add(99);
   events.add(99);
@@ -562,10 +574,9 @@ void configs(std::filesystem::path const& root) {
   using namespace engine;
   using config::Configuration;
   using record::RecordBuffer;
-  std::string_view def =
-    "screen.width = 5000\nscreen.height = -50\nstandard.fps = 72\nskip.rate = 999\n"
-    "unfocused.processing = true\nwindow.size.list = 640x480\t800x600 1280x960\n"
-    "package.script.main = script/game.dnh\nwindow.title = My Game\n";
+  std::string_view def = "screen.width = 5000\nscreen.height = -50\nstandard.fps = 72\nskip.rate = 999\n"
+                         "unfocused.processing = 1\nwindow.size.list = 640x480,800x600 1280x960\n"
+                         "package.script.main = script/game.dnh\nwindow.title = My Game\n";
   check(io::atomic_write((root / "th_dnh.def").wstring(), std::as_bytes(std::span(def))).has_value());
   auto dir = root.wstring(), primary = (root / "dnc_config.dat").wstring(), native = (root / "config.dat").wstring();
   Configuration original(engine::io::utf8_path(dir));
@@ -577,7 +588,9 @@ void configs(std::filesystem::path const& root) {
     && original.get_standard_fps() == 72
     && original.get_skip_rate() == 50
     && original.unfocused_processing()
-    && original.has_ph3sx_def_keys() && original.detected_engine() == script::DetectedEngine::ph3sx
+    && original.graphics.at("pause_on_blur") == "0"
+    && original.has_ph3sx_def_keys()
+    && original.detected_engine() == script::DetectedEngine::ph3sx
     && original.window_size_list().size() == 3
     && original.window_size_list()[2].width == 1280
     && original.window_size_list()[2].height == 960
@@ -717,6 +730,59 @@ void configs(std::filesystem::path const& root) {
   };
   migrate_native(false, false);
   migrate_native(true, true);
+  Configuration missing(io::utf8_path((root / "missing").native()));
+  check(fs::create_directory(root / "missing") && missing.save_editor());
+  check(fs::remove_all(root / "missing") == 2);
+  auto const folder = root / "standard";
+  check(fs::create_directory(folder));
+  auto const                 path = io::utf8_path((folder / "config.dat").native());
+  constexpr std::string_view magic{"DNHCNFG\0", 8};
+  auto                       binary = [](auto const& value) {
+    auto const* bytes = reinterpret_cast<char const*>(&value);
+    return std::vector<char>(bytes, bytes + sizeof(value));
+  };
+  std::array<std::array<std::int16_t, 4>, 12> bindings{};
+  for (std::int16_t i = 0; i < 12; ++i)
+    bindings[static_cast<std::size_t>(i)] = {i, 45, 0, static_cast<std::int16_t>(4 + i)};
+  bindings.back()[3] = 23;
+  auto nested        = record::encode_untyped_entries({
+    {"count",      binary(12u)},
+    { "data", binary(bindings)}
+  });
+  check(nested.has_value());
+  record::UntypedRecordFile file{
+    .version = 1,
+    .entries =
+      {{"modeScreen", {1}},
+                {"sizeWindow", binary(1u)},
+                {"fpsType", binary(2)},
+                {"mapKey", *nested},
+                {"padIndex", binary(0)},
+                {"future", {19}}},
+    .version_bytes = 4
+  };
+  auto store = [&] {
+    auto bytes = record::encode_untyped_record(file, magic);
+    check(bytes && io::atomic_write(io::native_path(path), std::as_bytes(std::span{*bytes})).has_value());
+  };
+  store();
+  Configuration sx(io::utf8_path(folder.native()));
+  check(sx.load_config_file() && sx.window_size_list().size() == 4 && sx.graphics.at("window_size") == "800x600");
+  check(sx.get_fps_type() == 2 && sx.key(0)->get_pad_button() == 0 && sx.key(3)->get_pad_button() == 3);
+  check(sx.key(4)->get_pad_button() == 4 && sx.key(11)->get_pad_button() == 19);
+  sx.key(4)->set_pad_button(18);
+  sx.set_fps_type(1);
+  check(sx.save_config_file() && fs::remove(folder / "dnc_config.dat"));
+  auto saved = record::read_untyped_record(path, magic);
+  check(saved && saved->version_bytes == 4 && saved->entries.size() == 6 && saved->entries.back().data.front() == 19);
+  auto keys      = record::decode_untyped_entries(saved->entries[3].data);
+  bindings[4][3] = 22;
+  check(keys && keys->back().data == binary(bindings));
+  check(sx.load_config_file() && sx.key(4)->get_pad_button() == 18 && sx.get_fps_type() == 1);
+  file.entries.push_back({"pathLaunch", binary(std::array{u'Z', u'L', u'a', u'b', u'e', u'l'})});
+  store();
+  check(sx.load_config_file() && sx.detected_engine() == script::DetectedEngine::zlabel);
+  check(fs::remove_all(folder) == 2);
 }
 
 void dialect_cases() {

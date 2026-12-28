@@ -178,6 +178,7 @@ struct Session {
     size_window(window, dpi, false);
     auto [w, h]         = engine::platform::client_bounds(SDL_GetDisplayForWindow(window));
     view.display_bounds = {w, h};
+    view.custom_sizes   = cfg.window_size_list();
     view.logical        = {cfg.get_screen_width(), cfg.get_screen_height()};
   }
 
@@ -224,8 +225,8 @@ struct Session {
         action == Action::compile, labels::index(labels::encodings, view.draft.graphics.at("script_codepage")),
         engine::config_text::Report::window, [] { wake(); }
       );
-      if (view.busy && !job_timer) job_timer = SDL_AddTimer(60, tick, nullptr);
-      else view.error = &labels::cache_error;
+      if (!view.busy) view.error = &labels::cache_error;
+      else if (!job_timer) job_timer = SDL_AddTimer(60, tick, nullptr);
       break;
     case Action::cancel_cache:
       job.cancel();
@@ -233,7 +234,8 @@ struct Session {
     case Action::check_update:
       view.checking_update = manual_updates.begin([] { wake(); });
       view.update_status.clear();
-      if (view.checking_update && !job_timer) job_timer = SDL_AddTimer(60, tick, nullptr);
+      if (!view.checking_update) view.update_status = labels::update_check_failed[view.language()];
+      else if (!job_timer) job_timer = SDL_AddTimer(60, tick, nullptr);
       break;
     case Action::calibrate:
       refresh_display(false);

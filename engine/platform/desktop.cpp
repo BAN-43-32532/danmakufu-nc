@@ -7,6 +7,7 @@ module;
 #include <mmsystem.h>
 module dnc.engine.platform.desktop;
 import std;
+import dnc.engine.platform.console;
 import dnc.engine.platform.order;
 import dnc.vendor.sdl;
 import dnc.engine.platform;
@@ -27,18 +28,7 @@ auto open_folder(std::string_view path) -> bool {
   return reinterpret_cast<std::intptr_t>(ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
 }
 
-auto output(std::string_view text) -> void {
-  auto handle = GetStdHandle(STD_OUTPUT_HANDLE);
-  while (!text.empty()) {
-    DWORD n{};
-    if (
-      !WriteFile(handle, text.data(), static_cast<DWORD>(std::min<std::size_t>(text.size(), MAXDWORD)), &n, nullptr)
-      || !n
-    )
-      break;
-    text.remove_prefix(n);
-  }
-}
+auto output(std::string_view text) -> void { console::emit(text); }
 
 auto exists(std::string_view path) -> bool {
   return GetFileAttributesW(engine::io::extended_path(engine::io::native_path(path)).c_str()) != INVALID_FILE_ATTRIBUTES;

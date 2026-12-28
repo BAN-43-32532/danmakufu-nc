@@ -81,6 +81,10 @@ void Application::clear_keys() {
 }
 
 void Application::update_input() {
+  if (!engine::platform::desktop::foreground(main_window)) {
+    clear_keys();
+    return;
+  }
   input.update();
   for (auto& [id, v]: bindings) {
     auto state = input.key(v.get_key_code());

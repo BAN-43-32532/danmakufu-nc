@@ -73,6 +73,28 @@ int main() {
     }
   }
 
+  for (double hz: {120., 144., 240.}) {
+    engine::platform::FramePacer clock;
+    check(clock.configure({.high_refresh = false, .display_hz = hz}).has_value());
+    auto const refresh = std::llround(1e9 / hz);
+    for (auto epoch: {start, start * 2}) {
+      clock.reset_deadline();
+      clock.begin_at(epoch);
+      auto const next = clock.finish_at(epoch + 500'000, 0, {epoch, refresh}, true);
+      check(std::abs(next - epoch - period) <= 2);
+    }
+  }
+  for (int rate: {1, 2, 7}) {
+    engine::runtime::FrameControl fixed;
+    fixed.critical  = false;
+    fixed.fast      = rate == 7;
+    fixed.sx_skip   = true;
+    fixed.skip_rate = fixed.rate = rate;
+    for (int tick = 0; tick < 32; ++tick) {
+      check(fixed.skip() == (tick % (rate + 1) != 0));
+      fixed.advance_fixed();
+    }
+  }
   std::mt19937 random{0xdac};
   for (double hz: {60., 144.}) {
     for (auto spike: {500'000, 25'000'000}) {

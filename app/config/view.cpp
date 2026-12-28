@@ -27,13 +27,14 @@ auto rect() -> View::Rect {
   return {min.x, min.y, max.x, max.y};
 }
 
+template<class Enabled = std::span<bool const>>
 auto select(
-  char const*           id,
-  std::size_t           current,
-  std::size_t           count,
-  auto                  name,
-  std::span<bool const> enabled = {},
-  char const*           preview = nullptr
+  char const*    id,
+  std::size_t    current,
+  std::size_t    count,
+  auto           name,
+  Enabled const& enabled = {},
+  char const*    preview = nullptr
 ) -> std::size_t {
   if (gui::BeginCombo(id, preview ? preview : current < count ? name(current) : "-")) {
     for (std::size_t i = 0; i < count; ++i) {
@@ -126,8 +127,12 @@ void View::device() {
     visual::resolve_window_extent({logical.width, logical.height, draft.size_window})
   );
   auto sizes     = visual::window_size_presets(logical.width, logical.height);
+  sizes.append_range(custom_sizes);
+  sizes.push_back(saved);
+  std::ranges::sort(sizes, {}, [](auto size) { return std::pair{size.width, size.height}; });
+  sizes.erase(std::ranges::unique(sizes).begin(), sizes.end());
+  window_enabled.resize(sizes.size());
   auto effective = visual::fit_window(saved, display_bounds, sizes);
-  if (!std::ranges::contains(sizes, saved)) sizes.push_back(saved);
   auto current   = std::size_t(std::ranges::find(sizes, saved) - sizes.begin());
   auto size_name = [](visual::WindowExtent extent) { return std::format("{} x {}", extent.width, extent.height); };
   std::vector<std::string> names;
@@ -162,7 +167,8 @@ void View::device() {
   auto const rate_index = std::ranges::find(visual::audio_rates, rate) - visual::audio_rates.begin();
   auto const selected = select("##audio_rate", static_cast<std::size_t>(rate_index), visual::audio_rates.size(),
                                [&](auto i) { return i ? visual::audio_rates[i].data() : label(labels::automatic); });
-  rate = visual::audio_rates[selected];
+  if (selected < visual::audio_rates.size() && selected != static_cast<std::size_t>(rate_index))
+    rate = visual::audio_rates[selected];
   field(label(labels::audio_speed));
   choice("audio_speed", labels::speed_modes, visual::audio_speeds);
   end_group();

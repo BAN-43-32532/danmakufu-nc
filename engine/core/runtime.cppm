@@ -53,11 +53,12 @@ class FrameControl {
   FrameStats         stats;
   unsigned           resume_guard{};
   int                base_fps{60}, speed_percent{100}, skip_rate{20};
-  bool               high_refresh{true};
+  bool               high_refresh{true}, sx_skip{};
   [[nodiscard]] auto effective_logic_hz() const noexcept -> double {
     return static_cast<double>(base_fps) * speed_percent / 100.;
   }
-  [[nodiscard]] auto fast_hz() const noexcept -> double { return effective_logic_hz() * skip_rate; }
+
+  [[nodiscard]] auto fast_hz() const noexcept -> double { return effective_logic_hz() * std::max(1, skip_rate); }
   int                fps{60}, rate{}, automatic{};
   bool               critical{true}, fast{}, timer{true};
   void               bind(platform::FramePacer* clock);
@@ -67,6 +68,10 @@ class FrameControl {
   void               wait(std::function_ref<bool(std::uint64_t)> step);
   void               reset();
   void               resume();
+
+  [[nodiscard]] auto skip_interval() const noexcept -> unsigned {
+    return static_cast<unsigned>(fast ? (sx_skip ? std::max(1, skip_rate) : 10) : std::max(0, rate));
+  }
   void               advance_fixed() noexcept;
   void               advance_auto(std::int64_t work, std::int64_t period) noexcept;
   void               advance_auto();

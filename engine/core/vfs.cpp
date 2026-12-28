@@ -206,6 +206,94 @@ auto parse_ph3sx(
   return entries;
 }
 
+// Standard ph3sx has a 32-bit version. Its writer can leave headerSize
+// at the uncompressed length. Bound allocation by the actual encrypted tail.
+auto parse_ph3sx_standard(std::string const& path, Bytes file, ArchiveIndex* index, std::string_view requested_key)
+  -> result<std::vector<Entry>> {
+  if (file.size() < 24) return invalid;
+  auto [base, step] = ph3sx_keys(requested_key);
+  std::array<std::byte, 24> header{};
+  std::ranges::copy(file.first(header.size()), header.begin());
+  shift_block(header, base, step);
+  constexpr std::string_view magic{"DNHARC\0\0", 8};
+  if (!std::ranges::equal(std::span(header).first(8), std::as_bytes(std::span(magic)))) {
+    if (!requested_key.empty()) return invalid;
+    base = std::to_integer<std::uint8_t>(file[0] ^ std::byte{'D'});
+    step = static_cast<std::uint8_t>(std::to_integer<unsigned>(file[1] ^ std::byte{'N'}) - base);
+    std::ranges::copy(file.first(header.size()), header.begin());
+    shift_block(header, base, step);
+    if (!std::ranges::equal(std::span(header).first(8), std::as_bytes(std::span(magic)))) return invalid;
+  }
+  Cursor     fields{Bytes(header).subspan(12)};
+  auto const count        = fields.number();
+  auto const table_offset = fields.number();
+  auto const table_size   = fields.number();
+  if (table_offset < 24 || table_offset > file.size() || table_size < file.size() - table_offset) return invalid;
+  if (file.size() - table_offset > (256uz << 20u)) return invalid;
+  std::vector<std::byte> table(file.begin() + table_offset, file.end());
+  shift_block(table, base, step);
+  auto decoded = decode_table(table, false);
+  if (!decoded) return invalid;
+  if (count > decoded->size() / 25) return invalid;
+  Cursor             rows{Bytes(*decoded)};
+  std::vector<Entry> entries;
+  entries.reserve(count);
+  for (std::uint32_t i = 0; i < count; ++i) {
+    auto record_size  = rows.number();
+    auto record_bytes = rows.take(record_size);
+    if (!rows.ok || record_bytes.empty()) return invalid;
+    Cursor record{record_bytes};
+    auto   normalized = record.string(0, true);
+    if (!record.ok || normalized.empty()) return invalid;
+    auto type = record.take(1);
+    if (!record.ok || type.empty()) return invalid;
+    auto full       = record.number();
+    auto packed     = record.number();
+    auto offset     = record.number();
+    auto local_base = record.take(1);
+    auto local_step = record.take(1);
+    if (!record.ok || !record.bytes.empty() || type.front() > std::byte{1}) return invalid;
+    std::ranges::replace(normalized, '\\', '/');
+    if (normalized.contains(':') || normalized.find_first_of("<>\"|?*") != normalized.npos) return invalid;
+    for (auto component: std::views::split(normalized, '/')) {
+      auto part = std::string_view(component);
+      if (part.empty() || part == "." || part == ".." || part.back() == '.' || part.back() == ' ') return invalid;
+      if (std::ranges::any_of(part, [](unsigned char c) { return c < 0x20; })) return invalid;
+    }
+    auto       slash      = normalized.find_last_of('/');
+    // The upstream writer can leave CT_ZLIB on an empty file with no stream.
+    bool const compressed = type.front() == std::byte{1} && (full || packed);
+    Entry      entry{
+      path,
+      slash == normalized.npos ? std::string{} : normalized.substr(0, slash + 1),
+      slash == normalized.npos ? normalized : normalized.substr(slash + 1),
+      offset,
+      full,
+      packed,
+      compressed,
+      true,
+      static_cast<std::uint8_t>(local_base.front()),
+      static_cast<std::uint8_t>(local_step.front())
+    };
+    auto length = entry.compressed ? packed : full;
+    if (
+      full > 0x7fffffffu
+      || offset < 24
+      || offset > table_offset
+      || length > table_offset - offset
+      || (entry.compressed ? !packed || full > packed * 1032ull : packed && packed != full)
+    )
+      return invalid;
+    entries.push_back(std::move(entry));
+  }
+  if (!rows.bytes.empty()) return invalid;
+  if (index) {
+    index->encoding         = IndexEncoding::ph3sx;
+    index->compressed_table = true;
+  }
+  return entries;
+}
+
 auto parse_archive(
   std::string const& path,
   bool& narrow,
@@ -217,7 +305,9 @@ auto parse_archive(
   constexpr std::string_view signature = "ArchiveFile";
   if (!std::ranges::starts_with(file, std::as_bytes(std::span(signature)))) {
     if (index && index->encoding != IndexEncoding::automatic && index->encoding != IndexEncoding::ph3sx) return invalid;
-    return parse_ph3sx(path, file, index, key);
+    auto entries = parse_ph3sx(path, file, index, key);
+    if (entries) return entries;
+    return parse_ph3sx_standard(path, file, index, key);
   }
   if (!key.empty() || (index && index->encoding == IndexEncoding::ph3sx)) return invalid;
   if (index && file.size() > 0x7fffffff) return invalid;
@@ -422,36 +512,44 @@ auto entry_full_key(Entry const& e) -> std::string {
 
 auto FileSystem::is_mounted(std::string_view path) -> bool {
   std::scoped_lock const lock(mutex_);
-  return mounted_paths_.contains(path);
+  return mounts_.contains(mount_key(std::string{path}));
 }
 
-auto FileSystem::mount(std::string const& path, std::string* conflict) -> result<bool> {
-  if (is_mounted(path)) return false;
-  auto const key      = mount_key(path);
-  auto const remember = [&] {
-    if (mounted_paths_.size() < 256) mounted_paths_.insert(path);
-  };
-  auto const already_mounted = [&] {
-    if (!mounts_.contains(key)) return false;
-    remember();
-    return true;
-  };
+auto FileSystem::mount(std::string const& path, std::string* conflict, std::string_view module) -> result<bool> {
+  auto const key = mount_key(path);
   {
     std::scoped_lock const lock(mutex_);
-    if (already_mounted()) return false;
+    if (mounts_.contains(key)) return false;
   }
   bool                   narrow{};
   auto                   entries = parse_archive(path, narrow);
-  std::scoped_lock const lock(mutex_);
-  if (already_mounted()) return false;
   if (!entries) return std::unexpected(entries.error());
+  std::string external_base;
+  if (!entries->empty() && entries->front().encrypted) {
+    auto const root = module.empty() ? io::utf8_path(fs::path{io::native_path(module_path())}.parent_path().native())
+                                     : std::string{module};
+    auto const relative = archive_relative(fs::path{io::native_path(path)}.lexically_normal(), root);
+    // Hosts such as offline compilation may supply their module root only at lookup.
+    if (relative.empty() && module.empty()) {
+      external_base = io::utf8_path(fs::path{io::native_path(key)}.parent_path().native());
+    } else if (relative.has_parent_path()) {
+      auto const prefix = io::utf8_path(relative.parent_path().generic_wstring()) + '/';
+      for (auto& entry: *entries) entry.directory.insert(0, prefix);
+    }
+  }
+  std::scoped_lock const lock(mutex_);
+  if (mounts_.contains(key)) return false;
+  auto const full_path = [&](Entry const& e) {
+    return external_base.empty() ? entry_full_key(e) : external_base + '\\' + entry_full_key(e);
+  };
   for (auto const& e: *entries)
-    if (mounted_entries_.contains(entry_full_key(e))) {
+    if (mounted_entries_.contains(full_path(e))) {
       if (conflict) *conflict = e.directory.empty() ? e.name : e.directory + e.name;
       return std::unexpected(error::invalid_argument);
     }
   auto& group_info  = mounts_[key];
   group_info.narrow = narrow;
+  group_info.external_base = external_base;
   if (narrow) ++narrow_count_;
   auto& names = group_info.names;
   auto& full_paths = group_info.full_paths;
@@ -461,14 +559,13 @@ auto FileSystem::mount(std::string const& path, std::string* conflict) -> result
       if (!dir.has_filename()) dir = dir.parent_path();
       if (!dir.empty()) group_info.directories.insert(fold_path(dir.native()) + '\\');
     }
-    auto full_key = entry_full_key(e);
+    auto full_key = full_path(e);
     if (mounted_entries_.insert(full_key).second) full_paths.push_back(std::move(full_key));
     auto name = fold_path(io::native_path(e.name));
     auto& group = by_name_[name];
     if (std::ranges::find(names, name) == names.end()) names.push_back(name);
-    group.push_back(std::move(e));
+    group.push_back({std::move(e), &group_info});
   }
-  remember();
   narrow_only_.store(narrow_count_ == mounts_.size());
   return true;
 }
@@ -481,7 +578,6 @@ auto FileSystem::clear() -> bool {
   mounts_.clear();
   narrow_count_ = 0;
   narrow_only_.store(false);
-  mounted_paths_.clear();
   return true;
 }
 
@@ -493,14 +589,13 @@ auto FileSystem::unmount(std::string const& path) -> bool {
   for (auto const& full_key: item->second.full_paths) mounted_entries_.erase(full_key);
   for (auto const& name: item->second.names) {
     if (auto const it = by_name_.find(name); it != by_name_.end()) {
-      std::erase_if(it->second, [&](Entry const& e) { return mount_key(e.path) == key; });
+      std::erase_if(it->second, [&](MountedEntry const& e) { return e.mount == &item->second; });
       if (it->second.empty()) by_name_.erase(it);
     }
   }
   if (item->second.narrow) --narrow_count_;
   mounts_.erase(item);
   narrow_only_.store(narrow_count_ != 0 && narrow_count_ == mounts_.size());
-  mounted_paths_.clear();
   return true;
 }
 
@@ -513,8 +608,19 @@ auto FileSystem::has_directory(std::string_view path, std::string_view module) -
   std::scoped_lock lock(mutex_);
   for (auto const& [key, group]: mounts_) {
     if (prefix.empty() && !group.names.empty()) return true;
-    auto const it = group.directories.lower_bound(prefix);
-    if (it != group.directories.end() && it->starts_with(prefix)) return true;
+    auto local = std::string_view{prefix};
+    if (!module.empty() && !group.external_base.empty()) {
+      auto const base = archive_relative(fs::path{io::native_path(group.external_base)}, module);
+      if (base.empty()) continue;
+      if (base != L".") {
+        auto const relative = fold_path(base.native()) + '\\';
+        if (relative.starts_with(local)) return true;
+        if (!local.starts_with(relative)) continue;
+        local.remove_prefix(relative.size());
+      }
+    }
+    auto const it = group.directories.lower_bound(local);
+    if (it != group.directories.end() && it->starts_with(local)) return true;
   }
   return false;
 }
@@ -535,7 +641,7 @@ auto FileSystem::resolve(std::string const& path, std::string_view module) -> re
   auto const it = by_name_.find(fold_path(name));
   if (it == by_name_.end()) return std::unexpected(error::read_failed);
   // Woo accepts a unique basename irrespective of the requested directory.
-  if (it->second.size() == 1) return it->second.front();
+  if (it->second.size() == 1 && !it->second.front().encrypted) return it->second.front();
 
   bool const unrooted = input.is_absolute() && module.empty();
   auto const rel = unrooted ? input.relative_path() : archive_relative(input, module);
@@ -547,9 +653,18 @@ auto FileSystem::resolve(std::string const& path, std::string_view module) -> re
   for (auto const& e: it->second) {
     auto const candidate = (fs::path(io::native_path(e.directory)) / io::native_path(e.name))
                              .lexically_normal().relative_path();
+    if (e.encrypted && !module.empty()) {
+      auto const& base = e.mount->external_base;
+      if (!base.empty()) {
+        auto const local = archive_relative(fs::path{io::native_path(base)} / candidate, module);
+        if (!local.empty() && fold_path(local.native()) == folded) return e;
+        continue;
+      }
+    }
     if (candidate == rel) return e;
     auto const key = fold_path(candidate.native());
     if (key == folded && !exact) exact = &e;
+    if (e.encrypted) continue;
     // Without a module root, retain Woo's case-sensitive basename for suffix lookups.
     if (unrooted && candidate.filename() != input.filename()) continue;
     if (key.size() > longest && folded.size() > key.size() && folded.ends_with(key)

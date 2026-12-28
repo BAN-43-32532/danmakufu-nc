@@ -642,6 +642,12 @@ bool absent(Path const& file) {
 constexpr auto game_name   = L"dnc.exe";
 constexpr auto config_name = L"dnc_config.exe";
 
+auto supported_executable(std::filesystem::path const& path) -> bool {
+  auto const name = path.filename();
+  return CompareStringOrdinal(name.c_str(), -1, game_name, -1, TRUE) == CSTR_EQUAL
+      || CompareStringOrdinal(name.c_str(), -1, config_name, -1, TRUE) == CSTR_EQUAL;
+}
+
 struct Stage {
   Path folder;
 
@@ -1145,7 +1151,7 @@ auto Check::start(Options& options, Save save, std::function<void()> wake) -> vo
   if (!length || length >= path.size()) return;
   path.resize(length);
   auto exe = Path(path);
-  if (exe.filename() != game_name && exe.filename() != config_name) return;
+  if (!supported_executable(exe)) return;
   state_         = std::make_unique<State>(exe.parent_path(), exe.filename(), options, std::move(save), std::move(wake));
   state_->worker = std::jthread([state = state_.get()](std::stop_token const& stop) { state->run(stop); });
 }
@@ -1210,7 +1216,7 @@ auto ManualCheck::begin(std::function<void()> wake) -> bool {
   if (!length || length >= path.size()) return false;
   path.resize(length);
   Path executable(path);
-  if (executable.filename() != game_name && executable.filename() != config_name) return false;
+  if (!supported_executable(executable)) return false;
   state_ = std::make_unique<State>();
   state_->root = executable.parent_path();
   state_->target = executable.filename();

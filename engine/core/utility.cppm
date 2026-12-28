@@ -210,6 +210,7 @@ class Scanner {
   wchar_t               next_unit();
 
  public:
+  [[nodiscard]] auto read_line() -> std::wstring_view;
   explicit Scanner(std::span<char const> bytes);
 
   explicit Scanner(std::string const& str): Scanner(std::span(str)) {}

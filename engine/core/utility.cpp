@@ -10,6 +10,12 @@ import dnc.engine.asset.unicode;
 import dnc.engine.core.vfs;
 
 namespace engine::utility {
+namespace {
+auto script_page() noexcept -> unsigned {
+  return text::script_codepage() == text::CodepagePreference::cp936 ? 936u : 932u;
+}
+}  // namespace
+
 auto split(std::wstring_view source, std::wstring_view separators) -> std::vector<std::wstring> {
   std::vector<std::wstring> result;
   while (!source.empty()) {
@@ -25,8 +31,8 @@ auto split(std::wstring_view source, std::wstring_view separators) -> std::vecto
 }
 
 auto split(std::string_view source, std::string_view separators) -> std::vector<std::string> {
-  return split(text::from_codepage(source, 932), text::from_codepage(separators, 932))
-       | std::views::transform([](auto const& s) { return text::to_codepage(s, 932); })
+  return split(text::from_codepage(source, script_page()), text::from_codepage(separators, script_page()))
+       | std::views::transform([](auto const& s) { return text::to_codepage(s, script_page()); })
        | std::ranges::to<std::vector>();
 }
 
@@ -459,11 +465,11 @@ double Token::get_real() {
 
 bool Token::get_boolean() { return element_ == L"true"; }
 
-std::string Token::get_string_a() { return text::to_codepage(get_string(), 932); }
+std::string Token::get_string_a() { return text::to_codepage(get_string(), script_page()); }
 
-std::string Token::get_identifier_a() { return text::to_codepage(get_identifier(), 932); }
+std::string Token::get_identifier_a() { return text::to_codepage(get_identifier(), script_page()); }
 
-std::string Token::get_element_a() { return text::to_codepage(element_, 932); }
+std::string Token::get_element_a() { return text::to_codepage(element_, script_page()); }
 
 void Scanner::check_type(Token& tok, Token::Type type) {
   if (tok.type_ != type) fail_scan(L"CheckType error[" + tok.element_ + L"]:");
@@ -506,6 +512,13 @@ bool PropertyFile::load(std::string_view path) {
   return f->read_exact(0, std::as_writable_bytes(std::span(input))) && f->close() && parse(input);
 }
 
+auto Scanner::read_line() -> std::wstring_view {
+  auto const start = static_cast<std::size_t>(pointer_ / 2 - 1);
+  auto const end   = std::min(source_.find_first_of(L"\r\n", start), source_.size());
+  pointer_         = static_cast<int>((end + 1) * 2);
+  return std::wstring_view{source_}.substr(start, end - start);
+}
+
 bool PropertyFile::parse(std::span<char const> data) {
   values_.clear();
   issue_.clear();
@@ -521,9 +534,8 @@ bool PropertyFile::parse(std::span<char const> data) {
       if (scanner.has_error() || part.type_code() == Token::TK_EQUAL) break;
       key += part.element_at_index();
     }
-    auto begin = scanner.get_current_pointer();
-    while (scanner.has_next() && scanner.advance_to_next().type_code() != Token::TK_NEWLINE) {}
-    auto value = text::trim_legacy_wide(scanner.get_string(begin, scanner.get_current_pointer()));
+    if (scanner.has_error()) break;
+    auto value                  = text::trim_legacy_wide(scanner.read_line());
     values_[io::utf8_path(key)] = io::utf8_path(value);
   }
   if (!scanner.has_error()) return true;

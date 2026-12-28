@@ -214,13 +214,13 @@ FrameControl::end(std::int64_t stamp, bool sync, bool presented, bool skip_frame
 }
 
 bool FrameControl::skip() const noexcept {
-  auto interval = fast ? 10u : static_cast<unsigned>(std::max(0, rate));
+  auto interval = skip_interval();
   return !critical && interval != 0 && skipped_ % (interval + 1) != 0;
 }
 
 void FrameControl::advance_fixed() noexcept {
   if (resume_guard) --resume_guard;
-  auto interval = fast ? 10u : static_cast<unsigned>(std::max(0, rate));
+  auto interval = skip_interval();
   skipped_      = (skipped_ + 1) % (interval + 1);
 }
 

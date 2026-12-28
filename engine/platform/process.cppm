@@ -2,6 +2,7 @@ export module dnc.engine.platform.process;
 import std;
 
 export namespace engine::platform::process {
+[[nodiscard]] auto game_executable(std::string const& directory) -> std::string;
 [[nodiscard]] auto launch() -> bool;
 [[noreturn]] void  invalid_arguments() noexcept;
 bool               emit_bytes(std::string_view text);
