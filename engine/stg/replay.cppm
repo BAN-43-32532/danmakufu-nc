@@ -11,6 +11,11 @@ struct ReplayKey {
   int id{}, frame{}, state{};
 };
 
+// RecordBuffer reads character representations of the replay's binary fields.
+[[nodiscard]] inline auto replay_chars(std::span<std::byte const> bytes) noexcept -> std::span<char const> {
+  return {static_cast<char const*>(static_cast<void const*>(bytes.data())), bytes.size_bytes()};
+}
+
 using ReplayBytes  = std::vector<std::byte>;
 using ReplayValues = std::map<std::string, ReplayBytes>;
 

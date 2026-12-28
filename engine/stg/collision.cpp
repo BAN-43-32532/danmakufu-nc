@@ -2,7 +2,7 @@ module dnc.engine.stg.actor;
 import std;
 
 namespace engine::stg {
-void IntersectionSpace::flip_points() {
+auto IntersectionSpace::flip_points() -> void {
   frame_.flip_points();
   points_.clear();
   for (auto p: frame_.enemy_points()) {

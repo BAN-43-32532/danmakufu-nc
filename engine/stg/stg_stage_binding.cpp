@@ -12,8 +12,9 @@ auto shot_owner(int target) -> int {
   if (target == stage_selector(StgStageScript::TARGET_ENEMY)) return ShotView::OWNER_ENEMY;
   return ShotView::OWNER_NULL;
 }
+
 template<class T>
-std::shared_ptr<T> stg_make(auto&&... args) {
+auto stg_make(auto&&... args) -> std::shared_ptr<T> {
   if constexpr (std::same_as<T, VirtualKey>) return std::make_unique<T>(input::Binding{args...});
   else {
     auto obj = std::make_unique<T>(std::forward<decltype(args)>(args)...);
@@ -77,7 +78,7 @@ auto target_distance(TargetPosition point, TargetPosition origin) noexcept -> st
   return squared_distance(point, origin);
 }
 
-double StgStageScript::create_normal_shot(StgStageScript* script, double const* args) {
+auto StgStageScript::create_normal_shot(StgStageScript* script, double const* args) -> double {
   using ShotView = ShotViewType;
   if (!script || !args || !script->stage_controller_ || script->obj_manager_ == nullptr) return ID_INVALID;
   StgStageController* stage_controller = script->stage_controller_;
@@ -109,7 +110,7 @@ double StgStageScript::create_normal_shot(StgStageScript* script, double const* 
   return id;
 }
 
-int StgStageScript::create_item(ItemRequest request) {
+auto StgStageScript::create_item(ItemRequest request) -> int {
   using StgMovePattern                     = stg::MovePattern;
   auto [custom, type, x, y, score, target] = request;
   if (!typed_stage()) {
@@ -236,7 +237,7 @@ auto StgStageScript::Func_SetStgFrame(SetStgFrameArgs params) -> void {
   stage_details->set_stg_frame_max_priority(max);
 }
 
-bool StgStageScript::valid_priority(int priority) {
+auto StgStageScript::valid_priority(int priority) -> bool {
   if (priority < 0 || obj_manager_ == nullptr) return false;
   return priority < obj_manager_->get_render_bucket_capacity();
 }
@@ -436,20 +437,20 @@ auto StgStageScript::Func_SetPlayerAutoItemCollectLine(int pos_y) -> void {
   obj->set_auto_item_collect_y(pos_y);
 }
 
-auto StgStageScript::Func_SetForbidPlayerShot(bool b_forbid) -> void {
+auto StgStageScript::Func_SetForbidPlayerShot(bool forbidden) -> void {
   if (!stage_controller_) return;
   auto* obj = stage_controller_->borrow_player();
   if (obj == nullptr) return;
 
-  obj->set_forbid_shot(b_forbid);
+  obj->set_forbid_shot(forbidden);
 }
 
-auto StgStageScript::Func_SetForbidPlayerSpell(bool b_forbid) -> void {
+auto StgStageScript::Func_SetForbidPlayerSpell(bool forbidden) -> void {
   if (!stage_controller_) return;
   auto* obj = stage_controller_->borrow_player();
   if (obj == nullptr) return;
 
-  obj->set_forbid_spell(b_forbid);
+  obj->set_forbid_spell(forbidden);
 }
 
 auto StgStageScript::Func_GetPlayerX() -> double {
@@ -744,8 +745,8 @@ auto StgStageScript::Func_GetEnemyIntersectionPosition(GetEnemyIntersectionPosit
   }
 
   struct SortDistance {
-    static std::vector<POINT>
-    Sort(int pos_x, int pos_y, std::vector<std::int64_t>& list_dist, std::vector<POINT>& list_res) {
+    static auto Sort(int pos_x, int pos_y, std::vector<std::int64_t>& list_dist, std::vector<POINT>& list_res)
+      -> std::vector<POINT> {
       if (list_dist.size() < 2) return list_res;
       std::ranges::sort(list_dist);
       std::vector<POINT>        list_res_copy  = list_res;
@@ -774,7 +775,7 @@ auto StgStageScript::Func_GetEnemyIntersectionPosition(GetEnemyIntersectionPosit
   std::vector<POINT>        list_res;
   std::vector<std::int64_t> list_dist;
   if (count_res > 0) {
-    auto const cap = std::min<std::size_t>(list_point->size(), count_res);
+    auto const cap = std::ranges::min(list_point->size(), static_cast<std::size_t>(count_res));
     list_res.reserve(cap + 1);
     list_dist.reserve(cap + 1);
   }
@@ -810,7 +811,7 @@ auto StgStageScript::Func_GetEnemyIntersectionPosition(GetEnemyIntersectionPosit
   list_v.reserve(list_res.size());
   for (i_point = 0; std::cmp_less(i_point, list_res.size()); i_point++) {
     auto const& pos = list_res[i_point];
-    list_v.push_back(create_real_array_value(std::array{double(pos.x), double(pos.y)}));
+    list_v.push_back(create_real_array_value(std::array{static_cast<double>(pos.x), static_cast<double>(pos.y)}));
   }
   return create_value_array_value(list_v);
 }
@@ -1222,7 +1223,7 @@ auto StgStageScript::Func_SetShotIntersectionCircle(SetShotIntersectionCircleArg
   auto* const manager = stage_controller_->get_intersection_manager();
   if (!manager) return;
   manager->add_target(
-    collision::Circle{double(px), double(py), double(radius)},
+    collision::Circle{static_cast<double>(px), static_cast<double>(py), static_cast<double>(radius)},
     {0, 0, collision::OwnerKind::detached, static_cast<collision::TargetType>(type_target)}
   );
 }
@@ -1236,7 +1237,11 @@ auto StgStageScript::Func_SetShotIntersectionLine(SetShotIntersectionLineArgs pa
   auto* const manager = stage_controller_->get_intersection_manager();
   if (!manager) return;
   manager->add_target(
-    collision::Segment({double(px1), double(py1)}, {double(px2), double(py2)}, double(width)),
+    collision::Segment(
+      {static_cast<double>(px1), static_cast<double>(py1)},
+      {static_cast<double>(px2), static_cast<double>(py2)},
+      static_cast<double>(width)
+    ),
     {0, 0, collision::OwnerKind::detached, static_cast<collision::TargetType>(type_target)}
   );
 }
@@ -1495,7 +1500,7 @@ auto StgStageScript::Func_CreateItemScore(CreateItemScoreArgs params) -> double 
   move->set_position_x(x);
   move->set_position_y(y);
   objects->items_.score[objects->row_index(id)] = input_score;
-  return double(id);
+  return static_cast<double>(id);
 }
 
 auto StgStageScript::Func_CollectAllItems() -> void {
@@ -1552,12 +1557,12 @@ auto StgStageScript::Func_StartItemScript(std::string path) -> void {
   script_manager->set_item_script_id(id_script);
 }
 
-auto StgStageScript::Func_SetDefaultBonusItemEnable(bool b_enable) -> void {
+auto StgStageScript::Func_SetDefaultBonusItemEnable(bool enabled) -> void {
   if (!stage_controller_) return;
   StgItemManager* item_manager = stage_controller_->get_item_manager();
   if (item_manager == nullptr) return;
 
-  item_manager->set_default_bonus_item_enable(b_enable);
+  item_manager->set_default_bonus_item_enable(enabled);
 }
 
 auto StgStageScript::Func_LoadItemData(std::string path) -> bool {
@@ -1583,9 +1588,8 @@ auto StgStageScript::Func_ReloadItemData(std::string path) -> bool {
 }
 
 auto StgStageScript::Func_StartSlow(StartSlowArgs params) -> void {
-  auto& [selector, fps] = params;
+  auto const fps{params.fps};
   if (!stage_controller_) return;
-  (void) selector;
 
   int slow_target = PseudoSlowInformation::TARGET_ALL;
   int type_owner =
@@ -1596,9 +1600,8 @@ auto StgStageScript::Func_StartSlow(StartSlowArgs params) -> void {
   info_slow->add_slow(fps, type_owner, slow_target);
 }
 
-auto StgStageScript::Func_StopSlow(double selector) -> void {
+auto StgStageScript::Func_StopSlow([[maybe_unused]] double selector) -> void {
   if (!stage_controller_) return;
-  (void) selector;
 
   int slow_target = PseudoSlowInformation::TARGET_ALL;
   int type_owner =
@@ -1755,8 +1758,7 @@ auto StgStageScript::Func_ObjMove_SetDestAtFrame(ObjMove_SetDestAtFrameArgs para
   if (obj == nullptr) return;
 
   StgMovePattern pattern(obj, StgMovePattern::TYPE_LINE);
-  if (typed_stage())
-    pattern.set_at_frame({tx, ty}, std::max(1, frame), -1);
+  if (typed_stage()) pattern.set_at_frame({tx, ty}, std::ranges::max(1, frame), -1);
   else pattern.set_at_frame({tx, ty}, frame);
   obj->set_pattern(pattern);
 }
@@ -1984,7 +1986,7 @@ auto StgStageScript::Func_ObjEnemy_SetIntersectionCircleToShot(ObjEnemy_SetInter
   if (obj == nullptr) return;
 
   std::weak_ptr<StgEnemyObject> weak = obj;
-  intersection_manager_ref->add_enemy_target_to_shot({double(px), double(py), radius}, weak);
+  intersection_manager_ref->add_enemy_target_to_shot({static_cast<double>(px), static_cast<double>(py), radius}, weak);
 }
 
 auto StgStageScript::Func_ObjEnemy_SetIntersectionCircleToPlayer(ObjEnemy_SetIntersectionCircleToPlayerArgs params)
@@ -1999,7 +2001,9 @@ auto StgStageScript::Func_ObjEnemy_SetIntersectionCircleToPlayer(ObjEnemy_SetInt
   if (obj == nullptr) return;
 
   std::weak_ptr<StgEnemyObject> weak = obj;
-  intersection_manager_ref->add_enemy_target_to_player({double(px), double(py), radius}, weak);
+  intersection_manager_ref->add_enemy_target_to_player(
+    {static_cast<double>(px), static_cast<double>(py), radius}, weak
+  );
 }
 
 auto StgStageScript::Func_ObjEnemyBossScene_Create() -> double {
@@ -2264,14 +2268,14 @@ auto StgStageScript::Func_ObjShot_SetDelay(ObjShot_SetDelayArgs params) -> void 
 
 auto StgStageScript::Func_ObjShot_SetSpellResist(ObjShot_SetSpellResistArgs params) -> void {
   if (obj_manager_ == nullptr) return;
-  auto& [id, b_regist] = params;
+  auto& [id, register_object] = params;
   using ShotView       = ShotViewType;
 
   ShotView obj(stage_objects(), id);
   if (!obj.valid()) return;
 
   double life = obj->get_life();
-  if (b_regist) {
+  if (register_object) {
     life = ShotView::LIFE_SPELL_REGIST;
   } else {
     if (life >= static_cast<double>(ShotView::LIFE_SPELL_UNREGIST)) life = ShotView::LIFE_SPELL_UNREGIST;
@@ -2360,7 +2364,10 @@ auto StgStageScript::Func_ObjShot_SetIntersectionCircleA1(ObjShot_SetIntersectio
   int         px = number<int>(obj->get_position_x()), py = number<int>(obj->get_position_y());
   auto* const manager = stage_controller_->get_intersection_manager();
   if (!manager) return;
-  manager->add_target(collision::Circle{double(px), double(py), double(radius)}, obj.register_target());
+  manager->add_target(
+    collision::Circle{static_cast<double>(px), static_cast<double>(py), static_cast<double>(radius)},
+    obj.register_target()
+  );
 }
 
 auto StgStageScript::Func_ObjShot_SetIntersectionCircleA2(ObjShot_SetIntersectionCircleA2Args params) -> void {
@@ -2375,7 +2382,10 @@ auto StgStageScript::Func_ObjShot_SetIntersectionCircleA2(ObjShot_SetIntersectio
   obj->set_user_intersection_mode(true);
   auto* const manager = stage_controller_->get_intersection_manager();
   if (!manager) return;
-  manager->add_target(collision::Circle{double(px), double(py), double(radius)}, obj.register_target());
+  manager->add_target(
+    collision::Circle{static_cast<double>(px), static_cast<double>(py), static_cast<double>(radius)},
+    obj.register_target()
+  );
 }
 
 auto StgStageScript::Func_ObjShot_SetIntersectionLine(ObjShot_SetIntersectionLineArgs params) -> void {
@@ -2391,7 +2401,12 @@ auto StgStageScript::Func_ObjShot_SetIntersectionLine(ObjShot_SetIntersectionLin
   auto* const manager = stage_controller_->get_intersection_manager();
   if (!manager) return;
   manager->add_target(
-    collision::Segment({double(px1), double(py1)}, {double(px2), double(py2)}, double(width)), obj.register_target()
+    collision::Segment(
+      {static_cast<double>(px1), static_cast<double>(py1)},
+      {static_cast<double>(px2), static_cast<double>(py2)},
+      static_cast<double>(width)
+    ),
+    obj.register_target()
   );
 }
 
@@ -2567,13 +2582,13 @@ auto StgStageScript::Func_ObjStLaser_GetAngle(int id) -> double {
 
 auto StgStageScript::Func_ObjStLaser_SetSource(ObjStLaser_SetSourceArgs params) -> void {
   if (obj_manager_ == nullptr) return;
-  auto& [id, b_enable] = params;
+  auto& [id, enabled]  = params;
   using ShotView       = ShotViewType;
 
   ShotView obj(stage_objects(), id);
   if (obj.form() != ShotView::Beam::straight) return;
 
-  obj.data.lasers.source[obj.slot()] = b_enable;
+  obj.data.lasers.source[obj.slot()] = enabled;
 }
 
 auto StgStageScript::Func_ObjCrLaser_SetTipDecrement(ObjCrLaser_SetTipDecrementArgs params) -> void {
@@ -2584,8 +2599,8 @@ auto StgStageScript::Func_ObjCrLaser_SetTipDecrement(ObjCrLaser_SetTipDecrementA
   ShotView obj(stage_objects(), id);
   if (obj.form() != ShotView::Beam::curve) return;
 
-  dec                             = std::min(dec, 1.0);
-  dec                             = std::max(dec, 0.0);
+  dec                             = std::ranges::min(dec, 1.0);
+  dec                             = std::ranges::max(dec, 0.0);
   obj.data.lasers.tip[obj.slot()] = dec;
 }
 
@@ -2596,7 +2611,7 @@ auto StgStageScript::Func_ObjItem_Create(int kind) -> double {
   if (!manager) return ID_INVALID;
   auto type = kind;
   int  id   = type == StgItemManager::ITEM_USER ? manager->spawn_item(type, get_script_id(), false) : ID_INVALID;
-  return double(id);
+  return static_cast<double>(id);
 }
 
 auto StgStageScript::Func_ObjItem_Regist(int id) -> void {
@@ -2667,7 +2682,7 @@ auto StgStageScript::Func_ObjItem_GetInfo(ObjItem_GetInfoArgs params) -> ScriptV
   if (selector != INFO_ITEM_SCORE) return {};
   return ScriptValue(
     vm.get_engine()->get_real_type(),
-    manager.is_item_slot(id) ? double(manager.items_.score[manager.row_index(id)]) : 0.
+    manager.is_item_slot(id) ? static_cast<double>(manager.items_.score[manager.row_index(id)]) : 0.
   );
 }
 
@@ -2677,7 +2692,8 @@ auto StgStageScript::Func_ObjPlayer_AddIntersectionCircleA1(ObjPlayer_AddInterse
   std::shared_ptr<StgPlayerObject> obj = as_stg_shared<StgPlayerObject>(object_table().acquire(id));
   if (obj == nullptr) return;
 
-  engine::stg::PlayerCore::circles({double(px), double(py)}, r_hit, r_graze, [&](auto shape, bool graze) {
+  engine::stg::PlayerCore::circles(
+    {static_cast<double>(px), static_cast<double>(py)}, r_hit, r_graze, [&](auto shape, bool graze) {
     DxCircle                                      circle(shape.x, shape.y, shape.r);
     std::weak_ptr<StgPlayerObject>                weak   = obj;
     std::shared_ptr<StgIntersectionTarget_Player> target = stg_make<StgIntersectionTarget_Player>(graze);
@@ -2685,7 +2701,8 @@ auto StgStageScript::Func_ObjPlayer_AddIntersectionCircleA1(ObjPlayer_AddInterse
     target->set_object(weak);
     target->set_circle(circle);
     obj->add_intersection_relative_target(target);
-  });
+  }
+  );
 }
 
 auto StgStageScript::Func_ObjPlayer_AddIntersectionCircleA2(ObjPlayer_AddIntersectionCircleA2Args params) -> void {
@@ -2694,7 +2711,8 @@ auto StgStageScript::Func_ObjPlayer_AddIntersectionCircleA2(ObjPlayer_AddInterse
   std::shared_ptr<StgPlayerObject> obj = as_stg_shared<StgPlayerObject>(object_table().acquire(id));
   if (obj == nullptr) return;
 
-  engine::stg::PlayerCore::circles({double(px), double(py)}, std::nullopt, r_graze, [&](auto shape, bool graze) {
+  engine::stg::PlayerCore::circles(
+    {static_cast<double>(px), static_cast<double>(py)}, std::nullopt, r_graze, [&](auto shape, bool graze) {
     DxCircle                                      circle(shape.x, shape.y, shape.r);
     std::weak_ptr<StgPlayerObject>                weak   = obj;
     std::shared_ptr<StgIntersectionTarget_Player> target = stg_make<StgIntersectionTarget_Player>(graze);
@@ -2702,7 +2720,8 @@ auto StgStageScript::Func_ObjPlayer_AddIntersectionCircleA2(ObjPlayer_AddInterse
     target->set_object(weak);
     target->set_circle(circle);
     obj->add_intersection_relative_target(target);
-  });
+  }
+  );
 }
 
 auto StgStageScript::Func_ObjPlayer_ClearIntersection(int id) -> void {
@@ -2732,20 +2751,20 @@ auto StgStageScript::Func_ObjCol_GetListOfIntersectedEnemyID(int id) -> ScriptVa
 
 auto StgStageScript::Func_ObjCol_GetIntersectedCount(int id) -> double {
   auto* state = collision_state(id);
-  return state ? double(state->get_intersected_id_list().size()) : 0.;
+  return state ? static_cast<double>(state->get_intersected_id_list().size()) : 0.;
 }
 
-void StgStageScript::SetShotDeleteEventEnable(int type, bool enable) {
+auto StgStageScript::SetShotDeleteEventEnable(int type, bool enable) -> void {
   if (stage_controller_)
     if (auto* manager = stage_controller_->get_shot_manager()) manager->set_delete_event_enable_by_type(type, enable);
 }
 
 auto StgStageShotScript::Func_SetShotDeleteEventEnable(SetShotDeleteEventEnableArgs params) -> void {
-  auto& [type, b_enable] = params;
+  auto& [type, enabled] = params;
   if (!stage_controller_) return;
   StgShotManager* shot_manager = stage_controller_->get_shot_manager();
   if (shot_manager == nullptr) return;
-  shot_manager->set_delete_event_enable_by_type(type, b_enable);
+  shot_manager->set_delete_event_enable_by_type(type, enabled);
 }
 
 auto StgStagePlayerScript::Func_CreatePlayerShotA1(CreatePlayerShotA1Args params) -> ScriptValue {
@@ -2865,13 +2884,13 @@ auto StgStagePlayerScript::Func_ObjSpell_SetPenetration(ObjSpell_SetPenetrationA
 }
 
 auto StgStagePlayerScript::Func_ObjSpell_SetEraseShot(ObjSpell_SetEraseShotArgs params) -> void {
-  auto& [id, b_erase_shot] = params;
+  auto& [id, erase_shot] = params;
   if (!stage_controller_) return;
   std::shared_ptr<StgPlayerSpellObject> obj_spell =
     as_stg_shared<StgPlayerSpellObject>(stage_controller_->get_main_render_object(id));
   if (obj_spell == nullptr) return;
 
-  obj_spell->set_erase_shot(b_erase_shot);
+  obj_spell->set_erase_shot(erase_shot);
 }
 
 auto StgStagePlayerScript::Func_ObjSpell_SetIntersectionCircle(ObjSpell_SetIntersectionCircleArgs params) -> void {
@@ -2885,7 +2904,7 @@ auto StgStagePlayerScript::Func_ObjSpell_SetIntersectionCircle(ObjSpell_SetInter
   auto* const                         manager = stage_controller_->get_intersection_manager();
   if (!manager) return;
   manager->add_target(
-    collision::Circle{double(px), double(py), double(radius)},
+    collision::Circle{static_cast<double>(px), static_cast<double>(py), static_cast<double>(radius)},
     weak,
     StgIntersectionTarget::TYPE_PLAYER_SPELL,
     obj_spell->is_erase_shot() ? collision::erase_shot : 0
@@ -2903,7 +2922,11 @@ auto StgStagePlayerScript::Func_ObjSpell_SetIntersectionLine(ObjSpell_SetInterse
   auto* const                         manager = stage_controller_->get_intersection_manager();
   if (!manager) return;
   manager->add_target(
-    collision::Segment({double(px1), double(py1)}, {double(px2), double(py2)}, double(width)),
+    collision::Segment(
+      {static_cast<double>(px1), static_cast<double>(py1)},
+      {static_cast<double>(px2), static_cast<double>(py2)},
+      static_cast<double>(width)
+    ),
     weak,
     StgIntersectionTarget::TYPE_PLAYER_SPELL,
     obj_spell->is_erase_shot() ? collision::erase_shot : 0
@@ -3367,7 +3390,9 @@ auto StgStageScript::GetAllItemID() -> ScriptValue {
 auto StgStageScript::SetEnemyAutoDeleteClip(int l, int t, int r, int b) -> void {
   if (stage_controller_)
     if (auto* m = stage_controller_->get_enemy_manager())
-      m->delete_clip = {-double(l), -double(t), double(r), double(b)};
+      m->delete_clip = {
+        -static_cast<double>(l), -static_cast<double>(t), static_cast<double>(r), static_cast<double>(b)
+      };
 }
 
 auto StgStageScript::SetItemAutoDeleteClip(double l, double t, double r, double b) -> void {
@@ -4008,7 +4033,7 @@ auto StgStageScript::ObjMove_SetDestAtFrame(int id, double x, double y, int fram
   if (!obj_manager_) return;
   if (auto* obj = stage_objects().movement_at(id)) {
     stg::MovePattern pattern(obj, stg::MovePattern::TYPE_LINE);
-    pattern.set_at_frame({x, y}, std::max(1, frames), mode == 0 ? -1 : mode);
+    pattern.set_at_frame({x, y}, std::ranges::max(1, frames), mode == 0 ? -1 : mode);
     obj->set_pattern(pattern);
   }
 }

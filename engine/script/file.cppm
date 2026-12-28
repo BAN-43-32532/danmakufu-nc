@@ -27,7 +27,7 @@ class ScriptTextFile {
   [[nodiscard]] auto open_write(WriteTarget target) -> bool;
   [[nodiscard]] auto store() -> bool;
 
-  void close() { output_.clear(); }
+  auto close() -> void { output_.clear(); }
 
   [[nodiscard]] auto size() const noexcept -> std::uint64_t { return size_; }
 
@@ -42,14 +42,14 @@ class ScriptTextFile {
     return lines_[static_cast<std::size_t>(one_based - 1)];
   }
 
-  void set_line(int one_based, std::wstring line) {
+  auto set_line(int one_based, std::wstring line) -> void {
     if (one_based > 0 && std::cmp_less_equal(one_based, lines_.size()))
       lines_[static_cast<std::size_t>(one_based - 1)] = std::move(line);
   }
 
-  void add_line(std::wstring line) { lines_.push_back(std::move(line)); }
+  auto add_line(std::wstring line) -> void { lines_.push_back(std::move(line)); }
 
-  void clear_lines() {
+  auto clear_lines() -> void {
     lines_.clear();
     encoding_ = text::Encoding::utf8;
     crlf_     = true;
@@ -101,13 +101,13 @@ class ScriptBinaryFile {
   auto write_f32(float v) -> bool { return write_u32(std::bit_cast<std::uint32_t>(v)); }
   auto write_f64(double v) -> bool { return write_u64(std::bit_cast<std::uint64_t>(v)); }
 
-  void open_bytes(std::vector<std::byte> bytes) {
+  auto open_bytes(std::vector<std::byte> bytes) -> void {
     close();
     bytes_ = std::move(bytes);
     cursor_ = 0;
   }
 
-  void close() {
+  auto close() -> void {
     output_.clear();
     last_read_ = 0;
     bytes_.clear();
@@ -118,16 +118,16 @@ class ScriptBinaryFile {
 
   [[nodiscard]] auto position() const noexcept -> std::size_t { return cursor_; }
 
-  void seek(std::size_t pos) noexcept { cursor_ = std::min(size(), pos); }
+  auto seek(std::size_t pos) noexcept -> void { cursor_ = std::ranges::min(size(), pos); }
 
   [[nodiscard]] auto readable(std::size_t n) const noexcept -> bool { return n <= size() - cursor_; }
 
-  void set_byte_order(ByteOrder order) noexcept { order_ = order; }
+  auto set_byte_order(ByteOrder order) noexcept -> void { order_ = order; }
 
   [[nodiscard]] auto byte_order() const noexcept -> ByteOrder { return order_; }
 
   auto read_bytes(std::size_t n) noexcept -> std::span<std::byte const> {
-    n = std::min(n, size() - cursor_);
+    n          = std::ranges::min(n, size() - cursor_);
     last_read_ = n;
     return std::span(bytes_).subspan(std::exchange(cursor_, cursor_ + n), n);
   }

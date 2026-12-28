@@ -9,7 +9,7 @@ using script::common_key;
 
 namespace {
 template<class T>
-std::shared_ptr<T> stg_make(auto&&... args) {
+auto stg_make(auto&&... args) -> std::shared_ptr<T> {
   if constexpr (std::same_as<T, VirtualKey>) return std::make_unique<T>(input::Binding{args...});
   else {
     auto obj = std::make_unique<T>(std::forward<decltype(args)>(args)...);
@@ -18,7 +18,7 @@ std::shared_ptr<T> stg_make(auto&&... args) {
   }
 }
 
-bool stg_directory(File& file) { return file.ensure_directory(); }
+auto stg_directory(File& file) -> bool { return file.ensure_directory(); }
 
 auto stg_username(ReplayInformation& replay) { return replay.user_name; }
 
@@ -35,8 +35,8 @@ auto bounded_increment(CounterUpdate update) noexcept -> std::int64_t {
   auto [current, amount] = update;
   using Range            = std::numeric_limits<std::int64_t>;
   auto delta             = number<std::int64_t>(amount);
-  if (current > 0) return std::min(delta, Range::max() - current);
-  if (current < 0) return std::max(delta, Range::min() - current);
+  if (current > 0) return std::ranges::min(delta, Range::max() - current);
+  if (current < 0) return std::ranges::max(delta, Range::min() - current);
   return delta;
 }
 
@@ -297,10 +297,10 @@ auto StgControlScript::SaveSnapShotA3(std::string const& path, int left, int top
   int max_priority = 100;
   if (auto* stage = system_controller_->get_stage_controller()) {
     if (auto manager = stage->get_main_object_manager())
-      max_priority = std::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
+      max_priority = std::ranges::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
   } else if (auto* package = system_controller_->get_package_controller()) {
     if (auto manager = package->get_main_object_manager())
-      max_priority = std::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
+      max_priority = std::ranges::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
   }
   graphics->with_render_target(texture, [&] {
     graphics->begin_scene(true);
@@ -607,7 +607,7 @@ auto StgControlScript::Func_GetReservedRenderTargetName(int index) -> std::strin
 }
 
 auto StgControlScript::Func_RenderToTextureA1(RenderToTextureA1Args const& params) -> void {
-  auto& [name, pri_min, pri_max, b_clear] = params;
+  auto& [name, pri_min, pri_max, clear_target] = params;
   if (!system_controller_) return;
   if (!ports_.services.graphics || !ports_.graphics) return;
   if (!stg_textures()) return;
@@ -628,7 +628,7 @@ auto StgControlScript::Func_RenderToTextureA1(RenderToTextureA1Args const& param
 
   graphics->with_render_target(texture, [&] {
     graphics->set_allow_render_target_change(false);
-    graphics->begin_scene(b_clear);
+    graphics->begin_scene(clear_target);
 
     system_controller->render_script_object(pri_min, pri_max);
 
@@ -637,7 +637,7 @@ auto StgControlScript::Func_RenderToTextureA1(RenderToTextureA1Args const& param
 }
 
 auto StgControlScript::Func_RenderToTextureB1(RenderToTextureB1Args const& params) -> void {
-  auto& [name, id, b_clear] = params;
+  auto& [name, id, clear_target] = params;
   if (!ports_.services.graphics || !ports_.graphics) return;
   if (!stg_textures()) return;
   if (!ports_.graphics->rendering()) return;
@@ -660,7 +660,7 @@ auto StgControlScript::Func_RenderToTextureB1(RenderToTextureB1Args const& param
 
   graphics->with_render_target(texture, [&] {
     graphics->set_allow_render_target_change(false);
-    graphics->begin_scene(b_clear);
+    graphics->begin_scene(clear_target);
 
     if (obj) obj->render_frame();
     else object_table().draw_sprite(static_cast<unsigned>(id));
@@ -686,10 +686,10 @@ auto StgControlScript::Func_SaveSnapShotA1(std::string const& path) -> ScriptVal
   int max_priority = 100;
   if (auto* stage = system_controller->get_stage_controller()) {
     if (auto manager = stage->get_main_object_manager())
-      max_priority = std::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
+      max_priority = std::ranges::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
   } else if (auto* package = system_controller->get_package_controller()) {
     if (auto manager = package->get_main_object_manager())
-      max_priority = std::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
+      max_priority = std::ranges::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
   }
   graphics->set_render_target(texture);
   graphics->begin_scene(true);
@@ -724,10 +724,10 @@ auto StgControlScript::Func_SaveSnapShotA2(SaveSnapShotA2Args const& params) -> 
   int max_priority = 100;
   if (auto* stage = system_controller->get_stage_controller()) {
     if (auto manager = stage->get_main_object_manager())
-      max_priority = std::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
+      max_priority = std::ranges::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
   } else if (auto* package = system_controller->get_package_controller()) {
     if (auto manager = package->get_main_object_manager())
-      max_priority = std::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
+      max_priority = std::ranges::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
   }
   graphics->set_render_target(texture);
   graphics->begin_scene(true);

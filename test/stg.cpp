@@ -1200,8 +1200,8 @@ void session_flow() {
   using E = ExtensionStep;
   PseudoSlowInformation slow;
   for (int rate: {-1, 0, 1, 17, 30, 45, 59, 60, 100}) {
-    slow.add(rate, slow_owner::player, 2);
-    check(slow.fps() == std::clamp(rate, 1, 60));
+    slow.add(rate, SlowOwner::player, 2);
+    check(slow.fps() == std::ranges::clamp(rate, 1, 60));
     int budget{};
     for (int i = 0; i < 60; ++i) {
       budget += slow.fps();
@@ -1210,9 +1210,9 @@ void session_flow() {
       budget %= 60;
     }
   }
-  slow.add(25, slow_owner::enemy, 2);
+  slow.add(25, SlowOwner::enemy, 2);
   check(slow.fps() == 25);
-  slow.remove(slow_owner::enemy, 2);
+  slow.remove(SlowOwner::enemy, 2);
   check(slow.fps() == 60);
   StageState state;
   check(state.rect.half_width() == 192 && state.rect.half_height() == 224 && state.camera == 69);

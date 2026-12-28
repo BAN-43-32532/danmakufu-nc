@@ -41,7 +41,7 @@ struct ArrayStorage {
   auto operator=(ArrayStorage&&) -> ArrayStorage&      = delete;
   auto operator=(ArrayStorage const&) -> ArrayStorage& = delete;
 
-  void clear() noexcept {
+  auto clear() noexcept -> void {
     if (mode == StorageMode::real) std::destroy_at(&numbers);
     else if (mode == StorageMode::small_real) std::destroy_at(&small_numbers);
     else if (mode == StorageMode::character) std::destroy_at(&points);
@@ -65,7 +65,7 @@ struct ArrayStorage {
     return values[i];
   }
 
-  void prepare(Kind incoming) {
+  auto prepare(Kind incoming) -> void {
     if (mode == StorageMode::array
         || (incoming == Kind::real && (mode == StorageMode::real || mode == StorageMode::small_real))
         || (incoming == Kind::character && mode == StorageMode::character)) return;
@@ -86,7 +86,7 @@ struct ArrayStorage {
     }
   }
 
-  void push(Value const& x) {
+  auto push(Value const& x) -> void {
     prepare(x.kind());
     if (mode == StorageMode::small_real) {
       if (small_numbers.size < small_numbers.values.size()) {
@@ -100,7 +100,7 @@ struct ArrayStorage {
     else values.push_back(x);
   }
 
-  void assign_numbers(std::span<double const> data) {
+  auto assign_numbers(std::span<double const> data) -> void {
     prepare(Kind::real);
     if (mode == StorageMode::small_real) {
       small_numbers.size = 0;
@@ -108,7 +108,7 @@ struct ArrayStorage {
     } else numbers.assign_range(data);
   }
 
-  void append_numbers(std::span<double const> data) {
+  auto append_numbers(std::span<double const> data) -> void {
     if (mode == StorageMode::real) {
       numbers.append_range(data);
       return;
@@ -128,7 +128,7 @@ struct ArrayStorage {
     mode = StorageMode::real;
   }
 
-  void set_number(std::size_t index, double value) {
+  auto set_number(std::size_t index, double value) -> void {
     if (mode == StorageMode::small_real) small_numbers.values[index] = value;
     else numbers[index] = value;
   }
@@ -248,7 +248,7 @@ auto Value::string_utf8(void* descriptor, std::string_view text) -> Value {
 
 auto Value::utf8() const -> std::string {
   std::string result;
-  (void) utf8({}, result);
+  [[maybe_unused]] auto const view{utf8({}, result)};
   return result;
 }
 
@@ -300,7 +300,7 @@ auto Value::published() const noexcept -> bool { return bits_ >= heap_array_tag 
 
 auto Value::writable() const noexcept -> bool { return bits_ >= heap_array_tag && storage()->unique(); }
 
-void Value::publish() const noexcept {
+auto Value::publish() const noexcept -> void {
   if (bits_ < heap_array_tag) return;
   auto* p = storage();
   if (p->shared) return;
@@ -309,7 +309,7 @@ void Value::publish() const noexcept {
   p->shared = true;
 }
 
-void Value::retain() const noexcept {
+auto Value::retain() const noexcept -> void {
   if (boxed_integer()) {
     wide()->references.fetch_add(1, std::memory_order_relaxed);
     return;
@@ -319,7 +319,7 @@ void Value::retain() const noexcept {
   else ++p->references;
 }
 
-void Value::release() const noexcept {
+auto Value::release() const noexcept -> void {
   if (boxed_integer()) {
     auto* box = wide();
     if (box->references.fetch_sub(1, std::memory_order_acq_rel) == 1) delete box;
@@ -365,11 +365,11 @@ auto Value::name_hint() const noexcept -> std::uint32_t {
                                        : std::numeric_limits<std::uint32_t>::max();
 }
 
-void Value::remember_name(std::uint32_t id) const noexcept {
+auto Value::remember_name(std::uint32_t id) const noexcept -> void {
   if (bits_ >= heap_array_tag) storage()->hint.store(id, std::memory_order_relaxed);
 }
 
-void Value::detach() {
+auto Value::detach() -> void {
   if (!is_array()) return;
   if (inline_empty()) {
     *this = Value(std::make_unique<ArrayStorage>(descriptor()));
@@ -379,7 +379,7 @@ void Value::detach() {
   *this = Value(std::make_unique<ArrayStorage>(*storage()));
 }
 
-void Value::append(void* descriptor, Value const& x) {
+auto Value::append(void* descriptor, Value const& x) -> void {
   // Detach from the previous value before inserting it. Retaining the same
   // storage inside itself would create a cycle during publication.
   if (this == &x) return append(descriptor, Value(x));
@@ -390,7 +390,7 @@ void Value::append(void* descriptor, Value const& x) {
   storage()->push(x);
 }
 
-void Value::concat(Value const& other) {
+auto Value::concat(Value const& other) -> void {
   // Capture the source length once. at() returns an owning value even
   // for self-concatenation, so growth cannot invalidate a borrowed element.
   if (!other.size()) return;
@@ -418,7 +418,7 @@ void Value::concat(Value const& other) {
   for (std::size_t i = 0; i < n; ++i) dst->push(other.at(i));
 }
 
-void Value::replace(std::size_t index, Value const& x) {
+auto Value::replace(std::size_t index, Value const& x) -> void {
   if (index >= size()) return;
   if (this == &x) return replace(index, Value(x));
   detach();

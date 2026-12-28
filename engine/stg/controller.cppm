@@ -144,7 +144,7 @@ struct PackageState {
 
 auto package_work(std::function_ref<void()> work, std::function_ref<bool()> closed) -> void;
 
-enum class slow_owner : std::uint8_t { player, enemy };
+enum class SlowOwner : std::uint8_t { player, enemy };
 
 class PseudoSlowInformation {
   static constexpr int              standard = 60;
@@ -154,8 +154,8 @@ class PseudoSlowInformation {
 
  public:
   static constexpr int all = 2;
-  auto                 add(int fps, slow_owner owner, int target) -> void;
-  auto                 remove(slow_owner owner, int target) -> void;
+  auto                 add(int fps, SlowOwner owner, int target) -> void;
+  auto                 remove(SlowOwner owner, int target) -> void;
   auto                 next() noexcept -> void;
 
   [[nodiscard]] auto valid(int target) const noexcept -> bool { return target != all || valid_; }
@@ -275,7 +275,7 @@ class Component {
     }
   }
 
-  void unbind_store() {
+  auto unbind_store() -> void {
     if (!table_) return;
     auto& store      = *std::exchange(table_, nullptr);
     store.bound[id_] = nullptr;
@@ -285,7 +285,7 @@ class Component {
     }
   }
 
-  void bind_store(Store& store, unsigned id) {
+  auto bind_store(Store& store, unsigned id) -> void {
     if ((table_ == &store && id_ == id) || id == std::numeric_limits<unsigned>::max()) return;
     unbind_store();
     if (id >= store.bound.size()) store.bound.resize(static_cast<std::size_t>(id) + 1);
@@ -316,7 +316,7 @@ class Component {
 inline constexpr std::array replay_keys{0, 1, 2, 3, 6, 7, 8, 9, 10, 4, 5};
 
 template<class Keys>
-void configure_keys(Keys& keys, bool replay, auto const& extra) {
+auto configure_keys(Keys& keys, bool replay, auto const& extra) -> void {
   keys.set_manage_state(replay ? Keys::STATE_REPLAY : Keys::STATE_RECORD);
   for (int key: replay_keys) keys.add_target(key);
   for (int key: extra) keys.add_target(key);
@@ -324,14 +324,15 @@ void configure_keys(Keys& keys, bool replay, auto const& extra) {
 
 [[nodiscard]] auto requested_areas(script::ScriptValue const& result) -> std::set<std::string>;
 
-void synchronize_areas(auto& common, auto& record, bool replay, auto const& areas) {
+auto synchronize_areas(auto& common, auto& record, bool replay, auto const& areas) -> void {
   for (auto const& area: areas) {
     if (replay) common.set_data(area, record.get_common_data(area));
     else record.set_common_data(area, common.get_data(area));
   }
 }
 
-[[nodiscard]] bool prepare_replay(auto& stage, auto& record, auto& keys, int seed, auto metadata, auto restore) {
+[[nodiscard]] auto prepare_replay(auto& stage, auto& record, auto& keys, int seed, auto metadata, auto restore)
+  -> bool {
   auto random = stage.get_mersenne_twister();
   if (random == nullptr) return false;
   if (!stage.is_replay()) {
@@ -354,7 +355,7 @@ struct ScriptLaunch {
   int                 role{};
 };
 
-[[nodiscard]] bool launch(auto manager, ScriptLaunch launch_spec, auto prepare) {
+[[nodiscard]] auto launch(auto manager, ScriptLaunch launch_spec, auto prepare) -> bool {
   if (manager == nullptr) return false;
   auto id = manager->load_script_file(io::native_path(launch_spec.path), launch_spec.role);
   if (manager->is_error() || !prepare(id)) return false;
@@ -362,11 +363,11 @@ struct ScriptLaunch {
   return !manager->is_error();
 }
 
-[[nodiscard]] bool launch(auto manager, ScriptLaunch launch_spec) {
+[[nodiscard]] auto launch(auto manager, ScriptLaunch launch_spec) -> bool {
   return launch(manager, launch_spec, [](auto) { return true; });
 }
 
-void finish_package_stage(auto& package, auto create) {
+auto finish_package_stage(auto& package, auto create) -> void {
   package.finish([&](auto start) {
     auto fresh = create();
     if (fresh != nullptr && start != nullptr) {
@@ -378,7 +379,7 @@ void finish_package_stage(auto& package, auto create) {
   });
 }
 
-[[nodiscard]] bool retry_package(auto& package, auto start) {
+[[nodiscard]] auto retry_package(auto& package, auto start) -> bool {
   auto source = package.retry_source();
   if (start == nullptr || source == nullptr) return false;
   auto old   = source->get_stage_information();
@@ -392,7 +393,8 @@ void finish_package_stage(auto& package, auto create) {
 }
 
 // Pin each recipient across script calls, and resolve the next phase from the live scene.
-void control_scene(auto& system, auto& package, auto& stage, auto& end, auto& save, auto go_end, auto player_ended) {
+auto control_scene(auto& system, auto& package, auto& stage, auto& end, auto& save, auto go_end, auto player_ended)
+  -> void {
   using Op = SystemStep;
   std::remove_cvref_t<decltype(stage->get_stage_information())> info{};
   system.control(system.is_package_mode(), [&](Op op) {
@@ -442,7 +444,7 @@ void control_scene(auto& system, auto& package, auto& stage, auto& end, auto& sa
   });
 }
 
-void finalize_scripts(auto& running, auto report) {
+auto finalize_scripts(auto& running, auto report) -> void {
   auto snapshot = running | std::ranges::to<std::vector>();
   for (auto& entry: snapshot) {
     if (entry == nullptr || std::ranges::find(running, entry) == running.end()) continue;
@@ -462,14 +464,14 @@ void finalize_scripts(auto& running, auto report) {
   return {};
 }
 
-void finish_extension(auto& current) {
+auto finish_extension(auto& current) -> void {
   if (auto previous = current; previous != nullptr) {
     previous->call_script_finalize_all();
     if (previous == current) current = nullptr;
   }
 }
 
-void sweep_shots(auto& entries, auto& world) {
+auto sweep_shots(auto& entries, auto& world) -> void {
   compact_shots(entries, [&](auto e) {
     if (!world.matches_generation(e.id, e.ticket)) return false;
     auto row = world.row_index(e.id);
@@ -480,7 +482,7 @@ void sweep_shots(auto& entries, auto& world) {
   world.sweep_deleted_shots(world.shot_extras().retired);
 }
 
-void update_items(auto& collection, auto& entries, auto& player, auto& objects, auto normal, auto collect) {
+auto update_items(auto& collection, auto& entries, auto& player, auto& objects, auto normal, auto collect) -> void {
   collection.work(
     entries,
     {
@@ -499,22 +501,22 @@ void update_items(auto& collection, auto& entries, auto& player, auto& objects, 
   );
 }
 
-[[nodiscard]] bool active_boss(auto& current) { return current != nullptr && !current->is_deleted(); }
+[[nodiscard]] auto active_boss(auto& current) -> bool { return current != nullptr && !current->is_deleted(); }
 
-[[nodiscard]] bool assign_boss(auto& current, auto& replacement) {
+[[nodiscard]] auto assign_boss(auto& current, auto& replacement) -> bool {
   if (active_boss(current)) return false;
   current = replacement;
   return true;
 }
 
-[[nodiscard]] bool permit_spell(auto boss, bool forbidden) {
+[[nodiscard]] auto permit_spell(auto boss, bool forbidden) -> bool {
   if (boss == nullptr) return !forbidden;
   auto data = boss->get_active_data();
   return !forbidden && (data == nullptr || !data->is_final_spell());
 }
 
-[[nodiscard]] bool
-live_endpoint(collision::OwnerRef owner, auto* world, auto slots, auto attached, auto resolve, auto retired) {
+[[nodiscard]] auto
+live_endpoint(collision::OwnerRef owner, auto* world, auto slots, auto attached, auto resolve, auto retired) -> bool {
   using enum collision::OwnerKind;
   if (owner.kind == detached) return true;
   if (owner.kind == world_shot)
@@ -539,7 +541,7 @@ struct ObjectKinds {
 // Only consecutive work from the same motion pool can be submitted together.
 // At each flush, callbacks may release or recycle the next object's slot.
 template<bool Observe>
-void advance_objects(
+auto advance_objects(
   auto&       world,
   auto&       objects,
   auto&       batch,
@@ -549,7 +551,7 @@ void advance_objects(
   auto        fallback,
   auto        mark,
   auto        position
-) {
+) -> void {
   auto& shots  = batch.plans.motion;
   auto& items  = batch.items.motion;
   batch.active = true;

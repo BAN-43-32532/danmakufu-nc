@@ -15,7 +15,7 @@ using script::to_mbcs;
 using script::to_wide;
 using utility::PathProperty;
 
-void ScriptEngineCache::clear_contents() { clear(); }
+auto ScriptEngineCache::clear_contents() -> void { clear(); }
 
 namespace {
 constexpr auto sx = std::to_underlying(script::Dialect::ph3sx);
@@ -55,7 +55,7 @@ auto ScriptClientBase::bindings() -> std::span<function const> { return common_f
 
 ScriptClientBase::ScriptClientBase(ClientServices const& services, script::DialectProfile profile):
   services_(services), profile_(services.dialect.value_or(profile)), registry_(profile_.fingerprint()) {
-  b_error_          = false;
+  has_error_        = false;
   engine_           = std::make_unique<ScriptEngineData>();
   machine_          = nullptr;
   client_thread_id_ = 0;
@@ -77,33 +77,33 @@ ScriptClientBase::~ScriptClientBase() {
   engine_.reset();
 }
 
-void ScriptClientBase::add_function(std::string_view name, callback f, unsigned arguments) {
+auto ScriptClientBase::add_function(std::string_view name, callback f, unsigned arguments) -> void {
   func_.emplace_back(name, f, arguments);
   auto key  = signature({&func_.back(), 1});
   registry_ = ::engine::script::fingerprint(std::as_bytes(std::span(&key, 1)), registry_);
 }
 
-void ScriptClientBase::report_error(int line, std::wstring const& message) {
-  if (b_error_) return;
-  b_error_               = true;
+auto ScriptClientBase::report_error(int line, std::wstring const& message) -> void {
+  if (has_error_) return;
+  has_error_             = true;
   std::wstring error_pos = error_line_source(line);
 
   client_error_ = engine::runtime::source_error(*engine_->lines.get(), line, message, error_pos);
 }
 
-void ScriptClientBase::report_compile_error() {
+auto ScriptClientBase::report_compile_error() -> void {
   if (!engine_ || !engine_->compiled_engine()) return;
   int line = engine_->compiled_engine()->get_error_line();
   report_error(line, engine_->compiled_engine()->get_error_message());
 }
 
-void ScriptClientBase::report_machine_error() {
+auto ScriptClientBase::report_machine_error() -> void {
   if (!machine_) return;
   int line = machine_->get_error_line();
   report_error(line, machine_->get_error_message());
 }
 
-std::wstring ScriptClientBase::error_line_source(int line) {
+auto ScriptClientBase::error_line_source(int line) -> std::wstring {
   if (line <= 0) return {};
   if (engine_->manifest) {
     engine_->manifest       = false;
@@ -118,7 +118,7 @@ std::wstring ScriptClientBase::error_line_source(int line) {
   return engine::script::error_source(engine_->get_source(), line);
 }
 
-std::vector<char> ScriptClientBase::expand_source(std::vector<char>& source) {
+auto ScriptClientBase::expand_source(std::vector<char>& source) -> std::vector<char> {
   Timing                      timer(services_);
   auto*                       files = services_.files;
   engine::runtime::ScriptHost bridge(files);
@@ -142,7 +142,7 @@ std::vector<char> ScriptClientBase::expand_source(std::vector<char>& source) {
   return std::move(*result);
 }
 
-bool ScriptClientBase::create_engine() {
+auto ScriptClientBase::create_engine() -> bool {
   Timing timer(services_, true);
   execution_.reset();
   machine_ = nullptr;
@@ -158,9 +158,9 @@ bool ScriptClientBase::create_engine() {
   );
 }
 
-bool ScriptClientBase::set_source_from_file(std::wstring path) {
+auto ScriptClientBase::set_source_from_file(std::wstring path) -> bool {
   Timing timer(services_);
-  b_error_ = false;
+  has_error_ = false;
   client_error_.clear();
   execution_.reset();
   machine_ = nullptr;
@@ -189,13 +189,13 @@ bool ScriptClientBase::set_source_from_file(std::wstring path) {
   return true;
 }
 
-bool ScriptClientBase::set_source(std::string source) {
+auto ScriptClientBase::set_source(std::string source) -> bool {
   auto vect = std::ranges::to<std::vector<char>>(source);
   return set_source(vect);
 }
 
-bool ScriptClientBase::set_source(std::vector<char>& source) {
-  b_error_ = false;
+auto ScriptClientBase::set_source(std::vector<char>& source) -> bool {
+  has_error_ = false;
   client_error_.clear();
   execution_.reset();
   machine_ = nullptr;
@@ -218,8 +218,8 @@ bool ScriptClientBase::set_source(std::vector<char>& source) {
   );
 }
 
-bool ScriptClientBase::compile_source_unit() {
-  if (b_error_) return false;
+auto ScriptClientBase::compile_source_unit() -> bool {
+  if (has_error_) return false;
   if (
     cache_ != nullptr
     && engine_->compiled_engine() != nullptr
@@ -230,11 +230,11 @@ bool ScriptClientBase::compile_source_unit() {
   if (engine_->compiled_engine() == nullptr) {
     auto ok = compilation_.compile(*engine_.get(), cache_ != nullptr ? registry_ : 0, [&](bool force) {
       auto source = expand_source(engine_->get_source());
-      if (b_error_) return false;
+      if (has_error_) return false;
       if (force || !compilation_.hit) engine_->set_source(std::move(source));
       return true;
     }, [&] { return create_engine(); });
-    if (!ok) return b_error_ ? false : fail(L"Cannot compile " + engine_->get_path());
+    if (!ok) return has_error_ ? false : fail(L"Cannot compile " + engine_->get_path());
     if (engine_->compiled_engine()->get_error()) {
       report_compile_error();
       return false;
@@ -247,7 +247,7 @@ bool ScriptClientBase::compile_source_unit() {
 }
 
 auto ScriptClientBase::reset() -> bool {
-  b_error_ = false;
+  has_error_ = false;
   client_error_.clear();
   paused_ = false;
   value_res_ = {};
@@ -259,15 +259,15 @@ auto ScriptClientBase::reset() -> bool {
   return ok;
 }
 
-bool ScriptClientBase::run_script() {
-  if (b_error_ || !machine_) return false;
+auto ScriptClientBase::run_script() -> bool {
+  if (has_error_ || !machine_) return false;
   if (execution_.run()) return true;
   report_machine_error();
   return false;
 }
 
-bool ScriptClientBase::run_script(std::string target) {
-  if (b_error_ || !machine_) return false;
+auto ScriptClientBase::run_script(std::string target) -> bool {
+  if (has_error_ || !machine_) return false;
   if (!machine_->has_event(target)) {
     std::wstring error;
     error += L"@ not found[" + to_wide(target) + L"]";
@@ -281,57 +281,57 @@ bool ScriptClientBase::run_script(std::string target) {
   return false;
 }
 
-bool ScriptClientBase::is_event_exists(std::string const& name) {
-  if (b_error_ || !machine_) return false;
+auto ScriptClientBase::is_event_exists(std::string const& name) -> bool {
+  if (has_error_ || !machine_) return false;
   return machine_->has_event(name);
 }
 
-int ScriptClientBase::thread_count_now() {
+auto ScriptClientBase::thread_count_now() -> int {
   if (machine_ == nullptr) return 0;
   int res = machine_->get_thread_count();
   return res;
 }
 
-bool ScriptClientBase::set_argument_value(value v, int index) {
+auto ScriptClientBase::set_argument_value(value v, int index) -> bool {
   if (index < 0 || index == std::numeric_limits<int>::max()) return false;
   std::scoped_lock guard(argument_lock_);
   v.publish();
   arguments_[index] = std::move(v);
-  argument_count_   = std::max(argument_count_, index + 1);
+  argument_count_   = std::ranges::max(argument_count_, index + 1);
   return true;
 }
 
-value ScriptClientBase::create_real_value(double r) { return value(&script::real_descriptor, r); }
+auto ScriptClientBase::create_real_value(double r) -> value { return value(&script::real_descriptor, r); }
 
-value ScriptClientBase::create_boolean_value(bool b) {
+auto ScriptClientBase::create_boolean_value(bool b) -> value {
   script_type_manager* script_types = get_default_script_type_manager();
   value                res(script_types->get_boolean_type(), b);
   return res;
 }
 
-value ScriptClientBase::create_string_value(std::string const& s) {
+auto ScriptClientBase::create_string_value(std::string const& s) -> value {
   script_type_manager* script_types = get_default_script_type_manager();
   std::wstring         wstr         = to_wide(s);
   value                res(script_types->get_string_type(), wstr);
   return res;
 }
 
-value ScriptClientBase::create_string_value(std::wstring const& s) {
+auto ScriptClientBase::create_string_value(std::wstring const& s) -> value {
   script_type_manager* script_types = get_default_script_type_manager();
   value                res(script_types->get_string_type(), s);
   return res;
 }
 
-value ScriptClientBase::create_real_array_value(std::span<double const> list) {
+auto ScriptClientBase::create_real_array_value(std::span<double const> list) -> value {
   script_type_manager* script_types = get_default_script_type_manager();
   // The historical empty result carries the empty-string descriptor.
   auto*                type =
     list.empty() ? script_types->get_string_type() : script_types->get_array_type(script_types->get_real_type());
-  if (machine_ && list.size() == 2) return machine_->coordinates_.pair(type, list[0], list[1]);
+  if (machine_ && list.size() == 2) return machine_->coordinates.pair(type, list[0], list[1]);
   return value::numbers(type, list);
 }
 
-value ScriptClientBase::create_string_array_value(std::vector<std::string>& list) {
+auto ScriptClientBase::create_string_array_value(std::vector<std::string>& list) -> value {
   script_type_manager* script_types = get_default_script_type_manager();
   value                res(script_types->get_string_type(), std::wstring());
   for (auto const& element: list) {
@@ -342,7 +342,7 @@ value ScriptClientBase::create_string_array_value(std::vector<std::string>& list
   return res;
 }
 
-value ScriptClientBase::create_string_array_value(std::vector<std::wstring>& list) {
+auto ScriptClientBase::create_string_array_value(std::vector<std::wstring>& list) -> value {
   script_type_manager* script_types = get_default_script_type_manager();
   value                res(script_types->get_string_type(), std::wstring());
   for (auto const& element: list) {
@@ -354,7 +354,7 @@ value ScriptClientBase::create_string_array_value(std::vector<std::wstring>& lis
   return res;
 }
 
-value ScriptClientBase::create_value_array_value(std::vector<value>& list) {
+auto ScriptClientBase::create_value_array_value(std::vector<value>& list) -> value {
   script_type_manager* script_types = get_default_script_type_manager();
   value                res(script_types->get_string_type(), std::wstring());
   auto*                type = script_types->get_array_type(script_types->get_real_type());
@@ -362,45 +362,45 @@ value ScriptClientBase::create_value_array_value(std::vector<value>& list) {
   return res;
 }
 
-bool ScriptClientBase::is_real_value(value& v) {
-  if (b_error_) return false;
+auto ScriptClientBase::is_real_value(value& v) -> bool {
+  if (has_error_) return false;
   if (!v.has_data()) return false;
 
   script_type_manager* script_types = get_default_script_type_manager();
   return v.get_type() == script_types->get_real_type();
 }
 
-bool ScriptClientBase::is_boolean_value(value& v) {
-  if (b_error_) return false;
+auto ScriptClientBase::is_boolean_value(value& v) -> bool {
+  if (has_error_) return false;
   if (!v.has_data()) return false;
 
   script_type_manager* script_types = get_default_script_type_manager();
   return v.get_type() == script_types->get_boolean_type();
 }
 
-bool ScriptClientBase::is_string_value(value& v) {
-  if (b_error_) return false;
+auto ScriptClientBase::is_string_value(value& v) -> bool {
+  if (has_error_) return false;
   if (!v.has_data()) return false;
 
   script_type_manager* script_types = get_default_script_type_manager();
   return v.get_type() == script_types->get_string_type();
 }
 
-bool ScriptClientBase::is_real_array_value(value& v) {
-  if (b_error_) return false;
+auto ScriptClientBase::is_real_array_value(value& v) -> bool {
+  if (has_error_) return false;
   if (!v.has_data()) return false;
 
   script_type_manager* script_types = get_default_script_type_manager();
   return v.get_type() == script_types->get_array_type(script_types->get_real_type());
 }
 
-bool ScriptClientBase::check_run_in_main_thread() {
+auto ScriptClientBase::check_run_in_main_thread() -> bool {
   if (client_thread_id_ == 0 || client_thread_id_ == client_thread_id()) return true;
   report_script_error(L"This function can call in main thread only.\r\n(メインスレッド以外では実行できません。)");
   return false;
 }
 
-std::wstring ScriptClientBase::extend_path(std::wstring path) {
+auto ScriptClientBase::extend_path(std::wstring path) -> std::wstring {
   if (!machine_ || !engine_ || !engine_->lines) return path;
   int          line        = machine_->get_current_line();
   std::wstring path_script = std::wstring(compiled_engine()->lines->path_at(line));
@@ -608,11 +608,11 @@ auto ScriptClientBase::Func_GetCurrentScriptDirectory(script_machine& vm) -> Scr
     vm.get_engine()->get_string_type(),
     PathProperty::get_file_directory(
       profile_.semantics.current_dir == ::engine::script::CurrentDirMode::root_script ? std::wstring(map->root_path())
-                                                                                      : entry.path_
+                                                                                      : entry.path
     )
   );
   directory.publish();
-  cache = {engine_->lines, entry.line_start_, entry.line_end_, std::move(directory)};
+  cache = {engine_->lines, entry.line_start, entry.line_end, std::move(directory)};
   return {cache.directory};
 }
 
@@ -706,7 +706,7 @@ auto ScriptClientBase::Func_GetCommonDataValueKeyList(std::wstring const& area) 
   return data->get_key_list() | std::views::transform(script::common_name) | std::ranges::to<std::vector>();
 }
 
-InternedKey const& ScriptCommonDataManager::intern_key(value const& key) {
+auto ScriptCommonDataManager::intern_key(value const& key) -> InternedKey const& {
   auto           text = key.points();
   std::u32string converted;
   if (text.empty()) {
@@ -725,17 +725,17 @@ ScriptCommonData::~ScriptCommonData() = default;
 
 ScriptCommonDataManager::~ScriptCommonDataManager() = default;
 
-bool ScriptCommonData::read_record(RecordBuffer& record, bool replay) {
+auto ScriptCommonData::read_record(RecordBuffer& record, bool replay) -> bool {
   auto values = engine::runtime::read_common(record, *ScriptClientBase::get_default_script_type_manager(), replay);
   if (!values) return false;
   std::scoped_lock guard(*gate_);
-  tokens_.clear();
+  tokens.clear();
   fields_.replace(std::move(*values));
   gate_->invalidate();
   return true;
 }
 
-bool ScriptCommonData::write_record(RecordBuffer& record) {
+auto ScriptCommonData::write_record(RecordBuffer& record) -> bool {
   std::scoped_lock guard(*gate_);
   return engine::runtime::write_common(record, fields_.rows());
 }
@@ -744,11 +744,11 @@ bool ScriptCommonData::write_record(RecordBuffer& record) {
 engine::runtime::ScriptCommonDataManager::ScriptCommonDataManager(std::uint64_t main_thread_id):
   main_thread_id_(main_thread_id) {}
 
-void engine::runtime::ScriptCommonDataManager::clear_contents() { clear(); }
+auto engine::runtime::ScriptCommonDataManager::clear_contents() -> void { clear(); }
 
-void engine::runtime::ScriptCommonDataManager::create_area(std::string const& name) { create(name); }
+auto engine::runtime::ScriptCommonDataManager::create_area(std::string const& name) -> void { create(name); }
 
-void engine::runtime::ScriptCommonDataManager::copy_area(std::string const& dest, std::string const& src) {
+auto engine::runtime::ScriptCommonDataManager::copy_area(std::string const& dest, std::string const& src) -> void {
   copy({dest, src});
 }
 
@@ -762,12 +762,12 @@ auto ScriptCommonDataManager::load_handle(std::string const& name, std::string c
     if (!initial) return 0;
     area->set(key, *initial);
   }
-  if (auto it = area->tokens_.find(key); it != area->tokens_.end()) return it->second;
+  if (auto it = area->tokens.find(key); it != area->tokens.end()) return it->second;
   std::size_t index{};
   for (; index < slots_.size(); ++index) {
     auto& slot = slots_[index];
     auto old = slot.area.lock();
-    if (!old || old != get(slot.name) || !old->tokens_.contains(slot.key)) break;
+    if (!old || old != get(slot.name) || !old->tokens.contains(slot.key)) break;
   }
   if (index >= 0xffffffffu) return 0;
   if (index == slots_.size()) slots_.emplace_back();
@@ -776,7 +776,7 @@ auto ScriptCommonDataManager::load_handle(std::string const& name, std::string c
   if (gen > 0x7fffffff) return 0;
   auto token = (gen << 32) | (index + 1);
   slots_[index] = {area, name, key, token};
-  area->tokens_[key] = token;
+  area->tokens[key] = token;
   return static_cast<std::int64_t>(token);
 }
 
@@ -788,8 +788,8 @@ auto ScriptCommonDataManager::access_handle(std::int64_t id, value* read, value 
   if (slot.token != static_cast<std::uint64_t>(id)) return false;
   auto area = slot.area.lock();
   if (!area || area != get(slot.name)) return false;
-  auto it = area->tokens_.find(slot.key);
-  if (it == area->tokens_.end() || it->second != slot.token || !area->contains(slot.key)) return false;
+  auto it = area->tokens.find(slot.key);
+  if (it == area->tokens.end() || it->second != slot.token || !area->contains(slot.key)) return false;
   if (read) *read = area->get(slot.key);
   if (write) area->set(slot.key, *write);
   return true;
@@ -883,7 +883,7 @@ auto ScriptCommonData::typed_value(std::string const& key, unsigned& budget) -> 
   return node;
 }
 
-bool ScriptCommonData::read_typed_value(std::string const& key, std::optional<Node> const& node) {
+auto ScriptCommonData::read_typed_value(std::string const& key, std::optional<Node> const& node) -> bool {
   value item;
   if (node) {
     item = from_node(*ScriptClientBase::get_default_script_type_manager(), *node);
@@ -893,7 +893,7 @@ bool ScriptCommonData::read_typed_value(std::string const& key, std::optional<No
   return true;
 }
 
-bool ScriptClientBase::common_file(std::string_view area, std::string_view path, bool save) {
+auto ScriptClientBase::common_file(std::string_view area, std::string_view path, bool save) -> bool {
   constexpr std::string_view magic{"DNHCDR\0\0", 8};
   if (path.empty() || path.contains('\0')) return false;
   auto name = area_key(area);

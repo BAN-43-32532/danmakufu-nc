@@ -17,8 +17,9 @@ struct Offset {
 
 auto vertex(Offset src, TextureSize size, Offset dest, Color color, bool subpixel = false) -> TransformedVertex {
   return {
-    {float(dest.x) - (subpixel ? 0.f : .5f), float(dest.y) - (subpixel ? 0.f : .5f), 1, 1},
-    color, {float(src.x) / size.width, float(src.y) / size.height}
+    {static_cast<float>(dest.x) - (subpixel ? 0.f : .5f), static_cast<float>(dest.y) - (subpixel ? 0.f : .5f), 1, 1},
+    color,
+    {static_cast<float>(src.x) / size.width, static_cast<float>(src.y) / size.height}
   };
 }
 
@@ -26,9 +27,9 @@ auto corners(RectI src, TextureSize size, RectI dest, Color color) {
   std::array<TransformedVertex, 4> v;
   for (unsigned i = 0; i < 4; ++i)
     v[i] = vertex(
-      {double(i % 2 ? src.right : src.left), double(i < 2 ? src.top : src.bottom)},
+      {static_cast<double>(i % 2 ? src.right : src.left), static_cast<double>(i < 2 ? src.top : src.bottom)},
       size,
-      {double(i % 2 ? dest.right : dest.left), double(i < 2 ? dest.top : dest.bottom)},
+      {static_cast<double>(i % 2 ? dest.right : dest.left), static_cast<double>(i < 2 ? dest.top : dest.bottom)},
       color
     );
   return v;
@@ -38,9 +39,9 @@ auto corners(RectI src, TextureSize size, RectF dest, Color color) {
   std::array<TransformedVertex, 4> v;
   for (unsigned i = 0; i < 4; ++i)
     v[i] = vertex(
-      {double(i % 2 ? src.right : src.left), double(i < 2 ? src.top : src.bottom)},
+      {static_cast<double>(i % 2 ? src.right : src.left), static_cast<double>(i < 2 ? src.top : src.bottom)},
       size,
-      {double(i % 2 ? dest.right : dest.left), double(i < 2 ? dest.top : dest.bottom)},
+      {static_cast<double>(i % 2 ? dest.right : dest.left), static_cast<double>(i < 2 ? dest.top : dest.bottom)},
       color,
       true
     );
@@ -50,7 +51,7 @@ auto corners(RectI src, TextureSize size, RectF dest, Color color) {
 
 auto centered(RectI src) -> RectI {
   int w = src.right - src.left, h = src.bottom - src.top;
-  return {-w / 2, -h / 2, w / 2 + int(w % 2 == 1), h / 2 + int(h % 2 == 1)};
+  return {-w / 2, -h / 2, w / 2 + static_cast<int>(w % 2 == 1), h / 2 + static_cast<int>(h % 2 == 1)};
 }
 
 auto centered_f(RectI src) -> RectF {
@@ -61,33 +62,38 @@ auto centered_f(RectI src) -> RectF {
 
 auto modulate(Color c, double alpha, bool alpha_only) -> Color {
   auto channel = [&](unsigned shift) {
-    return static_cast<Color>(std::clamp(int(double((c >> shift) & 255u) * alpha), 0, 255)) << shift;
+    return static_cast<Color>(
+             std::ranges::clamp(static_cast<int>(static_cast<double>((c >> shift) & 255u) * alpha), 0, 255)
+           )
+        << shift;
   };
   return channel(24) | (alpha_only ? c & 0xffffffu : channel(16) | channel(8) | channel(0));
 }
 
 auto sprite_rotation(math::Vec3 angles, double roll) -> math::Mat4 {
   return math::mul(
-    math::mul(math::rotation_z(float(radians(roll))), math::rotation_x(radians(angles.x))),
+    math::mul(math::rotation_z(static_cast<float>(radians(roll))), math::rotation_x(radians(angles.x))),
     math::rotation_y(radians(angles.y))
   );
 }
 
-void QuadBatchBuilder::append(std::array<TransformedVertex, 4> const& v) {
+auto QuadBatchBuilder::append(std::array<TransformedVertex, 4> const& v) -> void {
   for (auto i: {0u, 2u, 1u, 1u, 2u, 3u}) {
     if (vertices.size() >= limit) return;
     vertices.push_back(v[i]);
   }
 }
 
-void QuadBatchBuilder::quad(RectI src, RectI dest, TextureSize size, Color color, math::Mat4 const& matrix) {
+auto QuadBatchBuilder::quad(RectI src, RectI dest, TextureSize size, Color color, math::Mat4 const& matrix) -> void {
   if (!(size.width > 0 && size.height > 0)) return;
   auto v = corners(src, size, dest, color);
   for (auto& p: v) p.position = math::mul(p.position, matrix);
   append(v);
 }
 
-void QuadBatchBuilder::quad(RectI src, RectF dest, TextureSize size, Color color, math::Mat4 const& matrix, bool subpixel) {
+auto
+QuadBatchBuilder::quad(RectI src, RectF dest, TextureSize size, Color color, math::Mat4 const& matrix, bool subpixel)
+  -> void {
   if (!(size.width > 0 && size.height > 0)) return;
   auto v = corners(src, size, dest, color);
   for (auto& p: v) {
@@ -100,12 +106,12 @@ void QuadBatchBuilder::quad(RectI src, RectF dest, TextureSize size, Color color
   append(v);
 }
 
-void ShotDraw::render(
+auto ShotDraw::render(
   ShotDataEntry const&                      def,
   TextureSize                               size,
   math::Mat4 const&                         camera,
   std::function_ref<QuadBatchBuilder*(int)> batch
-) const {
+) const -> void {
   if (!(size.width > 0 && size.height > 0)) return;
   bool const regular    = form == Beam::normal;
   bool const delayed    = delay > 0 && form != Beam::straight;
@@ -125,9 +131,9 @@ void ShotDraw::render(
   if (!dest) return;
   auto   src = delayed && !custom_delay_graphic && (!style || style->graphic < 0) ? def.delay_rect : def.rect_at(age);
   auto   rect      = centered(src);
-  double alpha     = fade >= 0 ? double(fade) / fade_frames : def.alpha / 255.;
+  double alpha     = fade >= 0 ? static_cast<double>(fade) / fade_frames : def.alpha / 255.;
   Color  tint      = delayed ? def.delay_color : modulate(color, alpha, alpha_blend(alpha_mode));
-  auto   expansion = std::min(regular ? 2. : 3.5, .5 + double(delay) / 30.f * 2);
+  auto   expansion = std::ranges::min(regular ? 2. : 3.5, .5 + static_cast<double>(delay) / 30.f * 2);
   if (style && delayed) {
     if (regular || style->custom_size || style->mode) expansion = style->size.evaluate(delay, style->mode);
     if (style->tint) tint = style->tint;
@@ -137,7 +143,7 @@ void ShotDraw::render(
         result |= (((tint >> shift) & 255u) * ((color >> shift) & 255u) / 255u) << shift;
       tint = result;
     }
-    tint = modulate(tint, std::clamp(style->alpha.evaluate(delay, style->mode), 0., 1.), true);
+    tint = modulate(tint, std::ranges::clamp(style->alpha.evaluate(delay, style->mode), 0., 1.), true);
   }
   auto const shifted_rect = [&](RectI r) -> RectF {
     auto f    = centered_f(r);
@@ -150,11 +156,18 @@ void ShotDraw::render(
   if (form == Beam::curve) {
     if (delayed) {
       auto v = subpixel ? corners(src, size, shifted_rect(src), tint) : corners(src, size, rect, tint);
-      auto const [s, c] = simd::sincos(style && style->custom_spin ? radians(float(style->velocity * age)) : direction + radians(270.f));
+      auto const [s, c] = simd::sincos(
+        style && style->custom_spin ? radians(static_cast<float>(style->velocity * age)) : direction + radians(270.f)
+      );
       for (auto& p: v) {
         double x = p.position.x * expansion, y = p.position.y * expansion;
         p.position = math::mul(
-          math::Vec4{float((x * c - y * s) + float(position.x)), float((x * s + y * c) + float(position.y)), z, 1},
+          math::Vec4{
+            static_cast<float>((x * c - y * s) + static_cast<float>(position.x)),
+            static_cast<float>((x * s + y * c) + static_cast<float>(position.y)),
+            z,
+            1
+          },
           camera
         );
         if (subpixel) {
@@ -169,7 +182,7 @@ void ShotDraw::render(
     bool const connected{style && style->tip_connect};
     auto const count{curve->size() - (connected ? 0u : 1u)};
     auto point = [&](std::size_t index) { return (*curve)[index % curve->size()]; };
-    double                           rate    = double(src.bottom - src.top) / double(curve->size());
+    double     rate  = static_cast<double>(src.bottom - src.top) / static_cast<double>(curve->size());
     std::vector<double>              caps;
     if (style && style->cap && beams.width[slot] > 0) {
       caps.resize(count);
@@ -182,7 +195,7 @@ void ShotDraw::render(
           if (caps[i] > 0) break;
           auto p{point(i)}, q{point(i + 1)};
           double inc = std::hypot(q.x - p.x, q.y - p.y) * height / beams.width[slot];
-          caps[i]    = std::min(inc, left);
+          caps[i]    = std::ranges::min(inc, left);
           left      -= inc;
         }
         if (left > 0) {
@@ -192,8 +205,8 @@ void ShotDraw::render(
       }
     }
     double                           offset  = 0;
-    double                           opacity = double(tint >> 24u);
-    double                           decay   = opacity / double(count) * 2. * beams.tip[slot];
+    double                           opacity = static_cast<double>(tint >> 24u);
+    double                           decay   = opacity / static_cast<double>(count) * 2. * beams.tip[slot];
     std::array<TransformedVertex, 4> v;
     for (std::size_t i = 0; i < count; ++i) {
       auto p{point(i)}, q{point(i + 1)};
@@ -207,9 +220,9 @@ void ShotDraw::render(
       if (i > count / 2) opacity -= decay;
       else if (i < count / 2) {
         auto ramp = i * 256 / (count / 2);
-        opacity   = double(ramp) + (255 - beams.tip[slot] * 255.);
+        opacity   = static_cast<double>(ramp) + (255 - beams.tip[slot] * 255.);
       }
-      opacity      = std::max(0., opacity);
+      opacity      = std::ranges::max(0., opacity);
       auto segment = modulate(tint, opacity / 255., false);
       if (i) {
         v[0] = v[2];
@@ -263,9 +276,9 @@ void ShotDraw::render(
     }
     return;
   }
-  auto factors = delayed ? math::Vec3{float(expansion), float(expansion), 1} : scale;
+  auto factors = delayed ? math::Vec3{static_cast<float>(expansion), static_cast<float>(expansion), 1} : scale;
   bool fixed   = style ? style->fixed.value_or(def.fixed_angle) : def.fixed_angle;
-  auto roll    = fixed ? double(angle.z) : direction + 90 + angle.z;
+  auto roll    = fixed ? static_cast<double>(angle.z) : direction + 90 + angle.z;
   if (regular && style && style->angle_rounding > 0.)
     roll = std::round(roll / style->angle_rounding) * style->angle_rounding;
   if (style && delayed) {
@@ -280,13 +293,13 @@ void ShotDraw::render(
     if (!delayed) {
       auto w = beams.width[slot];
       if (form == Beam::straight) {
-        factors = {float(beams.growth[slot]), 1, 1};
+        factors = {static_cast<float>(beams.growth[slot]), 1, 1};
         roll    = beams.direction[slot] + 270;
         rect    = subpixel ? RectI{} : RectI{-w / 2, beams.length[slot], w / 2, 0};
       } else {
         factors   = {1, 1, 1};
         double dx = beams.tail_x[slot] - position.x, dy = beams.tail_y[slot] - position.y;
-        rect = {-w / 2, 0, w / 2, int(std::sqrt(dx * dx + dy * dy))};
+        rect = {-w / 2, 0, w / 2, static_cast<int>(std::sqrt(dx * dx + dy * dy))};
         tint = modulate(tint, alpha, false);
       }
     }
@@ -294,7 +307,7 @@ void ShotDraw::render(
   auto matrix = [&](math::Vec3 f) {
     auto scale_matrix = math::scale(f.x, f.y, f.z);
     auto rot          = sprite_rotation(regular ? angle : math::Vec3{}, roll);
-    auto translation  = math::translation(float(position.x), float(position.y), z);
+    auto translation  = math::translation(static_cast<float>(position.x), static_cast<float>(position.y), z);
     return math::mul(math::mul(math::mul(scale_matrix, rot), translation), camera);
   };
   if (!source_only && subpixel) {
@@ -314,7 +327,7 @@ void ShotDraw::render(
   if (!body_only && form == Beam::straight && beams.source[slot] && fade < 0) {
     auto const source_rect = source_only ? def.rect_at(age) : def.delay_rect;
     if (style && style->custom_spin) roll = style->velocity * age;
-    float factor = style ? float(style->source_x) : 1.f;
+    float factor = style ? static_cast<float>(style->source_x) : 1.f;
     if (auto* source = batch(style && style->blend ? style->blend : (source_blend ? source_blend : mode))) {
       if (subpixel) {
         float const half_source = static_cast<float>(beams.width[slot]) * (2.f / 3.f);
@@ -336,19 +349,20 @@ void ShotDraw::render(
   }
 }
 
-void ShotDraw::render_end(
+auto ShotDraw::render_end(
   ShotDataEntry const&                      def,
   TextureSize                               size,
   math::Mat4 const&                         camera,
   std::function_ref<QuadBatchBuilder*(int)> batch
-) const {
+) const -> void {
   if (!style || !style->end || form != Beam::straight || fade >= 0 || !(size.width > 0 && size.height > 0)) return;
   auto* dest = batch(source_blend ? source_blend : (blend ? blend : 3));
   if (!dest) return;
   auto a      = beams.direction[slot] * std::numbers::pi / 180.;
   auto length = beams.length[slot];
-  auto translation =
-    math::translation(float(position.x + length * std::cos(a)), float(position.y + length * std::sin(a)), z);
+  auto translation = math::translation(
+    static_cast<float>(position.x + length * std::cos(a)), static_cast<float>(position.y + length * std::sin(a)), z
+  );
   auto const src = def.rect_at(age);
   auto tint = style->tint ? style->tint : def.delay_color;
   if (style->color_mix) {
@@ -357,13 +371,13 @@ void ShotDraw::render_end(
       mixed |= (((tint >> shift) & 255u) * ((color >> shift) & 255u) / 255u) << shift;
     tint = mixed;
   }
-  float factor = float(style->source_y);
+  float factor = static_cast<float>(style->source_y);
   auto  m      = math::mul(
     math::mul(math::mul(math::scale(factor, factor, 1), sprite_rotation({}, beams.direction[slot] + 270)), translation),
     camera
   );
   if (subpixel) {
-    float w = float(beams.width[slot]) * (2.f / 3.f);
+    float w = static_cast<float>(beams.width[slot]) * (2.f / 3.f);
     dest->quad(src, RectF{-w, -w, w, w}, size, tint, m, true);
   } else {
     int w = beams.width[slot] * 2 / 3;
@@ -400,8 +414,8 @@ auto ShotGeometry::outside(RectI rect) const -> bool {
   double ex = beams.tail_x[i], ey = beams.tail_y[i];
   if (form == Beam::straight) {
     auto dir = engine::simd::sincos(direction_vector(beams.direction[i]));
-    ex       = int(x + int(beams.length[i] * dir.cosine));
-    ey       = int(y + int(beams.length[i] * dir.sine));
+    ex       = static_cast<int>(x + static_cast<int>(beams.length[i] * dir.cosine));
+    ey       = static_cast<int>(y + static_cast<int>(beams.length[i] * dir.sine));
   }
   return (x < rect.left && ex < rect.left)
       || (x > rect.right && ex > rect.right)
@@ -409,7 +423,7 @@ auto ShotGeometry::outside(RectI rect) const -> bool {
       || (y > rect.bottom && ey > rect.bottom);
 }
 
-void ShotGeometry::targets(HitShapes& out, ShotDataEntry const& entry, double spin, bool player_owned) const {
+auto ShotGeometry::targets(HitShapes& out, ShotDataEntry const& entry, double spin, bool player_owned) const -> void {
   if (form == Beam::normal) {
     for (auto const& src: entry.collisions) {
       if (extended && src.radius <= 0.) continue;
@@ -420,7 +434,7 @@ void ShotGeometry::targets(HitShapes& out, ShotDataEntry const& entry, double sp
         x                   = src.dx * d.cosine - (-src.dy) * d.sine;
         y                   = src.dx * d.sine + (-src.dy) * d.cosine;
       }
-      out.circles.push_back({float(x + pos.x), float(y + pos.y), src.radius});
+      out.circles.push_back({static_cast<float>(x + pos.x), static_cast<float>(y + pos.y), src.radius});
     }
     return;
   }
@@ -455,27 +469,32 @@ void ShotGeometry::targets(HitShapes& out, ShotDataEntry const& entry, double sp
   } else if (form == Beam::straight) {
     if (beams.growth[i] < 1. && !player_owned) return;
     auto d      = engine::simd::sincos(direction_vector(beams.direction[i]));
-    int  length = std::max(beams.length[i] - beams.trim_end[i], 0);
+    int  length = std::ranges::max(beams.length[i] - beams.trim_end[i], 0);
     line(
-      int(x + beams.trim_start[i] * d.cosine),
-      int(y + beams.trim_start[i] * d.sine),
-      int(x + int(length * d.cosine)),
-      int(y + int(length * d.sine))
+      static_cast<int>(x + beams.trim_start[i] * d.cosine),
+      static_cast<int>(y + beams.trim_start[i] * d.sine),
+      static_cast<int>(x + static_cast<int>(length * d.cosine)),
+      static_cast<int>(y + static_cast<int>(length * d.sine))
     );
   } else {
     auto ex = beams.tail_x[i], ey = beams.tail_y[i];
-    int  length = int(std::sqrt(square(ex - x) + square(ey - y)));
-    int  start = std::min(length, beams.trim_start[i]), end = std::min(length, beams.trim_end[i]);
+    int  length = static_cast<int>(std::sqrt(square(ex - x) + square(ey - y)));
+    int  start = std::ranges::min(length, beams.trim_start[i]), end = std::ranges::min(length, beams.trim_end[i]);
     auto d = engine::simd::sincos(direction_vector(angle));
-    line(int(x - start * d.cosine), int(y - start * d.sine), int(ex + end * d.cosine), int(ey + end * d.sine));
+    line(
+      static_cast<int>(x - start * d.cosine),
+      static_cast<int>(y - start * d.sine),
+      static_cast<int>(ex + end * d.cosine),
+      static_cast<int>(ey + end * d.sine)
+    );
   }
 }
 
-void ShotGeometry::convert(
+auto ShotGeometry::convert(
   bool                                    ready,
   std::function_ref<void(double, double)> emit,
   std::function_ref<void(double, double)> reward
-) const {
+) const -> void {
   if (form == Beam::normal) {
     auto const px = extended ? pos.x : static_cast<double>(static_cast<int>(pos.x));
     auto const py = extended ? pos.y : static_cast<double>(static_cast<int>(pos.y));
@@ -497,13 +516,14 @@ void ShotGeometry::convert(
   auto   i = slot;
   auto   x = pos.x, y = pos.y;
   bool   loose    = form == Beam::loose;
-  double distance = loose ? int(std::sqrt(square(beams.tail_x[i] - x) + square(beams.tail_y[i] - y))) : beams.length[i];
+  double distance =
+    loose ? static_cast<int>(std::sqrt(square(beams.tail_x[i] - x) + square(beams.tail_y[i] - y))) : beams.length[i];
   auto   d        = engine::simd::sincos(direction_vector(loose ? angle : beams.direction[i]));
   engine::world::BeamConversion{
-    int(x),
-    int(y),
+    static_cast<int>(x),
+    static_cast<int>(y),
     distance,
-    double(beams.item_spacing[i]),
+    static_cast<double>(beams.item_spacing[i]),
     loose ? -d.cosine : d.cosine,
     loose ? -d.sine : d.sine,
     ready

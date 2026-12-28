@@ -40,10 +40,10 @@ class TypeData {
 };
 
 // Primitive descriptors have stable identity across all script type managers.
-inline TypeData int_descriptor(TypeData::tk_int);
-inline TypeData real_descriptor(TypeData::tk_real);
-inline TypeData char_descriptor(TypeData::tk_char);
-inline TypeData bool_descriptor(TypeData::tk_boolean);
+inline TypeData int_descriptor{TypeData::tk_int};
+inline TypeData real_descriptor{TypeData::tk_real};
+inline TypeData char_descriptor{TypeData::tk_char};
+inline TypeData bool_descriptor{TypeData::tk_boolean};
 
 [[nodiscard]] auto parse_script_real(std::string_view input, bool allow_nonfinite) -> double;
 
@@ -76,19 +76,21 @@ class ScriptValue {
 
   auto const& cell() const noexcept { return cell_; }
 
-  void publish() const noexcept { cell_.publish(); }
+  auto publish() const noexcept -> void { cell_.publish(); }
 
   friend struct NativeCalls;
 
   auto pair(TypeData* type, double x, double y) -> ScriptValue { return ScriptValue(cell_.pair(type, x, y)); }
 
-  static ScriptValue numbers(TypeData* type, std::span<double const> data) {
+  static auto numbers(TypeData* type, std::span<double const> data) -> ScriptValue {
     return ScriptValue(Cell::numbers(type, data));
   }
 
-  static ScriptValue integer(std::int64_t x) { return ScriptValue(Cell{x}); }
-  bool is_integer() const noexcept { return cell_.is_integer(); }
-  std::int64_t as_int() const;
+  static auto integer(std::int64_t x) -> ScriptValue { return ScriptValue(Cell{x}); }
+
+  auto is_integer() const noexcept -> bool { return cell_.is_integer(); }
+
+  auto as_int() const -> std::int64_t;
 
   ScriptValue(TypeData*, double x): cell_(x) {}
 
@@ -105,25 +107,25 @@ class ScriptValue {
 
   ScriptValue(TypeData* type, std::string_view v): cell_(Cell::string_utf8(type, v)) {}
 
-  bool has_data() const { return cell_.kind() != Kind::empty; }
+  auto has_data() const -> bool { return cell_.kind() != Kind::empty; }
 
-  bool owns_array() const { return cell_.is_array(); }
+  auto owns_array() const -> bool { return cell_.is_array(); }
 
-  bool is_heap() const { return cell_.is_heap(); }
+  auto is_heap() const -> bool { return cell_.is_heap(); }
 
-  void clear() noexcept { cell_.clear(); }
+  auto clear() noexcept -> void { cell_.clear(); }
 
-  bool numeric() const { return cell_.is_real(); }
+  auto numeric() const -> bool { return cell_.is_real(); }
 
-  double number() const { return cell_.real(); }
+  auto number() const -> double { return cell_.real(); }
 
-  void set(TypeData*, double x) { cell_ = Cell(x); }
+  auto set(TypeData*, double x) -> void { cell_ = Cell(x); }
 
-  void set(TypeData*, bool x) { cell_ = Cell(x); }
+  auto set(TypeData*, bool x) -> void { cell_ = Cell(x); }
 
-  void append(TypeData* t, ScriptValue const& x) { cell_.append(t, x.cell_); }
+  auto append(TypeData* t, ScriptValue const& x) -> void { cell_.append(t, x.cell_); }
 
-  void concatenate(ScriptValue const& x) { cell_.concat(x.cell_); }
+  auto concatenate(ScriptValue const& x) -> void { cell_.concat(x.cell_); }
 
   auto as_real(bool typed = false) const -> double {
     if (numeric()) return number();
@@ -132,23 +134,23 @@ class ScriptValue {
   }
 
   auto array_number(bool typed) const -> double;
-  char32_t as_char() const;
+  auto as_char() const -> char32_t;
 
-  bool as_boolean() const {
+  auto as_boolean() const -> bool {
     if (numeric()) return number() != 0.;
     if (is_integer()) return cell_.integer() != 0;
     return cell_.is_array() ? cell_.size() != 0 : cell_.scalar() != 0;
   }
 
-  std::wstring as_string() const;
+  auto as_string() const -> std::wstring;
 
-  unsigned length_as_array() const { return static_cast<unsigned>(cell_.size()); }
+  auto length_as_array() const -> unsigned { return static_cast<unsigned>(cell_.size()); }
 
-  ScriptValue index_as_array(unsigned i) const { return ScriptValue(cell_.at(i)); }
+  auto index_as_array(unsigned i) const -> ScriptValue { return ScriptValue(cell_.at(i)); }
 
-  void write_index(unsigned i, ScriptValue const& x) { cell_.replace(i, x.cell_); }
+  auto write_index(unsigned i, ScriptValue const& x) -> void { cell_.replace(i, x.cell_); }
 
-  TypeData* get_type() const {
+  auto get_type() const -> TypeData* {
     if (numeric()) return &real_descriptor;
     switch (cell_.kind()) {
     case Kind::integer: return &int_descriptor;
@@ -167,13 +169,13 @@ class ScriptValue {
 
   auto hint() const { return cell_.name_hint(); }
 
-  void remember(std::uint32_t slot) const { cell_.remember_name(slot); }
+  auto remember(std::uint32_t slot) const -> void { cell_.remember_name(slot); }
 
-  bool numbers() const { return cell_.is_array() && cell_.element_kind() == Kind::real; }
+  auto numbers() const -> bool { return cell_.is_array() && cell_.element_kind() == Kind::real; }
 
-  bool shares(ScriptValue const& other) const { return cell_.shares(other.cell_); }
+  auto shares(ScriptValue const& other) const -> bool { return cell_.shares(other.cell_); }
 
-  void unique() { cell_.detach(); }
+  auto unique() -> void { cell_.detach(); }
 };
 
 static_assert(sizeof(ScriptValue) == 8);
@@ -290,17 +292,17 @@ class TypeRegistry {
  public:
   TypeRegistry();
 
-  TypeData* get_int_type() { return &int_descriptor; }
+  auto get_int_type() -> TypeData* { return &int_descriptor; }
 
-  TypeData* get_real_type() { return real_type; }
+  auto get_real_type() -> TypeData* { return real_type; }
 
-  TypeData* get_char_type() { return char_type; }
+  auto get_char_type() -> TypeData* { return char_type; }
 
-  TypeData* get_boolean_type() { return boolean_type; }
+  auto get_boolean_type() -> TypeData* { return boolean_type; }
 
-  TypeData* get_string_type() { return string_type; }
+  auto get_string_type() -> TypeData* { return string_type; }
 
-  TypeData* get_array_type(TypeData* element);
+  auto get_array_type(TypeData* element) -> TypeData*;
 
  private:
   TypeRegistry(TypeRegistry const&)                    = delete;
@@ -372,8 +374,11 @@ class CompiledScript {
 
   [[nodiscard]] auto need_source() const noexcept -> bool { return need_source_; }
 
-  [[nodiscard]] bool accepts_wildcard_events() const noexcept { return router_.dynamic_fallback || router_.others.has_value(); }
-  [[nodiscard]] bool handles_event(int type) const noexcept {
+  [[nodiscard]] auto accepts_wildcard_events() const noexcept -> bool {
+    return router_.dynamic_fallback || router_.others.has_value();
+  }
+
+  [[nodiscard]] auto handles_event(int type) const noexcept -> bool {
     if (accepts_wildcard_events()) return true;
     auto const key = static_cast<unsigned>(type);
     if (key < EventRouter::system_event_limit) return (router_.system_mask[key / 64] >> (key % 64)) & 1u;
@@ -387,25 +392,25 @@ class CompiledScript {
 
   void* data{};
 
-  bool get_error() { return error_; }
+  auto get_error() -> bool { return error_; }
 
-  std::wstring& get_error_message() { return error_message_; }
+  auto get_error_message() -> std::wstring& { return error_message_; }
 
-  int get_error_line() { return error_line_; }
+  auto get_error_line() -> int { return error_line_; }
 
-  TypeRegistry* get_type_manager() { return type_manager; }
+  auto get_type_manager() -> TypeRegistry* { return type_manager; }
 
-  TypeData* get_int_type() { return &int_descriptor; }
+  auto get_int_type() -> TypeData* { return &int_descriptor; }
 
-  TypeData* get_real_type() { return type_manager->get_real_type(); }
+  auto get_real_type() -> TypeData* { return type_manager->get_real_type(); }
 
-  TypeData* get_char_type() { return type_manager->get_char_type(); }
+  auto get_char_type() -> TypeData* { return type_manager->get_char_type(); }
 
-  TypeData* get_boolean_type() { return type_manager->get_boolean_type(); }
+  auto get_boolean_type() -> TypeData* { return type_manager->get_boolean_type(); }
 
-  TypeData* get_array_type(TypeData* element) { return type_manager->get_array_type(element); }
+  auto get_array_type(TypeData* element) -> TypeData* { return type_manager->get_array_type(element); }
 
-  TypeData* get_string_type() { return type_manager->get_string_type(); }
+  auto get_string_type() -> TypeData* { return type_manager->get_string_type(); }
 
  private:
   CompiledScript(CompiledScript const&)                    = delete;
@@ -421,11 +426,10 @@ class CompiledScript {
   using enum Op;
 
  public:
-  struct block;
-  using Block = block;
+  struct Block;
 
  private:
-  struct code {
+  struct Code {
     command_kind command;
     int          line;
     ScriptValue  data;
@@ -437,7 +441,7 @@ class CompiledScript {
       };
 
       struct {
-        block*   sub;
+        Block*   sub;
         unsigned arguments;
       };
 
@@ -446,35 +450,35 @@ class CompiledScript {
       };
     };
 
-    code() = default;
+    Code() = default;
 
-    code(int the_line, command_kind the_command): command(the_command), line(the_line) {}
+    Code(int the_line, command_kind the_command): command(the_command), line(the_line) {}
 
     struct VariableAddress {
       int      depth{};
       unsigned slot{};
     };
 
-    code(int the_line, command_kind the_command, VariableAddress address):
+    Code(int the_line, command_kind the_command, VariableAddress address):
       command(the_command), line(the_line), level(address.depth), variable(address.slot) {}
 
-    code(int the_line, command_kind the_command, block* the_sub, unsigned the_arguments):
+    Code(int the_line, command_kind the_command, Block* the_sub, unsigned the_arguments):
       command(the_command), line(the_line), sub(the_sub), arguments(the_arguments) {}
 
-    code(int the_line, command_kind the_command, int the_ip): command(the_command), line(the_line), ip(the_ip) {}
+    Code(int the_line, command_kind the_command, int the_ip): command(the_command), line(the_line), ip(the_ip) {}
 
-    code(int the_line, command_kind the_command, ScriptValue const& the_data):
+    Code(int the_line, command_kind the_command, ScriptValue const& the_data):
       command(the_command), line(the_line), data(the_data) {}
   };
 
-  enum block_kind : std::uint8_t { bk_normal, bk_loop, bk_sub, bk_function, bk_microthread };
+  enum BlockKind : std::uint8_t { bk_normal, bk_loop, bk_sub, bk_function, bk_microthread };
 
-  using codes_t = std::vector<code>;
+  using codes_t = std::vector<Code>;
 
  public:
-  struct block {
+  struct Block {
     unsigned                     level;
-    block*                       lexical_parent{};
+    Block*                       lexical_parent{};
     int                          arguments;
     std::string                  name;
     callback                     func;
@@ -492,15 +496,15 @@ class CompiledScript {
     bool                         fast{}, borrowed{}, scalar_task{}, woo_broadcast{};
     EventOp                      event_op{};
     std::span<Instruction const> body;
-    block_kind                   kind;
+    BlockKind                    kind;
 
-    block(int the_level, block_kind the_kind):
+    Block(int the_level, BlockKind the_kind):
       level(the_level), arguments(0), name(), func(nullptr), codes(), kind(the_kind) {}
   };
 
  private:
   EventRouter router_;
-  void route_events();
+  auto        route_events() -> void;
   Program program;
   Native  native;
 
@@ -549,18 +553,18 @@ class CompiledScript {
   bool           need_source_{};
   auto           parse(std::span<char const> source, std::span<NativeFunction const> functions, bool cached) -> void;
   auto           build(std::span<char const> source, std::span<NativeFunction const> functions, Cache cache) -> void;
-  std::vector<block*>                        targets;
+  std::vector<Block*> targets;
   // Built on the loading thread before publication. Never write another thread's Profile.
   std::vector<std::string>                   leaf_names;
   std::vector<ScriptValue>                   constants;
-  void                                       lower();
-  void                                       link(bool cached);
-  std::vector<block>                         restored;  // IR supplies the exact capacity before any pointers escape.
-  std::deque<block>                          blocks;    // Appending a block preserves earlier addresses.
-  block*                                     main_block{};
-  std::map<std::string, block*, std::less<>> events;
+  auto                                       lower() -> void;
+  auto                                       link(bool cached) -> void;
+  std::vector<Block>                         restored;  // IR supplies the exact capacity before any pointers escape.
+  std::deque<Block>                          blocks;    // Appending a block preserves earlier addresses.
+  Block*                                     main_block{};
+  std::map<std::string, Block*, std::less<>> events;
 
-  block* new_block(int level, block_kind kind) {
+  auto new_block(int level, BlockKind kind) -> Block* {
     if (restored.capacity()) return &restored.emplace_back(level, kind);
     return &blocks.emplace_back(level, kind);
   }
@@ -578,24 +582,29 @@ class VirtualMachine {
 
   void* data{};
 
-  void        run();
-  void        call(std::string_view event_name, CompiledScript::block* event = nullptr);
-  ScriptValue coordinates_;
+  auto        run() -> void;
+  auto        call(std::string_view event_name, CompiledScript::Block* event = nullptr) -> void;
+  ScriptValue coordinates;
 
-  bool listens() const noexcept { return listener_ != nullptr; }
+  auto listens() const noexcept -> bool { return listener_ != nullptr; }
 
-  [[nodiscard]] bool handles_event(int code) const noexcept { return engine->handles_event(code); }
-  [[nodiscard]] bool accepts_wildcard_events() const noexcept { return engine->accepts_wildcard_events(); }
+  [[nodiscard]] auto handles_event(int code) const noexcept -> bool { return engine->handles_event(code); }
+
+  [[nodiscard]] auto accepts_wildcard_events() const noexcept -> bool { return engine->accepts_wildcard_events(); }
   [[nodiscard]] auto subscribed_events() const noexcept -> EventRouter const& { return engine->subscribed_events(); }
-  [[nodiscard]] bool ordered() const noexcept { return engine->hooks_.observer().ordered(); }
-  void bind_events(world::Events<ScriptValue>& events, ScriptValue& result) noexcept {
+
+  [[nodiscard]] auto ordered() const noexcept -> bool { return engine->hooks_.observer().ordered(); }
+
+  auto bind_events(world::Events<ScriptValue>& events, ScriptValue& result) noexcept -> void {
     events_ = &events;
     result_ = &result;
   }
-  bool notify_event(int type, ScriptValue& result);
-  [[nodiscard]] bool synchronous_event() const noexcept { return synchronous_ != nullptr; }
 
-  void notify() {
+  auto notify_event(int type, ScriptValue& result) -> bool;
+
+  [[nodiscard]] auto synchronous_event() const noexcept -> bool { return synchronous_ != nullptr; }
+
+  auto notify() -> void {
     if (listener_) call({}, listener_);
   }
 
@@ -609,44 +618,44 @@ class VirtualMachine {
 
   auto& data_field_site() { return sites_.field_at(data_pc()); }
 
-  void resume();
+  auto resume() -> void;
 
-  void stop() {
+  auto stop() -> void {
     finished = true;
     stopped  = true;
   }
 
-  bool get_stopped() { return stopped; }
+  auto get_stopped() -> bool { return stopped; }
 
-  bool get_resuming() { return resuming; }
+  auto get_resuming() -> bool { return resuming; }
 
-  bool get_error() { return error; }
+  auto get_error() -> bool { return error; }
 
-  std::wstring& get_error_message() { return error_message; }
+  auto get_error_message() -> std::wstring& { return error_message; }
 
-  int get_error_line() { return error_line; }
+  auto get_error_line() -> int { return error_line; }
 
-  void raise_error(std::wstring const& message) {
+  auto raise_error(std::wstring const& message) -> void {
     error         = true;
     error_message = message;
     finished      = true;
   }
 
-  void terminate(std::wstring const& message) {
-    b_terminate   = true;
+  auto terminate(std::wstring const& message) -> void {
+    termination_requested = true;
     error         = true;
     error_message = message;
     finished      = true;
   }
 
-  CompiledScript* get_engine() { return engine; }
+  auto get_engine() -> CompiledScript* { return engine; }
 
-  bool has_event(std::string_view event_name);
+  auto has_event(std::string_view event_name) -> bool;
 
-  int get_current_line();
-  int get_directory_line();
+  auto get_current_line() -> int;
+  auto get_directory_line() -> int;
 
-  int get_thread_count() { return static_cast<int>(threads.size()); }
+  auto get_thread_count() -> int { return static_cast<int>(threads.size()); }
 
  private:
   VirtualMachine()                                         = delete;
@@ -654,7 +663,7 @@ class VirtualMachine {
   auto operator=(VirtualMachine const&) -> VirtualMachine& = delete;
 
   CompiledScript*                         engine;
-  CompiledScript::block*                  listener_{};
+  CompiledScript::Block*                  listener_{};
   ::engine::world::CallSites<ScriptValue> sites_;
   friend struct NativeCalls;
   std::uint32_t native_pc_{~0u};
@@ -663,11 +672,11 @@ class VirtualMachine {
   std::wstring error_message;
   int          error_line{};
 
-  bool b_terminate;
+  bool termination_requested;
 
   using variables_t = Slots<ScriptValue>;
   using stack_t     = variables_t;
-  using environment = FlatTask<ScriptValue, CompiledScript::block>;
+  using environment = FlatTask<ScriptValue, CompiledScript::Block>;
   FramePool<environment> arena;
   // A logical lvalue survives COW detachment but not a whole-slot assignment.
   struct PendingWrite {
@@ -682,9 +691,9 @@ class VirtualMachine {
   environment* synchronous_{};
   auto active_frame() -> environment* { return synchronous_ ? synchronous_ : threads[current_thread_index]; }
   auto event_value(EventOp op, ScriptValue const* args) -> ScriptValue;
-  void interrupt(CompiledScript::block* event, unsigned pc);
-  bool woo_broadcast();
-  void run_sync(unsigned pc);
+  auto interrupt(CompiledScript::Block* event, unsigned pc) -> void;
+  auto woo_broadcast() -> bool;
+  auto run_sync(unsigned pc) -> void;
 
  public:
   using RetiredFrames = FramePool<environment>::Retired;
@@ -698,9 +707,9 @@ class VirtualMachine {
     unsigned     caller{};
   };
   std::vector<CallFrame> call_frames_;
-  void release_frame(environment* frame);
+  auto                      release_frame(environment* frame) -> void;
   environment*              first_using_environment{};
-  environment*              new_environment(environment* parent, CompiledScript::block* b);
+  auto                      new_environment(environment* parent, CompiledScript::Block* b) -> environment*;
 
   using threads_t = TaskQueue<environment>;
 
@@ -710,11 +719,11 @@ class VirtualMachine {
   bool      stopped = false;
   bool      resuming{};
 
-  void yield() {
+  auto yield() -> void {
     current_thread_index = current_thread_index ? current_thread_index - 1 : static_cast<unsigned>(threads.size() - 1);
   }
 
-  void advance(bool profiling, environment* suspended_scope = nullptr, environment* sync_entry = nullptr);
+  auto advance(bool profiling, environment* suspended_scope = nullptr, environment* sync_entry = nullptr) -> void;
 };
 
 using Block = CompiledScript::Block;

@@ -25,7 +25,7 @@ auto EnemyCore::apply_hit(Hit kind, double damage, int shot_data_id, double dama
       auto const divisor{1. + static_cast<double>(prior_hits) * damage_reduction_rate};
       if (divisor > 0.) damage /= divisor;
     }
-    damage        = std::min(damage, std::max(0., maximum_damage - frame_damage));
+    damage        = std::ranges::min(damage, std::ranges::max(0., maximum_damage - frame_damage));
     frame_damage += damage;
   } else {
     damage /= 100.;
@@ -40,14 +40,16 @@ auto EnemyCore::apply_hit(Hit kind, double damage, int shot_data_id, double dama
 auto BossStepData::current_score() const -> std::int64_t {
   if (is_durable_spell) return score;
   if (original_timer <= 0) return 0;
-  double rate  = double(timer) / double(original_timer);
-  auto   value = double(score) * rate;
-  if (value >= double(std::numeric_limits<std::int64_t>::max())) return std::numeric_limits<std::int64_t>::max();
-  if (value <= double(std::numeric_limits<std::int64_t>::min())) return std::numeric_limits<std::int64_t>::min();
+  double rate  = static_cast<double>(timer) / static_cast<double>(original_timer);
+  auto   value = static_cast<double>(score) * rate;
+  if (value >= static_cast<double>(std::numeric_limits<std::int64_t>::max()))
+    return std::numeric_limits<std::int64_t>::max();
+  if (value <= static_cast<double>(std::numeric_limits<std::int64_t>::min()))
+    return std::numeric_limits<std::int64_t>::min();
   return static_cast<std::int64_t>(value);
 }
 
-void settle(BossStepData& step, BossSceneCallbacks cb) {
+auto settle(BossStepData& step, BossSceneCallbacks cb) -> void {
   bool expired = step.timer == 0 || step.timer == 1;
   if (step.timer > 0) --step.timer;
   if (expired || (step.is_last_spell && step.misses > 0)) {
@@ -76,15 +78,17 @@ auto PlayerCore::move(Position pos, PlayerInput keys) const -> Position {
       sy /= 1.41421356;
     }
   }
-  pos.x = std::min(std::max(pos.x + sx, double(clip.left)), double(clip.right));
-  pos.y = std::min(std::max(pos.y + sy, double(clip.top)), double(clip.bottom));
+  pos.x =
+    std::ranges::min(std::ranges::max(pos.x + sx, static_cast<double>(clip.left)), static_cast<double>(clip.right));
+  pos.y =
+    std::ranges::min(std::ranges::max(pos.y + sy, static_cast<double>(clip.top)), static_cast<double>(clip.bottom));
   return pos;
 }
 
-void PlayerCore::accept_spell(PlayerStats& stats) {
+auto PlayerCore::accept_spell(PlayerStats& stats) -> void {
   if (state != PlayerState::hit) return;
   state               = PlayerState::normal;
-  stats.rebirth_frame = std::max(stats.rebirth_frame - rebirth_loss_frame, 0);
+  stats.rebirth_frame = std::ranges::max(stats.rebirth_frame - rebirth_loss_frame, 0);
 }
 
 auto PlayerCore::tick(PlayerStats& stats, PlayerCallbacks cb, bool notify_shootdown) -> void {
@@ -134,17 +138,17 @@ auto PlayerCore::tick(PlayerStats& stats, PlayerCallbacks cb, bool notify_shootd
     break;
   case end: cb.visible(false); break;
   }
-  if (!extended) invincibility_frame = std::max(invincibility_frame - 1, 0);
+  if (!extended) invincibility_frame = std::ranges::max(invincibility_frame - 1, 0);
   hit_id = -1;
 }
 
-void PlayerCore::circles(
+auto PlayerCore::circles(
   Position                                 offset,
   std::optional<double>                    body,
   double                                   graze,
   std::function_ref<void(HitCircle, bool)> add
-) {
+) -> void {
   if (body) add({offset.x, offset.y, *body}, false);
-  add({offset.x, offset.y, float(body.value_or(0) + graze)}, true);
+  add({offset.x, offset.y, static_cast<float>(body.value_or(0) + graze)}, true);
 }
 }  // namespace engine::stg

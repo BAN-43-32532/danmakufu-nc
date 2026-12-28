@@ -586,7 +586,7 @@ void laser_motion(engine::world::Beam form) {
     beam.run_frame_step();
     beam.run_frame_step();
     check(columns.tail_x[beam.slot()] == 5.);
-    world.body_axis_ref(beam.id_object_, false, 100.);
+    world.body_axis_ref(beam.object_id, false, 100.);
     check(columns.tail_x[beam.slot()] == 100.);
   }
 }
@@ -695,7 +695,7 @@ auto erase_targets() -> void {
     for (auto type: {StgIntersectionTarget::TYPE_PLAYER_SHOT, StgIntersectionTarget::TYPE_PLAYER_SPELL}) {
       std::shared_ptr<StgIntersectionTarget_Circle> target{std::make_unique<StgIntersectionTarget_Circle>()};
       target->set_target_type(type);
-      if (type == StgIntersectionTarget::TYPE_PLAYER_SHOT) target->set_object(world.hit_target(shot.id_object_, true));
+      if (type == StgIntersectionTarget::TYPE_PLAYER_SHOT) target->set_object(world.hit_target(shot.object_id, true));
       else target->set_object(spell);
       game::DxCircle shape{10, 20, 2};
       target->set_circle(shape);
@@ -746,14 +746,14 @@ void retirement_frame() {
   world.compact_motion_bodies();
   auto next = spawn();
   // Growth cannot hand a new shot a tombstone pinned by the active list.
-  check(next.id_object_ != static_cast<int>(owner.id));
+  check(next.object_id != static_cast<int>(owner.id));
   check(!world.matches_generation(owner.id, {owner.generation}));
   hits.run_frame_step();
   check(next.get_life() == 1. && enemy->get_life() == 7.5 && enemy->get_intersected_player_shot_count() == 2);
   hits.add_target(circle, owner);
   hits.add_target(circle, next.register_target());
   target();
-  world.delete_object(next.id_object_);
+  world.delete_object(next.object_id);
   world.work_stage_objects(hits);
   hits.run_frame_step();
   check(enemy->get_life() == 7.5);
@@ -798,7 +798,7 @@ void retirement_frame() {
     target_player->set_object(player);
     hits.add_target(std::move(target_player));
   }
-  int const retired_id = bullet.id_object_;
+  int const retired_id = bullet.object_id;
   world.work_stage_objects(hits);
   check(!world.is_shot_slot(retired_id));
   hits.run_frame_step();

@@ -263,45 +263,45 @@ static_assert(shot_fns.size() == 1 && shot_consts.size() == 3);
 static_assert(player_fns.size() == 12 && player_consts.size() == 4);
 }  // namespace
 
-void register_stg_control_bindings(StgControlScript& s) {
+auto register_stg_control_bindings(StgControlScript& s) -> void {
   s.add_function<ctrl_consts>();
   s.add_function<ctrl_fns>();
   s.add_function<ctrl_consts_tail>();
 }
 
-void register_stg_package_bindings(StgPackageScript& s) {
+auto register_stg_package_bindings(StgPackageScript& s) -> void {
   s.add_function<pkg_fns>();
   s.add_function<pkg_consts>();
 }
 
-void register_stg_stage_bindings(StgStageScript& s) {
+auto register_stg_stage_bindings(StgStageScript& s) -> void {
   s.add_function<stage_fns>();
   if (s.typed_script()) s.add_function<extended_constants>();
   else s.add_function<stage_consts>();
   s.add_function<event_constants>();
 }
 
-void register_stg_stagesystem_constants(StgStageSystemScript& s) { s.add_function<sys_consts>(); }
+auto register_stg_stagesystem_constants(StgStageSystemScript& s) -> void { s.add_function<sys_consts>(); }
 
-void register_stg_stageitem_constants(StgStageItemScript& s) {
+auto register_stg_stageitem_constants(StgStageItemScript& s) -> void {
   s.add_function<item_consts>();
   s.add_function<shot_events>();
 }
 
-void register_stg_stageshot_bindings(StgStageShotScript& s) {
+auto register_stg_stageshot_bindings(StgStageShotScript& s) -> void {
   s.add_function<shot_consts>();
   s.add_function<shot_events>();
   if (!s.typed_script()) s.add_function<shot_fns>();
 }
 
-void register_stg_stageplayer_bindings(StgStagePlayerScript& s) {
+auto register_stg_stageplayer_bindings(StgStagePlayerScript& s) -> void {
   s.add_function<player_fns>();
   s.add_function<player_consts>();
 }
 
-void register_pause_marker(StgPauseSceneScript& s) { s.add_function<pause_marker>(); }
+auto register_pause_marker(StgPauseSceneScript& s) -> void { s.add_function<pause_marker>(); }
 
-void register_end_marker(StgEndSceneScript& s) { s.add_function<end_marker>(); }
+auto register_end_marker(StgEndSceneScript& s) -> void { s.add_function<end_marker>(); }
 
-void register_save_marker(StgReplaySaveScript& s) { s.add_function<save_marker>(); }
+auto register_save_marker(StgReplaySaveScript& s) -> void { s.add_function<save_marker>(); }
 }  // namespace engine::stg::game

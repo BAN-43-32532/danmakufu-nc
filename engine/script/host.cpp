@@ -10,37 +10,37 @@ auto LineMap::add(std::wstring path, int line_add, int line_count) -> bool {
   if (line_add < 1 || line_count < 1 || line_add > limit - (line_count - 1)) return false;
   Entry replacement{line_add, line_add + (line_count - 1), 1, line_count, std::move(path)};
   if (entries_.empty()) {
-    root_ = replacement.path_;
+    root_ = replacement.path;
     entries_.push_back(std::move(replacement));
     return true;
   }
-  auto it = std::ranges::lower_bound(entries_, line_add, {}, &Entry::line_end_);
-  if (it == entries_.end() || it->line_start_ > line_add || entries_.back().line_end_ > limit - (line_count - 1))
+  auto it = std::ranges::lower_bound(entries_, line_add, {}, &Entry::line_end);
+  if (it == entries_.end() || it->line_start > line_add || entries_.back().line_end > limit - (line_count - 1))
     return false;
   auto const old      = *it;
-  auto const original = old.line_start_original_ + (line_add - old.line_start_);
+  auto const original = old.line_start_original + (line_add - old.line_start);
   *it                 = std::move(replacement);
   for (auto& row: std::span(it + 1, entries_.end())) {
-    row.line_start_ += line_count - 1;
-    row.line_end_   += line_count - 1;
+    row.line_start += line_count - 1;
+    row.line_end   += line_count - 1;
   }
-  if (line_add < old.line_end_) {
+  if (line_add < old.line_end) {
     auto const index = it - entries_.begin();
     entries_.insert(
       it + 1,
-      Entry{line_add + line_count, old.line_end_ + (line_count - 1), original + 1, old.line_end_original_, old.path_}
+      Entry{line_add + line_count, old.line_end + (line_count - 1), original + 1, old.line_end_original, old.path}
     );
     it = entries_.begin() + index;
   }
-  if (old.line_start_ < line_add)
-    entries_.insert(it, Entry{old.line_start_, line_add - 1, old.line_start_original_, original - 1, old.path_});
+  if (old.line_start < line_add)
+    entries_.insert(it, Entry{old.line_start, line_add - 1, old.line_start_original, original - 1, old.path});
   return true;
 }
 
 auto LineMap::find(int line) const noexcept -> Entry const* {
   if (entries_.empty()) return nullptr;
-  auto const it = std::ranges::lower_bound(entries_, line, {}, &Entry::line_end_);
-  return it == entries_.end() || it->line_start_ > line ? &entries_.back() : &*it;
+  auto const it = std::ranges::lower_bound(entries_, line, {}, &Entry::line_end);
+  return it == entries_.end() || it->line_start > line ? &entries_.back() : &*it;
 }
 
 auto LineMap::lookup(int line) const -> Entry {
@@ -50,7 +50,7 @@ auto LineMap::lookup(int line) const -> Entry {
 
 auto LineMap::path_at(int line) const noexcept -> std::wstring_view {
   auto const* row = find(line);
-  return row ? std::wstring_view(row->path_) : std::wstring_view{};
+  return row ? std::wstring_view(row->path) : std::wstring_view{};
 }
 
 namespace {
@@ -62,8 +62,8 @@ auto hash_include(std::uint64_t seed, std::wstring const& path, IncludeInput con
 auto encode(std::wstring_view text, bool terminated = false) -> std::vector<char> {
   static_assert(sizeof(wchar_t) == 2);
   std::vector<char> bytes(2 + text.size() * 2 + (terminated ? 2 : 0));
-  bytes[0] = char(0xff);
-  bytes[1] = char(0xfe);
+  bytes[0] = static_cast<char>(0xff);
+  bytes[1] = static_cast<char>(0xfe);
   if (!text.empty()) std::memcpy(bytes.data() + 2, text.data(), text.size() * 2);
   return bytes;
 }
@@ -265,7 +265,7 @@ auto IncludeExpander::expand(
     if (decoded.empty()) return std::unexpected(IncludeError{L"Invalid text encoding: " + path, 0, {}});
     source = decoded;
   }
-  out.root_lines = narrow ? 1 + int(std::ranges::count(source, '\n')) : count_lines(source);
+  out.root_lines = narrow ? 1 + static_cast<int>(std::ranges::count(source, '\n')) : count_lines(source);
   lines.clear();
   if (!lines.add(path, 1, out.root_lines)) return std::unexpected(IncludeError{L"Invalid root line count", 0, {}});
   if (!force_text && !cache.directory.empty() && !path.empty() && cache.read(manifest)) {
@@ -276,7 +276,7 @@ auto IncludeExpander::expand(
     if (out.manifest_hit) {
       CacheTimer timer(cache.times, 13);
       for (auto const& dep: manifest.inputs)
-        if (!lines.add(dep.path, int(dep.line), int(dep.count)))
+        if (!lines.add(dep.path, static_cast<int>(dep.line), static_cast<int>(dep.count)))
           return std::unexpected(IncludeError{L"Invalid include line: " + dep.path, 0, {}});
       return out;
     }
@@ -430,7 +430,7 @@ auto IncludeExpander::expand(
         auto const legacy_count = utf16_active ? legacy_count_lines_utf16_as_cp932(file->normalized) : count;
         if (!legacy_lines->add(name, line, legacy_count)) legacy_lines.reset();
       }
-      manifest.inputs.push_back({name, unsigned(line), unsigned(count), file->size});
+      manifest.inputs.push_back({name, static_cast<unsigned>(line), static_cast<unsigned>(count), file->size});
       replacement = unpack(file->normalized);
     }
     body.replace(start, end - start, replacement);
@@ -486,9 +486,9 @@ struct Decoder {
       if (!depth && high >= 0xd800 && high <= 0xdbff && bytes.size() == 2) {
         auto const low = take<std::uint16_t>();
         if (low < 0xdc00 || low > 0xdfff) return {};
-        return Value(char32_t(0x10000 + (high - 0xd800) * 1024 + low - 0xdc00));
+        return Value(static_cast<char32_t>(0x10000 + (high - 0xd800) * 1024 + low - 0xdc00));
       }
-      return Value(char32_t(high));
+      return Value(static_cast<char32_t>(high));
     }
     if (tag != Tag::array || bytes.size() < 4) return {};
     auto const count = take<std::uint32_t>();
@@ -540,12 +540,12 @@ struct Encoder {
       break;
     case Kind::boolean:
       tag(Tag::boolean);
-      put(std::uint8_t(item.scalar()));
+      put(static_cast<std::uint8_t>(item.scalar()));
       break;
     case Kind::character: {
       tag(Tag::character);
       std::wstring units;
-      text::append_point(units, char32_t(item.scalar()));
+      text::append_point(units, static_cast<char32_t>(item.scalar()));
       for (auto unit: units) put(unit);
       break;
     }
@@ -554,13 +554,13 @@ struct Encoder {
       if (item.element_kind() == Kind::character) {
         std::wstring units;
         for (auto cp: item.points()) text::append_point(units, cp);
-        put(std::uint32_t(units.size()));
+        put(static_cast<std::uint32_t>(units.size()));
         for (auto unit: units) {
           tag(Tag::character);
           put(unit);
         }
       } else {
-        put(std::uint32_t(item.size()));
+        put(static_cast<std::uint32_t>(item.size()));
         for (std::size_t i = 0; i < item.size(); ++i)
           if (!write(item.at(i), depth + 1)) return false;
       }

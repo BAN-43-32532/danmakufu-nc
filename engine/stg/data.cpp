@@ -47,7 +47,7 @@ auto decimal(Word token) -> double {
   bool const negative = token.starts_with('-');
   if (negative || token.starts_with('+')) token.remove_prefix(1);
   constexpr std::size_t            precision = 800;
-  std::array<char, precision + 32> ascii;
+  std::string                      ascii(precision + 32, '\0');
   std::size_t                      count{};
   std::int64_t                     scale{};
   bool                             fraction{}, sticky{};
@@ -100,13 +100,13 @@ struct Scanner {
 
   auto peek() const -> char { return pos < input.size() ? input[pos] : '\0'; }
 
-  void fail(std::string message) {
+  auto fail(std::string message) -> void {
     if (error.empty()) error = std::move(message);
   }
 
   auto more() const -> bool { return error.empty() && peek() != 0; }
 
-  void skip() {
+  auto skip() -> void {
     while (more()) {
       if (peek() == ' ' || peek() == '\t') {
         ++pos;
@@ -168,7 +168,7 @@ struct Scanner {
     return input.substr(begin, pos - begin);
   }
 
-  void expect(Word wanted) {
+  auto expect(Word wanted) -> void {
     auto got = next();
     if (wanted == "{" && kind == Kind::line) got = next();
     if (got != wanted) fail("CheckType error[" + std::string(got) + "]:");
@@ -221,7 +221,7 @@ struct Scanner {
          | (static_cast<unsigned>(v[2]) & 255u);
   }
 
-  void animation(AnimatedEntry& entry) {
+  auto animation(AnimatedEntry& entry) -> void {
     expect("{");
     while (error.empty()) {
       auto const key = next();
@@ -254,7 +254,7 @@ struct Scanner {
     return 1;
   }
 
-  void shot_field(Word key, ShotDataEntry& entry) {
+  auto shot_field(Word key, ShotDataEntry& entry) -> void {
     if (key == "delay_color") entry.delay_color = color();
     else if (key == "delay_id") entry.delay_id = scalar();
     else if (key == "delay_rect") entry.delay_rect = args(4).rect();
@@ -316,8 +316,9 @@ struct Scanner {
         auto w = std::abs(static_cast<std::int64_t>(r.right) - r.left);
         auto h = std::abs(static_cast<std::int64_t>(r.bottom) - r.top);
         auto side = std::ranges::min(w, h);
-        auto radius = extended ? static_cast<double>(side) / 3. - 3.
-                               : static_cast<double>(std::max<std::int64_t>(3, side / 3 - 3));
+        auto radius = extended
+                      ? static_cast<double>(side) / 3. - 3.
+                      : static_cast<double>(std::ranges::max(std::int64_t{3}, static_cast<std::int64_t>(side / 3 - 3)));
         entry.collisions.push_back({radius});
       }
     } else if (entry.type_item < 0) entry.type_item = id;

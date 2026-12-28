@@ -5,32 +5,34 @@ import dnc.engine.core.utility;
 import dnc.engine.session.vfs_host;
 
 namespace engine::stg {
-std::string Paths::get_system_resource_directory() { return module_directory() + "resource/"; }
+auto Paths::get_system_resource_directory() -> std::string { return module_directory() + "resource/"; }
 
-std::string Paths::get_system_image_directory() { return get_system_resource_directory() + "img/"; }
+auto Paths::get_system_image_directory() -> std::string { return get_system_resource_directory() + "img/"; }
 
-std::string Paths::get_system_bgm_directory() { return get_system_resource_directory() + "bgm/"; }
+auto Paths::get_system_bgm_directory() -> std::string { return get_system_resource_directory() + "bgm/"; }
 
-std::string Paths::get_system_se_directory() { return get_system_resource_directory() + "se/"; }
+auto Paths::get_system_se_directory() -> std::string { return get_system_resource_directory() + "se/"; }
 
-std::string Paths::get_stg_script_root_directory() { return module_directory() + "script/"; }
+auto Paths::get_stg_script_root_directory() -> std::string { return module_directory() + "script/"; }
 
-std::string Paths::get_stg_default_script_directory() { return get_stg_script_root_directory() + "default_system/"; }
+auto Paths::get_stg_default_script_directory() -> std::string {
+  return get_stg_script_root_directory() + "default_system/";
+}
 
-std::string Paths::get_player_script_root_directory() { return module_directory() + "script/player/"; }
+auto Paths::get_player_script_root_directory() -> std::string { return module_directory() + "script/player/"; }
 
-std::string Paths::get_replay_save_directory(std::string const& script_path) {
+auto Paths::get_replay_save_directory(std::string const& script_path) -> std::string {
   std::string dir = PathProperty::get_file_directory(script_path) + "replay/";
   return dir;
 }
 
-std::string Paths::get_common_data_path(std::string const& script_path, std::string_view area) {
+auto Paths::get_common_data_path(std::string const& script_path, std::string_view area) -> std::string {
   std::string dir_save  = PathProperty::get_file_directory(script_path) + "data/";
   std::string name_main = PathProperty::get_file_name_without_extension(script_path);
   return dir_save + name_main + "_common_" + std::string(area) + ".dat";
 }
 
-std::string Paths::extend_relative_to_full(std::string_view dir, std::string path) {
+auto Paths::extend_relative_to_full(std::string_view dir, std::string path) -> std::string {
   std::ranges::replace(path, '\\', '/');
   if (path.starts_with("./")) path = std::string(dir) + path.substr(2);
   if (get_drive_name(path).empty()) path = module_directory() + path;
@@ -94,12 +96,14 @@ auto ScriptInformation::find_player_script_information_list(std::string const& r
   return adapt(find_players(root));
 }
 
-void ScriptInformation::sort_player_list(List& list) {
+auto ScriptInformation::sort_player_list(List& list) -> void {
   sort_players(list, std::identity{}, [](Info const& a, Info const& b) {
     if (!a || !b) return !a && b;
     return platform::path_before(a->get_script_path(), b->get_script_path());
   });
 }
 
-bool ScriptInformation::is_exclude_extension(std::string_view extension) { return excluded_extension(extension); }
+auto ScriptInformation::is_exclude_extension(std::string_view extension) -> bool {
+  return excluded_extension(extension);
+}
 }  // namespace engine::stg
