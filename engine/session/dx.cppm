@@ -88,241 +88,255 @@ class DxScript: public runtime::ScriptClientBase {
   static constexpr int OBJ_INVALID = -1;
 
   enum DxConstant : int {
-    ID_INVALID              = -1,
-    OBJ_SPLINE [[= script::ScriptConst{.dialects = zl_mask}]] = 1,
-    OBJ_SPRING_MASS_SYSTEM [[= script::ScriptConst{.dialects = zl_mask}]] = 2,
-    OBJ_PRIMITIVE_2D        = 1,
-    OBJ_SPRITE_2D           = 2,
-    OBJ_SPRITE_LIST_2D      = 3,
-    OBJ_PRIMITIVE_3D        = 4,
-    OBJ_SPRITE_3D           = 5,
-    OBJ_TRAJECTORY_3D       = 6,
-    OBJ_SHADER              = 7,
-    OBJ_MESH                = 8,
-    OBJ_TEXT                = 9,
-    OBJ_SOUND               = 10,
-    OBJ_FILE_TEXT           = 11,
-    OBJ_FILE_BINARY         = 12,
-    BLEND_NONE              = 0,
-    BLEND_ALPHA             = 1,
-    BLEND_ADD_RGB           = 2,
-    BLEND_ADD_ARGB          = 3,
-    BLEND_MULTIPLY          = 4,
-    BLEND_SUBTRACT          = 5,
-    BLEND_SHADOW            = 6,
-    BLEND_INV_DESTRGB       = 7,
-    BLEND_ALPHA_INV [[= script::ScriptConst{.dialects = sx_mask}]] = 8,
-    ALIGNMENT_TOP [[= script::ScriptConst{.dialects = sx_mask}]] = 3,
-    ALIGNMENT_BOTTOM [[= script::ScriptConst{.dialects = sx_mask}]] = 4,
-    COLOR_PERMUTE_A [[= script::ScriptConst{.dialects = sx_mask}]] = 0,
-    COLOR_PERMUTE_R [[= script::ScriptConst{.dialects = sx_mask}]] = 64,
-    COLOR_PERMUTE_G [[= script::ScriptConst{.dialects = sx_mask}]] = 128,
-    COLOR_PERMUTE_B [[= script::ScriptConst{.dialects = sx_mask}]] = 192,
-    COLOR_PERMUTE_ARGB [[= script::ScriptConst{.dialects = sx_mask}]] = 0x31b,
-    COLOR_PERMUTE_BGR [[= script::ScriptConst{.dialects = sx_mask}]] = 0x2e4,
-    COLOR_PERMUTE_BGRA [[= script::ScriptConst{.dialects = sx_mask}]] = 0x3e4,
-    FILTER_POINT [[= script::ScriptConst{.dialects = sx_mask}]] = 1,
-    FILTER_LINEAR [[= script::ScriptConst{.dialects = sx_mask}]] = 2,
-    SX_ALIGNMENT_CENTER [[= script::ScriptConst{.dialects = sx_mask, .name = "ALIGNMENT_CENTER"}]] = 2,
-    SX_OBJ_SHADER [[= script::ScriptConst{.dialects = sx_mask, .name = "OBJ_SHADER"}]] = 9,
-    SX_OBJ_MESH [[= script::ScriptConst{.dialects = sx_mask, .name = "OBJ_MESH"}]] = 10,
-    SX_OBJ_TEXT [[= script::ScriptConst{.dialects = sx_mask, .name = "OBJ_TEXT"}]] = 11,
-    SX_OBJ_SOUND [[= script::ScriptConst{.dialects = sx_mask, .name = "OBJ_SOUND"}]] = 12,
-    SX_OBJ_FILE_TEXT [[= script::ScriptConst{.dialects = sx_mask, .name = "OBJ_FILE_TEXT"}]] = 13,
-    SX_OBJ_FILE_BINARY [[= script::ScriptConst{.dialects = sx_mask, .name = "OBJ_FILE_BINARY"}]] = 14,
-    CAMERA_NORMAL [[= script::ScriptConst{.dialects = sx_mask}]] = 0,
-    CAMERA_LOOKAT [[= script::ScriptConst{.dialects = sx_mask}]] = 1,
-    CULL_NONE               = 1,
-    CULL_CW                 = 2,
-    CULL_CCW                = 3,
-    PRIMITIVE_POINT_LIST    = 1,
-    PRIMITIVE_LINELIST      = 2,
-    PRIMITIVE_LINESTRIP     = 3,
-    PRIMITIVE_TRIANGLELIST  = 4,
-    PRIMITIVE_TRIANGLESTRIP = 5,
-    PRIMITIVE_TRIANGLEFAN   = 6,
-    BORDER_NONE             = 0,
-    BORDER_FULL             = 1,
-    BORDER_SHADOW           = 2,
-    SOUND_BGM               = 0,
-    SOUND_SE                = 1,
-    SOUND_VOICE             = 2,
-    ALIGNMENT_LEFT          = 0,
-    ALIGNMENT_RIGHT         = 1,
-    ALIGNMENT_CENTER        = 4,
-    CODE_ACP                = 0,
-    CODE_UTF8               = 65001,
-    CODE_UTF16LE            = 65002,
-    CODE_UTF16BE            = 65003,
-    ENDIAN_LITTLE           = 0,
-    ENDIAN_BIG              = 1,
-    KEY_FREE                = 0,
-    KEY_PUSH                = 1,
-    KEY_PULL                = 2,
-    KEY_HOLD                = 3,
-    MOUSE_LEFT              = 0,
-    MOUSE_RIGHT             = 1,
-    MOUSE_MIDDLE            = 2,
-    KEY_ESCAPE              = 1,
-    KEY_1                   = 2,
-    KEY_2                   = 3,
-    KEY_3                   = 4,
-    KEY_4                   = 5,
-    KEY_5                   = 6,
-    KEY_6                   = 7,
-    KEY_7                   = 8,
-    KEY_8                   = 9,
-    KEY_9                   = 10,
-    KEY_0                   = 11,
-    KEY_MINUS               = 12,
-    KEY_EQUALS              = 13,
-    KEY_BACK                = 14,
-    KEY_TAB                 = 15,
-    KEY_Q                   = 16,
-    KEY_W                   = 17,
-    KEY_E                   = 18,
-    KEY_R                   = 19,
-    KEY_T                   = 20,
-    KEY_Y                   = 21,
-    KEY_U                   = 22,
-    KEY_I                   = 23,
-    KEY_O                   = 24,
-    KEY_P                   = 25,
-    KEY_LBRACKET            = 26,
-    KEY_RBRACKET            = 27,
-    KEY_RETURN              = 28,
-    KEY_LCONTROL            = 29,
-    KEY_A                   = 30,
-    KEY_S                   = 31,
-    KEY_D                   = 32,
-    KEY_F                   = 33,
-    KEY_G                   = 34,
-    KEY_H                   = 35,
-    KEY_J                   = 36,
-    KEY_K                   = 37,
-    KEY_L                   = 38,
-    KEY_SEMICOLON           = 39,
-    KEY_APOSTROPHE          = 40,
-    KEY_GRAVE               = 41,
-    KEY_LSHIFT              = 42,
-    KEY_BACKSLASH           = 43,
-    KEY_Z                   = 44,
-    KEY_X                   = 45,
-    KEY_C                   = 46,
-    KEY_V                   = 47,
-    KEY_B                   = 48,
-    KEY_N                   = 49,
-    KEY_M                   = 50,
-    KEY_COMMA               = 51,
-    KEY_PERIOD              = 52,
-    KEY_SLASH               = 53,
-    KEY_RSHIFT              = 54,
-    KEY_MULTIPLY            = 55,
-    KEY_LMENU               = 56,
-    KEY_SPACE               = 57,
-    KEY_CAPITAL             = 58,
-    KEY_F1                  = 59,
-    KEY_F2                  = 60,
-    KEY_F3                  = 61,
-    KEY_F4                  = 62,
-    KEY_F5                  = 63,
-    KEY_F6                  = 64,
-    KEY_F7                  = 65,
-    KEY_F8                  = 66,
-    KEY_F9                  = 67,
-    KEY_F10                 = 68,
-    KEY_NUMLOCK             = 69,
-    KEY_SCROLL              = 70,
-    KEY_NUMPAD7             = 71,
-    KEY_NUMPAD8             = 72,
-    KEY_NUMPAD9             = 73,
-    KEY_SUBTRACT            = 74,
-    KEY_NUMPAD4             = 75,
-    KEY_NUMPAD5             = 76,
-    KEY_NUMPAD6             = 77,
-    KEY_ADD                 = 78,
-    KEY_NUMPAD1             = 79,
-    KEY_NUMPAD2             = 80,
-    KEY_NUMPAD3             = 81,
-    KEY_NUMPAD0             = 82,
-    KEY_DECIMAL             = 83,
-    KEY_F11                 = 87,
-    KEY_F12                 = 88,
-    KEY_F13                 = 100,
-    KEY_F14                 = 101,
-    KEY_F15                 = 102,
-    KEY_KANA                = 112,
-    KEY_CONVERT             = 121,
-    KEY_NOCONVERT           = 123,
-    KEY_YEN                 = 125,
-    KEY_NUMPADEQUALS        = 141,
-    KEY_CIRCUMFLEX          = 144,
-    KEY_AT                  = 145,
-    KEY_COLON               = 146,
-    KEY_UNDERLINE           = 147,
-    KEY_KANJI               = 148,
-    KEY_STOP                = 149,
-    KEY_AX                  = 150,
-    KEY_UNLABELED           = 151,
-    KEY_NUMPADENTER         = 156,
-    KEY_RCONTROL            = 157,
-    KEY_NUMPADCOMMA         = 179,
-    KEY_DIVIDE              = 181,
-    KEY_SYSRQ               = 183,
-    KEY_RMENU               = 184,
-    KEY_PAUSE               = 197,
-    KEY_HOME                = 199,
-    KEY_UP                  = 200,
-    KEY_PRIOR               = 201,
-    KEY_LEFT                = 203,
-    KEY_RIGHT               = 205,
-    KEY_END                 = 207,
-    KEY_DOWN                = 208,
-    KEY_NEXT                = 209,
-    KEY_INSERT              = 210,
-    KEY_DELETE              = 211,
-    KEY_LWIN                = 219,
-    KEY_RWIN                = 220,
-    KEY_APPS                = 221,
-    KEY_POWER               = 222,
-    KEY_SLEEP               = 223,
-    COLOR_PERMUTE_RGB [[= script::ScriptConst{.dialects = sx_mask}]]    = 620,
-    COLOR_PERMUTE_RGBA [[= script::ScriptConst{.dialects = sx_mask}]]   = 876,
-    FILTER_NONE [[= script::ScriptConst{.dialects = sx_mask}]]          = 0,
-    FILTER_ANISOTROPIC [[= script::ScriptConst{.dialects = sx_mask}]]   = 3,
-    OBJ_BASE [[= script::ScriptConst{.dialects = sx_mask}]] = 0,
-    IFF_BMP [[= script::ScriptConst{.dialects = sx_mask}]] = 0,
-    IFF_JPG [[= script::ScriptConst{.dialects = sx_mask}]] = 1,
-    IFF_TGA [[= script::ScriptConst{.dialects = sx_mask}]] = 2,
-    IFF_DDS [[= script::ScriptConst{.dialects = sx_mask}]] = 4,
-    IFF_PPM [[= script::ScriptConst{.dialects = sx_mask}]] = 5,
-    SOUND_UNKNOWN [[= script::ScriptConst{.dialects = sx_mask}]] = 0,
-    SOUND_WAVE [[= script::ScriptConst{.dialects = sx_mask}]] = 1,
-    SOUND_OGG [[= script::ScriptConst{.dialects = sx_mask}]] = 2,
-    INFO_FORMAT [[= script::ScriptConst{.dialects = sx_mask}]] = 0,
-    INFO_CHANNEL [[= script::ScriptConst{.dialects = sx_mask}]] = 1,
-    INFO_AVG_BYTE_PER_SEC [[= script::ScriptConst{.dialects = sx_mask}]] = 3,
-    INFO_BLOCK_ALIGN [[= script::ScriptConst{.dialects = sx_mask}]] = 4,
-    INFO_BIT_PER_SAMPLE [[= script::ScriptConst{.dialects = sx_mask}]] = 5,
-    INFO_POSITION [[= script::ScriptConst{.dialects = sx_mask}]] = 6,
-    INFO_POSITION_SAMPLE [[= script::ScriptConst{.dialects = sx_mask}]] = 7,
-    INFO_LENGTH [[= script::ScriptConst{.dialects = sx_mask}]] = 8,
-    INFO_LENGTH_SAMPLE [[= script::ScriptConst{.dialects = sx_mask}]] = 9,
-    CHARSET_ANSI [[= script::ScriptConst{.dialects = sx_mask}]] = 0,
-    CHARSET_DEFAULT [[= script::ScriptConst{.dialects = sx_mask}]] = 1,
-    CHARSET_SHIFTJIS [[= script::ScriptConst{.dialects = sx_mask}]] = 128,
-    CHARSET_HANGUL [[= script::ScriptConst{.dialects = sx_mask}]] = 129,
-    CHARSET_JOHAB [[= script::ScriptConst{.dialects = sx_mask}]] = 130,
-    CHARSET_CHINESEBIG5 [[= script::ScriptConst{.dialects = sx_mask}]] = 136,
-    CHARSET_TURKISH [[= script::ScriptConst{.dialects = sx_mask}]] = 162,
-    CHARSET_VIETNAMESE [[= script::ScriptConst{.dialects = sx_mask}]] = 163,
-    CHARSET_HEBREW [[= script::ScriptConst{.dialects = sx_mask}]] = 177,
-    CHARSET_ARABIC [[= script::ScriptConst{.dialects = sx_mask}]] = 178,
-    CHARSET_THAI [[= script::ScriptConst{.dialects = sx_mask}]] = 222,
-    IFF_PNG [[= script::ScriptConst{.dialects = sx_mask}]]              = 3,
-    INFO_SAMPLE_RATE [[= script::ScriptConst{.dialects = sx_mask}]]     = 2,
-    OBJ_PARTICLE_LIST_2D [[= script::ScriptConst{.dialects = sx_mask}]] = 7,
-    OBJ_PARTICLE_LIST_3D [[= script::ScriptConst{.dialects = sx_mask}]] = 8,
+    ID_INVALID                                                                                            = -1,
+    OBJ_SPLINE[[= script::ScriptConst{.dialects = zl_mask}]]                                              = 1,
+    OBJ_SPRING_MASS_SYSTEM[[= script::ScriptConst{.dialects = zl_mask}]]                                  = 2,
+    OBJ_PRIMITIVE_2D                                                                                      = 1,
+    OBJ_SPRITE_2D                                                                                         = 2,
+    OBJ_SPRITE_LIST_2D                                                                                    = 3,
+    OBJ_PRIMITIVE_3D                                                                                      = 4,
+    OBJ_SPRITE_3D                                                                                         = 5,
+    OBJ_TRAJECTORY_3D                                                                                     = 6,
+    OBJ_SHADER                                                                                            = 7,
+    OBJ_MESH                                                                                              = 8,
+    OBJ_TEXT                                                                                              = 9,
+    OBJ_SOUND                                                                                             = 10,
+    OBJ_FILE_TEXT                                                                                         = 11,
+    OBJ_FILE_BINARY                                                                                       = 12,
+    BLEND_NONE                                                                                            = 0,
+    BLEND_ALPHA                                                                                           = 1,
+    BLEND_ADD_RGB                                                                                         = 2,
+    BLEND_ADD_ARGB                                                                                        = 3,
+    BLEND_MULTIPLY                                                                                        = 4,
+    BLEND_SUBTRACT                                                                                        = 5,
+    BLEND_SHADOW                                                                                          = 6,
+    BLEND_INV_DESTRGB                                                                                     = 7,
+    BLEND_ALPHA_INV[[= script::ScriptConst{.dialects = sx_mask}]]                                         = 8,
+    ALIGNMENT_TOP[[= script::ScriptConst{.dialects = sx_mask}]]                                           = 3,
+    ALIGNMENT_BOTTOM[[= script::ScriptConst{.dialects = sx_mask}]]                                        = 4,
+    COLOR_PERMUTE_A[[= script::ScriptConst{.dialects = sx_mask}]]                                         = 0,
+    COLOR_PERMUTE_R[[= script::ScriptConst{.dialects = sx_mask}]]                                         = 64,
+    COLOR_PERMUTE_G[[= script::ScriptConst{.dialects = sx_mask}]]                                         = 128,
+    COLOR_PERMUTE_B[[= script::ScriptConst{.dialects = sx_mask}]]                                         = 192,
+    COLOR_PERMUTE_ARGB[[= script::ScriptConst{.dialects = sx_mask}]]                                      = 0x31b,
+    COLOR_PERMUTE_BGR[[= script::ScriptConst{.dialects = sx_mask}]]                                       = 0x2e4,
+    COLOR_PERMUTE_BGRA[[= script::ScriptConst{.dialects = sx_mask}]]                                      = 0x3e4,
+    FILTER_POINT[[= script::ScriptConst{.dialects = sx_mask}]]                                            = 1,
+    FILTER_LINEAR[[= script::ScriptConst{.dialects = sx_mask}]]                                           = 2,
+    SX_ALIGNMENT_CENTER[[= script::ScriptConst{.dialects = sx_mask, .name = "ALIGNMENT_CENTER"}]]         = 2,
+    SX_OBJ_SHADER[[= script::ScriptConst{.dialects = sx_mask, .name = "OBJ_SHADER"}]]                     = 9,
+    SX_OBJ_MESH[[= script::ScriptConst{.dialects = sx_mask, .name = "OBJ_MESH"}]]                         = 10,
+    SX_OBJ_TEXT[[= script::ScriptConst{.dialects = sx_mask, .name = "OBJ_TEXT"}]]                         = 11,
+    SX_OBJ_SOUND[[= script::ScriptConst{.dialects = sx_mask, .name = "OBJ_SOUND"}]]                       = 12,
+    SX_OBJ_FILE_TEXT[[= script::ScriptConst{.dialects = sx_mask, .name = "OBJ_FILE_TEXT"}]]               = 13,
+    SX_OBJ_FILE_BINARY[[= script::ScriptConst{.dialects = sx_mask, .name = "OBJ_FILE_BINARY"}]]           = 14,
+    CAMERA_NORMAL[[= script::ScriptConst{.dialects = sx_mask}]]                                           = 0,
+    CAMERA_LOOKAT[[= script::ScriptConst{.dialects = sx_mask}]]                                           = 1,
+    CULL_NONE                                                                                             = 1,
+    CULL_CW                                                                                               = 2,
+    CULL_CCW                                                                                              = 3,
+    PRIMITIVE_POINT_LIST                                                                                  = 1,
+    PRIMITIVE_LINELIST                                                                                    = 2,
+    PRIMITIVE_LINESTRIP                                                                                   = 3,
+    PRIMITIVE_TRIANGLELIST                                                                                = 4,
+    PRIMITIVE_TRIANGLESTRIP                                                                               = 5,
+    PRIMITIVE_TRIANGLEFAN                                                                                 = 6,
+    BORDER_NONE                                                                                           = 0,
+    BORDER_FULL                                                                                           = 1,
+    BORDER_SHADOW                                                                                         = 2,
+    SOUND_BGM                                                                                             = 0,
+    SOUND_SE                                                                                              = 1,
+    SOUND_VOICE                                                                                           = 2,
+    ALIGNMENT_LEFT                                                                                        = 0,
+    ALIGNMENT_RIGHT                                                                                       = 1,
+    ALIGNMENT_CENTER                                                                                      = 4,
+    CODE_ACP                                                                                              = 0,
+    CODE_UTF8                                                                                             = 65001,
+    CODE_UTF16LE                                                                                          = 65002,
+    CODE_UTF16BE                                                                                          = 65003,
+    ENDIAN_LITTLE                                                                                         = 0,
+    ENDIAN_BIG                                                                                            = 1,
+    KEY_FREE                                                                                              = 0,
+    KEY_PUSH                                                                                              = 1,
+    KEY_PULL                                                                                              = 2,
+    KEY_HOLD                                                                                              = 3,
+    MOUSE_LEFT                                                                                            = 0,
+    MOUSE_RIGHT                                                                                           = 1,
+    MOUSE_MIDDLE                                                                                          = 2,
+    KEY_ESCAPE                                                                                            = 1,
+    KEY_1                                                                                                 = 2,
+    KEY_2                                                                                                 = 3,
+    KEY_3                                                                                                 = 4,
+    KEY_4                                                                                                 = 5,
+    KEY_5                                                                                                 = 6,
+    KEY_6                                                                                                 = 7,
+    KEY_7                                                                                                 = 8,
+    KEY_8                                                                                                 = 9,
+    KEY_9                                                                                                 = 10,
+    KEY_0                                                                                                 = 11,
+    KEY_MINUS                                                                                             = 12,
+    KEY_EQUALS                                                                                            = 13,
+    KEY_BACK                                                                                              = 14,
+    KEY_TAB                                                                                               = 15,
+    KEY_Q                                                                                                 = 16,
+    KEY_W                                                                                                 = 17,
+    KEY_E                                                                                                 = 18,
+    KEY_R                                                                                                 = 19,
+    KEY_T                                                                                                 = 20,
+    KEY_Y                                                                                                 = 21,
+    KEY_U                                                                                                 = 22,
+    KEY_I                                                                                                 = 23,
+    KEY_O                                                                                                 = 24,
+    KEY_P                                                                                                 = 25,
+    KEY_LBRACKET                                                                                          = 26,
+    KEY_RBRACKET                                                                                          = 27,
+    KEY_RETURN                                                                                            = 28,
+    KEY_LCONTROL                                                                                          = 29,
+    KEY_A                                                                                                 = 30,
+    KEY_S                                                                                                 = 31,
+    KEY_D                                                                                                 = 32,
+    KEY_F                                                                                                 = 33,
+    KEY_G                                                                                                 = 34,
+    KEY_H                                                                                                 = 35,
+    KEY_J                                                                                                 = 36,
+    KEY_K                                                                                                 = 37,
+    KEY_L                                                                                                 = 38,
+    KEY_SEMICOLON                                                                                         = 39,
+    KEY_APOSTROPHE                                                                                        = 40,
+    KEY_GRAVE                                                                                             = 41,
+    KEY_LSHIFT                                                                                            = 42,
+    KEY_BACKSLASH                                                                                         = 43,
+    KEY_Z                                                                                                 = 44,
+    KEY_X                                                                                                 = 45,
+    KEY_C                                                                                                 = 46,
+    KEY_V                                                                                                 = 47,
+    KEY_B                                                                                                 = 48,
+    KEY_N                                                                                                 = 49,
+    KEY_M                                                                                                 = 50,
+    KEY_COMMA                                                                                             = 51,
+    KEY_PERIOD                                                                                            = 52,
+    KEY_SLASH                                                                                             = 53,
+    KEY_RSHIFT                                                                                            = 54,
+    KEY_MULTIPLY                                                                                          = 55,
+    KEY_LMENU                                                                                             = 56,
+    KEY_SPACE                                                                                             = 57,
+    KEY_CAPITAL                                                                                           = 58,
+    KEY_F1                                                                                                = 59,
+    KEY_F2                                                                                                = 60,
+    KEY_F3                                                                                                = 61,
+    KEY_F4                                                                                                = 62,
+    KEY_F5                                                                                                = 63,
+    KEY_F6                                                                                                = 64,
+    KEY_F7                                                                                                = 65,
+    KEY_F8                                                                                                = 66,
+    KEY_F9                                                                                                = 67,
+    KEY_F10                                                                                               = 68,
+    KEY_NUMLOCK                                                                                           = 69,
+    KEY_SCROLL                                                                                            = 70,
+    KEY_NUMPAD7                                                                                           = 71,
+    KEY_NUMPAD8                                                                                           = 72,
+    KEY_NUMPAD9                                                                                           = 73,
+    KEY_SUBTRACT                                                                                          = 74,
+    KEY_NUMPAD4                                                                                           = 75,
+    KEY_NUMPAD5                                                                                           = 76,
+    KEY_NUMPAD6                                                                                           = 77,
+    KEY_ADD                                                                                               = 78,
+    KEY_NUMPAD1                                                                                           = 79,
+    KEY_NUMPAD2                                                                                           = 80,
+    KEY_NUMPAD3                                                                                           = 81,
+    KEY_NUMPAD0                                                                                           = 82,
+    KEY_DECIMAL                                                                                           = 83,
+    KEY_F11                                                                                               = 87,
+    KEY_F12                                                                                               = 88,
+    KEY_F13                                                                                               = 100,
+    KEY_F14                                                                                               = 101,
+    KEY_F15                                                                                               = 102,
+    KEY_KANA                                                                                              = 112,
+    KEY_CONVERT                                                                                           = 121,
+    KEY_NOCONVERT                                                                                         = 123,
+    KEY_YEN                                                                                               = 125,
+    KEY_NUMPADEQUALS                                                                                      = 141,
+    KEY_CIRCUMFLEX                                                                                        = 144,
+    KEY_AT                                                                                                = 145,
+    KEY_COLON                                                                                             = 146,
+    KEY_UNDERLINE                                                                                         = 147,
+    KEY_KANJI                                                                                             = 148,
+    KEY_STOP                                                                                              = 149,
+    KEY_AX                                                                                                = 150,
+    KEY_UNLABELED                                                                                         = 151,
+    KEY_NUMPADENTER                                                                                       = 156,
+    KEY_RCONTROL                                                                                          = 157,
+    KEY_NUMPADCOMMA                                                                                       = 179,
+    KEY_DIVIDE                                                                                            = 181,
+    KEY_SYSRQ                                                                                             = 183,
+    KEY_RMENU                                                                                             = 184,
+    KEY_PAUSE                                                                                             = 197,
+    KEY_HOME                                                                                              = 199,
+    KEY_UP                                                                                                = 200,
+    KEY_PRIOR                                                                                             = 201,
+    KEY_LEFT                                                                                              = 203,
+    KEY_RIGHT                                                                                             = 205,
+    KEY_END                                                                                               = 207,
+    KEY_DOWN                                                                                              = 208,
+    KEY_NEXT                                                                                              = 209,
+    KEY_INSERT                                                                                            = 210,
+    KEY_DELETE                                                                                            = 211,
+    KEY_LWIN                                                                                              = 219,
+    KEY_RWIN                                                                                              = 220,
+    KEY_APPS                                                                                              = 221,
+    KEY_POWER                                                                                             = 222,
+    KEY_SLEEP                                                                                             = 223,
+    COLOR_PERMUTE_RGB[[= script::ScriptConst{.dialects = sx_mask}]]                                       = 620,
+    COLOR_PERMUTE_RGBA[[= script::ScriptConst{.dialects = sx_mask}]]                                      = 876,
+    FILTER_NONE[[= script::ScriptConst{.dialects = sx_mask}]]                                             = 0,
+    FILTER_ANISOTROPIC[[= script::ScriptConst{.dialects = sx_mask}]]                                      = 3,
+    OBJ_BASE[[= script::ScriptConst{.dialects = sx_mask}]]                                                = 0,
+    IFF_BMP[[= script::ScriptConst{.dialects = sx_mask}]]                                                 = 0,
+    IFF_JPG[[= script::ScriptConst{.dialects = sx_mask}]]                                                 = 1,
+    IFF_TGA[[= script::ScriptConst{.dialects = sx_mask}]]                                                 = 2,
+    IFF_DDS[[= script::ScriptConst{.dialects = sx_mask}]]                                                 = 4,
+    IFF_PPM[[= script::ScriptConst{.dialects = sx_mask}]]                                                 = 5,
+    SOUND_UNKNOWN[[= script::ScriptConst{.dialects = sx_mask}]]                                           = 0,
+    SOUND_WAVE[[= script::ScriptConst{.dialects = sx_mask}]]                                              = 1,
+    SOUND_OGG[[= script::ScriptConst{.dialects = sx_mask}]]                                               = 2,
+    INFO_FORMAT[[= script::ScriptConst{.dialects = sx_mask}]]                                             = 0,
+    INFO_CHANNEL[[= script::ScriptConst{.dialects = sx_mask}]]                                            = 1,
+    INFO_AVG_BYTE_PER_SEC[[= script::ScriptConst{.dialects = sx_mask}]]                                   = 3,
+    INFO_BLOCK_ALIGN[[= script::ScriptConst{.dialects = sx_mask}]]                                        = 4,
+    INFO_BIT_PER_SAMPLE[[= script::ScriptConst{.dialects = sx_mask}]]                                     = 5,
+    INFO_POSITION[[= script::ScriptConst{.dialects = sx_mask}]]                                           = 6,
+    INFO_POSITION_SAMPLE[[= script::ScriptConst{.dialects = sx_mask}]]                                    = 7,
+    INFO_LENGTH[[= script::ScriptConst{.dialects = sx_mask}]]                                             = 8,
+    INFO_LENGTH_SAMPLE[[= script::ScriptConst{.dialects = sx_mask}]]                                      = 9,
+    CHARSET_ANSI[[= script::ScriptConst{.dialects = sx_mask}]]                                            = 0,
+    CHARSET_DEFAULT[[= script::ScriptConst{.dialects = sx_mask}]]                                         = 1,
+    CHARSET_SHIFTJIS[[= script::ScriptConst{.dialects = sx_mask}]]                                        = 128,
+    CHARSET_HANGUL[[= script::ScriptConst{.dialects = sx_mask}]]                                          = 129,
+    CHARSET_JOHAB[[= script::ScriptConst{.dialects = sx_mask}]]                                           = 130,
+    CHARSET_CHINESEBIG5[[= script::ScriptConst{.dialects = sx_mask}]]                                     = 136,
+    CHARSET_TURKISH[[= script::ScriptConst{.dialects = sx_mask}]]                                         = 162,
+    CHARSET_VIETNAMESE[[= script::ScriptConst{.dialects = sx_mask}]]                                      = 163,
+    CHARSET_HEBREW[[= script::ScriptConst{.dialects = sx_mask}]]                                          = 177,
+    CHARSET_ARABIC[[= script::ScriptConst{.dialects = sx_mask}]]                                          = 178,
+    CHARSET_THAI[[= script::ScriptConst{.dialects = sx_mask}]]                                            = 222,
+    IFF_PNG[[= script::ScriptConst{.dialects = sx_mask}]]                                                 = 3,
+    INFO_SAMPLE_RATE[[= script::ScriptConst{.dialects = sx_mask}]]                                        = 2,
+    OBJ_PARTICLE_LIST_2D[[= script::ScriptConst{.dialects = sx_mask}]]                                    = 7,
+    OBJ_PARTICLE_LIST_3D[[= script::ScriptConst{.dialects = sx_mask}]]                                    = 8,
+    ZL_OBJ_PRIMITIVE_2D[[= script::ScriptConst{.dialects = zl_mask, .name = "OBJ_PRIMITIVE_2D"}]]         = 3,
+    ZL_OBJ_SPRITE_2D[[= script::ScriptConst{.dialects = zl_mask, .name = "OBJ_SPRITE_2D"}]]               = 4,
+    ZL_OBJ_SPRITE_LIST_2D[[= script::ScriptConst{.dialects = zl_mask, .name = "OBJ_SPRITE_LIST_2D"}]]     = 5,
+    ZL_OBJ_PRIMITIVE_3D[[= script::ScriptConst{.dialects = zl_mask, .name = "OBJ_PRIMITIVE_3D"}]]         = 6,
+    ZL_OBJ_SPRITE_3D[[= script::ScriptConst{.dialects = zl_mask, .name = "OBJ_SPRITE_3D"}]]               = 7,
+    ZL_OBJ_TRAJECTORY_3D[[= script::ScriptConst{.dialects = zl_mask, .name = "OBJ_TRAJECTORY_3D"}]]       = 8,
+    ZL_OBJ_PARTICLE_LIST_2D[[= script::ScriptConst{.dialects = zl_mask, .name = "OBJ_PARTICLE_LIST_2D"}]] = 9,
+    ZL_OBJ_PARTICLE_LIST_3D[[= script::ScriptConst{.dialects = zl_mask, .name = "OBJ_PARTICLE_LIST_3D"}]] = 10,
+    ZL_OBJ_SHADER[[= script::ScriptConst{.dialects = zl_mask, .name = "OBJ_SHADER"}]]                     = 11,
+    ZL_OBJ_MESH[[= script::ScriptConst{.dialects = zl_mask, .name = "OBJ_MESH"}]]                         = 12,
+    ZL_OBJ_TEXT[[= script::ScriptConst{.dialects = zl_mask, .name = "OBJ_TEXT"}]]                         = 13,
+    ZL_OBJ_SOUND[[= script::ScriptConst{.dialects = zl_mask, .name = "OBJ_SOUND"}]]                       = 14,
+    ZL_OBJ_FILE_TEXT[[= script::ScriptConst{.dialects = zl_mask, .name = "OBJ_FILE_TEXT"}]]               = 15,
+    ZL_OBJ_FILE_BINARY[[= script::ScriptConst{.dialects = zl_mask, .name = "OBJ_FILE_BINARY"}]]           = 16,
   };
 
   using ShaderRef                  = Effect;
@@ -672,72 +686,92 @@ class DxScript: public runtime::ScriptClientBase {
 
   void Func_Obj_Delete(int id);
 
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_Create"}]]
-  auto spline_create() -> int;
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_AddNode"}]]
-  auto spline_add_node(int id, double x, double y) -> void;
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_AddNode"}]]
-  auto spline_add_node(int id, double x, double y, double z) -> void;
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_AddNode"}]]
-  auto spline_add_node(int id, double x, double y, double dx, double dy) -> void;
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_AddNode"}]]
-  auto spline_add_node(int id, double x, double y, double z, double dx, double dy, double dz) -> void;
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_SetNode"}]]
-  auto spline_set_node(int id, int index, double x, double y, double z, double dx, double dy, double dz) -> void;
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_GetNode"}]]
-  auto spline_get_node(int id, int index) -> std::vector<double>;
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_GetNodeCount"}]]
-  auto spline_get_node_count(int id) -> int;
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_GetArcLength"}]]
-  auto spline_get_arc_length(int id, double t) -> double;
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_Align"}]]
-  auto spline_align(int id) -> void;
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_Lerp"}]]
-  auto spline_lerp(int id, double t) -> std::vector<double>;
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_LerpArc"}]]
-  auto spline_lerp_arc(int id, double t) -> std::vector<double>;
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_Create"}]]
-  auto spring_create() -> int;
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_Step"}]]
-  auto spring_step(int id) -> void;
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_SetGravity"}]]
-  auto spring_set_gravity(int id, double x, double y, double z) -> void;
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_SetGlobalDrag"}]]
-  auto spring_set_global_drag(int id, double drag) -> void;
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_AddNode"}]]
-  auto spring_add_node(
-    int id, double x, double y, double z, double vx, double vy, double vz, double mass, bool movable
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_Create"}]] auto spline_create() -> int;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_AddNode"}]] auto
+    spline_add_node(int id, double x, double y) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_AddNode"}]] auto
+    spline_add_node(int id, double x, double y, double z) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_AddNode"}]] auto
+    spline_add_node(int id, double x, double y, double dx, double dy) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_AddNode"}]] auto
+    spline_add_node(int id, double x, double y, double z, double dx, double dy, double dz) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_SetNode"}]] auto
+    spline_set_node(int id, int index, double x, double y, double z, double dx, double dy, double dz) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_GetNode"}]] auto spline_get_node(int id, int index)
+    -> std::vector<double>;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_GetNodeCount"}]] auto spline_get_node_count(int id)
+    -> int;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_GetArcLength"}]] auto
+    spline_get_arc_length(int id, double t) -> double;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_Align"}]] auto spline_align(int id) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_Lerp"}]] auto  spline_lerp(int id, double t)
+    -> std::vector<double>;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_LerpArc"}]] auto spline_lerp_arc(int id, double t)
+    -> std::vector<double>;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_Create"}]] auto spring_create() -> int;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_Step"}]] auto   spring_step(int id) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_SetGravity"}]] auto
+    spring_set_gravity(int id, double x, double y, double z) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_SetGlobalDrag"}]] auto
+    spring_set_global_drag(int id, double drag) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_AddNode"}]] auto
+    spring_add_node(int id, double x, double y, double z, double vx, double vy, double vz, double mass, bool movable)
+      -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_SetNode"}]] auto spring_set_node(
+    int    id,
+    int    index,
+    double x,
+    double y,
+    double z,
+    double vx,
+    double vy,
+    double vz,
+    double mass,
+    bool   movable
   ) -> void;
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_SetNode"}]]
-  auto spring_set_node(
-    int id, int index, double x, double y, double z, double vx, double vy, double vz, double mass, bool movable
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_GetNode"}]] auto spring_get_node(int id, int index)
+    -> std::vector<double>;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_RemoveNode"}]] auto spring_remove_node(int id, int index)
+    -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_AddSpring"}]] auto
+    spring_add_spring(int id, int a, int b, double stiffness, double damping, double rest) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_SetSpring"}]] auto
+    spring_set_spring(int id, int index, int a, int b, double stiffness, double damping, double rest) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_GetSpring"}]] auto spring_get_spring(int id, int index)
+    -> std::vector<double>;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_RemoveSpring"}]] auto
+    spring_remove_spring(int id, int index) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_AddPlane"}]] auto spring_add_plane(
+    int    id,
+    double x,
+    double y,
+    double z,
+    double nx,
+    double ny,
+    double nz,
+    double stiffness,
+    double damping,
+    double epsilon
   ) -> void;
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_GetNode"}]]
-  auto spring_get_node(int id, int index) -> std::vector<double>;
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_RemoveNode"}]]
-  auto spring_remove_node(int id, int index) -> void;
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_AddSpring"}]]
-  auto spring_add_spring(int id, int a, int b, double stiffness, double damping, double rest) -> void;
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_SetSpring"}]]
-  auto spring_set_spring(int id, int index, int a, int b, double stiffness, double damping, double rest) -> void;
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_GetSpring"}]]
-  auto spring_get_spring(int id, int index) -> std::vector<double>;
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_RemoveSpring"}]]
-  auto spring_remove_spring(int id, int index) -> void;
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_AddPlane"}]]
-  auto spring_add_plane(
-    int id, double x, double y, double z, double nx, double ny, double nz, double stiffness, double damping, double epsilon
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_SetPlane"}]] auto
+    spring_set_plane(int id, int index, double x, double y, double z, double nx, double ny, double nz) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_SetPlane"}]] auto spring_set_plane(
+    int    id,
+    int    index,
+    double x,
+    double y,
+    double z,
+    double nx,
+    double ny,
+    double nz,
+    double stiffness,
+    double damping,
+    double epsilon
   ) -> void;
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_SetPlane"}]]
-  auto spring_set_plane(int id, int index, double x, double y, double z, double nx, double ny, double nz) -> void;
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_SetPlane"}]]
-  auto spring_set_plane(
-    int id, int index, double x, double y, double z, double nx, double ny, double nz, double stiffness, double damping, double epsilon
-  ) -> void;
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_GetPlane"}]]
-  auto spring_get_plane(int id, int index) -> std::vector<double>;
-  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_RemovePlane"}]]
-  auto spring_remove_plane(int id, int index) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_GetPlane"}]] auto spring_get_plane(int id, int index)
+    -> std::vector<double>;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_RemovePlane"}]] auto
+    spring_remove_plane(int id, int index) -> void;
 
   [[= script::ScriptFn{.dialects = sx_mask}]] auto ClearRenderTargetA2(std::string_view name, int r, int g, int b, int a) -> bool;
   [[= script::ScriptFn{.dialects = sx_mask}]] auto ClearRenderTargetA3(std::string_view name, int r, int g, int b, int a, int left, int top, int right, int bottom) -> bool;

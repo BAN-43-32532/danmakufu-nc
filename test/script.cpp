@@ -503,15 +503,34 @@ auto zlabel_simulation(engine::dx::Device& device) -> void {
       ObjSpring_Step(s);
       assert(ObjSpring_GetNode(s,0)[0] == 0 && ObjSpring_GetNode(s,1)[0] == 0, "degenerate");
     }
+    @Types {
+      assert(OBJ_SPLINE == 1 && OBJ_SPRING_MASS_SYSTEM == 2, "sim constants");
+      assert(OBJ_PRIMITIVE_2D == 3 && OBJ_SPRITE_2D == 4 && OBJ_SPRITE_LIST_2D == 5, "2d constants");
+      assert(OBJ_PRIMITIVE_3D == 6 && OBJ_SPRITE_3D == 7 && OBJ_TRAJECTORY_3D == 8, "3d constants");
+      assert(OBJ_PARTICLE_LIST_2D == 9 && OBJ_PARTICLE_LIST_3D == 10, "particle constants");
+      assert(OBJ_SHADER == 11 && OBJ_MESH == 12 && OBJ_TEXT == 13 && OBJ_SOUND == 14, "resource constants");
+      assert(OBJ_FILE_TEXT == 15 && OBJ_FILE_BINARY == 16, "file constants");
+      assert(OBJ_SPLINE != OBJ_PRIMITIVE_2D && OBJ_SPRING_MASS_SYSTEM != OBJ_SPRITE_2D, "distinct");
+      assert(ObjPrim_Create(OBJ_SPLINE) == ID_INVALID && ObjPrim_Create(OBJ_SPRING_MASS_SYSTEM) == ID_INVALID, "reject");
+      assert(Obj_GetType(ObjPrim_Create(OBJ_PRIMITIVE_2D)) == OBJ_PRIMITIVE_2D, "prim2d type");
+      assert(Obj_GetType(ObjPrim_Create(OBJ_SPRITE_2D)) == OBJ_SPRITE_2D, "sprite2d type");
+      assert(Obj_GetType(ObjParticleList_Create(OBJ_PARTICLE_LIST_2D)) == OBJ_PARTICLE_LIST_2D, "particle2d type");
+      assert(Obj_GetType(ObjShader_Create()) == OBJ_SHADER, "shader type");
+      assert(Obj_GetType(ObjText_Create()) == OBJ_TEXT, "text type");
+      assert(Obj_GetType(ObjFile_Create(OBJ_FILE_TEXT)) == OBJ_FILE_TEXT, "file text type");
+      assert(Obj_GetType(ObjFile_Create(OBJ_FILE_BINARY)) == OBJ_FILE_BINARY, "file binary type");
+    }
   )"));
   auto verify = [&](bool ok) -> void {
-    if (!ok) std::println(stderr, "simulation error {}", engine::text::to_utf8(client.error_message_text()).value_or(""));
+    if (!ok)
+      std::println(stderr, "simulation error {}", engine::text::to_utf8(client.error_message_text()).value_or(""));
     check(ok);
   };
   verify(client.compile_source_unit());
   verify(client.run_script("Spline"));
   verify(client.run_script("Spring"));
   verify(client.run_script("Plane"));
+  verify(client.run_script("Types"));
 }
 
 void standard_library() {
@@ -609,11 +628,19 @@ void standard_library() {
     check(has_dx("SCREEN_HEIGHT",0) == profile.semantics.typed_int64);
     check(has_dx("IsIntersected_Line_Circle",8) == profile.semantics.typed_int64);
     if (profile.semantics.typed_int64) {
-      check(dx.set_source(R"(
+      auto const table_source = std::string(
+                                  label ? R"(
+        @Dimensions { SetScriptResult(SCREEN_WIDTH*10000+SCREEN_HEIGHT); }
+        @Tables {
+          assert(OBJ_SHADER==11 && OBJ_MESH==12 && OBJ_TEXT==13 && OBJ_SOUND==14,"type");
+          assert(OBJ_FILE_TEXT==15 && OBJ_FILE_BINARY==16 && ALIGNMENT_CENTER==2,"file");)"
+                                        : R"(
         @Dimensions { SetScriptResult(SCREEN_WIDTH*10000+SCREEN_HEIGHT); }
         @Tables {
           assert(OBJ_SHADER==9 && OBJ_MESH==10 && OBJ_TEXT==11 && OBJ_SOUND==12,"type");
-          assert(OBJ_FILE_TEXT==13 && OBJ_FILE_BINARY==14 && ALIGNMENT_CENTER==2,"file");
+          assert(OBJ_FILE_TEXT==13 && OBJ_FILE_BINARY==14 && ALIGNMENT_CENTER==2,"file");)"
+                                )
+                              + R"(
           assert(ALIGNMENT_TOP==3 && ALIGNMENT_BOTTOM==4 && FILTER_POINT==1 && FILTER_LINEAR==2,"state");
           assert(ColorHexToARGB(0x12345678,COLOR_PERMUTE_BGRA)==[120,86,52,18],"bgra");
           assert(IsIntersected_Line_Circle(0,0,5,0,1,4,1,1),"line");
@@ -633,7 +660,8 @@ void standard_library() {
           assert(Obj_GetParentScriptID(c)==172,"owner");
           Obj_SetParentScriptID(c);
         }
-      )"));
+      )";
+      check(dx.set_source(table_source));
       check(dx.compile_source_unit() && dx.run_script("Dimensions") && dx.get_result_value().as_real() == 9600720);
       screen.width = 1024;
       screen.height = 768;
@@ -648,129 +676,129 @@ void standard_library() {
     };
 
     constexpr auto dx_symbols = std::to_array<Symbol>({
-      {"ClearRenderTargetA2", 5, false},
-      {"ClearRenderTargetA3", 9, false},
-      {"ColorHexRGBtoHSV", 1, false},
-      {"ColorRGBtoHSV", 3, false},
-      {"GetCameraProjectionMatrix", 0, false},
-      {"GetCameraViewMatrix", 0, false},
-      {"GetCameraViewProjectionMatrix", 0, false},
-      {"GetObjectDistanceSq", 2, false},
-      {"GetSoundDivisionVolumeRate", 1, false},
-      {"GetVirtualKeyMapping", 1, false},
-      {"GetWindowedHeight", 0, false},
-      {"GetWindowedWidth", 0, false},
-      {"IsFullscreenMode", 0, false},
-      {"IsVertexShaderSupported", 2, false},
-      {"LoadMesh", 1, false},
-      {"LoadTextureEx", 3, false},
-      {"LoadTextureInLoadThreadEx", 3, false},
-      {"MatrixAdd", 2, false},
-      {"MatrixDeterminant", 1, false},
-      {"MatrixDivide", 2, false},
-      {"MatrixIdentity", 0, false},
-      {"MatrixInverse", 1, false},
-      {"MatrixLookAtLH", 3, false},
-      {"MatrixLookAtRH", 3, false},
-      {"MatrixRotate", 4, false},
-      {"MatrixSubtract", 2, false},
-      {"MatrixTransformVector", 2, false},
-      {"MatrixTranspose", 1, false},
-      {"ObjFileB_GetLastRead", 1, false},
-      {"ObjParticleList_ClearInstance", 1, false},
-      {"ObjParticleList_SetAutoClearInstance", 2, true},
-      {"OBJ_SPLINE", 0, true},
-      {"OBJ_SPRING_MASS_SYSTEM", 0, true},
-      {"ObjSpline_Create", 0, true},
-      {"ObjSpline_AddNode", 3, true},
-      {"ObjSpline_AddNode", 4, true},
-      {"ObjSpline_AddNode", 5, true},
-      {"ObjSpline_AddNode", 7, true},
-      {"ObjSpline_SetNode", 8, true},
-      {"ObjSpline_GetNode", 2, true},
-      {"ObjSpline_GetNodeCount", 1, true},
-      {"ObjSpline_GetArcLength", 2, true},
-      {"ObjSpline_Align", 1, true},
-      {"ObjSpline_Lerp", 2, true},
-      {"ObjSpline_LerpArc", 2, true},
-      {"ObjSpring_Create", 0, true},
-      {"ObjSpring_Step", 1, true},
-      {"ObjSpring_SetGravity", 4, true},
-      {"ObjSpring_SetGlobalDrag", 2, true},
-      {"ObjSpring_AddNode", 9, true},
-      {"ObjSpring_SetNode", 10, true},
-      {"ObjSpring_GetNode", 2, true},
-      {"ObjSpring_RemoveNode", 2, true},
-      {"ObjSpring_AddSpring", 6, true},
-      {"ObjSpring_SetSpring", 7, true},
-      {"ObjSpring_GetSpring", 2, true},
-      {"ObjSpring_RemoveSpring", 2, true},
-      {"ObjSpring_AddPlane", 10, true},
-      {"ObjSpring_SetPlane", 8, true},
-      {"ObjSpring_SetPlane", 11, true},
-      {"ObjSpring_GetPlane", 2, true},
-      {"ObjSpring_RemovePlane", 2, true},
-      {"ObjPrim_GetPrimitiveType", 1, false},
-      {"ObjPrim_GetTexture", 1, false},
-      {"ObjPrim_GetVertexAlpha", 2, false},
-      {"ObjPrim_GetVertexColor", 2, false},
-      {"ObjPrim_GetVertexColorHex", 2, false},
-      {"ObjRender_GetColor", 1, false},
-      {"ObjRender_Render", 1, false},
-      {"ObjRender_SetEnableDefaultTransformMatrix", 2, false},
-      {"ObjRender_SetRelativeObject", 2, false},
-      {"ObjRender_SetTextureFilter", 4, false},
-      {"ObjShader_GetFloat", 2, false},
-      {"ObjShader_GetInt", 2, false},
-      {"ObjShader_GetIntArray", 2, false},
-      {"ObjShader_GetMatrix", 2, false},
-      {"ObjShader_GetMatrixArray", 2, false},
-      {"ObjShader_GetTexture", 2, false},
-      {"ObjShader_GetVector", 2, false},
-      {"ObjShader_SetShaderT", 3, false},
-      {"ObjShader_ValidateTechnique", 2, false},
-      {"ObjSound_GetSamplesFFT", 4, false},
-      {"ObjText_GetText", 1, false},
-      {"ObjText_SetFixedWidth", 2, false},
-      {"ObjText_SetVerticalAlignment", 2, false},
-      {"Obj_Clone", 1, false},
-      {"Obj_CopyValueTable", 3, false},
-      {"Obj_CopyValueTableI", 3, false},
-      {"Obj_GetExistFrame", 1, false},
-      {"Obj_GetParentScriptID", 1, false},
-      {"Obj_SetParentScriptID", 1, false},
-      {"Obj_SetParentScriptID", 2, false},
-      {"RemoveMesh", 1, false},
-      {"SetEnableAntiAliasing", 1, false},
-      {"SetFullscreenDisplayShader", 1, false},
-      {"SetSoundDivisionVolumeRate", 2, false},
-      {"SetWindowedDisplayMatrix", 1, false},
-      {"SetWindowedDisplayShader", 1, false},
-      {"ObjMesh_SetColor", 2, false},
-      {"ObjText_SetVertexColor", 2, false},
-      {"ObjFileB_WriteBoolean", 2, false},
-      {"ObjFileB_WriteByte", 2, false},
-      {"ObjFileB_WriteShort", 2, false},
-      {"ObjFileB_WriteInteger", 2, false},
-      {"ObjFileB_WriteLong", 2, false},
-      {"ObjFileB_WriteFloat", 2, false},
-      {"ObjFileB_WriteDouble", 2, false},
-      {"IsIntersected_Circle_Circle", 6, false},
-      {"IsIntersected_Circle_Ellipse", 7, false},
-      {"IsIntersected_Circle_Polygon", 4, false},
-      {"IsIntersected_Circle_RegularPolygon", 8, false},
-      {"IsIntersected_Line_Ellipse", 9, false},
-      {"IsIntersected_Line_Line", 10, false},
-      {"IsIntersected_Line_Polygon", 6, false},
-      {"IsIntersected_Line_RegularPolygon", 10, false},
-      {"IsIntersected_Point_Line", 7, false},
-      {"IsIntersected_Point_Polygon", 3, false},
-      {"IsIntersected_Point_RegularPolygon", 7, false},
-      {"IsIntersected_Polygon_Ellipse", 5, false},
-      {"IsIntersected_Polygon_Polygon", 2, false},
-      {"IsIntersected_Polygon_RegularPolygon", 6, false},
-      {"ObjSprite2D_SetSourceRect", 2, false},
-      {"ObjSprite2D_SetDestRect", 2, false},
+      {                      "ClearRenderTargetA2",  5, false},
+      {                      "ClearRenderTargetA3",  9, false},
+      {                         "ColorHexRGBtoHSV",  1, false},
+      {                            "ColorRGBtoHSV",  3, false},
+      {                "GetCameraProjectionMatrix",  0, false},
+      {                      "GetCameraViewMatrix",  0, false},
+      {            "GetCameraViewProjectionMatrix",  0, false},
+      {                      "GetObjectDistanceSq",  2, false},
+      {               "GetSoundDivisionVolumeRate",  1, false},
+      {                     "GetVirtualKeyMapping",  1, false},
+      {                        "GetWindowedHeight",  0, false},
+      {                         "GetWindowedWidth",  0, false},
+      {                         "IsFullscreenMode",  0, false},
+      {                  "IsVertexShaderSupported",  2, false},
+      {                                 "LoadMesh",  1, false},
+      {                            "LoadTextureEx",  3, false},
+      {                "LoadTextureInLoadThreadEx",  3, false},
+      {                                "MatrixAdd",  2, false},
+      {                        "MatrixDeterminant",  1, false},
+      {                             "MatrixDivide",  2, false},
+      {                           "MatrixIdentity",  0, false},
+      {                            "MatrixInverse",  1, false},
+      {                           "MatrixLookAtLH",  3, false},
+      {                           "MatrixLookAtRH",  3, false},
+      {                             "MatrixRotate",  4, false},
+      {                           "MatrixSubtract",  2, false},
+      {                    "MatrixTransformVector",  2, false},
+      {                          "MatrixTranspose",  1, false},
+      {                     "ObjFileB_GetLastRead",  1, false},
+      {            "ObjParticleList_ClearInstance",  1, false},
+      {     "ObjParticleList_SetAutoClearInstance",  2,  true},
+      {                               "OBJ_SPLINE",  0,  true},
+      {                   "OBJ_SPRING_MASS_SYSTEM",  0,  true},
+      {                         "ObjSpline_Create",  0,  true},
+      {                        "ObjSpline_AddNode",  3,  true},
+      {                        "ObjSpline_AddNode",  4,  true},
+      {                        "ObjSpline_AddNode",  5,  true},
+      {                        "ObjSpline_AddNode",  7,  true},
+      {                        "ObjSpline_SetNode",  8,  true},
+      {                        "ObjSpline_GetNode",  2,  true},
+      {                   "ObjSpline_GetNodeCount",  1,  true},
+      {                   "ObjSpline_GetArcLength",  2,  true},
+      {                          "ObjSpline_Align",  1,  true},
+      {                           "ObjSpline_Lerp",  2,  true},
+      {                        "ObjSpline_LerpArc",  2,  true},
+      {                         "ObjSpring_Create",  0,  true},
+      {                           "ObjSpring_Step",  1,  true},
+      {                     "ObjSpring_SetGravity",  4,  true},
+      {                  "ObjSpring_SetGlobalDrag",  2,  true},
+      {                        "ObjSpring_AddNode",  9,  true},
+      {                        "ObjSpring_SetNode", 10,  true},
+      {                        "ObjSpring_GetNode",  2,  true},
+      {                     "ObjSpring_RemoveNode",  2,  true},
+      {                      "ObjSpring_AddSpring",  6,  true},
+      {                      "ObjSpring_SetSpring",  7,  true},
+      {                      "ObjSpring_GetSpring",  2,  true},
+      {                   "ObjSpring_RemoveSpring",  2,  true},
+      {                       "ObjSpring_AddPlane", 10,  true},
+      {                       "ObjSpring_SetPlane",  8,  true},
+      {                       "ObjSpring_SetPlane", 11,  true},
+      {                       "ObjSpring_GetPlane",  2,  true},
+      {                    "ObjSpring_RemovePlane",  2,  true},
+      {                 "ObjPrim_GetPrimitiveType",  1, false},
+      {                       "ObjPrim_GetTexture",  1, false},
+      {                   "ObjPrim_GetVertexAlpha",  2, false},
+      {                   "ObjPrim_GetVertexColor",  2, false},
+      {                "ObjPrim_GetVertexColorHex",  2, false},
+      {                       "ObjRender_GetColor",  1, false},
+      {                         "ObjRender_Render",  1, false},
+      {"ObjRender_SetEnableDefaultTransformMatrix",  2, false},
+      {              "ObjRender_SetRelativeObject",  2, false},
+      {               "ObjRender_SetTextureFilter",  4, false},
+      {                       "ObjShader_GetFloat",  2, false},
+      {                         "ObjShader_GetInt",  2, false},
+      {                    "ObjShader_GetIntArray",  2, false},
+      {                      "ObjShader_GetMatrix",  2, false},
+      {                 "ObjShader_GetMatrixArray",  2, false},
+      {                     "ObjShader_GetTexture",  2, false},
+      {                      "ObjShader_GetVector",  2, false},
+      {                     "ObjShader_SetShaderT",  3, false},
+      {              "ObjShader_ValidateTechnique",  2, false},
+      {                   "ObjSound_GetSamplesFFT",  4, false},
+      {                          "ObjText_GetText",  1, false},
+      {                    "ObjText_SetFixedWidth",  2, false},
+      {             "ObjText_SetVerticalAlignment",  2, false},
+      {                                "Obj_Clone",  1, false},
+      {                       "Obj_CopyValueTable",  3, false},
+      {                      "Obj_CopyValueTableI",  3, false},
+      {                        "Obj_GetExistFrame",  1, false},
+      {                    "Obj_GetParentScriptID",  1, false},
+      {                    "Obj_SetParentScriptID",  1, false},
+      {                    "Obj_SetParentScriptID",  2, false},
+      {                               "RemoveMesh",  1, false},
+      {                    "SetEnableAntiAliasing",  1, false},
+      {               "SetFullscreenDisplayShader",  1, false},
+      {               "SetSoundDivisionVolumeRate",  2, false},
+      {                 "SetWindowedDisplayMatrix",  1, false},
+      {                 "SetWindowedDisplayShader",  1, false},
+      {                         "ObjMesh_SetColor",  2, false},
+      {                   "ObjText_SetVertexColor",  2, false},
+      {                    "ObjFileB_WriteBoolean",  2, false},
+      {                       "ObjFileB_WriteByte",  2, false},
+      {                      "ObjFileB_WriteShort",  2, false},
+      {                    "ObjFileB_WriteInteger",  2, false},
+      {                       "ObjFileB_WriteLong",  2, false},
+      {                      "ObjFileB_WriteFloat",  2, false},
+      {                     "ObjFileB_WriteDouble",  2, false},
+      {              "IsIntersected_Circle_Circle",  6, false},
+      {             "IsIntersected_Circle_Ellipse",  7, false},
+      {             "IsIntersected_Circle_Polygon",  4, false},
+      {      "IsIntersected_Circle_RegularPolygon",  8, false},
+      {               "IsIntersected_Line_Ellipse",  9, false},
+      {                  "IsIntersected_Line_Line", 10, false},
+      {               "IsIntersected_Line_Polygon",  6, false},
+      {        "IsIntersected_Line_RegularPolygon", 10, false},
+      {                 "IsIntersected_Point_Line",  7, false},
+      {              "IsIntersected_Point_Polygon",  3, false},
+      {       "IsIntersected_Point_RegularPolygon",  7, false},
+      {            "IsIntersected_Polygon_Ellipse",  5, false},
+      {            "IsIntersected_Polygon_Polygon",  2, false},
+      {     "IsIntersected_Polygon_RegularPolygon",  6, false},
+      {                "ObjSprite2D_SetSourceRect",  2, false},
+      {                  "ObjSprite2D_SetDestRect",  2, false},
     });
     for (auto const& symbol: dx_symbols) {
       auto const expected{symbol.label_only ? label : profile.semantics.typed_int64};
@@ -1054,67 +1082,67 @@ void standard_library() {
       visible(symbol, symbol.value);
     std::string probe{"function acceptIds(ids) {return length(ids ~ [1]);} @Test {"};
     for (auto symbol: std::to_array<Symbol>({
-           {             "BLEND_ALPHA_INV",    8, false},
-           {               "CAMERA_NORMAL",    0, false},
-           {               "CAMERA_LOOKAT",    1, false},
-           {          "COLOR_PERMUTE_RGB",  620, false},
-           {         "COLOR_PERMUTE_RGBA",  876, false},
-           {                "FILTER_NONE",    0, false},
-           {         "FILTER_ANISOTROPIC",    3, false},
-           {                    "IFF_PNG",    3, false},
-           {           "INFO_SAMPLE_RATE",    2, false},
-           {       "OBJ_PARTICLE_LIST_2D",     7, false},
-           {       "OBJ_PARTICLE_LIST_3D",    8, false},
-           {                 "DELAY_LERP",    1, false},
-           {             "EV_CANCEL_ITEM", 1102, false},
-           {            "EV_COLLECT_ITEM", 1101, false},
-           {"EV_REQUEST_REQUIRE_ALL_DOWN",    6, false},
-           {        "INFO_MAXIMUM_DAMAGE",   13, false},
-           { "INFO_DAMAGE_PREVIOUS_FRAME",   14, false},
-           {"DELAY_DEFAULT", 0, false},
-           {"EV_DELETE_SHOT_PLAYER", 1003, false},
-           {"INFO_EXISTS", 36, false},
-           {"INFO_IS_FIXED_ANGLE", 43, false},
-           {"INFO_IS_REQUIRE_ALL_DOWN", 21, false},
-           {"INFO_ITEM_MOVE_TYPE", 34, false},
-           {"ITEM_AUTOCOLLECT_COLLECT_ALL", 2, false},
-           {"ITEM_AUTOCOLLECT_COLLECT_CIRCLE", 8, false},
-           {"ITEM_AUTOCOLLECT_PLAYER_SCOPE", 1, false},
-           {"ITEM_AUTOCOLLECT_POC_LINE", 4, false},
-           {"ITEM_MOVE_SCORE", 4, false},
-           {"MOVE_ANGLE", 1, false},
-           {"MOVE_LINE", 4, false},
-           {"MOVE_OTHER", -1, false},
-           {"MOVE_XY", 2, false},
-           {"MOVE_XY_ANGLE", 3, false},
-           {"OWNER_PLAYER", 0, false},
-           {"TOPLAYER_CHANGE", 16777216, false},
-           {"TRANSFORM_WAIT", 0, false},
-           {"TRANSFORM_ADD_SPEED_ANGLE", 1, false},
-           {"TRANSFORM_ANGULAR_MOVE", 2, false},
-           {"TRANSFORM_N_DECEL_CHANGE", 3, false},
-           {"TRANSFORM_GRAPHIC_CHANGE", 4, false},
-           {"TRANSFORM_BLEND_CHANGE", 5, false},
-           {"TRANSFORM_TO_SPEED_ANGLE", 6, false},
-           {"TRANSFORM_ADDPATTERN_A1", 7, false},
-           {"TRANSFORM_ADDPATTERN_A2", 8, false},
-           {"TRANSFORM_ADDPATTERN_B1", 9, false},
-           {"TRANSFORM_ADDPATTERN_B2", 10, false},
-           {"TRANSFORM_ADDPATTERN_C1", 11, false},
-           {"TRANSFORM_ADDPATTERN_C2", 12, false},
-           {"EV_APP_LOSE_FOCUS", 10000, false},
-           {"EV_APP_RESTORE_FOCUS", 10001, false},
-           {             "INFO_ITEM_TYPE",   35, false},
-           {                  "INFO_PATH",   37, false},
-           {       "ITEM_AUTOCOLLECT_ALL",   15, false},
-           {                "OWNER_ENEMY",    1, false},
-           {             "ANGLE_ABSOLUTE",    4,  true},
-           {               "ANGLE_CENTER",    2,  true},
-           {                "ANGLE_FIXED",    0,  true},
-           {             "ANGLE_RELATIVE",    5,  true},
-           {               "ANGLE_ROTATE",    1,  true},
-           {          "ORDER_ANGLE_SCALE",    0,  true},
-           {          "ORDER_SCALE_ANGLE",    1,  true},
+           {                "BLEND_ALPHA_INV",              8, false},
+           {                  "CAMERA_NORMAL",              0, false},
+           {                  "CAMERA_LOOKAT",              1, false},
+           {              "COLOR_PERMUTE_RGB",            620, false},
+           {             "COLOR_PERMUTE_RGBA",            876, false},
+           {                    "FILTER_NONE",              0, false},
+           {             "FILTER_ANISOTROPIC",              3, false},
+           {                        "IFF_PNG",              3, false},
+           {               "INFO_SAMPLE_RATE",              2, false},
+           {           "OBJ_PARTICLE_LIST_2D",  label ? 9 : 7, false},
+           {           "OBJ_PARTICLE_LIST_3D", label ? 10 : 8, false},
+           {                     "DELAY_LERP",              1, false},
+           {                 "EV_CANCEL_ITEM",           1102, false},
+           {                "EV_COLLECT_ITEM",           1101, false},
+           {    "EV_REQUEST_REQUIRE_ALL_DOWN",              6, false},
+           {            "INFO_MAXIMUM_DAMAGE",             13, false},
+           {     "INFO_DAMAGE_PREVIOUS_FRAME",             14, false},
+           {                  "DELAY_DEFAULT",              0, false},
+           {          "EV_DELETE_SHOT_PLAYER",           1003, false},
+           {                    "INFO_EXISTS",             36, false},
+           {            "INFO_IS_FIXED_ANGLE",             43, false},
+           {       "INFO_IS_REQUIRE_ALL_DOWN",             21, false},
+           {            "INFO_ITEM_MOVE_TYPE",             34, false},
+           {   "ITEM_AUTOCOLLECT_COLLECT_ALL",              2, false},
+           {"ITEM_AUTOCOLLECT_COLLECT_CIRCLE",              8, false},
+           {  "ITEM_AUTOCOLLECT_PLAYER_SCOPE",              1, false},
+           {      "ITEM_AUTOCOLLECT_POC_LINE",              4, false},
+           {                "ITEM_MOVE_SCORE",              4, false},
+           {                     "MOVE_ANGLE",              1, false},
+           {                      "MOVE_LINE",              4, false},
+           {                     "MOVE_OTHER",             -1, false},
+           {                        "MOVE_XY",              2, false},
+           {                  "MOVE_XY_ANGLE",              3, false},
+           {                   "OWNER_PLAYER",              0, false},
+           {                "TOPLAYER_CHANGE",       16777216, false},
+           {                 "TRANSFORM_WAIT",              0, false},
+           {      "TRANSFORM_ADD_SPEED_ANGLE",              1, false},
+           {         "TRANSFORM_ANGULAR_MOVE",              2, false},
+           {       "TRANSFORM_N_DECEL_CHANGE",              3, false},
+           {       "TRANSFORM_GRAPHIC_CHANGE",              4, false},
+           {         "TRANSFORM_BLEND_CHANGE",              5, false},
+           {       "TRANSFORM_TO_SPEED_ANGLE",              6, false},
+           {        "TRANSFORM_ADDPATTERN_A1",              7, false},
+           {        "TRANSFORM_ADDPATTERN_A2",              8, false},
+           {        "TRANSFORM_ADDPATTERN_B1",              9, false},
+           {        "TRANSFORM_ADDPATTERN_B2",             10, false},
+           {        "TRANSFORM_ADDPATTERN_C1",             11, false},
+           {        "TRANSFORM_ADDPATTERN_C2",             12, false},
+           {              "EV_APP_LOSE_FOCUS",          10000, false},
+           {           "EV_APP_RESTORE_FOCUS",          10001, false},
+           {                 "INFO_ITEM_TYPE",             35, false},
+           {                      "INFO_PATH",             37, false},
+           {           "ITEM_AUTOCOLLECT_ALL",             15, false},
+           {                    "OWNER_ENEMY",              1, false},
+           {                 "ANGLE_ABSOLUTE",              4,  true},
+           {                   "ANGLE_CENTER",              2,  true},
+           {                    "ANGLE_FIXED",              0,  true},
+           {                 "ANGLE_RELATIVE",              5,  true},
+           {                   "ANGLE_ROTATE",              1,  true},
+           {              "ORDER_ANGLE_SCALE",              0,  true},
+           {              "ORDER_SCALE_ANGLE",              1,  true},
     }))
       if (visible(symbol, 0)) probe += std::format("assert({} == {},\"{}\");", symbol.name, symbol.value, symbol.name);
     if (profile.semantics.typed_int64) {
@@ -1307,9 +1335,13 @@ void standard_library() {
       moving_ray.run_frame_step();
       check(moving_ray.data.lasers.length[moving_ray.slot()] == 5);
 
-      auto particle = stage.ObjParticleList_Create(engine::dx::DxScript::OBJ_PARTICLE_LIST_2D);
+      auto particle = stage.ObjParticleList_Create(
+        label ? engine::dx::DxScript::ZL_OBJ_PARTICLE_LIST_2D : engine::dx::DxScript::OBJ_PARTICLE_LIST_2D
+      );
       check(particle >= 0 && stage.Obj_IsExists(particle));
-      check(stage.ObjParticleList_Create(engine::dx::DxScript::OBJ_TEXT) == -1);
+      check(
+        stage.ObjParticleList_Create(label ? engine::dx::DxScript::ZL_OBJ_TEXT : engine::dx::DxScript::OBJ_TEXT) == -1
+      );
       check(!stage.IsIntersected_Point_Ellipse(0, 0, 0, 0, -2, 4));
       stage.ObjParticleList_SetScaleZ(particle, 7);
       check(stage.get_object_pointer(particle)->prim_part()->particles->next.pose.scale_.z == 7);
@@ -4063,7 +4095,10 @@ void script_directories() {
     check(files.mount(archive, conflict).value_or(false));
     for (auto profile: {DialectProfile::ph3sx_default(), DialectProfile::zlabel_default()}) {
       engine::dx::DxScript reader({.files = &files, .hooks = fixture::script_hooks(), .dialect = profile});
-      auto                 text_id     = reader.Func_ObjFile_Create(engine::dx::DxScript::SX_OBJ_FILE_TEXT);
+      auto                 text_id = reader.Func_ObjFile_Create(
+        profile.active == Dialect::zlabel ? engine::dx::DxScript::ZL_OBJ_FILE_TEXT
+                                          : engine::dx::DxScript::SX_OBJ_FILE_TEXT
+      );
       auto                 packed_path = engine::io::utf8_path((root / "packed" / "sub" / "file.txt").native());
       check(reader.Func_ObjFile_Open(text_id, packed_path));
       check(reader.Func_ObjFileT_GetLineCount(text_id) == 4);

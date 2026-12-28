@@ -819,18 +819,32 @@ ScriptValue DxScript::Func_Obj_IsValueExists(VirtualMachine& vm, int id, ScriptV
 }
 
 auto DxScript::Func_Obj_GetType(int id) -> double {
-  auto& manager = object_table();
-  if (typed_script()) {
-    if (auto* obj{get_object_pointer(id)}; obj && obj->kind >= Class::effect && obj->kind <= Class::binary)
-      return obj->get_object_type() + 2;
+  auto&      manager{object_table()};
+  bool const zlabel{script::matches(profile_.enabled, script::Dialect::zlabel)};
+  if (manager.is_sprite_slot(id)) return static_cast<double>(zlabel ? ZL_OBJ_SPRITE_2D : OBJ_SPRITE_2D);
+  if (manager.is_shot_slot(id)) return static_cast<double>(manager.shot_type(id));
+  if (manager.is_body_slot(id)) return static_cast<double>(manager.item_code);
+  auto* obj{get_object_pointer(id)};
+  if (!obj) return static_cast<double>(OBJ_INVALID);
+  int const raw{obj->get_object_type()};
+  if (obj->kind == Class::spline || obj->kind == Class::spring_mass_system) return static_cast<double>(raw);
+  if (zlabel) {
+    if (obj->prim_part() && obj->prim_part()->particles) return static_cast<double>(raw);
+    if (obj->kind >= Class::plane && obj->kind <= Class::trail && raw >= OBJ_PRIMITIVE_2D && raw <= OBJ_TRAJECTORY_3D)
+      return static_cast<double>(raw + 2);
+    if (obj->kind >= Class::effect && obj->kind <= Class::binary && raw >= OBJ_SHADER && raw <= OBJ_FILE_BINARY)
+      return static_cast<double>(raw + 4);
+    return static_cast<double>(raw);
   }
-  return double(
-    manager.is_sprite_slot(id)       ? OBJ_SPRITE_2D
-    : manager.is_shot_slot(id)       ? manager.shot_type(id)
-    : manager.is_body_slot(id)       ? manager.item_code
-    : manager.is_existing_object(id) ? manager.get_object_pointer(id)->get_object_type()
-                                     : OBJ_INVALID
-  );
+  if (
+    typed_script()
+    && obj->kind >= Class::effect
+    && obj->kind <= Class::binary
+    && raw >= OBJ_SHADER
+    && raw <= OBJ_FILE_BINARY
+  )
+    return static_cast<double>(raw + 2);
+  return static_cast<double>(raw);
 }
 
 void DxScript::Func_ObjRender_SetX(int id, double setting) {
@@ -1275,6 +1289,10 @@ void DxScript::Func_ObjShader_SetTexture(ObjShader_SetTextureArgs params) {
 
 int DxScript::Func_ObjPrimitive_Create(int type) {
   if (!check_run_in_main_thread()) return ID_INVALID;
+  if (script::matches(profile_.enabled, script::Dialect::zlabel)) {
+    if (type < ZL_OBJ_PRIMITIVE_2D || type > ZL_OBJ_TRAJECTORY_3D) return ID_INVALID;
+    type -= 2;
+  }
   std::shared_ptr<DxScriptPrimitiveObject> obj;
   auto                                     create = [&]<class Object>() { obj = dx_create<Object>(ports_); };
   if (type == OBJ_PRIMITIVE_2D) {
@@ -1983,10 +2001,13 @@ ScriptValue DxScript::Func_ObjSound_GetVolumeRate(VirtualMachine& vm, int id) {
 }
 
 int DxScript::Func_ObjFile_Create(int type) {
+  bool const zlabel{script::matches(profile_.enabled, script::Dialect::zlabel)};
+  int const  file_text{zlabel ? ZL_OBJ_FILE_TEXT : typed_script() ? SX_OBJ_FILE_TEXT : OBJ_FILE_TEXT};
+  int const  file_binary{zlabel ? ZL_OBJ_FILE_BINARY : typed_script() ? SX_OBJ_FILE_BINARY : OBJ_FILE_BINARY};
   std::shared_ptr<DxFileObject> obj;
-  if (type == (typed_script() ? SX_OBJ_FILE_TEXT : OBJ_FILE_TEXT)) {
+  if (type == file_text) {
     obj = dx_create<DxTextFileObject>(ports_);
-  } else if (type == (typed_script() ? SX_OBJ_FILE_BINARY : OBJ_FILE_BINARY)) {
+  } else if (type == file_binary) {
     obj = dx_create<DxBinaryFileObject>(ports_);
   }
 
@@ -2528,9 +2549,12 @@ auto DxScript::ObjSound_SetResumeEnable(int id, bool enable) -> void {
 }
 
 auto DxScript::ObjParticleList_Create(int type) -> int {
-  if (!check_run_in_main_thread() || (type != OBJ_PARTICLE_LIST_2D && type != OBJ_PARTICLE_LIST_3D)) return ID_INVALID;
+  bool const zlabel{script::matches(profile_.enabled, script::Dialect::zlabel)};
+  int const  list_2d{zlabel ? ZL_OBJ_PARTICLE_LIST_2D : OBJ_PARTICLE_LIST_2D};
+  int const  list_3d{zlabel ? ZL_OBJ_PARTICLE_LIST_3D : OBJ_PARTICLE_LIST_3D};
+  if (!check_run_in_main_thread() || (type != list_2d && type != list_3d)) return ID_INVALID;
   std::shared_ptr<Primitive> obj;
-  if (type == OBJ_PARTICLE_LIST_2D) {
+  if (type == list_2d) {
     obj = std::make_unique<Plane>(Plane::Shape::sprite);
     obj->device = ports_.graphics;
     obj->requires_tick_ = false;
