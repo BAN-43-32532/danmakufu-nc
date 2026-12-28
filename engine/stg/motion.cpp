@@ -20,9 +20,12 @@ void MotionBody::attach_reserved_pattern(MovePattern pattern) {
   if (!pattern_) angle_pattern();
   if (pattern.reserved_line_) {
     pattern.target_ = this;
-    pattern.set_at_frame(
+    if (pattern.type_line_ == LineKind::speed) pattern.set_at_speed(pattern.pos_to_, pattern.pending_frames_);
+    else if (pattern.type_line_ == LineKind::weight)
+      pattern.set_at_wait(pattern.pos_to_, {pattern.pending_frames_, pattern.max_speed_});
+    else pattern.set_at_frame(
       pattern.pos_to_,
-      std::clamp(std::trunc(pattern.pending_frames_), 1., double(std::numeric_limits<int>::max())),
+      std::ranges::clamp(std::trunc(pattern.pending_frames_), 1., static_cast<double>(std::numeric_limits<int>::max())),
       pattern.easing_ == 0 ? -1 : pattern.easing_
     );
     pattern.reserved_line_ = false;
@@ -51,7 +54,14 @@ void MotionBody::attach_reserved_pattern(MovePattern pattern) {
     if (pattern.ang_direction_ == double(MovePattern::NO_CHANGE)) pattern.ang_direction_ = get_direction_angle();
   } else if (pattern.type_move_ == MovePattern::TYPE_XY) {
     auto const xy = pattern.extended_ && pattern_->type_move_ == MovePattern::TYPE_XY;
-    auto const [s, c] = engine::simd::sincos(radians(xy ? pattern_->rotation_ : get_direction_angle()));
+    bool const local{pattern.rotated_ && xy && pattern_->rotated_};
+    if (pattern.rotated_) {
+      if (pattern.rotation_ == MovePattern::NO_CHANGE) pattern.rotation_ = local ? pattern_->rotation_ : 0.;
+      if (pattern.rotation_rate_ == MovePattern::NO_CHANGE) pattern.rotation_rate_ = local ? pattern_->rotation_rate_ : 0.;
+      if (pattern.angular_accel_ == MovePattern::NO_CHANGE) pattern.angular_accel_ = local ? pattern_->angular_accel_ : 0.;
+      if (pattern.angular_limit_ == MovePattern::NO_CHANGE) pattern.angular_limit_ = local ? pattern_->angular_limit_ : -MovePattern::NO_CHANGE;
+    }
+    auto const [s, c] = engine::simd::sincos(radians(local ? 0. : xy ? pattern_->rotation_ : get_direction_angle()));
     auto inherit = [&](double& x, double& y, double previous_x, double previous_y) {
       if (x == MovePattern::NO_CHANGE) x = previous_x * c - previous_y * s;
       if (y == MovePattern::NO_CHANGE) y = previous_x * s + previous_y * c;
@@ -144,6 +154,12 @@ void MovePattern::move_xy() {
     if (local_max_speed_y != -NO_CHANGE && local_acceleration_y < 0) local_speed_y = std::max(local_speed_y, local_max_speed_y);
   }
 
+  if (angular_accel_ != 0.) {
+    rotation_rate_ += angular_accel_;
+    if (angular_limit_ != -NO_CHANGE)
+      rotation_rate_ = angular_accel_ > 0. ? std::ranges::min(rotation_rate_, angular_limit_)
+                                         : std::ranges::max(rotation_rate_, angular_limit_);
+  }
   rotation_ += rotation_rate_;
   double dx = local_speed_x, dy = local_speed_y;
   if (rotation_ != 0) {
@@ -473,7 +489,7 @@ void MotionBody::refresh() {
   using namespace engine::ecs;
   release_slot();
   auto* p = pattern_;
-  if (!domain_ || !resident_allowed_ || !p || p->type_move_ == MovePattern::TYPE_LINE || p->extended_angle_ || p->type_move_ == MovePattern::TYPE_NONE) return;
+  if (!domain_ || !resident_allowed_ || !p || p->type_move_ == MovePattern::TYPE_LINE || p->extended_angle_ || p->rotated_ || p->type_move_ == MovePattern::TYPE_NONE) return;
   auto kind = p->type_move_ == MovePattern::TYPE_XY ? Kind::linear : Kind::polar;
   if (p->type_move_ == MovePattern::TYPE_OTHER) {
     if (p->item_mode_ == MovePattern::MOVE_NONE) return;

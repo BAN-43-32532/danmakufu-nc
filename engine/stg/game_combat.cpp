@@ -253,7 +253,41 @@ void StgIntersectionManager::run_frame_step() {
   used_ = 0;
   manual_shots_.clear();
   manual_shapes_.clear();
+  enemy_circles_.clear();
+  std::swap(display_, pending_display_);
+  pending_display_.clear();
   phase_ = Phase::scripts;
+}
+
+auto StgIntersectionManager::draw_visualization() -> void {
+  if (!visualize || !context().services.graphics) return;
+  auto const matrix{context().plane().matrix(true)};
+  std::vector<session::TransformedVertex> vertices;
+  auto point = [&](double x, double y) {
+    vertices.push_back({.position = math::mul(math::Vec4{static_cast<float>(x), static_cast<float>(y), 0, 1}, matrix),
+                        .diffuse_color = 0xccff5050u});
+  };
+  for (auto const& c: display_.circles) {
+    for (int i{}; i < 32; ++i)
+      for (int j: {i, i + 1}) {
+        double const a{j * std::numbers::pi / 16.};
+        point(c.x + std::cos(a) * c.r, c.y + std::sin(a) * c.r);
+      }
+  }
+  for (auto const& line: display_.lines) {
+    auto const angle{std::atan2(line.v - line.y, line.u - line.x)};
+    auto const dx{std::sin(angle) * line.width * .5}, dy{-std::cos(angle) * line.width * .5};
+    for (double side: {-1., 1.}) {
+      point(line.x + side * dx, line.y + side * dy);
+      point(line.u + side * dx, line.v + side * dy);
+      point(line.u + side * dx, line.v + side * dy);
+      point(line.u - side * dx, line.v - side * dy);
+    }
+    point(line.x + dx, line.y + dy);
+    point(line.x - dx, line.y - dy);
+  }
+  if (!vertices.empty())
+    context().draw({session::Primitive::lines, static_cast<int>(vertices.size() / 2), vertices.data(), {}, 0, false, false}, nullptr, {});
 }
 
 void StgIntersectionManager::add_target(Target const& target) {
@@ -414,6 +448,13 @@ void StgEnemyObject::simulate() {
   clear_intersected();
   core_.begin_frame();
   stage_move();
+  if (delete_frame && stage_controller_) {
+    if (*delete_frame <= 0) {
+      stage_controller_->get_main_object_manager()->delete_object(id_object_);
+      return;
+    }
+    --*delete_frame;
+  }
   if (auto_delete && stage_controller_) {
     auto r = stage_controller_->get_stage_information()->get_stg_frame_rect();
     auto const& [left, top, right, bottom] = stage_controller_->get_enemy_manager()->delete_clip;

@@ -28,7 +28,7 @@ auto stg_textures() { return &context(); }
 
 auto stg_input() { return &context(); }
 
-auto stg_ticks() { return context().ticks(); }
+
 }  // namespace
 
 auto bounded_increment(CounterUpdate update) noexcept -> std::int64_t {
@@ -245,25 +245,127 @@ auto StgControlScript::Func_AddArchiveFile(ScriptValue const& path) -> bool {
   return true;
 }
 
-auto StgControlScript::Func_GetCurrentFps() -> double {
-  if (!stg_fps()) return {};
-  EFpsController* fps_controller = stg_fps();
-  double          res            = fps_controller->get_current_work_fps();
-  return res;
+auto StgControlScript::AddArchiveFile(std::string const& path, std::int64_t offset) -> bool {
+  if (offset < 0) return false;
+  auto& host{context().control};
+  if (host.mount_at) return (*host.mount_at)(path, static_cast<std::uint64_t>(offset));
+  return offset == 0 && (context().is_archive_mounted(path) || context().add_archive_file(path));
 }
 
-auto StgControlScript::Func_GetStageTime() -> double {
-  if (!system_controller_) return {};
-  StgStageController* stage_controller = system_controller_->get_stage_controller();
-  if (stage_controller == nullptr) return 0.0;
+auto StgControlScript::GetArchiveFilePathList(std::string const& path, bool full) -> std::vector<std::string> {
+  auto& paths{context().control.archive_paths};
+  return paths ? (*paths)(path, full) : std::vector<std::string>{};
+}
 
-  auto const& info_stage = stage_controller->get_stage_information();
-  if (info_stage == nullptr) return {};
-  int time = static_cast<int>(stg_ticks());
+auto StgControlScript::GetConfigVirtualKeyMapping(int key) -> ScriptValue {
+  auto& map{context().control.key_mapping};
+  auto const binding{map ? (*map)(key) : KeyMapping{}};
+  std::vector pair{ScriptValue::integer(binding.key), ScriptValue::integer(binding.button)};
+  return create_value_array_value(pair);
+}
 
-  int    time_start = info_stage->get_stage_start_time();
-  double res        = time_start > 0 ? time - time_start : 0;
-  return res;
+auto StgControlScript::GetConfigWindowSizeList() -> ScriptValue {
+  auto* types{get_default_script_type_manager()};
+  auto* array{types->get_array_type(types->get_array_type(types->get_int_type()))};
+  auto result{ScriptValue::from_cell(script::Value::sequence(array))};
+  if (auto& sizes{context().control.window_sizes}; sizes)
+    for (auto size: (*sizes)()) {
+      std::vector pair{ScriptValue::integer(size.width), ScriptValue::integer(size.height)};
+      result.append(array, create_value_array_value(pair));
+    }
+  return result;
+}
+
+auto StgControlScript::GetCurrentRenderFps() -> double {
+  auto& fps{context().control.render_fps};
+  return fps ? (*fps)() : context().get_current_fps();
+}
+
+auto StgControlScript::GetCurrentUpdateFps() -> double {
+  return context().get_current_work_fps();
+}
+
+auto StgControlScript::SaveSnapShotA3(std::string const& path, int left, int top, int right, int bottom, int format) -> bool {
+  auto& save{context().control.snapshot};
+  return save && (*save)(path, {left, top, right, bottom}, std::ranges::clamp(format, 0, 5));
+}
+
+auto StgControlScript::SetEnableUnfocusedProcessing(bool enable) -> void {
+  auto& host{context().control};
+  host.process_unfocused = enable;
+  if (host.set_unfocused) (*host.set_unfocused)(enable);
+}
+
+auto StgControlScript::SetWindowTitle(std::string const& title) -> void {
+  if (auto& set{context().control.set_title}; set) (*set)(title);
+}
+
+auto StgControlScript::GetConfigWindowSizeIndex() -> int {
+  auto& read{context().control.size_index};
+  return read ? (*read)() : -1;
+}
+
+auto StgControlScript::GetConfigWindowTitle() -> std::string {
+  auto& read{context().control.default_title};
+  return read ? (*read)() : std::string{};
+}
+
+auto StgControlScript::GetLastFrameUpdateSpeed() -> std::int64_t {
+  auto& read{context().control.update_time};
+  return read ? (*read)() : 0;
+}
+
+auto StgControlScript::GetLastFrameRenderSpeed() -> std::int64_t {
+  auto& read{context().control.render_time};
+  return read ? (*read)() : 0;
+}
+
+auto StgControlScript::IsWindowFocused() -> bool {
+  auto& read{context().control.focused};
+  return read ? (*read)() : true;
+}
+
+auto StgControlScript::IsEngineFastMode() -> bool {
+  auto& read{context().control.fast_mode};
+  return read ? (*read)() : false;
+}
+
+auto StgControlScript::SetGraze(std::int64_t amount) -> void {
+  if (auto* stage{system_controller_ ? system_controller_->get_stage_controller() : nullptr})
+    if (auto info{stage->get_stage_information()}) info->set_graze(amount);
+}
+
+auto StgControlScript::SetScore(std::int64_t amount) -> void {
+  if (auto* stage{system_controller_ ? system_controller_->get_stage_controller() : nullptr})
+    if (auto info{stage->get_stage_information()}) info->set_score(amount);
+}
+
+auto StgControlScript::SetPoint(std::int64_t amount) -> void {
+  if (auto* stage{system_controller_ ? system_controller_->get_stage_controller() : nullptr})
+    if (auto info{stage->get_stage_information()}) info->set_point(amount);
+}
+
+auto StgControlScript::RenderToTextureA2(std::string const& name, int first, int last, bool clear) -> void {
+  if (auto& render{context().control.render_range}; render) (*render)(name, first, last, clear);
+  else Func_RenderToTextureA1({name, first, last, clear});
+}
+
+auto StgControlScript::RenderToTextureB2(std::string const& name, int id, bool clear) -> void {
+  if (auto& render{context().control.render_object}; render) (*render)(name, id, clear);
+  else Func_RenderToTextureB1({name, id, clear});
+}
+
+auto StgControlScript::Func_GetCurrentFps() -> double {
+  return typed_script() ? GetCurrentRenderFps() : GetCurrentUpdateFps();
+}
+
+auto StgControlScript::Func_GetStageTime() -> ScriptValue {
+  auto* controller{system_controller_ ? system_controller_->get_stage_controller() : nullptr};
+  auto info{controller ? controller->get_stage_information() : nullptr};
+  auto const start{info ? info->get_stage_start_time() : 0};
+  auto const now{context().elapsed_clock()};
+  auto const elapsed{start > 0 && now >= start ? now - start : 0};
+  return typed_script() ? ScriptValue::integer(elapsed) : create_real_value(static_cast<double>(elapsed));
 }
 
 auto StgControlScript::Func_GetStageTimeF() -> double {
@@ -277,18 +379,13 @@ auto StgControlScript::Func_GetStageTimeF() -> double {
   return res;
 }
 
-auto StgControlScript::Func_GetPackageTime() -> double {
-  if (!system_controller_) return {};
-  StgPackageController* package_controller = system_controller_->get_package_controller();
-  if (package_controller == nullptr) return 0.0;
-
-  std::shared_ptr<StgPackageInformation> info_package = package_controller->get_package_information();
-  if (info_package == nullptr) return {};
-  int time = static_cast<int>(stg_ticks());
-
-  int    time_start = info_package->get_package_start_time();
-  double res        = time_start > 0 ? time - time_start : 0;
-  return res;
+auto StgControlScript::Func_GetPackageTime() -> ScriptValue {
+  auto* controller{system_controller_ ? system_controller_->get_package_controller() : nullptr};
+  auto info{controller ? controller->get_package_information() : nullptr};
+  auto const start{info ? info->get_package_start_time() : 0};
+  auto const now{context().elapsed_clock()};
+  auto const elapsed{start > 0 && now >= start ? now - start : 0};
+  return typed_script() ? ScriptValue::integer(elapsed) : create_real_value(static_cast<double>(elapsed));
 }
 
 auto StgControlScript::Func_GetStgFrameLeft() -> double {
@@ -505,18 +602,19 @@ auto StgControlScript::Func_RenderToTextureB1(RenderToTextureB1Args const& param
   });
 }
 
-auto StgControlScript::Func_SaveSnapShotA1(std::string const& path) -> void {
-  if (!system_controller_) return;
-  if (!ports_.services.graphics || !ports_.graphics) return;
-  if (!stg_textures()) return;
-  if (!ports_.graphics->rendering()) return;
+auto StgControlScript::Func_SaveSnapShotA1(std::string const& path) -> ScriptValue {
+  if (typed_script()) return create_boolean_value(SaveSnapShotA3(path, 0, 0, context().get_screen_width(), context().get_screen_height(), 0));
+  if (!system_controller_) return {};
+  if (!ports_.services.graphics || !ports_.graphics) return {};
+  if (!stg_textures()) return {};
+  if (!ports_.graphics->rendering()) return {};
   ETextureManager*     texture_manager   = stg_textures();
   StgSystemController* system_controller = system_controller_;
-  if (system_controller == nullptr) return;
+  if (system_controller == nullptr) return {};
 
   DirectGraphics*          graphics = static_cast<DirectGraphics*>(ports_.graphics);
   std::shared_ptr<Texture> texture  = texture_manager->get_texture(TextureManager::TARGET_TRANSITION);
-  if (texture == nullptr) return;
+  if (texture == nullptr) return {};
 
   graphics->set_render_target(texture);
   graphics->begin_scene(true);
@@ -526,25 +624,27 @@ auto StgControlScript::Func_SaveSnapShotA1(std::string const& path) -> void {
 
   std::string dir = PathProperty::get_file_directory(path);
   File         f_dir(dir);
-  if (!stg_directory(f_dir)) return;
+  if (!stg_directory(f_dir)) return {};
 
   RECT rect = {0, 0, graphics->get_screen_width(), graphics->get_screen_height()};
   ports_.graphics->save_surface(texture.get(), path, &rect);
+  return {};
 }
 
-auto StgControlScript::Func_SaveSnapShotA2(SaveSnapShotA2Args const& params) -> void {
+auto StgControlScript::Func_SaveSnapShotA2(SaveSnapShotA2Args const& params) -> ScriptValue {
   auto& [path, rc_left, rc_top, rc_right, rc_bottom] = params;
-  if (!system_controller_) return;
-  if (!ports_.services.graphics || !ports_.graphics) return;
-  if (!stg_textures()) return;
-  if (!ports_.graphics->rendering()) return;
+  if (typed_script()) return create_boolean_value(SaveSnapShotA3(path, rc_left, rc_top, rc_right, rc_bottom, 0));
+  if (!system_controller_) return {};
+  if (!ports_.services.graphics || !ports_.graphics) return {};
+  if (!stg_textures()) return {};
+  if (!ports_.graphics->rendering()) return {};
   ETextureManager*     texture_manager   = stg_textures();
   StgSystemController* system_controller = system_controller_;
-  if (system_controller == nullptr) return;
+  if (system_controller == nullptr) return {};
 
   DirectGraphics*          graphics = static_cast<DirectGraphics*>(ports_.graphics);
   std::shared_ptr<Texture> texture  = texture_manager->get_texture(TextureManager::TARGET_TRANSITION);
-  if (texture == nullptr) return;
+  if (texture == nullptr) return {};
 
   graphics->set_render_target(texture);
   graphics->begin_scene(true);
@@ -554,10 +654,11 @@ auto StgControlScript::Func_SaveSnapShotA2(SaveSnapShotA2Args const& params) -> 
 
   std::string dir = PathProperty::get_file_directory(path);
   File         f_dir(dir);
-  if (!stg_directory(f_dir)) return;
+  if (!stg_directory(f_dir)) return {};
 
   RECT rect = {rc_left, rc_top, rc_right, rc_bottom};
   ports_.graphics->save_surface(texture.get(), path, &rect);
+  return {};
 }
 
 auto StgControlScript::Func_GetPlayerID() -> std::string {

@@ -239,13 +239,25 @@ constexpr std::array pause_marker{dx_constant<0>("__stgPauseFunction__")};
 constexpr std::array end_marker{dx_constant<0>("__stgEndFunction__")};
 constexpr std::array save_marker{dx_constant<0>("__stgReplaySaveFunction__")};
 
-static_assert(ctrl_fns.size() == 50);
-static_assert(ctrl_consts.size() == 16 && ctrl_consts_tail.size() == 37);
+constexpr auto extended_constants = [] consteval {
+  std::array<script::NativeFunction, stage_consts.size() - 2> table{};
+  std::size_t index{};
+  for (auto entry: stage_consts) {
+    if (entry.name == "SCREEN_WIDTH" || entry.name == "SCREEN_HEIGHT") continue;
+    if ((entry.name.starts_with("INFO_") && entry.number >= 111) || entry.name.starts_with("TARGET_"))
+      entry.number = stage_selector(entry.number);
+    table[index++] = entry;
+  }
+  return table;
+}();
+
+static_assert(ctrl_fns.size() == 70);
+static_assert(ctrl_consts.size() == 16 && ctrl_consts_tail.size() == 39);
 static_assert(pkg_fns.size() == 12 && pkg_consts.size() == 4);
 constexpr auto classic = [](auto const& entry) { return entry.dialects == std::to_underlying(script::Dialect::core); };
 static_assert(std::ranges::count_if(stage_fns, classic) == 185);
 static_assert(std::ranges::count_if(stage_consts, classic) == 82);
-static_assert(stage_fns.size() == 312 && stage_consts.size() == 123);
+static_assert(stage_fns.size() == 370 && stage_consts.size() == 154);
 static_assert(sys_consts.size() == 1 && item_consts.size() == 3);
 static_assert(shot_fns.size() == 1 && shot_consts.size() == 3);
 static_assert(player_fns.size() == 12 && player_consts.size() == 4);
@@ -264,7 +276,8 @@ void register_stg_package_bindings(StgPackageScript& s) {
 
 void register_stg_stage_bindings(StgStageScript& s) {
   s.add_function<stage_fns>();
-  s.add_function<stage_consts>();
+  if (s.typed_script()) s.add_function<extended_constants>();
+  else s.add_function<stage_consts>();
   s.add_function<event_constants>();
 }
 
@@ -278,7 +291,7 @@ void register_stg_stageitem_constants(StgStageItemScript& s) {
 void register_stg_stageshot_bindings(StgStageShotScript& s) {
   s.add_function<shot_consts>();
   s.add_function<shot_events>();
-  s.add_function<shot_fns>();
+  if (!s.typed_script()) s.add_function<shot_fns>();
 }
 
 void register_stg_stageplayer_bindings(StgStagePlayerScript& s) {

@@ -96,7 +96,8 @@ struct Bounds {
 
 struct StageState {
   bool               ended{}, paused{}, replay{};
-  int                frame{}, index{}, start_time{}, end_time{};
+  int                frame{}, index{}, end_time{};
+  std::int64_t start_time{};
   Bounds             rect{32, 16, 416, 464}, clip{-64, -64, 64, 64};
   int                lower{20}, upper{80}, shots{50}, items{60}, camera{69};
   std::int64_t       score{}, graze{}, point{};
@@ -120,7 +121,7 @@ struct StageStart {
 template<class Start, class Replay, class Script>
 struct PackageState {
   bool               ended{};
-  int                start_time{};
+  std::int64_t start_time{};
   Start              next{};
   Replay             replay{};
   std::vector<Start> stages;

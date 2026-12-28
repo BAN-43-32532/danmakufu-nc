@@ -231,6 +231,7 @@ class MovePattern {
   void set_relative_object_id(int id) { relative_id_ = id; }
 
   void set_rotation(double angle, double velocity = 0) {
+    rotated_ = true;
     rotation_ = angle;
     rotation_rate_ = velocity;
   }
@@ -260,6 +261,32 @@ class MovePattern {
     extended_angle_ = true;
   }
 
+  auto reserve_speed(Position target, double speed) -> void {
+    reserve_line(target, speed, 0);
+    type_line_ = LineKind::speed;
+  }
+  auto reserve_weight(Position target, double weight, double limit) -> void {
+    reserve_line(target, weight, 0);
+    type_line_ = LineKind::weight;
+    max_speed_ = limit;
+  }
+  auto set_rotation_ramp(double accel, double limit) -> void {
+    angular_accel_ = accel;
+    angular_limit_ = limit;
+  }
+  auto set_turn_acceleration(double value) -> void { set_angular_ramp(value, extended_angle_ ? angular_limit_ : -NO_CHANGE); }
+  auto set_turn_limit(double value) -> void { set_angular_ramp(angular_accel_, value); }
+  auto item_mode() const -> int { return type_move_ == TYPE_OTHER ? item_mode_ : MOVE_NONE; }
+  auto movement_type() const -> int {
+    switch (type_move_) {
+    case TYPE_OTHER: return -1;
+    case TYPE_ANGLE: return 1;
+    case TYPE_XY: return rotated_ ? 3 : 2;
+    case TYPE_LINE: return 4;
+    default: return 0;
+    }
+  }
+
   void set_at_speed(Position destination, double speed);
   void set_at_frame(Position destination, double frame, int easing = 0);
 
@@ -285,7 +312,7 @@ class MovePattern {
   double      rotation_{}, rotation_rate_{}, speed_rate_{};
   int         easing_{}, duration_{};
   double      pending_frames_{}, angular_accel_{}, angular_limit_{};
-  bool        reserved_line_{}, extended_angle_{}, extended_{}, homing_{};
+  bool        rotated_{}, reserved_line_{}, extended_angle_{}, extended_{}, homing_{};
   double      remaining_{}, unit_x_{}, unit_y_{};
   double      weight_{}, to_x_{}, to_y_{};
   Position    pos_to_{};
@@ -354,6 +381,8 @@ class MotionBody {
   auto address() const noexcept -> Address { return slot_; }
 
   auto batchable() const -> bool { return is_bound_to_slot() && !plan_due() && pattern_ && pattern_->target_ == this; }
+
+  auto move_frame() const -> int { return frame_pattern_; }
 
   void advance_shot() {
     ++pattern_->frame_work_;

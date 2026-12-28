@@ -166,7 +166,9 @@ void ShotDraw::render(
       return;
     }
     if (!curve || curve->size() < 2) return;
-    auto const                       count   = curve->size() - 1;
+    bool const connected{style && style->tip_connect};
+    auto const count{curve->size() - (connected ? 0u : 1u)};
+    auto point = [&](std::size_t index) { return (*curve)[index % curve->size()]; };
     double                           rate    = double(src.bottom - src.top) / double(curve->size());
     std::vector<double>              caps;
     if (style && style->cap && beams.width[slot] > 0) {
@@ -178,7 +180,7 @@ void ShotDraw::render(
         for (std::size_t j{}; left > 0 && j < count && j <= count / 2; ++j) {
           auto i = reverse ? count - 1 - j : j;
           if (caps[i] > 0) break;
-          auto   p = (*curve)[i], q = (*curve)[i + 1];
+          auto p{point(i)}, q{point(i + 1)};
           double inc = std::hypot(q.x - p.x, q.y - p.y) * height / beams.width[slot];
           caps[i]    = std::min(inc, left);
           left      -= inc;
@@ -194,7 +196,7 @@ void ShotDraw::render(
     double                           decay   = opacity / double(count) * 2. * beams.tip[slot];
     std::array<TransformedVertex, 4> v;
     for (std::size_t i = 0; i < count; ++i) {
-      auto   p = (*curve)[i], q = (*curve)[i + 1];
+      auto p{point(i)}, q{point(i + 1)};
       double dx = q.x - p.x, dy = q.y - p.y;
       double radius = std::sqrt(dx * dx + dy * dy);
       if (!std::isfinite(radius)) return;
@@ -216,18 +218,41 @@ void ShotDraw::render(
       for (unsigned j = i ? 2u : 0u; j < 4; ++j) {
         auto const   signed_width = j % 2 ? beams.width[slot] : -beams.width[slot];
         double half_width = subpixel ? static_cast<double>(signed_width) * .5 : static_cast<double>(signed_width / 2);
-        auto   node       = i + std::size_t(j >= 2);
-        if (style && node < style->nodes.size())
-          half_width = std::copysign(std::max(1., std::abs(half_width) * style->nodes[node].width), half_width);
+        auto const node{(i + static_cast<unsigned>(j >= 2)) % curve->size()};
+        auto color_at_node{segment};
+        auto cosine{c}, sine{s};
+        if (style && node < style->nodes.size()) {
+          auto const& data_node{style->nodes[node]};
+          half_width = std::copysign(std::ranges::max(1., std::abs(half_width) * data_node.width), half_width);
+          if (data_node.color != 0xffffffffu) {
+            color_at_node = 0;
+            for (unsigned shift{}; shift < 32; shift += 8)
+              color_at_node |= (((segment >> shift) & 255u) * ((data_node.color >> shift) & 255u) / 255u) << shift;
+          }
+          if (data_node.angle) {
+            auto const dir{simd::sincos(radians(*data_node.angle))};
+            cosine = -dir.cosine;
+            sine = -dir.sine;
+          }
+        }
+        if (style && style->smooth > 0) {
+          auto const span{std::ranges::min(static_cast<std::size_t>(style->smooth), curve->size() - 1)};
+          auto const before{point(connected ? node + curve->size() - span : node - std::ranges::min(node, span))};
+          auto const after{point(connected ? node + span : std::ranges::min(node + span, curve->size() - 1))};
+          auto const norm{std::hypot(after.x - before.x, after.y - before.y)};
+          if (norm > 0.) {
+            cosine = (after.x - before.x) / norm;
+            sine = (after.y - before.y) / norm;
+          }
+        }
         auto vt = vertex(
-          {double(j % 2 ? src.right : src.left), j < 2 ? top : bottom},
-          size,
-          {j < 2 ? 0. : radius, half_width},
-          segment,
-          subpixel
+          {static_cast<double>(j % 2 ? src.right : src.left), j < 2 ? top : bottom},
+          size, {0., half_width}, color_at_node, subpixel
         );
-        double x = vt.position.x, y = vt.position.y;
-        vt.position = math::mul(math::Vec4{float((x * c - y * s) + p.x), float((x * s + y * c) + p.y), z, 1}, camera);
+        auto const center{point(node)};
+        auto const x{center.x + vt.position.x * cosine - vt.position.y * sine};
+        auto const y{center.y + vt.position.x * sine + vt.position.y * cosine};
+        vt.position = math::mul(math::Vec4{static_cast<float>(x), static_cast<float>(y), z, 1}, camera);
         if (subpixel) {
           vt.position.x -= .5f;
           vt.position.y -= .5f;
@@ -241,6 +266,8 @@ void ShotDraw::render(
   auto factors = delayed ? math::Vec3{float(expansion), float(expansion), 1} : scale;
   bool fixed   = style ? style->fixed.value_or(def.fixed_angle) : def.fixed_angle;
   auto roll    = fixed ? double(angle.z) : direction + 90 + angle.z;
+  if (regular && style && style->angle_rounding > 0.)
+    roll = std::round(roll / style->angle_rounding) * style->angle_rounding;
   if (style && delayed) {
     if (style->scale_mix) {
       factors.x *= scale.x;
@@ -421,6 +448,10 @@ void ShotGeometry::targets(HitShapes& out, ShotDataEntry const& entry, double sp
     if (!curve) return;
     auto const& points = *curve;
     for (std::size_t n = 1; n < points.size(); ++n) line(points[n - 1].x, points[n - 1].y, points[n].x, points[n].y);
+    if (style && style->tip_connect && points.size() > 1) {
+      auto const last{points[points.size() - 1]};
+      line(last.x, last.y, points[0].x, points[0].y);
+    }
   } else if (form == Beam::straight) {
     if (beams.growth[i] < 1. && !player_owned) return;
     auto d      = engine::simd::sincos(direction_vector(beams.direction[i]));
