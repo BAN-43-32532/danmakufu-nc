@@ -922,6 +922,10 @@ struct Device {
 
   [[nodiscard]] Image get_render_target() const { return target; }
 
+  bool allow_target_change{true};
+  auto set_allow_render_target_change(bool allow) -> void { allow_target_change = allow; }
+  [[nodiscard]] auto is_allow_render_target_change() const -> bool { return allow_target_change; }
+
   void set_render_target(Image const&);
   auto with_render_target(Image const& image, std::function_ref<void()> render) -> void;
   void clear_render_target();
@@ -939,11 +943,10 @@ struct Label {
   std::string        text;
   std::uint32_t       color{0xffffffffu};
   bool                camera{true};
-  int fixed_width{};
   Label();
 
-  auto set_fixed_width(int value) -> void { fixed_width = value; }
-  [[nodiscard]] auto get_fixed_width() const -> int { return fixed_width; }
+  auto set_fixed_width(int value) -> void { options.fixed_width = value; }
+  [[nodiscard]] auto get_fixed_width() const -> int { return options.fixed_width; }
 
   void set_text(std::string s) { text = std::move(s); }
 

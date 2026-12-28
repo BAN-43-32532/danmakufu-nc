@@ -71,7 +71,9 @@ class FileSystem {
 
   struct Mount {
     std::vector<std::string> names;
-    std::vector<std::string>           full_paths;
+    std::vector<std::string> full_paths;
+    std::vector<std::string> entry_paths;
+    std::string              base_dir;
     std::set<std::string, std::less<>> directories;
     std::string                        external_base;
     bool                               narrow{};
@@ -91,8 +93,13 @@ class FileSystem {
   [[nodiscard]] bool narrow_archives_only() const noexcept { return narrow_only_.load(); }
 
   [[nodiscard]] auto is_mounted(std::string_view path) -> bool;
-  [[nodiscard]] auto mount(std::string const& path, std::string* conflict = nullptr, std::string_view module = {})
-    -> result<bool>;
+  [[nodiscard]] auto mount(
+    std::string const& path,
+    std::string*       conflict    = nullptr,
+    std::string_view   module      = {},
+    std::uint64_t      read_offset = 0
+  ) -> result<bool>;
+  [[nodiscard]] auto archive_paths(std::string const& path, bool full) -> std::vector<std::string>;
   auto               clear() -> bool;
   auto               unmount(std::string const& path) -> bool;
   [[nodiscard]] auto has_directory(std::string_view path, std::string_view module = {}) -> bool;

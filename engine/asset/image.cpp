@@ -808,6 +808,140 @@ auto encode_bmp(Image const& image) -> result<std::vector<std::byte>> {
   return out;
 }
 
+namespace {
+auto encode_wic(Image const& image, CLSID const& encoder_id) -> result<std::vector<std::byte>> {
+  using graphics::detail::Com;
+  auto const w = image.width, h = image.height;
+  if (!w || !h || std::size_t{w} * h > max_pixels || image.rgba.size() != std::size_t{w} * h * 4) return invalid;
+  if (std::size_t{w} * 4 > std::numeric_limits<UINT>::max() || std::size_t{h} * w * 4 > std::numeric_limits<UINT>::max())
+    return invalid;
+
+  struct Apartment {
+    HRESULT status{CoInitializeEx(nullptr, COINIT_MULTITHREADED)};
+
+    ~Apartment() {
+      if (SUCCEEDED(status)) CoUninitialize();
+    }
+  } apartment;
+
+  if (FAILED(apartment.status) && apartment.status != RPC_E_CHANGED_MODE) return invalid;
+  Com<IStream> stream;
+  *stream.put() = SHCreateMemStream(nullptr, 0);
+  Com<IWICBitmapEncoder>     encoder;
+  Com<IWICBitmapFrameEncode> frame;
+  WICPixelFormatGUID         pixel_format{GUID_WICPixelFormat32bppBGRA};
+  auto const                 stride = static_cast<UINT>(w * 4);
+  auto const                 total  = static_cast<UINT>(h * stride);
+  std::vector<BYTE>          bgra(image.rgba.size());
+  for (std::size_t i = 0; i < image.rgba.size(); i += 4) {
+    bgra[i + 0] = image.rgba[i + 2];
+    bgra[i + 1] = image.rgba[i + 1];
+    bgra[i + 2] = image.rgba[i + 0];
+    bgra[i + 3] = image.rgba[i + 3];
+  }
+  if (
+    !stream
+    || FAILED(CoCreateInstance(encoder_id, nullptr, CLSCTX_INPROC_SERVER, IID_IWICBitmapEncoder, encoder.address()))
+    || FAILED(IWICBitmapEncoder_Initialize(encoder.get(), stream.get(), WICBitmapEncoderNoCache))
+    || FAILED(IWICBitmapEncoder_CreateNewFrame(encoder.get(), frame.put(), nullptr))
+    || FAILED(IWICBitmapFrameEncode_Initialize(frame.get(), nullptr))
+    || FAILED(IWICBitmapFrameEncode_SetSize(frame.get(), w, h))
+    || FAILED(IWICBitmapFrameEncode_SetPixelFormat(frame.get(), &pixel_format))
+    || FAILED(IWICBitmapFrameEncode_WritePixels(frame.get(), h, stride, total, bgra.data()))
+    || FAILED(IWICBitmapFrameEncode_Commit(frame.get()))
+    || FAILED(IWICBitmapEncoder_Commit(encoder.get()))
+  )
+    return invalid;
+  STATSTG stat{};
+  LARGE_INTEGER zero{};
+  if (FAILED(IStream_Stat(stream.get(), &stat, STATFLAG_NONAME)) || stat.cbSize.QuadPart <= 0) return invalid;
+  if (stat.cbSize.QuadPart > std::numeric_limits<std::int32_t>::max()) return invalid;
+  if (FAILED(IStream_Seek(stream.get(), zero, STREAM_SEEK_SET, nullptr))) return invalid;
+  std::vector<std::byte> out(static_cast<std::size_t>(stat.cbSize.QuadPart));
+  ULONG                  read{};
+  if (FAILED(IStream_Read(stream.get(), out.data(), static_cast<ULONG>(out.size()), &read)) || read != out.size())
+    return invalid;
+  return out;
+}
+
+auto encode_tga(Image const& image) -> result<std::vector<std::byte>> {
+  auto const w = image.width, h = image.height;
+  if (!w || !h || w > 65535u || h > 65535u || image.rgba.size() != std::size_t{w} * h * 4) return invalid;
+  std::vector<std::byte> out(18 + image.rgba.size());
+  out[2]  = std::byte{2};
+  out[12] = static_cast<std::byte>(w & 0xffu);
+  out[13] = static_cast<std::byte>((w >> 8u) & 0xffu);
+  out[14] = static_cast<std::byte>(h & 0xffu);
+  out[15] = static_cast<std::byte>((h >> 8u) & 0xffu);
+  out[16] = std::byte{32};
+  out[17] = std::byte{0x28};
+  for (std::size_t i = 0; i < image.rgba.size(); i += 4) {
+    out[18 + i + 0] = static_cast<std::byte>(image.rgba[i + 2]);
+    out[18 + i + 1] = static_cast<std::byte>(image.rgba[i + 1]);
+    out[18 + i + 2] = static_cast<std::byte>(image.rgba[i + 0]);
+    out[18 + i + 3] = static_cast<std::byte>(image.rgba[i + 3]);
+  }
+  return out;
+}
+
+auto encode_dds(Image const& image) -> result<std::vector<std::byte>> {
+  auto const w = image.width, h = image.height;
+  if (!w || !h || std::size_t{w} * h > max_pixels || image.rgba.size() != std::size_t{w} * h * 4) return invalid;
+  std::vector<std::byte> out(128 + image.rgba.size());
+  auto                   put = [&](std::size_t offset, std::uint32_t value) {
+    for (unsigned n = 0; n < 4; ++n) out[offset + n] = static_cast<std::byte>((value >> (8u * n)) & 0xffu);
+  };
+  put(0, 0x20534444u);
+  put(4, 124u);
+  put(8, 0x0000100fu);
+  put(12, h);
+  put(16, w);
+  put(20, w * 4u);
+  put(76, 32u);
+  put(80, 0x00000041u);
+  put(88, 32u);
+  put(92, 0x00ff0000u);
+  put(96, 0x0000ff00u);
+  put(100, 0x000000ffu);
+  put(104, 0xff000000u);
+  put(108, 0x00001000u);
+  for (std::size_t i = 0; i < image.rgba.size(); i += 4) {
+    out[128 + i + 0] = static_cast<std::byte>(image.rgba[i + 2]);
+    out[128 + i + 1] = static_cast<std::byte>(image.rgba[i + 1]);
+    out[128 + i + 2] = static_cast<std::byte>(image.rgba[i + 0]);
+    out[128 + i + 3] = static_cast<std::byte>(image.rgba[i + 3]);
+  }
+  return out;
+}
+
+auto encode_ppm(Image const& image) -> result<std::vector<std::byte>> {
+  auto const w = image.width, h = image.height;
+  if (!w || !h || std::size_t{w} * h > max_pixels || image.rgba.size() != std::size_t{w} * h * 4) return invalid;
+  auto const             header = std::format("P6\n{} {}\n255\n", w, h);
+  std::vector<std::byte> out(header.size() + std::size_t{w} * h * 3);
+  std::ranges::copy(std::as_bytes(std::span(header)), out.begin());
+  auto dst = header.size();
+  for (std::size_t i = 0; i < image.rgba.size(); i += 4) {
+    out[dst++] = static_cast<std::byte>(image.rgba[i + 0]);
+    out[dst++] = static_cast<std::byte>(image.rgba[i + 1]);
+    out[dst++] = static_cast<std::byte>(image.rgba[i + 2]);
+  }
+  return out;
+}
+}  // namespace
+
+auto encode_image(Image const& image, int format) -> result<std::vector<std::byte>> {
+  switch (format) {
+  case 0 : return encode_bmp(image);
+  case 1 : return encode_wic(image, CLSID_WICJpegEncoder);
+  case 2 : return encode_tga(image);
+  case 3 : return encode_wic(image, CLSID_WICPngEncoder);
+  case 4 : return encode_dds(image);
+  case 5 : return encode_ppm(image);
+  default: return invalid;
+  }
+}
+
 // One texel of padding for alpha-only compositing. Never apply to shared sprite
 // uploads: ADD_RGB also displays the RGB of fully transparent texels.
 auto dilate_alpha_edges(Image& image) -> void {

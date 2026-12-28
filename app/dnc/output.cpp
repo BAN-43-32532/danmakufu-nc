@@ -148,11 +148,13 @@ bool Application::capture(
   gfx::RenderTargetHandle    handle,
   std::string const&        path,
   std::optional<gfx::Region> rect,
-  bool                       report
+  bool                       report,
+  int                        format
 ) {
   std::string summary;
   auto        ok = graphics.capture_frame(
-    {.handle = handle, .path = path, .rect = rect, .report = report ? &summary : nullptr}, [](rt::GraphicsHost::CapturePhase phase, auto action) {
+    {.handle = handle, .path = path, .rect = rect, .report = report ? &summary : nullptr, .format = format},
+    [](rt::GraphicsHost::CapturePhase phase, auto action) {
     telemetry::Part part(
       phase == rt::GraphicsHost::CapturePhase::read ? telemetry::Profile::readback : telemetry::Profile::write_bmp
     );

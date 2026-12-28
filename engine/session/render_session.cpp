@@ -718,8 +718,12 @@ auto RenderSession::readback(gfx::RenderTargetHandle handle, image::Image& image
 }
 
 auto RenderSession::save_bitmap(std::string const& path, image::Image const& image) -> bool {
-  auto encoded = image::encode_bmp(image);
-  return encoded && bool(vfs::write_file_atomic(path, *encoded, false));
+  return save_image(path, image, 0);
+}
+
+auto RenderSession::save_image(std::string const& path, image::Image const& image, int format) -> bool {
+  auto encoded = image::encode_image(image, format);
+  return encoded && vfs::write_file_atomic(path, *encoded, false);
 }
 
 auto RenderSession::report_capture(image::Image const& pixels, std::string& report) -> bool {

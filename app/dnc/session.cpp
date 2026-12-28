@@ -365,6 +365,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   );
   session->app = std::make_unique<Application>(core, *config);
   auto* app    = session->app.get();
+  app->default_window_title = wc.title;
   if (instance.locked()) {
     app->instance_directory = root;
     app->instance = std::move(instance);

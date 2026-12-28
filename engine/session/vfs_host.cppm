@@ -103,8 +103,13 @@ class VfsHost {
 
   [[nodiscard]] auto mounted(std::string_view path) const -> bool { return mounts().files.is_mounted(path); }
 
-  [[nodiscard]] auto mount(std::string const& path, std::string& conflict, std::uint64_t* confirmed = nullptr)
-    -> result<bool>;
+  [[nodiscard]] auto mount(
+    std::string const& path,
+    std::string&       conflict,
+    std::uint64_t*     confirmed   = nullptr,
+    std::uint64_t      read_offset = 0
+  ) -> result<bool>;
+  [[nodiscard]] auto archive_paths(std::string const& path, bool full) const -> std::vector<std::string>;
   void               unmount(std::string const& path);
   void               clear();
   [[nodiscard]] auto has_directory(std::string_view path) const -> bool;

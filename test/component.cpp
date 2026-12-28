@@ -3244,6 +3244,75 @@ void common_data(std::filesystem::path const& root) {
 }
 }  // namespace
 
+auto batch4_wiring_cases() -> void {
+  namespace fs = std::filesystem;
+  engine::dx::Label label;
+  label.set_fixed_width(24);
+  check(label.options.fixed_width == 24 && label.get_fixed_width() == 24);
+
+  engine::image::Image img{.width = 2, .height = 2, .rgba = {
+    255, 0, 0, 255,   0, 255, 0, 255,
+    0, 0, 255, 255,   255, 255, 255, 128
+  }};
+  for (int format = 0; format <= 5; ++format) {
+    auto encoded = engine::image::encode_image(img, format);
+    check(encoded.has_value() && !encoded->empty());
+    auto const& bytes = *encoded;
+    if (format == 0) check(bytes.size() > 54 && bytes[0] == std::byte{'B'} && bytes[1] == std::byte{'M'});
+    else if (format == 1) check(bytes.size() > 4 && bytes[0] == std::byte{0xff} && bytes[1] == std::byte{0xd8});
+    else if (format == 2) check(bytes.size() == 18 + img.rgba.size() && bytes[2] == std::byte{2});
+    else if (format == 3) check(bytes.size() > 8 && bytes[0] == std::byte{0x89} && bytes[1] == std::byte{'P'});
+    else if (format == 4) check(bytes.size() == 128 + img.rgba.size() && bytes[0] == std::byte{'D'} && bytes[3] == std::byte{' '});
+    else if (format == 5) check(bytes.size() > 10 && bytes[0] == std::byte{'P'} && bytes[1] == std::byte{'6'});
+  }
+  check(!engine::image::encode_image(img, 99).has_value());
+
+  auto const dir = fs::temp_directory_path()
+                 / ("dnc-vfs-offset-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  check(fs::create_directory(dir));
+  auto const archive_path = dir / "prefixed.dat";
+  auto const utf8_path    = engine::io::utf8_path(archive_path.native());
+  std::vector<std::byte> bytes(16, std::byte{0x5a});
+  auto put_u32 = [&](std::uint32_t value) {
+    for (unsigned i = 0; i < 4; ++i) bytes.push_back(static_cast<std::byte>((value >> (8u * i)) & 0xffu));
+  };
+  auto put_str = [&](std::string_view text) {
+    put_u32(static_cast<std::uint32_t>(text.size()));
+    for (char ch: text) bytes.push_back(static_cast<std::byte>(ch));
+  };
+  std::string_view const magic{"ArchiveFile"};
+  std::string_view const payload{"offset-ok"};
+  bytes.insert(bytes.end(), std::as_bytes(std::span(magic)).begin(), std::as_bytes(std::span(magic)).end());
+  put_u32(1);
+  bytes.push_back(std::byte{0});
+  put_u32(0);
+  auto const entry_dir  = std::string_view{"sub/"};
+  auto const entry_name = std::string_view{"hello.txt"};
+  auto const rec_size   = static_cast<std::uint32_t>(4 + entry_dir.size() + 4 + entry_name.size() + 16);
+  auto const data_off   = static_cast<std::uint32_t>(20 + 4 + rec_size);
+  put_u32(rec_size);
+  put_str(entry_dir);
+  put_str(entry_name);
+  put_u32(0);
+  put_u32(static_cast<std::uint32_t>(payload.size()));
+  put_u32(static_cast<std::uint32_t>(payload.size()));
+  put_u32(data_off);
+  bytes.insert(bytes.end(), std::as_bytes(std::span(payload)).begin(), std::as_bytes(std::span(payload)).end());
+  check(engine::vfs::write_file_atomic(utf8_path, bytes, false));
+  engine::vfs::FileSystem vfs;
+  auto const mounted = vfs.mount(utf8_path, nullptr, {}, 16);
+  check(mounted.has_value() && *mounted);
+  auto const entry = vfs.resolve("sub/hello.txt");
+  check(entry.has_value());
+  std::vector<std::byte> read(payload.size());
+  check(entry->read(read).has_value() && std::ranges::equal(read, std::as_bytes(std::span(payload))));
+  auto const rels  = vfs.archive_paths(utf8_path, false);
+  auto const fulls = vfs.archive_paths(utf8_path, true);
+  check(rels.size() == 1 && rels[0] == "sub/hello.txt");
+  check(fulls.size() == 1 && fulls[0].ends_with("/sub/hello.txt"));
+  fs::remove_all(dir);
+}
+
 int main() {
   engine::diag::PrecompileProgress progress{
     .done = 2, .total = 3, .scripts = 1, .shaders = 1, .current_file = "folder\r\nmain.dnh"
@@ -3255,6 +3324,7 @@ int main() {
   check(!engine::diag::parse_progress_line("precompile progress done=x total=3 scripts=0 shaders=0 fragments=0 failures=0 file="));
   concrete_scene();
   dx_extensions();
+  batch4_wiring_cases();
   render_semantics();
   concrete_objects();
   native::run();

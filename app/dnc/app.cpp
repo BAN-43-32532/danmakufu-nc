@@ -58,9 +58,9 @@ bool Journal::dialog(std::string const& msg) {
       == engine::platform::DialogAction::closed;
 }
 
-bool mount(rt::VfsHost& files, std::string const& path, std::uint64_t* confirmed) {
+bool mount(rt::VfsHost& files, std::string const& path, std::uint64_t* confirmed, std::uint64_t offset) {
   std::string conflict;
-  auto         mounted = files.mount(path, conflict, confirmed);
+  auto        mounted = files.mount(path, conflict, confirmed, offset);
   if (mounted) return true;
   if (conflict.empty()) {
     auto reason = "unknown";
@@ -265,6 +265,62 @@ void Application::connect() {
     }
   });
   api.mount.emplace([this](auto const& path, auto* epoch) { return mount(files, path, epoch); });
+  api.control.mount_at.emplace([this](std::string const& path, std::uint64_t offset) {
+    return mount(files, path, nullptr, offset);
+  });
+  api.control.archive_paths.emplace([this](std::string const& path, bool full) {
+    return files.archive_paths(path, full);
+  });
+  api.control.size_index.emplace([this] { return config.get_window_size(); });
+  api.control.window_sizes.emplace([this] {
+    std::vector<game::WindowSize> sizes;
+    auto const& configured = config.window_size_list();
+    if (!configured.empty()) {
+      sizes.reserve(configured.size());
+      for (auto const& extent: configured) sizes.push_back({extent.width, extent.height});
+      return sizes;
+    }
+    auto const w = config.get_screen_width(), h = config.get_screen_height();
+    for (int index = Configuration::WINDOW_SIZE_640x480; index <= Configuration::WINDOW_SIZE_1920x1200; ++index) {
+      auto const extent = engine::presentation::resolve_window_extent({w, h, index});
+      sizes.push_back({extent.width, extent.height});
+    }
+    return sizes;
+  });
+  api.control.key_mapping.emplace([this](int id) -> game::KeyMapping {
+    auto const* mapping = config.key(id);
+    return mapping ? game::KeyMapping{mapping->get_key_code(), mapping->get_pad_button()} : game::KeyMapping{};
+  });
+  api.control.default_title.emplace([this] { return default_window_title; });
+  api.control.set_title.emplace([this](std::string const& title) { core.window.set_title(title); });
+  api.control.focused.emplace([this] {
+    return !main_window || engine::platform::desktop::foreground(main_window);
+  });
+  api.control.fast_mode.emplace([this] { return timing.fast; });
+  api.control.process_unfocused = config.unfocused_processing() || !pause_on_blur;
+  api.control.set_unfocused.emplace([this](bool enable) { pause_on_blur = !enable; });
+  api.control.update_time.emplace([this] { return last_update_time; });
+  api.control.render_time.emplace([this] { return last_render_time; });
+  api.control.milliseconds.emplace([] {
+    return static_cast<std::int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                       std::chrono::steady_clock::now().time_since_epoch()
+                                     )
+                                       .count());
+  });
+  api.control.snapshot.emplace([this](std::string const& path, engine::dx::Rectangle rect, int format) {
+    if (!graphics.active() || path.empty()) return false;
+    auto const dir = PathProperty::get_file_directory(path);
+    if (!dir.empty() && !engine::vfs::create_directories(dir)) return false;
+    return capture(graphics.canvas, path, gfx::Region{rect.left, rect.top, rect.right, rect.bottom}, false, format);
+  });
+  api.control.render_fps.emplace([this] { return timing.stats.render_fps; });
+  api.control.texture_filter.emplace([this](std::optional<game::TextureFilter> filter) {
+    if (!filter) {
+      graphics.object_filters = {-1, -1, -1};
+      return;
+    }
+    graphics.object_filters = {filter->minification, filter->magnification, -1};
+  });
   api.map_key.emplace([this](int id, engine::input::VirtualKey value) { bindings.insert_or_assign(id, value); });
   api.target_key.emplace([this](int code) {
     return std::ranges::any_of(bindings, [&](auto& v) { return v.second.get_key_code() == code; });

@@ -286,6 +286,7 @@ struct RenderSession: engine::preload::Residency {
   void        submit_vertices(VertexStream stream, std::shared_ptr<GpuImage> const& owner);
   auto        readback(gfx::RenderTargetHandle handle, image::Image& image, std::optional<gfx::Region> rect) -> bool;
   static auto save_bitmap(std::string const& path, image::Image const& image) -> bool;
+  static auto save_image(std::string const& path, image::Image const& image, int format) -> bool;
   auto        report_capture(image::Image const& image, std::string& report) -> bool;
 };
 }  // namespace engine::session
@@ -1209,6 +1210,7 @@ struct GraphicsHost: session::RenderSession {
     std::string_view               path;
     std::optional<graphics::Region> rect;
     std::string*                    report{};
+    int                             format{};
   };
 
   [[nodiscard]] auto capture_frame(Capture capture, auto timed) -> bool {
@@ -1216,7 +1218,7 @@ struct GraphicsHost: session::RenderSession {
     image::Image pixels;
     if (!timed(CapturePhase::read, [&] { return readback(capture.handle, pixels, capture.rect); })) return false;
     if (!capture.path.empty() && !timed(CapturePhase::write, [&] {
-      return save_bitmap(std::string(capture.path), pixels);
+      return save_image(std::string(capture.path), pixels, capture.format);
     }))
       return false;
     return !capture.report || report_capture(pixels, *capture.report);

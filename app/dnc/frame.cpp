@@ -158,7 +158,11 @@ bool Application::logic_step(bool final_step, unsigned steps) {
     }
   }
   if (!core.advance(Phase::work)) return false;
+  auto const work_start = std::chrono::steady_clock::now();
   work();
+  last_update_time = static_cast<std::int64_t>(
+    std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - work_start).count() / 100
+  );
   if (!core.advance(Phase::draw)) return false;
 
   if (graphics.active()) {
@@ -210,7 +214,12 @@ bool Application::logic_step(bool final_step, unsigned steps) {
     auto const start_draw = graphics.drill ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     meter                 = {};
     begin();
+    auto const render_start = std::chrono::steady_clock::now();
     this->render();
+    last_render_time = static_cast<std::int64_t>(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - render_start).count()
+      / 100
+    );
     if (graphics.drill)
       meter.build = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start_draw).count();
     if (dump_layers && sampled_frame + 1 == stage_limit) dump_projected_layers(dump);

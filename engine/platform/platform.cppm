@@ -294,6 +294,7 @@ class Window {
   auto               set_ime_enabled(bool enabled) noexcept -> void;
   [[nodiscard]] auto ime_enabled() const noexcept -> bool;
   auto               show() -> status;
+  auto               set_title(std::string const& title) -> void;
   auto               toggle_fullscreen() -> status;
   [[nodiscard]] auto sdl_window() const noexcept -> SDL_Window*;
   auto               native_handle() const -> void*;

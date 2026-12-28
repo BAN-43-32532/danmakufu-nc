@@ -298,16 +298,28 @@ auto parse_archive(
   std::string const& path,
   bool& narrow,
   ArchiveIndex* index = nullptr,
-  std::string_view key = {}
+  std::string_view key = {},
+  std::uint64_t read_offset = 0
 ) -> result<std::vector<Entry>> {
   Mapping                    mapping;
-  auto const                 file      = mapping.view(path);
+  auto const                 raw = mapping.view(path);
+  if (read_offset > raw.size()) return invalid;
+  auto const                 file = raw.subspan(static_cast<std::size_t>(read_offset));
+  auto const adjust = [&](result<std::vector<Entry>> parsed) -> result<std::vector<Entry>> {
+    if (!parsed || read_offset == 0) return parsed;
+    for (auto& entry: *parsed) {
+      auto const length = entry.compressed ? entry.packed : entry.size;
+      if (entry.offset > raw.size() - read_offset || length > raw.size() - read_offset - entry.offset) return invalid;
+      entry.offset += read_offset;
+    }
+    return parsed;
+  };
   constexpr std::string_view signature = "ArchiveFile";
   if (!std::ranges::starts_with(file, std::as_bytes(std::span(signature)))) {
     if (index && index->encoding != IndexEncoding::automatic && index->encoding != IndexEncoding::ph3sx) return invalid;
     auto entries = parse_ph3sx(path, file, index, key);
-    if (entries) return entries;
-    return parse_ph3sx_standard(path, file, index, key);
+    if (entries) return adjust(std::move(entries));
+    return adjust(parse_ph3sx_standard(path, file, index, key));
   }
   if (!key.empty() || (index && index->encoding == IndexEncoding::ph3sx)) return invalid;
   if (index && file.size() > 0x7fffffff) return invalid;
@@ -372,21 +384,21 @@ auto parse_archive(
   };
   if (index) {
     switch (index->encoding) {
-    case IndexEncoding::utf16: return parse(table, 0);
-    case IndexEncoding::cp932: return parse(table, 932);
-    case IndexEncoding::cp936: return parse(table, 936);
-    case IndexEncoding::utf8: return parse(table, 65001);
+    case IndexEncoding::utf16: return adjust(parse(table, 0));
+    case IndexEncoding::cp932: return adjust(parse(table, 932));
+    case IndexEncoding::cp936: return adjust(parse(table, 936));
+    case IndexEncoding::utf8: return adjust(parse(table, 65001));
     case IndexEncoding::automatic: break;
     case IndexEncoding::ph3sx: return invalid;
     }
   }
   auto wide = parse(table, 0);
-  if (wide) return wide;
+  if (wide) return adjust(std::move(wide));
   auto utf8 = parse(table, 65001);
-  if (utf8) return utf8;
+  if (utf8) return adjust(std::move(utf8));
   narrow = true;
-  if (auto japanese = parse(table, 932)) return japanese;
-  return parse(table, 936);
+  if (auto japanese = parse(table, 932)) return adjust(std::move(japanese));
+  return adjust(parse(table, 936));
 }
 }  // namespace
 
@@ -515,14 +527,19 @@ auto FileSystem::is_mounted(std::string_view path) -> bool {
   return mounts_.contains(mount_key(std::string{path}));
 }
 
-auto FileSystem::mount(std::string const& path, std::string* conflict, std::string_view module) -> result<bool> {
+auto FileSystem::mount(
+  std::string const& path,
+  std::string*       conflict,
+  std::string_view   module,
+  std::uint64_t      read_offset
+) -> result<bool> {
   auto const key = mount_key(path);
   {
     std::scoped_lock const lock(mutex_);
     if (mounts_.contains(key)) return false;
   }
   bool                   narrow{};
-  auto                   entries = parse_archive(path, narrow);
+  auto                   entries = parse_archive(path, narrow, nullptr, {}, read_offset);
   if (!entries) return std::unexpected(entries.error());
   std::string external_base;
   if (!entries->empty() && entries->front().encrypted) {
@@ -547,13 +564,19 @@ auto FileSystem::mount(std::string const& path, std::string* conflict, std::stri
       if (conflict) *conflict = e.directory.empty() ? e.name : e.directory + e.name;
       return std::unexpected(error::invalid_argument);
     }
-  auto& group_info  = mounts_[key];
-  group_info.narrow = narrow;
+  auto& group_info         = mounts_[key];
+  group_info.narrow        = narrow;
   group_info.external_base = external_base;
+  auto const archive_dir   = fs::path{io::native_path(path)}.lexically_normal().parent_path().generic_wstring();
+  group_info.base_dir      = archive_dir.empty() ? std::string{} : io::utf8_path(archive_dir) + '/';
   if (narrow) ++narrow_count_;
   auto& names = group_info.names;
   auto& full_paths = group_info.full_paths;
+  group_info.entry_paths.reserve(entries->size());
   for (auto& e: *entries) {
+    std::string rel = e.directory.empty() ? e.name : e.directory + e.name;
+    std::ranges::replace(rel, '\\', '/');
+    group_info.entry_paths.push_back(std::move(rel));
     if (!e.directory.empty()) {
       auto dir = std::filesystem::path(io::native_path(e.directory)).lexically_normal().relative_path();
       if (!dir.has_filename()) dir = dir.parent_path();
@@ -568,6 +591,18 @@ auto FileSystem::mount(std::string const& path, std::string* conflict, std::stri
   }
   narrow_only_.store(narrow_count_ == mounts_.size());
   return true;
+}
+
+auto FileSystem::archive_paths(std::string const& path, bool full) -> std::vector<std::string> {
+  auto const key = mount_key(path);
+  std::scoped_lock const lock(mutex_);
+  auto const it = mounts_.find(key);
+  if (it == mounts_.end()) return {};
+  if (!full) return it->second.entry_paths;
+  std::vector<std::string> result;
+  result.reserve(it->second.entry_paths.size());
+  for (auto const& rel: it->second.entry_paths) result.push_back(it->second.base_dir + rel);
+  return result;
 }
 
 auto FileSystem::clear() -> bool {

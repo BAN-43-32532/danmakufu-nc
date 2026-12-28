@@ -240,6 +240,10 @@ auto Window::show() -> status {
   return {};
 }
 
+auto Window::set_title(std::string const& title) -> void {
+  if (impl_ && impl_->window) SDL_SetWindowTitle(impl_->window, title.c_str());
+}
+
 auto Window::toggle_fullscreen() -> status {
   if (!impl_) return std::unexpected(error::invalid_handle);
   auto* window = impl_->window;

@@ -74,7 +74,12 @@ void VfsHost::bind(jobs::JobSystem& jobs, vfs::FileSystem& files, content::Catal
   }
 }
 
-auto VfsHost::mount(std::string const& path, std::string& conflict, std::uint64_t* confirmed) -> result<bool> {
+auto VfsHost::mount(
+  std::string const& path,
+  std::string&       conflict,
+  std::uint64_t*     confirmed,
+  std::uint64_t      read_offset
+) -> result<bool> {
   auto const before = epoch();
   auto       target = mounts();
   if (target.files.is_mounted(path)) {
@@ -82,7 +87,7 @@ auto VfsHost::mount(std::string const& path, std::string& conflict, std::uint64_
     return false;
   }
   std::string duplicate;
-  auto result = target.files.mount(path, &duplicate);
+  auto result = target.files.mount(path, &duplicate, {}, read_offset);
   conflict = duplicate;
   if (result && *result) {
     target.catalog.change([] { return true; });
@@ -90,6 +95,10 @@ auto VfsHost::mount(std::string const& path, std::string& conflict, std::uint64_
   }
   if (result && confirmed) *confirmed = epoch();
   return result;
+}
+
+auto VfsHost::archive_paths(std::string const& path, bool full) const -> std::vector<std::string> {
+  return mounts().files.archive_paths(path, full);
 }
 
 void VfsHost::unmount(std::string const& path) {

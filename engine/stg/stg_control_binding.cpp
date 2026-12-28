@@ -286,8 +286,32 @@ auto StgControlScript::GetCurrentUpdateFps() -> double {
 }
 
 auto StgControlScript::SaveSnapShotA3(std::string const& path, int left, int top, int right, int bottom, int format) -> bool {
-  auto& save{context().control.snapshot};
-  return save && (*save)(path, {left, top, right, bottom}, std::ranges::clamp(format, 0, 5));
+  auto const clamped = std::ranges::clamp(format, 0, 5);
+  if (auto& save{context().control.snapshot}; save) return (*save)(path, {left, top, right, bottom}, clamped);
+  if (!system_controller_ || !ports_.services.graphics || !ports_.graphics || !stg_textures() || !ports_.graphics->rendering())
+    return false;
+  auto* texture_manager = stg_textures();
+  auto* graphics        = static_cast<DirectGraphics*>(ports_.graphics);
+  auto  texture         = texture_manager->get_texture(TextureManager::TARGET_TRANSITION);
+  if (!texture) return false;
+  int max_priority = 100;
+  if (auto* stage = system_controller_->get_stage_controller()) {
+    if (auto manager = stage->get_main_object_manager())
+      max_priority = std::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
+  } else if (auto* package = system_controller_->get_package_controller()) {
+    if (auto manager = package->get_main_object_manager())
+      max_priority = std::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
+  }
+  graphics->with_render_target(texture, [&] {
+    graphics->begin_scene(true);
+    system_controller_->render_script_object(0, max_priority);
+    graphics->end_scene();
+  });
+  File f_dir(PathProperty::get_file_directory(path));
+  if (!stg_directory(f_dir)) return false;
+  RECT rect{left, top, right, bottom};
+  ports_.graphics->save_surface(texture.get(), path, &rect);
+  return true;
 }
 
 auto StgControlScript::SetEnableUnfocusedProcessing(bool enable) -> void {
@@ -346,13 +370,54 @@ auto StgControlScript::SetPoint(std::int64_t amount) -> void {
 }
 
 auto StgControlScript::RenderToTextureA2(std::string const& name, int first, int last, bool clear) -> void {
-  if (auto& render{context().control.render_range}; render) (*render)(name, first, last, clear);
-  else Func_RenderToTextureA1({name, first, last, clear});
+  if (auto& render{context().control.render_range}; render) {
+    (*render)(name, first, last, clear);
+    return;
+  }
+  if (!system_controller_ || !ports_.services.graphics || !ports_.graphics || !stg_textures() || !ports_.graphics->rendering())
+    return;
+  auto*                    texture_manager = stg_textures();
+  auto*                    graphics        = static_cast<DirectGraphics*>(ports_.graphics);
+  std::shared_ptr<Texture> texture         = find_texture(name);
+  if (!texture) texture = texture_manager->get_texture(name);
+  if (!texture && texture_manager->is_data_exists(name)) {
+    texture = stg_make<Texture>();
+    if (!texture || !texture->create_target_texture(name)) return;
+  }
+  if (!texture) return;
+  graphics->with_render_target(texture, [&] {
+    graphics->set_allow_render_target_change(true);
+    graphics->begin_scene(clear);
+    system_controller_->render_script_object(first, last);
+    graphics->end_scene();
+  });
 }
 
 auto StgControlScript::RenderToTextureB2(std::string const& name, int id, bool clear) -> void {
-  if (auto& render{context().control.render_object}; render) (*render)(name, id, clear);
-  else Func_RenderToTextureB1({name, id, clear});
+  if (auto& render{context().control.render_object}; render) {
+    (*render)(name, id, clear);
+    return;
+  }
+  if (!ports_.services.graphics || !ports_.graphics || !stg_textures() || !ports_.graphics->rendering()) return;
+  auto*                 texture_manager = stg_textures();
+  auto*                 raw             = get_object_pointer(id);
+  DxScriptRenderObject* obj             = raw ? raw->render_part() : nullptr;
+  if (!obj && !object_table().is_sprite_slot(id)) return;
+  auto*                    graphics = static_cast<DirectGraphics*>(ports_.graphics);
+  std::shared_ptr<Texture> texture  = find_texture(name);
+  if (!texture) texture = texture_manager->get_texture(name);
+  if (!texture && texture_manager->is_data_exists(name)) {
+    texture = stg_make<Texture>();
+    if (!texture || !texture->create_target_texture(name)) return;
+  }
+  if (!texture) return;
+  graphics->with_render_target(texture, [&] {
+    graphics->set_allow_render_target_change(true);
+    graphics->begin_scene(clear);
+    if (obj) obj->render_frame();
+    else object_table().draw_sprite(static_cast<unsigned>(id));
+    graphics->end_scene();
+  });
 }
 
 auto StgControlScript::Func_GetCurrentFps() -> double {
@@ -562,6 +627,7 @@ auto StgControlScript::Func_RenderToTextureA1(RenderToTextureA1Args const& param
   if (texture == nullptr) return;
 
   graphics->with_render_target(texture, [&] {
+    graphics->set_allow_render_target_change(false);
     graphics->begin_scene(b_clear);
 
     system_controller->render_script_object(pri_min, pri_max);
@@ -593,6 +659,7 @@ auto StgControlScript::Func_RenderToTextureB1(RenderToTextureB1Args const& param
   if (texture == nullptr) return;
 
   graphics->with_render_target(texture, [&] {
+    graphics->set_allow_render_target_change(false);
     graphics->begin_scene(b_clear);
 
     if (obj) obj->render_frame();
@@ -616,9 +683,17 @@ auto StgControlScript::Func_SaveSnapShotA1(std::string const& path) -> ScriptVal
   std::shared_ptr<Texture> texture  = texture_manager->get_texture(TextureManager::TARGET_TRANSITION);
   if (texture == nullptr) return {};
 
+  int max_priority = 100;
+  if (auto* stage = system_controller->get_stage_controller()) {
+    if (auto manager = stage->get_main_object_manager())
+      max_priority = std::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
+  } else if (auto* package = system_controller->get_package_controller()) {
+    if (auto manager = package->get_main_object_manager())
+      max_priority = std::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
+  }
   graphics->set_render_target(texture);
   graphics->begin_scene(true);
-  system_controller->render_script_object(0, 100);
+  system_controller->render_script_object(0, max_priority);
   graphics->end_scene();
   graphics->set_render_target(nullptr);
 
@@ -646,9 +721,17 @@ auto StgControlScript::Func_SaveSnapShotA2(SaveSnapShotA2Args const& params) -> 
   std::shared_ptr<Texture> texture  = texture_manager->get_texture(TextureManager::TARGET_TRANSITION);
   if (texture == nullptr) return {};
 
+  int max_priority = 100;
+  if (auto* stage = system_controller->get_stage_controller()) {
+    if (auto manager = stage->get_main_object_manager())
+      max_priority = std::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
+  } else if (auto* package = system_controller->get_package_controller()) {
+    if (auto manager = package->get_main_object_manager())
+      max_priority = std::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
+  }
   graphics->set_render_target(texture);
   graphics->begin_scene(true);
-  system_controller->render_script_object(0, 100);
+  system_controller->render_script_object(0, max_priority);
   graphics->end_scene();
   graphics->set_render_target(nullptr);
 

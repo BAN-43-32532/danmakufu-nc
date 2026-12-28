@@ -51,6 +51,7 @@ void Shader::end_effect() {
 }
 
 void Device::set_render_target(Image const& image_ref) {
+  if (!allow_target_change && target && image_ref != target) return;
   if (select) {
     (*select)(image_ref);
     target = image_ref;
@@ -102,6 +103,7 @@ auto Device::with_render_target(Image const& image_ref, std::function_ref<void()
   set_render_target(image_ref);
   if (target != image_ref) return;
   auto restore = [&] {
+    allow_target_change = true;
     set_render_target(previous);
     host->viewport       = saved.viewport;
     host->world          = saved.world;

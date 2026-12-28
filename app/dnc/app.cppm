@@ -58,7 +58,12 @@ export extern Journal journal;
 
 inline void warn(std::string const& s) { journal.write(s, Level::warn); }
 
-export bool               mount(rt::VfsHost&, std::string const&, std::uint64_t* epoch = nullptr);
+export bool mount(
+  rt::VfsHost&,
+  std::string const&,
+  std::uint64_t* epoch  = nullptr,
+  std::uint64_t  offset = 0
+);
 export rt::ClientServices client_services(rt::VfsHost&, engine::script::DialectProfile profile = {});
 
 struct Menu;
@@ -140,7 +145,13 @@ export struct Application {
   void         end(bool snapshot = false, bool display = true);
   void         resize(unsigned, unsigned, float, bool refresh = false);
   void         recover();
-  bool capture(gfx::RenderTargetHandle, std::string const&, std::optional<gfx::Region> rect = {}, bool report = false);
+  bool capture(
+    gfx::RenderTargetHandle,
+    std::string const&,
+    std::optional<gfx::Region> rect   = {},
+    bool                       report = false,
+    int                        format = 0
+  );
   bool start_audio();
   void update_audio();
   auto voices() const -> std::pair<std::uint64_t, std::uint64_t>;
@@ -158,6 +169,8 @@ export struct Application {
   bool                                 pause_on_blur{true}, blur_paused{}, skip_key_enabled{true};
   int                                  pulse{};
   std::int64_t                         last_sample{};
+  std::string                          default_window_title;
+  std::int64_t                         last_update_time{}, last_render_time{};
   bool                                 headless = false, warp = false, dump_layers = false;
   int                                  warp_from{}, warp_scale{1};
   bool                                 sample_only{}, hold_shot{}, through_stages{};
