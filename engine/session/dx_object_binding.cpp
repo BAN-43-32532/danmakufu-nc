@@ -21,9 +21,241 @@ auto vertex_color(Objects& table, int id, int index) -> std::uint32_t {
   return read(static_cast<Space&>(*primitive).buffer.vertices());
 }
 
+// Script coordinates and the arc table use doubles, unlike the render vertex buffers.
+struct Vector3 {
+  double x{}, y{}, z{};
+
+  auto operator+(Vector3 v) const -> Vector3 { return {x + v.x, y + v.y, z + v.z}; }
+  auto operator-(Vector3 v) const -> Vector3 { return {x - v.x, y - v.y, z - v.z}; }
+  auto operator*(double k) const -> Vector3 { return {x * k, y * k, z * k}; }
+  auto dot(Vector3 v) const -> double { return x * v.x + y * v.y + z * v.z; }
+  auto length() const -> double { return std::sqrt(dot(*this)); }
+};
+
+template<class T>
+auto read_at(std::vector<T> const& values, int index) -> T {
+  if (values.empty()) return {};
+  return values[std::ranges::min(static_cast<std::size_t>(index), values.size() - 1)];
+}
+
+template<class T>
+auto set_at(std::vector<T>& values, int index, T value) -> void {
+  if (index >= 0 && std::cmp_less(index, values.size())) values[index] = value;
+  else values.push_back(value);
+}
+
+template<class T>
+auto remove_at(std::vector<T>& values, int index) -> bool {
+  if (index < 0 || std::cmp_greater_equal(index, values.size())) return false;
+  values.erase(values.begin() + index);
+  return true;
+}
+
+struct SplineNode {
+  Vector3 position, tangent;
+
+  auto components() const -> std::vector<double> {
+    return {position.x, position.y, position.z, tangent.x, tangent.y, tangent.z};
+  }
+};
+
+struct Spline {
+  static constexpr auto kind{Class::spline};
+  static constexpr auto type{DxScript::OBJ_SPLINE};
+  std::vector<SplineNode> nodes;
+  std::vector<double> arc;
+
+  auto set(int index, SplineNode node) -> void {
+    set_at(nodes, index, node);
+    arc.clear();
+  }
+
+  auto align() -> void {
+    if (nodes.size() < 2) return;
+    arc.clear();
+    if (nodes.size() == 2) {
+      nodes.front().tangent = nodes.back().tangent = nodes.back().position - nodes.front().position;
+      return;
+    }
+    auto const last{nodes.size() - 1};
+    auto endpoint = [&](std::size_t a, std::size_t b, std::size_t c) -> Vector3 {
+      auto const start{nodes[a].position};
+      return (nodes[b].position - start) * 2. - (nodes[c].position - start) * .5;
+    };
+    nodes.front().tangent = endpoint(0, 1, 2);
+    nodes.back().tangent  = endpoint(last, last - 1, last - 2) * -1.;
+    for (std::size_t i{1}; i < last; ++i)
+      nodes[i].tangent = (nodes[i + 1].position - nodes[i - 1].position) * .5;
+  }
+
+  static auto parameter(double t) -> double { return std::isnan(t) ? 0. : std::ranges::clamp(t, 0., 1.); }
+
+  auto sample(double t) const -> SplineNode {
+    if (nodes.empty()) return {};
+    auto const span{parameter(t) * static_cast<double>(nodes.size() - 1)};
+    auto const index{static_cast<std::size_t>(span)};
+    auto const& a{nodes[index]};
+    auto const u{span - static_cast<double>(index)};
+    if (u == 0.) return a;
+    auto const& b{nodes[index + 1]};
+    // Cubic Hermite position and its derivative with respect to the local segment parameter.
+    auto const u2{u * u};
+    auto const u3{u2 * u};
+    return {
+      .position = a.position * (2 * u3 - 3 * u2 + 1) + b.position * (-2 * u3 + 3 * u2)
+                + a.tangent * (u3 - 2 * u2 + u) + b.tangent * (u3 - u2),
+      .tangent  = a.position * (6 * u2 - 6 * u) + b.position * (-6 * u2 + 6 * u)
+                + a.tangent * (3 * u2 - 4 * u + 1) + b.tangent * (3 * u2 - 2 * u)
+    };
+  }
+
+  auto build_arc() -> void {
+    if (!arc.empty() || nodes.size() < 2) return;
+    constexpr std::size_t precision{20};
+    auto const count{(nodes.size() - 1) * precision};
+    auto const increment{1. / static_cast<double>(count)};
+    arc.reserve(count + 1);
+    arc.push_back(0.);
+    auto previous{nodes.front().position};
+    for (std::size_t i{1}; i <= count; ++i) {
+      auto const current{sample(static_cast<double>(i) * increment).position};
+      arc.push_back(arc.back() + (current - previous).length());
+      previous = current;
+    }
+  }
+
+  auto length(double t) -> double {
+    build_arc();
+    if (arc.empty()) return 0.;
+    auto const span{parameter(t) * static_cast<double>(arc.size() - 1)};
+    auto const i{static_cast<std::size_t>(span)};
+    if (i == arc.size() - 1) return arc.back();
+    return arc[i] + (arc[i + 1] - arc[i]) * (span - static_cast<double>(i));
+  }
+
+  auto sample_arc(double t) -> SplineNode {
+    build_arc();
+    if (arc.empty() || !std::isfinite(arc.back())) return sample(0.);
+    auto const distance{parameter(t) * arc.back()};
+    auto const high{std::ranges::lower_bound(arc, distance)};
+    if (high == arc.begin()) return sample(0.);
+    auto const low{high - 1};
+    auto const index{static_cast<double>(low - arc.begin()) + (distance - *low) / (*high - *low)};
+    return sample(index / static_cast<double>(arc.size() - 1));
+  }
+};
+
+struct MassNode {
+  Vector3 position, velocity;
+  double mass{1.};
+  bool movable{true};
+  Vector3 force{};
+};
+
+struct Spring {
+  int a{}, b{};
+  double stiffness{1.}, damping{1.}, rest{};
+};
+
+struct ContactPlane {
+  Vector3 position, normal{1., 0., 0.};
+  double stiffness{1.}, damping{1.}, epsilon{};
+};
+
+struct SpringSystem {
+  static constexpr auto kind{Class::spring_mass_system};
+  static constexpr auto type{DxScript::OBJ_SPRING_MASS_SYSTEM};
+  Vector3 gravity{};
+  double drag{};
+  std::vector<MassNode> nodes;
+  std::vector<Spring> springs;
+  std::vector<ContactPlane> planes;
+
+  auto remove_node(int index) -> void {
+    if (!remove_at(nodes, index)) return;
+    std::erase_if(springs, [index](Spring const& s) -> bool { return s.a == index || s.b == index; });
+    for (auto& s: springs) {
+      if (s.a > index) --s.a;
+      if (s.b > index) --s.b;
+    }
+  }
+
+  auto set_spring(int index, Spring spring) -> void {
+    if (spring.a < 0 || spring.b < 0 || std::cmp_greater_equal(spring.a, nodes.size())
+        || std::cmp_greater_equal(spring.b, nodes.size())) return;
+    if (spring.rest < 0.) spring.rest = (nodes[spring.b].position - nodes[spring.a].position).length();
+    set_at(springs, index, spring);
+  }
+
+  auto set_plane(int index, ContactPlane plane) -> void {
+    auto const length{plane.normal.length()};
+    if (!(length > 0.) || !std::isfinite(length)) return;
+    plane.normal = plane.normal * (1. / length);
+    set_at(planes, index, plane);
+  }
+
+  // zlabel scales the spring and plane contributions only. Gravity and drag are per frame.
+  static auto spring_force(Vector3 delta, Vector3 velocity, double stiffness, double damping, double rest) -> Vector3 {
+    constexpr double frame_step{1. / 60.};
+    auto const length{delta.length()};
+    auto const divisor{std::ranges::max(length, .001)};
+    auto const direction{delta * (1. / divisor)};
+    auto const elastic{delta * (stiffness * (rest - length) / divisor)};
+    return (elastic - direction * (damping * velocity.dot(direction))) * frame_step;
+  }
+
+  auto step() -> void {
+    for (auto& node: nodes) {
+      if (!node.movable) continue;
+      node.force = gravity * node.mass - node.velocity * drag;
+      for (auto const& plane: planes) {
+        auto const distance{(node.position - plane.position).dot(plane.normal)};
+        if (distance >= plane.epsilon) continue;
+        auto const projection{node.position + plane.normal * (plane.epsilon - distance)};
+        node.force = node.force + spring_force(node.position - projection, node.velocity, plane.stiffness,
+                                              plane.damping, 0.);
+      }
+    }
+    for (auto const& spring: springs) {
+      auto& a{nodes[spring.a]};
+      auto& b{nodes[spring.b]};
+      auto const force{spring_force(a.position - b.position, a.velocity - b.velocity, spring.stiffness,
+                                    spring.damping, spring.rest)};
+      if (a.movable) a.force = a.force + force;
+      if (b.movable) b.force = b.force - force;
+    }
+    for (auto& node: nodes) {
+      if (!node.movable || node.mass == 0.) continue;
+      node.velocity = node.velocity + node.force * (1. / node.mass);
+      node.position = node.position + node.velocity;
+    }
+  }
+};
+
+template<class State>
+struct Simulation final: Object {
+  State state;
+  Simulation(): Object{State::kind} { type_object_ = State::type; }
+};
+
+template<class State>
+auto simulation(Object* obj) -> State* {
+  if (!obj || obj->is_deleted() || obj->kind != State::kind) return nullptr;
+  return &static_cast<Simulation<State>*>(obj)->state;
+}
+
+template<class State>
+auto copy_simulation(Ports const& ports, Object& source) -> Entry {
+  auto copy{dx_create<Simulation<State>>(ports)};
+  copy->state = static_cast<Simulation<State>&>(source).state;
+  return copy;
+}
+
 auto copy_object(Ports const& ports, Object& source) -> Entry {
   Entry result;
   switch (source.kind) {
+  case Class::spline: result = copy_simulation<Spline>(ports, source); break;
+  case Class::spring_mass_system: result = copy_simulation<SpringSystem>(ports, source); break;
   case Class::basic    : result = dx_create<Object>(ports); break;
   case Class::plane    : result = dx_create<Plane>(ports); break;
   case Class::space    : result = dx_create<Space>(ports); break;
@@ -120,6 +352,160 @@ auto copy_object(Ports const& ports, Object& source) -> Entry {
   return result;
 }
 }  // namespace
+
+auto DxScript::spline_create() -> int {
+  if (!check_run_in_main_thread()) return ID_INVALID;
+  return add_object(dx_create<Simulation<Spline>>(ports_));
+}
+
+auto DxScript::spline_add_node(int id, double x, double y) -> void {
+  spline_add_node(id, x, y, 0., 0., 0., 0.);
+}
+
+auto DxScript::spline_add_node(int id, double x, double y, double z) -> void {
+  spline_add_node(id, x, y, z, 0., 0., 0.);
+}
+
+auto DxScript::spline_add_node(int id, double x, double y, double dx, double dy) -> void {
+  spline_add_node(id, x, y, 0., dx, dy, 0.);
+}
+
+auto DxScript::spline_add_node(int id, double x, double y, double z, double dx, double dy, double dz) -> void {
+  spline_set_node(id, -1, x, y, z, dx, dy, dz);
+}
+
+auto DxScript::spline_set_node(
+  int id, int index, double x, double y, double z, double dx, double dy, double dz
+) -> void {
+  if (auto* curve{simulation<Spline>(get_object_pointer(id))})
+    curve->set(index, {.position = {x, y, z}, .tangent = {dx, dy, dz}});
+}
+
+auto DxScript::spline_get_node(int id, int index) -> std::vector<double> {
+  auto* curve{simulation<Spline>(get_object_pointer(id))};
+  return (curve ? read_at(curve->nodes, index) : SplineNode{}).components();
+}
+
+auto DxScript::spline_get_node_count(int id) -> int {
+  auto* curve{simulation<Spline>(get_object_pointer(id))};
+  return curve ? static_cast<int>(curve->nodes.size()) : 0;
+}
+
+auto DxScript::spline_get_arc_length(int id, double t) -> double {
+  auto* curve{simulation<Spline>(get_object_pointer(id))};
+  return curve ? curve->length(t) : 0.;
+}
+
+auto DxScript::spline_align(int id) -> void {
+  if (auto* curve{simulation<Spline>(get_object_pointer(id))}) curve->align();
+}
+
+auto DxScript::spline_lerp(int id, double t) -> std::vector<double> {
+  auto* curve{simulation<Spline>(get_object_pointer(id))};
+  return (curve ? curve->sample(t) : SplineNode{}).components();
+}
+
+auto DxScript::spline_lerp_arc(int id, double t) -> std::vector<double> {
+  auto* curve{simulation<Spline>(get_object_pointer(id))};
+  return (curve ? curve->sample_arc(t) : SplineNode{}).components();
+}
+
+auto DxScript::spring_create() -> int {
+  if (!check_run_in_main_thread()) return ID_INVALID;
+  return add_object(dx_create<Simulation<SpringSystem>>(ports_));
+}
+
+auto DxScript::spring_step(int id) -> void {
+  if (auto* system{simulation<SpringSystem>(get_object_pointer(id))}) system->step();
+}
+
+auto DxScript::spring_set_gravity(int id, double x, double y, double z) -> void {
+  if (auto* system{simulation<SpringSystem>(get_object_pointer(id))}) system->gravity = {x, y, z};
+}
+
+auto DxScript::spring_set_global_drag(int id, double drag) -> void {
+  if (auto* system{simulation<SpringSystem>(get_object_pointer(id))}) system->drag = drag;
+}
+
+auto DxScript::spring_add_node(
+  int id, double x, double y, double z, double vx, double vy, double vz, double mass, bool movable
+) -> void {
+  spring_set_node(id, -1, x, y, z, vx, vy, vz, mass, movable);
+}
+
+auto DxScript::spring_set_node(
+  int id, int index, double x, double y, double z, double vx, double vy, double vz, double mass, bool movable
+) -> void {
+  if (auto* system{simulation<SpringSystem>(get_object_pointer(id))})
+    set_at(system->nodes, index, MassNode{.position = {x, y, z}, .velocity = {vx, vy, vz}, .mass = mass, .movable = movable});
+}
+
+auto DxScript::spring_get_node(int id, int index) -> std::vector<double> {
+  auto* system{simulation<SpringSystem>(get_object_pointer(id))};
+  auto const node{system ? read_at(system->nodes, index) : MassNode{}};
+  return {node.position.x, node.position.y, node.position.z, node.velocity.x, node.velocity.y, node.velocity.z, node.mass};
+}
+
+auto DxScript::spring_remove_node(int id, int index) -> void {
+  if (auto* system{simulation<SpringSystem>(get_object_pointer(id))}) system->remove_node(index);
+}
+
+auto DxScript::spring_add_spring(int id, int a, int b, double stiffness, double damping, double rest) -> void {
+  spring_set_spring(id, -1, a, b, stiffness, damping, rest);
+}
+
+auto DxScript::spring_set_spring(
+  int id, int index, int a, int b, double stiffness, double damping, double rest
+) -> void {
+  if (auto* system{simulation<SpringSystem>(get_object_pointer(id))})
+    system->set_spring(index, {.a = a, .b = b, .stiffness = stiffness, .damping = damping, .rest = rest});
+}
+
+auto DxScript::spring_get_spring(int id, int index) -> std::vector<double> {
+  auto* system{simulation<SpringSystem>(get_object_pointer(id))};
+  auto const s{system ? read_at(system->springs, index) : Spring{}};
+  // GetSpring returns kd before ks, unlike AddSpring and SetSpring.
+  return {static_cast<double>(s.a), static_cast<double>(s.b), s.damping, s.stiffness, s.rest};
+}
+
+auto DxScript::spring_remove_spring(int id, int index) -> void {
+  if (auto* system{simulation<SpringSystem>(get_object_pointer(id))}) remove_at(system->springs, index);
+}
+
+auto DxScript::spring_add_plane(
+  int id, double x, double y, double z, double nx, double ny, double nz, double stiffness, double damping, double epsilon
+) -> void {
+  spring_set_plane(id, -1, x, y, z, nx, ny, nz, stiffness, damping, epsilon);
+}
+
+auto DxScript::spring_set_plane(
+  int id, int index, double x, double y, double z, double nx, double ny, double nz
+) -> void {
+  if (auto* system{simulation<SpringSystem>(get_object_pointer(id))}) {
+    auto plane{read_at(system->planes, index)};
+    plane.position = {x, y, z};
+    plane.normal = {nx, ny, nz};
+    system->set_plane(index, plane);
+  }
+}
+
+auto DxScript::spring_set_plane(
+  int id, int index, double x, double y, double z, double nx, double ny, double nz, double stiffness, double damping, double epsilon
+) -> void {
+  if (auto* system{simulation<SpringSystem>(get_object_pointer(id))})
+    system->set_plane(index, {.position = {x, y, z}, .normal = {nx, ny, nz}, .stiffness = stiffness,
+                              .damping = damping, .epsilon = epsilon});
+}
+
+auto DxScript::spring_get_plane(int id, int index) -> std::vector<double> {
+  auto* system{simulation<SpringSystem>(get_object_pointer(id))};
+  auto const p{system ? read_at(system->planes, index) : ContactPlane{}};
+  return {p.position.x, p.position.y, p.position.z, p.normal.x, p.normal.y, p.normal.z, p.stiffness, p.damping, p.epsilon};
+}
+
+auto DxScript::spring_remove_plane(int id, int index) -> void {
+  if (auto* system{simulation<SpringSystem>(get_object_pointer(id))}) remove_at(system->planes, index);
+}
 
 auto DxScript::Obj_Clone(int id) -> int {
   if (!check_run_in_main_thread()) return ID_INVALID;

@@ -89,6 +89,8 @@ class DxScript: public runtime::ScriptClientBase {
 
   enum DxConstant : int {
     ID_INVALID              = -1,
+    OBJ_SPLINE [[= script::ScriptConst{.dialects = zl_mask}]] = 1,
+    OBJ_SPRING_MASS_SYSTEM [[= script::ScriptConst{.dialects = zl_mask}]] = 2,
     OBJ_PRIMITIVE_2D        = 1,
     OBJ_SPRITE_2D           = 2,
     OBJ_SPRITE_LIST_2D      = 3,
@@ -669,6 +671,73 @@ class DxScript: public runtime::ScriptClientBase {
   std::vector<double> Func_Get2dPosition(double px, double py, double pz);
 
   void Func_Obj_Delete(int id);
+
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_Create"}]]
+  auto spline_create() -> int;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_AddNode"}]]
+  auto spline_add_node(int id, double x, double y) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_AddNode"}]]
+  auto spline_add_node(int id, double x, double y, double z) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_AddNode"}]]
+  auto spline_add_node(int id, double x, double y, double dx, double dy) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_AddNode"}]]
+  auto spline_add_node(int id, double x, double y, double z, double dx, double dy, double dz) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_SetNode"}]]
+  auto spline_set_node(int id, int index, double x, double y, double z, double dx, double dy, double dz) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_GetNode"}]]
+  auto spline_get_node(int id, int index) -> std::vector<double>;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_GetNodeCount"}]]
+  auto spline_get_node_count(int id) -> int;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_GetArcLength"}]]
+  auto spline_get_arc_length(int id, double t) -> double;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_Align"}]]
+  auto spline_align(int id) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_Lerp"}]]
+  auto spline_lerp(int id, double t) -> std::vector<double>;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_LerpArc"}]]
+  auto spline_lerp_arc(int id, double t) -> std::vector<double>;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_Create"}]]
+  auto spring_create() -> int;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_Step"}]]
+  auto spring_step(int id) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_SetGravity"}]]
+  auto spring_set_gravity(int id, double x, double y, double z) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_SetGlobalDrag"}]]
+  auto spring_set_global_drag(int id, double drag) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_AddNode"}]]
+  auto spring_add_node(
+    int id, double x, double y, double z, double vx, double vy, double vz, double mass, bool movable
+  ) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_SetNode"}]]
+  auto spring_set_node(
+    int id, int index, double x, double y, double z, double vx, double vy, double vz, double mass, bool movable
+  ) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_GetNode"}]]
+  auto spring_get_node(int id, int index) -> std::vector<double>;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_RemoveNode"}]]
+  auto spring_remove_node(int id, int index) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_AddSpring"}]]
+  auto spring_add_spring(int id, int a, int b, double stiffness, double damping, double rest) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_SetSpring"}]]
+  auto spring_set_spring(int id, int index, int a, int b, double stiffness, double damping, double rest) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_GetSpring"}]]
+  auto spring_get_spring(int id, int index) -> std::vector<double>;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_RemoveSpring"}]]
+  auto spring_remove_spring(int id, int index) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_AddPlane"}]]
+  auto spring_add_plane(
+    int id, double x, double y, double z, double nx, double ny, double nz, double stiffness, double damping, double epsilon
+  ) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_SetPlane"}]]
+  auto spring_set_plane(int id, int index, double x, double y, double z, double nx, double ny, double nz) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_SetPlane"}]]
+  auto spring_set_plane(
+    int id, int index, double x, double y, double z, double nx, double ny, double nz, double stiffness, double damping, double epsilon
+  ) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_GetPlane"}]]
+  auto spring_get_plane(int id, int index) -> std::vector<double>;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpring_RemovePlane"}]]
+  auto spring_remove_plane(int id, int index) -> void;
 
   [[= script::ScriptFn{.dialects = sx_mask}]] auto ClearRenderTargetA2(std::string_view name, int r, int g, int b, int a) -> bool;
   [[= script::ScriptFn{.dialects = sx_mask}]] auto ClearRenderTargetA3(std::string_view name, int r, int g, int b, int a, int left, int top, int right, int bottom) -> bool;

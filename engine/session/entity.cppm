@@ -1011,7 +1011,9 @@ enum class Class : std::uint8_t {
   label,
   sound,
   lines,
-  binary
+  binary,
+  spline,
+  spring_mass_system
 };
 
 class Object: public script::DxObjectState, public script::DxRenderState {
