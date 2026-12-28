@@ -2288,6 +2288,233 @@ void run() {
 }  // namespace coordination
 }  // namespace
 
+auto dx_extensions() -> void {
+  namespace dx = engine::dx;
+  namespace m  = engine::math;
+  engine::runtime::GraphicsHost host{{}};
+  engine::session::Camera3D     camera{};
+  engine::runtime::InputHost    input{};
+  check(input.initialize(false));
+  engine::runtime::TextureCatalog textures;
+  dx::Device                      device{};
+  device.client.dialect = engine::script::DialectProfile::zlabel_default();
+  device.services       = {.textures = &textures, .graphics = &host, .input = &input, .camera = &camera};
+  dx::DxScript api{device};
+  api.set_max_object(64);
+  input.keys[255] = 1;
+  input.update();
+  check(input.key(255) == 2);
+  input.pads_state.back().back() = 1;
+  input.reset_pads();
+  check(input.pads_state.back().back() == 0);
+  check(camera.sx);
+  camera.reset();
+  check(camera.sx);
+  auto const identity{m::identity()};
+  check(camera.world_to_screen({2, 3, 0}, {640, 480}, identity, identity, true) == m::Vec2{2, 3});
+  check(camera.world_to_screen({0, 0, 0}, {640, 480}, identity, identity) == m::Vec2{320, 240});
+
+  auto const base{api.Obj_Create()};
+  check(!api.object_table().renderable(base));
+  auto const text{api.Func_ObjText_Create()};
+  auto&      label{static_cast<dx::Text&>(*api.get_object_pointer(text))};
+  check(api.Func_Obj_GetType(text) == 11);
+  for (auto family: {"", "Arial", "Latin_12-X y"}) {
+    label.text_.set_font_type(family);
+    check(label.text_.options.font.charset == 1);
+  }
+  for (auto family: {"日本語", "中文", "Foo.Bar", "A!"}) {
+    label.text_.set_font_type(family);
+    check(label.text_.options.font.charset == 128);
+  }
+  label.b_change_ = false;
+  api.ObjText_SetFixedWidth(text, 18);
+  check(label.b_change_ && label.text_.get_fixed_width() == 18);
+  api.ObjText_SetVerticalAlignment(text, api.ALIGNMENT_BOTTOM);
+  api.Func_ObjText_SetHorizontalAlignment({text, 2});
+  check(label.text_.options.vertical == engine::text::Align::bottom);
+  check(label.text_.options.horizontal == engine::text::Align::center);
+  api.ObjText_SetVertexColor(text, 0x80112233);
+  check(api.ObjRender_GetColorHex(text) == 0x112233 && api.ObjRender_GetAlpha(text) == 128);
+  api.Func_ObjText_SetVertexColor({text, 300, -1, 256, 7});
+  check(label.render_tint == 0xff00ff07u);
+  auto const mesh{api.Func_ObjMesh_Create()};
+  api.ObjMesh_SetColor(mesh, 0x123456);
+  check(api.ObjRender_GetColorHex(mesh) == 0x123456);
+  api.ObjRender_SetRelativeObject(text, mesh);
+  check(label.id_relative_ == mesh);
+  api.Func_SetFogParam(3, 47, 1, 2, 3);
+  api.Func_SetFogEnable(false);
+  api.Func_SetFogEnable(true);
+  auto& table{api.object_table()};
+  check(
+    table.is_fog_enable()
+    && table.get_fog_start() == 3
+    && table.get_fog_end() == 47
+    && table.get_fog_color() == 0xff010203u
+  );
+  api.Func_Obj_SetRenderPriority({mesh, std::numeric_limits<double>::quiet_NaN()});
+  check(api.Func_Obj_GetRenderPriorityI(mesh) == 0);
+  api.Func_Obj_SetRenderPriority({mesh, .259});
+  check(api.Func_Obj_GetRenderPriorityI(mesh) == 25);
+  api.Func_Obj_SetRenderPriorityI({mesh, 12.9});
+  check(api.Func_Obj_GetRenderPriorityI(mesh) == 12);
+  api.Func_ObjRender_SetPosition(text, .25, .5, 4);
+  api.Func_ObjRender_SetPosition(mesh, .25, .5, 10);
+  check(api.GetObjectDistanceSq(text, mesh) == 36);
+  auto const sprite{api.Func_ObjPrimitive_Create(api.OBJ_SPRITE_2D)};
+  auto&      plane{static_cast<dx::Plane&>(*api.get_object_pointer(sprite))};
+  api.Func_ObjRender_SetPosition(sprite, .25, .75, 100);
+  check(api.Func_GetObjectDistance(text, sprite) == .25);
+  api.Func_ObjRender_SetColorHSV({sprite, -120, 255, 255});
+  check(api.ObjRender_GetColorHex(sprite) == 255);
+  api.ObjRender_SetTextureFilter(sprite, -1, 2, 9);
+  check(plane.filters == std::array{0, 2, 3});
+  auto const rect{api.create_real_array_value(std::array{1., 2., 11., 12.})};
+  plane.image = dx::dx_texture(api.ports_, textures.target("rt", {32, 32}, true).entry);
+  api.ObjSprite2D_SetSourceRect(sprite, rect);
+  api.ObjSprite2D_SetDestRect(sprite, rect);
+  check(plane.buffer.vertices()[3].texcoord == m::Vec2{11.f / 32, 12.f / 32});
+  check(plane.get_vertex_position(3).x == 11);
+  check(api.ObjPrim_GetPrimitiveType(sprite) == 5 && api.ObjPrim_GetVertexColorHex(sprite, 0) == 255);
+  auto image{plane.image->data->asset()};
+  device.image.emplace([data = plane.image->data](std::string const& name, dx::ImageRequest) {
+    return name == "rt" ? data : engine::runtime::TextureRef{};
+  });
+  check(!api.Func_LoadTextureInLoadThread("unknown.png"));
+  auto const body{table.world_.insert(engine::world::Kind::shot)};
+  table.world_.relocate(
+    body, table.shots_.append({.id = body, .script = 17, .kind = 0, .mode = 1, .layer = .5, .user = false})
+  );
+  auto const shot{static_cast<int>(body)};
+  check(api.Obj_GetParentScriptID(shot) == 17);
+  api.ObjRender_SetTextureFilterMin(shot, -5);
+  api.ObjRender_SetTextureFilterMag(shot, 2);
+  api.ObjRender_SetTextureFilterMip(shot, 9);
+  api.ObjRender_SetRenderTarget(shot, "rt");
+  device.select.emplace([](dx::Image const&) {});
+  auto const saved{host.object_filters};
+  bool       drawn{};
+  table.draw_slot(shot, [&] {
+    drawn = true;
+    check(device.target && device.target->data == plane.image->data && host.object_filters == std::array{0, 2, 3});
+  });
+  check(drawn && !device.target && host.object_filters == saved);
+  api.ObjRender_SetRenderTarget(shot, "missing");
+  check(!table.slot_targets.contains(shot));
+  table.delete_object(shot);
+  check(!table.sprite_filters.contains(shot));
+  device.select.reset();
+  api.ObjRender_SetRenderTarget(sprite, "rt");
+  check(plane.render_target != nullptr);
+  api.ObjRender_SetRenderTarget(sprite, "missing");
+  check(!plane.render_target);
+  check(api.ClearRenderTargetA2("rt", 1, 2, 3, 4) && image->clears.back().color == 0x04010203u);
+  check(api.ClearRenderTargetA3("rt", 5, 6, 7, 8, -5, 3, 60, 9));
+  check(image->clears.back().rect == engine::graphics::Region{0, 3, 32, 9});
+  check(api.ClearRenderTargetA1("rt") && image->clears.empty() && image->pending_clear);
+  auto const list{api.ObjParticleList_Create(api.OBJ_PARTICLE_LIST_2D)};
+  auto&      particles{*api.get_object_pointer(list)->prim_part()->particles};
+  api.ObjParticleList_SetAutoClearInstance(list, false);
+  api.ObjParticleList_AddInstance(list);
+  table.work_object();
+  check(particles.instances.size() == 1 && api.Obj_GetExistFrame(list) == 1);
+  api.ObjParticleList_ClearInstance(list);
+  check(particles.instances.empty() && particles.previous.empty());
+  engine::session::SpriteList2DBuffer vertices;
+  vertices.sx          = true;
+  vertices.color       = 0x80112233;
+  vertices.destination = {1.25, 2.25, 4, 5};
+  engine::session::Transform3D pose{};
+  pose.position_.x = 3;
+  vertices.add_vertex({8, 8}, pose);
+  vertices.close_vertex(pose);
+  check(vertices.vertices()[0].position.x == 3.75f && pose.position_.x == 3 && vertices.color == 0xffffffffu);
+  api.SetInvalidPositionReturn(-10, -20);
+  check(api.ObjRender_GetPosition(-1) == std::vector<double>{-10, -20, 0});
+  check(api.Func_GetObject2dPosition(-1) == std::vector<double>{-10, -20});
+
+  auto const id{api.create_real_array_value(api.MatrixIdentity())};
+  auto const twice{api.create_real_array_value(api.MatrixAdd(id, id))};
+  check(api.MatrixDeterminant(twice) == 16 && api.MatrixDivide(twice, twice) == api.MatrixIdentity());
+  check(api.MatrixInverse(twice).front() == .5 && api.MatrixSubtract(twice, id) == api.MatrixIdentity());
+  check(api.MatrixTranspose(id) == api.MatrixIdentity());
+  auto point = [&](double x, double y, double z) { return api.create_real_array_value(std::array{x, y, z}); };
+  check(api.MatrixLookAtLH(point(0, 0, 0), point(0, 0, 1), point(0, 1, 0)) == api.MatrixIdentity());
+  check(api.MatrixLookAtRH(point(0, 0, 0), point(0, 0, -1), point(0, 1, 0)) == api.MatrixIdentity());
+  auto rotation{api.create_real_array_value(api.MatrixRotate(id, 0, 0, 90))};
+  check(std::abs(api.MatrixTransformVector(point(1, 0, 0), rotation)[1] - 1) < 1e-6);
+  auto        xy = [&](double x, double y) { return api.create_real_array_value(std::array{x, y}); };
+  std::vector points{xy(0, 0), xy(4, 0), xy(4, 4), xy(0, 4)};
+  auto const  box{api.create_value_array_value(points)};
+  check(api.IsIntersected_Point_Polygon(1, 1, box) && !api.IsIntersected_Point_Polygon(5, 5, box));
+  check(api.IsIntersected_Point_Line(1, 1, 0, 0, 3, 0, 2));
+  check(api.IsIntersected_Point_RegularPolygon(0, 0, 0, 0, 3, 4, 45));
+  check(api.IsIntersected_Circle_Circle(0, 0, 2, 3, 0, 1) && api.IsIntersected_Circle_Ellipse(0, 0, 2, 3, 0, 1, 4));
+  check(
+    api.IsIntersected_Circle_Polygon(5, 2, 1, box) && api.IsIntersected_Circle_RegularPolygon(4, 0, 1, 0, 0, 3, 4, 0)
+  );
+  check(
+    api.IsIntersected_Line_Line(0, 0, 4, 4, 1, 4, 0, 0, 4, 1) && api.IsIntersected_Line_Polygon(2, -1, 2, 5, 2, box)
+  );
+  check(
+    api.IsIntersected_Line_Ellipse(0, 0, 3, 0, 1, 4, 0, 1, 2) && api.IsIntersected_Line_Circle(0, 0, 3, 0, 1, 4, 0, 1)
+  );
+  check(api.IsIntersected_Line_RegularPolygon(0, 0, 4, 4, 2, 0, 0, 3, 4, 0));
+  check(api.IsIntersected_Polygon_Ellipse(box, 4, 4, 2, 1) && api.IsIntersected_Polygon_Polygon(box, box));
+  check(!api.IsIntersected_Polygon_RegularPolygon(box, 10, 10, 1, 3, 0));
+
+  check(api.ObjShader_SetShaderT(mesh, "solid", R"(
+    float4 paint() : COLOR0 { return float4(1, 0, 0, 1); }
+    technique solid { pass p { PixelShader = compile ps_3_0 paint(); } }
+  )"));
+  auto shader{table.shader_slot_at(mesh)};
+  check(shader && api.ObjShader_ValidateTechnique(mesh, "solid") && !api.ObjShader_ValidateTechnique(mesh, "bad"));
+  device.shaders.emplace(engine::utility::PathProperty::get_unique("bad.fx"), nullptr);
+  check(!api.Func_ObjShader_SetShaderF(mesh, "bad.fx") && shader == table.shader_slot_at(mesh));
+  shader->set_texture("image", plane.image);
+  api.delete_object(sprite);
+  check(api.ObjRender_GetPosition(sprite) == std::vector<double>{-10, -20, 0});
+  check(api.ObjShader_GetTexture(mesh, "image") == "rt");
+  check(api.SetWindowedDisplayShader(mesh) && host.windowed_shader == shader);
+  check(api.SetFullscreenDisplayShader(mesh) && host.display_shader == shader);
+  check(!api.SetWindowedDisplayShader(-1) && !host.windowed_shader);
+  check(!api.SetFullscreenDisplayShader(-1) && !host.display_shader);
+  api.ObjShader_SetInt(mesh, "i", 42);
+  api.ObjShader_SetIntArray(mesh, "a", rect);
+  check(api.ObjShader_GetInt(mesh, "i") == 42 && api.ObjShader_GetIntArray(mesh, "a").index_as_array(2).as_int() == 11);
+  shader->set_scalar_parameter("scalar", .5f);
+  shader->set_vector("v", {1, 2, 3, 4});
+  shader->set_matrix("m", identity);
+  shader->set_matrix_array("ma", {identity, identity});
+  check(api.ObjShader_GetFloat(mesh, "scalar") == .5 && api.ObjShader_GetVector(mesh, "v").back() == 4);
+  check(
+    api.ObjShader_GetMatrix(mesh, "m") == api.MatrixIdentity()
+    && api.ObjShader_GetMatrixArray(mesh, "ma").length_as_array() == 2
+  );
+  api.Func_SetShaderI(mesh, 4.8, 6);
+  check(!table.get_shader(3) && table.get_shader(4) == shader && table.get_shader(6) == shader);
+  api.Func_ResetShaderI(4, 5);
+  check(!table.get_shader(4) && table.get_shader(6) == shader);
+  api.Func_SetShader({mesh, -.004, .1});
+  check(!table.get_shader(0));
+  api.Func_SetShader({mesh, .999, 1});
+  check(table.get_shader(100) == shader);
+
+  engine::preload::GpuImage atlas;
+  atlas.pixels = {
+    .width = 1, .height = 1, .rgba = {255, 255, 255, 255}
+  };
+  for (int i{}; i < 2048; ++i) {
+    auto const value{engine::session::pivot_offset(&atlas, {0, 0, static_cast<double>(i + 1), 1})};
+    check(std::isfinite(value[0]));
+  }
+  auto const first{engine::session::pivot_offset(&atlas, {0, 0, 1, 1})};
+  auto const last{engine::session::pivot_offset(&atlas, {0, 0, 2049, 1})};
+  check(first == last && atlas.pivot_cache.size() == 2048 && atlas.pivot_cache.contains({0, 0, 1, 1}));
+  check(!atlas.pivot_cache.contains({0, 0, 2, 1}));
+}
+
 auto render_semantics() -> void {
   namespace dx = engine::dx;
   namespace m = engine::math;
@@ -2363,6 +2590,41 @@ auto render_semantics() -> void {
   device.set_render_target({});
   preserved();
 
+  device.image.emplace([data = outer->data](std::string const& name, dx::ImageRequest) {
+    return name == "outer" ? data : engine::runtime::TextureRef{};
+  });
+  api.Func_SetRenderTarget("outer");
+  check(host.frame.passes.back().clear_rect == gfx::Region{0, 0, 640, 480});
+  check(api.ClearRenderTargetA1("outer"));
+  check(host.frame.passes.back().clear_rect == gfx::Region{0, 0, 640, 480});
+  check(!device.target && !host.target);
+  preserved();
+  auto const output{
+    std::filesystem::temp_directory_path()
+    / std::format("dx_crop_{}.bmp", std::chrono::steady_clock::now().time_since_epoch().count())
+  };
+  auto const path{engine::io::utf8_path(output.native())};
+  check(!api.SaveRenderedTextureA3("outer", path, -8, -8, -1, -1, api.IFF_BMP));
+  check(api.SaveRenderedTextureA3("outer", path, -8, -8, 8, 8, api.IFF_BMP));
+  check(std::filesystem::file_size(output) > 8 * 8 && std::filesystem::remove(output));
+  auto const sprites{api.Func_ObjPrimitive_Create(api.OBJ_SPRITE_LIST_2D)};
+  auto&      batch{static_cast<dx::List&>(*api.get_object_pointer(sprites))};
+  batch.image = outer;
+  api.Func_ObjSpriteList2D_SetSourceRect({sprites, 0, 0, 16, 32});
+  api.Func_ObjSpriteList2D_SetDestRect({sprites, 1.25, 2.5, 17.25, 34.5});
+  api.Func_ObjRender_SetAlpha({sprites, 128});
+  api.Func_ObjSpriteList2D_AddVertex(sprites);
+  api.Func_ObjSpriteList2D_CloseVertex(sprites);
+  check(api.ObjRender_GetAlpha(sprites) == 255 && api.ObjPrim_GetVertexAlpha(sprites, 0) == 128);
+  api.Func_ObjRender_SetAlpha({sprites, 128});
+  batch.render_target = inner;
+  for (bool enabled: {true, false}) {
+    api.ObjRender_SetEnableDefaultTransformMatrix(sprites, enabled);
+    api.ObjRender_Render(sprites);
+    check((host.frame.passes.back().draws.back().scratch.front().color >> 24) == 64);
+    check(api.ObjPrim_GetVertexAlpha(sprites, 0) == 128);
+  }
+  preserved();
   auto const flat{api.ObjParticleList_Create(api.OBJ_PARTICLE_LIST_2D)};
   auto const space{api.ObjParticleList_Create(api.OBJ_PARTICLE_LIST_3D)};
   auto* sprite{api.get_object_pointer(flat)->prim_part()};
@@ -2547,7 +2809,7 @@ void concrete_objects() {
   auto&           pool = client.object_table();
   pool.set_max_object(32);
   auto const entries = model::dx_functions();
-  check(entries.size() == 315);
+  check(entries.size() == 406);
   check(std::ranges::count_if(entries, [](auto const& entry) {
     return entry.dialects == std::to_underlying(engine::script::Dialect::core);
   }) == 222);
@@ -2917,6 +3179,7 @@ int main() {
         && parsed->current_file == "folder  main.dnh");
   check(!engine::diag::parse_progress_line("precompile progress done=x total=3 scripts=0 shaders=0 fragments=0 failures=0 file="));
   concrete_scene();
+  dx_extensions();
   render_semantics();
   concrete_objects();
   native::run();

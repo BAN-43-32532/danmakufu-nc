@@ -18,7 +18,8 @@ struct InputHost {
   platform::GamepadHub*              pads{};
   std::array<int, 256>               keys{};
   std::array<int, 4>                 mouse{};
-  std::array<std::array<int, 20>, 4> pads_state{};
+  std::array<std::array<int, 32>, 4> pads_state{};
+  bool woo_reset{};
   [[nodiscard]] auto                 initialize(bool window) -> bool;
   void                               update();
   void                               reset_pads();

@@ -9,10 +9,8 @@ import dnc.engine.script.vm;
 
 namespace engine::dx {
 auto argb(int alpha, int red, int green, int blue) noexcept -> std::uint32_t {
-  return (static_cast<unsigned>(alpha) << 24U)
-       | ((static_cast<unsigned>(red) & 255U) << 16U)
-       | ((static_cast<unsigned>(green) & 255U) << 8U)
-       | (static_cast<unsigned>(blue) & 255U);
+  auto channel{[](int value) { return static_cast<unsigned>(std::ranges::clamp(value, 0, 255)); }};
+  return (channel(alpha) << 24) | (channel(red) << 16) | (channel(green) << 8) | channel(blue);
 }
 
 auto square(int n) noexcept -> double { return static_cast<double>(n) * n; }
@@ -64,6 +62,9 @@ void DxScript::connect(Device& context) {
   ports_               = {&context, &context, &context, &context, &context, &context, context.services};
   obj_manager_->device = &context;
   auto const sx        = context.client.dialect && context.client.dialect->semantics.typed_int64;
+  if (auto* input = context.services.input)
+    input->woo_reset = context.client.dialect && context.client.dialect->active == script::Dialect::ph3_woo;
+  if (auto* camera = context.services.camera) camera->sx = sx;
   if (auto* camera = context.services.camera2d) camera->sx = sx;
   if (auto* host = context.services.graphics)
     host->profile = sx ? graphics::blend_profile::ph3sx_separate : graphics::blend_profile::ph3_legacy;

@@ -110,6 +110,24 @@ class DxScript: public runtime::ScriptClientBase {
     BLEND_SHADOW            = 6,
     BLEND_INV_DESTRGB       = 7,
     BLEND_ALPHA_INV [[= script::ScriptConst{.dialects = sx_mask}]] = 8,
+    ALIGNMENT_TOP [[= script::ScriptConst{.dialects = sx_mask}]] = 3,
+    ALIGNMENT_BOTTOM [[= script::ScriptConst{.dialects = sx_mask}]] = 4,
+    COLOR_PERMUTE_A [[= script::ScriptConst{.dialects = sx_mask}]] = 0,
+    COLOR_PERMUTE_R [[= script::ScriptConst{.dialects = sx_mask}]] = 64,
+    COLOR_PERMUTE_G [[= script::ScriptConst{.dialects = sx_mask}]] = 128,
+    COLOR_PERMUTE_B [[= script::ScriptConst{.dialects = sx_mask}]] = 192,
+    COLOR_PERMUTE_ARGB [[= script::ScriptConst{.dialects = sx_mask}]] = 0x31b,
+    COLOR_PERMUTE_BGR [[= script::ScriptConst{.dialects = sx_mask}]] = 0x2e4,
+    COLOR_PERMUTE_BGRA [[= script::ScriptConst{.dialects = sx_mask}]] = 0x3e4,
+    FILTER_POINT [[= script::ScriptConst{.dialects = sx_mask}]] = 1,
+    FILTER_LINEAR [[= script::ScriptConst{.dialects = sx_mask}]] = 2,
+    SX_ALIGNMENT_CENTER [[= script::ScriptConst{.dialects = sx_mask, .name = "ALIGNMENT_CENTER"}]] = 2,
+    SX_OBJ_SHADER [[= script::ScriptConst{.dialects = sx_mask, .name = "OBJ_SHADER"}]] = 9,
+    SX_OBJ_MESH [[= script::ScriptConst{.dialects = sx_mask, .name = "OBJ_MESH"}]] = 10,
+    SX_OBJ_TEXT [[= script::ScriptConst{.dialects = sx_mask, .name = "OBJ_TEXT"}]] = 11,
+    SX_OBJ_SOUND [[= script::ScriptConst{.dialects = sx_mask, .name = "OBJ_SOUND"}]] = 12,
+    SX_OBJ_FILE_TEXT [[= script::ScriptConst{.dialects = sx_mask, .name = "OBJ_FILE_TEXT"}]] = 13,
+    SX_OBJ_FILE_BINARY [[= script::ScriptConst{.dialects = sx_mask, .name = "OBJ_FILE_BINARY"}]] = 14,
     CAMERA_NORMAL [[= script::ScriptConst{.dialects = sx_mask}]] = 0,
     CAMERA_LOOKAT [[= script::ScriptConst{.dialects = sx_mask}]] = 1,
     CULL_NONE               = 1,
@@ -301,8 +319,8 @@ class DxScript: public runtime::ScriptClientBase {
     CHARSET_THAI [[= script::ScriptConst{.dialects = sx_mask}]] = 222,
     IFF_PNG [[= script::ScriptConst{.dialects = sx_mask}]]              = 3,
     INFO_SAMPLE_RATE [[= script::ScriptConst{.dialects = sx_mask}]]     = 2,
-    OBJ_PARTICLE_LIST_2D [[= script::ScriptConst{.dialects = sx_mask}]] = 13,
-    OBJ_PARTICLE_LIST_3D [[= script::ScriptConst{.dialects = sx_mask}]] = 14,
+    OBJ_PARTICLE_LIST_2D [[= script::ScriptConst{.dialects = sx_mask}]] = 7,
+    OBJ_PARTICLE_LIST_3D [[= script::ScriptConst{.dialects = sx_mask}]] = 8,
   };
 
   using ShaderRef                  = Effect;
@@ -410,6 +428,12 @@ class DxScript: public runtime::ScriptClientBase {
   float render_component(int id) {
     auto& manager = object_table();
     float result  = 0;
+    if constexpr (part == Transform::position) {
+      if (typed_script() && !manager.is_existing_object(id)) {
+        if (!ports_.graphics || axis == &math::Vec3::z) return 0;
+        return static_cast<float>(ports_.graphics->invalid_position[axis == &math::Vec3::y]);
+      }
+    }
     if (manager.is_sprite_slot(id)) {
       auto const row     = manager.row_index(id);
       auto&      columns = manager.sprites_;
@@ -421,7 +445,7 @@ class DxScript: public runtime::ScriptClientBase {
       auto&      columns = manager.body_columns(id);
       if constexpr (part == Transform::position) {
         if constexpr (axis == &math::Vec3::z) result = columns.z[row];
-        else result = float(manager.body_axis_ref(id, axis == &math::Vec3::y));
+        else result = static_cast<float>(manager.body_axis_ref(id, axis == &math::Vec3::y));
       }
       if constexpr (part == Transform::angle) result = columns.angle[row].*axis;
       if constexpr (part == Transform::scale) result = columns.scale[row].*axis;
@@ -645,6 +669,98 @@ class DxScript: public runtime::ScriptClientBase {
   std::vector<double> Func_Get2dPosition(double px, double py, double pz);
 
   void Func_Obj_Delete(int id);
+
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ClearRenderTargetA2(std::string_view name, int r, int g, int b, int a) -> bool;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ClearRenderTargetA3(std::string_view name, int r, int g, int b, int a, int left, int top, int right, int bottom) -> bool;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ColorHexRGBtoHSV(std::int64_t color) -> ScriptValue;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ColorRGBtoHSV(int r, int g, int b) -> ScriptValue;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto GetCameraProjectionMatrix() -> std::vector<double>;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto GetCameraViewMatrix() -> std::vector<double>;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto GetCameraViewProjectionMatrix() -> std::vector<double>;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto GetObjectDistanceSq(int first, int second) -> double;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto GetSoundDivisionVolumeRate(int group) -> double;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto GetVirtualKeyMapping(int key) -> ScriptValue;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto GetWindowedHeight() -> int;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto GetWindowedWidth() -> int;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto IsFullscreenMode() -> bool;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto IsVertexShaderSupported(int major, int minor) -> bool;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto LoadMesh(std::string path) -> bool;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto LoadTextureEx(std::string path, bool mipmap, bool npot) -> bool;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto LoadTextureInLoadThreadEx(std::string path, bool mipmap, bool npot) -> bool;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto MatrixAdd(ScriptValue const& left, ScriptValue const& right) -> std::vector<double>;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto MatrixDeterminant(ScriptValue const& matrix) -> double;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto MatrixDivide(ScriptValue const& left, ScriptValue const& right) -> std::vector<double>;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto MatrixIdentity() -> std::vector<double>;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto MatrixInverse(ScriptValue const& matrix) -> std::vector<double>;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto MatrixLookAtLH(ScriptValue const& eye, ScriptValue const& target, ScriptValue const& up) -> std::vector<double>;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto MatrixLookAtRH(ScriptValue const& eye, ScriptValue const& target, ScriptValue const& up) -> std::vector<double>;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto MatrixRotate(ScriptValue const& matrix, double x, double y, double z) -> std::vector<double>;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto MatrixSubtract(ScriptValue const& left, ScriptValue const& right) -> std::vector<double>;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto MatrixTransformVector(ScriptValue const& vector, ScriptValue const& matrix) -> std::vector<double>;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto MatrixTranspose(ScriptValue const& matrix) -> std::vector<double>;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjFileB_GetLastRead(int id) -> std::int64_t;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjParticleList_ClearInstance(int id) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask}]] auto ObjParticleList_SetAutoClearInstance(int id, bool enable) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjPrim_GetPrimitiveType(int id) -> int;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjPrim_GetTexture(int id) -> std::string;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjPrim_GetVertexAlpha(int id, int index) -> int;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjPrim_GetVertexColor(int id, int index) -> ScriptValue;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjPrim_GetVertexColorHex(int id, int index) -> int;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjRender_GetColor(int id) -> ScriptValue;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjRender_Render(int id) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjRender_SetEnableDefaultTransformMatrix(int id, bool enable) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjRender_SetRelativeObject(int id, int parent) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjRender_SetTextureFilter(int id, int min, int mag, int mip) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjShader_GetFloat(int id, std::string_view name) -> double;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjShader_GetInt(int id, std::string_view name) -> int;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjShader_GetIntArray(int id, std::string_view name) -> ScriptValue;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjShader_GetMatrix(int id, std::string_view name) -> std::vector<double>;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjShader_GetMatrixArray(int id, std::string_view name) -> ScriptValue;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjShader_GetTexture(int id, std::string_view name) -> std::string;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjShader_GetVector(int id, std::string_view name) -> std::vector<double>;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjShader_SetShaderT(int id, std::string name, std::string source) -> bool;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjShader_ValidateTechnique(int id, std::string_view name) -> bool;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjSound_GetSamplesFFT(int id, int duration, int resolution, bool logarithmic) -> std::vector<double>;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjText_GetText(int id) -> std::string;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjText_SetFixedWidth(int id, int width) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjText_SetVerticalAlignment(int id, int alignment) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto Obj_Clone(int id) -> int;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto Obj_CopyValueTable(int dest, int source, int mode) -> std::int64_t;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto Obj_CopyValueTableI(int dest, int source, int mode) -> std::int64_t;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto Obj_GetExistFrame(int id) -> std::int64_t;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto Obj_GetParentScriptID(int id) -> std::int64_t;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto Obj_SetParentScriptID(int id) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto Obj_SetParentScriptID(int id, std::int64_t owner) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto RemoveMesh(std::string path) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto SetEnableAntiAliasing(bool enable) -> bool;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto SetFullscreenDisplayShader(int id) -> bool;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto SetSoundDivisionVolumeRate(int group, double rate) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto SetWindowedDisplayMatrix(ScriptValue const& matrix) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto SetWindowedDisplayShader(int id) -> bool;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjMesh_SetColor(int id, std::int64_t color) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjText_SetVertexColor(int id, std::int64_t color) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjFileB_WriteBoolean(int id, bool value) -> int;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjFileB_WriteByte(int id, int value) -> int;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjFileB_WriteShort(int id, int value) -> int;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjFileB_WriteInteger(int id, int value) -> int;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjFileB_WriteLong(int id, std::int64_t value) -> int;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjFileB_WriteFloat(int id, double value) -> int;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjFileB_WriteDouble(int id, double value) -> int;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto IsIntersected_Circle_Circle(double a_x, double a_y, double a_r, double b_x, double b_y, double b_r) -> bool;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto IsIntersected_Circle_Ellipse(double a_x, double a_y, double a_r, double b_x, double b_y, double b_rx, double b_ry) -> bool;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto IsIntersected_Circle_Polygon(double a_x, double a_y, double a_r, ScriptValue const& b_points) -> bool;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto IsIntersected_Circle_RegularPolygon(double a_x, double a_y, double a_r, double b_x, double b_y, double b_r, int b_sides, double b_angle) -> bool;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto IsIntersected_Line_Circle(double a_x1, double a_y1, double a_x2, double a_y2, double a_w, double b_x, double b_y, double b_r) -> bool;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto IsIntersected_Line_Ellipse(double a_x1, double a_y1, double a_x2, double a_y2, double a_w, double b_x, double b_y, double b_rx, double b_ry) -> bool;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto IsIntersected_Line_Line(double a_x1, double a_y1, double a_x2, double a_y2, double a_w, double b_x1, double b_y1, double b_x2, double b_y2, double b_w) -> bool;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto IsIntersected_Line_Polygon(double a_x1, double a_y1, double a_x2, double a_y2, double a_w, ScriptValue const& b_points) -> bool;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto IsIntersected_Line_RegularPolygon(double a_x1, double a_y1, double a_x2, double a_y2, double a_w, double b_x, double b_y, double b_r, int b_sides, double b_angle) -> bool;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto IsIntersected_Point_Line(double a_x, double a_y, double b_x1, double b_y1, double b_x2, double b_y2, double b_w) -> bool;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto IsIntersected_Point_Polygon(double a_x, double a_y, ScriptValue const& b_points) -> bool;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto IsIntersected_Point_RegularPolygon(double a_x, double a_y, double b_x, double b_y, double b_r, int b_sides, double b_angle) -> bool;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto IsIntersected_Polygon_Ellipse(ScriptValue const& a_points, double b_x, double b_y, double b_rx, double b_ry) -> bool;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto IsIntersected_Polygon_Polygon(ScriptValue const& a_points, ScriptValue const& b_points) -> bool;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto IsIntersected_Polygon_RegularPolygon(ScriptValue const& a_points, double b_x, double b_y, double b_r, int b_sides, double b_angle) -> bool;
 
   [[= script::ScriptFn{.dialects = sx_mask}]] auto Obj_Create() -> int;
 

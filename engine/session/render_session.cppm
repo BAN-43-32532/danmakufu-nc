@@ -227,7 +227,8 @@ struct RenderSession: engine::preload::Residency {
   gfx::RenderFrame        frame;
   std::array<int, 3>      object_filters{-1, -1, -1};
   static auto display_quad(math::Mat4 const& matrix, float width, float height) -> std::array<gfx::Vertex2d, 4>;
-  void        transform_canvas(math::Mat4 const& matrix);
+  bool        antialias{}, canvas_antialias{};
+  void        transform_canvas(math::Mat4 const& matrix, bool effect = false);
   gfx::ShaderBinding      binding;
   math::Mat4              world = math::identity(), view = world, projection = world;
   gfx::blend_profile      profile{gfx::blend_profile::ph3_legacy};
@@ -446,8 +447,20 @@ class SceneBuckets {
 
   auto const& buckets() const { return buckets_; }
 
-  void set_shader_range(ShaderRef shader, double min_p, double max_p) {
+  auto set_shader_indices(ShaderRef shader, int first, int last) -> void {
+    if (first < 0 || last < first || std::cmp_greater_equal(first, size())) return;
+    auto const limit{std::min(static_cast<std::size_t>(last) + 1, size())};
+    std::ranges::fill(shaders_.begin() + first, shaders_.begin() + static_cast<std::ptrdiff_t>(limit), shader);
+  }
+
+  auto set_shader_range(ShaderRef shader, double min_p, double max_p, bool sx = false) -> void {
     if (!size() || !std::isfinite(min_p) || !std::isfinite(max_p)) return;
+    if (min_p < 0 || max_p < min_p) return;
+    if (sx) {
+      auto const count{static_cast<double>(size())};
+      if (min_p >= 1) return;
+      return set_shader_indices(shader, static_cast<int>(min_p * count), static_cast<int>(std::min(1., max_p) * count));
+    }
     auto const last = static_cast<double>(size() - 1);
     auto const lo = std::trunc(min_p * last + .5), hi = std::trunc(max_p * last + .5);
     if (lo < 0 || lo > last || hi < lo) return;
@@ -832,7 +845,7 @@ struct Rect {
 
 struct Camera3D {
   math::Vec3         pos_{}, look_at{};
-  bool               look_at_mode{};
+  bool               look_at_mode{}, sx{};
   float              radius_{500}, angle_azimuth_{15}, angle_elevation_{45};
   math::Mat4         mat_projection_{};
   float              yaw_{}, pitch_{}, roll_{};
@@ -844,7 +857,7 @@ struct Camera3D {
   void               set_projection(float width, float height, float near_z, float far_z);
   [[nodiscard]] auto project(math::Vec3 pos) const -> math::Vec2;
   [[nodiscard]] static auto
-  world_to_screen(math::Vec3 pos, Extent screen, math::Mat4 const& view, math::Mat4 const& projection) -> math::Vec2;
+  world_to_screen(math::Vec3 pos, Extent screen, math::Mat4 const& view, math::Mat4 const& projection, bool sx = false) -> math::Vec2;
 };
 
 struct Camera2D {
@@ -1023,7 +1036,7 @@ struct Primitive2DBuffer: PrimitiveBuffer<TransformedVertex> {
 struct SpriteList2DBuffer: Primitive2DBuffer {
   Rect        source{}, destination{};
   PackedColor color{0xffffffffu};
-  bool        closed{};
+  bool        closed{}, sx{};
   void set_list_rect(Rect rect) {
     pivot_offset = {};
     destination = rect;
@@ -1041,7 +1054,10 @@ struct SpriteList2DBuffer: Primitive2DBuffer {
   void        add_vertex(Extent size, Transform3D const& transform = {}, bool subpixel = false);
   void        close_vertex(Transform3D& transform);
 
-  void close_vertex() { closed = true; }
+  auto close_vertex() -> void {
+    closed = true;
+    if (sx) color = 0xffffffffu;
+  }
 
   void clear_vertex_count() {
     count  = 0;
@@ -1105,6 +1121,8 @@ struct TextureEntry {
   mutable std::condition_variable    ready;
 
   bool             explicit_target{};
+  std::optional<bool> mipmap;
+  bool pad_to_power{};
   std::atomic_bool published{true};
 
   [[nodiscard]] auto loaded() const noexcept -> bool { return published.load(std::memory_order_acquire); }
@@ -1179,7 +1197,10 @@ export namespace engine::runtime {
 struct GraphicsHost: session::RenderSession {
   session::Extent           monitor{};
   [[nodiscard]] auto current_monitor() const -> session::Extent;
-  std::optional<math::Mat4> display_transform;
+  std::optional<math::Mat4> display_transform, windowed_transform;
+  std::shared_ptr<class ShaderHost> display_shader, windowed_shader;
+  std::shared_ptr<preload::GpuEffect> display_effect, windowed_effect;
+  [[nodiscard]] auto fullscreen() const -> bool;
   using RenderSession::RenderSession;
   enum class CapturePhase : std::uint8_t { read, write };
 
@@ -1214,7 +1235,7 @@ struct GraphicsHost: session::RenderSession {
   [[nodiscard]] auto open(SDL_Window* window, session::Extent logical, session::Extent client) -> bool;
   [[nodiscard]] auto finish(bool display) -> bool;
   void               reset_state(math::Mat4 const& camera);
-  void               clear_area(graphics::Region rect);
+  void               clear_area(graphics::Region rect, std::optional<math::Color> color = {});
   [[nodiscard]] auto select_target(std::shared_ptr<preload::GpuImage> const& image) -> bool;
   [[nodiscard]] auto push_target(std::shared_ptr<preload::GpuImage> const& image) -> bool;
   [[nodiscard]] auto pop_target() -> bool;
@@ -1272,6 +1293,7 @@ class ShaderHost {
   void release_texture_slot(std::string_view name);
 
  public:
+  [[nodiscard]] auto parameters() const noexcept -> auto const& { return state_; }
   void technique(std::string name) { state_.technique(std::move(name)); }
 
   auto               set(std::string name, std::int32_t value) -> void;

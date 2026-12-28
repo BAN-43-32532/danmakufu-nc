@@ -132,13 +132,19 @@ bool FileObject::open_r(std::string const& path) {
 }
 
 bool FileObject::open_w(std::string const& path) {
+  if (kind == Class::binary)
+    return static_cast<Binary&>(*this).file.open_rw(
+      {.path = io::native_path(path), .allowed_root = utility::PathProperty::get_module_directory()}
+    );
   return kind == Class::lines
       && static_cast<Lines&>(*this).file_.open_write(
         {.path = io::native_path(path), .allowed_root = utility::PathProperty::get_module_directory()}
       );
 }
 
-bool FileObject::store() { return kind == Class::lines && static_cast<Lines&>(*this).file_.store(); }
+auto FileObject::store() -> bool {
+  return kind == Class::lines ? static_cast<Lines&>(*this).file_.store() : static_cast<Binary&>(*this).file.store();
+}
 
 auto FileObject::size() const -> std::uint64_t {
   return kind == Class::lines ? static_cast<Lines const&>(*this).file_.size()
@@ -243,6 +249,7 @@ void Plane::set_destination_center() {
 }
 
 void List::append_vertex() {
+  buffer.sx = device && device->client.dialect && device->client.dialect->semantics.typed_int64;
   if (image)
     buffer.add_vertex(
       extent(), transform(), device && device->services.graphics && device->services.graphics->subpixel_rendering()
@@ -250,7 +257,12 @@ void List::append_vertex() {
 }
 
 void List::freeze_vertices() {
+  buffer.sx = device && device->client.dialect && device->client.dialect->semantics.typed_int64;
   buffer.close_vertex();
+  if (buffer.sx) {
+    render_tint = buffer.color;
+    return;
+  }
   position_ = {};
   angle_    = {};
   scale_    = {1, 1, 1};
@@ -357,7 +369,7 @@ auto Object::draw_object() -> void {
   auto* camera = device->services.camera2d;
   auto const subpixel = graphics.subpixel_rendering();
   auto  view   = camera && camera->b_enable_ ? camera->matrix(subpixel) : math::identity();
-  auto* matrix = camera && camera->b_enable_ ? &view : nullptr;
+  auto* matrix = default_transform && camera && camera->b_enable_ ? &view : nullptr;
   if (auto* prim = prim_part()) {
     auto* texture = prim->image ? prim->image->data.get() : nullptr;
     auto draw = [&](session::VertexStream stream, runtime::VertexContext context = {}) {
@@ -394,7 +406,14 @@ auto Object::draw_object() -> void {
           modulate(buffer.vertices(), active.vertices(), instance.color);
           emit(buffer, instance.pose);
         }
-      } else emit(active, transform());
+      } else {
+        auto const pose{default_transform ? transform() : session::Transform3D{}};
+        if (kind == Class::list && active.sx && active.closed && session::get_color_a(active.color) < 255) {
+          auto tinted{active};
+          modulate(tinted.vertices(), active.vertices(), active.color | 0xffffffu);
+          emit(tinted, pose);
+        } else emit(active, pose);
+      }
     } else {
       auto& space = static_cast<Space&>(*this);
       auto  pose  = transform();
@@ -426,7 +445,7 @@ auto Object::draw_object() -> void {
         }
         graphics.world = previous;
       } else {
-        graphics.world = space.buffer.world(pose, facing);
+        graphics.world = default_transform ? space.buffer.world(pose, facing) : math::identity();
         emit(space.buffer);
       }
     }
@@ -512,6 +531,9 @@ void Objects::add_object(int id, Entry const& obj, bool active) {
 
 void Objects::delete_object(int id) {
   sprite_filters.erase(id);
+  slot_targets.erase(id);
+  untransformed.erase(id);
+  if (id >= 0 && std::cmp_less(id, exist_frames.size())) exist_frames[id] = 0;
   if (id < 0) return;
   auto index = static_cast<unsigned>(id);
   if (!is_existing_object(index)) return;
@@ -530,6 +552,10 @@ void Objects::delete_object_by_script_id(std::int64_t owner) {
 }
 
 void Objects::clear_object() {
+  sprite_filters.clear();
+  slot_targets.clear();
+  untransformed.clear();
+  exist_frames.clear();
   release_all(*this, [this](Entry const& obj) { stop_sound(obj, *this); });
 }
 
@@ -540,7 +566,13 @@ void Objects::advance_active() {
   });
 }
 
+auto Objects::advance_frames() -> void {
+  if (exist_frames.size() < world_.capacity()) exist_frames.resize(world_.capacity());
+  work_active(true, [this](unsigned id, world::Handle, world::Kind, Entry const&) { ++exist_frames[id]; });
+}
+
 void Objects::work_object() {
+  if (device && device->client.dialect && device->client.dialect->semantics.typed_int64) advance_frames();
   if (
     !update(
       *this,
@@ -562,7 +594,7 @@ void Objects::drain_transient() {
     if (!obj) return;
     auto* prim = obj->prim_part();
     if (!prim) return;
-    if (auto* list = prim->particles.get()) {
+    if (auto* list = prim->particles.get(); list && list->auto_clear) {
       list->previous.swap(list->instances);
       list->instances.clear();
     }
@@ -581,6 +613,16 @@ void Objects::prepare_render_object() {
     (*device->failure)("Render priority out of range [0,1]");
 }
 
+auto Objects::draw_slot(int id, std::function_ref<void()> draw) -> void {
+  if (!device || !device->services.graphics) return;
+  auto& filters{device->services.graphics->object_filters};
+  auto const saved{filters};
+  if (auto it{sprite_filters.find(id)}; it != sprite_filters.end()) filters = it->second;
+  if (auto it{slot_targets.find(id)}; it != slot_targets.end()) device->with_render_target(it->second, draw);
+  else draw();
+  filters = saved;
+}
+
 void Objects::draw_sprite(unsigned id) {
   if (!device || !device->services.graphics || !is_sprite_slot(id)) return;
   auto sprite = sprite_row(id);
@@ -595,10 +637,12 @@ void Objects::draw_sprite(unsigned id) {
   graphics.cull = static_cast<unsigned>(std::max(1, sprites_.flags[row].cull));
   auto*                                              camera = device->services.camera2d;
   bool                                               permit = camera && camera->b_enable_ && sprites_.camera[row];
+  if (untransformed.contains(static_cast<int>(id))) permit = false;
   auto const                                         subpixel = graphics.subpixel_rendering();
   auto                                               matrix = permit ? camera->matrix(subpixel) : math::identity();
   session::VertexStorage<session::TransformedVertex> scratch;
   session::Transform3D pose{graphics.display_position(sprites_.position[row]), sprites_.angle[row], sprites_.scale[row]};
+  if (untransformed.contains(static_cast<int>(id))) pose = {};
   auto                 src = session::Primitive2DBuffer::expand(
     sprite.vertices(), scratch, pose, permit ? &matrix : nullptr, true, subpixel, sprites_.flags[row].pivot_offset
   );
@@ -620,7 +664,7 @@ void Objects::draw_priority_bucket(int index, bool* cleared) {
   auto& graphics = *device->services.graphics;
   graphics.break_sprites();
   draw_bucket(static_cast<std::size_t>(index), [&](unsigned id, world::Kind kind, Entry const& obj) {
-    if (kind == world::Kind::sprite) return draw_sprite(id);
+    if (kind == world::Kind::sprite) return draw_slot(static_cast<int>(id), [&] { draw_sprite(id); });
     graphics.break_sprites();
     if (!obj) return;
     if (cleared && !*cleared && obj->kind == Class::mesh) {

@@ -30,7 +30,7 @@ void set_xy_rect(std::span<TransformedVertex> vertices, double l, double t, doub
 
 namespace {
 // Cap cached rects per texture and skip large regions (backdrops/full atlases) to bound CPU and memory.
-constexpr auto max_pivot_cache_entries{256uz};
+constexpr auto max_pivot_cache_entries{2048uz};
 constexpr auto max_pivot_extent{512};
 // Empirically derived from premultiplied L1 error: anti-aliased radial sprites (e.g. 64x64 hitbox)
 // score ~0.33 shifted vs ~0.44 unshifted, while asymmetric shapes exceed ~0.90.
@@ -189,10 +189,17 @@ auto pivot_offset(preload::GpuImage const* image, Rect src) -> std::array<float,
   auto const key{
     std::array<int, 4>{x0, y0, x1, y1}
   };
-  if (auto const it{image->pivot_cache.find(key)}; it != image->pivot_cache.end()) return it->second;
+  if (auto const it{image->pivot_cache.find(key)}; it != image->pivot_cache.end()) {
+    it->second.used = ++image->pivot_clock;
+    return it->second.offset;
+  }
 
   auto const cache_return{[&](std::array<float, 2> value) {
-    if (image->pivot_cache.size() < max_pivot_cache_entries) image->pivot_cache.emplace(key, value);
+    if (image->pivot_cache.size() >= max_pivot_cache_entries) {
+      auto oldest{std::ranges::min_element(image->pivot_cache, {}, [](auto const& item) { return item.second.used; })};
+      image->pivot_cache.erase(oldest);
+    }
+    image->pivot_cache[key] = {value, ++image->pivot_clock};
     return value;
   }};
   auto       decoded_tmp{image::Image{}};

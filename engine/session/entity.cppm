@@ -323,6 +323,12 @@ class SoundReservations {
   std::map<std::string, Pending> map_reserved_sound_;
 
  public:
+  [[nodiscard]] auto reserved(runtime::Player const& player) const -> bool {
+    if (!player) return false;
+    auto it{map_reserved_sound_.find(player->reservation_key())};
+    return it != map_reserved_sound_.end() && it->second.player == player;
+  }
+
   void               reserve(runtime::Player const& player, runtime::SoundPlayerState::PlayStyle const& style);
   void               cancel(runtime::Player const& player);
   [[nodiscard]] auto flush_sounds() -> bool;
@@ -735,6 +741,8 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
 
   void delete_reserved_sound(Player const& player) { this->cancel(player); }
 
+  auto set_fog_enable(bool enabled) -> void { buckets_.fog_enabled_ = enabled; }
+
   void set_fog_param(bool enabled, std::uint32_t color, float start, float end) {
     buckets_.set_fog(enabled, color, {start, end});
   }
@@ -843,6 +851,7 @@ struct TextGeometry {
 struct Device {
   std::map<std::string, Effect, std::less<>> shaders;
   std::array<double, 2> invalid_position{};
+  std::array<double, 3> division_rates{100, 100, 100};
   std::optional<Callback<int(std::string_view)>>                                        units;
   runtime::Services                                                                      services{};
   runtime::ClientServices                                                                client{};
@@ -930,7 +939,11 @@ struct Label {
   std::string        text;
   std::uint32_t       color{0xffffffffu};
   bool                camera{true};
+  int fixed_width{};
   Label();
+
+  auto set_fixed_width(int value) -> void { fixed_width = value; }
+  [[nodiscard]] auto get_fixed_width() const -> int { return fixed_width; }
 
   void set_text(std::string s) { text = std::move(s); }
 
@@ -1013,7 +1026,7 @@ class Object: public script::DxObjectState, public script::DxRenderState {
   Device*                                     device{};
   Image                                       render_target;
   std::array<int, 3>                          filters{-1, -1, -1};
-  bool                                        vertex_shader{};
+  bool                                        vertex_shader{}, default_transform{true};
   std::uint32_t                               render_tint{0xffffffffu};
   Effect                                      shader;
   std::optional<Callback<void()>>             tick;
@@ -1060,6 +1073,7 @@ struct ParticleInstance {
 };
 
 struct ParticleList {
+  bool auto_clear{true};
   ParticleInstance              next;
   std::vector<ParticleInstance> instances, previous;
 };
@@ -1172,7 +1186,11 @@ struct Text: Object, script::DxTextState<Label, text::TextInfo, runtime::TextBat
   int charset{};
   Text();
 
-  void set_vertex_tint(std::uint32_t value) { text_.color = value; }
+  auto set_vertex_tint(std::uint32_t value) -> void { render_tint = text_.color = value; }
+  auto set_fixed_width(int value) -> void {
+    text_.set_fixed_width(value);
+    b_change_ = true;
+  }
 
   void measure();
 
@@ -1275,6 +1293,12 @@ struct Objects: Table {
     drain_transient();
   }
   std::unordered_map<int, std::array<int, 3>> sprite_filters;
+  std::unordered_map<int, Image> slot_targets;
+  std::unordered_set<int> untransformed;
+  std::vector<std::int64_t> exist_frames;
+  unsigned last_property_key{};
+  auto advance_frames() -> void;
+  auto draw_slot(int id, std::function_ref<void()> draw) -> void;
   void               prepare_render_object();
   void               draw_priority_bucket(int, bool* cleared = nullptr);
   void               draw_sprite(unsigned);

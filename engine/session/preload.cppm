@@ -52,7 +52,19 @@ struct GpuImage {
   unsigned                     rt_width{}, rt_height{};
   graphics::RenderTargetHandle rt{};
   graphics::pixel_format       rt_format{};
-  mutable std::map<std::array<int, 4>, std::array<float, 2>> pivot_cache;
+  struct Pivot {
+    std::array<float, 2> offset{};
+    std::uint64_t used{};
+  };
+  mutable std::map<std::array<int, 4>, Pivot> pivot_cache;
+  mutable std::uint64_t pivot_clock{};
+  std::optional<bool> mipmap;
+  bool pad_to_power{};
+  struct Clear {
+    std::uint32_t color{};
+    graphics::Region rect{};
+  };
+  std::vector<Clear> clears;
 };
 
 struct GpuEffect {

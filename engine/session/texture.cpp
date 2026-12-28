@@ -108,6 +108,10 @@ auto TextureCatalog::publish(TextureRef const& entry, std::shared_ptr<preload::G
     )
       return false;
     if (entry->loaded()) return false;
+    if (image && entry->mipmap) {
+      image->mipmap = entry->mipmap;
+      image->pad_to_power = entry->pad_to_power;
+    }
     entry->image.swap(image);
     entry->info = info;
     entry->published.store(true, std::memory_order_release);

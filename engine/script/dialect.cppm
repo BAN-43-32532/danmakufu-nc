@@ -250,7 +250,7 @@ template<class Entry>
     return {geometry, geometry};
   if (name == "ObjPrim_SetVertexUVT") return {texture, geometry};
   if (name == "ObjPrim_SetVertexColor" || name == "ObjPrim_SetVertexAlpha") return {geometry, color};
-  if (name == "ObjRender_SetRalativeObject") return {identity, geometry, true};
+  if (name == "ObjRender_SetRalativeObject" || name == "ObjRender_SetRelativeObject") return {identity, geometry, true};
   if (
     name == "ObjPrim_SetVertexCount"
     || name == "ObjPrim_SetVertexPosition"

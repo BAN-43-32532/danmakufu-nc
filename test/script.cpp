@@ -19,6 +19,9 @@ import dnc.engine.core.job;
 import dnc.engine.script.bind;
 import dnc.engine.core.math;
 import dnc.engine.session.dx;
+import dnc.engine.session.render_session;
+import dnc.engine.audio;
+import dnc.engine.audio.sound;
 import dnc.engine.script.vm;
 import dnc.engine.session.vfs_host;
 import dnc.engine.core.utility;
@@ -404,12 +407,158 @@ void standard_library() {
     device.client = {.files = &fixture::files, .hooks = fixture::script_hooks(), .dialect = profile};
     engine::stg::game::SessionScope   scope{device};
     engine::stg::game::StgStageScript stage{nullptr};
+    engine::runtime::GraphicsHost screen{{}};
+    screen.width = 960;
+    screen.height = 720;
+    engine::dx::Device plain;
+    plain.client = device.client;
+    plain.services.graphics = &screen;
+    engine::dx::DxScript dx{plain};
+    auto has_dx = [&](std::string_view name, unsigned arity) {
+      return std::ranges::count_if(dx.registered_functions(), [&](auto const& fn) {
+        return fn.name == name && fn.arguments == arity;
+      }) == 1;
+    };
+    check(has_dx("SCREEN_WIDTH",0) == profile.semantics.typed_int64);
+    check(has_dx("SCREEN_HEIGHT",0) == profile.semantics.typed_int64);
+    check(has_dx("IsIntersected_Line_Circle",8) == profile.semantics.typed_int64);
+    if (profile.semantics.typed_int64) {
+      check(dx.set_source(R"(
+        @Dimensions { SetScriptResult(SCREEN_WIDTH*10000+SCREEN_HEIGHT); }
+        @Tables {
+          assert(OBJ_SHADER==9 && OBJ_MESH==10 && OBJ_TEXT==11 && OBJ_SOUND==12,"type");
+          assert(OBJ_FILE_TEXT==13 && OBJ_FILE_BINARY==14 && ALIGNMENT_CENTER==2,"file");
+          assert(ALIGNMENT_TOP==3 && ALIGNMENT_BOTTOM==4 && FILTER_POINT==1 && FILTER_LINEAR==2,"state");
+          assert(ColorHexToARGB(0x12345678,COLOR_PERMUTE_BGRA)==[120,86,52,18],"bgra");
+          assert(IsIntersected_Line_Circle(0,0,5,0,1,4,1,1),"line");
+          let a=Obj_Create();
+          let b=Obj_Create();
+          Obj_SetValue(a,"one",1);
+          Obj_SetValue(b,"one",8);
+          assert(Obj_CopyValueTable(b,a,2)==1 && Obj_GetValue(b,"one")==8,"preserve");
+          Obj_CopyValueTable(b,a,1);
+          assert(Obj_GetValue(b,"one")==1,"overwrite");
+          Obj_SetValueI(a,9,72);
+          let c=Obj_Clone(a);
+          assert(Obj_GetValue(c,"one")==1 && Obj_GetValueI(c,9)==72,"copy");
+          Obj_SetValueI(c,9,0);
+          assert(Obj_GetValueI(a,9)==72,"independent");
+          Obj_SetParentScriptID(c,172);
+          assert(Obj_GetParentScriptID(c)==172,"owner");
+          Obj_SetParentScriptID(c);
+        }
+      )"));
+      check(dx.compile_source_unit() && dx.run_script("Dimensions") && dx.get_result_value().as_real() == 9600720);
+      screen.width = 1024;
+      screen.height = 768;
+      check(dx.run_script("Dimensions") && dx.get_result_value().as_real() == 10240768);
+      check(dx.run_script("Tables"));
+    }
 
     struct Symbol {
       std::string_view name;
       int              value;
       bool             label_only;
     };
+
+    constexpr auto dx_symbols = std::to_array<Symbol>({
+      {"ClearRenderTargetA2", 5, false},
+      {"ClearRenderTargetA3", 9, false},
+      {"ColorHexRGBtoHSV", 1, false},
+      {"ColorRGBtoHSV", 3, false},
+      {"GetCameraProjectionMatrix", 0, false},
+      {"GetCameraViewMatrix", 0, false},
+      {"GetCameraViewProjectionMatrix", 0, false},
+      {"GetObjectDistanceSq", 2, false},
+      {"GetSoundDivisionVolumeRate", 1, false},
+      {"GetVirtualKeyMapping", 1, false},
+      {"GetWindowedHeight", 0, false},
+      {"GetWindowedWidth", 0, false},
+      {"IsFullscreenMode", 0, false},
+      {"IsVertexShaderSupported", 2, false},
+      {"LoadMesh", 1, false},
+      {"LoadTextureEx", 3, false},
+      {"LoadTextureInLoadThreadEx", 3, false},
+      {"MatrixAdd", 2, false},
+      {"MatrixDeterminant", 1, false},
+      {"MatrixDivide", 2, false},
+      {"MatrixIdentity", 0, false},
+      {"MatrixInverse", 1, false},
+      {"MatrixLookAtLH", 3, false},
+      {"MatrixLookAtRH", 3, false},
+      {"MatrixRotate", 4, false},
+      {"MatrixSubtract", 2, false},
+      {"MatrixTransformVector", 2, false},
+      {"MatrixTranspose", 1, false},
+      {"ObjFileB_GetLastRead", 1, false},
+      {"ObjParticleList_ClearInstance", 1, false},
+      {"ObjParticleList_SetAutoClearInstance", 2, true},
+      {"ObjPrim_GetPrimitiveType", 1, false},
+      {"ObjPrim_GetTexture", 1, false},
+      {"ObjPrim_GetVertexAlpha", 2, false},
+      {"ObjPrim_GetVertexColor", 2, false},
+      {"ObjPrim_GetVertexColorHex", 2, false},
+      {"ObjRender_GetColor", 1, false},
+      {"ObjRender_Render", 1, false},
+      {"ObjRender_SetEnableDefaultTransformMatrix", 2, false},
+      {"ObjRender_SetRelativeObject", 2, false},
+      {"ObjRender_SetTextureFilter", 4, false},
+      {"ObjShader_GetFloat", 2, false},
+      {"ObjShader_GetInt", 2, false},
+      {"ObjShader_GetIntArray", 2, false},
+      {"ObjShader_GetMatrix", 2, false},
+      {"ObjShader_GetMatrixArray", 2, false},
+      {"ObjShader_GetTexture", 2, false},
+      {"ObjShader_GetVector", 2, false},
+      {"ObjShader_SetShaderT", 3, false},
+      {"ObjShader_ValidateTechnique", 2, false},
+      {"ObjSound_GetSamplesFFT", 4, false},
+      {"ObjText_GetText", 1, false},
+      {"ObjText_SetFixedWidth", 2, false},
+      {"ObjText_SetVerticalAlignment", 2, false},
+      {"Obj_Clone", 1, false},
+      {"Obj_CopyValueTable", 3, false},
+      {"Obj_CopyValueTableI", 3, false},
+      {"Obj_GetExistFrame", 1, false},
+      {"Obj_GetParentScriptID", 1, false},
+      {"Obj_SetParentScriptID", 1, false},
+      {"Obj_SetParentScriptID", 2, false},
+      {"RemoveMesh", 1, false},
+      {"SetEnableAntiAliasing", 1, false},
+      {"SetFullscreenDisplayShader", 1, false},
+      {"SetSoundDivisionVolumeRate", 2, false},
+      {"SetWindowedDisplayMatrix", 1, false},
+      {"SetWindowedDisplayShader", 1, false},
+      {"ObjMesh_SetColor", 2, false},
+      {"ObjText_SetVertexColor", 2, false},
+      {"ObjFileB_WriteBoolean", 2, false},
+      {"ObjFileB_WriteByte", 2, false},
+      {"ObjFileB_WriteShort", 2, false},
+      {"ObjFileB_WriteInteger", 2, false},
+      {"ObjFileB_WriteLong", 2, false},
+      {"ObjFileB_WriteFloat", 2, false},
+      {"ObjFileB_WriteDouble", 2, false},
+      {"IsIntersected_Circle_Circle", 6, false},
+      {"IsIntersected_Circle_Ellipse", 7, false},
+      {"IsIntersected_Circle_Polygon", 4, false},
+      {"IsIntersected_Circle_RegularPolygon", 8, false},
+      {"IsIntersected_Line_Ellipse", 9, false},
+      {"IsIntersected_Line_Line", 10, false},
+      {"IsIntersected_Line_Polygon", 6, false},
+      {"IsIntersected_Line_RegularPolygon", 10, false},
+      {"IsIntersected_Point_Line", 7, false},
+      {"IsIntersected_Point_Polygon", 3, false},
+      {"IsIntersected_Point_RegularPolygon", 7, false},
+      {"IsIntersected_Polygon_Ellipse", 5, false},
+      {"IsIntersected_Polygon_Polygon", 2, false},
+      {"IsIntersected_Polygon_RegularPolygon", 6, false},
+      {"ObjSprite2D_SetSourceRect", 2, false},
+      {"ObjSprite2D_SetDestRect", 2, false},
+    });
+    for (auto const& symbol: dx_symbols) {
+      auto const expected{symbol.label_only ? label : profile.semantics.typed_int64};
+      check(has_dx(symbol.name, static_cast<unsigned>(symbol.value)) == expected);
+    }
 
     auto visible = [&](Symbol symbol, int arity) {
       auto found = std::ranges::any_of(stage.registered_functions(), [&](auto const& entry) {
@@ -616,8 +765,8 @@ void standard_library() {
            {         "FILTER_ANISOTROPIC",    3, false},
            {                    "IFF_PNG",    3, false},
            {           "INFO_SAMPLE_RATE",    2, false},
-           {       "OBJ_PARTICLE_LIST_2D",    13, false},
-           {       "OBJ_PARTICLE_LIST_3D",   14, false},
+           {       "OBJ_PARTICLE_LIST_2D",     7, false},
+           {       "OBJ_PARTICLE_LIST_3D",    8, false},
            {                 "DELAY_LERP",    1, false},
            {             "EV_CANCEL_ITEM", 1102, false},
            {            "EV_COLLECT_ITEM", 1101, false},
@@ -1110,7 +1259,7 @@ void reflected_bindings() {
   }
   check(common.size() == 48 && math == 11);
   auto dx = engine::dx::dx_functions();
-  check(dx.size() == 315);
+  check(dx.size() == 406);
   check(std::ranges::count(dx, std::to_underlying(Dialect::core), &NativeFunction::dialects) == 222);
   unsigned numeric = 0, direct = 0;
   for (auto const& fn: dx) {
@@ -3307,9 +3456,36 @@ void split_line_text(std::filesystem::path const& root) {
   std::string conflict;
   check(files.mount(archive, conflict).value_or(false));
   Dx reader({.files = &files, .hooks = fixture::script_hooks(), .dialect = sx});
-  auto id = reader.Func_ObjFile_Create(Dx::OBJ_FILE_TEXT);
+  auto id = reader.Func_ObjFile_Create(Dx::SX_OBJ_FILE_TEXT);
   fixture::script_engine code(Dx::get_default_script_type_manager(), "let i = 1;", 0, nullptr, sx);
   fixture::script_machine vm(&code);
+  {
+    engine::dx::Device device;
+    device.client.dialect = sx;
+    device.model.emplace([](engine::dx::Mesh& mesh, std::string const& file_name) {
+      return mesh.skinned ? file_name.ends_with(".ELEM") : file_name.ends_with(".MQO");
+    });
+    Dx api{device};
+    api.set_max_object(8);
+    auto const mesh{api.Func_ObjMesh_Create()};
+    check(api.Func_ObjMesh_Load(vm, mesh, "sample.MQO").as_boolean());
+    check(api.Func_ObjMesh_Load(vm, mesh, "sample.ELEM").as_boolean());
+    engine::audio::AudioSystem    audio{engine::audio::audio_output_mode::silent_virtual_clock};
+    engine::runtime::SoundCatalog sounds{audio};
+    auto const                    sound{api.Func_ObjSound_Create()};
+    auto&                         obj{static_cast<engine::dx::Sound&>(*api.get_object_pointer(sound))};
+    auto const                    wav{fs::path(__FILE__).parent_path() / "packed.wav"};
+    obj.player_ =
+      sounds.acquire("reserved", true, [&] {
+      return engine::ByteSource::file(wav.c_str(), {0, fs::file_size(wav)});
+    }).value();
+    check(!api.Func_ObjSound_IsPlaying(vm, sound).as_boolean());
+    api.Func_ObjSound_Play(sound);
+    check(!obj.player_->is_voice_playing() && api.Func_ObjSound_IsPlaying(vm, sound).as_boolean());
+    api.Func_ObjSound_Stop(sound);
+    check(!api.Func_ObjSound_IsPlaying(vm, sound).as_boolean());
+    api.delete_object(sound);
+  }
   for (std::size_t i{}; i < samples.size(); ++i) {
     auto name = std::format("music{}.txt", i);
     for (auto const& input: {root / name, root / "packed" / name}) {
@@ -3334,14 +3510,35 @@ void split_line_text(std::filesystem::path const& root) {
   }
   files.clear();
   check(fs::remove(engine::io::native_path(archive)));
-  auto binary = reader.Func_ObjFile_Create(Dx::OBJ_FILE_BINARY);
+  auto       binary = reader.Func_ObjFile_Create(Dx::SX_OBJ_FILE_BINARY);
+  auto       output{root / "dx_binary_roundtrip.tmp"};
+  auto const label{engine::io::utf8_path(output.native())};
+  check(reader.Func_ObjFile_OpenNW(binary, label));
+  check(reader.ObjFileB_WriteBoolean(binary, true) == 1);
+  check(reader.ObjFileB_WriteByte(binary, -7) == 1);
+  check(reader.ObjFileB_WriteShort(binary, 1234) == 2);
+  check(reader.ObjFileB_WriteInteger(binary, -4321) == 4);
+  check(reader.ObjFileB_WriteLong(binary, 9876543210LL) == 8);
+  check(reader.ObjFileB_WriteFloat(binary, 1.25) == 4);
+  check(reader.ObjFileB_WriteDouble(binary, -7.75) == 8);
+  auto stored{reader.Func_ObjFile_Store(vm, binary)};
+  check(stored.get_type() == code.get_boolean_type() && stored.as_boolean());
+  check(reader.Func_ObjFile_Open(binary, label));
+  check(reader.Func_ObjFileB_ReadBoolean(vm, binary).as_boolean() && reader.Func_ObjFileB_ReadByte(binary) == -7);
+  check(reader.Func_ObjFileB_ReadShort(binary) == 1234 && reader.Func_ObjFileB_ReadInteger(binary) == -4321);
+  check(reader.Func_ObjFileB_ReadLong(binary) == 9876543210. && reader.Func_ObjFileB_ReadFloat(binary) == 1.25);
+  check(reader.Func_ObjFileB_ReadDouble(binary) == -7.75 && reader.ObjFileB_GetLastRead(binary) == 8);
+  check(reader.Func_ObjFileB_ReadDouble(binary) == 0 && reader.ObjFileB_GetLastRead(binary) == 0);
+  check(fs::remove(output));
   std::wstring const mixed = L"简体中文と音楽🌟";
   for (auto page: {Dx::CODE_UTF8, Dx::CODE_UTF16LE, Dx::CODE_UTF16BE}) {
     auto bytes = page == Dx::CODE_UTF8 ? engine::text::to_utf8(mixed).value() : utf16(mixed, page == Dx::CODE_UTF16BE);
     test_files::write(path, bytes);
     check(reader.Func_ObjFile_Open(binary, engine::io::utf8_path(path.native())));
     reader.Func_ObjFileB_SetCharacterCode({binary, static_cast<double>(page)});
-    check(reader.Func_ObjFileB_ReadString({binary, static_cast<int>(bytes.size())}) == mixed);
+    check(reader.Func_ObjFileB_ReadString({binary, static_cast<int>(bytes.size()) + 4}) == mixed);
+    check(reader.ObjFileB_GetLastRead(binary) == static_cast<std::int64_t>(bytes.size()));
+    check(reader.Func_ObjFileB_ReadString({binary, 4}).empty() && reader.ObjFileB_GetLastRead(binary) == 0);
     check(fs::remove(path));
   }
 }
@@ -3396,7 +3593,7 @@ void script_directories() {
     check(files.mount(archive, conflict).value_or(false));
     for (auto profile: {DialectProfile::ph3sx_default(), DialectProfile::zlabel_default()}) {
       engine::dx::DxScript reader({.files = &files, .hooks = fixture::script_hooks(), .dialect = profile});
-      auto                 text_id     = reader.Func_ObjFile_Create(engine::dx::DxScript::OBJ_FILE_TEXT);
+      auto                 text_id     = reader.Func_ObjFile_Create(engine::dx::DxScript::SX_OBJ_FILE_TEXT);
       auto                 packed_path = engine::io::utf8_path((root / "packed" / "sub" / "file.txt").native());
       check(reader.Func_ObjFile_Open(text_id, packed_path));
       check(reader.Func_ObjFileT_GetLineCount(text_id) == 4);
