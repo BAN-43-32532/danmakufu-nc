@@ -548,10 +548,10 @@ struct VulkanBackend::Impl: Device {
   DescriptorScratch                                      scratch;
   std::array<VkVertexInputAttributeDescription, 16>      attributes{};
   std::array<VkClearAttachment, 2>                       clears{};
-  std::array<VkAttachmentDescription, 3>                 attachments;
+  std::array<VkAttachmentDescription, 3>                 attachments{};
   std::array<VkImageView, 3>                             views{};
   std::array<VkDescriptorPoolSize, 3>                    sizes{};
-  std::array<VkPipelineShaderStageCreateInfo, 2>         stages;
+  std::array<VkPipelineShaderStageCreateInfo, 2>         stages{};
   std::array<std::int64_t, 120>                          intervals{}, sorted_intervals{};
   Clock::time_point                                      previous{};
   Buffer                                                 readback;
@@ -651,7 +651,7 @@ struct VulkanBackend::Impl: Device {
   [[nodiscard]] auto buffer(Size bytes, Buffer& out, VkBufferUsageFlags usage) -> bool {
     if (out.size >= bytes) return true;
     Size const grown  = out.size <= std::numeric_limits<Size>::max() / 2 ? out.size * 2 : bytes;
-    Size const target = std::max({Size{65536}, bytes, grown});
+    Size const target = std::ranges::max({Size{65536}, bytes, grown});
     release(out);
     auto ci  = info<VkBufferCreateInfo>(VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO);
     ci.size  = target;
@@ -722,10 +722,10 @@ struct VulkanBackend::Impl: Device {
         continue;
       }
       if (fence_status != VK_NOT_READY) static_cast<void>(check(fence_status));
-      min_pending = std::min(min_pending, frame.serial);
+      min_pending = std::ranges::min(min_pending, frame.serial);
     }
     auto const water_mark = min_pending == std::numeric_limits<std::uint64_t>::max() ? submitted : min_pending - 1;
-    retired_serial        = std::max(retired_serial, water_mark);
+    retired_serial        = std::ranges::max(retired_serial, water_mark);
   }
 
   [[nodiscard]] auto wait(Frame& frame) -> bool {
@@ -751,7 +751,7 @@ struct VulkanBackend::Impl: Device {
     if (
       bytes
       && !buffer(
-        std::bit_ceil(std::max<Size>(bytes, 65536)),
+        std::bit_ceil(std::ranges::max(bytes, Size{65536})),
         f.stream,
         VkBufferUsageFlags{VK_BUFFER_USAGE_VERTEX_BUFFER_BIT}
           | VK_BUFFER_USAGE_INDEX_BUFFER_BIT
@@ -856,7 +856,7 @@ struct VulkanBackend::Impl: Device {
   auto upload_image(Surface& out, VkFormat format, std::span<std::byte const> bytes, unsigned channels, bool mip)
     -> bool {
     auto& img  = out.image;
-    img.levels = mip ? std::bit_width(std::max(out.width, out.height)) : 1u;
+    img.levels = mip ? std::bit_width(std::ranges::max(out.width, out.height)) : 1u;
     if (!image(img, {out.width, out.height}, format, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT))
       return false;
     // Even a one-pixel-wide mip chain needs less than twice the base level plus alignment padding.
@@ -873,7 +873,7 @@ struct VulkanBackend::Impl: Device {
         offset    = align_up(offset + bytes.size(), 4);
         mip_bytes = next_level(bytes, size, channels);
         bytes     = mip_bytes;
-        size      = {std::max(1u, size.width / 2), std::max(1u, size.height / 2)};
+        size      = {std::ranges::max(1u, size.width / 2), std::ranges::max(1u, size.height / 2)};
       }
     }
     move_image(img, sampled);
@@ -881,7 +881,8 @@ struct VulkanBackend::Impl: Device {
   }
 
   [[nodiscard]] auto render_pass(unsigned samples, bool depth, pixel_format format) -> VkRenderPass {
-    auto& pass = passes[4u * std::to_underlying(encoding(format)) + (samples == 1 ? 0u : 2u) + unsigned(depth)];
+    auto& pass =
+      passes[4u * std::to_underlying(encoding(format)) + (samples == 1 ? 0u : 2u) + static_cast<unsigned>(depth)];
     if (pass) return pass;
     constexpr auto attachment = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     constexpr auto ds         = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
@@ -1014,7 +1015,7 @@ struct VulkanBackend::Impl: Device {
     ci.mipmapMode                     = s.mip_linear ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
     ci.maxLod                         = s.mip_enabled ? VK_LOD_CLAMP_NONE : 0;
     ci.anisotropyEnable               = (anisotropic || s.anisotropic) && features.samplerAnisotropy;
-    ci.maxAnisotropy = ci.anisotropyEnable ? std::min(16.f, properties.limits.maxSamplerAnisotropy) : 1.f;
+    ci.maxAnisotropy = ci.anisotropyEnable ? std::ranges::min(16.f, properties.limits.maxSamplerAnisotropy) : 1.f;
     return check(create_sampler(device, &ci, nullptr, &out));
   }
 
@@ -1047,7 +1048,7 @@ struct VulkanBackend::Impl: Device {
     prewarm_enabled = config.prewarm;
     disk_cache      = config.shader_cache;
     if (!connect(config)) return false;
-    alignment             = std::max<Size>(16, properties.limits.minUniformBufferOffsetAlignment);
+    alignment             = std::ranges::max(Size{16}, properties.limits.minUniformBufferOffsetAlignment);
     auto pool             = info<VkCommandPoolCreateInfo>(VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO);
     pool.queueFamilyIndex = family;
     pool.flags            = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
@@ -1263,7 +1264,7 @@ struct VulkanBackend::Impl: Device {
       if (!prepare(key)) return false;
       if (key.test || key.write) return true;
       preparing_depth = false;
-      return bool(prepare(key));
+      return static_cast<bool>(prepare(key));
     }))
       return false;
     for (unsigned i = 0; i < effects.size(); ++i) {
@@ -1271,7 +1272,7 @@ struct VulkanBackend::Impl: Device {
       if (valid_shader(id) && !warm_effect(id, target_fmt)) return false;
     }
     preparing_depth = false;
-    return bool(prepare(PipelineKey{stream_kind::present}.for_target(target_format(stats.active_hdr))));
+    return static_cast<bool>(prepare(PipelineKey{stream_kind::present}.for_target(target_format(stats.active_hdr))));
   }
 
   [[nodiscard]] auto prepare(PipelineKey key, ShaderBinding const& binding = {}) -> VkPipeline {
@@ -1362,7 +1363,7 @@ struct VulkanBackend::Impl: Device {
         for (auto vertex: data) {
           bool clamp = true;
           if constexpr (requires { vertex.mode; }) clamp = vertex.mode != sprite_mode::transformed_quad;
-          if (clamp) vertex.z = std::clamp(vertex.z, 0.f, 1.f);
+          if (clamp) vertex.z = std::ranges::clamp(vertex.z, 0.f, 1.f);
           dest = std::ranges::copy(std::as_bytes(std::span(&vertex, 1)), dest).out;
         }
       } else std::ranges::copy(bytes, dest);
@@ -1463,11 +1464,11 @@ struct VulkanBackend::Impl: Device {
         {},
         {s.width, s.height}
       };
-    auto const x = std::max(0, r.left), y = std::max(0, r.top);
+    auto const x = std::ranges::max(0, r.left), y = std::ranges::max(0, r.top);
     return {
       {x, y},
-      {static_cast<unsigned>(std::max(0, std::min(r.right, static_cast<int>(s.width)) - x)),
-       static_cast<unsigned>(std::max(0, std::min(r.bottom, static_cast<int>(s.height)) - y))}
+      {static_cast<unsigned>(std::ranges::max(0, std::ranges::min(r.right, static_cast<int>(s.width)) - x)),
+       static_cast<unsigned>(std::ranges::max(0, std::ranges::min(r.bottom, static_cast<int>(s.height)) - y))}
     };
   }
 
@@ -1557,7 +1558,9 @@ struct VulkanBackend::Impl: Device {
       active_clip = pass_clip;  // The full-surface clamp restores the pass scissor.
       Constants zero{};
       zero.pixel_scale[3] = -1;
-      VkViewport const full{0, float(target.height), float(target.width), -float(target.height), 0, 1};
+      VkViewport const full{
+        0, static_cast<float>(target.height), static_cast<float>(target.width), -static_cast<float>(target.height), 0, 1
+      };
       auto             clip = rect({}, target);
       cmd_set_viewport(cmd, 0, 1, &full);
       cmd_set_scissor(cmd, 0, 1, &clip);
@@ -1693,7 +1696,7 @@ struct VulkanBackend::Impl: Device {
     );
     auto const w = static_cast<float>(source.width), h = static_cast<float>(source.height);
     auto const dw = static_cast<float>(target.width), dh = static_cast<float>(target.height);
-    auto       scale   = std::min(dw / w, dh / h);
+    auto       scale   = std::ranges::min(dw / w, dh / h);
     auto const integer = pass.config.filter == present_filter::integer_nearest;
     if (integer && scale >= 1) scale = std::floor(scale);
     auto const       x = (dw - w * scale) * 0.5f, y = (dh - h * scale) * 0.5f;
@@ -1706,7 +1709,10 @@ struct VulkanBackend::Impl: Device {
       static_cast<unsigned>(pass.config.filter), pass.config.aa == present_aa::fxaa, pass.config.enable_cas, 0
     };
     values.options = {
-      scale, scale, std::clamp(pass.config.cas_sharpness, 0.f, 1.f), std::clamp(pass.config.fxaa_strength, 0.f, 1.f)
+      scale,
+      scale,
+      std::ranges::clamp(pass.config.cas_sharpness, 0.f, 1.f),
+      std::ranges::clamp(pass.config.fxaa_strength, 0.f, 1.f)
     };
     set_hdr(values, pass.config, target.format, stats.display_hdr);
     bind(
@@ -1760,14 +1766,14 @@ struct VulkanBackend::Impl: Device {
     if (!check(get_physical_device_surface_present_modes_khr(physical, surface, &n, modes.data()))) return false;
     auto ci          = info<VkSwapchainCreateInfoKHR>(VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR);
     ci.surface       = surface;
-    ci.minImageCount = std::max(2u, caps.minImageCount);
-    if (caps.maxImageCount) ci.minImageCount = std::min(ci.minImageCount, caps.maxImageCount);
+    ci.minImageCount = std::ranges::max(2u, caps.minImageCount);
+    if (caps.maxImageCount) ci.minImageCount = std::ranges::min(ci.minImageCount, caps.maxImageCount);
     ci.imageFormat     = static_cast<VkFormat>(selected->format);
     ci.imageColorSpace = static_cast<VkColorSpaceKHR>(selected->color_space);
     ci.imageExtent     = caps.currentExtent;
     if (ci.imageExtent.width == std::numeric_limits<std::uint32_t>::max()) {
-      ci.imageExtent.width  = std::clamp(width, caps.minImageExtent.width, caps.maxImageExtent.width);
-      ci.imageExtent.height = std::clamp(height, caps.minImageExtent.height, caps.maxImageExtent.height);
+      ci.imageExtent.width  = std::ranges::clamp(width, caps.minImageExtent.width, caps.maxImageExtent.width);
+      ci.imageExtent.height = std::ranges::clamp(height, caps.minImageExtent.height, caps.maxImageExtent.height);
     }
     if (!ci.imageExtent.width || !ci.imageExtent.height) {
       rebuild = true;
@@ -1935,7 +1941,7 @@ auto VulkanBackend::create_texture(
   if (!impl_ || !impl_->valid()) return unavailable;
   if (format > pixel_format::r8_unorm) return std::unexpected(error::unsupported_format);
   auto const channels = format == pixel_format::r8_unorm ? 1u : 4u;
-  auto const limit    = std::min(16384u, impl_->properties.limits.maxImageDimension2D);
+  auto const limit    = std::ranges::min(16384u, impl_->properties.limits.maxImageDimension2D);
   if (!width || !height || width > limit || height > limit || bytes.size() != std::size_t{width} * height * channels)
     return bad_argument;
   auto const type = channels == 1                       ? VK_FORMAT_R8_UNORM
@@ -1960,7 +1966,7 @@ auto VulkanBackend::create_render_target(unsigned w, unsigned h) -> result<Rende
 auto VulkanBackend::create_render_target(RenderTargetDesc desc) -> result<RenderTargetHandle> {
   if (target_format(encoding(desc.format)) != desc.format) return bad_argument;
   if (!impl_ || !impl_->valid()) return unavailable;
-  auto const limit = std::min(16384u, impl_->properties.limits.maxImageDimension2D);
+  auto const limit = std::ranges::min(16384u, impl_->properties.limits.maxImageDimension2D);
   if (
     !desc.width
     || !desc.height
@@ -2165,7 +2171,7 @@ auto VulkanBackend::present() -> status {
     d.intervals[(count - 1) % d.intervals.size()] = ns;
     auto& sorted                                  = d.sorted_intervals;
     sorted                                        = d.intervals;
-    auto const n   = static_cast<std::ptrdiff_t>(std::min<std::uint64_t>(count, sorted.size()));
+    auto const n   = static_cast<std::ptrdiff_t>(std::ranges::min(count, static_cast<std::uint64_t>(sorted.size())));
     auto const nth = sorted.begin() + (99 * n - 1) / 100;
     std::ranges::nth_element(sorted.begin(), nth, sorted.begin() + n);
     stats.present_p99_ns = *nth;

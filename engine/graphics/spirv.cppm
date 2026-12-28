@@ -6,7 +6,7 @@ using Word                  = std::uint32_t;
 inline constexpr Word magic = 0x07230203, version = 0x10300;
 
 // SPIR-V 1.3 subset shared by the emitter and its structural verifier.
-enum Op : std::uint8_t {
+enum class Op : std::uint8_t {
   import_set         = 11,
   ext_inst           = 12,
   memory_model       = 14,
@@ -95,7 +95,14 @@ enum Op : std::uint8_t {
   unreachable        = 255
 };
 
-enum Storage : std::uint8_t { uniform_constant = 0, input = 1, uniform = 2, output = 3, private_data = 6, local = 7 };
+enum class Storage : std::uint8_t {
+  uniform_constant = 0,
+  input            = 1,
+  uniform          = 2,
+  output           = 3,
+  private_data     = 6,
+  local            = 7
+};
 
 static_assert(sizeof(Word) == 4);
 }  // namespace engine::shader::spv

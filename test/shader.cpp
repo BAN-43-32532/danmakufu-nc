@@ -455,6 +455,21 @@ auto translation() -> void {
     compare(false);
     compare(true);
     require(fs::is_directory(nested));
+    {
+      // Cleanup runs once per existing directory, even across independent caches.
+      auto const sweep = dir / "sweep";
+      require(fs::create_directory(sweep));
+      auto const stale  = sweep / "dxbc-0000000000000000.bin";
+      auto       header = test_files::read(fs::directory_iterator(nested)->path());
+      require(header.size() > 8);
+      header[8] ^= 1;
+      test_files::write(stale, header);
+      fx::Cache const first{engine::io::utf8_path(sweep.native())};
+      require(first.compile(fixtures::effect).has_value() && !fs::exists(stale));
+      test_files::write(stale, header);
+      fx::Cache const second{first.directory};
+      require(second.translate_dxbc(pass.pixel).has_value() && fs::exists(stale));
+    }
     auto bad_prog          = *custom;
     bad_prog.samplers[0].u = static_cast<fx::address_mode>(9);
     require(!fx::detail::decode_program(fx::detail::encode_program(bad_prog)));

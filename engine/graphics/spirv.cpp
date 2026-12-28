@@ -4,7 +4,11 @@ import dnc.engine.graphics.spirv;
 
 namespace engine::shader {
 namespace {
-using namespace spv;
+using spv::Op;
+using spv::Storage;
+using spv::Word;
+using enum Op;
+using enum Storage;
 using Words = std::vector<Word>;
 using View  = std::span<Word const>;
 // D3D tokenized program format, SM 4.0 through 5.0 (no SM 5.1 register spaces).
@@ -185,7 +189,7 @@ static_assert(
 using Args = std::initializer_list<Word>;
 
 auto append(Words& section, Op op, View args) -> void {
-  section.push_back((static_cast<Word>(args.size() + 1) << 16u) | op);
+  section.push_back((static_cast<Word>(args.size() + 1) << 16u) | std::to_underlying(op));
   section.insert(section.end(), args.begin(), args.end());
 }
 
@@ -201,7 +205,7 @@ struct Builder {
 
   auto declare(Op op, Args args) -> Word {
     auto const result = id();
-    types.push_back((static_cast<Word>(args.size() + 2) << 16u) | op);
+    types.push_back((static_cast<Word>(args.size() + 2) << 16u) | std::to_underlying(op));
     types.push_back(result);
     types.insert(types.end(), args.begin(), args.end());
     return result;
@@ -230,7 +234,8 @@ struct Builder {
     return result;
   }
 
-  auto ptr(Word storage, Word type) -> Word {
+  auto ptr(Storage kind, Word type) -> Word {
+    auto const storage = std::to_underlying(kind);
     for (auto const& p: pointers)
       if (p.first == storage && p.second == type) return p.result;
     auto const result = declare(type_pointer, {storage, type});
@@ -242,7 +247,7 @@ struct Builder {
 
   auto emit(Word type, Op op, Args args) -> Word {
     auto const result = id();
-    body.push_back((static_cast<Word>(args.size() + 3) << 16u) | op);
+    body.push_back((static_cast<Word>(args.size() + 3) << 16u) | std::to_underlying(op));
     body.push_back(type);
     body.push_back(result);
     body.insert(body.end(), args.begin(), args.end());
@@ -286,16 +291,16 @@ struct Builder {
 
   auto bits(Word type, Word x) -> Word { return type == raw ? x : emit(raw, bitcast, {x}); }
 
-  auto global(Word storage, Word type) -> Word {
+  auto global(Storage storage, Word type) -> Word {
     auto const result = id();
-    put(types, variable, {ptr(storage, type), result, storage});
+    put(types, variable, {ptr(storage, type), result, std::to_underlying(storage)});
     return result;
   }
 
   auto finish(SpirvModule& result, Words const& interfaces, bool query) -> void {
     auto const pixel = result.stage == ShaderStage::pixel;
     auto&      words = result.words;
-    words            = {magic, version, 0, bound, 0};
+    words            = {spv::magic, spv::version, 0, bound, 0};
     put(words, capability, {1});
     if (query) put(words, capability, {50});
     if (derivative_control) put(words, capability, {51});  // DerivativeControl
@@ -443,7 +448,7 @@ struct Translator: Builder {
 
   auto local_var() -> Word {
     auto const result_id = id();
-    put(body, variable, {ptr(local, raw), result_id, local, zero});
+    put(body, variable, {ptr(local, raw), result_id, std::to_underlying(local), zero});
     return result_id;
   }
 
@@ -1235,7 +1240,7 @@ struct Translator: Builder {
           values.push_back(composite({code[j], code[j + 1], code[j + 2], code[j + 3]}));
         append(types, constant_composite, values);
         immediate.var = id();
-        put(types, variable, {ptr(private_data, type), immediate.var, private_data, initial});
+        put(types, variable, {ptr(private_data, type), immediate.var, std::to_underlying(private_data), initial});
         result.opcodes.push_back(opcode);
         pos += length;
         continue;

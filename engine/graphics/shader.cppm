@@ -131,12 +131,16 @@ auto preprocess(std::string_view source, std::string_view path = {}, IncludeReso
 
 auto compile(std::string_view source, Diagnostics* diagnostics = nullptr) -> std::expected<Program, std::string>;
 
-// An empty directory disables disk access. No process-wide cache state.
+// An empty directory disables disk access. Only the cleanup history is shared.
 struct Cache {
   std::string       directory;
   [[nodiscard]] auto compile(std::string_view source, bool* hit = nullptr) const -> std::expected<Program, std::string>;
   [[nodiscard]] auto translate_dxbc(std::span<std::byte const> bytes, bool* hit = nullptr) const
     -> std::expected<SpirvModule, ShaderError>;
+
+ private:
+  struct CleanupHistory;
+  static CleanupHistory cleanup_;
 };
 
 namespace detail {

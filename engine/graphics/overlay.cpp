@@ -7,7 +7,8 @@ import dnc.engine.asset.unicode;
 namespace engine::overlay {
 namespace gfx = graphics;
 
-void startup(log::FileLog& file, std::string_view version, Startup const& s, presentation::Options const& options) {
+auto startup(log::FileLog& file, std::string_view version, Startup const& s, presentation::Options const& options)
+  -> void {
   file.write(version, log::Level::info, "app");
   auto                 package = log::sanitize_path({.path = s.package, .root = s.root});
   file.write(
@@ -86,7 +87,7 @@ auto category(log::Record const& r) -> std::size_t { return r.channel == "script
 struct Overlay::State {
   imgui::Host                                       host;
   Clock::time_point                                 start = Clock::now();
-  std::array<log::Ring::Entry, log::Ring::capacity> records;
+  std::array<log::Ring::Entry, log::Ring::capacity> records{};
   std::uint64_t                                     cursor{}, first{};
   std::array<bool, 5>                               enabled{false, true, true, true, true};
   bool                                              scroll = true, refresh = true;
@@ -101,17 +102,17 @@ struct Overlay::State {
 
   std::vector<Line> lines;
 
-  void update(log::Ring const& ring) {
+  auto update(log::Ring const& ring) -> void {
     auto old = cursor;
     cursor   = ring.read(cursor, [&](auto seq, auto const& entry) { records[seq % records.size()] = entry; });
-    if (cursor > records.size()) first = std::max(first, cursor - records.size());
+    if (cursor > records.size()) first = std::ranges::max(first, cursor - records.size());
     if (refresh) {
       lines.clear();
       old     = first;
       refresh = false;
     } else if (!lines.empty() && lines.front().id < first)
       std::erase_if(lines, [&](auto const& l) { return l.id < first; });
-    for (auto id = std::max(first, old); id < cursor; ++id) {
+    for (auto id = std::ranges::max(first, old); id < cursor; ++id) {
       auto const& r     = records[id % records.size()];
       auto        group = category(r);
       if (!enabled[group] || !filter.PassFilter(r.message.c_str())) continue;
@@ -133,7 +134,7 @@ struct Overlay::State {
     }
   }
 
-  void events(log::Ring const& ring, Stats& stats, Overlay const& ui) {
+  auto events(log::Ring const& ring, Stats& stats, Overlay const& ui) -> void {
     auto const palette  = config_ui::palette_for(ui.theme_);
     auto const light    = ui.theme_ == config_ui::ThemeMode::light;
     auto const contrast = ui.theme_ == config_ui::ThemeMode::high_contrast;
@@ -184,7 +185,7 @@ struct Overlay::State {
       )
     ) {
       ImGuiListClipper clipper;
-      clipper.Begin(int(lines.size()), gui::GetTextLineHeightWithSpacing());
+      clipper.Begin(static_cast<int>(lines.size()), gui::GetTextLineHeightWithSpacing());
       while (clipper.Step())
         for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
           auto const& l = lines[i];
@@ -192,7 +193,8 @@ struct Overlay::State {
           gui::TextUnformatted(l.text.empty() ? " " : l.text.c_str());
           gui::PopStyleColor();
         }
-      if (scroll && old != cursor) gui::SetScrollY(float(lines.size()) * gui::GetTextLineHeightWithSpacing());
+      if (scroll && old != cursor)
+        gui::SetScrollY(static_cast<float>(lines.size()) * gui::GetTextLineHeightWithSpacing());
     }
     gui::EndChild();
     auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count();
@@ -202,15 +204,15 @@ struct Overlay::State {
     );
   }
 
-  void info(Info const& data, std::string const& version, std::string const& backend, int w, int h) const {
+  auto info(Info const& data, std::string const& version, std::string const& backend, int w, int h) const -> void {
     if (!gui::BeginTable(
           "Runtime",
           2,
-          int(
-            unsigned(ImGuiTableFlags_Resizable)
-            | unsigned(ImGuiTableFlags_ScrollY)
-            | unsigned(ImGuiTableFlags_RowBg)
-            | unsigned(ImGuiTableFlags_Borders)
+          static_cast<int>(
+            static_cast<unsigned>(ImGuiTableFlags_Resizable)
+            | static_cast<unsigned>(ImGuiTableFlags_ScrollY)
+            | static_cast<unsigned>(ImGuiTableFlags_RowBg)
+            | static_cast<unsigned>(ImGuiTableFlags_Borders)
           )
         ))
       return;
@@ -252,7 +254,7 @@ Overlay::~Overlay() {
   if (file_) file_->remove_sink(sink_id_);
 }
 
-void Overlay::show_debug(bool enabled) {
+auto Overlay::show_debug(bool enabled) -> void {
   if (state_) {
     state_->enabled[0] = enabled;
     state_->refresh    = true;
@@ -266,7 +268,7 @@ auto Overlay::copy_text() const -> std::string {
   return text;
 }
 
-void Overlay::attach(log::FileLog& file, std::string version, bool open, bool hide_cursor, SDL_Window* window) {
+auto Overlay::attach(log::FileLog& file, std::string version, bool open, bool hide_cursor, SDL_Window* window) -> void {
   window_ = window;
   ring_ = std::make_unique<log::Ring>();
   if (file_) file_->remove_sink(sink_id_);
@@ -279,13 +281,13 @@ void Overlay::attach(log::FileLog& file, std::string version, bool open, bool hi
   show(open);
 }
 
-void Overlay::set_theme(config_ui::ThemeMode mode) noexcept {
+auto Overlay::set_theme(config_ui::ThemeMode mode) noexcept -> void {
   if (theme_ == mode) return;
   theme_ = mode;
   if (state_) state_->scale = 0;
 }
 
-void Overlay::show(bool open) {
+auto Overlay::show(bool open) -> void {
   if (!ring_ || visible_ == open) return;
   visible_ = open;
   text_input_ = false;
@@ -302,12 +304,12 @@ void Overlay::show(bool open) {
   }
 }
 
-void Overlay::select(Panel panel, std::string_view filter) {
+auto Overlay::select(Panel panel, std::string_view filter) -> void {
   if (!visible_) return;
   state_->host.activate();
   state_->requested = panel;
   auto& buf         = state_->filter.InputBuf;
-  auto  count       = std::min(filter.size(), sizeof(buf) - 1);
+  auto  count       = std::ranges::min(filter.size(), sizeof(buf) - 1);
   std::ranges::copy(filter.substr(0, count), buf);
   buf[count] = 0;
   state_->filter.Build();
@@ -336,7 +338,7 @@ auto Overlay::render(
   auto& s = *state_;
   s.host.activate();
   auto* window = window_;
-  dpi          = std::max(dpi, 1.f);
+  dpi          = std::ranges::max(dpi, 1.f);
   if (s.scale != dpi) {
     imgui::apply_theme(theme_, dpi);
     s.scale = dpi;
@@ -345,10 +347,14 @@ auto Overlay::render(
   ++stats_.frames;
   gui::SetNextWindowPos({8, 8}, ImGuiCond_FirstUseEver);
   gui::SetNextWindowSize(
-    {std::min(float(width - 16), 800 * dpi), std::min(float(height - 16), 540 * dpi)}, ImGuiCond_FirstUseEver
+    {std::ranges::min(static_cast<float>(width - 16), 800 * dpi),
+     std::ranges::min(static_cast<float>(height - 16), 540 * dpi)},
+    ImGuiCond_FirstUseEver
   );
   auto const display = gui::GetIO().DisplaySize;
-  gui::SetNextWindowSizeConstraints({std::min(220 * dpi, display.x), std::min(170 * dpi, display.y)}, display);
+  gui::SetNextWindowSizeConstraints(
+    {std::ranges::min(220 * dpi, display.x), std::ranges::min(170 * dpi, display.y)}, display
+  );
   bool open = true;
   info_     = false;
   if (gui::Begin("Logger", &open) && gui::BeginTabBar("Panels")) {

@@ -112,7 +112,7 @@ struct Pipeline {
 struct StageShaders {
   Com<ID3D11VertexShader>               vs;
   Com<ID3D11PixelShader>                ps;
-  std::array<Com<ID3D11InputLayout>, 4> layouts;
+  std::array<Com<ID3D11InputLayout>, 4> layouts{};
 };
 
 struct Effect {
@@ -121,7 +121,7 @@ struct Effect {
   shader::Program                                   program;
   std::vector<std::vector<StageShaders>>            stages;
   std::map<PipelineKey, Pipeline>                   pipelines;
-  std::array<Com<ID3D11SamplerState>, shader_slots> samplers;
+  std::array<Com<ID3D11SamplerState>, shader_slots> samplers{};
 };
 
 struct BlendKey {
@@ -206,16 +206,16 @@ struct D3d11Backend::Impl {
   std::vector<Effect>                              effects;
   std::deque<Retirement>                           retired;
   std::map<PipelineKey, Pipeline>                  pipelines;
-  std::array<Com<ID3D11VertexShader>, 4>           builtin_vs;
-  std::array<Com<ID3D11PixelShader>, 3>            builtin_ps;
-  std::array<Com<ID3D11InputLayout>, 4>            builtin_layouts;
+  std::array<Com<ID3D11VertexShader>, 4>                  builtin_vs{};
+  std::array<Com<ID3D11PixelShader>, 3>                   builtin_ps{};
+  std::array<Com<ID3D11InputLayout>, 4>                   builtin_layouts{};
   std::map<BlendKey, Com<ID3D11BlendState>>        blend_states;
   std::map<RasterKey, Com<ID3D11RasterizerState>>  raster_states;
   std::map<DepthKey, Com<ID3D11DepthStencilState>> depth_states;
   Com<ID3D11Buffer>                                       vertices, index_buffer, scene;
   unsigned                                                vertex_capacity{}, index_capacity{};
   std::map<unsigned, ParameterBuffer>              parameters;
-  std::array<Com<ID3D11SamplerState>, 6>                  samplers;
+  std::array<Com<ID3D11SamplerState>, 6>                  samplers{};
   std::array<ID3D11ShaderResourceView*, shader_slots + 1> views{};
   std::array<ID3D11SamplerState*, shader_slots>           states{};
   bool                                                    has_pipeline{}, has_scene_constants{}, has_sampler_shader{};
@@ -813,7 +813,7 @@ struct D3d11Backend::Impl {
       desc.BindFlags = usage;
       auto const grown =
         capacity <= std::numeric_limits<unsigned>::max() / 2 ? capacity * 2 : static_cast<unsigned>(bytes);
-      desc.ByteWidth      = std::max({65536u, static_cast<unsigned>(bytes), grown});
+      desc.ByteWidth      = std::ranges::max({65536u, static_cast<unsigned>(bytes), grown});
       desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
       desc.Usage          = D3D11_USAGE_DYNAMIC;
       Com<ID3D11Buffer> fresh;
@@ -879,8 +879,8 @@ struct D3d11Backend::Impl {
         );
       else ID3D11DeviceContext_ClearRenderTargetView(list, view, clear_color.data());
     }
-    D3D11_VIEWPORT const vp{0, 0, float(target.width), float(target.height), 0, 1};
-    D3D11_RECT const     rect{0, 0, LONG(target.width), LONG(target.height)};
+    D3D11_VIEWPORT const vp{0, 0, static_cast<float>(target.width), static_cast<float>(target.height), 0, 1};
+    D3D11_RECT const     rect{0, 0, static_cast<LONG>(target.width), static_cast<LONG>(target.height)};
     ID3D11DeviceContext_RSSetViewports(list, 1, &vp);
     ID3D11DeviceContext_RSSetScissorRects(list, 1, &rect);
   }
@@ -941,7 +941,12 @@ struct D3d11Backend::Impl {
         has_pipeline       = false;
         ID3D11DeviceContext_OMSetRenderTargets(list, 0, nullptr, target.depth.get());
         D3D11_VIEWPORT const plane{
-          0, 0, float(target.width), float(target.height), pass.clear_depth.depth, pass.clear_depth.depth
+          0,
+          0,
+          static_cast<float>(target.width),
+          static_cast<float>(target.height),
+          pass.clear_depth.depth,
+          pass.clear_depth.depth
         };
         ID3D11DeviceContext_RSSetViewports(list, 1, &plane);
         ID3D11DeviceContext_RSSetScissorRects(list, 1, area);
@@ -979,8 +984,8 @@ struct D3d11Backend::Impl {
       active_clip = pass_clip;  // The full-surface clamp restores the pass scissor.
       Constants zero{};
       zero.pixel_scale[3] = -1;
-      D3D11_VIEWPORT const full{0, 0, float(target.width), float(target.height), 0, 1};
-      D3D11_RECT           clip{0, 0, LONG(target.width), LONG(target.height)};
+      D3D11_VIEWPORT const full{0, 0, static_cast<float>(target.width), static_cast<float>(target.height), 0, 1};
+      D3D11_RECT           clip{0, 0, static_cast<LONG>(target.width), static_cast<LONG>(target.height)};
       ID3D11DeviceContext_RSSetViewports(list, 1, &full);
       ID3D11DeviceContext_RSSetScissorRects(list, 1, &clip);
       ID3D11DeviceContext_IASetPrimitiveTopology(list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -1127,7 +1132,7 @@ struct D3d11Backend::Impl {
     );
     auto const w = static_cast<float>(source.width), h = static_cast<float>(source.height);
     auto const dw = static_cast<float>(target.width), dh = static_cast<float>(target.height);
-    auto       scale   = std::min(dw / w, dh / h);
+    auto       scale   = std::ranges::min(dw / w, dh / h);
     auto const integer = pass.config.filter == present_filter::integer_nearest;
     if (integer && scale >= 1) scale = std::floor(scale);
     auto const           x = (dw - w * scale) * 0.5f, y = (dh - h * scale) * 0.5f;
@@ -1139,7 +1144,10 @@ struct D3d11Backend::Impl {
       static_cast<unsigned>(pass.config.filter), pass.config.aa == present_aa::fxaa, pass.config.enable_cas, 0
     };
     values.options = {
-      scale, scale, std::clamp(pass.config.cas_sharpness, 0.f, 1.f), std::clamp(pass.config.fxaa_strength, 0.f, 1.f)
+      scale,
+      scale,
+      std::ranges::clamp(pass.config.cas_sharpness, 0.f, 1.f),
+      std::ranges::clamp(pass.config.fxaa_strength, 0.f, 1.f)
     };
     set_hdr(values, pass.config, target.format, stats.display_hdr);
     bind(
@@ -1201,7 +1209,7 @@ auto D3d11Backend::create_texture(
   auto const channels = format == pixel_format::r8_unorm ? 1u : 4u;
   if (!width || !height || width > 16384 || height > 16384 || rgba.size() != std::size_t{width} * height * channels)
     return bad_argument;
-  auto const levels = desc.generate_mipmaps ? std::bit_width(std::max(width, height)) : 1u;
+  auto const levels = desc.generate_mipmaps ? std::bit_width(std::ranges::max(width, height)) : 1u;
 
   D3D11_TEXTURE2D_DESC info{
     width, height, levels, 1, native, {1, 0},
@@ -1213,8 +1221,8 @@ auto D3d11Backend::create_texture(
     if (i) {
       chain[i] = next_level(rgba, {width, height}, channels);
       rgba     = chain[i];
-      width    = std::max(1u, width / 2);
-      height   = std::max(1u, height / 2);
+      width    = std::ranges::max(1u, width / 2);
+      height   = std::ranges::max(1u, height / 2);
     }
     data[i] = {rgba.data(), width * channels, 0};
   }
@@ -1487,7 +1495,7 @@ auto D3d11Backend::present() -> status {
     d.intervals[(count - 1) % d.intervals.size()] = ns;
     auto& sorted                                  = d.sorted_intervals;
     sorted                                        = d.intervals;
-    auto const n   = static_cast<std::ptrdiff_t>(std::min<std::uint64_t>(count, sorted.size()));
+    auto const n   = static_cast<std::ptrdiff_t>(std::ranges::min(count, static_cast<std::uint64_t>(sorted.size())));
     auto const nth = sorted.begin() + (99 * n - 1) / 100;
     std::ranges::nth_element(sorted.begin(), nth, sorted.begin() + n);
     stats.present_p99_ns = *nth;

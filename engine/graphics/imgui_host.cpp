@@ -7,10 +7,15 @@ namespace engine::imgui {
 namespace gfx = graphics;
 
 auto color(std::uint32_t rgb) noexcept -> ImVec4 {
-  return {float(rgb >> 16U) / 255.f, float((rgb >> 8U) & 255U) / 255.f, float(rgb & 255U) / 255.f, 1};
+  return {
+    static_cast<float>(rgb >> 16U) / 255.f,
+    static_cast<float>((rgb >> 8U) & 255U) / 255.f,
+    static_cast<float>(rgb & 255U) / 255.f,
+    1
+  };
 }
 
-void apply_theme(config_ui::ThemeMode mode, float scale) {
+auto apply_theme(config_ui::ThemeMode mode, float scale) -> void {
   auto const palette = config_ui::palette_for(mode);
   ImGuiStyle s;
   // Both tools use the project palette. Derive intermediate shades from it
@@ -174,12 +179,9 @@ auto upload(ImDrawData& data, auto& gpu, bool rebuilt, Stats& stats) -> status {
 static_assert(sizeof(ImDrawIdx) == sizeof(std::uint16_t));
 
 // Draw lists and their indices remain valid until the synchronous submit returns.
-void convert(
-  ImDrawData const&           data,
-  std::vector<gfx::Vertex2d>& vertices,
-  gfx::RenderPass&            pass,
-  gfx::TextureHandle          encoded
-) {
+auto
+convert(ImDrawData const& data, std::vector<gfx::Vertex2d>& vertices, gfx::RenderPass& pass, gfx::TextureHandle encoded)
+  -> void {
   vertices.clear();
   vertices.reserve(data.TotalVtxCount);
   pass.draws.clear();
@@ -200,9 +202,10 @@ void convert(
     for (auto const& cmd: list->CmdBuffer) {
       if (cmd.UserCallback || !cmd.ElemCount) continue;
       auto const& clip = cmd.ClipRect;
-      int         x = std::max(0, int(clip.x - data.DisplayPos.x)), y = std::max(0, int(clip.y - data.DisplayPos.y));
-      int         right  = std::min(pass.viewport.right, int(clip.z - data.DisplayPos.x)),
-                  bottom = std::min(pass.viewport.bottom, int(clip.w - data.DisplayPos.y));
+      int         x      = std::ranges::max(0, static_cast<int>(clip.x - data.DisplayPos.x)),
+                  y      = std::ranges::max(0, static_cast<int>(clip.y - data.DisplayPos.y));
+      int         right  = std::ranges::min(pass.viewport.right, static_cast<int>(clip.z - data.DisplayPos.x)),
+                  bottom = std::ranges::min(pass.viewport.bottom, static_cast<int>(clip.w - data.DisplayPos.y));
       if (x >= right || y >= bottom) continue;
       auto& draw       = pass.draws.emplace_back();
       draw.texture     = std::bit_cast<gfx::TextureHandle>(cmd.GetTexID());
@@ -233,10 +236,10 @@ struct Host::State {
     auto& io        = gui::GetIO();
     io.IniFilename  = nullptr;
     io.LogFilename  = nullptr;
-    io.BackendFlags = int(
-      unsigned(io.BackendFlags)
-      | unsigned(ImGuiBackendFlags_RendererHasTextures)
-      | unsigned(ImGuiBackendFlags_RendererHasVtxOffset)
+    io.BackendFlags = static_cast<int>(
+      static_cast<unsigned>(io.BackendFlags)
+      | static_cast<unsigned>(ImGuiBackendFlags_RendererHasTextures)
+      | static_cast<unsigned>(ImGuiBackendFlags_RendererHasVtxOffset)
     );
     auto& platform                       = gui::GetPlatformIO();
     platform.Platform_ClipboardUserData  = this;
@@ -301,7 +304,7 @@ Host::Host(): state_(std::make_unique<State>()) {}
 
 Host::~Host() = default;
 
-void Host::activate() const noexcept { gui::SetCurrentContext(state_->context); }
+auto Host::activate() const noexcept -> void { gui::SetCurrentContext(state_->context); }
 
 auto Host::event(SDL_Event const& e) -> bool {
   activate();
@@ -332,7 +335,7 @@ auto Host::event(SDL_Event const& e) -> bool {
     int  n      = button == sdl::button_left   ? 0
                 : button == sdl::button_right  ? 1
                 : button == sdl::button_middle ? 2
-                                               : int(button) - 1;
+                                               : static_cast<int>(button) - 1;
     io.AddMousePosEvent(e.button.x * state_->mouse_scale, e.button.y * state_->mouse_scale);
     if (n >= 0 && n < 5) io.AddMouseButtonEvent(n, e.type == SDL_EVENT_MOUSE_BUTTON_DOWN);
     return io.WantCaptureMouse && e.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
@@ -346,7 +349,7 @@ auto Host::event(SDL_Event const& e) -> bool {
   }
 }
 
-void Host::begin(Display display) {
+auto Host::begin(Display display) -> void {
   auto const [width, height, density] = display;
   activate();
   auto& s        = *state_;
@@ -354,9 +357,9 @@ void Host::begin(Display display) {
   s.height       = height;
   s.mouse_scale  = density;
   auto& io       = gui::GetIO();
-  io.DisplaySize = {float(width), float(height)};
+  io.DisplaySize = {static_cast<float>(width), static_cast<float>(height)};
   auto now       = Clock::now();
-  io.DeltaTime   = std::clamp(std::chrono::duration<float>(now - s.last).count(), .001f, .25f);
+  io.DeltaTime   = std::ranges::clamp(std::chrono::duration<float>(now - s.last).count(), .001f, .25f);
   s.last         = now;
   gui::NewFrame();
 }
@@ -389,8 +392,8 @@ auto Host::submit(
     pass.target         = target;
     pass.clear.enabled  = false;
     pass.viewport       = {0, 0, s.width, s.height};
-    pass.logical_width  = float(s.width);
-    pass.logical_height = float(s.height);
+    pass.logical_width  = static_cast<float>(s.width);
+    pass.logical_height = static_cast<float>(s.height);
     pass.ui_nits        = ui_nits;
     convert(data, s.vertices, pass, encoded);
     stats.draws = pass.draws.size();

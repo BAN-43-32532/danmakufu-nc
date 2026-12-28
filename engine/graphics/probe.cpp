@@ -67,7 +67,7 @@ auto system_white(std::wstring_view device, std::string& id) noexcept -> float {
       .SDRWhiteLevel = {}
     };
     if (DisplayConfigGetDeviceInfo(&white.header) == ERROR_SUCCESS && white.SDRWhiteLevel)
-      return std::clamp(float(white.SDRWhiteLevel) * 80.f / 1000.f, 80.f, 500.f);
+      return std::ranges::clamp(static_cast<float>(white.SDRWhiteLevel) * 80.f / 1000.f, 80.f, 500.f);
   }
   return 200;
 }

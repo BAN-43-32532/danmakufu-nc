@@ -93,14 +93,22 @@ auto stale_name(std::string_view name) -> bool {
   else return false;
   return name.size() == 16 && name.find_first_not_of("0123456789abcdef") == name.npos;
 }
+}  // namespace
 
-void clean_stale(std::string const& directory) {
+struct Cache::CleanupHistory {
+  std::mutex            gate;
+  std::set<std::string> visited;
+
+  auto clean_stale(std::string const& directory) -> void;
+};
+
+Cache::CleanupHistory Cache::cleanup_{};
+
+auto Cache::CleanupHistory::clean_stale(std::string const& directory) -> void {
   if (directory.empty()) return;
   std::error_code ec;
   auto const path = std::filesystem::path(io::native_path(directory));
   if (!std::filesystem::is_directory(path, ec) || ec) return;
-  static std::mutex gate;
-  static std::set<std::string> visited;
   {
     std::scoped_lock lock(gate);
     if (!visited.insert(directory).second) return;
@@ -126,6 +134,7 @@ void clean_stale(std::string const& directory) {
   }
 }
 
+namespace {
 static_assert(sizeof(Header) == 80);
 
 struct Checksums {
@@ -195,15 +204,15 @@ struct Codec {
     else if (!output) e = static_cast<E>(raw);
   }
 
-  template<class Container>
-  auto sequence(Container& v) -> void {
+  template<class container_type>
+  auto sequence(container_type& v) -> void {
     if (!valid || v.size() > limit) {
       valid = false;
       return;
     }
     auto count = static_cast<std::uint32_t>(v.size());
     field(count);
-    using T            = typename Container::value_type;
+    using T            = typename container_type::value_type;
     constexpr bool raw = std::is_same_v<T, std::byte> || std::is_same_v<T, char> || std::is_same_v<T, std::uint32_t>;
     if (
       !valid
@@ -281,11 +290,11 @@ auto validate_cached(SpirvModule const& m) -> bool {
   std::map<std::uint32_t, std::uint32_t> locations, builtins;
   std::set<std::uint32_t>                incoming;
   for (std::size_t pos{5}; pos < m.words.size(); pos += m.words[pos] >> 16) {
-    auto const  op   = m.words[pos] & 65535u;
+    auto const  op   = static_cast<spv::Op>(m.words[pos] & 65535u);
     auto const* args = m.words.data() + pos + 1;
-    if (op == spv::entry_point && args[0] != (m.stage == ShaderStage::vertex ? 0u : 4u)) return false;
-    if (op == spv::variable && args[2] == spv::input) incoming.insert(args[1]);
-    if (op != spv::decorate) continue;
+    if (op == spv::Op::entry_point && args[0] != (m.stage == ShaderStage::vertex ? 0u : 4u)) return false;
+    if (op == spv::Op::variable && args[2] == std::to_underlying(spv::Storage::input)) incoming.insert(args[1]);
+    if (op != spv::Op::decorate) continue;
     if (args[1] == 34 && args[2]) return false;
     if (args[1] == 33 && !bindings.insert(args[2]).second) return false;
     if (args[1] == 30) locations.emplace(args[0], args[2]);
@@ -327,8 +336,8 @@ auto validate_cached(SpirvModule const& m) -> bool {
   return bindings.empty();
 }
 
-template<class Value>
-auto serialize_value(Value& value) -> bytecode {
+template<class value_type>
+auto serialize_value(value_type& value) -> bytecode {
   bytecode data;
   Codec    encoder{&data};
   encoder.field(value);
@@ -336,8 +345,8 @@ auto serialize_value(Value& value) -> bytecode {
   return data;
 }
 
-template<class Value>
-auto deserialize_value(Bytes data, Value& value) -> bool {
+template<class value_type>
+auto deserialize_value(Bytes data, value_type& value) -> bool {
   Codec decoder{nullptr, data};
   decoder.field(value);
   return decoder.valid && decoder.rest.empty() && validate_cached(value);
@@ -414,13 +423,13 @@ auto cached(std::string const& directory, std::uint64_t target, Bytes input, boo
 }  // namespace
 
 auto Cache::compile(std::string_view source, bool* hit) const -> std::expected<Program, std::string> {
-  clean_stale(directory);
+  cleanup_.clean_stale(directory);
   return cached(directory, dxbc_sm5, std::as_bytes(std::span(source)), hit, [&] { return shader::compile(source); });
 }
 
 auto Cache::translate_dxbc(std::span<std::byte const> bytes, bool* hit) const
   -> std::expected<SpirvModule, ShaderError> {
-  clean_stale(directory);
+  cleanup_.clean_stale(directory);
   return cached(directory, spirv_13, bytes, hit, [&] { return shader::translate_dxbc(bytes); });
 }
 
