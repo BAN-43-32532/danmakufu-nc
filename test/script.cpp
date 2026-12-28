@@ -409,6 +409,148 @@ auto control_host(engine::stg::game::Services& device, engine::stg::game::StgSta
   host = {};
 }
 
+auto zlabel_sprite_animation(engine::dx::Device& device) -> void {
+  engine::runtime::TextureCatalog textures;
+  engine::dx::DxScript            client{device};
+  client.set_max_object(32);
+  auto const image{engine::dx::dx_texture(client.ports_, textures.target("sheet", {32, 32}, true).entry)};
+  check(client.set_source(R"(
+    @Start {
+      let s = GetScriptArgument(0);
+      assert(LOOP_FORWARD == 0 && LOOP_BACKWARD == 1, "direction constants");
+      assert(LOOP_FORWARD_BACKWARD == 2 && LOOP_BACKWARD_FORWARD == 3, "loop constants");
+      assert(ObjSpriteAnim_GetAnimationID(s) == -1 && !ObjSpriteAnim_IsAnimating(s), "idle");
+      ObjSpriteAnim_AddAnimationFrame(s,5,2,[2,4,10,12]);
+      ObjSpriteAnim_AddAnimationFrame(s,5,1,12,8,20,16);
+      ObjSpriteAnim_AddAnimationFrame(s,9,1,[0,0,1,1]);
+      ObjSpriteAnim_StartAnimation(s,5,false);
+      assert(ObjSpriteAnim_GetAnimationID(s) == 5 && ObjSpriteAnim_IsAnimating(s), "started");
+      assert(!ObjSpriteAnim_IsReversedAnimation(s) && ObjSpriteAnim_IsCompleteAnimation(s), "initial counters");
+      assert(ObjSpriteAnim_IsCompleteLoop(s) && ObjSpriteAnim_IsCompleteFrame(s), "initial boundary");
+    }
+    @Pause {
+      let s = GetScriptArgument(0);
+      assert(!ObjSpriteAnim_IsCompleteFrame(s) && !ObjSpriteAnim_IsCompleteLoop(s), "holding frame");
+      ObjSpriteAnim_PauseAnimation(s);
+      assert(!ObjSpriteAnim_IsAnimating(s) && ObjSpriteAnim_GetAnimationID(s) == 5, "paused");
+      SetScriptResult(Obj_Clone(s));
+    }
+    @Resume {
+      let s = GetScriptArgument(0);
+      ObjSpriteAnim_ResumeAnimation(s);
+      assert(ObjSpriteAnim_IsAnimating(s) && !ObjSpriteAnim_IsCompleteFrame(s), "resume in frame");
+    }
+    @Reverse {
+      let s = GetScriptArgument(0);
+      assert(ObjSpriteAnim_IsCompleteLoop(s) && !ObjSpriteAnim_IsCompleteAnimation(s), "loop boundary");
+      assert(ObjSpriteAnim_IsAnimating(s), "default unlimited");
+      ObjSpriteAnim_StartAnimation(s,5,true,2);
+      ObjSpriteAnim_ClearAnimation(s,9);
+      assert(ObjSpriteAnim_IsReversedAnimation(s) && ObjSpriteAnim_IsAnimating(s), "reverse");
+    }
+    @Finish {
+      let s = GetScriptArgument(0);
+      assert(!ObjSpriteAnim_IsAnimating(s) && ObjSpriteAnim_GetAnimationID(s) == 5, "loop limit");
+      assert(ObjSpriteAnim_IsCompleteLoop(s) && !ObjSpriteAnim_IsCompleteAnimation(s), "limit counters");
+      ObjSpriteAnim_StopAnimation(s);
+      ObjSpriteAnim_ResumeAnimation(s);
+      assert(!ObjSpriteAnim_IsAnimating(s) && !ObjSpriteAnim_IsReversedAnimation(s), "stop");
+      assert(ObjSpriteAnim_GetAnimationID(s) == -1 && ObjSpriteAnim_IsCompleteAnimation(s), "reset");
+      ObjSpriteAnim_StartAnimation(s,5,false);
+      assert(ObjSpriteAnim_IsAnimating(s), "stop keeps frames");
+      ObjSpriteAnim_ClearAnimation(s,5);
+      assert(!ObjSpriteAnim_IsAnimating(s) && ObjSpriteAnim_GetAnimationID(s) == -1, "clear current");
+      ObjSpriteAnim_StartAnimation(s,5,true);
+      assert(!ObjSpriteAnim_IsAnimating(s) && ObjSpriteAnim_IsReversedAnimation(s), "missing sequence");
+    }
+    @Clear {
+      let s = GetScriptArgument(0);
+      ObjSpriteAnim_StartAnimation(s,9,false);
+      assert(ObjSpriteAnim_IsAnimating(s), "independent sequences");
+      ObjSpriteAnim_ClearAllAnimation(s);
+      assert(ObjSpriteAnim_GetAnimationID(s) == -1 && !ObjSpriteAnim_IsAnimating(s), "clear all");
+      ObjSpriteAnim_StartAnimation(s,5,false);
+      assert(!ObjSpriteAnim_IsAnimating(s), "all sequences gone");
+    }
+    @InvalidRect {
+      ObjSpriteAnim_AddAnimationFrame(GetScriptArgument(0),1,2,[1,2,3]);
+    }
+  )"));
+  check(client.compile_source_unit());
+  auto run = [&](int id, std::string event) -> void {
+    check(client.set_argument_value(engine::script::ScriptValue::integer(id)));
+    if (!client.run_script(event)) {
+      std::println(stderr, "{}: {}", event, engine::text::to_utf8(client.error_message_text()).value_or(""));
+      check(false);
+    }
+  };
+  auto check_rect = [&](int id, bool first) -> void {
+    auto* sprite{client.get_object_pointer(id)->prim_part()};
+    auto  uv = [&](int index) -> engine::math::Vec2 {
+      if (sprite->flat()) return static_cast<engine::dx::Plane*>(sprite)->buffer.vertices()[index].texcoord;
+      return static_cast<engine::dx::Billboard*>(sprite)->buffer.vertices()[index].texcoord;
+    };
+    check(uv(0) == engine::math::Vec2{first ? 2.f / 32 : 12.f / 32, first ? 4.f / 32 : 8.f / 32});
+    check(uv(3) == engine::math::Vec2{first ? 10.f / 32 : 20.f / 32, first ? 12.f / 32 : 16.f / 32});
+  };
+  for (int type: {client.ZL_OBJ_SPRITE_2D, client.ZL_OBJ_SPRITE_3D}) {
+    auto const id{client.Func_ObjPrimitive_Create(type)};
+    check(id >= 0 && client.Func_Obj_GetType(id) == type);
+    client.get_object_pointer(id)->prim_part()->image = image;
+    run(id, "Start");
+    client.work_object();
+    check_rect(id, true);
+    run(id, "Pause");
+    auto const copy{static_cast<int>(client.get_result_value().as_int())};
+    check(copy >= 0 && copy != id && client.Func_Obj_GetType(copy) == type);
+    client.work_object();
+    check_rect(copy, true);
+    run(id, "Resume");
+    client.work_object();
+    check_rect(id, true);
+    check(client.sprite_is_complete_frame(id) && !client.sprite_is_complete_loop(id));
+    client.work_object();
+    check_rect(id, false);
+    run(id, "Reverse");
+    for (int loop{}; loop < 2; ++loop) {
+      client.work_object();
+      check_rect(id, false);
+      client.work_object();
+      check_rect(id, true);
+      check(!client.sprite_is_complete_frame(id));
+      client.work_object();
+      check_rect(id, true);
+      check(client.sprite_is_complete_loop(id) && client.sprite_is_animating(id) == (loop == 0));
+    }
+    client.work_object();
+    check_rect(id, true);
+    run(id, "Finish");
+    check(!client.sprite_is_animating(copy) && !client.sprite_is_reversed_animation(copy));
+    run(copy, "Resume");
+    client.work_object();
+    check(client.sprite_is_complete_frame(copy));
+    client.work_object();
+    check_rect(copy, false);
+    run(copy, "Clear");
+    client.sprite_add_animation_frame(id, 0, 0, 12, 8, 20, 16);
+    client.sprite_start_animation(id, 0, false, 1);
+    client.set_object_active(id, false);
+    client.work_object();
+    check(client.sprite_is_animating(id));
+    check_rect(id, true);
+    client.set_object_active(id, true);
+    client.work_object();
+    check(!client.sprite_is_animating(id));
+    check_rect(id, false);
+  }
+  auto const primitive{client.Func_ObjPrimitive_Create(client.ZL_OBJ_PRIMITIVE_2D)};
+  client.sprite_add_animation_frame(primitive, 1, 1, 0, 0, 2, 2);
+  client.sprite_start_animation(primitive, 1, false);
+  check(client.sprite_get_animation_id(primitive) == 0 && !client.sprite_is_animating(primitive));
+  check(!client.sprite_is_complete_frame(-1) && !client.sprite_is_complete_loop(-1));
+  check(!client.run_script("InvalidRect") && client.is_error());
+}
+
 auto zlabel_simulation(engine::dx::Device& device) -> void {
   engine::dx::DxScript client{device};
   client.set_max_object(32);
@@ -707,6 +849,25 @@ void standard_library() {
       {                     "ObjFileB_GetLastRead",  1, false},
       {            "ObjParticleList_ClearInstance",  1, false},
       {     "ObjParticleList_SetAutoClearInstance",  2,  true},
+      {             "ObjSpriteAnim_StartAnimation",  4,  true},
+      {             "ObjSpriteAnim_StartAnimation",  3,  true},
+      {             "ObjSpriteAnim_PauseAnimation",  1,  true},
+      {            "ObjSpriteAnim_ResumeAnimation",  1,  true},
+      {              "ObjSpriteAnim_StopAnimation",  1,  true},
+      {             "ObjSpriteAnim_ClearAnimation",  2,  true},
+      {          "ObjSpriteAnim_ClearAllAnimation",  1,  true},
+      {             "ObjSpriteAnim_GetAnimationID",  1,  true},
+      {        "ObjSpriteAnim_IsReversedAnimation",  1,  true},
+      {          "ObjSpriteAnim_AddAnimationFrame",  7,  true},
+      {          "ObjSpriteAnim_AddAnimationFrame",  4,  true},
+      {        "ObjSpriteAnim_IsCompleteAnimation",  1,  true},
+      {             "ObjSpriteAnim_IsCompleteLoop",  1,  true},
+      {            "ObjSpriteAnim_IsCompleteFrame",  1,  true},
+      {                "ObjSpriteAnim_IsAnimating",  1,  true},
+      {                             "LOOP_FORWARD",  0,  true},
+      {                            "LOOP_BACKWARD",  0,  true},
+      {                    "LOOP_FORWARD_BACKWARD",  0,  true},
+      {                    "LOOP_BACKWARD_FORWARD",  0,  true},
       {                               "OBJ_SPLINE",  0,  true},
       {                   "OBJ_SPRING_MASS_SYSTEM",  0,  true},
       {                         "ObjSpline_Create",  0,  true},
@@ -805,7 +966,10 @@ void standard_library() {
       check(has_dx(symbol.name, static_cast<unsigned>(symbol.value)) == expected);
     }
 
-    if (label) zlabel_simulation(plain);
+    if (label) {
+      zlabel_simulation(plain);
+      zlabel_sprite_animation(plain);
+    }
 
     auto visible = [&](Symbol symbol, int arity) {
       auto found = std::ranges::any_of(stage.registered_functions(), [&](auto const& entry) {
@@ -1648,7 +1812,7 @@ void reflected_bindings() {
   }
   check(common.size() == 48 && math == 11);
   auto dx = engine::dx::dx_functions();
-  check(dx.size() == 435);
+  check(dx.size() == 450);
   check(std::ranges::count(dx, std::to_underlying(Dialect::core), &NativeFunction::dialects) == 222);
   unsigned numeric = 0, direct = 0;
   for (auto const& fn: dx) {

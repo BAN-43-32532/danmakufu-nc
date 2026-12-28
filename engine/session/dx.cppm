@@ -82,13 +82,17 @@ T* dx_cast(Ports const&, Object* obj) {
 // One script owns these maps and runs on one VM thread. Shared assets synchronize in the catalogs.
 class DxScript: public runtime::ScriptClientBase {
   friend script::DxAdapter;
-  friend void register_dx_bindings(DxScript&);
+  friend auto register_dx_bindings(DxScript&) -> void;
 
  public:
   static constexpr int OBJ_INVALID = -1;
 
   enum DxConstant : int {
     ID_INVALID                                                                                            = -1,
+    LOOP_FORWARD[[= script::ScriptConst{.dialects = zl_mask}]]                                            = 0,
+    LOOP_BACKWARD[[= script::ScriptConst{.dialects = zl_mask}]]                                           = 1,
+    LOOP_FORWARD_BACKWARD[[= script::ScriptConst{.dialects = zl_mask}]]                                   = 2,
+    LOOP_BACKWARD_FORWARD[[= script::ScriptConst{.dialects = zl_mask}]]                                   = 3,
     OBJ_SPLINE[[= script::ScriptConst{.dialects = zl_mask}]]                                              = 1,
     OBJ_SPRING_MASS_SYSTEM[[= script::ScriptConst{.dialects = zl_mask}]]                                  = 2,
     OBJ_PRIMITIVE_2D                                                                                      = 1,
@@ -685,6 +689,42 @@ class DxScript: public runtime::ScriptClientBase {
   std::vector<double> Func_Get2dPosition(double px, double py, double pz);
 
   void Func_Obj_Delete(int id);
+
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpriteAnim_StartAnimation"}]] auto
+    sprite_start_animation(int id, int animation, bool reversed, int loops) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpriteAnim_StartAnimation"}]] auto
+    sprite_start_animation(int id, int animation, bool reversed) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpriteAnim_PauseAnimation"}]] auto sprite_pause_animation(
+    int id
+  ) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpriteAnim_ResumeAnimation"}]] auto sprite_resume_animation(
+    int id
+  ) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpriteAnim_StopAnimation"}]] auto sprite_stop_animation(int id)
+    -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpriteAnim_ClearAnimation"}]] auto
+    sprite_clear_animation(int id, int animation) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpriteAnim_ClearAllAnimation"}]] auto
+    sprite_clear_all_animation(int id) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpriteAnim_GetAnimationID"}]] auto sprite_get_animation_id(
+    int id
+  ) -> int;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpriteAnim_IsReversedAnimation"}]] auto
+    sprite_is_reversed_animation(int id) -> bool;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpriteAnim_AddAnimationFrame"}]] auto
+    sprite_add_animation_frame(int id, int animation, int length, int left, int top, int right, int bottom) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpriteAnim_AddAnimationFrame"}]] auto
+    sprite_add_animation_frame(int id, int animation, int length, ScriptValue const& rect) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpriteAnim_IsCompleteAnimation"}]] auto
+    sprite_is_complete_animation(int id) -> bool;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpriteAnim_IsCompleteLoop"}]] auto sprite_is_complete_loop(
+    int id
+  ) -> bool;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpriteAnim_IsCompleteFrame"}]] auto sprite_is_complete_frame(
+    int id
+  ) -> bool;
+  [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpriteAnim_IsAnimating"}]] auto sprite_is_animating(int id)
+    -> bool;
 
   [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_Create"}]] auto spline_create() -> int;
   [[= script::ScriptFn{.dialects = zl_mask, .name = "ObjSpline_AddNode"}]] auto
@@ -1741,5 +1781,5 @@ class DxScript: public runtime::ScriptClientBase {
 };
 
 [[nodiscard]] auto dx_functions() noexcept -> std::span<script::NativeFunction const>;
-void               register_dx_bindings(DxScript&);
+auto               register_dx_bindings(DxScript&) -> void;
 }  // namespace engine::dx

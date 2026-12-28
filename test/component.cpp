@@ -2884,7 +2884,7 @@ void concrete_objects() {
   auto&           pool = client.object_table();
   pool.set_max_object(32);
   auto const entries = model::dx_functions();
-  check(entries.size() == 435);
+  check(entries.size() == 450);
   check(std::ranges::count_if(entries, [](auto const& entry) {
     return entry.dialects == std::to_underlying(engine::script::Dialect::core);
   }) == 222);

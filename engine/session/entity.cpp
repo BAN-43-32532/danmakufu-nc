@@ -294,7 +294,24 @@ auto Model::bone(std::string_view name) -> math::Mat4 {
   return mesh_ ? mesh_->bone({io::native_path(anime_), static_cast<double>(time_)}, name) : math::identity();
 }
 
+auto SpriteAnimation::advance() -> session::Rect {
+  auto const& sequence{sequences.at(play.id)};
+  auto const  index{play.reversed ? sequence.size() - 1 - play.index : play.index};
+  auto const& frame{sequence[index]};
+  if (++play.elapsed >= frame.length) {
+    play.elapsed = 0;
+    if (++play.index == sequence.size()) {
+      play.index = 0;
+      ++play.loops;
+      if (play.limit > 0 && std::cmp_greater_equal(play.loops, play.limit)) play.active = false;
+    }
+  }
+  return frame.source;
+}
+
 void Object::run_frame_step() {
+  if (auto* sprite{prim_part()}; sprite && sprite->animation && sprite->animation->play.active)
+    sprite->set_source_rectangle(sprite->animation->advance());
   if (tick) {
     auto invoke = *tick;
     invoke();

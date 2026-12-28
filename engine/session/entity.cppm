@@ -1083,9 +1083,30 @@ struct ParticleList {
   std::vector<ParticleInstance> instances, previous;
 };
 
+struct SpriteAnimation {
+  struct Frame {
+    int           length{};
+    session::Rect source{};
+  };
+
+  struct Playback {
+    int         id{-1}, limit{}, elapsed{};
+    std::size_t index{}, loops{};
+    bool        reversed{}, active{};
+
+    [[nodiscard]] auto complete_loop() const noexcept -> bool { return index == 0 && elapsed == 0; }
+  };
+
+  std::unordered_map<int, std::vector<Frame>> sequences;
+  Playback                                    play;
+
+  auto advance() -> session::Rect;
+};
+
 struct Primitive: Object {
-  std::vector<std::uint16_t>            indices;
-  std::unique_ptr<ParticleList> particles;
+  std::vector<std::uint16_t>       indices;
+  std::unique_ptr<ParticleList>    particles;
+  std::unique_ptr<SpriteAnimation> animation;
   explicit Primitive(Class);
   Image              image;
   session::Primitive topology{session::Primitive::triangles};
