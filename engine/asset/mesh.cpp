@@ -120,13 +120,25 @@ struct Group {
   std::size_t unused{};
 };
 
-auto
-face(Tokens line, std::vector<math::Vec3> const& points, std::map<std::int32_t, Group>& groups, std::size_t materials)
-  -> bool {
+auto face(
+  Tokens                         line,
+  std::span<math::Vec3 const>    points,
+  std::map<std::int32_t, Group>& groups,
+  std::size_t                    materials,
+  MqoMode                        mode
+) -> bool {
   auto const count = line.number<std::size_t>();
-  if (!line.valid || !count || count > line.rest.size()) return false;
+  if (!line.valid || !count || count > line.rest.size() / 2) return false;
   auto                  id = std::int32_t{-1};
-  std::array<Vertex, 4> v{};
+  bool const            extended = mode == MqoMode::extended;
+  std::array<Vertex, 4> corners{};
+  std::vector<Vertex>   polygon;
+  std::span<Vertex>     v;
+  if (count == 3 || count == 4) v = std::span{corners}.first(count);
+  else if (extended && count > 4) {
+    polygon.resize(count);
+    v = polygon;
+  }
   bool                  indexed = false;
   while (true) {
     auto const key = line.word();
@@ -137,20 +149,23 @@ face(Tokens line, std::vector<math::Vec3> const& points, std::map<std::int32_t, 
       for (std::size_t i = 0; i < count; ++i) {
         auto const j = args.number<std::size_t>();
         if (j >= points.size()) return false;
-        if (i < 4) v[i].position = points[j];
+        if (!v.empty()) v[i].position = points[j];
       }
       indexed = true;
-    } else if (key == "M") id = args.integer();
-    else if (key == "UV")
+    } else if (key == "M") {
+      id = args.integer();
+      if (id < -1 || (id >= 0 && static_cast<std::size_t>(id) >= materials)) return false;
+    } else if (key == "UV")
       for (std::size_t i = 0; i < count; ++i) {
         auto const uv = math::Vec2{args.real(), args.real()};
-        if (i < 4) v[i].uv = uv;
+        if (!v.empty()) v[i].uv = uv;
       }
     if (!args.valid) return false;
   }
-  if (!indexed || (id >= 0 && static_cast<std::size_t>(id) >= materials)) return false;
+  if (!indexed) return false;
   // Woo reserves six zero vertices at the end of this material for each unsupported polygon.
-  if (count != 3 && count != 4) {
+  if (v.empty()) {
+    if (extended) return true;
     groups[id].unused        += 6;
     groups[id].batch.material = id;
     return true;
@@ -163,8 +178,15 @@ face(Tokens line, std::vector<math::Vec3> const& points, std::map<std::int32_t, 
     group.vertices.push_back(b);
     group.vertices.push_back(c);
   };
-  triangle(v[0], v[1], v[2]);
-  if (count == 4) triangle(v[2], v[3], v[0]);
+  if (extended && count == 4) {
+    triangle(v[0], v[1], v[3]);
+    triangle(v[1], v[2], v[3]);
+  } else if (count == 4) {
+    triangle(v[0], v[1], v[2]);
+    triangle(v[2], v[3], v[0]);
+  } else {
+    for (std::size_t i = 1; i + 1 < count; ++i) triangle(v[0], v[i], v[i + 1]);
+  }
   return true;
 }
 
@@ -192,7 +214,14 @@ auto skip_block(Tokens& input, View first_line) -> bool {
   return true;
 }
 
-auto object(Tokens& input, Model& model) -> bool {
+struct Tint {
+  std::size_t batch;
+  Color       color;
+};
+
+auto object(Tokens& input, Model& model, MqoMode mode, std::vector<Tint>& tints) -> bool {
+  Color                         tint{1, 1, 1, 1};
+  bool                          tinted{};
   bool                          visible = true;
   std::vector<math::Vec3>       points;
   std::map<std::int32_t, Group> groups;
@@ -204,6 +233,12 @@ auto object(Tokens& input, Model& model) -> bool {
     if (key == "visible") {
       visible = line.integer() == 15;
       if (!line.valid) return false;
+    } else if (mode == MqoMode::extended && key == "color") {
+      tint = {line.real(), line.real(), line.real(), 1};
+      if (!line.valid) return false;
+    } else if (mode == MqoMode::extended && key == "color_type") {
+      tinted = line.integer() == 1;
+      if (!line.valid) return false;
     } else if (key == "vertex" || key == "face") {
       auto const n = line.number<std::size_t>();
       if (!line.valid || !line.take('{') || n > input.rest.size()) return false;
@@ -213,7 +248,7 @@ auto object(Tokens& input, Model& model) -> bool {
         if (key == "vertex") {
           points.push_back({row.real(), row.real(), -row.real()});
           if (!row.valid) return false;
-        } else if (!face(row, points, groups, model.materials.size())) return false;
+        } else if (!face(row, points, groups, model.materials.size(), mode)) return false;
       }
       if (!input.next().starts_with('}')) return false;
     } else if (!skip_block(input, line.rest)) return false;
@@ -222,13 +257,14 @@ auto object(Tokens& input, Model& model) -> bool {
     for (auto& item: groups) {
       auto& b = item.second.batch;
       b.vertices.resize(b.vertices.size() + item.second.unused);
+      if (tinted) tints.push_back({model.batches.size(), tint});
       model.batches.push_back(std::move(b));
     }
   return true;
 }
 }  // namespace
 
-auto parse_mqo(std::span<std::byte const> bytes) -> result<Model> {
+auto parse_mqo(std::span<std::byte const> bytes, MqoMode mode) -> result<Model> {
   constexpr auto invalid = std::unexpected(error::invalid_stream);
   if (bytes.empty()) return invalid;
   View        source(reinterpret_cast<char const*>(bytes.data()), bytes.size());
@@ -245,6 +281,7 @@ auto parse_mqo(std::span<std::byte const> bytes) -> result<Model> {
   } else if (source.starts_with("\xef\xbb\xbf")) source.remove_prefix(3);
   Tokens input{source};
   Model  model;
+  std::vector<Tint> tints;
   bool   found = false;
   while (!input.rest.empty()) {
     Tokens     line{input.next()};
@@ -256,11 +293,27 @@ auto parse_mqo(std::span<std::byte const> bytes) -> result<Model> {
         if (!material({input.next()}, model.materials.emplace_back())) return invalid;
       if (!input.next().starts_with('}')) return invalid;
     } else if (key == "Object") {
-      if (!line.rest.contains('{') || !object(input, model)) return invalid;
+      if (!line.rest.contains('{') || !object(input, model, mode, tints)) return invalid;
       found = true;
     } else if (!skip_block(input, line.rest)) return invalid;
   }
   if (!found) return invalid;
+  // Keep generated materials out of the index space while reading the file.
+  for (auto const& [index, tint]: tints) {
+    auto&    b = model.batches[index];
+    Material copy{};
+    if (b.material >= 0) copy = model.materials[static_cast<std::size_t>(b.material)];
+    else copy.surface.diffuse = copy.surface.ambient = Color{1, 1, 1, 1};
+    auto& surface = copy.surface;
+    for (auto* color: {&surface.diffuse, &surface.ambient, &surface.emissive, &surface.specular}) {
+      color->r *= tint.r;
+      color->g *= tint.g;
+      color->b *= tint.b;
+    }
+    if (!std::in_range<std::int32_t>(model.materials.size())) return invalid;
+    b.material = static_cast<std::int32_t>(model.materials.size());
+    model.materials.push_back(std::move(copy));
+  }
   return model;
 }
 }  // namespace engine::mesh

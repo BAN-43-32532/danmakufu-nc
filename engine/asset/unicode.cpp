@@ -74,7 +74,7 @@ constexpr auto invalid = std::unexpected(error::invalid_stream);
   return (high >= 2 && (high > low_zero * 2 || (cjk > 0 && high > low_ascii))) || (newlines >= 1 && low_zero == 0);
 }
 
-[[nodiscard]] auto prefer_cp932(std::wstring_view utf8_wide) noexcept -> bool {
+[[nodiscard]] auto prefer_cp932(std::wstring_view utf8_wide, CodepagePreference pref) noexcept -> bool {
   bool non_ascii     = false;
   bool has_wide_utf8 = false;
   while (!utf8_wide.empty()) {
@@ -86,7 +86,7 @@ constexpr auto invalid = std::unexpected(error::invalid_stream);
       if (cp >= 0x800u) has_wide_utf8 = true;
     }
   }
-  return non_ascii && !has_wide_utf8;
+  return pref == CodepagePreference::cp932 && non_ascii && !has_wide_utf8;
 }
 }  // namespace
 
@@ -285,7 +285,7 @@ auto decode_text(std::span<std::byte const> bytes, CodepagePreference pref) -> r
   auto wide = from_utf8(data.substr(bom ? 3 : 0));
   if (wide) {
 #ifdef _WIN32
-    if (!bom && pref != CodepagePreference::cp936 && prefer_cp932(*wide)) {
+    if (!bom && pref != CodepagePreference::cp936 && prefer_cp932(*wide, pref)) {
       if (auto sj = widen(data, 932)) return DecodedText{std::move(*sj), cp932};
     }
 #endif
@@ -394,6 +394,7 @@ auto parse_bool_flag(std::string_view value) noexcept -> std::optional<bool> {
 }
 
 auto replace_all(ReplaceSpec const& spec) -> std::wstring {
+  if (spec.pattern.empty() || spec.start > spec.source.size() || !spec.limit) return std::wstring{spec.source};
   std::wstring result;
   std::size_t  pos_before = 0;
   std::size_t  pos        = spec.start;

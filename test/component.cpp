@@ -767,6 +767,16 @@ void text_cases() {
   check(step.text() == L"[r]" && step.pending());
   step.advance();
   check(step.text() == L"[r]🌟" && !step.pending());
+  step.clear();
+  step.source(LR"([ruby rb="a]b\"c" rt="x"]\[\]Z)");
+  step.advance();
+  check(step.text() == LR"([ruby rb="a]b\"c" rt="x"])" && step.pending());
+  step.advance();
+  check(step.text() == LR"([ruby rb="a]b\"c" rt="x"]\[)");
+  step.advance();
+  check(step.text() == LR"([ruby rb="a]b\"c" rt="x"]\[\])");
+  step.advance();
+  check(step.text() == LR"([ruby rb="a]b\"c" rt="x"]\[\]Z)" && !step.pending());
   LayoutOptions o;
   o.font.height    = 20;
   o.font.thickness = 0;
@@ -1137,7 +1147,37 @@ void native_hosts(std::filesystem::path const& root) {
   check(count == 2);
 }
 
+auto elfreina_compatibility() -> void {
+  auto       src   = fixture();
+  auto const first = src.find("1:0:0:0");
+  src.replace(first, src.find('\n', first) - first, "1,0,0,0 0 1 0 0 0:0:1:0 0,0,0,1,");
+  src.replace(src.find("1,0.75"), 6, "1,0.25");
+  src.replace(src.find(" 2,1 "), 5, " 2,0 ");
+  src.insert(src.rfind(" } } } }") + 2, R"( AnimationPart { NodeName="a" } )");
+  src.replace(src.find("a.png"), 5, "é.png");
+  for (auto pos = src.find(R"("a")"); pos != std::string::npos; pos = src.find(R"("a")", pos + 1))
+    src.replace(pos, 3, R"("日本")");
+  auto const previous = engine::text::script_codepage();
+  for (auto page: {"cp932", "cp936"}) {
+    engine::text::set_script_codepage(page);
+    auto const mesh = engine::mesh::parse_elfreina(src);
+    check(mesh && mesh->bones[0].name == L"日本" && mesh->materials[1].texture == L"é.png");
+    auto const& vertices = mesh->parts[0].vertices;
+    check(vertices[1].weights[0].weight == .25f && vertices[1].weights[1].weight == .25f);
+    check(std::ranges::all_of(vertices[2].weights, [](auto w) { return w.weight == 0; }));
+    check(mesh->animations.at(L"walk").tracks[0].times.empty());
+    auto const pose = mesh->matrices({L"walk", 5});
+    check(pose && pose->front() == engine::math::identity());
+  }
+  engine::text::set_script_codepage(
+    previous == engine::text::CodepagePreference::cp936   ? "cp936"
+    : previous == engine::text::CodepagePreference::cp932 ? "cp932"
+                                                          : "auto"
+  );
+}
+
 void mesh_cases() {
+  elfreina_compatibility();
   using namespace engine::mesh;
   auto raw    = fixture();
   auto parsed = parse_elfreina(raw);

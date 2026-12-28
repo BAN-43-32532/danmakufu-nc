@@ -33,5 +33,7 @@ struct Model {
   std::vector<Batch>    batches;
 };
 
-[[nodiscard]] auto parse_mqo(std::span<std::byte const> bytes) -> result<Model>;
+enum class MqoMode : std::uint8_t { classic, extended };
+
+[[nodiscard]] auto parse_mqo(std::span<std::byte const> bytes, MqoMode mode = MqoMode::extended) -> result<Model>;
 }  // namespace engine::mesh
