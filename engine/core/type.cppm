@@ -2,6 +2,23 @@ export module dnc.engine.core.type;
 import std;
 import dnc.vendor.llfio;
 
+export namespace engine::limit {
+// Bound recursion, total value count and decoded storage independently for untrusted records.
+inline constexpr std::uint32_t max_record_depth               = 64;
+inline constexpr std::uint32_t max_record_items               = 1u << 20;
+inline constexpr std::size_t   max_record_payload_bytes       = 64u << 20;
+// Start with one page and double only when the inflater reports insufficient space.
+inline constexpr std::size_t   initial_inflate_bytes          = 4096;
+// Allocation budgets for exact render targets and decoded image surfaces.
+inline constexpr std::uint32_t max_exact_target_extent        = 4096;
+inline constexpr std::size_t   max_image_pixels               = 16384ull * 16384ull;
+// Limit recursive ruby layout in script-supplied text.
+inline constexpr std::uint32_t max_ruby_depth                 = 32;
+// Limit resident samples and metadata separately, including libraries of tiny effects.
+inline constexpr std::size_t   max_static_audio_cache_bytes   = 64u << 20;
+inline constexpr std::uint32_t max_static_audio_cache_entries = 512;
+}  // namespace engine::limit
+
 // --- merged from engine/core/file.cppm ---
 
 export namespace engine::io {

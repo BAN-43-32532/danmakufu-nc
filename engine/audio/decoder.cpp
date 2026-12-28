@@ -231,7 +231,7 @@ struct OggDecoder {
 struct Decoder::Impl {
   Input                       input;
   WavDecoder                  wav{};
-  std::vector<float>          resident{};
+  StaticPcm                   resident{};
   std::unique_ptr<OggDecoder> ogg{};
   std::unique_ptr<Mp3Decoder> mp3{};
 
@@ -359,7 +359,10 @@ auto Decoder::open(ByteSource source, bool cache_static) -> result<Decoder> {
       samples.resize(*got * info.channels);
       decoder.impl_->info.frames = *got;
     }
-    decoder.impl_->resident = std::move(samples);
+    auto pcm                = std::make_unique<DecodedStaticPcm>();
+    pcm->info_              = decoder.impl_->info;
+    pcm->samples_           = std::move(samples);
+    decoder.impl_->resident = std::move(pcm);
     decoder.impl_->cursor   = 0;
     decoder.impl_->ogg.reset();
     decoder.impl_->mp3.reset();
@@ -368,13 +371,23 @@ auto Decoder::open(ByteSource source, bool cache_static) -> result<Decoder> {
   return decoder;
 }
 
+auto Decoder::from_static(StaticPcm const& pcm) -> result<Decoder> {
+  if (!pcm || pcm->samples_.empty()) return std::unexpected(error::invalid_stream);
+  Decoder decoder{ByteSource{}};
+  decoder.impl_->info     = pcm->info_;
+  decoder.impl_->resident = pcm;
+  return decoder;
+}
+
+auto Decoder::resident() const -> StaticPcm { return impl_->resident; }
+
 auto Decoder::info() const -> StreamInfo { return impl_->info; }
 
 auto Decoder::tell() const -> std::uint64_t { return impl_->cursor; }
 
 auto Decoder::seek(std::uint64_t frame) -> status {
   if (frame > info().frames) return std::unexpected(error::invalid_argument);
-  if (impl_->resident.empty() && frame != info().frames && !impl_->dispatch([&](auto& decoder) {
+  if (!impl_->resident && frame != info().frames && !impl_->dispatch([&](auto& decoder) {
     return decoder.seek(impl_->input, frame);
   }))
     return std::unexpected(error::seek_failed);
@@ -398,8 +411,10 @@ auto Decoder::read(std::span<float> samples, Loop loop) -> result<std::size_t> {
     }
     auto const frames = std::ranges::min(samples.size() / channels, end - tell());
     auto const got    = impl_->dispatch([&](auto& decoder) -> result<std::size_t> {
-      if (!impl_->resident.empty()) {
-        std::ranges::copy(std::span(impl_->resident).subspan(tell() * channels, frames * channels), samples.begin());
+      if (impl_->resident) {
+        std::ranges::copy(
+          std::span{impl_->resident->samples_}.subspan(tell() * channels, frames * channels), samples.begin()
+        );
         return frames;
       }
       return decoder.read(impl_->input, samples.first(frames * channels), frames);

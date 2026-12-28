@@ -326,9 +326,12 @@ class SoundReservations {
 
  public:
   [[nodiscard]] auto reserved(runtime::Player const& player) const -> bool {
-    if (!player) return false;
-    auto it{map_reserved_sound_.find(player->reservation_key())};
-    return it != map_reserved_sound_.end() && it->second.player == player;
+    return player && map_reserved_sound_.contains(player->reservation_key());
+  }
+
+  // Explicit SX Stop addresses the path. Destruction cancels only the owning player.
+  auto cancel_path(runtime::Player const& player) -> void {
+    if (player) map_reserved_sound_.erase(player->reservation_key());
   }
 
   auto               reserve(runtime::Player const& player, runtime::SoundPlayerState::PlayStyle const& style) -> void;

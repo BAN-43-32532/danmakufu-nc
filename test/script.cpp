@@ -4,6 +4,7 @@
 #include <windows.h>
 import std;
 import dnc.engine.core.archive;
+import dnc.engine.core.record;
 import dnc.engine.core.directory;
 import dnc.engine.asset.unicode;
 import dnc.test.fixture;
@@ -682,6 +683,27 @@ void standard_library() {
     / std::format("dnc-library-{}", std::chrono::steady_clock::now().time_since_epoch().count())
   };
   check(fs::create_directory(folder));
+  for (bool wide: {false, true}) {
+    using namespace engine::record;
+    fixture::ScriptClientBase host{wide ? DialectProfile::zlabel_default() : DialectProfile::ph3sx_default()};
+    auto&                     store = *host.get_common_data_manager();
+    store.create_area("wire");
+    auto const path = engine::io::utf8_path((folder / "common.bin").native());
+    store.get_data("wire")->set_value("n", engine::runtime::value::integer(42));
+    check(host.common_file("wire", path, true));
+    auto saved = read_untyped_record(path, std::string_view{"DNHCDR\0\0", 8});
+    check(
+      saved
+      && saved->version_bytes == (wide ? 8u : 4u)
+      && saved->version == (wide ? 0x26d0010004000000ULL : 0x026d0005ULL)
+      && saved->entries.size() == 1
+    );
+    constexpr std::array<char, 13> wire{9, 0, 0, 0, 1, 42};
+    check(std::ranges::equal(saved->entries.front().data, std::span{wire}.subspan(wide ? 0 : 4)));
+    store.get_data("wire")->clear_contents();
+    check(host.common_file("wire", path, false) && store.get_data("wire")->get_value("n").as_int() == 42);
+    check(fs::remove(engine::io::native_path(path)));
+  }
   auto const archive{engine::io::utf8_path((folder / "library.dat").native())};
   auto const sample{fs::path(__FILE__).parent_path() / "packed.wav"};
   std::array items{
@@ -4178,6 +4200,20 @@ void split_line_text(std::filesystem::path const& root) {
     check(!obj.player_->is_voice_playing() && api.Func_ObjSound_IsPlaying(vm, sound).as_boolean());
     api.Func_ObjSound_Stop(sound);
     check(!api.Func_ObjSound_IsPlaying(vm, sound).as_boolean());
+    device.sound.emplace([&](std::string const& name, bool unique) {
+      return sounds
+        .acquire(name, unique, [&] { return engine::ByteSource::file(wav.c_str(), {0, fs::file_size(wav)}); }, true)
+        .value();
+    });
+    check(api.Func_ObjSound_Load(vm, sound, "first").as_boolean());
+    auto first_sound = obj.get_player();
+    api.Func_ObjSound_Play(sound);
+    check(api.Func_ObjSound_Load(vm, sound, "second").as_boolean());
+    api.Func_ObjSound_Play(sound);
+    api.work_object();
+    check(first_sound->is_voice_playing() && obj.get_player()->is_voice_playing());
+    check(api.Func_ObjSound_Load(vm, sound, "third").as_boolean() && first_sound->is_voice_playing());
+    check(sounds.update(true, first_sound->snapshot()->stream.duration() + 1) && !first_sound->is_voice_playing());
     api.delete_object(sound);
   }
   for (std::size_t i{}; i < samples.size(); ++i) {

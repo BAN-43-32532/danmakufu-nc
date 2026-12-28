@@ -174,17 +174,12 @@ struct Reader {
     return true;
   }
 
-  auto values(ReplayValues& dest) const -> bool {
+  auto values(ReplayValues& dest, record::CommonEntryFormat format) const -> bool {
     if (sx) {
       for (auto const& [key, item] : fields) {
-        auto entry = record::decode_common_entry(replay_chars(item.data));
-        if (!entry) return false;
-        auto& payload = dest[key];
-        if (*entry) {
-          auto encoded = record::encode_common(**entry);
-          if (!encoded) return false;
-          payload.append_range(bytes(*encoded));
-        }
+        auto payload = record::common_payload(replay_chars(item.data), format);
+        if (!payload || (!payload->empty() && !record::valid_common(*payload))) return false;
+        dest[key].assign_range(std::as_bytes(*payload));
       }
       return true;
     }
@@ -263,17 +258,17 @@ struct Writer {
     return add(pair.data, Tag::blob, bytes(list_data)) && field(pair.count, static_cast<int>(list_data.size()));
   }
 
-  auto values(ReplayValues const& source) -> bool {
+  auto values(ReplayValues const& source, record::CommonEntryFormat format) -> bool {
     if (sx) {
       for (auto const& [key, data] : source) {
-        std::optional<record::CommonValue> node;
-        if (!data.empty()) {
-          auto decoded = record::decode_common(replay_chars(data));
-          if (!decoded) return false;
-          node = std::move(*decoded);
-        }
-        auto field_data = record::encode_common_entry(node);
-        if (!field_data || !add(key, Tag::blob, bytes(*field_data))) return false;
+        if (!data.empty() && !record::valid_common(replay_chars(data))) return false;
+        auto& field = fields[key];
+        if (
+          format == record::CommonEntryFormat::zlabel_sized
+          && !append(field.data, raw(static_cast<std::uint32_t>(data.size())))
+        )
+          return false;
+        if (!append(field.data, data)) return false;
       }
       return true;
     }
@@ -373,8 +368,10 @@ auto read_file(std::string const& path) -> std::optional<ReplayBytes> {
 
 auto encode_replay(ReplayData const& data) -> std::optional<ReplayBytes> {
   bool sx = data.format != ReplayFormat::classic;
+  auto const format = data.format == ReplayFormat::zlabel ? record::CommonEntryFormat::zlabel_sized
+                                                          : record::CommonEntryFormat::ph3sx_plain;
   Writer root{sx}, user{sx};
-  if (!header(root, data) || !user.values(data.user_data) || !root.nested("userData", user)) return {};
+  if (!header(root, data) || !user.values(data.user_data, format) || !root.nested("userData", user)) return {};
   std::vector<int> indices;
   for (auto const& [index, stage]: data.stages) {
     indices.emplace_back(index);
@@ -388,7 +385,7 @@ auto encode_replay(ReplayData const& data) -> std::optional<ReplayBytes> {
       return {};
     for (auto const& [name, values]: stage.common_data) {
       Writer area{sx};
-      if (!area.values(values) || !areas.nested(name, area)) return {};
+      if (!area.values(values, format) || !areas.nested(name, area)) return {};
     }
     if (!rec.nested("mapCommonData", areas) || !root.nested("stage" + std::to_string(index), rec)) return {};
   }
@@ -396,7 +393,7 @@ auto encode_replay(ReplayData const& data) -> std::optional<ReplayBytes> {
   if (!root.list({"stageCount", "stageIndexList"}, indices)) return {};
   if (sx) {
     bool wide = data.format == ReplayFormat::zlabel;
-    auto version = data.format_version ? data.format_version : (wide ? 0x26d0010004000000ULL : 0x026d0005ULL);
+    auto version = data.format_version ? data.format_version : (wide ? record::zlabel_version : record::ph3sx_version);
     auto encoded = record::encode_untyped_record({version, root.entries(), wide ? 8u : 4u}, sx_magic);
     if (!encoded) return {};
     return std::ranges::to<ReplayBytes>(bytes(*encoded));
@@ -423,7 +420,10 @@ auto decode_replay(View source) -> std::optional<ReplayData> {
     || indices.size() > root.fields.size()
   )
     return {};
-  if (root.fields.contains("userData") && (!root.nested("userData", user) || !user.values(data.user_data))) return {};
+  auto const format = data.format == ReplayFormat::zlabel ? record::CommonEntryFormat::zlabel_sized
+                                                          : record::CommonEntryFormat::ph3sx_plain;
+  if (root.fields.contains("userData") && (!root.nested("userData", user) || !user.values(data.user_data, format)))
+    return {};
   for (int index: indices) {
     auto [pos, added] = data.stages.try_emplace(index);
     auto&  stage      = pos->second;
@@ -440,7 +440,7 @@ auto decode_replay(View source) -> std::optional<ReplayData> {
       return {};
     for (auto const& name: areas.fields | std::views::keys) {
       Reader area;
-      if (!areas.nested(name, area) || !area.values(stage.common_data[name])) return {};
+      if (!areas.nested(name, area) || !area.values(stage.common_data[name], format)) return {};
     }
   }
   return data;

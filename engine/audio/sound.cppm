@@ -46,7 +46,7 @@ class SoundPlayerState {
   VoiceHandle             handle_{};
   std::string             path_;
   std::shared_ptr<ByteSource const> source_;
-  std::string                      reservation_key_;
+  bool                              isolated_{};
   std::atomic_bool        deleted_{}, reported_{};
 
  public:
@@ -85,15 +85,15 @@ class SoundPlayerState {
   };
 
   SoundPlayerState(
-    std::shared_ptr<SoundBus> const& owner, VoiceHandle handle, std::string path,
-    std::shared_ptr<ByteSource const> source, bool isolated
-  ): bus_(owner), handle_(handle), path_(std::move(path)), source_(std::move(source)) {
-    if (isolated) reservation_key_ = path_ + '\0' + std::format("{}:{}", handle.index, handle.generation);
-  }
+    std::shared_ptr<SoundBus> const&  owner,
+    VoiceHandle                       handle,
+    std::string                       path,
+    std::shared_ptr<ByteSource const> source,
+    bool                              isolated
+  ):
+    bus_(owner), handle_(handle), path_(std::move(path)), source_(std::move(source)), isolated_{isolated} {}
 
-  [[nodiscard]] auto reservation_key() const noexcept -> std::string const& {
-    return reservation_key_.empty() ? path_ : reservation_key_;
-  }
+  [[nodiscard]] auto reservation_key() const noexcept -> std::string const& { return path_; }
 
   SoundPlayerState(SoundPlayerState const&)                    = delete;
   SoundPlayerState(SoundPlayerState&&)                         = delete;
@@ -131,7 +131,23 @@ class SoundPlayerState {
 
 using Player = std::shared_ptr<SoundPlayerState>;
 
+struct StaticCacheStats {
+  std::size_t   entries{}, bytes{};
+  std::uint64_t hits{}, reuses{};
+};
+
 class SoundCatalog {
+  struct Cached {
+    audio::StaticPcm                  pcm;
+    std::shared_ptr<ByteSource const> source;
+    std::uint64_t                     touched{};
+  };
+
+  std::map<std::string, Cached, std::less<>> cache_;
+  StaticCacheStats                           stats_;
+  std::uint64_t                              clock_{};
+  auto                                       remember(std::string const& path, Cached entry) -> void;
+
   std::shared_ptr<SoundBus>                   bus_;
   std::map<std::string, std::vector<Player>, std::less<>> players_;
   std::vector<audio::VoiceActivity>           activity_;
@@ -140,6 +156,7 @@ class SoundCatalog {
   explicit SoundCatalog(audio::AudioSystem& device, SoundEvents events = {}):
     bus_(std::make_unique<SoundBus>(device, std::move(events))) {}
 
+  [[nodiscard]] auto cache_stats() const -> StaticCacheStats;
   [[nodiscard]] auto acquire(std::string_view path, bool unique, std::function_ref<result<ByteSource>()> open,
                              bool isolated = false)
     -> result<Player>;

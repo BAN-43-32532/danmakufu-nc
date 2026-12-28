@@ -515,16 +515,21 @@ void utility_cases() {
   {
     using namespace engine::record;
     constexpr std::string_view original{"\x09\0\0\0\x01\xff\xff\xff\xff\xff\xff\xff\xff", 13};
-    for (auto bytes: {original, original.substr(4)}) {
-      auto decoded_value = decode_common_entry(bytes);
-      check(decoded_value && *decoded_value);
-      auto standard = encode_common_entry(*decoded_value);
-      check(standard && std::ranges::equal(*standard, original));
+    using enum CommonEntryFormat;
+    for (auto format: {ph3sx_plain, zlabel_sized}) {
+      auto const bytes         = format == ph3sx_plain ? original.substr(4) : original;
+      auto       decoded_value = decode_common_entry(bytes, format);
+      check(decoded_value && *decoded_value && (**decoded_value).integer() == -1);
+      auto standard = encode_common_entry(*decoded_value, format);
+      check(standard && std::ranges::equal(*standard, bytes));
+      auto empty_value = encode_common_entry(std::nullopt, format);
+      check(empty_value && *empty_value == std::vector<char>(format == ph3sx_plain ? 0u : 4u, 0));
+      check(!decode_common_entry(*empty_value, format)->has_value());
+      check(!decode_common_entry(bytes, format == ph3sx_plain ? zlabel_sized : ph3sx_plain));
+      check(!decode_common_entry(bytes.substr(0, bytes.size() - 1), format));
     }
-    auto empty_value = encode_common_entry(std::nullopt);
-    check(empty_value && *empty_value == std::vector<char>(4, 0));
-    check(!decode_common_entry(*empty_value)->has_value() && !decode_common_entry({})->has_value());
-    check(!decode_common_entry(original.substr(0, 12)));
+    check(!decode_common_entry({}, zlabel_sized));
+    check(!decode_common_entry(std::string_view{"\\xff\\xff\\xff\\xff", 4}, zlabel_sized));
   }
   auto encode_untyped = [](std::uint32_t count) {
     std::vector<char> bytes;
@@ -556,7 +561,8 @@ void utility_cases() {
   auto replay = encoded;
   check(!engine::record::decode_untyped_record(replay, replay_magic));
   std::ranges::copy(replay_magic, replay.begin());
-  check(engine::record::decode_untyped_record(replay, replay_magic).has_value());
+  check(!engine::record::decode_untyped_record(replay, replay_magic));
+  check(!engine::record::decode_untyped_record(encoded, magic, engine::record::Compression::zlib));
   for (auto offset: {16, 20, 27}) {
     auto corrupt = encoded;
     std::fill_n(corrupt.begin() + offset, 4, char(-1));

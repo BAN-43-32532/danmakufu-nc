@@ -1,5 +1,7 @@
 module dnc.engine.stg.system;
 import dnc.engine.platform.input_map;
+import dnc.engine.core.type;
+import dnc.engine.core.record;
 
 namespace engine::stg {
 using record::RecordBuffer;
@@ -9,16 +11,14 @@ using runtime::ScriptCommonData;
 namespace {
 auto snapshot(ScriptCommonData& area, ReplayValues& values, bool typed) -> bool {
   if (typed) {
-    unsigned budget = 1u << 20;
+    auto              budget = limit::max_record_items;
+    std::vector<char> payload;
     for (auto const& key: area.get_key_list()) {
-      auto node = area.typed_value(key, budget);
-      if (!node) return false;
-      auto& payload = values[key];
-      if (*node) {
-        auto encoded = record::encode_common(**node);
-        if (!encoded) return false;
-        payload.append_range(std::as_bytes(std::span(*encoded)));
-      }
+      payload.clear();
+      record::CommonWriter out{payload, limit::max_record_depth, budget};
+      if (!area.typed_value(key, out)) return false;
+      budget = out.budget();
+      values[key].assign_range(std::as_bytes(std::span{payload}));
     }
     return true;
   }
@@ -36,15 +36,9 @@ auto snapshot(ScriptCommonData& area, ReplayValues& values, bool typed) -> bool 
 
 auto restore(ReplayValues& values, ScriptCommonData& area, bool typed) -> bool {
   if (typed) {
-    for (auto const& [key, bytes]: values) {
-      std::optional<record::CommonValue> node;
-      if (!bytes.empty()) {
-        auto decoded = record::decode_common(replay_chars(bytes));
-        if (!decoded) return false;
-        node = std::move(*decoded);
-      }
-      if (!area.read_typed_value(key, node)) return false;
-    }
+    auto budget = limit::max_record_items;
+    for (auto const& [key, bytes]: values)
+      if (!area.read_typed_value(key, replay_chars(bytes), budget)) return false;
     return true;
   }
   RecordBuffer record;
