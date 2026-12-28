@@ -34,6 +34,10 @@ auto InputHost::pad(PadButton button) const noexcept -> int {
 void InputHost::reset_pads() {
   if (!state || !pads) return;
   state->reset_pads();
+  if (!woo_reset) {
+    pads_state = {};
+    return;
+  }
   auto count = std::min<std::size_t>(pads->count(), pads_state.size());
   // Woo resets only the first count buttons of each of the first count pads.
   for (auto& row: pads_state | std::views::take(count)) std::ranges::fill(row | std::views::take(count), 0);
@@ -47,7 +51,7 @@ void InputHost::update() {
     bool down = value == platform::key_state::push || value == platform::key_state::hold;
     previous  = down ? (previous == 0 ? 1 : 3) : (previous == 1 || previous == 3 ? 2 : 0);
   };
-  for (unsigned i = 0; i < 255; ++i) next(keys[i], state->key(platform::dik_to_scancode(static_cast<std::uint8_t>(i))));
+  for (unsigned i = 0; i < keys.size(); ++i) next(keys[i], state->key(platform::dik_to_scancode(static_cast<std::uint8_t>(i))));
   for (unsigned i = 0; i < 3; ++i) next(mouse[i], state->mouse_button(i));
   for (unsigned slot = 0; slot < pads_state.size(); ++slot)
     for (unsigned i = 0; i < pads_state[slot].size(); ++i) next(pads_state[slot][i], state->pad_button(slot, i));

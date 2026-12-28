@@ -90,14 +90,29 @@ constexpr std::array<script::BindingTrait, 79> dx_traits{
 };
 
 constexpr auto entries = script::collect_prefixed_bindings<DxScript, script::DxAdapter, "Func_", dx_traits>();
-constexpr auto constants =
+constexpr auto fixed_constants =
   script::collect_enum_constants<DxScript::DxConstant, script::NativeFunction, [](std::string_view name, auto n) {
   return script::dx_constant<decltype(n)::value>(name);
 }>();
+// Screen dimensions can change after script compilation. Keep them out of the literal cache.
+constexpr auto constants = [] consteval {
+  std::array<script::NativeFunction, fixed_constants.size() + 2> table{};
+  std::ranges::copy(fixed_constants, table.begin());
+  for (auto const& entry: entries) {
+    if (entry.name == "GetScreenWidth" || entry.name == "GetScreenHeight") {
+      bool const width{entry.name == "GetScreenWidth"};
+      auto& field{table[fixed_constants.size() + (width ? 0 : 1)]};
+      field = entry;
+      field.name = width ? "SCREEN_WIDTH" : "SCREEN_HEIGHT";
+      field.dialects = sx_mask;
+    }
+  }
+  return table;
+}();
 constexpr auto classic = [](auto const& entry) { return entry.dialects == std::to_underlying(script::Dialect::core); };
 static_assert(std::ranges::count_if(entries, classic) == 222);
 static_assert(std::ranges::count_if(constants, classic) == 175);
-static_assert(entries.size() == 315 && constants.size() == 215);
+static_assert(entries.size() == 406 && constants.size() == 235);
 }  // namespace
 
 auto dx_functions() noexcept -> std::span<script::NativeFunction const> { return entries; }

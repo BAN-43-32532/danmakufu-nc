@@ -62,9 +62,11 @@ auto hermite(Vec3 p, Vec3 v, Vec3 q, Vec3 w, float t) -> Vec3 {
 void Camera3D::reset() noexcept {
   auto projection = mat_projection_;
   auto dimensions = screen;
+  auto const profile{sx};
   *this           = {};
   mat_projection_ = projection;
   screen          = dimensions;
+  sx = profile;
 }
 
 auto Camera3D::position() const -> Vec3 {
@@ -104,11 +106,11 @@ void Camera3D::set_projection(float width, float height, float near_z, float far
   clip_far_       = far_z;
 }
 
-auto Camera3D::project(Vec3 pos) const -> Vec2 { return world_to_screen(pos, screen, view(), mat_projection_); }
+auto Camera3D::project(Vec3 pos) const -> Vec2 { return world_to_screen(pos, screen, view(), mat_projection_, sx); }
 
-auto Camera3D::world_to_screen(Vec3 pos, Extent screen, Mat4 const& view, Mat4 const& projection) -> Vec2 {
+auto Camera3D::world_to_screen(Vec3 pos, Extent screen, Mat4 const& view, Mat4 const& projection, bool sx) -> Vec2 {
   auto v = mul(Vec4{pos.x, pos.y, pos.z, 1}, mul(view, projection));
-  if (v.w > 0) {
+  if (!sx && v.w > 0) {
     v.x = static_cast<float>(half(screen.width)) + (v.x / v.w) * static_cast<float>(screen.width) / 2;
     v.y = static_cast<float>(half(screen.height)) - (v.y / v.w) * static_cast<float>(screen.height) / 2;
   }
@@ -299,9 +301,9 @@ void SpriteList2DBuffer::add_vertex(Extent size, Transform3D const& transform, b
     auto const coordinate_x = right ? destination.right : destination.left;
     auto const coordinate_y = bottom ? destination.bottom : destination.top;
     auto       x            = subpixel ? static_cast<float>(coordinate_x) - pivot_offset[0]
-                                       : static_cast<float>(static_cast<int>(coordinate_x)) - .5f;
+                                       : static_cast<float>(sx ? coordinate_x : std::trunc(coordinate_x)) - .5f;
     auto       y            = subpixel ? static_cast<float>(coordinate_y) - pivot_offset[1]
-                                       : static_cast<float>(static_cast<int>(coordinate_y)) - .5f;
+                                       : static_cast<float>(sx ? coordinate_y : std::trunc(coordinate_y)) - .5f;
     float u    = static_cast<float>(right ? source.right : source.left) / static_cast<float>(size.width);
     float v    = static_cast<float>(bottom ? source.bottom : source.top) / static_cast<float>(size.height);
     auto p = mul(Vec4{x, y, 1, 1}, mat);
@@ -318,7 +320,8 @@ void SpriteList2DBuffer::add_vertex(Extent size, Transform3D const& transform, b
 }
 
 void SpriteList2DBuffer::close_vertex(Transform3D& transform) {
-  closed              = true;
+  close_vertex();
+  if (sx) return;
   transform.position_ = {};
   transform.angle_    = {};
   transform.scale_    = {1, 1, 1};

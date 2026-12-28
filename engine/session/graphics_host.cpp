@@ -43,13 +43,23 @@ void GraphicsHost::reset_state(math::Mat4 const& camera) {
   viewport    = {0, 0, width, height};
 }
 
+auto GraphicsHost::fullscreen() const -> bool {
+  return device.window && (SDL_GetWindowFlags(device.window) & sdl::window_fullscreen);
+}
+
 auto GraphicsHost::finish(bool display) -> bool {
   auto&      session    = *this;
   auto const slot_begin = std::chrono::steady_clock::now();
   if (display) {
     session.wait_for_slot();
-    if (display_transform && (!device.window || (SDL_GetWindowFlags(device.window) & sdl::window_fullscreen)))
-      transform_canvas(*display_transform);
+    auto const full{fullscreen() || (!device.window && !windowed_transform && !windowed_shader)};
+    auto const& matrix{full ? display_transform : windowed_transform};
+    auto const& shader{full ? display_shader : windowed_shader};
+    auto const& effect{full ? display_effect : windowed_effect};
+    auto previous{std::move(binding)};
+    bool const bound{shader && shader->bind(*this, effect, 0)};
+    if (matrix || bound) transform_canvas(matrix.value_or(math::identity()), bound);
+    binding = std::move(previous);
     session.frame.presents.push_back({session.canvas, session.output, session.present});
   }
   auto const waited = std::chrono::steady_clock::now() - slot_begin;
@@ -62,6 +72,7 @@ auto GraphicsHost::finish(bool display) -> bool {
   auto cleanup = session.drill ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   if (session.drill) session.times.present = std::chrono::duration<double, std::milli>(cleanup - begin).count();
   if (display && ok && session.device.window) session.slot.submitted();
+  if (ok && antialias != canvas_antialias) resize(device.width, device.height, true);
   if (!ok) return false;
   else {
     session.collect();
@@ -76,11 +87,11 @@ auto GraphicsHost::finish(bool display) -> bool {
   return true;
 }
 
-void GraphicsHost::clear_area(graphics::Region rect) {
+void GraphicsHost::clear_area(graphics::Region rect, std::optional<math::Color> color) {
   if (rect.left >= rect.right || rect.top >= rect.bottom) return;
   auto& p = pass();
   p.clear = {
-    {0, 0, 0, target ? 0.f : 1.f},
+    color.value_or(math::Color{0, 0, 0, target ? 0.f : 1.f}),
     true
   };
   p.clear_depth.enabled = true;

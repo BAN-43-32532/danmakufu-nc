@@ -216,6 +216,7 @@ auto RenderSession::resize(unsigned w, unsigned h, bool refresh) -> void {
       }
     }
   }
+  canvas_antialias = antialias;
   canvas = checked(with_renderer([&](auto& gpu) {
     auto const active_hdr = gpu.telemetry().active_hdr;
     auto const output_hdr = device.window ? active_hdr : present.output_override.value_or(active_hdr);
@@ -225,7 +226,7 @@ auto RenderSession::resize(unsigned w, unsigned h, bool refresh) -> void {
       {unsigned(std::lround(float(width) * scale)),
        unsigned(std::lround(float(height) * scale)),
        true,
-       1,
+       static_cast<std::uint8_t>(canvas_antialias ? 4 : 1),
        canvas_format_}
     );
   }));
@@ -266,12 +267,27 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
   }
   auto& h = mip && !image->target ? image->mip : image->handle;
   epoch_.touch(image->stamp);
-  if (image->target && std::exchange(image->pending_clear, false) && h.generation) {
+  auto apply_clears = [&] {
+    auto pixel = [&](int v) { return static_cast<int>(std::lround(static_cast<float>(v) * image->target_scale)); };
+    for (auto const& entry : image->clears) {
+      auto& clear{initial_clears_.emplace_back()};
+      clear.target = image->rt;
+      clear.clear.color = math::Color::from_argb_u32(entry.color);
+      auto const& r{entry.rect};
+      clear.clear_rect = {pixel(r.left), pixel(r.top), pixel(r.right), pixel(r.bottom)};
+    }
+    image->clears.clear();
+    image->pending_clear = false;
+  };
+  if (image->target && image->pending_clear && h.generation) {
     auto& clear = initial_clears_.emplace_back();
     clear.target = image->rt;
     clear.clear.color = {0, 0, 0, 0};
   }
-  if (h.generation) return h;
+  if (h.generation) {
+    if (image->target) apply_clears();
+    return h;
+  }
   auto& p = image->pixels;
   if (!image->target && !image->handle.generation && !image->mip.generation) {
     // Compare source bytes, not paths: scripts may replace a file between loads.
@@ -282,6 +298,7 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
         || !warmup.valid(old->ticket, old->queue_id)
         || epoch_.expired(old->stamp)
         || old->keyed != image->keyed
+        || old->pad_to_power != image->pad_to_power
         || old->encoded != image->encoded
       )
         continue;
@@ -308,6 +325,21 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
     engine::image::apply_color_key(*decoded, image->keyed);
     p = std::move(*decoded);
   }
+  // D3DX_DEFAULT stretches to power-of-two dimensions while preserving normalized UVs.
+  if (!image->target && image->pad_to_power && p.width && p.height
+      && (!std::has_single_bit(p.width) || !std::has_single_bit(p.height))) {
+    auto const w{std::bit_ceil(p.width)}, height_out{std::bit_ceil(p.height)};
+    std::vector<std::uint8_t> scaled(static_cast<std::size_t>(w) * height_out * 4);
+    for (unsigned y{}; y < height_out; ++y) {
+      auto const row{static_cast<std::size_t>(y) * p.height / height_out * p.width};
+      for (unsigned x{}; x < w; ++x) {
+        auto const from{row + static_cast<std::size_t>(x) * p.width / w};
+        auto const to{static_cast<std::size_t>(y) * w + x};
+        std::ranges::copy_n(p.rgba.data() + from * 4, 4, scaled.data() + to * 4);
+      }
+    }
+    p = {.width = w, .height = height_out, .rgba = std::move(scaled)};
+  }
   // Invalidated targets keep their residency entry across resize.
   if (!image->mip.generation && !image->handle.generation && (!image->auto_scale || !std::ranges::contains(images, image)))
     images.push_back(image);
@@ -327,6 +359,7 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
     auto& clear       = initial_clears_.emplace_back();
     clear.target      = image->rt;
     clear.clear.color = {0, 0, 0, 0};
+    apply_clears();
   } else {
     h                = checked(with_renderer([&](auto& gpu) {
       return gpu.create_texture(
@@ -440,8 +473,8 @@ auto RenderSession::display_quad(math::Mat4 const& matrix, float w, float h) -> 
   return {vertex(0, 0), vertex(1, 0), vertex(0, 1), vertex(1, 1)};
 }
 
-void RenderSession::transform_canvas(math::Mat4 const& matrix) {
-  if (!canvas.generation || matrix.m == math::identity().m) return;
+void RenderSession::transform_canvas(math::Mat4 const& matrix, bool effect) {
+  if (!canvas.generation || (!effect && matrix.m == math::identity().m)) return;
   auto temp = scratch_for(canvas);
   if (!temp.generation) return;
   auto texture = checked(with_renderer([&](auto& gpu) { return gpu.render_target_texture(temp); }));
@@ -460,6 +493,7 @@ void RenderSession::transform_canvas(math::Mat4 const& matrix) {
   auto& draw           = output_pass.draws.emplace_back();
   draw.primitive       = gfx::topology::triangle_strip;
   draw.cull            = gfx::cull_mode::none;
+  if (effect) draw.shader = binding;
   draw.texture         = texture;
   draw.sampler         = gfx::sampler_mode::linear_clamp;
   auto quad            = display_quad(matrix, float(width), float(height));
@@ -814,7 +848,7 @@ void RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
     rows.swap(spare_.back());
     spare_.pop_back();
   }
-  auto mip     = image && !image->target && (object_filters[2] < 0 ? format != 0 : object_filters[2] > 0);
+  auto mip     = image && !image->target && (object_filters[2] < 0 ? image->mipmap.value_or(format != 0) : object_filters[2] > 0);
   auto publish = [&](gfx::Draw2d& d) {
     queued_draws += slots;
     ++draws;

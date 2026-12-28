@@ -132,8 +132,10 @@ auto Device::with_render_target(Image const& image_ref, std::function_ref<void()
 
 void Device::clear_render_target() {
   if (auto* graphics = services.graphics) {
-    auto const& v = graphics->viewport;
-    graphics->clear_area({v.X, v.Y, v.X + v.Width, v.Y + v.Height});
+    auto const surface{target && target->data ? target->data->asset() : nullptr};
+    auto const w{surface ? static_cast<int>(surface->pixels.width) : graphics->width};
+    auto const h{surface ? static_cast<int>(surface->pixels.height) : graphics->height};
+    graphics->clear_area({0, 0, w, h});
   }
 }
 
@@ -167,18 +169,9 @@ Label::Label() {
 
 void Label::set_font_type(std::string_view name) {
   options.font.family  = io::native_path(name).substr(0, 31);
-  options.font.charset = std::ranges::all_of(
-                           options.font.family,
-                           [](wchar_t c) {
-    return c >= 128
-        || (c >= L'0' && c <= L'9')
-        || (c >= L'A' && c <= L'Z')
-        || (c >= L'a' && c <= L'z')
-        || c == L' '
-        || c == L'-';
-  }
-                         )
-                         ? 1
-                         : 128;
+  options.font.charset = std::ranges::all_of(name, [](char c) {
+    return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+        || c == ' ' || c == '-' || c == '_';
+  }) ? 1 : 128;
 }
 }  // namespace engine::dx
