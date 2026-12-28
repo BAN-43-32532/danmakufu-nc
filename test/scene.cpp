@@ -547,6 +547,129 @@ void geometry() {
   trail.advance();
   check(trail.segments.empty());
 }
+
+auto trimmed_sprites() -> void {
+  std::shared_ptr<GpuImage> img{std::make_unique<GpuImage>()};
+  img->src_width = img->src_height = 16;
+  img->opaque_bounds               = {5, 4, 10, 11, true};
+  // A 90 degree rotation with independent X/Y scale and both UV axes flipped.
+  gfx::SpriteInstance q{32, 0, 32, 48, 0, 0, 0, 48, 1, 1, 0, 0, 0xffffffffu, gfx::sprite_mode::transformed_quad};
+  auto                original{q};
+  check(trim_quad(q, *img));
+  check(q.u0 == .75f && q.v0 == 13.f / 16 && q.u1 == 3.f / 16 && q.v1 == .125f);
+  check(
+    q.x == 26
+    && q.y == 12
+    && q.z == 26
+    && q.w == 39
+    && q.h == 4
+    && q.origin_x == 12
+    && q.origin_y == 4
+    && q.angle_rad == 39
+  );
+  q    = original;
+  q.u0 = 2;
+  check(trim_quad(q, *img) && q.u0 == 2 && q.x == 32 && q.y == 0);
+  q          = original;
+  q.origin_y = 3;
+  check(trim_quad(q, *img) && q.u0 == 1 && q.x == 32);
+  RenderSession render{{}};
+  render.viewport = {0, 0, 16, 16};
+  render.cull     = 1;
+  render.fill     = 3;
+  render.blend    = std::to_underlying(gfx::blend_mode::alpha);
+  std::array<TransformedVertex, 4> v{};
+  for (unsigned i{}; i < v.size(); ++i) {
+    auto const u{static_cast<float>(i % 2)}, w{static_cast<float>(i / 2)};
+    v[i] = {
+      {u * 16, w * 16, 0, 1},
+      0xffffffffu, {u, w}
+    };
+  }
+  auto draw{[&] { render.submit_vertices({Primitive::triangle_strip, 2, v.data(), {}, 0, true, false}, img); }};
+  img->opaque_bounds = {};
+  draw();
+  check(render.frame.passes.back().draws.empty());
+  render.blend = std::to_underlying(gfx::blend_mode::add_rgb);
+  draw();
+  check(render.frame.passes.back().draws.back().instance_count == 1);
+  render.blend                     = std::to_underlying(gfx::blend_mode::alpha);
+  render.binding.shader.generation = 1;
+  draw();
+  auto const& custom{render.frame.passes.back().draws.back()};
+  check(
+    !custom.instance_count
+    && custom.stream().size() == 6
+    && custom.stream().front().u == 0
+    && custom.stream().back().u == 1
+  );
+}
+
+auto texture_lifetime() -> void {
+  RenderSession session{{}};
+  session.width = session.height = 16;
+  session.device                 = {.width = 16, .height = 16, .prefer_warp = true, .prewarm = false};
+  session.request.name           = "d3d11";
+  session.request.strict         = true;
+  check(session.start());
+  engine::runtime::TextureCatalog catalog;
+  auto                            ticket{catalog.reserve("coverage")};
+  auto                            data{
+    engine::image::encode_image({2, 1, {255, 100, 0, 128, 0, 100, 50, 0}},
+    2)
+  };
+  check(data.has_value() && ticket.fresh);
+  auto bytes{[&](bool) -> engine::runtime::ImageBytes { return *data; }};
+  check(catalog.complete(ticket.entry, &session, bytes).has_value());
+  auto item{ticket.entry->asset()};
+  check(item && item->src_width == 2 && item->src_height == 1);
+  session.cache_limit = 0;
+  check(session.resolve(item).generation && !item->premult_handle.generation);
+  session.cache_limit = engine::preload::Residency::premult_budget;
+  check(session.start() && !item->handle.generation && session.resolve(item).generation);
+  check(item->premult_handle.generation && item->pixels.rgba.empty() && session.premult_bytes == 8);
+  check(item->opaque_bounds == engine::image::Image::Bounds{0, 0, 1, 1, true} && item->has_semi_alpha);
+  gfx::Draw2d draw{};
+  for (auto mode:
+       {gfx::blend_mode::alpha,
+        gfx::blend_mode::add_argb,
+        gfx::blend_mode::premultiplied_alpha,
+        gfx::blend_mode::add_rgb,
+        gfx::blend_mode::multiply,
+        gfx::blend_mode::shadow,
+        gfx::blend_mode::alpha_inv}) {
+    draw.blend = mode;
+    for (auto profile:
+         {gfx::blend_profile::native, gfx::blend_profile::ph3_legacy, gfx::blend_profile::ph3sx_separate}) {
+      draw.profile = profile;
+      item->bind_texture(draw, false);
+      auto const copy{profile != gfx::blend_profile::ph3_legacy && gfx::zero_alpha_identity(mode)};
+      check(draw.texture == (copy ? item->premult_handle : item->handle));
+      check(draw.scope == (copy ? gfx::alpha_scope::premultiplied : gfx::alpha_scope::straight));
+    }
+  }
+  draw.blend                    = gfx::blend_mode::alpha;
+  draw.shader.shader.generation = 1;
+  item->bind_texture(draw, false);
+  check(draw.texture == item->handle);
+  catalog.invalidate();
+  check(!item->premult_handle.generation && !item->handle.generation);
+  check(session.start() && !item->premult_handle.generation && !session.premult_bytes);
+  check(session.resolve(item).generation && item->premult_handle.generation && session.resident_ == 16);
+  ticket.entry.reset();
+  item.reset();
+  session.scene(1);
+  session.collect();
+  while (session.drain_retired_step()) {}
+  check(
+    session.finish_retirements()
+    && session.images.empty()
+    && !session.premult_bytes
+    && !session.resident_
+    && session.stale_maps.empty()
+    && session.retirement.resources >= 2
+  );
+}
 }  // namespace
 
 int main() {
@@ -556,6 +679,8 @@ int main() {
   text_files(folder);
   binary_files(folder);
   check(fs::remove(folder));
+  trimmed_sprites();
+  texture_lifetime();
   scene();
   geometry();
   transformed_text();

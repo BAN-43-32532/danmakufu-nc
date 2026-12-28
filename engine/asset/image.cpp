@@ -755,6 +755,44 @@ auto probe(std::span<std::byte const> bytes) -> result<ImageInfo> {
   return inspect({reinterpret_cast<byte const*>(bytes.data()), bytes.size()}, nullptr);
 }
 
+auto analyze_alpha(Image& image) noexcept -> void {
+  auto& box{image.opaque_bounds};
+  box                  = {};
+  image.has_semi_alpha = image.opaque = image.analyzed = false;
+  auto const count{std::size_t{image.width} * image.height};
+  if (!count || count > max_pixels || image.rgba.size() != count * 4) return;
+  image.analyzed = image.opaque = true;
+  auto const* p{image.rgba.data()};
+  for (std::uint32_t y{}; y < image.height; ++y) {
+    auto left{image.width}, right{0u};
+    for (std::uint32_t x{}; x < image.width; ++x, p += 4) {
+      auto const alpha{p[3]};
+      image.opaque &= alpha == 255;
+      if (!alpha) continue;
+      image.has_semi_alpha |= alpha != 255;
+      left                  = std::ranges::min(left, x);
+      right                 = x + 1;
+    }
+    if (!right) continue;
+    if (!box.valid) box = {left, y, right, y + 1, true};
+    else {
+      box.min_x = std::ranges::min(box.min_x, left);
+      box.max_x = std::ranges::max(box.max_x, right);
+      box.max_y = y + 1;
+    }
+  }
+}
+
+auto premultiply_rgba(Image const& src) -> result<Image> {
+  auto const count{std::size_t{src.width} * src.height};
+  if (!count || count > max_pixels || src.rgba.size() != count * 4) return invalid;
+  auto out{src};
+  if (!out.analyzed) analyze_alpha(out);
+  for (std::size_t i{}; i < out.rgba.size(); i += 4)
+    for (unsigned c{}; c < 3; ++c) out.rgba[i + c] = static_cast<byte>((out.rgba[i + c] * out.rgba[i + 3] + 127) / 255);
+  return out;
+}
+
 auto decode(std::span<std::byte const> bytes) -> result<Image> {
   bytes_view data{reinterpret_cast<byte const*>(bytes.data()), bytes.size()};
   Image      image{};
@@ -763,26 +801,29 @@ auto decode(std::span<std::byte const> bytes) -> result<Image> {
   auto const [format, w, h, channels] = *info;
   image.width                         = w;
   image.height                        = h;
-  bool ok{};
+  bool ok{true};
   switch (format) {
   case image_format::png    : ok = Png{data[24], data[25], channels, {}, {}, {}}.decode(data, image); break;
   case image_format::bmp    : ok = bmp(data, image, channels); break;
   case image_format::tga    : ok = tga(data, image, channels); break;
   case image_format::dds_bc1:
   case image_format::dds_bc2:
-  case image_format::dds_bc3: decode_blocks(data.subspan(128), image, format); return image;
-  case image_format::dds_rgb: dds_rgb(data, image, channels); return image;
+  case image_format::dds_bc3: decode_blocks(data.subspan(128), image, format); break;
+  case image_format::dds_rgb: dds_rgb(data, image, channels); break;
   case image_format::gif    :
-  case image_format::jpeg   : return image;
+  case image_format::jpeg   : break;
   }
   if (!ok) return invalid;
+  analyze_alpha(image);
   return image;
 }
 
 auto apply_color_key(Image& image, bool enabled) -> void {
-  if (!enabled) return;
-  for (std::size_t i = 0; i + 3 < image.rgba.size(); i += 4)
-    if (!image.rgba[i] && !image.rgba[i + 1] && !image.rgba[i + 2]) image.rgba[i + 3] = 0;
+  if (!enabled && image.analyzed) return;
+  if (enabled)
+    for (std::size_t i = 0; i + 3 < image.rgba.size(); i += 4)
+      if (!image.rgba[i] && !image.rgba[i + 1] && !image.rgba[i + 2]) image.rgba[i + 3] = 0;
+  analyze_alpha(image);
 }
 
 auto encode_bmp(Image const& image) -> result<std::vector<std::byte>> {

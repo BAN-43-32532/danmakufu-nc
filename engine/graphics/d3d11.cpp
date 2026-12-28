@@ -28,7 +28,8 @@ constexpr auto unavailable  = std::unexpected(error::platform_unavailable);
 constexpr auto bad_argument = std::unexpected(error::invalid_argument);
 constexpr auto bad_handle   = std::unexpected(error::invalid_handle);
 
-constexpr auto blend_state(blend_mode mode, blend_profile profile = {}) -> D3D11_RENDER_TARGET_BLEND_DESC {
+constexpr auto blend_state(blend_mode mode, blend_profile profile = {}, bool fused = false)
+  -> D3D11_RENDER_TARGET_BLEND_DESC {
   static constexpr auto factors = std::to_array<D3D11_BLEND>({
     D3D11_BLEND_ZERO,
     D3D11_BLEND_ONE,
@@ -43,7 +44,8 @@ constexpr auto blend_state(blend_mode mode, blend_profile profile = {}) -> D3D11
   static constexpr auto operations = std::to_array<D3D11_BLEND_OP>({
     D3D11_BLEND_OP_ADD, D3D11_BLEND_OP_SUBTRACT, D3D11_BLEND_OP_REV_SUBTRACT, D3D11_BLEND_OP_MIN, D3D11_BLEND_OP_MAX
   });
-  auto const            spec       = blend_spec(mode, profile);
+  auto                  spec{blend_spec(mode, profile)};
+  if (fused) spec.color_src = blend_factor::one;
   return {
     mode != blend_mode::opaque,
     factors[static_cast<unsigned>(spec.color_src)],
@@ -127,6 +129,7 @@ struct Effect {
 struct BlendKey {
   blend_mode blend{};
   blend_profile profile{};
+  bool          fused{};
   auto       operator<=>(BlendKey const&) const = default;
 };
 
@@ -207,7 +210,7 @@ struct D3d11Backend::Impl {
   std::deque<Retirement>                           retired;
   std::map<PipelineKey, Pipeline>                  pipelines;
   std::array<Com<ID3D11VertexShader>, 4>                  builtin_vs{};
-  std::array<Com<ID3D11PixelShader>, 3>                   builtin_ps{};
+  std::array<Com<ID3D11PixelShader>, 3 + builtin::Bytecode::path_count> builtin_ps{};
   std::array<Com<ID3D11InputLayout>, 4>                   builtin_layouts{};
   std::map<BlendKey, Com<ID3D11BlendState>>        blend_states;
   std::map<RasterKey, Com<ID3D11RasterizerState>>  raster_states;
@@ -441,7 +444,7 @@ struct D3d11Backend::Impl {
     if (!select(config)) return false;
     stats.device_ms = duration(start) - stats.factory_ms;
     start           = Timeline::now();
-    if (!buffer(scene, sizeof(Constants), D3D11_BIND_CONSTANT_BUFFER) || !check(builtin::bytecode().status))
+    if (!buffer(scene, sizeof(Constants), D3D11_BIND_CONSTANT_BUFFER) || !check(builtin::optimized().status))
       return false;
     stats.builtin_ms = duration(start);
     start            = Timeline::now();
@@ -508,10 +511,15 @@ struct D3d11Backend::Impl {
       {    "TEXCOORD", 0,       DXGI_FORMAT_R32G32_FLOAT, 0, 56, vertex, 0}
     });
 
-    auto const& builtins = builtin::bytecode();
+    auto const& builtins = builtin::optimized();
     auto const  code     = builtins.vertices[static_cast<unsigned>(key.kind)];
-    auto const ps_index = key.skin ? 2u : key.kind == stream_kind::present ? 1u : 0u;
-    auto const  pixel = key.skin ? builtins.skin : key.kind == stream_kind::present ? builtins.present : builtins.pixel;
+    auto const  ps_index = key.skin                         ? 2u
+                         : key.kind == stream_kind::present ? 1u
+                         : key.path == sampling::generic    ? 0u
+                                                            : 2u + std::to_underlying(key.path);
+    auto const  pixel    = key.skin                         ? builtins.skin
+                         : key.kind == stream_kind::present ? builtins.present
+                                                            : builtins.select(std::to_underlying(key.path));
     void const* vs    = code.data();
     void const* ps    = pixel.data();
     auto        vs_size = code.size(), ps_size = pixel.size();
@@ -569,13 +577,13 @@ struct D3d11Backend::Impl {
       item.layout = layout_slot.get();
     }
 
-    auto& blend_slot = blend_states[{key.blend, key.profile}];
+    auto& blend_slot = blend_states[{key.blend, key.profile, key.fused}];
     if (!blend_slot.get()) {
       constexpr auto   off = blend_state(blend_mode::opaque);
       D3D11_BLEND_DESC desc{
         false, false, {off, off, off, off, off, off, off, off}
       };
-      desc.RenderTarget[0] = blend_state(key.blend, key.profile);
+      desc.RenderTarget[0] = blend_state(key.blend, key.profile, key.fused);
       if (!check(ID3D11Device_CreateBlendState(dev, &desc, blend_slot.put()))) return false;
     }
     item.blend = blend_slot.get();
@@ -735,8 +743,8 @@ struct D3d11Backend::Impl {
     ID3D11DeviceContext_PSSetShaderResources(context.get(), 0, shader_slots + 1, views.data());
   }
 
-  auto bind(PipelineKey key, TextureHandle texture, Constants const& values, ShaderBinding const& binding = {})
-    -> void {
+  auto bind(PipelineKey key, TextureHandle texture, Constants& values, ShaderBinding const& binding = {}) -> void {
+    bind_atlas(values, key, sampled_texture(binding, texture, 0), surfaces);
     auto* list    = context.get();
     auto* effect  = binding.shader.generation ? &effects[binding.shader.index] : nullptr;
     key.technique = binding.technique;
@@ -935,7 +943,8 @@ struct D3d11Backend::Impl {
         );
       else {
         // Clear just the selected depth rectangle without touching color or stencil.
-        bind({stream_kind::present, blend_mode::opaque, samples, false, true}, {}, {});
+        Constants zero{};
+        bind({stream_kind::present, blend_mode::opaque, samples, false, true}, {}, zero);
         ID3D11DeviceContext_PSSetShader(list, nullptr, nullptr, 0);
         cached_pipeline.ps = nullptr;
         has_pipeline       = false;
@@ -1055,7 +1064,7 @@ struct D3d11Backend::Impl {
       values.control     = {
         draw.glyph ? 2u : static_cast<unsigned>(draw.texture.generation != 0),
         static_cast<unsigned>(draw.sampler),
-        texture_alpha(draw.blend, draw.profile),
+        texture_alpha(draw.blend, draw.profile, draw.scope),
         draw.blend == blend_mode::premultiplied_alpha ? 1u : 0u
       };
       if (draw.projected && draw.fog.enabled) {
@@ -1227,6 +1236,7 @@ auto D3d11Backend::create_texture(
     data[i] = {rgba.data(), width * channels, 0};
   }
   Surface item;
+  item.format = format;
   item.width  = info.Width;
   item.height = info.Height;
   if (

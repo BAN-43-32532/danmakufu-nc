@@ -14,6 +14,7 @@ import dnc.engine.core.record;
 import dnc.engine.core.math;
 import dnc.engine.asset.image;
 import dnc.engine.graphics;
+import dnc.engine.graphics.builtin;
 import dnc.engine.session.presentation;
 import dnc.engine.session.render_session;
 import dnc.engine.platform;
@@ -26,6 +27,9 @@ namespace {
 using namespace engine;
 using namespace engine::graphics;
 using namespace engine::math;
+using SceneConstants = engine::graphics::detail::Constants;
+static_assert(sizeof(SceneConstants) == 240 && alignof(SceneConstants) == 16);
+static_assert(std::meta::offset_of(^^SceneConstants::inv_tex_size).bytes == 224);
 static_assert(render_backend<D3d12Backend>);
 static_assert(target_extent(1024, false) == 1024 && target_extent(1024) == 2048);
 static_assert(target_extent(640) == 1024 && target_extent(480) == 512 && target_extent(512) == 1024);
@@ -1042,6 +1046,232 @@ auto lettering(auto& r, PixelComparison& comparison_log) -> void {
     gray,
     gradient
   );
+}
+
+auto pixel_delta(auto const& a, auto const& b) -> int {
+  check(a.size() == b.size() && !a.empty());
+  int worst{};
+  for (std::size_t i{}; i < a.size(); ++i)
+    worst = std::ranges::max(worst, std::abs(static_cast<int>(a[i]) - static_cast<int>(b[i])));
+  return worst;
+}
+
+auto optimized_samples(auto& r) -> void {
+  auto const& code{builtin::optimized()};
+  for (auto bytes: code.specialized) check(!bytes.empty() && bytes.data() != code.pixel.data());
+  auto target{r.create_render_target({32, 32, true, 1})};
+  check(target.has_value());
+  RenderPass pass{*target};
+  pass.draws.reserve(2);
+  pass.clear.color = Color::from_argb_u32(0x48301355u);
+  auto&        draw{pass.draws.emplace_back()};
+  auto const   render_pixels{[&](bool generic) {
+    draw.generic_sampling = generic;
+    Readback output;
+    check(r.submit({{pass}}) && r.readback_rgba(*target, output.width, output.height, output.pixels));
+    return output;
+  }};
+  auto const   compare{[&] {
+    auto ref{render_pixels(true)};
+    auto actual{render_pixels(false)};
+    return pixel_delta(ref.pixels, actual.pixels);
+  }};
+  auto const   upload{[&](image::Image const& img) {
+    auto tex{r.create_texture(img.width, img.height, pixel_format::rgba8_unorm, std::as_bytes(std::span(img.rgba)))};
+    check(tex.has_value());
+    return *tex;
+  }};
+  image::Image src{8, 8, std::vector<std::uint8_t>(256)};
+  for (unsigned i{}; i < 64; ++i) {
+    src.rgba[4 * i]     = static_cast<std::uint8_t>(i * 17);
+    src.rgba[4 * i + 1] = static_cast<std::uint8_t>(i * 31);
+    src.rgba[4 * i + 2] = static_cast<std::uint8_t>(255 - i * 3);
+  }
+  std::array<int, 4> cubic{};
+  int                sampling_error{}, discard_error{};
+  std::array<int, 6> filter_errors{};
+  std::array<int, 2> premult{};
+  for (unsigned test{}; test < cubic.size(); ++test) {
+    for (unsigned i{}; i < 64; ++i)
+      src.rgba[4 * i + 3] = test == 0 ? 0
+                          : test == 1 ? 255
+                          : test == 2 ? static_cast<std::uint8_t>(
+                                          i % 8 < 3    ? 0
+                                          : i % 8 == 3 ? 128
+                                                       : 255
+                                        )
+                                      : static_cast<std::uint8_t>(i % 8 < 4 ? 255 : 0);
+    auto const texture{upload(src)};
+    draw         = rectangle(0, 0, 32, 32, 0xffffffffu, texture, blend_mode::opaque);
+    draw.sampler = sampler_mode::bicubic_wrap;
+    if (test == 3)
+      for (auto& vertex: draw.vertices) vertex.u *= .5f;
+    cubic[test] = compare();
+    if (!test) {
+      draw.sampler = sampler_mode::point_wrap;
+      for (auto mode:
+           {blend_mode::alpha,
+            blend_mode::add_argb,
+            blend_mode::subtract,
+            blend_mode::premultiplied_alpha,
+            blend_mode::opaque,
+            blend_mode::add_rgb,
+            blend_mode::multiply,
+            blend_mode::shadow,
+            blend_mode::alpha_inv}) {
+        draw.blend    = mode;
+        discard_error = std::ranges::max(discard_error, compare());
+        if (zero_alpha_identity(mode)) check(render_pixels(false).at(2, 2) == rgba8{48, 19, 85, 72});
+      }
+    }
+    if (!test) {
+      // Transparent foreground still owns depth. An opaque draw behind it must fail.
+      draw.blend      = blend_mode::alpha;
+      draw.depth_test = draw.depth_write = true;
+      auto& behind{pass.draws.emplace_back(rectangle(0, 0, 32, 32, 0xffffffffu))};
+      behind.depth_test = true;
+      for (auto& vertex: behind.vertices) vertex.z = .5f;
+      check(render_pixels(false).at(3, 3) == rgba8{48, 19, 85, 72});
+      draw.depth_write = false;
+      check(render_pixels(false).at(3, 3) == rgba8{255, 255, 255, 255});
+      pass.draws.pop_back();
+    }
+    if (test == 2) {
+      unsigned index{};
+      for (auto filter:
+           {sampler_mode::point_wrap,
+            sampler_mode::linear_wrap,
+            sampler_mode::bicubic_wrap,
+            sampler_mode::sharp_wrap,
+            sampler_mode::object_first,
+            sampler_mode::anisotropic_wrap}) {
+        draw.sampler           = filter;
+        filter_errors[index++] = compare();
+        sampling_error         = std::ranges::max(filter_errors);
+      }
+      auto const copy{image::premultiply_rgba(src)};
+      check(copy.has_value());
+      auto const pma{upload(*copy)};
+      draw.sampler = sampler_mode::bicubic_wrap;
+      for (unsigned i{}; i < premult.size(); ++i) {
+        draw.blend   = i ? blend_mode::add_argb : blend_mode::alpha;
+        draw.texture = texture;
+        draw.scope   = alpha_scope::straight;
+        auto ref{render_pixels(true)};
+        draw.texture = pma;
+        draw.scope   = alpha_scope::premultiplied;
+        premult[i]   = pixel_delta(ref.pixels, render_pixels(false).pixels);
+      }
+      check(r.destroy_texture(pma).has_value());
+    }
+    check(r.destroy_texture(texture).has_value());
+  }
+  std::println(
+    "GPU max_abs_diff /255 transparent={} opaque={} mixed={} tile={} discard={} sampler={} premult_alpha={} "
+    "premult_add={}",
+    cubic[0],
+    cubic[1],
+    cubic[2],
+    cubic[3],
+    discard_error,
+    sampling_error,
+    premult[0],
+    premult[1]
+  );
+  std::println(
+    "Filter max_abs_diff /255 point={} linear={} bicubic={} sharp={} object={} aniso={}",
+    filter_errors[0],
+    filter_errors[1],
+    filter_errors[2],
+    filter_errors[3],
+    filter_errors[4],
+    filter_errors[5]
+  );
+  check(std::ranges::max(cubic) <= 1 && !discard_error && sampling_error <= 1 && std::ranges::max(premult) <= 1);
+  check(r.destroy_render_target(*target).has_value());
+}
+
+auto additive_samples(std::string_view backend) -> void {
+  session::RenderSession render{{}};
+  render.width   = 33;
+  render.height  = 23;
+  render.device  = {.width = 33, .height = 23, .prefer_warp = true, .prewarm = false};
+  render.request = {.name = std::string{backend}, .strict = true, .offscreen = true};
+  check(render.start());
+  render.viewport = {0, 0, 33, 23};
+  render.current  = render.canvas;
+  std::array<SpriteInstance, session::accum_min_instances + 1> items{};
+  Draw2d                                                       guard{};
+  guard.instances = items;
+  guard.blend     = blend_mode::add_argb;
+  check(session::additive_run(guard));
+  guard.profile = blend_profile::ph3sx_separate;
+  check(!session::additive_run(guard));
+  guard.blend   = blend_mode::add_rgb;
+  guard.profile = blend_profile::ph3_legacy;
+  check(!session::additive_run(guard));
+  guard.profile         = blend_profile::native;
+  guard.alpha_threshold = 0;
+  check(!session::additive_run(guard));
+  guard.alpha_threshold = -1;
+  guard.depth_test      = true;
+  check(!session::additive_run(guard));
+  guard.depth_test  = false;
+  guard.fog.enabled = true;
+  check(!session::additive_run(guard));
+  guard.fog.enabled              = false;
+  guard.shader.shader.generation = 1;
+  check(!session::additive_run(guard));
+  for (auto mode: {blend_mode::add_rgb, blend_mode::add_argb}) {
+    for (bool over: {false, true}) {
+      for (std::size_t i{}; i < items.size(); ++i) {
+        auto const offset{static_cast<float>(i % 4)};
+        items[i] = {
+          .x     = offset,
+          .y     = offset,
+          .w     = 33 - 2 * offset,
+          .h     = 23 - 2 * offset,
+          .color = over                        ? 0x91ce8055u
+                 : mode == blend_mode::add_rgb ? 0x03040102u
+                                               : 0x06a04820u
+        };
+      }
+      auto const sample{[&](std::size_t count, bool direct) {
+        auto& pass{render.pass()};
+        pass.clear = {Color::from_argb_u32(0x15192329)};
+        auto& run{pass.draws.emplace_back()};
+        run.blend     = mode;
+        run.instances = std::span{items}.first(count);
+        // An always-passing test blocks accumulation while preserving the source.
+        if (direct) {
+          run.alpha_threshold = 0;
+          run.comparison      = alpha_compare::always;
+        }
+        render.prepare_frame();
+        check(render.frame.passes.size() == (direct || count < session::accum_min_instances ? 1 : 3));
+        render.flush();
+        image::Image out;
+        check(!render.failed && render.readback(render.canvas, out, {}));
+        check(out.width == 33 && out.height == 23 && out.rgba.front() > 25);
+        render.collect();
+        return out.rgba;
+      }};
+      auto const small{sample(session::accum_min_instances - 1, false)};
+      check(small == sample(session::accum_min_instances - 1, true));
+      check(pixel_delta(sample(session::accum_min_instances, false), sample(session::accum_min_instances, true)) <= 2);
+      auto const ref{sample(items.size(), true)};
+      auto const actual{sample(items.size(), false)};
+      auto const diff{pixel_delta(ref, actual)};
+      std::println(
+        "{} accumulation {} {} max_abs_diff={}/255",
+        backend,
+        mode == blend_mode::add_argb ? "ARGB" : "RGB",
+        over ? "overexposed" : "SDR",
+        diff
+      );
+      check(diff <= 2);
+    }
+  }
 }
 
 auto bicubic_samples(auto& r) -> void {
@@ -2738,6 +2968,12 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
     && extra.pending_retirements == 0
   );
   check(!extra.device_removed && extra.debug_error_count == 0);
+  optimized_samples(r);
+  additive_samples(backend_type::backend_name);
+  check(r.wait_idle().has_value());
+  while (r.drain_retired_step()) {}
+  // One target, four straight source textures, and one premultiplied copy.
+  check(r.telemetry().retired_resources == extra.retired_resources + 6 && !r.pending_retirements());
   aligned_present(r, comparison_log);
   indexed_clips(r, comparison_log);
   growing_uploads(r, comparison_log);

@@ -6,10 +6,19 @@ struct Bytecode {
   std::array<std::span<std::byte const>, 4> vertices{};
   std::span<std::byte const>                pixel{}, skin{}, present{};
   long                                      status{};
+  static constexpr unsigned                          path_count{3};
+  std::array<std::span<std::byte const>, path_count> specialized{};
+
+  [[nodiscard]] auto select(unsigned path) const noexcept -> std::span<std::byte const> {
+    return path && !specialized[path - 1].empty() ? specialized[path - 1] : pixel;
+  }
 };
 
 // Device-independent SM5 code is immutable for the lifetime of the executable.
 [[nodiscard]] auto bytecode() -> Bytecode const&;
+
+// The original library remains the fallback for effects and legacy constant buffers.
+[[nodiscard]] auto optimized() -> Bytecode const&;
 
 inline constexpr std::string_view source = R"(
 cbuffer Scene : register(b0) {
@@ -21,6 +30,9 @@ cbuffer Scene : register(b0) {
  float4 pixel_scale;
  float4 hdr_params;
  float4 hdr_balance;
+#ifdef DNC_PATH
+ float4 inv_tex_size;
+#endif
 };
 Texture2D atlas : register(t0);
 Texture2D backdrop : register(t1);
@@ -123,6 +135,45 @@ float4 filtered(float2 uv,float2 size,bool straight,bool tile,float2 lo,float2 h
  }
  return color;
 }
+float4 cubic_linear(float2 p,float2 size,bool tile,float2 lo,float2 hi,bool limit_coverage,bool refine){
+ float3 px,py,wx,wy;
+ cubic_axis(p.x,px,wx);
+ cubic_axis(p.y,py,wy);
+ float4 sum=0;
+ float4 center=0;
+ float4 low=1,high=0;
+ [unroll] for(int y=0;y<3;++y)
+ [unroll] for(int x=0;x<3;++x){
+   float2 q=float2(px[x],py[y])/size;
+   float4 c=atlas.SampleLevel(linear_wrap,tile?clamp(q,lo,hi):q,0);
+   if(x==1 && y==1)center=c;
+   low=min(low,c);
+   high=max(high,c);
+   sum+=c*wx[x]*wy[y];
+ }
+ // Some UNORM samplers round each interpolation axis to eight bits.
+ // Catmull-Rom amplifies center error by up to (9/8)^2. Refine high
+ // contrast kernels and reuse their four point taps for coverage.
+ static const float contrast_limit=0.25; // quarter range at 8 fractional bits
+ bool contrast=any(high-low>contrast_limit);
+ [branch] if((refine && contrast) || (limit_coverage && sum.a>center.a)){
+   float2 base=floor(p-0.5)+0.5;
+   float coverage=0;
+   float4 exact=0;
+   float2 t=float2(px.y,py.y)-base;
+   [unroll] for(int j=0;j<2;++j)
+   [unroll] for(int i=0;i<2;++i){
+     float2 q=(base+float2(i,j))/size;
+     float4 c=atlas.SampleLevel(point_wrap,tile?clamp(q,lo,hi):q,0);
+     coverage=max(coverage,c.a);
+     exact+=c*(i==0?1-t.x:t.x)*(j==0?1-t.y:t.y);
+   }
+   sum+=(exact-center)*wx.y*wy.y;
+   if(limit_coverage)sum.a=min(sum.a,coverage);
+ }
+ sum=saturate(sum);
+ return sum;
+}
 float4 bicubic(float2 uv,float2 size,bool tile,float2 lo,float2 hi,uint mode){
  float2 p=uv*size;
  float2 fw=max(abs(ddx(p)),abs(ddy(p)));
@@ -132,51 +183,78 @@ float4 bicubic(float2 uv,float2 size,bool tile,float2 lo,float2 hi,uint mode){
  else if(straight){
    // Weight each texel before combining the middle two taps on either axis.
    float2 base=floor(p-0.5)-0.5;
-   float4 wx=cubic(frac(p.x-0.5)),wy=cubic(frac(p.y-0.5));
-   float coverage=0;
-   [unroll] for(int y=0;y<4;++y)
-   [unroll] for(int x=0;x<4;++x){
-     float2 q=(base+float2(x,y))/size;
-     float4 c=covered_texel(tile?clamp(q,lo,hi):q);
-     if(x>=1 && x<=2 && y>=1 && y<=2)coverage=max(coverage,c.a);
-     sum+=c*wx[x]*wy[y];
+#ifdef DNC_PATH
+   // Midpoints cover four disjoint 2x2 blocks. At a texel-aligned tile
+   // edge, clamping a midpoint duplicates the same endpoint as both taps.
+   // Fractional atlas edges and signed floating targets need point sampling.
+   bool empty=false,solid=false;
+   float4 edges=float4(lo,hi)*size.xyxy-0.5;
+   bool aligned=all(edges==round(edges));
+   bool interior=all(base>=lo*size) && all(base+3<=hi*size);
+   [branch] if((control.w&64)!=0 && (!tile || aligned || interior)){
+     float2 a=(base+0.5)/size,b=(base+2.5)/size;
+     if(tile){a=clamp(a,lo,hi);b=clamp(b,lo,hi);}
+     float4 alpha=float4(atlas.SampleLevel(linear_wrap,a,0).a,
+                         atlas.SampleLevel(linear_wrap,float2(b.x,a.y),0).a,
+                         atlas.SampleLevel(linear_wrap,float2(a.x,b.y),0).a,
+                         atlas.SampleLevel(linear_wrap,b,0).a);
+     empty=all(alpha<=0);
+     solid=all(alpha>=1);
    }
-   // Two negative lobes must not paint a positive dot across a transparent corner.
-   sum.a=min(sum.a,coverage);
-   sum.rgb=clamp(sum.rgb,0,saturate(sum.a));
-   sum=straight_color(sum);
+   [branch] if(solid)sum=float4(cubic_linear(p,size,tile,lo,hi,false,true).rgb,1);
+   else [branch] if(!empty)
+#endif
+   {
+     float4 wx=cubic(frac(p.x-0.5)),wy=cubic(frac(p.y-0.5));
+     float coverage=0;
+     [unroll] for(int y=0;y<4;++y)
+     [unroll] for(int x=0;x<4;++x){
+       float2 q=(base+float2(x,y))/size;
+       float4 c=covered_texel(tile?clamp(q,lo,hi):q);
+       if(x>=1 && x<=2 && y>=1 && y<=2)coverage=max(coverage,c.a);
+       sum+=c*wx[x]*wy[y];
+     }
+     // Two negative lobes must not paint a positive dot across a transparent corner.
+     sum.a=min(sum.a,coverage);
+     sum.rgb=clamp(sum.rgb,0,saturate(sum.a));
+     sum=straight_color(sum);
+   }
  }else{
-   float3 px,py,wx,wy;
-   cubic_axis(p.x,px,wx);
-   cubic_axis(p.y,py,wy);
-   [unroll] for(int y=0;y<3;++y)
-   [unroll] for(int x=0;x<3;++x){
-     float2 q=float2(px[x],py[y])/size;
-     sum+=atlas.SampleLevel(linear_wrap,tile?clamp(q,lo,hi):q,0)*wx[x]*wy[y];
-   }
-   sum=saturate(sum);
+   sum=cubic_linear(p,size,tile,lo,hi,(control.w&128)!=0,(control.w&128)!=0);
    if(mode<2 && control.z==1)sum.rgb=min(sum.rgb,sum.a);
  }
  return sum;
 }
 float4 sample_atlas(float2 uv,float4 bounds,uint mode) {
+#ifdef DNC_PATH
+ float2 size=inv_tex_size.zw,inv_size=inv_tex_size.xy;
+ [branch] if(inv_tex_size.z<=0){
+#endif
+   uint w,h;
+   atlas.GetDimensions(w,h);
+#ifdef DNC_PATH
+   size=float2(w,h);
+   inv_size=1/size;
+ }
+#else
+ float2 size=float2(w,h),inv_size=1/size;
+#endif
  float4 color=0;
+#if !defined(DNC_PATH) || DNC_PATH == 1
  if(control.y==0)color=atlas.Sample(point_clamp,uv);
  else if(control.y==1 && (mode>=2 || (control.z!=0 && control.z!=4)))color=atlas.Sample(linear_clamp,uv);
  else if(control.y==3){
    // A fragment exactly on a texel boundary can interpolate a few ULPs below it.
    // Resolve ties toward the positive texel before the hardware nearest lookup.
-   uint w,h;
-   atlas.GetDimensions(w,h);
-   float2 size=float2(w,h);
    float2 texel=floor((frac(uv)+2.3841858e-7)*size);
    color=atlas.SampleLevel(point_wrap,(texel+0.5)/size,0);
  }
- else if(control.y==2)color=atlas.Sample(anisotropic_wrap,uv);
+ else
+#endif
+#if !defined(DNC_PATH) || DNC_PATH == 3
+ if(control.y==2)color=atlas.Sample(anisotropic_wrap,uv);
  else if(control.y>=64){
-   uint w,h;
-   atlas.GetDimensions(w,h);
-   float2 p=uv*float2(w,h);
+   float2 p=uv*size;
    float2 dx=ddx(p),dy=ddy(p);
    float lod=0.5*log2(max(1e-12,max(dot(dx,dx),dot(dy,dy))));
    float bits=float(control.y-64);
@@ -192,18 +270,27 @@ float4 sample_atlas(float2 uv,float4 bounds,uint mode) {
      if(mip>=2)color=lerp(color,atlas.SampleLevel(point_wrap,uv,lo+1),frac(max(level,0.0)));
    }
  }
- else {
-   uint w,h;
-   atlas.GetDimensions(w,h);
-   float2 size=float2(w,h),eps=0.25/size;
+#ifndef DNC_PATH
+ else
+#endif
+#endif
+#if !defined(DNC_PATH) || DNC_PATH != 3
+ {
+   float2 eps=0.25*inv_size;
    // Check the whole UV rectangle: a scrolling span must wrap even near its first tile.
    bool tile=all(bounds.zw>bounds.xy)&&all(bounds.zw-bounds.xy<=1.0001)
           &&all(bounds.xy>=-0.0001)&&all(bounds.zw<=1.0001)
           &&all(uv>=bounds.xy-eps)&&all(uv<=bounds.zw+eps);
    float2 mid=(bounds.xy+bounds.zw)*0.5;
    float2 lo=min(mid,bounds.xy+0.5/size),hi=max(mid,bounds.zw-0.5/size);
+#if !defined(DNC_PATH) || DNC_PATH == 2
    if(control.y==6)color=bicubic(uv,size,tile,lo,hi,mode);
-   else {
+#ifndef DNC_PATH
+   else
+#endif
+#endif
+#if !defined(DNC_PATH) || DNC_PATH == 1
+   {
      if(control.y==1){tile=true;lo=0.5/size;hi=1-lo;uv=clamp(uv,lo,hi);}
      if(control.y==5){
        float2 p=uv*size;
@@ -216,19 +303,22 @@ float4 sample_atlas(float2 uv,float4 bounds,uint mode) {
      }
      color=filtered(tile?clamp(uv,lo,hi):uv,size,mode<2 && (control.z==0 || control.z==4),tile,lo,hi);
    }
+#endif
  }
+#endif
  return color;
 }
 bool passes_alpha(float alpha) {
- uint op=control.w>>1;
- if(op==0 || op==8)return true;
+ // Compare in place. Shifting a masked field emits SM5 UBFE on FXC.
+ uint op=control.w&30;
+ if(op==0 || op==16)return true;
  float a=round(saturate(alpha)*255), ref=round(options.z*255);
- if(op==2)return a<ref;
- if(op==3)return a==ref;
- if(op==4)return a<=ref;
- if(op==5)return a>ref;
- if(op==6)return a!=ref;
- if(op==7)return a>=ref;
+ if(op==4)return a<ref;
+ if(op==6)return a==ref;
+ if(op==8)return a<=ref;
+ if(op==10)return a>ref;
+ if(op==12)return a!=ref;
+ if(op==14)return a>=ref;
  return false;
 }
 float3 linear_light(float3 c){
@@ -279,7 +369,7 @@ float3 balance(float3 c){
 float4 finish_draw(float4 result,float2 position){
  float gain=abs(hdr_balance.x);
  if(gain>1.0){
-   float3 eff=hdr_balance.x<0?result.rgb*saturate(result.a):result.rgb;
+   float3 eff=hdr_balance.x<0 && (control.w&128)==0?result.rgb*saturate(result.a):result.rgb;
    float peak=max(eff.r,max(eff.g,eff.b));
    float core=smoothstep(0.35,0.90,peak);
    result.rgb*=lerp(1.0,gain,core);
@@ -304,15 +394,23 @@ float4 ps_main(Vertex v):SV_Target{
  else {
  if(control.z==4)texel.rgb=1.0-texel.rgb;
  if(control.z==2)result.a=1;
- if(control.z==1)texel.rgb=texel.a>0?texel.rgb/texel.a:0;
+ if((control.w&128)!=0)texel.rgb*=result.a;
+ else if(control.z==1)texel.rgb=texel.a>0?texel.rgb/texel.a:0;
  result*=texel;
  }
  }
+ if((control.w&32)!=0 && hdr_balance.w<=0 && result.a<=0 && passes_alpha(0))discard;
  if(options.w>0 && (control.z!=1 || result.a>0))result.rgb=lerp(result.rgb,fog_color.rgb,fog_amount(v.fog));
- if((control.w&1)!=0)result.rgb*=result.a;
+ if((control.w&129)==1)result.rgb*=result.a;
  if(!passes_alpha(result.a))discard;
  result=finish_draw(result,v.position.xy);
- if(hdr_balance.z>0)result.rgb=encode_light(linear_light(result.rgb)*hdr_balance.y,(uint)hdr_balance.z);
+ if(hdr_balance.z>0){
+   // UI encoding is nonlinear. Apply coverage after encoding for SRC_ALPHA draws.
+   bool weighted=(control.w&129)==128;
+   float3 rgb=weighted && result.a>0?result.rgb/result.a:result.rgb;
+   result.rgb=encode_light(linear_light(rgb)*hdr_balance.y,(uint)hdr_balance.z);
+   if(weighted)result.rgb*=result.a;
+ }
  return result;
 }
 

@@ -302,7 +302,8 @@ auto binary(ID3DBlob* blob) -> D3D12_SHADER_BYTECODE {
   return {ID3D10Blob_GetBufferPointer(blob), ID3D10Blob_GetBufferSize(blob)};
 }
 
-constexpr auto blend_state(blend_mode mode, blend_profile profile = {}) -> D3D12_RENDER_TARGET_BLEND_DESC {
+constexpr auto blend_state(blend_mode mode, blend_profile profile = {}, bool fused = false)
+  -> D3D12_RENDER_TARGET_BLEND_DESC {
   constexpr auto factors = std::to_array<D3D12_BLEND>({
     D3D12_BLEND_ZERO,
     D3D12_BLEND_ONE,
@@ -317,7 +318,8 @@ constexpr auto blend_state(blend_mode mode, blend_profile profile = {}) -> D3D12
   constexpr auto operations = std::to_array<D3D12_BLEND_OP>({
     D3D12_BLEND_OP_ADD, D3D12_BLEND_OP_SUBTRACT, D3D12_BLEND_OP_REV_SUBTRACT, D3D12_BLEND_OP_MIN, D3D12_BLEND_OP_MAX
   });
-  auto const     spec       = blend_spec(mode, profile);
+  auto           spec{blend_spec(mode, profile)};
+  if (fused) spec.color_src = blend_factor::one;
   return {
     mode != blend_mode::opaque,
     false,
@@ -604,6 +606,7 @@ struct D3d12Backend::Impl {
       for (auto blend: {blend_mode::subtract_rgb, blend_mode::source_minus_dest})
         for (auto kind: {stream_kind::sprites, stream_kind::triangles}) {
           auto key = PipelineKey{kind, blend}.for_target(target_fmt);
+          key.path = sampling::solid_or_point_linear;
           if (!prepare(key)) return false;
         }
     }
@@ -616,7 +619,7 @@ struct D3d12Backend::Impl {
   }
 
   auto pipeline() -> bool {
-    if (!check(builtin::bytecode().status) || !make_root(root)) return false;
+    if (!check(builtin::optimized().status) || !make_root(root)) return false;
     return !prewarm_enabled || prewarm_pipelines(pixel_format::rgba8_unorm);
   }
 
@@ -659,9 +662,11 @@ struct D3d12Backend::Impl {
       D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_COMPARISON_FUNC_ALWAYS
     };
     constexpr auto                     off           = blend_state(blend_mode::opaque);
-    auto const&                        code          = builtin::bytecode();
+    auto const&                        code          = builtin::optimized();
     auto const                         vertex_shader = code.vertices[static_cast<unsigned>(key.kind)];
-    auto const pixel_shader = key.skin ? code.skin : key.kind == stream_kind::present ? code.present : code.pixel;
+    auto const pixel_shader                          = key.skin ? code.skin
+                                                     : key.kind == stream_kind::present ? code.present
+                                                                                        : code.select(std::to_underlying(key.path));
     D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{
       .pRootSignature = effect ? effect->root.get() : root.get(),
       .VS             = {vertex_shader.data(), vertex_shader.size()},
@@ -705,7 +710,7 @@ struct D3d12Backend::Impl {
     if (key.primitive == topology::points) desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT;
     if (key.kind == stream_kind::mesh) desc.InputLayout = {mesh.data(), 3};
     if (key.kind == stream_kind::present) desc.InputLayout = {};
-    desc.BlendState.RenderTarget[0] = blend_state(key.blend, key.profile);
+    desc.BlendState.RenderTarget[0] = blend_state(key.blend, key.profile, key.fused);
     desc.SampleDesc.Count = key.samples;
     if (key.wireframe) desc.RasterizerState.FillMode = D3D12_FILL_MODE_WIREFRAME;
     desc.RasterizerState.DepthClipEnable   = key.depth_clip();
@@ -1041,13 +1046,10 @@ struct D3d12Backend::Impl {
     cursor.topology = next;
   }
 
-  auto bind(
-    Cursor&              cursor,
-    PipelineKey          key,
-    TextureHandle        texture,
-    Constants const&     values,
-    ShaderBinding const& binding = {}
-  ) -> void {
+  auto
+  bind(Cursor& cursor, PipelineKey key, TextureHandle texture, Constants& values, ShaderBinding const& binding = {})
+    -> void {
+    bind_atlas(values, key, sampled_texture(binding, texture, 0), surfaces);
     auto&      slot       = graphics.current();
     auto*      list       = slot.commands.get();
     auto*      effect     = binding.shader.generation ? &effects[binding.shader.index] : nullptr;
@@ -1299,7 +1301,7 @@ struct D3d12Backend::Impl {
       values.control     = {
         draw.glyph ? 2u : static_cast<unsigned>(draw.texture.generation != 0),
         static_cast<unsigned>(draw.sampler),
-        texture_alpha(draw.blend, draw.profile),
+        texture_alpha(draw.blend, draw.profile, draw.scope),
         draw.blend == blend_mode::premultiplied_alpha ? 1u : 0u
       };
       if (draw.projected && draw.fog.enabled) {
@@ -1488,6 +1490,7 @@ auto D3d12Backend::create_textures(std::span<TextureUpload const> uploads) -> re
     auto const levels = desc.generate_mipmaps ? std::bit_width(std::ranges::max(width, height)) : 1u;
     auto       handle = d.allocate(width, height, native, false, levels);
     if (!handle) return std::unexpected(handle.error());
+    d.surfaces[handle->index].format = format;
     handles.push_back(*handle);
     auto const resource = ID3D12Resource_GetDesc(d.surfaces[handle->index].resource.get());
     ID3D12Device_GetCopyableFootprints(

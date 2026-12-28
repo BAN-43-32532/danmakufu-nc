@@ -491,7 +491,8 @@ auto recycle(auto& item) -> void {
   return (value + alignment - 1) & ~(alignment - 1);
 }
 
-constexpr auto blend_state(blend_mode mode, blend_profile profile) -> VkPipelineColorBlendAttachmentState {
+constexpr auto blend_state(blend_mode mode, blend_profile profile, bool fused = false)
+  -> VkPipelineColorBlendAttachmentState {
   constexpr auto factors = std::to_array<VkBlendFactor>({
     VK_BLEND_FACTOR_ZERO,
     VK_BLEND_FACTOR_ONE,
@@ -503,7 +504,8 @@ constexpr auto blend_state(blend_mode mode, blend_profile profile) -> VkPipeline
     VK_BLEND_FACTOR_DST_ALPHA,
     VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA
   });
-  auto const     b       = blend_spec(mode, profile);
+  auto           b{blend_spec(mode, profile)};
+  if (fused) b.color_src = blend_factor::one;
   return {
     mode != blend_mode::opaque,
     factors[static_cast<unsigned>(b.color_src)],
@@ -532,7 +534,7 @@ struct VulkanBackend::Impl: Device {
   Frame*                                                 current{};
   VkCommandBuffer                                        cmd{};
   std::array<VkSampler, 6>                               samplers{};
-  std::array<Stage, 7>                                   builtin_stages{};
+  std::array<Stage, 7 + builtin::Bytecode::path_count>   builtin_stages{};
   SDL_Window* target_window{};
   hdr_mode                                               requested_hdr{};
   bool                                                   prewarm_enabled{true};
@@ -989,13 +991,15 @@ struct VulkanBackend::Impl: Device {
   }
 
   [[nodiscard]] auto builtins() -> bool {
-    auto const& code = builtin::bytecode();
+    auto const& code = builtin::optimized();
     if (code.status < 0) return false;
     auto stage = [&](unsigned i, std::span<std::byte const> bytes) {
       return make_stage(builtin_stages[i], bytes, shader::detail::translate_builtin);
     };
     for (unsigned i = 0; i < code.vertices.size(); ++i)
       if (!stage(i, code.vertices[i])) return false;
+    for (unsigned i{}; i < code.specialized.size(); ++i)
+      if (!stage(7 + i, code.select(i + 1))) return false;
     return stage(4, code.pixel) && stage(5, code.skin) && stage(6, code.present);
   }
 
@@ -1194,7 +1198,7 @@ struct VulkanBackend::Impl: Device {
     depth.depthWriteEnable = k.write;
     depth.depthCompareOp   = k.test ? VK_COMPARE_OP_LESS_OR_EQUAL : VK_COMPARE_OP_ALWAYS;
     auto blend = info<VkPipelineColorBlendStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO);
-    auto attachment       = blend_state(k.blend, k.profile);
+    auto attachment       = blend_state(k.blend, k.profile, k.fused);
     blend.attachmentCount = 1;
     blend.pAttachments    = &attachment;
     static constexpr auto dynamic_states = std::to_array<VkDynamicState>({VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR});
@@ -1253,6 +1257,7 @@ struct VulkanBackend::Impl: Device {
       for (auto blend: {blend_mode::subtract_rgb, blend_mode::source_minus_dest})
         for (auto kind: {stream_kind::sprites, stream_kind::triangles}) {
           auto key        = PipelineKey{kind, blend}.for_target(target_fmt);
+          key.path        = sampling::solid_or_point_linear;
           preparing_depth = true;
           if (!prepare(key)) return false;
           preparing_depth = false;
@@ -1283,7 +1288,11 @@ struct VulkanBackend::Impl: Device {
     Key const state{key, preparing_depth};
     if (auto it = cache.find(state); it != cache.end()) return it->second;
     auto const* vs = &builtin_stages[static_cast<unsigned>(key.kind)];
-    auto const* ps = &builtin_stages[key.skin ? 5 : key.kind == stream_kind::present ? 6 : 4];
+    auto const* ps = &builtin_stages
+                       [key.skin                           ? 5
+                        : key.kind == stream_kind::present ? 6
+                        : key.path == sampling::generic    ? 4
+                                                           : 6 + std::to_underlying(key.path)];
     if (effect) {
       auto const& pair = effect->stages[key.technique][key.pass];
       if (pair.vertex.handle) vs = &pair.vertex;
@@ -1371,8 +1380,8 @@ struct VulkanBackend::Impl: Device {
     cmd_bind_vertex_buffers(cmd, 0, 1, &current->stream.handle, &offset);
   }
 
-  auto bind(PipelineKey key, TextureHandle texture, Constants const& values, ShaderBinding const& binding = {})
-    -> void {
+  auto bind(PipelineKey key, TextureHandle texture, Constants& values, ShaderBinding const& binding = {}) -> void {
+    bind_atlas(values, key, sampled_texture(binding, texture, 0), surfaces);
     bool const first_in_cmd = !current->used;
     key.technique           = binding.technique;
     key.pass                = binding.pass;
@@ -1626,7 +1635,7 @@ struct VulkanBackend::Impl: Device {
       values.control     = {
         draw.glyph ? 2u : static_cast<unsigned>(draw.texture.generation != 0),
         static_cast<unsigned>(draw.sampler),
-        texture_alpha(draw.blend, draw.profile),
+        texture_alpha(draw.blend, draw.profile, draw.scope),
         draw.blend == blend_mode::premultiplied_alpha ? 1u : 0u
       };
       if (draw.projected && draw.fog.enabled) {
@@ -1949,6 +1958,7 @@ auto VulkanBackend::create_texture(
                                                         : rgba;
   auto&      d    = *impl_;
   Surface    item;
+  item.format = format;
   item.width  = width;
   item.height = height;
   if (!d.upload_image(item, type, bytes, channels, desc.generate_mipmaps)) {

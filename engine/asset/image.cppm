@@ -14,8 +14,20 @@ struct ImageInfo {
 struct Image {
   std::uint32_t             width{}, height{};
   std::vector<std::uint8_t> rgba;
+
+  // Half-open nonzero coverage. Invalid after analysis means fully transparent.
+  struct Bounds {
+    std::uint32_t min_x{}, min_y{}, max_x{}, max_y{};
+    bool          valid{};
+    auto          operator==(Bounds const&) const -> bool = default;
+  };
+
+  Bounds opaque_bounds{};
+  bool   has_semi_alpha{}, opaque{}, analyzed{};
 };
 
+auto               analyze_alpha(Image& image) noexcept -> void;
+[[nodiscard]] auto premultiply_rgba(Image const& src) -> result<Image>;
 auto probe(std::span<std::byte const> bytes) -> result<ImageInfo>;
 auto decode(std::span<std::byte const> bytes) -> result<Image>;
 auto encode_bmp(Image const& image) -> result<std::vector<std::byte>>;

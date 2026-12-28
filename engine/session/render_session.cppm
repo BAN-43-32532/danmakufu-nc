@@ -30,6 +30,14 @@ using preload::GpuEffect;
 using preload::GpuImage;
 using BackendRequest = presentation::BackendRequest;
 
+// Catmull-Rom touches two texels on each side of the sample center.
+inline constexpr std::uint32_t trim_margin_texels{2};
+// Only amortize the extra clear and composite over large contiguous runs.
+inline constexpr std::size_t   accum_min_instances{24};
+
+[[nodiscard]] auto trim_quad(gfx::SpriteInstance& quad, GpuImage const& image) noexcept -> bool;
+[[nodiscard]] auto additive_run(gfx::Draw2d const& draw) noexcept -> bool;
+
 struct RenderHooks {
   std::optional<Callback<void(std::string const&)>>      failure{};
   std::optional<Callback<void(std::string const&, bool)>> message{};
@@ -90,6 +98,9 @@ struct RenderSession: engine::preload::Residency {
 
   gfx::pixel_format       canvas_format_{};
   gfx::RenderTargetHandle text_layer_{};
+  gfx::RenderTargetHandle         accumulation_{};
+  gfx::TextureHandle              accumulated_{};
+  auto                            accumulate(gfx::RenderFrame& batch) -> void;
   std::optional<gfx::PresentPass> last_present_;
   auto                            compose_text() -> void;
   std::vector<Snapshot> scratch_;
