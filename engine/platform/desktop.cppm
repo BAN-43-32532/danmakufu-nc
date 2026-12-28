@@ -29,6 +29,34 @@ auto                          install_font(std::span<std::byte> bytes) noexcept 
 inline constexpr int          bold            = 700;
 inline constexpr std::uint8_t default_charset = 1;
 
+// Match the LOGFONT fields used by Metrics. Paint and border changes reuse the same face.
+struct FontFaceLess {
+  [[nodiscard]] auto
+  operator()(engine::text::FontStyle const& left, engine::text::FontStyle const& right) const noexcept -> bool {
+    if (left.family != right.family) return left.family < right.family;
+    auto const attributes = [](engine::text::FontStyle const& f) {
+      return std::to_array<int>(
+        {f.height,
+         f.width,
+         f.escapement,
+         f.orientation,
+         f.weight,
+         f.italic,
+         f.underline,
+         f.strike,
+         f.charset,
+         f.output,
+         f.clip,
+         f.quality,
+         f.pitch}
+      );
+    };
+    return attributes(left) < attributes(right);
+  }
+};
+
+using FontFaceCache = std::map<engine::text::FontStyle, std::wstring, FontFaceLess>;
+
 auto resolve_font_face(engine::text::FontStyle const& font) -> std::wstring;
 
 using MeasureGlyph =

@@ -32,6 +32,7 @@ struct View {
   std::vector<Rect>                    number_rects{};
   Rect                                 game_mode_rect{}, auto_skip_rect{}, high_refresh_rect{}, logic_auto_rect{};
   Rect                                 skip_key_rect{};
+  Rect                                 socd_last_input_rect{};
   Rect                                 subpixel_rect{}, separate_text_rect{};
   Rect                                 mute_rect{};
   Rect                                 auto_update_rect{}, disable_ime_rect{}, pause_on_blur_rect{}, check_update_rect{}, update_status_rect{}, cancel_cache_rect{};

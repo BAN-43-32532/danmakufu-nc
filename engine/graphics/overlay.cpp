@@ -60,6 +60,7 @@ auto startup(log::FileLog& file, std::string_view version, Startup const& s, pre
         "ui_language",
         "auto_update",
         "skip_key",
+        "socd_last_input",
         "high_refresh",
         "logic_fps",
         "game_speed",

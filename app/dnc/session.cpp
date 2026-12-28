@@ -200,6 +200,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
       if (key == "audio-speed") key = "audio_speed";
       if (key == "separate-text") key = "separate_text";
       if (key == "skip-key") key = "skip_key";
+      if (key == "socd-last-input") key = "socd_last_input";
       if (key == "game-mode") key = "game_mode";
       if (key == "legacy-multiline-string-line-offset") key = "legacy_multiline_string_line_offset";
       if (key == "disable-ime") key = "disable_ime";
@@ -395,6 +396,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   app->sampling        = sampling;
   app->pause_on_blur   = engine::presentation::option_flag(options, "pause_on_blur", true);
   app->skip_key_enabled = engine::presentation::option_flag(options, "skip_key", true);
+  app->socd_last_input  = engine::presentation::option_flag(options, "socd_last_input", false);
   app->pulse           = pulse;
   app->warp            = warp;
   app->dump            = std::move(dump);

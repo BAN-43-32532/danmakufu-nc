@@ -89,6 +89,10 @@ export struct Application {
   rt::MeshCatalog                                                     meshes;
   rt::TextHost                                                        glyphs;
 
+  std::mutex                               font_gate;
+  engine::platform::desktop::FontFaceCache layout_faces;
+  auto                                     resolve_layout_font(engine::text::FontStyle& font) -> void;
+
   std::map<std::string, engine::platform::desktop::Font> fonts;
   std::unique_ptr<rt::SoundCatalog>     sounds;
   long                                  last_error{};
@@ -163,6 +167,8 @@ export struct Application {
 
   bool                                 sampling{};
   bool                                 pause_on_blur{true}, blur_paused{}, skip_key_enabled{true};
+  bool                                 socd_last_input{};
+  engine::input::SocdResolver          socd_resolver{};
   int                                  pulse{};
   std::int64_t                         last_sample{};
   std::string                          default_window_title;

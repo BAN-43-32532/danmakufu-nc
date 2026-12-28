@@ -53,6 +53,7 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens,
                       || token == "--get-game-mode"
                       || token == "--get-timing"
                       || token == "--get-skip-key"
+                      || token == "--get-socd-last-input"
                       || token == "--get-ime"
                       || token == "--get-ui-theme";
       return emit(line + "\n", bytes) ? 0 : 1;
@@ -66,6 +67,7 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens,
     if (token == "--get-game-mode") return print({"game_mode"});
     if (token == "--get-timing") return print({"high_refresh", "logic_fps", "game_speed", "audio_sample_rate", "audio_speed"});
     if (token == "--get-skip-key") return print({"skip_key"});
+    if (token == "--get-socd-last-input") return print({"socd_last_input"});
     if (token == "--get-ime") return print({"disable_ime"});
     if (token == "--get-mute") return print({"mute"});
     if (token == "--get-window-size") return print({"window_size"});
@@ -106,6 +108,7 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens,
     if (key == "audio-speed") key = "audio_speed";
     if (key == "separate-text") key = "separate_text";
     if (key == "skip-key") key = "skip_key";
+    if (key == "socd-last-input") key = "socd_last_input";
     if (key == "window-size") key = "window_size";
     if (key == "ui-theme") key = "ui_theme";
     if (key == "pause-on-blur") key = "pause_on_blur";

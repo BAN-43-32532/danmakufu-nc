@@ -22,9 +22,18 @@ void check(bool ok, std::source_location loc = std::source_location::current()) 
 void start(unsigned failure) {
   fault = failure;
   void* state{};
-  std::array<std::string_view, 10> args{
-    "session.exe", "--headless", "--frames", "4", "--pause-on-blur=1",
-    "--logic-fps=97", "--game-speed=125", "--audio-rate=96000", "--high-refresh=1", "--audio-speed=follow"
+  std::array<std::string_view, 11> args{
+    "session.exe",
+    "--headless",
+    "--frames",
+    "4",
+    "--pause-on-blur=1",
+    "--socd-last-input=1",
+    "--logic-fps=97",
+    "--game-speed=125",
+    "--audio-rate=96000",
+    "--high-refresh=1",
+    "--audio-speed=follow"
   };
   auto result = executor::init(&state, args);
   check(state && depth == (fault ? fault : static_cast<unsigned>(engine::session::Step::system)));
@@ -115,6 +124,29 @@ auto main(int argc, char** argv) -> int {
   {
     config::Configuration settings("");
     auto                  app = std::make_unique<Application>(core, settings);
+    text::LayoutOptions   spec{
+      .font = {.family = L"DNC Missing Family 8C", .height = 24, .charset = 1}
+    };
+    auto const first = app->layout("ABC", spec);
+    check(first.info.width > 0 && app->layout_faces.size() == 1);
+    auto& mapped = app->layout_faces.at(spec.font);
+    check(!mapped.empty() && mapped != spec.font.family);
+    spec.font.top    = 0;
+    auto const again = app->layout("ABC", spec);
+    check(again.info.width == first.info.width && app->layout_faces.size() == 1);
+    // A distinct cached value proves the hit bypasses the platform query.
+    mapped    = L"Courier New";
+    auto font = spec.font;
+    app->resolve_layout_font(font);
+    check(font.family == mapped);
+    for (int weight = 401; weight <= 465; ++weight) {
+      font        = spec.font;
+      font.weight = weight;
+      app->resolve_layout_font(font);
+      check(app->layout_faces.size() <= 64);
+    }
+    check(!app->layout_faces.contains(spec.font));
+
     app->graphics.interpolation_alpha = .25f;
     check(app->graphics.interpolation_active());
     app->graphics.present.high_refresh = false;

@@ -285,6 +285,7 @@ struct ConfigModel {
       graphics["audio_speed"] = "original";
       graphics["mute"]      = "0";
       graphics["game_mode"] = "auto";
+      graphics["socd_last_input"]   = "0";
       break;
     case ConfigTab::graphics:
       graphics["backend"]   = "auto";

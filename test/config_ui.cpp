@@ -27,6 +27,8 @@ void theme_options(std::string_view program) {
   using namespace engine;
   namespace fs = std::filesystem;
   check(config::defaults().at("ui_theme") == "auto");
+  check(presentation::is_flag("socd_last_input"));
+  check(presentation::default_options().at("socd_last_input") == "0");
   auto defaults = config::defaults();
   check(defaults.at("hdr_mode") == "off");
   for (auto key: {"hdr_black_nits", "hdr_peak_nits", "hdr_paper_white", "hdr_ui_nits"})
@@ -198,6 +200,16 @@ void theme_options(std::string_view program) {
   command("--skip_key=1", 0, "");
   command("--get-skip-key", 0, "skip_key=1\n");
   command("--skip-key=2", 2, "");
+  command("--get-socd-last-input", 0, "socd_last_input=0\n");
+  command("--socd-last-input=1", 0, "");
+  command("--get-socd-last-input", 0, "socd_last_input=1\n");
+  command("--socd-last-input=0", 0, "");
+  command("--get-socd-last-input", 0, "socd_last_input=0\n");
+  command("--socd_last_input=1", 0, "");
+  command("--get-socd-last-input", 0, "socd_last_input=1\n");
+  command("--socd-last-input=2", 2, "");
+  command("--get-socd-last-input", 0, "socd_last_input=1\n");
+  command("--socd_last_input=0", 0, "");
   command(
     "--get-hdr",
     0,
@@ -465,9 +477,14 @@ void translations() {
         game_section,
         game_mode_label,
         skip_key,
+        socd_last_input,
         no_pad,
         gpu_label,
-        high_refresh, logic_fps, game_speed, sample_rate, audio_speed,
+        high_refresh,
+        logic_fps,
+        game_speed,
+        sample_rate,
+        audio_speed,
         subpixel,
         separate_text,
         fxaa,
@@ -626,6 +643,9 @@ auto main(int argc, char** argv) -> int {
             else gui::EndFrame();
           }
           if (tab == ConfigTab::device) {
+            auto const& socd = view.socd_last_input_rect;
+            check(socd.min_x > 0 && socd.min_x < socd.max_x && socd.max_x <= static_cast<float>(w));
+            check(socd.min_y > 0 && socd.min_y < socd.max_y && socd.max_y < view.footer_layout.controls[0].min_y);
             auto const& box = view.game_mode_rect;
             check(box.min_x > 0 && box.min_x < box.max_x && box.max_x <= float(w));
             check(box.min_y > 0 && box.min_y < box.max_y && box.max_y < view.footer_layout.controls[0].min_y);
@@ -726,7 +746,15 @@ auto main(int argc, char** argv) -> int {
     check(view.draft.graphics.at("high_refresh") == "0");
     toggle(view.logic_auto_rect);
     check(view.draft.graphics.at("logic_fps") == "60");
+    check(view.draft.graphics.at("socd_last_input") == "0");
+    toggle(view.socd_last_input_rect);
+    check(view.draft.graphics.at("socd_last_input") == "1");
+    toggle(view.socd_last_input_rect);
+    check(view.draft.graphics.at("socd_last_input") == "0");
+    toggle(view.socd_last_input_rect);
+    check(view.draft.graphics.at("socd_last_input") == "1");
     view.draft.reset_tab(ConfigTab::device);
+    check(view.draft.graphics.at("socd_last_input") == "0");
     check(!view.draft.fps_type && view.draft.graphics.at("high_refresh") == "1"
           && view.draft.graphics.at("logic_fps") == "auto" && view.draft.graphics.at("audio_speed") == "original");
     toggle(view.mute_rect);

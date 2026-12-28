@@ -377,6 +377,7 @@ auto Application::finish() -> void {
       break;
     case Step::text:
       glyphs.clear();
+      layout_faces.clear();
       fonts.clear();
       break;
     case Step::meshes: break;

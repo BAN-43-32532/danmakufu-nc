@@ -17,6 +17,8 @@ import dnc.engine.asset.unicode;
 import dnc.engine.session.render_session;
 import dnc.engine.platform;
 import dnc.engine.platform.process;
+import dnc.engine.platform.desktop;
+import dnc.engine.platform.input_map;
 
 namespace {
 // Reference rules for the original frame and playback contracts.
@@ -35,6 +37,55 @@ auto check(bool condition, std::source_location where = std::source_location::cu
   if (condition) return;
   std::print(stderr, "platform check failed at {}:{:d}\n", where.file_name(), where.line());
   std::exit(1);
+}
+
+auto socd() -> void {
+  using Directions = engine::input::SocdResolver::Directions;
+  engine::input::SocdResolver resolver;
+  for (auto const raw: {
+         Directions{1, 1, 1, 1},
+         Directions{3, 3, 3, 3},
+         Directions{2, 3, 3, 2},
+         Directions{0, 2, 2, 0}
+  })
+    check(resolver.step(false, raw) == raw);
+
+  // Left then right. Releasing the winner immediately pushes left again.
+  check(resolver.step(true, {1, 0}) == Directions{1, 0});
+  check(resolver.step(true, {3, 1}) == Directions{2, 1});
+  check(resolver.step(true, {3, 3}) == Directions{0, 3});
+  check(resolver.step(true, {3, 2}) == Directions{1, 2});
+  check(resolver.step(true, {3, 0}) == Directions{3, 0});
+  check(resolver.step(true, {2, 0}) == Directions{2, 0});
+
+  // Right then left, with independent priority changes on the vertical axis.
+  check(resolver.step(true, {0, 1, 1, 0}) == Directions{0, 1, 1, 0});
+  check(resolver.step(true, {1, 3, 3, 0}) == Directions{1, 2, 3, 0});
+  check(resolver.step(true, {3, 3, 3, 1}) == Directions{3, 0, 2, 1});
+  check(resolver.step(true, {2, 3, 3, 3}) == Directions{2, 1, 0, 3});
+  check(resolver.step(true, {0, 3, 3, 2}) == Directions{0, 3, 1, 2});
+  check(resolver.step(true, {0, 2, 2, 0}) == Directions{0, 2, 2, 0});
+
+  check(resolver.step(true, {1, 1, 1, 1}) == Directions{});
+  check(resolver.step(true, {3, 3, 3, 3}) == Directions{});
+  check(resolver.step(true, {2, 3, 3, 2}) == Directions{0, 1, 1, 0});
+  check(resolver.step(true, {1, 3, 3, 1}) == Directions{1, 2, 2, 1});
+  resolver.reset();
+  check(resolver.step(true, {3, 3, 3, 3}) == Directions{});
+  check(resolver.step(true, {3, 2, 2, 3}) == Directions{1, 0, 0, 1});
+  resolver.reset();
+  check(resolver.step(true, {}) == Directions{});
+}
+
+auto font_resolution() -> void {
+  for (auto const* family: {L"Segoe UI", L"DNC Missing Family 8C"}) {
+    engine::text::FontStyle font{.family = family, .height = 24, .charset = desktop::default_charset};
+    auto const              mapped = desktop::resolve_font_face(font);
+    check(!mapped.empty());
+    for (int i{}; i < 32; ++i) check(desktop::resolve_font_face(font) == mapped);
+    font.top = 0;
+    check(desktop::resolve_font_face(font) == mapped);
+  }
 }
 
 auto configuration() -> void {
@@ -767,6 +818,8 @@ auto main(int argc, char** argv) -> int {
       }
     }
   }
+  socd();
+  font_resolution();
   configuration();
   timing();
   input();

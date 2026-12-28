@@ -81,18 +81,27 @@ try {
             ((Get-Content "$bmi/$module.key" -Raw).Trim() -eq $key)
     }
     # The WinLibs standard library exposes std::meta only with compiler reflection.
-    # Analyze reflection-only leaf modules with the production GCC and its real
+    # Analyze reflection units with the production GCC and its real
     # imports. Keep analyzer output isolated from Ninja's BMI and object files.
     $gccChecked = @{}
     $modules = @{}
+    $importsByFile = @{}
+    $gccRoots = @{}
     foreach ($file in $filesWithModules) {
         $text = Get-Content -LiteralPath $file.FullName -Raw
         $isModule = $text -match '(?m)^export module ([\w.]+);'
         $module = if ($isModule) { $Matches[1] } else { $null }
+        # Implementation units implicitly import their own primary interface.
+        $importsByFile[$file.FullName] = @(
+            foreach ($match in [regex]::Matches($text, '(?m)^(?:(?:export )?import|module) ([\w.]+);')) {
+                $match.Groups[1].Value
+            }
+        )
         if ($text -notmatch '\bstd::meta::' -and $text -notmatch '\bcollect_prefixed_bindings\b|\bcollect_enum_constants\b') {
             if ($isModule) { $modules.Add($module, $file) }
             continue
         }
+        if ($module) { $gccRoots[$module] = @($module) }
         $label = if ($module) { $module } else { [IO.Path]::GetRelativePath($root, $file.FullName) }
         $rel = [IO.Path]::GetRelativePath($root, $file.FullName)
         $mapFile = "$root/build/CMakeFiles/dnc_engine.dir/$rel.obj.modmap"
@@ -131,6 +140,40 @@ try {
         $fingerprint | Set-Content $stamp
         $gccChecked[$file.FullName] = $true
     }
+    # Propagate all reflection roots through interface imports to a fixed point.
+    # Private imports of an implementation do not affect the primary interface.
+    $gccTransitive = @{}
+    function Get-ReflectionRoots([IO.FileInfo]$unit) {
+        foreach ($dependency in $importsByFile[$unit.FullName]) {
+            if ($gccRoots.ContainsKey($dependency)) { $gccRoots[$dependency] }
+            elseif ($gccTransitive.ContainsKey($dependency)) { $gccTransitive[$dependency] }
+        }
+    }
+    do {
+        $changed = $false
+        foreach ($name in $modules.Keys) {
+            $roots = @(Get-ReflectionRoots $modules[$name] | Sort-Object -Unique)
+            if ($roots.Count -gt $gccTransitive[$name].Count) {
+                $gccTransitive[$name] = $roots
+                $changed = $true
+            }
+        }
+    } while ($changed)
+    $skipClang = $gccChecked.Clone()
+    foreach ($name in ($gccTransitive.Keys | Sort-Object)) {
+        $skipClang[$modules[$name].FullName] = $true
+        $modules.Remove($name)
+        Write-Host "Skip Clang BMI/tidy $name (GCC build covers std::meta dependencies: $($gccTransitive[$name] -join ', '))"
+    }
+    foreach ($file in $files) {
+        if ($skipClang.ContainsKey($file.FullName)) { continue }
+        $roots = @(Get-ReflectionRoots $file | Sort-Object -Unique)
+        if (!$roots.Count) { continue }
+        $skipClang[$file.FullName] = $true
+        $rel = [IO.Path]::GetRelativePath($root, $file.FullName)
+        Write-Host "Skip clang-tidy $rel (GCC build covers std::meta dependencies: $($roots -join ', '))"
+    }
+
     # A fresh worktree has no previous hashes. Include committed branch
     # changes as well as staged, unstaged and new sources.
     $ranges = @{}
@@ -159,16 +202,14 @@ try {
         # reflection units above use the production compiler's own BMIs.
         $needed = @{}
         function Add-Imports([IO.FileInfo]$unit) {
-            $names = Select-String -LiteralPath $unit.FullName -Pattern '^(?:export )?(?:import|module) ([\w.]+);'
-            foreach ($match in $names) {
-                $name = $match.Matches[0].Groups[1].Value
+            foreach ($name in $importsByFile[$unit.FullName]) {
                 if (!$modules.ContainsKey($name) -or $needed.ContainsKey($name)) { continue }
                 $needed[$name] = $modules[$name]
                 Add-Imports $modules[$name]
             }
         }
         foreach ($file in $files) {
-            if (!$gccChecked.ContainsKey($file.FullName)) { Add-Imports $file }
+            if (!$skipClang.ContainsKey($file.FullName)) { Add-Imports $file }
         }
         $modules = $needed
     }
@@ -186,9 +227,9 @@ try {
         $before = $modules.Count
         foreach ($name in @($modules.Keys)) {
             $file = $modules[$name]
-            $imports = Select-String -LiteralPath $file.FullName -Pattern '^(?:export )?import ([\w.]+);'
-            if ($imports | Where-Object { $modules.ContainsKey($_.Matches[0].Groups[1].Value) }) { continue }
-            $deps=($imports|ForEach-Object { $ready[$_.Matches[0].Groups[1].Value] }) -join ','
+            $imports = $importsByFile[$file.FullName]
+            if ($imports | Where-Object { $modules.ContainsKey($_) }) { continue }
+            $deps = ($imports | ForEach-Object { $ready[$_] }) -join ','
             if (!(Test-Pcm $name (Get-Key "$config $headers $deps $($hash[$file.FullName])"))) {
                 Write-Host "Precompile $name"
                 $isa = @(switch -Wildcard ($name) {
@@ -211,8 +252,7 @@ try {
 
     $passed=@{}
     $files=@(foreach($file in $files) {
-        $deps=(Select-String -LiteralPath $file.FullName -Pattern '^(?:export )?(?:import|module) ([\w.]+);' |
-            ForEach-Object { $ready[$_.Matches[0].Groups[1].Value] }) -join ','
+        $deps = ($importsByFile[$file.FullName] | ForEach-Object { $ready[$_] }) -join ','
         $id=$file.FullName
         $passed[$id]=Get-Key "$config $headers $deps $($hash[$id])"
         if(!$ChangedOnly -or $previous[$id] -ne $passed[$id]) { $file }
@@ -231,7 +271,7 @@ try {
     $updateFlags = @(('-DDNC_ENGINE_VERSION="' + $version + '"'), ('-DDNC_UPDATE_PUBLIC_KEY="' + $key + '"'))
     $throttle = [Math]::Clamp([Environment]::ProcessorCount, 1, 6)
     Write-Host "clang-tidy parallelism=$throttle"
-    $failed = @($files | Where-Object { !$gccChecked.ContainsKey($_.FullName) } | ForEach-Object -Parallel {
+    $failed = @($files | Where-Object { !$skipClang.ContainsKey($_.FullName) } | ForEach-Object -Parallel {
         $ErrorActionPreference = 'Stop'
         $file = $_
         $winlibs = $using:winlibs

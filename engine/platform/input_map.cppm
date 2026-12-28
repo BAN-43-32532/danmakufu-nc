@@ -54,6 +54,64 @@ inline constexpr auto defaults = [] {
 }();
 inline constexpr int max_pads = 4;
 
+enum class AxisPriority : std::uint8_t { none, neg, pos };
+
+class SocdAxisResolver {
+  struct Buttons {
+    bool neg{}, pos{};
+  };
+
+  Buttons      physical_{}, output_{};
+  AxisPriority priority_{};
+
+  [[nodiscard]] static constexpr auto transition(bool previous, bool current) noexcept -> int {
+    return current ? (previous ? 3 : 1) : (previous ? 2 : 0);
+  }
+
+ public:
+  struct States {
+    int neg{}, pos{};
+  };
+
+  constexpr auto reset() noexcept -> void { *this = {}; }
+
+  [[nodiscard]] constexpr auto step(bool enabled, States raw) noexcept -> States {
+    auto const    down = [](int state) { return state == 1 || state == 3; };
+    Buttons const pressed{.neg = down(raw.neg), .pos = down(raw.pos)};
+    if (!pressed.neg || !pressed.pos || (!physical_.neg && !physical_.pos)) priority_ = AxisPriority::none;
+    else if (!physical_.neg) priority_ = AxisPriority::neg;
+    else if (!physical_.pos) priority_ = AxisPriority::pos;
+    physical_ = pressed;
+
+    auto active = pressed;
+    if (enabled && pressed.neg && pressed.pos) {
+      active.neg = priority_ == AxisPriority::neg;
+      active.pos = priority_ == AxisPriority::pos;
+    }
+    auto const previous = std::exchange(output_, active);
+    if (!enabled) return raw;
+    return {.neg = transition(previous.neg, active.neg), .pos = transition(previous.pos, active.pos)};
+  }
+};
+
+class SocdResolver {
+  SocdAxisResolver horizontal_, vertical_;
+
+ public:
+  using Directions = std::array<int, 4>;
+
+  constexpr auto reset() noexcept -> void {
+    horizontal_.reset();
+    vertical_.reset();
+  }
+
+  [[nodiscard]] constexpr auto step(bool enabled, Directions raw) noexcept -> Directions {
+    auto const x = horizontal_.step(enabled, {.neg = raw[0], .pos = raw[1]});
+    auto const y = vertical_.step(enabled, {.neg = raw[2], .pos = raw[3]});
+    return {x.neg, x.pos, y.neg, y.pos};
+  }
+};
+
 class KeyReplayManager {
   struct Event {
     int id{}, frame{}, state{};
