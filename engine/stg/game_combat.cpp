@@ -30,10 +30,10 @@ auto StgIntersectionObject::as_player_spell() noexcept -> StgPlayerSpellObject* 
   return kind_ == Kind::spell ? static_cast<StgPlayerSpellObject*>(this) : nullptr;
 }
 
-void StgIntersectionObject::dispatch_hit(
+auto StgIntersectionObject::dispatch_hit(
   std::shared_ptr<StgIntersectionTarget> const& own,
   std::shared_ptr<StgIntersectionTarget> const& other
-) {
+) -> void {
   switch (kind_) {
   case Kind::silent  : return;
   case Kind::observer: return static_cast<ContactObserver*>(this)->on_contact(own, other);
@@ -48,7 +48,8 @@ StgIntersectionManager::StgIntersectionManager(int width, int height):
   space_([&] {
     auto* graphics = &context();
     return collision::Extent{
-      double(width ? width : graphics->get_screen_width()), double(height ? height : graphics->get_screen_height())
+      static_cast<double>(width ? width : graphics->get_screen_width()),
+      static_cast<double>(height ? height : graphics->get_screen_height())
     };
   }(), context().client.dialect && context().client.dialect->semantics.typed_int64
           ? collision::Geometry::ph3sx_obb : collision::Geometry::classic_capsule) {}
@@ -76,14 +77,15 @@ auto segment(Target const& t) -> collision::Segment {
 }
 
 auto identity(Target const& t) -> std::uint64_t {
-  if (t->normal >= 0) return (std::uint64_t(t->generation.generation) << 32U) | unsigned(t->normal);
+  if (t->normal >= 0)
+    return (static_cast<std::uint64_t>(t->generation.generation) << 32U) | static_cast<unsigned>(t->normal);
   auto obj = t->get_object();
   if (auto* shell = obj ? obj->as_dx_object() : nullptr)
-    return (std::uint64_t(shell->trace_generation) << 32U) | unsigned(shell->get_object_id());
+    return (static_cast<std::uint64_t>(shell->trace_generation) << 32U) | static_cast<unsigned>(shell->get_object_id());
   return ~std::uint64_t{};
 }
 
-void deliver(Target const& target_a, Target const& target_b) {
+auto deliver(Target const& target_a, Target const& target_b) -> void {
   auto* tap = context().trace;
   auto  a = tap ? identity(target_a) : 0, b = tap ? identity(target_b) : 0;
   auto live = [](Target const& target) {
@@ -158,32 +160,32 @@ void deliver(Target const& target_a, Target const& target_b) {
 }
 }  // namespace
 
-void StgIntersectionManager::pin_live(Slot& entry) {
+auto StgIntersectionManager::pin_live(Slot& entry) -> void {
   auto object = entry.object.lock();
   if (auto* shell = object ? object->as_dx_object() : nullptr; shell && !shell->is_deleted())
     entry.retained = std::move(object);
 }
 
-void StgIntersectionManager::begin_objects() {
+auto StgIntersectionManager::begin_objects() -> void {
   phase_ = Phase::objects;
   for (auto& entry: std::span(slots_).first(used_)) pin_live(entry);
 }
 
-void StgIntersectionManager::end_objects() {
+auto StgIntersectionManager::end_objects() -> void {
   phase_ = Phase::after_objects;
   for (auto& entry: std::span(slots_).first(used_))
     if (entry.retained && !entry.retained->as_dx_object()->is_deleted()) entry.retained.reset();
 }
 
-bool StgIntersectionManager::retain_shot(StgStageScriptObjectManager& objects, unsigned id) {
+auto StgIntersectionManager::retain_shot(StgStageScriptObjectManager& objects, unsigned id) -> bool {
   if (phase_ != Phase::objects || world != &objects) return false;
   auto it = manual_shots_.find(key(id, objects.slot_ticket(id).generation));
   if (it == manual_shots_.end()) return false;
-  it->second = objects.hit_target(int(id), true);
+  it->second = objects.hit_target(static_cast<int>(id), true);
   return true;
 }
 
-void StgIntersectionManager::run_frame_step() {
+auto StgIntersectionManager::run_frame_step() -> void {
   // A script can register an absolute enemy circle, then close its boss
   // before collision work. The circle still consumes player shots this
   // frame. Detach the retired receiver, never resolve a recycled object ID.
@@ -208,11 +210,11 @@ void StgIntersectionManager::run_frame_step() {
     if (owner.kind == legacy_slot && slots_[owner.slot].relative != nullptr) return slots_[owner.slot].relative;
     auto& t = views_[side];
     if (t == nullptr) t = std::make_unique<StgIntersectionTarget_Circle>();
-    t->set_target_type(int(owner.target_type));
+    t->set_target_type(static_cast<int>(owner.target_type));
     t->obj_ = Weak{};
     if (owner.kind == legacy_slot) t->obj_ = slots_[owner.slot].object;
     t->world      = owner.kind == world_shot ? world : nullptr;
-    t->normal     = owner.kind == world_shot ? int(owner.id) : -1;
+    t->normal     = owner.kind == world_shot ? static_cast<int>(owner.id) : -1;
     t->generation = {owner.generation};
     if (t->world && !world->matches_generation(owner.id, t->generation)) {
       // Deliver through the ordinary contact path. Never construct a ShotView for a recycled row.
@@ -290,7 +292,7 @@ auto StgIntersectionManager::draw_visualization() -> void {
     context().draw({session::Primitive::lines, static_cast<int>(vertices.size() / 2), vertices.data(), {}, 0, false, false}, nullptr, {});
 }
 
-void StgIntersectionManager::add_target(Target const& target) {
+auto StgIntersectionManager::add_target(Target const& target) -> void {
   if (!target) return;
   auto     type  = target->get_target_type();
   unsigned flags = collision::enemy_to_player | collision::enemy_to_shot;
@@ -320,20 +322,20 @@ auto StgIntersectionManager::get_all_enemy_target_point() -> std::vector<engine:
   return &enabled_points;
 }
 
-void StgIntersectionManager::add_enemy_target_to_shot(collision::Circle c, Weak const& obj) {
+auto StgIntersectionManager::add_enemy_target_to_shot(collision::Circle c, Weak const& obj) -> void {
   add_target(c, obj, StgIntersectionTarget::TYPE_ENEMY, collision::enemy_to_shot);
 }
 
-void StgIntersectionManager::add_enemy_target_to_player(collision::Circle c, Weak const& obj) {
+auto StgIntersectionManager::add_enemy_target_to_player(collision::Circle c, Weak const& obj) -> void {
   add_target(c, obj, StgIntersectionTarget::TYPE_ENEMY, collision::enemy_to_player);
 }
 
-bool StgIntersectionManager::has_intersection(StgShapes const& a, StgShapes const& b) {
+auto StgIntersectionManager::has_intersection(StgShapes const& a, StgShapes const& b) -> bool {
   return engine::stg::IntersectionSpace::is_intersected(a, b, extended_combat() ? collision::Geometry::ph3sx_obb
                                                                  : collision::Geometry::classic_capsule);
 }
 
-void StgIntersectionObject::clear_intersection_relative_target() {
+auto StgIntersectionObject::clear_intersection_relative_target() -> void {
   auto* data = boxes_.find_state();
   if (!data) return;
   for (auto& target: data->targets) target->set_object({});
@@ -341,7 +343,8 @@ void StgIntersectionObject::clear_intersection_relative_target() {
   data->clear();
 }
 
-void StgIntersectionObject::add_intersection_relative_target(std::shared_ptr<StgIntersectionTarget> const& target) {
+auto StgIntersectionObject::add_intersection_relative_target(std::shared_ptr<StgIntersectionTarget> const& target)
+  -> void {
   if (!target) return;
   auto* data = &boxes_.require_state();
   data->targets.push_back(target);
@@ -380,22 +383,22 @@ auto translate_targets(StgHitboxes* data, double x, double y) -> void {
 }
 }  // namespace
 
-void StgIntersectionObject::update_intersection_relative_target(int pos_x, int pos_y, double) {
+auto StgIntersectionObject::update_intersection_relative_target(int pos_x, int pos_y, double) -> void {
   translate_targets(boxes_.find_state(), pos_x, pos_y);
 }
 
-void StgIntersectionObject::regist_intersection_relative_target(StgIntersectionManager* manager) {
+auto StgIntersectionObject::regist_intersection_relative_target(StgIntersectionManager* manager) -> void {
   if (auto* data = boxes_.find_state())
     for (auto& target: data->targets) manager->add_target(target);
 }
 
-int StgIntersectionObject::get_dx_script_object_id() {
+auto StgIntersectionObject::get_dx_script_object_id() -> int {
   if (auto* obj = as_dx_object()) return obj->get_object_id();
   if (auto* shot = as_shot_contact()) return shot->get_object_id();
   return DxScript::ID_INVALID;
 }
 
-std::shared_ptr<StgIntersectionObject> StgIntersectionTarget::get_object() {
+auto StgIntersectionTarget::get_object() -> std::shared_ptr<StgIntersectionObject> {
   if (!world) return obj_.lock();
   if (!world->matches_generation(normal, generation)) return {};
   return world->hit_target(normal, true);
@@ -408,22 +411,22 @@ StgEnemyManager::~StgEnemyManager() {
     if (obj != nullptr) obj->clear_enemy_object();
 }
 
-void StgEnemyManager::run_frame_step() {
+auto StgEnemyManager::run_frame_step() -> void {
   roster_.sweep([](auto& obj) { return obj->is_deleted(); }, [](auto& obj) { obj->clear_enemy_object(); });
 }
 
-void StgEnemyManager::regist_intersection_target() {
+auto StgEnemyManager::regist_intersection_target() -> void {
   roster_.each([](auto& obj) { return obj->is_deleted(); }, [](auto& obj) {
     obj->clear_intersected_id_list();
     obj->regist_intersection_target();
   });
 }
 
-bool StgEnemyManager::set_boss_scene_object(std::shared_ptr<StgEnemyBossSceneObject> obj) {
+auto StgEnemyManager::set_boss_scene_object(std::shared_ptr<StgEnemyBossSceneObject> obj) -> bool {
   return engine::stg::assign_boss(obj_boss_scene_, obj);
 }
 
-std::shared_ptr<StgEnemyBossSceneObject> StgEnemyManager::get_boss_scene_object() {
+auto StgEnemyManager::get_boss_scene_object() -> std::shared_ptr<StgEnemyBossSceneObject> {
   if (engine::stg::active_boss(obj_boss_scene_)) return obj_boss_scene_;
   return nullptr;
 }
@@ -444,7 +447,7 @@ StgEnemyObject::StgEnemyObject(StgStageController* stage_controller):
   set_render_priority(0.40);
 }
 
-void StgEnemyObject::simulate() {
+auto StgEnemyObject::simulate() -> void {
   clear_intersected();
   core_.begin_frame();
   stage_move();
@@ -463,24 +466,24 @@ void StgEnemyObject::simulate() {
   }
 }
 
-void StgEnemyObject::stage_move() {
+auto StgEnemyObject::stage_move() -> void {
   StgMoveObject::stage_move();
   set_x_value(pos_x_);
   set_y_value(pos_y_);
 }
 
-void StgEnemyObject::stage_add_relative_intersection() {
+auto StgEnemyObject::stage_add_relative_intersection() -> void {
   StgIntersectionManager* intersection_manager_ref = stage_controller_->get_intersection_manager();
   translate_targets(boxes_.find_state(), pos_x_, pos_y_);
   regist_intersection_relative_target(intersection_manager_ref);
 }
 
-void StgEnemyObject::activate_now() {}
+auto StgEnemyObject::activate_now() -> void {}
 
-void StgEnemyObject::handle_intersection(
+auto StgEnemyObject::handle_intersection(
   std::shared_ptr<StgIntersectionTarget> const&,
   std::shared_ptr<StgIntersectionTarget> const& other_target
-) {
+) -> void {
   double damage = 0;
   if (other_target->get_target_type() == StgIntersectionTarget::TYPE_PLAYER_SHOT) {
     auto* w  = other_target->world;
@@ -514,9 +517,9 @@ void StgEnemyObject::handle_intersection(
   } else core_.apply_hit(engine::stg::EnemyCore::Hit::other, 0);
 }
 
-void StgEnemyObject::regist_intersection_target() { stage_add_relative_intersection(); }
+auto StgEnemyObject::regist_intersection_target() -> void { stage_add_relative_intersection(); }
 
-std::shared_ptr<StgEnemyObject> StgEnemyObject::get_own_object() {
+auto StgEnemyObject::get_own_object() -> std::shared_ptr<StgEnemyObject> {
   return as_stg_shared<StgEnemyObject>(stage_controller_->get_main_render_object(id_object_));
 }
 
@@ -534,7 +537,7 @@ StgEnemyBossSceneObject::StgEnemyBossSceneObject(StgStageController* stage_contr
   b_visible_   = false;
 }
 
-bool StgEnemyBossSceneObject::stage_next_step() {
+auto StgEnemyBossSceneObject::stage_next_step() -> bool {
   auto* scripts = stage_controller_->get_script_manager_p();
   using Event   = engine::stg::BossEvent;
   return scene_.next([&](Event e) {
@@ -556,7 +559,7 @@ bool StgEnemyBossSceneObject::stage_next_step() {
   }, [&](auto id) { scripts->start_loaded_script(id); });
 }
 
-void StgEnemyBossSceneObject::simulate() {
+auto StgEnemyBossSceneObject::simulate() -> void {
   using Event  = engine::stg::BossEvent;
   auto enemies = [&]() -> auto& { return scene_.active->get_enemy_object_list(); };
   scene_.work(
@@ -588,7 +591,7 @@ void StgEnemyBossSceneObject::simulate() {
   );
 }
 
-void StgEnemyBossSceneObject::activate_now() {
+auto StgEnemyBossSceneObject::activate_now() -> void {
   if (!scene_.loaded) load_all_script_in_thread();
   StgStageScriptManager*                       script_manager = stage_controller_->get_script_manager_p();
   std::shared_ptr<StgStageScriptObjectManager> object_manager = stage_controller_->get_main_object_manager();
@@ -654,16 +657,16 @@ void StgEnemyBossSceneObject::activate_now() {
   stage_next_step();
 }
 
-void StgEnemyBossSceneObject::add_data(int step, std::shared_ptr<StgEnemyBossSceneData> data) {
+auto StgEnemyBossSceneObject::add_data(int step, std::shared_ptr<StgEnemyBossSceneData> data) -> void {
   scene_.add(step, std::move(data));
 }
 
-void StgEnemyBossSceneObject::load_all_script_in_thread() {
+auto StgEnemyBossSceneObject::load_all_script_in_thread() -> void {
   auto* scripts = stage_controller_->get_script_manager_p();
   scene_.load([&](auto const& path) { return scripts->load_script_in_thread(io::native_path(path), StgStageScript::TYPE_SYSTEM); });
 }
 
-int StgEnemyBossSceneData::get_enemy_boss_id_in_create() {
+auto StgEnemyBossSceneData::get_enemy_boss_id_in_create() -> int {
   if (count_create_ >= list_enemy_object_.size()) { return -1; }
   std::shared_ptr<StgEnemyBossObject> obj = list_enemy_object_[count_create_];
   count_create_++;
@@ -694,7 +697,7 @@ StgPlayerObject::StgPlayerObject(StgStageController* stage_controller):
   stage_initialize_rebirth();
 }
 
-void StgPlayerObject::stage_initialize_rebirth() {
+auto StgPlayerObject::stage_initialize_rebirth() -> void {
   RECT rc_stg_frame = stage_controller_->get_stage_information()->get_stg_frame_rect();
   int  stg_width    = rc_stg_frame.right - rc_stg_frame.left;
 
@@ -785,7 +788,7 @@ auto StgPlayerObject::simulate() -> void {
   if (!core_.extended) list_grazed_shot_.clear();
 }
 
-void StgPlayerObject::apply_movement() {
+auto StgPlayerObject::apply_movement() -> void {
   if (core_.movable() && process_movement) stage_move();
   else {
     set_speed_value(0.);
@@ -795,7 +798,7 @@ void StgPlayerObject::apply_movement() {
   }
 }
 
-void StgPlayerObject::stage_move() {
+auto StgPlayerObject::stage_move() -> void {
   auto* input = &context();
   auto  key   = [&](int id) {
     auto state = input->get_virtual_key_state(id);
@@ -819,17 +822,17 @@ void StgPlayerObject::stage_move() {
   }
 }
 
-void StgPlayerObject::stage_add_intersection() {
+auto StgPlayerObject::stage_add_intersection() -> void {
   StgIntersectionManager* intersection_manager_ref = stage_controller_->get_intersection_manager();
   translate_targets(boxes_.find_state(), pos_x_, pos_y_);
   regist_intersection_relative_target(intersection_manager_ref);
 }
 
-bool StgPlayerObject::stage_is_valid_spell() {
+auto StgPlayerObject::stage_is_valid_spell() -> bool {
   return core_.can_cast() && (obj_spell_ == nullptr || obj_spell_->is_deleted());
 }
 
-void StgPlayerObject::call_spell() {
+auto StgPlayerObject::call_spell() -> void {
   if (!stage_is_valid_spell()) return;
   if (!is_permit_spell()) return;
   std::shared_ptr<StgStageScriptObjectManager> object_manager = stage_controller_->get_main_object_manager();
@@ -840,8 +843,8 @@ void StgPlayerObject::call_spell() {
     return stage_controller_->get_system_information()->record_error(
       "@Event(EV_REQUEST_SPELL) must return a boolean value."
     );
-  bool b_use = v_use.as_boolean();
-  if (!b_use) {
+  bool in_use = v_use.as_boolean();
+  if (!in_use) {
     obj_spell_ = nullptr;
     object_manager->delete_object(id_spell);
     return;
@@ -892,17 +895,17 @@ auto StgPlayerObject::handle_intersection(
   if (view.form() == ShotView::Beam::normal && view.get_life() != engine::stg::spell_resist) view.delete_immediate();
 }
 
-std::shared_ptr<StgPlayerObject> StgPlayerObject::get_own_object() {
+auto StgPlayerObject::get_own_object() -> std::shared_ptr<StgPlayerObject> {
   return as_stg_shared<StgPlayerObject>(stage_controller_->get_main_render_object(id_object_));
 }
 
-bool StgPlayerObject::is_permit_shot() { return !core_.forbid_shot; }
+auto StgPlayerObject::is_permit_shot() -> bool { return !core_.forbid_shot; }
 
-bool StgPlayerObject::is_permit_spell() {
+auto StgPlayerObject::is_permit_spell() -> bool {
   return engine::stg::permit_spell(stage_controller_->get_enemy_manager()->get_boss_scene_object(), core_.forbid_spell);
 }
 
-bool StgPlayerObject::is_wait_last_spell() {
+auto StgPlayerObject::is_wait_last_spell() -> bool {
   bool res = is_permit_spell() && get_state() == STATE_HIT;
   return res;
 }
@@ -913,11 +916,11 @@ StgPlayerSpellObject::StgPlayerSpellObject(StgStageController* stage_controller)
   stage_controller_ = stage_controller;
   tick.emplace([this] { simulate(); });
   damage_       = 0;
-  b_erase_shot_ = true;
+  erase_shot_   = true;
   life_         = 256 * 256 * 256;
 }
 
-void StgPlayerSpellObject::simulate() {
+auto StgPlayerSpellObject::simulate() -> void {
   clear_intersected();
   if (is_deleted()) return;
   if (life_ <= 0) {
@@ -926,10 +929,10 @@ void StgPlayerSpellObject::simulate() {
   }
 }
 
-void StgPlayerSpellObject::handle_intersection(
+auto StgPlayerSpellObject::handle_intersection(
   std::shared_ptr<StgIntersectionTarget> const&,
   std::shared_ptr<StgIntersectionTarget> const& other_target
-) {
+) -> void {
   double damage     = 0;
   int    other_type = other_target->get_target_type();
   switch (other_type) {
@@ -938,6 +941,6 @@ void StgPlayerSpellObject::handle_intersection(
   default                                    : break;
   }
   life_ -= damage;
-  life_  = std::max(life_, 0.);
+  life_  = std::ranges::max(life_, 0.);
 }
 }  // namespace engine::stg::game

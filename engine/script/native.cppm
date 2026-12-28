@@ -205,16 +205,16 @@ class Native {
   std::shared_ptr<State> state_;
 
  public:
-  void               prepare(Program const&, Cache const&, Options const&);
+  auto               prepare(Program const&, Cache const&, Options const&) -> void;
   [[nodiscard]] auto stats() const noexcept -> Counters;
   [[nodiscard]] auto lookup(Site where, Program const* program = nullptr) -> Trace const*;
   [[nodiscard]] auto evaluate(unsigned pc, Batch& batch, void const* constants, Program const* program = nullptr)
     -> Output;
   [[nodiscard]] auto snapshot() const noexcept -> NativeView;
-  void               index(Program&) const;
+  auto               index(Program&) const -> void;
 
-  void mark(Program&) const noexcept;
-  void execute(Trace const& trace, std::span<double, Trace::registers> cells, unsigned trips) const noexcept;
+  auto mark(Program&) const noexcept -> void;
+  auto execute(Trace const& trace, std::span<double, Trace::registers> cells, unsigned trips) const noexcept -> void;
   [[nodiscard]] auto executable() const noexcept -> bool;
 };
 
@@ -233,14 +233,14 @@ class ReadAhead {
   auto take(Cache const&, Options const&, Program&, Native&, std::array<double, 16>*) -> bool;
 
   // Discard unpublished results. Workers only retain their private Item.
-  void invalidate() {
+  auto invalidate() -> void {
     std::lock_guard guard(mutex_);
     inflight_.clear();
     cursor_ = 0;
   }
 
-  void missed();
-  void prime(Cache const&, Options const&);
+  auto missed() -> void;
+  auto prime(Cache const&, Options const&) -> void;
 };
 
 struct RandomCounts {

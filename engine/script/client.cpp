@@ -5,17 +5,17 @@ import dnc.engine.script.vm;
 import dnc.engine.asset.unicode;
 
 namespace engine::script {
-bool Compilation::verify(SourceStamp const& saved, IncludeCallbacks callbacks, std::uint64_t hash) const {
+auto Compilation::verify(SourceStamp const& saved, IncludeCallbacks callbacks, std::uint64_t hash) const -> bool {
   return (hash ^ saved.root_size) == saved.root_digest
       && IncludeExpander::verify_expansion(callbacks, saved.seed, saved.dependencies, saved.root_lines);
 }
 
-bool Compilation::compile(
+auto Compilation::compile(
   SourceStamp&                  unit,
   std::uint64_t                 bindings,
   std::function_ref<bool(bool)> expand,
   std::function_ref<bool()>     build
-) {
+) -> bool {
   unit.root_digest = digest;
   unit.bindings    = bindings;
   hit = force_text = false;
@@ -30,7 +30,7 @@ bool Compilation::compile(
   return true;
 }
 
-bool Execution::attach(CompiledScript* code, void* context) {
+auto Execution::attach(CompiledScript* code, void* context) -> bool {
   reset();
   if (!code) return false;
   machine_       = std::make_unique<VirtualMachine>(code);
@@ -38,20 +38,20 @@ bool Execution::attach(CompiledScript* code, void* context) {
   return !machine_->get_error();
 }
 
-bool Execution::run(std::optional<std::string_view> event) {
+auto Execution::run(std::optional<std::string_view> event) -> bool {
   if (!machine_) return false;
   machine_->run();
   if (event && !machine_->get_error()) machine_->call(*event);
   return !machine_->get_error();
 }
 
-void Execution::pause(bool paused) {
+auto Execution::pause(bool paused) -> void {
   if (!machine_) return;
   if (paused) machine_->stop();
   else machine_->resume();
 }
 
-std::wstring error_source(std::span<char const> bytes, int line) {
+auto error_source(std::span<char const> bytes, int line) -> std::wstring {
   if (line <= 0 || bytes.size() < 2) return {};
   std::wstring text((bytes.size() - 2) / sizeof(wchar_t), L'\0');
   if (!text.empty()) std::memcpy(text.data(), bytes.data() + 2, text.size() * sizeof(wchar_t));

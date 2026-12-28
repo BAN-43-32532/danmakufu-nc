@@ -270,7 +270,7 @@ auto expressions(Program const& p) -> std::vector<Expression> {
         if (slot > static_cast<unsigned>(std::numeric_limits<std::int32_t>::max()) / 8 - 1) return false;
         if (!constant) {
           auto& count = captured ? x.extent : op.operand ? x.locals : x.globals;
-          count       = std::max(count, slot + 1);
+          count       = std::ranges::max(count, slot + 1);
         }
         x.steps.push_back({op.command, none, depth++, slot, !op.operand, captured});
         return true;
@@ -352,7 +352,7 @@ static_assert(max_arithmetic_args <= LeafMeta::argc_mask);
 
 // Only the typed dialects install the $ operators. Keep the portable IR and
 // its primitive ordinals unchanged, including when lowering a cached program.
-constexpr bool typed_arithmetic(std::string_view name) {
+constexpr auto typed_arithmetic(std::string_view name) -> bool {
   constexpr auto names = std::to_array<std::string_view>({
     "$add", "$subtract", "$multiply", "$divide", "$quotient", "$remainder", "$power", "$negative",
     "$left", "$right", "$and", "$or", "$xor", "$invert",
@@ -489,7 +489,7 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
           )
             break;
           auto& count = i.operand ? locals : globals;
-          count       = std::max(count, i.arg + 1);
+          count       = std::ranges::max(count, i.arg + 1);
           pc         += 8;
           complete    = true;
         } else if (op == pc_push_variable || op == pc_push_value || op == pc_assign) {
@@ -502,7 +502,7 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
             if (parent && capture && capture != i.operand) break;
             if (parent) capture = i.operand;
             auto& count = parent ? extent : i.operand ? locals : globals;
-            count       = std::max(count, i.arg + 1);
+            count       = std::ranges::max(count, i.arg + 1);
             if (op == pc_push_variable && (runtime.value_assign || runtime.generic_leaf || runtime.array_index))
               i.repr = raw64;
           }
@@ -614,11 +614,11 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
           } else stack.push_back(pos);
         } else break;
         if (stack.size() > max_depth) break;
-        high = std::max(high, static_cast<unsigned>(stack.size()));
+        high = std::ranges::max(high, static_cast<unsigned>(stack.size()));
       }
       if (!complete) {
         flush();
-        pc = std::max(pc, line.pc + 1);
+        pc = std::ranges::max(pc, line.pc + 1);
         continue;
       }
       if (block.flow.lines.empty()) {
@@ -631,7 +631,7 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
       block.globals    = globals;
       block.extent     = extent;
       block.capture    = capture;
-      block.flow.depth = std::max(block.flow.depth, high);
+      block.flow.depth = std::ranges::max(block.flow.depth, high);
       line.next        = pc;
       block.flow.lines.push_back(std::move(line));
     }
@@ -947,17 +947,17 @@ struct Image {
 
   auto pos() const noexcept -> unsigned { return static_cast<unsigned>(text.size()); }
 
-  void append(std::byte b) { text.push_back(b); }
+  auto append(std::byte b) -> void { text.push_back(b); }
 
-  void emit(std::initializer_list<unsigned> bytes) {
+  auto emit(std::initializer_list<unsigned> bytes) -> void {
     for (auto b: bytes) append(static_cast<std::byte>(b));
   }
 
-  void word(unsigned v) {
+  auto word(unsigned v) -> void {
     for (auto b: std::bit_cast<std::array<std::byte, sizeof(v)>>(v)) append(b);
   }
 
-  void constant(double v) {
+  auto constant(double v) -> void {
     auto const bits = std::bit_cast<std::uint64_t>(v);
     auto const slot = static_cast<unsigned>(std::ranges::find(pool, bits) - pool.begin());
     if (slot == pool.size()) pool.push_back(bits);
@@ -967,7 +967,7 @@ struct Image {
 
   // Win64 leaf ABI: RCX points at checked local doubles, EDX holds the
   // positive trip count. Never retain pointers to a moving VM stack.
-  void compile(Loop const& loop, bool optimize) {
+  auto compile(Loop const& loop, bool optimize) -> void {
     auto t = loop.trace;
     while (pos() % 16u) emit({0x90});
     t.offset = pos();
@@ -1038,9 +1038,9 @@ struct Image {
 
   std::vector<unsigned> offsets;
 
-  void flow(Flow const& plan);
+  auto flow(Flow const& plan) -> void;
 
-  void expression(Expression const& e, bool optimize) {
+  auto expression(Expression const& e, bool optimize) -> void {
     while (pos() % 16u) emit({0x90});
     offsets.push_back(pos());
     if (!e.flow.lines.empty()) {
@@ -1121,14 +1121,14 @@ struct Image {
     append(std::span(text));
     for (auto const& item: loops) {
       auto const& t = item.trace;
-      LoopRecord  r{item.pc, t.size, unsigned(t.suspend) + 2u * unsigned(t.shared)};
+      LoopRecord  r{item.pc, t.size, static_cast<unsigned>(t.suspend) + 2u * static_cast<unsigned>(t.shared)};
       for (unsigned i = 0; i < t.size; ++i) {
         auto const& a = t.inputs[i];
         auto        j = 3 + i * 4;
         r[j]          = a.level;
         r[j + 1]      = a.slot;
         r[j + 2]      = a.index;
-        r[j + 3]      = unsigned(a.written);
+        r[j + 3]      = static_cast<unsigned>(a.written);
       }
       append(std::span(r));
     }
@@ -1147,7 +1147,7 @@ struct Image {
 
 // Win64 RCX and RDX carry standard leaf arguments, R8 is the batch.
 // R10 holds the batch between calls. All exits share the same stack epilog.
-void Image::flow(Flow const& plan) {
+auto Image::flow(Flow const& plan) -> void {
   struct Edge {
     unsigned at, pc;
   };
@@ -1172,9 +1172,9 @@ void Image::flow(Flow const& plan) {
     }
   };
   auto base = [&](Instruction const& i) {
-    if (i.command == pc_push_value) return unsigned(std::meta::offset_of(^^Batch::constants).bytes);
-    if (!i.operand) return unsigned(std::meta::offset_of(^^Batch::globals).bytes);
-    return unsigned(
+    if (i.command == pc_push_value) return static_cast<unsigned>(std::meta::offset_of(^^Batch::constants).bytes);
+    if (!i.operand) return static_cast<unsigned>(std::meta::offset_of(^^Batch::globals).bytes);
+    return static_cast<unsigned>(
       i.operand == plan.level ? std::meta::offset_of(^^Batch::locals).bytes : std::meta::offset_of(^^Batch::outer).bytes
     );
   };
@@ -1219,7 +1219,7 @@ void Image::flow(Flow const& plan) {
   std::ranges::sort(joins);
   std::vector<std::uint64_t> guarded;
   auto const                 slot_key = [&](Instruction const& op) {
-    return (std::uint64_t(base(op)) << 32U) | static_cast<std::uint32_t>(op.arg);
+    return (static_cast<std::uint64_t>(base(op)) << 32U) | static_cast<std::uint32_t>(op.arg);
   };
   constexpr auto invalid   = ~std::uint64_t{};
   auto           forwarded = invalid;
@@ -1307,11 +1307,11 @@ void Image::flow(Flow const& plan) {
     };
     auto save_args = [&] {
       if (!depth) return;
-      for (unsigned k = 0; k < std::min(depth - 1, kept); ++k) stack(true, {k + 2, k});
+      for (unsigned k = 0; k < std::ranges::min(depth - 1, kept); ++k) stack(true, {k + 2, k});
       stack(true, {0, depth - 1});
     };
     auto restore_prefix = [&] {
-      for (unsigned k = 0; k < std::min(depth, kept); ++k) stack(false, {k + 2, k});
+      for (unsigned k = 0; k < std::ranges::min(depth, kept); ++k) stack(false, {k + 2, k});
     };
     auto truth = [&](FlowOp const& src) {
       if (src.repr == bool_flag) return;
@@ -1400,7 +1400,7 @@ void Image::flow(Flow const& plan) {
           emit({0x4c, 0x89, 0xd1, 0x49, 0x8d, 0x93});
           word(i.arg * 8);
           emit({0x41, 0xb9});
-          word(pc | (unsigned(i.owned) << 31u));
+          word(pc | (static_cast<unsigned>(i.owned) << 31u));
           call(Symbols::assign_id, true);
           if (done) patch(done, pos());
           // The slow path may have committed a non-numeric value.
@@ -1472,7 +1472,7 @@ void Image::flow(Flow const& plan) {
         } else if (i.scalar != Scalar::none) {
           depth -= i.arg;
           // Windows x64: only the live prefix needs spilling. Arguments stay in xmm0/1.
-          for (unsigned k = 0; k < std::min(depth, kept); ++k) stack(true, {k + 2, k});
+          for (unsigned k = 0; k < std::ranges::min(depth, kept); ++k) stack(true, {k + 2, k});
           if (i.arg == 2) {
             emit({0x66, 0x0f, 0x28, 0xc8});
             prefix(false, 0, depth);
@@ -1659,14 +1659,14 @@ struct Native::State {
   std::atomic<bool> deferred{};
   std::mutex        lowering;
 
-  void lower(Program const& p) {
+  auto lower(Program const& p) -> void {
     loops = collect(p);
     expr  = expressions(p);
     if (options.symbols.numeric_bridge || options.symbols.generic_leaf || options.symbols.direct_leaf)
       regions(p, expr, options.symbols);
   }
 
-  void index_sites(Program const& p) {
+  auto index_sites(Program const& p) -> void {
     if (expr.empty()) return;
     sites.resize(p.code.size());
     unsigned i = 0;
@@ -1692,7 +1692,7 @@ struct Native::State {
     if (requested.load(std::memory_order_relaxed)) return nullptr;
     if (trips == 1 && !seen.exchange(true, std::memory_order_relaxed)) return nullptr;
     if (!requested.exchange(true)) {
-      auto work = [hold = lifetime] { (void) hold->build(); };
+      auto work = [hold = lifetime] { [[maybe_unused]] auto const ignored{hold->build()}; };
       if (options.mode != Jit::async || !options.jobs || !options.jobs->post_compute(work)) work();
     }
     return active.load(std::memory_order_acquire);
@@ -1740,7 +1740,7 @@ struct Native::State {
   }
 };
 
-void Native::prepare(Program const& p, Cache const& cache, Options const& options) {
+auto Native::prepare(Program const& p, Cache const& cache, Options const& options) -> void {
   state_.reset();
   if (options.mode == Jit::off) return;
   state_        = std::make_unique<State>();
@@ -1781,7 +1781,7 @@ void Native::prepare(Program const& p, Cache const& cache, Options const& option
   state.requested = ready;
   if (!loaded && (options.mode == Jit::offline || options.mode == Jit::eager)) {
     state.requested = true;
-    (void) state.build();
+    [[maybe_unused]] auto const ignored{state.build()};
   }
 }
 
@@ -1807,22 +1807,22 @@ ReadAhead::~ReadAhead() {
     if (index < route.size() && merged.size() < limit && !std::ranges::contains(merged, route[index]))
       merged.push_back(route[index]);
   };
-  for (std::size_t i = 0; i < std::max(seen_.size(), forecast_.size()); ++i) {
+  for (std::size_t i = 0; i < std::ranges::max(seen_.size(), forecast_.size()); ++i) {
     append(seen_, i);
     append(forecast_, i);
   }
   Cache{directory_, 0}.remember(merged);
 }
 
-void ReadAhead::missed() {
+auto ReadAhead::missed() -> void {
   std::lock_guard guard(mutex_);
   dirty_ = true;
 }
 
-void ReadAhead::prime(Cache const& cache, Options const& mode) {
+auto ReadAhead::prime(Cache const& cache, Options const& mode) -> void {
   Program unused;
   Native  none;
-  (void) take(cache, mode, unused, none, nullptr);
+  [[maybe_unused]] auto const ignored{take(cache, mode, unused, none, nullptr)};
 }
 
 auto ReadAhead::take(Cache const& cache, Options const& mode, Program& p, Native& n, std::array<double, 16>* stats)
@@ -1930,7 +1930,7 @@ auto Native::snapshot() const noexcept -> NativeView {
   return {state_->sites.data(), page->meta.data(), state_->sites.size()};
 }
 
-void Native::index(Program& p) const {
+auto Native::index(Program& p) const -> void {
   p.indexed = true;
   if (!state_) return;
   // Revision 21 reserves heads for push instructions. Zero-argument
@@ -1956,7 +1956,8 @@ auto Native::mark(Program& p) const noexcept -> void {
   }
 }
 
-void Native::execute(Trace const& trace, std::span<double, Trace::registers> cells, unsigned trips) const noexcept {
+auto Native::execute(Trace const& trace, std::span<double, Trace::registers> cells, unsigned trips) const noexcept
+  -> void {
   if (!trips || !state_) return;
   auto const& s      = *state_;
   auto const* active = s.active.load(std::memory_order_acquire);

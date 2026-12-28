@@ -17,15 +17,15 @@ struct SlotPages {
 
   auto take(std::size_t count) -> Cell* {
     if (count > capacity - used) {
-      pages.push_back(std::make_unique<Cell[]>(std::max(capacity, count)));
+      pages.push_back(std::make_unique<Cell[]>(std::ranges::max(capacity, count)));
       used = 0;
     }
     auto* result = pages.back().get() + used;
-    used         = std::min(capacity, used + count);
+    used         = std::ranges::min(capacity, used + count);
     return result;
   }
 
-  void retire(SlotPages& target) {
+  auto retire(SlotPages& target) -> void {
     for (auto& page: pages) target.pages.push_back(std::move(page));
     pages.clear();
     used = capacity;
@@ -45,32 +45,32 @@ class Slots {
   Cell*    at{local_.data()};
   Slots() = default;
 
-  void bind(SlotPages<Cell>& pool) noexcept { spill_ = &pool; }
+  auto bind(SlotPages<Cell>& pool) noexcept -> void { spill_ = &pool; }
 
   using Element                          = Cell;
   Slots(Slots const&)                    = delete;
   auto operator=(Slots const&) -> Slots& = delete;
 
-  void expand(unsigned need = 0) {
-    auto const size = std::max(need, capacity * 2);
+  auto expand(unsigned need = 0) -> void {
+    auto const size = std::ranges::max(need, capacity * 2);
     auto*      next = spill_->take(size);
     for (unsigned i = 0; i < length; ++i) next[i] = std::move(at[i]);
     capacity = size;
     at       = next;
   }
 
-  void push_back(Cell x) {
+  auto push_back(Cell x) -> void {
     if (length == capacity) expand();
     at[length++] = std::move(x);
   }
 
-  void pop_back() {
+  auto pop_back() -> void {
     auto& cell = at[--length];
     if constexpr (requires { cell.clear(); cell.is_heap(); }) cell.clear();
     else cell = Cell{};
   }
 
-  void clear() {
+  auto clear() -> void {
     while (length) pop_back();
   }
 
@@ -87,7 +87,7 @@ class TaskQueue {
   std::vector<T*> rows_;
   std::size_t     gap_{}, length_{};
 
-  void seek(std::size_t at) {
+  auto seek(std::size_t at) -> void {
     auto spare = rows_.size() - length_;
     if (gap_ > at) std::move_backward(rows_.begin() + at, rows_.begin() + gap_, rows_.begin() + gap_ + spare);
     else if (gap_ < at) std::move(rows_.begin() + gap_ + spare, rows_.begin() + at + spare, rows_.begin() + gap_);
@@ -101,9 +101,9 @@ class TaskQueue {
 
   auto operator[](std::size_t i) noexcept -> T*& { return rows_[i < gap_ ? i : i + rows_.size() - length_]; }
 
-  void clear() noexcept { gap_ = length_ = 0; }
+  auto clear() noexcept -> void { gap_ = length_ = 0; }
 
-  void insert(std::size_t index, T* task) {
+  auto insert(std::size_t index, T* task) -> void {
     if (rows_.size() == length_) {
       // Reserve the first child positions together with the root. A short
       // first turn needs neither a second queue allocation nor a frame copy.
@@ -115,7 +115,7 @@ class TaskQueue {
     ++length_;
   }
 
-  void erase(std::size_t index) {
+  auto erase(std::size_t index) -> void {
     if (length_ == rows_.size()) gap_ = index;
     else seek(index);
     --length_;
@@ -134,13 +134,13 @@ struct FlatTask {
   Slots<Cell>      variables, stack;
   Slots<FlatTask*> display;
 
-  void reserve_locals(unsigned need) {
+  auto reserve_locals(unsigned need) -> void {
     if (need > variables.capacity) variables.expand(need);
   }
 
   // The prologue only consumes consecutive fresh parameters. A duplicate
   // name, nonlocal assignment or different prologue resumes at its own PC.
-  void take(Slots<Cell>& source, unsigned count, auto assign, bool function = false) {
+  auto take(Slots<Cell>& source, unsigned count, auto assign, bool function = false) -> void {
     if (!count) return;
     // Woo reserves slot zero for the function result.
     if (function && !variables.length) variables.push_back(Cell{});
@@ -161,7 +161,7 @@ struct FlatTask {
     source.length -= count;
   }
 
-  void inherit(FlatTask* caller, unsigned callee_level, FlatTask* root) {
+  auto inherit(FlatTask* caller, unsigned callee_level, FlatTask* root) -> void {
     parent         = caller;
     display.length = 0;
     if (!caller) return;
@@ -176,7 +176,7 @@ struct FlatTask {
     std::ranges::copy_n(caller->display.at, n, display.at);
     if (n < level) std::ranges::fill(display.at + n, display.at + level, nullptr);
     display.at[level] = caller;
-    display.length    = std::max<unsigned>(n, level + 1);
+    display.length    = std::ranges::max(static_cast<unsigned>(n), static_cast<unsigned>(level + 1));
   }
 
   auto owner(unsigned level) noexcept -> FlatTask* {
@@ -213,7 +213,7 @@ class FramePool {
     }
   };
 
-  void retire(Retired& queue) {
+  auto retire(Retired& queue) -> void {
     cells_.retire(queue.cells_);
     displays_.retire(queue.displays_);
     for (auto& page: pages_) queue.pages_.push_back(std::move(page));
@@ -241,7 +241,7 @@ class FramePool {
 
   auto pages() const noexcept -> std::size_t { return pages_.size() + cells_.pages.size() + displays_.pages.size(); }
 
-  void recycle(Frame* f) {
+  auto recycle(Frame* f) -> void {
     f->variables.clear();
     f->stack.clear();
     f->next = free_;
@@ -339,8 +339,8 @@ class Value {
     return std::bit_cast<WideInteger*>(static_cast<std::uintptr_t>(bits_ & payload));
   }
 
-  void retain() const noexcept;
-  void release() const noexcept;
+  auto retain() const noexcept -> void;
+  auto release() const noexcept -> void;
   explicit Value(std::unique_ptr<ArrayStorage> data) noexcept;
 
  public:
@@ -356,7 +356,7 @@ class Value {
 
   auto into_raw() noexcept -> std::uint64_t { return std::exchange(bits_, empty_tag); }
 
-  static void release_raw(std::uint64_t bits) noexcept { (void) from_raw(bits); }
+  static auto release_raw(std::uint64_t bits) noexcept -> void { [[maybe_unused]] auto const released{from_raw(bits)}; }
 
   explicit Value(double x) noexcept: bits_(std::bit_cast<std::uint64_t>(x)) {
     if (bits_ >= integer_tag) bits_ = 0x7ff8000000000000ULL;
@@ -407,7 +407,7 @@ class Value {
     return *this;
   }
 
-  void clear() noexcept {
+  auto clear() noexcept -> void {
     if (is_heap()) release();
     bits_ = empty_tag;
   }
@@ -452,17 +452,17 @@ class Value {
   [[nodiscard]] auto        element_kind() const noexcept -> Kind;
   [[nodiscard]] auto        at(std::size_t index) const noexcept -> Value;
   [[nodiscard]] auto        name_hint() const noexcept -> std::uint32_t;
-  void                      remember_name(std::uint32_t id) const noexcept;
+  auto                      remember_name(std::uint32_t id) const noexcept -> void;
   [[nodiscard]] auto        points() const noexcept -> std::u32string_view;
   // Publish recursively on the sole owning thread before handing a value
   // across a synchronized boundary. All later mutations detach.
-  void                      publish() const noexcept;
+  auto                      publish() const noexcept -> void;
   [[nodiscard]] auto        published() const noexcept -> bool;
   [[nodiscard]] auto        writable() const noexcept -> bool;
-  void                      detach();
-  void                      append(void* descriptor, Value const& x);
-  void                      concat(Value const& x);
-  void                      replace(std::size_t index, Value const& x);
+  auto                      detach() -> void;
+  auto                      append(void* descriptor, Value const& x) -> void;
+  auto                      concat(Value const& x) -> void;
+  auto                      replace(std::size_t index, Value const& x) -> void;
 };
 
 static_assert(sizeof(Value) == 8);
@@ -583,26 +583,27 @@ struct Effects {
   }
 
   [[nodiscard]] constexpr auto objects() const noexcept -> bool {
-    return (std::uint32_t(reads) | std::uint32_t(writes)) & ~std::uint32_t(Domain::state);
+    return (static_cast<std::uint32_t>(reads) | static_cast<std::uint32_t>(writes))
+         & ~static_cast<std::uint32_t>(Domain::state);
   }
 
   [[nodiscard]] constexpr auto bits() const noexcept -> std::uint32_t {
-    return std::uint32_t(reads)
-         | (std::uint32_t(writes) << 9u)
-         | (unsigned(allocates) << 18u)
-         | (unsigned(structural) << 19u)
-         | (unsigned(reenters) << 20u)
-         | (unsigned(suspends) << 21u);
+    return static_cast<std::uint32_t>(reads)
+         | (static_cast<std::uint32_t>(writes) << 9u)
+         | (static_cast<unsigned>(allocates) << 18u)
+         | (static_cast<unsigned>(structural) << 19u)
+         | (static_cast<unsigned>(reenters) << 20u)
+         | (static_cast<unsigned>(suspends) << 21u);
   }
 
   static constexpr auto decode(std::uint32_t bits) noexcept -> Effects {
     return {
       Domain(bits & 511u),
       Domain((bits >> 9u) & 511u),
-      bool(bits & (1u << 18u)),
-      bool(bits & (1u << 19u)),
-      bool(bits & (1u << 20u)),
-      bool(bits & (1u << 21u))
+      static_cast<bool>(bits & (1u << 18u)),
+      static_cast<bool>(bits & (1u << 19u)),
+      static_cast<bool>(bits & (1u << 20u)),
+      static_cast<bool>(bits & (1u << 21u))
     };
   }
 
@@ -716,12 +717,12 @@ struct Cache {
   bool                    manifest{};
   std::size_t             max_bytes{2147483647u};
   auto                    forecast() const -> std::vector<std::uint64_t>;
-  void                    remember(std::span<std::uint64_t const> keys) const;
+  auto                    remember(std::span<std::uint64_t const> keys) const -> void;
   [[nodiscard]] auto      read(Program& program) const -> bool;
-  void                    write(Program const& program) const;
+  auto                    write(Program const& program) const -> void;
   [[nodiscard]] auto      read(Expansion& expansion) const -> bool;
-  void                    write(Expansion const& expansion) const;
+  auto                    write(Expansion const& expansion) const -> void;
   [[nodiscard]] auto      read_native(bool wide) const -> std::vector<std::byte>;
-  void                    write_native(bool wide, std::span<std::byte const> data) const;
+  auto                    write_native(bool wide, std::span<std::byte const> data) const -> void;
 };
 }  // namespace engine::script

@@ -5,7 +5,7 @@ import dnc.engine.core.type;
 import dnc.engine.core.directory;
 
 namespace engine::stg::game {
-static constexpr int half(int extent) noexcept { return extent / 2; }
+static constexpr auto half(int extent) noexcept -> int { return extent / 2; }
 
 StgStageController::StgStageController(StgSystemController* system_controller) {
   system_controller_ = system_controller;
@@ -21,7 +21,7 @@ StgStageController::~StgStageController() {
   script_manager_       = nullptr;
 }
 
-void StgStageController::initialize_combat(std::shared_ptr<StgStageInformation> const& info) {
+auto StgStageController::initialize_combat(std::shared_ptr<StgStageInformation> const& info) -> void {
   info_stage_ = info;
   object_manager_main_ = std::make_unique<StgStageScriptObjectManager>(this);
   script_manager_ = std::make_unique<StgStageScriptManager>(this);
@@ -31,7 +31,7 @@ void StgStageController::initialize_combat(std::shared_ptr<StgStageInformation> 
   intersection_manager_ = std::make_unique<StgIntersectionManager>();
 }
 
-void StgStageController::initialize_state(std::shared_ptr<StgStageStartData> const& start_data) {
+auto StgStageController::initialize_state(std::shared_ptr<StgStageStartData> const& start_data) -> void {
   if (!start_data || !system_controller_ || !info_system_ || !start_data->get_stage_information()) return;
   context().perform(Action::reset_fpu);
   EDirectInput* input = &context();
@@ -201,7 +201,7 @@ void StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
   info_stage_->set_stage_start_time(context().elapsed_clock());
 }
 
-void StgStageController::close_scene() {
+auto StgStageController::close_scene() -> void {
   if (auto& slow = context().slow; slow) (*slow)(false, info_slow_);
   if (!info_stage_->is_replay()) {
     std::shared_ptr<RecordBuffer> rec_key = std::make_unique<RecordBuffer>();
@@ -214,7 +214,7 @@ void StgStageController::close_scene() {
       context().client.dialect && context().client.dialect->semantics.typed_int64) script_manager_->orphan_all_scripts();
 }
 
-void StgStageController::stage_setup_replay_target_common_data_area(std::int64_t id_script) {
+auto StgStageController::stage_setup_replay_target_common_data_area(std::int64_t id_script) -> void {
   auto base = script_manager_->get_script(id_script);
   if (base == nullptr) return;
   auto* script = static_cast<StgStageScript*>(base.get());
@@ -227,7 +227,7 @@ void StgStageController::stage_setup_replay_target_common_data_area(std::int64_t
     engine::stg::synchronize_areas(*common, *record, info_stage_->is_replay(), areas);
 }
 
-void StgStageController::run_frame_step() {
+auto StgStageController::run_frame_step() -> void {
   using P                         = engine::stg::Phase;
   auto*                   input   = &context();
   bool                    package = info_system_->is_package_mode();
@@ -290,14 +290,14 @@ void StgStageController::run_frame_step() {
   });
 }
 
-void StgStageController::render_frame() {
+auto StgStageController::render_frame() -> void {
   info_stage_->render([&](engine::stg::Phase op) {
     if (op == engine::stg::Phase::render) object_manager_main_->render_object();
     else pause_manager_->render_frame();
   });
 }
 
-void StgStageController::render_to_transition_texture() {
+auto StgStageController::render_to_transition_texture() -> void {
   if (!context().rendering()) return;
   DirectGraphics*          graphics        = &context();
   TextureManager*          texture_manager = &context();
@@ -310,7 +310,7 @@ void StgStageController::render_to_transition_texture() {
   graphics->set_render_target(nullptr);
 }
 
-std::shared_ptr<DxScriptObjectBase> StgStageController::get_main_render_object(int id_object) {
+auto StgStageController::get_main_render_object(int id_object) -> std::shared_ptr<DxScriptObjectBase> {
   return object_manager_main_ ? object_manager_main_->get_object(id_object) : nullptr;
 }
 
@@ -322,7 +322,7 @@ auto StgStageController::borrow_player() const -> StgPlayerObject* {
   return as_stg<StgPlayerObject>(object_manager_main_->get_object_pointer(static_cast<unsigned>(id)));
 }
 
-std::shared_ptr<StgPlayerObject> StgStageController::get_player_object() {
+auto StgStageController::get_player_object() -> std::shared_ptr<StgPlayerObject> {
   if (!object_manager_main_) return nullptr;
   int id_player = object_manager_main_->get_player_object_id();
   if (id_player == DxScript::ID_INVALID) return nullptr;
@@ -334,36 +334,36 @@ StgStageInformation::StgStageInformation(): StageInformation(context().client) {
   rand_->initialize_state(context().ticks(true));
 }
 
-void StgStageInformation::set_stg_frame_rect(RECT value, bool reset) {
+auto StgStageInformation::set_stg_frame_rect(RECT value, bool reset) -> void {
   rect = {value.left, value.top, value.right, value.bottom};
   if (!reset) return;
   context().focus = math::Vec2{number<float>(rect.half_width()), number<float>(rect.half_height())};
   context().reset_plane();
 }
 
-int PseudoSlowInformation::get_fps() { return slow_.fps(); }
+auto PseudoSlowInformation::get_fps() -> int { return slow_.fps(); }
 
-bool PseudoSlowInformation::is_valid_frame(int target) { return slow_.valid(target); }
+auto PseudoSlowInformation::is_valid_frame(int target) -> bool { return slow_.valid(target); }
 
-void PseudoSlowInformation::advance_to_next() { slow_.next(); }
+auto PseudoSlowInformation::advance_to_next() -> void { slow_.next(); }
 
-void PseudoSlowInformation::add_slow(int fps, int owner, int target) {
+auto PseudoSlowInformation::add_slow(int fps, int owner, int target) -> void {
   if (owner != OWNER_PLAYER && owner != OWNER_ENEMY) return;
-  slow_.add(fps, engine::stg::slow_owner(owner), target);
+  slow_.add(fps, static_cast<engine::stg::SlowOwner>(owner), target);
 }
 
-void PseudoSlowInformation::remove_slow(int owner, int target) {
+auto PseudoSlowInformation::remove_slow(int owner, int target) -> void {
   if (owner != OWNER_PLAYER && owner != OWNER_ENEMY) return;
-  slow_.remove(engine::stg::slow_owner(owner), target);
+  slow_.remove(static_cast<engine::stg::SlowOwner>(owner), target);
 }
 
-void StgPackageController::initialize_state() {
+auto StgPackageController::initialize_state() -> void {
   initialize(StgPackageScript::TYPE_PACKAGE_MAIN, [](auto const& path) {
     ELogger::write_top(std::format("Package script: [{}]", PathProperty::reduce_module_directory(path).c_str()));
   }, [] { return context().elapsed_clock(); });
 }
 
-void StgPackageController::render_to_transition_texture() {
+auto StgPackageController::render_to_transition_texture() -> void {
   auto manager = get_script_manager();
   if (!manager) return;
   DirectGraphics*          graphics        = &context();
@@ -380,13 +380,14 @@ namespace {
 using Extension = engine::stg::Extension;
 using Choice    = engine::stg::Choice;
 static_assert(
-  int(Choice::cancel) == StgControlScript::RESULT_CANCEL && int(Choice::save) == StgControlScript::RESULT_SAVE_REPLAY
+  static_cast<int>(Choice::cancel) == StgControlScript::RESULT_CANCEL
+  && static_cast<int>(Choice::save) == StgControlScript::RESULT_SAVE_REPLAY
 );
 static_assert(StgUserExtendScene::pause_enter == StgStageScript::EV_PAUSE_ENTER);
 static_assert(StgUserExtendScene::pause_leave == StgStageScript::EV_PAUSE_LEAVE);
 }  // namespace
 
-void StgUserExtendScene::run_frame_step() {
+auto StgUserExtendScene::run_frame_step() -> void {
   tick([] {
     if (auto* input = &context()) input->reset_input_state();
   });
@@ -401,15 +402,15 @@ StgUserExtendSceneScriptManager::StgUserExtendSceneScriptManager(StgSystemContro
 
 StgUserExtendSceneScriptManager::~StgUserExtendSceneScriptManager() { group_.stop_loading(); }
 
-void StgUserExtendSceneScriptManager::run_frame_step() {
+auto StgUserExtendSceneScriptManager::run_frame_step() -> void {
   if (!is_error()) StgControlScriptManager::run_all();
   if (is_error()) return system_controller_->get_system_information()->record_error(io::utf8_path(load_error()));
   object_manager_->work_object();
 }
 
-void StgUserExtendSceneScriptManager::render_frame() { object_manager_->render_object(); }
+auto StgUserExtendSceneScriptManager::render_frame() -> void { object_manager_->render_object(); }
 
-std::shared_ptr<ManagedScript> StgUserExtendSceneScriptManager::create_script(int type) {
+auto StgUserExtendSceneScriptManager::create_script(int type) -> std::shared_ptr<ManagedScript> {
   std::shared_ptr<ManagedScript> res;
   switch (type) {
   case StgUserExtendSceneScript::TYPE_PAUSE_SCENE:
@@ -428,14 +429,16 @@ std::shared_ptr<ManagedScript> StgUserExtendSceneScriptManager::create_script(in
   return res;
 }
 
-void StgUserExtendSceneScriptManager::call_script_finalize_all() {
+auto StgUserExtendSceneScriptManager::call_script_finalize_all() -> void {
   auto report = [&](auto const& error) { system_controller_->get_system_information()->record_error(io::utf8_path(error)); };
   engine::stg::finalize_scripts(group_.running(), report);
 }
 
-value StgUserExtendSceneScriptManager::get_result_value() { return engine::stg::first_result(group_.running()); }
+auto StgUserExtendSceneScriptManager::get_result_value() -> value {
+  return engine::stg::first_result(group_.running());
+}
 
-bool StgUserExtendSceneScriptManager::is_real_value(value val) {
+auto StgUserExtendSceneScriptManager::is_real_value(value val) -> bool {
   auto const& scripts = group_.running();
   return !scripts.empty() && scripts.front() != nullptr && scripts.front()->is_real_value(val);
 }
@@ -471,10 +474,10 @@ StgReplaySaveScript::StgReplaySaveScript(StgSystemController* controller): StgUs
 
 namespace flow = engine::stg;
 
-void StgSystemController::start_scene(
+auto StgSystemController::start_scene(
   std::shared_ptr<ScriptInformation>        info_player,
   std::shared_ptr<ReplayInformation> const& info_replay
-) {
+) -> void {
   DirectGraphics* graphics  = &context();
   auto*           camera_3d = &graphics->projection();
 
@@ -486,7 +489,7 @@ void StgSystemController::start_scene(
   launch_scene(std::move(info_player), info_replay, [](auto const& path) { context().add_archive_file(path); });
 }
 
-void StgSystemController::run_frame_step() {
+auto StgSystemController::run_frame_step() -> void {
   if (!info_system_) return;
   if (auto event{context().control.focus_event()}) {
     if (auto* package{get_package_controller()}) {
@@ -527,7 +530,7 @@ void StgSystemController::run_frame_step() {
   });
 }
 
-void StgSystemController::render_frame() {
+auto StgSystemController::render_frame() -> void {
   if (!info_system_ || info_system_->is_error()) return;
   render_scenes([&] { render_script_object(); });
   if (auto& fetch = context().error; fetch)
@@ -541,32 +544,35 @@ void StgSystemController::render_frame() {
     }
 }
 
-void StgSystemController::render_script_object() {
+auto StgSystemController::render_script_object() -> void {
   bool stage = info_system_->scene == flow::Scene::stage && stage_controller_ != nullptr;
   if (stage && stage_controller_->get_stage_information()->is_pause() && !info_system_->is_package_mode())
     return stage_controller_->get_pause_manager()->render_frame();
   int capacity = 0;
   if (stage)
-    capacity = std::max(0, int(stage_controller_->get_main_object_manager()->get_render_bucket_capacity()) - 1);
+    capacity = std::ranges::max(
+      0, static_cast<int>(stage_controller_->get_main_object_manager()->get_render_bucket_capacity()) - 1
+    );
   if (info_system_->is_package_mode())
-    capacity =
-      std::max(capacity, int(package_controller_->get_main_object_manager()->get_render_bucket_capacity()) - 1);
+    capacity = std::ranges::max(
+      capacity, static_cast<int>(package_controller_->get_main_object_manager()->get_render_bucket_capacity()) - 1
+    );
   info_system_->ranges(capacity, [&](flow::PriorityRange r) { render_script_object(r.first, r.last); });
 }
 
-void StgSystemController::render_script_object(int pri_min, int pri_max) {
+auto StgSystemController::render_script_object(int pri_min, int pri_max) -> void {
   std::shared_ptr<StgStageScriptObjectManager> object_manager_stage   = nullptr;
   std::shared_ptr<DxScriptObjectManager>       object_manager_package = nullptr;
   int                                          scene                  = info_system_->get_scene();
-  bool                                         b_pause                = false;
+  bool                                         paused                 = false;
   if (scene == StgSystemInformation::SCENE_STG) {
     std::shared_ptr<StgStageInformation> info_stage = stage_controller_->get_stage_information();
-    b_pause                                         = info_stage->is_pause();
+    paused                                          = info_stage->is_pause();
   }
-  bool b_valid_stage = (scene == StgSystemInformation::SCENE_STG || !info_system_->is_package_mode())
-                    && stage_controller_ != nullptr
-                    && !b_pause;
-  if (b_valid_stage) {
+  bool valid_stage = (scene == StgSystemInformation::SCENE_STG || !info_system_->is_package_mode())
+                  && stage_controller_ != nullptr
+                  && !paused;
+  if (valid_stage) {
     object_manager_stage = stage_controller_->get_main_object_manager();
     object_manager_stage->prepare_render_object();
   }
@@ -583,7 +589,7 @@ void StgSystemController::render_script_object(int pri_min, int pri_max) {
   auto                                 org_focus_pos = camera_2d->pos_;
   auto                                 focus_pos     = org_focus_pos;
   std::shared_ptr<StgStageInformation> stage_details = nullptr;
-  if (b_valid_stage) {
+  if (valid_stage) {
     stage_details     = stage_controller_->get_stage_information();
     RECT rc_stg_frame = stage_details->get_stg_frame_rect();
     context().focus   = math::Vec2{
@@ -601,42 +607,41 @@ void StgSystemController::render_script_object(int pri_min, int pri_max) {
   int        stg_height      = rc_stg_frame.bottom - rc_stg_frame.top;
   POINT      stg_center      = {rc_stg_frame.left + stg_width / 2, rc_stg_frame.top + stg_height / 2};
   int        invalid_pri_min = info_system_->get_invalid_render_priority_min();
-  auto const shots           = b_valid_stage ? stage_controller_->get_shot_manager() : nullptr;
-  auto const items           = b_valid_stage ? stage_controller_->get_item_manager() : nullptr;
+  auto const             shots           = valid_stage ? stage_controller_->get_shot_manager() : nullptr;
+  auto const             items           = valid_stage ? stage_controller_->get_item_manager() : nullptr;
   auto const shot_layers     = shots ? shots->visible_priorities() : RenderPriorities{};
   auto const item_layers     = items ? items->visible_priorities() : RenderPriorities{};
   focus_pos.x               -= static_cast<float>(half(stg_width));
   focus_pos.y               -= static_cast<float>(half(stg_height));
-  bool     b_fog_enable      = false;
+  bool     fog_enabled                   = false;
   D3DCOLOR fog_color         = 0xffffffffu;
   float    fog_start         = 0;
   float    fog_end           = 0;
   if (object_manager_stage != nullptr) {
-    b_fog_enable = object_manager_stage->is_fog_enable();
+    fog_enabled  = object_manager_stage->is_fog_enable();
     fog_color    = object_manager_stage->get_fog_color();
     fog_start    = object_manager_stage->get_fog_start();
     fog_end      = object_manager_stage->get_fog_end();
   } else if (object_manager_package != nullptr) {
-    b_fog_enable = object_manager_package->is_fog_enable();
+    fog_enabled  = object_manager_package->is_fog_enable();
     fog_color    = object_manager_package->get_fog_color();
     fog_start    = object_manager_package->get_fog_start();
     fog_end      = object_manager_package->get_fog_end();
   }
-  graphics->set_vertex_fog(b_fog_enable, fog_color, fog_start, fog_end);
-  if (b_valid_stage) {
+  graphics->set_vertex_fog(fog_enabled, fog_color, fog_start, fog_end);
+  if (valid_stage) {
     camera_2d->b_enable_ = false;
     context().reset_plane();
     graphics->reset_view_port();
   }
-  bool b_clear_z_buffer_for_2d_coordinate = false;
+  bool depth_cleared_2d                   = false;
   using Layer                             = flow::Layer;
   flow::render_layers(layers, {pri_min, pri_max}, [&](Layer layer, int i_pri) {
-    if (!b_valid_stage && layer != Layer::package) return;
+    if (!valid_stage && layer != Layer::package) return;
     if (layer == Layer::enter) {
       // The early ph3 renderer clears on entry, including partial renders
       // and transition targets. Later players also test the priority cut.
-      if (b_valid_stage && context().clear_at_entry(i_pri, invalid_pri_min))
-        graphics->clear_render_target(rc_stg_frame);
+      if (valid_stage && context().clear_at_entry(i_pri, invalid_pri_min)) graphics->clear_render_target(rc_stg_frame);
       double clip_near     = camera_3d->clip_near_;
       double clip_far      = camera_3d->clip_far_;
       camera_2d->b_enable_ = true;
@@ -652,24 +657,22 @@ void StgSystemController::render_script_object(int pri_min, int pri_max) {
       );
       if (graphics->services.graphics) graphics->services.graphics->projection = camera_3d->mat_projection_;
       graphics->set_view_port(rc_stg_frame.left, rc_stg_frame.top, stg_width, stg_height);
-      b_clear_z_buffer_for_2d_coordinate = false;
+      depth_cleared_2d = false;
     }
-    if (layer == Layer::stage && object_manager_stage != nullptr && !b_pause) {
+    if (layer == Layer::stage && object_manager_stage != nullptr && !paused) {
       std::shared_ptr<Shader> shader = object_manager_stage->get_shader(i_pri);
       if (shader != nullptr) { shader->begin_effect(); }
       if (shots && shot_layers.contains(i_pri)) shots->render_frame(i_pri);
       if (items && item_layers.contains(i_pri)) items->render_frame(i_pri);
       if (auto* hits{stage_controller_->get_intersection_manager()}; hits && hits->visualization_priority == i_pri)
         hits->draw_visualization();
-      if (object_manager_stage != nullptr)
-        object_manager_stage->draw_priority_bucket(i_pri, &b_clear_z_buffer_for_2d_coordinate);
+      if (object_manager_stage != nullptr) object_manager_stage->draw_priority_bucket(i_pri, &depth_cleared_2d);
       if (shader != nullptr) { shader->end_effect(); }
     }
     if (layer == Layer::package && object_manager_package != nullptr) {
       std::shared_ptr<Shader> shader = object_manager_package->get_shader(i_pri);
       if (shader != nullptr) { shader->begin_effect(); }
-      if (object_manager_package != nullptr)
-        object_manager_package->draw_priority_bucket(i_pri, &b_clear_z_buffer_for_2d_coordinate);
+      if (object_manager_package != nullptr) object_manager_package->draw_priority_bucket(i_pri, &depth_cleared_2d);
       if (shader != nullptr) { shader->end_effect(); }
     }
     if (layer == Layer::center) {
@@ -681,7 +684,7 @@ void StgSystemController::render_script_object(int pri_min, int pri_max) {
       camera_2d->b_enable_ = false;
       context().reset_plane();
       graphics->reset_view_port();
-      b_clear_z_buffer_for_2d_coordinate = false;
+      depth_cleared_2d = false;
     }
   });
   camera_2d->pos_     = {org_focus_pos.x, org_focus_pos.y};
@@ -692,12 +695,12 @@ void StgSystemController::render_script_object(int pri_min, int pri_max) {
   if (object_manager_package != nullptr) object_manager_package->clear_render_object();
 }
 
-void StgSystemController::start_stg_scene(std::shared_ptr<StgStageStartData> const& start_data) {
+auto StgSystemController::start_stg_scene(std::shared_ptr<StgStageStartData> const& start_data) -> void {
   context().clear_key_state();
   enter(start_data);
 }
 
-std::shared_ptr<ReplayInformation> StgSystemController::create_replay_information() {
+auto StgSystemController::create_replay_information() -> std::shared_ptr<ReplayInformation> {
   auto recording = record_replay([] { return context().date ? (*context().date)() : ReplayDate{}; });
   auto const& profile = context().client.dialect;
   if (recording && profile && profile->semantics.typed_int64)

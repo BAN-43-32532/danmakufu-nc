@@ -3,7 +3,7 @@ import std;
 import dnc.engine.core.math;
 
 namespace engine::stg {
-void Pickup::collect(ItemCallbacks cb) const {
+auto Pickup::collect(ItemCallbacks cb) const -> void {
   if (!user && type == score_popup) return;
   bool const automatic = !user && type == bonus;
   if (user || (type >= power && type <= point_small) || automatic) {
@@ -35,7 +35,7 @@ auto item_icon(int type, Position position) -> ItemIcon {
     {{1, 1, 16, 16}, {20, 1, 35, 16}, {40, 1, 55, 16}, {1, 20, 16, 35}, {20, 20, 35, 35}}
   };
   constexpr std::array<Color, 4> colors{0xffec00ecu, 0xff00a000u, 0xffd10000u, 0xff0000a0u};
-  auto   index = type >= extra_life && type <= point_small ? unsigned(type - extra_life) / 2u : 4u;
+  auto   index = type >= extra_life && type <= point_small ? static_cast<unsigned>(type - extra_life) / 2u : 4u;
   double scale = type == bonus || (type >= extra_life && type <= point_small && type % 2 != 0) ? .75 : 1.;
   if (y <= 0 && index < 4)
     return {
@@ -45,12 +45,12 @@ auto item_icon(int type, Position position) -> ItemIcon {
   return {images[index], scale, y, 0xffffffffu};
 }
 
-void digits(std::int64_t score, Position pos, std::function_ref<void(Digit)> emit) {
+auto digits(std::int64_t score, Position pos, std::function_ref<void(Digit)> emit) -> void {
   if (score < 0) score = 0;
   std::array<int, 20> numbers{};
   unsigned            count{};
   do {
-    numbers[count++] = int(score % 10);
+    numbers[count++] = static_cast<int>(score % 10);
     score           /= 10;
   } while (score != 0);
   for (unsigned i = 0; i < count; ++i) {
@@ -62,16 +62,13 @@ void digits(std::int64_t score, Position pos, std::function_ref<void(Digit)> emi
   }
 }
 
-void ItemDraw::render(
-  ItemDataEntry const& entry,
-  TextureSize          size,
-  math::Mat4 const&    camera,
-  QuadBatchBuilder&    batch
-) const {
+auto
+ItemDraw::render(ItemDataEntry const& entry, TextureSize size, math::Mat4 const& camera, QuadBatchBuilder& batch) const
+  -> void {
   auto src   = entry.rect_at(age);
   float half = subpixel ? static_cast<float>(src.bottom - src.top) * .5f
                         : static_cast<float>((src.bottom - src.top) / 2);
-  bool above = float(position.y) + half <= 0;
+  bool  above = static_cast<float>(position.y) + half <= 0;
   if (above) src = entry.out_rect;
   auto scaling     = above ? math::identity() : math::scale(scale.x, scale.y, scale.z);
   auto rotation    = above ? math::identity() : sprite_rotation(angle, angle.z);

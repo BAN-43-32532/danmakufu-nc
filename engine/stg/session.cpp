@@ -78,12 +78,12 @@ auto package_work(std::function_ref<void()> work, std::function_ref<bool()> clos
   if (closed()) work();
 }
 
-auto PseudoSlowInformation::add(int rate, slow_owner owner, int target) -> void {
+auto PseudoSlowInformation::add(int rate, SlowOwner owner, int target) -> void {
   auto index = std::to_underlying(owner);
-  if (index < sources_.size()) sources_[index][target] = std::clamp(rate, 1, standard);
+  if (index < sources_.size()) sources_[index][target] = std::ranges::clamp(rate, 1, standard);
 }
 
-auto PseudoSlowInformation::remove(slow_owner owner, int target) -> void {
+auto PseudoSlowInformation::remove(SlowOwner owner, int target) -> void {
   auto index = std::to_underlying(owner);
   if (index < sources_.size()) sources_[index].erase(target);
 }
@@ -91,7 +91,7 @@ auto PseudoSlowInformation::remove(slow_owner owner, int target) -> void {
 auto PseudoSlowInformation::fps() const noexcept -> int {
   int rate = standard;
   for (auto const& source: sources_)
-    if (auto pos = source.find(all); pos != source.end()) rate = std::min(rate, pos->second);
+    if (auto pos = source.find(all); pos != source.end()) rate = std::ranges::min(rate, pos->second);
   return rate;
 }
 
@@ -169,13 +169,16 @@ auto SystemState::ranges(int capacity, std::function_ref<void(PriorityRange)> dr
     draw({0, capacity});
     return;
   }
-  draw({0, invalid.first <= 0 ? -1 : std::min(capacity, invalid.first - 1)});
-  draw({invalid.last >= capacity ? capacity : std::max(0, invalid.last + 1), invalid.last >= capacity ? -1 : capacity});
+  draw({0, invalid.first <= 0 ? -1 : std::ranges::min(capacity, invalid.first - 1)});
+  draw(
+    {invalid.last >= capacity ? capacity : std::ranges::max(0, invalid.last + 1),
+     invalid.last >= capacity ? -1 : capacity}
+  );
 }
 
 auto render_layers(StageState const& stage, PriorityRange range, std::function_ref<void(Layer, int)> draw) -> void {
   bool entered = false, exited = false;
-  for (std::int64_t i = std::max(0, range.first); i <= range.last; ++i) {
+  for (std::int64_t i = std::ranges::max(0, range.first); i <= range.last; ++i) {
     auto priority = static_cast<int>(i);
     if (!entered && priority >= stage.lower) {
       draw(Layer::enter, priority);

@@ -35,7 +35,7 @@ constexpr std::uint64_t revision = 26;
 // Only IR containing nested function owners or multiline offsets needs the extension.
 constexpr std::uint64_t scope_revision = 27;
 
-bool supported(std::wstring_view suffix, std::uint64_t version) {
+auto supported(std::wstring_view suffix, std::uint64_t version) -> bool {
   return version == classic_revision || (suffix == L".ir" && (version == revision || version == scope_revision));
 }
 
@@ -59,7 +59,7 @@ struct LegacyHeader {
   std::uint64_t signature, version, key, length, checksum;
 };
 
-void clean_stale(std::wstring const& directory) {
+auto clean_stale(std::wstring const& directory) -> void {
   if (directory.empty()) return;
   std::error_code ec;
   auto const path = std::filesystem::path(directory);
@@ -115,12 +115,12 @@ auto filename(Cache const& c, wchar_t const* suffix) -> std::wstring {
 struct Writer {
   Bytes data;
 
-  void scalar(auto const& value) {
+  auto scalar(auto const& value) -> void {
     auto const bytes = std::as_bytes(std::span(&value, 1));
     data.insert(data.end(), bytes.begin(), bytes.end());
   }
 
-  void sequence(auto const& seq) {
+  auto sequence(auto const& seq) -> void {
     scalar(static_cast<std::uint32_t>(seq.size()));
     auto const bytes = std::as_bytes(std::span(seq));
     data.insert(data.end(), bytes.begin(), bytes.end());
@@ -131,7 +131,7 @@ struct Reader {
   std::span<std::byte const> rest;
   bool                       valid{true};
 
-  void scalar(auto& x) {
+  auto scalar(auto& x) -> void {
     if (rest.size() < sizeof x) {
       valid = false;
       return;
@@ -140,7 +140,7 @@ struct Reader {
     rest = rest.subspan(sizeof x);
   }
 
-  void sequence(auto& seq) {
+  auto sequence(auto& seq) -> void {
     std::uint32_t n{};
     scalar(n);
     if (n > rest.size() / sizeof(seq[0])) {
@@ -291,7 +291,7 @@ auto decode(std::span<std::byte const> bytes, Program& p, bool scoped) -> bool {
       case Op::pc_assign       :
       case Op::pc_push_variable:
       case Op::pc_push_variable_writable:
-        if (op.operand == r.level) locals = std::max(locals, std::min(op.arg, 65534u) + 1);
+        if (op.operand == r.level) locals = std::ranges::max(locals, std::ranges::min(op.arg, 65534u) + 1);
         break;
       case Op::pc_dup: {
         if (!op.arg) break;
@@ -382,15 +382,14 @@ auto read_file(Cache const& cache, wchar_t const* suffix, Input& input) -> bool 
   Header         h{};
   // Bound the optional cache by the 32-bit source reader and actual file size.
   constexpr auto max_i32 = static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());
-  auto           ok      = file->read_exact(0, std::as_writable_bytes(std::span(&h, 1)))
-                        && h.signature == magic
-                        && supported(suffix, h.version)
-                        && h.build == (std::wstring_view(suffix) == L".src" || std::wstring_view(suffix) == L".seq"
-                                         ? 0
-                                         : DNC_NATIVE_BUILD)
-                        && h.key == cache.key
-                        && h.length <= std::min(max_i32, cache.max_bytes)
-                        && h.length + sizeof h == *size;
+  auto           ok =
+    file->read_exact(0, std::as_writable_bytes(std::span(&h, 1)))
+    && h.signature == magic
+    && supported(suffix, h.version)
+    && h.build == (std::wstring_view(suffix) == L".src" || std::wstring_view(suffix) == L".seq" ? 0 : DNC_NATIVE_BUILD)
+    && h.key == cache.key
+    && h.length <= std::ranges::min(max_i32, cache.max_bytes)
+    && h.length + sizeof h == *size;
   if (ok) {
     input.version = h.version;
     input.storage = std::make_unique_for_overwrite<std::byte[]>(h.length);
@@ -407,8 +406,12 @@ auto read_file(Cache const& cache, wchar_t const* suffix, Input& input) -> bool 
   return fingerprint(input.payload) == h.checksum;
 }
 
-void write_file(Cache const& cache, wchar_t const* suffix, std::span<std::byte const> bytes,
-                std::uint64_t version = classic_revision) {
+auto write_file(
+  Cache const&               cache,
+  wchar_t const*             suffix,
+  std::span<std::byte const> bytes,
+  std::uint64_t              version = classic_revision
+) -> void {
   constexpr auto max_i32 = static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());
   if (bytes.size() > max_i32) return;
   if (!io::directories(cache.directory)) return;
@@ -449,7 +452,7 @@ auto Cache::read(Expansion& expansion) const -> bool {
   return true;
 }
 
-void Cache::write(Expansion const& expansion) const {
+auto Cache::write(Expansion const& expansion) const -> void {
   if (directory.empty()) return;
   Writer e;
   e.scalar(expansion.digest);
@@ -474,7 +477,7 @@ auto Cache::read(Program& program) const -> bool {
   return true;
 }
 
-void Cache::write(Program const& p) const {
+auto Cache::write(Program const& p) const -> void {
   if (directory.empty()) return;
   Writer e;
   auto const version = ir_revision(p);
@@ -536,7 +539,9 @@ auto Cache::forecast() const -> std::vector<std::uint64_t> {
   return keys;
 }
 
-void Cache::remember(std::span<std::uint64_t const> keys) const { write_file(*this, L".seq", std::as_bytes(keys)); }
+auto Cache::remember(std::span<std::uint64_t const> keys) const -> void {
+  write_file(*this, L".seq", std::as_bytes(keys));
+}
 
 auto Cache::read_native(bool wide) const -> std::vector<std::byte> {
   Input bytes;
@@ -544,7 +549,7 @@ auto Cache::read_native(bool wide) const -> std::vector<std::byte> {
   return {bytes.payload.begin(), bytes.payload.end()};
 }
 
-void Cache::write_native(bool wide, std::span<std::byte const> data) const {
+auto Cache::write_native(bool wide, std::span<std::byte const> data) const -> void {
   if (!directory.empty()) write_file(*this, wide ? L".avx2" : L".sse2", data);
 }
 }  // namespace engine::script

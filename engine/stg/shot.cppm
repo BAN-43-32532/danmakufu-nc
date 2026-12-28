@@ -26,11 +26,11 @@ struct QuadBatchBuilder {
   std::vector<TransformedVertex> vertices;
   static constexpr std::size_t   limit = 65536;
 
-  void clear() { vertices.clear(); }
+  auto clear() -> void { vertices.clear(); }
 
-  void append(std::array<TransformedVertex, 4> const&);
-  void quad(RectI src, RectI dest, TextureSize size, Color color, math::Mat4 const& matrix);
-  void quad(RectI src, RectF dest, TextureSize size, Color color, math::Mat4 const& matrix, bool subpixel);
+  auto append(std::array<TransformedVertex, 4> const&) -> void;
+  auto quad(RectI src, RectI dest, TextureSize size, Color color, math::Mat4 const& matrix) -> void;
+  auto quad(RectI src, RectF dest, TextureSize size, Color color, math::Mat4 const& matrix, bool subpixel) -> void;
 };
 
 [[nodiscard]] auto centered(RectI src) -> RectI;
@@ -52,9 +52,9 @@ struct ShotStyle {
     double start{}, end{}, rate{1};
     int    lerp{};
 
-    double evaluate(int remaining, int mode) const {
+    auto evaluate(int remaining, int mode) const -> double {
       double t = rate ? remaining / rate : 0;
-      if (mode != 1) return std::min(start + t, end);
+      if (mode != 1) return std::ranges::min(start + t, end);
       if (lerp == 1) t = t * t * (3 - 2 * t);
       if (lerp == 2) t = t * t * t * (10 + t * (6 * t - 15));
       if (lerp == 3) t *= t;
@@ -105,14 +105,15 @@ struct ShotDraw {
   bool                       subpixel{};
   std::array<float, 2>       pivot_offset{};
   bool                       body_only{}, source_only{}, custom_delay_graphic{};
-  void                       render_end(
+  auto                       render_end(
     ShotDataEntry const&,
     TextureSize,
     math::Mat4 const&,
     std::function_ref<QuadBatchBuilder*(int)> batch
-  ) const;
-  void
-  render(ShotDataEntry const&, TextureSize, math::Mat4 const&, std::function_ref<QuadBatchBuilder*(int)> batch) const;
+  ) const -> void;
+  auto
+  render(ShotDataEntry const&, TextureSize, math::Mat4 const&, std::function_ref<QuadBatchBuilder*(int)> batch) const
+    -> void;
 };
 
 inline constexpr double spell_resist = 256. * 256. * 256.;
@@ -133,7 +134,7 @@ struct ShotArea {
   double   radius;
   bool     protect;
 
-  void visit(auto& entries, auto&& resolve, auto&& apply) const {
+  auto visit(auto& entries, auto&& resolve, auto&& apply) const -> void {
     for (std::size_t i = 0; i < entries.size(); ++i) {
       auto shot = resolve(entries[i]);
       if (!shot || (owner != 2 && owner != shot->owner) || (protect && shot->life == spell_resist)) continue;
@@ -149,7 +150,7 @@ struct ShotLocation {
   int      owner;
 };
 
-void compact_shots(auto& entries, auto&& retain, auto&& release) {
+auto compact_shots(auto& entries, auto&& retain, auto&& release) -> void {
   std::size_t dst{};
   for (std::size_t i = 0; i < entries.size(); ++i) {
     auto e = entries[i];
@@ -175,12 +176,12 @@ struct ShotGeometry {
   bool extended{};
   ShotStyle const* style{};
   [[nodiscard]] auto         outside(RectI clip) const -> bool;
-  void                       targets(HitShapes&, ShotDataEntry const&, double spin, bool player_owned) const;
-  void                       convert(
+  auto                       targets(HitShapes&, ShotDataEntry const&, double spin, bool player_owned) const -> void;
+  auto                       convert(
     bool                                    ready,
     std::function_ref<void(double, double)> emit,
     std::function_ref<void(double, double)> reward
-  ) const;
+  ) const -> void;
 };
 
 template<class Columns>
@@ -201,7 +202,8 @@ struct ShotCore {
     };
   }
 
-  void advance(MotionBody& body, world::CurveHistory* curve, ShotCallbacks cb, std::optional<bool> delay_motion = {}) {
+  auto advance(MotionBody& body, world::CurveHistory* curve, ShotCallbacks cb, std::optional<bool> delay_motion = {})
+    -> void {
     auto form = data.form(row);
     if (form == Beam::curve && !curve) return;
     auto& beams = data.lasers;
@@ -246,7 +248,7 @@ struct ShotCore {
     if (form == Beam::normal) data.advance(row);
     else {
       data.delay[row] = data.delay[row] > 0 ? data.delay[row] - 1 : 0;
-      if (form == Beam::straight && !data.delay[row]) beams.growth[i] = std::min(1., beams.growth[i] + .1);
+      if (form == Beam::straight && !data.delay[row]) beams.growth[i] = std::ranges::min(1., beams.growth[i] + .1);
       ++data.age[row];
       if (data.fade[row] >= 0) --data.fade[row];
     }
@@ -265,17 +267,17 @@ struct ShotCore {
     return Removal::none;
   }
 
-  void hit(collision::TargetType type, bool erase, auto&& convert, auto&& deleted) {
+  auto hit(collision::TargetType type, bool erase, auto&& convert, auto&& deleted) -> void {
     using enum collision::TargetType;
     double damage = 0;
     if (type == player && data.graze[row] <= 0) data.graze[row] = data.interval[row];
     if ((type == player_spell || type == player_shot) && erase && data.life[row] != spell_resist) convert();
     if ((type == enemy || (type == enemy_shot && (!style || style->penetrate_shot))) &&
         data.form(row) == Beam::normal) damage = 1;
-    if (!deleted() && data.life[row] != spell_resist) data.life[row] = std::max(data.life[row] - damage, 0.);
+    if (!deleted() && data.life[row] != spell_resist) data.life[row] = std::ranges::max(data.life[row] - damage, 0.);
   }
 
-  void set_image(int id, auto&& lookup, auto&& random) {
+  auto set_image(int id, auto&& lookup, auto&& random) -> void {
     if (extended && id < 0) {
       if (id != std::numeric_limits<int>::min()) data.image[row] = -id;
       return;
@@ -297,7 +299,7 @@ struct ShotCore {
   }
 };
 
-bool batch_shot(auto& data, unsigned r, MotionBody& body, world::ShotReservations* schedule, auto&& select) {
+auto batch_shot(auto& data, unsigned r, MotionBody& body, world::ShotReservations* schedule, auto&& select) -> bool {
   auto*      p       = body.get_pattern();
   bool const delayed = data.delay[r] > 0, terminal = data.terminal(r);
   if (
@@ -346,7 +348,7 @@ struct Pickup {
   int          type;
   bool         user, show_score;
   std::int64_t value;
-  void         collect(ItemCallbacks cb) const;
+  auto         collect(ItemCallbacks cb) const -> void;
 };
 
 struct Collector {
@@ -374,7 +376,7 @@ struct Collection {
   bool                all{}, cancel{};
   [[nodiscard]] auto                   attracts(Collector const&, Position, int type, int mask = 15) const -> bool;
 
-  void work(
+  auto work(
     auto&            entries,
     Collector const& c,
     auto&            items,
@@ -383,7 +385,7 @@ struct Collection {
     auto&&           movement,
     auto&&           normal,
     auto&&           collect
-  ) {
+  ) -> void {
     std::size_t dst{};
     for (std::size_t src = 0; src < entries.size(); ++src) {
       auto entry = entries[src];
@@ -423,14 +425,14 @@ struct ItemFrame {
   [[nodiscard]] auto outside(TextureSize screen) const -> bool;
 };
 
-bool fade_item(auto& items, unsigned row) {
+auto fade_item(auto& items, unsigned row) -> bool {
   auto& ticks      = items.fade[row];
   auto  alpha      = static_cast<unsigned>(255 - ticks * 8) & 255u;
   items.color[row] = alpha * 0x01010101u;
   return ticks++ > 30;
 }
 
-bool batch_item(auto& items, unsigned r, MotionBody& body, auto&& select, auto&& move) {
+auto batch_item(auto& items, unsigned r, MotionBody& body, auto&& select, auto&& move) -> bool {
   auto& flags = items.flags[r];
   auto  kind  = items.type[r];
   bool  score = !flags.user && kind == score_popup;
@@ -447,7 +449,7 @@ bool batch_item(auto& items, unsigned r, MotionBody& body, auto&& select, auto&&
   return true;
 }
 
-void tick_item(
+auto tick_item(
   auto&       items,
   unsigned    row,
   MotionBody& mover,
@@ -458,7 +460,7 @@ void tick_item(
   auto&&      erase,
   auto&&      clip,
   bool        default_movement = true
-) {
+) -> void {
   if (default_movement && mover.get_pattern()->type_code() != MovePattern::TYPE_OTHER && items.flags[row].attract) {
     auto target = player();
     auto angle  = math::atan2(target.y - mover.get_position_y(), target.x - mover.get_position_x());
@@ -490,7 +492,7 @@ struct Digit {
   double left, top, right, bottom;
 };
 
-void digits(std::int64_t score, Position pos, std::function_ref<void(Digit)> emit);
+auto digits(std::int64_t score, Position pos, std::function_ref<void(Digit)> emit) -> void;
 
 struct ItemDraw {
   Position   position;
@@ -499,6 +501,6 @@ struct ItemDraw {
   Color      color;
   int        age, blend;
   bool       subpixel{}, snap{};
-  void       render(ItemDataEntry const&, TextureSize, math::Mat4 const&, QuadBatchBuilder&) const;
+  auto       render(ItemDataEntry const&, TextureSize, math::Mat4 const&, QuadBatchBuilder&) const -> void;
 };
 }  // namespace engine::stg

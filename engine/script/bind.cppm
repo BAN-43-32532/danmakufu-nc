@@ -87,7 +87,7 @@ constexpr auto binding_less(Entry const& left, Entry const& right) -> bool {
 }
 
 template<class Entry>
-consteval void sort_bindings(std::span<Entry> entries) {
+consteval auto sort_bindings(std::span<Entry> entries) -> void {
   std::ranges::sort(entries, binding_less<Entry>);
   // Sorted by minimum arity, a variadic binding overlaps every following namesake.
   if (std::ranges::adjacent_find(entries, binding_conflict<Entry>) != entries.end()) binding_trait_error();
@@ -147,7 +147,7 @@ consteval auto binding_entry(std::index_sequence<I...>) {
 // Resolve against the full table before dialect selection. A filtered-out
 // primary also removes its scalar overload, but an orphan is always an error.
 template<class Host, class Adapter>
-consteval void attach_scalars([[maybe_unused]] std::span<typename Adapter::Entry> entries) {
+consteval auto attach_scalars([[maybe_unused]] std::span<typename Adapter::Entry> entries) -> void {
   static constexpr auto functions = annotated_functions<Host, ScriptScalarFn>();
   template for (constexpr auto fn: functions) {
     constexpr auto count = std::meta::parameters_of(fn).size();

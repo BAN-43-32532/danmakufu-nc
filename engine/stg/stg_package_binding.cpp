@@ -3,7 +3,7 @@ import std;
 import dnc.engine.core.type;
 
 namespace engine::stg::game {
-bool StgPackageScript::next_stage_ready() {
+auto StgPackageScript::next_stage_ready() -> bool {
   auto package = package_controller_;
   if (!package) return false;
   auto info = package->get_package_information();
@@ -60,8 +60,8 @@ auto StgPackageScript::Func_FinalizeStageScene() -> void {
     if (stage_data == nullptr) return;
     std::shared_ptr<StgStageInformation> info_stage = stage_data->get_stage_information();
     if (info_stage == nullptr) return;
-    bool b_replay = info_stage->is_replay();
-    if (b_replay) return;
+    bool replaying = info_stage->is_replay();
+    if (replaying) return;
   }
 
   std::shared_ptr<ReplayInformation> info_replay = system_controller->create_replay_information();
@@ -260,7 +260,7 @@ auto StgPackageScript::Func_GetStageSceneResult() -> double {
   return res;
 }
 
-auto StgPackageScript::Func_PauseStageScene(bool b_pause) -> void {
+auto StgPackageScript::Func_PauseStageScene(bool paused) -> void {
   if (!package_controller_) return;
   StgPackageController* package_controller = package_controller_;
   StgSystemController*  system_controller  = package_controller->get_system_controller();
@@ -272,12 +272,12 @@ auto StgPackageScript::Func_PauseStageScene(bool b_pause) -> void {
   if (!stage_script_manager) return;
   std::shared_ptr<StgStageInformation> info_stage = stage_controller->get_stage_information();
   if (info_stage == nullptr) return;
-  if (b_pause && !info_stage->is_pause())
+  if (paused && !info_stage->is_pause())
     stage_script_manager->request_event_all(stage_event(StgStageScript::EV_PAUSE_ENTER));
-  else if (!b_pause && info_stage->is_pause())
+  else if (!paused && info_stage->is_pause())
     stage_script_manager->request_event_all(stage_event(StgStageScript::EV_PAUSE_LEAVE));
 
-  info_stage->set_pause(b_pause);
+  info_stage->set_pause(paused);
 }
 
 auto StgPackageScript::Func_TerminateStageScene() -> void {

@@ -25,7 +25,11 @@ auto script_listing(std::wstring const& dir, bool directories) -> std::vector<st
   if (handle == INVALID_HANDLE_VALUE) return result;
   do {
     std::wstring_view name = data.cFileName;
-    if (name == L"." || name == L".." || bool(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != directories)
+    if (
+      name == L"."
+      || name == L".."
+      || static_cast<bool>(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != directories
+    )
       continue;
     result.emplace_back(dir + data.cFileName);
     if (directories) result.back() += L'\\';
@@ -123,12 +127,12 @@ auto ScriptHost::expand(
 auto source_error(script::LineMap const& lines, int line, std::wstring_view message, std::wstring_view source)
   -> std::wstring {
   auto entry    = lines.lookup(line);
-  auto original = std::int64_t(entry.line_end_original_) - entry.line_end_ + line;
+  auto original = static_cast<std::int64_t>(entry.line_end_original) - entry.line_end + line;
   return std::format(
     L"{}\r\n{} \r\n{} line(行)={}\r\n\r\n↓\r\n{}\r\n～～～",
     message,
-    entry.path_,
-    utility::PathProperty::get_file_name(entry.path_),
+    entry.path,
+    utility::PathProperty::get_file_name(entry.path),
     original,
     source
   );

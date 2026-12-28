@@ -900,11 +900,9 @@ auto conditional_includes(TypeRegistry& types) -> void {
     check(error_source(source, label ? 15 : 11).find_first_not_of(L' ') == std::wstring::npos);
     check(error_source(source, 29) == L"Capture(value);");
     auto const included = lines.lookup(selected);
-    check(
-      included.path_ == L"/child" && included.line_start_original_ + selected - included.line_start_ == selected - 4
-    );
+    check(included.path == L"/child" && included.line_start_original + selected - included.line_start == selected - 4);
     auto const tail = lines.lookup(29);
-    check(tail.path_ == L"/main" && tail.line_start_original_ + 29 - tail.line_start_ == 16);
+    check(tail.path == L"/main" && tail.line_start_original + 29 - tail.line_start == 16);
     CompiledScript code{};
     check(code.compile(types, source, functions, {}, profile));
     ScriptValue    result{};
@@ -1021,7 +1019,7 @@ void utf16_include_owner() {
   check(std::ranges::contains(reads, std::wstring{L"/img/stg/03_enmback.dnh"}));
   check(std::ranges::contains(reads, std::wstring{L"/img/stg/04_enmback.dnh"}));
   auto const tail = lines.lookup(24);
-  check(tail.path_ == L"/enm/lib_Control.dnh" && tail.line_start_original_ + 24 - tail.line_start_ == 24);
+  check(tail.path == L"/enm/lib_Control.dnh" && tail.line_start_original + 24 - tail.line_start == 24);
   check(!expand(root, woo) && !expand(wide, strict));
   child_utf16 = true;
   check(expand(root, woo).has_value());

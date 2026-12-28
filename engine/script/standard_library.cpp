@@ -62,8 +62,7 @@ enum class StandardConstant {
 };
 
 template<int I>
-value constant_value(script_machine* vm, int, value const*) {
-  using namespace std::numbers;
+auto constant_value(script_machine* vm, int, value const*) -> value {
   [[maybe_unused]] constexpr double sqrtp = 1.772453850905516;
   constexpr auto key = static_cast<StandardConstant>(I);
   if constexpr (key == StandardConstant::INF) return {vm->get_engine()->get_real_type(), std::numeric_limits<double>::infinity()};
@@ -84,26 +83,27 @@ value constant_value(script_machine* vm, int, value const*) {
   if constexpr (key == StandardConstant::LERP_SMOOTHER) return value::integer(2);
   if constexpr (key == StandardConstant::LERP_ACCELERATE) return value::integer(3);
   if constexpr (key == StandardConstant::LERP_DECELERATE) return value::integer(4);
-  if constexpr (key == StandardConstant::M_PI) return {vm->get_engine()->get_real_type(), pi};
-  if constexpr (key == StandardConstant::M_PI_2) return {vm->get_engine()->get_real_type(), pi / 2};
-  if constexpr (key == StandardConstant::M_PI_4) return {vm->get_engine()->get_real_type(), pi / 4};
-  if constexpr (key == StandardConstant::M_PI_X2) return {vm->get_engine()->get_real_type(), 2 * pi};
-  if constexpr (key == StandardConstant::M_PI_X4) return {vm->get_engine()->get_real_type(), 4 * pi};
-  if constexpr (key == StandardConstant::M_1_PI) return {vm->get_engine()->get_real_type(), 1 / pi};
-  if constexpr (key == StandardConstant::M_2_PI) return {vm->get_engine()->get_real_type(), 2 / pi};
+  if constexpr (key == StandardConstant::M_PI) return {vm->get_engine()->get_real_type(), std::numbers::pi};
+  if constexpr (key == StandardConstant::M_PI_2) return {vm->get_engine()->get_real_type(), std::numbers::pi / 2};
+  if constexpr (key == StandardConstant::M_PI_4) return {vm->get_engine()->get_real_type(), std::numbers::pi / 4};
+  if constexpr (key == StandardConstant::M_PI_X2) return {vm->get_engine()->get_real_type(), 2 * std::numbers::pi};
+  if constexpr (key == StandardConstant::M_PI_X4) return {vm->get_engine()->get_real_type(), 4 * std::numbers::pi};
+  if constexpr (key == StandardConstant::M_1_PI) return {vm->get_engine()->get_real_type(), 1 / std::numbers::pi};
+  if constexpr (key == StandardConstant::M_2_PI) return {vm->get_engine()->get_real_type(), 2 / std::numbers::pi};
   if constexpr (key == StandardConstant::M_SQRTPI) return {vm->get_engine()->get_real_type(), sqrtp};
   if constexpr (key == StandardConstant::M_1_SQRTPI) return {vm->get_engine()->get_real_type(), 1 / sqrtp};
   if constexpr (key == StandardConstant::M_2_SQRTPI) return {vm->get_engine()->get_real_type(), 2 / sqrtp};
-  if constexpr (key == StandardConstant::M_SQRT2) return {vm->get_engine()->get_real_type(), sqrt2};
-  if constexpr (key == StandardConstant::M_SQRT2_2) return {vm->get_engine()->get_real_type(), sqrt2 / 2};
-  if constexpr (key == StandardConstant::M_SQRT2_X2) return {vm->get_engine()->get_real_type(), 2 * sqrt2};
-  if constexpr (key == StandardConstant::M_E) return {vm->get_engine()->get_real_type(), e};
-  if constexpr (key == StandardConstant::M_LOG2E) return {vm->get_engine()->get_real_type(), log2e};
-  if constexpr (key == StandardConstant::M_LOG10E) return {vm->get_engine()->get_real_type(), log10e};
-  if constexpr (key == StandardConstant::M_LN2) return {vm->get_engine()->get_real_type(), ln2};
-  if constexpr (key == StandardConstant::M_LN10) return {vm->get_engine()->get_real_type(), ln10};
-  if constexpr (key == StandardConstant::M_PHI) return {vm->get_engine()->get_real_type(), phi};
-  if constexpr (key == StandardConstant::M_1_PHI) return {vm->get_engine()->get_real_type(), 1 / phi};
+  if constexpr (key == StandardConstant::M_SQRT2) return {vm->get_engine()->get_real_type(), std::numbers::sqrt2};
+  if constexpr (key == StandardConstant::M_SQRT2_2) return {vm->get_engine()->get_real_type(), std::numbers::sqrt2 / 2};
+  if constexpr (key == StandardConstant::M_SQRT2_X2)
+    return {vm->get_engine()->get_real_type(), 2 * std::numbers::sqrt2};
+  if constexpr (key == StandardConstant::M_E) return {vm->get_engine()->get_real_type(), std::numbers::e};
+  if constexpr (key == StandardConstant::M_LOG2E) return {vm->get_engine()->get_real_type(), std::numbers::log2e};
+  if constexpr (key == StandardConstant::M_LOG10E) return {vm->get_engine()->get_real_type(), std::numbers::log10e};
+  if constexpr (key == StandardConstant::M_LN2) return {vm->get_engine()->get_real_type(), std::numbers::ln2};
+  if constexpr (key == StandardConstant::M_LN10) return {vm->get_engine()->get_real_type(), std::numbers::ln10};
+  if constexpr (key == StandardConstant::M_PHI) return {vm->get_engine()->get_real_type(), std::numbers::phi};
+  if constexpr (key == StandardConstant::M_1_PHI) return {vm->get_engine()->get_real_type(), 1 / std::numbers::phi};
   if constexpr (key == StandardConstant::STATUS_INVALID) return value::integer(0);
   if constexpr (key == StandardConstant::STATUS_LOADING) return value::integer(1);
   if constexpr (key == StandardConstant::STATUS_LOADED) return value::integer(2);
@@ -118,15 +118,23 @@ static_assert(standard_constants.size() == 44);
 
 // Use the upstream C-locale classification independently of the host locale.
 namespace ascii {
-constexpr bool upper(char32_t c) { return c >= 'A' && c <= 'Z'; }
-constexpr bool lower(char32_t c) { return c >= 'a' && c <= 'z'; }
-constexpr bool alpha(char32_t c) { return upper(c) || lower(c); }
-constexpr bool digit(char32_t c) { return c >= '0' && c <= '9'; }
-constexpr bool alnum(char32_t c) { return alpha(c) || digit(c); }
-constexpr bool space(char32_t c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
-constexpr char32_t to_lower(char32_t c) { return upper(c) ? c + ('a' - 'A') : c; }
-constexpr char32_t to_upper(char32_t c) { return lower(c) ? c - ('a' - 'A') : c; }
-constexpr bool hex(char32_t c) { return digit(c) || (to_lower(c) >= 'a' && to_lower(c) <= 'f'); }
+constexpr auto upper(char32_t c) -> bool { return c >= 'A' && c <= 'Z'; }
+
+constexpr auto lower(char32_t c) -> bool { return c >= 'a' && c <= 'z'; }
+
+constexpr auto alpha(char32_t c) -> bool { return upper(c) || lower(c); }
+
+constexpr auto digit(char32_t c) -> bool { return c >= '0' && c <= '9'; }
+
+constexpr auto alnum(char32_t c) -> bool { return alpha(c) || digit(c); }
+
+constexpr auto space(char32_t c) -> bool { return c == ' ' || (c >= '\t' && c <= '\r'); }
+
+constexpr auto to_lower(char32_t c) -> char32_t { return upper(c) ? c + ('a' - 'A') : c; }
+
+constexpr auto to_upper(char32_t c) -> char32_t { return lower(c) ? c - ('a' - 'A') : c; }
+
+constexpr auto hex(char32_t c) -> bool { return digit(c) || (to_lower(c) >= 'a' && to_lower(c) <= 'f'); }
 }  // namespace ascii
 
 // Script patterns cannot throw through the VM. Bound both recursion and search work.
@@ -147,17 +155,20 @@ class Pattern {
   bool valid_{true};
   Atom root_;
 
-  char32_t peek() const { return cursor_ < source_.size() ? source_[cursor_] : 0; }
-  char32_t next() {
+  auto peek() const -> char32_t { return cursor_ < source_.size() ? source_[cursor_] : 0; }
+
+  auto next() -> char32_t {
     if (cursor_ == source_.size()) { valid_ = false; return 0; }
     return source_[cursor_++];
   }
-  bool take(char32_t ch) {
+
+  auto take(char32_t ch) -> bool {
     if (peek() != ch) return false;
     ++cursor_;
     return true;
   }
-  unsigned count() {
+
+  auto count() -> unsigned {
     unsigned n{};
     if (!ascii::digit(peek())) valid_ = false;
     while (peek() >= U'0' && peek() <= U'9') {
@@ -166,15 +177,19 @@ class Pattern {
     }
     return n;
   }
-  void character(Atom& atom) {
+
+  auto character(Atom& atom) -> void {
     auto ch = next();
     if (ch == U'\\') {
       ch = next();
       if (Text{U"dDsSwW"}.contains(ch)) {
         bool invert = ascii::upper(ch);
         auto c = ascii::to_lower(ch);
-        auto test = [&](char32_t v) {
-          return (c == U'd' ? v >= '0' && v <= '9' : c == U'w' ? word(v) : bool(ascii::space(v))) != invert;
+        auto test   = [&](char32_t v) {
+          return (c == U'd'   ? v >= '0' && v <= '9'
+                  : c == U'w' ? word(v)
+                              : static_cast<bool>(ascii::space(v)))
+              != invert;
         };
         constexpr unsigned limit = 128;
         for (unsigned i{}; i < limit;) {
@@ -201,9 +216,10 @@ class Pattern {
     }
     atom.ranges.emplace_back(ch, ch);
   }
-  static bool word(char32_t c) { return c == '_' || (c < 128 && ascii::alnum(c)); }
 
-  void parse(Atom& group, unsigned depth) {
+  static auto word(char32_t c) -> bool { return c == '_' || (c < 128 && ascii::alnum(c)); }
+
+  auto parse(Atom& group, unsigned depth) -> void {
     if (depth > 32) { valid_ = false; return; }
     do {
       auto& row = group.alternatives.emplace_back();
@@ -258,7 +274,8 @@ class Pattern {
   }
 
   using Done = std::function_ref<bool(std::size_t)>;
-  bool accepts(Atom const& atom, std::size_t pos) const {
+
+  auto accepts(Atom const& atom, std::size_t pos) const -> bool {
     auto ch = input_[pos];
     if (atom.kind == '.') return ch != '\n' && ch != '\r';
     return atom.negate != std::ranges::any_of(atom.ranges, [&](auto range) {
@@ -266,7 +283,8 @@ class Pattern {
     });
   }
 
-  bool match(std::span<Atom const> row, std::size_t pos, Groups& groups, Done done, unsigned depth, unsigned n = 0) {
+  auto match(std::span<Atom const> row, std::size_t pos, Groups& groups, Done done, unsigned depth, unsigned n = 0)
+    -> bool {
     if (!valid_ || !fuel_ || depth > 256) return valid_ = false;
     --fuel_;
     if (row.empty()) return done(pos);
@@ -331,7 +349,7 @@ class Pattern {
     valid_ = valid_ && cursor_ == source_.size() && captures_ < 128;
   }
 
-  bool search(std::size_t start, auto&& found) {
+  auto search(std::size_t start, auto&& found) -> bool {
     Groups groups(captures_ + 1);
     for (auto i = start; valid_ && i <= input_.size(); ++i) {
       for (auto const& row : root_.alternatives) {
@@ -346,20 +364,21 @@ class Pattern {
     }
     return false;
   }
-  bool valid() const { return valid_; }
+
+  auto valid() const -> bool { return valid_; }
 };
 
-double normalized(double angle, double period) {
+auto normalized(double angle, double period) -> double {
   auto r = std::fmod(angle, period);
   return r < 0 ? r + period : r;
 }
 
-double delta_angle(double start, double end, double period) {
+auto delta_angle(double start, double end, double period) -> double {
   auto delta = normalized(end - start, period);
   return delta > period / 2 ? delta - period : delta;
 }
 
-double ease(double t, std::int64_t mode) {
+auto ease(double t, std::int64_t mode) -> double {
   switch (mode) {
     case 1: return t * t * (3 - 2 * t);
     case 2: return t * t * t * (t * (6 * t - 15) + 10);
@@ -415,7 +434,7 @@ struct ScriptApi {
   static auto ellipse(script_machine& vm, double x, double y, std::int64_t n, double w, double ry,
                       double start, double tilt, bool equidistant) -> value {
     std::vector<value> points;
-    n = std::max<std::int64_t>(0, n);
+    n = std::ranges::max(std::int64_t{0}, n);
     if (n > bound) return bad(vm);
     if (n) {
       double angle = start * rad;
@@ -432,13 +451,17 @@ struct ScriptApi {
         for (int i{}; i < samples; ++i) length += arc(angle += step);
         for (int i{}; i < samples && length > 0; ++i) {
           angle += step;
-          if (std::floor(double(n) * run / length) >= double(points.size()) && std::cmp_less(points.size(), n)) point(angle);
+          if (
+            std::floor(static_cast<double>(n) * run / length) >= static_cast<double>(points.size())
+            && std::cmp_less(points.size(), n)
+          )
+            point(angle);
           run += arc(angle);
         }
         // Degenerate axes or more points than integration steps can undersupply the upstream list.
         while (std::cmp_less(points.size(), n)) point(angle);
       } else {
-        for (std::int64_t i{}; i < n; ++i) point(angle + double(i) * (tau / double(n)));
+        for (std::int64_t i{}; i < n; ++i) point(angle + static_cast<double>(i) * (tau / static_cast<double>(n)));
       }
     }
     return list(vm, vm.get_engine()->get_array_type(vm.get_engine()->get_real_type()), points);
@@ -450,7 +473,7 @@ struct ScriptApi {
   }
 
   auto draw_int(bool local, std::int64_t low, std::int64_t high) -> std::int64_t {
-    double const sample = draw(local, double(low), double(high) + .9999999);
+    double const sample = draw(local, static_cast<double>(low), static_cast<double>(high) + .9999999);
     return sample >= -0x1p63 && sample < 0x1p63 ? static_cast<std::int64_t>(sample)
                                                : std::numeric_limits<std::int64_t>::min();
   }
@@ -474,8 +497,9 @@ struct ScriptApi {
     if (!input.owns_array()) return bad(vm);
     auto n = input.length_as_array();
     auto pick = [&](unsigned size) {
-      auto const limit = shuffle_all ? double(n) - .0000001 - (n - size) : double(size - 1) + .9999999;
-      return std::min(size - 1, static_cast<unsigned>(draw(local, 0, limit)));
+      auto const limit =
+        shuffle_all ? static_cast<double>(n) - .0000001 - (n - size) : static_cast<double>(size - 1) + .9999999;
+      return std::ranges::min(size - 1, static_cast<unsigned>(draw(local, 0, limit)));
     };
     if (!shuffle_all) return n ? input.index_as_array(pick(n)) : bad(vm);
     std::vector<value> src, out;
@@ -528,7 +552,7 @@ struct ScriptApi {
     return std::u32string{formatted.points()};
   }
 
-  static bool all_chars(value const& input, auto predicate) {
+  static auto all_chars(value const& input, auto predicate) -> bool {
     if (!input.owns_array()) return predicate(input.as_char());
     if (!input.points().empty()) return std::ranges::all_of(input.points(), predicate);
     return std::ranges::all_of(codepoints(input), predicate);
@@ -597,8 +621,9 @@ struct ScriptApi {
   [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto Float_CopySign(double x, double y) -> double { return std::copysign(x, y); }
 
-  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
-  auto clamp(double x, double y, double z) -> double { return std::min(std::max(x, y), z); }
+  [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]] auto clamp(double x, double y, double z) -> double {
+    return std::ranges::min(std::ranges::max(x, y), z);
+  }
 
   [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]]
   auto logn(double x, double y) -> double { return std::log(x) / std::log(y); }
@@ -815,7 +840,7 @@ struct ScriptApi {
 
   [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]]
   auto nsimplex(script_machine& vm, double x, std::int64_t size) -> double {
-    size = std::max<std::int64_t>(0, size);
+    size = std::ranges::max(std::int64_t{0}, size);
     if (size > bound) {
       bad(vm);
       return 0;
@@ -959,7 +984,7 @@ struct ScriptApi {
     auto f = ease(z, mode);
     std::uint64_t result{};
     for (unsigned bit{}; bit < 64; bit += 8) {
-      double u = double((x >> bit) & 255), v = double((y >> bit) & 255);
+      double u = static_cast<double>((x >> bit) & 255), v = static_cast<double>((y >> bit) & 255);
       result |= (static_cast<std::uint64_t>(real(u + (v - u) * f).as_int()) & 255) << bit;
     }
     return std::bit_cast<std::int64_t>(result);
@@ -1013,10 +1038,10 @@ struct ScriptApi {
   [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = alloc}]]
   auto GetPoints_Line(script_machine& vm, double x, double y, double z, double w, std::int64_t n) -> value {
     std::vector<value> points;
-    n = std::max<std::int64_t>(0, n);
+    n = std::ranges::max(std::int64_t{0}, n);
     if (n > bound) return bad(vm);
     for (std::int64_t i{}; i < n + 2; ++i) {
-      double t = double(i) / double(n + 1);
+      double t = static_cast<double>(i) / static_cast<double>(n + 1);
       points.push_back(pair(vm, x + (z - x) * t, y + (w - y) * t));
     }
     return list(vm, vm.get_engine()->get_array_type(vm.get_engine()->get_real_type()), points);
@@ -1025,21 +1050,21 @@ struct ScriptApi {
   [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = alloc}]]
   auto GetPoints_RegularPolygon(script_machine& vm, double x, double y, std::int64_t n, std::int64_t skip, std::int64_t mid, double radius, double angle) -> value {
     std::vector<value> points;
-    n = std::max<std::int64_t>(0, n);
+    n = std::ranges::max(std::int64_t{0}, n);
     if (n > bound) return bad(vm);
     if (n) {
-      skip = std::max<std::int64_t>(0, skip);
-      mid = std::max<std::int64_t>(0, mid);
+      skip = std::ranges::max(std::int64_t{0}, skip);
+      mid  = std::ranges::max(std::int64_t{0}, mid);
       if (mid >= bound || (mid + 1) * n > bound) return bad(vm);
       auto at = [&](std::int64_t i) {
-        auto d = angle * rad + double(i) * (tau / double(n) * double(skip));
+        auto d = angle * rad + static_cast<double>(i) * (tau / static_cast<double>(n) * static_cast<double>(skip));
         return std::pair{x + radius * std::cos(d), y + radius * std::sin(d)};
       };
       for (std::int64_t i{}; i < n; ++i) {
         auto [u, v] = at(i);
         auto [p, q] = at((i + skip % n) % n);
         for (std::int64_t j{}; j <= mid; ++j) {
-          auto t = double(j) / double(mid + 1);
+          auto t = static_cast<double>(j) / static_cast<double>(mid + 1);
           points.push_back(pair(vm, u + (p - u) * t, v + (q - v) * t));
         }
       }
@@ -1264,7 +1289,7 @@ struct ScriptApi {
         part.assign(text.data(), last);
         if (ascii::upper(code)) for (auto& ch : part) ch = ascii::to_upper(ch);
         if (options.contains('#') && precision == 0 && numeric && !part.contains('.'))
-          part.insert(std::min(part.size(), part.find_first_of(U"eEpP")), 1, '.');
+          part.insert(std::ranges::min(part.size(), part.find_first_of(U"eEpP")), 1, '.');
       } else if (kind == 'd' || kind == 'l') {
         auto v = item.as_int();
         if (code == 'c') {
@@ -1312,7 +1337,7 @@ struct ScriptApi {
   [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = read}]]
   auto GetCurrentScriptPath(script_machine& vm) -> std::string {
     auto& unit = *client.engine_;
-    return io::utf8_path(unit.lines ? unit.lines->lookup(vm.get_current_line()).path_ : unit.get_path());
+    return io::utf8_path(unit.lines ? unit.lines->lookup(vm.get_current_line()).path : unit.get_path());
   }
 
   [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = read}]]
@@ -1357,26 +1382,26 @@ struct ScriptApi {
     if (path.empty() || path.contains('\0')) return false;
     std::error_code ec;
     auto& ports = client.services_;
-    return std::filesystem::is_directory(io::native_path(path), ec) ||
-           (ports.archive_directory && ports.archive_directory(path));
+    return std::filesystem::is_directory(io::native_path(path), ec)
+        || (ports.files && ports.files->has_directory(path));
   }
 
   [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = clock_read}]]
   auto GetSystemTimeMilliS() -> std::int64_t {
-    using namespace std::chrono;
-    return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+      .count();
   }
 
   [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = clock_read}]]
   auto GetSystemTimeMicroS() -> std::int64_t {
-    using namespace std::chrono;
-    return duration_cast<microseconds>(system_clock::now().time_since_epoch()).count();
+    return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch())
+      .count();
   }
 
   [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = clock_read}]]
   auto GetSystemTimeNanoS() -> std::int64_t {
-    using namespace std::chrono;
-    return duration_cast<nanoseconds>(system_clock::now().time_since_epoch()).count();
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch())
+      .count();
   }
 
   [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = state}]]
@@ -1464,7 +1489,7 @@ constexpr auto standard_function = script::collect_bindings<ScriptApi, script::D
 static_assert(standard_function.size() == 180);
 }  // namespace
 
-void ScriptClientBase::register_standard() {
+auto ScriptClientBase::register_standard() -> void {
   // Called by ScriptClientBase after allocating the two independent streams.
   auto const seed = static_cast<std::uint32_t>(mt_->get_seed());
   mt_->initialize_state(seed ^ 0xc3c3c3c3u);

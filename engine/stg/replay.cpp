@@ -71,15 +71,11 @@ struct ListKeys {
 
 constexpr std::string_view sx_magic{"DNHRPY\0\0", 8};
 
-auto chars(View data) -> record::Bytes {
-  return {reinterpret_cast<char const*>(data.data()), data.size()};
-}
-
 struct Reader {
   bool sx{};
   record::UntypedEntries storage;
 
-  bool adopt(record::UntypedEntries entries) {
+  auto adopt(record::UntypedEntries entries) -> bool {
     sx = true;
     storage = std::move(entries);
     for (auto const& [name, value] : storage)
@@ -91,7 +87,7 @@ struct Reader {
 
   auto unpack(View source) -> bool {
     if (sx) {
-      auto entries = record::decode_untyped_entries(chars(source));
+      auto entries = record::decode_untyped_entries(replay_chars(source));
       return entries && adopt(std::move(*entries));
     }
     Cursor cursor{source};
@@ -105,7 +101,7 @@ struct Reader {
         || !cursor.block(name)
         || !cursor.block(item.data)
         || (item.type == Tag::wide && item.data.size() % 2 != 0)
-        || !fields.try_emplace(std::string(reinterpret_cast<char const*>(name.data()), name.size()), item).second
+        || !fields.try_emplace(std::string{std::from_range, replay_chars(name)}, item).second
       )
         return false;
     }
@@ -133,7 +129,7 @@ struct Reader {
       // SX RecordBuffer converts wide strings to UTF-8. Earlier dnc builds
       // emitted UTF-16LE, identifiable by embedded zero bytes in file names.
       if (sx && !std::ranges::contains(*data, std::byte{})) {
-        auto input = chars(*data);
+        auto             input = replay_chars(*data);
         std::string_view utf8{input.data(), input.size()};
         if (text::from_utf8(utf8)) {
           value = utf8;
@@ -151,7 +147,7 @@ struct Reader {
     }
     auto data = get(key, Tag::narrow);
     if (!data) return false;
-    value = text::to_utf8(text::from_codepage({reinterpret_cast<char const*>(data->data()), data->size()}, 932)).value_or("");
+    value = text::to_utf8(text::from_codepage(std::string_view{replay_chars(*data)}, 932)).value_or("");
     return true;
   }
 
@@ -181,7 +177,7 @@ struct Reader {
   auto values(ReplayValues& dest) const -> bool {
     if (sx) {
       for (auto const& [key, item] : fields) {
-        auto entry = record::decode_common_entry(chars(item.data));
+        auto entry = record::decode_common_entry(replay_chars(item.data));
         if (!entry) return false;
         auto& payload = dest[key];
         if (*entry) {
@@ -217,7 +213,7 @@ struct Writer {
   auto entries() const -> record::UntypedEntries {
     record::UntypedEntries out;
     for (auto const& [name, item] : fields) {
-      auto view = chars(item.data);
+      auto view = replay_chars(item.data);
       out.push_back({name, {view.begin(), view.end()}});
     }
     return out;
@@ -272,7 +268,7 @@ struct Writer {
       for (auto const& [key, data] : source) {
         std::optional<record::CommonValue> node;
         if (!data.empty()) {
-          auto decoded = record::decode_common(chars(data));
+          auto decoded = record::decode_common(replay_chars(data));
           if (!decoded) return false;
           node = std::move(*decoded);
         }
@@ -324,7 +320,8 @@ auto stage_fields(auto& record, auto& stage) -> bool {
 
 // Upstream uses pack(2). The frame starts at byte two, with one trailing pad byte.
 using PackedKey = std::array<std::byte, 8>;
-bool key_list(Writer& writer, std::vector<ReplayKey> const& keys) {
+
+auto key_list(Writer& writer, std::vector<ReplayKey> const& keys) -> bool {
   if (!writer.sx) return writer.list({"count", "data"}, keys);
   std::vector<PackedKey> packed;
   for (auto key : keys) {
@@ -338,7 +335,7 @@ bool key_list(Writer& writer, std::vector<ReplayKey> const& keys) {
   return writer.list({"count", "data"}, packed);
 }
 
-bool key_list(Reader& reader, std::vector<ReplayKey>& keys) {
+auto key_list(Reader& reader, std::vector<ReplayKey>& keys) -> bool {
   if (!reader.sx) return reader.list({"count", "data"}, keys);
   std::vector<PackedKey> packed;
   if (!reader.list({"count", "data"}, packed)) return false;
@@ -415,7 +412,7 @@ auto decode_replay(View source) -> std::optional<ReplayData> {
   std::vector<int> indices;
   if (source.size() > limit) return {};
   if (std::ranges::starts_with(source, bytes(sx_magic))) {
-    auto file = record::decode_untyped_record(chars(source), sx_magic);
+    auto file = record::decode_untyped_record(replay_chars(source), sx_magic);
     if (!file) return {};
     data.format = file->version_bytes == 8 ? ReplayFormat::zlabel : ReplayFormat::ph3sx;
     data.format_version = file->version;

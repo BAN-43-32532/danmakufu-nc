@@ -35,19 +35,19 @@ struct SyntaxFeatures {
     zlabel_keywords{}, integer_decimal_literals{};
 
   [[nodiscard]] constexpr auto bits() const noexcept -> std::uint64_t {
-    return unsigned(script_version_2)
-         | (unsigned(slash_comments) << 1U)
-         | (unsigned(include_directive) << 2U)
-         | (unsigned(compound_assign) << 3U)
-         | (unsigned(bitwise_ops) << 4U)
-         | (unsigned(ternary_op) << 5U)
-         | (unsigned(case_fallthrough) << 6U)
-         | (unsigned(typed_declarations) << 7U)
-         | (unsigned(c_for_loop) << 8U)
-         | (unsigned(hex_bin_oct_literals) << 9U)
-         | (unsigned(wait_statement) << 10U)
-         | (unsigned(zlabel_keywords) << 11U)
-         | (unsigned(integer_decimal_literals) << 12U);
+    return static_cast<unsigned>(script_version_2)
+         | (static_cast<unsigned>(slash_comments) << 1U)
+         | (static_cast<unsigned>(include_directive) << 2U)
+         | (static_cast<unsigned>(compound_assign) << 3U)
+         | (static_cast<unsigned>(bitwise_ops) << 4U)
+         | (static_cast<unsigned>(ternary_op) << 5U)
+         | (static_cast<unsigned>(case_fallthrough) << 6U)
+         | (static_cast<unsigned>(typed_declarations) << 7U)
+         | (static_cast<unsigned>(c_for_loop) << 8U)
+         | (static_cast<unsigned>(hex_bin_oct_literals) << 9U)
+         | (static_cast<unsigned>(wait_statement) << 10U)
+         | (static_cast<unsigned>(zlabel_keywords) << 11U)
+         | (static_cast<unsigned>(integer_decimal_literals) << 12U);
   }
 };
 enum class CurrentDirMode : std::uint8_t { included_file, root_script };
@@ -67,16 +67,16 @@ struct SemanticsConfig {
   bool           restore_event_args{};
 
   [[nodiscard]] constexpr auto bits() const noexcept -> std::uint64_t {
-    return unsigned(current_dir)
-         | (unsigned(line_break) << 8U)
-         | (unsigned(rng) << 16U)
-         | (unsigned(strict_overlay_conflict) << 24U)
-         | (unsigned(split_line_truncates_tail) << 25U)
-         | (unsigned(legacy_utf16_include_line_count) << 26U)
-         | (unsigned(typed_int64) << 27U)
-         | (unsigned(varargs_and_overload) << 28U)
-         | (unsigned(legacy_multiline_string_line_offset) << 29U)
-         | (unsigned(restore_event_args) << 30U);
+    return static_cast<unsigned>(current_dir)
+         | (static_cast<unsigned>(line_break) << 8U)
+         | (static_cast<unsigned>(rng) << 16U)
+         | (static_cast<unsigned>(strict_overlay_conflict) << 24U)
+         | (static_cast<unsigned>(split_line_truncates_tail) << 25U)
+         | (static_cast<unsigned>(legacy_utf16_include_line_count) << 26U)
+         | (static_cast<unsigned>(typed_int64) << 27U)
+         | (static_cast<unsigned>(varargs_and_overload) << 28U)
+         | (static_cast<unsigned>(legacy_multiline_string_line_offset) << 29U)
+         | (static_cast<unsigned>(restore_event_args) << 30U);
   }
 };
 

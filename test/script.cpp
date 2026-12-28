@@ -410,6 +410,23 @@ auto control_host(engine::stg::game::Services& device, engine::stg::game::StgSta
 }
 
 void standard_library() {
+  namespace fs = std::filesystem;
+  auto const folder{
+    fs::temp_directory_path()
+    / std::format("dnc-library-{}", std::chrono::steady_clock::now().time_since_epoch().count())
+  };
+  check(fs::create_directory(folder));
+  auto const archive{engine::io::utf8_path((folder / "library.dat").native())};
+  auto const sample{fs::path(__FILE__).parent_path() / "packed.wav"};
+  std::array items{
+    engine::archive::PackInput{
+                               engine::io::utf8_path(sample.native()), "archive-dir/", "sample.wav", fs::file_size(sample)
+    }
+  };
+  check(engine::archive::pack(archive, items, {}).has_value());
+  engine::runtime::VfsHost library_files{engine::io::utf8_path(folder.native())};
+  std::string              conflict;
+  check(library_files.mount(archive, conflict).value_or(false));
   Runtime runtime;
   fixture::script_engine::Installation install(runtime);
   constexpr auto shared = std::to_array<std::string_view>({
@@ -460,9 +477,9 @@ void standard_library() {
   });
   for (auto profile : {DialectProfile::ph3_woo_default(), DialectProfile::dnh_012m_default(),
                        DialectProfile::ph3sx_default(), DialectProfile::zlabel_default()}) {
-    engine::runtime::ScriptClientBase host({.files = &fixture::files, .hooks = fixture::script_hooks(),
-      .dialect = profile, .archive_directory = [](std::string_view path) { return path == "archive-dir"; },
-      .parent_directory = "親/😀/"});
+    engine::runtime::ScriptClientBase host(
+      {.files = &library_files, .hooks = fixture::script_hooks(), .dialect = profile, .parent_directory = "親/😀/"}
+    );
     auto registered = [&](std::string_view name) {
       return std::ranges::any_of(host.registered_functions(), [&](auto const& f) { return f.name == name; });
     };
@@ -1415,6 +1432,8 @@ void standard_library() {
       check(invalid.set_source(bad) && !invalid.compile_source_unit());
     }
   }
+  library_files.clear();
+  check(fs::remove(engine::io::native_path(archive)) && fs::remove(folder));
 }
 
 void reflected_bindings() {
@@ -3043,15 +3062,15 @@ auto combat_events(std::filesystem::path const& path) -> void {
   shot.set_damage(10.);
   std::shared_ptr<game::StgIntersectionTarget_Circle> target{std::make_unique<game::StgIntersectionTarget_Circle>()};
   target->set_target_type(game::StgIntersectionTarget::TYPE_PLAYER_SHOT);
-  target->set_object(world->hit_target(shot.id_object_, true));
+  target->set_object(world->hit_target(shot.object_id, true));
   enemy->handle_intersection({}, target);
   check(enemy->get_life() == 85.);
   enemy->simulate();
   check(script->request_event(993, args).as_real() == 15.);
   enemy->simulate();
   target->world      = world.get();
-  target->normal     = shot.id_object_;
-  target->generation = world->slot_ticket(shot.id_object_);
+  target->normal     = shot.object_id;
+  target->generation = world->slot_ticket(shot.object_id);
   shot.set_spell_factor(true);
   enemy->handle_intersection({}, target);
   check(enemy->get_life() == 75. && script->request_event(993, args).as_real() == 0.);
@@ -3474,8 +3493,8 @@ void host_profiles(std::filesystem::path const& root, std::filesystem::path cons
 void host_expansion() {
   LineMap lines;
   check(lines.add(L"root", 1, 4) && lines.add(L"part", 2, 3) && lines.add(L"inner", 3, 2));
-  check(lines.root_path() == L"root" && lines.path_at(4) == L"inner" && lines.lookup(5).line_start_original_ == 3);
-  check(lines.lookup(6).line_start_original_ == 3 && !lines.add(L"invalid", 9, 1));
+  check(lines.root_path() == L"root" && lines.path_at(4) == L"inner" && lines.lookup(5).line_start_original == 3);
+  check(lines.lookup(6).line_start_original == 3 && !lines.add(L"invalid", 9, 1));
   lines.clear();
   check(lines.path_at(1).empty() && lines.root_path().empty());
   std::string                         root = "#include \"./sub/a\"\n#include \"./sub/a\"\nrest";
@@ -3912,10 +3931,7 @@ void script_directories() {
       check(reader.Func_ObjFileT_GetLineCount(text_id) == 4);
       check(!reader.Func_ObjFile_Open(text_id, packed_path + ".missing"));
       check(reader.Func_ObjFileT_GetLineCount(text_id) == 0);
-      engine::runtime::ScriptClientBase host({
-        .files = &files, .hooks = fixture::script_hooks(), .dialect = profile,
-        .archive_directory = [&files](std::string_view path) { return files.has_directory(path); }
-      });
+      engine::runtime::ScriptClientBase host({.files = &files, .hooks = fixture::script_hooks(), .dialect = profile});
       check(host.set_source(R"(@Test {
         SetScriptResult(IsDirectoryExists("packed/sub/") && IsDirectoryExists("packed")
                         && !IsDirectoryExists("packed/missing") && !IsDirectoryExists("packed/sub/file.txt"));

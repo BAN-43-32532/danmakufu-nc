@@ -9,8 +9,8 @@ export namespace engine::script {
 class LineMap {
  public:
   struct Entry {
-    int          line_start_{}, line_end_{}, line_start_original_{}, line_end_original_{};
-    std::wstring path_;
+    int          line_start{}, line_end{}, line_start_original{}, line_end_original{};
+    std::wstring path;
   };
 
   auto               add(std::wstring path, int line_add, int line_count) -> bool;
@@ -105,10 +105,10 @@ class CommonArea {
   }
 
   // Tokens survive replacement of a value, never erasure of its key.
-  std::map<std::string, std::uint64_t> tokens_;
+  std::map<std::string, std::uint64_t> tokens;
   auto clear() -> void {
     std::lock_guard guard(*gate_);
-    tokens_.clear();
+    tokens.clear();
     fields_.clear();
     gate_->invalidate();
   }
@@ -133,7 +133,7 @@ class CommonArea {
   auto erase(std::string const& name) -> void {
     std::lock_guard guard(*gate_);
     if (fields_.find(name)) {
-      tokens_.erase(name);
+      tokens.erase(name);
       fields_.erase(name);
       gate_->invalidate();
     }
@@ -142,7 +142,7 @@ class CommonArea {
   auto replace(Map map) -> void {
     std::lock_guard guard(*gate_);
     for (auto const& row: map) row.second.publish();
-    tokens_.clear();
+    tokens.clear();
     fields_.replace(std::move(map));
     gate_->invalidate();
   }
@@ -465,7 +465,7 @@ class ScriptRegistry {
   }
 
   // A synchronous worker can already have taken the path. Only its owner can publish after that.
-  void cancel_pending(Owner const& owner, std::uint64_t ticket) {
+  auto cancel_pending(Owner const& owner, std::uint64_t ticket) -> void {
     auto const id = Hooks::id(owner);
     {
       std::scoped_lock lock(mutex_);
@@ -514,12 +514,12 @@ class ScriptRegistry {
     return lookup(id) == owner ? owner : Owner{};
   }
 
-  void unload(Id id) {
+  auto unload(Id id) -> void {
     std::lock_guard guard(mutex_);
     loads_.erase(id);
   }
 
-  bool running(Id id) const {
+  auto running(Id id) const -> bool {
     std::lock_guard guard(mutex_);
     auto includes = [id](auto const& queue) {
       return std::ranges::any_of(queue, [id](auto const& item) { return Hooks::id(item) == id; });

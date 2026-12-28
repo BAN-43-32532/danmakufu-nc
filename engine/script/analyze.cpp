@@ -174,7 +174,7 @@ auto incoming_jumps(std::span<Instruction const> body) -> std::vector<unsigned> 
   return counts;
 }
 
-void fold_constant_arrays(Program& p) {
+auto fold_constant_arrays(Program& p) -> void {
   using Form = Literal::Form;
   for (auto const& r: p.blocks) {
     auto body = std::span(p.code).subspan(r.begin, r.length);
@@ -224,7 +224,7 @@ void fold_constant_arrays(Program& p) {
 
 // Resolve globals only while initialization is guaranteed to precede every script entry.
 // Preserve the original stores and instruction offsets, including chained arithmetic.
-void propagate_globals(Program& p) {
+auto propagate_globals(Program& p) -> void {
   if (p.blocks.empty()) return;
   auto const& root = p.blocks.front();
   if (root.level || !root.local_slots || !root.length) return;
@@ -300,7 +300,7 @@ void propagate_globals(Program& p) {
 
 // Each label jumps over the remaining labels and the final false literal.
 // Both outcomes leave the selector on the stack for the original pc_pop.
-void build_switches(Program& p) {
+auto build_switches(Program& p) -> void {
   for (auto const& r: p.blocks) {
     auto body = std::span(p.code).subspan(r.begin, r.length);
     // Small event switches also serve as the link-time subscription table.
@@ -397,7 +397,7 @@ void build_switches(Program& p) {
       if (integers) {
         auto const low   = static_cast<std::int32_t>(arms.begin()->first);
         auto const width = static_cast<std::int64_t>(arms.rbegin()->first) - low + 1;
-        if (width <= std::min<std::int64_t>(256, std::ssize(arms) * 2)) {
+        if (width <= std::ranges::min(std::int64_t{256}, static_cast<std::int64_t>(std::ssize(arms) * 2))) {
           sw.dense_base  = low;
           sw.dense_begin = static_cast<unsigned>(p.switch_dense.size());
           sw.dense_count = static_cast<unsigned>(width);
@@ -413,7 +413,7 @@ void build_switches(Program& p) {
 
 // Branches have been linked. Remove markers and folded operations once,
 // mapping both branch destinations and the one-past-end position.
-void compact(Program& p) {
+auto compact(Program& p) -> void {
   std::vector<std::uint32_t> offsets;
   std::size_t                out{};
   for (auto& r: p.blocks) {
@@ -446,7 +446,7 @@ void compact(Program& p) {
 // Only hoist a captured literal if every iteration is free of calls into
 // other scripts/host code and no path writes its slot. This does not
 // speculate a runtime operation across a possibly zero-trip loop.
-void hoist(Program& p, Region const& r, std::span<Instruction> code) {
+auto hoist(Program& p, Region const& r, std::span<Instruction> code) -> void {
   std::vector<Fact> literals;
   for (std::size_t i = 0; i < code.size(); ++i) {
     auto const& c = code[i];
@@ -759,7 +759,7 @@ auto contract(Region const& b) -> Types {
 // A block worklist converges on branch and loop joins. Across routines
 // summaries only gain bits. Escaping stores kill local proofs on reentry.
 // Keep runtime guards on speculative sites, including uninitialized captures.
-void refine(Program& p, Captures const& writes) {
+auto refine(Program& p, Captures const& writes) -> void {
   std::vector<Summary> summary(p.blocks.size());
   for (unsigned id = 0; id < p.blocks.size(); ++id) {
     auto const& b    = p.blocks[id];
@@ -998,7 +998,9 @@ auto analyze(Program& program, bool diagnostics) -> std::expected<void, Diagnost
         op.operand == r.level
         && (op.command == pc_assign || op.command == pc_push_variable || op.command == pc_push_variable_writable)
       )
-        r.local_slots = static_cast<std::uint16_t>(std::max<unsigned>(r.local_slots, std::min(op.arg, 65534u) + 1));
+        r.local_slots = static_cast<std::uint16_t>(
+          std::ranges::max(static_cast<unsigned>(r.local_slots), std::ranges::min(op.arg, 65534u) + 1)
+        );
     }
   }
   fold_constant_arrays(program);

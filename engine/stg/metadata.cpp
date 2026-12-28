@@ -26,13 +26,13 @@ struct Scanner {
 
   auto peek() const -> char { return pos < input.size() ? input[pos] : '\0'; }
 
-  void fail(std::string message) {
+  auto fail(std::string message) -> void {
     if (error.empty()) error = std::move(message);
   }
 
   auto more() const -> bool { return error.empty() && peek() != 0; }
 
-  void skip() {
+  auto skip() -> void {
     while (more()) {
       if (peek() == ' ' || peek() == '\t') {
         ++pos;
@@ -94,7 +94,7 @@ struct Scanner {
     return input.substr(begin, pos - begin);
   }
 
-  void expect(Word wanted) {
+  auto expect(Word wanted) -> void {
     auto got = next();
 
     if (got != wanted) fail("CheckType error[" + std::string(got) + "]:");
