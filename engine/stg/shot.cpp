@@ -123,7 +123,7 @@ void ShotDraw::render(
   }
   auto* dest = batch(mode);
   if (!dest) return;
-  auto   src       = delayed && (!style || style->graphic < 0) ? def.delay_rect : def.rect_at(age);
+  auto   src = delayed && !custom_delay_graphic && (!style || style->graphic < 0) ? def.delay_rect : def.rect_at(age);
   auto   rect      = centered(src);
   double alpha     = fade >= 0 ? double(fade) / fade_frames : def.alpha / 255.;
   Color  tint      = delayed ? def.delay_color : modulate(color, alpha, alpha_blend(alpha_mode));
@@ -446,8 +446,10 @@ void ShotGeometry::convert(
   std::function_ref<void(double, double)> reward
 ) const {
   if (form == Beam::normal) {
-    emit(int(pos.x), int(pos.y));
-    reward(int(pos.x), int(pos.y));
+    auto const px = extended ? pos.x : static_cast<double>(static_cast<int>(pos.x));
+    auto const py = extended ? pos.y : static_cast<double>(static_cast<int>(pos.y));
+    emit(px, py);
+    reward(px, py);
     return;
   }
   if (form == Beam::curve) {

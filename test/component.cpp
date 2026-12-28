@@ -2692,14 +2692,21 @@ void concrete_scene() {
       host.ObjPatternShot_SetShotParent(pattern, group);
       host.ObjPatternShot_AddTransform(pattern, 0, 5., {});
       auto spawned = host.ObjPatternShot_FireReturn(pattern);
-      check(spawned.size() == 1);
-      int laser_id = static_cast<int>(spawned.front().as_int());
+      check(spawned.length_as_array() == 1);
+      int laser_id = static_cast<int>(spawned.index_as_array(0).as_int());
       game::ShotView laser{*world, laser_id};
       check(laser.valid() && laser.get_delay() == 13);
       check(laser.data.lasers.width[laser.slot()] == 9 && laser.data.lasers.length[laser.slot()] == 61);
       check(host.ObjMove_GetPosition(laser_id) == std::vector<double>{41.5, 21.});
       check(host.ObjMove_GetParent(laser_id) == group);
       check(world->shot_extras().styles.get(laser_id).transforms.size() == 1);
+      int ephemeral = host.ObjPatternShot_Create();
+      int anchor    = host.Obj_Create();
+      host.ObjPatternShot_SetParentObject(ephemeral, anchor);
+      host.ObjPatternShot_SetAutoDelete(ephemeral, true);
+      world->delete_object(anchor);
+      world->work_stage_objects(*stage.get_intersection_manager());
+      check(!world->is_existing_object(ephemeral));
     }
     game::StgStageScript                               script(nullptr);
     std::shared_ptr<game::StgStageScriptObjectManager> objects =

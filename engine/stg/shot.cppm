@@ -100,7 +100,7 @@ struct ShotDraw {
   ShotStyle const*           style{};
   bool                       subpixel{};
   std::array<float, 2>       pivot_offset{};
-  bool                       body_only{}, source_only{};
+  bool                       body_only{}, source_only{}, custom_delay_graphic{};
   void                       render_end(
     ShotDataEntry const&,
     TextureSize,

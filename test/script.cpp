@@ -674,7 +674,7 @@ void standard_library() {
       stage.ObjMoveParent_SetParentObject(group, shot);
       auto child = world->insert_shot(0, true, .5);
       stage.ObjMoveParent_AddChild(group, child);
-      check(stage.ObjMoveParent_GetChildren(group).size() == 1);
+      check(stage.ObjMoveParent_GetChildren(group).length_as_array() == 1);
       stage.ObjMove_SetRelativePosition(child, 2, 0);
       stage.ObjMoveParent_SetTransformScale(group, 2., 3.);
       stage.ObjMoveParent_SetTransformOrder(group, 1);
@@ -708,7 +708,14 @@ void standard_library() {
       stage.ObjMoveParent_ResetTransformation(other_group);
       check(other->scale_x == 1. && other->scale_y == 1. && other->angle == 0.);
       stage.ObjMove_RemoveParent(child);
-      check(stage.ObjMoveParent_GetChildren(group).empty());
+      check(stage.ObjMoveParent_GetChildren(group).length_as_array() == 0);
+      auto const empty_pattern = stage.ObjPatternShot_FireReturn(-1);
+      auto*      stage_types   = stage.get_default_script_type_manager();
+      check(empty_pattern.has_data() && empty_pattern.length_as_array() == 0);
+      check(
+        empty_pattern.get_type()
+        && empty_pattern.get_type()->get_element() == stage_types->get_int_type()
+      );
       stage.ObjMove_AddPatternA5(child, 0, 2., 0., 0., 3., 1., 2., 4., -1, -1);
       auto* body = world->movement_at(child);
       body->stage_move();
@@ -2731,12 +2738,15 @@ void routed_events() {
 
       std::ofstream{path} << R"(
         let last = 0;
+        let count = 0;
         @Event {
           if (GetEventType() == 999) { SetScriptResult(last); }
+          else if (GetEventType() == 998) { SetScriptResult(count); count = 0; }
           else {
             assert(GetEventArgumentCount() == 3 && GetEventArgument(2) == 73, "delete arguments");
             assert(length(GetEventArgument(1)) == 2, "delete coordinates");
             last = GetEventType();
+            count += 1;
           }
         }
       )";
@@ -2753,6 +2763,29 @@ void routed_events() {
         stage.get_shot_manager()->set_delete_event_enable_by_type(code, true);
         shot.stage_send_delete_event(bit);
         check(scripts->get_script(receiver_id)->request_event(999).as_int() == code);
+        check(scripts->get_script(receiver_id)->request_event(998).as_int() == 1);
+      }
+      {
+        auto const to_item = game::stage_event(game::StgStageShotScript::EV_DELETE_SHOT_TO_ITEM);
+        stage.get_shot_manager()->set_delete_event_enable_by_type(to_item, true);
+        game::ShotView laser{*world, world->insert_shot(0, true, .5, engine::world::Beam::straight)};
+        laser.set_owner_type(game::ShotView::OWNER_ENEMY);
+        laser.set_shot_data_id(73);
+        laser.data.lasers.length[laser.slot()]       = 72;
+        laser.data.lasers.item_spacing[laser.slot()] = 24.;
+        laser.set_item_change_enable(true);
+        laser.convert_to_item();
+        check(scripts->get_script(receiver_id)->request_event(999).as_int() == to_item);
+        check(scripts->get_script(receiver_id)->request_event(998).as_int() == 3);
+        stage.get_shot_manager()->set_delete_event_enable_by_type(to_item, false);
+        game::ShotView muted{*world, world->insert_shot(0, true, .5, engine::world::Beam::straight)};
+        muted.set_owner_type(game::ShotView::OWNER_ENEMY);
+        muted.set_shot_data_id(73);
+        muted.data.lasers.length[muted.slot()]       = 72;
+        muted.data.lasers.item_spacing[muted.slot()] = 24.;
+        muted.set_item_change_enable(true);
+        muted.convert_to_item();
+        check(scripts->get_script(receiver_id)->request_event(998).as_int() == 0);
       }
     }
   }

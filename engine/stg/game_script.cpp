@@ -492,12 +492,24 @@ void StgStageScriptObjectManager::maintain_parents() {
       ++it;
     }
   }
+  for (auto it = patterns.begin(); it != patterns.end();) {
+    auto const  owner       = it->second.owner.lock();
+    bool const  alive       = owner && is_existing_object(it->first) && get_object(it->first) == owner;
+    auto const* p           = it->second.pattern.get();
+    bool const  parent_gone = p && p->auto_delete && (p->parent < 0 || !is_existing_object(p->parent));
+    if (!alive || parent_gone) {
+      if (alive) delete_object(it->first);
+      it = patterns.erase(it);
+    } else {
+      ++it;
+    }
+  }
 }
 
 void StgStageScriptObjectManager::work_stage_objects(StgIntersectionManager& hits) {
   object_hits_ = &hits;
   work_object();
-  if (!parents.empty()) maintain_parents();
+  if (!parents.empty() || !patterns.empty()) maintain_parents();
   hits.end_objects();
   object_hits_ = nullptr;
 }

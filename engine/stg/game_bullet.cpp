@@ -663,11 +663,14 @@ StgShotData* ShotView::stage_get_shot_data() {
 void ShotView::convert_to_item() {
   if (is_deleted()) return;
   auto ticket = objects->slot_ticket(id_object_);
+  bool const enemy    = data.side[row] == OWNER_ENEMY;
+  bool const extended = extended_shots();
   if (data.rules[row].convert) {
-    bool enemy = data.side[row] == OWNER_ENEMY;
-    int  x = number<int>(get_position_x()), y = number<int>(get_position_y());
+    int x = number<int>(get_position_x()), y = number<int>(get_position_y());
     convert_beam();
-    if (enemy) stage_send_delete_event(StgShotManager::BIT_EV_DELETE_TO_ITEM, POINT{x, y});
+    if (!extended && enemy) stage_send_delete_event(StgShotManager::BIT_EV_DELETE_TO_ITEM, POINT{x, y});
+  } else if (extended && enemy) {
+    stage_send_delete_event(StgShotManager::BIT_EV_DELETE_IMMEDIATE);
   }
   if (objects->matches_generation(id_object_, ticket)) objects->delete_object(id_object_);
 }
@@ -737,41 +740,38 @@ void ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
   auto* shot = stage_get_shot_data();
   auto* style = objects->shot_extras().styles.find(id_object_);
   auto* body = shot;
-  std::optional<ShotStyle> delay_style;
-  if (shot && shot->entry().delay_id >= 0 && (!style || style->graphic < 0) && data.delay[row] > 0) {
-    if (style) delay_style.emplace(*style);
-    else delay_style.emplace();
-    delay_style->graphic = shot->entry().delay_id;
-    style = &*delay_style;
-  }
-  if (style && style->graphic >= 0 && (data.delay[row] > 0 || form() == Beam::straight)) {
+  int const delay_graphic = (style && style->graphic >= 0) ? style->graphic
+                          : (shot && data.delay[row] > 0)  ? shot->entry().delay_id
+                                                           : -1;
+  if (delay_graphic >= 0 && (data.delay[row] > 0 || form() == Beam::straight)) {
     auto* manager = stage_controller_->get_shot_manager();
     auto* list =
       get_owner_type() == OWNER_PLAYER ? manager->get_player_shot_data_list() : manager->get_enemy_shot_data_list();
-    if (auto override_data = list->get_data(style->graphic)) shot = override_data.get();
+    if (auto override_data = list->get_data(delay_graphic)) shot = override_data.get();
   }
   if (!shot) return;
   auto const& texture = shot->get_texture();
   if (!texture) return;
   engine::stg::ShotDraw draw{
-    .position     = {get_position_x(), get_position_y()},
-    .direction    = get_direction_angle(),
-    .z            = data.z[row],
-    .angle        = data.angle[row],
-    .scale        = data.scale[row],
-    .color        = data.color[row],
-    .age          = data.age[row],
-    .delay        = data.delay[row],
-    .fade         = data.fade[row],
-    .blend        = data.blend[row],
-    .source_blend = data.source_blend[row],
-    .delay_blend  = stage_controller_->get_shot_manager()->delay_blend,
-    .form         = form(),
-    .beams        = data.lasers,
-    .slot         = slot(),
-    .curve        = form() == Beam::curve ? &history() : nullptr,
-    .style        = style,
-    .subpixel     = subpixel
+    .position             = {get_position_x(), get_position_y()},
+    .direction            = get_direction_angle(),
+    .z                    = data.z[row],
+    .angle                = data.angle[row],
+    .scale                = data.scale[row],
+    .color                = data.color[row],
+    .age                  = data.age[row],
+    .delay                = data.delay[row],
+    .fade                 = data.fade[row],
+    .blend                = data.blend[row],
+    .source_blend         = data.source_blend[row],
+    .delay_blend          = stage_controller_->get_shot_manager()->delay_blend,
+    .form                 = form(),
+    .beams                = data.lasers,
+    .slot                 = slot(),
+    .curve                = form() == Beam::curve ? &history() : nullptr,
+    .style                = style,
+    .subpixel             = subpixel,
+    .custom_delay_graphic = delay_graphic >= 0
   };
   if ((draw.style ? draw.style->rounding.value_or(snap) : snap) && draw.form == Beam::normal) {
     draw.position.x = std::trunc(draw.position.x);
@@ -781,8 +781,8 @@ void ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
     auto const& tex = image->get_texture();
     if (!tex) return;
     if (subpixel && (draw.form == Beam::normal || draw.delay > 0)) {
-      auto const src = (draw.delay > 0 && (!draw.style || draw.style->graphic < 0)) ? image->entry().delay_rect
-                                                                                    : image->entry().rect_at(draw.age);
+      auto const src =
+        (draw.delay > 0 && !draw.custom_delay_graphic) ? image->entry().delay_rect : image->entry().rect_at(draw.age);
       draw.pivot_offset = session::pivot_offset(
         tex->data ? tex->data->asset().get() : nullptr,
         session::Rect{
@@ -862,14 +862,26 @@ void ShotView::set_shot_data_id(int id) {
 engine::world::CurveHistory& ShotView::history() { return objects->shot_extras().curves.get(id_object_); }
 
 void ShotView::convert_beam() {
+  bool const extended = extended_shots();
+  if (extended) {
+    if (data.side[row] != OWNER_ENEMY) return;
+    auto* shots = stage_controller_->get_shot_manager();
+    if (!shots || !shots->is_delete_event_enable(StgShotManager::BIT_EV_DELETE_TO_ITEM)) return;
+  }
   auto* items  = stage_controller_->get_item_manager();
   auto  script = stage_controller_->get_script_manager_p()->get_item_script();
   bool  ready  = !data.delay[row];
   auto  emit   = [&](double x, double y) {
     if (script == nullptr) return;
-    auto const pos = std::to_array<double>({x, y});
-    int const event = stage_event(StgStageScript::EV_DELETE_SHOT_TO_ITEM);
-    if (!extended_shots()) {
+    auto const pos   = std::to_array<double>({x, y});
+    int const  event = stage_event(StgStageScript::EV_DELETE_SHOT_TO_ITEM);
+    if (extended) {
+      script->request_event_lazy(event, [&] {
+        return std::array{
+          value::integer(id_object_), script->create_real_array_value(pos), value::integer(get_shot_data_id())
+        };
+      }, 3);
+    } else {
       script->request_event_lazy(event, [&] {
         return std::array{script->create_real_value(id_object_), script->create_real_array_value(pos)};
       }, 2);
@@ -878,7 +890,7 @@ void ShotView::convert_beam() {
   auto reward = [&](double x, double y) {
     if (items->is_default_bonus_item_enable()) items->grant_bonus({x, y});
   };
-  engine::stg::ShotCore{data, row}
+  engine::stg::ShotCore{data, row, extended}
     .geometry(*motion(), form() == Beam::curve ? &history() : nullptr)
     .convert(ready, emit, reward);
 }

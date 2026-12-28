@@ -3353,16 +3353,16 @@ auto StgStageScript::ObjPatternShot_Create() -> int {
   return id;
 }
 
-auto StgStageScript::ObjPatternShot_FireReturn(int id) -> std::vector<ScriptValue> {
-  std::vector<ScriptValue> ids;
-  auto*                    p = pattern_shot(id);
-  if (!p || p->image < 0 || p->way <= 0 || p->stack <= 0 || !stage_controller_) return ids;
+auto StgStageScript::ObjPatternShot_FireReturn(int id) -> ScriptValue {
+  std::vector<int> ids;
+  auto*            p = pattern_shot(id);
+  if (!p || p->image < 0 || p->way <= 0 || p->stack <= 0 || !stage_controller_) return object_ids(ids);
   auto const pattern = *p;
   int        kind    = pattern.kind;
-  if (kind < 0 || kind > 16) return ids;
+  if (kind < 0 || kind > 16) return object_ids(ids);
   auto* manager = stage_controller_->get_shot_manager();
-  auto info = stage_controller_->get_stage_information();
-  if (!manager || !info) return ids;
+  auto  info    = stage_controller_->get_stage_information();
+  if (!manager || !info) return object_ids(ids);
   auto rng = info->get_mersenne_twister();
   auto x = (pattern.x == ShotPattern::reset ? Func_ObjMove_GetX(pattern.parent) : pattern.x) + pattern.offset_x;
   auto y = (pattern.y == ShotPattern::reset ? Func_ObjMove_GetY(pattern.parent) : pattern.y) + pattern.offset_y;
@@ -3375,7 +3375,7 @@ auto StgStageScript::ObjPatternShot_FireReturn(int id) -> std::vector<ScriptValu
   int  count       = kind == 8 || kind == 9 ? 1 : stacks;
   for (int outer{}; outer < (stack_first ? count : ways); ++outer)
     for (int inner{}; inner < (stack_first ? ways : count); ++inner) {
-      if (manager->get_shot_count_all() >= StgShotManager::shot_max) return ids;
+      if (manager->get_shot_count_all() >= StgShotManager::shot_max) return object_ids(ids);
       int    i = stack_first ? inner : outer, j = stack_first ? outer : inner;
       double u      = stacks > 1 ? static_cast<double>(j) / (stacks - 1) : 0.;
       double speed  = pattern.speed + (pattern.last - pattern.speed) * u;
@@ -3397,7 +3397,7 @@ auto StgStageScript::ObjPatternShot_FireReturn(int id) -> std::vector<ScriptValu
         radius    *= std::hypot(dx, dy);
         speed      = pattern.speed * std::hypot(dx, dy);
       } else if (kind == 8 || kind == 9) {
-        if (pattern.speed == 0) return ids;
+        if (pattern.speed == 0) return object_ids(ids);
         double t = (spoke + pattern.spread) * rad, dx = std::cos(t), dy = pattern.last / pattern.speed * std::sin(t);
         angle   = base + std::atan2(dy, dx) / rad;
         radius *= std::hypot(dx, dy);
@@ -3439,15 +3439,15 @@ auto StgStageScript::ObjPatternShot_FireReturn(int id) -> std::vector<ScriptValu
       case OBJ_CURVE_LASER:
         shot = number<int>(Func_CreateCurveLaserA1({px, py, speed, angle, pattern.length, pattern.width, pattern.image, pattern.delay}));
         break;
-      default: return ids;
+      default: return object_ids(ids);
       }
-      if (shot < 0) return ids;
+      if (shot < 0) return object_ids(ids);
       Func_ObjRender_SetBlendType({shot, pattern.blend});
       if (pattern.shot_parent >= 0) ObjMoveParent_AddChild(pattern.shot_parent, shot);
       if (!pattern.transforms.empty()) stage_objects().shot_extras().styles.get(shot).transforms = pattern.transforms;
-      ids.push_back(ScriptValue::integer(shot));
+      ids.push_back(shot);
     }
-  return ids;
+  return object_ids(ids);
 }
 
 auto StgStageScript::ObjPatternShot_SetAngle(int id, double angle, double spread) -> void {
@@ -3795,15 +3795,15 @@ auto StgStageScript::ObjMoveParent_RemoveChildren(int id) -> void {
   w.clear_children(*p);
 }
 
-auto StgStageScript::ObjMoveParent_GetChildren(int id) -> std::vector<ScriptValue> {
-  std::vector<ScriptValue> result;
+auto StgStageScript::ObjMoveParent_GetChildren(int id) -> ScriptValue {
+  std::vector<int> result;
   if (obj_manager_) {
     auto& w = stage_objects();
     if (auto* p = w.find_parent(id))
       for (auto key: p->children)
-        if (w.resolve_motion(key)) result.push_back(ScriptValue::integer(key.id));
+        if (w.resolve_motion(key)) result.push_back(key.id);
   }
-  return result;
+  return object_ids(result);
 }
 
 auto StgStageScript::ObjMoveParent_SetParentObject(int id, int target) -> void {

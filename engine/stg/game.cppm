@@ -1645,7 +1645,7 @@ class StgStageScript: public StgControlScript {
   [[= script::ScriptFn{.dialects = zl_mask}]] auto ObjMoveParent_Create() -> int;
   [[= script::ScriptFn{.dialects = zl_mask}]] auto ObjMoveParent_AddChild(int id, int child) -> void;
   [[= script::ScriptFn{.dialects = zl_mask}]] auto ObjMoveParent_RemoveChildren(int id) -> void;
-  [[= script::ScriptFn{.dialects = zl_mask}]] auto ObjMoveParent_GetChildren(int id) -> std::vector<ScriptValue>;
+  [[= script::ScriptFn{.dialects = zl_mask}]] auto ObjMoveParent_GetChildren(int id) -> ScriptValue;
   [[= script::ScriptFn{.dialects = zl_mask}]] auto ObjMoveParent_SetParentObject(int id, int target) -> void;
   [[= script::ScriptFn{.dialects = zl_mask, .leaf = true}]] auto
     ObjMoveParent_SetPositionOffset(int id, double x, double y) -> void;
@@ -1830,7 +1830,7 @@ class StgStageScript: public StgControlScript {
   [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjPatternShot_SetTransform(int id, int slot, int act, double first, std::span<ScriptValue const> args) -> void;
   [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjPatternShot_Create() -> int;
 
-  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjPatternShot_FireReturn(int id) -> std::vector<ScriptValue>;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjPatternShot_FireReturn(int id) -> ScriptValue;
 
   [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjPatternShot_SetAngle(int id, double angle, double spread) -> void;
 
