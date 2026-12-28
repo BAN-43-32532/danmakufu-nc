@@ -1,10 +1,10 @@
-export module dnc.archive.view;
+export module dnc.archiver.view;
 import std;
-export import dnc.archive.model;
-export import dnc.archive.text;
+export import dnc.archiver.model;
+export import dnc.archiver.text;
 import dnc.engine.platform.config_ui;
 
-export namespace archive_app {
+export namespace archiver_app {
 [[nodiscard]] auto display_size(std::uint64_t bytes) -> std::string;
 
 auto describe_error(engine::error code, std::string_view path, std::size_t language) -> std::string;
@@ -50,4 +50,4 @@ struct View {
   auto table(float height) -> void;
   auto settings() -> void;
 };
-}  // namespace archive_app
+}  // namespace archiver_app

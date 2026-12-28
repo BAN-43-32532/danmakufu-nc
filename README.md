@@ -24,7 +24,7 @@ cmake --build --preset release
 ctest --test-dir build --output-on-failure
 ```
 
-The runtime and both tools (`dnc_config.exe` and `dnc_archive.exe`) are written to `build/bin/`. Configure with `-DDNC_COMPILE_JOBS=1` to reduce peak memory, or `-DDNC_PLAYTEST_GAMES=` to disable local deployment.
+The runtime and both tools (`dnc_config.exe` and `dnc_archiver.exe`) are written to `build/bin/`. Configure with `-DDNC_COMPILE_JOBS=1` to reduce peak memory, or `-DDNC_PLAYTEST_GAMES=` to disable local deployment.
 
 ### Dependencies and offline builds
 

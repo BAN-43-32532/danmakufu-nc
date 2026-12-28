@@ -1,9 +1,9 @@
-module dnc.archive.view;
+module dnc.archiver.view;
 import std;
 import dnc.vendor.imgui;
 import dnc.engine.graphics.imgui_host;
 
-namespace archive_app {
+namespace archiver_app {
 auto display_size(std::uint64_t bytes) -> std::string {
   if (bytes < 1024) return std::format("{} B", bytes);
   if (bytes < 1024 * 1024) return std::format("{:.1f} KiB", static_cast<double>(bytes) / 1024);
@@ -357,7 +357,7 @@ auto View::draw() -> labels::Id {
   gui::SetNextWindowPos({0, 0});
   gui::SetNextWindowSize(gui::GetIO().DisplaySize);
   gui::Begin(
-    "##archive", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings
+    "##archiver", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings
   );
   auto const gap          = gui::GetStyle().ItemSpacing.x;
   auto const line         = gui::GetFrameHeightWithSpacing();
@@ -544,4 +544,4 @@ auto View::draw() -> labels::Id {
   gui::End();
   return action;
 }
-}  // namespace archive_app
+}  // namespace archiver_app

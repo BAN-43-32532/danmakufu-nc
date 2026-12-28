@@ -1,9 +1,9 @@
-export module dnc.archive.model;
+export module dnc.archiver.model;
 import std;
 export import dnc.engine.core.archive;
 import dnc.engine.asset.unicode;
 
-export namespace archive_app {
+export namespace archiver_app {
 namespace arc = engine::archive;
 
 namespace fs = std::filesystem;
@@ -558,4 +558,4 @@ struct Model {
     return indices;
   }
 };
-}  // namespace archive_app
+}  // namespace archiver_app

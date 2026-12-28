@@ -8,14 +8,14 @@ import dnc.engine.graphics.imgui_host;
 import dnc.engine.core.config;
 import dnc.engine.asset.unicode;
 import dnc.engine.session.presentation;
-import dnc.archive.cli;
+import dnc.archiver.cli;
 import dnc.engine.platform.console;
 import dnc.engine.platform.desktop;
-import dnc.archive.view;
+import dnc.archiver.view;
 
 static_assert(sizeof(void*) == 8);
 
-namespace archive_app {
+namespace archiver_app {
 namespace {
 namespace model = engine::config_ui;
 namespace gfx   = engine::graphics;
@@ -116,7 +116,7 @@ struct Session {
 
   auto initialize() -> bool {
     if (!window || !SDL_GetWindowSizeInPixels(window, &width, &height) || width <= 0 || height <= 0) return false;
-    engine::platform::set_window_icon(window, engine::platform::WindowIcon::archive);
+    engine::platform::set_window_icon(window, engine::platform::WindowIcon::archiver);
     gfx::DeviceConfig device{
       .window = window, .width = static_cast<unsigned>(width), .height = static_cast<unsigned>(height)
     };
@@ -479,15 +479,15 @@ auto init(void** state, std::span<std::string_view const> args) -> SDL_AppResult
   auto [filtered, allow_multiple] = engine::platform::startup_arguments(args);
   auto paths                      = gui_paths(filtered);
   if (!filtered.empty() && paths.empty()) {
-    int code = archive_app::cli(filtered);
+    int code = archiver_app::cli(filtered);
     if (code == 2) engine::platform::console::invalid_arguments();
     return code ? SDL_APP_FAILURE : SDL_APP_SUCCESS;
   }
   auto root = engine::vfs::module_path();
   root.resize(root.find_last_of("/\\") + 1);
   if (root.empty()) return SDL_APP_FAILURE;
-  auto& app = archive_app::application.emplace(std::move(root));
-  if (!allow_multiple && !app.instance.acquire("dnc_archive", app.instance_directory)) {
+  auto& app = archiver_app::application.emplace(std::move(root));
+  if (!allow_multiple && !app.instance.acquire("dnc_archiver", app.instance_directory)) {
     bool sent = paths.empty() ? app.instance.activate_existing() : app.instance.forward(paths);
     if (!sent && !paths.empty()) {
       auto lang  = engine::platform::default_ui_language();
@@ -496,35 +496,35 @@ auto init(void** state, std::span<std::string_view const> args) -> SDL_AppResult
         {.title = labels::strings[labels::title][index], .heading = labels::strings[labels::handoff][index]}
       );
     }
-    archive_app::application.reset();
+    archiver_app::application.reset();
     return (sent || paths.empty()) ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
   }
   if (!app.start(paths)) return SDL_APP_FAILURE;
   *state = &*app.session;
   return SDL_APP_CONTINUE;
 }
-}  // namespace archive_app
+}  // namespace archiver_app
 
 extern "C" auto SDL_AppInit(void** state, int argc, char** argv) -> SDL_AppResult {
   engine::platform::install_crash_guard();
   auto arguments = engine::platform::normalize_arguments(argc, argv);
-  return archive_app::init(state, arguments);
+  return archiver_app::init(state, arguments);
 }
 
 extern "C" auto SDL_AppEvent(void* state, SDL_Event* event) -> SDL_AppResult {
   if (!state) return SDL_APP_CONTINUE;
-  auto& ui = *static_cast<archive_app::Session*>(state);
+  auto& ui = *static_cast<archiver_app::Session*>(state);
   ui.consume(*event);
   return ui.quit ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
 }
 
 extern "C" auto SDL_AppIterate(void* state) -> SDL_AppResult {
   if (!state) return SDL_APP_CONTINUE;
-  auto& ui = *static_cast<archive_app::Session*>(state);
+  auto& ui = *static_cast<archiver_app::Session*>(state);
   if (std::exchange(ui.iterating, true)) return SDL_APP_CONTINUE;
   auto result  = ui.iterate();
   ui.iterating = false;
   return result;
 }
 
-extern "C" auto SDL_AppQuit(void*, SDL_AppResult) -> void { archive_app::application.reset(); }
+extern "C" auto SDL_AppQuit(void*, SDL_AppResult) -> void { archiver_app::application.reset(); }

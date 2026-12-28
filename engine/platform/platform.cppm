@@ -9,7 +9,7 @@ auto               install_crash_guard() noexcept -> void;
 [[nodiscard]] auto normalize_arguments(int argc, char const* const* argv) -> std::vector<std::string_view>;
 [[nodiscard]] auto default_ui_language() noexcept -> std::string_view;
 [[nodiscard]] auto high_contrast() noexcept -> bool;
-enum class WindowIcon : std::uint8_t { game, config, archive };
+enum class WindowIcon : std::uint8_t { game, config, archiver };
 [[nodiscard]] auto native_window_handle(SDL_Window* window) noexcept -> void*;
 auto               set_window_icon(SDL_Window* window, WindowIcon kind) noexcept -> void;
 auto               title_bar(SDL_Window* owner, bool dark) noexcept -> void;

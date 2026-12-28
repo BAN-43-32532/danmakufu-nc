@@ -9,12 +9,12 @@ import dnc.engine.graphics.imgui_host;
 import dnc.vendor.sdl;
 import dnc.vendor.imgui;
 import dnc.engine.session.presentation;
-import dnc.archive.view;
+import dnc.archiver.view;
 
 namespace {
 namespace arc    = engine::archive;
 namespace fs     = std::filesystem;
-namespace labels = archive_app::labels;
+namespace labels = archiver_app::labels;
 
 auto check(bool ok, std::source_location loc = std::source_location::current()) -> void {
   if (!ok) {
@@ -92,7 +92,7 @@ auto sx_mounts(fs::path const& root) -> void {
   check(host.has_directory("standard/dir") && host.open("wide/dir/key.txt") && !host.open("dir/key.txt"));
   host.unmount(first);
   check(host.mounted(second) && !host.mounted(first));
-  archive_app::Model model;
+  archiver_app::Model model;
   auto const         directory = engine::io::utf8_path((root / "wide").native());
   model.browsing               = true;
   check(!model.drop(std::array{directory}, "wrong"));
@@ -375,7 +375,7 @@ auto capture_archive() -> void {
   for (auto theme: {config_ui::ThemeMode::light, config_ui::ThemeMode::dark}) {
     imgui::apply_theme(theme, 1);
     for (int state = 0; state < 5; ++state) {
-      archive_app::View view;
+      archiver_app::View view;
       view.palette  = config_ui::palette_for(theme);
       view.language = 1;
       auto& model   = view.model;
@@ -416,7 +416,7 @@ auto capture_archive() -> void {
         model.toggle(2, false);
       }
       if (state == 4) {
-        archive_app::FolderIndex index;
+        archiver_app::FolderIndex index;
         index.root = "D:/project/素材";
         for (auto path: {"角色/a.dat", "背景/a.dat", "背景/二面/b.dat"}) {
           index.packages.push_back(
@@ -488,8 +488,8 @@ auto capture_archive() -> void {
 }
 
 auto folder_unpack(fs::path const& root) -> void {
-  using archive_app::path_text;
-  using archive_app::process_folder;
+  using archiver_app::path_text;
+  using archiver_app::process_folder;
   auto tree = root / "tree", target = root / "output-folder";
   auto character = engine::io::native_path("角色");
   fs::create_directories(tree / character);
@@ -501,7 +501,7 @@ auto folder_unpack(fs::path const& root) -> void {
   write(tree / "other" / "plain.txt", "plain");
   write(tree / "bad.dat", "invalid");
   auto               source = path_text(tree);
-  archive_app::Model model;
+  archiver_app::Model model;
   model.browsing = true;
   check(model.drop(std::array{source}) && model.browsing && model.batch());
   check(model.names.size() == 4 && model.folder.skipped == 1 && model.folder.first_skipped == "bad.dat");
@@ -530,7 +530,7 @@ auto folder_unpack(fs::path const& root) -> void {
   check(read(target / "tree (2)" / "extra" / "cli" / "sample.png") == sample);
   std::stop_source stop;
   stop.request_stop();
-  check(archive_app::scan_folder(source, {}, stop.get_token()).error() == engine::error::cancelled);
+  check(archiver_app::scan_folder(source, {}, stop.get_token()).error() == engine::error::cancelled);
   check(
     process_folder(source, all, destination, {}, stop.get_token(), report, failed).error() == engine::error::cancelled
   );
@@ -541,7 +541,7 @@ auto folder_unpack(fs::path const& root) -> void {
 auto model_and_view(fs::path const& root) -> void {
   for (auto const& text: labels::strings)
     for (auto value: text) check(!value.empty() && engine::text::from_utf8(value).has_value());
-  archive_app::View view;
+  archiver_app::View view;
   auto&             model = view.model;
   auto              dir   = root / "inputs";
   write(dir / "a.dat", "data");
@@ -565,16 +565,16 @@ auto model_and_view(fs::path const& root) -> void {
   model.clear();
   check(model.roots.empty() && model.sources.empty());
   auto path = engine::io::utf8_path((root / "cli.dat").native());
-  using archive_app::path_text;
+  using archiver_app::path_text;
   folder_unpack(root);
   auto folder = path_text(dir);
   auto batch  = std::array<std::string_view, 2>{path, folder};
-  check(archive_app::gui_paths(batch).size() == 2);
+  check(archiver_app::gui_paths(batch).size() == 2);
   for (auto word: {"pack", "unpack", "inspect", "verify", "list", "help", "--help", "-h", "--bogus"})
-    check(archive_app::gui_paths(std::array<std::string_view, 2>{word, path}).empty());
-  check(archive_app::gui_paths(std::array<std::string_view, 2>{path, "-h"}).empty());
-  check(archive_app::gui_paths(std::array<std::string_view, 1>{"not-present"}).empty());
-  archive_app::Inbox inbox;
+    check(archiver_app::gui_paths(std::array<std::string_view, 2>{word, path}).empty());
+  check(archiver_app::gui_paths(std::array<std::string_view, 2>{path, "-h"}).empty());
+  check(archiver_app::gui_paths(std::array<std::string_view, 1>{"not-present"}).empty());
+  archiver_app::Inbox inbox;
   check(inbox.push({path}, true) && inbox.push({folder}, false));
   check(!inbox.take(true, false) && !inbox.take(false, true));
   auto first = inbox.take(false, false);
@@ -672,9 +672,9 @@ auto model_and_view(fs::path const& root) -> void {
   check(view.job_options(true).key.empty() && view.job_options(false).key.empty());
   check(arc::verify(keyed, arc::Format::auto_detect, 0, {}, {}, nullptr, snapshot.key).has_value());
   check(model.drop(std::array{path}) && model.visible.size() == 2);
-  check(archive_app::display_size(1023) == "1023 B");
-  check(archive_app::display_size(1536) == "1.5 KiB");
-  check(archive_app::display_size(1048576) == "1.00 MiB");
+  check(archiver_app::display_size(1023) == "1023 B");
+  check(archiver_app::display_size(1536) == "1.5 KiB");
+  check(archiver_app::display_size(1048576) == "1.00 MiB");
   model.filter(".PnG");
   model.select(true);
   check(model.visible.size() == 1 && model.selected_indices() == std::vector<std::size_t>{1});
@@ -758,7 +758,7 @@ auto main(int argc, char** argv) -> int {
   }
   sx_mounts(root);
   failures(root);
-  command_line(root, fs::path(options[0]).parent_path() / "dnc_archive.exe");
+  command_line(root, fs::path(options[0]).parent_path() / "dnc_archiver.exe");
   if (options.size() == 2 && options[1] == "--capture-warp") capture_archive();
   model_and_view(root);
   check(root.parent_path() == fs::current_path() && root.filename().string().starts_with("archive-test-"));

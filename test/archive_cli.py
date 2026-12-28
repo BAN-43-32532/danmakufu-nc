@@ -38,7 +38,7 @@ def main(exe: Path) -> None:
                 raise RuntimeError(result)
             return result
 
-        if b"dnc_archive pack" not in run("--help").stdout:
+        if b"dnc_archiver pack" not in run("--help").stdout:
             raise RuntimeError("missing CLI help")
         if run("--allow-multiple", "--help").stdout != run("--help").stdout:
             raise RuntimeError("allow-multiple changed CLI help")

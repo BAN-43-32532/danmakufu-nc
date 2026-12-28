@@ -1,18 +1,18 @@
-module dnc.archive.cli;
+module dnc.archiver.cli;
 import std;
 import dnc.engine.platform.console;
 import dnc.engine.core.archive;
 import dnc.engine.asset.unicode;
 
-namespace archive_app {
+namespace archiver_app {
 namespace {
 namespace arc = engine::archive;
 constexpr std::string_view help =
-  R"(dnc_archive pack <output.dat> <input1> [input2 ...] [--format=utf16|cp932|cp936|utf8|ph3sx] [--key=<str>] [--level=1..12] [--compress-table] [--compress-media] [--threads=N]
-dnc_archive unpack <archive.dat> <output_dir> [--format=auto|utf16|cp932|cp936|utf8|ph3sx] [--key=<str>] [--no-overwrite] [--threads=N]
-dnc_archive list <archive.dat> [--format=auto|utf16|cp932|cp936|utf8|ph3sx] [--key=<str>]
-dnc_archive verify <archive.dat> [--format=auto|utf16|cp932|cp936|utf8|ph3sx] [--key=<str>] [--threads=N]
-dnc_archive --help | -h
+  R"(dnc_archiver pack <output.dat> <input1> [input2 ...] [--format=utf16|cp932|cp936|utf8|ph3sx] [--key=<str>] [--level=1..12] [--compress-table] [--compress-media] [--threads=N]
+dnc_archiver unpack <archive.dat> <output_dir> [--format=auto|utf16|cp932|cp936|utf8|ph3sx] [--key=<str>] [--no-overwrite] [--threads=N]
+dnc_archiver list <archive.dat> [--format=auto|utf16|cp932|cp936|utf8|ph3sx] [--key=<str>]
+dnc_archiver verify <archive.dat> [--format=auto|utf16|cp932|cp936|utf8|ph3sx] [--key=<str>] [--threads=N]
+dnc_archiver --help | -h
 )";
 
 auto parse_number(std::string_view s, auto& value) -> bool {
@@ -114,4 +114,4 @@ auto cli(std::span<std::string_view const> args) -> int {
   }
   return 0;
 }
-}  // namespace archive_app
+}  // namespace archiver_app

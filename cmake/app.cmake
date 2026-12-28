@@ -1,4 +1,4 @@
-foreach(app IN ITEMS dnc config archive)
+foreach(app IN ITEMS dnc config archiver)
     file(GLOB ${app}_modules CONFIGURE_DEPENDS "app/${app}/*.cppm")
     file(GLOB ${app}_sources CONFIGURE_DEPENDS "app/${app}/*.cpp")
     list(FILTER ${app}_sources EXCLUDE REGEX "/(main|lifecycle)[.]cpp$")
@@ -24,19 +24,19 @@ dnc_enable_fat_lto(dnc_app)
 add_executable(dnc app/dnc/main.cpp app/dnc/lifecycle.cpp)
 target_link_libraries(dnc PRIVATE dnc_app)
 list(APPEND config_sources ${dnc_config_bridge})
-foreach(tool IN ITEMS config archive)
+foreach(tool IN ITEMS config archiver)
     add_executable(dnc_${tool} app/${tool}/main.cpp ${${tool}_sources})
     target_sources(dnc_${tool} PRIVATE FILE_SET CXX_MODULES FILES ${${tool}_modules})
     target_link_libraries(dnc_${tool} PRIVATE dnc_engine imgui)
 endforeach()
-foreach(target IN ITEMS dnc dnc_config dnc_archive)
+foreach(target IN ITEMS dnc dnc_config dnc_archiver)
     target_link_libraries(${target} PRIVATE dnc_sdl_main)
     target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-Werror>")
     dnc_configure_executable_lto(${target} FALSE)
 endforeach()
 dnc_configure_gui_app(dnc "Danmakufu: New Classic" cmake/platform/dnc.rc dnc.ico)
 dnc_configure_gui_app(dnc_config "Danmakufu: New Classic Config" app/config/dnc_config.rc dnc_config.ico)
-dnc_configure_gui_app(dnc_archive "Danmakufu: New Classic Archive Tool" app/archive/dnc_archive.rc dnc.ico)
+dnc_configure_gui_app(dnc_archiver "Danmakufu: New Classic Archiver" app/archiver/dnc_archiver.rc dnc_archiver.ico)
 
 if(WIN32)
     add_custom_target(dnc_deploy_playtest
@@ -46,9 +46,9 @@ if(WIN32)
         COMMAND "${CMAKE_COMMAND}" "-Dconfig=$<CONFIG>" "-Dsource=$<TARGET_FILE:dnc_config>"
             "-Dgames=${DNC_PLAYTEST_GAMES}" "-Droot=${PROJECT_SOURCE_DIR}/playtest"
             -P "${PROJECT_SOURCE_DIR}/cmake/platform/deploy.cmake"
-        COMMAND "${CMAKE_COMMAND}" "-Dconfig=$<CONFIG>" "-Dsource=$<TARGET_FILE:dnc_archive>"
+        COMMAND "${CMAKE_COMMAND}" "-Dconfig=$<CONFIG>" "-Dsource=$<TARGET_FILE:dnc_archiver>"
             "-Dgames=${DNC_PLAYTEST_GAMES}" "-Droot=${PROJECT_SOURCE_DIR}/playtest"
             -P "${PROJECT_SOURCE_DIR}/cmake/platform/deploy.cmake"
-        DEPENDS dnc dnc_config dnc_archive
+        DEPENDS dnc dnc_config dnc_archiver
         VERBATIM)
 endif()
