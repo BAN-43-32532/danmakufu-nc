@@ -10,18 +10,19 @@ auto white_vertex() noexcept -> TransformedVertex {
   };
 }
 
-void set_rgb(std::span<TransformedVertex> vertices, int r, int g, int b) {
+auto set_rgb(std::span<TransformedVertex> vertices, int r, int g, int b) -> void {
   auto rgb = set_color_b(set_color_g(set_color_r(0, r), g), b);
   for (auto& v: vertices) v.diffuse_color = (v.diffuse_color & 0xff000000u) | rgb;
 }
 
-void set_uv_rect(std::span<TransformedVertex> vertices, double l, double t, double r, double b, float w, float h) {
+auto set_uv_rect(std::span<TransformedVertex> vertices, double l, double t, double r, double b, float w, float h)
+  -> void {
   if (!(w > 0 && h > 0) || !std::isfinite(w) || !std::isfinite(h)) return;
   for (unsigned i = 0; i < 4 && i < vertices.size(); ++i)
     vertices[i].texcoord = {static_cast<float>((i & 1u) ? r : l) / w, static_cast<float>((i & 2u) ? b : t) / h};
 }
 
-void set_xy_rect(std::span<TransformedVertex> vertices, double l, double t, double r, double b) {
+auto set_xy_rect(std::span<TransformedVertex> vertices, double l, double t, double r, double b) -> void {
   for (unsigned i = 0; i < 4 && i < vertices.size(); ++i)
     vertices[i].position = {
       static_cast<float>((i & 1u) ? r : l) - .5f, static_cast<float>((i & 2u) ? b : t) - .5f, 1, 1
@@ -184,8 +185,8 @@ auto pivot_offset(preload::GpuImage const* image, Rect src) -> std::array<float,
   auto const oy1{to_pixel_coord(src.bottom)};
   if (!ox0 || !oy0 || !ox1 || !oy1) return zero;
   auto x0{*ox0}, y0{*oy0}, x1{*ox1}, y1{*oy1};
-  if (x0 > x1) std::swap(x0, x1);
-  if (y0 > y1) std::swap(y0, y1);
+  if (x0 > x1) std::ranges::swap(x0, x1);
+  if (y0 > y1) std::ranges::swap(y0, y1);
   auto const key{
     std::array<int, 4>{x0, y0, x1, y1}
   };
@@ -207,10 +208,10 @@ auto pivot_offset(preload::GpuImage const* image, Rect src) -> std::array<float,
   if (!img) return cache_return(zero);
   auto const tw{static_cast<int>(img->width)};
   auto const th{static_cast<int>(img->height)};
-  x0 = std::clamp(x0, 0, tw);
-  x1 = std::clamp(x1, 0, tw);
-  y0 = std::clamp(y0, 0, th);
-  y1 = std::clamp(y1, 0, th);
+  x0 = std::ranges::clamp(x0, 0, tw);
+  x1 = std::ranges::clamp(x1, 0, tw);
+  y0 = std::ranges::clamp(y0, 0, th);
+  y1 = std::ranges::clamp(y1, 0, th);
   auto const w{x1 - x0};
   auto const h{y1 - y0};
   auto const min_bytes{static_cast<std::size_t>(tw) * static_cast<std::size_t>(th) * 4uz};

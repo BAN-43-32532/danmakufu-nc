@@ -326,7 +326,7 @@ void catalogs() {
   graphics.height = 480;
   graphics.set_viewport({0, 0, 640, 480});
   graphics.set_viewport({2, 2, std::numeric_limits<int>::max(), 9});
-  check(graphics.viewport.Width == 640 && graphics.presentation_rect({1280, 720}).left == 160);
+  check(graphics.viewport.width == 640 && graphics.presentation_rect({1280, 720}).left == 160);
   check(graphics.push_target(target.entry->asset()));
   check(!graphics.push_target(std::make_unique<preload::GpuImage>()) && graphics.target == target.entry->asset());
   check(graphics.pop_target() && !graphics.target && !graphics.pop_target());
@@ -2648,7 +2648,7 @@ auto render_semantics() -> void {
   host.set_fog(true, 0xff1248c0, {8, 100});
   auto preserved = [&] {
     auto const& vp{host.viewport};
-    check(vp.X == 32 && vp.Y == 16 && vp.Width == 384 && vp.Height == 448);
+    check(vp.x == 32 && vp.y == 16 && vp.width == 384 && vp.height == 448);
     check(host.view == camera.view() && host.projection == projection && camera.mat_projection_ == projection);
     check(host.cull == 3 && host.depth && host.write_depth && host.fog.enabled && host.blend == 1);
   };

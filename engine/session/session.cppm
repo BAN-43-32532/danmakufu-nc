@@ -133,7 +133,7 @@ class EngineCore {
     return true;
   }
 
-  void quiesce() {
+  auto quiesce() -> void {
     if (stopped_) return;
     stopped_ = true;
     context.jobs.stop();

@@ -21,8 +21,8 @@ struct InputHost {
   std::array<std::array<int, 32>, 4> pads_state{};
   bool woo_reset{};
   [[nodiscard]] auto                 initialize(bool window) -> bool;
-  void                               update();
-  void                               reset_pads();
+  auto                               update() -> void;
+  auto                               reset_pads() -> void;
   [[nodiscard]] auto                 key(int code) const noexcept -> int;
   [[nodiscard]] auto                 button(int code) const noexcept -> int;
   [[nodiscard]] auto                 pad(PadButton button) const noexcept -> int;

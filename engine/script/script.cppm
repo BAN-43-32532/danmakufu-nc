@@ -724,5 +724,9 @@ struct Cache {
   auto                    write(Expansion const& expansion) const -> void;
   [[nodiscard]] auto      read_native(bool wide) const -> std::vector<std::byte>;
   auto                    write_native(bool wide, std::span<std::byte const> data) const -> void;
+
+ private:
+  struct CleanupHistory;
+  static CleanupHistory cleanup_;
 };
 }  // namespace engine::script

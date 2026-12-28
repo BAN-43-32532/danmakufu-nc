@@ -29,7 +29,7 @@ class ResourceReader {
 
   [[nodiscard]] auto open() -> bool;
 
-  void close() { bytes_ = {}; }
+  auto close() -> void { bytes_ = {}; }
 
   [[nodiscard]] auto size() const noexcept -> int;
 
@@ -93,13 +93,13 @@ class VfsHost {
  public:
   explicit VfsHost(std::string root = {}): root_(std::move(root)) {}
 
-  void bind(jobs::JobSystem& jobs, vfs::FileSystem& files, content::Catalog* catalog);
+  auto bind(jobs::JobSystem& jobs, vfs::FileSystem& files, content::Catalog* catalog) -> void;
 
   [[nodiscard]] auto catalog() const noexcept -> content::Catalog& { return mounts().catalog; }
 
   [[nodiscard]] auto epoch() const noexcept -> std::uint64_t { return epoch_.load(); }
 
-  [[nodiscard]] bool narrow_archives_only() const { return mounts().files.narrow_archives_only(); }
+  [[nodiscard]] auto narrow_archives_only() const -> bool { return mounts().files.narrow_archives_only(); }
 
   [[nodiscard]] auto mounted(std::string_view path) const -> bool { return mounts().files.is_mounted(path); }
 
@@ -110,25 +110,25 @@ class VfsHost {
     std::uint64_t      read_offset = 0
   ) -> result<bool>;
   [[nodiscard]] auto archive_paths(std::string const& path, bool full) const -> std::vector<std::string>;
-  void               unmount(std::string const& path);
-  void               clear();
+  auto               unmount(std::string const& path) -> void;
+  auto               clear() -> void;
   [[nodiscard]] auto has_directory(std::string_view path) const -> bool;
   [[nodiscard]] auto resolve(std::string const& path) const -> result<ResourceReader>;
   [[nodiscard]] auto open(std::string const& path) const -> result<ByteSource>;
   [[nodiscard]] auto cached(std::string const& path, unsigned length, IncludeBatch& batch) const
     -> std::optional<std::uint64_t>;
   [[nodiscard]] auto include(std::string const& path, ReadMode mode, IncludeBatch& batch) const -> result<IncludeFile>;
-  void               subscribe(void const* key);
-  void               unsubscribe(void const* key);
+  auto               subscribe(void const* key) -> void;
+  auto               unsubscribe(void const* key) -> void;
   [[nodiscard]] auto post(void const* key, Callback<void()> const& action) -> bool;
   [[nodiscard]] auto idle() -> bool;
-  void               wait();
+  auto               wait() -> void;
 
   [[nodiscard]] auto closed() const -> bool {
     std::scoped_lock lock(gate_);
     return closed_;
   }
 
-  void shutdown();
+  auto shutdown() -> void;
 };
 }  // namespace engine::runtime

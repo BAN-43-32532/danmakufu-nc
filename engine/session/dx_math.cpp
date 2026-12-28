@@ -48,8 +48,8 @@ auto reduce(math::Mat4 matrix) -> Reduction {
       if (std::abs(a[i][k]) > std::abs(a[pivot][k])) pivot = i;
     if (a[pivot][k] == 0) return {.determinant = 0};
     if (pivot != k) {
-      std::swap(a[k], a[pivot]);
-      std::swap(b[k], b[pivot]);
+      std::ranges::swap(a[k], a[pivot]);
+      std::ranges::swap(b[k], b[pivot]);
       out.determinant = -out.determinant;
     }
     auto const factor{a[k][k]};

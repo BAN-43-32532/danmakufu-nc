@@ -58,14 +58,22 @@ struct Header {
 struct LegacyHeader {
   std::uint64_t signature, version, key, length, checksum;
 };
+}  // namespace
 
-auto clean_stale(std::wstring const& directory) -> void {
+struct Cache::CleanupHistory {
+  std::mutex             gate;
+  std::set<std::wstring> visited;
+
+  auto clean_stale(std::wstring const& directory) -> void;
+};
+
+Cache::CleanupHistory Cache::cleanup_{};
+
+auto Cache::CleanupHistory::clean_stale(std::wstring const& directory) -> void {
   if (directory.empty()) return;
   std::error_code ec;
   auto const path = std::filesystem::path(directory);
   if (!std::filesystem::is_directory(path, ec) || ec) return;
-  static std::mutex gate;
-  static std::set<std::wstring> visited;
   {
     std::scoped_lock lock(gate);
     if (!visited.insert(directory).second) return;
@@ -106,6 +114,7 @@ auto clean_stale(std::wstring const& directory) -> void {
   }
 }
 
+namespace {
 using Bytes = std::vector<std::byte>;
 
 auto filename(Cache const& c, wchar_t const* suffix) -> std::wstring {
@@ -370,9 +379,9 @@ struct Input {
   std::span<std::byte const>   payload;
 };
 
-auto read_file(Cache const& cache, wchar_t const* suffix, Input& input) -> bool {
+auto read_file(Cache const& cache, auto& cleanup, wchar_t const* suffix, Input& input) -> bool {
   if (cache.directory.empty()) return false;
-  clean_stale(cache.directory);
+  cleanup.clean_stale(cache.directory);
   CacheTimer io(cache.times, 0);
   auto const path = filename(cache, suffix);
   auto       file = io::File::reader(path);
@@ -429,7 +438,7 @@ auto write_file(
 
 auto Cache::read(Expansion& expansion) const -> bool {
   Input bytes;
-  if (!read_file(*this, L".src", bytes)) return false;
+  if (!read_file(*this, cleanup_, L".src", bytes)) return false;
   CacheTimer decoding(times, 3);
   Reader     d{bytes.payload};
   Expansion  copy;
@@ -469,7 +478,7 @@ auto Cache::write(Expansion const& expansion) const -> void {
 
 auto Cache::read(Program& program) const -> bool {
   Input bytes;
-  if (!read_file(*this, L".ir", bytes)) return false;
+  if (!read_file(*this, cleanup_, L".ir", bytes)) return false;
   CacheTimer decoding(times, 3);
   Program    copy;
   if (!decode(bytes.payload, copy, bytes.version == scope_revision) || bytes.version != ir_revision(copy)) return false;
@@ -533,7 +542,7 @@ auto Cache::write(Program const& p) const -> void {
 
 auto Cache::forecast() const -> std::vector<std::uint64_t> {
   Input data;
-  if (!read_file(*this, L".seq", data) || data.payload.size() % sizeof(std::uint64_t)) return {};
+  if (!read_file(*this, cleanup_, L".seq", data) || data.payload.size() % sizeof(std::uint64_t)) return {};
   std::vector<std::uint64_t> keys(data.payload.size() / sizeof(std::uint64_t));
   std::ranges::copy(data.payload, std::as_writable_bytes(std::span(keys)).begin());
   return keys;
@@ -545,7 +554,7 @@ auto Cache::remember(std::span<std::uint64_t const> keys) const -> void {
 
 auto Cache::read_native(bool wide) const -> std::vector<std::byte> {
   Input bytes;
-  if (directory.empty() || !read_file(*this, wide ? L".avx2" : L".sse2", bytes)) return {};
+  if (directory.empty() || !read_file(*this, cleanup_, wide ? L".avx2" : L".sse2", bytes)) return {};
   return {bytes.payload.begin(), bytes.payload.end()};
 }
 

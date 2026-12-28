@@ -2111,6 +2111,34 @@ void utf8_values() {
   check(Value::string_utf8(&descriptor, "\xed\xa0\x80").points().empty());
 }
 
+auto cache_cleanup_history() -> void {
+  namespace fs = std::filesystem;
+  auto const root{
+    fs::current_path() / std::format("cache-history-{}", std::chrono::steady_clock::now().time_since_epoch().count())
+  };
+  check(fs::create_directory(root));
+  auto const other{root / "other"};
+  check(fs::create_directory(other));
+  Cache const first{.directory = root.wstring(), .key = 11};
+  Cache const second{.directory = root.wstring(), .key = 12};
+  Cache const separate{.directory = other.wstring(), .key = 12};
+  auto const  file{root / "11.sse2"};
+  auto const  nested{other / "11.sse2"};
+  first.write_native(false, std::array{std::byte{1}});
+  auto           stale{test_files::read(file)};
+  // Keep the cache signature and replace the version word with an unsupported revision.
+  constexpr auto word{sizeof(std::uint64_t)};
+  check(stale.size() >= 2 * word);
+  std::ranges::fill(std::span{stale}.subspan(word, word), '\0');
+  test_files::write(file, stale);
+  test_files::write(nested, stale);
+  check(first.read_native(false).empty() && !fs::exists(file));
+  test_files::write(file, stale);
+  check(second.forecast().empty() && fs::exists(file));
+  check(fs::exists(nested) && separate.forecast().empty() && !fs::exists(nested));
+  check(fs::remove(file) && fs::remove(other) && fs::remove(root));
+}
+
 void analysis() {
   using enum Op;
   Program p;
@@ -4407,6 +4435,7 @@ int main(int argc, char** argv) {
   native_locals();
   cells();
   utf8_values();
+  cache_cleanup_history();
   analysis();
   flow_graphs();
   math();

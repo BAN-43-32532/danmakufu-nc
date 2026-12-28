@@ -23,7 +23,7 @@ struct DxVertices {
     return static_cast<std::size_t>(index) < vertices.size();
   }
 
-  void tint(std::array<int, 3> rgb, std::optional<int> index = {}) const noexcept {
+  auto tint(std::array<int, 3> rgb, std::optional<int> index = {}) const noexcept -> void {
     auto color = [&](Vertex& v) {
       v.diffuse_color =
         session::set_color_b(session::set_color_g(session::set_color_r(v.diffuse_color, rgb[0]), rgb[1]), rgb[2]);
@@ -32,17 +32,17 @@ struct DxVertices {
     else if (valid(*index)) color(vertices[*index]);
   }
 
-  void alpha(int a, std::optional<int> index = {}) const noexcept {
+  auto alpha(int a, std::optional<int> index = {}) const noexcept -> void {
     auto apply = [&](Vertex& v) { v.diffuse_color = session::set_color_a(v.diffuse_color, a); };
     if (!index) std::ranges::for_each(vertices, apply);
     else if (valid(*index)) apply(vertices[*index]);
   }
 
-  void uv(int i, math::Vec2 value) const noexcept {
+  auto uv(int i, math::Vec2 value) const noexcept -> void {
     if (valid(i)) vertices[i].texcoord = value;
   }
 
-  void position(int i, math::Vec3 value) const noexcept {
+  auto position(int i, math::Vec3 value) const noexcept -> void {
     if (!valid(i)) return;
     if constexpr (std::same_as<Vertex, session::TransformedVertex>)
       vertices[i].position = {value.x - .5f, value.y - .5f, value.z, 1.f};
@@ -89,7 +89,7 @@ struct DxObjectState {
 
   [[nodiscard]] auto get_render_priority() const noexcept -> double { return pri_render_; }
 
-  void set_render_priority(double priority) noexcept { pri_render_ = priority; }
+  auto set_render_priority(double priority) noexcept -> void { pri_render_ = priority; }
 };
 
 struct DxRenderState {
@@ -98,19 +98,19 @@ struct DxRenderState {
   math::Vec3   position_{}, angle_{}, scale_{1, 1, 1};
   std::string name_relative_bone_;
 
-  math::Vec3 angle_value() { return angle_; }
+  auto angle_value() -> math::Vec3 { return angle_; }
 
-  math::Vec3 get_scale() { return scale_; }
+  auto get_scale() -> math::Vec3 { return scale_; }
 
-  void set_position(math::Vec3 pos) { position_ = pos; }
+  auto set_position(math::Vec3 pos) -> void { position_ = pos; }
 
-  void set_rotation_vector(math::Vec3 angle) { angle_ = angle; }
+  auto set_rotation_vector(math::Vec3 angle) -> void { angle_ = angle; }
 
-  void set_scale(math::Vec3 scale) { scale_ = scale; }
+  auto set_scale(math::Vec3 scale) -> void { scale_ = scale; }
 
-  int get_blend_type() { return type_blend_; }
+  auto get_blend_type() -> int { return type_blend_; }
 
-  void set_relative_object(int id, std::string bone) {
+  auto set_relative_object(int id, std::string bone) -> void {
     id_relative_        = id;
     name_relative_bone_ = std::move(bone);
   }
@@ -124,7 +124,7 @@ struct DxMeshState {
   std::uint32_t color_{0xffffffffu};
   bool          b_coordinate_2d_{};
 
-  void update_mesh(DxRenderState const& pose) {
+  auto update_mesh(DxRenderState const& pose) -> void {
     if (mesh_ == nullptr) return;
     mesh_->position_ = pose.position_;
     mesh_->angle_    = pose.angle_;
@@ -148,7 +148,7 @@ struct DxTextState {
   Renderer      obj_render_{};
   math::Vec2    center_{};
 
-  void update_text(std::uint64_t epoch, float scale) {
+  auto update_text(std::uint64_t epoch, float scale) -> void {
     if (!b_change_ && atlas_epoch == epoch && raster_scale == scale) return;
     text_info_ = text_.get_text_info();
     if (text_info_ == nullptr) {
@@ -162,101 +162,101 @@ struct DxTextState {
     b_change_    = obj_render_ == nullptr;
   }
 
-  void tint(std::array<int, 3> channels) {
+  auto tint(std::array<int, 3> channels) -> void {
     auto c = session::set_color_r(text_.get_vertex_color(), channels[0]);
     text_.set_vertex_tint(session::set_color_b(session::set_color_g(c, channels[1]), channels[2]));
   }
 
-  void set_text(std::string text) {
+  auto set_text(std::string text) -> void {
     text_.set_text(std::move(text));
     b_change_ = true;
   }
 
-  std::string get_text() { return text_.get_text(); }
+  auto get_text() -> std::string { return text_.get_text(); }
 
-  void set_font_type(std::string const& type) {
+  auto set_font_type(std::string const& type) -> void {
     text_.set_font_type(type.c_str());
     b_change_ = true;
   }
 
-  void set_font_size(int size) {
+  auto set_font_size(int size) -> void {
     text_.set_font_size(size);
     b_change_ = true;
   }
 
-  void set_font_bold(bool b_bold) {
+  auto set_font_bold(bool b_bold) -> void {
     text_.set_font_bold(b_bold);
     b_change_ = true;
   }
 
-  void set_font_italic(bool b_italic) {
+  auto set_font_italic(bool b_italic) -> void {
     text_.set_font_italic(b_italic);
     b_change_ = true;
   }
 
-  void set_font_under_line(bool b_line) {
+  auto set_font_under_line(bool b_line) -> void {
     text_.set_font_under_line(b_line);
     b_change_ = true;
   }
 
-  void set_font_color_top(int r, int g, int b) {
+  auto set_font_color_top(int r, int g, int b) -> void {
     text_.set_font_color_top(opaque({r, g, b}));
     b_change_ = true;
   }
 
-  void set_font_color_bottom(int r, int g, int b) {
+  auto set_font_color_bottom(int r, int g, int b) -> void {
     text_.set_font_color_bottom(opaque({r, g, b}));
     b_change_ = true;
   }
 
-  void set_font_border_width(int width) {
+  auto set_font_border_width(int width) -> void {
     text_.set_font_border_width(width);
     b_change_ = true;
   }
 
-  void set_font_border_type(int type) {
+  auto set_font_border_type(int type) -> void {
     text_.set_font_border_type(type);
     b_change_ = true;
   }
 
-  void set_font_border_color(int r, int g, int b) {
+  auto set_font_border_color(int r, int g, int b) -> void {
     text_.set_font_border_color(opaque({r, g, b}));
     b_change_ = true;
   }
 
-  void set_max_width(int width) {
+  auto set_max_width(int width) -> void {
     text_.set_max_width(width);
     b_change_ = true;
   }
 
-  void set_max_height(int height) {
+  auto set_max_height(int height) -> void {
     text_.set_max_height(height);
     b_change_ = true;
   }
 
-  void set_line_pitch(int pitch) {
+  auto set_line_pitch(int pitch) -> void {
     text_.set_line_pitch(pitch);
     b_change_ = true;
   }
 
-  void set_side_pitch(int pitch) {
+  auto set_side_pitch(int pitch) -> void {
     text_.set_side_pitch(pitch);
     b_change_ = true;
   }
 
-  void set_horizontal_alignment(int value) {
+  auto set_horizontal_alignment(int value) -> void {
     text_.set_horizontal_alignment(value);
     b_change_ = true;
   }
 
-  void set_vertical_alignment(int value) {
+  auto set_vertical_alignment(int value) -> void {
     text_.set_vertical_alignment(value);
     b_change_ = true;
   }
 
-  void set_permit_camera(bool b_permit) { text_.set_permit_camera(b_permit); }
+  auto set_permit_camera(bool b_permit) -> void { text_.set_permit_camera(b_permit); }
 
-  void set_syntactic_analysis(bool b_enable) {
+  auto set_syntactic_analysis(bool b_enable) -> void {
     text_.set_syntactic_analysis(b_enable);
     b_change_ = true;
   }
@@ -277,13 +277,13 @@ struct DxSoundState {
 
   auto play_style_ref() noexcept -> runtime::SoundPlayerState::PlayStyle& { return style_; }
 
-  bool load(std::string path, auto acquire) {
+  auto load(std::string path, auto acquire) -> bool {
     // A reload replaces the binding. Only destroying a binding stops the current player.
     player_ = path.empty() ? runtime::Player{} : acquire(std::move(path));
     return player_ != nullptr;
   }
 
-  void stop_binding() {
+  auto stop_binding() -> void {
     if (player_ && !player_->mark_for_deletion()) player_.reset();
   }
 
@@ -294,14 +294,16 @@ struct DxTextFileState {
   ScriptTextFile file_;
 
   [[nodiscard]] auto get_line_count() const -> int {
-    return static_cast<int>(std::min<std::size_t>(file_.line_count(), std::numeric_limits<int>::max()));
+    return static_cast<int>(std::ranges::min(
+      static_cast<std::size_t>(file_.line_count()), static_cast<std::size_t>(std::numeric_limits<int>::max())
+    ));
   }
 
   [[nodiscard]] auto get_line(int index) const -> std::wstring { return std::wstring(file_.line(index)); }
 
-  void append_text_line(std::wstring line) { file_.add_line(std::move(line)); }
+  auto append_text_line(std::wstring line) -> void { file_.add_line(std::move(line)); }
 
-  void clear_line() { file_.clear_lines(); }
+  auto clear_line() -> void { file_.clear_lines(); }
 };
 
 struct DxBinaryFileState {
@@ -329,8 +331,8 @@ class SoundReservations {
     return it != map_reserved_sound_.end() && it->second.player == player;
   }
 
-  void               reserve(runtime::Player const& player, runtime::SoundPlayerState::PlayStyle const& style);
-  void               cancel(runtime::Player const& player);
+  auto               reserve(runtime::Player const& player, runtime::SoundPlayerState::PlayStyle const& style) -> void;
+  auto               cancel(runtime::Player const& player) -> void;
   [[nodiscard]] auto flush_sounds() -> bool;
 };
 
@@ -368,33 +370,33 @@ class DxObjectTable: public session::ScenePool<Entry, TextureRef, ShaderRef>, pu
     using View::vertex_count;
     using View::vertex_position;
 
-    int get_vertex_count() const { return vertex_count(); }
+    auto get_vertex_count() const -> int { return vertex_count(); }
 
-    void resize_vertices(int n) { set_vertex_count(n); }
+    auto resize_vertices(int n) -> void { set_vertex_count(n); }
 
-    void set_primitive_kind(int t) { set_primitive_type(t); }
+    auto set_primitive_kind(int t) -> void { set_primitive_type(t); }
 
     auto get_texture() const -> TextureRef const& { return cols.texture[row]; }
 
-    void set_texture_data(TextureRef data) { cols.texture[row] = std::move(data); }
+    auto set_texture_data(TextureRef data) -> void { cols.texture[row] = std::move(data); }
 
-    void set_texture(auto const& t) { set_texture_data(t != nullptr ? t->shared_data() : nullptr); }
+    auto set_texture(auto const& t) -> void { set_texture_data(t != nullptr ? t->shared_data() : nullptr); }
 
-    void set_vertex_coordinates(int i, float x, float y, float z = 1) { set_vertex_position(i, x, y, z); }
+    auto set_vertex_coordinates(int i, float x, float y, float z = 1) -> void { set_vertex_position(i, x, y, z); }
 
-    void set_vertex_texcoord(int i, float u, float v) { set_vertex_uv(i, u, v); }
+    auto set_vertex_texcoord(int i, float u, float v) -> void { set_vertex_uv(i, u, v); }
 
-    math::Vec3 get_vertex_position(int i) const { return vertex_position(i); }
+    auto get_vertex_position(int i) const -> math::Vec3 { return vertex_position(i); }
 
-    void set_vertex_tint(int i, int r, int g, int b) { set_vertex_color(i, r, g, b); }
+    auto set_vertex_tint(int i, int r, int g, int b) -> void { set_vertex_color(i, r, g, b); }
 
-    void set_vertex_opacity(int i, int a) { set_vertex_alpha({.index = i, .alpha = a}); }
+    auto set_vertex_opacity(int i, int a) -> void { set_vertex_alpha({.index = i, .alpha = a}); }
 
-    void set_opacity(int a) { set_alpha(a); }
+    auto set_opacity(int a) -> void { set_alpha(a); }
 
-    void set_rgb_components(int r, int g, int b) { set_color(r, g, b); }
+    auto set_rgb_components(int r, int g, int b) -> void { set_color(r, g, b); }
 
-    void set_source_rectangle(auto const& r) {
+    auto set_source_rectangle(auto const& r) -> void {
       if (auto* image = get_texture().get(); image && image->get_width() > 0 && image->get_height() > 0)
         set_source_rect(
           r.left,
@@ -406,9 +408,9 @@ class DxObjectTable: public session::ScenePool<Entry, TextureRef, ShaderRef>, pu
         );
     }
 
-    void set_destination_rect(auto const& r) { set_dest_rect(r.left, r.top, r.right, r.bottom); }
+    auto set_destination_rect(auto const& r) -> void { set_dest_rect(r.left, r.top, r.right, r.bottom); }
 
-    void set_destination_center() {
+    auto set_destination_center() -> void {
       if (auto* image = get_texture().get(); image && image->get_width() > 0 && image->get_height() > 0)
         set_dest_center(image->get_width(), image->get_height(), image->asset().get());
     }
@@ -416,19 +418,19 @@ class DxObjectTable: public session::ScenePool<Entry, TextureRef, ShaderRef>, pu
 
   using Slot = engine::world::Slot;
 
-  Slot resolve_slot(unsigned id) { return world_.resolve(id); }
+  auto resolve_slot(unsigned id) -> Slot { return world_.resolve(id); }
 
-  SpriteRow sprite_row(Slot slot) {
+  auto sprite_row(Slot slot) -> SpriteRow {
     return {
       View{sprites_, slot.row}
     };
   }
 
-  bool is_sprite_slot(unsigned id) const { return world_.kind(id) == engine::world::Kind::sprite; }
+  auto is_sprite_slot(unsigned id) const -> bool { return world_.kind(id) == engine::world::Kind::sprite; }
 
-  SpriteRow sprite_row(unsigned id) { return sprite_row(resolve_slot(id)); }
+  auto sprite_row(unsigned id) -> SpriteRow { return sprite_row(resolve_slot(id)); }
 
-  bool is_existing_object(unsigned id) const { return this->exists(id); }
+  auto is_existing_object(unsigned id) const -> bool { return this->exists(id); }
 
   [[nodiscard]] auto acquire(unsigned id) const -> Entry {
     return world_.kind(id) == world::Kind::legacy ? legacy_[id] : Entry{};
@@ -445,7 +447,7 @@ class DxObjectTable: public session::ScenePool<Entry, TextureRef, ShaderRef>, pu
     return static_cast<int>(id);
   }
 
-  void activate_object(unsigned id, bool active) {
+  auto activate_object(unsigned id, bool active) -> void {
     if (world_.kind(id) != world::Kind::legacy) return this->activate(id, active);
     auto obj = acquire(id);
     if (obj == nullptr || obj->is_deleted() || obj->is_active() == active) return;
@@ -453,7 +455,7 @@ class DxObjectTable: public session::ScenePool<Entry, TextureRef, ShaderRef>, pu
     this->activate(id, active, obj->requires_tick_);
   }
 
-  void erase_object(unsigned id, auto retire) {
+  auto erase_object(unsigned id, auto retire) -> void {
     if (!this->exists(id)) return;
     auto slot  = world_.resolve(id);
     auto token = world_.current(id);
@@ -473,7 +475,7 @@ class DxObjectTable: public session::ScenePool<Entry, TextureRef, ShaderRef>, pu
     }
   }
 
-  void work_active(bool trace, auto visit) {
+  auto work_active(bool trace, auto visit) -> void {
     for (std::size_t row = 0; row < world_.count(trace); ++row) {
       auto id = world_.ordered(world_.work(row, trace));
       if (!this->exists(id)) continue;
@@ -498,7 +500,7 @@ class DxObjectTable: public session::ScenePool<Entry, TextureRef, ShaderRef>, pu
     return {};
   }
 
-  void draw_bucket(std::size_t index, auto draw) {
+  auto draw_bucket(std::size_t index, auto draw) -> void {
     auto start = revision_;
     for (std::size_t row = 0; revision_ == start && index < buckets_.size() && row < buckets_.bucket(index).size();
          ++row) {
@@ -510,7 +512,7 @@ class DxObjectTable: public session::ScenePool<Entry, TextureRef, ShaderRef>, pu
     if (start == revision_ && index < buckets_.size()) buckets_.bucket(index).clear();
   }
 
-  void draw_passes(auto draw) {
+  auto draw_passes(auto draw) -> void {
     for (std::size_t i = 0; i < buckets_.size(); ++i) {
       auto priority = static_cast<int>(i);
       auto shader   = buckets_.shader_at(priority);
@@ -520,7 +522,7 @@ class DxObjectTable: public session::ScenePool<Entry, TextureRef, ShaderRef>, pu
     }
   }
 
-  void reset_table() {
+  auto reset_table() -> void {
     ++revision_;
     tickets_.clear();
     map_reserved_sound_.clear();
@@ -552,15 +554,15 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
   using Slot = world::Slot;
   int item_code{}, shot_code{};
 
-  [[nodiscard]] int get_max_object() const noexcept { return this->limit_; }
+  [[nodiscard]] auto get_max_object() const noexcept -> int { return this->limit_; }
 
-  void set_max_object(int max) { this->set_limit(max); }
+  auto set_max_object(int max) -> void { this->set_limit(max); }
 
-  [[nodiscard]] int get_alive_object_count() const noexcept {
+  [[nodiscard]] auto get_alive_object_count() const noexcept -> int {
     return static_cast<int>(world_.capacity() - world_.unused());
   }
 
-  void ensure_slot_capacity() { this->ensure_space(); }
+  auto ensure_slot_capacity() -> void { this->ensure_space(); }
 
   [[nodiscard]] auto get_valid_object_identifier() { return this->valid_ids(); }
 
@@ -575,15 +577,15 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
 
   [[nodiscard]] auto get_object_pointer(unsigned id) -> Pointer { return slot_object(id, resolve_slot(id)); }
 
-  [[nodiscard]] bool is_shot_slot(unsigned id) const { return world_.kind(id) == world::Kind::shot; }
+  [[nodiscard]] auto is_shot_slot(unsigned id) const -> bool { return world_.kind(id) == world::Kind::shot; }
 
-  [[nodiscard]] bool is_item_slot(unsigned id) const { return world_.kind(id) == world::Kind::item; }
+  [[nodiscard]] auto is_item_slot(unsigned id) const -> bool { return world_.kind(id) == world::Kind::item; }
 
-  [[nodiscard]] bool is_body_slot(unsigned id) const { return is_item_slot(id) || is_shot_slot(id); }
+  [[nodiscard]] auto is_body_slot(unsigned id) const -> bool { return is_item_slot(id) || is_shot_slot(id); }
 
-  [[nodiscard]] unsigned row_index(unsigned id) const { return world_.row(id); }
+  [[nodiscard]] auto row_index(unsigned id) const -> unsigned { return world_.row(id); }
 
-  [[nodiscard]] int shot_type(int id) const {
+  [[nodiscard]] auto shot_type(int id) const -> int {
     if (id < 0 || !is_shot_slot(static_cast<unsigned>(id))) return -1;
     return shot_code + static_cast<int>(this->shots_.form(row_index(static_cast<unsigned>(id))));
   }
@@ -594,9 +596,9 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
 
   auto& body_color(Slot slot) { return body_columns(slot).color[slot.row]; }
 
-  void body_alpha(Slot slot, int a) { body_color(slot) = session::set_color_a(body_color(slot), a); }
+  auto body_alpha(Slot slot, int a) -> void { body_color(slot) = session::set_color_a(body_color(slot), a); }
 
-  unsigned& property_set_index(unsigned id) { return props_[id]; }
+  auto property_set_index(unsigned id) -> unsigned& { return props_[id]; }
 
   auto* render_at(int id) {
     if (id < 0) return static_cast<decltype(std::declval<Pointer>()->render_part())>(nullptr);
@@ -604,7 +606,7 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
     return obj ? obj->render_part() : nullptr;
   }
 
-  bool renderable(int id) {
+  auto renderable(int id) -> bool {
     if (id < 0) return false;
     auto s = resolve_slot(static_cast<unsigned>(id));
     return s.body() || s.kind() == world::Kind::sprite || render_at(id);
@@ -619,7 +621,7 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
     return render ? render->get_shader() : Shader{};
   }
 
-  void set_object_shader(int id, Shader shader) {
+  auto set_object_shader(int id, Shader shader) -> void {
     if (id < 0) return;
     auto s = resolve_slot(static_cast<unsigned>(id));
     if (s.body()) body_columns(s).shader[s.row] = shader;
@@ -627,7 +629,7 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
     else if (auto* render = render_at(id)) render->set_shader(shader);
   }
 
-  void apply_primitive(int id, auto&& apply) {
+  auto apply_primitive(int id, auto&& apply) -> void {
     if (id < 0) return;
     if (is_sprite_slot(static_cast<unsigned>(id))) {
       auto sprite = this->sprite_row(static_cast<unsigned>(id));
@@ -636,18 +638,18 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
       if (auto* prim = obj->prim_part()) apply(prim);
   }
 
-  void detach(unsigned id) {
+  auto detach(unsigned id) -> void {
     if (id < shells_.size())
       if (auto* old = std::exchange(shells_[id], nullptr)) old->set_object_manager(nullptr);
   }
 
-  void disconnect() {
+  auto disconnect() -> void {
     for (auto* obj: shells_)
       if (obj) obj->set_object_manager(nullptr);
     shells_.clear();
   }
 
-  void recycle(Pointer object) {
+  auto recycle(Pointer object) -> void {
     if (!object || object->id_object_ < 0) return;
     auto id = static_cast<unsigned>(object->id_object_);
     if (id < shells_.size() && shells_[id] == object) {
@@ -656,7 +658,7 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
     }
   }
 
-  void attach(auto* host, Pointer object, unsigned id) {
+  auto attach(auto* host, Pointer object, unsigned id) -> void {
     if (!object || id >= world_.capacity()) return;
     if (id >= shells_.size()) shells_.resize(static_cast<std::size_t>(id) + 1);
     if (shells_[id] != object) detach(id);
@@ -672,7 +674,7 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
     });
   }
 
-  void assign(auto& host, unsigned id, Entry const& obj, bool active) {
+  auto assign(auto& host, unsigned id, Entry const& obj, bool active) -> void {
     if (obj == nullptr) return;
     if (!world_.capacity()) this->grow(this->limit_);
     if (id >= world_.capacity()) return;
@@ -690,14 +692,14 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
     }
   }
 
-  void set_object_active(int id, bool active) { this->activate_object(id, active); }
+  auto set_object_active(int id, bool active) -> void { this->activate_object(id, active); }
 
-  void erase_owned(std::int64_t script_id, auto remove) {
+  auto erase_owned(std::int64_t script_id, auto remove) -> void {
     if (script_id != -1)
       this->delete_by_script_id(script_id, [](Entry const& obj) { return obj->get_script_id(); }, remove);
   }
 
-  void release_all(auto& host, auto stop) {
+  auto release_all(auto& host, auto stop) -> void {
     disconnect();
     for (unsigned id = 0; id < world_.capacity(); ++id) {
       if (is_shot_slot(id)) host.release_shot(id);
@@ -710,7 +712,7 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
     this->reset_table();
   }
 
-  [[nodiscard]] bool update(auto& host, auto active) {
+  [[nodiscard]] auto update(auto& host, auto active) -> bool {
     this->compact([](Entry& obj) {
       if (obj == nullptr) return false;
       obj = Entry{};
@@ -721,41 +723,45 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
     return this->flush_sounds();
   }
 
-  int get_render_bucket_capacity() const { return static_cast<int>(buckets_.size()); }
+  auto get_render_bucket_capacity() const -> int { return static_cast<int>(buckets_.size()); }
 
-  void set_render_bucket_capacity(int count) {
+  auto set_render_bucket_capacity(int count) -> void {
     if (count > 0) buckets_.resize(static_cast<std::size_t>(count));
   }
 
-  void clear_render_object() { buckets_.clear_buckets(); }
+  auto clear_render_object() -> void { buckets_.clear_buckets(); }
 
-  void set_shader(Shader shader, double start, double end) { buckets_.set_shader_range(shader, start, end); }
+  auto set_shader(Shader shader, double start, double end) -> void { buckets_.set_shader_range(shader, start, end); }
 
-  void reset_shader() { buckets_.reset_all_shaders(); }
+  auto reset_shader() -> void { buckets_.reset_all_shaders(); }
 
-  void reset_shader(double start, double end) { buckets_.reset_shader_range(start, end); }
+  auto reset_shader(double start, double end) -> void { buckets_.reset_shader_range(start, end); }
 
   auto get_shader(int index) -> Shader { return buckets_.shader_at(index); }
 
-  void reserve_sound(Player const& player, SoundPlayerState::PlayStyle const& style) { this->reserve(player, style); }
+  auto reserve_sound(Player const& player, SoundPlayerState::PlayStyle const& style) -> void {
+    this->reserve(player, style);
+  }
 
-  void delete_reserved_sound(Player const& player) { this->cancel(player); }
+  auto delete_reserved_sound(Player const& player) -> void { this->cancel(player); }
 
   auto set_fog_enable(bool enabled) -> void { buckets_.fog_enabled_ = enabled; }
 
-  void set_fog_param(bool enabled, std::uint32_t color, float start, float end) {
+  auto set_fog_param(bool enabled, std::uint32_t color, float start, float end) -> void {
     buckets_.set_fog(enabled, color, {start, end});
   }
 
-  [[nodiscard]] std::int64_t get_total_object_create_count() const noexcept { return this->total_object_create_count_; }
+  [[nodiscard]] auto get_total_object_create_count() const noexcept -> std::int64_t {
+    return this->total_object_create_count_;
+  }
 
-  [[nodiscard]] bool is_fog_enable() const noexcept { return buckets_.fog_enabled_; }
+  [[nodiscard]] auto is_fog_enable() const noexcept -> bool { return buckets_.fog_enabled_; }
 
   [[nodiscard]] auto get_fog_color() const { return buckets_.fog_color_; }
 
-  [[nodiscard]] float get_fog_start() const { return buckets_.fog_start_; }
+  [[nodiscard]] auto get_fog_start() const -> float { return buckets_.fog_start_; }
 
-  [[nodiscard]] float get_fog_end() const { return buckets_.fog_end_; }
+  [[nodiscard]] auto get_fog_end() const -> float { return buckets_.fog_end_; }
 };
 }  // namespace engine::runtime
 
@@ -775,19 +781,21 @@ struct Texture {
 
   [[nodiscard]] auto shared_data() const -> runtime::TextureRef { return data; }
 
-  [[nodiscard]] int get_width() const { return data ? data->get_width() : 0; }
+  [[nodiscard]] auto get_width() const -> int { return data ? data->get_width() : 0; }
 
-  [[nodiscard]] int get_height() const { return data ? data->get_height() : 0; }
+  [[nodiscard]] auto get_height() const -> int { return data ? data->get_height() : 0; }
 
-  [[nodiscard]] session::Extent extent() const { return {get_width(), get_height()}; }
+  [[nodiscard]] auto extent() const -> session::Extent { return {get_width(), get_height()}; }
 
-  bool request(std::string const&, ImageRequest);
+  auto request(std::string const&, ImageRequest) -> bool;
 
-  bool create_from_file(std::string const& path) { return request(path, ImageRequest::file); }
+  auto create_from_file(std::string const& path) -> bool { return request(path, ImageRequest::file); }
 
-  bool create_from_file_in_load_thread(std::string const& path) { return request(path, ImageRequest::background); }
+  auto create_from_file_in_load_thread(std::string const& path) -> bool {
+    return request(path, ImageRequest::background);
+  }
 
-  bool create_target_texture(std::string const& name) { return request(name, ImageRequest::target); }
+  auto create_target_texture(std::string const& name) -> bool { return request(name, ImageRequest::target); }
 };
 
 using Image = std::shared_ptr<Texture>;
@@ -796,25 +804,29 @@ struct Shader: runtime::ShaderHost {
   std::string path;
   Device*                             device{};
   std::shared_ptr<preload::GpuEffect> effect;
-  bool                                create_from_file(std::string const&);
-  void                                begin_effect(int pass = 0);
-  void                                end_effect();
+  auto                                create_from_file(std::string const&) -> bool;
+  auto                                begin_effect(int pass = 0) -> void;
+  auto                                end_effect() -> void;
 
-  void set_technique(std::string name) { technique(std::move(name)); }
+  auto set_technique(std::string name) -> void { technique(std::move(name)); }
 
-  void set_texture(std::string name, Image const& image) { texture(std::move(name), image ? image->data : nullptr); }
+  auto set_texture(std::string name, Image const& image) -> void {
+    texture(std::move(name), image ? image->data : nullptr);
+  }
 
-  void set_scalar_parameter(std::string key, float value) { set(std::move(key), value); }
+  auto set_scalar_parameter(std::string key, float value) -> void { set(std::move(key), value); }
 
-  void set_matrix(std::string key, math::Mat4 const& value) { set(std::move(key), value); }
+  auto set_matrix(std::string key, math::Mat4 const& value) -> void { set(std::move(key), value); }
 
-  void set_matrix_array(std::string key, std::vector<math::Mat4> value) { set(std::move(key), std::move(value)); }
+  auto set_matrix_array(std::string key, std::vector<math::Mat4> value) -> void {
+    set(std::move(key), std::move(value));
+  }
 
-  void set_vector(std::string key, math::Vec4 value) { set(std::move(key), value); }
+  auto set_vector(std::string key, math::Vec4 value) -> void { set(std::move(key), value); }
 
   std::map<std::string, std::vector<float>, std::less<>> float_arrays;
 
-  void set_float_array(std::string key, std::vector<float> value) {
+  auto set_float_array(std::string key, std::vector<float> value) -> void {
     float_arrays[key] = value;
     set(std::move(key), std::move(value));
   }
@@ -827,18 +839,18 @@ struct Mesh: runtime::MeshInstance {
   bool         skinned{};
   std::string path_;
   Effect       shader_, skin;
-  bool         create_from_file(std::string const&);
+  auto         create_from_file(std::string const&) -> bool;
 };
 
 struct Camera {
   session::Camera3D* projection{};
   session::Camera2D* plane{};
 
-  [[nodiscard]] math::Vec2 transform_coordinate_to_2d(math::Vec3 p) const {
+  [[nodiscard]] auto transform_coordinate_to_2d(math::Vec3 p) const -> math::Vec2 {
     return projection ? projection->project(p) : math::Vec2{};
   }
 
-  void reset() {
+  auto reset() -> void {
     if (plane && projection) plane->reset(projection->screen);
   }
 };
@@ -872,7 +884,7 @@ struct Device {
   std::optional<Callback<void(std::string const&)>>                                     failure;
   std::optional<Callback<void(Image const&)>>                                            select;
 
-  [[nodiscard]] runtime::TextureRef acquire_canonical(std::string const& path) const {
+  [[nodiscard]] auto acquire_canonical(std::string const& path) const -> runtime::TextureRef {
     return image ? (*image)(path, ImageRequest::canonical) : nullptr;
   }
 
@@ -884,32 +896,32 @@ struct Device {
     return services.textures ? services.textures->find(path) : nullptr;
   }
 
-  [[nodiscard]] Image get_texture(std::string const& path);
+  [[nodiscard]] auto get_texture(std::string const& path) -> Image;
 
-  [[nodiscard]] runtime::Player get_player(std::string const& path, bool create = false) const {
+  [[nodiscard]] auto get_player(std::string const& path, bool create = false) const -> runtime::Player {
     return sound ? (*sound)(path, create) : nullptr;
   }
 
   [[nodiscard]] auto shader_error() const -> std::string { return last_error ? (*last_error)() : std::string{}; }
 
-  [[nodiscard]] bool add_font_from_file(std::string const& path) const { return font && (*font)(path); }
+  [[nodiscard]] auto add_font_from_file(std::string const& path) const -> bool { return font && (*font)(path); }
 
   [[nodiscard]] auto get_virtual_key(int id) const -> input::VirtualKey* { return key ? (*key)(id) : nullptr; }
 
-  [[nodiscard]] int get_virtual_key_state(int id) const {
+  [[nodiscard]] auto get_virtual_key_state(int id) const -> int {
     auto* k = get_virtual_key(id);
     return k ? k->get_key_state() : 0;
   }
 
   [[nodiscard]] auto get_mouse_position() const -> math::Vec2 { return mouse ? (*mouse)() : math::Vec2{}; }
 
-  [[nodiscard]] int get_screen_width() const { return services.graphics ? services.graphics->width : 0; }
+  [[nodiscard]] auto get_screen_width() const -> int { return services.graphics ? services.graphics->width : 0; }
 
-  [[nodiscard]] int get_screen_height() const { return services.graphics ? services.graphics->height : 0; }
+  [[nodiscard]] auto get_screen_height() const -> int { return services.graphics ? services.graphics->height : 0; }
 
-  [[nodiscard]] bool rendering() const { return services.graphics && services.graphics->active(); }
+  [[nodiscard]] auto rendering() const -> bool { return services.graphics && services.graphics->active(); }
 
-  [[nodiscard]] bool is_pixel_shader_supported(int major, int minor) const {
+  [[nodiscard]] auto is_pixel_shader_supported(int major, int minor) const -> bool {
     return rendering() && (major < 3 || (major == 3 && minor == 0));
   }
 
@@ -920,22 +932,22 @@ struct Device {
 
   [[nodiscard]] auto get_camera_2d() -> Camera* { return get_camera(); }
 
-  [[nodiscard]] Image get_render_target() const { return target; }
+  [[nodiscard]] auto get_render_target() const -> Image { return target; }
 
   bool allow_target_change{true};
   auto set_allow_render_target_change(bool allow) -> void { allow_target_change = allow; }
   [[nodiscard]] auto is_allow_render_target_change() const -> bool { return allow_target_change; }
 
-  void set_render_target(Image const&);
+  auto set_render_target(Image const&) -> void;
   auto with_render_target(Image const& image, std::function_ref<void()> render) -> void;
-  void clear_render_target();
+  auto clear_render_target() -> void;
 
-  void save_surface(Texture* texture, std::string const& path, Rectangle const* rect) {
+  auto save_surface(Texture* texture, std::string const& path, Rectangle const* rect) -> void {
     if (save && rect) (*save)(texture, path, *rect);
   }
 
   auto draw(session::VertexStream, runtime::TextureEntry const*, Effect const&, runtime::VertexContext = {}) -> void;
-  void activate(Shader*, int);
+  auto activate(Shader*, int) -> void;
 };
 
 struct Label {
@@ -948,49 +960,49 @@ struct Label {
   auto set_fixed_width(int value) -> void { options.fixed_width = value; }
   [[nodiscard]] auto get_fixed_width() const -> int { return options.fixed_width; }
 
-  void set_text(std::string s) { text = std::move(s); }
+  auto set_text(std::string s) -> void { text = std::move(s); }
 
   [[nodiscard]] auto get_text() const -> std::string const& { return text; }
 
-  void set_font_type(std::string_view name);
+  auto set_font_type(std::string_view name) -> void;
 
-  void set_font_size(int size) { options.font.height = size; }
+  auto set_font_size(int size) -> void { options.font.height = size; }
 
-  void set_font_bold(bool value) { options.font.weight = value ? 700 : 400; }
+  auto set_font_bold(bool value) -> void { options.font.weight = value ? 700 : 400; }
 
-  void set_font_italic(bool value) { options.font.italic = value; }
+  auto set_font_italic(bool value) -> void { options.font.italic = value; }
 
-  void set_font_under_line(bool value) { options.font.underline = value; }
+  auto set_font_under_line(bool value) -> void { options.font.underline = value; }
 
-  void set_font_color_top(std::uint32_t value) { options.font.top = value; }
+  auto set_font_color_top(std::uint32_t value) -> void { options.font.top = value; }
 
-  void set_font_color_bottom(std::uint32_t value) { options.font.bottom = value; }
+  auto set_font_color_bottom(std::uint32_t value) -> void { options.font.bottom = value; }
 
-  void set_font_border_width(int value) { options.font.thickness = value; }
+  auto set_font_border_width(int value) -> void { options.font.thickness = value; }
 
-  void set_font_border_type(int value) { options.font.border = static_cast<text::Border>(value); }
+  auto set_font_border_type(int value) -> void { options.font.border = static_cast<text::Border>(value); }
 
-  void set_font_border_color(std::uint32_t value) { options.font.edge = value; }
+  auto set_font_border_color(std::uint32_t value) -> void { options.font.edge = value; }
 
-  void set_vertex_tint(std::uint32_t value) { color = value; }
+  auto set_vertex_tint(std::uint32_t value) -> void { color = value; }
 
   [[nodiscard]] auto get_vertex_color() const { return color; }
 
-  void set_permit_camera(bool value) { camera = value; }
+  auto set_permit_camera(bool value) -> void { camera = value; }
 
-  void set_syntactic_analysis(bool value) { options.markup = value; }
+  auto set_syntactic_analysis(bool value) -> void { options.markup = value; }
 
-  void set_max_width(int value) { options.width = value; }
+  auto set_max_width(int value) -> void { options.width = value; }
 
-  void set_max_height(int value) { options.height = value; }
+  auto set_max_height(int value) -> void { options.height = value; }
 
-  void set_line_pitch(int value) { options.leading = value; }
+  auto set_line_pitch(int value) -> void { options.leading = value; }
 
-  void set_side_pitch(int value) { options.spacing = value; }
+  auto set_side_pitch(int value) -> void { options.spacing = value; }
 
-  void set_horizontal_alignment(int value) { options.horizontal = static_cast<text::Align>(value); }
+  auto set_horizontal_alignment(int value) -> void { options.horizontal = static_cast<text::Align>(value); }
 
-  void set_vertical_alignment(int value) { options.vertical = static_cast<text::Align>(value); }
+  auto set_vertical_alignment(int value) -> void { options.vertical = static_cast<text::Align>(value); }
 };
 }  // namespace engine::dx
 
@@ -1022,8 +1034,8 @@ class Object: public script::DxObjectState, public script::DxRenderState {
   ~Object();
   Object(Object const&)            = delete;
   Object(Object&&)                 = delete;
-  Object& operator=(Object const&) = delete;
-  Object& operator=(Object&&)      = delete;
+  auto operator=(Object const&) -> Object& = delete;
+  auto operator=(Object&&) -> Object&      = delete;
   enum class StgTag : std::uint8_t { none, enemy, boss_scene, player, player_spell };
   Class const                                 kind;
   StgTag                                      stg_tag{StgTag::none};
@@ -1037,38 +1049,38 @@ class Object: public script::DxObjectState, public script::DxRenderState {
   std::optional<Callback<void()>>             tick;
   std::optional<Callback<void(bool, double)>> axis;
 
-  void initialize_state() noexcept {}
+  auto initialize_state() noexcept -> void {}
 
-  void set_object_manager(Objects*);
+  auto set_object_manager(Objects*) -> void;
 
-  [[nodiscard]] Object* render_part() { return render_part_ ? this : nullptr; }
+  [[nodiscard]] auto render_part() -> Object* { return render_part_ ? this : nullptr; }
 
-  [[nodiscard]] Primitive* prim_part() noexcept;
-  [[nodiscard]] int        get_render_priority_i() const;
+  [[nodiscard]] auto prim_part() noexcept -> Primitive*;
+  [[nodiscard]] auto get_render_priority_i() const -> int;
 
-  [[nodiscard]] math::Vec3 get_position() const { return position_; }
+  [[nodiscard]] auto get_position() const -> math::Vec3 { return position_; }
 
-  [[nodiscard]] double raw_z() const { return position_.z; }
+  [[nodiscard]] auto raw_z() const -> double { return position_.z; }
 
-  void                 set_x_value(double);
-  void                 set_y_value(double);
-  void                 set_z(double);
-  void                 set_angle_x(double);
-  void                 set_angle_y(double);
-  void                 set_angle_z(double);
-  void                 set_scale_x(double);
-  void                 set_scale_y(double);
-  void                 set_scale_z(double);
-  void                 set_rgb_components(int r, int g, int b);
-  void                 set_opacity(int);
-  [[nodiscard]] Effect get_shader() const;
-  void                 set_shader(Effect);
-  void                 run_frame_step();
-  void                 render_frame();
+  auto                 set_x_value(double) -> void;
+  auto                 set_y_value(double) -> void;
+  auto                 set_z(double) -> void;
+  auto                 set_angle_x(double) -> void;
+  auto                 set_angle_y(double) -> void;
+  auto                 set_angle_z(double) -> void;
+  auto                 set_scale_x(double) -> void;
+  auto                 set_scale_y(double) -> void;
+  auto                 set_scale_z(double) -> void;
+  auto                 set_rgb_components(int r, int g, int b) -> void;
+  auto                 set_opacity(int) -> void;
+  [[nodiscard]] auto   get_shader() const -> Effect;
+  auto                 set_shader(Effect) -> void;
+  auto                 run_frame_step() -> void;
+  auto                 render_frame() -> void;
   auto                 draw_object() -> void;
-  void                 set_render_state();
+  auto                 set_render_state() -> void;
 
-  [[nodiscard]] session::Transform3D transform() const { return {position_, angle_, scale_}; }
+  [[nodiscard]] auto transform() const -> session::Transform3D { return {position_, angle_, scale_}; }
 };
 
 struct ParticleInstance {
@@ -1111,24 +1123,24 @@ struct Primitive: Object {
   Image              image;
   session::Primitive topology{session::Primitive::triangles};
 
-  [[nodiscard]] bool flat() const noexcept { return kind == Class::plane || kind == Class::list; }
+  [[nodiscard]] auto flat() const noexcept -> bool { return kind == Class::plane || kind == Class::list; }
 
-  void set_texture(Image texture) { image = std::move(texture); }
+  auto set_texture(Image texture) -> void { image = std::move(texture); }
 
-  [[nodiscard]] Image get_texture() const { return image; }
+  [[nodiscard]] auto get_texture() const -> Image { return image; }
 
-  [[nodiscard]] session::Extent extent() const { return image ? image->extent() : session::Extent{}; }
+  [[nodiscard]] auto extent() const -> session::Extent { return image ? image->extent() : session::Extent{}; }
 
-  void                     set_primitive_kind(int type);
-  void                     resize_vertices(int count);
-  [[nodiscard]] int        get_vertex_count() const;
-  void                     set_vertex_coordinates(int index, float x, float y, float z);
-  void                     set_vertex_texcoord(int index, float u, float v);
-  void                     set_vertex_tint(int index, int r, int g, int b);
-  void                     set_vertex_opacity(int index, int alpha);
-  [[nodiscard]] math::Vec3 get_vertex_position(int);
-  void                     set_source_rectangle(session::Rect);
-  void                     set_destination_rect(session::Rect);
+  auto               set_primitive_kind(int type) -> void;
+  auto               resize_vertices(int count) -> void;
+  [[nodiscard]] auto get_vertex_count() const -> int;
+  auto               set_vertex_coordinates(int index, float x, float y, float z) -> void;
+  auto               set_vertex_texcoord(int index, float u, float v) -> void;
+  auto               set_vertex_tint(int index, int r, int g, int b) -> void;
+  auto               set_vertex_opacity(int index, int alpha) -> void;
+  [[nodiscard]] auto get_vertex_position(int) -> math::Vec3;
+  auto               set_source_rectangle(session::Rect) -> void;
+  auto               set_destination_rect(session::Rect) -> void;
 };
 
 struct Plane: Primitive {
@@ -1137,11 +1149,11 @@ struct Plane: Primitive {
   session::SpriteList2DBuffer buffer{};
   bool                        camera{true}, actor{}, item_quads{};
 
-  [[nodiscard]] Plane* actor_sprite() { return actor ? this : nullptr; }
+  [[nodiscard]] auto actor_sprite() -> Plane* { return actor ? this : nullptr; }
 
-  void set_destination_center();
+  auto set_destination_center() -> void;
 
-  void set_permit_camera(bool permit) { camera = permit; }
+  auto set_permit_camera(bool permit) -> void { camera = permit; }
 };
 
 struct List: Plane {
@@ -1149,12 +1161,12 @@ struct List: Plane {
   session::SpriteList2DBuffer previous;
   List(): Plane(Shape::list) {}
 
-  [[nodiscard]] List* get_sprite_pointer() { return this; }
+  [[nodiscard]] auto get_sprite_pointer() -> List* { return this; }
 
-  void append_vertex();
-  void freeze_vertices();
+  auto append_vertex() -> void;
+  auto freeze_vertices() -> void;
 
-  void reset_vertex_count() { buffer.clear_vertex_count(); }
+  auto reset_vertex_count() -> void { buffer.clear_vertex_count(); }
 };
 
 struct Space: Primitive {
@@ -1166,7 +1178,7 @@ struct Space: Primitive {
 struct Billboard: Space {
   Billboard();
 
-  [[nodiscard]] Billboard* get_sprite_pointer() { return this; }
+  [[nodiscard]] auto get_sprite_pointer() -> Billboard* { return this; }
 
   auto set_source_dest_rect(session::Rect rect, bool inset) -> void {
     auto const destination{session::centered(rect)};
@@ -1177,20 +1189,20 @@ struct Billboard: Space {
     set_destination_rect(destination);
   }
 
-  void set_billboard_enable(bool enabled) { billboard = enabled; }
+  auto set_billboard_enable(bool enabled) -> void { billboard = enabled; }
 };
 
 struct Trail: Space {
   Trail();
   session::Trajectory3DBuffer trail{};
 
-  [[nodiscard]] Trail* get_object_pointer() { return this; }
+  [[nodiscard]] auto get_object_pointer() -> Trail* { return this; }
 
-  void set_first_line(math::Vec3 a, math::Vec3 b) { trail.set_initial_line(a, b); }
+  auto set_first_line(math::Vec3 a, math::Vec3 b) -> void { trail.set_initial_line(a, b); }
 
-  void set_alpha_variation(int value) { trail.decay = value; }
+  auto set_alpha_variation(int value) -> void { trail.decay = value; }
 
-  void set_complement_count(int count) { trail.subdivisions = count; }
+  auto set_complement_count(int count) -> void { trail.subdivisions = count; }
 };
 
 struct DirectionalLightingState {
@@ -1218,19 +1230,19 @@ struct Text: Object, script::DxTextState<Label, text::TextInfo, runtime::TextBat
     b_change_ = true;
   }
 
-  void measure();
+  auto measure() -> void;
 
-  [[nodiscard]] int get_total_width() {
+  [[nodiscard]] auto get_total_width() -> int {
     measure();
     return text_info_.width;
   }
 
-  [[nodiscard]] int get_total_height() {
+  [[nodiscard]] auto get_total_height() -> int {
     measure();
     return text_info_.height;
   }
 
-  [[nodiscard]] std::vector<int> get_text_count_cu();
+  [[nodiscard]] auto get_text_count_cu() -> std::vector<int>;
 };
 
 struct Sound: Object, script::DxSoundState {
@@ -1240,9 +1252,9 @@ struct Sound: Object, script::DxSoundState {
 
   Sound(Sound const&)            = delete;
   Sound(Sound&&)                 = delete;
-  Sound& operator=(Sound const&) = delete;
-  Sound& operator=(Sound&&)      = delete;
-  bool   load(std::string path);
+  auto operator=(Sound const&) -> Sound& = delete;
+  auto operator=(Sound&&) -> Sound&      = delete;
+  auto load(std::string path) -> bool;
 };
 
 struct EffectObject: Object {
@@ -1252,9 +1264,9 @@ struct EffectObject: Object {
 struct FileObject: Object {
   explicit FileObject(Class type): Object(type) { requires_tick_ = false; }
 
-  bool               open_r(std::string const& path);
-  bool               open_w(std::string const& path);
-  bool               store();
+  auto               open_r(std::string const& path) -> bool;
+  auto               open_w(std::string const& path) -> bool;
+  auto               store() -> bool;
   [[nodiscard]] auto size() const -> std::uint64_t;
 };
 
@@ -1285,36 +1297,37 @@ struct Objects: Table {
 
   Objects(Objects const&)            = delete;
   Objects(Objects&&)                 = delete;
-  Objects& operator=(Objects const&) = delete;
-  Objects& operator=(Objects&&)      = delete;
+  auto operator=(Objects const&) -> Objects& = delete;
+  auto operator=(Objects&&) -> Objects&      = delete;
 
-  void release_shot(unsigned id) {
+  auto release_shot(unsigned id) -> void {
     if (retire_shot) (*retire_shot)(id);
   }
 
-  void release_item(unsigned row) {
+  auto release_item(unsigned row) -> void {
     if (retire_item) (*retire_item)(row);
   }
 
-  void compact_motion_bodies(bool all = false) {
+  auto compact_motion_bodies(bool all = false) -> void {
     if (compact_bodies) (*compact_bodies)(all);
   }
 
-  double body_axis_ref(int id, bool y, std::optional<double> set = {}) {
+  auto body_axis_ref(int id, bool y, std::optional<double> set = {}) -> double {
     return body_axis ? (*body_axis)(id, y, set) : 0;
   }
 
-  [[nodiscard]] bool object_position(int id, math::Vec3& pos);
-  int                insert_sprite(std::int64_t owner);
-  int                add_object(Entry const&, bool active = true);
-  void               add_object(int, Entry const&, bool active = true);
-  void               delete_object(int);
-  void               delete_object_by_script_id(std::int64_t);
-  void               clear_object();
-  void               work_object();
-  void               advance_active();
-  void               drain_transient();
-  void               clear_render_object() {
+  [[nodiscard]] auto object_position(int id, math::Vec3& pos) -> bool;
+  auto               insert_sprite(std::int64_t owner) -> int;
+  auto               add_object(Entry const&, bool active = true) -> int;
+  auto               add_object(int, Entry const&, bool active = true) -> void;
+  auto               delete_object(int) -> void;
+  auto               delete_object_by_script_id(std::int64_t) -> void;
+  auto               clear_object() -> void;
+  auto               work_object() -> void;
+  auto               advance_active() -> void;
+  auto               drain_transient() -> void;
+
+  auto clear_render_object() -> void {
     dx::Table::clear_render_object();
     drain_transient();
   }
@@ -1325,9 +1338,9 @@ struct Objects: Table {
   unsigned last_property_key{};
   auto advance_frames() -> void;
   auto draw_slot(int id, std::function_ref<void()> draw) -> void;
-  void               prepare_render_object();
-  void               draw_priority_bucket(int, bool* cleared = nullptr);
-  void               draw_sprite(unsigned);
-  void               render_object();
+  auto                                        prepare_render_object() -> void;
+  auto                                        draw_priority_bucket(int, bool* cleared = nullptr) -> void;
+  auto                                        draw_sprite(unsigned) -> void;
+  auto                                        render_object() -> void;
 };
 }  // namespace engine::dx

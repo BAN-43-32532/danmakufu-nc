@@ -59,7 +59,7 @@ auto hermite(Vec3 p, Vec3 v, Vec3 q, Vec3 w, float t) -> Vec3 {
 }
 }  // namespace
 
-void Camera3D::reset() noexcept {
+auto Camera3D::reset() noexcept -> void {
   auto projection = mat_projection_;
   auto dimensions = screen;
   auto const profile{sx};
@@ -97,8 +97,8 @@ auto Camera3D::view() const -> Mat4 {
   return math::look_at_lh(eye, eye + direction, up);
 }
 
-void Camera3D::set_projection(float width, float height, float near_z, float far_z) {
-  auto valid = [](float n) { return n > 0 && double(n) <= std::numeric_limits<int>::max(); };
+auto Camera3D::set_projection(float width, float height, float near_z, float far_z) -> void {
+  auto valid = [](float n) { return n > 0 && static_cast<double>(n) <= std::numeric_limits<int>::max(); };
   if (!valid(width) || !valid(height) || near_z == far_z || !std::isfinite(near_z) || !std::isfinite(far_z)) return;
   screen          = {static_cast<int>(width), static_cast<int>(height)};
   mat_projection_ = perspective(radians(45), width / height, near_z, far_z);
@@ -117,7 +117,7 @@ auto Camera3D::world_to_screen(Vec3 pos, Extent screen, Mat4 const& view, Mat4 c
   return {v.x, v.y};
 }
 
-void Camera2D::reset(Extent size, std::optional<Vec2> focus) {
+auto Camera2D::reset(Extent size, std::optional<Vec2> focus) -> void {
   pos_     = focus.value_or(Vec2{static_cast<float>(half(size.width)), static_cast<float>(half(size.height))});
   ratio_x_ = ratio_y_ = 1;
   angle_z_            = 0;
@@ -134,7 +134,7 @@ auto Camera2D::left_top(Vec2 focus, double ratio_x, double ratio_y, Viewport cli
     auto result = static_cast<float>(center - delta * ratio);
     return static_cast<float>(result - (half(extent)) * ratio);
   };
-  return {axis(focus.x, {clip.X, clip.Width}, ratio_x), axis(focus.y, {clip.Y, clip.Height}, ratio_y)};
+  return {axis(focus.x, {clip.x, clip.width}, ratio_x), axis(focus.y, {clip.y, clip.height}, ratio_y)};
 }
 
 auto Camera2D::matrix(bool subpixel) const -> Mat4 {
@@ -184,7 +184,7 @@ auto Transform3D::calculate_world_matrix(Vec2 camera_origin, bool permit_camera)
 auto Transform3D::screen_matrix(RenderSession const& session, Mat4 const* camera) const -> Mat4 {
   auto mat = calculate_world_matrix();
   if (camera) mat = mul(mat, *camera);
-  float w = static_cast<float>(session.viewport.Width), h = static_cast<float>(session.viewport.Height);
+  float w = static_cast<float>(session.viewport.width), h = static_cast<float>(session.viewport.height);
   auto  viewport   = math::identity();
   viewport.m[0][0] = viewport.m[3][0] = w / 2.f;
   viewport.m[1][1]                    = -h / 2.f;
@@ -205,11 +205,11 @@ auto Transform3D::screen_matrix(RenderSession const& session, Mat4 const* camera
   return mat;
 }
 
-void Transform3D::coordinate_matrices(RenderSession& session) {
-  if (session.viewport.Width <= 0 || session.viewport.Height <= 0) return;
+auto Transform3D::coordinate_matrices(RenderSession& session) -> void {
+  if (session.viewport.width <= 0 || session.viewport.height <= 0) return;
   session.view       = math::look_at_lh({0, 0, -100}, {0, 0, 0}, {0, 1, 0});
   session.projection = perspective(
-    radians(180), static_cast<float>(session.viewport.Width) / static_cast<float>(session.viewport.Height), 1, 2000
+    radians(180), static_cast<float>(session.viewport.width) / static_cast<float>(session.viewport.height), 1, 2000
   );
 }
 
@@ -225,7 +225,7 @@ auto primitive_count(Primitive type, int vertices) noexcept -> int {
   return 0;
 }
 
-void submit(RenderSession& session, VertexStream stream, std::shared_ptr<GpuImage> const& image) {
+auto submit(RenderSession& session, VertexStream stream, std::shared_ptr<GpuImage> const& image) -> void {
   if (stream.count > 0 && session.active()) session.submit_vertices(stream, image);
 }
 
@@ -237,11 +237,16 @@ auto pack_argb(int a, int r, int g, int b) noexcept -> PackedColor {
 }
 
 auto replace_rgb(PackedColor color, int r, int g, int b) noexcept -> PackedColor {
-  return pack_argb(static_cast<int>(color >> 24u), std::clamp(r, 0, 255), std::clamp(g, 0, 255), std::clamp(b, 0, 255));
+  return pack_argb(
+    static_cast<int>(color >> 24u),
+    std::ranges::clamp(r, 0, 255),
+    std::ranges::clamp(g, 0, 255),
+    std::ranges::clamp(b, 0, 255)
+  );
 }
 
 auto replace_alpha(PackedColor color, int alpha) noexcept -> PackedColor {
-  return (color & 0xffffffu) | (static_cast<PackedColor>(std::clamp(alpha, 0, 255)) << 24u);
+  return (color & 0xffffffu) | (static_cast<PackedColor>(std::ranges::clamp(alpha, 0, 255)) << 24u);
 }
 
 auto centered(Rect src) noexcept -> Rect {
@@ -250,7 +255,7 @@ auto centered(Rect src) noexcept -> Rect {
   return {-x, -y, x, y};
 }
 
-void Primitive2DBuffer::set_dest_center(Extent size, preload::GpuImage const* image) {
+auto Primitive2DBuffer::set_dest_center(Extent size, preload::GpuImage const* image) -> void {
   pivot_offset = center_rect(vertices(), size, image);
 }
 
@@ -289,7 +294,7 @@ auto Primitive2DBuffer::expand(
   return dest;
 }
 
-void SpriteList2DBuffer::add_vertex(Extent size, Transform3D const& transform, bool subpixel) {
+auto SpriteList2DBuffer::add_vertex(Extent size, Transform3D const& transform, bool subpixel) -> void {
   if (closed || size.width <= 0 || size.height <= 0 || count > std::numeric_limits<int>::max() - 6u) return;
   for (auto coordinate: {destination.left, destination.right, destination.top, destination.bottom}) {
     if (!(coordinate >= std::numeric_limits<int>::min() && coordinate <= std::numeric_limits<int>::max())) return;
@@ -319,7 +324,7 @@ void SpriteList2DBuffer::add_vertex(Extent size, Transform3D const& transform, b
   for (auto i: {0, 2, 1, 1, 2, 3}) out[start++] = corners[i];
 }
 
-void SpriteList2DBuffer::close_vertex(Transform3D& transform) {
+auto SpriteList2DBuffer::close_vertex(Transform3D& transform) -> void {
   close_vertex();
   if (sx) return;
   transform.position_ = {};
@@ -342,16 +347,18 @@ constexpr auto max_segments = static_cast<std::size_t>(std::numeric_limits<int>:
 
 constexpr auto trajectory_alpha(double value) noexcept -> int {
   // Only the integer envelope can overflow. Keep the original byte wrapping in pack_argb.
-  return static_cast<int>(std::clamp<double>(value, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
+  return static_cast<int>(std::ranges::clamp(
+    value, static_cast<double>(std::numeric_limits<int>::min()), static_cast<double>(std::numeric_limits<int>::max())
+  ));
 }
 }  // namespace
 
-void Trajectory3DBuffer::advance() {
+auto Trajectory3DBuffer::advance() -> void {
   for (auto& s: segments) s.alpha = trajectory_alpha(static_cast<double>(s.alpha) - decay);
   std::erase_if(segments, [](auto const& s) { return s.alpha < 0; });
 }
 
-void Trajectory3DBuffer::add_point(Mat4 const& matrix) {
+auto Trajectory3DBuffer::add_point(Mat4 const& matrix) -> void {
   Segment data{255, project_point(initial.first, matrix), project_point(initial.second, matrix)};
   if (segments.size() <= 1) segments.push_back(data);
   else if (subdivisions > 1 && static_cast<std::size_t>(subdivisions - 1) <= max_segments - segments.size()) {
@@ -376,7 +383,7 @@ void Trajectory3DBuffer::add_point(Mat4 const& matrix) {
   last     = data;
 }
 
-void Trajectory3DBuffer::generate(LitPrimitive3D& out, int texture_width) const {
+auto Trajectory3DBuffer::generate(LitPrimitive3D& out, int texture_width) const -> void {
   if (texture_width <= 0 || segments.empty() || segments.size() > max_segments) {
     out.set_vertex_count(0);
     return;

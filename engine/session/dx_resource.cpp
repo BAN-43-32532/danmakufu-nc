@@ -37,7 +37,7 @@ auto spectrum(std::span<float const> data, unsigned channels, std::span<double> 
   if (frames < 4) return;
   auto const                        high{std::bit_ceil(frames)}, low{high / 2};
   auto const                        size{high - frames < frames - low ? high : low};
-  auto const                        count{std::min(size, frames)};
+  auto const                        count{std::ranges::min(size, frames)};
   std::vector<std::complex<double>> bins(size);
   auto const                        tau{2 * std::numbers::pi};
   for (std::size_t i{}; i < count; ++i) {
@@ -51,7 +51,7 @@ auto spectrum(std::span<float const> data, unsigned channels, std::span<double> 
     auto bit{size / 2};
     for (; j & bit; bit >>= 1) j ^= bit;
     j ^= bit;
-    if (i < j) std::swap(bins[i], bins[j]);
+    if (i < j) std::ranges::swap(bins[i], bins[j]);
   }
   for (std::size_t width{2}; width <= size; width *= 2) {
     auto const step{std::polar(1., -tau / static_cast<double>(width))};
@@ -71,7 +71,7 @@ auto spectrum(std::span<float const> data, unsigned channels, std::span<double> 
     if (logarithmic) pos = 2 * (std::pow(10., 1.69460519893 * pos) - 1) / 99;
     pos = 1 + pos * static_cast<double>(count / 2 - 1);
     auto const from{static_cast<std::size_t>(pos)};
-    auto const to{std::min(from + 1, count / 2)};
+    auto const to{std::ranges::min(from + 1, count / 2)};
     auto const f{pos - static_cast<double>(from)};
     result[i] = std::lerp(std::log1p(std::norm(bins[from])), std::log1p(std::norm(bins[to])), f * f * (3 - 2 * f));
   }
@@ -329,7 +329,7 @@ auto DxScript::ColorRGBtoHSV(int r, int g, int b) -> ScriptValue {
   r &= 255;
   g &= 255;
   b &= 255;
-  auto const high{std::max({r, g, b})}, delta{high - std::min({r, g, b})};
+  auto const high{std::ranges::max({r, g, b})}, delta{high - std::ranges::min({r, g, b})};
   double     hue{};
   if (delta) {
     if (high == r) hue = 60. * (g - b) / delta;

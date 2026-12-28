@@ -10,12 +10,12 @@ auto TextureEntry::get_image_info() const -> Size {
 }
 
 auto TextureEntry::get_width() const -> int {
-  auto n = get_image_info().Width;
+  auto n = get_image_info().width;
   return std::in_range<int>(n) ? static_cast<int>(n) : 0;
 }
 
 auto TextureEntry::get_height() const -> int {
-  auto n = get_image_info().Height;
+  auto n = get_image_info().height;
   return std::in_range<int>(n) ? static_cast<int>(n) : 0;
 }
 
@@ -39,14 +39,14 @@ auto TextureCatalog::named(std::string const& name) const -> TextureRef {
   return it == index_->named.end() ? nullptr : it->second;
 }
 
-void TextureCatalog::add(std::string const& name, TextureRef const& entry) {
+auto TextureCatalog::add(std::string const& name, TextureRef const& entry) -> void {
   if (!entry) return;
   std::scoped_lock lock(index_->gate);
   index_->named.try_emplace(name, entry);
   ++index_->version;
 }
 
-void TextureCatalog::release(std::string const& name) {
+auto TextureCatalog::release(std::string const& name) -> void {
   decltype(index_->named)::node_type retired;
   std::scoped_lock                   lock(index_->gate);
   retired = index_->named.extract(name);
@@ -121,7 +121,7 @@ auto TextureCatalog::publish(TextureRef const& entry, std::shared_ptr<preload::G
   return true;
 }
 
-void TextureCatalog::cancel(TextureRef const& entry) { publish(entry, {}, {}); }
+auto TextureCatalog::cancel(TextureRef const& entry) -> void { publish(entry, {}, {}); }
 
 auto TextureCatalog::probe(TextureRef const& entry, ImageBytes bytes) -> LoadResult {
   if (!entry || !bytes) return std::unexpected(bytes ? "Missing texture" : bytes.error());
@@ -211,11 +211,11 @@ auto TextureCatalog::snapshot(bool clear) -> std::vector<TextureRef> {
   return live;
 }
 
-void TextureCatalog::clear() {
+auto TextureCatalog::clear() -> void {
   for (auto const& entry: snapshot(true)) cancel(entry);
 }
 
-void TextureCatalog::invalidate() {
+auto TextureCatalog::invalidate() -> void {
   for (auto const& entry: snapshot(false))
     if (entry->loaded() && entry->image) {
       auto& gpu  = *entry->image;

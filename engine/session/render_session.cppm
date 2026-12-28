@@ -42,7 +42,7 @@ struct RenderSession: engine::preload::Residency {
  private:
   RenderHooks hooks_;
 
-  void release_resource(engine::status result) {
+  auto release_resource(engine::status result) -> void {
     if (!result && hooks_.failure) (*hooks_.failure)("Invalid GPU resource retirement");
   }
 
@@ -61,7 +61,7 @@ struct RenderSession: engine::preload::Residency {
   std::vector<gfx::RenderFrame>         batches_;
   std::vector<std::vector<gfx::Draw2d>> spare_, returned_;
 
-  void recycle(gfx::RenderFrame& batch) {
+  auto recycle(gfx::RenderFrame& batch) -> void {
     for (auto& pass: batch.passes)
       if (pass.draws.capacity()) {
         pass.draws.clear();
@@ -91,7 +91,7 @@ struct RenderSession: engine::preload::Residency {
   gfx::pixel_format       canvas_format_{};
   gfx::RenderTargetHandle text_layer_{};
   std::optional<gfx::PresentPass> last_present_;
-  void compose_text();
+  auto                            compose_text() -> void;
   std::vector<Snapshot> scratch_;
   unsigned long long    snapshots_{};
   auto                  scratch_for(gfx::RenderTargetHandle target) -> gfx::RenderTargetHandle;
@@ -105,7 +105,7 @@ struct RenderSession: engine::preload::Residency {
   RenderSession(RenderSession const&)                    = delete;
   auto operator=(RenderSession const&) -> RenderSession& = delete;
 
-  void bind(engine::presentation::Output& owner) { device_owner_ = &owner; }
+  auto bind(engine::presentation::Output& owner) -> void { device_owner_ = &owner; }
 
   ~RenderSession() {
     release_scratch();
@@ -127,14 +127,15 @@ struct RenderSession: engine::preload::Residency {
   [[nodiscard]] auto interpolation_active() const noexcept -> bool {
     return present.high_refresh && interpolation_alpha < 1.f;
   }
-  [[nodiscard]] bool repeat_present();
+
+  [[nodiscard]] auto repeat_present() -> bool;
 
   [[nodiscard]] auto subpixel_rendering() const noexcept -> bool { return present.subpixel && scaled_canvas(); }
 
   [[nodiscard]] auto snap_centers() const noexcept -> bool { return !present.subpixel && scaled_canvas(); }
 
   auto preload(std::span<std::shared_ptr<GpuImage> const> items) -> bool {
-    return active() && bool(with_renderer([&](auto& gpu) { return upload(gpu, items); }));
+    return active() && static_cast<bool>(with_renderer([&](auto& gpu) { return upload(gpu, items); }));
   }
 
   auto scene(int next) -> void {
@@ -148,14 +149,14 @@ struct RenderSession: engine::preload::Residency {
 
   bool warm_requested_{};
 
-  void resume_warmup() {
+  auto resume_warmup() -> void {
     if (active() && warm_requested_ && !pacer.plan_budget(0).hard_drain) {
       with_renderer([&](auto& gpu) { static_cast<void>(consume(gpu, atlas)); });
       warm_requested_ = false;
     }
   }
 
-  void begin_slack() {
+  auto begin_slack() -> void {
     if (!active()) return;
     begin_maintenance(with_renderer([](auto& gpu) { return gpu.retirement_backlog(); }));
     // A skipped sample wait may provide no callbacks. Only overdue/overfull ready work has a floor.
@@ -207,8 +208,8 @@ struct RenderSession: engine::preload::Residency {
     if (overlay && overlay->visible()) {
       auto result = overlay->render(
         *device_owner_,
-        int(device.width),
-        int(device.height),
+        static_cast<int>(device.width),
+        static_cast<int>(device.height),
         dpi,
         output,
         gfx::resolve_hdr(present.hdr, with_renderer([](auto& gpu) { return gpu.telemetry().display_hdr; })).ui_nits
@@ -228,7 +229,7 @@ struct RenderSession: engine::preload::Residency {
   std::array<int, 3>      object_filters{-1, -1, -1};
   static auto display_quad(math::Mat4 const& matrix, float width, float height) -> std::array<gfx::Vertex2d, 4>;
   bool        antialias{}, canvas_antialias{};
-  void        transform_canvas(math::Mat4 const& matrix, bool effect = false);
+  auto                    transform_canvas(math::Mat4 const& matrix, bool effect = false) -> void;
   gfx::ShaderBinding      binding;
   math::Mat4              world = math::identity(), view = world, projection = world;
   gfx::blend_profile      profile{gfx::blend_profile::ph3_legacy};
@@ -244,13 +245,16 @@ struct RenderSession: engine::preload::Residency {
   auto text_scale() const noexcept -> float {
     if (!gfx::uses_logical_canvas(present.filter) || !present.separate_text || width <= 0 || height <= 0)
       return 1.f;
-    float const fit = std::min(float(device.width) / float(width), float(device.height) / float(height));
-    return std::max(1.f, present.filter == gfx::present_filter::integer_nearest ? std::floor(fit) : fit);
+    float const fit = std::ranges::min(
+      static_cast<float>(device.width) / static_cast<float>(width),
+      static_cast<float>(device.height) / static_cast<float>(height)
+    );
+    return std::ranges::max(1.f, present.filter == gfx::present_filter::integer_nearest ? std::floor(fit) : fit);
   }
 
   auto raster_scale() const -> float {
     if (!present.separate_text && gfx::uses_logical_canvas(present.filter)) return 1.f;
-    return std::max({1.f, dpi, scale, text_scale()});
+    return std::ranges::max({1.f, dpi, scale, text_scale()});
   }
 
   template<class Point>
@@ -281,9 +285,9 @@ struct RenderSession: engine::preload::Residency {
   GpuImage const*          last_image{};
   bool                     adjacent_sprite{};
 
-  void break_sprites() { adjacent_sprite = false; }
+  auto break_sprites() -> void { adjacent_sprite = false; }
 
-  void        submit_vertices(VertexStream stream, std::shared_ptr<GpuImage> const& owner);
+  auto        submit_vertices(VertexStream stream, std::shared_ptr<GpuImage> const& owner) -> void;
   auto        readback(gfx::RenderTargetHandle handle, image::Image& image, std::optional<gfx::Region> rect) -> bool;
   static auto save_bitmap(std::string const& path, image::Image const& image) -> bool;
   static auto save_image(std::string const& path, image::Image const& image, int format) -> bool;
@@ -295,7 +299,7 @@ struct RenderSession: engine::preload::Residency {
 
 export namespace engine::session {
 [[nodiscard]] constexpr auto set_color_a(PackedColor color, int value) noexcept -> PackedColor {
-  return (color & ~(PackedColor{255} << 24u)) | (static_cast<PackedColor>(std::clamp(value, 0, 255)) << 24u);
+  return (color & ~(PackedColor{255} << 24u)) | (static_cast<PackedColor>(std::ranges::clamp(value, 0, 255)) << 24u);
 }
 
 [[nodiscard]] constexpr auto get_color_a(PackedColor color) noexcept -> std::uint8_t {
@@ -303,7 +307,7 @@ export namespace engine::session {
 }
 
 [[nodiscard]] constexpr auto set_color_r(PackedColor color, int value) noexcept -> PackedColor {
-  return (color & ~(PackedColor{255} << 16u)) | (static_cast<PackedColor>(std::clamp(value, 0, 255)) << 16u);
+  return (color & ~(PackedColor{255} << 16u)) | (static_cast<PackedColor>(std::ranges::clamp(value, 0, 255)) << 16u);
 }
 
 [[nodiscard]] constexpr auto get_color_r(PackedColor color) noexcept -> std::uint8_t {
@@ -311,7 +315,7 @@ export namespace engine::session {
 }
 
 [[nodiscard]] constexpr auto set_color_g(PackedColor color, int value) noexcept -> PackedColor {
-  return (color & ~(PackedColor{255} << 8u)) | (static_cast<PackedColor>(std::clamp(value, 0, 255)) << 8u);
+  return (color & ~(PackedColor{255} << 8u)) | (static_cast<PackedColor>(std::ranges::clamp(value, 0, 255)) << 8u);
 }
 
 [[nodiscard]] constexpr auto get_color_g(PackedColor color) noexcept -> std::uint8_t {
@@ -319,7 +323,7 @@ export namespace engine::session {
 }
 
 [[nodiscard]] constexpr auto set_color_b(PackedColor color, int value) noexcept -> PackedColor {
-  return (color & ~(PackedColor{255} << 0u)) | (static_cast<PackedColor>(std::clamp(value, 0, 255)) << 0u);
+  return (color & ~(PackedColor{255} << 0u)) | (static_cast<PackedColor>(std::ranges::clamp(value, 0, 255)) << 0u);
 }
 
 [[nodiscard]] constexpr auto get_color_b(PackedColor color) noexcept -> std::uint8_t {
@@ -340,9 +344,10 @@ struct VertexColor {
 };
 
 [[nodiscard]] auto white_vertex() noexcept -> TransformedVertex;
-void               set_rgb(std::span<TransformedVertex> vertices, int r, int g, int b);
-void set_uv_rect(std::span<TransformedVertex> vertices, double l, double t, double r, double b, float w, float h);
-void set_xy_rect(std::span<TransformedVertex> vertices, double l, double t, double r, double b);
+auto               set_rgb(std::span<TransformedVertex> vertices, int r, int g, int b) -> void;
+auto set_uv_rect(std::span<TransformedVertex> vertices, double l, double t, double r, double b, float w, float h)
+  -> void;
+auto set_xy_rect(std::span<TransformedVertex> vertices, double l, double t, double r, double b) -> void;
 auto center_rect(std::span<TransformedVertex> vertices, Extent size, preload::GpuImage const* image = nullptr)
   -> std::array<float, 2>;
 
@@ -358,7 +363,7 @@ struct SpriteRowView {
 
   auto vertex_count() const -> int { return cols.vertex_count[row]; }
 
-  void set_vertex_count(int count) {
+  auto set_vertex_count(int count) -> void {
     if (count < 0) return;
     cols.flags[row].pivot_offset = {};
     cols.vertex_count[row] = count;
@@ -366,9 +371,9 @@ struct SpriteRowView {
     std::ranges::fill(vertices(), white_vertex());
   }
 
-  void set_primitive_type(int type) { cols.primitive[row] = type; }
+  auto set_primitive_type(int type) -> void { cols.primitive[row] = type; }
 
-  void set_vertex_position(int i, float x, float y, float z = 1.f) {
+  auto set_vertex_position(int i, float x, float y, float z = 1.f) -> void {
     if (auto span = vertices(); static_cast<unsigned>(i) < span.size()) {
       cols.flags[row].pivot_offset = {};
       span[i].position = {x - .5f, y - .5f, z, 1};
@@ -381,15 +386,15 @@ struct SpriteRowView {
     return {p.x + .5f, p.y + .5f, 0};
   }
 
-  void set_vertex_uv(int i, float u, float v) {
+  auto set_vertex_uv(int i, float u, float v) -> void {
     if (auto span = vertices(); static_cast<unsigned>(i) < span.size()) span[i].texcoord = {u, v};
   }
 
-  void set_vertex_color(int i, int r, int g, int b) {
+  auto set_vertex_color(int i, int r, int g, int b) -> void {
     if (auto span = vertices(); static_cast<unsigned>(i) < span.size()) set_rgb(span.subspan(i, 1), r, g, b);
   }
 
-  void set_vertex_alpha(VertexAlpha input) {
+  auto set_vertex_alpha(VertexAlpha input) -> void {
     auto const [index, alpha] = input;
     if (auto span = vertices(); static_cast<unsigned>(index) < span.size()) {
       auto& v = span[index].diffuse_color;
@@ -397,22 +402,22 @@ struct SpriteRowView {
     }
   }
 
-  void set_alpha(int a) {
+  auto set_alpha(int a) -> void {
     for (auto& v: vertices()) v.diffuse_color = set_color_a(v.diffuse_color, a);
   }
 
-  void set_color(int r, int g, int b) { set_rgb(vertices(), r, g, b); }
+  auto set_color(int r, int g, int b) -> void { set_rgb(vertices(), r, g, b); }
 
-  void set_source_rect(double l, double t, double r, double b, float w, float h) {
+  auto set_source_rect(double l, double t, double r, double b, float w, float h) -> void {
     set_uv_rect(vertices(), l, t, r, b, w, h);
   }
 
-  void set_dest_rect(double l, double t, double r, double b) {
+  auto set_dest_rect(double l, double t, double r, double b) -> void {
     cols.flags[row].pivot_offset = {};
     set_xy_rect(vertices(), l, t, r, b);
   }
 
-  void set_dest_center(int width, int height, preload::GpuImage const* image = nullptr) {
+  auto set_dest_center(int width, int height, preload::GpuImage const* image = nullptr) -> void {
     cols.flags[row].pivot_offset = center_rect(vertices(), {width, height}, image);
   }
 };
@@ -429,18 +434,18 @@ class SceneBuckets {
 
   explicit SceneBuckets(std::size_t n = 101): buckets_(n), shaders_(n) {}
 
-  void resize(std::size_t n) {
+  auto resize(std::size_t n) -> void {
     buckets_.resize(n);
     shaders_.resize(n);
   }
 
   auto size() const noexcept -> std::size_t { return buckets_.size(); }
 
-  void clear_buckets() {
+  auto clear_buckets() -> void {
     for (auto& ids: buckets_) ids.clear();
   }
 
-  void push(int priority, unsigned id) {
+  auto push(int priority, unsigned id) -> void {
     if (static_cast<unsigned>(priority) < size()) buckets_[priority].push_back(id);
   }
 
@@ -450,7 +455,7 @@ class SceneBuckets {
 
   auto set_shader_indices(ShaderRef shader, int first, int last) -> void {
     if (first < 0 || last < first || std::cmp_greater_equal(first, size())) return;
-    auto const limit{std::min(static_cast<std::size_t>(last) + 1, size())};
+    auto const limit{std::ranges::min(static_cast<std::size_t>(last) + 1, size())};
     std::ranges::fill(shaders_.begin() + first, shaders_.begin() + static_cast<std::ptrdiff_t>(limit), shader);
   }
 
@@ -460,27 +465,29 @@ class SceneBuckets {
     if (sx) {
       auto const count{static_cast<double>(size())};
       if (min_p >= 1) return;
-      return set_shader_indices(shader, static_cast<int>(min_p * count), static_cast<int>(std::min(1., max_p) * count));
+      return set_shader_indices(
+        shader, static_cast<int>(min_p * count), static_cast<int>(std::ranges::min(1., max_p) * count)
+      );
     }
     auto const last = static_cast<double>(size() - 1);
     auto const lo = std::trunc(min_p * last + .5), hi = std::trunc(max_p * last + .5);
     if (lo < 0 || lo > last || hi < lo) return;
     std::ranges::fill(
       shaders_.begin() + static_cast<std::ptrdiff_t>(lo),
-      shaders_.begin() + static_cast<std::ptrdiff_t>(std::min(hi, last)) + 1,
+      shaders_.begin() + static_cast<std::ptrdiff_t>(std::ranges::min(hi, last)) + 1,
       shader
     );
   }
 
-  void reset_shader_range(double min_p, double max_p) { set_shader_range({}, min_p, max_p); }
+  auto reset_shader_range(double min_p, double max_p) -> void { set_shader_range({}, min_p, max_p); }
 
-  void reset_all_shaders() { std::ranges::fill(shaders_, ShaderRef{}); }
+  auto reset_all_shaders() -> void { std::ranges::fill(shaders_, ShaderRef{}); }
 
   auto shader_at(int priority) const -> ShaderRef {
     return static_cast<unsigned>(priority) < size() ? shaders_[priority] : ShaderRef{};
   }
 
-  void set_fog(bool enabled, PackedColor color, math::Vec2 range) {
+  auto set_fog(bool enabled, PackedColor color, math::Vec2 range) -> void {
     fog_enabled_ = enabled;
     fog_color_   = color;
     fog_start_   = range.x;
@@ -508,26 +515,26 @@ class ScenePool {
   using Expansion = void                    (*)(int, int);
   Expansion                                 expanded{};
 
-  explicit ScenePool(int initial = 65536): limit_(std::max(initial, 1)) {}
+  explicit ScenePool(int initial = 65536): limit_(std::ranges::max(initial, 1)) {}
 
-  void grow(std::size_t n) {
+  auto grow(std::size_t n) -> void {
     world_.grow(n);
     legacy_.resize(world_.capacity());
     props_.resize(world_.capacity());
   }
 
-  void set_limit(int n) {
+  auto set_limit(int n) -> void {
     if (n > 0) {
       limit_ = n;
       if (world_.capacity()) grow(n);
     }
   }
 
-  void ensure_space() {
+  auto ensure_space() -> void {
     if (!world_.capacity()) grow(limit_);
     if (world_.unused() <= world_.capacity() / 2) {
       int old = limit_;
-      set_limit(old + std::max(1, old / 2));
+      set_limit(old + std::ranges::max(1, old / 2));
       if (expanded) expanded(old, limit_);
     }
   }
@@ -563,7 +570,7 @@ class ScenePool {
     return slot.kind() == world::Kind::shot ? static_cast<Draw&>(shots_) : static_cast<Draw&>(items_);
   }
 
-  void activate(unsigned id, bool active, bool ticks = true) {
+  auto activate(unsigned id, bool active, bool ticks = true) -> void {
     auto slot = world_.resolve(id);
     if (slot.kind() == world::Kind::vacant) return;
     if (slot.body()) {
@@ -583,7 +590,7 @@ class ScenePool {
     return ids;
   }
 
-  void delete_by_script_id(std::int64_t owner, auto legacy_owner, auto remove) {
+  auto delete_by_script_id(std::int64_t owner, auto legacy_owner, auto remove) -> void {
     for (unsigned id = 0; id < world_.capacity(); ++id) {
       auto slot = world_.resolve(id);
       if (slot.kind() == world::Kind::vacant) continue;
@@ -594,21 +601,21 @@ class ScenePool {
     }
   }
 
-  void erase_columns(unsigned id) {
+  auto erase_columns(unsigned id) -> void {
     if (world_.kind(id) == world::Kind::sprite) sprites_.erase(world_.row(id));
     integer_properties.erase(id);
     properties_.release(props_[id]);
     if (world_.erase(id)) world_.recycle(id);
   }
 
-  void compact(auto release) {
+  auto compact(auto release) -> void {
     world_.compact([&](unsigned id) {
       if (!release(legacy_[id])) world_.recycle(id);
     });
     sprites_.compact(world_);
   }
 
-  void reset_columns() {
+  auto reset_columns() -> void {
     shots_      = {};
     items_      = {};
     sprites_    = {};
@@ -649,12 +656,12 @@ class Matrices {
   std::vector<math::Mat4> bones_;
 
  public:
-  void set_size(int size);
+  auto set_size(int size) -> void;
 
-  [[nodiscard]] int get_size() const noexcept { return static_cast<int>(bones_.size()); }
+  [[nodiscard]] auto get_size() const noexcept -> int { return static_cast<int>(bones_.size()); }
 
-  void                     set_matrix(int index, math::Mat4 const& value) noexcept;
-  [[nodiscard]] math::Mat4 get_matrix(int index) const noexcept;
+  auto                     set_matrix(int index, math::Mat4 const& value) noexcept -> void;
+  [[nodiscard]] auto       get_matrix(int index) const noexcept -> math::Mat4;
   [[nodiscard]] auto       palette(math::Mat4 const& world) const -> std::vector<math::Mat4>;
 };
 
@@ -677,7 +684,7 @@ struct BlendVertex {
 struct SkinBatch {
   std::vector<graphics::SkinVertex> vertices;
   std::vector<std::uint16_t>                indices;
-  [[nodiscard]] bool                valid() const noexcept;
+  [[nodiscard]] auto                        valid() const noexcept -> bool;
 };
 
 template<std::size_t N>
@@ -685,29 +692,29 @@ class SkinBuffer {
   std::vector<BlendVertex<N>> source_;
 
  public:
-  void resize(int size) { source_.assign(size > 0 ? static_cast<std::size_t>(size) : 0, BlendVertex<N>{}); }
+  auto resize(int size) -> void { source_.assign(size > 0 ? static_cast<std::size_t>(size) : 0, BlendVertex<N>{}); }
 
-  [[nodiscard]] int size() const noexcept { return static_cast<int>(source_.size()); }
+  [[nodiscard]] auto size() const noexcept -> int { return static_cast<int>(source_.size()); }
 
   [[nodiscard]] auto vertex(int i) noexcept -> BlendVertex<N>* { return i >= 0 && i < size() ? &source_[i] : nullptr; }
 
-  void set(int i, BlendVertex<N> const& value) {
+  auto set(int i, BlendVertex<N> const& value) -> void {
     if (auto* v = vertex(i)) *v = value;
   }
 
-  void position(int i, math::Vec3 p) {
+  auto position(int i, math::Vec3 p) -> void {
     if (auto* v = vertex(i)) v->position = {p.x - 0.5f, p.y - 0.5f, p.z};
   }
 
-  void normal(int i, math::Vec3 n) {
+  auto normal(int i, math::Vec3 n) -> void {
     if (auto* v = vertex(i)) v->normal = n;
   }
 
-  void uv(int i, math::Vec2 p) {
+  auto uv(int i, math::Vec2 p) -> void {
     if (auto* v = vertex(i)) v->texcoord = p;
   }
 
-  void blend(int i, Blend b) {
+  auto blend(int i, Blend b) -> void {
     auto* v = vertex(i);
     if (!v || b.slot < 0 || std::cmp_greater_equal(b.slot, N)) return;
     auto shift = 8u * static_cast<unsigned>(b.slot);
@@ -715,7 +722,7 @@ class SkinBuffer {
     if (std::cmp_less(b.slot, N - 1)) v->weights[b.slot] = b.weight;
   }
 
-  [[nodiscard]] math::Vec3 center() const noexcept {
+  [[nodiscard]] auto center() const noexcept -> math::Vec3 {
     if (source_.empty()) return {};
     double x{}, y{}, z{};
     for (auto const& v: source_) {
@@ -727,7 +734,7 @@ class SkinBuffer {
     return {static_cast<float>(x / count), static_cast<float>(y / count), static_cast<float>(z / count)};
   }
 
-  void expand(SkinBatch& batch) const {
+  auto expand(SkinBatch& batch) const -> void {
     batch.vertices.clear();
     batch.vertices.reserve(source_.size());
     for (auto const& v: source_) {
@@ -753,9 +760,9 @@ class RenderQueue {
   std::vector<Block> opaque_, translucent_;
 
  public:
-  void add(Block const& block, bool translucent) { (translucent ? translucent_ : opaque_).push_back(block); }
+  auto add(Block const& block, bool translucent) -> void { (translucent ? translucent_ : opaque_).push_back(block); }
 
-  void render(auto depth_write, auto calculate, auto depth, auto draw) {
+  auto render(auto depth_write, auto calculate, auto depth, auto draw) -> void {
     depth_write(true);
     for (auto& item: opaque_) draw(item);
     depth_write(false);
@@ -765,12 +772,12 @@ class RenderQueue {
     auto  gap   = items.size();
     bool  swapped{};
     do {
-      gap = std::max(1uz, (gap / 13) * 10 + ((gap % 13) * 10 + 3) / 13);
+      gap = std::ranges::max(1uz, (gap / 13) * 10 + ((gap % 13) * 10 + 3) / 13);
       if (gap == 9 || gap == 10) gap = 11;
       swapped = false;
       for (auto j = gap; j < items.size(); ++j)
         if (depth(items[j]) > depth(items[j - gap])) {
-          std::swap(items[j - gap], items[j]);
+          std::ranges::swap(items[j - gap], items[j]);
           swapped = true;
         }
     } while (gap > 1 || swapped);
@@ -785,13 +792,13 @@ class Fade {
   double alpha_{}, delta_{};
 
  public:
-  void start(int frames, FadeDirection direction = FadeDirection::out) noexcept;
+  auto start(int frames, FadeDirection direction = FadeDirection::out) noexcept -> void;
 
-  [[nodiscard]] bool ended() const noexcept { return delta_ > 0 ? alpha_ >= 255 : alpha_ <= 0; }
+  [[nodiscard]] auto ended() const noexcept -> bool { return delta_ > 0 ? alpha_ >= 255 : alpha_ <= 0; }
 
-  [[nodiscard]] int alpha() const noexcept { return static_cast<int>(alpha_); }
+  [[nodiscard]] auto alpha() const noexcept -> int { return static_cast<int>(alpha_); }
 
-  [[nodiscard]] int step() noexcept;
+  [[nodiscard]] auto step() noexcept -> int;
 };
 
 struct Opacity {
@@ -802,20 +809,20 @@ struct Hsv {
   int hue{}, saturation{}, value{};
 };
 
-[[nodiscard]] PackedColor hsv(PackedColor color, Hsv value) noexcept;
-[[nodiscard]] PackedColor fade_color(PackedColor color, Opacity opacity) noexcept;
-[[nodiscard]] ColorValue  tint(ColorValue base, PackedColor color) noexcept;
-[[nodiscard]] Material    tint(Material base, PackedColor color) noexcept;
-[[nodiscard]] ColorValue  lit_color(ColorValue base, ColorValue light, PackedColor tint) noexcept;
-[[nodiscard]] math::Vec4  transform_point(math::Vec4 p, math::Mat4 const& transform) noexcept;
-[[nodiscard]] bool        inside(math::Vec2 point, std::span<math::Vec2 const> polygon) noexcept;
+[[nodiscard]] auto hsv(PackedColor color, Hsv value) noexcept -> PackedColor;
+[[nodiscard]] auto fade_color(PackedColor color, Opacity opacity) noexcept -> PackedColor;
+[[nodiscard]] auto tint(ColorValue base, PackedColor color) noexcept -> ColorValue;
+[[nodiscard]] auto tint(Material base, PackedColor color) noexcept -> Material;
+[[nodiscard]] auto lit_color(ColorValue base, ColorValue light, PackedColor tint) noexcept -> ColorValue;
+[[nodiscard]] auto transform_point(math::Vec4 p, math::Mat4 const& transform) noexcept -> math::Vec4;
+[[nodiscard]] auto inside(math::Vec2 point, std::span<math::Vec2 const> polygon) noexcept -> bool;
 
 struct Ray {
   math::Vec3 start{}, end{};
 };
 
 using Triangle = std::array<math::Vec3, 3>;
-[[nodiscard]] std::optional<math::Vec3> crossing(Ray line, Triangle const& vertices) noexcept;
+[[nodiscard]] auto crossing(Ray line, Triangle const& vertices) noexcept -> std::optional<math::Vec3>;
 
 struct MeshPart {
   int                       material{-1};
@@ -832,9 +839,11 @@ struct MeshObjects {
   std::vector<MeshSurface> materials;
 };
 
-[[nodiscard]] std::optional<MeshObjects> metasequoia(std::span<std::byte const> bytes, std::string_view directory);
-void
-triangles(int count, std::function_ref<NormalVertex const*(int)> vertex, std::function_ref<void(Triangle const&)> add);
+[[nodiscard]] auto metasequoia(std::span<std::byte const> bytes, std::string_view directory)
+  -> std::optional<MeshObjects>;
+auto
+triangles(int count, std::function_ref<NormalVertex const*(int)> vertex, std::function_ref<void(Triangle const&)> add)
+  -> void;
 }  // namespace engine::session
 
 // --- merged from engine/session/geometry.cppm ---
@@ -852,10 +861,10 @@ struct Camera3D {
   float              yaw_{}, pitch_{}, roll_{};
   double             clip_near_{10}, clip_far_{2000};
   Extent             screen{};
-  void               reset() noexcept;
+  auto               reset() noexcept -> void;
   [[nodiscard]] auto position() const -> math::Vec3;
   [[nodiscard]] auto view() const -> math::Mat4;
-  void               set_projection(float width, float height, float near_z, float far_z);
+  auto               set_projection(float width, float height, float near_z, float far_z) -> void;
   [[nodiscard]] auto project(math::Vec3 pos) const -> math::Vec2;
   [[nodiscard]] static auto
   world_to_screen(math::Vec3 pos, Extent screen, math::Mat4 const& view, math::Mat4 const& projection, bool sx = false) -> math::Vec2;
@@ -867,7 +876,7 @@ struct Camera2D {
   math::Vec2                pos_{400, 300};
   double                    ratio_x_{1}, ratio_y_{1}, angle_z_{};
   Viewport                  clip{};
-  void                      reset(Extent size, std::optional<math::Vec2> focus = {});
+  auto                      reset(Extent size, std::optional<math::Vec2> focus = {}) -> void;
   [[nodiscard]] static auto
   left_top(math::Vec2 focus, double ratio_x, double ratio_y, Viewport clip, bool subpixel = false) -> math::Vec2;
 
@@ -886,11 +895,11 @@ struct Transform3D {
   [[nodiscard]] auto calculate_world_matrix(math::Vec2 camera_origin = {}, bool permit_camera = false) const
     -> math::Mat4;
   [[nodiscard]] auto screen_matrix(RenderSession const& session, math::Mat4 const* camera) const -> math::Mat4;
-  static void        coordinate_matrices(RenderSession& session);
+  static auto        coordinate_matrices(RenderSession& session) -> void;
 };
 
 [[nodiscard]] auto primitive_count(Primitive type, int vertices) noexcept -> int;
-void               submit(RenderSession& session, VertexStream stream, std::shared_ptr<GpuImage> const& image);
+auto               submit(RenderSession& session, VertexStream stream, std::shared_ptr<GpuImage> const& image) -> void;
 [[nodiscard]] auto pack_argb(int a, int r, int g, int b) noexcept -> PackedColor;
 [[nodiscard]] auto replace_rgb(PackedColor color, int r, int g, int b) noexcept -> PackedColor;
 [[nodiscard]] auto replace_alpha(PackedColor color, int alpha) noexcept -> PackedColor;
@@ -917,7 +926,7 @@ struct PrimitiveBuffer: VertexStorage<V> {
   std::array<float, 2>       pivot_offset{};
   std::vector<std::uint16_t> indices;
 
-  void set_vertex_count(int n) {
+  auto set_vertex_count(int n) -> void {
     if (n < 0) return;
     pivot_offset = {};
     auto dest = this->resize(static_cast<std::size_t>(n));
@@ -933,14 +942,14 @@ struct PrimitiveBuffer: VertexStorage<V> {
 
   auto vertex(int i) -> V* { return static_cast<unsigned>(i) < this->count ? &this->vertices()[i] : nullptr; }
 
-  void set_vertex(int i, V const& v) {
+  auto set_vertex(int i, V const& v) -> void {
     if (auto* p = vertex(i)) {
       pivot_offset = {};
       *p = v;
     }
   }
 
-  void set_vertex_position(int i, math::Vec4 coordinates) {
+  auto set_vertex_position(int i, math::Vec4 coordinates) -> void {
     auto const [x, y, z, w] = coordinates;
     if (auto* p = vertex(i)) {
       pivot_offset = {};
@@ -949,24 +958,24 @@ struct PrimitiveBuffer: VertexStorage<V> {
     }
   }
 
-  void set_vertex_uv(int i, math::Vec2 uv) {
+  auto set_vertex_uv(int i, math::Vec2 uv) -> void {
     if (auto* p = vertex(i)) p->texcoord = uv;
   }
 
-  void set_vertex_color(VertexColor input) {
+  auto set_vertex_color(VertexColor input) -> void {
     if (auto* p = vertex(input.index)) p->diffuse_color = input.color;
   }
 
-  void set_vertex_alpha(VertexAlpha input) {
+  auto set_vertex_alpha(VertexAlpha input) -> void {
     auto const [index, alpha] = input;
     if (auto* p = vertex(index)) p->diffuse_color = replace_alpha(p->diffuse_color, alpha);
   }
 
-  void set_rgb(PackedColor value) {
+  auto set_rgb(PackedColor value) -> void {
     for (auto& v: this->vertices()) v.diffuse_color = (v.diffuse_color & 0xff000000u) | (value & 0xffffffu);
   }
 
-  void set_alpha(int a) {
+  auto set_alpha(int a) -> void {
     for (auto& v: this->vertices()) v.diffuse_color = replace_alpha(v.diffuse_color, a);
   }
 
@@ -979,7 +988,7 @@ struct PrimitiveBuffer: VertexStorage<V> {
     };
   }
 
-  void set_source_rect(Rect rect, Extent size) {
+  auto set_source_rect(Rect rect, Extent size) -> void {
     if (size.width <= 0 || size.height <= 0) return;
     for (int i = 0; i < 4; ++i) {
       auto p = corner(rect, i);
@@ -987,7 +996,7 @@ struct PrimitiveBuffer: VertexStorage<V> {
     }
   }
 
-  void set_dest_rect(Rect rect) {
+  auto set_dest_rect(Rect rect) -> void {
     for (int i = 0; i < 4; ++i) {
       auto p = corner(rect, i);
       set_vertex_position(i, {p.x, p.y, std::same_as<V, TransformedVertex> ? 1.f : 0.f, 1.f});
@@ -1008,14 +1017,15 @@ struct PrimitiveBuffer: VertexStorage<V> {
     };
   }
 
-  void submit_to(RenderSession& session, Primitive type, std::shared_ptr<GpuImage> const& image, bool linear = false) {
+  auto submit_to(RenderSession& session, Primitive type, std::shared_ptr<GpuImage> const& image, bool linear = false)
+    -> void {
     submit(session, stream(type, this->vertices(), false, linear), image);
   }
 };
 
 struct Primitive2DBuffer: PrimitiveBuffer<TransformedVertex> {
   VertexStorage<TransformedVertex> transformed;
-  void                             set_dest_center(Extent size, preload::GpuImage const* image = nullptr);
+  auto                             set_dest_center(Extent size, preload::GpuImage const* image = nullptr) -> void;
   [[nodiscard]] auto               dest_rect() -> Rect;
   [[nodiscard]] static auto        expand(
     std::span<TransformedVertex const> input,
@@ -1038,12 +1048,13 @@ struct SpriteList2DBuffer: Primitive2DBuffer {
   Rect        source{}, destination{};
   PackedColor color{0xffffffffu};
   bool        closed{}, sx{};
-  void set_list_rect(Rect rect) {
+
+  auto set_list_rect(Rect rect) -> void {
     pivot_offset = {};
     destination = rect;
   }
 
-  void center_list(preload::GpuImage const* image = nullptr) {
+  auto center_list(preload::GpuImage const* image = nullptr) -> void {
     destination = centered(source);
     pivot_offset = pivot_offset_for(image);
   }
@@ -1052,15 +1063,15 @@ struct SpriteList2DBuffer: Primitive2DBuffer {
     return session::pivot_offset(image, source);
   }
 
-  void        add_vertex(Extent size, Transform3D const& transform = {}, bool subpixel = false);
-  void        close_vertex(Transform3D& transform);
+  auto add_vertex(Extent size, Transform3D const& transform = {}, bool subpixel = false) -> void;
+  auto close_vertex(Transform3D& transform) -> void;
 
   auto close_vertex() -> void {
     closed = true;
     if (sx) color = 0xffffffffu;
   }
 
-  void clear_vertex_count() {
+  auto clear_vertex_count() -> void {
     count  = 0;
     closed = false;
   }
@@ -1076,7 +1087,7 @@ using LitPrimitive3D    = PrimitiveBuffer<LitVertex>;
 using Primitive3DBuffer = LitPrimitive3D;
 
 struct NormalPrimitive3D: PrimitiveBuffer<NormalVertex> {
-  void set_normal(int i, math::Vec3 normal) {
+  auto set_normal(int i, math::Vec3 normal) -> void {
     if (auto* v = vertex(i)) v->normal = normal;
   }
 };
@@ -1096,11 +1107,11 @@ struct Trajectory3DBuffer {
   PackedColor          color{0xffffffffu};
   std::vector<Segment> segments;
 
-  void set_initial_line(math::Vec3 first, math::Vec3 second) { initial = {255, first, second}; }
+  auto set_initial_line(math::Vec3 first, math::Vec3 second) -> void { initial = {255, first, second}; }
 
-  void add_point(math::Mat4 const& matrix);
-  void advance();
-  void generate(LitPrimitive3D& out, int texture_width) const;
+  auto add_point(math::Mat4 const& matrix) -> void;
+  auto advance() -> void;
+  auto generate(LitPrimitive3D& out, int texture_width) const -> void;
 };
 }  // namespace engine::session
 
@@ -1112,7 +1123,7 @@ using LoadResult = std::expected<void, std::string_view>;
 
 struct TextureEntry {
   struct Size {
-    unsigned Width{}, Height{};
+    unsigned width{}, height{};
   };
 
   std::string                       name;
@@ -1163,7 +1174,7 @@ class TextureCatalog {
     return entry;
   }();
 
-  [[nodiscard]] bool loading() const {
+  [[nodiscard]] auto loading() const -> bool {
     std::scoped_lock lock{index_->gate};
     for (auto const& [name, weak]: index_->entries)
       if (auto entry = weak.lock(); entry && !entry->loaded()) return true;
@@ -1177,17 +1188,17 @@ class TextureCatalog {
 
   [[nodiscard]] auto find(std::string const&) const -> TextureRef;
   [[nodiscard]] auto named(std::string const&) const -> TextureRef;
-  void               add(std::string const&, TextureRef const&);
-  void               release(std::string const&);
+  auto               add(std::string const&, TextureRef const&) -> void;
+  auto               release(std::string const&) -> void;
   [[nodiscard]] auto reserve(std::string const& key) -> Ticket;
   [[nodiscard]] auto request(std::string path) -> Ticket;
   [[nodiscard]] auto target(std::string const&, session::Extent, bool exact = false, bool strict_gt = true) -> Ticket;
   [[nodiscard]] auto complete(TextureRef const&, session::RenderSession*, std::function_ref<ImageBytes(bool)> read)
     -> LoadResult;
   [[nodiscard]] auto probe(TextureRef const&, ImageBytes) -> LoadResult;
-  void               cancel(TextureRef const&);
-  void               clear();
-  void               invalidate();
+  auto               cancel(TextureRef const&) -> void;
+  auto               clear() -> void;
+  auto               invalidate() -> void;
   [[nodiscard]] auto restore(session::RenderSession&) -> bool;
 };
 }  // namespace engine::runtime
@@ -1224,7 +1235,7 @@ struct GraphicsHost: session::RenderSession {
     return !capture.report || report_capture(pixels, *capture.report);
   }
 
-  void submit_draw(session::VertexStream stream, TextureEntry const* texture, auto observe) {
+  auto submit_draw(session::VertexStream stream, TextureEntry const* texture, auto observe) -> void {
     if (!active() || stream.count <= 0 || !stream.vertices) return;
     auto        delayed = texture && !texture->loaded() ? texture->asset() : nullptr;
     auto const& owner   = !texture || delayed || !texture->loaded() ? delayed : texture->image;
@@ -1236,16 +1247,16 @@ struct GraphicsHost: session::RenderSession {
   std::shared_ptr<preload::GpuImage>              target;
   [[nodiscard]] auto open(SDL_Window* window, session::Extent logical, session::Extent client) -> bool;
   [[nodiscard]] auto finish(bool display) -> bool;
-  void               reset_state(math::Mat4 const& camera);
-  void               clear_area(graphics::Region rect, std::optional<math::Color> color = {});
+  auto               reset_state(math::Mat4 const& camera) -> void;
+  auto               clear_area(graphics::Region rect, std::optional<math::Color> color = {}) -> void;
   [[nodiscard]] auto select_target(std::shared_ptr<preload::GpuImage> const& image) -> bool;
   [[nodiscard]] auto push_target(std::shared_ptr<preload::GpuImage> const& image) -> bool;
   [[nodiscard]] auto pop_target() -> bool;
-  void               reset_targets();
-  void               set_blend(unsigned mode) noexcept;
-  void               set_filter(unsigned mode) noexcept;
-  void               set_fog(bool enabled, std::uint32_t color, math::Vec2 range);
-  void               set_viewport(session::Viewport value) noexcept;
+  auto               reset_targets() -> void;
+  auto               set_blend(unsigned mode) noexcept -> void;
+  auto               set_filter(unsigned mode) noexcept -> void;
+  auto               set_fog(bool enabled, std::uint32_t color, math::Vec2 range) -> void;
+  auto               set_viewport(session::Viewport value) noexcept -> void;
   [[nodiscard]] auto presentation_rect(session::Extent client) const noexcept -> graphics::Region;
   [[nodiscard]] auto screen_point(graphics::Region rect, math::Vec2 pos) const noexcept -> std::array<int, 2>;
 };
@@ -1292,25 +1303,26 @@ class ShaderHost {
   std::vector<TextureRef>     textures_;
   std::vector<std::size_t>    available_;
 
-  void release_texture_slot(std::string_view name);
+  auto release_texture_slot(std::string_view name) -> void;
 
  public:
   [[nodiscard]] auto parameters() const noexcept -> auto const& { return state_; }
-  void technique(std::string name) { state_.technique(std::move(name)); }
+
+  auto technique(std::string name) -> void { state_.technique(std::move(name)); }
 
   auto               set(std::string name, std::int32_t value) -> void;
   auto               set(std::string name, std::vector<std::int32_t> value) -> void;
-  void               set(std::string name, float value);
-  void               set(std::string name, math::Vec4 value);
-  void               set(std::string name, math::Mat4 const& value);
-  void               set(std::string name, std::vector<float> value);
-  void               set(std::string name, std::vector<math::Mat4> value);
-  void               texture(std::string name, TextureRef value);
+  auto               set(std::string name, float value) -> void;
+  auto               set(std::string name, math::Vec4 value) -> void;
+  auto               set(std::string name, math::Mat4 const& value) -> void;
+  auto               set(std::string name, std::vector<float> value) -> void;
+  auto               set(std::string name, std::vector<math::Mat4> value) -> void;
+  auto               texture(std::string name, TextureRef value) -> void;
   [[nodiscard]] auto texture_at(std::string_view name) const -> TextureRef;
   [[nodiscard]] auto bind(
     GraphicsHost& host, std::shared_ptr<preload::GpuEffect> const& effect, int pass, VertexContext context = {}
   ) const -> bool;
-  static void unbind(GraphicsHost& host);
+  static auto unbind(GraphicsHost& host) -> void;
 };
 
 struct ObjectDraw {
@@ -1327,7 +1339,7 @@ struct RenderHost {
   expand(session::SpriteList2DBuffer& buffer, session::Transform3D const& transform, ObjectDraw draw) const
     -> session::VertexStream;
 
-  void normal(session::Transform3D const& transform, bool screen, auto submit) const {
+  auto normal(session::Transform3D const& transform, bool screen, auto submit) const -> void {
     auto const view = graphics.view, projection = graphics.projection;
     auto const fog = graphics.fog.enabled;
     if (screen) {
@@ -1343,7 +1355,7 @@ struct RenderHost {
     }
   }
 
-  void submit(session::VertexStream stream, TextureEntry const* texture, auto observe) const {
+  auto submit(session::VertexStream stream, TextureEntry const* texture, auto observe) const -> void {
     stream.linear = linear;
     graphics.submit_draw(stream, texture, observe);
   }
@@ -1374,11 +1386,11 @@ struct TextPlacement {
 
 struct TextBatch {
   std::vector<GlyphSprite> sprites;
-  void                     draw(
+  auto                     draw(
     RenderHost                                                          host,
     TextPlacement const&                                                placement,
     std::function_ref<void(session::VertexStream, TextureEntry const*)> submit
-  ) const;
+  ) const -> void;
 };
 
 class TextHost {
@@ -1392,7 +1404,7 @@ class TextHost {
   text::GlyphCache<Entry> cache_;
   float                   scale_{};
   std::uint64_t           epoch_{};
-  void                    sync(GraphicsHost& graphics);
+  auto                    sync(GraphicsHost& graphics) -> void;
   [[nodiscard]] auto      glyph(
     GraphicsHost&                                                              graphics,
     text::GlyphCacheKey                                                        key,
@@ -1400,7 +1412,7 @@ class TextHost {
   ) -> Entry;
 
  public:
-  void clear() { cache_.clear(); }
+  auto clear() -> void { cache_.clear(); }
 
   [[nodiscard]] auto size() const noexcept -> std::size_t { return cache_.size(); }
 
@@ -1466,6 +1478,6 @@ struct MeshInstance: session::Transform3D {
   session::PackedColor color{0xffffffffu};
   bool                 screen{};
   [[nodiscard]] auto   bone(mesh::Pose pose, std::string_view name) const -> math::Mat4;
-  void draw(MeshDraw draw, std::function_ref<void(session::VertexStream, TextureEntry const*)> submit) const;
+  auto draw(MeshDraw draw, std::function_ref<void(session::VertexStream, TextureEntry const*)> submit) const -> void;
 };
 }  // namespace engine::runtime

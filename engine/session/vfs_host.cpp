@@ -40,7 +40,7 @@ auto ResourceReader::size() const noexcept -> int {
   return static_cast<int>(entry_.size);
 }
 
-void VfsHost::bind(jobs::JobSystem& jobs, vfs::FileSystem& files, content::Catalog* catalog) {
+auto VfsHost::bind(jobs::JobSystem& jobs, vfs::FileSystem& files, content::Catalog* catalog) -> void {
   std::shared_ptr<jobs::JobSystem> previous;
   {
     std::scoped_lock lock(gate_);
@@ -101,13 +101,13 @@ auto VfsHost::archive_paths(std::string const& path, bool full) const -> std::ve
   return mounts().files.archive_paths(path, full);
 }
 
-void VfsHost::unmount(std::string const& path) {
+auto VfsHost::unmount(std::string const& path) -> void {
   auto target = mounts();
   if (target.files.unmount(path)) target.catalog.change([] { return true; });
   ++epoch_;
 }
 
-void VfsHost::clear() {
+auto VfsHost::clear() -> void {
   auto target = mounts();
   if (target.files.clear()) target.catalog.change([] { return true; });
   ++epoch_;
@@ -197,12 +197,12 @@ auto VfsHost::include(std::string const& path, ReadMode mode, IncludeBatch& batc
   return out;
 }
 
-void VfsHost::subscribe(void const* key) {
+auto VfsHost::subscribe(void const* key) -> void {
   std::scoped_lock lock(gate_);
   if (key && !closed_ && !listeners_.contains(key)) listeners_.emplace(key, std::make_unique<Registration>());
 }
 
-void VfsHost::unsubscribe(void const* key) {
+auto VfsHost::unsubscribe(void const* key) -> void {
   std::shared_ptr<Registration> token;
   bool                          self{};
   {
@@ -243,7 +243,7 @@ auto VfsHost::idle() -> bool {
   return !switching_ && (!jobs_ || jobs_->is_loading_idle());
 }
 
-void VfsHost::wait() {
+auto VfsHost::wait() -> void {
   jobs::JobSystem*                 pool{};
   std::shared_ptr<jobs::JobSystem> keep;
   for (;;) {
@@ -261,7 +261,7 @@ void VfsHost::wait() {
   if (pool && !pool->is_loading_thread()) pool->wait_loading_idle();
 }
 
-void VfsHost::shutdown() {
+auto VfsHost::shutdown() -> void {
   jobs::JobSystem*                 pool{};
   std::shared_ptr<jobs::JobSystem> keep;
   {

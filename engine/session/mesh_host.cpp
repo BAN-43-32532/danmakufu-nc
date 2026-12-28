@@ -8,19 +8,19 @@ namespace engine::runtime {
 namespace {
 auto rgba(math::Vec4 v) -> session::ColorValue { return {v.x, v.y, v.z, v.w}; }
 
-void skin_parameters(
+auto skin_parameters(
   ShaderHost&              shader,
   GraphicsHost const&      device,
   session::Matrices const& matrices,
   session::PackedColor     color
-) {
+) -> void {
   shader.set("mViewProj", math::mul(device.view, device.projection));
   auto                 vector = [](session::ColorValue c) { return math::Vec4{c.r, c.g, c.b, c.a}; };
   auto const           dir    = math::normalize(device.light.direction);
   shader.set("lightDirection", math::Vec4{-dir.x, -dir.y, -dir.z, 0});
-  shader.set("lightDiffuse", vector(device.light.Diffuse));
-  auto const diffuse = session::lit_color(device.material.Diffuse, device.light.Diffuse, color);
-  auto const ambient = session::lit_color(device.material.Ambient, device.light.Ambient, color);
+  shader.set("lightDiffuse", vector(device.light.diffuse));
+  auto const diffuse = session::lit_color(device.material.diffuse, device.light.diffuse, color);
+  auto const ambient = session::lit_color(device.material.ambient, device.light.ambient, color);
   shader.set("materialDiffuse", device.lighting ? vector(diffuse) : math::Vec4{0, 0, 0, 1});
   shader.set("materialAmbient", device.lighting ? vector(ambient) : math::Vec4{1, 1, 1, 1});
   shader.set("fogNear", device.fog.start);
@@ -108,8 +108,8 @@ auto MeshInstance::bone(mesh::Pose pose, std::string_view name) const -> math::M
   return math::identity();
 }
 
-void
-MeshInstance::draw(MeshDraw draw, std::function_ref<void(session::VertexStream, TextureEntry const*)> submit) const {
+auto MeshInstance::draw(MeshDraw draw, std::function_ref<void(session::VertexStream, TextureEntry const*)> submit) const
+  -> void {
   auto snapshot = asset;
   if (!snapshot) return;
   session::Matrices matrices;

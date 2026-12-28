@@ -22,7 +22,7 @@ auto GraphicsHost::open(SDL_Window* window, session::Extent logical, session::Ex
   return (!window && !request.offscreen && !device.prefer_warp) || start();
 }
 
-void GraphicsHost::reset_state(math::Mat4 const& camera) {
+auto GraphicsHost::reset_state(math::Mat4 const& camera) -> void {
   view = camera;
   if (width > 0 && height > 0)
     projection = math::perspective_from_scale_lh(
@@ -87,7 +87,7 @@ auto GraphicsHost::finish(bool display) -> bool {
   return true;
 }
 
-void GraphicsHost::clear_area(graphics::Region rect, std::optional<math::Color> color) {
+auto GraphicsHost::clear_area(graphics::Region rect, std::optional<math::Color> color) -> void {
   if (rect.left >= rect.right || rect.top >= rect.bottom) return;
   auto& p = pass();
   p.clear = {
@@ -98,7 +98,7 @@ void GraphicsHost::clear_area(graphics::Region rect, std::optional<math::Color> 
   p.clear_rect          = area(rect);
 }
 
-void GraphicsHost::reset_targets() {
+auto GraphicsHost::reset_targets() -> void {
   stack.clear();
   target.reset();
   current = canvas;
@@ -131,24 +131,24 @@ auto GraphicsHost::pop_target() -> bool {
   return true;
 }
 
-void GraphicsHost::set_blend(unsigned mode) noexcept {
+auto GraphicsHost::set_blend(unsigned mode) noexcept -> void {
   if (mode <= 8) blend = mode;
 }
 
-void GraphicsHost::set_filter(unsigned mode) noexcept {
+auto GraphicsHost::set_filter(unsigned mode) noexcept -> void {
   if (mode >= 8 && mode <= 10) filter = mode;
 }
 
-void GraphicsHost::set_fog(bool enabled, std::uint32_t color, math::Vec2 range) {
+auto GraphicsHost::set_fog(bool enabled, std::uint32_t color, math::Vec2 range) -> void {
   fog = {enabled, range.x, range.y, math::Color::from_argb_u32(color)};
 }
 
-void GraphicsHost::set_viewport(session::Viewport value) noexcept {
+auto GraphicsHost::set_viewport(session::Viewport value) noexcept -> void {
   if (
-    value.Width < 0
-    || value.Height < 0
-    || value.X > std::numeric_limits<int>::max() - value.Width
-    || value.Y > std::numeric_limits<int>::max() - value.Height
+    value.width < 0
+    || value.height < 0
+    || value.x > std::numeric_limits<int>::max() - value.width
+    || value.y > std::numeric_limits<int>::max() - value.height
   )
     return;
   viewport = value;
@@ -156,9 +156,9 @@ void GraphicsHost::set_viewport(session::Viewport value) noexcept {
 
 auto GraphicsHost::presentation_rect(session::Extent client) const noexcept -> graphics::Region {
   if (width <= 0 || height <= 0 || client.width <= 0 || client.height <= 0) return {};
-  auto ratio = std::min(double(client.width) / width, double(client.height) / height);
-  auto w     = static_cast<int>(std::min(width * ratio + .5, double(client.width)));
-  auto h     = static_cast<int>(std::min(height * ratio + .5, double(client.height)));
+  auto ratio = std::ranges::min(static_cast<double>(client.width) / width, static_cast<double>(client.height) / height);
+  auto w     = static_cast<int>(std::ranges::min(width * ratio + .5, static_cast<double>(client.width)));
+  auto h     = static_cast<int>(std::ranges::min(height * ratio + .5, static_cast<double>(client.height)));
   int  x = (client.width - w) / 2, y = (client.height - h) / 2;
   return {x, y, x + w, y + h};
 }
@@ -169,8 +169,8 @@ auto GraphicsHost::screen_point(graphics::Region rect, math::Vec2 pos) const noe
     return v >= std::numeric_limits<int>::min() && v <= std::numeric_limits<int>::max() ? static_cast<int>(v) : 0;
   };
   return {
-    pixel((double(pos.x) - rect.left) * width / (double(rect.right) - rect.left)),
-    pixel((double(pos.y) - rect.top) * height / (double(rect.bottom) - rect.top))
+    pixel((static_cast<double>(pos.x) - rect.left) * width / (static_cast<double>(rect.right) - rect.left)),
+    pixel((static_cast<double>(pos.y) - rect.top) * height / (static_cast<double>(rect.bottom) - rect.top))
   };
 }
 }  // namespace engine::runtime

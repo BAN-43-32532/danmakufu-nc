@@ -158,7 +158,7 @@ struct Residency {
   std::size_t          glyph_scan_{};
 
   auto needs_eviction() const noexcept -> bool {
-    return resident_ > std::min(cache_limit, budget_.soft_limit()) && oldest_ < images.size();
+    return resident_ > std::ranges::min(cache_limit, budget_.soft_limit()) && oldest_ < images.size();
   }
 
   auto host_work() const noexcept -> std::size_t {
@@ -166,8 +166,8 @@ struct Residency {
          + effect_scan_
          + glyph_scan_
          + stale_maps.size()
-         + std::size_t(refresh_budget_)
-         + std::size_t(needs_eviction() && !scan_);
+         + static_cast<std::size_t>(refresh_budget_)
+         + static_cast<std::size_t>(needs_eviction() && !scan_);
   }
 
   auto begin_maintenance(graphics::RetirementBacklog gpu) -> void {
@@ -175,7 +175,9 @@ struct Residency {
     auto const prev        = pacer.telemetry();
     retirement.pending     = ready + gpu.waiting_fence + gpu.cooling;
     auto const outstanding = prev.pending + prev.waiting_fence + prev.cooling;
-    auto const produced    = retirement.pending - std::min<std::size_t>(outstanding, retirement.pending);
+    auto const produced =
+      retirement.pending
+      - std::ranges::min(static_cast<std::size_t>(outstanding), static_cast<std::size_t>(retirement.pending));
     pacer.on_frame_begin(
       {.produced = produced, .ready_pending = ready, .waiting_fence = gpu.waiting_fence, .cooling = gpu.cooling}
     );
@@ -317,7 +319,7 @@ struct Residency {
       retirement.last_ns = static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - begin).count()
       );
-      retirement.peak_ns = std::max(retirement.last_ns, retirement.peak_ns);
+      retirement.peak_ns = std::ranges::max(retirement.last_ns, retirement.peak_ns);
     }
     return progress;
   }

@@ -424,7 +424,7 @@ void graphics_pipeline(rt::GraphicsHost& session) {
   draw();
   check(rows.size() == 7);
   session.binding    = {};
-  session.viewport.X = 1;
+  session.viewport.x = 1;
   draw();
   check(session.frame.passes.size() == 2);
   check(session.start());

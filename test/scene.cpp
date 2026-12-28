@@ -219,10 +219,10 @@ void geometry_boundaries() {
   session.projection = m::identity();
   session.lighting         = true;
   session.light.direction  = {0, 0, -2};
-  session.light.Diffuse    = {1, 0, 0, 1};
-  session.light.Ambient    = {0, 1, 0, 1};
-  session.material.Diffuse = {1, 1, 1, 1};
-  session.material.Ambient = {0, 1, 1, 1};
+  session.light.diffuse    = {1, 0, 0, 1};
+  session.light.ambient    = {0, 1, 0, 1};
+  session.material.diffuse = {1, 1, 1, 1};
+  session.material.ambient = {0, 1, 1, 1};
   normal.normal            = {0, 0, 1};
   session.submit_vertices({Primitive::points, 1, &normal, {}, 2, false, false}, {});
   check(session.frame.passes.back().draws.back().scratch.front().color == 0xffffff00u);
