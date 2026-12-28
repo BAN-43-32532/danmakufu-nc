@@ -112,12 +112,12 @@ constexpr auto constants = [] consteval {
 constexpr auto classic = [](auto const& entry) { return entry.dialects == std::to_underlying(script::Dialect::core); };
 static_assert(std::ranges::count_if(entries, classic) == 222);
 static_assert(std::ranges::count_if(constants, classic) == 175);
-static_assert(entries.size() == 435 && constants.size() == 251);
+static_assert(entries.size() == 450 && constants.size() == 255);
 }  // namespace
 
 auto dx_functions() noexcept -> std::span<script::NativeFunction const> { return entries; }
 
-void register_dx_bindings(DxScript& script) {
+auto register_dx_bindings(DxScript& script) -> void {
   script.add_function<entries>();
   script.add_function<constants>();
 }

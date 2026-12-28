@@ -1315,7 +1315,9 @@ int DxScript::Func_ObjPrimitive_Create(int type) {
 
   int id = ID_INVALID;
   if (obj != nullptr) {
-    obj->requires_tick_ = type == OBJ_TRAJECTORY_3D;
+    if (script::matches(profile_.enabled, script::Dialect::zlabel) && (type == OBJ_SPRITE_2D || type == OBJ_SPRITE_3D))
+      obj->animation = std::make_unique<SpriteAnimation>();
+    obj->requires_tick_ = type == OBJ_TRAJECTORY_3D || obj->animation != nullptr;
     obj->initialize_state();
     obj->manager_ = std::addressof(object_table());
     id            = add_object(obj);

@@ -265,6 +265,11 @@ auto copy_simulation(Ports const& ports, Object& source) -> Entry {
   return copy;
 }
 
+auto sprite_animation(Object* obj) -> SpriteAnimation* {
+  auto* primitive{obj && !obj->is_deleted() ? obj->prim_part() : nullptr};
+  return primitive ? primitive->animation.get() : nullptr;
+}
+
 auto copy_object(Ports const& ports, Object& source) -> Entry {
   Entry result;
   switch (source.kind) {
@@ -351,6 +356,7 @@ auto copy_object(Ports const& ports, Object& source) -> Entry {
     to.topology = from->topology;
     to.indices  = from->indices;
     if (from->particles) to.particles = std::make_unique<ParticleList>(*from->particles);
+    if (from->animation) to.animation = std::make_unique<SpriteAnimation>(*from->animation);
     if (from->flat()) {
       auto& a{static_cast<Plane&>(*from)};
       auto& b{static_cast<Plane&>(to)};
@@ -366,6 +372,92 @@ auto copy_object(Ports const& ports, Object& source) -> Entry {
   return result;
 }
 }  // namespace
+
+auto DxScript::sprite_start_animation(int id, int animation, bool reversed, int loops) -> void {
+  if (auto* state{sprite_animation(get_object_pointer(id))}) {
+    bool const found{state->sequences.contains(animation)};
+    state->play = {.id = found ? animation : -1, .limit = loops, .reversed = reversed, .active = found};
+  }
+}
+
+auto DxScript::sprite_start_animation(int id, int animation, bool reversed) -> void {
+  sprite_start_animation(id, animation, reversed, 0);
+}
+
+auto DxScript::sprite_pause_animation(int id) -> void {
+  if (auto* state{sprite_animation(get_object_pointer(id))}) state->play.active = false;
+}
+
+auto DxScript::sprite_resume_animation(int id) -> void {
+  if (auto* state{sprite_animation(get_object_pointer(id))}; state && state->play.id >= 0) state->play.active = true;
+}
+
+auto DxScript::sprite_stop_animation(int id) -> void {
+  if (auto* state{sprite_animation(get_object_pointer(id))}) state->play = {};
+}
+
+auto DxScript::sprite_clear_animation(int id, int animation) -> void {
+  if (auto* state{sprite_animation(get_object_pointer(id))}; state && animation >= 0) {
+    if (state->play.id == animation) state->play = {};
+    state->sequences.erase(animation);
+  }
+}
+
+auto DxScript::sprite_clear_all_animation(int id) -> void {
+  if (auto* state{sprite_animation(get_object_pointer(id))}) {
+    if (state->play.id >= 0) state->play = {};
+    state->sequences.clear();
+  }
+}
+
+auto DxScript::sprite_get_animation_id(int id) -> int {
+  auto const* state{sprite_animation(get_object_pointer(id))};
+  return state ? state->play.id : 0;
+}
+
+auto DxScript::sprite_is_reversed_animation(int id) -> bool {
+  auto const* state{sprite_animation(get_object_pointer(id))};
+  return state && state->play.reversed;
+}
+
+auto DxScript::sprite_add_animation_frame(int id, int animation, int length, int left, int top, int right, int bottom)
+  -> void {
+  if (auto* state{sprite_animation(get_object_pointer(id))}; state && animation >= 0) {
+    session::Rect const source{
+      static_cast<double>(left), static_cast<double>(top), static_cast<double>(right), static_cast<double>(bottom)
+    };
+    state->sequences[animation].push_back({.length = length, .source = source});
+  }
+}
+
+auto DxScript::sprite_add_animation_frame(int id, int animation, int length, ScriptValue const& rect) -> void {
+  if (!sprite_animation(get_object_pointer(id))) return;
+  if (!rect.owns_array() || rect.length_as_array() != 4)
+    return report_script_error(L"Incorrect value type. (Expected array of size 4)");
+  auto at = [&](unsigned i) -> int { return static_cast<int>(rect.index_as_array(i).as_int()); };
+  sprite_add_animation_frame(id, animation, length, at(0), at(1), at(2), at(3));
+}
+
+auto DxScript::sprite_is_complete_animation(int id) -> bool {
+  auto const* state{sprite_animation(get_object_pointer(id))};
+  // zlabel reports completion when all playback counters are at their initial values.
+  return state && state->play.loops == 0 && state->play.complete_loop();
+}
+
+auto DxScript::sprite_is_complete_loop(int id) -> bool {
+  auto const* state{sprite_animation(get_object_pointer(id))};
+  return state && state->play.complete_loop();
+}
+
+auto DxScript::sprite_is_complete_frame(int id) -> bool {
+  auto const* state{sprite_animation(get_object_pointer(id))};
+  return state && state->play.elapsed == 0;
+}
+
+auto DxScript::sprite_is_animating(int id) -> bool {
+  auto const* state{sprite_animation(get_object_pointer(id))};
+  return state && state->play.active;
+}
 
 auto DxScript::spline_create() -> int {
   if (!check_run_in_main_thread()) return ID_INVALID;
