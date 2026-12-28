@@ -54,10 +54,10 @@ class ShaderInstanceState {
   auto               constants(Pass const& pass, bytecode& bytes, VertexConstants const* vertex = nullptr) const -> void;
 };
 
-template<class Id>
+template<class id_type>
 class PassStack {
   struct Frame {
-    Id  id{};
+    id_type id{};
     int pass{};
   };
 
@@ -66,48 +66,50 @@ class PassStack {
  public:
   [[nodiscard]] auto empty() const noexcept -> bool { return stack_.empty(); }
 
-  auto begin(Id shader, int pass, std::function_ref<void(Id)> stop, std::function_ref<void(Id, int)> activate) -> void {
-    Id previous = empty() ? Id{} : stack_.back().id;
+  auto
+  begin(id_type shader, int pass, std::function_ref<void(id_type)> stop, std::function_ref<void(id_type, int)> activate)
+    -> void {
+    id_type previous = empty() ? id_type{} : stack_.back().id;
     if (previous != shader || (!empty() && stack_.back().pass != pass)) {
-      if (previous != Id{}) stop(previous);
-      if (shader != Id{}) activate(shader, pass);
+      if (previous != id_type{}) stop(previous);
+      if (shader != id_type{}) activate(shader, pass);
     }
     stack_.push_back({shader, pass});
   }
 
-  [[nodiscard]] auto end(Id shader, std::function_ref<void(Id)> stop, std::function_ref<void(Id, int)> activate)
-    -> bool {
+  [[nodiscard]] auto
+  end(id_type shader, std::function_ref<void(id_type)> stop, std::function_ref<void(id_type, int)> activate) -> bool {
     if (empty() || stack_.back().id != shader) return false;
     auto const pass = stack_.back().pass;
     stack_.pop_back();
     auto previous = empty() ? Frame{} : stack_.back();
     if (previous.id != shader || previous.pass != pass) {
-      if (shader != Id{}) stop(shader);
-      if (previous.id != Id{}) activate(previous.id, previous.pass);
+      if (shader != id_type{}) stop(shader);
+      if (previous.id != id_type{}) activate(previous.id, previous.pass);
     }
     return true;
   }
 };
 
 // Release removed handles after unlocking. Their destructors may re-enter the registry.
-template<class Handle>
+template<class handle_type>
 class NamedShaders {
   mutable std::mutex                          mutex_;
-  std::map<std::string, Handle, std::less<>> named_;
+  std::map<std::string, handle_type, std::less<>> named_;
 
  public:
-  [[nodiscard]] auto get(std::string_view name) const -> Handle {
+  [[nodiscard]] auto get(std::string_view name) const -> handle_type {
     std::scoped_lock lock(mutex_);
     auto             it = named_.find(name);
-    return it == named_.end() ? Handle{} : it->second;
+    return it == named_.end() ? handle_type{} : it->second;
   }
 
-  [[nodiscard]] auto publish(std::string const& name, Handle const& value) -> Handle {
+  [[nodiscard]] auto publish(std::string const& name, handle_type const& value) -> handle_type {
     std::scoped_lock lock(mutex_);
     return named_.try_emplace(name, value).first->second;
   }
 
-  auto set(std::string const& name, Handle value) -> void {
+  auto set(std::string const& name, handle_type value) -> void {
     std::scoped_lock lock(mutex_);
     std::swap(value, named_[name]);
   }

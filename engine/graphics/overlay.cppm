@@ -19,8 +19,9 @@ struct Startup {
   presentation::GameMode effective_game_mode{};
 };
 
-void
-startup(log::FileLog& file, std::string_view version, Startup const& settings, presentation::Options const& options);
+auto
+startup(log::FileLog& file, std::string_view version, Startup const& settings, presentation::Options const& options)
+  -> void;
 
 struct Info {
   float         fps{};
@@ -29,7 +30,7 @@ struct Info {
   float         logic_fps{};
   std::size_t   debt{}, waiting{}, cooling{};
 
-  void retirements(std::uint64_t total, pacing::PacingTelemetry stats) {
+  auto retirements(std::uint64_t total, pacing::PacingTelemetry stats) -> void {
     pending = total;
     debt    = stats.debt;
     waiting = stats.waiting_fence;
@@ -56,9 +57,10 @@ class Overlay {
   Overlay();
   ~Overlay();
   Info snapshot;
-  void attach(log::FileLog& file, std::string version, bool show, bool hide_cursor, SDL_Window* window = nullptr);
-  void show(bool open);
-  void set_theme(config_ui::ThemeMode mode) noexcept;
+  auto attach(log::FileLog& file, std::string version, bool show, bool hide_cursor, SDL_Window* window = nullptr)
+    -> void;
+  auto show(bool open) -> void;
+  auto set_theme(config_ui::ThemeMode mode) noexcept -> void;
 
   auto visible() const noexcept -> bool { return visible_; }
 
@@ -69,9 +71,9 @@ class Overlay {
   auto stats() const noexcept -> Stats { return stats_; }
 
   auto               event(SDL_Event const& event) -> bool;
-  void               show_debug(bool enabled);
+  auto               show_debug(bool enabled) -> void;
   [[nodiscard]] auto copy_text() const -> std::string;
-  void               select(Panel panel, std::string_view filter = {});
+  auto               select(Panel panel, std::string_view filter = {}) -> void;
   auto               render(
     presentation::Output&        output,
     int                          width,

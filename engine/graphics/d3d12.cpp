@@ -84,7 +84,7 @@ struct Slice {
     auto const padded = (required + 256 + 255) & ~std::size_t{255};
     if (padded <= bytes) return S_OK;
     auto const          grown = bytes <= std::numeric_limits<std::size_t>::max() / 2 ? bytes * 2 : padded;
-    auto const          size  = std::max({std::size_t{tile}, padded, grown});
+    auto const          size  = std::ranges::max({std::size_t{tile}, padded, grown});
     Com<ID3D12Resource> next;
     auto                hr = buffer(device, size, D3D12_HEAP_TYPE_UPLOAD, next);
     if (FAILED(hr)) return hr;
@@ -360,7 +360,7 @@ struct D3d12Backend::Impl {
   Com<IDXGISwapChain3>                            swap;
   HANDLE                                          latency{};
   bool                                            vsync_off{}, tearing{};
-  std::array<Surface, back_count>                 buffers;
+  std::array<Surface, back_count>                 buffers{};
   Descriptors                                     srv, rtv, visible, dsv;
   std::vector<Effect>                             effects;
   std::vector<Mesh>                               meshes;
@@ -607,12 +607,12 @@ struct D3d12Backend::Impl {
           if (!prepare(key)) return false;
         }
     }
-    if (!prewarm_core(target_fmt, [&](PipelineKey key) { return bool(prepare(key)); })) return false;
+    if (!prewarm_core(target_fmt, [&](PipelineKey key) { return static_cast<bool>(prepare(key)); })) return false;
     for (unsigned i = 0; i < effects.size(); ++i) {
       ShaderHandle id{i, effects[i].generation};
       if (valid_shader(id) && !warm_effect(id, target_fmt)) return false;
     }
-    return bool(prepare(PipelineKey{stream_kind::present}.for_target(target_format(stats.active_hdr))));
+    return static_cast<bool>(prepare(PipelineKey{stream_kind::present}.for_target(target_format(stats.active_hdr))));
   }
 
   auto pipeline() -> bool {
@@ -859,7 +859,7 @@ struct D3d12Backend::Impl {
     auto const alloc = ID3D12Device_GetResourceAllocationInfo(device.get(), 0, 1, &desc);
     if (alloc.SizeInBytes == std::numeric_limits<std::uint64_t>::max() || !alloc.Alignment) return check(E_INVALIDARG);
     auto const fallback  = s.samples > 1 ? std::uint64_t{D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT} : tile;
-    auto const alignment = std::max(fallback, alloc.Alignment);
+    auto const alignment = std::ranges::max(fallback, alloc.Alignment);
     s.tiles              = (alloc.SizeInBytes + alignment - 1) / alignment;
     for (s.page = 0; s.page < pages.size(); ++s.page) {
       auto const& page = pages[s.page];
@@ -871,7 +871,7 @@ struct D3d12Backend::Impl {
       Page page;
       page.target    = s.target;
       page.alignment = alignment;
-      page.used.resize(std::max<std::size_t>(16uz * 1024 * 1024 / alignment, s.tiles));
+      page.used.resize(std::ranges::max(static_cast<std::size_t>(16uz * 1024 * 1024 / alignment), s.tiles));
       D3D12_HEAP_DESC heap{
         page.used.size() * alignment,
         {D3D12_HEAP_TYPE_DEFAULT, D3D12_CPU_PAGE_PROPERTY_UNKNOWN, D3D12_MEMORY_POOL_UNKNOWN, 1, 1},
@@ -1227,8 +1227,8 @@ struct D3d12Backend::Impl {
       Constants zero{};
       zero.pixel_scale[3] = -1;
       attach_depth(false);
-      D3D12_VIEWPORT const full{0, 0, float(target.width), float(target.height), 0, 1};
-      D3D12_RECT           clip{0, 0, LONG(target.width), LONG(target.height)};
+      D3D12_VIEWPORT const full{0, 0, static_cast<float>(target.width), static_cast<float>(target.height), 0, 1};
+      D3D12_RECT           clip{0, 0, static_cast<LONG>(target.width), static_cast<LONG>(target.height)};
       ID3D12GraphicsCommandList_RSSetViewports(list, 1, &full);
       ID3D12GraphicsCommandList_RSSetScissorRects(list, 1, &clip);
       bind(cursor, floor_key(samples), {}, zero);
@@ -1387,7 +1387,7 @@ struct D3d12Backend::Impl {
     );
     auto const w = static_cast<float>(source.width), h = static_cast<float>(source.height);
     auto const dw = static_cast<float>(target.width), dh = static_cast<float>(target.height);
-    auto       scale   = std::min(dw / w, dh / h);
+    auto       scale   = std::ranges::min(dw / w, dh / h);
     auto const integer = pass.config.filter == present_filter::integer_nearest;
     if (integer && scale >= 1) scale = std::floor(scale);
     auto const           x = (dw - w * scale) * 0.5f, y = (dh - h * scale) * 0.5f;
@@ -1399,7 +1399,10 @@ struct D3d12Backend::Impl {
       static_cast<unsigned>(pass.config.filter), pass.config.aa == present_aa::fxaa, pass.config.enable_cas, 0
     };
     values.options = {
-      scale, scale, std::clamp(pass.config.cas_sharpness, 0.f, 1.f), std::clamp(pass.config.fxaa_strength, 0.f, 1.f)
+      scale,
+      scale,
+      std::ranges::clamp(pass.config.cas_sharpness, 0.f, 1.f),
+      std::ranges::clamp(pass.config.fxaa_strength, 0.f, 1.f)
     };
     set_hdr(values, pass.config, target.format, stats.display_hdr);
     bind(
@@ -1463,7 +1466,7 @@ auto D3d12Backend::create_textures(std::span<TextureUpload const> uploads) -> re
   auto& d = *impl_;
 
   struct Copy {
-    std::array<D3D12_PLACED_SUBRESOURCE_FOOTPRINT, 15> layouts;
+    std::array<D3D12_PLACED_SUBRESOURCE_FOOTPRINT, 15> layouts{};
     UINT64                                             bytes{};
   };
 
@@ -1482,7 +1485,7 @@ auto D3d12Backend::create_textures(std::span<TextureUpload const> uploads) -> re
     auto const channels = format == pixel_format::r8_unorm ? 1u : 4u;
     if (!width || !height || width > 16384 || height > 16384 || rgba.size() != std::size_t{width} * height * channels)
       return bad_argument;
-    auto const levels = desc.generate_mipmaps ? std::bit_width(std::max(width, height)) : 1u;
+    auto const levels = desc.generate_mipmaps ? std::bit_width(std::ranges::max(width, height)) : 1u;
     auto       handle = d.allocate(width, height, native, false, levels);
     if (!handle) return std::unexpected(handle.error());
     handles.push_back(*handle);
@@ -1802,7 +1805,7 @@ auto D3d12Backend::present() -> status {
     d.intervals[(count - 1) % d.intervals.size()] = ns;
     auto& sorted                                  = d.sorted_intervals;
     sorted                                        = d.intervals;
-    auto const n   = static_cast<std::ptrdiff_t>(std::min<std::uint64_t>(count, sorted.size()));
+    auto const n   = static_cast<std::ptrdiff_t>(std::ranges::min(count, static_cast<std::uint64_t>(sorted.size())));
     auto const nth = sorted.begin() + (99 * n - 1) / 100;
     std::ranges::nth_element(sorted.begin(), nth, sorted.begin() + n);
     stats.present_p99_ns = *nth;

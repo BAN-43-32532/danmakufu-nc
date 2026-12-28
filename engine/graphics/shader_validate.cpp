@@ -4,7 +4,10 @@ import dnc.engine.graphics.spirv;
 
 namespace engine::shader {
 namespace {
-using namespace spv;
+using spv::Op;
+using spv::Storage;
+using spv::Word;
+using enum Op;
 using Words = std::vector<Word>;
 using View  = std::span<Word const>;
 
@@ -23,7 +26,8 @@ struct Definition {
 struct Verifier {
   std::vector<Definition> ids;
   Words                   targets, annotations;
-  Word                    section{}, entry{}, model{}, block{}, merge{};
+  Word                    section{}, entry{}, model{}, block{};
+  Op                      merge{};
   bool                    derivative_control{};
   bool                    shader{}, memory{}, origin{}, inside{}, ended{}, terminated{}, variables{};
 
@@ -128,7 +132,9 @@ struct Verifier {
 
   auto declaration(Op op, View a) -> bool {
     if (!advance(8) || a.empty()) return false;
-    auto const type = [&](std::size_t n) { return a.size() == n && define(a[0], {Role::type, op}); };
+    auto const type = [&](std::size_t n) {
+      return a.size() == n && define(a[0], {Role::type, std::to_underlying(op)});
+    };
     switch (op) {
     case type_void         :
     case type_bool         :
@@ -152,11 +158,11 @@ struct Verifier {
       auto const kind = ids[a[0]].type;
       if (
         ids[a[0]].storage
-        || kind == type_void
-        || kind == type_function
-        || kind == type_image
-        || kind == type_sampler
-        || kind == type_sampled_image
+        || kind == std::to_underlying(type_void)
+        || kind == std::to_underlying(type_function)
+        || kind == std::to_underlying(type_image)
+        || kind == std::to_underlying(type_sampler)
+        || kind == std::to_underlying(type_sampled_image)
       )
         return false;
       return define(a[1], {Role::value, a[0]});
@@ -166,20 +172,26 @@ struct Verifier {
   }
 
   auto storage(View a) -> bool {
-    if (a.size() < 3 || !is(a[0], Role::type) || a[2] > local || ids[a[0]].storage != a[2] + 1) return false;
+    if (
+      a.size() < 3
+      || !is(a[0], Role::type)
+      || a[2] > std::to_underlying(Storage::local)
+      || ids[a[0]].storage != a[2] + 1
+    )
+      return false;
     if (inside) {
       if (
         !variables
         || !block
         || terminated
-        || a[2] != local
+        || a[2] != std::to_underlying(Storage::local)
         || a.size() != 4
         || !is(a[3], Role::value)
         || ids[a[3]].type != ids[a[0]].type
       )
         return false;
-    } else if (!advance(8) || a[2] == local
-               || (a.size() != 3 && !(a.size() == 4 && a[2] == private_data && is(a[3], Role::value)
+    } else if (!advance(8) || a[2] == std::to_underlying(Storage::local)
+               || (a.size() != 3 && !(a.size() == 4 && a[2] == std::to_underlying(Storage::private_data) && is(a[3], Role::value)
                                       && ids[a[3]].type == ids[a[0]].type)))
       return false;
     return define(a[1], {Role::address, ids[a[0]].type, a[2]});
@@ -191,7 +203,9 @@ struct Verifier {
           && is(a[0], Role::address)
           && is(a[1], Role::value)
           && ids[a[0]].type == ids[a[1]].type
-          && (ids[a[0]].storage == local || ids[a[0]].storage == output || ids[a[0]].storage == private_data);
+          && (ids[a[0]].storage == std::to_underlying(Storage::local)
+              || ids[a[0]].storage == std::to_underlying(Storage::output)
+              || ids[a[0]].storage == std::to_underlying(Storage::private_data));
     if (a.size() < 3 || !is(a[0], Role::type)) return false;
     auto const args = a.subspan(2);
     if (op == access_chain) {
@@ -302,8 +316,8 @@ struct Verifier {
         || a[2]
         || !is(a[0], Role::type)
         || !is(a[3], Role::type)
-        || ids[a[0]].type != type_void
-        || ids[a[3]].type != type_function
+        || ids[a[0]].type != std::to_underlying(type_void)
+        || ids[a[3]].type != std::to_underlying(type_function)
       )
         return false;
       inside = true;
@@ -326,13 +340,13 @@ struct Verifier {
     if (!block || terminated) return false;
     variables = false;
     if (
-      merge
+      merge != Op{}
       && !(merge == selection_merge && op == switch_branch)
       && op != conditional
       && (merge != loop_merge || op != branch)
     )
       return false;
-    merge = 0;
+    merge = {};
     switch (op) {
     case loop_merge:
     case selection_merge:
@@ -346,7 +360,13 @@ struct Verifier {
       targets.push_back(a[0]);
       break;
     case switch_branch: {
-      if (a.size() < 2 || a.size() % 2 || !is(a[0], Role::value) || ids[ids[a[0]].type].type != type_int) return false;
+      if (
+        a.size() < 2
+        || a.size() % 2
+        || !is(a[0], Role::value)
+        || ids[ids[a[0]].type].type != std::to_underlying(type_int)
+      )
+        return false;
       std::set<Word> cases;
       targets.push_back(a[1]);
       for (std::size_t k{2}; k < a.size(); k += 2) {
@@ -356,7 +376,8 @@ struct Verifier {
       break;
     }
     case conditional:
-      if (a.size() != 3 || !is(a[0], Role::value) || ids[ids[a[0]].type].type != type_bool) return false;
+      if (a.size() != 3 || !is(a[0], Role::value) || ids[ids[a[0]].type].type != std::to_underlying(type_bool))
+        return false;
       targets.push_back(a[1]);
       targets.push_back(a[2]);
       break;
@@ -385,11 +406,13 @@ struct Verifier {
     for (auto const id: annotations)
       if (!is(id, Role::type) && !is(id, Role::address)) return false;
     for (auto const& def: ids) {
-      auto const io = def.role == Role::address && (def.storage == input || def.storage == output);
+      auto const io =
+        def.role == Role::address
+        && (def.storage == std::to_underlying(Storage::input) || def.storage == std::to_underlying(Storage::output));
       if (io != def.interface || io != def.decorated) return false;
       if (
         def.builtin != std::numeric_limits<Word>::max()
-        && def.storage != (def.builtin <= 1 || def.builtin == 22 ? output : input)
+        && def.storage != std::to_underlying(def.builtin <= 1 || def.builtin == 22 ? Storage::output : Storage::input)
       )
         return false;
     }

@@ -8,7 +8,7 @@ import dnc.engine.session.presentation;
 
 export namespace engine::imgui {
 [[nodiscard]] auto color(std::uint32_t rgb) noexcept -> ImVec4;
-void               apply_theme(config_ui::ThemeMode mode, float dpi);
+auto               apply_theme(config_ui::ThemeMode mode, float dpi) -> void;
 
 struct Stats {
   std::uint64_t frames{}, uploads{};
@@ -27,9 +27,9 @@ class Host {
  public:
   Host();
   ~Host();
-  void               activate() const noexcept;
+  auto               activate() const noexcept -> void;
   auto               event(SDL_Event const& event) -> bool;
-  void               begin(Display display);
+  auto               begin(Display display) -> void;
   [[nodiscard]] auto submit(
     presentation::Output&        output,
     Stats&                       stats,

@@ -5,9 +5,9 @@ export namespace engine::graphics::detail {
 template<class object_type>
 class Com {
  public:
-  Com() = default;
+  Com() noexcept = default;
 
-  ~Com() { reset(); }
+  ~Com() noexcept { reset(); }
 
   Com(Com&& other) noexcept: ptr_(std::exchange(other.ptr_, nullptr)) {}
 
@@ -19,21 +19,21 @@ class Com {
     return *this;
   }
 
-  auto reset() -> void {
+  auto reset() noexcept -> void {
     if (ptr_) ptr_->lpVtbl->Release(ptr_);
     ptr_ = nullptr;
   }
 
-  explicit operator bool() const { return ptr_ != nullptr; }
+  [[nodiscard]] explicit operator bool() const noexcept { return ptr_ != nullptr; }
 
-  auto get() const -> object_type* { return ptr_; }
+  [[nodiscard]] auto get() const noexcept -> object_type* { return ptr_; }
 
-  auto put() -> object_type** {
+  [[nodiscard]] auto put() noexcept -> object_type** {
     reset();
     return &ptr_;
   }
 
-  auto address() -> void** { return reinterpret_cast<void**>(put()); }
+  [[nodiscard]] auto address() noexcept -> void** { return reinterpret_cast<void**>(put()); }
 
  private:
   object_type* ptr_{};
