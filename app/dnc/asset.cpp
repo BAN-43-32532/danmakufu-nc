@@ -13,17 +13,31 @@ using Request = engine::dx::ImageRequest;
 auto legacy_units(std::wstring_view text) -> int { return engine::platform::desktop::units(engine::text::to_utf8(text).value_or("")); }
 }  // namespace
 
-auto Application::layout(std::string const& text, engine::text::LayoutOptions const& spec, unsigned depth)
-  -> engine::dx::TextGeometry {
-  auto       effective = spec;
-  auto&      font      = effective.font;
+auto Application::resolve_layout_font(engine::text::FontStyle& font) -> void {
+  // Keep up to eight families at eight sizes/styles per atlas. Empty means no substitution.
+  constexpr std::size_t max_layout_font_cache_entries = 64;
+  std::scoped_lock      lock{font_gate};
+  if (auto const it = layout_faces.find(font); it != layout_faces.end()) {
+    if (!it->second.empty()) font.family = it->second;
+    return;
+  }
   auto const available = [&](std::wstring_view name) {
     return !name.empty() && graphics.atlas.has_family(engine::text::to_utf8(name).value_or(""));
   };
+  std::wstring mapped;
   if (!available(font.family)) {
-    auto mapped = engine::platform::desktop::resolve_font_face(font);
-    if (available(mapped)) font.family = std::move(mapped);
+    mapped = engine::platform::desktop::resolve_font_face(font);
+    if (!available(mapped)) mapped.clear();
   }
+  if (layout_faces.size() >= max_layout_font_cache_entries) layout_faces.clear();
+  layout_faces.emplace(font, mapped);
+  if (!mapped.empty()) font.family = std::move(mapped);
+}
+
+auto Application::layout(std::string const& text, engine::text::LayoutOptions const& spec, unsigned depth)
+  -> engine::dx::TextGeometry {
+  auto effective = spec;
+  resolve_layout_font(effective.font);
   engine::dx::TextGeometry result;
   auto                     append_ruby = [&](engine::text::Placement glyph, rt::TextBatch& batch) {
     if (depth >= 32) {
@@ -75,6 +89,7 @@ auto Application::read(std::string const& path, bool dimensions) -> rt::ImageByt
 auto Application::install(std::string const& name) -> bool {
   if (name.empty()) return false;
   auto path = PathProperty::get_unique(name);
+  std::scoped_lock lock{font_gate};
   if (fonts.contains(path)) return true;
   auto source = files.resolve(path);
   if (!source || !source->open() || source->size() <= 0 || source->size() > 128 * 1024 * 1024) {
@@ -90,6 +105,7 @@ auto Application::install(std::string const& name) -> bool {
   }
   fonts.emplace(path, std::move(handle));
   ++graphics.fonts;
+  layout_faces.clear();
   glyphs.clear();
   journal.write("AddFontFromFile: Font loaded. [" + PathProperty::reduce_module_directory(path) + "]");
   return true;

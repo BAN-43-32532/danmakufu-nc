@@ -93,7 +93,8 @@ using Options = std::map<std::string, std::string>;
       || key == "cas"
       || key == "fxaa"
       || key == "pause_on_blur"
-      || key == "skip_key";
+      || key == "skip_key"
+      || key == "socd_last_input";
 }
 
 [[nodiscard]] inline auto parse_percent(std::string_view value) noexcept -> std::optional<int> {
@@ -269,34 +270,35 @@ inline auto reset_hdr(Options& options) -> void {
 
 [[nodiscard]] inline auto default_options() -> Options {
   Options options{
-    {           "window_size",               ""},
-    {             "game_mode",           "auto"},
-    {"legacy_multiline_string_line_offset", "auto"},
-    {               "backend",           "auto"},
-    {                   "gpu",           "auto"},
-    {           "disable_ime",              "1"},
-    {           "auto_update",              "1"},
-    {"ignored_update_version",               ""},
-    {              "ui_theme",           "auto"},
-    {           "ui_language",             "en"},
-    {       "script_codepage",           "auto"},
-    {         "sprite_filter",        "bicubic"},
-    {                "filter", "sharp_bilinear"},
-    {              "subpixel",              "1"},
-    {          "high_refresh",              "1"},
-    {             "logic_fps",           "auto"},
-    {            "game_speed",            "100"},
-    {     "audio_sample_rate",           "auto"},
-    {           "audio_speed",       "original"},
-    {         "separate_text",              "1"},
-    {                  "mute",              "0"},
-    {                 "vsync",              "1"},
-    {              "skip_key",              "1"},
-    {                   "cas",              "1"},
-    {                  "fxaa",              "0"},
-    {         "cas_sharpness",             "35"},
-    {         "fxaa_strength",            "100"},
-    {         "pause_on_blur",              "1"}
+    {                        "window_size",               ""},
+    {                          "game_mode",           "auto"},
+    {"legacy_multiline_string_line_offset",           "auto"},
+    {                            "backend",           "auto"},
+    {                                "gpu",           "auto"},
+    {                        "disable_ime",              "1"},
+    {                        "auto_update",              "1"},
+    {             "ignored_update_version",               ""},
+    {                           "ui_theme",           "auto"},
+    {                        "ui_language",             "en"},
+    {                    "script_codepage",           "auto"},
+    {                      "sprite_filter",        "bicubic"},
+    {                             "filter", "sharp_bilinear"},
+    {                           "subpixel",              "1"},
+    {                       "high_refresh",              "1"},
+    {                          "logic_fps",           "auto"},
+    {                         "game_speed",            "100"},
+    {                  "audio_sample_rate",           "auto"},
+    {                        "audio_speed",       "original"},
+    {                      "separate_text",              "1"},
+    {                               "mute",              "0"},
+    {                              "vsync",              "1"},
+    {                           "skip_key",              "1"},
+    {                    "socd_last_input",              "0"},
+    {                                "cas",              "1"},
+    {                               "fxaa",              "0"},
+    {                      "cas_sharpness",             "35"},
+    {                      "fxaa_strength",            "100"},
+    {                      "pause_on_blur",              "1"}
   };
   reset_hdr(options);
   return options;

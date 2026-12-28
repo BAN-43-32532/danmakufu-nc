@@ -70,12 +70,14 @@ auto Application::reset_input() -> void {
 }
 
 auto Application::reset_keys() -> void {
+  socd_resolver.reset();
   bindings.clear();
   for (int i = 0; i <= game::Services::KEY_PAUSE; ++i)
     if (auto* v = config.key(i)) bindings.emplace(i, *v);
 }
 
 auto Application::clear_keys() -> void {
+  socd_resolver.reset();
   reset_input();
   for (auto& v: bindings) v.second.set_key_state(0);
 }
@@ -86,10 +88,24 @@ auto Application::update_input() -> void {
     return;
   }
   input.update();
+  engine::input::SocdResolver::Directions            raw{};
+  std::array<engine::input::VirtualKey*, raw.size()> directions{};
   for (auto& [id, v]: bindings) {
-    auto state = input.key(v.get_key_code());
-    v.set_key_state(state ? state : input.pad({v.get_pad_index(), v.get_pad_button()}));
+    auto const keyboard = input.key(v.get_key_code());
+    auto const pad      = input.pad({.slot = v.get_pad_index(), .code = v.get_pad_button()});
+    auto const state    = keyboard ? keyboard : pad;
+    if (id < game::Services::KEY_LEFT || id > game::Services::KEY_DOWN) {
+      v.set_key_state(state);
+      continue;
+    }
+    auto const index  = static_cast<std::size_t>(id);
+    directions[index] = &v;
+    // With SOCD enabled a keyboard release must not mask a held pad direction.
+    raw[index]        = socd_last_input && keyboard == 2 && (pad == 1 || pad == 3) ? pad : state;
   }
+  auto const resolved = socd_resolver.step(socd_last_input, raw);
+  for (std::size_t i{}; i < directions.size(); ++i)
+    if (directions[i]) directions[i]->set_key_state(resolved[i]);
 }
 
 auto Application::key(int id) const -> int {

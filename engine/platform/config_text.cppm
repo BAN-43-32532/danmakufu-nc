@@ -37,6 +37,11 @@ inline constexpr auto device = std::to_array<Text>({
 inline constexpr Text automatic{"Auto", "自动", "自動"};
 inline constexpr Text game_section{"Game", "游戏", "ゲーム"};
 inline constexpr Text game_mode_label{"Game Mode", "游戏模式", "ゲームモード"};
+inline constexpr Text socd_last_input{
+  "SOCD Last-Input Priority (Off: Cancel)",
+  "SOCD 后按优先（关闭：抵消）",
+  "SOCD 後押し優先（オフ：相殺）"
+};
 inline constexpr Text skip_key{"Enable Skip Key (Fast-Forward)", "启用快进键（Skip）", "スキップキー（早送り）を有効化"};
 inline constexpr auto game_modes = std::to_array<Text>({
   automatic,

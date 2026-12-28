@@ -117,6 +117,10 @@ auto View::field(char const* text, char const* preview) const -> void {
 }
 
 auto View::device() -> void {
+  // Fit all three groups above the footer at the default window size.
+  auto&      style   = gui::GetStyle();
+  auto const spacing = std::exchange(style.ItemSpacing.y, 6.f * scale);
+  auto const padding = std::exchange(style.WindowPadding.y, 10.f * scale);
   group(labels::display);
   field(label(labels::device[0]));
   gui::RadioButton(label(labels::device[2]), &draft.mode_screen, 1);
@@ -188,7 +192,11 @@ auto View::device() -> void {
   }
   field(label(labels::game_speed));
   number("game_speed", visual::parse_game_speed(draft.graphics.at("game_speed")), 25, 400, "%");
+  flag(labels::socd_last_input, "socd_last_input");
+  socd_last_input_rect = rect();
   end_group();
+  style.WindowPadding.y = padding;
+  style.ItemSpacing.y   = spacing;
 }
 
 auto View::choice(char const* id, std::span<labels::Text const> items, std::span<std::string_view const> values)

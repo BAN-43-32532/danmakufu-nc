@@ -89,11 +89,24 @@ auto path_less(std::string_view left, std::string_view right) -> bool {
   return path_before(left, right);
 }
 
-auto RemoveFont::operator()(void* handle) const noexcept -> void { RemoveFontMemResourceEx(handle); }
+namespace {
+// Budget for 16 families with 16 size/style combinations each, shared by all atlases.
+constexpr std::size_t max_font_resolve_cache_entries = 256;
+std::mutex            font_resolve_mutex;
+FontFaceCache         resolved_faces;
+}  // namespace
+
+auto RemoveFont::operator()(void* handle) const noexcept -> void {
+  std::scoped_lock lock{font_resolve_mutex};
+  if (RemoveFontMemResourceEx(handle)) resolved_faces.clear();
+}
 
 auto install_font(std::span<std::byte> bytes) noexcept -> Font {
   DWORD count{};
-  return Font{AddFontMemResourceEx(bytes.data(), static_cast<DWORD>(bytes.size()), nullptr, &count)};
+  std::scoped_lock lock{font_resolve_mutex};
+  Font             handle{AddFontMemResourceEx(bytes.data(), static_cast<DWORD>(bytes.size()), nullptr, &count)};
+  if (handle) resolved_faces.clear();
+  return handle;
 }
 
 auto units(std::string_view input) -> int {
@@ -225,6 +238,8 @@ struct Metrics {
 }  // namespace
 
 auto resolve_font_face(engine::text::FontStyle const& font) -> std::wstring {
+  std::scoped_lock lock{font_resolve_mutex};
+  if (auto const it = resolved_faces.find(font); it != resolved_faces.end()) return it->second;
   Metrics metrics{font};
   auto    old = metrics.select(font);
   if (!old) return {};
@@ -236,6 +251,10 @@ auto resolve_font_face(engine::text::FontStyle const& font) -> std::wstring {
     else name.resize(std::char_traits<wchar_t>::length(name.c_str()));
   }
   SelectObject(metrics.dc.get(), old);
+  if (!name.empty()) {
+    if (resolved_faces.size() >= max_font_resolve_cache_entries) resolved_faces.clear();
+    resolved_faces.emplace(font, name);
+  }
   return name;
 }
 
