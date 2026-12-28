@@ -409,6 +409,111 @@ auto control_host(engine::stg::game::Services& device, engine::stg::game::StgSta
   host = {};
 }
 
+auto zlabel_simulation(engine::dx::Device& device) -> void {
+  engine::dx::DxScript client{device};
+  client.set_max_object(32);
+  check(client.set_source(R"(
+    @Spline {
+      let s = ObjSpline_Create();
+      assert(OBJ_SPLINE == 1 && Obj_GetType(s) == OBJ_SPLINE, "spline type");
+      assert(ObjSpline_GetNodeCount(s) == 0 && ObjSpline_GetArcLength(s,1) == 0, "empty");
+      assert(ObjSpline_LerpArc(s,0.5) == [0.0,0.0,0.0,0.0,0.0,0.0], "empty sample");
+      ObjSpline_AddNode(s,0,0,0,4);
+      assert(ObjSpline_Lerp(s,1) == [0.0,0.0,0.0,0.0,4.0,0.0], "single node");
+      ObjSpline_AddNode(s,4,0,0,0,-4,0);
+      assert(ObjSpline_Lerp(s,0.5) == [2.0,1.0,0.0,6.0,0.0,0.0], "Hermite derivative");
+      assert(abs(ObjSpline_GetArcLength(s,2)-4.879528007650499) < 0.0000001, "20 chords");
+      ObjSpline_Align(s);
+      assert(ObjSpline_GetNode(s,1)[3] == 4 && ObjSpline_GetArcLength(s,1) == 4, "aligned line");
+      ObjSpline_SetNode(s,1,2,0,0,0,0,0);
+      ObjSpline_AddNode(s,8,0);
+      ObjSpline_Align(s);
+      assert(ObjSpline_GetNodeCount(s) == 3 && ObjSpline_GetNode(s,0)[3] == 0, "first tangent");
+      assert(ObjSpline_GetNode(s,1)[3] == 4 && ObjSpline_GetNode(s,2)[3] == 8, "other tangents");
+      assert(ObjSpline_Lerp(s,0.5)[0] == 2 && ObjSpline_GetArcLength(s,0.5) == 2, "parameter");
+      assert(abs(ObjSpline_LerpArc(s,0.5)[0]-3.9989904586026466) < 0.0000001, "inverse distance");
+      assert(ObjSpline_LerpArc(s,-1)[0] == 0 && ObjSpline_LerpArc(s,2)[0] == 8, "clamp");
+      let copy = Obj_Clone(s);
+      ObjSpline_SetNode(s,2,2,0,0,0,0,0);
+      assert(ObjSpline_GetArcLength(s,1) < 4 && ObjSpline_GetArcLength(copy,1) == 8, "invalidate cache");
+      ObjSpline_SetNode(s,20,2,0,3,0,0,5);
+      assert(ObjSpline_GetNodeCount(s) == 4 && ObjSpline_GetNode(s,20)[5] == 5, "append and clamp");
+      Obj_Delete(s);
+      assert(ObjSpline_GetNodeCount(s) == 0 && ObjSpline_GetNodeCount(copy) == 3, "delete");
+      let flat = ObjSpline_Create();
+      ObjSpline_AddNode(flat,1,2,3);
+      ObjSpline_AddNode(flat,1,2,3);
+      assert(ObjSpline_LerpArc(flat,0.5)[2] == 3 && ObjSpline_GetArcLength(flat,1) == 0, "zero arc");
+    }
+    @Spring {
+      let s = ObjSpring_Create();
+      assert(OBJ_SPRING_MASS_SYSTEM == 2 && Obj_GetType(s) == OBJ_SPRING_MASS_SYSTEM, "spring type");
+      ObjSpring_AddNode(s,1,2,3,4,0,0,2,true);
+      ObjSpring_SetGravity(s,0,1,-2);
+      ObjSpring_SetGlobalDrag(s,0.5);
+      ObjSpring_Step(s);
+      assert(ObjSpring_GetNode(s,0) == [4.0,3.0,1.0,3.0,1.0,-2.0,2.0], "drag and gravity");
+      ObjSpring_SetGravity(s,0,0,0);
+      ObjSpring_SetGlobalDrag(s,0);
+      ObjSpring_SetNode(s,0,0,0,0,0,0,0,1,false);
+      ObjSpring_AddNode(s,3,0,0,1,0,0,2,true);
+      ObjSpring_AddSpring(s,0,1,12,5,-1);
+      assert(ObjSpring_GetSpring(s,0) == [0.0,1.0,5.0,12.0,3.0], "rest length and kd/ks order");
+      ObjSpring_SetSpring(s,0,0,1,60,60,1);
+      ObjSpring_Step(s);
+      assert(ObjSpring_GetNode(s,0)[0] == 0 && ObjSpring_GetNode(s,1)[0] == 2.5, "anchor");
+      loop(240) { ObjSpring_Step(s); }
+      assert(abs(ObjSpring_GetNode(s,1)[0]-1) < 0.000001, "damped convergence");
+      ObjSpring_SetNode(s,2,1,3,4,0,0,0,1,true);
+      ObjSpring_AddSpring(s,1,2,2,3,-1);
+      ObjSpring_AddSpring(s,0,2,4,5,2);
+      let copy = Obj_Clone(s);
+      ObjSpring_RemoveNode(s,0);
+      assert(ObjSpring_GetSpring(s,1) == [0.0,1.0,3.0,2.0,5.0], "remove incident and reindex");
+      assert(ObjSpring_GetSpring(copy,2)[1] == 2, "clone");
+      ObjSpring_RemoveSpring(s,0);
+      ObjSpring_RemoveSpring(s,9);
+      ObjSpring_RemoveNode(s,-1);
+      ObjSpring_Step(s);
+      assert(ObjSpring_GetNode(s,1)[2] == 4, "disconnected");
+      ObjSpline_AddNode(s,3,4);
+      assert(ObjSpline_GetNodeCount(s) == 0, "wrong class");
+    }
+    @Plane {
+      let s = ObjSpring_Create();
+      ObjSpring_AddNode(s,0,0,0,0,-1,0,2,true);
+      ObjSpring_AddPlane(s,1,2,3,0,0,4,120,60,1);
+      assert(ObjSpring_GetPlane(s,0)[5] == 1, "unit normal");
+      ObjSpring_SetPlane(s,0,0,0,0,0,2,0);
+      assert(ObjSpring_GetPlane(s,0) == [0.0,0.0,0.0,0.0,1.0,0.0,120.0,60.0,1.0], "retain material");
+      ObjSpring_Step(s);
+      assert(ObjSpring_GetNode(s,0)[1] == 0.5 && ObjSpring_GetNode(s,0)[4] == 0.5, "penalty");
+      ObjSpring_SetPlane(s,0,1,0,0,4,0,0,60,0,0);
+      assert(ObjSpring_GetPlane(s,0)[6] == 60, "replace material");
+      ObjSpring_Step(s);
+      assert(ObjSpring_GetNode(s,0)[0] == 0.5, "changed normal");
+      ObjSpring_RemovePlane(s,0);
+      ObjSpring_RemovePlane(s,0);
+      ObjSpring_Step(s);
+      assert(ObjSpring_GetNode(s,0)[0] == 1, "removed plane");
+      ObjSpring_SetNode(s,0,0,0,0,0,0,0,0,true);
+      ObjSpring_AddNode(s,0,0,0,0,0,0,1,true);
+      ObjSpring_AddSpring(s,0,1,2,1,3);
+      ObjSpring_AddPlane(s,0,0,0,0,0,0,1,1,1);
+      ObjSpring_Step(s);
+      assert(ObjSpring_GetNode(s,0)[0] == 0 && ObjSpring_GetNode(s,1)[0] == 0, "degenerate");
+    }
+  )"));
+  auto verify = [&](bool ok) -> void {
+    if (!ok) std::println(stderr, "simulation error {}", engine::text::to_utf8(client.error_message_text()).value_or(""));
+    check(ok);
+  };
+  verify(client.compile_source_unit());
+  verify(client.run_script("Spline"));
+  verify(client.run_script("Spring"));
+  verify(client.run_script("Plane"));
+}
+
 void standard_library() {
   Runtime runtime;
   fixture::script_engine::Installation install(runtime);
@@ -557,6 +662,37 @@ void standard_library() {
       {"ObjFileB_GetLastRead", 1, false},
       {"ObjParticleList_ClearInstance", 1, false},
       {"ObjParticleList_SetAutoClearInstance", 2, true},
+      {"OBJ_SPLINE", 0, true},
+      {"OBJ_SPRING_MASS_SYSTEM", 0, true},
+      {"ObjSpline_Create", 0, true},
+      {"ObjSpline_AddNode", 3, true},
+      {"ObjSpline_AddNode", 4, true},
+      {"ObjSpline_AddNode", 5, true},
+      {"ObjSpline_AddNode", 7, true},
+      {"ObjSpline_SetNode", 8, true},
+      {"ObjSpline_GetNode", 2, true},
+      {"ObjSpline_GetNodeCount", 1, true},
+      {"ObjSpline_GetArcLength", 2, true},
+      {"ObjSpline_Align", 1, true},
+      {"ObjSpline_Lerp", 2, true},
+      {"ObjSpline_LerpArc", 2, true},
+      {"ObjSpring_Create", 0, true},
+      {"ObjSpring_Step", 1, true},
+      {"ObjSpring_SetGravity", 4, true},
+      {"ObjSpring_SetGlobalDrag", 2, true},
+      {"ObjSpring_AddNode", 9, true},
+      {"ObjSpring_SetNode", 10, true},
+      {"ObjSpring_GetNode", 2, true},
+      {"ObjSpring_RemoveNode", 2, true},
+      {"ObjSpring_AddSpring", 6, true},
+      {"ObjSpring_SetSpring", 7, true},
+      {"ObjSpring_GetSpring", 2, true},
+      {"ObjSpring_RemoveSpring", 2, true},
+      {"ObjSpring_AddPlane", 10, true},
+      {"ObjSpring_SetPlane", 8, true},
+      {"ObjSpring_SetPlane", 11, true},
+      {"ObjSpring_GetPlane", 2, true},
+      {"ObjSpring_RemovePlane", 2, true},
       {"ObjPrim_GetPrimitiveType", 1, false},
       {"ObjPrim_GetTexture", 1, false},
       {"ObjPrim_GetVertexAlpha", 2, false},
@@ -623,6 +759,8 @@ void standard_library() {
       auto const expected{symbol.label_only ? label : profile.semantics.typed_int64};
       check(has_dx(symbol.name, static_cast<unsigned>(symbol.value)) == expected);
     }
+
+    if (label) zlabel_simulation(plain);
 
     auto visible = [&](Symbol symbol, int arity) {
       auto found = std::ranges::any_of(stage.registered_functions(), [&](auto const& entry) {
@@ -1459,7 +1597,7 @@ void reflected_bindings() {
   }
   check(common.size() == 48 && math == 11);
   auto dx = engine::dx::dx_functions();
-  check(dx.size() == 406);
+  check(dx.size() == 435);
   check(std::ranges::count(dx, std::to_underlying(Dialect::core), &NativeFunction::dialects) == 222);
   unsigned numeric = 0, direct = 0;
   for (auto const& fn: dx) {
