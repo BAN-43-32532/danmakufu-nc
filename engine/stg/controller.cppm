@@ -201,7 +201,7 @@ struct SystemState {
   auto finish_work(std::function_ref<void(SystemStep)> dispatch) -> void;
   auto render(std::function_ref<void(SystemStep)> dispatch) const -> void;
   auto enter_end(bool replay, std::function_ref<bool()> prepare) -> void;
-  auto start_extension(Extension kind, StageState* stage, std::function_ref<void(ExtensionStep)> dispatch) const
+  auto start_extension(Extension kind, StageState* stage, std::function_ref<void(ExtensionStep)> dispatch, bool extended = false) const
     -> void;
   auto finish_extension(
     Extension                              kind,

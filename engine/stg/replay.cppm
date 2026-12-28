@@ -25,8 +25,8 @@ struct StageReplayData {
   std::int64_t last_score{};
   std::int64_t graze{};
   std::int64_t point{};
-  int          end_frame{};
-  int          rand_seed{};
+  std::uint32_t end_frame{};
+  std::uint32_t rand_seed{};
   double       player_life{};
   double       player_bombs{};
   double       player_power{};

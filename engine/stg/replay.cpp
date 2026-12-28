@@ -20,8 +20,9 @@ static_assert(
   && std::endian::native == std::endian::little
 );
 enum class Tag : std::int8_t { blob = -1, integer = 2, real = 4, narrow = 5, record = 6, wide = 7 };
+// Classic records use the same 32-bit integer tag for frame counters and seed bits.
 template<class T>
-constexpr auto tag = std::same_as<T, int>    ? Tag::integer
+constexpr auto tag = (std::same_as<T, int> || std::same_as<T, std::uint32_t>) ? Tag::integer
                    : std::same_as<T, double> ? Tag::real
                                              : Tag::blob;
 
@@ -316,7 +317,7 @@ auto stage_fields(auto& record, auto& stage) -> bool {
       && record.field("playerBombCount", stage.player_bombs)
       && record.field("playerPower", stage.player_power)
       && record.field("playerRebirthFrame", stage.rebirth_frame)
-      && (record.sx || stage.end_frame >= 0)
+      && (record.sx || stage.end_frame <= std::numeric_limits<int>::max())
       && record.list({"countFramePerSecond", "listFramePerSecond"}, stage.fps)
       && std::ranges::all_of(stage.fps, [](float fps) { return fps >= 0 && fps < 2147483648.0f; });
 }

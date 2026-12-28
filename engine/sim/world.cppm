@@ -201,7 +201,7 @@ class SlotTable {
   }
 
   void recycle(Id id) noexcept {
-    if (kind(id) == Kind::vacant && !queued_[id]) {
+    if (kind(id) == Kind::vacant && !pins_[id] && !queued_[id]) {
       queued_[id] = 1;
       free_.push(id);
     }
@@ -212,7 +212,7 @@ class SlotTable {
     slots_.resize(n);
     pins_.resize(n);
     activity_.resize(n);
-    // Woo rebuilds free ids in ascending order on growth, even for retained tombstones.
+    // Woo rebuilds free ids in ascending order on growth, excluding retained tombstones.
     free_.reset(n);
     queued_.assign(n, 0);
     for (Id id = 0; id < n; ++id) recycle(id);
@@ -618,10 +618,10 @@ class MovePatternStore {
   auto pending(Id id) const noexcept -> bool { return id < index_.size() && index_[id]; }
 
   auto due(Id id, int frame) const noexcept -> bool {
-    return pending(id) && active_[index_[id] - 1].first.frame == frame;
+    return pending(id) && active_[index_[id] - 1].first.frame <= frame;
   }
 
-  void schedule(Id id, int frame, Pattern pattern) {
+  void schedule(Id id, int frame, Pattern pattern, bool fifo = false) {
     if (!pending(id)) {
       if (id >= index_.size()) index_.resize(std::size_t{id} + 1);
       active_.push_back({
@@ -631,8 +631,8 @@ class MovePatternStore {
       return;
     }
     auto* slot = &active_[index_[id] - 1].first;
-    while (slot->frame < frame && slot->next) slot = &overflow_[slot->next];
-    if (slot->frame == frame) {
+    while ((slot->frame < frame || (fifo && slot->frame == frame)) && slot->next) slot = &overflow_[slot->next];
+    if (!fifo && slot->frame == frame) {
       slot->pattern = std::move(pattern);
       return;
     }
@@ -703,8 +703,8 @@ class CurveHistory {
 
   void trim(int length) noexcept { count_ = std::min(count_, static_cast<std::size_t>(std::max(0, length))); }
 
-  void push(Point point, int length) {
-    trim(length);
+  auto push(Point point, int length, bool truncate_all = true) -> void {
+    if (truncate_all) trim(length);
     auto next = count_ + static_cast<std::size_t>(count_ < static_cast<std::size_t>(std::max(length, 0)));
     if (!next) return;
     if (next > points_.size()) {

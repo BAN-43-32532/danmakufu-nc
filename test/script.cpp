@@ -666,7 +666,7 @@ void standard_library() {
       stage.ObjShot_SetDelayMode(shot, 1, 3, 4);
       stage.ObjShot_SetDelayScaleParameter(shot, 1, 5, 10);
       auto& style = world->shot_extras().styles.get(shot);
-      check(style.size.evaluate(5, style.mode) == 4.);
+      check(style.size.evaluate(5, style.mode) == 2.);
       stage.ObjShot_SetIntersectionScaleXY(shot, 1.25);
       check(style.scale_x == 1.25 && style.scale_y == 1.25);
       auto group = stage.ObjMoveParent_Create();
@@ -684,8 +684,29 @@ void standard_library() {
       world->update_parent(*parent);
       auto pos = stage.ObjMove_GetPosition(child);
       check(pos.size() == 2 && std::abs(pos[0] - 1.5) < 1e-6 && std::abs(pos[1] - .75) < 1e-6);
+      check(stage.ObjMove_GetParent(child) == group && stage.ObjMoveParent_GetParentObject(group) == shot);
+      check(std::abs(stage.ObjMove_GetDistanceFromParent(child) - 4.) < 1.e-6);
+      check(std::abs(stage.ObjMove_GetAngleFromParent(child) - 90.) < 1.e-6);
       stage.ObjMoveParent_ApplyTransformation(group);
       check(stage.ObjMoveParent_GetTransformAngle(group) == 0);
+      auto other_group = stage.ObjMoveParent_Create();
+      stage.ObjMoveParent_TransferChildren(group, other_group);
+      check(stage.ObjMove_GetParent(child) == other_group);
+      stage.ObjMoveParent_SetTransformScaleX(other_group, 3.);
+      stage.ObjMoveParent_SetTransformScaleY(other_group, 4.);
+      check(stage.ObjMoveParent_GetTransformScaleX(other_group) == 3.);
+      check(stage.ObjMoveParent_GetTransformScaleY(other_group) == 4.);
+      stage.ObjMoveParent_SetTransformAngularAcceleration(other_group, 2.);
+      stage.ObjMoveParent_SetTransformAngularMaxVelocity(other_group, 3.);
+      stage.ObjMoveParent_SetTransformAngularVelocity(other_group, 2.);
+      stage.ObjMoveParent_SetPositionOffsetCircle(other_group, 90., 7.);
+      stage.ObjMoveParent_SetChildMotionEnable(other_group, false);
+      auto* other = world->find_parent(other_group);
+      check(other && !other->move_child && std::abs(other->offset.y - 7.) < 1.e-6);
+      world->update_parent(*other);
+      check(stage.ObjMoveParent_GetTransformAngle(other_group) == 3.);
+      stage.ObjMoveParent_ResetTransformation(other_group);
+      check(other->scale_x == 1. && other->scale_y == 1. && other->angle == 0.);
       stage.ObjMove_RemoveParent(child);
       check(stage.ObjMoveParent_GetChildren(group).empty());
       stage.ObjMove_AddPatternA5(child, 0, 2., 0., 0., 3., 1., 2., 4., -1, -1);
@@ -700,6 +721,15 @@ void standard_library() {
       check(stage.ObjMove_GetPosition(child) == std::vector<double>{10., 20.});
       auto                        curve = world->insert_shot(0, true, .5, engine::world::Beam::curve);
       engine::stg::game::ShotView beam{*world, curve};
+      for (auto form: {engine::world::Beam::normal, engine::world::Beam::loose, engine::world::Beam::straight,
+                       engine::world::Beam::curve}) {
+        auto id = world->insert_shot(0, true, .5, form);
+        check(id >= 0);
+        for (auto interval: {5, 0}) {
+          stage.Func_ObjShot_SetGrazeInvalidFrame({id, interval});
+          check(world->shots_.interval[world->row_index(id)] == interval);
+        }
+      }
       beam.history().push({2., 3.}, 32);
       auto handles = stage.ObjCrLaser_GetNodePointerList(curve);
       check(handles.size() == 1);

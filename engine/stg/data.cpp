@@ -26,7 +26,7 @@ constexpr auto letter(char ch) -> bool {
 
 constexpr auto newline(char ch) -> bool { return ch == '\r' || ch == '\n'; }
 
-// Rectangle and collision arguments take the signed decimal prefix, even for real tokens.
+// Rectangle arguments take the signed decimal prefix, even for real tokens.
 auto integer(Word value) -> int {
   bool const negative = value.starts_with('-');
   if (negative || value.starts_with('+')) value.remove_prefix(1);
@@ -92,6 +92,7 @@ auto decimal(Word token) -> double {
 
 struct Scanner {
   Word         input;
+  bool         extended{};
   std::size_t  pos{};
   std::string error{};
   enum class Kind : std::uint8_t { other, string, integral, real, identifier, line };
@@ -244,6 +245,8 @@ struct Scanner {
     auto const mode = next();
     if (mode == "ADD" || mode == "ADD_RGB") return 2;
     if (mode == "ADD_ARGB") return 3;
+    if (mode == "SHADOW") return 6;
+    if (mode == "ALPHA_INV") return 8;
     if (!shot) return fallback;
     if (mode == "MULTIPLY") return 4;
     if (mode == "SUBTRACT") return 5;
@@ -253,18 +256,24 @@ struct Scanner {
 
   void shot_field(Word key, ShotDataEntry& entry) {
     if (key == "delay_color") entry.delay_color = color();
+    else if (key == "delay_id") entry.delay_id = scalar();
     else if (key == "delay_rect") entry.delay_rect = args(4).rect();
     else if (key == "delay_render") entry.delay_render_blend = blend(true, 1);
     else if (key == "fixed_angle") {
       expect("=");
       entry.fixed_angle = next() == "true";
     } else if (key == "collision") {
-      auto const row    = args();
-      auto&      circle = entry.collisions.emplace_back();
-      if (row.count == 1 || row.count == 3) circle.radius = static_cast<float>(row.values[0]);
-      if (row.count == 3) {
-        circle.dx = static_cast<float>(row.values[1]);
-        circle.dy = static_cast<float>(row.values[2]);
+      expect("=");
+      auto token = next();
+      bool const grouped = token == "(";
+      if (grouped) token = next();
+      auto& circle = entry.collisions.emplace_back();
+      circle.radius = number(token);
+      if (grouped && next() != ")") {
+        circle.dx = number(next());
+        expect(",");
+        circle.dy = number(next());
+        expect(")");
       }
     } else if (key == "angular_velocity") {
       expect("=");
@@ -306,7 +315,10 @@ struct Scanner {
         auto r = entry.rect;
         auto w = std::abs(static_cast<std::int64_t>(r.right) - r.left);
         auto h = std::abs(static_cast<std::int64_t>(r.bottom) - r.top);
-        entry.collisions.push_back({static_cast<double>(std::max<std::int64_t>(3, std::min(w, h) / 3 - 3))});
+        auto side = std::ranges::min(w, h);
+        auto radius = extended ? static_cast<double>(side) / 3. - 3.
+                               : static_cast<double>(std::max<std::int64_t>(3, side / 3 - 3));
+        entry.collisions.push_back({radius});
       }
     } else if (entry.type_item < 0) entry.type_item = id;
     return id;
@@ -314,7 +326,7 @@ struct Scanner {
 };
 
 template<class Entry>
-auto parse(std::span<char const> bytes, Word source_path, DataTable<Entry>& out, ResolveTexture resolve)
+auto parse(std::span<char const> bytes, Word source_path, DataTable<Entry>& out, ResolveTexture resolve, bool extended = false)
   -> ParseResult {
   constexpr bool shot = std::same_as<Entry, ShotDataEntry>;
   out.updated.clear();
@@ -323,8 +335,11 @@ auto parse(std::span<char const> bytes, Word source_path, DataTable<Entry>& out,
   if (!decoded) return std::unexpected("Invalid text encoding");
   auto source = text::to_utf8(decoded->text);
   if (!source) return std::unexpected("Invalid text encoding");
-  Scanner scan{*source};
+  Scanner scan{*source, extended};
   auto                         defaults = out.defaults;
+  if constexpr (shot) {
+    if (extended && out.entries.empty()) defaults.delay_color = 0xffffffffu;
+  }
   std::string                 image;
   RectI                        delay{-1, -1, -1, -1};
   std::map<std::size_t, Entry> pending;
@@ -346,6 +361,7 @@ auto parse(std::span<char const> bytes, Word source_path, DataTable<Entry>& out,
       }
     } else if constexpr (shot) {
       if (key == "delay_color") defaults.delay_color = scan.color();
+      else if (key == "delay_id") defaults.delay_id = scan.scalar();
       else if (key == "delay_rect") delay = scan.args(4).rect();
     }
     // The top-level reader consumes the separator after each identifier.
@@ -381,9 +397,9 @@ auto parse(std::span<char const> bytes, Word source_path, DataTable<Entry>& out,
 }
 }  // namespace
 
-auto parse_shot_data(std::span<char const> bytes, Word path, ShotDataTable& out, ResolveTexture resolve)
+auto parse_shot_data(std::span<char const> bytes, Word path, ShotDataTable& out, ResolveTexture resolve, bool extended)
   -> ParseResult {
-  return parse(bytes, path, out, resolve);
+  return parse(bytes, path, out, resolve, extended);
 }
 
 auto parse_item_data(std::span<char const> bytes, Word path, ItemDataTable& out, ResolveTexture resolve)

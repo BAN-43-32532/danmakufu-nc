@@ -207,6 +207,116 @@ void item_modes() {
   }
 }
 
+auto extended_motion() -> void {
+  MotionWorld world;
+  MotionBody body;
+  body.set_speed_value(3.);
+  body.bind(world, 1, true);
+  MovePattern first{&body, MoveKind::xy};
+  first.extended();
+  first.set_speed_x(1.);
+  first.set_speed_y(2.);
+  first.set_acceleration_x(3.);
+  first.set_acceleration_y(4.);
+  first.set_max_speed_x(8.);
+  first.set_max_speed_y(9.);
+  auto next = first;
+  next.set_speed_x(MovePattern::NO_CHANGE);
+  next.set_speed_y(MovePattern::NO_CHANGE);
+  next.set_acceleration_x(MovePattern::NO_CHANGE);
+  next.set_acceleration_y(MovePattern::NO_CHANGE);
+  next.set_max_speed_x(MovePattern::NO_CHANGE);
+  next.set_max_speed_y(MovePattern::NO_CHANGE);
+  body.add_pattern(-1, first);
+  body.add_pattern(-1, next);
+  body.step();
+  check(near(body.get_position_x(), 4.) && near(body.get_position_y(), 6.));
+  body.step();
+  check(near(body.get_position_x(), 11.) && near(body.get_position_y(), 15.));
+
+  MotionBody line;
+  MovePattern speed{&line, MoveKind::line};
+  speed.extended();
+  speed.set_at_speed({10., 0.}, 3.);
+  line.set_pattern(speed);
+  for (int i{}; i < 3; ++i) line.step();
+  check(near(line.get_position_x(), 10.));
+  MovePattern weight{&line, MoveKind::line};
+  weight.extended();
+  weight.set_at_wait({11., 0.}, {.weight = 2., .max_speed = 1.});
+  line.set_pattern(weight);
+  for (int i{}; i < 8; ++i) line.step();
+  check(line.get_position_x() == 11.);
+
+  MotionBody item;
+  MovePattern homing{&item, MoveKind::other};
+  homing.set_item_move_type(ItemMoveKind::to_player);
+  item.set_pattern(homing);
+  bool alive{true};
+  auto player = []() -> MotionContext::Point { return Position{100., 0.}; };
+  auto live = [&] { return alive; };
+  MotionContext ctx{.player_position = player, .player_alive = live, .extended = true};
+  item.step(ctx);
+  check(near(item.get_position_x(), 6.075));
+  item.step(ctx);
+  check(near(item.get_position_x(), 12.225));
+  alive = false;
+  item.step(ctx);
+  check(near(item.get_position_x(), 12.225) && item.get_position_y() > 0.);
+}
+
+auto laser_geometry() -> void {
+  constexpr auto mode = col::Geometry::ph3sx_obb;
+  HitLine beam{{0., 0.}, {10., 0.}, 4.};
+  check(col::intersect(HitCircle{5., 3., 1.}, beam, mode));
+  check(!col::intersect(HitCircle{5., 3.01, 1.}, beam, mode));
+  check(col::intersect(HitCircle{5., 3.01, 1.}, beam));
+  check(col::intersect(HitCircle{10.6, 2.7, 1.}, beam, mode));
+  check(!col::intersect(HitCircle{10.8, 2.8, 1.}, beam, mode));
+  check(col::intersect(beam, HitLine{{5., -4.}, {5., 4.}, 1.}, mode));
+  check(!col::intersect(beam, HitLine{{11., -4.}, {11., 4.}, 1.}, mode));
+
+  IntersectionSpace field{{320, 640}, mode};
+  using enum col::TargetType;
+  auto add = [&](auto shape, unsigned id, col::TargetType type) {
+    field.add(TargetEntry{shape, col::OwnerRef{id, 1, col::OwnerKind::legacy_slot, type, col::enemy_to_shot}});
+  };
+  add(HitLine{{10., 500.}, {30., 500.}, 4.}, 1, player_shot);
+  add(HitCircle{15., 503., 1.}, 2, enemy);
+  add(HitCircle{15., 503.5, 1.}, 3, enemy);
+  add(HitLine{{20., 490.}, {20., 510.}, 1.}, 4, enemy);
+  std::vector<unsigned> hits;
+  auto visit = [&](auto a, auto b, auto) { check(a.id == 1); hits.push_back(b.id); };
+  field.check_target_list(engine::simd::Plan{}, visit, [](auto) { return true; }, [] { return 0; });
+  std::ranges::sort(hits);
+  check(hits == std::vector<unsigned>{2, 4});
+  engine::world::CurveHistory classic, modern;
+  for (int i{}; i < 5; ++i) {
+    auto x = static_cast<double>(i);
+    classic.push({x, 0.}, 5, false);
+    modern.push({x, 0.}, 5, true);
+  }
+  classic.push({5., 0.}, 2, false);
+  modern.push({5., 0.}, 2, true);
+  check(classic.size() == 5 && modern.size() == 2 && classic[4].x == 1. && modern[1].x == 4.);
+}
+
+auto extended_shot_data() -> void {
+  ShotDataTable table;
+  constexpr std::string_view source{R"(shot_image="s.png"
+delay_id=4
+ShotData { id=1 rect=(0,0,6,9) render=SHADOW }
+ShotData { id=2 collision=(1.5,-2.25,3.5) delay_id=5 render=ALPHA_INV }
+)"};
+  check(parse_shot_data(source, "a/test.txt", table, [](auto const&) { return 0; }, true).has_value());
+  auto const& a = *table.entries.at(1);
+  auto const& b = *table.entries.at(2);
+  check(a.delay_id == 4 && a.delay_color == 0xffffffffu && a.collisions.front().radius == -1.);
+  check(a.render_blend == 6 && b.render_blend == 8 && b.delay_id == 5);
+  auto const& c = b.collisions.front();
+  check(c.radius == 1.5 && c.dx == -2.25 && c.dy == 3.5);
+}
+
 void hits() {
   HitShapes a, b;
   a.circles.push_back({0, 0, 2});
@@ -932,7 +1042,7 @@ void replay_codec() {
   data.total_score    = 9876543210LL;
   auto& stage         = data.stages[4];
   stage.main_id       = "Main";
-  stage.rand_seed     = -1;
+  stage.rand_seed     = 0xf543f6aau;
   stage.player_life   = 4.5;
   stage.player_bombs  = 1.5;
   stage.player_power  = 3.75;
@@ -959,6 +1069,7 @@ void replay_codec() {
   check(decoded && decoded->comment == multilingual.comment && encode_replay(*decoded) == encoded);
   multilingual.comment = "\xff";
   check(!encode_replay(multilingual));
+  check(result && result->stages.at(4).rand_seed == 0xf543f6aau);
   check(result && result->comment == data.comment && result->stages.begin()->first == 1);
   check(result->stages.at(4).key_record.back().state == 3 && encode_replay(*result) == raw);
   for (std::size_t n = 0; n < raw->size(); ++n) check(!decode_replay(std::span(*raw).first(n)));
@@ -1223,6 +1334,9 @@ void session_flow() {
 int main() {
   movement();
   item_modes();
+  extended_motion();
+  laser_geometry();
+  extended_shot_data();
   hits();
   tables();
   projectiles();

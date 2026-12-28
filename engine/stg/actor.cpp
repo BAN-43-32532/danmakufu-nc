@@ -37,7 +37,7 @@ auto BossStepData::current_score() const -> std::int64_t {
 }
 
 void settle(BossStepData& step, BossSceneCallbacks cb) {
-  bool expired = step.timer == 1;
+  bool expired = step.timer == 0 || step.timer == 1;
   if (step.timer > 0) --step.timer;
   if (expired || (step.is_last_spell && step.misses > 0)) {
     cb.zero_life();
@@ -56,8 +56,14 @@ auto PlayerCore::move(Position pos, PlayerInput keys) const -> Position {
   if (keys.up && !keys.down) sy += -speed;
   if (!keys.up && keys.down) sy += speed;
   if (sx != 0 && sy != 0) {
-    sx /= 1.41421356;
-    sy /= 1.41421356;
+    if (extended) {
+      constexpr double diagonal{1. / std::numbers::sqrt2};
+      sx *= diagonal;
+      sy *= diagonal;
+    } else {
+      sx /= 1.41421356;
+      sy /= 1.41421356;
+    }
   }
   pos.x = std::min(std::max(pos.x + sx, double(clip.left)), double(clip.right));
   pos.y = std::min(std::max(pos.y + sy, double(clip.top)), double(clip.bottom));

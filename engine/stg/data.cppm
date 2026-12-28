@@ -34,6 +34,7 @@ struct ShotDataEntry: AnimatedEntry {
   double                       angular_velocity{}, angular_velocity_rand_min{}, angular_velocity_rand_max{};
   bool                         fixed_angle{};
   int                          delay_render_blend{3};
+  int                          delay_id{-1};
 };
 
 struct ItemDataEntry: AnimatedEntry {
@@ -55,7 +56,7 @@ using ShotDataTable  = DataTable<ShotDataEntry>;
 using ItemDataTable  = DataTable<ItemDataEntry>;
 using ResolveTexture = std::function_ref<int(std::string const&)>;
 using ParseResult    = std::expected<void, std::string>;
-[[nodiscard]] auto parse_shot_data(std::span<char const>, std::string_view, ShotDataTable&, ResolveTexture)
+[[nodiscard]] auto parse_shot_data(std::span<char const>, std::string_view, ShotDataTable&, ResolveTexture, bool extended = false)
   -> ParseResult;
 [[nodiscard]] auto parse_item_data(std::span<char const>, std::string_view, ItemDataTable&, ResolveTexture)
   -> ParseResult;
