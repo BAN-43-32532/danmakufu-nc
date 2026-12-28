@@ -517,9 +517,9 @@ class StageInformation: public Information, public StageState {
 
   void set_result(int input) { this->result = static_cast<Result>(input); }
 
-  [[nodiscard]] int get_stage_start_time() { return this->start_time; }
+  [[nodiscard]] auto get_stage_start_time() -> std::int64_t { return this->start_time; }
 
-  void set_stage_start_time(int time) { this->start_time = time; }
+  auto set_stage_start_time(std::int64_t time) -> void { this->start_time = time; }
 
  protected:
   std::shared_ptr<ScriptInformation>            info_main_script_;
@@ -593,9 +593,9 @@ class PackageInformation:
 
   void set_main_script_information(std::shared_ptr<ScriptInformation> info) { this->script = std::move(info); }
 
-  [[nodiscard]] int get_package_start_time() { return this->start_time; }
+  [[nodiscard]] auto get_package_start_time() -> std::int64_t { return this->start_time; }
 
-  void set_package_start_time(int time) { this->start_time = time; }
+  auto set_package_start_time(std::int64_t time) -> void { this->start_time = time; }
 };
 }  // namespace engine::stg
 

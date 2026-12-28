@@ -514,29 +514,35 @@ ScriptValue index_writable(VirtualMachine* vm, int argc, ScriptValue const* args
   return index(vm, argc, args);
 }
 
-ScriptValue slice(VirtualMachine* machine, [[maybe_unused]] int argc, [[maybe_unused]] ScriptValue const* argv) {
-  ::engine::diag::invariant(argc == 3);
-
-  if (argv[0].get_type()->get_kind() != TypeData::tk_array) {
-    std::wstring diagnostic;
-    diagnostic += L"This variables does not allow to array slice operation.\r\n";
-    diagnostic += L"(配列以外にindexを使いました)";
-    machine->raise_error(diagnostic);
-    return ScriptValue();
+auto slice(VirtualMachine* machine, int argc, ScriptValue const* argv) -> ScriptValue {
+  ::engine::diag::invariant(argc == 3 || argc == 4);
+  auto const type{argv[0].get_type()};
+  if (!type || type->get_kind() != TypeData::tk_array) {
+    machine->raise_error(L"Array slice requires an array.");
+    return {};
   }
 
   if (machine->get_engine()->dialect_profile().semantics.typed_int64) {
-    auto const size = argv[0].length_as_array();
-    auto const a = argv[1].as_int(), b = argv[2].as_int();
-    if (a == b || !size) return ScriptValue::from_cell(Value::sequence(argv[0].get_type()));
+    std::int64_t const size{argv[0].length_as_array()};
+    auto const a{argv[1].as_int()}, b{argv[2].as_int()};
+    auto const step{argc == 4 ? argv[3].as_int() : a <= b ? 1 : -1};
+    if (!step || (a < b && step < 0) || (a > b && step > 0)) {
+      machine->raise_error(L"Invalid slice step.");
+      return {};
+    }
+    auto result{ScriptValue::from_cell(Value::sequence(type))};
+    if (a == b) return result;
     if (a < 0 || b < 0) {
       machine->raise_error(L"Array index out of bounds.");
       return {};
     }
-    auto result = ScriptValue::from_cell(Value::sequence(argv[0].get_type()));
-    auto i = static_cast<unsigned>(std::min<std::int64_t>(a, size));
-    auto end = static_cast<unsigned>(std::min<std::int64_t>(b, size));
-    while (i != end) result.append(argv[0].get_type(), argv[0].index_as_array(i < end ? i++ : --i));
+    auto i{std::ranges::min(a, size)};
+    auto const end{std::ranges::min(b, size)};
+    while (i != end) {
+      result.append(type, argv[0].index_as_array(static_cast<unsigned>(step > 0 ? i : i - 1)));
+      if (step > 0 ? step >= end - i : step <= end - i) break;
+      i += step;
+    }
     return result;
   }
   double index_1 = argv[1].as_real();
@@ -1132,6 +1138,14 @@ auto zlabel_builtins() noexcept -> std::span<NativeFunction const> {
 auto typed_builtins() noexcept -> std::span<NativeFunction const> {
   using enum Arithmetic;
   static constexpr auto functions = std::to_array<NativeFunction>({
+    {"abs", [](VirtualMachine* machine, int argc, V const* a) {
+      if (!a->is_integer()) return builtin::absolute(machine, argc, a);
+      auto const n{a->as_int()};
+      return V::integer(n < 0 ? std::bit_cast<std::int64_t>(0ull - static_cast<std::uint64_t>(n)) : n);
+    }, 1},
+    // Range syntax calls the three-operand operator without overload resolution.
+    {"$slice", builtin::slice, 3},
+    {"slice", builtin::slice, 4},
     {"$unique", [](VirtualMachine*, int, V const* a) {
       auto copy = *a;
       copy.unique();

@@ -198,7 +198,7 @@ void StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
     replay_stage_data->set_player_script_id(info_player->id_value());
     replay_stage_data->set_player_script_replay_name(info_player->get_replay_name());
   }
-  info_stage_->set_stage_start_time(static_cast<int>(context().ticks()));
+  info_stage_->set_stage_start_time(context().elapsed_clock());
 }
 
 void StgStageController::close_scene() {
@@ -360,7 +360,7 @@ void PseudoSlowInformation::remove_slow(int owner, int target) {
 void StgPackageController::initialize_state() {
   initialize(StgPackageScript::TYPE_PACKAGE_MAIN, [](auto const& path) {
     ELogger::write_top(std::format("Package script: [{}]", PathProperty::reduce_module_directory(path).c_str()));
-  }, [] { return std::bit_cast<int>(context().ticks()); });
+  }, [] { return context().elapsed_clock(); });
 }
 
 void StgPackageController::render_to_transition_texture() {
@@ -488,6 +488,13 @@ void StgSystemController::start_scene(
 
 void StgSystemController::run_frame_step() {
   if (!info_system_) return;
+  if (auto event{context().control.focus_event()}) {
+    if (auto* package{get_package_controller()}) {
+      if (auto manager{package->get_script_manager()}) manager->request_event_all(event);
+    } else if (auto* stage{get_stage_controller()}) {
+      if (auto manager{stage->get_script_manager_r()}) manager->request_event_all(event);
+    }
+  }
   if (!info_system_->is_error()) control([](auto& player) { return player.get_state() == StgPlayerObject::STATE_END; });
   if (auto& fetch = context().error; fetch)
     if (auto error = (*fetch)(); !error.empty()) {
@@ -652,6 +659,8 @@ void StgSystemController::render_script_object(int pri_min, int pri_max) {
       if (shader != nullptr) { shader->begin_effect(); }
       if (shots && shot_layers.contains(i_pri)) shots->render_frame(i_pri);
       if (items && item_layers.contains(i_pri)) items->render_frame(i_pri);
+      if (auto* hits{stage_controller_->get_intersection_manager()}; hits && hits->visualization_priority == i_pri)
+        hits->draw_visualization();
       if (object_manager_stage != nullptr)
         object_manager_stage->draw_priority_bucket(i_pri, &b_clear_z_buffer_for_2d_coordinate);
       if (shader != nullptr) { shader->end_effect(); }

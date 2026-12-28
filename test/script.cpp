@@ -342,6 +342,70 @@ void check_streams() {
   );
 }
 
+auto control_host(engine::stg::game::Services& device, engine::stg::game::StgStageScript& stage) -> void {
+  namespace game = engine::stg::game;
+  auto& host{device.control};
+  check(!stage.AddArchiveFile("pack", 123) && !stage.SaveSnapShotA3("image", 0, 0, 2, 2, 3));
+  host.mount_at.emplace([](std::string const& path, std::uint64_t offset) {
+    return path == "pack" && offset == 4294967299ull;
+  });
+  host.archive_paths.emplace([](std::string const& path, bool full) {
+    return std::vector<std::string>{path + (full ? "/data/shot" : "/shot")};
+  });
+  host.default_title.emplace([] { return std::string{"title"}; });
+  std::string title;
+  host.set_title.emplace([&](std::string const& text) { title = text; });
+  host.size_index.emplace([] { return 2; });
+  host.window_sizes.emplace([] { return std::vector<game::WindowSize>{{640, 480}, {960, 720}, {1280, 960}}; });
+  host.key_mapping.emplace([](int key) { return game::KeyMapping{key + 10, key + 20}; });
+  host.fast_mode.emplace([] { return true; });
+  host.update_time.emplace([] { return 7; });
+  host.render_time.emplace([] { return 9; });
+  device.fps.emplace([](bool work) { return work ? 60.f : 55.f; });
+  host.render_fps.emplace([] { return 30.f; });
+  bool focused{true}, enabled{};
+  host.focused.emplace([&] { return focused; });
+  host.set_unfocused.emplace([&](bool value) { enabled = value; });
+  bool range{}, object{};
+  host.render_range.emplace([&](std::string const& name, int first, int last, bool clear) {
+    range = name == "a" && first == 3 && last == 7 && clear;
+  });
+  host.render_object.emplace([&](std::string const& name, int id, bool clear) {
+    object = name == "b" && id == 23 && !clear;
+  });
+  host.snapshot.emplace([&](std::string const& path, game::RECT area, int format) {
+    if (path == "all") return !area.left && !area.top && area.right == device.get_screen_width()
+                             && area.bottom == device.get_screen_height() && !format;
+    return area.left == 1 && area.top == 2 && area.right == 31 && area.bottom == 42 &&
+           ((path == "crop" && !format) || (path == "format" && format == 3));
+  });
+  check(stage.AddArchiveFile("pack", 4294967299ll) && !stage.AddArchiveFile("pack", 3));
+  check(stage.GetArchiveFilePathList("pack", true).front() == "pack/data/shot");
+  check(stage.GetArchiveFilePathList("pack", false).front() == "pack/shot");
+  check(stage.GetConfigWindowTitle() == "title" && stage.GetConfigWindowSizeIndex() == 2);
+  check(stage.GetConfigWindowSizeList().index_as_array(2).index_as_array(1).as_int() == 960);
+  check(stage.GetConfigVirtualKeyMapping(5).index_as_array(1).as_int() == 25);
+  stage.SetWindowTitle("next");
+  check(title == "next" && stage.IsEngineFastMode());
+  check(stage.Func_GetCurrentFps() == 30 && stage.GetCurrentUpdateFps() == 60 && stage.GetCurrentRenderFps() == 30);
+  check(stage.GetLastFrameUpdateSpeed() == 7 && stage.GetLastFrameRenderSpeed() == 9);
+  stage.SetEnableUnfocusedProcessing(true);
+  check(enabled && stage.IsWindowFocused() && !host.focus_event());
+  focused = false;
+  check(!stage.IsWindowFocused() && host.focus_event() == 10000 && !host.focus_event());
+  focused = true;
+  check(host.focus_event() == 10001 && !host.focus_event());
+  stage.SetEnableUnfocusedProcessing(false);
+  check(!enabled);
+  stage.RenderToTextureA2("a", 3, 7, true);
+  stage.RenderToTextureB2("b", 23, false);
+  check(range && object);
+  check(stage.Func_SaveSnapShotA1("all").as_boolean() && !stage.Func_SaveSnapShotA1("bad").as_boolean());
+  check(stage.Func_SaveSnapShotA2({"crop", 1, 2, 31, 42}).as_boolean());
+  check(stage.SaveSnapShotA3("format", 1, 2, 31, 42, 3) && !stage.SaveSnapShotA3("format", 1, 2, 31, 42, 4));
+  host = {};
+}
+
 void standard_library() {
   Runtime runtime;
   fixture::script_engine::Installation install(runtime);
@@ -419,6 +483,85 @@ void standard_library() {
       return found;
     };
     for (auto symbol: std::to_array<Symbol>({
+           {"AddArchiveFile", 2, false},
+           {"GetArchiveFilePathList", 2, false},
+           {"GetConfigVirtualKeyMapping", 1, false},
+           {"GetConfigWindowSizeIndex", 0, false},
+           {"GetConfigWindowSizeList", 0, false},
+           {"GetConfigWindowTitle", 0, false},
+           {"GetCurrentRenderFps", 0, false},
+           {"GetCurrentUpdateFps", 0, false},
+           {"GetLastFrameRenderSpeed", 0, false},
+           {"GetLastFrameUpdateSpeed", 0, false},
+           {"IsEngineFastMode", 0, false},
+           {"IsWindowFocused", 0, false},
+           {"RenderToTextureA2", 4, false},
+           {"RenderToTextureB2", 3, false},
+           {"SaveSnapShotA3", 6, false},
+           {"SetEnableUnfocusedProcessing", 1, false},
+           {"SetGraze", 1, false},
+           {"SetPoint", 1, false},
+           {"SetScore", 1, false},
+           {"SetWindowTitle", 1, false},
+           {"SetStgFrame", 7, false},
+           {"ObjShot_Create", 2, false},
+           {"CreateShotOC1", 6, false},
+           {"GetItemIdInCircleA1", 3, false},
+           {"GetItemIdInCircleA2", 4, false},
+           {"GetPlayerItemScope", 0, false},
+           {"IsIntersected_Obj_Obj_All", 2, false},
+           {"ObjCol_GetListOfIntersectedShotID", 2, false},
+           {"ObjCrLaser_AddNode", 5, false},
+           {"ObjCrLaser_AddNode", 6, false},
+           {"ObjCrLaser_GetNodeAngle", 2, false},
+           {"ObjCrLaser_GetNodeColor", 2, false},
+           {"ObjCrLaser_GetNodeColorHex", 2, false},
+           {"ObjCrLaser_GetNodePointer", 2, false},
+           {"ObjCrLaser_GetNodeWidthScale", 2, false},
+           {"ObjCrLaser_SetNode", 6, false},
+           {"ObjCrLaser_SetNode", 7, false},
+           {"ObjCrLaser_SetNodeAngle", 3, false},
+           {"ObjCrLaser_SetNodeColor", 3, false},
+           {"ObjEnemyBossScene_EndSpell", 1, false},
+           {"ObjEnemy_AddLifeEx", 2, false},
+           {"ObjEnemy_GetIntersectionCircleListToPlayer", 1, false},
+           {"ObjEnemy_GetIntersectionCircleListToShot", 1, false},
+           {"ObjEnemy_SetDeleteFrame", 2, false},
+           {"ObjItem_Collect", 1, false},
+           {"ObjItem_GetIntersectionEnable", 1, false},
+           {"ObjItem_SetIntersectionRadius", 2, false},
+           {"ObjItem_SetPositionRounding", 2, false},
+           {"ObjMove_AddPatternC1", 5, false},
+           {"ObjMove_AddPatternC2", 10, false},
+           {"ObjMove_AddPatternC3", 11, false},
+           {"ObjMove_AddPatternC4", 13, false},
+           {"ObjMove_AddPatternD1", 5, false},
+           {"ObjMove_AddPatternD3", 6, false},
+           {"ObjMove_GetMoveFrame", 1, false},
+           {"ObjMove_GetMovementType", 1, false},
+           {"ObjMove_GetProcessMovement", 1, false},
+           {"ObjMove_SetAngularAcceleration", 2, false},
+           {"ObjMove_SetAngularMaxVelocity", 2, false},
+           {"ObjShot_IsValidGraze", 1, false},
+           {"ObjShot_SetAngleRounding", 2, false},
+           {"ObjShot_SetIntersectionScaleX", 2, false},
+           {"ObjShot_SetIntersectionScaleY", 2, false},
+           {"ObjShot_SetOwnerType", 2, false},
+           {"ObjShot_SetPenetrateShotEnable", 2, false},
+           {"SetIntersectionVisualization", 1, false},
+           {"SetIntersectionVisualizationRenderPriority", 1, false},
+           {"SetItemTextureFilter", 2, false},
+           {"SetPlayerStateEndEnable", 1, false},
+           {"SetShotTextureFilter", 2, false},
+           {"DeleteShotInRegularPolygon", 7, true},
+           {"GetAllLaserID", 1, true},
+           {"GetShotIdInRegularPolygonA1", 5, true},
+           {"GetShotIdInRegularPolygonA2", 6, true},
+           {"ObjCrLaser_SetAngleSmoothness", 2, true},
+           {"ObjCrLaser_SetTipConnecting", 2, true},
+           {"ObjCrLaser_SetUniformMotionEnable", 2, true},
+           {"ObjStLaser_SetAngularVelocity", 2, true},
+           {"SetShotDeleteEventEnable", 2, false},
            {                                    "Obj_Create",  0, false},
            {                                  "Obj_IsExists",  1, false},
            {                               "GetMonitorWidth",  0, false},
@@ -605,7 +748,7 @@ void standard_library() {
            {                   "ObjMove_SetRelativePosition",  3,  true},
     }))
       visible(symbol, symbol.value);
-    std::string probe{"@Test {"};
+    std::string probe{"function acceptIds(ids) {return length(ids ~ [1]);} @Test {"};
     for (auto symbol: std::to_array<Symbol>({
            {             "BLEND_ALPHA_INV",    8, false},
            {               "CAMERA_NORMAL",    0, false},
@@ -624,6 +767,39 @@ void standard_library() {
            {"EV_REQUEST_REQUIRE_ALL_DOWN",    6, false},
            {        "INFO_MAXIMUM_DAMAGE",   13, false},
            { "INFO_DAMAGE_PREVIOUS_FRAME",   14, false},
+           {"DELAY_DEFAULT", 0, false},
+           {"EV_DELETE_SHOT_PLAYER", 1003, false},
+           {"INFO_EXISTS", 36, false},
+           {"INFO_IS_FIXED_ANGLE", 43, false},
+           {"INFO_IS_REQUIRE_ALL_DOWN", 21, false},
+           {"INFO_ITEM_MOVE_TYPE", 34, false},
+           {"ITEM_AUTOCOLLECT_COLLECT_ALL", 2, false},
+           {"ITEM_AUTOCOLLECT_COLLECT_CIRCLE", 8, false},
+           {"ITEM_AUTOCOLLECT_PLAYER_SCOPE", 1, false},
+           {"ITEM_AUTOCOLLECT_POC_LINE", 4, false},
+           {"ITEM_MOVE_SCORE", 4, false},
+           {"MOVE_ANGLE", 1, false},
+           {"MOVE_LINE", 4, false},
+           {"MOVE_OTHER", -1, false},
+           {"MOVE_XY", 2, false},
+           {"MOVE_XY_ANGLE", 3, false},
+           {"OWNER_PLAYER", 0, false},
+           {"TOPLAYER_CHANGE", 16777216, false},
+           {"TRANSFORM_WAIT", 0, false},
+           {"TRANSFORM_ADD_SPEED_ANGLE", 1, false},
+           {"TRANSFORM_ANGULAR_MOVE", 2, false},
+           {"TRANSFORM_N_DECEL_CHANGE", 3, false},
+           {"TRANSFORM_GRAPHIC_CHANGE", 4, false},
+           {"TRANSFORM_BLEND_CHANGE", 5, false},
+           {"TRANSFORM_TO_SPEED_ANGLE", 6, false},
+           {"TRANSFORM_ADDPATTERN_A1", 7, false},
+           {"TRANSFORM_ADDPATTERN_A2", 8, false},
+           {"TRANSFORM_ADDPATTERN_B1", 9, false},
+           {"TRANSFORM_ADDPATTERN_B2", 10, false},
+           {"TRANSFORM_ADDPATTERN_C1", 11, false},
+           {"TRANSFORM_ADDPATTERN_C2", 12, false},
+           {"EV_APP_LOSE_FOCUS", 10000, false},
+           {"EV_APP_RESTORE_FOCUS", 10001, false},
            {             "INFO_ITEM_TYPE",   35, false},
            {                  "INFO_PATH",   37, false},
            {       "ITEM_AUTOCOLLECT_ALL",   15, false},
@@ -639,6 +815,19 @@ void standard_library() {
       if (visible(symbol, 0)) probe += std::format("assert({} == {},\"{}\");", symbol.name, symbol.value, symbol.name);
     if (profile.semantics.typed_int64) {
       probe += R"(
+        assert(abs(-9007199254740993) == 9007199254740993 && typeof(abs(-7)) == VAR_INT, "integer abs");
+        assert(abs(-2.25) == 2.25, "float abs");
+        let source = [1,2,3,4,5];
+        assert(length(source[1 .. 4])==3 && length(slice(source,1,4))==3, "three-argument slice");
+        let forward = slice(source,0,5,2);
+        let backward = slice([1,2,3,4,5],5,0,-2);
+        assert(length(forward)==3 && forward[2]==5 && length(backward)==3 && backward[2]==1, "slice");
+        assert(TARGET_PLAYER==25 && TARGET_ALL==23 && INFO_TIMER==15 && INFO_LIFE==9 && INFO_RECT==38, "selectors");
+        assert(acceptIds(GetAllItemID())==1 && acceptIds(GetAllShotID(TARGET_ALL))==1, "typed empty IDs");
+        assert(acceptIds(ObjCrLaser_GetNodePointerList(-1))==1, "typed empty nodes");
+        assert(GetPlayerItemScope()==-1 && !SaveSnapShotA1("none") && !SaveSnapShotA2("none",1,2,3,4), "control");
+        SetShotDeleteEventEnable(20,false);
+        SetIntersectionVisualization(true);
         assert(EV_REQUEST_SPELL_SCORE==7 && EV_REQUEST_REQUIRE_ALL_DOWN==6 && EV_PLAYER_SHOOTDOWN==15,"events");
         let c = ColorHexToARGB(0x80402010);
         assert(length(c)==4 && c[0]==128 && c[3]==16, "ARGB");
@@ -711,6 +900,9 @@ void standard_library() {
       check(stage.ObjMoveParent_GetChildren(group).length_as_array() == 0);
       auto const empty_pattern = stage.ObjPatternShot_FireReturn(-1);
       auto*      stage_types   = stage.get_default_script_type_manager();
+      control_host(device, stage);
+      for (auto const& list: {stage.GetAllItemID(), stage.GetAllShotID(23), stage.ObjCrLaser_GetNodePointerList(-1)})
+        check(!list.length_as_array() && list.get_type()->get_element() == stage_types->get_int_type());
       check(empty_pattern.has_data() && empty_pattern.length_as_array() == 0);
       check(
         empty_pattern.get_type()
@@ -739,16 +931,22 @@ void standard_library() {
       }
       beam.history().push({2., 3.}, 32);
       auto handles = stage.ObjCrLaser_GetNodePointerList(curve);
-      check(handles.size() == 1);
-      auto handle = handles.front().as_int();
+      check(handles.length_as_array() == 1);
+      auto handle = handles.index_as_array(0).as_int();
       stage.ObjCrLaser_SetNodePosition(curve, handle, 7., 11.);
       stage.ObjCrLaser_SetNodeWidthScale(curve, handle, 2.);
       check(stage.ObjCrLaser_GetNodePosition(curve, handle) == std::vector<double>{7., 11.});
-      check(stage.ObjCrLaser_GetNodePointerList(child).empty());
+      check(stage.ObjCrLaser_GetNodePointerList(child).length_as_array() == 0);
+      stage.ObjCrLaser_SetNodeAngle(curve, handle, 23.);
+      stage.ObjCrLaser_SetNodeColor(curve, handle, 0xff123456);
+      check(stage.ObjCrLaser_GetNodePointer(curve, 0) == handle && stage.ObjCrLaser_GetNodeAngle(curve, handle) == 23.);
+      check(stage.ObjCrLaser_GetNodeColorHex(curve, handle) == 0xff123456 &&
+            stage.ObjCrLaser_GetNodeColor(curve, handle).index_as_array(1).as_int() == 52);
+      check(stage.ObjCrLaser_GetNodeWidthScale(curve, handle) == 2.);
       auto& trail = *world->shot_extras().styles.find(curve);
       beam.history().push({8., 12.}, 32);
       // A raw history push bypasses the parallel handle insertion in run_frame_step.
-      trail.nodes.push_front({.handle = ++world->node_serial});
+      trail.nodes.push_front({.handle = ++world->node_serial, .angle = {}});
       stage.Func_ObjLaser_SetLength({curve, 1});
       check(beam.data.lasers.length[beam.slot()] == 1 && trail.length == 1);
       check(beam.history().size() == 2 && trail.nodes.size() == 2);
@@ -2467,6 +2665,118 @@ void nested_events() {
   check(fs::remove(path));
 }
 
+auto stage_extensions(std::filesystem::path const& path) -> void {
+  namespace game = engine::stg::game;
+  struct System: game::StgSystemController {
+    auto install_stage() -> void {
+      stage_controller_ = std::make_unique<game::StgStageController>(this);
+      std::shared_ptr<game::StgStageInformation> info{std::make_unique<game::StgStageInformation>()};
+      stage_controller_->initialize_combat(info);
+    }
+  };
+  auto& ports{game::context().control};
+  std::int64_t clock{4294967297ll};
+  ports.milliseconds.emplace([&] { return clock; });
+  System system;
+  system.initialize_state(std::make_unique<game::StgSystemInformation>());
+  std::ofstream{path} << R"(
+    @Initialize { SetEnableUnfocusedProcessing(true); }
+    @Event {
+      alternative(GetEventType())
+      case(EV_APP_LOSE_FOCUS) { SetWindowTitle("lost"); }
+      case(EV_APP_RESTORE_FOCUS) { SetWindowTitle("restored"); }
+    }
+  )";
+  engine::stg::ScriptMetadata main{};
+  main.type = engine::stg::ScriptType::package;
+  main.path = engine::io::utf8_path(path.wstring());
+  system.get_system_information()->set_main_script_information(std::make_unique<game::ScriptInformation>(main));
+  system.launch_scene(nullptr, nullptr, [](auto const&) { check(false); });
+  auto* package{system.get_package_controller()};
+  check(package && package->get_package_information() && !system.get_system_information()->is_error());
+  bool focused{};
+  std::string title;
+  ports.focused.emplace([&] { return focused; });
+  ports.set_title.emplace([&](auto const& text) { title = text; });
+  system.run_frame_step();
+  check(title == "lost");
+  focused = true;
+  system.run_frame_step();
+  check(title == "restored");
+  system.install_stage();
+  auto* stage{system.get_stage_controller()};
+  auto info{stage->get_stage_information()};
+  info->set_stage_start_time(clock + 6);
+  clock += 9007199254741013ll;
+  auto world{stage->get_main_object_manager()};
+  world->set_max_object(64);
+  world->create_player_object();
+  game::StgStageScript host{stage};
+  host.set_object_manager(world);
+  check(host.Func_GetStageTime().as_int() == 9007199254741007ll);
+  check(host.Func_GetPackageTime().as_int() == 9007199254741013ll);
+  host.SetScore(9007199254740993ll);
+  host.SetGraze(123);
+  host.SetPoint(456);
+  check(info->get_score() == 9007199254740993ll && info->get_graze() == 123 && info->get_point() == 456);
+  host.SetStgFrame(12, 24, 396, 472, 20, 80, 51);
+  check(info->get_stg_frame_rect().left == 12 && info->get_camera_focus_permit_priority() == 50);
+  host.SetPlayerItemScope(33.25);
+  check(host.GetPlayerItemScope() == 33.25);
+  std::vector<int> filters;
+  ports.texture_filter.emplace([&](std::optional<game::TextureFilter> filter) {
+    filters.push_back(filter ? filter->minification * 10 + filter->magnification : -1);
+  });
+  host.SetShotTextureFilter(2, 3);
+  host.SetItemTextureFilter(-1, 1);
+  stage->get_shot_manager()->render_frame(0);
+  stage->get_item_manager()->render_frame(0);
+  check(filters == std::vector<int>{23, -1, 1, -1});
+  host.SetIntersectionVisualization(true);
+  host.SetIntersectionVisualizationRenderPriority(43);
+  auto* hits{stage->get_intersection_manager()};
+  check(hits->visualize && hits->visualization_priority == 43);
+  auto const enemy{static_cast<int>(host.Func_ObjEnemy_Create(game::StgStageScript::OBJ_ENEMY))};
+  host.Func_ObjEnemy_SetIntersectionCircleToShot({enemy, 80, 90, 5.});
+  host.Func_ObjEnemy_SetIntersectionCircleToPlayer({enemy, 72, 91, 2.});
+  auto const shot_boxes{host.ObjEnemy_GetIntersectionCircleListToShot(enemy)};
+  auto const player_boxes{host.ObjEnemy_GetIntersectionCircleListToPlayer(enemy)};
+  check(shot_boxes.length_as_array() == 1 && shot_boxes.index_as_array(0).index_as_array(2).as_real() == 5.);
+  check(player_boxes.length_as_array() == 1 && player_boxes.index_as_array(0).index_as_array(2).as_real() == 2.);
+  host.SetShotDeleteEventEnable(20, false);
+  check(!stage->get_shot_manager()->is_delete_event_enable(1));
+  host.SetShotDeleteEventEnable(20, true);
+  check(stage->get_shot_manager()->is_delete_event_enable(1));
+  auto const id{host.ObjShot_Create(game::StgStageScript::OBJ_SHOT, game::ShotView::OWNER_PLAYER)};
+  check(id >= 0 && game::ShotView{*world, id}.get_owner_type() == game::ShotView::OWNER_PLAYER);
+  host.ObjShot_SetOwnerType(id, game::ShotView::OWNER_ENEMY);
+  host.Func_ObjShot_Regist(id);
+  check(host.GetAllShotID(24).length_as_array() == 1 && !host.GetAllLaserID(24).length_as_array());
+  host.ObjMove_AddPatternC1(id, 0, 3., 0., 90.);
+  auto* mover{world->movement_at(id)};
+  host.ObjMove_SetAngularAcceleration(id, 0.);
+  host.ObjMove_SetAngularMaxVelocity(id, 2.);
+  mover->step();
+  check(host.ObjMove_GetMovementType(id) == 3 && host.ObjMove_GetMoveFrame(id) == 1);
+  check(std::abs(mover->get_position_y() - 3.) < 1.e-5);
+  host.ObjMove_AddPatternD1(id, 0, 0., 9., 3.);
+  mover->step();
+  mover->step();
+  check(host.ObjMove_GetMovementType(id) == 4 && std::abs(mover->get_position_y() - 9.) < 1.e-5);
+  check(host.GetShotIdInRegularPolygonA2(0, 0, 20, 4, 0., 24).length_as_array() == 1);
+  check(host.DeleteShotInRegularPolygon(game::StgStageScript::TYPE_ALL, game::StgStageScript::TYPE_IMMEDIATE,
+                                        0, 0, 20, 4, 0.) == 1);
+  auto const curve{host.ObjShot_Create(game::StgStageScript::OBJ_CURVE_LASER, game::ShotView::OWNER_ENEMY)};
+  host.Func_ObjLaser_SetLength({curve, 3});
+  host.ObjCrLaser_AddNode(curve, 1., 2., 90., 0xff112233, 2.);
+  auto const handle{host.ObjCrLaser_GetNodePointer(curve, 0)};
+  check(handle > 0 && host.ObjCrLaser_GetNodeWidthScale(curve, handle) == 2.);
+  host.ObjCrLaser_SetNode(curve, handle, 4., 5., 30., 0xff102030);
+  check(host.ObjCrLaser_GetNodePosition(curve, handle) == std::vector<double>{4., 5.});
+  check(host.ObjCrLaser_GetNodeColorHex(curve, handle) == 0xff102030 && host.ObjCrLaser_GetNodeWidthScale(curve, handle) == 1.);
+  ports = {};
+}
+
 auto combat_events(std::filesystem::path const& path) -> void {
   namespace game = engine::stg::game;
   using Player   = game::StgPlayerObject;
@@ -2682,6 +2992,7 @@ void routed_events() {
     check(dynamic->subscribed_events().dynamic_fallback && dynamic->accepts_wildcard_events());
     check(dynamic->request_event(44).as_int() == 1 && dynamic->request_event(44).as_int() == 2);
     if (profile.semantics.typed_int64) {
+      stage_extensions(path);
       combat_events(path);
       auto peer = load(R"(
         @Event {

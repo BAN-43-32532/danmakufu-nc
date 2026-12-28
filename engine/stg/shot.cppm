@@ -66,10 +66,14 @@ struct ShotStyle {
   struct Node {
     std::int64_t handle{};
     float        width{1};
+    std::optional<double> angle;
+    unsigned color{0xffffffffu};
   };
 
   std::deque<Node> nodes;
-  bool             track_nodes{};
+  bool track_nodes{}, player_notified{}, penetrate_shot{true}, tip_connect{}, uniform_motion{};
+  int smooth{};
+  double angle_rounding{}, laser_turn{};
 
   auto find_node(std::int64_t handle) const -> std::size_t {
     auto it = std::ranges::find(nodes, handle, &Node::handle);
@@ -207,9 +211,17 @@ struct ShotCore {
       beams.tail_y[i] = body.get_position_y();
     }
     bool const moving = !data.delay[row] || delay_motion.value_or(form == Beam::curve);
+    bool const uniform{form == Beam::curve && style && style->uniform_motion};
+    double const before_x{uniform ? body.get_position_x() : 0.}, before_y{uniform ? body.get_position_y() : 0.};
     if (moving) cb.move();
     if (form == Beam::curve) {
-      if (moving) curve->push({body.get_position_x(), body.get_position_y()}, beams.length[i], extended);
+      if (moving && uniform) {
+        auto const dx{body.get_position_x() - before_x}, dy{body.get_position_y() - before_y};
+        for (std::size_t j{}; j < curve->size(); ++j) {
+          (*curve)[j].x += dx;
+          (*curve)[j].y += dy;
+        }
+      } else if (moving) curve->push({body.get_position_x(), body.get_position_y()}, beams.length[i], extended);
     }
     else if (form == Beam::normal || form == Beam::straight) {
       auto* p = body.get_pattern();
@@ -258,7 +270,8 @@ struct ShotCore {
     double damage = 0;
     if (type == player && data.graze[row] <= 0) data.graze[row] = data.interval[row];
     if ((type == player_spell || type == player_shot) && erase && data.life[row] != spell_resist) convert();
-    if ((type == enemy || type == enemy_shot) && data.form(row) == Beam::normal) damage = 1;
+    if ((type == enemy || (type == enemy_shot && (!style || style->penetrate_shot))) &&
+        data.form(row) == Beam::normal) damage = 1;
     if (!deleted() && data.life[row] != spell_resist) data.life[row] = std::max(data.life[row] - damage, 0.);
   }
 
@@ -350,6 +363,8 @@ struct Collection {
 
   struct ItemOptions {
     int  mask{15};
+    std::optional<bool> rounding;
+    std::optional<double> radius;
     bool intersection{true}, auto_delete{true}, default_motion{true};
   };
 
@@ -384,7 +399,7 @@ struct Collection {
       auto     dx = c.player.x - p.x, dy = c.player.y - p.y;
       auto     config = options.find(entry.id);
       auto     rule   = config == options.end() ? ItemOptions{} : config->second;
-      if (active && rule.intersection && std::sqrt(dx * dx + dy * dy) <= c.radius) {
+      if (active && rule.intersection && std::sqrt(dx * dx + dy * dy) <= rule.radius.value_or(c.radius)) {
         collect(entry.id);
         row = current(entry);
         if (!row) continue;
