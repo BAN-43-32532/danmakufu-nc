@@ -141,7 +141,7 @@ struct Temporary {
 
   auto write(std::uint64_t pos, io::Bytes data, std::stop_token stop) -> bool {
     while (!data.empty()) {
-      auto const n = std::min(data.size(), 4uz << 20);
+      auto const n = std::ranges::min(data.size(), 4uz << 20);
       if (stop.stop_requested() || !file.write(pos, data.first(n))) return false;
       pos += n;
       data = data.subspan(n);
@@ -182,7 +182,7 @@ struct Batch {
   }
 
   auto ordered(std::size_t i, std::uint64_t bytes, auto write) -> bool {
-    std::unique_lock lock(mutex);
+    std::unique_lock lock{mutex};
     ready.wait(lock, [&] { return cancelled() || progress.completed_items == i; });
     if (cancelled() || !write()) return false;
     finish(bytes);
@@ -192,7 +192,8 @@ struct Batch {
 
   auto run(unsigned threads, auto make_worker) -> status {
     if (callback) (*callback)(progress);
-    unsigned const n = std::clamp(threads ? threads : std::min(8u, std::thread::hardware_concurrency()), 1u, 32u);
+    unsigned const n =
+      std::ranges::clamp(threads ? threads : std::ranges::min(8u, std::thread::hardware_concurrency()), 1u, 32u);
     std::vector<std::jthread> workers;
     for (unsigned j = 0; j < n && j < progress.total_items && !cancelled(); ++j)
       workers.emplace_back([&] {
@@ -201,7 +202,7 @@ struct Batch {
           auto const i = next.fetch_add(1);
           if (i >= progress.total_items) break;
           if (auto outcome = work(i); !outcome) {
-            std::scoped_lock lock(mutex);
+            std::scoped_lock lock{mutex};
             if (!aborted) {
               reason       = outcome.error();
               failed_index = i;
@@ -390,8 +391,8 @@ auto pack(
       number(table, item.size);
       number(table, 0);
       auto const hash = vfs::fnv1a(std::format("{}{}", path, item.size ^ 0xe54f077au));
-      table.push_back(std::byte((hash >> 24) ^ 0x4a));
-      table.push_back(std::byte(((hash >> 16) & 0xff) ^ 0xeb));
+      table.push_back(static_cast<std::byte>((hash >> 24) ^ 0x4a));
+      table.push_back(static_cast<std::byte>(((hash >> 16) & 0xff) ^ 0xeb));
       patch(table, start, table.size() - start - 4);
       if (table.size() > (256uz << 20)) return invalid;
       continue;
@@ -475,7 +476,7 @@ auto pack(
   constexpr std::string_view magic = "ArchiveFile";
   append(header, std::as_bytes(std::span(magic)));
   number(header, inputs.size());
-  header.push_back(std::byte(options.compress_table));
+  header.push_back(static_cast<std::byte>(options.compress_table));
   auto rebase = [&](std::size_t base) {
     for (std::size_t i = 0; i < inputs.size(); ++i) patch(table, fields[i] + 12, offsets[i] + base);
   };
@@ -617,7 +618,7 @@ auto process(
         )
           return stop.stop_requested() ? cancelled : unwritable;
       }
-      std::scoped_lock lock(batch.mutex);
+      std::scoped_lock lock{batch.mutex};
       batch.finish(entry.size);
       return {};
     };

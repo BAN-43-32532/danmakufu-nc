@@ -15,15 +15,15 @@ struct ReplaceBytes {
   int              count{std::numeric_limits<int>::max()}, first{}, last{};
 };
 
-[[nodiscard]] std::string  replace(ReplaceBytes spec);
-[[nodiscard]] std::string ascii_case(std::string_view value, bool upper);
+[[nodiscard]] auto replace(ReplaceBytes spec) -> std::string;
+[[nodiscard]] auto ascii_case(std::string_view value, bool upper) -> std::string;
 
-[[nodiscard]] constexpr bool lead(unsigned char ch) noexcept {
+[[nodiscard]] constexpr auto lead(unsigned char ch) noexcept -> bool {
   return (ch >= 0x81 && ch <= 0x9f) || (ch >= 0xe0 && ch <= 0xfc);
 }
 
 template<class T>
-requires(std::same_as<T, int> || std::same_as<T, double>) [[nodiscard]] T number(std::string_view input) {
+requires(std::same_as<T, int> || std::same_as<T, double>) [[nodiscard]] auto number(std::string_view input) -> T {
   auto i = input.find_first_not_of(" \r\n\t\v\f");
   if (i == input.npos) return {};
   input.remove_prefix(i);
@@ -41,7 +41,7 @@ requires(std::same_as<T, int> || std::same_as<T, double>) [[nodiscard]] T number
 }
 
 template<class T>
-[[nodiscard]] T number(std::wstring_view input) {
+[[nodiscard]] auto number(std::wstring_view input) -> T {
   std::string ascii;
   for (auto ch: input) {
     if (ch > 127) break;
@@ -50,7 +50,7 @@ template<class T>
   return number<T>(ascii);
 }
 
-[[nodiscard]] std::string parse_error(std::string_view path, int line, std::string_view detail);
+[[nodiscard]] auto parse_error(std::string_view path, int line, std::string_view detail) -> std::string;
 
 class PathProperty {
  public:
@@ -129,68 +129,68 @@ class Token {
 
  public:
   enum Type : std::uint8_t {
-    TK_UNKNOWN,
-    TK_EOF,
-    TK_NEWLINE,
-    TK_ID,
-    TK_INT,
-    TK_REAL,
-    TK_STRING,
+    tk_unknown,
+    tk_eof,
+    tk_newline,
+    tk_id,
+    tk_int,
+    tk_real,
+    tk_string,
 
-    TK_OPENP,
-    TK_CLOSEP,
-    TK_OPENB,
-    TK_CLOSEB,
-    TK_OPENC,
-    TK_CLOSEC,
-    TK_SHARP,
-    TK_PIPE,
-    TK_AMPERSAND,
+    tk_openp,
+    tk_closep,
+    tk_openb,
+    tk_closeb,
+    tk_openc,
+    tk_closec,
+    tk_sharp,
+    tk_pipe,
+    tk_ampersand,
 
-    TK_COMMA,
-    TK_PERIOD,
-    TK_EQUAL,
-    TK_ASTERISK,
-    TK_SLASH,
-    TK_COLON,
-    TK_SEMICOLON,
-    TK_TILDE,
-    TK_EXCLAMATION,
-    TK_PLUS,
-    TK_MINUS,
-    TK_LESS,
-    TK_GREATER,
+    tk_comma,
+    tk_period,
+    tk_equal,
+    tk_asterisk,
+    tk_slash,
+    tk_colon,
+    tk_semicolon,
+    tk_tilde,
+    tk_exclamation,
+    tk_plus,
+    tk_minus,
+    tk_less,
+    tk_greater,
   };
 
-  bool has_error() const noexcept { return !error_.empty(); }
+  auto has_error() const noexcept -> bool { return !error_.empty(); }
 
-  Type type_code() { return type_; }
+  auto type_code() -> Type { return type_; }
 
-  std::wstring& element_at_index() { return element_; }
+  auto element_at_index() -> std::wstring& { return element_; }
 
-  std::string get_element_a();
+  auto get_element_a() -> std::string;
 
-  int get_start_pointer() { return pos_start_; }
+  auto get_start_pointer() -> int { return pos_start_; }
 
-  int get_end_pointer() { return pos_end_; }
+  auto get_end_pointer() -> int { return pos_end_; }
 
-  int           get_integer();
-  double        get_real();
-  bool          get_boolean();
-  std::wstring  get_string();
-  std::wstring& get_identifier();
+  auto get_integer() -> int;
+  auto get_real() -> double;
+  auto get_boolean() -> bool;
+  auto get_string() -> std::wstring;
+  auto get_identifier() -> std::wstring&;
 
-  std::string get_string_a();
-  std::string get_identifier_a();
+  auto get_string_a() -> std::string;
+  auto get_identifier_a() -> std::string;
 
  protected:
   std::wstring error_;
 
-  void fail(std::wstring_view text) {
+  auto fail(std::wstring_view text) -> void {
     if (error_.empty()) error_ = text;
   }
 
-  Type         type_{TK_UNKNOWN};
+  Type         type_{tk_unknown};
   std::wstring element_;
   int          pos_start_{};
   int          pos_end_{};
@@ -201,13 +201,13 @@ class Scanner {
   int          pointer_{2};
   Token        token_;
   bool         b_permit_sign_number_{true};
-  void         skip_comment_text();
-  void         skip_space();
+  auto         skip_comment_text() -> void;
+  auto         skip_space() -> void;
 
-  void signal_scan_failure(std::wstring_view text) { token_.fail(text); }
+  auto signal_scan_failure(std::wstring_view text) -> void { token_.fail(text); }
 
-  [[nodiscard]] wchar_t current_unit() const noexcept;
-  wchar_t               next_unit();
+  [[nodiscard]] auto current_unit() const noexcept -> wchar_t;
+  auto               next_unit() -> wchar_t;
 
  public:
   [[nodiscard]] auto read_line() -> std::wstring_view;
@@ -222,32 +222,32 @@ class Scanner {
   Scanner(char const* str, int length):
     Scanner(str && length > 0 ? std::span(str, static_cast<std::size_t>(length)) : std::span<char const>{}) {}
 
-  void set_permit_sign_number(bool enabled) { b_permit_sign_number_ = enabled; }
+  auto set_permit_sign_number(bool enabled) -> void { b_permit_sign_number_ = enabled; }
 
-  [[nodiscard]] int get_encoding() const noexcept { return 2; }
+  [[nodiscard]] auto get_encoding() const noexcept -> int { return 2; }
 
-  Token& current_token_view() { return token_; }
+  auto current_token_view() -> Token& { return token_; }
 
-  Token&             advance_to_next(bool materialize = true);
-  [[nodiscard]] bool has_next();
+  auto               advance_to_next(bool materialize = true) -> Token&;
+  [[nodiscard]] auto has_next() -> bool;
 
-  void fail_scan(std::wstring_view text) { signal_scan_failure(text); }
+  auto fail_scan(std::wstring_view text) -> void { signal_scan_failure(text); }
 
-  [[nodiscard]] bool has_error() const { return token_.has_error(); }
+  [[nodiscard]] auto has_error() const -> bool { return token_.has_error(); }
 
-  [[nodiscard]] std::wstring const& error_message_text() const noexcept { return token_.error_; }
+  [[nodiscard]] auto error_message_text() const noexcept -> std::wstring const& { return token_.error_; }
 
-  void              check_type(Token& tok, Token::Type type);
-  void              check_identifier(Token& tok, std::wstring_view id);
-  [[nodiscard]] int line_index_now() const;
+  auto               check_type(Token& tok, Token::Type type) -> void;
+  auto               check_identifier(Token& tok, std::wstring_view id) -> void;
+  [[nodiscard]] auto line_index_now() const -> int;
 
-  [[nodiscard]] int get_current_pointer() const noexcept { return pointer_; }
+  [[nodiscard]] auto get_current_pointer() const noexcept -> int { return pointer_; }
 
-  void set_current_pointer(int pos);
+  auto set_current_pointer(int pos) -> void;
 
-  void set_pointer_begin() { pointer_ = 2; }
+  auto set_pointer_begin() -> void { pointer_ = 2; }
 
-  [[nodiscard]] std::wstring get_string(int start, int end);
+  [[nodiscard]] auto get_string(int start, int end) -> std::wstring;
 };
 
 class PropertyFile {
@@ -256,17 +256,17 @@ class PropertyFile {
   std::string                                      issue_;
 
  public:
-  [[nodiscard]] bool parse(std::span<char const> data);
-  [[nodiscard]] bool load(std::string_view path);
+  [[nodiscard]] auto parse(std::span<char const> data) -> bool;
+  [[nodiscard]] auto load(std::string_view path) -> bool;
 
-  [[nodiscard]] int line() const noexcept { return line_; }
+  [[nodiscard]] auto line() const noexcept -> int { return line_; }
 
   [[nodiscard]] auto const& issue() const noexcept { return issue_; }
 
-  [[nodiscard]] bool has_property(std::string_view key) const { return values_.contains(key); }
+  [[nodiscard]] auto has_property(std::string_view key) const -> bool { return values_.contains(key); }
 
-  [[nodiscard]] std::string get_string(std::string_view key, std::string const& fallback = {}) const;
-  [[nodiscard]] int          get_integer(std::string_view key, int fallback = 0) const;
-  [[nodiscard]] double       get_real(std::string_view key, double fallback = 0) const;
+  [[nodiscard]] auto get_string(std::string_view key, std::string const& fallback = {}) const -> std::string;
+  [[nodiscard]] auto get_integer(std::string_view key, int fallback = 0) const -> int;
+  [[nodiscard]] auto get_real(std::string_view key, double fallback = 0) const -> double;
 };
 }  // namespace engine::utility

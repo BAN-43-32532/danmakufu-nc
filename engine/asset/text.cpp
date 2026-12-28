@@ -11,6 +11,7 @@ import std;
 import dnc.engine.asset.unicode;
 import dnc.engine.core.type;
 import dnc.engine.graphics;
+import dnc.engine.graphics.com;
 import dnc.engine.core.math;
 import dnc.engine.platform.desktop;
 
@@ -19,40 +20,7 @@ namespace {
 constexpr auto unavailable = std::unexpected(error::platform_unavailable);
 constexpr auto invalid     = std::unexpected(error::invalid_argument);
 
-template<class object_type>
-class Com {
- public:
-  Com() = default;
-
-  ~Com() { reset(); }
-
-  Com(Com&& other) noexcept: ptr_(std::exchange(other.ptr_, nullptr)) {}
-
-  auto operator=(Com&& other) noexcept -> Com& {
-    if (this != &other) {
-      reset();
-      ptr_ = std::exchange(other.ptr_, nullptr);
-    }
-    return *this;
-  }
-
-  auto reset() -> void {
-    if (ptr_) IUnknown_Release(reinterpret_cast<IUnknown*>(ptr_));
-    ptr_ = nullptr;
-  }
-
-  auto get() const -> object_type* { return ptr_; }
-
-  auto put() -> object_type** {
-    reset();
-    return &ptr_;
-  }
-
-  auto address() -> void** { return reinterpret_cast<void**>(put()); }
-
- private:
-  object_type* ptr_{};
-};
+using graphics::detail::Com;
 
 auto widen(std::string_view value) -> std::wstring { return from_utf8(value).value_or(std::wstring{}); }
 
@@ -254,7 +222,7 @@ struct GlyphAtlas::Impl {
     return {};
   }
 
-  bool resolve_alias(FontKey const& key, Face& face, UINT32& index) const {
+  auto resolve_alias(FontKey const& key, Face& face, UINT32& index) const -> bool {
     if (!font_set.get()) return false;
     for (auto property: {DWRITE_FONT_PROPERTY_ID_WIN32_FAMILY_NAME, DWRITE_FONT_PROPERTY_ID_FULL_NAME,
                          DWRITE_FONT_PROPERTY_ID_PREFERRED_FAMILY_NAME, DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME}) {
@@ -318,8 +286,15 @@ struct GlyphAtlas::Impl {
     face.id = static_cast<unsigned>(fonts.size());
     face.cff = cff_outlines(face.font.get());
     if (GetEnvironmentVariableW(L"DNC_TRACE_FONT", nullptr, 0))
-      io::diagnostic(std::format("font requested={} family={} weight={} face={}\n",
-        to_utf8(key.name).value_or(""), to_utf8(face.family).value_or(""), int(IDWriteFont_GetWeight(match.get())), face.id));
+      io::diagnostic(
+        std::format(
+          "font requested={} family={} weight={} face={}\n",
+          to_utf8(key.name).value_or(""),
+          to_utf8(face.family).value_or(""),
+          static_cast<int>(IDWriteFont_GetWeight(match.get())),
+          face.id
+        )
+      );
     return &fonts.emplace(key, std::move(face)).first->second;
   }
 
@@ -443,7 +418,7 @@ struct GlyphAtlas::Impl {
         }
     }
     x         += w + 2 * gutter;
-    row_height = std::max(row_height, h + 2 * gutter);
+    row_height = std::ranges::max(row_height, h + 2 * gutter);
     dirty      = true;
     cache.emplace(key, glyph);
     return glyph;

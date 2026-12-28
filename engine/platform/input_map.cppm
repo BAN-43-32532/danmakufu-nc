@@ -16,21 +16,21 @@ class VirtualKey {
   explicit constexpr VirtualKey(Binding key) noexcept:
     keyboard_(key.code), pad_index_(key.device), pad_button_(key.button) {}
 
-  [[nodiscard]] int get_key_state() const noexcept { return state_; }
+  [[nodiscard]] auto get_key_state() const noexcept -> int { return state_; }
 
-  void set_key_state(int state) { state_ = state; }
+  auto set_key_state(int state) -> void { state_ = state; }
 
-  [[nodiscard]] int get_key_code() const noexcept { return keyboard_; }
+  [[nodiscard]] auto get_key_code() const noexcept -> int { return keyboard_; }
 
-  void set_key_code(int code) { keyboard_ = code; }
+  auto set_key_code(int code) -> void { keyboard_ = code; }
 
-  [[nodiscard]] int get_pad_index() const noexcept { return pad_index_; }
+  [[nodiscard]] auto get_pad_index() const noexcept -> int { return pad_index_; }
 
-  void set_pad_index(int index) { pad_index_ = index; }
+  auto set_pad_index(int index) -> void { pad_index_ = index; }
 
-  [[nodiscard]] int get_pad_button() const noexcept { return pad_button_; }
+  [[nodiscard]] auto get_pad_button() const noexcept -> int { return pad_button_; }
 
-  void set_pad_button(int button) { pad_button_ = button; }
+  auto set_pad_button(int button) -> void { pad_button_ = button; }
 };
 
 inline constexpr auto defaults = [] {
@@ -67,15 +67,15 @@ class KeyReplayManager {
   int                frame_{};
 
  public:
-  void add(int id) {
+  auto add(int id) -> void {
     if (states_.try_emplace(id, 0).second) targets_.push_back(id);
   }
 
   [[nodiscard]] auto targets() const noexcept -> std::span<int const> { return targets_; }
 
-  void update(bool playing, std::function_ref<int(int)> sample, std::function_ref<void(int, int)> apply);
-  [[nodiscard]] static bool valid(record::RecordBuffer const& data);
-  [[nodiscard]] bool        read(record::RecordBuffer const& data);
-  [[nodiscard]] bool        write(record::RecordBuffer& data) const;
+  auto update(bool playing, std::function_ref<int(int)> sample, std::function_ref<void(int, int)> apply) -> void;
+  [[nodiscard]] static auto valid(record::RecordBuffer const& data) -> bool;
+  [[nodiscard]] auto        read(record::RecordBuffer const& data) -> bool;
+  [[nodiscard]] auto        write(record::RecordBuffer& data) const -> bool;
 };
 }  // namespace engine::input

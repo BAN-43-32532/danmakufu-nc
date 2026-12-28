@@ -62,10 +62,10 @@ struct SharedWindow {
 static_assert(std::is_standard_layout_v<SharedWindow>);
 static_assert(sizeof(SharedWindow) == 16 && alignof(SharedWindow) == 8);
 struct Close {
-  void operator()(HANDLE handle) const noexcept { CloseHandle(handle); }
+  auto operator()(HANDLE handle) const noexcept -> void { CloseHandle(handle); }
 };
 struct Unmap {
-  void operator()(SharedWindow const* view) const noexcept { UnmapViewOfFile(view); }
+  auto operator()(SharedWindow const* view) const noexcept -> void { UnmapViewOfFile(view); }
 };
 using Handle = std::unique_ptr<void, Close>;
 #endif
@@ -74,8 +74,10 @@ using Handle = std::unique_ptr<void, Close>;
 struct SingleInstance::Impl {
 #ifdef _WIN32
   HWND listening{};
-  ReceivePaths receive;
-  static LRESULT CALLBACK message(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR data) noexcept {
+  ReceivePaths receive{[](std::vector<std::string>) { return false; }};
+
+  static auto CALLBACK message(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR data) noexcept
+    -> LRESULT {
     auto& self = *reinterpret_cast<Impl*>(data);
     if (msg == WM_NCDESTROY) {
       subclass().remove(hwnd, message, id);
@@ -191,7 +193,7 @@ auto SingleInstance::listen([[maybe_unused]] SDL_Window* window, [[maybe_unused]
 #ifdef _WIN32
   auto target = static_cast<HWND>(native_window_handle(window));
   auto const& api = subclass();
-  if (!locked() || impl_->listening || !target || !receive || !api.install || !api.remove || !api.next) return false;
+  if (!locked() || impl_->listening || !target || !api.install || !api.remove || !api.next) return false;
   impl_->receive = std::move(receive);
   if (!api.install(target, Impl::message, path_batch, reinterpret_cast<DWORD_PTR>(impl_.get()))) return false;
   impl_->listening = target;

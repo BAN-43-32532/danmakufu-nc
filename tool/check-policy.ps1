@@ -9,7 +9,6 @@ $legacy = [Collections.Generic.List[string]]::new()
 engine/core/job.cppm|[[noreturn]] auto unhandled_exception() const noexcept -> void { std::abort(); }
 engine/core/job.cppm|[[noreturn]] auto unhandled_exception() const noexcept -> void { std::abort(); }
 engine/core/record.cpp|if (size) std::memcpy(target, rest.data(), size);
-engine/core/record.cpp|if (!owned_.empty() && n) std::memcpy(local_.data(), owned_.data(), std::min(size_, n));
 engine/core/record.cpp|std::memmove(get_pointer() + cursor_, data, length);
 engine/core/record.cpp|if (n) std::memmove(data, get_pointer() + cursor_, n);
 engine/core/record.cpp|if (size) std::memmove(output, e->buffer.bytes().data(), size);

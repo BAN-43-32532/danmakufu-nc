@@ -35,10 +35,12 @@ auto list_directory(std::string_view path) -> result<std::vector<DirEntry>> {
     auto utf8 = text::to_utf8(name);
     if (!utf8) return std::unexpected(error::read_failed);
     auto const attrs = item.dwFileAttributes;
-    entries.push_back({.name = std::move(*utf8),
-                       .is_directory = bool(attrs & FILE_ATTRIBUTE_DIRECTORY),
-                       .is_regular_file = !(attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_DEVICE)),
-                       .is_reparse_point = bool(attrs & FILE_ATTRIBUTE_REPARSE_POINT)});
+    entries.push_back(
+      {.name             = std::move(*utf8),
+       .is_directory     = static_cast<bool>(attrs & FILE_ATTRIBUTE_DIRECTORY),
+       .is_regular_file  = !(attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_DEVICE)),
+       .is_reparse_point = static_cast<bool>(attrs & FILE_ATTRIBUTE_REPARSE_POINT)}
+    );
   } while (FindNextFileW(first, &item));
   if (GetLastError() != ERROR_NO_MORE_FILES) return std::unexpected(error::read_failed);
   std::ranges::sort(entries, {}, &DirEntry::name);

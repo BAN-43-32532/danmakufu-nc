@@ -13,16 +13,15 @@ import dnc.engine.asset.unicode;
 namespace engine::log {
 namespace {
 [[nodiscard]] auto to_local_time(std::chrono::sys_seconds time, std::tm& out) noexcept -> bool {
-  using namespace std::chrono;
 #ifdef _WIN32
-  auto const     date = floor<days>(time);
-  year_month_day day{date};
-  hh_mm_ss       clock{time - date};
-  SYSTEMTIME     utc{
-    static_cast<WORD>(int(day.year())),
-    static_cast<WORD>(unsigned(day.month())),
+  auto const                  date = std::chrono::floor<std::chrono::days>(time);
+  std::chrono::year_month_day day{date};
+  std::chrono::hh_mm_ss       clock{time - date};
+  SYSTEMTIME                  utc{
+    static_cast<WORD>(static_cast<int>(day.year())),
+    static_cast<WORD>(static_cast<unsigned>(day.month())),
     0,
-    static_cast<WORD>(unsigned(day.day())),
+    static_cast<WORD>(static_cast<unsigned>(day.day())),
     static_cast<WORD>(clock.hours().count()),
     static_cast<WORD>(clock.minutes().count()),
     static_cast<WORD>(clock.seconds().count()),
@@ -37,16 +36,16 @@ namespace {
   out.tm_min  = local.wMinute;
   out.tm_sec  = local.wSecond;
 #else
-  auto           local = current_zone()->to_local(time);
-  auto           date  = floor<days>(local);
-  year_month_day day{date};
-  hh_mm_ss       clock{local - date};
-  out.tm_year = int(day.year()) - 1900;
-  out.tm_mon  = int(unsigned(day.month())) - 1;
-  out.tm_mday = int(unsigned(day.day()));
-  out.tm_hour = int(clock.hours().count());
-  out.tm_min  = int(clock.minutes().count());
-  out.tm_sec  = int(clock.seconds().count());
+  auto                        local = std::chrono::current_zone()->to_local(time);
+  auto                        date  = std::chrono::floor<std::chrono::days>(local);
+  std::chrono::year_month_day day{date};
+  std::chrono::hh_mm_ss       clock{local - date};
+  out.tm_year = static_cast<int>(day.year()) - 1900;
+  out.tm_mon  = static_cast<int>(static_cast<unsigned>(day.month())) - 1;
+  out.tm_mday = static_cast<int>(static_cast<unsigned>(day.day()));
+  out.tm_hour = static_cast<int>(clock.hours().count());
+  out.tm_min  = static_cast<int>(clock.minutes().count());
+  out.tm_sec  = static_cast<int>(clock.seconds().count());
 #endif
   return true;
 }
@@ -77,13 +76,13 @@ auto clean(std::string_view input) -> std::string {
   return result;
 }
 
-void append_field(std::string& line, auto value, std::string_view separator, std::size_t width = 2) {
+auto append_field(std::string& line, auto value, std::string_view separator, std::size_t width = 2) -> void {
   auto const digits = std::to_string(value);
   if (digits.size() < width) line.append(width - digits.size(), '0');
   line.append(digits).append(separator);
 }
 
-void append_clock(std::string& line, std::tm const& local, std::chrono::milliseconds millis) {
+auto append_clock(std::string& line, std::tm const& local, std::chrono::milliseconds millis) -> void {
   append_field(line, local.tm_hour, ":");
   append_field(line, local.tm_min, ":");
   append_field(line, local.tm_sec, ".");
@@ -109,12 +108,11 @@ thread_local Dispatch const* consumer{};
 }  // namespace
 
 auto local_timestamp(std::chrono::system_clock::time_point timestamp) -> std::string {
-  using namespace std::chrono;
-  auto const secs = floor<seconds>(timestamp);
+  auto const secs = std::chrono::floor<std::chrono::seconds>(timestamp);
   std::tm    local{};
   if (!to_local_time(secs, local)) return "--:--:--.---";
   std::string result;
-  append_clock(result, local, duration_cast<milliseconds>(timestamp - secs));
+  append_clock(result, local, std::chrono::duration_cast<std::chrono::milliseconds>(timestamp - secs));
   return result;
 }
 
@@ -125,13 +123,13 @@ struct FileLog::Impl {
     std::optional<status>   result;
 
     auto signal(status value) noexcept -> void {
-      std::scoped_lock lock(mutex);
+      std::scoped_lock lock{mutex};
       result = value;
       completed.notify_one();
     }
 
     auto wait() noexcept -> status {
-      std::unique_lock lock(mutex);
+      std::unique_lock lock{mutex};
       completed.wait(lock, [&] { return result.has_value(); });
       return result.value_or(status(std::unexpected(error::platform_unavailable)));
     }
@@ -159,7 +157,7 @@ struct FileLog::Impl {
   ~Impl() { shutdown(); }
 
   auto post(std::unique_ptr<Event> event) -> bool {
-    std::scoped_lock lock(mutex);
+    std::scoped_lock lock{mutex};
     if (!queue) return false;
     // A closed queue leaves ownership here. A live queue drains every opaque
     // event exactly once in receive(), including during shutdown.
@@ -170,7 +168,7 @@ struct FileLog::Impl {
   auto shutdown() noexcept -> void {
     bridge::Queue* pending;
     {
-      std::scoped_lock lock(mutex);
+      std::scoped_lock lock{mutex};
       pending = std::exchange(queue, nullptr);
     }
     bridge::close(pending);
@@ -294,7 +292,7 @@ FileLog::FileLog() = default;
 FileLog::~FileLog() { close(); }
 
 auto FileLog::current() -> std::shared_ptr<Impl> {
-  std::scoped_lock lock(mutex_);
+  std::scoped_lock lock{mutex_};
   return impl_;
 }
 
@@ -310,10 +308,10 @@ auto FileLog::open(std::string_view path, std::uint64_t limit) -> status {
 
 auto FileLog::open(io::Path path, std::uint64_t limit) -> status {
   if (dispatching(this)) return std::unexpected(error::invalid_handle);
-  std::scoped_lock      lifecycle(lifecycle_);
+  std::scoped_lock      lifecycle{lifecycle_};
   std::shared_ptr<Impl> old;
   {
-    std::scoped_lock lock(mutex_);
+    std::scoped_lock lock{mutex_};
     old = std::move(impl_);
   }
   if (old) old->shutdown();
@@ -323,7 +321,7 @@ auto FileLog::open(io::Path path, std::uint64_t limit) -> status {
   next->backup              += std::filesystem::path::value_type{'_'};
   next->limit                = limit;
   if (!next->start()) return std::unexpected(error::platform_unavailable);
-  std::scoped_lock lock(mutex_);
+  std::scoped_lock lock{mutex_};
   impl_ = std::move(next);
   return {};
 }
@@ -366,7 +364,7 @@ auto FileLog::write_wide(std::wstring_view message, Level level, std::string_vie
 }
 
 auto FileLog::register_sink(Sink sink, std::optional<Level> minimum) -> SinkId {
-  std::scoped_lock lock(sinks_mutex_);
+  std::scoped_lock lock{sinks_mutex_};
   sinks_.emplace(++next_id_, Observer{std::move(sink), minimum});
   if (minimum && *minimum < sink_floor_.load()) sink_floor_.store(*minimum);
   return next_id_;
@@ -374,18 +372,18 @@ auto FileLog::register_sink(Sink sink, std::optional<Level> minimum) -> SinkId {
 
 auto FileLog::remove_sink(SinkId id) -> void {
   decltype(sinks_)::node_type removed;
-  std::scoped_lock            lock(sinks_mutex_);
+  std::scoped_lock            lock{sinks_mutex_};
   removed    = sinks_.extract(id);
   auto floor = Level::error;
   for (auto const& [key, observer]: sinks_)
-    if (observer.minimum) floor = std::min(floor, *observer.minimum);
+    if (observer.minimum) floor = std::ranges::min(floor, *observer.minimum);
   sink_floor_.store(floor);
 }
 
 auto FileLog::dispatch(Record const& record) -> void {
   std::vector<Sink> targets;
   {
-    std::scoped_lock lock(sinks_mutex_);
+    std::scoped_lock lock{sinks_mutex_};
     targets.reserve(sinks_.size());
     for (auto const& [id, observer]: sinks_)
       if (observer.minimum ? record.level >= *observer.minimum : record.to_file) targets.push_back(observer.sink);
@@ -403,10 +401,10 @@ auto FileLog::flush() -> status {
 
 auto FileLog::close() -> void {
   if (dispatching(this)) return;
-  std::scoped_lock      lifecycle(lifecycle_);
+  std::scoped_lock      lifecycle{lifecycle_};
   std::shared_ptr<Impl> old;
   {
-    std::scoped_lock lock(mutex_);
+    std::scoped_lock lock{mutex_};
     old = std::move(impl_);
   }
   if (old) old->shutdown();

@@ -406,7 +406,7 @@ struct Scratch {
     return data.get();
   }
 
-  void trim() noexcept {
+  auto trim() noexcept -> void {
     if (capacity > 32uz * 1024 * 1024) {
       data.reset();
       capacity = 0;
@@ -958,8 +958,8 @@ auto dilate_alpha_edges(Image& image) -> void {
       if (dst[3]) continue;
       unsigned                count{};
       std::array<unsigned, 3> sum{};
-      for (auto j = y ? y - 1 : 0; j <= std::min(y + 1, image.height - 1); ++j)
-        for (auto i = x ? x - 1 : 0; i <= std::min(x + 1, image.width - 1); ++i) {
+      for (auto j = y ? y - 1 : 0; j <= std::ranges::min(y + 1, image.height - 1); ++j)
+        for (auto i = x ? x - 1 : 0; i <= std::ranges::min(x + 1, image.width - 1); ++i) {
           auto const* src = image.rgba.data() + 4uz * (j * image.width + i);
           if (src[3]) {
             ++count;

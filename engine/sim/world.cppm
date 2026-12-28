@@ -31,16 +31,16 @@ class ShotReservations {
 
   auto clock() const noexcept -> unsigned { return clock_; }
 
-  void advance_empty() noexcept { ++clock_; }
+  auto advance_empty() noexcept -> void { ++clock_; }
 
-  void add(Child child) {
+  auto add(Child child) -> void {
     // Past deadlines never spawn, but still belong to the parent until its destruction.
     auto& list  = child.frame < clock_ ? missed_ : entries_;
     auto  begin = list.begin() + static_cast<std::ptrdiff_t>(child.frame < clock_ ? 0 : first_);
     list.insert(std::ranges::upper_bound(begin, list.end(), child.frame, {}, &Child::frame), child);
   }
 
-  void step(auto&& emit) {
+  auto step(auto&& emit) -> void {
     auto now = clock_++;
     while (!empty() && entries_[first_].frame == now) {
       auto entry = entries_[first_++];
@@ -52,7 +52,7 @@ class ShotReservations {
     }
   }
 
-  void remaining(auto&& visit) const {
+  auto remaining(auto&& visit) const -> void {
     for (auto const& c: missed_) visit(c);
     for (auto const& c: std::span(entries_).subspan(first_)) visit(c);
   }
@@ -67,7 +67,7 @@ struct RetiredShots {
 
   std::vector<Owner> owners;
 
-  void collect(auto const& slots, auto&& remove) {
+  auto collect(auto const& slots, auto&& remove) -> void {
     if (owners.empty()) return;
     auto batch = std::exchange(owners, {});
     for (auto& owner: batch) {
@@ -85,14 +85,14 @@ class Ring {
   std::size_t     head_{}, count_{};
 
  public:
-  void reset(std::size_t capacity) {
+  auto reset(std::size_t capacity) -> void {
     slots_.resize(capacity);
     head_ = count_ = 0;
   }
 
   auto size() const noexcept -> std::size_t { return count_; }
 
-  void push(Id id) noexcept {
+  auto push(Id id) noexcept -> void {
     if (count_ == slots_.size()) std::terminate();
     auto i                                            = head_ + count_++;
     slots_[i < slots_.size() ? i : i - slots_.size()] = id;
@@ -186,7 +186,7 @@ class SlotTable {
 
   auto row(Id id) const noexcept -> Id { return slots_[id].row; }
 
-  void relocate(Id id, Id row) noexcept {
+  auto relocate(Id id, Id row) noexcept -> void {
     ++revision_;
     slots_[id].row = row;
   }
@@ -200,14 +200,14 @@ class SlotTable {
     return valid(a.id, {a.generation}) ? a.id : ~Id{};
   }
 
-  void recycle(Id id) noexcept {
+  auto recycle(Id id) noexcept -> void {
     if (kind(id) == Kind::vacant && !pins_[id] && !queued_[id]) {
       queued_[id] = 1;
       free_.push(id);
     }
   }
 
-  void grow(std::size_t n) {
+  auto grow(std::size_t n) -> void {
     if (n <= capacity()) return;
     slots_.resize(n);
     pins_.resize(n);
@@ -218,7 +218,7 @@ class SlotTable {
     for (Id id = 0; id < n; ++id) recycle(id);
   }
 
-  void clear() {
+  auto clear() -> void {
     auto n = capacity();
     ++revision_;
     slots_.clear();
@@ -239,7 +239,7 @@ class SlotTable {
     return vacant;
   }
 
-  void activate(Id id, bool ticks) {
+  auto activate(Id id, bool ticks) -> void {
     if (std::exchange(activity_[id], Activity::active) != Activity::absent) return;
     if (ticks) work_.push_back(static_cast<Id>(size()));
     active_.push_back({id, slots_[id].generation() & Slot::mask, ticks});
@@ -256,13 +256,13 @@ class SlotTable {
     return id < capacity() && current(id).generation == ticket.generation && pins_[id] != 0;
   }
 
-  void drop(Id id, Handle ticket) {
+  auto drop(Id id, Handle ticket) -> void {
     if (id >= capacity() || current(id).generation != ticket.generation || !pins_[id]) return;
     --pins_[id];
     if (!pins_[id]) recycle(id);
   }
 
-  void suspend(Id id) {
+  auto suspend(Id id) -> void {
     if (activity_[id] == Activity::active) activity_[id] = Activity::suspended;
     dirty_ = true;
   }
@@ -274,7 +274,7 @@ class SlotTable {
     return pins_[id] == 0;
   }
 
-  void compact(auto&& release) {
+  auto compact(auto&& release) -> void {
     if (!dirty_) return;
     dirty_          = false;
     std::size_t dst = 0;
@@ -347,13 +347,13 @@ class CompactingSoA {
 
   auto alive(Id row) const noexcept -> bool { return row < count() && ((live_[row / width] >> (row % width)) & 1U); }
 
-  void erase(Id row) noexcept {
+  auto erase(Id row) noexcept -> void {
     if (!alive(row)) return;
     live_[row / width] &= ~(std::uint64_t{1} << (row % width));
     ++deleted_;
   }
 
-  void each(auto&& visit) const {
+  auto each(auto&& visit) const -> void {
     for (std::size_t word = 0; word < live_.size(); ++word) {
       auto bits = live_[word];
       while (bits) {
@@ -366,7 +366,7 @@ class CompactingSoA {
 
   auto compact(auto&& move, auto&& relocate) -> bool {
     // Amortize one scan over 10% churn; cap the number of unreclaimed holes.
-    if (deleted_ <= std::min<std::size_t>(2000, count() / 10)) return false;
+    if (deleted_ <= std::ranges::min(std::size_t{2000}, static_cast<std::size_t>(count() / 10))) return false;
     Id dst{};
     each([&](Id id, Id src) {
       if (src != dst) {
@@ -455,7 +455,7 @@ class ObjPropStore {
     KeyId key;
   };
 
-  void erase(Property property) {
+  auto erase(Property property) -> void {
     auto [head, key] = property;
     Id previous{};
     for (auto p = head; p; p = pool_[p].next) {
@@ -476,7 +476,7 @@ class ObjPropStore {
 
   auto block_count() const noexcept -> std::size_t { return pool_.size() - 1; }
 
-  void release(Id& head) {
+  auto release(Id& head) -> void {
     while (head) {
       auto  id    = head;
       auto& block = pool_[id];
@@ -493,7 +493,7 @@ template<class Vec, class Vertex, class Texture, class Shader>
 class SpriteColumns {
   CompactingSoA rows_;
 
-  void columns(auto&& f) {
+  auto columns(auto&& f) -> void {
     f(position,
       angle,
       scale,
@@ -559,14 +559,14 @@ class SpriteColumns {
     return {quad[row].data(), static_cast<std::size_t>(vertex_count[row])};
   }
 
-  void erase(Id row) {
+  auto erase(Id row) -> void {
     rows_.erase(row);
     texture[row] = Texture{};
     shader[row]  = Shader{};
     extra[row].clear();
   }
 
-  void compact(SlotTable& table) {
+  auto compact(SlotTable& table) -> void {
     auto moved = rows_.compact([&](Id src, Id dst) {
       columns([&](auto&... column) { ((column[dst] = std::move(column[src])), ...); });
     }, [&](Id id, Id dst) { table.relocate(id, dst); });
@@ -600,7 +600,7 @@ class MovePatternStore {
     return entry;
   }
 
-  void remove(Id id) {
+  auto remove(Id id) -> void {
     auto i = index_[id] - 1;
     if (i + 1 != active_.size()) {
       active_[i]            = std::move(active_.back());
@@ -621,7 +621,7 @@ class MovePatternStore {
     return pending(id) && active_[index_[id] - 1].first.frame <= frame;
   }
 
-  void schedule(Id id, int frame, Pattern pattern, bool fifo = false) {
+  auto schedule(Id id, int frame, Pattern pattern, bool fifo = false) -> void {
     if (!pending(id)) {
       if (id >= index_.size()) index_.resize(std::size_t{id} + 1);
       active_.push_back({
@@ -655,7 +655,7 @@ class MovePatternStore {
     return result;
   }
 
-  void erase(Id id) {
+  auto erase(Id id) -> void {
     if (!pending(id)) return;
     auto next = active_[index_[id] - 1].first.next;
     while (next) next = pop(next).next;
@@ -701,14 +701,16 @@ class CurveHistory {
   auto operator[](std::size_t i) noexcept -> Point& { return points_[(head_ + i) % points_.size()]; }
   auto operator[](std::size_t i) const noexcept -> Point const& { return points_[(head_ + i) % points_.size()]; }
 
-  void trim(int length) noexcept { count_ = std::min(count_, static_cast<std::size_t>(std::max(0, length))); }
+  auto trim(int length) noexcept -> void {
+    count_ = std::ranges::min(count_, static_cast<std::size_t>(std::ranges::max(0, length)));
+  }
 
   auto push(Point point, int length, bool truncate_all = true) -> void {
     if (truncate_all) trim(length);
-    auto next = count_ + static_cast<std::size_t>(count_ < static_cast<std::size_t>(std::max(length, 0)));
+    auto next = count_ + static_cast<std::size_t>(count_ < static_cast<std::size_t>(std::ranges::max(length, 0)));
     if (!next) return;
     if (next > points_.size()) {
-      std::vector<Point> larger(std::max(next, points_.size() * 2));
+      std::vector<Point> larger(std::ranges::max(next, points_.size() * 2));
       for (std::size_t i = 0; i < count_; ++i) larger[i] = (*this)[i];
       points_.swap(larger);
       head_ = 0;
@@ -726,7 +728,7 @@ struct BeamConversion {
   double length, spacing, dx, dy;
   bool   ready;
 
-  void run(auto&& notify, auto&& reward) const {
+  auto run(auto&& notify, auto&& reward) const -> void {
     for (double t = 0; t < length;) {
       auto px = x + t * dx, py = y + t * dy;
       notify(px, py);
@@ -742,7 +744,7 @@ struct BeamConversion {
 class LaserColumns {
   CompactingSoA rows_;
 
-  void columns(auto&& visit) {
+  auto columns(auto&& visit) -> void {
     visit(
       kind, length, width, hit_width, trim_start, trim_end, tail_x, tail_y, direction, growth, source, tip, item_spacing
     );
@@ -769,20 +771,20 @@ class LaserColumns {
     return i;
   }
 
-  void set_length(Id i, int pixels) {
+  auto set_length(Id i, int pixels) -> void {
     length[i] = pixels;
     if (trim_start[i] < 0) trim_start[i] = static_cast<int>(pixels * .1);
     if (trim_end[i] < 0) trim_end[i] = static_cast<int>(pixels * .1);
   }
 
-  void set_width(Id i, int pixels) {
+  auto set_width(Id i, int pixels) -> void {
     width[i] = pixels;
     if (hit_width[i] < 0) hit_width[i] = pixels / 4;
   }
 
-  void erase(Id i) { rows_.erase(i); }
+  auto erase(Id i) -> void { rows_.erase(i); }
 
-  void compact(SlotTable const& table, std::vector<Id>& index) {
+  auto compact(SlotTable const& table, std::vector<Id>& index) -> void {
     if (rows_.compact([&](Id src, Id dst) {
       columns([&](auto&... col) { ((col[dst] = col[src]), ...); });
     }, [&](Id id, Id dst) { index[table.row(id)] = dst; })) {
@@ -795,7 +797,7 @@ class LaserColumns {
 // in place. Only explicit row compaction moves live objects.
 template<class T>
 class PagedRows {
-  static constexpr auto       width = std::bit_floor(std::max<std::size_t>(1, 16384 / sizeof(T)));
+  static constexpr auto       width = std::bit_floor(std::ranges::max(std::size_t{1}, 16384 / sizeof(T)));
   std::vector<std::vector<T>> pages_;
   std::size_t                 size_{};
 
@@ -816,12 +818,12 @@ class PagedRows {
     return item;
   }
 
-  void pop_back() {
+  auto pop_back() -> void {
     --size_;
     pages_[size_ / width].pop_back();
   }
 
-  void clear() {
+  auto clear() -> void {
     pages_.clear();
     size_ = 0;
   }
@@ -831,7 +833,7 @@ template<class Vec, class Shader, bool projectile>
 class BodyColumns: public DrawColumns<Vec, Shader> {
   CompactingSoA rows_;
 
-  void columns(auto&& apply) {
+  auto columns(auto&& apply) -> void {
     apply(
       this->age,
       this->image,
@@ -912,7 +914,7 @@ class BodyColumns: public DrawColumns<Vec, Shader> {
     return life[i] <= 0 || this->fade[i] == 1 || (delay[i] <= 1 && expiry[i] <= 0);
   }
 
-  void advance(Id i)
+  auto advance(Id i) -> void
   requires projectile {
     if (graze[i] > 0 && graze[i] != std::numeric_limits<int>::max()) --graze[i];
     if (delay[i] > 0) --delay[i];
@@ -922,14 +924,14 @@ class BodyColumns: public DrawColumns<Vec, Shader> {
     if (this->fade[i] >= 0) --this->fade[i];
   }
 
-  void erase(Id i) {
+  auto erase(Id i) -> void {
     if constexpr (projectile)
       if (laser_row[i] != LaserColumns::absent) lasers.erase(laser_row[i]);
     rows_.erase(i);
     this->shader[i] = Shader{};
   }
 
-  void compact(SlotTable& table, auto& motion) {
+  auto compact(SlotTable& table, auto& motion) -> void {
     if (rows_.compact([&](Id src, Id dst) {
       columns([&](auto&... col) { ((col[dst] = std::move(col[src])), ...); });
       motion[dst] = std::move(motion[src]);
@@ -1008,7 +1010,7 @@ class CallSites {
     FieldSlotCache<Value>      field;
   };
 
-  static constexpr auto                 entries = std::max<std::size_t>(1, 4096 / sizeof(Entry));
+  static constexpr auto                 entries = std::ranges::max(std::size_t{1}, 4096 / sizeof(Entry));
   std::vector<std::unique_ptr<Entry[]>> pages_;
 
   auto entry(std::size_t pc) -> Entry& {
@@ -1040,7 +1042,7 @@ class Names {
     return it->second;
   }
 
-  void clear() {
+  auto clear() -> void {
     identity_ = std::make_unique<Epoch>();
     index_.clear();
     names_.clear();
@@ -1107,13 +1109,13 @@ class Slots {
     return rows_[name];
   }
 
-  void replace(Map next) {
+  auto replace(Map next) -> void {
     slots_.clear();
     missing_ = unknown;
     rows_.swap(next);
   }
 
-  void erase(std::string const& name) {
+  auto erase(std::string const& name) -> void {
     auto it = rows_.find(name);
     if (it == rows_.end()) return;
     // Several Unicode keys may encode to the same legacy name.
@@ -1122,7 +1124,7 @@ class Slots {
     rows_.erase(it);
   }
 
-  void clear() {
+  auto clear() -> void {
     slots_.clear();
     missing_ = unknown;
     rows_.clear();
@@ -1167,13 +1169,13 @@ struct Events {
   std::array<T, 4> local_{};
   std::vector<T>   overflow_{};
 
-  void retain(std::span<T const> values) {
+  auto retain(std::span<T const> values) -> void {
     // Woo keeps the most recent arguments. Copy forwards before shrinking:
     // the source may be a suffix of either storage buffer.
     auto const size = values.size();
     if (size <= local_.size()) {
       for (std::size_t i{}; i < size; ++i) local_[i] = values[i];
-      for (auto i = size; i < std::min(args.size(), local_.size()); ++i) local_[i] = T{};
+      for (auto i = size; i < std::ranges::min(args.size(), local_.size()); ++i) local_[i] = T{};
       overflow_.clear();
       args = std::span{local_}.first(size);
     } else {

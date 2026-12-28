@@ -13,7 +13,7 @@ using record::RecordBuffer;
 using record::RecordEntry;
 using Backends = graphics::BackendList<graphics::D3d12Backend, graphics::D3d11Backend, graphics::VulkanBackend>;
 
-bool enabled(std::string_view value) { return text::parse_bool_flag(value).value_or(false); }
+auto enabled(std::string_view value) -> bool { return text::parse_bool_flag(value).value_or(false); }
 
 [[nodiscard]] auto choices(bool inspect_gpus) -> std::vector<Choice> {
   std::vector<Choice> list{Choice{.name = "auto", .available = true}};
@@ -42,10 +42,10 @@ Configuration::Configuration(std::string root, std::string_view override_page): 
     path_package_script_ = prop.get_string("package.script.main");
     if (!path_package_script_.empty()) path_package_script_ = root_ + path_package_script_;
     window_title_ = prop.get_string("window.title");
-    screen_width_ = std::clamp(prop.get_integer("screen.width", 640), 64, 3840);
-    screen_height_ = std::clamp(prop.get_integer("screen.height", 480), 64, 2160);
-    standard_fps_ = std::max(1, prop.get_integer("standard.fps", 60));
-    skip_rate_ = std::clamp(prop.get_integer("skip.rate", 20), 1, 50);
+    screen_width_  = std::ranges::clamp(prop.get_integer("screen.width", 640), 64, 3840);
+    screen_height_ = std::ranges::clamp(prop.get_integer("screen.height", 480), 64, 2160);
+    standard_fps_  = std::ranges::max(1, prop.get_integer("standard.fps", 60));
+    skip_rate_     = std::ranges::clamp(prop.get_integer("skip.rate", 20), 1, 50);
     unfocused_processing_ =
       prop.get_string("unfocused.processing") == "true" || prop.get_integer("unfocused.processing") != 0;
     auto sizes = prop.get_string("window.size.list");
@@ -60,7 +60,9 @@ Configuration::Configuration(std::string root, std::string_view override_page): 
       auto const height = std::from_chars(part.data() + separator + 1, part.data() + part.size(), extent.height);
       if (width.ec == std::errc{} && width.ptr == part.data() + separator && height.ec == std::errc{}
           && height.ptr == part.data() + part.size() && extent.width >= 1 && extent.height >= 1)
-        window_size_list_.push_back({std::clamp(extent.width, 64, 3840), std::clamp(extent.height, 64, 2160)});
+        window_size_list_.push_back(
+          {std::ranges::clamp(extent.width, 64, 3840), std::ranges::clamp(extent.height, 64, 2160)}
+        );
     }
     has_ph3sx_def_keys_ = prop.has_property("window.size.list") || prop.has_property("unfocused.processing")
                        || prop.has_property("skip.rate") || prop.has_property("standard.fps");
@@ -75,7 +77,7 @@ namespace {
 using KeyBlock = std::array<int, 1 + 4 * input::defaults.size()>;
 
 template<class T>
-bool read_scalar(std::span<char const> data, T& value) {
+auto read_scalar(std::span<char const> data, T& value) -> bool {
   if (data.size() != sizeof(T)) return false;
   std::ranges::copy(std::as_bytes(data), std::as_writable_bytes(std::span(&value, 1)).begin());
   return true;
@@ -141,7 +143,7 @@ auto read_key_map(record::UntypedRecordFile const& file) -> std::optional<KeyMap
   return result;
 }
 
-bool apply_untyped_fields(record::UntypedRecordFile const& file, Configuration& cfg, auto& keys) {
+auto apply_untyped_fields(record::UntypedRecordFile const& file, Configuration& cfg, auto& keys) -> bool {
   auto const mode = find_untyped(file, "modeScreen");
   auto const fps  = find_untyped(file, "fpsType");
   auto const size = find_untyped(file, "sizeWindow");
@@ -156,7 +158,7 @@ bool apply_untyped_fields(record::UntypedRecordFile const& file, Configuration& 
     || mode_value > 1
     || !read_scalar(fps, fps_value)
     || fps_value < 0
-    || fps_value > Configuration::FPS_AUTO
+    || fps_value > Configuration::fps_auto
     || (!pad.empty() && (!read_scalar(pad, pad_value) || pad_value < 0 || pad_value >= input::max_pads))
     || !read_size(size, window)
     || !map
@@ -176,7 +178,7 @@ bool apply_untyped_fields(record::UntypedRecordFile const& file, Configuration& 
     presentation::choose_window({cfg.get_screen_width(), cfg.get_screen_height()}, extent, index, value);
     if (value.empty()) value = presentation::format_window_size(extent);
     cfg.set_window_size(index);
-  } else if (cfg.window_size_list().empty() && window <= Configuration::WINDOW_SIZE_1920x1200) {
+  } else if (cfg.window_size_list().empty() && window <= Configuration::window_size_1920x1200) {
     cfg.set_window_size(static_cast<int>(window));
   }
   auto set_bool = [&](std::string_view key, auto setter) {
@@ -254,11 +256,11 @@ auto detect_untyped_engine(record::UntypedRecordFile const& file) -> script::Det
   return text.contains("zlabel") ? script::DetectedEngine::zlabel : script::DetectedEngine::ph3sx;
 }
 
-[[nodiscard]] bool valid_config(RecordBuffer const& record) {
+[[nodiscard]] auto valid_config(RecordBuffer const& record) -> bool {
   if (record.get_record_as_integer("version") != 1) return false;
   for (auto name: {"version", "modeScreen", "sizeWindow", "fpsType", "padIndex", "mapKey_size"}) {
     if (!record.is_exists(name) && std::string_view(name) == "padIndex") continue;
-    if (record.get_entry_type(name) != RecordEntry::TYPE_INTEGER || record.get_entry_size(name) != sizeof(int))
+    if (record.get_entry_type(name) != RecordEntry::type_integer || record.get_entry_size(name) != sizeof(int))
       return false;
   }
 
@@ -269,8 +271,8 @@ auto detect_untyped_engine(record::UntypedRecordFile const& file) -> script::Det
 
   for (Range r: {
          Range{"modeScreen",                                  0,                                    1},
-         Range{"sizeWindow", Configuration::WINDOW_SIZE_640x480, Configuration::WINDOW_SIZE_1920x1200},
-         Range{   "fpsType",          Configuration::FPS_NORMAL,              Configuration::FPS_AUTO},
+         Range{"sizeWindow", Configuration::window_size_640x480, Configuration::window_size_1920x1200},
+         Range{   "fpsType",          Configuration::fps_normal,              Configuration::fps_auto},
   }) {
     int const v = record.get_record_as_integer(r.key);
     if (v < r.lo || v > r.hi) return false;
@@ -283,7 +285,7 @@ auto detect_untyped_engine(record::UntypedRecordFile const& file) -> script::Det
     if (!record.is_exists(name) && std::string_view(name) == "bMouseVisible") continue;
     unsigned char value{};
     if (
-      record.get_entry_type(name) != RecordEntry::TYPE_BOOLEAN
+      record.get_entry_type(name) != RecordEntry::type_boolean
       || record.get_entry_size(name) != 1
       || !record.get_record(name, value)
       || value > 1
@@ -295,7 +297,7 @@ auto detect_untyped_engine(record::UntypedRecordFile const& file) -> script::Det
   if (
     record.get_record_as_integer("mapKey_size") != sizeof(data)
     || record.get_entry_size("mapKey") != sizeof(data)
-    || record.get_entry_type("mapKey") != RecordEntry::TYPE_UNKNOWN
+    || record.get_entry_type("mapKey") != RecordEntry::type_unknown
     || !record.get_record("mapKey", data)
     || !std::cmp_equal(data[0], input::defaults.size())
   )
@@ -309,7 +311,7 @@ auto detect_untyped_engine(record::UntypedRecordFile const& file) -> script::Det
   return true;
 }
 
-bool apply_native_fields(RecordBuffer const& record, Configuration& cfg, auto& keys) {
+auto apply_native_fields(RecordBuffer const& record, Configuration& cfg, auto& keys) -> bool {
   KeyBlock data{};
   if (!record.get_record("mapKey", data)) return false;
   cfg.set_screen_mode(record.get_record_as_integer("modeScreen"));
@@ -326,12 +328,12 @@ bool apply_native_fields(RecordBuffer const& record, Configuration& cfg, auto& k
   return true;
 }
 
-bool write_native_fields(
+auto write_native_fields(
   RecordBuffer&        record,
   Configuration const& cfg,
   auto const&          keys,
   RecordBuffer const*  original = nullptr
-) {
+) -> bool {
   KeyBlock data{};
   if (original) {
     if (!original->get_record("mapKey", data)) return false;
@@ -358,20 +360,20 @@ bool write_native_fields(
       && record.set_record_as_boolean("bMouseVisible", cfg.is_mouse_visible());
 }
 
-void apply_graphics_fields(RecordBuffer& record, Options& graphics) {
+auto apply_graphics_fields(RecordBuffer& record, Options& graphics) -> void {
   for (auto& [key, setting]: graphics) {
     if (!record.is_exists(key)) continue;
     std::string candidate;
     if (is_flag(key)) {
       unsigned char bit{};
       if (
-        record.get_entry_type(key) == RecordEntry::TYPE_BOOLEAN
+        record.get_entry_type(key) == RecordEntry::type_boolean
         && record.get_entry_size(key) == 1
         && record.get_record(key, bit)
         && bit <= 1
       )
         candidate = bit ? "1" : "0";
-    } else if (record.get_entry_type(key) == RecordEntry::TYPE_STRING_A) {
+    } else if (record.get_entry_type(key) == RecordEntry::type_string_a) {
       candidate = record.get_record_as_string_a(key);
     }
     if (valid(key, candidate)) setting = candidate;
@@ -379,7 +381,7 @@ void apply_graphics_fields(RecordBuffer& record, Options& graphics) {
 }
 }  // namespace
 
-bool Configuration::load_config_file() {
+auto Configuration::load_config_file() -> bool {
   auto const& root = root_;
   mode_screen_     = 1;
   size_window_ = fps_type_ = pad_index_ = 0;
@@ -396,7 +398,7 @@ bool Configuration::load_config_file() {
     if (window_size_list_.empty())
       for (int scale: {4, 5, 6, 8})
         window_size_list_.push_back(
-          {std::min(3840, screen_width_ * scale / 4), std::min(2160, screen_height_ * scale / 4)}
+          {std::ranges::min(3840, screen_width_ * scale / 4), std::ranges::min(2160, screen_height_ * scale / 4)}
         );
   };
   if (has_ph3sx_def_keys_) ensure_sizes();
@@ -446,7 +448,7 @@ bool Configuration::load_config_file() {
   return true;
 }
 
-bool Configuration::save(Save mode) {
+auto Configuration::save(Save mode) -> bool {
   bool const graphics_only = mode == Save::options;
   if (mode != Save::legacy_and_custom && invalid_config_) return false;
   set_pad_index(pad_index_);
@@ -458,7 +460,7 @@ bool Configuration::save(Save mode) {
     // Keep unrelated saved bindings intact when only graphics options are being edited.
     KeyBlock keys{};
     if (!data.get_record("mapKey", keys)) return false;
-    auto const pad = std::max(0, data.get_record_as_integer("padIndex"));
+    auto const pad = std::ranges::max(0, data.get_record_as_integer("padIndex"));
     for (std::size_t i = 3; i < keys.size(); i += 4) keys[i] = pad;
     if (!data.set_record_as_integer("padIndex", pad) || !data.set_record("mapKey", keys.data(), sizeof(keys)))
       return false;

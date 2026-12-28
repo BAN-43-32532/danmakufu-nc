@@ -18,8 +18,8 @@ struct SoundEvents {
 };
 
 struct SoundInfo {
-  std::string  name_, title_;
-  double       time_loop_start_{}, time_loop_end_{};
+  std::string name, title;
+  double      time_loop_start{}, time_loop_end{};
 };
 
 struct SoundBus {
@@ -54,27 +54,27 @@ class SoundPlayerState {
    public:
     PlayStyle() = default;
 
-    void set_loop_enable(bool b_loop) { b_loop_ = b_loop; }
+    auto set_loop_enable(bool b_loop) -> void { b_loop_ = b_loop; }
 
-    bool is_loop_enable() const { return b_loop_; }
+    auto is_loop_enable() const -> bool { return b_loop_; }
 
-    void set_loop_start_time(double time) { time_loop_start_ = time; }
+    auto set_loop_start_time(double time) -> void { time_loop_start_ = time; }
 
-    double get_loop_start_time() const { return time_loop_start_; }
+    auto get_loop_start_time() const -> double { return time_loop_start_; }
 
-    void set_loop_end_time(double time) { time_loop_end_ = time; }
+    auto set_loop_end_time(double time) -> void { time_loop_end_ = time; }
 
-    double get_loop_end_time() const { return time_loop_end_; }
+    auto get_loop_end_time() const -> double { return time_loop_end_; }
 
-    void set_start_time(double time) { time_start_ = time; }
+    auto set_start_time(double time) -> void { time_start_ = time; }
 
     auto get_start_time() const -> std::optional<double> { return time_start_; }
 
     auto clear_start_time() -> void { time_start_.reset(); }
 
-    bool is_restart() const { return b_restart_; }
+    auto is_restart() const -> bool { return b_restart_; }
 
-    void set_restart(bool b) { b_restart_ = b; }
+    auto set_restart(bool b) -> void { b_restart_ = b; }
 
    private:
     bool   b_loop_{};
@@ -105,24 +105,24 @@ class SoundPlayerState {
 
   [[nodiscard]] auto snapshot() const -> std::optional<audio::VoiceSnapshot>;
   [[nodiscard]] auto sample_rate() const -> std::uint32_t;
-  bool               start_voice_playback(PlayStyle const&);
+  auto               start_voice_playback(PlayStyle const&) -> bool;
 
-  bool start_voice_playback() { return start_voice_playback(PlayStyle{}); }
+  auto start_voice_playback() -> bool { return start_voice_playback(PlayStyle{}); }
 
-  bool   stop_voice_playback();
-  bool   is_voice_playing() const;
-  bool   seek_position(double time);
-  bool   set_volume_rate(double rate);
-  bool   set_pan_rate(double rate);
-  bool   set_sound_division(int index);
-  bool   set_frequency_ratio(float ratio);
-  bool   set_fade_state(double rate);
-  bool   start_fade_delete(double rate);
-  bool   set_automatic_deletion(bool enabled = true);
-  double get_volume_rate() const;
-  double get_fade_volume_rate() const;
+  auto stop_voice_playback() -> bool;
+  auto is_voice_playing() const -> bool;
+  auto seek_position(double time) -> bool;
+  auto set_volume_rate(double rate) -> bool;
+  auto set_pan_rate(double rate) -> bool;
+  auto set_sound_division(int index) -> bool;
+  auto set_frequency_ratio(float ratio) -> bool;
+  auto set_fade_state(double rate) -> bool;
+  auto start_fade_delete(double rate) -> bool;
+  auto set_automatic_deletion(bool enabled = true) -> bool;
+  auto get_volume_rate() const -> double;
+  auto get_fade_volume_rate() const -> double;
 
-  bool mark_for_deletion() {
+  auto mark_for_deletion() -> bool {
     // Retire from catalog reuse once. Other bindings can still play this voice.
     if (deleted_.exchange(true)) return true;
     return stop_voice_playback();

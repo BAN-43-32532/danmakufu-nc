@@ -13,7 +13,7 @@ struct Observed {
 
   static constexpr auto max() { return std::mt19937::max(); }
 
-  result_type operator()() {
+  auto operator()() -> result_type {
     auto x = source();
     trace(static_cast<std::uint32_t>(x));
     return x;
@@ -27,12 +27,12 @@ auto sample(auto distribution, std::mt19937& generator, Random::Observe trace) {
 }
 }  // namespace
 
-void Random::initialize(std::uint32_t seed) noexcept {
+auto Random::initialize(std::uint32_t seed) noexcept -> void {
   generator_.seed(seed);
   seed_ = std::bit_cast<int>(seed);
 }
 
-void Random::initialize_xoshiro(std::uint32_t seed) noexcept {
+auto Random::initialize_xoshiro(std::uint32_t seed) noexcept -> void {
   constexpr std::array<std::uint64_t, 4> jump{
     0x180ec6d33cfd0abaULL, 0xd5a61266f0c9392cULL, 0xa9582618e03fc9aaULL, 0x39abdc4529b1661cULL
   };
@@ -58,11 +58,11 @@ auto Random::next_u64() noexcept -> std::uint64_t {
   return result;
 }
 
-double Random::xoshiro_real() noexcept {
+auto Random::xoshiro_real() noexcept -> double {
   return static_cast<double>(next_u64()) * (1. / static_cast<double>(std::numeric_limits<std::uint64_t>::max()));
 }
 
-double Random::xoshiro_real(double low, double high, Observe trace) noexcept {
+auto Random::xoshiro_real(double low, double high, Observe trace) noexcept -> double {
   if (low == high) return low;
   auto const word = next_u64();
   if (trace) {
@@ -73,18 +73,18 @@ double Random::xoshiro_real(double low, double high, Observe trace) noexcept {
   return low + unit * (high - low);
 }
 
-int Random::reseed(Observe trace) {
+auto Random::reseed(Observe trace) -> int {
   auto value = integer(0, std::numeric_limits<int>::max(), trace);
   initialize(value);
   return value;
 }
 
-int Random::integer(int low, int high, Observe trace) {
+auto Random::integer(int low, int high, Observe trace) -> int {
   if (high < low) std::swap(low, high);
   return sample(std::uniform_int_distribution<int>(low, high), generator_, trace);
 }
 
-std::int64_t Random::integer64(std::int64_t low, std::int64_t high, Observe trace) {
+auto Random::integer64(std::int64_t low, std::int64_t high, Observe trace) -> std::int64_t {
   if (high < low) std::swap(low, high);
   return sample(std::uniform_int_distribution<std::int64_t>(low, high), generator_, trace);
 }
@@ -97,7 +97,7 @@ auto Random::ph3_int64(std::int64_t low, std::int64_t high, Observe trace) -> st
   if (low == high) return low;
   auto const draw = ph3_real(static_cast<double>(low), static_cast<double>(high), trace);
   if (draw >= 0x1p63) return std::numeric_limits<std::int64_t>::max();
-  return std::clamp(static_cast<std::int64_t>(draw), std::min(low, high), std::max(low, high));
+  return std::ranges::clamp(static_cast<std::int64_t>(draw), std::ranges::min(low, high), std::ranges::max(low, high));
 }
 
 auto Random::ph3_real(double low, double high, Observe trace) -> double {
@@ -113,7 +113,7 @@ auto Random::ph3_real(double low, double high, Observe trace) -> double {
   return unit * (high - low) + low;
 }
 
-double Random::real(double low, double high, Observe trace) {
+auto Random::real(double low, double high, Observe trace) -> double {
   if (!std::isfinite(low) || !std::isfinite(high)) return 0;
   if (!std::isfinite(high - low))
     return std::lerp(low, high, sample(std::uniform_real_distribution<double>(0, 1), generator_, trace));
@@ -121,7 +121,7 @@ double Random::real(double low, double high, Observe trace) {
   return sample(std::uniform_real_distribution<double>(low, high), generator_, trace);
 }
 
-void FrameStats::sample(std::int64_t now, bool presented, unsigned steps) noexcept {
+auto FrameStats::sample(std::int64_t now, bool presented, unsigned steps) noexcept -> void {
   work += steps;
   if (presented) ++renders;
   if (now < epoch) {
@@ -146,17 +146,17 @@ auto FrameControl::pacer() -> platform::FramePacer& {
   return *clock_;
 }
 
-void FrameControl::bind(platform::FramePacer* clock) {
+auto FrameControl::bind(platform::FramePacer* clock) -> void {
   clock_      = clock;
   stats.epoch = pacer().now_ns();
 }
 
-bool FrameControl::begin(int limit, double display_hz) {
+auto FrameControl::begin(int limit, double display_hz) -> bool {
   queried_ = false;
   due_     = true;
   platform::Pacing config;
   config.tick_hz     = effective_logic_hz();
-  config.pseudo_slow = static_cast<double>(std::max(1, limit)) / std::max(1, fps);
+  config.pseudo_slow  = static_cast<double>(std::ranges::max(1, limit)) / std::ranges::max(1, fps);
   config.fast_hz     = fast_hz();
   config.high_refresh = high_refresh;
   config.display_hz   = display_hz;
@@ -172,18 +172,18 @@ bool FrameControl::begin(int limit, double display_hz) {
   return true;
 }
 
-bool FrameControl::present_due(double hz, bool rendered) {
+auto FrameControl::present_due(double hz, bool rendered) -> bool {
   queried_ = true;
   due_     = pacer().present_due(hz, rendered);
   return due_;
 }
 
-void FrameControl::reset() {
+auto FrameControl::reset() -> void {
   deadline_ = 0;
   pacer().reset_deadline();
 }
 
-void FrameControl::resume() {
+auto FrameControl::resume() -> void {
   reset();
   reset_skip();
   automatic = 0;
@@ -192,18 +192,24 @@ void FrameControl::resume() {
   stats = {.epoch = pacer().now_ns()};
 }
 
-void FrameControl::wait(std::function_ref<bool(std::uint64_t)> step) {
+auto FrameControl::wait(std::function_ref<bool(std::uint64_t)> step) -> void {
   constexpr std::int64_t reserve = 2'000'000;
   if (automatic > 0 || deadline_ <= reserve) return;
   auto& clock = pacer();
   clock.run_slack_maintenance(deadline_, reserve, [&] {
-    auto now = std::max<std::int64_t>(0, clock.now_ns());
-    return step(static_cast<std::uint64_t>(std::max<std::int64_t>(0, deadline_ - reserve - now)));
+    auto now = std::ranges::max(std::int64_t{0}, clock.now_ns());
+    return step(static_cast<std::uint64_t>(std::ranges::max(std::int64_t{0}, deadline_ - reserve - now)));
   });
 }
 
-void
-FrameControl::end(std::int64_t stamp, bool sync, bool presented, bool skip_frame, std::function_ref<void()> advance, unsigned steps) {
+auto FrameControl::end(
+  std::int64_t              stamp,
+  bool                      sync,
+  bool                      presented,
+  bool                      skip_frame,
+  std::function_ref<void()> advance,
+  unsigned                  steps
+) -> void {
   bool shown = presented && (queried_ ? due_ : !skip_frame);
   deadline_  = pacer().end_frame(stamp, sync, steps && shown);
   if (steps) {
@@ -213,28 +219,29 @@ FrameControl::end(std::int64_t stamp, bool sync, bool presented, bool skip_frame
   stats.sample(pacer().now_ns(), shown, steps);
 }
 
-bool FrameControl::skip() const noexcept {
+auto FrameControl::skip() const noexcept -> bool {
   auto interval = skip_interval();
   return !critical && interval != 0 && skipped_ % (interval + 1) != 0;
 }
 
-void FrameControl::advance_fixed() noexcept {
+auto FrameControl::advance_fixed() noexcept -> void {
   if (resume_guard) --resume_guard;
   auto interval = skip_interval();
   skipped_      = (skipped_ + 1) % (interval + 1);
 }
 
-void FrameControl::advance_auto(std::int64_t work, std::int64_t period) noexcept {
+auto FrameControl::advance_auto(std::int64_t work, std::int64_t period) noexcept -> void {
   if (resume_guard || critical) {
     if (resume_guard) --resume_guard;
     automatic = 0;
   }
   else if (automatic > 0) --automatic;
-  else automatic = period > 0 ? static_cast<int>(std::clamp<std::int64_t>(work / period, 0, 20)) : 0;
+  else
+    automatic = period > 0 ? static_cast<int>(std::ranges::clamp(work / period, std::int64_t{0}, std::int64_t{20})) : 0;
 }
 
-void FrameControl::advance_auto() {
+auto FrameControl::advance_auto() -> void {
   auto const logic_period = std::llround(1e9 / (fast ? fast_hz() : effective_logic_hz()));
-  advance_auto(pacer().last_work_ns(), std::max<std::int64_t>(logic_period, pacer().period_ns()));
+  advance_auto(pacer().last_work_ns(), std::ranges::max(static_cast<std::int64_t>(logic_period), pacer().period_ns()));
 }
 }  // namespace engine::runtime

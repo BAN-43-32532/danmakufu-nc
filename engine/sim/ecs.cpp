@@ -194,11 +194,11 @@ auto MotionCost::profitable(std::size_t workers, Id linear, Id polar) const noex
   // Greedy scheduling on p workers including the caller: W/p + (1-1/p)*longest.
   // Only the remaining divisible work can amortize a measured fork and join.
   double const work    = linear * linear_ns + polar * polar_ns;
-  double const longest = std::max(
-    double(std::min<std::size_t>(simd::capacity, linear)) * linear_ns,
-    double(std::min<std::size_t>(simd::capacity, polar)) * polar_ns
+  double const longest = std::ranges::max(
+    static_cast<double>(std::ranges::min(simd::capacity, static_cast<std::size_t>(linear))) * linear_ns,
+    static_cast<double>(std::ranges::min(simd::capacity, static_cast<std::size_t>(polar))) * polar_ns
   );
-  double const helpers = double(workers);
+  double const helpers = static_cast<double>(workers);
   return dispatch_ns >= 0 && (work - longest) * helpers / (helpers + 1.) > dispatch_ns;
 }
 
@@ -258,14 +258,15 @@ auto MotionFeedback::parallel(Load load, double elapsed_ns) noexcept -> void {
   auto const l = linear_.median(), p = polar_.median();
   auto const work = linear * l + polar * p;
   if (!(work > 0.)) return;
-  auto const longest = std::max(
-    double(std::min<std::size_t>(simd::capacity, linear)) * l, double(std::min<std::size_t>(simd::capacity, polar)) * p
+  auto const longest = std::ranges::max(
+    static_cast<double>(std::ranges::min(simd::capacity, static_cast<std::size_t>(linear))) * l,
+    static_cast<double>(std::ranges::min(simd::capacity, static_cast<std::size_t>(polar))) * p
   );
   // Charge everything above the greedy compute bound to dispatch, including
   // cache movement, contention and wake-up latency. Normalize for changing load.
-  auto const ideal = longest + (work - longest) / (double(workers) + 1.);
+  auto const ideal = longest + (work - longest) / (static_cast<double>(workers) + 1.);
   ratio_.push(elapsed_ns / work);
-  excess_.push(std::max(0., elapsed_ns - ideal));
+  excess_.push(std::ranges::max(0., elapsed_ns - ideal));
   if (!ratio_.ready()) return;
   overhead_           = excess_.median();
   auto const relative = ratio_.median();
@@ -292,7 +293,7 @@ auto Motion::step(
     auto const i = subset ? pool.active[k] : k;
     auto&      m = pool.meta[i];
     auto&      p = *pool.chunks[i];
-    auto const n = std::min(simd::capacity, pool.owners.size() - i * simd::capacity);
+    auto const n = std::ranges::min(simd::capacity, pool.owners.size() - i * simd::capacity);
     if (!subset || n == m.count) {
       // Writable rate access invalidates the summary. Recheck once after
       // edits, never scan acceleration columns on an unchanged coast frame.
@@ -384,11 +385,21 @@ auto Motion::result(HandleSlot const& s) const noexcept -> Result {
   auto const i = s.location / simd::capacity, j = s.location % simd::capacity;
   if (s.kind() == Kind::linear || s.kind() == Kind::delay) {
     auto const& p = *linear_.chunks[i];
-    return {p.x[j], p.y[j], p.vx[j], p.vy[j], bool((linear_.meta[i].outside[j / mask_bits] >> (j % mask_bits)) & 1u)};
+    return {
+      p.x[j],
+      p.y[j],
+      p.vx[j],
+      p.vy[j],
+      static_cast<bool>((linear_.meta[i].outside[j / mask_bits] >> (j % mask_bits)) & 1u)
+    };
   }
   auto const& p = *polar_.chunks[i];
   return {
-    p.x[j], p.y[j], p.speed[j], p.degrees[j], bool((polar_.meta[i].outside[j / mask_bits] >> (j % mask_bits)) & 1u)
+    p.x[j],
+    p.y[j],
+    p.speed[j],
+    p.degrees[j],
+    static_cast<bool>((polar_.meta[i].outside[j / mask_bits] >> (j % mask_bits)) & 1u)
   };
 }
 
@@ -416,7 +427,8 @@ auto Grid::configure(double pitch, Box domain, std::size_t max_cells) noexcept -
   auto const w     = std::ceil((domain.right - domain.left) / pitch);
   auto const h     = std::ceil((domain.bottom - domain.top) / pitch);
   // Cell IDs and link heads must fit their index types, independent of pixel resolution.
-  auto const bound = static_cast<double>(std::min<std::size_t>(max_cells, std::numeric_limits<Id>::max()));
+  auto const bound =
+    static_cast<double>(std::ranges::min(max_cells, static_cast<std::size_t>(std::numeric_limits<Id>::max())));
   if (!(w >= 1 && h >= 1 && w * h <= bound)) return false;
   width_  = static_cast<std::size_t>(w);
   height_ = static_cast<std::size_t>(h);
@@ -428,7 +440,7 @@ auto Grid::configure(double pitch, Box domain, std::size_t max_cells) noexcept -
 
 auto Grid::cells(Box b, auto visit) const -> void {
   auto const cell = [&](double x, double origin, std::size_t n) {
-    return static_cast<std::size_t>(std::clamp((x - origin) / pitch_, 0., double(n - 1)));
+    return static_cast<std::size_t>(std::ranges::clamp((x - origin) / pitch_, 0., static_cast<double>(n - 1)));
   };
   auto const right = cell(b.right, left_, width_), bottom = cell(b.bottom, top_, height_);
   auto const left = cell(b.left, left_, width_);
@@ -462,7 +474,7 @@ auto Grid::reset() -> void {
 
 auto Grid::append(Box input, std::size_t link_budget) -> bool {
   if (!width_) return false;
-  link_budget  = std::min<std::size_t>(link_budget, std::numeric_limits<Id>::max());
+  link_budget  = std::ranges::min(link_budget, static_cast<std::size_t>(std::numeric_limits<Id>::max()));
   auto const b = conservative(input);
   if (boxes_.empty() && (!links_.empty() || heads_.size() != cell_count())) reset();
   auto const id = static_cast<Id>(boxes_.size());

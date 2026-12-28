@@ -116,9 +116,9 @@ constexpr auto invalid = std::unexpected(error::invalid_stream);
 
 auto decode_table(Bytes block, bool strict) -> result<std::vector<std::byte>> {
   if (block.empty() || block.size() > (256uz << 20)) return invalid;
-  auto const limit = std::min<std::size_t>(block.size() * 1032uz, 256uz << 20);
+  auto const             limit = std::ranges::min(block.size() * 1032uz, 256uz << 20);
   std::vector<std::byte> storage;
-  for (auto n = std::min(limit, block.size() * 4);; n = std::min(n * 2, limit)) {
+  for (auto n = std::ranges::min(limit, block.size() * 4);; n = std::ranges::min(n * 2, limit)) {
     storage.resize(n);
     std::size_t actual{};
     auto const rc = unpack(block, storage, &actual, strict);
@@ -523,7 +523,7 @@ auto entry_full_key(Entry const& e) -> std::string {
 }  // namespace
 
 auto FileSystem::is_mounted(std::string_view path) -> bool {
-  std::scoped_lock const lock(mutex_);
+  std::scoped_lock const lock{mutex_};
   return mounts_.contains(mount_key(std::string{path}));
 }
 
@@ -535,7 +535,7 @@ auto FileSystem::mount(
 ) -> result<bool> {
   auto const key = mount_key(path);
   {
-    std::scoped_lock const lock(mutex_);
+    std::scoped_lock const lock{mutex_};
     if (mounts_.contains(key)) return false;
   }
   bool                   narrow{};
@@ -554,7 +554,7 @@ auto FileSystem::mount(
       for (auto& entry: *entries) entry.directory.insert(0, prefix);
     }
   }
-  std::scoped_lock const lock(mutex_);
+  std::scoped_lock const lock{mutex_};
   if (mounts_.contains(key)) return false;
   auto const full_path = [&](Entry const& e) {
     return external_base.empty() ? entry_full_key(e) : external_base + '\\' + entry_full_key(e);
@@ -595,7 +595,7 @@ auto FileSystem::mount(
 
 auto FileSystem::archive_paths(std::string const& path, bool full) -> std::vector<std::string> {
   auto const key = mount_key(path);
-  std::scoped_lock const lock(mutex_);
+  std::scoped_lock const lock{mutex_};
   auto const it = mounts_.find(key);
   if (it == mounts_.end()) return {};
   if (!full) return it->second.entry_paths;
@@ -606,7 +606,7 @@ auto FileSystem::archive_paths(std::string const& path, bool full) -> std::vecto
 }
 
 auto FileSystem::clear() -> bool {
-  std::scoped_lock const lock(mutex_);
+  std::scoped_lock const lock{mutex_};
   if (mounts_.empty()) return false;
   by_name_.clear();
   mounted_entries_.clear();
@@ -618,7 +618,7 @@ auto FileSystem::clear() -> bool {
 
 auto FileSystem::unmount(std::string const& path) -> bool {
   auto                   key = mount_key(path);
-  std::scoped_lock const lock(mutex_);
+  std::scoped_lock const lock{mutex_};
   auto const             item = mounts_.find(key);
   if (item == mounts_.end()) return false;
   for (auto const& full_key: item->second.full_paths) mounted_entries_.erase(full_key);
@@ -640,7 +640,7 @@ auto FileSystem::has_directory(std::string_view path, std::string_view module) -
   if (!dir.has_filename()) dir = dir.parent_path();
   if (dir.empty() || dir.has_root_path() || *dir.begin() == L"..") return false;
   auto const prefix = dir == L"." ? std::string{} : fold_path(dir.native()) + '\\';
-  std::scoped_lock lock(mutex_);
+  std::scoped_lock lock{mutex_};
   for (auto const& [key, group]: mounts_) {
     if (prefix.empty() && !group.names.empty()) return true;
     auto local = std::string_view{prefix};
@@ -672,7 +672,7 @@ auto FileSystem::resolve(std::string const& path, std::string_view module) -> re
     return Entry{.path = io::utf8_path(input.native()), .size = *size};
 
   auto const name = input.filename().native();
-  std::scoped_lock const lock(mutex_);
+  std::scoped_lock const lock{mutex_};
   auto const it = by_name_.find(fold_path(name));
   if (it == by_name_.end()) return std::unexpected(error::read_failed);
   // Woo accepts a unique basename irrespective of the requested directory.
@@ -829,7 +829,7 @@ auto inflate_zlib(std::span<std::byte const> src, std::optional<std::size_t> exa
     out.resize(actual);
     return out;
   }
-  std::size_t            cap = src.size() > max_bytes / 4u ? max_bytes : std::max<std::size_t>(src.size() * 4u, 64u);
+  std::size_t            cap = src.size() > max_bytes / 4u ? max_bytes : std::ranges::max(src.size() * 4u, 64uz);
   std::vector<std::byte> out;
   for (;;) {
     out.resize(cap);

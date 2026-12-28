@@ -49,7 +49,7 @@ struct Manifest {
   Asset                      game, config;
   std::array<std::string, 3> notes;
 
-  [[nodiscard]] bool has_target() const noexcept { return !game.url.empty() && !config.url.empty(); }
+  [[nodiscard]] auto has_target() const noexcept -> bool { return !game.url.empty() && !config.url.empty(); }
 };
 
 struct Progress {
@@ -86,7 +86,7 @@ class SpeedTracker {
 
 auto show_download_dialog(SDL_Window* owner, Manifest const& release, int language,
                           std::function_ref<bool(Progress&)> runner) -> bool;
-void show_error_dialog(SDL_Window* owner, int language, bool save_failed = false);
+auto               show_error_dialog(SDL_Window* owner, int language, bool save_failed = false) -> void;
 [[nodiscard]] auto message_font(unsigned dpi) -> std::shared_ptr<void>;
 
 using Path    = std::filesystem::path;
@@ -94,21 +94,22 @@ using Options = std::map<std::string, std::string>;
 using Save    = Callback<bool()>;
 
 auto current_version() noexcept -> std::string_view;
-bool enabled(std::span<std::string_view const> arguments, bool automatic) noexcept;
+auto enabled(std::span<std::string_view const> arguments, bool automatic) noexcept -> bool;
 auto parse(std::string_view json, std::string_view endpoint) -> std::optional<Manifest>;
-bool verify(std::string_view bytes, std::string_view signature, std::string_view public_key);
+auto verify(std::string_view bytes, std::string_view signature, std::string_view public_key) -> bool;
 auto probe(std::string_view endpoints, std::string_view public_key, std::stop_token stop = {})
   -> std::optional<Manifest>;
-void cleanup(Path const& root);
-bool repair(Path const& root, Manifest const& release, std::stop_token const& stop = {});
-bool download(Path const& folder, Manifest const& release, Progress& progress);
+auto cleanup(Path const& root) -> void;
+auto repair(Path const& root, Manifest const& release, std::stop_token const& stop = {}) -> bool;
+auto download(Path const& folder, Manifest const& release, Progress& progress) -> bool;
 struct RestartHooks {
   void* context{};
   void (*before_restart)(void*){};
   void (*after_restart_failure)(void*){};
 };
 
-bool install(Path const& root, Path const& folder, bool keep, std::function_ref<bool()> launch, RestartHooks hooks = {});
+auto install(Path const& root, Path const& folder, bool keep, std::function_ref<bool()> launch, RestartHooks hooks = {})
+  -> bool;
 
 struct Choice {
   enum Action : std::uint8_t { later, skip, fetch } action{};
@@ -123,6 +124,8 @@ struct ManualResult {
   std::optional<Manifest> manifest{};
 };
 
+using Wake = void (*)();
+
 class ManualCheck {
   struct State;
   std::unique_ptr<State> state_;
@@ -130,34 +133,34 @@ class ManualCheck {
  public:
   ManualCheck();
   ~ManualCheck();
-  [[nodiscard]] auto begin(std::function<void()> wake = {}) -> bool;
+  [[nodiscard]] auto begin(Wake wake = nullptr) -> bool;
   [[nodiscard]] auto state() const noexcept -> ManualState;
   [[nodiscard]] auto poll() -> ManualResult;
   [[nodiscard]] auto execute(SDL_Window* owner, Options& options, Save save, RestartHooks hooks = {}) -> bool;
 };
 
 auto prompt(SDL_Window* owner, Manifest const& release, int language, bool keep = true) -> Choice;
-void prompt_manual(SDL_Window* owner, Manifest const& release, int language);
+auto               prompt_manual(SDL_Window* owner, Manifest const& release, int language) -> void;
 [[nodiscard]] auto manual_download_text(int language) noexcept -> std::string_view;
-bool apply_choice(Options& options, std::string_view remote, Choice choice, std::function_ref<bool()> save);
+auto apply_choice(Options& options, std::string_view remote, Choice choice, std::function_ref<bool()> save) -> bool;
 
 class Check {
   struct State;
-  auto                   start(Options& options, Save save, std::function<void()> wake = {}) -> void;
+  auto                   start(Options& options, Save save, Wake wake = nullptr) -> void;
   std::unique_ptr<State> state_;
 
  public:
   Check();
   ~Check();
 
-  template<std::invocable F, std::invocable W = std::function<void()>>
-  auto begin(std::span<std::string_view const> arguments, Options& options, F save, W wake = {}) -> void {
-    if (enabled(arguments, options.at("auto_update") == "1"))
-      start(options, Save(std::move(save)), std::function<void()>(std::move(wake)));
+  template<std::invocable F>
+  auto begin(std::span<std::string_view const> arguments, Options& options, F save, Wake wake = nullptr) -> void {
+    if (enabled(arguments, options.at("auto_update") == "1")) start(options, Save{std::move(save)}, wake);
   }
 
-  bool poll(SDL_Window* owner, bool initial, RestartHooks hooks = {});
-  [[nodiscard]] bool active() const noexcept;
-  [[nodiscard]] bool pending() const noexcept { return active(); }
+  auto               poll(SDL_Window* owner, bool initial, RestartHooks hooks = {}) -> bool;
+  [[nodiscard]] auto active() const noexcept -> bool;
+
+  [[nodiscard]] auto pending() const noexcept -> bool { return active(); }
 };
 }  // namespace engine::update

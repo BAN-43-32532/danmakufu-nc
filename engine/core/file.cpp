@@ -20,7 +20,7 @@ auto diagnostic(std::string_view text) noexcept -> void {
   if (!output || output == INVALID_HANDLE_VALUE) return;
   auto const send = [output](std::string_view part) {
     while (!part.empty()) {
-      auto const n = static_cast<DWORD>(std::min<std::size_t>(part.size(), MAXDWORD));
+      auto const n = static_cast<DWORD>(std::ranges::min(part.size(), static_cast<std::size_t>(MAXDWORD)));
       DWORD      sent{};
       if (!WriteFile(output, part.data(), n, &sent, nullptr) || !sent) return false;
       part.remove_prefix(sent);
@@ -35,7 +35,7 @@ auto diagnostic(std::string_view text) noexcept -> void {
   }
 #else
   while (!text.empty()) {
-    auto const count = std::min(text.size(), static_cast<std::size_t>(std::numeric_limits<ssize_t>::max()));
+    auto const count = std::ranges::min(text.size(), static_cast<std::size_t>(std::numeric_limits<ssize_t>::max()));
     auto const sent  = ::write(STDERR_FILENO, text.data(), count);
     if (sent < 0 && errno == EINTR) continue;
     if (sent <= 0) return;

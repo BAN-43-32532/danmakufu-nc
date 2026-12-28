@@ -191,7 +191,7 @@ inline auto process_folder(
     auto path   = path_text(root / engine::io::native_path(item.relative));
     auto update = [&](arc::Progress const& inner) {
       auto current             = progress;
-      current.completed_bytes += std::min(inner.completed_bytes, item.raw);
+      current.completed_bytes += std::ranges::min(inner.completed_bytes, item.raw);
       notify(current);
     };
     if (verify) {
@@ -303,7 +303,8 @@ struct Model {
       for (auto& source: sources) source.selected = false;
     if (shift && anchor != source_visible.end()) {
       auto start = static_cast<std::size_t>(anchor - source_visible.begin());
-      for (auto i = std::min(start, row); i <= std::max(start, row); ++i) sources[source_visible[i]].selected = true;
+      for (auto i = std::ranges::min(start, row); i <= std::ranges::max(start, row); ++i)
+        sources[source_visible[i]].selected = true;
     } else {
       sources[index].selected = !ctrl || !sources[index].selected;
       anchor_source           = index;
@@ -369,7 +370,7 @@ struct Model {
     for (std::size_t row = 0; row < source_visible.size(); ++row) {
       auto const& source = sources[source_visible[row]];
       if (!source.selected) continue;
-      next = std::min(next, row);
+      next = std::ranges::min(next, row);
       discard.insert(source_key(source.input));
     }
     if (discard.empty()) return;
@@ -379,7 +380,7 @@ struct Model {
     anchor_source.reset();
     filter_sources(source_filter);
     if (!source_visible.empty()) {
-      anchor_source                    = source_visible[std::min(next, source_visible.size() - 1)];
+      anchor_source                    = source_visible[std::ranges::min(next, source_visible.size() - 1)];
       sources[*anchor_source].selected = true;
     }
   }
@@ -533,7 +534,7 @@ struct Model {
     auto anchor = std::ranges::find(visible, anchor_entry.value_or(names.size()));
     if (shift && anchor != visible.end()) {
       auto start = static_cast<std::size_t>(anchor - visible.begin());
-      for (auto i = std::min(row, start); i <= std::max(row, start); ++i) checked[visible[i]] = value;
+      for (auto i = std::ranges::min(row, start); i <= std::ranges::max(row, start); ++i) checked[visible[i]] = value;
     } else {
       anchor_entry   = index;
       checked[index] = value;

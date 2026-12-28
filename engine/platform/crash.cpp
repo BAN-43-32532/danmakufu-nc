@@ -10,7 +10,7 @@ import std;
 namespace engine::platform {
 #ifdef _WIN32
 namespace {
-LONG WINAPI fatal_exception(EXCEPTION_POINTERS* info) noexcept {
+auto WINAPI fatal_exception(EXCEPTION_POINTERS* info) noexcept -> LONG {
   if (IsDebuggerPresent()) return EXCEPTION_CONTINUE_SEARCH;
   auto const& record = *info->ExceptionRecord;
   auto const  code   = record.ExceptionCode;
@@ -31,7 +31,7 @@ LONG WINAPI fatal_exception(EXCEPTION_POINTERS* info) noexcept {
 }  // namespace
 #endif
 
-void install_crash_guard() noexcept {
+auto install_crash_guard() noexcept -> void {
 #ifdef _WIN32
   SetErrorMode(GetErrorMode() | SEM_NOGPFAULTERRORBOX | SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
   SetUnhandledExceptionFilter(fatal_exception);

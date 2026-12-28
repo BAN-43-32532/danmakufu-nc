@@ -109,11 +109,11 @@ auto units(std::string_view input) -> int {
 
 namespace {
 struct ReleaseFace {
-  void operator()(HFONT h) const noexcept { DeleteObject(h); }
+  auto operator()(HFONT h) const noexcept -> void { DeleteObject(h); }
 };
 
 struct ReleaseDCHandle {
-  void operator()(HDC dc) const noexcept { ReleaseDC(nullptr, dc); }
+  auto operator()(HDC dc) const noexcept -> void { ReleaseDC(nullptr, dc); }
 };
 
 auto zero_width(char32_t code) noexcept -> bool {

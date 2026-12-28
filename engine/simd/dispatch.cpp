@@ -23,17 +23,17 @@ auto capabilities() noexcept -> Capabilities {
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
   unsigned a{}, b{}, c{}, d{};
   if (!__get_cpuid(1, &a, &b, &c, &d)) return {};
-  Capabilities       caps{bool(d & bit_SSE2), bool(c & bit_SSE4_1)};
+  Capabilities       caps{static_cast<bool>(d & bit_SSE2), static_cast<bool>(c & bit_SSE4_1)};
   constexpr unsigned needed =
     static_cast<unsigned>(bit_XSAVE) | static_cast<unsigned>(bit_OSXSAVE) | static_cast<unsigned>(bit_AVX);
   if ((c & needed) != needed) return caps;
   unsigned lo{}, hi{};
   asm volatile("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
   if ((lo & 6u) != 6) return caps;
-  caps.fma = bool(c & bit_FMA);
+  caps.fma = static_cast<bool>(c & bit_FMA);
   if (!__get_cpuid_count(7, 0, &a, &b, &c, &d)) return caps;
-  caps.avx2   = bool(b & bit_AVX2);
-  caps.avx512 = caps.avx2 && (lo & 0xe6u) == 0xe6 && bool(b & bit_AVX512F);
+  caps.avx2   = static_cast<bool>(b & bit_AVX2);
+  caps.avx512 = caps.avx2 && (lo & 0xe6u) == 0xe6 && static_cast<bool>(b & bit_AVX512F);
   return caps;
 #else
   return {};
@@ -118,7 +118,7 @@ auto detail::finish(Polar& b, Bounds const& r, Mask& outside, Mask const& pendin
 
 auto Plan::linear(Linear& b, Bounds const& r, Mask& m, std::size_t n, MotionMode mode) const noexcept -> void {
   m = {};
-  n = std::min(n, capacity);
+  n = std::ranges::min(n, capacity);
   dispatch(level_, [&](auto k) {
     if (mode.constant_speed && !mode.frozen) k.coast(b, r, m, n);
     else k.linear(b, r, m, n, mode);
@@ -128,12 +128,12 @@ auto Plan::linear(Linear& b, Bounds const& r, Mask& m, std::size_t n, MotionMode
 auto Plan::polar(Polar& b, Bounds const& r, Mask& m, std::size_t n, MotionMode mode) const noexcept -> Statistics {
   m = {};
   Statistics stats{};
-  dispatch(level_, [&](auto k) { stats = k.polar(b, r, m, std::min(n, capacity), mode); });
+  dispatch(level_, [&](auto k) { stats = k.polar(b, r, m, std::ranges::min(n, capacity), mode); });
   return stats;
 }
 
 auto Plan::sincos(Column const& a, Waves& result, std::size_t n) const noexcept -> Statistics {
-  n = std::min(n, capacity);
+  n = std::ranges::min(n, capacity);
   Mask uncertain{};
   dispatch(level_, [&](auto k) { k.candidate(a, result, uncertain, n); });
   return detail::finish(a, result, uncertain, n);
@@ -141,12 +141,12 @@ auto Plan::sincos(Column const& a, Waves& result, std::size_t n) const noexcept 
 
 auto Plan::circles(Circles const& c, Circle const& q, Hits& h, std::size_t n) const noexcept -> void {
   h.count = 0;
-  dispatch(level_, [&](auto k) { k.circles(c, q, h, std::min(n, capacity)); });
+  dispatch(level_, [&](auto k) { k.circles(c, q, h, std::ranges::min(n, capacity)); });
 }
 
 auto Plan::chain(Circles const& c, std::span<Segment const> lines, Hits& h, std::size_t n) const noexcept -> void {
   h.count = 0;
-  dispatch(level_, [&](auto k) { k.chain(c, lines, h, std::min(n, capacity)); });
+  dispatch(level_, [&](auto k) { k.chain(c, lines, h, std::ranges::min(n, capacity)); });
 }
 
 auto Plan::gain(std::span<float> rates) const noexcept -> void {

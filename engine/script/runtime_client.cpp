@@ -837,40 +837,39 @@ auto to_node(value const& v, unsigned depth, unsigned& budget) -> std::optional<
 }
 
 auto from_node(script_type_manager& types, Node const& node) -> value {
-  auto const& data = node.value;
-  switch (data.index()) {
-    case 0: return value::integer(std::get<0>(data));
-    case 1: return {types.get_real_type(), std::get<1>(data)};
-    case 2: return {types.get_char_type(), static_cast<char32_t>(std::get<2>(data))};
-    case 3: return {types.get_boolean_type(), std::get<3>(data)};
-    default: {
-      auto const& list = std::get<4>(data);
-      if (!list.empty() && std::ranges::all_of(list, [](auto const& v) { return v.value.index() == 2; })) {
-        std::u32string points;
-        points.reserve(list.size());
-        for (std::size_t i{}; i < list.size(); ++i) {
-          char32_t ch = std::get<2>(list[i].value);
-          if (ch >= 0xd800 && ch <= 0xdbff) {
-            if (++i == list.size()) return {};
-            auto low = std::get<2>(list[i].value);
-            if (low < 0xdc00 || low > 0xdfff) return {};
-            ch = 0x10000 + ((ch - 0xd800) << 10) + low - 0xdc00;
-          }
-          if (!text::scalar(ch)) return {};
-          points.push_back(ch);
-        }
-        return point_string(types, points);
-      }
-      auto first = list.empty() ? value{} : from_node(types, list.front());
-      auto* type = types.get_array_type(list.empty() ? nullptr : first.get_type());
-      auto result = value::from_cell(script::Value::sequence(type));
+  switch (node.kind()) {
+  case Node::Kind::integer  : return value::integer(node.integer());
+  case Node::Kind::real     : return {types.get_real_type(), node.real()};
+  case Node::Kind::character: return {types.get_char_type(), static_cast<char32_t>(node.character())};
+  case Node::Kind::boolean  : return {types.get_boolean_type(), node.boolean()};
+  default                   : {
+    auto const& list = node.array();
+    if (!list.empty() && std::ranges::all_of(list, [](auto const& v) { return v.kind() == Node::Kind::character; })) {
+      std::u32string points;
+      points.reserve(list.size());
       for (std::size_t i{}; i < list.size(); ++i) {
-        auto item = i ? from_node(types, list[i]) : first;
-        if (!item.has_data()) return {};
-        result.append(type, item);
+        char32_t ch = list[i].character();
+        if (ch >= 0xd800 && ch <= 0xdbff) {
+          if (++i == list.size()) return {};
+          auto low = list[i].character();
+          if (low < 0xdc00 || low > 0xdfff) return {};
+          ch = 0x10000 + ((ch - 0xd800) << 10) + low - 0xdc00;
+        }
+        if (!text::scalar(ch)) return {};
+        points.push_back(ch);
       }
-      return result;
+      return point_string(types, points);
     }
+    auto  first  = list.empty() ? value{} : from_node(types, list.front());
+    auto* type   = types.get_array_type(list.empty() ? nullptr : first.get_type());
+    auto  result = value::from_cell(script::Value::sequence(type));
+    for (std::size_t i{}; i < list.size(); ++i) {
+      auto item = i ? from_node(types, list[i]) : first;
+      if (!item.has_data()) return {};
+      result.append(type, item);
+    }
+    return result;
+  }
   }
 }
 }  // namespace

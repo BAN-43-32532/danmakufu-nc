@@ -14,8 +14,61 @@ struct UntypedRecordEntry {
 using UntypedEntries = std::vector<UntypedRecordEntry>;
 enum class Compression { automatic, plain, zlib, deflate };
 struct CommonValue {
-  std::variant<std::int64_t, double, std::uint16_t, bool, std::vector<CommonValue>> value;
+  // The tag values are shared by DNHCDR and DNHRPY.
+  enum class Kind : std::uint8_t { integer = 1, real = 2, character = 4, boolean = 8, array = 16 };
+
+  CommonValue() noexcept: integer_{} {}
+
+  explicit CommonValue(std::int64_t v) noexcept: kind_{Kind::integer}, integer_{v} {}
+
+  explicit CommonValue(double v) noexcept: kind_{Kind::real}, real_{v} {}
+
+  explicit CommonValue(std::uint16_t v) noexcept: kind_{Kind::character}, character_{v} {}
+
+  explicit CommonValue(bool v) noexcept: kind_{Kind::boolean}, boolean_{v} {}
+
+  explicit CommonValue(std::vector<CommonValue> v) noexcept: kind_{Kind::array}, array_{std::move(v)} {}
+
+  CommonValue(CommonValue const&);
+  CommonValue(CommonValue&&) noexcept;
+  auto operator=(CommonValue other) noexcept -> CommonValue&;
+  ~CommonValue();
+
+  [[nodiscard]] auto kind() const noexcept -> Kind { return kind_; }
+
+  [[nodiscard]] auto integer() const noexcept -> std::int64_t { return integer_; }
+
+  [[nodiscard]] auto real() const noexcept -> double { return real_; }
+
+  [[nodiscard]] auto character() const noexcept -> std::uint16_t { return character_; }
+
+  [[nodiscard]] auto boolean() const noexcept -> bool { return boolean_; }
+
+  [[nodiscard]] auto array() const noexcept -> std::vector<CommonValue> const& { return array_; }
+
+ private:
+  Kind kind_{Kind::integer};
+
+  union {
+    std::int64_t             integer_;
+    double                   real_;
+    std::uint16_t            character_;
+    bool                     boolean_;
+    std::vector<CommonValue> array_;
+  };
+
+  template<class T>
+  auto construct(T&& source) -> void {
+    switch (kind_) {
+    case Kind::integer  : integer_ = source.integer_; break;
+    case Kind::real     : real_ = source.real_; break;
+    case Kind::character: character_ = source.character_; break;
+    case Kind::boolean  : boolean_ = source.boolean_; break;
+    case Kind::array    : std::construct_at(&array_, std::forward<T>(source).array_); break;
+    }
+  }
 };
+
 [[nodiscard]] auto encode_common(CommonValue const&) -> result<std::vector<char>>;
 [[nodiscard]] auto decode_common(Bytes) -> result<CommonValue>;
 // DNHCDR and DNHRPY use the same length-prefixed ScriptCommonData fields.
@@ -49,7 +102,7 @@ class ByteBuffer {
 
   ByteBuffer(ByteBuffer const& other) { copy_from(other); }
 
-  ByteBuffer& operator=(ByteBuffer const& other) {
+  auto operator=(ByteBuffer const& other) -> ByteBuffer& {
     copy_from(other);
     return *this;
   }
@@ -60,26 +113,26 @@ class ByteBuffer {
     size_(std::exchange(other.size_, 0)),
     cursor_(std::exchange(other.cursor_, 0)) {}
 
-  ByteBuffer& operator=(ByteBuffer&& other) noexcept;
+  auto operator=(ByteBuffer&& other) noexcept -> ByteBuffer&;
   ~ByteBuffer() = default;
-  void copy_from(ByteBuffer const& other);
-  void clear_contents() noexcept;
-  void attach_buffer(char* buffer, int count) noexcept;
-  void seek_position(int offset) noexcept;
-  bool set_size(int size);
+  auto copy_from(ByteBuffer const& other) -> void;
+  auto clear_contents() noexcept -> void;
+  auto attach_buffer(char* buffer, int count) noexcept -> void;
+  auto seek_position(int offset) noexcept -> void;
+  auto set_size(int size) -> bool;
 
-  [[nodiscard]] int get_offset() const noexcept { return static_cast<int>(cursor_); }
+  [[nodiscard]] auto get_offset() const noexcept -> int { return static_cast<int>(cursor_); }
 
-  [[nodiscard]] int get_size() const noexcept { return static_cast<int>(size_); }
+  [[nodiscard]] auto get_size() const noexcept -> int { return static_cast<int>(size_); }
 
-  [[nodiscard]] char* get_pointer(int offset = 0) noexcept;
-  [[nodiscard]] Bytes bytes() const noexcept;
-  std::size_t         write_buffer_bytes(void const* data, std::size_t length);
-  std::size_t         read_into(void* data, std::size_t length) noexcept;
+  [[nodiscard]] auto get_pointer(int offset = 0) noexcept -> char*;
+  [[nodiscard]] auto bytes() const noexcept -> Bytes;
+  auto               write_buffer_bytes(void const* data, std::size_t length) -> std::size_t;
+  auto               read_into(void* data, std::size_t length) noexcept -> std::size_t;
 
-  bool write_integer(int value) { return write_buffer_bytes(&value, sizeof(value)) == sizeof(value); }
+  auto write_integer(int value) -> bool { return write_buffer_bytes(&value, sizeof(value)) == sizeof(value); }
 
-  [[nodiscard]] int read_integer() noexcept {
+  [[nodiscard]] auto read_integer() noexcept -> int {
     int value{};
     return read_into(&value, sizeof(value)) == sizeof(value) ? value : 0;
   }
@@ -93,11 +146,11 @@ class FileCursor {
   int offset_{};
 
  public:
-  void reset() noexcept { offset_ = 0; }
+  auto reset() noexcept -> void { offset_ = 0; }
 
-  [[nodiscard]] int position() const noexcept { return offset_; }
+  [[nodiscard]] auto position() const noexcept -> int { return offset_; }
 
-  [[nodiscard]] bool seek(int offset, Window bounds, std::function_ref<bool(int)> apply) {
+  [[nodiscard]] auto seek(int offset, Window bounds, std::function_ref<bool(int)> apply) -> bool {
     if (
       offset < 0
       || offset > bounds.length
@@ -110,10 +163,10 @@ class FileCursor {
     return true;
   }
 
-  [[nodiscard]] std::size_t
-  read(std::span<char> output, int length, std::function_ref<std::size_t(std::span<char>)> fetch) {
+  [[nodiscard]] auto read(std::span<char> output, int length, std::function_ref<std::size_t(std::span<char>)> fetch)
+    -> std::size_t {
     if (offset_ >= length) return 0;
-    auto part = output.first(std::min(output.size(), static_cast<std::size_t>(length - offset_)));
+    auto part = output.first(std::ranges::min(output.size(), static_cast<std::size_t>(length - offset_)));
     auto n    = fetch(part);
     if (n > part.size()) return 0;
     offset_ += static_cast<int>(n);
@@ -123,114 +176,118 @@ class FileCursor {
 
 struct RecordEntry {
   enum : std::int8_t {
-    TYPE_NOENTRY = -2,
-    TYPE_UNKNOWN = -1,
-    TYPE_BOOLEAN = 1,
-    TYPE_INTEGER,
-    TYPE_FLOAT,
-    TYPE_DOUBLE,
-    TYPE_STRING_A,
-    TYPE_RECORD,
-    TYPE_STRING_W
+    type_noentry = -2,
+    type_unknown = -1,
+    type_boolean = 1,
+    type_integer,
+    type_float,
+    type_double,
+    type_string_a,
+    type_record,
+    type_string_w
   };
 
-  int        type{TYPE_UNKNOWN};
+  // The script and stage readers still refer to these two legacy names.
+  static constexpr auto TYPE_UNKNOWN = type_unknown;
+  static constexpr auto TYPE_INTEGER = type_integer;
+
+  int        type{type_unknown};
   ByteBuffer buffer;
 
-  [[nodiscard]] ByteBuffer& get_buffer_ref() noexcept { return buffer; }
+  [[nodiscard]] auto get_buffer_ref() noexcept -> ByteBuffer& { return buffer; }
 };
 
 class RecordBuffer {
   std::map<std::string, RecordEntry, std::less<>> entries_;
 
  public:
-  void clear_contents() { entries_.clear(); }
+  auto clear_contents() -> void { entries_.clear(); }
 
-  void erase(std::string_view key) { entries_.erase(key); }
+  auto erase(std::string_view key) -> void { entries_.erase(key); }
 
-  [[nodiscard]] int get_entry_count() const noexcept { return static_cast<int>(entries_.size()); }
+  [[nodiscard]] auto get_entry_count() const noexcept -> int { return static_cast<int>(entries_.size()); }
 
-  [[nodiscard]] bool is_exists(std::string_view key) const { return entries_.contains(key); }
+  [[nodiscard]] auto is_exists(std::string_view key) const -> bool { return entries_.contains(key); }
 
   [[nodiscard]] auto               get_key_list() const -> std::vector<std::string>;
-  [[nodiscard]] RecordEntry*       get_entry(std::string_view key);
-  [[nodiscard]] RecordEntry const* get_entry(std::string_view key) const;
-  [[nodiscard]] int                get_entry_type(std::string_view key) const;
-  [[nodiscard]] int                get_entry_size(std::string_view key) const;
-  [[nodiscard]] bool               get_record(std::string_view key, void* output, std::size_t size) const;
+  [[nodiscard]] auto               get_entry(std::string_view key) -> RecordEntry*;
+  [[nodiscard]] auto               get_entry(std::string_view key) const -> RecordEntry const*;
+  [[nodiscard]] auto               get_entry_type(std::string_view key) const -> int;
+  [[nodiscard]] auto               get_entry_size(std::string_view key) const -> int;
+  [[nodiscard]] auto               get_record(std::string_view key, void* output, std::size_t size) const -> bool;
 
   template<class T>
-  requires std::is_trivially_copyable_v<T> [[nodiscard]] bool get_record(std::string_view key, T& value) const {
+  requires std::is_trivially_copyable_v<T> [[nodiscard]] auto get_record(std::string_view key, T& value) const -> bool {
     return get_record(key, &value, sizeof(value));
   }
 
-  bool set_record(int type, std::string key, void const* data, std::size_t size);
+  auto set_record(int type, std::string key, void const* data, std::size_t size) -> bool;
 
-  bool set_record(std::string key, void const* data, std::size_t size) {
-    return set_record(RecordEntry::TYPE_UNKNOWN, std::move(key), data, size);
+  auto set_record(std::string key, void const* data, std::size_t size) -> bool {
+    return set_record(RecordEntry::type_unknown, std::move(key), data, size);
   }
 
-  [[nodiscard]] std::string  get_record_as_string_a(std::string_view key) const;
-  [[nodiscard]] std::string get_record_as_string(std::string_view key) const;
+  [[nodiscard]] auto get_record_as_string_a(std::string_view key) const -> std::string;
+  [[nodiscard]] auto get_record_as_string(std::string_view key) const -> std::string;
 
-  bool set_record_as_string_a(std::string key, std::string_view text) {
-    return set_record(RecordEntry::TYPE_STRING_A, std::move(key), text.data(), text.size());
+  auto set_record_as_string_a(std::string key, std::string_view text) -> bool {
+    return set_record(RecordEntry::type_string_a, std::move(key), text.data(), text.size());
   }
 
-  bool set_record_as_string(std::string key, std::string_view value);
+  auto set_record_as_string(std::string key, std::string_view value) -> bool;
 
-  bool               set_record_as_record_buffer(std::string key, RecordBuffer const& value);
-  [[nodiscard]] bool get_record_as_record_buffer(std::string_view key, RecordBuffer& value) const;
+  auto               set_record_as_record_buffer(std::string key, RecordBuffer const& value) -> bool;
+  [[nodiscard]] auto get_record_as_record_buffer(std::string_view key, RecordBuffer& value) const -> bool;
 
-  bool set_record_as_boolean(std::string key, bool value) {
-    return set_record(RecordEntry::TYPE_BOOLEAN, std::move(key), &value, sizeof(value));
+  auto set_record_as_boolean(std::string key, bool value) -> bool {
+    return set_record(RecordEntry::type_boolean, std::move(key), &value, sizeof(value));
   }
 
-  [[nodiscard]] bool get_record_as_boolean(std::string_view key) const {
+  [[nodiscard]] auto get_record_as_boolean(std::string_view key) const -> bool {
     unsigned char value{};
     auto const    type = get_entry_type(key);
-    return (type == RecordEntry::TYPE_BOOLEAN || type == RecordEntry::TYPE_UNKNOWN)
+    return (type == RecordEntry::type_boolean || type == RecordEntry::type_unknown)
         && get_entry_size(key) == sizeof(value)
         && get_record(key, value)
         && value == 1;
   }
 
-  bool set_record_as_integer(std::string key, int value) {
-    return set_record(RecordEntry::TYPE_INTEGER, std::move(key), &value, sizeof(value));
+  auto set_record_as_integer(std::string key, int value) -> bool {
+    return set_record(RecordEntry::type_integer, std::move(key), &value, sizeof(value));
   }
 
-  [[nodiscard]] int get_record_as_integer(std::string_view key) const {
+  [[nodiscard]] auto get_record_as_integer(std::string_view key) const -> int {
     int value{};
     auto const type = get_entry_type(key);
-    return (type == RecordEntry::TYPE_INTEGER || type == RecordEntry::TYPE_UNKNOWN)
+    return (type == RecordEntry::type_integer || type == RecordEntry::type_unknown)
             && get_entry_size(key) == sizeof(value)
             && get_record(key, value)
            ? value
            : int{};
   }
 
-  bool set_record_as_float(std::string key, float value) {
-    return set_record(RecordEntry::TYPE_FLOAT, std::move(key), &value, sizeof(value));
+  auto set_record_as_float(std::string key, float value) -> bool {
+    return set_record(RecordEntry::type_float, std::move(key), &value, sizeof(value));
   }
 
-  [[nodiscard]] float get_record_as_float(std::string_view key) const {
+  [[nodiscard]] auto get_record_as_float(std::string_view key) const -> float {
     float value{};
     auto const type = get_entry_type(key);
-    return (type == RecordEntry::TYPE_FLOAT || type == RecordEntry::TYPE_UNKNOWN)
+    return (type == RecordEntry::type_float || type == RecordEntry::type_unknown)
             && get_entry_size(key) == sizeof(value)
             && get_record(key, value)
            ? value
            : float{};
   }
 
-  bool set_record_as_double(std::string key, double value) {
-    return set_record(RecordEntry::TYPE_DOUBLE, std::move(key), &value, sizeof(value));
+  auto set_record_as_double(std::string key, double value) -> bool {
+    return set_record(RecordEntry::type_double, std::move(key), &value, sizeof(value));
   }
 
-  [[nodiscard]] double get_record_as_double(std::string_view key) const {
+  [[nodiscard]] auto get_record_as_double(std::string_view key) const -> double {
     double value{};
     auto const type = get_entry_type(key);
-    return (type == RecordEntry::TYPE_DOUBLE || type == RecordEntry::TYPE_UNKNOWN)
+    return (type == RecordEntry::type_double || type == RecordEntry::type_unknown)
             && get_entry_size(key) == sizeof(value)
             && get_record(key, value)
            ? value
@@ -238,14 +295,14 @@ class RecordBuffer {
   }
 
   [[nodiscard]] auto encode(std::string_view prefix = {}) const -> std::optional<std::vector<char>>;
-  [[nodiscard]] bool decode(Bytes bytes, std::string_view prefix = {});
-  [[nodiscard]] bool read_from_file(std::string_view path, std::string_view prefix = header);
+  [[nodiscard]] auto decode(Bytes bytes, std::string_view prefix = {}) -> bool;
+  [[nodiscard]] auto read_from_file(std::string_view path, std::string_view prefix = header) -> bool;
   using Verify = std::function_ref<bool(RecordBuffer const&)>;
-  [[nodiscard]] bool write_to_file(
-    std::string_view   path,
+  [[nodiscard]] auto write_to_file(
+    std::string_view      path,
     std::string_view      prefix  = header,
     bool                  durable = true,
     std::optional<Verify> verify  = {}
-  ) const;
+  ) const -> bool;
 };
 }  // namespace engine::record

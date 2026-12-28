@@ -4,10 +4,10 @@ import std;
 export namespace engine::platform::process {
 [[nodiscard]] auto game_executable(std::string const& directory) -> std::string;
 [[nodiscard]] auto launch() -> bool;
-[[noreturn]] void  invalid_arguments() noexcept;
-bool               emit_bytes(std::string_view text);
-bool               emit_line(std::string_view text);
-bool               emit_error(std::string_view text);
+[[noreturn]] auto  invalid_arguments() noexcept -> void;
+auto               emit_bytes(std::string_view text) -> bool;
+auto               emit_line(std::string_view text) -> bool;
+auto               emit_error(std::string_view text) -> bool;
 
 struct Removal {
   unsigned           files{}, failures{};

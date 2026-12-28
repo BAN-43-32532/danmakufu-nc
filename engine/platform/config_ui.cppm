@@ -207,7 +207,7 @@ resolve_theme(int sdl_system_theme, bool high_contrast, std::string_view overrid
     return y < -r && (x - ox) * (iy - oy) > (y - oy) * (ix - ox) && square(x - xf) + square(y - yf) > rho * rho;
   };
   if (!size || size > 16384) return {};
-  std::vector<std::uint8_t> mask(std::size_t(size) * size * 4);
+  std::vector<std::uint8_t> mask(static_cast<std::size_t>(size) * size * 4);
   double const              step = 512. / (8 * size);
   for (unsigned row = 0; row < size; ++row)
     for (unsigned col = 0; col < size; ++col) {
@@ -225,8 +225,8 @@ resolve_theme(int sdl_system_theme, bool high_contrast, std::string_view overrid
           else ++black;
         }
       auto index      = 4 * (row * size + col);
-      mask[index]     = std::uint8_t((white * 255 + 32) / 64);
-      mask[index + 1] = std::uint8_t((black * 255 + 31) / 64);
+      mask[index]     = static_cast<std::uint8_t>((white * 255 + 32) / 64);
+      mask[index + 1] = static_cast<std::uint8_t>((black * 255 + 31) / 64);
       mask[index + 3] = 255;
     }
   return mask;
@@ -254,8 +254,8 @@ struct ConfigModel {
     return model;
   }
 
-  void set_pad_index(int index) noexcept {
-    pad_index = std::max(0, index);
+  auto set_pad_index(int index) noexcept -> void {
+    pad_index = std::ranges::max(0, index);
     for (auto& key: keys) key.set_pad_index(pad_index);
   }
 

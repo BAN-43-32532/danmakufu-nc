@@ -49,10 +49,21 @@ void extended_record(fs::path const& root) {
   constexpr std::string_view magic{"DNHCDR\0\0", 8};
   auto sample = std::to_array<V>({V{huge}, V{3.125}, V{true}, V{std::uint16_t{U'字'}}, V{std::vector<V>{}},
     V{std::vector<V>{V{std::uint16_t{U'A'}}, V{std::uint16_t{U'B'}}}}, V{std::vector<V>{V{std::vector<V>{V{huge}}}}}});
+  static_assert(std::is_nothrow_move_constructible_v<V> && std::is_nothrow_move_assignable_v<V>);
+  constexpr auto tags = std::to_array<char>({1, 2, 8, 4, 16, 16, 16});
+  V              target;
+  check(target.kind() == V::Kind::integer && target.integer() == 0);
   ReplayValues values;
   for (unsigned i{}; i < sample.size(); ++i) {
     auto encoded = encode_common(sample[i]);
-    check(encoded.has_value());
+    check(encoded && !encoded->empty() && encoded->front() == tags[i]);
+    V copy{sample[i]};
+    target = copy;
+    copy   = V{false};
+    check(encode_common(target) == encoded);
+    V moved{std::move(target)};
+    target = std::move(moved);
+    check(encode_common(target) == encoded);
     auto restored = decode_common(*encoded);
     check(restored && *encode_common(*restored) == *encoded);
     values.emplace(std::to_string(i), std::ranges::to<ReplayBytes>(std::as_bytes(std::span(*encoded))));
@@ -61,6 +72,9 @@ void extended_record(fs::path const& root) {
   }
   check(values.at("0").size() == 9 && values.at("0").front() == std::byte{1});
   check(values.at("5").size() == 11 && values.at("5").front() == std::byte{16});
+  target = target.array().front();
+  check(target.array().front().integer() == huge);
+  check(!decode_common(std::array<char, 2>{3, 0}));
   check(!decode_common(std::array<char, 2>{8, 2}));
   std::vector<char> deep;
   for (int i{}; i < 65; ++i) deep.append_range(std::array<char, 5>{16, 1, 0, 0, 0});

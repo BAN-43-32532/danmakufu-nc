@@ -3,35 +3,35 @@ import std;
 import dnc.engine.simd;
 
 namespace engine::math {
-extern "C" double cr_tan(double x);
+extern "C" auto cr_tan(double x) -> double;
 
 auto tan(double x) noexcept -> double { return cr_tan(x); }
 
-extern "C" double cr_atan(double x);
+extern "C" auto cr_atan(double x) -> double;
 
 auto atan(double x) noexcept -> double { return cr_atan(x); }
 
-extern "C" double cr_asin(double x);
+extern "C" auto cr_asin(double x) -> double;
 
 auto asin(double x) noexcept -> double { return cr_asin(x); }
 
-extern "C" double cr_acos(double x);
+extern "C" auto cr_acos(double x) -> double;
 
 auto acos(double x) noexcept -> double { return cr_acos(x); }
 
-extern "C" double cr_atan2(double x, double y);
+extern "C" auto cr_atan2(double x, double y) -> double;
 
 auto atan2(double x, double y) noexcept -> double { return cr_atan2(x, y); }
 
-extern "C" double cr_log(double x);
+extern "C" auto cr_log(double x) -> double;
 
 auto log(double x) noexcept -> double { return cr_log(x); }
 
-extern "C" double cr_log10(double x);
+extern "C" auto cr_log10(double x) -> double;
 
 auto log10(double x) noexcept -> double { return cr_log10(x); }
 
-extern "C" double cr_pow(double x, double y);
+extern "C" auto cr_pow(double x, double y) -> double;
 
 auto pow(double x, double y) noexcept -> double {
   // Keep the reference sign and payload for NaNs, including signaling inputs.

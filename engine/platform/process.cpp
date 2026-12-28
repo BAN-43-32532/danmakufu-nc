@@ -16,8 +16,8 @@ struct Handle {
 
   Handle(Handle const&)            = delete;
   Handle(Handle&&)                 = delete;
-  Handle& operator=(Handle const&) = delete;
-  Handle& operator=(Handle&&)      = delete;
+  auto    operator=(Handle const&) -> Handle& = delete;
+  auto    operator=(Handle&&) -> Handle&      = delete;
   HANDLE  h{};
 
   ~Handle() {
@@ -25,7 +25,7 @@ struct Handle {
   }
 };
 
-bool write_line(DWORD stream, std::string_view s) {
+auto write_line(DWORD stream, std::string_view s) -> bool {
   std::string lines;
   for (char ch: s) {
     if (ch == '\n') lines += '\r';
@@ -36,13 +36,13 @@ bool write_line(DWORD stream, std::string_view s) {
 }  // namespace
 
 namespace engine::platform::process {
-bool emit_bytes(std::string_view text) { return console::emit(text); }
+auto emit_bytes(std::string_view text) -> bool { return console::emit(text); }
 
-bool emit_line(std::string_view text) { return write_line(STD_OUTPUT_HANDLE, text); }
+auto emit_line(std::string_view text) -> bool { return write_line(STD_OUTPUT_HANDLE, text); }
 
-bool emit_error(std::string_view text) { return write_line(STD_ERROR_HANDLE, text); }
+auto emit_error(std::string_view text) -> bool { return write_line(STD_ERROR_HANDLE, text); }
 
-[[noreturn]] void invalid_arguments() noexcept {
+[[noreturn]] auto invalid_arguments() noexcept -> void {
   // WriteFile is synchronous. SDL maps both failure cases to 1, while the CLI requires 2.
   ExitProcess(2);
 }
@@ -184,7 +184,7 @@ auto run(std::string const& dir, std::string const& exe, std::string args, RunCa
   Handle process{pi.hProcess}, thread{pi.hThread};
   if (!CloseHandle(std::exchange(output.h, nullptr))) return {};
   std::string text;
-  std::array<char, 4096> buffer{};
+  std::string buffer(4096, '\0');
   std::string line;
   DWORD       n = 0, code = 1;
   for (;;) {
@@ -195,7 +195,9 @@ auto run(std::string const& dir, std::string const& exe, std::string args, RunCa
       break;
     }
     if (available) {
-      if (!ReadFile(input.h, buffer.data(), std::min<DWORD>(available, sizeof buffer), &n, nullptr)) {
+      if (!ReadFile(
+            input.h, buffer.data(), std::ranges::min(available, static_cast<DWORD>(buffer.size())), &n, nullptr
+          )) {
         if (GetLastError() != ERROR_BROKEN_PIPE) return {};
         break;
       }

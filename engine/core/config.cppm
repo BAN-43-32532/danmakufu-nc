@@ -8,8 +8,8 @@ export import dnc.engine.session.presentation;
 
 export namespace engine::config {
 using Options = presentation::Options;
-[[nodiscard]] bool valid(std::string_view key, std::string_view value);
-[[nodiscard]] bool enabled(std::string_view value);
+[[nodiscard]] auto valid(std::string_view key, std::string_view value) -> bool;
+[[nodiscard]] auto enabled(std::string_view value) -> bool;
 using presentation::is_flag;
 using presentation::known_gpu;
 
@@ -25,8 +25,8 @@ struct Choice {
 
 class Configuration {
   enum class Save : std::uint8_t { legacy_and_custom, editor, options };
-  [[nodiscard]] bool                                    save(Save mode);
-  static constexpr int                                  VERSION = 1;
+  [[nodiscard]] auto                                    save(Save mode) -> bool;
+  static constexpr int                                  version = 1;
   std::string                                          root_;
   std::array<input::VirtualKey, input::defaults.size()> keys_ = input::defaults;
   record::RecordBuffer                                  persisted_;
@@ -43,27 +43,27 @@ class Configuration {
 
  public:
   enum : std::uint8_t {
-    WINDOW_SIZE_640x480 = 0,
-    WINDOW_SIZE_800x600,
-    WINDOW_SIZE_960x720,
-    WINDOW_SIZE_1280x960,
-    WINDOW_SIZE_1600x1200,
-    WINDOW_SIZE_1920x1200,
-    FPS_NORMAL = 0,
-    FPS_1_2,
-    FPS_1_3,
-    FPS_AUTO,
+    window_size_640x480 = 0,
+    window_size_800x600,
+    window_size_960x720,
+    window_size_1280x960,
+    window_size_1600x1200,
+    window_size_1920x1200,
+    fps_normal = 0,
+    fps_1_2,
+    fps_1_3,
+    fps_auto,
   };
 
   Options graphics;
   explicit Configuration(std::string root, std::string_view override_page = {});
-  [[nodiscard]] bool load_config_file();
+  [[nodiscard]] auto load_config_file() -> bool;
 
-  [[nodiscard]] bool save_config_file(bool graphics_only = false) {
+  [[nodiscard]] auto save_config_file(bool graphics_only = false) -> bool {
     return save(graphics_only ? Save::options : Save::legacy_and_custom);
   }
 
-  [[nodiscard]] bool save_editor() { return save(Save::editor); }
+  [[nodiscard]] auto save_editor() -> bool { return save(Save::editor); }
 
   [[nodiscard]] auto keys() const noexcept -> auto const& { return keys_; }
 
@@ -71,50 +71,55 @@ class Configuration {
     return id >= 0 && std::cmp_less(id, keys_.size()) ? &keys_[static_cast<unsigned>(id)] : nullptr;
   }
 
-  [[nodiscard]] int get_screen_mode() const { return mode_screen_; }
+  [[nodiscard]] auto get_screen_mode() const -> int { return mode_screen_; }
 
-  void set_screen_mode(int mode) { mode_screen_ = mode; }
+  auto set_screen_mode(int mode) -> void { mode_screen_ = mode; }
 
-  [[nodiscard]] int get_window_size() const { return size_window_; }
+  [[nodiscard]] auto get_window_size() const -> int { return size_window_; }
 
-  void set_window_size(int size) { size_window_ = size; }
+  auto set_window_size(int size) -> void { size_window_ = size; }
 
-  [[nodiscard]] int get_fps_type() const { return fps_type_; }
+  [[nodiscard]] auto get_fps_type() const -> int { return fps_type_; }
 
-  void set_fps_type(int type) { fps_type_ = type >= FPS_NORMAL && type <= FPS_AUTO ? type : 0; }
+  auto set_fps_type(int type) -> void { fps_type_ = type >= fps_normal && type <= fps_auto ? type : 0; }
 
-  [[nodiscard]] int get_pad_index() const { return pad_index_; }
+  [[nodiscard]] auto get_pad_index() const -> int { return pad_index_; }
 
-  void set_pad_index(int index) noexcept {
-    pad_index_ = std::max(0, index);
+  auto set_pad_index(int index) noexcept -> void {
+    pad_index_ = std::ranges::max(0, index);
     for (auto& key: keys_) key.set_pad_index(pad_index_);
   }
 
-  [[nodiscard]] bool is_log_window() const { return b_log_window_; }
+  [[nodiscard]] auto is_log_window() const -> bool { return b_log_window_; }
 
-  void set_log_window(bool b) { b_log_window_ = b; }
+  auto set_log_window(bool b) -> void { b_log_window_ = b; }
 
-  [[nodiscard]] bool is_log_file() const { return b_log_file_; }
+  [[nodiscard]] auto is_log_file() const -> bool { return b_log_file_; }
 
-  void set_log_file(bool b) { b_log_file_ = b; }
+  auto set_log_file(bool b) -> void { b_log_file_ = b; }
 
-  [[nodiscard]] bool is_mouse_visible() const { return b_mouse_visible_; }
+  [[nodiscard]] auto is_mouse_visible() const -> bool { return b_mouse_visible_; }
 
-  void set_mouse_visible(bool b) { b_mouse_visible_ = b; }
+  auto set_mouse_visible(bool b) -> void { b_mouse_visible_ = b; }
 
-  [[nodiscard]] std::string get_package_script_path() const { return path_package_script_; }
+  [[nodiscard]] auto get_package_script_path() const -> std::string { return path_package_script_; }
 
-  [[nodiscard]] std::string get_window_title() const { return window_title_; }
+  [[nodiscard]] auto get_window_title() const -> std::string { return window_title_; }
 
-  [[nodiscard]] int get_screen_width() const { return screen_width_; }
+  [[nodiscard]] auto get_screen_width() const -> int { return screen_width_; }
 
-  [[nodiscard]] int get_screen_height() const { return screen_height_; }
-  [[nodiscard]] int get_standard_fps() const { return standard_fps_; }
-  [[nodiscard]] int get_skip_rate() const { return skip_rate_; }
-  [[nodiscard]] bool unfocused_processing() const { return unfocused_processing_; }
-  [[nodiscard]] bool has_ph3sx_def_keys() const { return has_ph3sx_def_keys_; }
+  [[nodiscard]] auto get_screen_height() const -> int { return screen_height_; }
+
+  [[nodiscard]] auto get_standard_fps() const -> int { return standard_fps_; }
+
+  [[nodiscard]] auto get_skip_rate() const -> int { return skip_rate_; }
+
+  [[nodiscard]] auto unfocused_processing() const -> bool { return unfocused_processing_; }
+
+  [[nodiscard]] auto has_ph3sx_def_keys() const -> bool { return has_ph3sx_def_keys_; }
   [[nodiscard]] auto window_size_list() const -> auto const& { return window_size_list_; }
-  [[nodiscard]] script::DetectedEngine detected_engine() const { return detected_engine_; }
+
+  [[nodiscard]] auto detected_engine() const -> script::DetectedEngine { return detected_engine_; }
 };
 }  // namespace engine::config
 

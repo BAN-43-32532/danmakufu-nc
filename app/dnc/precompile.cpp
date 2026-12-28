@@ -48,7 +48,7 @@ struct Compiler {
 
   explicit Compiler(std::string root): files(std::move(root)) {}
 
-  void add(fs::path const& root, fs::path const& path, bool strict = false) {
+  auto add(fs::path const& root, fs::path const& path, bool strict = false) -> void {
     auto const ext = engine::utility::ascii_case(engine::io::utf8_path(path.extension().native()), false);
     if (ext == ".dat") {
       auto archive = engine::vfs::index_archive(engine::io::utf8_path(path.native()));
@@ -64,7 +64,7 @@ struct Compiler {
     } else paths.insert(path);
   }
 
-  Result<std::string> read(fs::path const& path) {
+  auto read(fs::path const& path) -> Result<std::string> {
     auto file = files.resolve(PathProperty::get_unique(engine::io::utf8_path(path.native())));
     if (!file || !file->open() || file->size() < 0) return failure(path, "read", "cannot open input");
     std::string bytes(file->size(), '\0');
@@ -73,13 +73,13 @@ struct Compiler {
     return bytes;
   }
 
-  Result<engine::text::DecodedText> decode(fs::path const& path, std::string_view bytes) {
+  auto decode(fs::path const& path, std::string_view bytes) -> Result<engine::text::DecodedText> {
     auto text = engine::text::decode_text(std::as_bytes(std::span(bytes)), engine::text::script_codepage());
     if (!text) return failure(path, "decode", "invalid text encoding");
     return std::move(*text);
   }
 
-  Result<> shader(fs::path const& path, std::string_view source) {
+  auto shader(fs::path const& path, std::string_view source) -> Result<> {
     auto program = cache.compile(source);
     if (!program) return failure(path, "shader", program.error());
     for (auto const& technique: program->techniques)
@@ -94,7 +94,7 @@ struct Compiler {
   }
 
   template<class Script>
-  Result<> compile(fs::path const& path) {
+  auto compile(fs::path const& path) -> Result<> {
     api.client = client_services(files, dialect);
     Script unit(nullptr);
     if (!unit.set_source_from_file(path.native()) || !unit.compile_source_unit())
@@ -109,12 +109,12 @@ struct Compiler {
     return {};
   }
 
-  Result<> probe(fs::path const& path, int type) {
+  auto probe(fs::path const& path, int type) -> Result<> {
     if (type == ScriptInformation::TYPE_PACKAGE) return compile<engine::stg::game::StgPackageScript>(path);
     if (type == ScriptInformation::TYPE_PLAYER) return compile<engine::stg::game::StgStagePlayerScript>(path);
     auto stage = compile<engine::stg::game::StgStageScript>(path);
     if (type != ScriptInformation::TYPE_UNKNOWN) {
-      if (stage) (void) compile<engine::stg::game::StgStageSystemScript>(path);
+      if (stage) { [[maybe_unused]] auto const ignored = compile<engine::stg::game::StgStageSystemScript>(path); }
       return stage;
     }
     // Cache every compatible registry, even after a successful probe.
@@ -128,7 +128,7 @@ struct Compiler {
     return {};
   }
 
-  Result<> process(fs::path const& path, bool single) {
+  auto process(fs::path const& path, bool single) -> Result<> {
     auto const ext = engine::utility::ascii_case(engine::io::utf8_path(path.extension().native()), false);
     if (ext != ".dnh" && ext != ".txt" && ext != ".fx" && !single) return {};
     auto bytes = read(path);
@@ -169,7 +169,7 @@ struct Compiler {
     return {};
   }
 
-  void report(Diagnostic diagnostic) {
+  auto report(Diagnostic diagnostic) -> void {
     if (diagnostic.severity == Severity::warning) ++summary.warnings;
     else ++summary.errors;
     engine::io::diagnostic(format_diagnostic_line(diagnostic) + "\n");
@@ -178,7 +178,7 @@ struct Compiler {
 };
 }  // namespace
 
-bool precompile(std::string_view input, PrecompileOptions options) {
+auto precompile(std::string_view input, PrecompileOptions options) -> bool {
   auto const progress = options.progress;
   if (progress) output(format_progress_line({}) + "\n");
   auto            wide = engine::text::from_utf8(input);

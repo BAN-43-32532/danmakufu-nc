@@ -27,7 +27,7 @@ def scan(db):
         for file in (ROOT/prefix).rglob('*'):
             if file.suffix.lower() in SUFFIXES:
                 known.add(file.name.lower())
-    for folder in ('engine', 'test', 'tool'):
+    for folder in ('app', 'engine', 'test', 'tool'):
         for file in (ROOT/folder).rglob('*'):
             if file.suffix.lower() not in SUFFIXES:
                 continue
@@ -131,7 +131,7 @@ def main():
     previous=inventory(INVENTORY.read_text(encoding='utf-8'))
     if args.progress:
         progress(args.progress, current)
-    for prefix in [*OLD,'test/','tool/']:
+    for prefix in [*OLD,'app/','test/','tool/']:
         counts=Counter()
         for (kind,file,key),n in current.items():
             if file.startswith(prefix):

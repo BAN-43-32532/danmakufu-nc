@@ -33,7 +33,8 @@ struct Entry {
   Info         info;
 };
 
-void blit(Application& app, rt::TextureRef const& tex, Rect dest, int alpha = 255, std::optional<Rect> src = {}) {
+auto blit(Application& app, rt::TextureRef const& tex, Rect dest, int alpha = 255, std::optional<Rect> src = {})
+  -> void {
   if (!tex || !tex->loaded()) return;
   int w = tex->get_width(), h = tex->get_height();
   if (w <= 0 || h <= 0) return;
@@ -50,7 +51,7 @@ void blit(Application& app, rt::TextureRef const& tex, Rect dest, int alpha = 25
   app.api.draw(q.stream(engine::session::Primitive::triangle_strip, q.vertices(), true), tex.get(), {});
 }
 
-void fill_black(Application& app, Rect dest) {
+auto fill_black(Application& app, Rect dest) -> void {
   engine::session::Primitive2DBuffer q;
   q.set_vertex_count(4);
   q.set_dest_rect(dest);
@@ -65,7 +66,7 @@ void fill_black(Application& app, Rect dest) {
   app.graphics.set_blend(1);
 }
 
-Rect full(Application& app) {
+auto full(Application& app) -> Rect {
   return {0, 0, static_cast<double>(app.graphics.width), static_cast<double>(app.graphics.height)};
 }
 
@@ -76,7 +77,7 @@ struct Label {
   bool     right = false;
 };
 
-void draw(Application& app, std::string const& text, Label pos, int selected = -1, unsigned color = white) {
+auto draw(Application& app, std::string const& text, Label pos, int selected = -1, unsigned color = white) -> void {
   engine::text::LayoutOptions o;
   auto&                       f = o.font;
   f.family                      = engine::text::from_utf8("ＭＳ ゴシック").value_or(std::wstring{});
@@ -120,7 +121,7 @@ struct Menu {
   bool                                done{};
   std::jthread                        scan;
 
-  void browse(Application& app, fs::path path) {
+  auto browse(Application& app, fs::path path) -> void {
     scan      = {};
     directory = path.lexically_normal();
     if (!directory.has_filename() && directory != directory.root_path()) directory = directory.parent_path();
@@ -133,7 +134,7 @@ struct Menu {
     scan = std::jthread([this](std::stop_token stop) {
       std::error_code ec;
       auto            add = [this](Entry item) {
-        std::scoped_lock lock(gate);
+        std::scoped_lock lock{gate};
         pending.emplace_back(std::move(item));
       };
       fs::recursive_directory_iterator it(directory, fs::directory_options::skip_permission_denied, ec);
@@ -161,16 +162,16 @@ struct Menu {
             add({.path = info->get_script_path(), .info = info});
         }
       }
-      std::scoped_lock lock(gate);
+      std::scoped_lock lock{gate};
       done = true;
     });
   }
 
-  void refresh() {
+  auto refresh() -> void {
     if (!loading) return;
     std::vector<Entry> update;
     {
-      std::scoped_lock lock(gate);
+      std::scoped_lock lock{gate};
       update.swap(pending);
       loading = !done;
     }
@@ -178,14 +179,14 @@ struct Menu {
     auto path = file < entries.size() ? entries[file].path : chosen;
     entries.append_range(update);
     std::ranges::stable_sort(entries, [](Entry const& a, Entry const& b) {
-      if (bool(a.info) != bool(b.info)) return !a.info;
+      if (static_cast<bool>(a.info) != static_cast<bool>(b.info)) return !a.info;
       return engine::platform::desktop::path_less(a.path, b.path);
     });
     if (auto it = std::ranges::find(entries, path, &Entry::path); it != entries.end())
       file = static_cast<std::size_t>(it - entries.begin());
   }
 
-  void change(Application& app, Screen next, bool animate) {
+  auto change(Application& app, Screen next, bool animate) -> void {
     if (animate) app.transition();
     if (animate && (next == Screen::title || next == Screen::files)) app.clear_keys();
     mode  = next;
@@ -202,7 +203,7 @@ struct Menu {
     );
   }
 
-  void tick(Application& app) {
+  auto tick(Application& app) -> void {
     if (mode == Screen::files) refresh();
     pulse = (pulse + 1) % 60;
     if (!ready) ready = !app.key(4) && !app.key(5);
@@ -220,15 +221,15 @@ struct Menu {
       auto k = app.key(i);
       if (k == 3) repeat = true;
       if (k != 1 && !(k == 3 && hold >= 15 && hold % 5 == 4)) continue;
-      auto first = index / page * page, last = std::min(count, first + page) - 1;
-      if (i == 0) index = std::min(count - 1, index < page ? (count - 1) / page * page + index : index - page);
-      if (i == 1) index = std::min(count - 1, first + page >= count ? index % page : index + page);
+      auto first = index / page * page, last = std::ranges::min(count, first + page) - 1;
+      if (i == 0) index = std::ranges::min(count - 1, index < page ? (count - 1) / page * page + index : index - page);
+      if (i == 1) index = std::ranges::min(count - 1, first + page >= count ? index % page : index + page);
       if (i == 2) index = index == first ? last : index - 1;
       if (i == 3) index = index == last ? first : index + 1;
       pulse = 0;
       break;
     }
-    hold = repeat ? std::min(hold, 100) + 1 : 0;
+    hold = repeat ? std::ranges::min(hold, 100) + 1 : 0;
     if (hold == 101) hold = 16;
     if (!ready) return;
     if (app.key(5) == 1) {
@@ -300,7 +301,7 @@ struct Menu {
     }
   }
 
-  void paint(Application& app) {
+  auto paint(Application& app) -> void {
     blit(app, background, full(app), 255, Rect{0, 0, 640., 480.});
     if (mode == Screen::title) {
       for (int i = 0; i < 7; ++i)
@@ -401,7 +402,7 @@ struct Menu {
   }
 };
 
-void Application::reset() {
+auto Application::reset() -> void {
   scene_pending = true;
   files.clear();
   auto path = config.get_package_script_path();
@@ -426,7 +427,7 @@ void Application::reset() {
   launch(info, {}, {}, true);
 }
 
-void Application::launch(Info const& main, Info const& player, Replay const& record, bool only) {
+auto Application::launch(Info const& main, Info const& player, Replay const& record, bool only) -> void {
   if (!main) return;
   clear_keys();
   std::shared_ptr<game::StgSystemInformation> info = std::make_unique<game::StgSystemInformation>();
@@ -472,7 +473,7 @@ void Application::launch(Info const& main, Info const& player, Replay const& rec
   package_only  = only;
 }
 
-void Application::transition() {
+auto Application::transition() -> void {
   if (headless) return;
   auto target = api.get_texture(game::Services::TARGET_TRANSITION);
   if (!target || !target->data) return;
@@ -488,19 +489,19 @@ void Application::transition() {
   timing.critical = true;
 }
 
-unsigned Application::task_count() const { return 1u + unsigned{system || menu} + unsigned{!fade.ended()}; }
+auto Application::task_count() const -> unsigned { return 1u + unsigned{system || menu} + unsigned{!fade.ended()}; }
 
-void Application::work() {
+auto Application::work() -> void {
   // Work starts one tick after registration. Rendering is available immediately.
   if (std::exchange(scene_pending, false)) return;
   if (auto current = system) current->run_frame_step();
   else if (menu) menu->tick(*this);
   // A replacement queued during Work consumes its delay at the end of this same tick.
   bool const skip_fade = std::exchange(scene_pending, false) | std::exchange(fade_pending, false);
-  if (!skip_fade && !fade.ended()) (void) fade.step();
+  if (!skip_fade && !fade.ended()) { [[maybe_unused]] auto const ignored = fade.step(); }
 }
 
-void Application::paint_scene() {
+auto Application::paint_scene() -> void {
   if (auto current = system) current->render_frame();
   else if (menu) {
     menu->paint(*this);
@@ -512,7 +513,7 @@ void Application::paint_scene() {
   }
 }
 
-void Application::render() {
+auto Application::render() -> void {
   paint_scene();
   if (!fade.ended())
     if (auto tex = api.get_texture(game::Services::TARGET_TRANSITION))
@@ -540,6 +541,6 @@ Application::Application(engine::session::EngineCore& owner, Configuration& sett
     journal.write("TextureManager: Texture released. [" + PathProperty::reduce_module_directory(name) + "]");
   })) {}
 
-void Application::clear_menu() noexcept { menu.reset(); }
+auto Application::clear_menu() noexcept -> void { menu.reset(); }
 
 Application::~Application() = default;

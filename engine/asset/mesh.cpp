@@ -24,7 +24,7 @@ struct Tokens {
 
   auto word() -> View {
     trim();
-    auto const n    = std::min(rest.size(), rest.find_first_of(" \t\r(){}"));
+    auto const n    = std::ranges::min(rest.size(), rest.find_first_of(" \t\r(){}"));
     auto const name = rest.substr(0, n);
     rest.remove_prefix(n);
     return name;

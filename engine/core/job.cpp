@@ -62,27 +62,27 @@ struct Topology {
       }
     }
     if (result.logical) {
-      result.performance = std::max(1u, static_cast<std::uint32_t>(cores.size()));
-      result.classes     = std::max(1u, static_cast<std::uint32_t>(classes.size()));
+      result.performance = std::ranges::max(1u, static_cast<std::uint32_t>(cores.size()));
+      result.classes     = std::ranges::max(1u, static_cast<std::uint32_t>(classes.size()));
       if (result.classes < 2) result.preferred.clear();
     }
   }
   if (!result.logical) {
     auto const active =
       has_affinity ? static_cast<DWORD>(std::popcount(proc_mask)) : GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
-    result.logical     = std::max(1u, static_cast<std::uint32_t>(active));
+    result.logical     = std::ranges::max(1u, static_cast<std::uint32_t>(active));
     result.performance = result.logical;
     result.classes     = 1;
   }
 #else
-  result.logical     = std::max(1u, std::thread::hardware_concurrency());
+  result.logical     = std::ranges::max(1u, std::thread::hardware_concurrency());
   result.performance = result.logical;
   result.classes     = 1;
 #endif
   return result;
 }
 
-[[nodiscard]] auto apply(Topology const& cpu) noexcept -> ThreadPolicy {
+[[nodiscard]] auto apply([[maybe_unused]] Topology const& cpu) noexcept -> ThreadPolicy {
 #ifdef _WIN32
   THREAD_POWER_THROTTLING_STATE policy{
     THREAD_POWER_THROTTLING_CURRENT_VERSION, THREAD_POWER_THROTTLING_EXECUTION_SPEED, 0
@@ -97,7 +97,6 @@ struct Topology {
          ) != 0
   };
 #else
-  (void) cpu;
   return {false, false};
 #endif
 }
@@ -155,9 +154,9 @@ struct JobSystem::State {
   [[nodiscard]] auto queue(Lane lane) noexcept -> Queue& { return lane == Lane::loading ? loading : compute; }
 
   auto wake_all() noexcept -> void {
-    { std::lock_guard const lock(loading.mutex); }
+    { std::lock_guard const lock{loading.mutex}; }
     loading.ready.notify_all();
-    { std::lock_guard const lock(compute.mutex); }
+    { std::lock_guard const lock{compute.mutex}; }
     compute.ready.notify_all();
   }
 
@@ -174,7 +173,7 @@ struct JobSystem::State {
 
     auto const policy = apply(cpu);
     {
-      std::lock_guard const lock(stats_mutex);
+      std::lock_guard const lock{stats_mutex};
       stats.qos_applied        &= policy.qos_applied;
       stats.pcore_bias_applied &= policy.pcore_bias_applied;
       ++started;
@@ -184,7 +183,7 @@ struct JobSystem::State {
     for (;;) {
       detail::Resume h{};
       {
-        std::unique_lock lock(q.mutex);
+        std::unique_lock lock{q.mutex};
         q.ready.wait(lock, [&] {
           return !q.tasks.empty()
               || (!accepting.load(std::memory_order_acquire) && active_jobs.load(std::memory_order_acquire) == 0);
@@ -208,7 +207,7 @@ struct JobSystem::State {
   auto join() noexcept -> void {
     for (auto& w: workers)
       if (w.joinable()) w.join();
-    std::lock_guard const lock(stats_mutex);
+    std::lock_guard const lock{stats_mutex};
     workers.clear();
     stats.compute_workers = 0;
   }
@@ -220,28 +219,28 @@ JobSystem::~JobSystem() { stop(); }
 
 auto JobSystem::start(JobConfig config) -> status {
   auto&                 s = *state_;
-  std::lock_guard const lifecycle(s.lifecycle);
+  std::lock_guard const lifecycle{s.lifecycle};
   {
-    std::lock_guard const lock(s.stats_mutex);
+    std::lock_guard const lock{s.stats_mutex};
     if (!s.workers.empty()) return std::unexpected(error::invalid_argument);
   }
   s.cpu            = topology();
   auto const count = config.compute_workers ? config.compute_workers
-                   : s.cpu.performance > 1  ? std::clamp(s.cpu.performance - 1u, 1u, 8u)
+                   : s.cpu.performance > 1  ? std::ranges::clamp(s.cpu.performance - 1u, 1u, 8u)
                                             : 1u;
   if (count > 256) return std::unexpected(error::invalid_argument);
   {
-    std::lock_guard const lock(s.loading.mutex);
+    std::lock_guard const lock{s.loading.mutex};
     s.loading.tasks.buf.reserve(64);
   }
   {
-    std::lock_guard const lock(s.compute.mutex);
-    s.compute.tasks.buf.reserve(std::max<std::size_t>(64, static_cast<std::size_t>(count) * 4));
+    std::lock_guard const lock{s.compute.mutex};
+    s.compute.tasks.buf.reserve(std::ranges::max(std::size_t{64}, static_cast<std::size_t>(count) * 4));
   }
   s.loading_completed.store(0, std::memory_order_relaxed);
   s.compute_completed.store(0, std::memory_order_relaxed);
   {
-    std::lock_guard const lock(s.stats_mutex);
+    std::lock_guard const lock{s.stats_mutex};
     s.stats   = {s.cpu.logical, s.cpu.performance, s.cpu.classes, count, true, !s.cpu.preferred.empty()};
     s.started = 0;
   }
@@ -253,7 +252,7 @@ auto JobSystem::start(JobConfig config) -> status {
     Lane const lane = i == 0 ? Lane::loading : Lane::compute;
     s.workers.emplace_back([&s, lane] { s.consume(lane); });
   }
-  std::unique_lock lock(s.stats_mutex);
+  std::unique_lock lock{s.stats_mutex};
   s.initialized.wait(lock, [&] { return s.started == s.workers.size(); });
   return {};
 }
@@ -266,7 +265,7 @@ auto JobSystem::stop() noexcept -> void {
     s.wake_all();
     return;
   }
-  std::lock_guard const lifecycle(s.lifecycle);
+  std::lock_guard const lifecycle{s.lifecycle};
   s.accepting.store(false, std::memory_order_release);
   s.helper_count.store(0, std::memory_order_release);
   s.wake_all();
@@ -277,7 +276,7 @@ auto JobSystem::enqueue(Lane lane, detail::Resume h) -> bool {
   auto& s = *state_;
   auto& q = s.queue(lane);
   {
-    std::lock_guard const lock(q.mutex);
+    std::lock_guard const lock{q.mutex};
     if (!s.accepting.load(std::memory_order_acquire) && tls_owner != &s) return false;
     s.active_jobs.fetch_add(1, std::memory_order_acq_rel);
     if (lane == Lane::loading) s.pending.fetch_add(1, std::memory_order_relaxed);
@@ -292,7 +291,7 @@ auto JobSystem::enqueue_compute(void (*fn)(void*), void* ctx, std::size_t count)
   auto& s = *state_;
   auto& q = s.compute;
   {
-    std::lock_guard const lock(q.mutex);
+    std::lock_guard const lock{q.mutex};
     if (!s.accepting.load(std::memory_order_acquire)) return 0;
     s.active_jobs.fetch_add(count, std::memory_order_acq_rel);
     detail::Resume const item{{}, nullptr, fn, ctx};
@@ -320,7 +319,7 @@ auto JobSystem::wait_loading_idle() const noexcept -> void {
 }
 
 auto JobSystem::telemetry() const -> JobTelemetry {
-  std::lock_guard const lock(state_->stats_mutex);
+  std::lock_guard const lock{state_->stats_mutex};
   auto                  stats = state_->stats;
   stats.loading_completed     = state_->loading_completed.load(std::memory_order_relaxed);
   stats.compute_completed     = state_->compute_completed.load(std::memory_order_relaxed);

@@ -36,7 +36,8 @@ struct View {
   Rect                                 mute_rect{};
   Rect                                 auto_update_rect{}, disable_ime_rect{}, pause_on_blur_rect{}, check_update_rect{}, update_status_rect{}, cancel_cache_rect{};
   std::optional<engine::diag::PrecompileProgress> cache_progress{};
-  bool set_cache_progress(std::optional<engine::diag::PrecompileProgress> next) {
+
+  auto set_cache_progress(std::optional<engine::diag::PrecompileProgress> next) -> bool {
     if (!next && !cache_progress) return false;
     if (next && cache_progress && next->done == cache_progress->done && next->total == cache_progress->total
         && next->current_file == cache_progress->current_file) return false;
@@ -69,30 +70,30 @@ struct View {
   std::string                backend_preview{}, gpu_preview{};
   [[nodiscard]] auto         language() const -> std::size_t;
   [[nodiscard]] auto         title() const -> char const*;
-  void                       style(model::ThemeMode mode, float dpi);
+  auto                       style(model::ThemeMode mode, float dpi) -> void;
   [[nodiscard]] auto         draw(engine::presentation::Output* output = nullptr) -> Action;
-  void                       advance() noexcept;
+  auto                       advance() noexcept -> void;
 
  private:
   auto label(labels::Text const& text) const -> char const*;
-  void group(labels::Text const& heading) const;
-  void end_group() const;
-  void field(char const* text, char const* preview = nullptr) const;
-  void choice(char const* id, std::span<labels::Text const> items, std::span<std::string_view const> values);
-  void flag(labels::Text const& text, char const* key);
-  void effect(labels::Text const& text, char const* key, char const* strength);
-  void device();
+  auto group(labels::Text const& heading) const -> void;
+  auto end_group() const -> void;
+  auto field(char const* text, char const* preview = nullptr) const -> void;
+  auto choice(char const* id, std::span<labels::Text const> items, std::span<std::string_view const> values) -> void;
+  auto flag(labels::Text const& text, char const* key) -> void;
+  auto effect(labels::Text const& text, char const* key, char const* strength) -> void;
+  auto device() -> void;
   auto graphics() -> Action;
-  void number(char const* key, int n, int low, int high, char const* unit);
-  void wizard_controls();
-  void pq_control(bool peak);
+  auto number(char const* key, int n, int low, int high, char const* unit) -> void;
+  auto wizard_controls() -> void;
+  auto pq_control(bool peak) -> void;
 
   auto can_calibrate() const -> bool { return display.hdr_active && active_hdr != engine::graphics::hdr_output::sdr; }
 
-  void begin_calibration();
-  void calibration(engine::presentation::Output* output);
+  auto begin_calibration() -> void;
+  auto calibration(engine::presentation::Output* output) -> void;
   auto render_preview(engine::presentation::Output& output) -> bool;
-  void keys();
+  auto keys() -> void;
   auto options() -> Action;
 
   struct FooterMetrics {

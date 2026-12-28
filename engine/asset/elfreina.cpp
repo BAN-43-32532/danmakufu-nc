@@ -36,7 +36,7 @@ struct Parser {
         continue;
       }
       if (rest.starts_with("//")) {
-        rest.remove_prefix(std::min(rest.size(), rest.find_first_of("\n\r")));
+        rest.remove_prefix(std::ranges::min(rest.size(), rest.find_first_of("\n\r")));
         continue;
       }
       if (rest.starts_with("/*")) {
@@ -51,7 +51,7 @@ struct Parser {
         auto end = rest.find('"', 1);
         if (end == rest.npos || rest.find_first_of("\r\n") < end) return fail(L"Unclosed string");
         n = end + 1;
-      } else if (auto end = rest.find_first_of(" \t\r\n{}=,:;\"/"); end != 0) n = std::min(end, rest.size());
+      } else if (auto end = rest.find_first_of(" \t\r\n{}=,:;\"/"); end != 0) n = std::ranges::min(end, rest.size());
       token = rest.substr(0, n);
       rest.remove_prefix(n);
       return;
@@ -496,7 +496,7 @@ auto sample(Track const& track, SampleTime tick) -> Mat4 {
     return q * (1.f / std::sqrt(n));
   };
   auto  a = safe(track.rotation[prev]), b = safe(track.rotation[next]);
-  float d = math::dot(a, b), angle = std::acos(std::min(1.f, std::abs(d)));
+  float d = math::dot(a, b), angle = std::acos(std::ranges::min(1.f, std::abs(d)));
   float s = 1 - t, u = t;
   if (angle > 0.001f) {
     s = std::sin((1 - t) * angle) / std::sin(angle);
@@ -543,7 +543,7 @@ auto Animation::time(double frame) const noexcept -> int {
   double t = std::trunc(1000.0 / fps * frame);
   if (!std::isfinite(t)) return 0;
   if (loop) t = std::fmod(t, duration);
-  else t = std::min(t, static_cast<double>(duration));
+  else t = std::ranges::min(t, static_cast<double>(duration));
   return std::isfinite(t) && t >= 0 && t <= integer_limit ? static_cast<int>(t) : 0;
 }
 

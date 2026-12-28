@@ -23,16 +23,18 @@ auto kind(std::wstring const& path) -> Kind {
 
 auto folded(std::string const& input) -> std::string {
   auto const name = io::native_path(input);
+  if (name.empty() || !std::in_range<int>(name.size())) return input;
   auto const n = static_cast<int>(name.size());
   auto const length =
     LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, name.data(), n, nullptr, 0, nullptr, nullptr, 0);
+  if (length <= 0) return input;
   std::wstring result(static_cast<std::size_t>(length), L'\0');
   if (
-    length
-    && LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, name.data(), n, result.data(), length, nullptr, nullptr, 0)
+    LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, name.data(), n, result.data(), length, nullptr, nullptr, 0)
+    == length
   )
     return io::utf8_path(result);
-  return {};
+  return input;
 }
 
 // Pin each parent without delete sharing until publication. Never follow a junction.

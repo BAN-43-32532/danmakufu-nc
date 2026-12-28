@@ -275,8 +275,8 @@ auto decode_text(std::span<std::byte const> bytes, CodepagePreference pref) -> r
     std::wstring out;
     out.reserve((bytes.size() - start) / 2);
     for (std::size_t i = start; i < bytes.size(); i += 2) {
-      auto const low  = std::to_integer<unsigned>(bytes[i + unsigned(be)]);
-      auto const high = std::to_integer<unsigned>(bytes[i + unsigned(!be)]);
+      auto const low  = std::to_integer<unsigned>(bytes[i + static_cast<unsigned>(be)]);
+      auto const high = std::to_integer<unsigned>(bytes[i + static_cast<unsigned>(!be)]);
       out.push_back(static_cast<wchar_t>(low | (high << 8u)));
     }
     if (!valid(out)) return invalid;
@@ -325,25 +325,23 @@ auto split_command_line(std::wstring_view cmd) -> std::optional<std::vector<std:
   return tokens;
 }
 
-auto decode_ansi(std::string_view input, unsigned page) -> result<std::wstring> {
+auto decode_ansi(std::string_view input, [[maybe_unused]] unsigned page) -> result<std::wstring> {
 #ifdef _WIN32
   return widen(input, page);
 #else
-  (void) page;
   return from_utf8(input);
 #endif
 }
 
-auto from_codepage(std::string_view text, unsigned page) -> std::wstring {
+auto from_codepage(std::string_view text, [[maybe_unused]] unsigned page) -> std::wstring {
 #ifdef _WIN32
   return widen_with_flags(text, page, 0).value_or(std::wstring{});
 #else
-  (void) page;
   return from_utf8(text).value_or(std::wstring{});
 #endif
 }
 
-auto to_codepage(std::wstring_view text, unsigned page) -> std::string {
+auto to_codepage(std::wstring_view text, [[maybe_unused]] unsigned page) -> std::string {
 #ifdef _WIN32
   if (text.empty() || text.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) return {};
   int const bytes =
@@ -357,7 +355,6 @@ auto to_codepage(std::wstring_view text, unsigned page) -> std::string {
     return {};
   return out;
 #else
-  (void) page;
   return to_utf8(text).value_or(std::string{});
 #endif
 }

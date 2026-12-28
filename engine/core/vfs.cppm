@@ -17,7 +17,7 @@ struct PathParts {
 [[nodiscard]] auto inflate_zlib(std::span<std::byte const> src, std::optional<std::size_t> exact_output = std::nullopt)
   -> result<std::vector<std::byte>>;
 
-constexpr std::uint32_t fnv1a(std::string_view value) noexcept {
+constexpr auto fnv1a(std::string_view value) noexcept -> std::uint32_t {
   std::uint32_t hash = 2166136261u;
   for (unsigned char c: value) {
     hash ^= c;
@@ -26,7 +26,7 @@ constexpr std::uint32_t fnv1a(std::string_view value) noexcept {
   return hash;
 }
 
-constexpr void shift_block(std::span<std::byte> data, std::uint8_t& base, std::uint8_t step) {
+constexpr auto shift_block(std::span<std::byte> data, std::uint8_t& base, std::uint8_t step) -> void {
   for (auto& byte: data) {
     byte ^= std::byte{base};
     base = static_cast<std::uint8_t>(base + step);
@@ -90,7 +90,7 @@ class FileSystem {
   std::atomic<bool>                   narrow_only_{};
 
  public:
-  [[nodiscard]] bool narrow_archives_only() const noexcept { return narrow_only_.load(); }
+  [[nodiscard]] auto narrow_archives_only() const noexcept -> bool { return narrow_only_.load(); }
 
   [[nodiscard]] auto is_mounted(std::string_view path) -> bool;
   [[nodiscard]] auto mount(
