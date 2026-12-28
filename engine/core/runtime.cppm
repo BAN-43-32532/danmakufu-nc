@@ -12,33 +12,31 @@ class Random {
   explicit Random(std::uint32_t initial): generator_(initial), seed_(std::bit_cast<int>(initial)) {}
 
   using Observe = void (*)(std::uint32_t);
-  void                 initialize(std::uint32_t seed) noexcept;
+  auto                 initialize(std::uint32_t seed) noexcept -> void;
 
-  void initialize_xoshiro(std::uint32_t seed) noexcept;
+  auto               initialize_xoshiro(std::uint32_t seed) noexcept -> void;
   [[nodiscard]] auto next_u64() noexcept -> std::uint64_t;
-  [[nodiscard]] double xoshiro_real() noexcept;
-  [[nodiscard]] double xoshiro_real(double low, double high, Observe trace = nullptr) noexcept;
+  [[nodiscard]] auto xoshiro_real() noexcept -> double;
+  [[nodiscard]] auto xoshiro_real(double low, double high, Observe trace = nullptr) noexcept -> double;
 
-  [[nodiscard]] int seed() const noexcept { return seed_; }
+  [[nodiscard]] auto seed() const noexcept -> int { return seed_; }
 
-  [[nodiscard]] int          reseed(Observe trace = nullptr);
-  [[nodiscard]] int          integer(int low = 0, int high = std::numeric_limits<int>::max(), Observe trace = nullptr);
-  [[nodiscard]] std::int64_t integer64(
-    std::int64_t low   = 0,
-    std::int64_t high  = std::numeric_limits<std::int64_t>::max(),
-    Observe      trace = nullptr
-  );
+  [[nodiscard]] auto reseed(Observe trace = nullptr) -> int;
+  [[nodiscard]] auto integer(int low = 0, int high = std::numeric_limits<int>::max(), Observe trace = nullptr) -> int;
+  [[nodiscard]] auto
+  integer64(std::int64_t low = 0, std::int64_t high = std::numeric_limits<std::int64_t>::max(), Observe trace = nullptr)
+    -> std::int64_t;
   [[nodiscard]] auto ph3_int(int low, int high, Observe trace = nullptr) -> int;
   [[nodiscard]] auto ph3_int64(std::int64_t low, std::int64_t high, Observe trace = nullptr) -> std::int64_t;
   [[nodiscard]] auto ph3_real(double low, double high, Observe trace = nullptr) -> double;
-  [[nodiscard]] double real(double low = 0, double high = 3.402822e+38, Observe trace = nullptr);
+  [[nodiscard]] auto real(double low = 0, double high = 3.402822e+38, Observe trace = nullptr) -> double;
 };
 
 struct FrameStats {
   std::int64_t  epoch{};
   std::uint64_t work{}, renders{};
   float         work_fps{60}, render_fps{60};
-  void          sample(std::int64_t now, bool presented, unsigned steps = 1) noexcept;
+  auto          sample(std::int64_t now, bool presented, unsigned steps = 1) noexcept -> void;
 };
 
 class FrameControl {
@@ -58,27 +56,32 @@ class FrameControl {
     return static_cast<double>(base_fps) * speed_percent / 100.;
   }
 
-  [[nodiscard]] auto fast_hz() const noexcept -> double { return effective_logic_hz() * std::max(1, skip_rate); }
+  [[nodiscard]] auto fast_hz() const noexcept -> double {
+    return effective_logic_hz() * std::ranges::max(1, skip_rate);
+  }
   int                fps{60}, rate{}, automatic{};
   bool               critical{true}, fast{}, timer{true};
-  void               bind(platform::FramePacer* clock);
-  [[nodiscard]] bool begin(int limit, double display_hz = 0);
-  [[nodiscard]] bool present_due(double hz, bool rendered);
-  void               end(std::int64_t stamp, bool sync, bool presented, bool skip, std::function_ref<void()> advance, unsigned steps = 1);
-  void               wait(std::function_ref<bool(std::uint64_t)> step);
-  void               reset();
-  void               resume();
+  auto               bind(platform::FramePacer* clock) -> void;
+  [[nodiscard]] auto begin(int limit, double display_hz = 0) -> bool;
+  [[nodiscard]] auto present_due(double hz, bool rendered) -> bool;
+  auto
+  end(std::int64_t stamp, bool sync, bool presented, bool skip, std::function_ref<void()> advance, unsigned steps = 1)
+    -> void;
+  auto wait(std::function_ref<bool(std::uint64_t)> step) -> void;
+  auto reset() -> void;
+  auto resume() -> void;
 
   [[nodiscard]] auto skip_interval() const noexcept -> unsigned {
-    return static_cast<unsigned>(fast ? (sx_skip ? std::max(1, skip_rate) : 10) : std::max(0, rate));
+    return static_cast<unsigned>(fast ? (sx_skip ? std::ranges::max(1, skip_rate) : 10) : std::ranges::max(0, rate));
   }
-  void               advance_fixed() noexcept;
-  void               advance_auto(std::int64_t work, std::int64_t period) noexcept;
-  void               advance_auto();
 
-  void reset_skip() noexcept { skipped_ = 0; }
+  auto advance_fixed() noexcept -> void;
+  auto advance_auto(std::int64_t work, std::int64_t period) noexcept -> void;
+  auto advance_auto() -> void;
 
-  [[nodiscard]] bool skip() const noexcept;
+  auto reset_skip() noexcept -> void { skipped_ = 0; }
+
+  [[nodiscard]] auto skip() const noexcept -> bool;
 };
 
 template<class Weak>
@@ -86,17 +89,17 @@ class SlowObservers {
   std::vector<Weak> observers_;
 
  public:
-  void add(Weak value) { observers_.emplace_back(value); }
+  auto add(Weak value) -> void { observers_.emplace_back(value); }
 
-  void remove(auto matches) {
+  auto remove(auto matches) -> void {
     auto it = std::ranges::find_if(observers_, matches);
     if (it != observers_.end()) observers_.erase(it);
   }
 
-  [[nodiscard]] int limit(int initial, auto query) {
+  [[nodiscard]] auto limit(int initial, auto query) -> int {
     std::erase_if(observers_, [&](auto& item) {
       auto fps = query(item);
-      if (fps) initial = std::min(initial, *fps);
+      if (fps) initial = std::ranges::min(initial, *fps);
       return !fps;
     });
     return initial;
@@ -127,13 +130,13 @@ class TaskQueue {
     return static_cast<std::int64_t>(next_++);
   }
 
-  [[nodiscard]] Task find(auto matches) const {
+  [[nodiscard]] auto find(auto matches) const -> Task {
     for (auto const& task: tasks_)
       if (task != Task{} && matches(task)) return task;
     return {};
   }
 
-  void remove(auto matches, auto belongs, bool first = false) {
+  auto remove(auto matches, auto belongs, bool first = false) -> void {
     for (auto& task: tasks_)
       if (task != Task{} && matches(task)) {
         each({}, [&](auto& f) {
@@ -144,7 +147,7 @@ class TaskQueue {
       }
   }
 
-  void clear(bool divisions) {
+  auto clear(bool divisions) -> void {
     ++epoch_;
     tasks_.clear();
     if (divisions) groups_.clear();
@@ -152,17 +155,17 @@ class TaskQueue {
       for (auto& group: groups_ | std::views::values) group.clear();
   }
 
-  [[nodiscard]] bool create(int division, int count) {
+  [[nodiscard]] auto create(int division, int count) -> bool {
     return count >= 0 && groups_.try_emplace(division, static_cast<std::size_t>(count)).second;
   }
 
-  [[nodiscard]] bool contains(int division) const { return groups_.contains(division); }
+  [[nodiscard]] auto contains(int division) const -> bool { return groups_.contains(division); }
 
   struct Slot {
     int division{}, priority{};
   };
 
-  [[nodiscard]] bool enqueue(Slot slot, Function fn) {
+  [[nodiscard]] auto enqueue(Slot slot, Function fn) -> bool {
     auto [division, priority] = slot;
     auto it                   = groups_.find(division);
     if (it == groups_.end() || priority < 0 || std::cmp_greater_equal(priority, it->second.size()) || fn == Function{})
@@ -171,7 +174,7 @@ class TaskQueue {
     return true;
   }
 
-  void each(std::optional<int> division, auto action) {
+  auto each(std::optional<int> division, auto action) -> void {
     for (auto& [id, group]: groups_)
       if (!division || *division == id)
         for (auto& level: group)
@@ -179,7 +182,7 @@ class TaskQueue {
             if (f != Function{}) action(f);
   }
 
-  void run(int division, auto invoke, auto tick) {
+  auto run(int division, auto invoke, auto tick) -> void {
     auto it = groups_.find(division);
     if (it == groups_.end()) return;
     auto epoch = epoch_;

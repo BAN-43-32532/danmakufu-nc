@@ -9,7 +9,7 @@ import dnc.engine.stg.game;
 export namespace telemetry {
 using engine::platform::desktop::environment;
 
-inline bool enabled(std::string_view key) { return !environment(key).empty(); }
+inline auto enabled(std::string_view key) -> bool { return !environment(key).empty(); }
 
 struct Order {
   static_assert(
@@ -43,7 +43,7 @@ struct Order {
   // Avoid the MinGW TLS helper on every disabled mark, also on loader threads.
   static inline std::atomic<unsigned> observers{};
 
-  static Order* active() noexcept {
+  static auto active() noexcept -> Order* {
     if (observers.load(std::memory_order_relaxed)) [[unlikely]]
       return current;
     return nullptr;
@@ -55,11 +55,11 @@ struct Order {
   bool                    scalar{};
   std::uint64_t           identity{14695981039346656037ULL};
 
-  void observe(std::uint64_t tag, std::uint64_t a, std::uint64_t b) {
+  auto observe(std::uint64_t tag, std::uint64_t a, std::uint64_t b) -> void {
     for (auto v: {tag, a, b}) identity = (identity ^ v) * 1099511628211ULL;
   }
 
-  void body(unsigned id, unsigned generation, double x, double y) {
+  auto body(unsigned id, unsigned generation, double x, double y) -> void {
     observe(work, id, generation);
     observe(position, std::bit_cast<std::uint64_t>(x), std::bit_cast<std::uint64_t>(y));
   }
@@ -67,23 +67,23 @@ struct Order {
   std::array<std::uint64_t, count> counts{};
   std::uint64_t                    sequence{}, hash{};
 
-  static void mark(Kind kind, std::uint64_t a = 0, std::uint64_t b = 0) noexcept {
+  static auto mark(Kind kind, std::uint64_t a = 0, std::uint64_t b = 0) noexcept -> void {
     if (observers.load(std::memory_order_relaxed)) [[unlikely]]
       record(kind, a, b);
   }
 
-  [[gnu::cold, gnu::noinline]] static void record(Kind kind, std::uint64_t a, std::uint64_t b) noexcept {
+  [[gnu::cold, gnu::noinline]] static auto record(Kind kind, std::uint64_t a, std::uint64_t b) noexcept -> void {
     if (auto* self = current) {
       ++self->counts[kind];
       for (auto value: {static_cast<std::uint64_t>(kind), a, b}) self->hash = (self->hash ^ value) * 1099511628211ULL;
     }
   }
 
-  static void xy(double x, double y) noexcept {
+  static auto xy(double x, double y) noexcept -> void {
     mark(position, std::bit_cast<std::uint64_t>(x), std::bit_cast<std::uint64_t>(y));
   }
 
-  void flush() {
+  auto flush() -> void {
     if (path.empty()) return;
     if (!ids.empty()) {
       std::format_to(std::back_inserter(detail), "{} {:016x}\n", sequence, identity);
@@ -98,7 +98,7 @@ struct Order {
     hash  = 14695981039346656037ULL;
   }
 
-  static unsigned clock_seed(unsigned clock) noexcept {
+  static auto clock_seed(unsigned clock) noexcept -> unsigned {
     if (auto* o = active()) return o->seed.value_or(clock);
     return clock;
   }
@@ -126,8 +126,8 @@ struct Order {
 
   Order(Order const&)            = delete;
   Order(Order&&)                 = delete;
-  Order& operator=(Order const&) = delete;
-  Order& operator=(Order&&)      = delete;
+  auto operator=(Order const&) -> Order& = delete;
+  auto operator=(Order&&) -> Order&      = delete;
 
   ~Order() {
     if (path.empty()) return;
@@ -169,7 +169,7 @@ struct Profile {
   std::int64_t                    slot_ticks{}, wait_ticks{}, drain_ticks{};
   Phase                           active = other;
 
-  std::int64_t sample() const {
+  auto sample() const -> std::int64_t {
     if (legacy) return Clock::now().time_since_epoch().count();
     return engine::platform::desktop::counter();
   }
@@ -179,7 +179,7 @@ struct Profile {
   static inline thread_local Profile* current{};
   static inline std::atomic<unsigned> observers{};
 
-  static Profile* get() noexcept {
+  static auto get() noexcept -> Profile* {
     if (observers.load(std::memory_order_relaxed)) [[unlikely]]
       return current;
     return nullptr;
@@ -212,7 +212,7 @@ struct Profile {
 
   std::vector<BindingSample> nesting;
 
-  void charge(std::string const& name) {
+  auto charge(std::string const& name) -> void {
     enter(active);
     auto const row = nesting.back();
     nesting.pop_back();
@@ -221,20 +221,20 @@ struct Profile {
     ++item.calls;
   }
 
-  void begin_binding() {
+  auto begin_binding() -> void {
     auto phase = startup_depth ? binding_startup : binding_frame;
     enter(phase);
     if (detail) nesting.push_back({phase, 0});
   }
 
-  void switch_part(Component next) {
+  auto switch_part(Component next) -> void {
     auto now = sample();
     if (part != component_count) parts[part] += static_cast<double>(now - part_started) * tick_ms;
     part_started = now;
     part         = next;
   }
 
-  void report_detail() const {
+  auto report_detail() const -> void {
     for (int group: {0, 1}) {
       auto const&                         rows = bindings[group];
       unsigned long long                  n    = 0;
@@ -321,7 +321,7 @@ struct Profile {
     );
   }
 
-  void enter(Phase phase) {
+  auto enter(Phase phase) -> void {
     auto now       = sample();
     ticks[active] += now - last;
     if (detail && !nesting.empty() && nesting.back().phase == active) nesting.back().elapsed += now - last;
@@ -329,7 +329,7 @@ struct Profile {
     active = phase;
   }
 
-  void start() {
+  auto start() -> void {
     auto const frequency = engine::platform::desktop::frequency();
     tick_ms              = legacy || frequency <= 0 ? 1000. * Clock::period::num / Clock::period::den
                                                     : 1000. / static_cast<double>(frequency);
@@ -352,7 +352,7 @@ struct Profile {
     return ticks[vm_bytecode] + (active == vm_bytecode ? sample() - last : 0) - accounted;
   }
 
-  void report_pulse() {
+  auto report_pulse() -> void {
     engine::io::diagnostic(std::format("pulse detail\n"));
     for (unsigned i = 0; i < kinds; ++i)
       if (visits[i])
@@ -369,7 +369,7 @@ struct Profile {
     op_detail = detail = false;
   }
 
-  void report() {
+  auto report() -> void {
     if (current != this) return;
     enter(other);
     detail_enabled.store(false, std::memory_order_relaxed);
@@ -454,8 +454,8 @@ struct StartupScope {
 
   StartupScope(StartupScope const&)            = delete;
   StartupScope(StartupScope&&)                 = delete;
-  StartupScope& operator=(StartupScope const&) = delete;
-  StartupScope& operator=(StartupScope&&)      = delete;
+  auto operator=(StartupScope const&) -> StartupScope& = delete;
+  auto operator=(StartupScope&&) -> StartupScope&      = delete;
 
   ~StartupScope() {
     if (p) --p->startup_depth;
@@ -475,8 +475,8 @@ struct Part {
 
   Part(Part const&)            = delete;
   Part(Part&&)                 = delete;
-  Part& operator=(Part const&) = delete;
-  Part& operator=(Part&&)      = delete;
+  auto operator=(Part const&) -> Part& = delete;
+  auto operator=(Part&&) -> Part&      = delete;
 
   ~Part() {
     if (p) p->switch_part(prev);
@@ -496,8 +496,8 @@ struct Measure {
 
   Measure(Measure const&)            = delete;
   Measure(Measure&&)                 = delete;
-  Measure& operator=(Measure const&) = delete;
-  Measure& operator=(Measure&&)      = delete;
+  auto operator=(Measure const&) -> Measure& = delete;
+  auto operator=(Measure&&) -> Measure&      = delete;
 
   ~Measure() {
     if (p) p->enter(prev);

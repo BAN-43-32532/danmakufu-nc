@@ -30,14 +30,15 @@ using engine::session::Step;
 using engine::stg::ReplayInformation;
 using engine::stg::ScriptInformation;
 using System = game::StgSystemController;
-Step release_step(engine::session::EngineCore&);
-bool claim(engine::session::EngineCore&, Step);
+auto release_step(engine::session::EngineCore&) -> Step;
+auto claim(engine::session::EngineCore&, Step) -> bool;
 using engine::platform::desktop::output;
 struct PrecompileOptions {
   bool both{}, progress{};
   std::string_view codepage{}, game_mode{}, multiline{};
 };
-bool precompile(std::string_view input, PrecompileOptions options);
+
+auto precompile(std::string_view input, PrecompileOptions options) -> bool;
 using Level = engine::log::Level;
 
 export struct Journal {
@@ -48,29 +49,24 @@ export struct Journal {
   [[nodiscard]] auto    dialog_log_path() const -> std::string;
   bool                  headless{};
   SDL_Window* window{};
-  void                  write(std::string const&, Level = Level::info, bool script = false) const;
-  void                  report(std::string const&);
-  std::string          take();
-  bool                  dialog(std::string const&);
+  auto                  write(std::string const&, Level = Level::info, bool script = false) const -> void;
+  auto                  report(std::string const&) -> void;
+  auto                  take() -> std::string;
+  auto                  dialog(std::string const&) -> bool;
 };
 
 export extern Journal journal;
 
-inline void warn(std::string const& s) { journal.write(s, Level::warn); }
+inline auto warn(std::string const& s) -> void { journal.write(s, Level::warn); }
 
-export bool mount(
-  rt::VfsHost&,
-  std::string const&,
-  std::uint64_t* epoch  = nullptr,
-  std::uint64_t  offset = 0
-);
+export auto mount(rt::VfsHost&, std::string const&, std::uint64_t* epoch = nullptr, std::uint64_t offset = 0) -> bool;
 export rt::ClientServices client_services(rt::VfsHost&, engine::script::DialectProfile profile = {});
 
 struct Menu;
 
 export struct Application {
-  void                                                                dump_projected_layers(std::string const&);
-  unsigned                                                            task_count() const;
+  auto                                                                dump_projected_layers(std::string const&) -> void;
+  auto                                                                task_count() const -> unsigned;
   engine::session::EngineCore&                                        core;
   Configuration&                                                      config;
   engine::platform::SingleInstance                                    instance;
@@ -89,7 +85,7 @@ export struct Application {
   std::mutex                                                          shader_gate;
   std::thread::id const                                               render_thread{std::this_thread::get_id()};
   std::atomic_bool                                                    shaders_pending{};
-  void                                                                warm_shaders();
+  auto                                                                warm_shaders() -> void;
   rt::MeshCatalog                                                     meshes;
   rt::TextHost                                                        glyphs;
 
@@ -105,63 +101,63 @@ export struct Application {
   std::shared_ptr<System>               system;
 
   std::unique_ptr<Menu> menu;
-  void                  clear_menu() noexcept;
+  auto                  clear_menu() noexcept -> void;
   bool                  package_only{};
   engine::session::Fade fade;
-  void                  launch(
+  auto                  launch(
     std::shared_ptr<ScriptInformation> const&,
     std::shared_ptr<ScriptInformation> const&,
     std::shared_ptr<ReplayInformation> const&,
     bool
-  );
+  ) -> void;
   bool scene_pending{};
   bool fade_pending{};
-  void transition();
+  auto transition() -> void;
   Application(engine::session::EngineCore&, Configuration&);
   ~Application();
   Application(Application const&)            = delete;
   Application(Application&&)                 = delete;
-  Application& operator=(Application const&) = delete;
-  Application& operator=(Application&&)      = delete;
-  void         reset();
-  void         work();
-  void         paint_scene();
-  void         render();
-  bool         start(SDL_Window*);
-  bool         iterate();
-  bool         logic_step(bool final_step, unsigned steps);
-  void         finish();
-  void         reset_input();
-  void         resume_timing();
+  auto         operator=(Application const&) -> Application& = delete;
+  auto         operator=(Application&&) -> Application&      = delete;
+  auto         reset() -> void;
+  auto         work() -> void;
+  auto         paint_scene() -> void;
+  auto         render() -> void;
+  auto         start(SDL_Window*) -> bool;
+  auto         iterate() -> bool;
+  auto         logic_step(bool final_step, unsigned steps) -> bool;
+  auto         finish() -> void;
+  auto         reset_input() -> void;
+  auto         resume_timing() -> void;
   bool         stage_paused{};
   bool         invincible{};
-  void         clear_keys();
-  void         reset_keys();
-  int          key(int) const;
-  void         update_input();
-  bool         skip() const;
-  float        fps() const;
-  void         begin(bool clear = true);
-  void         end(bool snapshot = false, bool display = true);
-  void         resize(unsigned, unsigned, float, bool refresh = false);
-  void         recover();
-  bool capture(
+  auto         clear_keys() -> void;
+  auto         reset_keys() -> void;
+  auto         key(int) const -> int;
+  auto         update_input() -> void;
+  auto         skip() const -> bool;
+  auto         fps() const -> float;
+  auto         begin(bool clear = true) -> void;
+  auto         end(bool snapshot = false, bool display = true) -> void;
+  auto         resize(unsigned, unsigned, float, bool refresh = false) -> void;
+  auto         recover() -> void;
+  auto         capture(
     gfx::RenderTargetHandle,
     std::string const&,
     std::optional<gfx::Region> rect   = {},
     bool                       report = false,
     int                        format = 0
-  );
-  bool start_audio();
-  void update_audio();
+  ) -> bool;
+  auto start_audio() -> bool;
+  auto update_audio() -> void;
   auto voices() const -> std::pair<std::uint64_t, std::uint64_t>;
-  void connect();
-  void connect_assets();
-  rt::ImageBytes                              read(std::string const&, bool dimensions = false);
-  rt::TextureRef                              image(std::string const&, engine::dx::ImageRequest);
-  std::shared_ptr<engine::preload::GpuEffect> shader(std::string const&, std::string const* text = nullptr);
-  engine::dx::TextGeometry layout(std::string const&, engine::text::LayoutOptions const&, unsigned depth = 0);
-  bool                     install(std::string const&);
+  auto connect() -> void;
+  auto connect_assets() -> void;
+  auto read(std::string const&, bool dimensions = false) -> rt::ImageBytes;
+  auto image(std::string const&, engine::dx::ImageRequest) -> rt::TextureRef;
+  auto shader(std::string const&, std::string const* text = nullptr) -> std::shared_ptr<engine::preload::GpuEffect>;
+  auto layout(std::string const&, engine::text::LayoutOptions const&, unsigned depth = 0) -> engine::dx::TextGeometry;
+  auto install(std::string const&) -> bool;
   SDL_Window* main_window{};
   bool                     screenshot{}, initial_screen{true};
 

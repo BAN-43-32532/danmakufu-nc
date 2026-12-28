@@ -1,7 +1,7 @@
 module dnc.engine.simd;
 import std;
 
-extern "C" void cr_sincos(double, double*, double*);
+extern "C" auto cr_sincos(double, double*, double*) -> void;
 
 namespace engine::simd {
 // Keep the scalar caller and wrapper in one TU. cr_sincos writes both

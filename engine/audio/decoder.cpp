@@ -33,7 +33,7 @@ struct Input {
 
   auto read(std::span<std::byte> bytes) -> std::size_t {
     if (failed) return 0;
-    auto const n = std::min(bytes.size(), length - tell());
+    auto const n = std::ranges::min(bytes.size(), length - tell());
     if (source.read(bytes.first(n)) != n) {
       failed = true;
       return 0;
@@ -122,7 +122,7 @@ struct Mp3Decoder {
   auto seek(Input&, std::uint64_t frame) -> bool {
     // Index on the first long seek only. dr_mp3 restores the bit reservoir and synthesis history.
     if (frame >= state.sampleRate && points.empty()) {
-      auto count = static_cast<drmp3_uint32>(std::min<std::uint64_t>(total / state.sampleRate, 4096));
+      auto count = static_cast<drmp3_uint32>(std::ranges::min(total / state.sampleRate, std::uint64_t{4096}));
       if (count > 0) {
         points.resize(count);
         if (!drmp3_calculate_seek_points(&state, &count, points.data()) || count == 0) {
@@ -161,7 +161,7 @@ struct OggDecoder {
   static auto read_bytes(void* dest, std::size_t width, std::size_t n, void* p) -> std::size_t {
     auto& input = *static_cast<Input*>(p);
     if (!width || !n) return 0;
-    auto const items = std::min(n, (input.length - input.tell()) / width);
+    auto const items = std::ranges::min(n, (input.length - input.tell()) / width);
     auto const read  = input.read({static_cast<std::byte*>(dest), width * items});
     if (input.failed) vorbis_read_error();
     return read / width;
@@ -207,7 +207,8 @@ struct OggDecoder {
 
   auto read(Input& input, std::span<float> out, std::size_t frames) -> result<std::size_t> {
     if (!frames) return 0;
-    auto const requested = static_cast<int>(std::min<std::size_t>(frames, std::numeric_limits<int>::max()));
+    auto const requested =
+      static_cast<int>(std::ranges::min(frames, static_cast<std::size_t>(std::numeric_limits<int>::max())));
     float**    planar{};
     long       n{};
     for (int retry = 0; retry <= 4; ++retry) {
@@ -248,14 +249,14 @@ struct Decoder::Impl {
     std::uint32_t size{}, tag{};
     if (!input.fetch(size) || !input.fetch(tag) || tag != 0x45564157 || size < 4)
       return std::unexpected(error::invalid_stream);  // WAVE
-    input.length = std::min<std::uint64_t>(input.length, 8ULL + size);
+    input.length = std::ranges::min(input.length, static_cast<std::uint64_t>(8ULL + size));
     std::uint64_t payload{}, bytes{};
     while (input.tell() < input.length) {
       if (!input.fetch(tag) || !input.fetch(size)) return std::unexpected(error::invalid_stream);
       auto const start  = input.tell();
       auto const padded = static_cast<std::uint64_t>(size) + (size & 1U);
       if (size > input.length - start) return std::unexpected(error::invalid_stream);
-      auto const skip = std::min<std::uint64_t>(padded, input.length - start);
+      auto const skip = std::ranges::min(padded, input.length - start);
       if (tag == 0x20746d66) {  // fmt
         if (size < sizeof(wav) || !input.fetch(wav)) return std::unexpected(error::invalid_stream);
         if (wav.format == 0xfffe) {
@@ -395,7 +396,7 @@ auto Decoder::read(std::span<float> samples, Loop loop) -> result<std::size_t> {
       if (auto r = seek(loop.begin); !r) return std::unexpected(r.error());
       rewound = true;
     }
-    auto const frames = std::min(samples.size() / channels, end - tell());
+    auto const frames = std::ranges::min(samples.size() / channels, end - tell());
     auto const got    = impl_->dispatch([&](auto& decoder) -> result<std::size_t> {
       if (!impl_->resident.empty()) {
         std::ranges::copy(std::span(impl_->resident).subspan(tell() * channels, frames * channels), samples.begin());

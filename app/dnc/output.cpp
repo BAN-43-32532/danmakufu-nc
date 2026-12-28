@@ -7,7 +7,7 @@ import dnc.engine.session;
 import dnc.engine.session.render_session;
 import dnc.engine.core.utility;
 
-bool Application::start_audio() {
+auto Application::start_audio() -> bool {
   rt::SoundEvents events;
   events.lifetime = lifetime;
   events.order.emplace([](bool local) { telemetry::Order::mark(telemetry::Order::sound, local); });
@@ -41,7 +41,7 @@ bool Application::start_audio() {
   return true;
 }
 
-void Application::update_audio() {
+auto Application::update_audio() -> void {
   if (!sounds->update(headless, 1. / timing.effective_logic_hz())) journal.write("Audio clock error", Level::error);
   auto status = core.context.audio.output_status();
   if (status.hresult != last_error) {
@@ -61,7 +61,7 @@ auto Application::voices() const -> std::pair<std::uint64_t, std::uint64_t> {
   return {status.voices_created, status.voices_played};
 }
 
-void Application::reset_input() {
+auto Application::reset_input() -> void {
   core.input.reset_mouse();
   core.input.reset_keyboard();
   input.mouse = {};
@@ -69,18 +69,18 @@ void Application::reset_input() {
   input.reset_pads();
 }
 
-void Application::reset_keys() {
+auto Application::reset_keys() -> void {
   bindings.clear();
   for (int i = 0; i <= game::Services::KEY_PAUSE; ++i)
     if (auto* v = config.key(i)) bindings.emplace(i, *v);
 }
 
-void Application::clear_keys() {
+auto Application::clear_keys() -> void {
   reset_input();
   for (auto& v: bindings) v.second.set_key_state(0);
 }
 
-void Application::update_input() {
+auto Application::update_input() -> void {
   if (!engine::platform::desktop::foreground(main_window)) {
     clear_keys();
     return;
@@ -92,21 +92,21 @@ void Application::update_input() {
   }
 }
 
-int Application::key(int id) const {
+auto Application::key(int id) const -> int {
   auto it = bindings.find(id);
   return it == bindings.end() ? 0 : it->second.get_key_state();
 }
 
-bool Application::skip() const { return automatic ? !timing.critical && timing.automatic > 0 : timing.skip(); }
+auto Application::skip() const -> bool { return automatic ? !timing.critical && timing.automatic > 0 : timing.skip(); }
 
-float Application::fps() const { return automatic ? timing.stats.work_fps : timing.stats.render_fps; }
+auto Application::fps() const -> float { return automatic ? timing.stats.work_fps : timing.stats.render_fps; }
 
-void Application::begin(bool clear) {
+auto Application::begin(bool clear) -> void {
   if (clear) api.clear_render_target();
   graphics.view = api.projection().view();
 }
 
-void Application::end(bool snapshot, bool display) {
+auto Application::end(bool snapshot, bool display) -> void {
   if (graphics.target) return;
   if (snapshot) {
     auto const n    = engine::platform::desktop::local_time();
@@ -125,7 +125,7 @@ void Application::end(bool snapshot, bool display) {
   if (!graphics.finish(display)) recover();
 }
 
-void Application::recover() {
+auto Application::recover() -> void {
   api.target.reset();
   graphics.reset_targets();
   textures.invalidate();
@@ -137,20 +137,20 @@ void Application::recover() {
   graphics.reset_state(api.projection().view());
 }
 
-void Application::resize(unsigned w, unsigned h, float dpi, bool refresh) {
+auto Application::resize(unsigned w, unsigned h, float dpi, bool refresh) -> void {
   if (dpi > 0) graphics.dpi = dpi;
   if (!w || !h) return;
   graphics.resize(w, h, refresh);
   if (graphics.failed) recover();
 }
 
-bool Application::capture(
+auto Application::capture(
   gfx::RenderTargetHandle    handle,
-  std::string const&        path,
+  std::string const&         path,
   std::optional<gfx::Region> rect,
   bool                       report,
   int                        format
-) {
+) -> bool {
   std::string summary;
   auto        ok = graphics.capture_frame(
     {.handle = handle, .path = path, .rect = rect, .report = report ? &summary : nullptr, .format = format},

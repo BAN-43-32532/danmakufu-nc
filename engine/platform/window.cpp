@@ -60,7 +60,7 @@ auto set_window_icon(SDL_Window* target, WindowIcon kind) noexcept -> void {
 #endif
 }
 
-void title_bar(SDL_Window* owner, bool dark) noexcept {
+auto title_bar(SDL_Window* owner, bool dark) noexcept -> void {
 #ifdef _WIN32
   if (!owner) return;
   auto module = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -88,7 +88,7 @@ struct Window::Impl {
   ITfDocumentMgr* previous{};
   bool            com_initialized{}, detached{};
 
-  void detach_focus() noexcept {
+  auto detach_focus() noexcept -> void {
     if (!tsf) {
       auto const result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
       com_initialized   = result == S_OK || result == S_FALSE;
@@ -112,7 +112,7 @@ struct Window::Impl {
     if (manager && !detached) detached = SUCCEEDED(manager->AssociateFocus(hwnd, nullptr, &previous));
   }
 
-  void restore_focus() noexcept {
+  auto restore_focus() noexcept -> void {
     if (!detached) return;
     ITfDocumentMgr* unused{};
     auto const      result = manager->AssociateFocus(hwnd, previous, &unused);
@@ -124,7 +124,7 @@ struct Window::Impl {
   }
 #endif
 
-  void sync_ime() noexcept {
+  auto sync_ime() noexcept -> void {
     if (!ime.start_text()) {
 #ifdef _WIN32
       // SDL may disassociate the current context on StopTextInput. Preserve
@@ -186,8 +186,8 @@ auto client_bounds(std::uint32_t display) noexcept -> std::pair<int, int> {
   if (!display || !SDL_GetDisplayUsableBounds(display, &bounds))
     return {std::numeric_limits<int>::max(), std::numeric_limits<int>::max()};
   // Windows per-monitor v2 reports work area pixels. Scale only the frame allowance.
-  auto margin = int(std::lround(48.0 * std::max(1.f, SDL_GetDisplayContentScale(display))));
-  return {bounds.w, std::max(1, bounds.h - margin)};
+  auto margin = static_cast<int>(std::lround(48.0 * std::ranges::max(1.f, SDL_GetDisplayContentScale(display))));
+  return {bounds.w, std::ranges::max(1, bounds.h - margin)};
 }
 
 auto Window::open(WindowConfig const& config) -> status {

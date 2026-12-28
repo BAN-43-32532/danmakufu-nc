@@ -56,12 +56,12 @@ auto Application::layout(std::string const& text, engine::text::LayoutOptions co
   return result;
 }
 
-rt::ImageBytes Application::read(std::string const& path, bool dimensions) {
+auto Application::read(std::string const& path, bool dimensions) -> rt::ImageBytes {
   auto f = files.resolve(path);
   if (!f || !f->open()) return std::unexpected("Cannot open file");
   if (f->size() <= 0) return std::unexpected("Empty image");
   auto                   n      = static_cast<std::size_t>(f->size());
-  auto                   prefix = dimensions ? std::min<std::size_t>(33, n) : n;
+  auto                   prefix = dimensions ? std::ranges::min(33uz, n) : n;
   std::vector<std::byte> data(prefix);
   if (f->read(data) != prefix) return std::unexpected("Short image read");
   if (n == prefix) return data;
@@ -72,7 +72,7 @@ rt::ImageBytes Application::read(std::string const& path, bool dimensions) {
   return data;
 }
 
-bool Application::install(std::string const& name) {
+auto Application::install(std::string const& name) -> bool {
   if (name.empty()) return false;
   auto path = PathProperty::get_unique(name);
   if (fonts.contains(path)) return true;
@@ -95,7 +95,7 @@ bool Application::install(std::string const& name) {
   return true;
 }
 
-rt::TextureRef Application::image(std::string const& path, Request request) {
+auto Application::image(std::string const& path, Request request) -> rt::TextureRef {
   if (request == Request::named) return textures.named(path);
   if (request == Request::target) {
     auto [data, fresh] = textures.target(
@@ -132,10 +132,11 @@ rt::TextureRef Application::image(std::string const& path, Request request) {
   return data;
 }
 
-std::shared_ptr<engine::preload::GpuEffect> Application::shader(std::string const& name, std::string const* text) {
+auto Application::shader(std::string const& name, std::string const* text)
+  -> std::shared_ptr<engine::preload::GpuEffect> {
   auto id = text ? name : PathProperty::get_unique(name);
   {
-    std::scoped_lock lock(shader_gate);
+    std::scoped_lock lock{shader_gate};
     if (auto it = effects.find(id); it != effects.end()) return it->second;
   }
   auto result = programs.load(id, [&] {
@@ -160,7 +161,7 @@ std::shared_ptr<engine::preload::GpuEffect> Application::shader(std::string cons
   auto fresh     = std::make_unique<engine::preload::GpuEffect>();
   fresh->program = *result;
   auto effect    = [&] {
-    std::scoped_lock lock(shader_gate);
+    std::scoped_lock lock{shader_gate};
     return effects.try_emplace(id, std::move(fresh)).first->second;
   }();
   if (std::this_thread::get_id() != render_thread) shaders_pending = true;
@@ -169,18 +170,18 @@ std::shared_ptr<engine::preload::GpuEffect> Application::shader(std::string cons
 }
 
 // Loader threads only publish programs. Create pipelines on the render thread outside the cache lock.
-void Application::warm_shaders() {
+auto Application::warm_shaders() -> void {
   if (!shaders_pending.exchange(false)) return;
   std::vector<decltype(effects)::mapped_type> pending;
   {
-    std::scoped_lock lock(shader_gate);
+    std::scoped_lock lock{shader_gate};
     for (auto const& effect: effects | std::views::values)
       if (!effect->handle.generation) pending.push_back(effect);
   }
   for (auto const& effect: pending) graphics.resolve(effect);
 }
 
-void Application::connect_assets() {
+auto Application::connect_assets() -> void {
   api.units.emplace(engine::platform::desktop::units);
   api.image.emplace([this](auto const& path, Request request) { return image(path, request); });
   api.sound.emplace([this](auto const& name, bool create) -> rt::Player {
@@ -194,7 +195,7 @@ void Application::connect_assets() {
   });
   api.program.emplace([this](auto& dest, auto const& path) {
     dest.effect = shader(path);
-    return bool(dest.effect);
+    return static_cast<bool>(dest.effect);
   });
   api.model.emplace([this](auto& mesh, auto const& path) {
     auto id     = PathProperty::get_unique(path);
@@ -226,7 +227,7 @@ void Application::connect_assets() {
     mesh.asset = *parsed;
     mesh.path_ = id;
     if (mesh.skinned) {
-      std::scoped_lock lock(shader_gate);
+      std::scoped_lock lock{shader_gate};
       if (auto it = effects.find("__NAME_DEFAULT_SKINNED_MESH__"); it != effects.end()) {
         mesh.skin         = std::make_unique<engine::dx::Shader>();
         mesh.skin->device = &api;

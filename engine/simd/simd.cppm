@@ -271,21 +271,23 @@ struct Logic {
     }
   }
 
+  template<bool PolarMotion, bool Constant, bool Frozen, class Fn>
+  [[gnu::always_inline]] static inline auto select_angle(MotionMode mode, Fn& fn) -> void {
+    if constexpr (PolarMotion) {
+      if (mode.constant_angle) return fn.template operator()<Constant, true, Frozen>();
+    }
+    fn.template operator()<Constant, false, Frozen>();
+  }
+
   // Select one compiled loop per block. The linear kernel has no angle column.
   template<bool PolarMotion, class Fn>
   [[gnu::always_inline]] static inline auto select_mode(MotionMode mode, Fn fn) -> void {
-    auto select_angle = [&]<bool Constant, bool Frozen> [[gnu::always_inline]] () {
-      if constexpr (PolarMotion) {
-        if (mode.constant_angle) return fn.template operator()<Constant, true, Frozen>();
-      }
-      fn.template operator()<Constant, false, Frozen>();
-    };
     if (mode.frozen) {
-      if (mode.constant_speed) return select_angle.template operator()<true, true>();
-      return select_angle.template operator()<false, true>();
+      if (mode.constant_speed) return select_angle<PolarMotion, true, true>(mode, fn);
+      return select_angle<PolarMotion, false, true>(mode, fn);
     }
-    if (mode.constant_speed) return select_angle.template operator()<true, false>();
-    select_angle.template operator()<false, false>();
+    if (mode.constant_speed) return select_angle<PolarMotion, true, false>(mode, fn);
+    select_angle<PolarMotion, false, false>(mode, fn);
   }
 
   template<bool Frozen>

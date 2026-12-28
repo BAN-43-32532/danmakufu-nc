@@ -5,9 +5,11 @@ import dnc.engine.asset.unicode;
 
 namespace engine::text {
 auto clamp_pixel(std::int64_t pixel) noexcept -> int {
-  return static_cast<int>(
-    std::clamp<std::int64_t>(pixel, std::numeric_limits<int>::min(), std::numeric_limits<int>::max())
-  );
+  return static_cast<int>(std::ranges::clamp(
+    pixel,
+    static_cast<std::int64_t>(std::numeric_limits<int>::min()),
+    static_cast<std::int64_t>(std::numeric_limits<int>::max())
+  ));
 }
 
 namespace {
@@ -18,7 +20,7 @@ constexpr auto space(wchar_t ch) noexcept -> bool { return ch == L' ' || ch == L
 auto skip(View& s) -> bool {
   while (!s.empty()) {
     if (space(s.front())) s.remove_prefix(1);
-    else if (s.starts_with(L"//")) s.remove_prefix(std::min(s.size(), s.find_first_of(L"\r\n")));
+    else if (s.starts_with(L"//")) s.remove_prefix(std::ranges::min(s.size(), s.find_first_of(L"\r\n")));
     else if (s.starts_with(L"/*")) {
       auto n = s.find(L"*/", 2);
       if (n == s.npos) {
@@ -209,7 +211,7 @@ auto layout_text(View source, LayoutOptions const& options, Measure measure, std
   Mark current{.font = options.font, .ruby = {}};
   auto border = options.font.inset();
   auto finish = [&](bool advance) {
-    info.width  = std::max(info.width, line.width);
+    info.width  = std::ranges::max(info.width, line.width);
     info.height = clamp_pixel(std::int64_t{info.height} + line.height + (advance ? options.leading : 0));
     info.lines.emplace_back(std::move(line));
     line = Line{};
@@ -231,7 +233,7 @@ auto layout_text(View source, LayoutOptions const& options, Measure measure, std
       if (options.width > 0 && !line.codes.empty() && line.width + width + extra >= options.width) finish(true);
       if (options.height > 0 && std::int64_t{info.height} + extent.height > options.height) return false;
       line.width  = clamp_pixel(line.width + width);
-      line.height = std::max(line.height, extent.height);
+      line.height = std::ranges::max(line.height, extent.height);
       line.codes.push_back(code);
     }
     return true;
@@ -334,7 +336,7 @@ place_text(TextInfo const& info, LayoutOptions const& options, std::function_ref
   if (options.height > 0 && options.vertical == Align::center) y += std::int64_t{options.height / 2} - info.height / 2;
   if (options.height > 0 && options.vertical == Align::bottom) y += std::int64_t{options.height} - info.height;
   int height{};
-  for (int i = std::max(1, info.first) - 1; i < info.last && std::cmp_less(i, info.lines.size()); ++i) {
+  for (int i = std::ranges::max(1, info.first) - 1; i < info.last && std::cmp_less(i, info.lines.size()); ++i) {
     auto const&  line = info.lines[i];
     std::int64_t x    = i ? 0 : options.left;
     if (options.horizontal == Align::left && i && info.indent) x = options.font.height;
@@ -412,7 +414,7 @@ auto rasterize(GlyphAtlas& atlas, GlyphCacheKey const& key, RasterMetrics metric
   style.charset       = f.charset;
   style.underline     = f.underline != 0;
   style.italic        = f.italic != 0;
-  style.font_size_px  = static_cast<float>(std::max(1, metrics.pixels));
+  style.font_size_px  = static_cast<float>(std::ranges::max(1, metrics.pixels));
   style.raster_scale  = metrics.scale;
   style.top_color     = math::Color::from_argb_u32(f.top);
   style.bottom_color  = math::Color::from_argb_u32(f.bottom);

@@ -3,14 +3,14 @@ import dnc.engine.session;
 
 #ifdef DNC_SESSION_TEST
 extern "C++" {
-bool session_checkpoint(unsigned);
-void session_release(unsigned);
+auto session_checkpoint(unsigned) -> bool;
+auto session_release(unsigned) -> void;
 }
 #endif
 
 using engine::session::Step;
 
-Step release_step(engine::session::EngineCore& owner) {
+auto release_step(engine::session::EngineCore& owner) -> Step {
   auto step = owner.pop();
 #ifdef DNC_SESSION_TEST
   session_release(static_cast<unsigned>(step));
@@ -18,7 +18,7 @@ Step release_step(engine::session::EngineCore& owner) {
   return step;
 }
 
-bool claim(engine::session::EngineCore& owner, Step step) {
+auto claim(engine::session::EngineCore& owner, Step step) -> bool {
   if (!owner.acquired(step)) return false;
 #ifdef DNC_SESSION_TEST
   return session_checkpoint(static_cast<unsigned>(step));

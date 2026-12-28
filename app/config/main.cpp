@@ -30,7 +30,7 @@ auto open_link(Action action) -> bool {
   return false;
 }
 
-auto window_scale(SDL_Window* window) -> float { return std::max(1.f, SDL_GetWindowDisplayScale(window)); }
+auto window_scale(SDL_Window* window) -> float { return std::ranges::max(1.f, SDL_GetWindowDisplayScale(window)); }
 
 auto size_window(SDL_Window* window, float dpi, bool initial) -> bool {
   auto const density = SDL_GetWindowPixelDensity(window);
@@ -40,16 +40,16 @@ auto size_window(SDL_Window* window, float dpi, bool initial) -> bool {
   if (auto display = SDL_GetDisplayForWindow(window); display && SDL_GetDisplayUsableBounds(display, &usable)) {
     int top{}, left{}, bottom{}, right{};
     SDL_GetWindowBordersSize(window, &top, &left, &bottom, &right);
-    max_w = std::max(1, usable.w - left - right);
-    max_h = std::max(1, usable.h - top - bottom);
+    max_w = std::ranges::max(1, usable.w - left - right);
+    max_h = std::ranges::max(1, usable.h - top - bottom);
   }
-  auto const min_w = std::clamp(static_cast<int>(880 * ratio), 1, max_w);
-  auto const min_h = std::clamp(static_cast<int>(640 * ratio), 1, max_h);
+  auto const min_w = std::ranges::clamp(static_cast<int>(880 * ratio), 1, max_w);
+  auto const min_h = std::ranges::clamp(static_cast<int>(640 * ratio), 1, max_h);
   if (!SDL_SetWindowMinimumSize(window, min_w, min_h)) return false;
   int w{}, h{};
   if (!SDL_GetWindowSize(window, &w, &h)) return false;
-  auto const target_w = std::clamp(initial ? static_cast<int>(920 * ratio) : w, min_w, max_w);
-  auto const target_h = std::clamp(initial ? static_cast<int>(688 * ratio) : h, min_h, max_h);
+  auto const target_w = std::ranges::clamp(initial ? static_cast<int>(920 * ratio) : w, min_w, max_w);
+  auto const target_h = std::ranges::clamp(initial ? static_cast<int>(688 * ratio) : h, min_h, max_h);
   return (w == target_w && h == target_h) || SDL_SetWindowSize(window, target_w, target_h);
 }
 
@@ -81,7 +81,7 @@ struct Session {
     if (text_input_active) SDL_StopTextInput(window);
   }
 
-  static void wake() noexcept {
+  static auto wake() noexcept -> void {
     SDL_Event event{};
     event.type = SDL_EVENT_USER;
     SDL_PushEvent(&event);
@@ -164,13 +164,13 @@ struct Session {
     updates.begin(args, view.draft.graphics, [&] { return save_update_preferences(); }, [] { wake(); });
   }
 
-  void refresh_pads() {
+  auto refresh_pads() -> void {
     view.pads.clear();
-    for (std::size_t i = 0; i < std::min<std::size_t>(hub.count(), engine::input::max_pads); ++i)
+    for (std::size_t i = 0; i < std::ranges::min(hub.count(), std::size_t{engine::input::max_pads}); ++i)
       view.pads.push_back(hub.name(i).empty() ? std::string{} : std::format("{}  {}", i + 1, hub.name(i)));
   }
 
-  void update_style() {
+  auto update_style() -> void {
     mode = theme();
     engine::platform::title_bar(window, mode != model::ThemeMode::light);
     auto const dpi = window_scale(window);
@@ -182,15 +182,15 @@ struct Session {
     view.logical        = {cfg.get_screen_width(), cfg.get_screen_height()};
   }
 
-  void mark_dirty(int frames) { dirty = std::max(dirty, frames); }
+  auto mark_dirty(int frames) -> void { dirty = std::ranges::max(dirty, frames); }
 
-  void sync_text_input() {
+  auto sync_text_input() -> void {
     bool const want = focused && !view.capture && gui::GetIO().WantTextInput;
     if (want == text_input_active) return;
     if (want ? SDL_StartTextInput(window) : SDL_StopTextInput(window)) text_input_active = want;
   }
 
-  void refresh_display(bool force_resize, bool layout_changed = false) {
+  auto refresh_display(bool force_resize, bool layout_changed = false) -> void {
     auto        next    = gfx::query_display_hdr(window);
     auto const  display = SDL_GetDisplayForWindow(window);
     auto const& old     = view.display;
@@ -207,7 +207,7 @@ struct Session {
     } else if (brightness) mark_dirty(2);
   }
 
-  void command(Action action) {
+  auto command(Action action) -> void {
     if (action == Action::none) return;
     view.error = nullptr;
     switch (action) {
@@ -286,7 +286,7 @@ struct Session {
     return quit ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
   }
 
-  void consume(SDL_Event const& event) {
+  auto consume(SDL_Event const& event) -> void {
     switch (event.type) {
     case SDL_EVENT_USER: return;
     case SDL_EVENT_QUIT:
@@ -467,20 +467,20 @@ auto init(void** state, std::span<std::string_view const> args) -> SDL_AppResult
 }
 }  // namespace desktop
 
-extern "C" SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
+extern "C" auto SDL_AppInit(void** state, int argc, char** argv) -> SDL_AppResult {
   engine::platform::install_crash_guard();
   auto arguments = engine::platform::normalize_arguments(argc, argv);
   return desktop::init(state, arguments);
 }
 
-extern "C" SDL_AppResult SDL_AppEvent(void* state, SDL_Event* event) {
+extern "C" auto SDL_AppEvent(void* state, SDL_Event* event) -> SDL_AppResult {
   if (!state) return SDL_APP_CONTINUE;
   auto& ui = *static_cast<desktop::Session*>(state);
   ui.consume(*event);
   return ui.quit ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
 }
 
-extern "C" SDL_AppResult SDL_AppIterate(void* state) {
+extern "C" auto SDL_AppIterate(void* state) -> SDL_AppResult {
   if (!state) return SDL_APP_CONTINUE;
   auto& ui = *static_cast<desktop::Session*>(state);
   if (std::exchange(ui.iterating, true)) return SDL_APP_CONTINUE;
@@ -489,6 +489,4 @@ extern "C" SDL_AppResult SDL_AppIterate(void* state) {
   return result;
 }
 
-extern "C" void SDL_AppQuit(void*, SDL_AppResult) {
-  desktop::application.reset();
-}
+extern "C" auto SDL_AppQuit(void*, SDL_AppResult) -> void { desktop::application.reset(); }

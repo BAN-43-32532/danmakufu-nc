@@ -11,7 +11,7 @@ namespace {
 constexpr int KEY_FREE = 0, KEY_PUSH = 1, KEY_PULL = 2, KEY_HOLD = 3, DIK_LCONTROL = 29, DIK_LSHIFT = 42, DIK_R = 19;
 }  // namespace
 
-void Application::dump_projected_layers(std::string const& path) {
+auto Application::dump_projected_layers(std::string const& path) -> void {
   auto& session = graphics;
   session.prepare_frame();
   auto passes = std::move(session.frame.passes);
@@ -68,12 +68,12 @@ void Application::dump_projected_layers(std::string const& path) {
   }
 }
 
-void Application::resume_timing() {
+auto Application::resume_timing() -> void {
   timing.resume();
   graphics.present_ns = 0;
 }
 
-bool Application::iterate() {
+auto Application::iterate() -> bool {
   if (!running) return false;
   engine::platform::FrameSchedule schedule;
   if (!headless) {
@@ -107,7 +107,7 @@ bool Application::iterate() {
   return running;
 }
 
-bool Application::logic_step(bool final_step, unsigned steps) {
+auto Application::logic_step(bool final_step, unsigned steps) -> bool {
   if (frames == std::numeric_limits<int>::max() || sampled_frame == std::numeric_limits<int>::max()) return false;
   if (!running || !core.begin_frame()) return false;
   auto*                                               probe = sampling ? telemetry::Profile::get() : nullptr;
@@ -280,7 +280,7 @@ bool Application::logic_step(bool final_step, unsigned steps) {
     auto const shot_count = shots ? shots->get_shot_count_all() : 0;
     if (tracking && info && !info->is_error() && stage_frames > sampled_frame) {
       sampled_frame = stage_frames;
-      max_shots     = std::max(max_shots, shot_count);
+      max_shots     = std::ranges::max(max_shots, shot_count);
       // FNV-1a over the live virtual keys (left through user2), once per stage frame.
       for (int key = game::Services::KEY_LEFT; key <= game::Services::KEY_USER2; ++key)
         input_hash = (input_hash ^ this->key(key)) * 1099511628211ULL;

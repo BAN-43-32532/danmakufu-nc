@@ -11,7 +11,7 @@ import dnc.engine.core.utility;
 import dnc.engine.core.type;
 Journal journal;
 
-void Journal::write(std::string const& text, Level level, bool script) const {
+auto Journal::write(std::string const& text, Level level, bool script) const -> void {
   if (sink)
     sink->write(
       script ? text : engine::log::sanitize_message(text, PathProperty::module_directory()),
@@ -20,13 +20,13 @@ void Journal::write(std::string const& text, Level level, bool script) const {
     );
 }
 
-void Journal::report(std::string const& message) {
-  std::scoped_lock lock(gate);
+auto Journal::report(std::string const& message) -> void {
+  std::scoped_lock lock{gate};
   if (problem.empty()) problem = message;
 }
 
-std::string Journal::take() {
-  std::scoped_lock lock(gate);
+auto Journal::take() -> std::string {
+  std::scoped_lock lock{gate};
   return std::exchange(problem, {});
 }
 
@@ -35,7 +35,7 @@ auto Journal::dialog_log_path() const -> std::string {
   return active_log_path;
 }
 
-bool Journal::dialog(std::string const& msg) {
+auto Journal::dialog(std::string const& msg) -> bool {
   if (headless) return false;
   auto const       path = dialog_log_path();
   std::string_view body(msg);
@@ -58,7 +58,7 @@ bool Journal::dialog(std::string const& msg) {
       == engine::platform::DialogAction::closed;
 }
 
-bool mount(rt::VfsHost& files, std::string const& path, std::uint64_t* confirmed, std::uint64_t offset) {
+auto mount(rt::VfsHost& files, std::string const& path, std::uint64_t* confirmed, std::uint64_t offset) -> bool {
   std::string conflict;
   auto        mounted = files.mount(path, conflict, confirmed, offset);
   if (mounted) return true;
@@ -110,7 +110,7 @@ rt::ClientServices client_services(rt::VfsHost& files, engine::script::DialectPr
   return ports;
 }
 
-bool Application::start(SDL_Window* window) {
+auto Application::start(SDL_Window* window) -> bool {
   main_window    = window;
   journal.window = window;
   running        = true;
@@ -120,7 +120,7 @@ bool Application::start(SDL_Window* window) {
   if (!core.config.scripts.empty()) engine::script::CompiledScript::prime_cache();
   if (!claim(core, Step::timing)) return false;
   timing.bind(&core.pacer);
-  automatic = config.get_fps_type() == Configuration::FPS_AUTO;
+  automatic            = config.get_fps_type() == Configuration::fps_auto;
   timing.base_fps = core.config.logic_fps ? core.config.logic_fps : config.get_standard_fps();
   timing.speed_percent = core.config.game_speed;
   timing.skip_rate = config.get_skip_rate();
@@ -197,7 +197,7 @@ bool Application::start(SDL_Window* window) {
   return true;
 }
 
-void Application::connect() {
+auto Application::connect() -> void {
   api.services = {&textures, sounds.get(), &graphics, &input, &api.backup3, &api.backup2};
   api.client   = client_services(files, dialect);
   api.backup2.sx = dialect.semantics.typed_int64;
@@ -230,7 +230,7 @@ void Application::connect() {
       p->motion_fallback += v.motion_fallback;
       p->candidates      += v.candidates;
       p->batches         += v.batches;
-      for (std::size_t i = 0; i < std::min(v.slow_types.size(), p->slow_types.size()); ++i)
+      for (std::size_t i = 0; i < std::ranges::min(v.slow_types.size(), p->slow_types.size()); ++i)
         p->slow_types[i] += v.slow_types[i];
     }
   });
@@ -252,7 +252,7 @@ void Application::connect() {
     case clear_shaders: {
       programs.clear();
       decltype(effects) old;
-      std::scoped_lock  lock(shader_gate);
+      std::scoped_lock  lock{shader_gate};
       old.swap(effects);
       break;
     }
@@ -280,7 +280,7 @@ void Application::connect() {
       return sizes;
     }
     auto const w = config.get_screen_width(), h = config.get_screen_height();
-    for (int index = Configuration::WINDOW_SIZE_640x480; index <= Configuration::WINDOW_SIZE_1920x1200; ++index) {
+    for (int index = Configuration::window_size_640x480; index <= Configuration::window_size_1920x1200; ++index) {
       auto const extent = engine::presentation::resolve_window_extent({w, h, index});
       sizes.push_back({extent.width, extent.height});
     }
@@ -350,7 +350,7 @@ void Application::connect() {
   connect_assets();
 }
 
-void Application::finish() {
+auto Application::finish() -> void {
   running = false;
   journal.write("Finalizing application.");
   files.wait();

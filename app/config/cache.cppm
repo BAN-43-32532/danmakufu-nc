@@ -11,22 +11,18 @@ export class CacheJob {
   std::unique_ptr<State> state_;
 
  public:
+  using Wake = void (*)();
   CacheJob();
   CacheJob(CacheJob const&)            = delete;
-  CacheJob& operator=(CacheJob const&) = delete;
+  auto operator=(CacheJob const&) -> CacheJob& = delete;
   CacheJob(CacheJob&&)                 = delete;
-  CacheJob& operator=(CacheJob&&)      = delete;
+  auto operator=(CacheJob&&) -> CacheJob&      = delete;
   ~CacheJob();
 
-  [[nodiscard]] bool busy() const noexcept { return state_ != nullptr; }
+  [[nodiscard]] auto busy() const noexcept -> bool { return state_ != nullptr; }
   [[nodiscard]] auto progress() const -> std::optional<engine::diag::PrecompileProgress>;
-  void cancel() noexcept;
+  auto               cancel() noexcept -> void;
 
-  [[nodiscard]] bool start(
-    bool compile,
-    int page,
-    ui::Report report = ui::Report::window,
-    std::function<void()> wake = {}
-  );
-  [[nodiscard]] bool poll(CacheResult&);
+  [[nodiscard]] auto start(bool compile, int page, ui::Report report = ui::Report::window, Wake wake = nullptr) -> bool;
+  [[nodiscard]] auto poll(CacheResult&) -> bool;
 };

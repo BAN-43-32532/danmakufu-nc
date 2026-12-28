@@ -33,15 +33,15 @@ class Ring {
   static constexpr std::size_t capacity = 2048;
   using Entry                           = Record;
 
-  void push(Record const& record) {
-    std::lock_guard lock(mutex_);
+  auto push(Record const& record) -> void {
+    std::lock_guard lock{mutex_};
     entries_[next_++ % capacity] = record;
   }
 
   // The consumer copies only new records and never holds this lock while drawing.
   auto read(std::uint64_t cursor, auto&& receive) const -> std::uint64_t {
-    std::lock_guard lock(mutex_);
-    if (next_ > capacity) cursor = std::max(cursor, next_ - capacity);
+    std::lock_guard lock{mutex_};
+    if (next_ > capacity) cursor = std::ranges::max(cursor, next_ - capacity);
     for (; cursor < next_; ++cursor) receive(cursor, entries_[cursor % capacity]);
     return next_;
   }
@@ -78,7 +78,7 @@ class FileLog {
   }
 
   [[nodiscard]] auto sink_count() -> std::size_t {
-    std::lock_guard lock(sinks_mutex_);
+    std::lock_guard lock{sinks_mutex_};
     return sinks_.size();
   }
 

@@ -36,7 +36,7 @@ struct View {
   auto reset_status() -> void;
   auto clear_filter() -> void;
   auto filter_field() -> void;
-  void key_field();
+  auto key_field() -> void;
 
   [[nodiscard]] auto job_options(bool packing) const -> arc::PackOptions {
     auto options = model.options;

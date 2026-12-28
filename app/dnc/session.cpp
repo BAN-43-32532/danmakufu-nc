@@ -19,7 +19,7 @@ using graphics_backends = gfx::BackendList<gfx::D3d12Backend, gfx::D3d11Backend,
 std::string codepage;
 using engine::session::Step;
 
-void apply_window_theme(auto& core, std::string_view preference) {
+auto apply_window_theme(auto& core, std::string_view preference) -> void {
   auto mode = engine::config_ui::resolve_theme(SDL_GetSystemTheme(), engine::platform::high_contrast(), preference);
   engine::platform::title_bar(core.window.sdl_window(), mode != engine::config_ui::ThemeMode::light);
   core.overlay.set_theme(mode);
@@ -48,10 +48,10 @@ struct Session {
 
   Session(Session const&)            = delete;
   Session(Session&&)                 = delete;
-  Session& operator=(Session const&) = delete;
-  Session& operator=(Session&&)      = delete;
+  auto operator=(Session const&) -> Session& = delete;
+  auto operator=(Session&&) -> Session&      = delete;
 
-  void resize() {
+  auto resize() -> void {
     auto const& m       = core.metrics;
     bool const  refresh = m.pixel_width && m.pixel_height && std::exchange(pending_display, false);
     app->resize(m.pixel_width, m.pixel_height, m.display_scale, refresh);
@@ -275,10 +275,10 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   engine::platform::SingleInstance instance;
   auto const root = PathProperty::module_directory();
   if (!headless && !allow_multiple && !instance.acquire("dnc", root)) {
-    (void)instance.activate_existing();
+    [[maybe_unused]] auto const ignored = instance.activate_existing();
     return SDL_APP_SUCCESS;
   }
-  if (!headless) (void) engine::jobs::apply_performance_qos();
+  if (!headless) { [[maybe_unused]] auto const ignored = engine::jobs::apply_performance_qos(); }
   auto  settings = std::make_unique<Configuration>(PathProperty::module_directory(), codepage);
   auto* config   = settings.get();
   for (auto const& [key, setting]: config->graphics) options.try_emplace(key, setting);
@@ -616,7 +616,7 @@ auto executor::iterate(void* state) -> SDL_AppResult {
             start        = stamp();
             result       = executor::event(state, &event);
             maintenance += stamp() - start;
-          } else SDL_DelayNS(std::min<std::uint64_t>(remaining, 1'000'000));
+          } else SDL_DelayNS(std::ranges::min(remaining, std::uint64_t{1'000'000}));
           return result == SDL_APP_CONTINUE;
         });
       }

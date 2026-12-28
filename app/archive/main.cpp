@@ -21,7 +21,7 @@ namespace model = engine::config_ui;
 namespace gfx   = engine::graphics;
 using Backends  = gfx::BackendList<gfx::D3d12Backend, gfx::D3d11Backend, gfx::VulkanBackend>;
 
-auto window_scale(SDL_Window* window) -> float { return std::max(1.f, SDL_GetWindowDisplayScale(window)); }
+auto window_scale(SDL_Window* window) -> float { return std::ranges::max(1.f, SDL_GetWindowDisplayScale(window)); }
 
 auto size_window(SDL_Window* window, float dpi, bool initial) -> bool {
   auto const density = SDL_GetWindowPixelDensity(window);
@@ -31,16 +31,16 @@ auto size_window(SDL_Window* window, float dpi, bool initial) -> bool {
   if (auto display = SDL_GetDisplayForWindow(window); display && SDL_GetDisplayUsableBounds(display, &usable)) {
     int top{}, left{}, bottom{}, right{};
     SDL_GetWindowBordersSize(window, &top, &left, &bottom, &right);
-    max_w = std::max(1, usable.w - left - right);
-    max_h = std::max(1, usable.h - top - bottom);
+    max_w = std::ranges::max(1, usable.w - left - right);
+    max_h = std::ranges::max(1, usable.h - top - bottom);
   }
-  auto const min_w = std::clamp(static_cast<int>(600 * ratio), 1, max_w);
-  auto const min_h = std::clamp(static_cast<int>(420 * ratio), 1, max_h);
+  auto const min_w = std::ranges::clamp(static_cast<int>(600 * ratio), 1, max_w);
+  auto const min_h = std::ranges::clamp(static_cast<int>(420 * ratio), 1, max_h);
   if (!SDL_SetWindowMinimumSize(window, min_w, min_h)) return false;
   int w{}, h{};
   if (!SDL_GetWindowSize(window, &w, &h)) return false;
-  auto const target_w = std::clamp(initial ? static_cast<int>(720 * ratio) : w, min_w, max_w);
-  auto const target_h = std::clamp(initial ? static_cast<int>(520 * ratio) : h, min_h, max_h);
+  auto const target_w = std::ranges::clamp(initial ? static_cast<int>(720 * ratio) : w, min_w, max_w);
+  auto const target_h = std::ranges::clamp(initial ? static_cast<int>(520 * ratio) : h, min_h, max_h);
   return (w == target_w && h == target_h) || SDL_SetWindowSize(window, target_w, target_h);
 }
 
@@ -65,7 +65,7 @@ auto receive(void* context, char const* const* files, int) -> void {
   std::unique_ptr<std::shared_ptr<Mailbox>> owner(static_cast<std::shared_ptr<Mailbox>*>(context));
   auto&                                     box = **owner;
   {
-    std::scoped_lock lock(box.mutex);
+    std::scoped_lock lock{box.mutex};
     box.paths.emplace();
     box.error = !files;
     if (files)
@@ -167,7 +167,7 @@ struct Session {
     view.status = scanning ? labels::scanning : pack ? labels::packing : verify ? labels::verifying : labels::unpacking;
     view.progress = {};
     {
-      std::scoped_lock lock(box->mutex);
+      std::scoped_lock lock{box->mutex};
       box->error_detail.clear();
       box->output_path.clear();
       box->progress = {};
@@ -191,7 +191,7 @@ struct Session {
         if (now < next && progress.completed_items != progress.total_items) return;
         next = now + std::chrono::milliseconds(40);
         {
-          std::scoped_lock lock(mail->mutex);
+          std::scoped_lock lock{mail->mutex};
           mail->progress = progress;
         }
         wake();
@@ -213,7 +213,7 @@ struct Session {
         if (!report) result = std::unexpected(report.error());
       } else result = arc::unpack(path, target, indices, {.key = options.key}, stop, notify);
       {
-        std::scoped_lock lock(mail->mutex);
+        std::scoped_lock lock{mail->mutex};
         if (found) {
           mail->folder = std::move(found);
           mail->result = labels::scanning;
@@ -308,10 +308,10 @@ struct Session {
     std::optional<std::vector<std::string>> reply;
     bool                                     error{};
     {
-      std::scoped_lock lock(box->mutex);
+      std::scoped_lock lock{box->mutex};
       if (view.busy) {
         view.progress = box->progress;
-        dirty         = std::max(dirty, 1);
+        dirty         = std::ranges::max(dirty, 1);
         if (box->result != labels::ready) {
           found             = std::exchange(box->folder, std::nullopt);
           view.status = box->result;
@@ -390,7 +390,7 @@ struct Session {
     case SDL_EVENT_WINDOW_MOUSE_LEAVE:
     case SDL_EVENT_MOUSE_WHEEL:
       host.event(event);
-      dirty = std::max(dirty, 1);
+      dirty = std::ranges::max(dirty, 1);
       return;
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
     case SDL_EVENT_KEY_UP                   :
@@ -505,20 +505,20 @@ auto init(void** state, std::span<std::string_view const> args) -> SDL_AppResult
 }
 }  // namespace archive_app
 
-extern "C" SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
+extern "C" auto SDL_AppInit(void** state, int argc, char** argv) -> SDL_AppResult {
   engine::platform::install_crash_guard();
   auto arguments = engine::platform::normalize_arguments(argc, argv);
   return archive_app::init(state, arguments);
 }
 
-extern "C" SDL_AppResult SDL_AppEvent(void* state, SDL_Event* event) {
+extern "C" auto SDL_AppEvent(void* state, SDL_Event* event) -> SDL_AppResult {
   if (!state) return SDL_APP_CONTINUE;
   auto& ui = *static_cast<archive_app::Session*>(state);
   ui.consume(*event);
   return ui.quit ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
 }
 
-extern "C" SDL_AppResult SDL_AppIterate(void* state) {
+extern "C" auto SDL_AppIterate(void* state) -> SDL_AppResult {
   if (!state) return SDL_APP_CONTINUE;
   auto& ui = *static_cast<archive_app::Session*>(state);
   if (std::exchange(ui.iterating, true)) return SDL_APP_CONTINUE;
@@ -527,4 +527,4 @@ extern "C" SDL_AppResult SDL_AppIterate(void* state) {
   return result;
 }
 
-extern "C" void SDL_AppQuit(void*, SDL_AppResult) { archive_app::application.reset(); }
+extern "C" auto SDL_AppQuit(void*, SDL_AppResult) -> void { archive_app::application.reset(); }

@@ -121,7 +121,7 @@ class AudioSystem {
   AudioSystem(AudioSystem&&) noexcept;
   auto operator=(AudioSystem&&) noexcept -> AudioSystem&;
   ~AudioSystem();
-  void quiesce();
+  auto quiesce() -> void;
 
   auto               output_status() const -> OutputStatus;
   auto               output_mode() const -> audio_output_mode;

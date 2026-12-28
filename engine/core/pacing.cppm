@@ -48,7 +48,7 @@ class BacklogPacer {
   auto discard(std::size_t count) noexcept -> void {
     while (count && head_ != tail_) {
       auto&      cohort = queue_[head_ % queue_.size()];
-      auto const n      = std::min(count, cohort.count);
+      auto const n      = std::ranges::min(count, cohort.count);
       count            -= n;
       cohort.count     -= n;
       if (!cohort.count) ++head_;
@@ -90,13 +90,15 @@ class BacklogPacer {
     s.production       = std::lerp(s.production, static_cast<double>(produced), policy_.ema_alpha);
     // Correct carry-over even below the soft watermark, otherwise a constant stream
     // can preserve the deficit from the first few EWMA samples indefinitely.
-    auto const backlog = ready_pending - std::min(ready_pending, produced);
-    auto const excess  = ready_pending - std::min(ready_pending, policy_.soft_backlog);
+    auto const backlog = ready_pending - std::ranges::min(ready_pending, produced);
+    auto const excess  = ready_pending - std::ranges::min(ready_pending, policy_.soft_backlog);
     auto const due     = quota(
-      std::max(1.0, s.production + policy_.catchup_gain * (static_cast<double>(backlog) + static_cast<double>(excess)))
+      std::ranges::max(
+        1.0, s.production + policy_.catchup_gain * (static_cast<double>(backlog) + static_cast<double>(excess))
+      )
     );
     // Accrue once, even if no slack callback runs. A replan cannot charge the same frame twice.
-    s.debt   = due + std::min(s.debt, ready_pending - due);
+    s.debt   = due + std::ranges::min(s.debt, ready_pending - due);
     minimum_ = 0;
     if (ready_pending >= policy_.hard_backlog || s.oldest_age_frames >= policy_.max_age_frames) {
       minimum_ = due;
@@ -106,15 +108,15 @@ class BacklogPacer {
 
   [[nodiscard]] auto plan_budget(std::uint64_t slack_budget_ns) const noexcept -> Plan {
     auto const& s      = stats_;
-    auto const  floor  = minimum_ - std::min(minimum_, s.completed);
-    auto const  fit    = static_cast<double>(slack_budget_ns) / std::max(1.0, s.ewma_step_ns);
+    auto const  floor  = minimum_ - std::ranges::min(minimum_, s.completed);
+    auto const  fit    = static_cast<double>(slack_budget_ns) / std::ranges::max(1.0, s.ewma_step_ns);
     auto const  target = fit >= static_cast<double>(s.debt) ? s.debt : static_cast<std::size_t>(fit);
-    return {floor, std::max(floor, target), minimum_ != 0};
+    return {floor, std::ranges::max(floor, target), minimum_ != 0};
   }
 
   auto on_step_done(std::uint64_t step_ns) noexcept -> void {
     auto&      s    = stats_;
-    auto const cost = static_cast<double>(std::max<std::uint64_t>(1, step_ns));
+    auto const cost = static_cast<double>(std::ranges::max(std::uint64_t{1}, step_ns));
     s.ewma_step_ns  = s.ewma_step_ns > 0 ? std::lerp(s.ewma_step_ns, cost, policy_.ema_alpha) : cost;
     ++s.completed;
     if (s.debt) --s.debt;

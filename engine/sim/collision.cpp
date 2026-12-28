@@ -56,10 +56,10 @@ auto bounds(Circle const& c) noexcept -> Box { return {c.x - c.r, c.y - c.r, c.x
 
 auto bounds(Segment const& s) noexcept -> Box {
   return {
-    std::min(s.x, s.u) - s.width,
-    std::min(s.y, s.v) - s.width,
-    std::max(s.x, s.u) + s.width,
-    std::max(s.y, s.v) + s.width
+    std::ranges::min(s.x, s.u) - s.width,
+    std::ranges::min(s.y, s.v) - s.width,
+    std::ranges::max(s.x, s.u) + s.width,
+    std::ranges::max(s.y, s.v) + s.width
   };
 }
 
@@ -230,8 +230,8 @@ auto Frame::build(Space const& space) -> bool {
   if (estimated >= pairs / batch) return false;
   auto&      grid  = scratch_->grid;
   auto const heads = cols * (sizeof(Box) / sizeof(Id));
-  auto const links = std::min(pairs, 4 * (rows + cols));
-  if (!grid.configure(pitch_, field_, std::min(heads, pairs - estimated))) {
+  auto const links = std::ranges::min(pairs, 4 * (rows + cols));
+  if (!grid.configure(pitch_, field_, std::ranges::min(heads, pairs - estimated))) {
     stats_.budget_exceeded = true;
     return false;
   }
@@ -336,7 +336,7 @@ auto Frame::gather(Channel channel, simd::Plan const& plan, std::optional<Key> c
     auto const& cols    = reverse ? a : b;
     for (auto row: rows.circle_ids) {
       for (std::size_t base = 0; base < cols.circle_ids.size(); base += capacity) {
-        auto const count = std::min(capacity, cols.circle_ids.size() - base);
+        auto const count = std::ranges::min(capacity, cols.circle_ids.size() - base);
         batch(rows, row, cols.circles[base / capacity], count, [&](Id k) {
           auto const col = cols.circle_ids[base + k];
           if (reverse) emit(col, row);

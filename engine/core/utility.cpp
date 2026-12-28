@@ -51,7 +51,7 @@ auto split_pattern(std::wstring_view source, std::wstring_view pattern) -> std::
   return result;
 }
 
-std::string replace(ReplaceBytes spec) {
+auto replace(ReplaceBytes spec) -> std::string {
   auto [s, p, r, count, first, last] = spec;
   if (p.empty() || first < 0) return std::string(s);
   std::string value;
@@ -73,7 +73,7 @@ std::string replace(ReplaceBytes spec) {
   return value;
 }
 
-std::string ascii_case(std::string_view value, bool upper) {
+auto ascii_case(std::string_view value, bool upper) -> std::string {
   std::string result(value);
   for (auto& c: result) {
     if (upper && c >= 'a' && c <= 'z') c = static_cast<char>(c - 32);
@@ -84,7 +84,7 @@ std::string ascii_case(std::string_view value, bool upper) {
 
 auto PathProperty::canonicalize(std::string_view path) -> std::string {
   auto native = io::native_path(path);
-  std::array<wchar_t, MAX_PATH> result{};
+  std::wstring result(MAX_PATH, L'\0');
   if (native.size() < MAX_PATH && PathCanonicalizeW(result.data(), native.c_str())) return io::utf8_path(result.data());
   return vfs::canonicalize_path(path);
 }
@@ -116,7 +116,7 @@ auto PathProperty::get_path_without_module_directory(std::string_view path) -> s
 auto PathProperty::get_relative_directory(std::string_view from, std::string_view to) -> std::string {
   auto start = io::native_path(from);
   auto end_path = io::native_path(to);
-  std::array<wchar_t, MAX_PATH> result{};
+  std::wstring result(MAX_PATH, L'\0');
   if (start.size() < MAX_PATH && end_path.size() < MAX_PATH &&
       PathRelativePathToW(result.data(), start.c_str(), FILE_ATTRIBUTE_DIRECTORY, end_path.c_str(), FILE_ATTRIBUTE_DIRECTORY))
     return get_file_directory(io::utf8_path(result.data()));
@@ -163,7 +163,7 @@ auto PathProperty::get_relative_directory(std::string_view from, std::string_vie
   return rel;
 }
 
-std::string parse_error(std::string_view path, int line, std::string_view detail) {
+auto parse_error(std::string_view path, int line, std::string_view detail) -> std::string {
   return "Parse failed path["
        + std::string(path)
        + "] line["
@@ -187,12 +187,12 @@ Scanner::Scanner(std::wstring const& text) {
   else source_ = text;
 }
 
-wchar_t Scanner::current_unit() const noexcept {
+auto Scanner::current_unit() const noexcept -> wchar_t {
   auto pos = static_cast<std::size_t>(pointer_ / 2 - 1);
   return pos < source_.size() ? source_[pos] : 0;
 }
 
-wchar_t Scanner::next_unit() {
+auto Scanner::next_unit() -> wchar_t {
   if (!has_next()) {
     fail_scan(L"Scanner: End-of-file already reached.");
     return 0;
@@ -201,7 +201,7 @@ wchar_t Scanner::next_unit() {
   return current_unit();
 }
 
-void Scanner::skip_comment_text() {
+auto Scanner::skip_comment_text() -> void {
   while (true) {
     int pos_start = pointer_;
     skip_space();
@@ -232,7 +232,7 @@ void Scanner::skip_comment_text() {
   }
 }
 
-void Scanner::skip_space() {
+auto Scanner::skip_space() -> void {
   wchar_t ch = current_unit();
   while (true) {
     if (ch != L' ' && ch != L'\t') break;
@@ -240,105 +240,105 @@ void Scanner::skip_space() {
   }
 }
 
-Token& Scanner::advance_to_next(bool materialize) {
+auto Scanner::advance_to_next(bool materialize) -> Token& {
   if (!has_next()) {
     signal_scan_failure(L"Scanner::Next: End-of-file already reached.");
-    token_.type_ = Token::TK_EOF;
+    token_.type_ = Token::tk_eof;
     return token_;
   }
 
   skip_comment_text();
   if (has_error()) {
-    token_.type_ = Token::TK_EOF;
+    token_.type_ = Token::tk_eof;
     return token_;
   }
 
   wchar_t ch = current_unit();
 
-  Token::Type type      = Token::TK_UNKNOWN;
+  Token::Type type      = Token::tk_unknown;
   int         pos_start = pointer_;
 
   switch (ch) {
-  case L'\0': type = Token::TK_EOF; break;
+  case L'\0': type = Token::tk_eof; break;
   case L',':
     next_unit();
-    type = Token::TK_COMMA;
+    type = Token::tk_comma;
     break;
   case L'.':
     next_unit();
-    type = Token::TK_PERIOD;
+    type = Token::tk_period;
     break;
   case L'=':
     next_unit();
-    type = Token::TK_EQUAL;
+    type = Token::tk_equal;
     break;
   case L'(':
     next_unit();
-    type = Token::TK_OPENP;
+    type = Token::tk_openp;
     break;
   case L')':
     next_unit();
-    type = Token::TK_CLOSEP;
+    type = Token::tk_closep;
     break;
   case L'[':
     next_unit();
-    type = Token::TK_OPENB;
+    type = Token::tk_openb;
     break;
   case L']':
     next_unit();
-    type = Token::TK_CLOSEB;
+    type = Token::tk_closeb;
     break;
   case L'{':
     next_unit();
-    type = Token::TK_OPENC;
+    type = Token::tk_openc;
     break;
   case L'}':
     next_unit();
-    type = Token::TK_CLOSEC;
+    type = Token::tk_closec;
     break;
   case L'*':
     next_unit();
-    type = Token::TK_ASTERISK;
+    type = Token::tk_asterisk;
     break;
   case L'/':
     next_unit();
-    type = Token::TK_SLASH;
+    type = Token::tk_slash;
     break;
   case L':':
     next_unit();
-    type = Token::TK_COLON;
+    type = Token::tk_colon;
     break;
   case L';':
     next_unit();
-    type = Token::TK_SEMICOLON;
+    type = Token::tk_semicolon;
     break;
   case L'~':
     next_unit();
-    type = Token::TK_TILDE;
+    type = Token::tk_tilde;
     break;
   case L'!':
     next_unit();
-    type = Token::TK_EXCLAMATION;
+    type = Token::tk_exclamation;
     break;
   case L'#':
     next_unit();
-    type = Token::TK_SHARP;
+    type = Token::tk_sharp;
     break;
   case L'|':
     next_unit();
-    type = Token::TK_PIPE;
+    type = Token::tk_pipe;
     break;
   case L'&':
     next_unit();
-    type = Token::TK_AMPERSAND;
+    type = Token::tk_ampersand;
     break;
   case L'<':
     next_unit();
-    type = Token::TK_LESS;
+    type = Token::tk_less;
     break;
   case L'>':
     next_unit();
-    type = Token::TK_GREATER;
+    type = Token::tk_greater;
     break;
 
   case L'"': {
@@ -356,10 +356,10 @@ Token& Scanner::advance_to_next(bool materialize) {
       std::wstring log   = L"Scanner::Next: End-of-file already reached. -> " + error;
       pointer_           = pos_start;
       signal_scan_failure(log);
-      token_.type_ = Token::TK_EOF;
+      token_.type_ = Token::tk_eof;
       return token_;
     }
-    type = Token::TK_STRING;
+    type = Token::tk_string;
     break;
   }
 
@@ -367,18 +367,18 @@ Token& Scanner::advance_to_next(bool materialize) {
   case L'\n':
 
     while (ch == L'\r' || ch == L'\n') ch = next_unit();
-    type = Token::TK_NEWLINE;
+    type = Token::tk_newline;
     break;
 
   case L'+':
   case L'-': {
     if (ch == L'+') {
       ch   = next_unit();
-      type = Token::TK_PLUS;
+      type = Token::tk_plus;
 
     } else if (ch == L'-') {
       ch   = next_unit();
-      type = Token::TK_MINUS;
+      type = Token::tk_minus;
     }
 
     if (!b_permit_sign_number_ || !(ch >= L'0' && ch <= L'9')) break;
@@ -388,17 +388,17 @@ Token& Scanner::advance_to_next(bool materialize) {
   default: {
     if (ch >= L'0' && ch <= L'9') {
       while (ch >= L'0' && ch <= L'9') ch = next_unit();
-      type = Token::TK_INT;
+      type = Token::tk_int;
       if (ch == L'.') {
         ch = next_unit();
         while (ch >= L'0' && ch <= L'9') ch = next_unit();
-        type = Token::TK_REAL;
+        type = Token::tk_real;
       }
 
       if (ch == L'E' || ch == L'e') {
         ch = next_unit();
         while ((ch >= L'0' && ch <= L'9') || ch == L'-') ch = next_unit();
-        type = Token::TK_REAL;
+        type = Token::tk_real;
       }
 
     } else if (((ch >= L'A' && ch <= L'Z') || (ch >= L'a' && ch <= L'z')) || ch == L'_' || ch >= 0x80) {
@@ -407,10 +407,10 @@ Token& Scanner::advance_to_next(bool materialize) {
              || ch == L'_'
              || ch >= 0x80)
         ch = next_unit();
-      type = Token::TK_ID;
+      type = Token::tk_id;
     } else {
       next_unit();
-      type = Token::TK_UNKNOWN;
+      type = Token::tk_unknown;
     }
 
     break;
@@ -427,66 +427,66 @@ Token& Scanner::advance_to_next(bool materialize) {
   }
 
   text = get_string(pos_start, pointer_);
-  if (type == Token::TK_STRING) text = engine::text::replace_all({text, L"\\\"", L"\""});
+  if (type == Token::tk_string) text = engine::text::replace_all({text, L"\\\"", L"\""});
 
   return token_;
 }
 
-bool Scanner::has_next() { return !has_error() && current_unit() != 0 && token_.type_code() != Token::TK_EOF; }
+auto Scanner::has_next() -> bool { return !has_error() && current_unit() != 0 && token_.type_code() != Token::tk_eof; }
 
-std::wstring& Token::get_identifier() {
-  if (type_ != TK_ID) { fail(L"Token::GetIdentifier: Incorrect token type"); }
+auto Token::get_identifier() -> std::wstring& {
+  if (type_ != tk_id) { fail(L"Token::GetIdentifier: Incorrect token type"); }
   return element_;
 }
 
-std::wstring Token::get_string() {
-  if (type_ != TK_STRING || element_.size() < 2) {
+auto Token::get_string() -> std::wstring {
+  if (type_ != tk_string || element_.size() < 2) {
     fail(L"Token::GetString: Incorrect token type");
     return {};
   }
   return element_.substr(1, element_.size() - 2);
 }
 
-int Token::get_integer() {
-  if (type_ != TK_INT) {
+auto Token::get_integer() -> int {
+  if (type_ != tk_int) {
     fail(L"Token::GetInterger: Incorrect token type");
     return {};
   }
   return number<int>(element_);
 }
 
-double Token::get_real() {
-  if (type_ != TK_REAL && type_ != TK_INT) {
+auto Token::get_real() -> double {
+  if (type_ != tk_real && type_ != tk_int) {
     fail(L"Token::GetReal: Incorrect token type");
     return {};
   }
   return number<double>(element_);
 }
 
-bool Token::get_boolean() { return element_ == L"true"; }
+auto Token::get_boolean() -> bool { return element_ == L"true"; }
 
-std::string Token::get_string_a() { return text::to_codepage(get_string(), script_page()); }
+auto Token::get_string_a() -> std::string { return text::to_codepage(get_string(), script_page()); }
 
-std::string Token::get_identifier_a() { return text::to_codepage(get_identifier(), script_page()); }
+auto Token::get_identifier_a() -> std::string { return text::to_codepage(get_identifier(), script_page()); }
 
-std::string Token::get_element_a() { return text::to_codepage(element_, script_page()); }
+auto Token::get_element_a() -> std::string { return text::to_codepage(element_, script_page()); }
 
-void Scanner::check_type(Token& tok, Token::Type type) {
+auto Scanner::check_type(Token& tok, Token::Type type) -> void {
   if (tok.type_ != type) fail_scan(L"CheckType error[" + tok.element_ + L"]:");
 }
 
-void Scanner::check_identifier(Token& tok, std::wstring_view id) {
-  if (tok.type_ != Token::TK_ID || tok.element_ != id) fail_scan(L"CheckID error[" + tok.element_ + L"]:");
+auto Scanner::check_identifier(Token& tok, std::wstring_view id) -> void {
+  if (tok.type_ != Token::tk_id || tok.element_ != id) fail_scan(L"CheckID error[" + tok.element_ + L"]:");
 }
 
-int Scanner::line_index_now() const {
+auto Scanner::line_index_now() const -> int {
   return 1
        + static_cast<int>(
            std::ranges::count(std::wstring_view(source_).substr(0, static_cast<std::size_t>(pointer_ / 2 - 1)), L'\n')
        );
 }
 
-void Scanner::set_current_pointer(int pos) {
+auto Scanner::set_current_pointer(int pos) -> void {
   if (pos < 2 || pos % 2 || std::cmp_greater(pos / 2 - 1, source_.size())) {
     fail_scan(L"Invalid text range");
     return;
@@ -494,7 +494,7 @@ void Scanner::set_current_pointer(int pos) {
   pointer_ = pos;
 }
 
-std::wstring Scanner::get_string(int start, int end) {
+auto Scanner::get_string(int start, int end) -> std::wstring {
   if (start < 2 || end < start || start % 2 || end % 2 || std::cmp_greater(end / 2 - 1, source_.size())) {
     fail_scan(L"Invalid text range");
     return {};
@@ -502,7 +502,7 @@ std::wstring Scanner::get_string(int start, int end) {
   return source_.substr(static_cast<std::size_t>(start / 2 - 1), static_cast<std::size_t>((end - start) / 2));
 }
 
-bool PropertyFile::load(std::string_view path) {
+auto PropertyFile::load(std::string_view path) -> bool {
   values_.clear();
   auto f = io::File::reader(io::native_path(path));
   if (!f) return false;
@@ -514,12 +514,12 @@ bool PropertyFile::load(std::string_view path) {
 
 auto Scanner::read_line() -> std::wstring_view {
   auto const start = static_cast<std::size_t>(pointer_ / 2 - 1);
-  auto const end   = std::min(source_.find_first_of(L"\r\n", start), source_.size());
+  auto const end   = std::ranges::min(source_.find_first_of(L"\r\n", start), source_.size());
   pointer_         = static_cast<int>((end + 1) * 2);
   return std::wstring_view{source_}.substr(start, end - start);
 }
 
-bool PropertyFile::parse(std::span<char const> data) {
+auto PropertyFile::parse(std::span<char const> data) -> bool {
   values_.clear();
   issue_.clear();
   line_ = 1;
@@ -527,11 +527,11 @@ bool PropertyFile::parse(std::span<char const> data) {
   while (scanner.has_next()) {
     line_       = scanner.line_index_now();
     auto& token = scanner.advance_to_next();
-    if (token.type_code() != Token::TK_ID) continue;
+    if (token.type_code() != Token::tk_id) continue;
     auto key = token.element_at_index();
     while (true) {
       auto& part = scanner.advance_to_next();
-      if (scanner.has_error() || part.type_code() == Token::TK_EQUAL) break;
+      if (scanner.has_error() || part.type_code() == Token::tk_equal) break;
       key += part.element_at_index();
     }
     if (scanner.has_error()) break;
@@ -544,17 +544,17 @@ bool PropertyFile::parse(std::span<char const> data) {
   return false;
 }
 
-std::string PropertyFile::get_string(std::string_view key, std::string const& fallback) const {
+auto PropertyFile::get_string(std::string_view key, std::string const& fallback) const -> std::string {
   auto it = values_.find(key);
   return it == values_.end() ? fallback : it->second;
 }
 
-int PropertyFile::get_integer(std::string_view key, int fallback) const {
+auto PropertyFile::get_integer(std::string_view key, int fallback) const -> int {
   auto it = values_.find(key);
   return it == values_.end() ? fallback : number<int>(it->second);
 }
 
-double PropertyFile::get_real(std::string_view key, double fallback) const {
+auto PropertyFile::get_real(std::string_view key, double fallback) const -> double {
   auto it = values_.find(key);
   return it == values_.end() ? fallback : number<double>(it->second);
 }

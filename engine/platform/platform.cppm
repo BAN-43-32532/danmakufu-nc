@@ -1,17 +1,18 @@
 export module dnc.engine.platform;
 import std;
 import dnc.vendor.sdl;
+import dnc.engine.core.callback;
 export import dnc.engine.core.type;
 
 export namespace engine::platform {
-void install_crash_guard() noexcept;
+auto               install_crash_guard() noexcept -> void;
 [[nodiscard]] auto normalize_arguments(int argc, char const* const* argv) -> std::vector<std::string_view>;
 [[nodiscard]] auto default_ui_language() noexcept -> std::string_view;
 [[nodiscard]] auto high_contrast() noexcept -> bool;
 enum class WindowIcon : std::uint8_t { game, config, archive };
 [[nodiscard]] auto native_window_handle(SDL_Window* window) noexcept -> void*;
-void set_window_icon(SDL_Window* window, WindowIcon kind) noexcept;
-void title_bar(SDL_Window* owner, bool dark) noexcept;
+auto               set_window_icon(SDL_Window* window, WindowIcon kind) noexcept -> void;
+auto               title_bar(SDL_Window* owner, bool dark) noexcept -> void;
 
 struct StartupArguments {
   std::vector<std::string_view> options;
@@ -39,8 +40,13 @@ class SingleInstance {
   auto operator=(SingleInstance const&) -> SingleInstance& = delete;
 
   [[nodiscard]] auto acquire(std::string_view app_id, std::string_view directory_utf8) -> bool;
-  using ReceivePaths = std::function<bool(std::vector<std::string>)>;
+  using ReceivePaths = Callback<bool(std::vector<std::string>)>;
   [[nodiscard]] auto listen(SDL_Window* window, ReceivePaths receive) -> bool;
+
+  template<std::invocable<std::vector<std::string>> F>
+  requires(!std::same_as<F, ReceivePaths>) [[nodiscard]] auto listen(SDL_Window* window, F receive) -> bool {
+    return listen(window, ReceivePaths{std::move(receive)});
+  }
   [[nodiscard]] auto forward(std::span<std::string const> paths) const -> bool;
   auto               publish_window(SDL_Window* window) noexcept -> void;
   [[nodiscard]] auto activate_existing() const noexcept -> bool;

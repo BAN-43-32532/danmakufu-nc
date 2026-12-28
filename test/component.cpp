@@ -714,7 +714,7 @@ void configs(std::filesystem::path const& root) {
     check(migrated.graphics.at("window_size") == "1280x960"
           && migrated.key(10)->get_key_code() == 0x1d && migrated.is_log_file()
           && migrated.detected_engine() == (zlabel ? script::DetectedEngine::zlabel : script::DetectedEngine::ph3sx));
-    check(migrated.get_window_size() == Configuration::WINDOW_SIZE_1280x960 && migrated.graphics.at("vsync") == "1");
+    check(migrated.get_window_size() == Configuration::window_size_1280x960 && migrated.graphics.at("vsync") == "1");
     migrated.graphics["game_mode"] = "ph3";
     migrated.graphics["window_size"] = "960x720";
     check(migrated.save_config_file(true));

@@ -31,7 +31,13 @@ auto emit(std::string_view text, bool failure) -> bool {
   }
   while (!text.empty()) {
     if (
-      !WriteFile(handle, text.data(), static_cast<DWORD>(std::min<std::size_t>(text.size(), MAXDWORD)), &sent, nullptr)
+      !WriteFile(
+        handle,
+        text.data(),
+        static_cast<DWORD>(std::ranges::min(text.size(), static_cast<std::size_t>(MAXDWORD))),
+        &sent,
+        nullptr
+      )
       || !sent
     )
       return false;

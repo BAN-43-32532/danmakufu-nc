@@ -3,7 +3,7 @@ import std;
 import dnc.engine.core.type;
 
 export namespace engine::diag {
-inline void invariant([[maybe_unused]] bool condition) noexcept {
+inline auto invariant([[maybe_unused]] bool condition) noexcept -> void {
 #ifndef NDEBUG
   if (!condition) [[unlikely]]
     std::terminate();
