@@ -13,60 +13,68 @@ struct UntypedRecordEntry {
 
 using UntypedEntries = std::vector<UntypedRecordEntry>;
 enum class Compression { automatic, plain, zlib, deflate };
+
 struct CommonValue {
   // The tag values are shared by DNHCDR and DNHRPY.
   enum class Kind : std::uint8_t { integer = 1, real = 2, character = 4, boolean = 8, array = 16 };
 
-  CommonValue() noexcept: integer_{} {}
+  CommonValue() noexcept = default;
 
-  explicit CommonValue(std::int64_t v) noexcept: kind_{Kind::integer}, integer_{v} {}
+  explicit CommonValue(std::int64_t v) noexcept: kind_{Kind::integer}, payload_{pack(v)} {}
 
-  explicit CommonValue(double v) noexcept: kind_{Kind::real}, real_{v} {}
+  explicit CommonValue(double v) noexcept: kind_{Kind::real}, payload_{pack(v)} {}
 
-  explicit CommonValue(std::uint16_t v) noexcept: kind_{Kind::character}, character_{v} {}
+  explicit CommonValue(std::uint16_t v) noexcept: kind_{Kind::character}, payload_{pack(v)} {}
 
-  explicit CommonValue(bool v) noexcept: kind_{Kind::boolean}, boolean_{v} {}
+  explicit CommonValue(bool v) noexcept: kind_{Kind::boolean}, payload_{pack(static_cast<std::uint8_t>(v ? 1u : 0u))} {}
 
   explicit CommonValue(std::vector<CommonValue> v) noexcept: kind_{Kind::array}, array_{std::move(v)} {}
 
-  CommonValue(CommonValue const&);
-  CommonValue(CommonValue&&) noexcept;
-  auto operator=(CommonValue other) noexcept -> CommonValue&;
-  ~CommonValue();
+  CommonValue(CommonValue const&)     = default;
+  CommonValue(CommonValue&&) noexcept = default;
+
+  // Pass by value so assigning from a child inside array_ never aliases this->array_.
+  auto operator=(CommonValue other) noexcept -> CommonValue& {
+    kind_    = other.kind_;
+    payload_ = other.payload_;
+    array_   = std::move(other.array_);
+    return *this;
+  }
+
+  ~CommonValue() = default;
 
   [[nodiscard]] auto kind() const noexcept -> Kind { return kind_; }
 
-  [[nodiscard]] auto integer() const noexcept -> std::int64_t { return integer_; }
+  [[nodiscard]] auto integer() const noexcept -> std::int64_t { return unpack<std::int64_t>(payload_); }
 
-  [[nodiscard]] auto real() const noexcept -> double { return real_; }
+  [[nodiscard]] auto real() const noexcept -> double { return unpack<double>(payload_); }
 
-  [[nodiscard]] auto character() const noexcept -> std::uint16_t { return character_; }
+  [[nodiscard]] auto character() const noexcept -> std::uint16_t { return unpack<std::uint16_t>(payload_); }
 
-  [[nodiscard]] auto boolean() const noexcept -> bool { return boolean_; }
+  [[nodiscard]] auto boolean() const noexcept -> bool { return std::to_integer<std::uint8_t>(payload_[0]) != 0; }
 
   [[nodiscard]] auto array() const noexcept -> std::vector<CommonValue> const& { return array_; }
 
  private:
-  Kind kind_{Kind::integer};
-
-  union {
-    std::int64_t             integer_;
-    double                   real_;
-    std::uint16_t            character_;
-    bool                     boolean_;
-    std::vector<CommonValue> array_;
-  };
+  using Payload = std::array<std::byte, 8>;
 
   template<class T>
-  auto construct(T&& source) -> void {
-    switch (kind_) {
-    case Kind::integer  : integer_ = source.integer_; break;
-    case Kind::real     : real_ = source.real_; break;
-    case Kind::character: character_ = source.character_; break;
-    case Kind::boolean  : boolean_ = source.boolean_; break;
-    case Kind::array    : std::construct_at(&array_, std::forward<T>(source).array_); break;
-    }
+  static constexpr auto pack(T v) noexcept -> Payload {
+    Payload out{};
+    std::ranges::copy(std::bit_cast<std::array<std::byte, sizeof(T)>>(v), out.begin());
+    return out;
   }
+
+  template<class T>
+  static constexpr auto unpack(Payload const& storage) noexcept -> T {
+    std::array<std::byte, sizeof(T)> raw{};
+    std::ranges::copy(std::span{storage}.first<sizeof(T)>(), raw.begin());
+    return std::bit_cast<T>(raw);
+  }
+
+  Kind                     kind_{Kind::integer};
+  Payload                  payload_{};
+  std::vector<CommonValue> array_{};
 };
 
 [[nodiscard]] auto encode_common(CommonValue const&) -> result<std::vector<char>>;

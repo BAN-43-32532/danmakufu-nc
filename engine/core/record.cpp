@@ -6,20 +6,6 @@ import dnc.engine.core.type;
 import dnc.engine.asset.unicode;
 
 namespace engine::record {
-CommonValue::CommonValue(CommonValue const& other): kind_{other.kind_} { construct(other); }
-
-CommonValue::CommonValue(CommonValue&& other) noexcept: kind_{other.kind_} { construct(std::move(other)); }
-
-// Taking the value first also handles assignment from a child of this array.
-auto CommonValue::operator=(CommonValue other) noexcept -> CommonValue& {
-  std::destroy_at(this);
-  return *std::construct_at(this, std::move(other));
-}
-
-CommonValue::~CommonValue() {
-  if (kind_ == Kind::array) std::destroy_at(&array_);
-}
-
 namespace {
 constexpr std::size_t bound = std::numeric_limits<int>::max();
 static_assert(

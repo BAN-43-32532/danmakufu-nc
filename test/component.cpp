@@ -2393,7 +2393,7 @@ auto dx_extensions() -> void {
   check(!api.object_table().renderable(base));
   auto const text{api.Func_ObjText_Create()};
   auto&      label{static_cast<dx::Text&>(*api.get_object_pointer(text))};
-  check(api.Func_Obj_GetType(text) == 11);
+  check(api.Func_Obj_GetType(text) == 13);
   for (auto family: {"", "Arial", "Latin_12-X y"}) {
     label.text_.set_font_type(family);
     check(label.text_.options.font.charset == 1);
@@ -2437,7 +2437,7 @@ auto dx_extensions() -> void {
   api.Func_ObjRender_SetPosition(text, .25, .5, 4);
   api.Func_ObjRender_SetPosition(mesh, .25, .5, 10);
   check(api.GetObjectDistanceSq(text, mesh) == 36);
-  auto const sprite{api.Func_ObjPrimitive_Create(api.OBJ_SPRITE_2D)};
+  auto const sprite{api.Func_ObjPrimitive_Create(api.ZL_OBJ_SPRITE_2D)};
   auto&      plane{static_cast<dx::Plane&>(*api.get_object_pointer(sprite))};
   api.Func_ObjRender_SetPosition(sprite, .25, .75, 100);
   check(api.Func_GetObjectDistance(text, sprite) == .25);
@@ -2488,7 +2488,7 @@ auto dx_extensions() -> void {
   check(api.ClearRenderTargetA3("rt", 5, 6, 7, 8, -5, 3, 60, 9));
   check(image->clears.back().rect == engine::graphics::Region{0, 3, 32, 9});
   check(api.ClearRenderTargetA1("rt") && image->clears.empty() && image->pending_clear);
-  auto const list{api.ObjParticleList_Create(api.OBJ_PARTICLE_LIST_2D)};
+  auto const list{api.ObjParticleList_Create(api.ZL_OBJ_PARTICLE_LIST_2D)};
   auto&      particles{*api.get_object_pointer(list)->prim_part()->particles};
   api.ObjParticleList_SetAutoClearInstance(list, false);
   api.ObjParticleList_AddInstance(list);
@@ -2682,7 +2682,7 @@ auto render_semantics() -> void {
   check(!api.SaveRenderedTextureA3("outer", path, -8, -8, -1, -1, api.IFF_BMP));
   check(api.SaveRenderedTextureA3("outer", path, -8, -8, 8, 8, api.IFF_BMP));
   check(std::filesystem::file_size(output) > 8 * 8 && std::filesystem::remove(output));
-  auto const sprites{api.Func_ObjPrimitive_Create(api.OBJ_SPRITE_LIST_2D)};
+  auto const sprites{api.Func_ObjPrimitive_Create(api.ZL_OBJ_SPRITE_LIST_2D)};
   auto&      batch{static_cast<dx::List&>(*api.get_object_pointer(sprites))};
   batch.image = outer;
   api.Func_ObjSpriteList2D_SetSourceRect({sprites, 0, 0, 16, 32});
@@ -2700,8 +2700,8 @@ auto render_semantics() -> void {
     check(api.ObjPrim_GetVertexAlpha(sprites, 0) == 128);
   }
   preserved();
-  auto const flat{api.ObjParticleList_Create(api.OBJ_PARTICLE_LIST_2D)};
-  auto const space{api.ObjParticleList_Create(api.OBJ_PARTICLE_LIST_3D)};
+  auto const flat{api.ObjParticleList_Create(api.ZL_OBJ_PARTICLE_LIST_2D)};
+  auto const space{api.ObjParticleList_Create(api.ZL_OBJ_PARTICLE_LIST_3D)};
   auto* sprite{api.get_object_pointer(flat)->prim_part()};
   auto* billboard{api.get_object_pointer(space)->prim_part()};
   check(sprite->kind == dx::Class::plane && static_cast<dx::Plane*>(sprite)->actor_sprite());
@@ -2831,7 +2831,7 @@ auto render_semantics() -> void {
   matrix(field("objectMatrix", "WORLD"), m::identity());
   matrix(field("vp", "VIEWPROJECTION"), ortho);
   matrix(field("combined", "WORLDVIEWPROJ"), m::mul(plane.matrix(), ortho));
-  auto const id{api.Func_ObjPrimitive_Create(api.OBJ_SPRITE_2D)};
+  auto const id{api.Func_ObjPrimitive_Create(api.ZL_OBJ_SPRITE_2D)};
   auto* object{api.get_object_pointer(id)};
   api.Func_ObjSprite2D_SetDestRect({id, 0, 0, 32, 32});
   api.Func_ObjRender_SetPosition(id, 40, 30, 0);
@@ -2868,9 +2868,9 @@ void concrete_objects() {
     check(!catalog.find("shared"));
     auto&           objects = api.object_table();
     objects.set_max_object(8);
-    check(api.ObjParticleList_Create(model::DxScript::OBJ_TEXT) == model::DxScript::ID_INVALID);
-    check(api.ObjParticleList_Create(model::DxScript::OBJ_SOUND) == model::DxScript::ID_INVALID);
-    auto id = api.ObjParticleList_Create(model::DxScript::OBJ_PARTICLE_LIST_2D);
+    check(api.ObjParticleList_Create(model::DxScript::ZL_OBJ_TEXT) == model::DxScript::ID_INVALID);
+    check(api.ObjParticleList_Create(model::DxScript::ZL_OBJ_SOUND) == model::DxScript::ID_INVALID);
+    auto id = api.ObjParticleList_Create(model::DxScript::ZL_OBJ_PARTICLE_LIST_2D);
     check(id >= 0);
     api.ObjParticleList_SetScaleZ(id, 3);
     api.ObjParticleList_AddInstance(id);
