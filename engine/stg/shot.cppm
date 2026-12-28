@@ -38,7 +38,16 @@ struct QuadBatchBuilder {
 [[nodiscard]] auto modulate(Color, double, bool alpha_only) -> Color;
 [[nodiscard]] auto sprite_rotation(math::Vec3 angles, double roll) -> math::Mat4;
 
+struct ShotTransform {
+  int act{};
+  std::array<double, 8> params{};
+};
+
 struct ShotStyle {
+  std::vector<ShotTransform> transforms;
+  std::size_t next_transform{};
+  int wait{};
+  double trim_start{.1}, trim_end{.1};
   struct Ramp {
     double start{}, end{}, rate{1};
     int    lerp{};
@@ -48,8 +57,8 @@ struct ShotStyle {
       if (mode != 1) return std::min(start + t, end);
       if (lerp == 1) t = t * t * (3 - 2 * t);
       if (lerp == 2) t = t * t * t * (10 + t * (6 * t - 15));
-      if (lerp == 3) t = 1 - (1 - t) * (1 - t);
-      if (lerp == 4) t *= t;
+      if (lerp == 3) t *= t;
+      if (lerp == 4) t = 1 - (1 - t) * (1 - t);
       return std::lerp(start, end, t);
     }
   };
@@ -159,6 +168,8 @@ struct ShotGeometry {
   world::LaserColumns const& beams;
   unsigned                   slot;
   world::CurveHistory const* curve;
+  bool extended{};
+  ShotStyle const* style{};
   [[nodiscard]] auto         outside(RectI clip) const -> bool;
   void                       targets(HitShapes&, ShotDataEntry const&, double spin, bool player_owned) const;
   void                       convert(
@@ -172,6 +183,8 @@ template<class Columns>
 struct ShotCore {
   Columns& data;
   unsigned row;
+  bool extended{};
+  ShotStyle const* style{};
 
   auto geometry(MotionBody& body, world::CurveHistory const* curve) const -> ShotGeometry {
     return {
@@ -180,7 +193,7 @@ struct ShotCore {
       data.form(row),
       data.lasers,
       data.laser_row[row],
-      curve
+      curve, extended, style
     };
   }
 
@@ -196,7 +209,7 @@ struct ShotCore {
     bool const moving = !data.delay[row] || delay_motion.value_or(form == Beam::curve);
     if (moving) cb.move();
     if (form == Beam::curve) {
-      if (moving) curve->push({body.get_position_x(), body.get_position_y()}, beams.length[i]);
+      if (moving) curve->push({body.get_position_x(), body.get_position_y()}, beams.length[i], extended);
     }
     else if (form == Beam::normal || form == Beam::straight) {
       auto* p = body.get_pattern();
@@ -208,9 +221,13 @@ struct ShotCore {
       auto  dx = x - body.get_position_x(), dy = y - body.get_position_y();
       if (std::sqrt(dx * dx + dy * dy) > beams.length[i]) {
         auto d     = simd::sincos(body.get_direction_angle() * std::numbers::pi / 180);
-        auto speed = body.speed_value();
-        x         += speed * d.cosine;
-        y         += speed * d.sine;
+        if (extended) {
+          x = body.get_position_x() - beams.length[i] * d.cosine;
+          y = body.get_position_y() - beams.length[i] * d.sine;
+        } else {
+          x += body.speed_value() * d.cosine;
+          y += body.speed_value() * d.sine;
+        }
       }
     }
     if (!data.delay[row]) cb.reserved();
@@ -246,6 +263,10 @@ struct ShotCore {
   }
 
   void set_image(int id, auto&& lookup, auto&& random) {
+    if (extended && id < 0) {
+      if (id != std::numeric_limits<int>::min()) data.image[row] = -id;
+      return;
+    }
     if (data.form(row) != Beam::normal) {
       data.image[row] = id;
       return;
@@ -254,7 +275,7 @@ struct ShotCore {
     data.image[row] = id;
     auto entry      = lookup();
     if (!entry || entry == old) return;
-    if (data.spin[row] != 0) {
+    if (extended || data.spin[row] != 0) {
       data.spin[row]    = 0;
       data.angle[row].z = 0;
     }

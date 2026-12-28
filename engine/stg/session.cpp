@@ -258,12 +258,13 @@ auto SystemState::enter_end(bool replay, std::function_ref<bool()> prepare) -> v
 }
 
 auto
-SystemState::start_extension(Extension kind, StageState* stage, std::function_ref<void(ExtensionStep)> dispatch) const
+SystemState::start_extension(Extension kind, StageState* stage, std::function_ref<void(ExtensionStep)> dispatch, bool extended) const
   -> void {
-  if (kind == Extension::pause) dispatch(ExtensionStep::enter);
+  if (!extended && kind == Extension::pause) dispatch(ExtensionStep::enter);
   dispatch(ExtensionStep::manager);
   if (kind != Extension::save) dispatch(ExtensionStep::transition);
   dispatch(ExtensionStep::script);
+  if (extended && kind == Extension::pause) dispatch(ExtensionStep::enter);
   if (kind == Extension::pause && stage) stage->paused = true;
 }
 

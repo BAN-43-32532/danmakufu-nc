@@ -7,7 +7,43 @@ auto intersect(Circle const& a, Circle const& b) noexcept -> bool {
   return x * x + y * y <= r * r;
 }
 
-auto intersect(Circle const& c, Segment const& s) noexcept -> bool {
+namespace {
+struct Distance {
+  double along, across;
+};
+
+// Project to the nearest point of the rectangle. Outside both spans the nearest point is a corner.
+auto separation(double x, double y, Segment const& s) noexcept -> Distance {
+  auto const dx = x - s.x, dy = y - s.y;
+  auto const u = s.length ? s.unit_x : 1., v = s.unit_y;
+  auto const along = dx * u + dy * v;
+  return {along - std::ranges::clamp(along, 0., s.length),
+          std::ranges::max(0., std::abs(dy * u - dx * v) - s.width * .5)};
+}
+}  // namespace
+
+auto intersect(Segment const& a, Segment const& b, Geometry mode) noexcept -> bool {
+  if (mode == Geometry::classic_capsule) return false;
+  auto const dx = (a.x - b.x) + (a.u - b.u), dy = (a.y - b.y) + (a.v - b.v);
+  auto extent = [](Segment const& line, double x, double y) {
+    auto const u = line.length ? line.unit_x : 1.;
+    return std::abs(line.dx * x + line.dy * y) + line.width * std::abs(u * y - line.unit_y * x);
+  };
+  auto overlap = [&](double x, double y) {
+    return std::abs(dx * x + dy * y) <= extent(a, x, y) + extent(b, x, y);
+  };
+  auto axes = [&](Segment const& line) {
+    auto const u = line.length ? line.unit_x : 1., v = line.unit_y;
+    return overlap(u, v) && overlap(-v, u);
+  };
+  return axes(a) && axes(b);
+}
+
+auto intersect(Circle const& c, Segment const& s, Geometry mode) noexcept -> bool {
+  if (mode == Geometry::ph3sx_obb) {
+    auto const [x, y] = separation(c.x, c.y, s);
+    return x * x + y * y <= c.r * c.r;
+  }
   auto const x = c.x - s.x, y = c.y - s.y, u = c.x - s.u, v = c.y - s.v;
   if (c.r >= std::sqrt(x * x + y * y) || c.r >= std::sqrt(u * u + v * v)) return true;
   if (s.dx * x + s.dy * y < 0. || (-s.dx) * u + (-s.dy) * v < 0. || s.length <= 0.) return false;
@@ -27,12 +63,13 @@ auto bounds(Segment const& s) noexcept -> Box {
   };
 }
 
-auto clipped(Box b, double width) noexcept -> Box {
-  auto const pixel = [&](double v) {
-    auto const p = std::clamp(v, 0., width);
+auto clipped(Box b, double width, double height) noexcept -> Box {
+  if (height < 0) height = width;
+  auto const pixel = [](double v, double limit) {
+    auto const p = std::ranges::clamp(v, 0., limit);
     return p <= std::numeric_limits<int>::max() ? static_cast<double>(static_cast<int>(p)) : std::trunc(p);
   };
-  return {pixel(b.left), pixel(b.top), pixel(b.right), pixel(b.bottom)};
+  return {pixel(b.left, width), pixel(b.top, height), pixel(b.right, width), pixel(b.bottom, height)};
 }
 
 auto accepts(Box b, Box domain) noexcept -> bool {
@@ -61,10 +98,12 @@ auto overlap(Box a, Box b) noexcept -> bool {
 auto padded(Box b) noexcept -> Box { return {b.left - 1., b.top - 1., b.right + 1., b.bottom + 1.}; }
 }  // namespace
 
-Frame::Frame(Extent size, double pitch):
+Frame::Frame(Extent size, double pitch, Geometry geometry):
   scratch_(std::make_unique<Scratch>()),
   width_(size.width),
+  height_(geometry == Geometry::ph3sx_obb ? size.height : size.width),
   pitch_(pitch),
+  geometry_(geometry),
   field_{-margin, -margin, size.width + margin, size.height + margin} {}
 
 auto Frame::Columns::clear() noexcept -> void {
@@ -107,8 +146,8 @@ auto Frame::Columns::box(Id i) const noexcept -> Box {
 
 auto Frame::register_box(Channel channel, Side side, Box box, RectDomainCheck check) -> TargetIndex {
   auto&      lane   = columns(channel, side);
-  auto const square = Box{-margin, -margin, width_ + margin, width_ + margin};
-  if (!(width_ > 0.) || !std::isfinite(width_) || lane.entries.size() >= invalid || !accepts(box, box))
+  auto const square = Box{-margin, -margin, width_ + margin, height_ + margin};
+  if (!(height_ > 0.) || !std::isfinite(height_) || !(width_ > 0.) || !std::isfinite(width_) || lane.entries.size() >= invalid || !accepts(box, box))
     return {channel, side, invalid};
   // Finite ordered boxes clipped to the Woo square always fit its margin.
   // Keep raw registration bounds immutable and defer pixel conversion to hits.
@@ -214,13 +253,13 @@ auto Frame::key(Space const& space, Id a, Id b) const noexcept -> Key {
   };
 
   auto const rank = [&](Box box) {
-    box              = clipped(box, width_);
-    auto const coord = [&](double p) {
+    box              = clipped(box, width_, height_);
+    auto const coord = [](double p, double extent) {
       auto const shifted = static_cast<float>(static_cast<float>(p) + margin);
-      return static_cast<Id>(std::clamp(shifted / ((width_ + 2 * margin) / 16.), 0., 15.));
+      return static_cast<Id>(std::ranges::clamp(shifted / ((extent + 2 * margin) / 16.), 0., 15.));
     };
-    auto const x = coord(box.left), y = coord(box.top);
-    auto const diff = (x ^ coord(box.right)) | (y ^ coord(box.bottom));
+    auto const x = coord(box.left, width_), y = coord(box.top, height_);
+    auto const diff = (x ^ coord(box.right, width_)) | (y ^ coord(box.bottom, height_));
     Rank       r;
     for (Id mask = 8, step = 85; mask > diff; mask >>= 1u, step >>= 2u) {
       auto const child = ((x & mask) ? 1u : 0u) + ((y & mask) ? 2u : 0u);
@@ -251,7 +290,16 @@ auto Frame::gather(Channel channel, simd::Plan const& plan, std::optional<Key> c
     stats_.candidates += count;
     ++stats_.batches;
     if (e.shape == ShapeKind::circle) plan.circles(circles, rows.circle(e.index), s.hits, count);
-    else plan.chain(circles, std::span(&rows.lines[e.index], 1), s.hits, count);
+    else if (geometry_ == Geometry::ph3sx_obb) {
+      auto const& line = rows.lines[e.index];
+      for (std::size_t i{}; i < count; ++i) {
+        auto const [x, y] = separation(circles.x[i], circles.y[i], line);
+        s.projected.x[i] = x;
+        s.projected.y[i] = y;
+        s.projected.r[i] = circles.r[i];
+      }
+      plan.circles(s.projected, {0., 0., 0.}, s.hits, count);
+    } else plan.chain(circles, std::span(&rows.lines[e.index], 1), s.hits, count);
     for (std::size_t k = 0; k < s.hits.count; ++k) send(s.hits.ids[k]);
   };
   auto const direct = [&](bool reverse) {
@@ -298,6 +346,13 @@ auto Frame::gather(Channel channel, simd::Plan const& plan, std::optional<Key> c
     }
     direct(false);
     direct(true);
+    if (geometry_ == Geometry::ph3sx_obb)
+      for (auto i: a.line_ids)
+        for (auto j: b.line_ids) {
+          if (!overlap(a.box(i), b.box(j))) continue;
+          ++stats_.candidates;
+          if (intersect(a.lines[a.entries[i].index], b.lines[b.entries[j].index], geometry_)) emit(i, j);
+        }
   } else {
     for (Id i = 0; i < a.entries.size(); ++i) {
       auto const& row        = a.entries[i];
@@ -311,7 +366,8 @@ auto Frame::gather(Channel channel, simd::Plan const& plan, std::optional<Key> c
         auto const& e = b.entries[j];
         if (e.shape == ShapeKind::line) {
           ++stats_.candidates;
-          if (row.shape == ShapeKind::circle && intersect(a.circle(row.index), b.lines[e.index])) emit(i, j);
+          if (row.shape == ShapeKind::circle ? intersect(a.circle(row.index), b.lines[e.index], geometry_)
+                                             : intersect(a.lines[row.index], b.lines[e.index], geometry_)) emit(i, j);
           continue;
         }
         auto const c = b.circle(e.index);

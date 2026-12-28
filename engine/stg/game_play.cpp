@@ -49,8 +49,9 @@ void StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
   info_stage_                                                     = std::move(info_stage);
   info_stage_->set_replay(replay_stage_data != nullptr);
   auto const& profile = context().client.dialect;
-  bool const extended = profile && profile->semantics.rng == script::RngMode::ph3sx_xoshiro256ss;
-  if (extended) info_stage_->get_mersenne_twister()->set_mode(profile->semantics.rng);
+  auto const mode = profile ? profile->semantics.rng
+                            : script::resolve_dialect(system_controller_->game_mode, script::DetectedEngine::classic).semantics.rng;
+  info_stage_->get_mersenne_twister()->set_mode(engine::stg::stage_rng(mode, system_controller_->replay_rng_ph3));
   static_assert(
     engine::stg::replay_keys
     == std::array<int, 11>{
@@ -95,14 +96,6 @@ void StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
   }
       ))
     return info_system_->record_error("invalid replay key record");
-  if (!extended) {
-    auto const mode = profile ? profile->semantics.rng
-                              : script::resolve_dialect(system_controller_->game_mode, script::DetectedEngine::classic).semantics.rng;
-    bool const ph3 = system_controller_->replay_rng_ph3
-      ? info_stage_->is_replay() && *system_controller_->replay_rng_ph3
-      : mode == script::RngMode::ph3_mt_u32;
-    info_stage_->get_mersenne_twister()->use_ph3_real(ph3);
-  }
   initialize_combat(info_stage_);
   pause_manager_                           = std::make_unique<StgPauseScene>(system_controller_);
   StgPackageController* package_controller = system_controller_->get_package_controller();
@@ -217,6 +210,8 @@ void StgStageController::close_scene() {
     replay_stage_data->set_replay_key_record(rec_key);
     info_stage_->close(*replay_stage_data, static_cast<int>(context().ticks()));
   }
+  if (system_controller_->get_system_information()->is_package_mode() && script_manager_ &&
+      context().client.dialect && context().client.dialect->semantics.typed_int64) script_manager_->orphan_all_scripts();
 }
 
 void StgStageController::stage_setup_replay_target_common_data_area(std::int64_t id_script) {
@@ -257,6 +252,7 @@ void StgStageController::run_frame_step() {
     case P::resume    : pause_manager_->finish_sequence(); break;
     case P::pause_work: pause_manager_->run_frame_step(); break;
     case P::keys:
+      if (input->client.dialect && input->client.dialect->semantics.typed_int64) object_manager_main_->cleanup_stage();
       key_replay_manager_->update_state_for_frame();
       if (context().trace)
         for (int key = EDirectInput::KEY_LEFT; key <= EDirectInput::KEY_USER2; ++key)
@@ -315,7 +311,7 @@ void StgStageController::render_to_transition_texture() {
 }
 
 std::shared_ptr<DxScriptObjectBase> StgStageController::get_main_render_object(int id_object) {
-  return object_manager_main_->get_object(id_object);
+  return object_manager_main_ ? object_manager_main_->get_object(id_object) : nullptr;
 }
 
 // Synchronous field access only. Keep get_player_object() across script callbacks.
@@ -589,19 +585,11 @@ void StgSystemController::render_script_object(int pri_min, int pri_max) {
     };
     org_focus_pos = camera_2d->pos_;
     focus_pos     = org_focus_pos;
-  } else {
-    stage_details = std::make_unique<StgStageInformation>();
-    RECT rect;
-    rect        = {};
-    rect.right  = graphics->get_screen_width();
-    rect.bottom = graphics->get_screen_height();
-    stage_details->set_stg_frame_rect(rect);
-    if (scene != StgSystemInformation::SCENE_STG) {
-      org_focus_pos = camera_2d->pos_;
-      focus_pos     = org_focus_pos;
-    }
   }
-  RECT       rc_stg_frame    = stage_details->get_stg_frame_rect();
+  RECT rc_stg_frame = stage_details ? stage_details->get_stg_frame_rect()
+                                    : RECT{0, 0, graphics->get_screen_width(), graphics->get_screen_height()};
+  flow::StageState const menu{};
+  auto const& layers = stage_details ? static_cast<flow::StageState const&>(*stage_details) : menu;
   int        stg_width       = rc_stg_frame.right - rc_stg_frame.left;
   int        stg_height      = rc_stg_frame.bottom - rc_stg_frame.top;
   POINT      stg_center      = {rc_stg_frame.left + stg_width / 2, rc_stg_frame.top + stg_height / 2};
@@ -628,12 +616,15 @@ void StgSystemController::render_script_object(int pri_min, int pri_max) {
     fog_end      = object_manager_package->get_fog_end();
   }
   graphics->set_vertex_fog(b_fog_enable, fog_color, fog_start, fog_end);
-  camera_2d->b_enable_ = false;
-  context().reset_plane();
-  graphics->reset_view_port();
+  if (b_valid_stage) {
+    camera_2d->b_enable_ = false;
+    context().reset_plane();
+    graphics->reset_view_port();
+  }
   bool b_clear_z_buffer_for_2d_coordinate = false;
   using Layer                             = flow::Layer;
-  flow::render_layers(*stage_details, {pri_min, pri_max}, [&](Layer layer, int i_pri) {
+  flow::render_layers(layers, {pri_min, pri_max}, [&](Layer layer, int i_pri) {
+    if (!b_valid_stage && layer != Layer::package) return;
     if (layer == Layer::enter) {
       // The early ph3 renderer clears on entry, including partial renders
       // and transition targets. Later players also test the priority cut.

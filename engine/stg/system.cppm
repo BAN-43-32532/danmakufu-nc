@@ -5,6 +5,7 @@ import dnc.engine.core.type;
 import dnc.engine.core.record;
 import dnc.engine.script.client;
 import dnc.engine.script.vm;
+import dnc.engine.script.dialect;
 export import dnc.engine.stg.replay;
 import dnc.engine.stg.metadata;
 import dnc.engine.core.utility;
@@ -119,13 +120,13 @@ class ReplayInformation::StageData: public StageReplayData {
 
   void set_point(std::int64_t input) { point = input; }
 
-  int get_end_frame() { return end_frame; }
+  auto get_end_frame() -> std::uint32_t { return end_frame; }
 
-  void set_end_frame(int input) { end_frame = input; }
+  void set_end_frame(std::uint32_t input) { end_frame = input; }
 
-  int get_rand_seed() { return rand_seed; }
+  auto get_rand_seed() -> std::uint32_t { return rand_seed; }
 
-  void set_rand_seed(int input) { rand_seed = input; }
+  void set_rand_seed(std::uint32_t input) { rand_seed = input; }
 
   float get_frame_per_second(int frame) { return fps_at(frame); }
 
@@ -391,11 +392,18 @@ class SystemInformation: public Information, public SystemState {
   std::shared_ptr<ReplayInformation> info_replay_active_;
 };
 
+inline auto stage_rng(script::RngMode mode, std::optional<bool> ph3) -> script::RngMode {
+  if (mode == script::RngMode::ph3sx_xoshiro256ss || !ph3) return mode;
+  return *ph3 ? script::RngMode::ph3_mt_u32 : script::RngMode::woo_std_uniform;
+}
+
 template<class Rectangle>
 class StageInformation: public Information, public StageState {
  public:
   explicit StageInformation(runtime::ClientServices const& services = {}):
-    rand_(std::make_unique<runtime::ScriptRandom>(services.seed, services.observe)) {}
+    rand_(std::make_unique<runtime::ScriptRandom>(services.seed, services.observe)) {
+    if (services.dialect && services.dialect->semantics.typed_int64) items = 40;
+  }
 
   static void accumulate(std::int64_t& total, std::int64_t increment) noexcept {
     total = std::bit_cast<std::int64_t>(static_cast<std::uint64_t>(total) + static_cast<std::uint64_t>(increment));
@@ -961,7 +969,7 @@ class ExtensionController {
       }
       default: break;
       }
-    });
+    }, stage_event(pause_enter) != pause_enter);
   }
 
   void tick(auto reset) {
@@ -971,12 +979,12 @@ class ExtensionController {
     current->run_frame_step();
     if (token != epoch_ || current != manager_) return;
     auto value = current->get_result_value();
-    if (!current->is_real_value(value)) return;
+    if (!current->is_real_value(value) && !value.is_integer()) return;
     auto info = system_->get_system_information();
     if (!info) return;
     auto stage = system_->stage_owner();
     auto state = stage ? stage->get_stage_information() : nullptr;
-    info->resolve_extension(kind_, state.get(), info->is_package_mode(), value.as_real(), [&](Step op) {
+    info->resolve_extension(kind_, state.get(), info->is_package_mode(), value.is_integer() ? static_cast<double>(value.as_int()) : value.as_real(), [&](Step op) {
       if (token != epoch_) return;
       if (op == Step::go_end) system_->trans_stg_end_scene();
       else if (op == Step::go_save) system_->trans_replay_save_scene();

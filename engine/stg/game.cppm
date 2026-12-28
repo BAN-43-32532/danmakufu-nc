@@ -221,8 +221,8 @@ enum class StgStageConstant : int {
   ITEM_AUTOCOLLECT_ALL [[= script::ScriptConst{.dialects = sx_mask}]]        = 15,
   OWNER_ENEMY [[= script::ScriptConst{.dialects = sx_mask}]]                 = 1,
   ANGLE_FOLLOW [[= script::ScriptConst{.dialects = zl_mask}]] = 3,
-  OBJ_MOVE_PARENT [[= script::ScriptConst{.dialects = zl_mask}]] = 111,
-  OBJ_SHOT_PATTERN [[= script::ScriptConst{.dialects = sx_mask}]] = 112,
+  OBJ_MOVE_PARENT [[= script::ScriptConst{.dialects = zl_mask}]] = 140,
+  OBJ_SHOT_PATTERN [[= script::ScriptConst{.dialects = sx_mask}]] = 138,
   MOVE_NONE [[= script::ScriptConst{.dialects = sx_mask}]] = 0,
   UNCAPPED_MAX [[= script::ScriptConst{.dialects = sx_mask}]] = 16777216,
   REBIRTH_DEFAULT [[= script::ScriptConst{.dialects = sx_mask}]] = -99999,
@@ -628,7 +628,8 @@ struct Services: dx::Device {
     MODE_BLEND_MULTIPLY,
     MODE_BLEND_SUBTRACT,
     MODE_BLEND_SHADOW,
-    MODE_BLEND_INV_DESTRGB
+    MODE_BLEND_INV_DESTRGB,
+    MODE_BLEND_ALPHA_INV
   };
 
   static constexpr auto                                              TARGET_TRANSITION = "__RENDERTARGET_TRANSITION__";
@@ -1192,6 +1193,7 @@ class StgStageScriptManager: public StgControlScriptManager {
  public:
   StgStageScriptManager(StgStageController* stage_controller);
   ~StgStageScriptManager();
+  auto orphan_all_scripts() -> void;
   StgStageScriptManager(StgStageScriptManager const&)            = delete;
   StgStageScriptManager(StgStageScriptManager&&)                 = delete;
   StgStageScriptManager& operator=(StgStageScriptManager const&) = delete;
@@ -1237,7 +1239,9 @@ class StgStageScriptObjectManager: public DxScriptObjectManager {
     MotionKey              owner{}, target{};
     std::vector<MotionKey> children;
     engine::stg::Position  position{}, offset{};
-    double                 scale_x{1}, scale_y{1}, angle{}, arg{double(StgMovePattern::NO_CHANGE)};
+    double                 scale_x{1}, scale_y{1}, angle{}, arg{static_cast<double>(StgMovePattern::NO_CHANGE)};
+    double                 velocity{}, acceleration{}, limit{};
+    bool                   move_child{true};
     int                    order{}, mode{};
     bool                   auto_delete{}, delete_children{}, rotate_laser{}, updating{};
   };
@@ -1271,6 +1275,7 @@ class StgStageScriptObjectManager: public DxScriptObjectManager {
 
   void         work_stage_objects(StgIntersectionManager& hits);
   void         stage_work_active();
+  auto cleanup_stage() -> void;
   MotionState* movement_at(int id, Slot slot);
 
   MotionState* movement_at(int id) { return movement_at(id, resolve_slot(id)); }
@@ -1481,6 +1486,7 @@ class StgStageScript: public StgControlScript {
       if constexpr (form == 4) pattern.set_relative_object_id(number<int>(extra));
     }
     if constexpr (form >= 3) pattern.set_shot_data_id(shot);
+    pattern.extended(machine_ && machine_->get_engine()->dialect_profile().semantics.typed_int64);
     motion->queue_pattern(delay, pattern);
   }
 
@@ -1503,8 +1509,10 @@ class StgStageScript: public StgControlScript {
 
   struct ItemRequest {
     bool                              custom{};
-    int                               type{}, x{}, y{}, score{};
-    std::optional<std::array<int, 2>> target{};
+    int type{};
+    double x{}, y{};
+    std::int64_t score{};
+    std::optional<std::array<double, 2>> target{};
   };
 
   int create_item(ItemRequest request);
@@ -1619,6 +1627,21 @@ class StgStageScript: public StgControlScript {
     ObjCrLaser_SetNodePosition(int id, std::int64_t handle, double x, double y) -> void;
   [[= script::ScriptFn{.dialects = sx_mask, .leaf = true}]] auto
     ObjCrLaser_SetNodeWidthScale(int id, std::int64_t handle, double width) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask}]] auto ObjMove_GetParent(int id) -> int;
+  [[= script::ScriptFn{.dialects = zl_mask}]] auto ObjMove_GetDistanceFromParent(int id) -> double;
+  [[= script::ScriptFn{.dialects = zl_mask}]] auto ObjMove_GetAngleFromParent(int id) -> double;
+  [[= script::ScriptFn{.dialects = zl_mask}]] auto ObjMoveParent_GetParentObject(int id) -> int;
+  [[= script::ScriptFn{.dialects = zl_mask}]] auto ObjMoveParent_GetTransformScaleX(int id) -> double;
+  [[= script::ScriptFn{.dialects = zl_mask}]] auto ObjMoveParent_SetTransformScaleX(int id, double scale) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask}]] auto ObjMoveParent_GetTransformScaleY(int id) -> double;
+  [[= script::ScriptFn{.dialects = zl_mask}]] auto ObjMoveParent_SetTransformScaleY(int id, double scale) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask}]] auto ObjMoveParent_SetTransformAngularVelocity(int id, double value) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask}]] auto ObjMoveParent_SetTransformAngularAcceleration(int id, double value) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask}]] auto ObjMoveParent_SetTransformAngularMaxVelocity(int id, double value) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask}]] auto ObjMoveParent_SetChildMotionEnable(int id, bool enable) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask}]] auto ObjMoveParent_ResetTransformation(int id) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask}]] auto ObjMoveParent_SetPositionOffsetCircle(int id, double angle, double radius) -> void;
+  [[= script::ScriptFn{.dialects = zl_mask}]] auto ObjMoveParent_TransferChildren(int id, int to) -> void;
   [[= script::ScriptFn{.dialects = zl_mask}]] auto ObjMoveParent_Create() -> int;
   [[= script::ScriptFn{.dialects = zl_mask}]] auto ObjMoveParent_AddChild(int id, int child) -> void;
   [[= script::ScriptFn{.dialects = zl_mask}]] auto ObjMoveParent_RemoveChildren(int id) -> void;
@@ -1794,6 +1817,17 @@ class StgStageScript: public StgControlScript {
 
   [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjStLaser_SetDelayScale(int id, double x, double y) -> void;
 
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjPatternShot_Fire(int id) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjPatternShot_SetShotParent(int id, int value) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjPatternShot_SetAutoDelete(int id, bool value) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjPatternShot_SetDelay(int id, int value) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjPatternShot_SetExtraData(int id, double value) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjPatternShot_SetBasePoint(int id, double x, double y) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjPatternShot_SetBasePointOffset(int id, double x, double y) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjPatternShot_SetBasePointOffsetCircle(int id, double angle, double radius) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjPatternShot_SetLaserParameter(int id, int width, int length, std::span<ScriptValue const> options) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjPatternShot_AddTransform(int id, int act, double first, std::span<ScriptValue const> args) -> void;
+  [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjPatternShot_SetTransform(int id, int slot, int act, double first, std::span<ScriptValue const> args) -> void;
   [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjPatternShot_Create() -> int;
 
   [[= script::ScriptFn{.dialects = sx_mask}]] auto ObjPatternShot_FireReturn(int id) -> std::vector<ScriptValue>;
@@ -1870,13 +1904,17 @@ class StgStageScript: public StgControlScript {
 
   auto Func_GetEnemyBossSceneObjectID() -> double;
 
-  auto Func_GetEnemyBossObjectID() -> std::vector<double>;
+  auto typed_stage() const -> bool;
+  auto position_list(std::vector<ScriptValue>& positions) -> ScriptValue;
+  auto object_ids(std::span<int const> ids) -> ScriptValue;
 
-  auto Func_GetAllEnemyID() -> std::vector<double>;
+  auto Func_GetEnemyBossObjectID() -> ScriptValue;
 
-  auto Func_GetIntersectionRegistedEnemyID() -> std::vector<double>;
+  auto Func_GetAllEnemyID() -> ScriptValue;
 
-  auto Func_GetAllEnemyIntersectionPosition() -> std::vector<ScriptValue>;
+  auto Func_GetIntersectionRegistedEnemyID() -> ScriptValue;
+
+  auto Func_GetAllEnemyIntersectionPosition() -> ScriptValue;
 
   struct GetEnemyIntersectionPositionArgs {
     using Signature = Parameters<double, double, int>;
@@ -1885,9 +1923,9 @@ class StgStageScript: public StgControlScript {
     int    count_res{};
   };
 
-  auto Func_GetEnemyIntersectionPosition(GetEnemyIntersectionPositionArgs params) -> std::vector<ScriptValue>;
+  auto Func_GetEnemyIntersectionPosition(GetEnemyIntersectionPositionArgs params) -> ScriptValue;
 
-  auto Func_GetEnemyIntersectionPositionByIdA1(int id) -> std::vector<ScriptValue>;
+  auto Func_GetEnemyIntersectionPositionByIdA1(int id) -> ScriptValue;
 
   struct GetEnemyIntersectionPositionByIdA2Args {
     using Signature = Parameters<int, int, int>;
@@ -1896,8 +1934,7 @@ class StgStageScript: public StgControlScript {
     int t_y{};
   };
 
-  auto Func_GetEnemyIntersectionPositionByIdA2(GetEnemyIntersectionPositionByIdA2Args params)
-    -> std::vector<ScriptValue>;
+  auto Func_GetEnemyIntersectionPositionByIdA2(GetEnemyIntersectionPositionByIdA2Args params) -> ScriptValue;
 
   auto Func_LoadEnemyShotData(std::string path) -> bool;
 
@@ -2081,7 +2118,7 @@ class StgStageScript: public StgControlScript {
     int radius{};
   };
 
-  auto Func_GetShotIdInCircleA1(GetShotIdInCircleA1Args params) -> std::vector<double>;
+  auto Func_GetShotIdInCircleA1(GetShotIdInCircleA1Args params) -> ScriptValue;
 
   struct GetShotIdInCircleA2Args {
     using Signature = Parameters<int, int, int, int>;
@@ -2091,7 +2128,7 @@ class StgStageScript: public StgControlScript {
     int target{};
   };
 
-  auto Func_GetShotIdInCircleA2(GetShotIdInCircleA2Args params) -> std::vector<double>;
+  auto Func_GetShotIdInCircleA2(GetShotIdInCircleA2Args params) -> ScriptValue;
 
   auto Func_GetShotDelayRenderBlendType() -> int;
 
@@ -2130,54 +2167,54 @@ class StgStageScript: public StgControlScript {
   auto Func_StartShotScript(std::string path) -> void;
 
   struct CreateItemA1Args {
-    using Signature = Parameters<int, int, int, int>;
+    using Signature = Parameters<int, double, double, std::int64_t>;
     int type{};
-    int x{};
-    int y{};
-    int score{};
+    double x{};
+    double y{};
+    std::int64_t score{};
   };
 
   auto Func_CreateItemA1(CreateItemA1Args params) -> int;
 
   struct CreateItemA2Args {
-    using Signature = Parameters<int, int, int, int, int, int>;
+    using Signature = Parameters<int, double, double, double, double, std::int64_t>;
     int type{};
-    int x{};
-    int y{};
-    int tx{};
-    int ty{};
-    int score{};
+    double x{};
+    double y{};
+    double tx{};
+    double ty{};
+    std::int64_t score{};
   };
 
   auto Func_CreateItemA2(CreateItemA2Args params) -> int;
 
   struct CreateItemU1Args {
-    using Signature = Parameters<int, int, int, int>;
+    using Signature = Parameters<int, double, double, std::int64_t>;
     int type{};
-    int x{};
-    int y{};
-    int score{};
+    double x{};
+    double y{};
+    std::int64_t score{};
   };
 
   auto Func_CreateItemU1(CreateItemU1Args params) -> int;
 
   struct CreateItemU2Args {
-    using Signature = Parameters<int, int, int, int, int, int>;
+    using Signature = Parameters<int, double, double, double, double, std::int64_t>;
     int type{};
-    int x{};
-    int y{};
-    int tx{};
-    int ty{};
-    int score{};
+    double x{};
+    double y{};
+    double tx{};
+    double ty{};
+    std::int64_t score{};
   };
 
   auto Func_CreateItemU2(CreateItemU2Args params) -> int;
 
   struct CreateItemScoreArgs {
-    using Signature = Parameters<double, int, int>;
-    double input_score{};
-    int    x{};
-    int    y{};
+    using Signature = Parameters<std::int64_t, double, double>;
+    std::int64_t input_score{};
+    double x{};
+    double y{};
   };
 
   auto Func_CreateItemScore(CreateItemScoreArgs params) -> double;
@@ -2187,10 +2224,10 @@ class StgStageScript: public StgControlScript {
   auto Func_CollectItemsByType(int type) -> void;
 
   struct CollectItemsInCircleArgs {
-    using Signature = Parameters<int, int, int>;
-    int cx{};
-    int cy{};
-    int cr{};
+    using Signature = Parameters<double, double, double>;
+    double cx{};
+    double cy{};
+    double cr{};
   };
 
   auto Func_CollectItemsInCircle(CollectItemsInCircleArgs params) -> void;
@@ -2723,10 +2760,10 @@ class StgStageScript: public StgControlScript {
   auto Func_ObjLaser_SetIntersectionWidth(ObjLaser_SetIntersectionWidthArgs params) -> void;
 
   struct ObjLaser_SetInvalidLengthArgs {
-    using Signature = Parameters<int, int, int>;
+    using Signature = Parameters<int, double, double>;
     int id{};
-    int start{};
-    int end{};
+    double start{};
+    double end{};
   };
 
   auto Func_ObjLaser_SetInvalidLength(ObjLaser_SetInvalidLengthArgs params) -> void;
@@ -3197,7 +3234,16 @@ class StgIntersectionManager {
     };
   }
 
+  std::unordered_map<std::uint64_t, StgShapes> manual_shapes_;
   void submit(auto const& shape, Owner owner) {
+    // Queries during script work also see one-frame absolute hitboxes.
+    if (phase_ == Phase::scripts && owner.id != ~0u &&
+        (owner.kind == collision::OwnerKind::world_shot || !slots_[owner.slot].relative)) {
+      auto& shapes = manual_shapes_[key(owner.id, owner.generation)];
+      if constexpr (std::same_as<std::remove_cvref_t<decltype(shape)>, collision::Circle>)
+        shapes.circles.push_back(shape);
+      else shapes.lines.push_back(shape);
+    }
     // Automatic targets registered after object work never need a retirement snapshot.
     if (owner.kind == collision::OwnerKind::world_shot && phase_ != Phase::after_objects)
       manual_shots_.try_emplace(key(owner.id, owner.generation));
@@ -3215,6 +3261,12 @@ class StgIntersectionManager {
   explicit StgIntersectionManager(int width = 0, int height = 0);
   void run_frame_step();
   void add_target(Target const& target);
+  auto append_manual(unsigned id, unsigned generation, StgShapes& out) const -> void {
+    auto it = manual_shapes_.find(key(id, generation));
+    if (it == manual_shapes_.end()) return;
+    out.circles.append_range(it->second.circles);
+    for (auto const& line: it->second.lines) out.lines.push_back(line);
+  }
 
   void add_target(collision::Circle c, Owner owner) { submit(c, owner); }
 
@@ -3472,7 +3524,12 @@ struct ShotContact;
 
 struct ShotPattern {
   int    parent{-1}, image{-1}, kind{}, shot{134}, blend{}, way{1}, stack{1};
-  double angle{}, spread{}, speed{1}, last{1}, radius{};
+  double angle{}, spread{}, speed{1}, last{1}, radius{}, extra{};
+  int delay{}, length{64}, width{16}, delete_frame{-1}, shot_parent{-1};
+  static constexpr double reset{-65536.};
+  double x{reset}, y{reset}, offset_x{}, offset_y{};
+  bool auto_delete{};
+  std::vector<engine::stg::ShotTransform> transforms;
 };
 
 struct ShotExtras {
@@ -3491,7 +3548,7 @@ struct ShotContact: StgIntersectionObject {
 
   ShotContact(StgStageScriptObjectManager& owner, int key);
   bool   live() const;
-  bool   accept_hit(std::uint64_t enemy);
+  bool   accept_hit(std::uint64_t enemy, bool commit = true);
   void   retire(bool preserve_graze = false);
   int    get_object_id();
   bool   is_valid_graze();
@@ -3589,6 +3646,7 @@ class StgShotManager {
   std::vector<int> get_shot_id_in_circle(int owner_filter, int cx, int cy, int radius);
   int              get_shot_count(int owner_filter);
 
+  static constexpr int shot_max{10000};
   int get_shot_count_all() { return static_cast<int>(list_obj_.size()); }
 
   int                delay_blend = DirectGraphics::MODE_BLEND_NONE;
@@ -3615,13 +3673,15 @@ class StgShotManager {
 class StgShotDataList {
  public:
   enum : std::uint8_t {
-    RENDER_TYPE_COUNT = 6,
+    RENDER_TYPE_COUNT = 8,
     RENDER_ALPHA      = 0,
     RENDER_ADD_RGB,
     RENDER_ADD_ARGB,
     RENDER_MULTIPLY,
     RENDER_SUBTRACT,
     RENDER_INV_DESTRGB,
+    RENDER_SHADOW,
+    RENDER_ALPHA_INV,
   };
 
  public:
@@ -3863,6 +3923,7 @@ class StgItemManager {
 
   void advance_single_item(int id);
   void apply_clip(int id);
+  auto clip_bounds() -> engine::simd::Bounds;
 
   struct ImageSelection {
     int id{}, image{};
@@ -3925,10 +3986,12 @@ class StgItemManager {
 class StgItemDataList {
  public:
   enum : std::uint8_t {
-    RENDER_TYPE_COUNT = 3,
+    RENDER_TYPE_COUNT = 5,
     RENDER_ALPHA      = 0,
     RENDER_ADD_RGB,
     RENDER_ADD_ARGB,
+    RENDER_SHADOW,
+    RENDER_ALPHA_INV,
   };
 
  public:

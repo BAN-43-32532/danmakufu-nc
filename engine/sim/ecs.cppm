@@ -69,6 +69,7 @@ class SparseSet {
   std::vector<T>  values_;
 
  public:
+  auto values() noexcept -> std::span<T> { return values_; }
   [[nodiscard]] auto find(Id id) noexcept -> T* {
     if (id >= sparse_.size()) return nullptr;
     auto const i = sparse_[id];
@@ -274,6 +275,7 @@ using simd::Circle;
 using simd::Segment;
 using Id = std::uint32_t;
 
+enum class Geometry : std::uint8_t { classic_capsule, ph3sx_obb };
 enum class ShapeKind : std::uint8_t { circle, line };
 enum class Channel : std::uint8_t { player_enemy, player_shot_enemy, player_shot_enemy_shot };
 enum class Side : std::uint8_t { a, b };
@@ -318,13 +320,13 @@ struct Statistics {
 };
 
 [[nodiscard]] auto intersect(Circle const&, Circle const&) noexcept -> bool;
-[[nodiscard]] auto intersect(Circle const&, Segment const&) noexcept -> bool;
+[[nodiscard]] auto intersect(Circle const&, Segment const&, Geometry = Geometry::classic_capsule) noexcept -> bool;
 
-[[nodiscard]] constexpr auto intersect(Segment const&, Segment const&) noexcept -> bool { return false; }
+[[nodiscard]] auto intersect(Segment const&, Segment const&, Geometry = Geometry::classic_capsule) noexcept -> bool;
 
 [[nodiscard]] auto bounds(Circle const&) noexcept -> Box;
 [[nodiscard]] auto bounds(Segment const&) noexcept -> Box;
-[[nodiscard]] auto clipped(Box, double width) noexcept -> Box;
+[[nodiscard]] auto clipped(Box, double width, double height = -1.) noexcept -> Box;
 [[nodiscard]] auto accepts(Box, Box domain) noexcept -> bool;
 
 class Frame {
@@ -361,7 +363,7 @@ class Frame {
   };
 
   struct Scratch {
-    simd::Circles                  batch;
+    simd::Circles                  batch, projected;
     simd::Hits                     hits;
     std::array<Id, simd::capacity> indices;
     ecs::Grid                      grid;
@@ -371,7 +373,8 @@ class Frame {
   std::array<Space, 3>     spaces_;
   std::unique_ptr<Scratch> scratch_;
   std::vector<EnemyPoint>  points_, next_;
-  double                   width_, pitch_;
+  double                   width_, height_, pitch_;
+  Geometry                 geometry_;
   Box                      field_;
   std::uint64_t            changes_{};
   Statistics               stats_{};
@@ -383,7 +386,7 @@ class Frame {
   [[nodiscard]] auto key(Space const&, Id, Id) const noexcept -> Key;
 
  public:
-  explicit Frame(Extent size, double pitch = 32.);
+  explicit Frame(Extent size, double pitch = 32., Geometry geometry = Geometry::classic_capsule);
   auto clear() noexcept -> void;
 
   auto flip_points() noexcept -> void {

@@ -50,7 +50,8 @@ StgIntersectionManager::StgIntersectionManager(int width, int height):
     return collision::Extent{
       double(width ? width : graphics->get_screen_width()), double(height ? height : graphics->get_screen_height())
     };
-  }()) {}
+  }(), context().client.dialect && context().client.dialect->semantics.typed_int64
+          ? collision::Geometry::ph3sx_obb : collision::Geometry::classic_capsule) {}
 
 namespace {
 using Target = std::shared_ptr<StgIntersectionTarget>;
@@ -85,86 +86,74 @@ auto identity(Target const& t) -> std::uint64_t {
 void deliver(Target const& target_a, Target const& target_b) {
   auto* tap = context().trace;
   auto  a = tap ? identity(target_a) : 0, b = tap ? identity(target_b) : 0;
+  auto live = [](Target const& target) {
+    auto* world = target->world;
+    return !world || (world->matches_generation(target->normal, target->generation)
+                      && world->is_shot_slot(target->normal));
+  };
+  if (!live(target_a) || !live(target_b)) return;
+  auto right = target_b->get_object();
+  // live_endpoint has already checked the generation and pinned receivers for this pass.
   auto* world = target_a->world;
-  auto  id    = target_a->normal;
-  if (!world && target_a->get_target_type() == StgIntersectionTarget::TYPE_PLAYER_SHOT
-      && target_b->get_target_type() == StgIntersectionTarget::TYPE_ENEMY) {
-    auto object = target_a->get_object();
-    auto* contact = object ? object->as_shot_contact() : nullptr;
-    if (contact && !contact->accept_hit(identity(target_b))) return;
-  }
-  if (
-    world
-    && target_a->get_target_type() == StgIntersectionTarget::TYPE_PLAYER_SHOT
-    && target_b->get_target_type() == StgIntersectionTarget::TYPE_ENEMY
-    && world->matches_generation(id, target_a->generation)
-    && world->is_shot_slot(id)
-  ) {
-    if (auto* style = world->shot_extras().styles.find(id); style && style->hit_interval > 0) {
-      auto key = identity(target_b);
-      if (!style->cooldown.try_emplace(key, style->hit_interval).second) return;
-    }
-  }
-  if (
-    world
-    && target_a->get_target_type() == StgIntersectionTarget::TYPE_PLAYER_SHOT
-    && target_b->get_target_type() == StgIntersectionTarget::TYPE_ENEMY
-    && world->matches_generation(id, target_a->generation)
-    && world->is_shot_slot(id)
-    && !world->shot_extras().contacts.find(id)
-  ) {
-    auto enemy = target_b->get_object();
-    int  other = enemy != nullptr ? enemy->get_dx_script_object_id() : -1;
+  auto const id = target_a->normal;
+  bool const enemy_hit = target_b->get_target_type() == StgIntersectionTarget::TYPE_ENEMY &&
+    target_a->get_target_type() == StgIntersectionTarget::TYPE_PLAYER_SHOT;
+  bool const direct = enemy_hit && world && !world->shot_extras().contacts.find(id);
+  auto left = direct ? nullptr : target_a->get_object();
+  auto const left_id = id >= 0 ? id : left ? left->get_dx_script_object_id() : -1;
+  auto const right_id = right ? right->get_dx_script_object_id() : -1;
+  auto record = [&](auto& obj, bool first) {
     if (tap) {
-      tap->observe(Trace::hit, a, b);
-      context().trace->mark(Trace::hit, -1, other);
+      // The archive's event stream contains only enemy IDs. The identity stream carries both handles.
+      auto const enemy = right && right->as_enemy() ? right_id : -1;
+      tap->observe(Trace::hit, first ? a : b, first ? b : a);
+      tap->mark(Trace::hit, first ? -1 : enemy, first ? enemy : -1);
     }
-    ShotView(*world, id).handle_intersection(target_a, target_b);
-    auto& state = world->shot_extras().records.get(id);
-    state.set_intersected();
-    if (enemy != nullptr) {
-      state.add_intersected_id(other);
-      if (tap) {
-        tap->observe(Trace::hit, b, a);
-        context().trace->mark(Trace::hit, other, -1);
+    auto const other = first ? right_id : left_id;
+    obj.set_intersected();
+    if (other >= 0) obj.add_intersected_id(other);
+  };
+  if (enemy_hit) {
+    if (!direct && !left) return;
+    if (!right) {
+      // Detached hitboxes consume penetration, but have no damage receiver or cooldown.
+      if (direct) {
+        record(world->shot_extras().records.get(id), true);
+        ShotView{*world, id}.handle_intersection(target_a, target_b);
+      } else {
+        record(*left, true);
+        left->dispatch_hit(target_a, target_b);
       }
-      enemy->dispatch_hit(target_b, target_a);
-      if (enemy != nullptr) {
-        enemy->set_intersected();
-        if (world->matches_generation(id, target_a->generation)) enemy->add_intersected_id(-1);
-      }
+      return;
     }
-    return;
-  }
-  std::shared_ptr<StgIntersectionObject> obj_a = target_a->get_object();
-  std::shared_ptr<StgIntersectionObject> obj_b = target_b->get_object();
-  if (obj_a != nullptr) {
-    if (tap) {
-      tap->observe(Trace::hit, a, b);
-      context().trace->mark(
-        Trace::hit, obj_a->get_dx_script_object_id(), obj_b != nullptr ? obj_b->get_dx_script_object_id() : -1
-      );
-    }
-    obj_a->dispatch_hit(target_a, target_b);
-    if (obj_a != nullptr) obj_a->set_intersected();
-    if (obj_a != nullptr && obj_b != nullptr) {
-      int id_object = obj_b->get_dx_script_object_id();
-      obj_a->add_intersected_id(id_object);
+    auto const key = identity(target_b);
+    auto* contact = left ? left->as_shot_contact() : nullptr;
+    auto* style = world ? world->shot_extras().styles.find(id) : nullptr;
+    if ((style && style->hit_interval > 0 && style->cooldown.contains(key)) ||
+        (!world && contact && !contact->accept_hit(key, false))) return;
+    if (direct) record(world->shot_extras().records.get(id), true);
+    else record(*left, true);
+    // Consume damage while the projectile still owns its row.
+    record(*right, false);
+    right->dispatch_hit(target_b, target_a);
+    if (!live(target_a)) return;
+    if (world) {
+      style = world->shot_extras().styles.find(id);
+      if (style && style->hit_interval > 0) style->cooldown.try_emplace(key, style->hit_interval);
+    } else if (contact) contact->accept_hit(key, true);
+    if (direct) {
+      ShotView{*world, id}.handle_intersection(target_a, target_b);
+      return;
     }
   }
-  if (obj_b != nullptr) {
-    if (tap) {
-      tap->observe(Trace::hit, b, a);
-      context().trace->mark(
-        Trace::hit, obj_b->get_dx_script_object_id(), obj_a != nullptr ? obj_a->get_dx_script_object_id() : -1
-      );
-    }
-    obj_b->dispatch_hit(target_b, target_a);
-    if (obj_b != nullptr) obj_b->set_intersected();
-    if (obj_b != nullptr && obj_a != nullptr) {
-      int id_object = !target_a->world && target_a->normal >= 0 ? target_a->normal : obj_a->get_dx_script_object_id();
-      obj_b->add_intersected_id(id_object);
-    }
+  if (left) {
+    if (!enemy_hit) record(*left, true);
+    left->dispatch_hit(target_a, target_b);
+  }
+  if (!enemy_hit && right && live(target_b)) {
+    if (auto* shell = right->as_dx_object(); shell && shell->is_deleted()) return;
+    record(*right, false);
+    right->dispatch_hit(target_b, target_a);
   }
 }
 }  // namespace
@@ -263,6 +252,7 @@ void StgIntersectionManager::run_frame_step() {
   }
   used_ = 0;
   manual_shots_.clear();
+  manual_shapes_.clear();
   phase_ = Phase::scripts;
 }
 
@@ -305,7 +295,8 @@ void StgIntersectionManager::add_enemy_target_to_player(collision::Circle c, Wea
 }
 
 bool StgIntersectionManager::has_intersection(StgShapes const& a, StgShapes const& b) {
-  return engine::stg::IntersectionSpace::is_intersected(a, b);
+  return engine::stg::IntersectionSpace::is_intersected(a, b, extended_combat() ? collision::Geometry::ph3sx_obb
+                                                                 : collision::Geometry::classic_capsule);
 }
 
 void StgIntersectionObject::clear_intersection_relative_target() {
@@ -328,19 +319,35 @@ void StgIntersectionObject::add_intersection_relative_target(std::shared_ptr<Stg
   }
 }
 
-void StgIntersectionObject::update_intersection_relative_target(int pos_x, int pos_y, double) {
-  int   i_circle = 0;
-  auto* data     = boxes_.find_state();
+namespace {
+auto translate_targets(StgHitboxes* data, double x, double y) -> void {
   if (!data) return;
+  std::size_t circles{}, lines{};
+  bool const extended = extended_combat();
   for (auto& target: data->targets) {
-    if (target->get_shape() != StgIntersectionTarget::SHAPE_CIRCLE) continue;
-    auto* shape  = static_cast<StgIntersectionTarget_Circle*>(target.get());
-    auto  org    = data->relative(i_circle++, {pos_x, pos_y});
-    auto  circle = shape->get_circle();
-    circle.set_x_value(number<float>(org.x));
-    circle.set_y_value(number<float>(org.y));
-    shape->set_circle(circle);
+    if (target->get_shape() == StgIntersectionTarget::SHAPE_CIRCLE) {
+      auto* shape = static_cast<StgIntersectionTarget_Circle*>(target.get());
+      auto origin = data->circles[circles++];
+      auto circle = shape->get_circle();
+      if (extended) {
+        circle.set_x_value(number<float>(origin.x) + number<float>(x));
+        circle.set_y_value(number<float>(origin.y) + number<float>(y));
+      } else {
+        circle.set_x_value(number<float>(number<int>(origin.x + number<int>(x))));
+        circle.set_y_value(number<float>(number<int>(origin.y + number<int>(y))));
+      }
+      shape->set_circle(circle);
+    } else if (target->get_shape() == StgIntersectionTarget::SHAPE_LINE && extended) {
+      auto const& source = data->lines[lines++];
+      DxWidthLine line{source.x + x, source.y + y, source.u + x, source.v + y, source.width};
+      static_cast<StgIntersectionTarget_Line*>(target.get())->set_line(line);
+    }
   }
+}
+}  // namespace
+
+void StgIntersectionObject::update_intersection_relative_target(int pos_x, int pos_y, double) {
+  translate_targets(boxes_.find_state(), pos_x, pos_y);
 }
 
 void StgIntersectionObject::regist_intersection_relative_target(StgIntersectionManager* manager) {
@@ -349,7 +356,8 @@ void StgIntersectionObject::regist_intersection_relative_target(StgIntersectionM
 }
 
 int StgIntersectionObject::get_dx_script_object_id() {
-  if (auto* obj_enemy = as_enemy()) return obj_enemy->get_object_id();
+  if (auto* obj = as_dx_object()) return obj->get_object_id();
+  if (auto* shot = as_shot_contact()) return shot->get_object_id();
   return DxScript::ID_INVALID;
 }
 
@@ -422,7 +430,7 @@ void StgEnemyObject::stage_move() {
 
 void StgEnemyObject::stage_add_relative_intersection() {
   StgIntersectionManager* intersection_manager_ref = stage_controller_->get_intersection_manager();
-  update_intersection_relative_target(number<int>(pos_x_), number<int>(pos_y_), 0);
+  translate_targets(boxes_.find_state(), pos_x_, pos_y_);
   regist_intersection_relative_target(intersection_manager_ref);
 }
 
@@ -517,6 +525,7 @@ void StgEnemyBossSceneObject::simulate() {
   },
      [&] {
     auto alive = [](auto& obj) { return obj->get_life() > 0; };
+    if (enemies().empty()) return false;
     return scene_.active->require_all_down ? std::ranges::any_of(enemies(), alive)
                                            : std::ranges::all_of(enemies(), alive);
   },
@@ -545,7 +554,7 @@ void StgEnemyBossSceneObject::activate_now() {
       std::shared_ptr<ManagedScript>         script    = script_manager->await_script(id_script);
       if (script == nullptr)
         return script_manager->record_error(std::format("Script not loaded: {}", data->get_path().c_str()));
-      if (stage_controller_->get_system_information()->is_error()) continue;
+      if (stage_controller_->get_system_information()->is_error()) return;
       loaded_paths.push_back(data->get_path());
       std::vector<double> list_life;
       value               v_life = script->request_event(StgStageScript::EV_REQUEST_LIFE);
@@ -732,7 +741,13 @@ auto StgPlayerObject::simulate() -> void {
 }
 
 void StgPlayerObject::apply_movement() {
-  if (core_.movable()) stage_move();
+  if (core_.movable() && process_movement) stage_move();
+  else {
+    set_speed_value(0.);
+    set_position_x(pos_x_);
+    set_position_y(pos_y_);
+    update_dependents();
+  }
 }
 
 void StgPlayerObject::stage_move() {
@@ -741,14 +756,15 @@ void StgPlayerObject::stage_move() {
     auto state = input->get_virtual_key_state(id);
     return state == KEY_PUSH || state == KEY_HOLD;
   };
-  auto pos = core_.move(
-    {pos_x_, pos_y_},
-    {key(EDirectInput::KEY_LEFT),
-     key(EDirectInput::KEY_RIGHT),
-     key(EDirectInput::KEY_UP),
-     key(EDirectInput::KEY_DOWN),
-     key(EDirectInput::KEY_SLOWMOVE)}
-  );
+  PlayerInput const keys{key(EDirectInput::KEY_LEFT), key(EDirectInput::KEY_RIGHT), key(EDirectInput::KEY_UP),
+                         key(EDirectInput::KEY_DOWN), key(EDirectInput::KEY_SLOWMOVE)};
+  auto const pos = core_.move({pos_x_, pos_y_}, keys);
+  auto const dx = keys.right - keys.left, dy = keys.down - keys.up;
+  set_speed_value(dx || dy ? (keys.slow ? core_.slow_speed : core_.fast_speed) : 0.);
+  if (dx || dy) {
+    auto const angle = std::atan2(dy, dx) * 180. / std::numbers::pi;
+    set_direction_angle(angle < 0 ? angle + 360. : angle);
+  }
   set_x_value(pos.x);
   set_y_value(pos.y);
   if (!dependents.empty()) {
@@ -760,7 +776,7 @@ void StgPlayerObject::stage_move() {
 
 void StgPlayerObject::stage_add_intersection() {
   StgIntersectionManager* intersection_manager_ref = stage_controller_->get_intersection_manager();
-  update_intersection_relative_target(number<int>(pos_x_), number<int>(pos_y_), 0);
+  translate_targets(boxes_.find_state(), pos_x_, pos_y_);
   regist_intersection_relative_target(intersection_manager_ref);
 }
 
@@ -857,6 +873,7 @@ StgPlayerSpellObject::StgPlayerSpellObject(StgStageController* stage_controller)
 }
 
 void StgPlayerSpellObject::simulate() {
+  clear_intersected();
   if (is_deleted()) return;
   if (life_ <= 0) {
     std::shared_ptr<StgStageScriptObjectManager> object_manager = stage_controller_->get_main_object_manager();

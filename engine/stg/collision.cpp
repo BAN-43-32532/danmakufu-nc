@@ -11,20 +11,24 @@ void IntersectionSpace::flip_points() {
 }
 
 auto IntersectionSpace::visible(HitCircle c) const -> bool {
-  auto const box = collision::clipped(collision::bounds(c), width_);
+  auto const box = collision::clipped(collision::bounds(c), width_, height_);
   return box.left != box.right && box.top != box.bottom;
 }
 
-auto IntersectionSpace::is_intersected(HitShapes const& a, HitShapes const& b) -> bool {
+auto IntersectionSpace::is_intersected(HitShapes const& a, HitShapes const& b, collision::Geometry mode) -> bool {
   for (auto c: a.circles) {
     for (auto d: b.circles)
       if (collision::intersect(c, d)) return true;
     for (auto const& l: b.lines)
-      if (collision::intersect(c, l)) return true;
+      if (collision::intersect(c, l, mode)) return true;
   }
   for (auto const& l: a.lines)
     for (auto c: b.circles)
-      if (collision::intersect(c, l)) return true;
+      if (collision::intersect(c, l, mode)) return true;
+  if (mode == collision::Geometry::ph3sx_obb)
+    for (auto const& l: a.lines)
+      for (auto const& r: b.lines)
+        if (collision::intersect(l, r, mode)) return true;
   return false;
 }
 }  // namespace engine::stg

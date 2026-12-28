@@ -385,6 +385,7 @@ auto ShotGeometry::outside(RectI rect) const -> bool {
 void ShotGeometry::targets(HitShapes& out, ShotDataEntry const& entry, double spin, bool player_owned) const {
   if (form == Beam::normal) {
     for (auto const& src: entry.collisions) {
+      if (extended && src.radius <= 0.) continue;
       double x = src.dx, y = src.dy;
       if (x != 0 || y != 0) {
         auto       rotation = entry.fixed_angle ? spin : angle + 90 + spin;
@@ -402,6 +403,20 @@ void ShotGeometry::targets(HitShapes& out, ShotDataEntry const& entry, double sp
     out.lines.emplace_back(HitLine::Point{x, y}, HitLine::Point{ex, ey}, beams.hit_width[i]);
   };
   auto x = pos.x, y = pos.y;
+  if (extended && form != Beam::curve) {
+    auto ex = beams.tail_x[i], ey = beams.tail_y[i];
+    if (form == Beam::straight) {
+      if (beams.growth[i] < 1. && !player_owned) return;
+      auto d = engine::simd::sincos(direction_vector(beams.direction[i]));
+      ex = x + beams.length[i] * d.cosine;
+      ey = y + beams.length[i] * d.sine;
+    }
+    auto const scale = style ? style->scale_y : 1.;
+    auto const start = .5 * (1. - (1. - (style ? style->trim_start : .1)) * scale);
+    auto const end = .5 * (1. - (1. - (style ? style->trim_end : .1)) * scale);
+    line(std::lerp(x, ex, start), std::lerp(y, ey, start), std::lerp(ex, x, end), std::lerp(ey, y, end));
+    return;
+  }
   if (form == Beam::curve) {
     if (!curve) return;
     auto const& points = *curve;

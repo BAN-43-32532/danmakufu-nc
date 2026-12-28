@@ -1492,9 +1492,11 @@ struct SceneScript {
 
   void call_script_finalize_all() { finalized = true; }
 
-  bool is_real_value(auto const&) { return true; }
+  auto is_real_value(auto const& value) -> bool { return !value.is_integer(); }
 
   struct Result {
+    auto is_integer() const noexcept -> bool { return true; }
+    auto as_int() const noexcept -> std::int64_t { return -1; }
     double as_real() const noexcept { return -1.0; }
   };
 
@@ -2002,6 +2004,16 @@ void runtimes() {
         for (auto bits: expected) check(std::bit_cast<std::uint64_t>(stream.get_real(0, 1)) == bits);
       }
     }
+    using engine::script::RngMode;
+    ScriptRandom live{0xf543f6aau}, playback;
+    live.set_mode(engine::stg::stage_rng(RngMode::ph3_mt_u32, {}));
+    playback.set_mode(engine::stg::stage_rng(RngMode::woo_std_uniform, true));
+    playback.initialize_state(0xf543f6aau);
+    for (int i{}; i < 100; ++i) {
+      check(live.get_real() == playback.get_real());
+      check(live.get_int(-40, 40) == playback.get_int(-40, 40));
+    }
+    check(engine::stg::stage_rng(RngMode::ph3sx_xoshiro256ss, true) == RngMode::ph3sx_xoshiro256ss);
     ScriptRandom replay{5489u};
     replay.use_ph3_real(true);
     check(replay.get_real(7, 7) == 7);
@@ -2214,7 +2226,7 @@ void run() {
   stage_host.Func_AddScore(4);
   package_host.Func_ClosePackage();
   check(!stage_host.player_for_leaf());
-  check(stage_host.Func_GetEnemyIntersectionPosition({0., 0., 1}).empty());
+  check(!stage_host.Func_GetEnemyIntersectionPosition({0., 0., 1}).has_data());
   stage_host.Func_SetShotRenderPriorityI(-1);
   check(!stage_host.valid_priority(-1) && !stage_host.valid_priority(101) && stage_host.Func_GetScore() == 0);
   Stage      stage;
@@ -2628,6 +2640,15 @@ void concrete_scene() {
     stage.initialize_state(nullptr);
     check(!stage.get_stage_information());
     {
+      game::StgStageScript cold{&stage};
+      check(cold.Func_GetPlayerSpeed() == std::vector<double>{0., 0.});
+      check(cold.Func_GetPlayerClip() == std::vector<double>{0., 0., 0., 0.});
+      check(!cold.Func_GetAllEnemyID().has_data() && !cold.Func_GetEnemyBossObjectID().has_data());
+      cold.Func_StopSlow(0.);
+      cold.Func_SetShotDelayRenderBlendType(7);
+      check(cold.Func_GetShotDelayRenderBlendType() == 0);
+    }
+    {
       auto info = std::make_unique<game::StgStageInformation>();
       info->set_stg_frame_rect({0, 0, 384, 448});
       stage.initialize_combat(std::move(info));
@@ -2661,6 +2682,24 @@ void concrete_scene() {
       host.move_write<true, true>(child, {397, 200});
       enemy->simulate();
       check(!world->is_existing_object(child));
+      int pattern = host.ObjPatternShot_Create();
+      host.ObjPatternShot_SetShotType(pattern, 135);
+      host.ObjPatternShot_SetGraphic(pattern, 1);
+      host.ObjPatternShot_SetDelay(pattern, 13);
+      host.ObjPatternShot_SetBasePoint(pattern, 41., 22.);
+      host.ObjPatternShot_SetBasePointOffset(pattern, .5, -1.);
+      host.ObjPatternShot_SetLaserParameter(pattern, 9, 61, {});
+      host.ObjPatternShot_SetShotParent(pattern, group);
+      host.ObjPatternShot_AddTransform(pattern, 0, 5., {});
+      auto spawned = host.ObjPatternShot_FireReturn(pattern);
+      check(spawned.size() == 1);
+      int laser_id = static_cast<int>(spawned.front().as_int());
+      game::ShotView laser{*world, laser_id};
+      check(laser.valid() && laser.get_delay() == 13);
+      check(laser.data.lasers.width[laser.slot()] == 9 && laser.data.lasers.length[laser.slot()] == 61);
+      check(host.ObjMove_GetPosition(laser_id) == std::vector<double>{41.5, 21.});
+      check(host.ObjMove_GetParent(laser_id) == group);
+      check(world->shot_extras().styles.get(laser_id).transforms.size() == 1);
     }
     game::StgStageScript                               script(nullptr);
     std::shared_ptr<game::StgStageScriptObjectManager> objects =
@@ -2676,6 +2715,22 @@ void concrete_scene() {
     objects->delete_object(id);
     objects->work_object();
     check(!objects->matches_generation(id, old));
+    auto first_parent = script.ObjMoveParent_Create();
+    auto marker = script.Obj_Create();
+    auto last_parent = script.ObjMoveParent_Create();
+    check(first_parent >= 0 && marker >= 0 && last_parent >= 0);
+    script.ObjMoveParent_SetTransformAngularVelocity(first_parent, 5.);
+    script.ObjMoveParent_SetTransformAngularVelocity(last_parent, 7.);
+    auto* observer = objects->get_object_pointer(marker);
+    bool observed{};
+    observer->requires_tick_ = true;
+    observer->tick.emplace([&] {
+      observed = script.ObjMoveParent_GetTransformAngle(first_parent) == 5.
+              && script.ObjMoveParent_GetTransformAngle(last_parent) == 0.;
+    });
+    objects->work_object();
+    check(observed && script.ObjMoveParent_GetTransformAngle(last_parent) == 7.);
+    observer->tick.reset();
     game::StgIntersectionManager hits(640, 480);
     hits.add_target(nullptr);
     hits.run_frame_step();

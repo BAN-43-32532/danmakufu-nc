@@ -38,7 +38,10 @@ struct IntersectionState {
   int              count{};
   std::vector<int> ids;
 
-  void clear_intersected() { count = 0; }
+  void clear_intersected() {
+    count = 0;
+    ids.clear();
+  }
 
   [[nodiscard]] auto has_intersection() const -> bool { return count != 0; }
 
@@ -74,20 +77,22 @@ struct CheckResult {
 };
 
 class IntersectionSpace {
-  double                         width_;
+  double                         width_, height_;
   collision::Frame               frame_;
   std::vector<IntersectionPoint> points_;
   void                           flip_points();
 
  public:
-  explicit IntersectionSpace(collision::Extent extent): width_(extent.width), frame_(extent) {}
+  explicit IntersectionSpace(collision::Extent extent, collision::Geometry mode = collision::Geometry::classic_capsule):
+    width_(extent.width), height_(mode == collision::Geometry::ph3sx_obb ? extent.height : extent.width),
+    frame_(extent, 32., mode) {}
 
   [[nodiscard]] auto points() const noexcept -> std::vector<IntersectionPoint> const& { return points_; }
 
   [[nodiscard]] auto target_count() const noexcept -> std::size_t { return frame_.registrations(); }
 
   [[nodiscard]] auto        visible(HitCircle c) const -> bool;
-  [[nodiscard]] static auto is_intersected(HitShapes const&, HitShapes const&) -> bool;
+  [[nodiscard]] static auto is_intersected(HitShapes const&, HitShapes const&, collision::Geometry = collision::Geometry::classic_capsule) -> bool;
 
   [[nodiscard]] auto update(collision::TargetIndex index, auto const& shape) { return frame_.update(index, shape); }
 
@@ -165,6 +170,7 @@ struct MotionContext {
   std::function_ref<Point()>        player_position{+[]() -> Point { return {}; }};
   std::function_ref<bool()>         player_alive{+[] { return true; }};
   std::function_ref<bool(unsigned)> attracted{+[](unsigned) { return false; }};
+  bool extended{};
 };
 struct MotionWorld;
 class MotionBody;
@@ -200,6 +206,7 @@ class MovePattern {
     }
   }
 
+  auto extended(bool value = true) -> void { extended_ = value; }
   void apply_movement(MotionContext const& context = {});
 
   auto type_code() const -> int { return type_move_; }
@@ -278,7 +285,8 @@ class MovePattern {
   double      rotation_{}, rotation_rate_{}, speed_rate_{};
   int         easing_{}, duration_{};
   double      pending_frames_{}, angular_accel_{}, angular_limit_{};
-  bool        reserved_line_{}, extended_angle_{};
+  bool        reserved_line_{}, extended_angle_{}, extended_{}, homing_{};
+  double      remaining_{}, unit_x_{}, unit_y_{};
   double      weight_{}, to_x_{}, to_y_{};
   Position    pos_to_{};
   auto        parameter(Column column, double& fallback) -> double&;

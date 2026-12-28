@@ -50,10 +50,20 @@ void MotionBody::attach_reserved_pattern(MovePattern pattern) {
     if (pattern.speed_ == double(MovePattern::NO_CHANGE)) pattern.speed_ = speed_value();
     if (pattern.ang_direction_ == double(MovePattern::NO_CHANGE)) pattern.ang_direction_ = get_direction_angle();
   } else if (pattern.type_move_ == MovePattern::TYPE_XY) {
-    auto speed  = speed_value();
-    auto [s, c] = engine::simd::sincos(radians(get_direction_angle()));
-    if (pattern.speed_ == double(MovePattern::NO_CHANGE)) pattern.speed_ = speed * c;
-    if (pattern.ang_direction_ == double(MovePattern::NO_CHANGE)) pattern.ang_direction_ = speed * s;
+    auto const xy = pattern.extended_ && pattern_->type_move_ == MovePattern::TYPE_XY;
+    auto const [s, c] = engine::simd::sincos(radians(xy ? pattern_->rotation_ : get_direction_angle()));
+    auto inherit = [&](double& x, double& y, double previous_x, double previous_y) {
+      if (x == MovePattern::NO_CHANGE) x = previous_x * c - previous_y * s;
+      if (y == MovePattern::NO_CHANGE) y = previous_x * s + previous_y * c;
+    };
+    inherit(pattern.speed_, pattern.ang_direction_, xy ? pattern_->parameter(Column::speed, pattern_->speed_) : speed_value(),
+            xy ? pattern_->parameter(Column::angle, pattern_->ang_direction_) : 0.);
+    if (pattern.extended_) {
+      inherit(pattern.acceleration_, pattern.angular_velocity_, pattern_->parameter(Column::accel, pattern_->acceleration_),
+              xy ? pattern_->parameter(Column::turn, pattern_->angular_velocity_) : 0.);
+      inherit(pattern.max_speed_, pattern.max_speed_y_, pattern_->parameter(Column::limit, pattern_->max_speed_),
+              xy ? pattern_->parameter(Column::limit_y, pattern_->max_speed_y_) : 0.);
+    }
   }
   set_pattern(pattern);
 }
@@ -208,6 +218,10 @@ void MovePattern::move_line() {
     target_->set_position_y(py);
     frame_stop_--;
     if (frame_stop_ <= 0) {
+      if (extended_ && type_line_ == LineKind::speed) {
+        target_->set_position_x(to_x_);
+        target_->set_position_y(to_y_);
+      }
       type_line_ = LineKind::none;
       speed_     = 0;
     }
@@ -215,6 +229,19 @@ void MovePattern::move_line() {
     double nx   = target_->get_position_x();
     double ny   = target_->get_position_y();
     double dist = std::sqrt(square(to_x_ - nx) + square(to_y_ - ny));
+    if (extended_) {
+      if (remaining_ < .1) {
+        target_->set_position_x(to_x_);
+        target_->set_position_y(to_y_);
+        speed_ = 0;
+      } else {
+        speed_ = std::ranges::min(remaining_ / weight_, max_speed_);
+        remaining_ -= speed_;
+        target_->set_position_x(std::fma(speed_, unit_x_, nx));
+        target_->set_position_y(std::fma(speed_, unit_y_, ny));
+      }
+      return;
+    }
     if (dist < 1 || !std::isfinite(dist) || weight_ <= 0 || !std::isfinite(weight_)) {
       type_line_ = LineKind::none;
       speed_     = 0;
@@ -255,6 +282,10 @@ void MovePattern::set_at_speed(Position destination, double speed) {
   speed_         = speed;
   ang_direction_ = degrees(::engine::math::atan2(ty - ny, tx - nx));
   frame_stop_    = static_cast<int>(frames);
+  if (extended_) {
+    frame_stop_ = std::ranges::max(1, static_cast<int>(std::ranges::min(frames + .001, static_cast<double>(std::numeric_limits<int>::max()))));
+    speed_ = dist / frame_stop_;
+  }
 }
 
 void MovePattern::set_at_frame(Position destination, double frame, int easing) {
@@ -307,6 +338,16 @@ void MovePattern::set_at_wait(Position destination, Approach approach) {
   max_speed_     = max_speed;
   double nx      = target_->get_position_x();
   double ny      = target_->get_position_y();
+  if (extended_) {
+    remaining_ = std::hypot(tx - nx, ty - ny);
+    if (!std::isfinite(remaining_)) {
+      type_line_ = LineKind::none;
+      speed_ = 0;
+      return;
+    }
+    unit_x_ = remaining_ ? (tx - nx) / remaining_ : 0;
+    unit_y_ = remaining_ ? (ty - ny) / remaining_ : 0;
+  }
   speed_         = max_speed_;
   ang_direction_ = degrees(::engine::math::atan2(ty - ny, tx - nx));
 }
@@ -352,13 +393,14 @@ void MotionBody::add_pattern(int delay, MovePattern pattern) {
     return;
   }
   if (!domain_) return;
-  domain_->plans.schedule(motion_id_, static_cast<int>(unsigned(frame_pattern_) + unsigned(delay)), pattern);
+  domain_->plans.schedule(motion_id_, static_cast<int>(static_cast<unsigned>(frame_pattern_) + static_cast<unsigned>(delay)),
+                          pattern, pattern.extended_);
   pending_ = true;
 }
 
 void MotionBody::step(MotionContext const& context) {
   if (!pattern_) return;
-  if (plan_due()) {
+  while (plan_due()) {
     auto next = domain_->plans.take(motion_id_, frame_pattern_);
     pending_  = domain_->plans.pending(motion_id_);
     if (next) attach_reserved_pattern(*next);
@@ -465,39 +507,52 @@ void MovePattern::move_item(bool integrate, MotionContext const& context) {
   bool   attract           = context.attracted(target_->motion_id_);
   double px                = target_->get_position_x();
   double py                = target_->get_position_y();
-  if (item_mode_ == MOVE_TOPLAYER || attract) {
-    velocity    = 8;
-    auto player = context.player_position();
-    if (!player || !context.player_alive()) return;
-    double angle      = math::atan2(player->y - py, player->x - px);
+  bool const follow = item_mode_ == MOVE_TOPLAYER || attract;
+  auto player = follow && context.player_alive() ? context.player_position() : MotionContext::Point{};
+  if ((follow || (homing_ && !context.player_alive())) && !player) {
+    item_mode_ = MOVE_DOWN;
+    velocity = 0;
+  }
+  if (player) {
+    velocity = context.extended ? (frame_ ? velocity : 6.) + .075 : 8.;
+    auto angle = math::atan2(player->y - py, player->x - px);
     direction_degrees = degrees(angle);
+    unit_x_ = std::cos(angle);
+    unit_y_ = std::sin(angle);
   } else if (item_mode_ == MOVE_TOPOSITION_A) {
-    double tar_x = px;
-    double tar_y = py;
-
-    double to_x = pos_to_.x;
-    double to_y = pos_to_.y;
-    velocity    = std::sqrt(square(to_x - tar_x) + square(to_y - tar_y)) / 16;
-
-    double angle      = ::engine::math::atan2(to_y - tar_y, to_x - tar_x);
-    direction_degrees = degrees(angle);
+    auto const dx = pos_to_.x - px, dy = pos_to_.y - py;
+    velocity = (context.extended ? std::hypot(dx, dy) : std::sqrt(square(dx) + square(dy))) / 16.;
+    if (!context.extended || !frame_) {
+      auto angle = math::atan2(dy, dx);
+      direction_degrees = degrees(angle);
+      unit_x_ = std::cos(angle);
+      unit_y_ = std::sin(angle);
+    }
     if (frame_ == 60) {
-      velocity          = 0;
+      velocity = 0;
       direction_degrees = 90;
-      item_mode_        = MOVE_DOWN;
+      item_mode_ = MOVE_DOWN;
+      unit_x_ = 0;
+      unit_y_ = 1;
     }
   } else if (item_mode_ == MOVE_DOWN) {
-    velocity += 3.0f / 60.0f;
-    if (velocity > 2.5f) velocity = 2.5f;
+    auto const gravity = context.extended ? 3. / 60. : static_cast<double>(3.f / 60.f);
+    velocity = std::ranges::min(2.5, velocity + gravity);
     direction_degrees = 90;
+    unit_x_ = 0;
+    unit_y_ = 1;
   } else if (item_mode_ == MOVE_SCORE) {
-    velocity          = 1;
+    velocity = 1;
     direction_degrees = 270;
+    unit_x_ = 0;
+    unit_y_ = -1;
   }
+  homing_ = player.has_value();
 
   if (!integrate) return;
   if (item_mode_ != MOVE_NONE) {
-    auto const direction = engine::simd::sincos(radians(direction_degrees));
+    auto const direction = context.extended ? engine::simd::Pair{.sine = unit_y_, .cosine = unit_x_}
+                                            : engine::simd::sincos(radians(direction_degrees));
     double     sx        = velocity * direction.cosine;
     double     sy        = velocity * direction.sine;
     px                   = target_->get_position_x() + sx;

@@ -745,7 +745,9 @@ void retirement_frame() {
   check(!world.is_shot_slot(owner.id));
   world.compact_motion_bodies();
   auto next = spawn();
-  check(next.id_object_ == int(owner.id) && next.register_target().generation != owner.generation);
+  // Growth cannot hand a new shot a tombstone pinned by the active list.
+  check(next.id_object_ != static_cast<int>(owner.id));
+  check(!world.matches_generation(owner.id, {owner.generation}));
   hits.run_frame_step();
   check(next.get_life() == 1. && enemy->get_life() == 7.5 && enemy->get_intersected_player_shot_count() == 2);
   hits.add_target(circle, owner);

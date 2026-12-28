@@ -9,6 +9,7 @@ import dnc.engine.core.utility;
 import dnc.engine.script.client;
 import dnc.engine.script.vm;
 import dnc.engine.stg.system;
+import dnc.engine.stg.controller;
 import dnc.engine.stg.replay;
 import dnc.engine.script.dialect;
 import dnc.engine.core.config;
@@ -100,7 +101,7 @@ void extended_record(fs::path const& root) {
       stage.graze = stage.point = huge;
       stage.key_record = {{-1, 1, 1}, {0x1d, 17, 3}};
       stage.end_frame = 31;
-      stage.rand_seed = -1;
+      stage.rand_seed = 0xffffffffu;
       stage.fps = {59.f, 60.f};
       stage.common_data["area"] = values;
     }
@@ -117,7 +118,7 @@ void extended_record(fs::path const& root) {
     check(replay && replay->format == format && replay->format_version == version);
     check(replay->average_fps == 59.125 && replay->stages.size() == 2 && replay->user_data == values);
     auto const& stage = replay->stages.at(4);
-    check(stage.last_score == huge - 4 && stage.rand_seed == -1 && stage.fps.size() == 2);
+    check(stage.last_score == huge - 4 && stage.rand_seed == 0xffffffffu && stage.fps.size() == 2);
     check(stage.key_record.size() == 2 && stage.key_record[1].frame == 17 && stage.key_record[1].id == 0x1d);
     check(stage.common_data.at("area") == values && encode_replay(*replay) == packed);
     auto user_data = std::ranges::find(raw->entries, std::string{"userData"}, &UntypedRecordEntry::key);
@@ -533,7 +534,7 @@ void roundtrip(fs::path const& root) {
   auto zero = read()->get_stage_data(4);
   check(zero != NULL && zero->get_end_frame() == 0 && zero->get_frame_per_second(0) == 0);
   keys(*stage->get_replay_key_record());
-  stage->set_rand_seed(-17);
+  stage->set_rand_seed(0xffffffefu);
   stage->set_end_frame(3);
   stage->add_frame_per_second(59.94f);
   stage->set_start_score(12345678901LL);
@@ -563,7 +564,7 @@ void roundtrip(fs::path const& root) {
   auto r = read();
   check(r->get_stage_index_list() == std::vector<int>({4, 9}));
   auto out = r->get_stage_data(4);
-  check(out->get_rand_seed() == -17 && out->get_end_frame() == 3 && out->get_frame_per_second(0) == 59);
+  check(out->get_rand_seed() == 0xffffffefu && out->get_end_frame() == 3 && out->get_frame_per_second(0) == 59);
   check(out->get_start_score() == 12345678901LL && out->get_last_score() == 12345678902LL && out->get_graze() == 112);
   check(out->get_player_life() == 3.5 && r->get_user_data("total").as_real() == 123.5);
   check(r->get_user_data(chinese).as_real() == 47.);
@@ -610,9 +611,44 @@ void roundtrip(fs::path const& root) {
 }
 }  // namespace
 
+auto replay_inputs(std::string const& path) -> void {
+  auto info = ReplayInformation::create_from_file(path);
+  check(info && !info->get_stage_index_list().empty());
+  for (auto index: info->get_stage_index_list()) {
+    auto stage = info->get_stage_data(index);
+    check(stage && stage->get_replay_key_record());
+    auto run = [&] {
+      KeyReplayManager input;
+      for (auto key: engine::stg::replay_keys) input.add(key);
+      check(input.read(*stage->get_replay_key_record()));
+      engine::runtime::ScriptRandom random;
+      random.set_mode(info->format == engine::stg::ReplayFormat::classic
+        ? engine::script::RngMode::ph3_mt_u32 : engine::script::RngMode::ph3sx_xoshiro256ss);
+      random.initialize_state(stage->get_rand_seed());
+      std::uint64_t digest{};
+      auto apply = [&](int key, int state) {
+        digest = digest * 257u + static_cast<unsigned>(key) * 4u + static_cast<unsigned>(state);
+      };
+      for (std::uint32_t frame{}; frame < stage->get_end_frame(); ++frame) {
+        input.update(true, [](int) { return 0; }, apply);
+        digest = digest * 257u + static_cast<unsigned>(random.get_int());
+      }
+      return digest;
+    };
+    auto first = run();
+    check(first == run());
+    std::println("stage {} frames {} seed {:#x} input and RNG digest {:x}", index, stage->get_end_frame(),
+                 stage->get_rand_seed(), first);
+  }
+}
+
 auto main(int argc, char** argv) -> int {
   auto const arguments = engine::platform::normalize_arguments(argc, argv);
   std::span<std::string_view const> const options{arguments};
+  if (options.size() == 3 && options[1] == "--replay-inputs") {
+    replay_inputs(std::string{options[2]});
+    return 0;
+  }
   if (options.size() == 2 && options[1] == "--config-fixture") {
     auto const dir = fs::path(PathProperty::get_module_directory());
     check(!fs::exists(dir / "config.dat") && !fs::exists(dir / "dnc_config.dat"));

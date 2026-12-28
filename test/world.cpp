@@ -2,13 +2,31 @@
 import std;
 import dnc.engine.sim.world;
 namespace {
-void require(bool ok) {
-  if (!ok) std::abort();
+auto require(bool ok, std::source_location source = std::source_location::current()) -> void {
+  if (!ok) {
+    std::println(std::cerr, "World failure at line {}", source.line());
+    std::abort();
+  }
+}
+
+auto pinned_growth() -> void {
+  using namespace engine::world;
+  SlotTable slots;
+  slots.grow(1);
+  auto original = slots.insert(Kind::shot);
+  auto ticket = slots.retain(original);
+  require(!slots.erase(original));
+  slots.grow(3);
+  auto a = slots.insert(Kind::item), b = slots.insert(Kind::shot);
+  require(a != original && b != original && a != b && slots.pinned(original, ticket));
+  slots.drop(original, ticket);
+  require(slots.insert(Kind::item) == original && !slots.valid(original, ticket));
 }
 
 }  // namespace
 
 int main() {
+  pinned_growth();
   using namespace engine::world;
   {
     SlotTable table;
@@ -161,8 +179,14 @@ int main() {
   w.erase(retained);
   w.grow(256);
   w.recycle(retained);
-  require(w.unused() == 256);
-  require(w.insert() == retained);
+  require(w.unused() == 255);
+  for (Id id{1}; id < 256; ++id) require(w.insert() == id);
+  require(w.unused() == 0);
+  w.compact([&](Id id) {
+    require(id == retained);
+    w.recycle(id);
+  });
+  require(w.unused() == 1 && w.insert() == retained);
   w.activate(retained, false);
   w.compact([](Id) {});
   require(w.size() == 1 && w.count(false) == 0 && w.ordered(0) == retained);
