@@ -347,7 +347,7 @@ void Scanner::number() {
     }
   };
   digits();
-  bool real = false;
+  bool real = base == 10 && !syntax.integer_decimal_literals;
   if (base == 10 && ch == '.' && index_from_current_char(1) != '.') {
     real = true;
     token += '.';

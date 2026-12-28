@@ -51,7 +51,7 @@ Vertex vs_main(float3 pos:POSITION,float2 uv:TEXCOORD,float4 color:COLOR){
  v.mode=control.x;
  v.fog=0;
  v.bounds=hdr_params;
- if(options.w>0){float4 eye=mul(float4(pos,1),model_view);v.fog=fog_amount(eye.z);}
+ if(options.w>0){float4 eye=mul(float4(pos,1),model_view);v.fog=eye.z;}
  return v;
 }
 float2 corner(uint id){
@@ -83,7 +83,7 @@ Vertex vs_mesh(float3 pos:POSITION,float2 uv:TEXCOORD,float4 color:COLOR){
  float4 eye=mul(float4(pos,1),model_view);
  Vertex v=vs_main(pos,uv,color);
  v.position=mul(eye,projection);
- v.fog=fog_amount(eye.z);
+ v.fog=eye.z;
  return v;
 }
 float4 cubic(float t){
@@ -308,7 +308,7 @@ float4 ps_main(Vertex v):SV_Target{
  result*=texel;
  }
  }
- if(control.z!=1 || result.a>0)result.rgb=lerp(result.rgb,fog_color.rgb,v.fog);
+ if(options.w>0 && (control.z!=1 || result.a>0))result.rgb=lerp(result.rgb,fog_color.rgb,fog_amount(v.fog));
  if((control.w&1)!=0)result.rgb*=result.a;
  if(!passes_alpha(result.a))discard;
  result=finish_draw(result,v.position.xy);

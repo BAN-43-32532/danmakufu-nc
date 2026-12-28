@@ -963,8 +963,10 @@ void standard_library() {
     }))
       if (visible(symbol, 0)) probe += std::format("assert({} == {},\"{}\");", symbol.name, symbol.value, symbol.name);
     if (profile.semantics.typed_int64) {
+      probe += profile.syntax.integer_decimal_literals
+               ? R"(assert(abs(-9007199254740993) == 9007199254740993 && typeof(abs(-7)) == VAR_INT, "integer abs");)"
+               : R"(assert(abs(-9007199254740993i) == 9007199254740993i && typeof(abs(-7i)) == VAR_INT && typeof(abs(-7)) == VAR_FLOAT, "integer abs");)";
       probe += R"(
-        assert(abs(-9007199254740993) == 9007199254740993 && typeof(abs(-7)) == VAR_INT, "integer abs");
         assert(abs(-2.25) == 2.25, "float abs");
         let source = [1,2,3,4,5];
         assert(length(source[1 .. 4])==3 && length(slice(source,1,4))==3, "three-argument slice");
@@ -1296,7 +1298,7 @@ void standard_library() {
       WriteLog("single");
       WriteLog("many", 1, "more");
       assert(typeof(GetSystemTimeNanoS()) == VAR_INT && typeof(Float_Classify(0.0)) == VAR_INT, "typed results");
-      assert(typeof(atoi("9007199254740993")) == VAR_INT && atoi("9007199254740993") == 9007199254740993, "exact");
+      assert(typeof(atoi("9007199254740993")) == VAR_INT && atoi("9007199254740993") == 9007199254740993i, "exact");
       assert(Rotate2D(3,4,0,1,2) == [3.0,4.0] && Rotate3D(3,4,5,0,0,0,1,2,3) == [3.0,4.0,5.0], "origins");
       assert(Float_GetSign(-0.0) == -1 && Float_IsInf(1.0/0.0), "nonfinite");
       assert(IsDirectoryExists("archive-dir") && !IsDirectoryExists("missing-child-dir"), "directory");
@@ -1309,7 +1311,7 @@ void standard_library() {
       assert(StringFormat("%.1a %.1A","ff",1.5,1.5) == "0x1.8p+0 0X1.8P+0", "hex float");
       assert(StringFormat("%c","d",128512) == "😀" && StringFormat("%c","d",55296) == "[invalid format]", "scalar");
       assert(StringFormat("%c","l",4294967361) == "[invalid format]", "wide scalar");
-      assert(vtos("d",9007199254740993) == "9007199254740993" && vtos("s","😀") == "😀", "vtos");
+      assert(vtos("d",9007199254740993i) == "9007199254740993" && vtos("s","😀") == "😀", "vtos");
       assert(vtos("q",1) == "[invalid format]" && rtos("0..0",1) == "[invalid format]", "invalid format");
       assert(Float_IsInf(ator("-inf")) && Float_IsNan(ator("nan")) && ator("0x1.8p2") == 6, "ator");
       assert(Float_IsInf(as_float("inf")) && Float_IsNan(as_float("nan")), "float conversion");
@@ -2735,7 +2737,7 @@ void nested_events() {
         let got = NotifyEvent(GetOwnScriptID(), 101, 1);
         assert(got == "ok", "task result");
         let data = NotifyEvent(GetOwnScriptID(), 104, 7);
-        assert(data[0][0] == 9007199254740993 && data[1][0] == 7, "nested array");
+        assert(data[0][0] == 9007199254740993i && data[1][0] == 7, "nested array");
         assert(NotifyEvent(GetOwnScriptID(), 107, 0) == "queued", "shifted sender");
         completed = true;
         yield;
@@ -2746,7 +2748,7 @@ void nested_events() {
         alternative (GetEventType())
         case (101) { SetScriptResult(Nested(GetEventArgument(0))); }
         case (102) { SetScriptResult("ok"); }
-        case (103) { SetScriptResult(9007199254740993); }
+        case (103) { SetScriptResult(9007199254740993i); }
         case (104) {
           let outer = GetEventArgument(0);
           let inner = NotifyEvent(GetOwnScriptID(), 105, 0);
@@ -2762,7 +2764,7 @@ void nested_events() {
         frames += 1;
         assert(NotifyEvent(GetOwnScriptID(), 101, 1) == "ok", "main string");
         let data = NotifyEvent(GetOwnScriptID(), 104, frames);
-        assert(data[0][0] == 9007199254740993 && data[1][0] == frames, "main nested");
+        assert(data[0][0] == 9007199254740993i && data[1][0] == frames, "main nested");
         assert(NotifyEvent(GetOwnScriptID(), 106, 0) == 1.25, "real");
         yield;
         assert(completed && posted, "caller lost");

@@ -591,6 +591,27 @@ auto geometry(auto& r, PixelComparison& comparison_log) -> void {
     pass.fog = {true, start, 0, {0, 0, 1, 1}};
     check(render(r, comparison_log, pass).at(16, 16) == rgba8{0, 0, 255, 255});
   }
+  {
+    // A single tilted quad spanning eye.z across fog start must stay unfogged in front of start.
+    std::array<Vertex3d, 4> quad{{
+      {-40.f, -10.f, 10.f, 0, 0, -1, 0, 0, 0xff0000ff},
+      {40.f, -10.f, 10.f, 0, 0, -1, 1, 0, 0xff0000ff},
+      {-40.f, 30.f, 30.f, 0, 0, -1, 0, 1, 0xff0000ff},
+      {40.f, 30.f, 30.f, 0, 0, -1, 1, 1, 0xff0000ff},
+    }};
+    constexpr std::array<unsigned, 6> quad_indices{0u, 2u, 1u, 1u, 2u, 3u};
+    auto                              span_mesh = r.create_mesh(quad, quad_indices);
+    check(span_mesh.has_value());
+    RenderPass span_pass{*target};
+    span_pass.camera.projection = perspective_fov_lh(to_radians(90), 1, 1, 50);
+    span_pass.fog               = {true, 18.f, 28.f, {1, 0, 0, 1}};
+    span_pass.meshes.push_back({.mesh = *span_mesh, .depth_test = false, .depth_write = false, .fog_enable = true});
+    auto const span_image = render(r, comparison_log, span_pass);
+    auto const near_px    = span_image.at(16, 16);
+    auto const far_px     = span_image.at(16, 4);
+    check(near_px[0] == 0 && near_px[2] == 255 && far_px[0] >= 130 && far_px[0] <= 145 && far_px[2] >= 110 && far_px[2] <= 125);
+    check(r.destroy_mesh(*span_mesh).has_value());
+  }
   draw.fog_enable = false;
   std::array<rgba8, 64> checker{};
   for (unsigned i = 0; i < 64; ++i) checker[i] = ((i / 8 + i) % 2) ? rgba8{255, 255, 255, 255} : rgba8{0, 0, 0, 255};
@@ -615,7 +636,7 @@ auto geometry(auto& r, PixelComparison& comparison_log) -> void {
   pass.target  = *single;
   draw.texture = {};
   check(render(r, comparison_log, pass).at(16, 16) == rgba8{255, 0, 0, 255});
-  check(r.telemetry().mesh_uploads == before.mesh_uploads + 1 && r.telemetry().mesh_draws == before.mesh_draws + 9);
+  check(r.telemetry().mesh_uploads == before.mesh_uploads + 2 && r.telemetry().mesh_draws == before.mesh_draws + 10);
   check(r.destroy_mesh(*mesh) && !r.destroy_mesh(*mesh) && !r.submit({{pass}}));
   check(r.destroy_texture(*texture) && r.destroy_render_target(*target) && r.destroy_render_target(*single));
   std::print(
@@ -2674,7 +2695,7 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
   );
   check(
     info.pending_retirements == 0
-    && info.retired_resources == 38  // Includes the checker, three sampling targets and two contrast targets.
+    && info.retired_resources == 39  // Includes the fog-span mesh, checker, three sampling targets and two contrast targets.
     && !info.device_removed
     && info.debug_error_count == 0
     && info.frames_presented == 4

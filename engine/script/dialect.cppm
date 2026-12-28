@@ -32,7 +32,7 @@ constexpr auto operator|(Dialect a, DialectMask b) noexcept -> DialectMask { ret
 struct SyntaxFeatures {
   bool script_version_2{}, slash_comments{true}, include_directive{true}, compound_assign{true}, bitwise_ops{},
     ternary_op{}, case_fallthrough{}, typed_declarations{}, c_for_loop{}, hex_bin_oct_literals{}, wait_statement{},
-    zlabel_keywords{};
+    zlabel_keywords{}, integer_decimal_literals{};
 
   [[nodiscard]] constexpr auto bits() const noexcept -> std::uint64_t {
     return unsigned(script_version_2)
@@ -46,7 +46,8 @@ struct SyntaxFeatures {
          | (unsigned(c_for_loop) << 8U)
          | (unsigned(hex_bin_oct_literals) << 9U)
          | (unsigned(wait_statement) << 10U)
-         | (unsigned(zlabel_keywords) << 11U);
+         | (unsigned(zlabel_keywords) << 11U)
+         | (unsigned(integer_decimal_literals) << 12U);
   }
 };
 enum class CurrentDirMode : std::uint8_t { included_file, root_script };
@@ -112,6 +113,7 @@ struct DialectProfile {
     profile.syntax.c_for_loop           = true;
     profile.syntax.hex_bin_oct_literals = true;
     profile.syntax.wait_statement      = true;
+    profile.syntax.integer_decimal_literals = true;
     profile.semantics.typed_int64      = true;
     profile.semantics.varargs_and_overload = true;
     return profile;
@@ -122,12 +124,13 @@ struct DialectProfile {
     profile.active = Dialect::zlabel;
     profile.enabled = Dialect::core | Dialect::ph3sx | Dialect::zlabel;
     profile.syntax.zlabel_keywords = true;
+    profile.syntax.integer_decimal_literals = false;
     return profile;
   }
 
   [[nodiscard]] auto fingerprint(std::uint64_t seed = 14695981039346656037ULL) const noexcept -> std::uint64_t {
-    // Invalidate manifests and IR built before conditional expansion and native scope isolation.
-    constexpr std::uint64_t frontend_revision{2};
+    // Invalidate manifests and IR built before conditional expansion, native scope isolation, and literal typing changes.
+    constexpr std::uint64_t frontend_revision{3};
     std::array<std::uint64_t, 5> fields{
       std::to_underlying(active), enabled, syntax.bits(), semantics.bits(), frontend_revision
     };

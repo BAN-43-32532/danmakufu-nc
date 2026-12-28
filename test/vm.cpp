@@ -687,7 +687,7 @@ void event_routes(TypeRegistry& types, fs::path const& directory) {
     @MainLoop { yield; }
     @Event {
       alternative(GetEventType())
-      case(1) { SetScriptResult(9007199254740993); }
+      case(1) { SetScriptResult(9007199254740993i); }
       case(2) { SetScriptResult("literal"); }
       case(3) { SetScriptResult(Sync()); }
       case(4) { yield; SetScriptResult(Sync()); }
@@ -1046,6 +1046,44 @@ void utf16_include_owner() {
 }  // namespace
 
 namespace {
+void zlabel_literal_execution(TypeRegistry& types) {
+  constexpr std::string_view source = R"(
+    function MinPair(a, b) { return a < b ? a : b; }
+    @Verify {
+      assert(typeof(0) == 2 && typeof(1) == 2 && typeof(0i) == 1 && typeof(0x10) == 1 && typeof(0b101) == 1, "types");
+      assert(12.75i == 12i && 2e3i == 2i && 9223372036854775807i == 0x7fff_ffff_ffff_ffff, "i suffix");
+      let alpha = 0;
+      let inc = 1 / 60;
+      alpha = MinPair(alpha + inc, 1);
+      assert(alpha > 0.016 && alpha < 0.017 && typeof(alpha) == 2, "let alpha float");
+      let scroll = 0;
+      scroll += 0.4;
+      assert(scroll == 0.4 && typeof(scroll) == 2, "let scroll float");
+      let floor_alpha = -60;
+      floor_alpha = MinPair(floor_alpha + 1.5, 120);
+      assert(floor_alpha == -58.5, "let negative floor alpha");
+      int strict_i = 0;
+      strict_i = 3.75;
+      assert(strict_i == 3i && typeof(strict_i) == 1, "explicit int still truncates");
+      let wide = 0x4000_0000_0000_0000;
+      assert(wide + 3i - wide == 3i && typeof(wide + 3i) == 1, "64-bit base literal");
+      let flags = 0b101f + 0o10f;
+      assert(flags == 13.0 && typeof(flags) == 2, "base float suffix");
+    }
+  )";
+  CompiledScript code;
+  if (!code.compile(types, source, functions, {}, DialectProfile::zlabel_default())) {
+    std::println("zlabel compile {} {}", code.error_line(), engine::text::to_utf8(code.error_message()).value_or(""));
+    check(false);
+  }
+  VirtualMachine vm{&code};
+  vm.run();
+  vm.call("Verify");
+  if (vm.get_error())
+    std::println("zlabel runtime {} {}", vm.get_error_line(), engine::text::to_utf8(vm.get_error_message()).value_or(""));
+  check(!vm.get_error());
+}
+
 void typed_execution(TypeRegistry& types, DialectProfile profile, Cache cache = {}) {
   constexpr std::string_view source = R"(
     const int hi = 0x7fff_ffff_ffff_ffff, lo = 0x8000_0000_0000_0000;
@@ -1216,10 +1254,9 @@ void typed_cases(TypeRegistry& types, Runtime& runtime, fs::path const& path) {
   for (auto mode: {Jit::off, Jit::sync, Jit::async, Jit::eager}) {
     runtime.options.mode = mode;
     runtime.options.jobs = mode == Jit::async ? &jobs : nullptr;
-    for (auto profile: {sx, zlabel}) {
-      typed_execution(types, profile);
-      check(typed_result_bytes(types, profile, runtime) == expected);
-    }
+    typed_execution(types, sx);
+    check(typed_result_bytes(types, sx, runtime) == expected);
+    zlabel_literal_execution(types);
   }
   jobs.stop();
   runtime.options = saved;

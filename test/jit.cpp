@@ -489,15 +489,15 @@ void typed_flow(Isa target, DialectProfile dialect) {
   constexpr std::string_view source = R"dnc(
     int i=0; int mask=7; int q=0; int powered=0; int quotient=0; int rem=0;
     let x=0.0; let y=0.0; let z=0.0; let a=[3.0,4.0];
-    let wide=0; let classified=0;
+    let wide=0i; let classified=0i;
     @Tick {
-      i = i + 1;
-      mask = ((mask << 2) | i) & 0xff;
-      mask = (mask ^^ (~i & 31)) >> 1;
-      q = -(i * 7 - 5);
-      quotient = q ~/ 3;
-      rem = q % 3;
-      powered = (-2) ^ 3;
+      i = i + 1i;
+      mask = ((mask << 2i) | i) & 0xff;
+      mask = (mask ^^ (~i & 31i)) >> 1i;
+      q = -(i * 7i - 5i);
+      quotient = q ~/ 3i;
+      rem = q % 3i;
+      powered = (-2i) ^ 3i;
       x = clamp(i, 0, 100);
       x = Interpolate_Linear(x, 101, 0.25);
       y = hypot(x, 4) + rsin(x);
@@ -507,19 +507,19 @@ void typed_flow(Isa target, DialectProfile dialect) {
     @Wide {
       let pair = Interpolate_Linear([1.0,3.0], [3.0,5.0], 0.5);
       assert(pair == [2.0,4.0], "array fallback");
-      assert((1 << 64) == 1 && (-8 >> 65) == -4, "masked shift");
-      assert((1 << 62) * 4 == 0 && (1 << 53) + 1 == 9007199254740993, "overflow");
-      assert(1.0 + 2 == 3.0 && 5 / 2 == 2.5, "mixed arithmetic");
+      assert((1i << 64i) == 1i && (-8i >> 65i) == -4i, "masked shift");
+      assert((1i << 62i) * 4i == 0i && (1i << 53i) + 1i == 9007199254740993i, "overflow");
+      assert(1.0 + 2i == 3.0 && 5i / 2i == 2.5, "mixed arithmetic");
       wide = atoi("9007199254740993");
-      wide = wide + 2;
-      wide = wide ^^ 3;
-      assert(wide == 9007199254740992, "wide side exit");
+      wide = wide + 2i;
+      wide = wide ^^ 3i;
+      assert(wide == 9007199254740992i, "wide side exit");
       reset_count_prand();
       x = prand(2, 2) + a[0];
       assert(count_prand() == 1 && x == 5, "no draw replay");
     }
     @Read { Record(i, mask, q, quotient, rem, powered, x, y, z, classified); }
-    @Zero { q = i ~/ 0; }
+    @Zero { q = i ~/ 0i; }
   )dnc";
   auto path = std::filesystem::current_path() /
               std::format("typed-flow-{}", std::chrono::steady_clock::now().time_since_epoch().count());
