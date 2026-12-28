@@ -46,7 +46,39 @@ struct GpuImage {
   std::uint64_t                cost{}, ticket{}, queue_id{};
   bool                         target{}, glyph{}, pending_clear{};
   text::glyph_page             page;
-  graphics::TextureHandle      handle{}, mip{};
+  graphics::TextureHandle      handle{}, mip{}, premult_handle{};
+  image::Image::Bounds         opaque_bounds{};
+  std::uint32_t                src_width{}, src_height{};
+  bool                         has_semi_alpha{}, all_opaque{};
+
+  auto remember_alpha() noexcept -> void {
+    if (!pixels.analyzed) image::analyze_alpha(pixels);
+    if (!pixels.analyzed) return;
+    opaque_bounds  = pixels.opaque_bounds;
+    has_semi_alpha = pixels.has_semi_alpha;
+    all_opaque     = pixels.opaque;
+    src_width      = pixels.width;
+    src_height     = pixels.height;
+  }
+
+  auto bind_texture(graphics::Draw2d& draw, bool use_mip) const noexcept -> void {
+    using enum graphics::blend_mode;
+    auto const compatible{draw.blend == alpha || draw.blend == add_argb || draw.blend == premultiplied_alpha};
+    auto const use_copy{
+      compatible
+      && premult_handle.generation
+      && !target
+      && !glyph
+      && !use_mip
+      && !draw.projected
+      && !draw.shader.shader.generation
+      && draw.profile != graphics::blend_profile::ph3_legacy
+      && draw.sampler != graphics::sampler_mode::anisotropic_wrap
+      && draw.sampler < graphics::sampler_mode::object_first
+    };
+    draw.texture = use_copy ? premult_handle : use_mip ? mip : handle;
+    draw.scope   = use_copy ? graphics::alpha_scope::premultiplied : graphics::alpha_scope::straight;
+  }
   bool                         auto_scale{};
   float                        target_scale{1.f};
   unsigned                     rt_width{}, rt_height{};
@@ -193,6 +225,36 @@ struct Residency {
     glyph_scan_  = old_pages.size();
   }
 
+  // Bound copies to one 4096-square RGBA8 page, also charged to normal residency.
+  static constexpr std::uint64_t premult_budget{4096ull * 4096 * 4};
+  std::uint64_t                  premult_bytes{};
+
+  auto cache_alpha(auto& gpu, GpuImage& item) -> void {
+    item.remember_alpha();
+    auto const bytes{item.pixels.rgba.size()};
+    auto const limit{std::ranges::min(cache_limit, budget_.soft_limit())};
+    if (
+      !item.has_semi_alpha
+      || item.premult_handle.generation
+      || !item.handle.generation
+      || bytes > premult_budget - premult_bytes
+      || resident_ >= limit
+      || bytes > limit - resident_
+    )
+      return;
+    auto copy{image::premultiply_rgba(item.pixels)};
+    if (!copy) return;
+    auto handle{gpu.create_texture(
+      copy->width, copy->height, graphics::pixel_format::rgba8_unorm, std::as_bytes(std::span(copy->rgba))
+    )};
+    if (!handle) return;
+    item.premult_handle = *handle;
+    item.cost          += bytes;
+    premult_bytes      += bytes;
+    resident_          += bytes;
+    uploaded_          += bytes;
+  }
+
   auto upload(auto& gpu, std::span<std::shared_ptr<GpuImage> const> batch) -> status {
     std::vector<graphics::TextureUpload> uploads;
     uploads.reserve(batch.size());
@@ -211,6 +273,7 @@ struct Residency {
       item->cost = item->pixels.rgba.size();
       resident_ += item->cost;
       uploaded_ += item->cost;
+      cache_alpha(gpu, *item);
       std::vector<std::uint8_t>().swap(item->pixels.rgba);
       images.push_back(item);
     }
@@ -246,12 +309,25 @@ struct Residency {
     return {};
   }
 
+  auto drop_premult(GpuImage& item) -> void {
+    if (!item.premult_handle.generation) return;
+    stale_maps.push_back(std::exchange(item.premult_handle, {}));
+    auto const bytes{std::uint64_t{item.src_width} * item.src_height * 4};
+    premult_bytes -= bytes;
+    item.cost     -= bytes;
+    resident_     -= bytes;
+  }
+
   auto evict(auto& gpu, std::size_t index, auto& release) -> void {
     auto& item = images[index];
     if (item->rt.generation) release(gpu.destroy_render_target(item->rt));
     else if (item->handle.generation) release(gpu.destroy_texture(item->handle));
     if (item->mip.generation) stale_maps.push_back(item->mip);
-    resident_ -= item->cost;
+    drop_premult(*item);
+    item->handle = {};
+    item->mip    = {};
+    item->rt     = {};
+    resident_   -= std::exchange(item->cost, 0);
     ++retired_;
     if (oldest_ == images.size() - 1) oldest_ = index;
     if (index + 1 != images.size()) item = std::move(images.back());
@@ -292,7 +368,12 @@ struct Residency {
       auto const& i = images[--scan_];
       if (i.use_count() == 1) {
         if (i->target || epoch_.expired(i->stamp)) evict(gpu, scan_, release);
-        else if (oldest_ >= images.size() || i->stamp.use < images[oldest_]->stamp.use) oldest_ = scan_;
+        else {
+          // Reclaim optional copies before selecting a cold original for LRU eviction.
+          // Defer destruction to the next maintenance step, just like a mip chain.
+          if (resident_ > std::ranges::min(cache_limit, budget_.soft_limit())) drop_premult(*i);
+          if (oldest_ >= images.size() || i->stamp.use < images[oldest_]->stamp.use) oldest_ = scan_;
+        }
       }
       return true;
     }

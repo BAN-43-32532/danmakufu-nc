@@ -481,6 +481,11 @@ class ScratchArena {
   }
 };
 
+[[nodiscard]] constexpr auto zero_alpha_identity(blend_mode mode) noexcept -> bool {
+  using enum blend_mode;
+  return mode == alpha || mode == add_argb || mode == subtract || mode == premultiplied_alpha;
+}
+
 struct Draw2d {
   std::vector<Vertex2d>           vertices;
   TextureHandle                   texture{};
@@ -506,6 +511,9 @@ struct Draw2d {
   std::span<std::uint16_t const> indices{};  // Borrowed through submit, like scratch.
   std::int32_t                   base_vertex{};
   bool                           pre_encoded{};
+  alpha_scope                    scope{};
+  // Retain the original general shader for reference draws and compatibility.
+  bool                           generic_sampling{};
 
   auto stream() const noexcept -> std::span<Vertex2d const> {
     return scratch.empty() ? std::span<Vertex2d const>{vertices} : scratch;
@@ -532,6 +540,8 @@ struct Draw2d {
       && a.blend == b.blend
       && a.profile == b.profile
       && a.sampler == b.sampler
+      && a.scope == b.scope
+      && a.generic_sampling == b.generic_sampling
       && a.depth_test == b.depth_test
       && a.depth_write == b.depth_write
       && a.cull == b.cull
@@ -1166,6 +1176,15 @@ inline auto vertex_bounds(Draw2d const& draw) noexcept -> std::array<float, 4> {
 namespace engine::graphics::detail {
 enum class stream_kind : std::uint8_t { triangles, sprites, mesh, present };
 
+enum class sampling : unsigned { generic, solid_or_point_linear, filtered_bicubic, object_custom_or_aniso };
+
+[[nodiscard]] constexpr auto sampling_for(sampler_mode mode) noexcept -> sampling {
+  if (mode == sampler_mode::bicubic_wrap) return sampling::filtered_bicubic;
+  if (mode >= sampler_mode::object_first || mode == sampler_mode::anisotropic_wrap)
+    return sampling::object_custom_or_aniso;
+  return sampling::solid_or_point_linear;
+}
+
 struct PipelineKey {
   stream_kind  kind{};
   blend_mode   blend{};
@@ -1178,6 +1197,8 @@ struct PipelineKey {
   blend_profile profile{};
   bool          projected{}, wireframe{};
   pixel_format format{};
+  sampling      path{};
+  bool          fused{};
 
   [[nodiscard]] constexpr auto for_target(pixel_format f) const -> PipelineKey {
     auto key   = *this;
@@ -1213,11 +1234,26 @@ inline auto prewarm_core(pixel_format format, auto&& prepare) -> bool {
           PipelineKey key{kind, blend, 1, depth > 0, depth == 2};
           key.profile = profile;
           key.format = format;
+          key.path    = sampling::solid_or_point_linear;
           if (!prepare(key)) return false;
+          if (!depth && (blend == alpha || blend == add_argb || blend == premultiplied_alpha)) {
+            key.path = sampling::filtered_bicubic;
+            if (!prepare(key)) return false;
+            if (profile != blend_profile::ph3_legacy) {
+              key.fused = true;
+              if (!prepare(key)) return false;
+            }
+          }
         }
   for (auto blend: {opaque, alpha, add_rgb, add_argb})
-    for (bool write: {false, true})
-      if (!prepare(PipelineKey{stream_kind::mesh, blend, 1, true, write}.for_target(format))) return false;
+    for (bool write: {false, true}) {
+      auto key{
+        PipelineKey{stream_kind::mesh, blend, 1, true, write}
+        .for_target(format)
+      };
+      key.path = sampling::object_custom_or_aniso;
+      if (!prepare(key)) return false;
+    }
   return format != pixel_format::rgba16_float || prepare(PipelineKey{stream_kind::present, lighten}.for_target(format));
 }
 
@@ -1244,6 +1280,7 @@ inline auto prewarm_effect(ShaderHandle shader_id, shader::Program const& progra
 
 inline auto sprite_key(DrawSprites2d const& draw, unsigned samples) -> PipelineKey {
   PipelineKey key{stream_kind::sprites, draw.blend, samples};
+  if (!draw.shader.shader.generation) key.path = sampling_for(draw.sampler);
   key.profile = draw.profile;
   return key;
 }
@@ -1265,12 +1302,13 @@ inline auto texture_alpha(blend_mode blend, blend_profile profile, alpha_scope s
 // Instanced sprites supply their own rectangle. Projected and scrolling UVs wrap.
 inline auto mesh_key(DrawMesh3d const& draw, unsigned samples) -> PipelineKey {
   PipelineKey key{stream_kind::mesh, draw.blend, samples, draw.depth_test, draw.depth_write, draw.cull};
+  key.path    = sampling_for(draw.sampler);
   key.profile = draw.profile;
   return key;
 }
 
 inline auto draw_key(Draw2d const& draw, unsigned samples) -> PipelineKey {
-  return {
+  PipelineKey key{
     draw.instances.empty() ? stream_kind::triangles : stream_kind::sprites,
     draw.blend,
     samples,
@@ -1285,6 +1323,17 @@ inline auto draw_key(Draw2d const& draw, unsigned samples) -> PipelineKey {
     draw.projected,
     draw.wireframe
   };
+  if (!draw.generic_sampling && !draw.shader.shader.generation && !key.skin) key.path = sampling_for(draw.sampler);
+  // Preweight RGB in the shader, preserving the profile-specific alpha equation.
+  key.fused = draw.scope == alpha_scope::premultiplied
+           && key.path != sampling::generic
+           && draw.profile != blend_profile::ph3_legacy
+           && !draw.projected
+           && !draw.glyph
+           && (draw.blend == blend_mode::alpha
+               || draw.blend == blend_mode::add_argb
+               || draw.blend == blend_mode::premultiplied_alpha);
+  return key;
 }
 
 struct Extent {
@@ -1597,14 +1646,31 @@ auto validate_frame(auto& backend, RenderFrame const& frame, std::size_t* index_
   return bytes;
 }
 
-struct Constants {
+export struct alignas(16) Constants {
   math::Mat4              projection{}, model_view{};
   std::array<unsigned, 4> control{};
   math::Color             fog{};
   std::array<float, 4>    options{};
   std::array<float, 4>    pixel_scale{1, 1, 0, 0};
   std::array<float, 4>    hdr_params{}, hdr_balance{};
+  std::array<float, 4>    inv_tex_size{0.f, 0.f, 1.f, 1.f};
 };
+
+// control.w bits 1..4 store the comparison. Keep present and effect contracts unchanged.
+constexpr unsigned discard_zero_alpha{1u << 5}, unorm_coverage{1u << 6}, fused_coverage{1u << 7};
+
+inline auto bind_atlas(Constants& values, PipelineKey const& key, TextureHandle texture, auto const& surfaces) -> void {
+  if (texture.generation) {
+    auto const& atlas{surfaces[texture.index]};
+    auto const  w{static_cast<float>(atlas.width)}, h{static_cast<float>(atlas.height)};
+    values.inv_tex_size = {1.f / w, 1.f / h, w, h};
+    if (key.path != sampling::generic && atlas.format == pixel_format::rgba8_unorm) values.control[3] |= unorm_coverage;
+  }
+  if (key.path == sampling::generic) return;
+  if (!key.write && values.hdr_balance[3] <= 0 && zero_alpha_identity(key.blend))
+    values.control[3] |= discard_zero_alpha;
+  if (key.fused) values.control[3] |= fused_coverage;
+}
 
 constexpr auto encoding(pixel_format format) noexcept -> hdr_output {
   return format == pixel_format::rgba16_float  ? hdr_output::scrgb
@@ -1709,7 +1775,8 @@ inline constexpr unsigned scene_words = sizeof(Constants) / sizeof(float);
   };
 }
 
-static_assert(sizeof(Constants) == 56 * sizeof(float));
+static_assert(sizeof(Constants) == 60 * sizeof(float) && alignof(Constants) == 16);
+static_assert(std::meta::offset_of(^^Constants::inv_tex_size).bytes == 56 * sizeof(float));
 
 inline auto next_level(std::span<std::byte const> rgba, Extent parent, unsigned channels) -> std::vector<std::byte> {
   auto const [parent_width, parent_height] = parent;

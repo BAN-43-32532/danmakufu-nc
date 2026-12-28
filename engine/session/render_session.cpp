@@ -5,6 +5,8 @@ import dnc.engine.core.vfs;
 namespace engine::session {
 namespace {
 using graphics_backends       = gfx::BackendList<gfx::D3d12Backend, gfx::D3d11Backend, gfx::VulkanBackend>;
+// Four additions/subtractions of rounded camera coordinates may accumulate four ULPs.
+constexpr float    affine_tolerance{4.f * std::numeric_limits<float>::epsilon()};
 constexpr unsigned fill_point = 1, fill_wireframe = 2, fill_solid = 3;
 constexpr unsigned cull_none = 1, cull_cw = 2, cull_ccw = 3;
 }  // namespace
@@ -26,6 +28,7 @@ auto RenderSession::start() -> bool {
   for (auto& i: images) {
     i->cost   = 0;
     i->handle = {};
+    i->premult_handle = {};
     i->mip    = {};
     i->rt     = {};
   }
@@ -38,6 +41,7 @@ auto RenderSession::start() -> bool {
   }
   arena_.reset();
   instances_.clear();
+  premult_bytes = 0;
   resident_ = scan_ = oldest_ = effect_scan_ = 0;
   sweeping_ = refresh_budget_ = false;
   glyph_scan_                 = 0;
@@ -297,7 +301,8 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
     // Compare source bytes, not paths: scripts may replace a file between loads.
     for (auto& old: images) {
       if (
-        old.use_count() != 1
+        image->encoded.empty()
+        || old.use_count() != 1
         || old->target
         || !warmup.valid(old->ticket, old->queue_id)
         || epoch_.expired(old->stamp)
@@ -307,6 +312,12 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
       )
         continue;
       image->handle = old->handle;
+      image->premult_handle = old->premult_handle;
+      image->src_width      = old->src_width;
+      image->src_height     = old->src_height;
+      image->opaque_bounds  = old->opaque_bounds;
+      image->has_semi_alpha = old->has_semi_alpha;
+      image->all_opaque     = old->all_opaque;
       image->mip    = old->mip;
       image->cost   = old->cost;
       old           = image;
@@ -379,6 +390,7 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
     resident_       += cost;
     image->cost     += cost;
     uploaded_       += bytes;
+    with_renderer([&](auto& gpu) { cache_alpha(gpu, *image); });
     std::vector<std::uint8_t>().swap(p.rgba);
   }
   return h;
@@ -440,6 +452,11 @@ auto RenderSession::release_scratch() noexcept -> void {
   for (auto const& entry: scratch_)
     if (!with_renderer([&](auto& gpu) { return gpu.destroy_render_target(entry.target); })) failed = true;
   scratch_.clear();
+  if (accumulation_.generation) {
+    release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(accumulation_); }));
+    accumulation_ = {};
+    accumulated_  = {};
+  }
   if (text_layer_.generation) {
     release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(text_layer_); }));
     text_layer_ = {};
@@ -513,12 +530,120 @@ auto RenderSession::transform_canvas(math::Mat4 const& matrix, bool effect) -> v
   draw.vertices.assign(quad.begin(), quad.end());
 }
 
+auto additive_run(gfx::Draw2d const& draw) noexcept -> bool {
+  if (
+    draw.instances.size() < accum_min_instances
+    || draw.depth_test
+    || draw.depth_write
+    || draw.projected
+    || draw.fog.enabled
+    || draw.shader.shader.generation
+    || draw.glyph
+    || draw.alpha_threshold >= 0
+    || draw.profile == gfx::blend_profile::ph3_legacy
+    || draw.pre_encoded
+    || draw.wireframe
+  )
+    return false;
+  // Separate alpha on ADD_ARGB attenuates destination coverage. It cannot be summed.
+  return draw.blend == gfx::blend_mode::add_rgb
+      || (draw.blend == gfx::blend_mode::add_argb && draw.profile == gfx::blend_profile::native);
+}
+
+auto RenderSession::accumulate(gfx::RenderFrame& batch) -> void {
+  if (!canvas.generation || canvas_antialias || canvas_format_ != gfx::pixel_format::rgba8_unorm) return;
+  auto const  w{static_cast<int>(std::lround(static_cast<float>(width) * scale))};
+  auto const  h{static_cast<int>(std::lround(static_cast<float>(height) * scale))};
+  auto const  eligible{[&](gfx::RenderPass const& pass) {
+    return pass.target == canvas
+        && !pass.copy_source.generation
+        && !pass.backdrop.generation
+        && !pass.fog.enabled
+        && !pass.ui_nits
+        && pass.sprites.empty()
+        && pass.meshes.empty()
+        && pass.viewport == gfx::Region{0, 0, w, h}
+        && pass.logical_width > 0
+        && pass.logical_height > 0;
+  }};
+  std::size_t runs{}, commands{batch.presents.size()};
+  for (auto const& pass: batch.passes) {
+    commands += pass.draws.size() + pass.meshes.size() + pass.sprites.size();
+    if (eligible(pass)) runs += static_cast<std::size_t>(std::ranges::count_if(pass.draws, additive_run));
+  }
+  if (!runs || commands + runs >= gfx::submission_capacity) return;
+  // Splitting a pass in the high-resolution text tail would insert a barrier
+  // and move preceding glyphs back to the logical canvas.
+  if (text_scale() > 1 && std::ranges::any_of(batch.passes, [](auto const& pass) {
+    return std::ranges::any_of(pass.draws, &gfx::Draw2d::glyph);
+  }))
+    return;
+
+  // Cache a single canvas-sized, 1:1 RGBA8 target. Matching the blend precision
+  // retains per-fragment rounding. For nonnegative integer increments, saturated
+  // addition is associative (maximum saturation-order difference 0/255).
+  if (!accumulation_.generation) {
+    auto const created{with_renderer([&](auto& gpu) {
+      return gpu.create_render_target({static_cast<unsigned>(w), static_cast<unsigned>(h), false, 1, canvas_format_});
+    })};
+    if (!created) return;
+    auto const texture{with_renderer([&](auto& gpu) { return gpu.render_target_texture(*created); })};
+    if (!texture) {
+      release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(*created); }));
+      return;
+    }
+    accumulation_ = *created;
+    accumulated_  = *texture;
+  }
+
+  std::vector<gfx::RenderPass> ordered;
+  ordered.reserve(batch.passes.size() + 2 * runs);
+  for (auto& pass: batch.passes) {
+    if (!eligible(pass) || std::ranges::none_of(pass.draws, additive_run)) {
+      ordered.push_back(std::move(pass));
+      continue;
+    }
+    auto draws_in_order{std::exchange(pass.draws, {})};
+    auto segment{pass};
+    pass.clear.enabled = pass.clear_depth.enabled = false;
+    for (auto& run: draws_in_order) {
+      if (!additive_run(run)) {
+        segment.draws.push_back(std::move(run));
+        continue;
+      }
+      if (segment.clear.enabled || segment.clear_depth.enabled || !segment.draws.empty())
+        ordered.push_back(std::move(segment));
+      auto& layer{ordered.emplace_back()};
+      layer.target              = accumulation_;
+      layer.clear.color         = {0, 0, 0, 0};
+      layer.clear_depth.enabled = false;
+      layer.viewport            = pass.viewport;
+      layer.logical_width       = pass.logical_width;
+      layer.logical_height      = pass.logical_height;
+      layer.draws.push_back(std::move(run));
+      segment = pass;
+      auto& composite{segment.draws.emplace_back()};
+      composite.texture   = accumulated_;
+      composite.blend     = gfx::blend_mode::add_rgb;
+      composite.primitive = gfx::topology::triangle_strip;
+      composite.sampler   = gfx::sampler_mode::point_clamp;
+      auto const quad{display_quad(math::identity(), pass.logical_width, pass.logical_height)};
+      auto       vertices{arena_.allocate<gfx::Vertex2d>(quad.size())};
+      std::ranges::copy(quad, vertices.begin());
+      composite.scratch = vertices;
+    }
+    ordered.push_back(std::move(segment));
+  }
+  batch.passes = std::move(ordered);
+}
+
 auto RenderSession::prepare_frame() -> void {
   auto before = drill ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   for (auto const& item: pending_) {
     auto& batch  = item.batch == batches_.size() ? frame : batches_[item.batch];
     auto& draw   = batch.passes[item.pass].draws[item.draw];
     draw.texture = resolve(item.image, item.mip);
+    if (!item.image->glyph) item.image->bind_texture(draw, item.mip);
   }
   if (drill) {
     times.resolve += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - before).count();
@@ -536,6 +661,7 @@ auto RenderSession::prepare_frame() -> void {
     for (auto& pass: batch.passes)
       for (auto& run: pass.draws)
         if (run.instance_count) run.instances = std::span(instances_).subspan(run.instance_offset, run.instance_count);
+    accumulate(batch);
     snapshots_ += gfx::snapshot_feedback(batch, [&](auto target) {
       return checked(with_renderer([&](auto& gpu) { return gpu.render_target_texture(target); }));
     }, [&](auto target) { return scratch_for(target); }, [&](auto target) {
@@ -824,6 +950,51 @@ auto RenderSession::report_capture(image::Image const& pixels, std::string& repo
       && !failed;
 }
 
+auto trim_quad(gfx::SpriteInstance& q, GpuImage const& image) noexcept -> bool {
+  if (
+    !image.src_width
+    || !image.src_height
+    || image.all_opaque
+    || image.target
+    || image.glyph
+    || q.mode != gfx::sprite_mode::transformed_quad
+  )
+    return true;
+  auto const& box{image.opaque_bounds};
+  if (!box.valid) return false;
+  auto const unit{[](float v) { return v >= 0 && v <= 1; }};
+  if (!unit(q.u0) || !unit(q.u1) || !unit(q.v0) || !unit(q.v1) || q.u0 == q.u1 || q.v0 == q.v1) return true;
+
+  // A non-affine quad has a discontinuity along the original triangle diagonal.
+  // Moving that diagonal would change interpolation even inside the retained area.
+  auto const affine{[](float a, float b, float c, float d) {
+    auto const scale{std::ranges::max({1.f, std::abs(a), std::abs(b), std::abs(c), std::abs(d)})};
+    return std::abs((a - b) + (d - c)) <= scale * affine_tolerance;
+  }};
+  if (!affine(q.x, q.z, q.h, q.origin_y) || !affine(q.y, q.w, q.origin_x, q.angle_rad)) return true;
+  auto const clip{[](float& a, float& z, unsigned lo, unsigned hi, unsigned size) {
+    auto const lower{static_cast<float>(lo - std::ranges::min(lo, trim_margin_texels)) / static_cast<float>(size)};
+    auto const upper{static_cast<float>(std::ranges::min(size, hi + trim_margin_texels)) / static_cast<float>(size)};
+    a = std::ranges::clamp(a, lower, upper);
+    z = std::ranges::clamp(z, lower, upper);
+  }};
+  auto const src{q};
+  clip(q.u0, q.u1, box.min_x, box.max_x, image.src_width);
+  clip(q.v0, q.v1, box.min_y, box.max_y, image.src_height);
+  if (q.u0 == q.u1 || q.v0 == q.v1) return false;
+  if (q.u0 == src.u0 && q.u1 == src.u1 && q.v0 == src.v0 && q.v1 == src.v1) return true;
+  auto const corner{[&](float& x, float& y, float u, float v) {
+    auto const tx{(u - src.u0) / (src.u1 - src.u0)}, ty{(v - src.v0) / (src.v1 - src.v0)};
+    x = std::lerp(std::lerp(src.x, src.z, tx), std::lerp(src.h, src.origin_y, tx), ty);
+    y = std::lerp(std::lerp(src.y, src.w, tx), std::lerp(src.origin_x, src.angle_rad, tx), ty);
+  }};
+  corner(q.x, q.y, q.u0, q.v0);
+  corner(q.z, q.w, q.u1, q.v0);
+  corner(q.h, q.origin_x, q.u0, q.v1);
+  corner(q.origin_y, q.angle_rad, q.u1, q.v1);
+  return true;
+}
+
 auto RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImage> const& owner) -> void {
   auto const [type, count, vertices, indices, format, sprite, linear] = stream;
   if (count == 0) return;
@@ -943,39 +1114,50 @@ auto RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
             && back.alpha_threshold == threshold
             && back.comparison == comparison;
       };
+      auto const start{instances_.size()};
+      auto const trim{
+        image
+        && gfx::zero_alpha_identity(mode)
+        && sampler < gfx::sampler_mode::object_first
+        && sampler != gfx::sampler_mode::anisotropic_wrap
+        && (!image->pad_to_power || image->handle.generation)
+      };
+      if (trim && !image->src_width) image->remember_alpha();
+      for (int j = 0; j < count; j += 2) {
+        auto                v = corners(j);
+        auto                x = [&](int i) { return gfx::pixel_edge(v[i].position.x, viewport.x); };
+        auto                y = [&](int i) { return gfx::pixel_edge(v[i].position.y, viewport.y); };
+        gfx::SpriteInstance quad{
+          x(0),
+          y(0),
+          x(1),
+          y(1),
+          x(2),
+          y(2),
+          x(3),
+          y(3),
+          v[0].texcoord.x,
+          v[0].texcoord.y,
+          v[3].texcoord.x,
+          v[3].texcoord.y,
+          v[0].diffuse_color,
+          gfx::sprite_mode::transformed_quad
+        };
+        if (!trim || trim_quad(quad, *image)) instances_.push_back(quad);
+      }
+      if (instances_.size() == start) return;
       if (!can_merge()) {
         auto& run           = rows.emplace_back();
-        run.instance_offset = instances_.size();
+        run.instance_offset = start;
         run.blend           = mode;
         run.profile         = profile;
         run.sampler         = sampler;
         run.alpha_threshold = threshold;
         run.comparison      = comparison;
-        if (image) run.texture = image->handle;
+        if (image) image->bind_texture(run, false);
         publish(run);
       }
-      rows.back().instance_count += count / 2;
-      for (int j = 0; j < count; j += 2) {
-        auto v = corners(j);
-        auto x = [&](int i) { return gfx::pixel_edge(v[i].position.x, viewport.x); };
-        auto y = [&](int i) { return gfx::pixel_edge(v[i].position.y, viewport.y); };
-        instances_.push_back(
-          {x(0),
-           y(0),
-           x(1),
-           y(1),
-           x(2),
-           y(2),
-           x(3),
-           y(3),
-           v[0].texcoord.x,
-           v[0].texcoord.y,
-           v[3].texcoord.x,
-           v[3].texcoord.y,
-           v[0].diffuse_color,
-           gfx::sprite_mode::transformed_quad}
-        );
-      }
+      rows.back().instance_count += instances_.size() - start;
       adjacent_sprite = true;
       return;
     }
@@ -1108,7 +1290,7 @@ auto RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
       break;
     case Primitive::points: emit(i); break;
     }
-  if (image) draw.texture = mip ? image->mip : image->handle;
+  if (image) image->bind_texture(draw, mip);
   if (previous && rows.size() > 1 && gfx::merge_triangles(arena_, rows[rows.size() - 2], draw)) {
     if (image && !image->glyph && draw.texture.generation) epoch_.touch(image->stamp);
     rows.pop_back();

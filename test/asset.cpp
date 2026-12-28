@@ -430,11 +430,58 @@ struct Audit {
     std::println(" cumulative_errors={}", errors);
   }
 };
+
+auto alpha_metadata() -> bool {
+  using namespace engine::image;
+  Image pixels{6, 5, std::vector<std::uint8_t>(6 * 5 * 4)};
+  auto  roundtrip{[&]() -> bool {
+    auto data{encode_image(pixels, 2)};
+    if (!data) return false;
+    auto decoded{decode(*data)};
+    if (!decoded || decoded->rgba != pixels.rgba) return false;
+    pixels = std::move(*decoded);
+    return true;
+  }};
+  if (!roundtrip() || !pixels.analyzed || pixels.opaque_bounds.valid || pixels.opaque || pixels.has_semi_alpha)
+    return false;
+  std::ranges::fill(pixels.rgba, 255);
+  if (
+    !roundtrip() || !pixels.opaque || pixels.has_semi_alpha || pixels.opaque_bounds != Image::Bounds{0, 0, 6, 5, true}
+  )
+    return false;
+  std::ranges::fill(pixels.rgba, 0);
+  pixels.rgba[4 * (1 * 6 + 2) + 3] = 255;
+  pixels.rgba[4 * (3 * 6 + 4)]     = 42;
+  pixels.rgba[4 * (3 * 6 + 4) + 3] = 128;
+  if (
+    !roundtrip() || pixels.opaque || !pixels.has_semi_alpha || pixels.opaque_bounds != Image::Bounds{2, 1, 5, 4, true}
+  )
+    return false;
+  apply_color_key(pixels, true);
+  if (pixels.opaque_bounds != Image::Bounds{4, 3, 5, 4, true}) return false;
+  dilate_alpha_edges(pixels);
+  if (pixels.opaque_bounds != Image::Bounds{4, 3, 5, 4, true}) return false;
+  Image const src{
+    3, 1, {255, 10, 20, 0, 255, 127, 1, 128, 42, 11, 222, 255}
+  };
+  auto const original{src.rgba};
+  auto const copy{premultiply_rgba(src)};
+  return copy
+      && src.rgba == original
+      && copy->rgba == std::vector<std::uint8_t>{0, 0, 0, 0, 128, 64, 1, 128, 42, 11, 222, 255}
+      && copy->has_semi_alpha
+      && !premultiply_rgba({});
+}
 }  // namespace
 
 auto main(int argc, char** argv) -> int {
   auto const arguments = engine::platform::normalize_arguments(argc, argv);
   std::span<std::string_view const> const options{arguments};
+  if (!alpha_metadata()) return 1;
+  if (options.size() == 2 && options[1] == "--alpha") {
+    std::println("Alpha bounds, color key, dilation and premultiplication passed");
+    return 0;
+  }
   if (options.size() < 3) return 2;
   engine::runtime::VfsHost files;
 

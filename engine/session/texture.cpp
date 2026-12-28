@@ -161,6 +161,7 @@ auto TextureCatalog::complete(
       gpu->keyed = preload::bmp_color_key(entry->name);
       image::apply_color_key(*decoded, gpu->keyed);
       gpu->pixels  = std::move(*decoded);
+      gpu->remember_alpha();
       gpu->encoded = std::move(*bytes);
     }
     size = {gpu->pixels.width, gpu->pixels.height};
@@ -221,6 +222,7 @@ auto TextureCatalog::invalidate() -> void {
       auto& gpu  = *entry->image;
       gpu.rt     = {};
       gpu.handle = {};
+      gpu.premult_handle = {};
       gpu.mip    = {};
     }
 }
