@@ -485,14 +485,17 @@ void StgEnemyObject::handle_intersection(
   if (other_target->get_target_type() == StgIntersectionTarget::TYPE_PLAYER_SHOT) {
     auto* w  = other_target->world;
     int   id = other_target->normal;
-    bool  spell{};
-    int   shot_data_id{};
+    bool   spell{};
+    int    shot_data_id{};
+    double reduction{};
     if (w) {
       if (!w->matches_generation(id, other_target->generation) || !w->is_shot_slot(id)) return;
-      auto row     = w->row_index(id);
-      damage       = w->shots_.damage[row];
-      spell        = w->shots_.rules[row].spell;
-      shot_data_id = w->shots_.image[row];
+      auto row          = w->row_index(id);
+      damage            = w->shots_.damage[row];
+      spell             = w->shots_.rules[row].spell;
+      shot_data_id      = w->shots_.image[row];
+      auto const* style = w->shot_extras().styles.find(id);
+      reduction         = style ? style->damage_reduction_rate : 0.;
     } else {
       auto  target = other_target->get_object();
       auto* shot   = target ? target->as_shot_contact() : nullptr;
@@ -500,9 +503,10 @@ void StgEnemyObject::handle_intersection(
       damage       = shot->get_damage();
       spell        = shot->is_spell_factor();
       shot_data_id = shot->get_shot_data_id();
+      reduction    = shot->get_damage_reduction_rate();
     }
     using Hit = engine::stg::EnemyCore::Hit;
-    core_.apply_hit(spell ? Hit::spell_shot : Hit::shot, damage, shot_data_id);
+    core_.apply_hit(spell ? Hit::spell_shot : Hit::shot, damage, shot_data_id, reduction);
   } else if (other_target->get_target_type() == StgIntersectionTarget::TYPE_PLAYER_SPELL) {
     auto  target = other_target->get_object();
     auto* spell  = target ? target->as_player_spell() : nullptr;

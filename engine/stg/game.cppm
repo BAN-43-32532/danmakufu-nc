@@ -34,8 +34,9 @@ using script::dx_constant;
 using script::DxAdapter;
 using script::number;
 using script::NumericBinding;
-inline constexpr auto sx_mask = std::to_underlying(script::Dialect::ph3sx);
-inline constexpr auto zl_mask = std::to_underlying(script::Dialect::zlabel);
+inline constexpr auto woo_mask = std::to_underlying(script::Dialect::ph3_woo);
+inline constexpr auto sx_mask  = std::to_underlying(script::Dialect::ph3sx);
+inline constexpr auto zl_mask  = std::to_underlying(script::Dialect::zlabel);
 using script::Parameters;
 using script::real_descriptor;
 using script::ScriptValue;
@@ -2806,6 +2807,9 @@ class StgStageScript: public StgControlScript {
 
   auto Func_ObjShot_SetDamage(ObjShot_SetDamageArgs params) -> void;
 
+  [[= script::ScriptFn{.dialects = woo_mask | sx_mask}]] auto ObjShot_SetDamageReductionRate(int id, double rate) -> void;
+  [[= script::ScriptFn{.dialects = woo_mask | sx_mask}]] auto ObjShot_GetDamageReductionRate(int id) -> double;
+
   struct ObjShot_SetPenetrationArgs {
     using Signature = Parameters<int, double>;
     int    id{};
@@ -3751,6 +3755,7 @@ struct ShotContact: StgIntersectionObject {
   double get_position_x();
   double get_position_y();
   double get_damage();
+  [[nodiscard]] auto get_damage_reduction_rate() const -> double;
   auto   get_shot_data_id() const -> int;
   bool   is_spell_factor();
   bool   is_erase_shot();
@@ -3764,7 +3769,7 @@ struct ShotContact: StgIntersectionObject {
   int                          id{};
   engine::world::Handle        ticket{};
   int                          shot_data_id{-1};
-  double                       x{}, y{}, damage{};
+  double                       x{}, y{}, damage{}, damage_reduction_rate{};
   bool                         spell{}, erase{}, graze_valid{};
 };
 

@@ -2294,6 +2294,18 @@ auto StgStageScript::Func_ObjShot_SetDamage(ObjShot_SetDamageArgs params) -> voi
   shot_call(id, [setting](auto& shot) { shot.set_damage(setting); });
 }
 
+auto StgStageScript::ObjShot_SetDamageReductionRate(int id, double rate) -> void {
+  shot_call(id, [&](auto&) { stage_objects().shot_extras().styles.get(id).damage_reduction_rate = rate; });
+}
+
+auto StgStageScript::ObjShot_GetDamageReductionRate(int id) -> double {
+  if (obj_manager_ == nullptr) return 0.;
+  ShotViewType shot(stage_objects(), id);
+  if (!shot.valid()) return 0.;
+  auto const* style = stage_objects().shot_extras().styles.find(id);
+  return style ? style->damage_reduction_rate : 0.;
+}
+
 auto StgStageScript::Func_ObjShot_SetPenetration(ObjShot_SetPenetrationArgs params) -> void {
   auto& [id, setting] = params;
   shot_call(id, [setting](auto& shot) { shot.set_life(setting); });

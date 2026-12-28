@@ -466,7 +466,7 @@ struct EnemyCore {
   void add_life(double amount) { life = std::max(life + amount, 0.); }
 
   auto begin_frame() -> void;
-  auto apply_hit(Hit, double damage, int shot_data_id = -1) -> void;
+  auto apply_hit(Hit, double damage, int shot_data_id = -1, double damage_reduction_rate = 0.) -> void;
 
   [[nodiscard]] auto dead() const -> bool { return life <= 0; }
 };

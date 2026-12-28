@@ -10,9 +10,10 @@ auto EnemyCore::begin_frame() -> void {
   frame_damage    = 0.;
 }
 
-auto EnemyCore::apply_hit(Hit kind, double damage, int shot_data_id) -> void {
+auto EnemyCore::apply_hit(Hit kind, double damage, int shot_data_id, double damage_reduction_rate) -> void {
   if (kind == Hit::other) return;
   bool const shot{kind == Hit::shot || kind == Hit::spell_shot};
+  int const  prior_hits{intersected_player_shot_count};
   if (shot) ++intersected_player_shot_count;
   damage *= kind == Hit::shot ? rate_damage_shot : rate_damage_spell;
   if (direct_rates) {
@@ -20,9 +21,19 @@ auto EnemyCore::apply_hit(Hit kind, double damage, int shot_data_id) -> void {
       auto const it{shot_rates.find(shot_data_id)};
       if (it != shot_rates.end()) damage *= it->second;
     }
+    if (shot && damage_reduction_rate != 0.) {
+      auto const divisor{1. + static_cast<double>(prior_hits) * damage_reduction_rate};
+      if (divisor > 0.) damage /= divisor;
+    }
     damage        = std::min(damage, std::max(0., maximum_damage - frame_damage));
     frame_damage += damage;
-  } else damage /= 100.;
+  } else {
+    damage /= 100.;
+    if (shot && damage_reduction_rate != 0.) {
+      auto const divisor{1. + static_cast<double>(prior_hits) * damage_reduction_rate};
+      if (divisor > 0.) damage /= divisor;
+    }
+  }
   add_life(-damage);
 }
 

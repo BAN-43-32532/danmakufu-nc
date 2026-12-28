@@ -929,15 +929,15 @@ void stage_bindings() {
   check(RegistryProbe<StgStageShotScript>{}.functions(4) == 1);
   check(RegistryProbe<StgStagePlayerScript>{}.functions(16) == 12);
   auto const& entries   = stage.entries();
-  auto const  first     = entries.size() - 267;
-  auto const  stage_fns = std::span(entries).subspan(first, 185);
+  auto const  first     = entries.size() - 269;
+  auto const  stage_fns = std::span(entries).subspan(first, 187);
   check(
     std::ranges::is_sorted(stage_fns, {}, &engine::script::NativeFunction::name)
     && std::ranges::any_of(stage_fns, [](auto const& fn) { return fn.name == "SaveCommonDataAreaToReplayFile"; })
   );
-  check(entries[first + 185].name == "SCREEN_WIDTH" && entries[first + 185].number == 640);
+  check(entries[first + 187].name == "SCREEN_WIDTH" && entries[first + 187].number == 640);
   unsigned numeric = 0, patterns = 0;
-  for (auto const& fn: std::span(entries).subspan(first, 185)) {
+  for (auto const& fn: std::span(entries).subspan(first, 187)) {
     if (fn.numeric != NumericBinding::none) {
       ++numeric;
       check(fn.leaf && !fn.direct);
@@ -980,6 +980,74 @@ void stage_bindings() {
   check(stage.Func_ObjMove_GetX(id) == 1.25 && stage.Func_ObjMove_GetY(id) == -4.5);
   stage.Func_ObjShot_SetDamage({id, 2.75});
   check(ShotView(*world.get(), id).get_damage() == 2.75);
+  check(stage.ObjShot_GetDamageReductionRate(id) == 0.);
+  stage.ObjShot_SetDamageReductionRate(id, 1.);
+  check(stage.ObjShot_GetDamageReductionRate(id) == 1.);
+  stage.ObjShot_SetDamageReductionRate(id, 0.5);
+  check(stage.ObjShot_GetDamageReductionRate(id) == 0.5);
+  check(stage.ObjShot_GetDamageReductionRate(-1) == 0.);
+  {
+    auto contact = std::static_pointer_cast<game::ShotContact>(world->hit_target(id, true));
+    check(contact != nullptr && contact->get_damage_reduction_rate() == 0.5);
+    contact->retire();
+    check(contact->get_damage_reduction_rate() == 0.5);
+  }
+  {
+    engine::stg::EnemyCore core{};
+    core.life             = 100.;
+    core.rate_damage_shot = 100.;
+    core.apply_hit(engine::stg::EnemyCore::Hit::shot, 10., -1, 1.);
+    core.apply_hit(engine::stg::EnemyCore::Hit::shot, 10., -1, 1.);
+    core.apply_hit(engine::stg::EnemyCore::Hit::shot, 10., -1, 1.);
+    check(core.intersected_player_shot_count == 3);
+    check(std::abs(core.life - (100. - 10. - 5. - 10. / 3.)) < 1e-9);
+    core.begin_frame();
+    check(core.intersected_player_shot_count == 0);
+    core.apply_hit(engine::stg::EnemyCore::Hit::shot, 10., -1, 1.);
+    check(std::abs(core.life - (100. - 10. - 5. - 10. / 3. - 10.)) < 1e-9);
+
+    engine::stg::EnemyCore base{};
+    base.life             = 100.;
+    base.rate_damage_shot = 100.;
+    base.apply_hit(engine::stg::EnemyCore::Hit::shot, 10., -1, 0.);
+    base.apply_hit(engine::stg::EnemyCore::Hit::shot, 10., -1, 0.);
+    base.apply_hit(engine::stg::EnemyCore::Hit::shot, 10., -1, 0.);
+    check(base.life == 70.);
+  }
+  {
+    auto saved_dialect    = device.client.dialect;
+    device.client.dialect = engine::script::DialectProfile::ph3sx_default();
+    Stage sx_stage;
+    sx_stage.set_object_manager(world);
+    auto sx_id = world->insert_shot(0, true, .5);
+    sx_stage.set_source(std::string(
+      "let r = 0.0; @Initialize { ObjShot_SetDamageReductionRate("
+      + std::to_string(sx_id)
+      + ", 0.75); r = ObjShot_GetDamageReductionRate("
+      + std::to_string(sx_id)
+      + "); SetScriptResult(r); }"
+    ));
+    check(sx_stage.compile_source_unit() && !sx_stage.is_error());
+    check(sx_stage.run_script("Initialize") && sx_stage.get_result_value().as_real() == 0.75);
+    device.client.dialect = saved_dialect;
+  }
+  {
+    auto saved_dialect    = device.client.dialect;
+    device.client.dialect = engine::script::DialectProfile::ph3_woo_default();
+    Stage woo_stage;
+    woo_stage.set_object_manager(world);
+    auto woo_id = world->insert_shot(0, true, .5);
+    woo_stage.set_source(std::string(
+      "let r = 0; @Initialize { ObjShot_SetDamageReductionRate("
+      + std::to_string(woo_id)
+      + ", 0.25); r = ObjShot_GetDamageReductionRate("
+      + std::to_string(woo_id)
+      + "); SetScriptResult(r); }"
+    ));
+    check(woo_stage.compile_source_unit() && !woo_stage.is_error());
+    check(woo_stage.run_script("Initialize") && woo_stage.get_result_value().as_real() == 0.25);
+    device.client.dialect = saved_dialect;
+  }
 }
 
 void reservation_lifetime() {
@@ -1503,7 +1571,7 @@ auto main(int argc, char** argv) -> int {
     std::puts("surface,index,name,arity,leaf,numeric,direct,literal,value,kind,dialects");
     RegistryProbe<StgControlScript>{}.dump("Control", 103);
     RegistryProbe<StgPackageScript>{}.dump("Package", 16);
-    RegistryProbe<StgStageScript>{}.dump("Stage", 267);
+    RegistryProbe<StgStageScript>{}.dump("Stage", 269);
     RegistryProbe<StgStageSystemScript>{}.dump("StageSystem", 1);
     RegistryProbe<StgStageItemScript>{}.dump("StageItem", 3);
     RegistryProbe<StgStageShotScript>{}.dump("StageShot", 4);

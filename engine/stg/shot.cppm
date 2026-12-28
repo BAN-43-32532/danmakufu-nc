@@ -73,7 +73,7 @@ struct ShotStyle {
   std::deque<Node> nodes;
   bool track_nodes{}, player_notified{}, penetrate_shot{true}, tip_connect{}, uniform_motion{};
   int smooth{};
-  double angle_rounding{}, laser_turn{};
+  double angle_rounding{}, laser_turn{}, damage_reduction_rate{};
 
   auto find_node(std::int64_t handle) const -> std::size_t {
     auto it = std::ranges::find(nodes, handle, &Node::handle);

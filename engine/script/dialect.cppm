@@ -423,6 +423,7 @@ template<class Entry>
     "ObjEnemyBossScene_GetInfo",
     "ObjEnemy_GetInfo",
     "ObjItem_GetInfo",
+    "ObjShot_GetDamageReductionRate",
     "ObjStLaser_GetAngle"
   });
   if (std::ranges::contains(queries, name)) return {all, none, true};
@@ -455,6 +456,7 @@ template<class Entry>
     "ObjLaser_SetInvalidLength",
     "ObjLaser_SetItemDistance",
     "ObjShot_SetAutoDelete",
+    "ObjShot_SetDamageReductionRate",
     "ObjShot_SetDeleteFrame",
     "ObjShot_SetEraseShot",
     "ObjShot_SetGrazeInvalidFrame",
