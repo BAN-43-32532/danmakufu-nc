@@ -29,6 +29,8 @@ auto                          install_font(std::span<std::byte> bytes) noexcept 
 inline constexpr int          bold            = 700;
 inline constexpr std::uint8_t default_charset = 1;
 
+auto resolve_font_face(engine::text::FontStyle const& font) -> std::wstring;
+
 using MeasureGlyph =
   std::function_ref<std::optional<engine::runtime::GlyphMetrics>(engine::text::GlyphCacheKey const&)>;
 auto with_metrics(

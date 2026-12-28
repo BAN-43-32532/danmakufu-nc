@@ -224,8 +224,10 @@ auto layout_text(View source, LayoutOptions const& options, Measure measure, std
       auto code   = take_point(input);
       auto extent = measure(before.substr(0, before.size() - input.size()), current.font);
       int  extra{};
-      if (!input.empty() && View(L"」、。").contains(input.front())) extra = measure(input.substr(0, 1), current.font).width;
-      auto width = std::int64_t{extent.width} + border + options.spacing;
+      if (!input.empty() && View{L"」、。"}.contains(input.front()))
+        extra = options.fixed_width > 0 ? options.fixed_width : measure(input.substr(0, 1), current.font).width;
+      auto const advance = options.fixed_width > 0 ? options.fixed_width : std::int64_t{extent.width} + border;
+      auto const width   = advance + options.spacing;
       if (options.width > 0 && !line.codes.empty() && line.width + width + extra >= options.width) finish(true);
       if (options.height > 0 && std::int64_t{info.height} + extent.height > options.height) return false;
       line.width  = clamp_pixel(line.width + width);
@@ -407,6 +409,7 @@ auto rasterize(GlyphAtlas& atlas, GlyphCacheKey const& key, RasterMetrics metric
   TextStyle style;
   style.family        = std::move(*family);
   style.weight        = f.weight;
+  style.charset       = f.charset;
   style.underline     = f.underline != 0;
   style.italic        = f.italic != 0;
   style.font_size_px  = static_cast<float>(std::max(1, metrics.pixels));

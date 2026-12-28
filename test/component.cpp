@@ -825,7 +825,57 @@ void dialect_cases() {
     }
 }
 
+auto text_advances() -> void {
+  using namespace engine::text;
+  using namespace engine::runtime;
+  GraphicsHost  graphics{engine::session::RenderHooks{}};
+  TextHost      host;
+  LayoutOptions options{
+    .font = {.family = L"Segoe UI", .height = 24, .thickness = 5},
+      .spacing = -1
+  };
+  auto measure = [](std::wstring_view, FontStyle const&) { return Extent{14, 24}; };
+  auto glyph   = [](GlyphCacheKey const&) -> std::optional<GlyphMetrics> { return GlyphMetrics{24, 14}; };
+  auto verify  = [&](int step, std::size_t lines) {
+    auto const info = layout_text(L"HHH", options, measure, [](auto) { return 0; });
+    check(info.lines.size() == lines && info.lines[0].width == (lines == 1 ? 3 : 2) * step);
+    auto const batch  = host.build(graphics, info, options, glyph, [](auto, auto&) { check(false); });
+    auto const layers = options.font.inset() > 0 ? 2uz : 1uz;
+    check(batch.sprites.size() == 3 * layers);
+    auto const& first  = batch.sprites[0].destination;
+    auto const& second = batch.sprites[layers].destination;
+    auto const& third  = batch.sprites[2 * layers].destination;
+    check(second.left - first.left == step);
+    if (lines == 1) check(third.left - second.left == step && third.top == first.top);
+    else check(third.left == first.left && third.top - first.top == 24 + options.leading);
+  };
+  verify(13, 1);
+  options.fixed_width = 10;
+  options.width       = 27;
+  verify(9, 2);
+  auto unwrapped        = options;
+  unwrapped.width       = 28;
+  auto const gap        = layout_text(L"H?H", unwrapped, measure, [](auto) { return 0; });
+  auto const incomplete = host.build(graphics, gap, unwrapped, [&](GlyphCacheKey const& key) {
+    return key.code == U'?' ? std::nullopt : glyph(key);
+  }, [](auto, auto&) { check(false); });
+  check(
+    incomplete.sprites.size() == 2
+    && incomplete.sprites[1].destination.left - incomplete.sprites[0].destination.left == 18
+  );
+  options.font.border = Border::outline;
+  verify(9, 2);
+  options.width = 28;
+  verify(9, 1);
+  auto const punctuation = layout_text(L"H字。", options, measure, [](auto) { return 0; });
+  check(punctuation.lines.size() == 2 && punctuation.lines.front().codes.size() == 1);
+  options.fixed_width = -1;
+  options.width       = 100;
+  verify(18, 1);
+}
+
 void text_cases() {
+  text_advances();
   using namespace engine::text;
   TextStepper step;
   step.source(L"[r]🌟");
@@ -1184,6 +1234,31 @@ void native_hosts(std::filesystem::path const& root) {
     ++count;
   });
   check(count == 1);
+  auto const previous       = graphics.present;
+  auto const previous_scale = graphics.scale;
+  graphics.present.filter   = engine::graphics::present_filter::sharp_bilinear;
+  graphics.scale            = 2;
+  for (bool subpixel: {false, true}) {
+    graphics.present.subpixel = subpixel;
+    check(graphics.subpixel_rendering() == subpixel);
+    for (float value:
+         {std::numeric_limits<float>::quiet_NaN(),
+          std::numeric_limits<float>::infinity(),
+          -std::numeric_limits<float>::infinity(),
+          0x1p63f,
+          std::numeric_limits<float>::max(),
+          std::numeric_limits<float>::lowest()}) {
+      bool submitted{};
+      text_batch.draw(host_draw, {value, value}, [&](session::VertexStream v, TextureEntry const*) {
+        auto const* a = static_cast<session::TransformedVertex const*>(v.vertices);
+        check(a->position.x == .5f && a->position.y == 1.5f);
+        submitted = true;
+      });
+      check(submitted);
+    }
+  }
+  graphics.present = previous;
+  graphics.scale   = previous_scale;
   MeshInstance mesh;
   mesh.draw({host_draw, {}}, [](auto, auto) { check(false); });
   auto missing = [](std::string const&) -> TextureRef { return {}; };

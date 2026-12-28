@@ -17,6 +17,8 @@ import dnc.engine.graphics;
 import dnc.engine.session.presentation;
 import dnc.engine.session.render_session;
 import dnc.engine.platform;
+import dnc.engine.platform.desktop;
+import dnc.engine.asset.unicode;
 import dnc.engine.graphics.shader;
 import dnc.engine.asset.text;
 
@@ -628,6 +630,87 @@ auto geometry(auto& r, PixelComparison& comparison_log) -> void {
   );
 }
 
+auto gdi_font_selection() -> void {
+  namespace desktop = engine::platform::desktop;
+  text::GlyphAtlas atlas;
+  text::FontStyle  initial{.family = L"Courier New", .height = 24, .charset = 1};
+  desktop::with_metrics(initial, [&](auto measure, auto glyph) {
+    for (auto charset: std::to_array<std::uint8_t>({128, 1})) {
+      text::FontStyle font{.family = {}, .height = 24, .charset = charset};
+      auto const      mapped = text::to_utf8(desktop::resolve_font_face(font)).value_or("");
+      check(!mapped.empty() && atlas.has_family(mapped));
+      text::TextStyle style{.family = "", .font_size_px = 24, .charset = charset};
+      auto const      direct = atlas.layout("lSe", style);
+      style.family           = mapped;
+      auto const named       = atlas.layout("lSe", style);
+      check(
+        direct
+        && named
+        && direct->width == named->width
+        && direct->instances.size() == 3
+        && named->instances.size() == direct->instances.size()
+      );
+      for (auto i: {0uz, 1uz, 2uz}) {
+        auto const& a = direct->instances[i];
+        auto const& b = named->instances[i];
+        check(a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h);
+      }
+      auto const raster    = text::rasterize(atlas, {U'l', font}, {.pixels = 24, .scale = 1});
+      auto const reference = atlas.layout("l", style);
+      check(raster && reference && raster->width == reference->width);
+      auto const joiner = glyph({U'\u200d', font});
+      check(joiner && joiner->advance == 0);
+      desktop::with_metrics(font, [&](auto fresh, auto) {
+        check(measure(L"lllS", font).width == fresh(L"lllS", font).width);
+      });
+      for (auto cp: {U'l', U'S', U'🌟'}) {
+        auto const metrics = glyph({cp, font});
+        check(metrics && metrics->advance > 0);
+        if (cp > 0xffff) check(metrics->advance == measure(L"🌟", font).width);
+      }
+    }
+    for (auto name: {L"Small Fonts", L"System", L"Arial", L"Courier New"}) {
+      text::FontStyle font{.family = name, .height = 12, .charset = 1};
+      auto const      metrics = glyph({U'l', font});
+      desktop::with_metrics(font, [&](auto fresh, auto) {
+        check(metrics && metrics->advance > 0 && metrics->advance == fresh(L"l", font).width);
+      });
+    }
+  });
+}
+
+auto memory_cff() -> void {
+  auto const* directory = std::getenv("DNC_TEST_CFF_DIR");
+  if (!directory) return;
+  text::GlyphAtlas atlas;
+  for (auto name: {"AdobeClean-Regular.otf", "AdobeClean-Bold.otf"}) {
+    auto const bytes = test_files::read(std::filesystem::path{directory} / name);
+    check(!bytes.empty() && atlas.install_font(std::as_bytes(std::span{bytes})));
+  }
+  auto ink = [&](std::string const& name, int weight, float size, float scale) {
+    check(atlas.has_family(name));
+    auto const run = atlas.layout(
+      "H", {.family = name, .font_size_px = size, .raster_scale = scale, .weight = weight, .charset = 128}
+    );
+    check(run && run->instances.size() == 1);
+    auto const& q = run->instances[0];
+    auto     px   = [&](float uv) { return static_cast<unsigned>(std::lround(uv * static_cast<float>(atlas.side()))); };
+    unsigned sum{};
+    for (auto y = px(q.v0); y < px(q.v1); ++y)
+      for (auto x = px(q.u0); x < px(q.u1); ++x) sum += atlas.pixels()[y * atlas.side() + x];
+    return sum;
+  };
+  auto const regular = ink("Adobe Clean", 400, 24, 2.25f);
+  auto const bold    = ink("Adobe Clean", 700, 24, 2.25f);
+  check(regular > 0 && bold > regular);
+  check(ink("AdobeClean-Regular", 400, 24, 2.25f) == regular);
+  check(ink("AdobeClean-Bold", 400, 24, 2.25f) == bold);
+  // Equal physical em sizes use distinct cache entries for the two raster modes.
+  auto const before = atlas.rasterizations();
+  check(ink("Adobe Clean", 400, 54, 1) > 0 && atlas.rasterizations() == before + 1);
+  check(ink("Adobe Clean", 400, 24.5f, 1) > 0);
+}
+
 void named_weight(std::filesystem::path const& directory) {
   text::GlyphAtlas atlas;
   check(atlas.has_family("Segoe UI Bold"));
@@ -755,13 +838,61 @@ void shadow_border() {
   }
 }
 
+auto scaled_borders() -> void {
+  text::GlyphAtlas atlas;
+  constexpr float  scale = 2.25f;
+  auto pixel = [&](float uv) { return static_cast<int>(std::lround(uv * static_cast<float>(atlas.side()))); };
+  for (bool shadow: {false, true}) {
+    auto const run = atlas.layout(
+      "S",
+      {.family = "Segoe UI", .font_size_px = 27, .raster_scale = scale, .outline_width_px = 2, .shadow_border = shadow}
+    );
+    check(run && run->instances.size() == 2);
+    auto const& stroke = run->instances.front();
+    auto const& body   = run->instances.back();
+    auto        alpha  = [&](SpriteInstance const& q, int x, int y) -> int {
+      x += pixel(q.u0);
+      y += pixel(q.v0);
+      if (x < pixel(q.u0) || y < pixel(q.v0) || x >= pixel(q.u1) || y >= pixel(q.v1)) return 0;
+      return atlas.pixels()[static_cast<std::size_t>(y) * atlas.side() + static_cast<unsigned>(x)];
+    };
+    constexpr int radius  = 5;
+    int const     leading = shadow ? 3 : radius;
+    int           fringe{}, core{};
+    for (int y{}; y < pixel(stroke.v1) - pixel(stroke.v0); ++y) {
+      for (int x{}; x < pixel(stroke.u1) - pixel(stroke.u0); ++x) {
+        int peak{}, edge{};
+        for (int dy = -leading; dy <= radius; ++dy)
+          for (int dx = -leading; dx <= radius; ++dx) {
+            auto const distance = std::abs(dx) + std::abs(dy);
+            if (distance > radius) continue;
+            auto const a = alpha(body, x - leading - dx, y - leading - dy);
+            if (distance < radius) peak = std::ranges::max(peak, a);
+            else edge += (2 * a / radius) / (shadow && (dx <= 0 || dy <= 0) ? 2 : 1);
+          }
+        if (peak == 255) {
+          check(alpha(stroke, x, y) == 255);
+          ++core;
+        } else if (peak > 0 && peak < 64 && peak + edge < 255) {
+          check(alpha(stroke, x, y) >= peak && alpha(stroke, x, y) <= peak + edge);
+          ++fringe;
+        }
+      }
+    }
+    check(fringe > 0 && core > 0);
+  }
+}
+
 auto lettering(auto& r, PixelComparison& comparison_log) -> void {
   comparison_log.label = "lettering";
   text::GlyphAtlas atlas;
   auto const*      directory = std::getenv("WINDIR");
   check(directory != nullptr);
+  gdi_font_selection();
+  memory_cff();
   named_weight(directory);
   japanese_weight_and_outline();
+  scaled_borders();
   shadow_border();
   auto const font = test_files::read(std::filesystem::path(directory) / "Fonts/segoeui.ttf");
   check(!font.empty() && atlas.install_font(std::as_bytes(std::span(font))) && atlas.has_family("Segoe UI"));

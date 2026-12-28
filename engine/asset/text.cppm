@@ -13,6 +13,7 @@ struct TextStyle {
   std::string family{"Yu Gothic UI"};
   float       font_size_px{24}, raster_scale{1};
   int         weight{400};
+  std::uint8_t charset{1};
   bool        italic{}, underline{};
   float       max_width{};
   alignment   align{};
@@ -113,7 +114,7 @@ enum class Align : std::uint8_t { left, right, top, bottom, center };
 struct LayoutOptions {
   FontStyle font;
   int       width{std::numeric_limits<int>::max()}, height{std::numeric_limits<int>::max()};
-  int       left{}, top{}, spacing{}, leading{4};
+  int       left{}, top{}, spacing{}, leading{4}, fixed_width{};
   Align     horizontal{Align::left}, vertical{Align::top};
   bool      markup{true}, extended{};
 };

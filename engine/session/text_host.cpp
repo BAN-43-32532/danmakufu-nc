@@ -46,11 +46,11 @@ auto center_of(std::span<GlyphSprite const> sprites, bool subpixel = false) -> m
 }
 }  // namespace
 
-void TextBatch::draw(
+auto TextBatch::draw(
   RenderHost                                                          host,
   TextPlacement const&                                                placement,
   std::function_ref<void(session::VertexStream, TextureEntry const*)> submit
-) const {
+) const -> void {
   session::Transform3D transform;
   transform.angle_    = placement.angle;
   transform.scale_    = placement.scale;
@@ -58,7 +58,10 @@ void TextBatch::draw(
   bool const subpixel = host.graphics.subpixel_rendering();
   auto const center   = changed && placement.automatic ? center_of(sprites, subpixel) : placement.center;
   auto const matrix   = transform.local();
-  auto offset = [subpixel](float value) {
+  auto       offset   = [subpixel](float value) {
+    // The positive limit rounds up to 2^63 in float, so it must be exclusive.
+    constexpr auto lower = static_cast<float>(std::numeric_limits<std::int64_t>::min());
+    if (!std::isfinite(value) || value < lower || value >= -lower) return 0.f;
     return subpixel ? value : static_cast<float>(text::clamp_pixel(static_cast<std::int64_t>(value)));
   };
   auto const offset_x = offset(placement.x);
@@ -118,11 +121,8 @@ auto TextHost::glyph(
   if (!metrics) return {};
   auto result = text::rasterize(graphics.atlas, key, {metrics->height, scale_});
   if (!result || result->instances.size() != result->pages.size()) return {};
-  auto width = std::ceil(static_cast<double>(result->width));
-  if (!std::isfinite(width) || width < 0 || width > std::numeric_limits<int>::max()) return {};
   std::shared_ptr<Glyph> entry = std::make_unique<Glyph>();
-  entry->width =
-    text::clamp_pixel((key.code > 0xffff ? static_cast<int>(width) : metrics->advance) + 2LL * key.font.inset());
+  entry->width                 = text::clamp_pixel(std::int64_t{metrics->advance} + 2LL * key.font.inset());
   entry->quads    = std::move(*result);
   auto const side = graphics.atlas.side();
   if (side <= 0 || !std::in_range<int>(side)) return {};
@@ -150,6 +150,8 @@ auto TextHost::build(
   std::function_ref<void(text::Placement, TextBatch&)>                       ruby
 ) -> TextBatch {
   TextBatch batch;
+  auto const fixed =
+    options.fixed_width > 0 ? text::clamp_pixel(std::int64_t{options.fixed_width} + options.spacing) : 0;
   for (int attempt = 0; attempt < 2; ++attempt) {
     batch.sprites.clear();
     sync(graphics);
@@ -168,9 +170,9 @@ auto TextHost::build(
       style.bottom = placement.bottom;
       style.edge   = placement.edge;
       auto entry   = glyph(graphics, {placement.code, style}, measure);
-      if (!entry) return 0;
+      if (!entry) return fixed;
       auto side = graphics.atlas.side();
-      if (side <= 0 || !std::in_range<int>(side)) return 0;
+      if (side <= 0 || !std::in_range<int>(side)) return fixed;
       auto        size   = static_cast<float>(side);
       auto        border = style.inset();
       std::size_t index{};
@@ -189,7 +191,8 @@ auto TextHost::build(
           static_cast<int>(side)
         });
       }
-      return text::clamp_pixel(std::int64_t{entry->width} - style.thickness + options.spacing);
+      if (options.fixed_width > 0) return fixed;
+      return text::clamp_pixel(std::int64_t{entry->width} - style.inset() + options.spacing);
     });
     if (graphics.atlas.epoch() == start && graphics.atlas.page() == page) break;
   }

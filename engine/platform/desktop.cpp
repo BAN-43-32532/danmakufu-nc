@@ -116,13 +116,24 @@ struct ReleaseDCHandle {
   void operator()(HDC dc) const noexcept { ReleaseDC(nullptr, dc); }
 };
 
+auto zero_width(char32_t code) noexcept -> bool {
+  return (code >= 0x200b && code <= 0x200f)
+      || (code >= 0x202a && code <= 0x202e)
+      || (code >= 0x2060 && code <= 0x206f)
+      || (code >= 0xfe00 && code <= 0xfe0f)
+      || code == 0xfeff
+      || (code >= 0xe0100 && code <= 0xe01ef);
+}
+
 struct Metrics {
   LOGFONTW                                                     spec{};
   std::unique_ptr<std::remove_pointer_t<HDC>, ReleaseDCHandle> dc{GetDC(nullptr)};
   std::unique_ptr<std::remove_pointer_t<HFONT>, ReleaseFace>   face;
 
-  explicit Metrics(engine::text::FontStyle const& f):
-    spec{
+  explicit Metrics(engine::text::FontStyle const& font): spec{description(font)} {}
+
+  static auto description(engine::text::FontStyle const& f) -> LOGFONTW {
+    LOGFONTW result{
       f.height,
       f.width,
       f.escapement,
@@ -137,16 +148,31 @@ struct Metrics {
       f.quality,
       f.pitch,
       {}
-    } {
-    std::ranges::copy(f.family | std::views::take(LF_FACESIZE - 1), spec.lfFaceName);
+    };
+    std::ranges::copy(f.family | std::views::take(LF_FACESIZE - 1), result.lfFaceName);
+    return result;
   }
 
   auto select(engine::text::FontStyle const& font) -> HGDIOBJ {
     if (!dc) return nullptr;
-    if (!face || font.height != spec.lfHeight || font.weight != spec.lfWeight || font.italic != spec.lfItalic) {
-      spec.lfHeight = font.height;
-      spec.lfWeight = font.weight;
-      spec.lfItalic = font.italic;
+    if (
+      !face
+      || font.height != spec.lfHeight
+      || font.weight != spec.lfWeight
+      || font.italic != spec.lfItalic
+      || font.charset != spec.lfCharSet
+      || std::wstring_view{font.family}.substr(0, LF_FACESIZE - 1) != spec.lfFaceName
+      || font.width != spec.lfWidth
+      || font.escapement != spec.lfEscapement
+      || font.orientation != spec.lfOrientation
+      || font.underline != spec.lfUnderline
+      || font.strike != spec.lfStrikeOut
+      || font.output != spec.lfOutPrecision
+      || font.clip != spec.lfClipPrecision
+      || font.quality != spec.lfQuality
+      || font.pitch != spec.lfPitchAndFamily
+    ) {
+      spec = description(font);
       face.reset(CreateFontIndirectW(&spec));
     }
     return face ? SelectObject(dc.get(), face.get()) : nullptr;
@@ -166,7 +192,7 @@ struct Metrics {
     return {static_cast<int>(extent.cx), static_cast<int>(extent.cy)};
   }
 
-  std::optional<rt::GlyphMetrics> glyph(engine::text::GlyphCacheKey const& k) {
+  auto glyph(engine::text::GlyphCacheKey const& k) -> std::optional<rt::GlyphMetrics> {
     auto old = select(k.font);
     if (!old) return {};
     TEXTMETRICW  tm{};
@@ -177,17 +203,41 @@ struct Metrics {
       {0, 0},
       {0, 1}
     };
-    auto ok = GetTextMetricsW(dc.get(), &tm);
-    auto n  = k.code > 0xffff ? GDI_ERROR : GetGlyphOutlineW(dc.get(), k.code, GGO_METRICS, &gm, 0, nullptr, &mat);
-    if (n == GDI_ERROR) n = GetGlyphOutlineW(dc.get(), 0, GGO_METRICS | GGO_GLYPH_INDEX, &gm, 0, nullptr, &mat);
+    auto const ok = GetTextMetricsW(dc.get(), &tm);
+    auto const n = k.code > 0xffff ? GDI_ERROR : GetGlyphOutlineW(dc.get(), k.code, GGO_METRICS, &gm, 0, nullptr, &mat);
+    int        advance = gm.gmCellIncX;
+    if (zero_width(k.code)) advance = 0;
+    else if (n == GDI_ERROR || !advance) {
+      std::wstring point;
+      engine::text::append_point(point, k.code);
+      SIZE extent{};
+      if (GetTextExtentPoint32W(dc.get(), point.data(), static_cast<int>(point.size()), &extent))
+        advance = static_cast<int>(extent.cx);
+      if (advance <= 0) advance = std::ranges::max(1, static_cast<int>(tm.tmAveCharWidth));
+    }
     SelectObject(dc.get(), old);
-    if (!ok || n == GDI_ERROR) return {};
+    if (!ok) return {};
     return rt::GlyphMetrics{
-      engine::text::clamp_pixel(static_cast<std::int64_t>(tm.tmHeight) - tm.tmInternalLeading), gm.gmCellIncX
+      engine::text::clamp_pixel(static_cast<std::int64_t>(tm.tmHeight) - tm.tmInternalLeading), advance
     };
   }
 };
 }  // namespace
+
+auto resolve_font_face(engine::text::FontStyle const& font) -> std::wstring {
+  Metrics metrics{font};
+  auto    old = metrics.select(font);
+  if (!old) return {};
+  auto const   count = GetTextFaceW(metrics.dc.get(), 0, nullptr);
+  std::wstring name;
+  if (count > 0) {
+    name.resize(static_cast<std::size_t>(count));
+    if (!GetTextFaceW(metrics.dc.get(), count, name.data())) name.clear();
+    else name.resize(std::char_traits<wchar_t>::length(name.c_str()));
+  }
+  SelectObject(metrics.dc.get(), old);
+  return name;
+}
 
 auto with_metrics(
   engine::text::FontStyle const&                               font,
