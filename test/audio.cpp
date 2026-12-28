@@ -14,6 +14,7 @@
 import std;
 import dnc.engine.platform;
 import dnc.engine.audio.sound;
+import dnc.engine.session.entity;
 import dnc.test.fixture;
 import dnc.engine.core;
 import dnc.engine.core.vfs;
@@ -935,6 +936,106 @@ auto crafted_ogg_static_buffer_cap(byte_buffer const& ogg) -> void {
   check(!StreamInfo{codec::ogg, 48000, 2, (1ULL << 21) + 1}.decoded_bytes_within(max_static_buffer_bytes));
 }
 
+auto shared_sound_binding() -> void {
+  auto const wav = wave(1, 16, byte_buffer(1600));
+  for (bool next_frame: {false, true}) {
+    AudioSystem               audio{audio_output_mode::silent_virtual_clock};
+    runtime::SoundCatalog     catalog{audio};
+    script::DxSoundState      obj;
+    script::SoundReservations queue;
+    auto                      load_play = [&](std::string path) {
+      check(obj.load(std::move(path), [&](auto const& name) {
+        return catalog.acquire(name, false, [&]() -> result<ByteSource> { return ByteSource::memory(wav); }, true)
+          .value();
+      }));
+      queue.reserve(obj.get_player(), obj.play_style_ref());
+      return obj.get_player();
+    };
+    auto first = load_play("a");
+    if (next_frame) check(queue.flush_sounds() && catalog.update(true, 0.02));
+    auto replaced = load_play("b");
+    auto last     = load_play("b");
+    check(last != replaced && queue.reserved(replaced) && queue.reserved(last));
+    queue.cancel(replaced);
+    check(queue.reserved(last));
+    check(queue.flush_sounds() && audio.output_status().voices_played == 2);
+    check(first->is_voice_playing() && last->is_voice_playing() && !replaced->is_voice_playing());
+    check(catalog.update(true, 0.07) && first->is_voice_playing());
+    check(catalog.update(true, 0.04) && !first->is_voice_playing());
+    queue.reserve(last, obj.play_style_ref());
+    queue.cancel_path(replaced);
+    check(!queue.reserved(last) && queue.flush_sounds() && audio.output_status().voices_played == 2);
+    auto const snap = first->snapshot();
+    check(snap && snap->position == snap->stream.duration());
+    std::println(
+      "shared SE next_frame={} reservations=3 starts={} first_end={}",
+      next_frame,
+      audio.output_status().voices_played,
+      snap->position
+    );
+  }
+}
+
+auto static_pcm_cache() -> void {
+  AudioSystem           audio{audio_output_mode::offline_pcm};
+  runtime::SoundCatalog catalog{audio};
+  auto const            wav = wave(1, 16, byte_buffer(1600));
+  unsigned              opens{};
+  auto                  load = [&](std::string const& path, byte_buffer const& bytes) {
+    return catalog
+      .acquire(
+        path,
+        false,
+        [&]() -> result<ByteSource> {
+      ++opens;
+      return ByteSource::memory(bytes);
+    },
+        true
+      )
+      .value();
+  };
+  auto first  = load("one", wav);
+  auto second = load("one", wav);
+  check(first != second && first->start_voice_playback() && second->start_voice_playback());
+  check(first->set_volume_rate(12) && first->set_pan_rate(40) && first->set_sound_division(2));
+  check(first->stop_voice_playback() && second->is_voice_playing());
+  first.reset();
+  auto next = load("one", wav);
+  auto snap = next->snapshot();
+  check(snap && !snap->playing && snap->volume == 100 && snap->pan == 0 && snap->division == division::se);
+  auto       stats  = catalog.cache_stats();
+  auto const output = audio.output_status();
+  check(opens == 1 && output.static_decodes == 1 && output.voices_created == 2);
+  check(stats.hits == 1 && stats.reuses == 1 && stats.entries == 1 && stats.bytes == 800 * sizeof(float));
+  std::println(
+    "static WAV opens={} decodes={} voices={} hits={} reuses={}",
+    opens,
+    output.static_decodes,
+    output.voices_created,
+    stats.hits,
+    stats.reuses
+  );
+  for (std::uint32_t i{}; i < limit::max_static_audio_cache_entries; ++i)
+    check(load(std::to_string(i), wav) != nullptr);
+  check(catalog.update(false) && catalog.cache_stats().entries == limit::max_static_audio_cache_entries);
+  check(second->is_voice_playing());
+  auto const full  = wave(1, 8, byte_buffer((1u << 20) - 64));
+  auto const bytes = (full.size() - 44) * sizeof(float);
+  for (std::size_t i{}; i <= limit::max_static_audio_cache_bytes / bytes; ++i) {
+    check(load(std::format("large{}", i), full) != nullptr);
+    check(catalog.update(false) && catalog.cache_stats().bytes <= limit::max_static_audio_cache_bytes);
+  }
+  stats = catalog.cache_stats();
+  check(stats.entries == limit::max_static_audio_cache_bytes / bytes && stats.bytes == stats.entries * bytes);
+  std::println(
+    "static WAV entry cap={} after byte eviction entries={} bytes={}",
+    limit::max_static_audio_cache_entries,
+    stats.entries,
+    stats.bytes
+  );
+  check(second->is_voice_playing() && catalog.clear() && catalog.cache_stats().bytes == 0);
+}
+
 auto isolated_voice_and_fade(byte_buffer const& wav) -> void {
   AudioSystem audio{audio_output_mode::silent_virtual_clock};
   runtime::SoundCatalog catalog{audio};
@@ -1254,6 +1355,8 @@ auto main(int argc, char** argv) -> int {
   transport_stress.join();
   invalid_rate_isolation(short_wav);
   crafted_ogg_static_buffer_cap(short_ogg);
+  shared_sound_binding();
+  static_pcm_cache();
   isolated_voice_and_fade(wav);
   subsample_loop_and_resume(wav);
   midi_rejection();

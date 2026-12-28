@@ -1178,9 +1178,11 @@ auto AudioSystem::output_status() const -> OutputStatus {
 
 auto AudioSystem::output_mode() const -> audio_output_mode { return output_status().mode; }
 
-auto AudioSystem::create_voice(ByteSource source) -> result<VoiceHandle> {
+auto AudioSystem::create_voice(ByteSource source, StaticPcm* cache) -> result<VoiceHandle> {
   // The silent clock advances from stream metadata and never requests a PCM buffer.
-  auto decoder = Decoder::open(std::move(source), impl_->offline || impl_->worker.joinable());
+  bool const hit = cache && *cache;
+  auto       decoder =
+    hit ? Decoder::from_static(*cache) : Decoder::open(std::move(source), impl_->offline || impl_->worker.joinable());
   if (!decoder) return std::unexpected(decoder.error());
   std::shared_ptr<Decoder> owned = std::make_unique<Decoder>(std::move(*decoder));
   std::lock_guard          guard{impl_->mutex};
@@ -1194,8 +1196,25 @@ auto AudioSystem::create_voice(ByteSource source) -> result<VoiceHandle> {
   if (!impl_->requested_rate && !impl_->worker.joinable()) impl_->output.sample_rate = slot.state.stream.sample_rate;
   slot.paused   = false;
   slot.decoder  = std::move(owned);
+  if (!hit && slot.decoder->resident()) {
+    ++impl_->output.static_decodes;
+    if (cache) *cache = slot.decoder->resident();
+  }
   ++impl_->output.voices_created;
   return VoiceHandle{static_cast<std::uint32_t>(index), slot.generation};
+}
+
+auto AudioSystem::reset_idle_voice(VoiceHandle handle) -> bool {
+  std::lock_guard guard{impl_->mutex};
+  auto*           slot = impl_->find(handle);
+  if (!slot || slot->state.playing || slot->state.auto_delete || slot->state.fade_delete) return false;
+  slot->revision = ++impl_->revision;
+  slot->state    = {.stream = slot->decoder->info(), .tempo = impl_->tempo};
+  slot->paused   = false;
+  slot->playback = {};
+  slot->pcm.reset();
+  slot->reset_fade();
+  return true;
 }
 
 auto AudioSystem::destroy_voice(VoiceHandle handle) -> status {

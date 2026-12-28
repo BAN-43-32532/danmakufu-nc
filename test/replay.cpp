@@ -76,8 +76,56 @@ void extended_record(fs::path const& root) {
   check(target.array().front().integer() == huge);
   check(!decode_common(std::array<char, 2>{3, 0}));
   check(!decode_common(std::array<char, 2>{8, 2}));
+  {
+    std::vector<char> stream;
+    CommonWriter      out{stream};
+    check(
+      out.begin_array(5)
+      && out.write_integer(-1)
+      && out.write_real(3.125)
+      && out.write_char(65)
+      && out.write_bool(true)
+      && out.begin_array(0)
+      && out.finished()
+      && !out.write_bool(false)
+    );
+    constexpr auto golden =
+      std::to_array<unsigned char>({16, 5, 0, 0, 0, 1,  255, 255, 255, 255, 255, 255, 255, 255, 2, 0, 0,
+                                    0,  0, 0, 0, 9, 64, 4,   65,  0,   8,   1,   16,  0,   0,   0, 0});
+    check(std::ranges::equal(std::as_bytes(std::span{stream}), std::as_bytes(std::span{golden})));
+    auto tree = decode_common(stream);
+    check(tree && encode_common(*tree) == stream);
+    CommonReader in{stream};
+    check(
+      in.read_tag() == V::Kind::array
+      && in.read_array_len() == 5
+      && in.read_integer() == -1
+      && in.read_real() == 3.125
+      && in.read_char() == 65
+      && in.read_bool() == true
+      && in.read_array_len() == 0
+      && in.finished()
+      && !in.read_tag()
+    );
+    using namespace engine::limit;
+    std::vector<char> nested;
+    CommonWriter      depth{nested};
+    for (std::uint32_t i{1}; i < max_record_depth; ++i) check(depth.begin_array(1));
+    check(!depth.begin_array(1) && depth.write_bool(true) && depth.finished() && valid_common(nested));
+    nested.insert(nested.begin(), {16, 1, 0, 0, 0});
+    check(!valid_common(nested));
+    std::vector<char> large;
+    CommonWriter      items{large};
+    check(!items.begin_array(max_record_items) && items.begin_array(max_record_items - 1));
+    for (std::uint32_t i{1}; i < max_record_items; ++i) check(items.write_bool(true));
+    check(items.budget() == 0 && items.finished() && valid_common(large));
+    std::ranges::copy(std::bit_cast<std::array<char, 4>>(max_record_items), large.begin() + 1);
+    large.append_range(std::array<char, 2>{8, 1});
+    CommonReader oversized{large};
+    check(!oversized.read_array_len());
+  }
   std::vector<char> deep;
-  for (int i{}; i < 65; ++i) deep.append_range(std::array<char, 5>{16, 1, 0, 0, 0});
+  for (unsigned i{}; i <= engine::limit::max_record_depth; ++i) deep.append_range(std::array<char, 5>{16, 1, 0, 0, 0});
   deep.append_range(std::array<char, 2>{8, 0});
   check(!decode_common(deep));
   for (auto format : {ReplayFormat::ph3sx, ReplayFormat::zlabel}) {
@@ -92,6 +140,32 @@ void extended_record(fs::path const& root) {
       check(result->entries.size() == 2 && result->entries[0].data == std::vector<char>{'x'});
       encoded->push_back(0);
       check(!decode_untyped_record(*encoded, magic));
+    }
+    constexpr std::string_view rpy{"DNHRPY\0\0", 8};
+    constexpr std::string_view cfg{"DNHCNFG\0", 8};
+    auto                       plain = encode_untyped_record(file, magic, Compression::plain).value();
+    std::ranges::copy(rpy, plain.begin());
+    check(!decode_untyped_record(plain, rpy) && !decode_untyped_record(plain, rpy, Compression::plain));
+    check(!encode_untyped_record(file, rpy, Compression::plain));
+    auto bad_width          = file;
+    bad_width.version_bytes = wide ? 4u : 8u;
+    check(!encode_untyped_record(bad_width, magic));
+    for (auto codec: {Compression::zlib, Compression::deflate}) {
+      auto packed_file = encode_untyped_record(file, rpy, codec).value();
+      check(decode_untyped_record(packed_file, rpy, codec).has_value());
+      check(decode_untyped_record(packed_file, rpy).has_value());
+      check(
+        !decode_untyped_record(packed_file, rpy, codec == Compression::zlib ? Compression::deflate : Compression::zlib)
+      );
+      auto damaged = packed_file;
+      if (wide) damaged.erase(damaged.begin() + 12, damaged.begin() + 16);
+      else damaged.insert(damaged.begin() + 12, 4, 0);
+      check(!decode_untyped_record(damaged, rpy));
+      damaged                              = packed_file;
+      damaged[8 + file.version_bytes - 1] ^= 1;
+      check(!decode_untyped_record(damaged, rpy));
+      std::ranges::copy(cfg, packed_file.begin());
+      check(!decode_untyped_record(packed_file, cfg) && !decode_untyped_record(packed_file, cfg, codec));
     }
     auto oversized = file;
     oversized.entries = {{"userData", {0, 0, 32, 0}}};
@@ -138,7 +212,17 @@ void extended_record(fs::path const& root) {
     auto user_data = std::ranges::find(raw->entries, std::string{"userData"}, &UntypedRecordEntry::key);
     check(user_data != raw->entries.end());
     auto fields = decode_untyped_entries(user_data->data);
-    check(fields && fields->front().data.size() == 13 && fields->front().data.front() == 9);
+    check(fields && fields->front().data.size() == (wide ? 13u : 9u) && fields->front().data.front() == (wide ? 9 : 1));
+    auto const format_on_disk = wide ? CommonEntryFormat::zlabel_sized : CommonEntryFormat::ph3sx_plain;
+    check(decode_common_entry(fields->front().data, format_on_disk).has_value());
+    auto  mismatched = *raw;
+    auto  bad_user   = std::ranges::find(mismatched.entries, std::string{"userData"}, &UntypedRecordEntry::key);
+    auto& field      = fields->front().data;
+    if (wide) field.erase(field.begin(), field.begin() + 4);
+    else field.insert(field.begin(), {9, 0, 0, 0});
+    bad_user->data = encode_untyped_entries(*fields).value();
+    auto wrong     = encode_untyped_record(mismatched, std::string_view{"DNHRPY\0\0", 8});
+    check(wrong && !decode_replay(std::as_bytes(std::span{*wrong})));
     auto recording = engine::io::utf8_path((root / (wide ? "sx64.dat" : "sx32.dat")).native());
     check(save_replay(recording, data));
     auto info = ReplayInformation::create_from_file(recording);
@@ -184,7 +268,7 @@ void extended_record(fs::path const& root) {
     check(entry != saved->entries.end());
     // Four UTF-16LE tk_char values in the file, three Unicode scalars in the VM.
     constexpr std::string_view wire{"\x11\0\0\0\x10\x04\0\0\0\x04\x41\0\x04\x3d\xd8\x04\0\xde\x04\x42\0", 21};
-    check(std::ranges::equal(entry->data, wire));
+    check(std::ranges::equal(entry->data, wire.substr(wide ? 0 : 4)));
     auto check_values = [&](auto const& a) {
       check(a && a->get_value("minus").as_int() == -1 && a->get_value("score").as_int() == huge);
       check(a->get_value("text").utf8() == sample_text && a->get_value("flag").as_boolean());
@@ -194,13 +278,19 @@ void extended_record(fs::path const& root) {
     };
     check_values(store.get_data("A"));
     auto legacy = *saved;
-    for (auto& field: legacy.entries) {
-      auto& bytes = field.data;
+    for (auto& legacy_field: legacy.entries) {
+      auto& bytes = legacy_field.data;
+      if (!wide) {
+        if (legacy_field.key == "empty") check(bytes.empty());
+        if (legacy_field.key == "minus")
+          check(std::ranges::equal(bytes, std::string_view{"\x01\xff\xff\xff\xff\xff\xff\xff\xff", 9}));
+        continue;
+      }
       check(bytes.size() >= 4);
       auto size = static_cast<std::uint32_t>(bytes.size() - 4);
       check(std::ranges::equal(std::span(bytes).first(4), std::bit_cast<std::array<char, 4>>(size)));
-      if (field.key == "empty") check(!size);
-      if (field.key == "minus")
+      if (legacy_field.key == "empty") check(!size);
+      if (legacy_field.key == "minus")
         check(std::ranges::equal(bytes, std::string_view{"\x09\0\0\0\x01\xff\xff\xff\xff\xff\xff\xff\xff", 13}));
       bytes.erase(bytes.begin(), bytes.begin() + 4);
     }
@@ -232,12 +322,13 @@ void extended_record(fs::path const& root) {
     auto id = store.load_handle("A", "score", nullptr);
     // Unpaired high and low surrogates must not replace the live area.
     for (auto corrupt : {14u, 17u}) {
-      entry->data[corrupt] = 0;
+      auto const offset   = corrupt - (wide ? 0u : 4u);
+      entry->data[offset] = 0;
       auto malformed = encode_untyped_record(*saved, magic);
       check(malformed && engine::io::atomic_write(engine::io::native_path(path),
             std::as_bytes(std::span(*malformed)), true, {}, {}).has_value());
       check(!host.common_file("A", path, false) && store.access_handle(id, nullptr, nullptr));
-      entry->data[corrupt] = wire[corrupt];
+      entry->data[offset] = wire[corrupt];
     }
     store.get_data("A")->clear_contents();
     check(!store.access_handle(id, nullptr, nullptr));

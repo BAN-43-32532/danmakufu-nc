@@ -79,9 +79,80 @@ struct CommonValue {
 
 [[nodiscard]] auto encode_common(CommonValue const&) -> result<std::vector<char>>;
 [[nodiscard]] auto decode_common(Bytes) -> result<CommonValue>;
-// DNHCDR and DNHRPY use the same length-prefixed ScriptCommonData fields.
-[[nodiscard]] auto encode_common_entry(std::optional<CommonValue> const&) -> result<std::vector<char>>;
-[[nodiscard]] auto decode_common_entry(Bytes) -> result<std::optional<CommonValue>>;
+enum class CommonEntryFormat : std::uint8_t { ph3sx_plain, zlabel_sized };
+inline constexpr std::uint32_t ph3sx_version  = 0x026d0005u;
+inline constexpr std::uint64_t zlabel_version = 0x26d0010004000000ULL;
+
+// Each level counts children still due. The first level expects exactly one root.
+class CommonCursor {
+  std::array<std::uint32_t, limit::max_record_depth> remaining_{1};
+  std::uint32_t                                      depth_{1}, depth_limit_, budget_, pending_{1};
+
+ protected:
+  explicit CommonCursor(std::uint32_t depth_limit, std::uint32_t budget) noexcept:
+    depth_limit_{std::ranges::min(depth_limit, limit::max_record_depth)},
+    budget_{std::ranges::min(budget, limit::max_record_items)} {}
+
+  [[nodiscard]] auto consume(std::uint32_t children) noexcept -> bool;
+
+  [[nodiscard]] auto complete() const noexcept -> bool { return depth_ == 0; }
+
+ public:
+  [[nodiscard]] auto budget() const noexcept -> std::uint32_t { return budget_; }
+};
+
+class CommonWriter: public CommonCursor {
+  std::vector<char>& out_;
+  template<class T>
+  auto put(CommonValue::Kind tag, T value, std::uint32_t children = 0) -> bool;
+
+ public:
+  explicit CommonWriter(
+    std::vector<char>& out,
+    std::uint32_t      depth_limit = limit::max_record_depth,
+    std::uint32_t      budget      = limit::max_record_items
+  ) noexcept:
+    CommonCursor{depth_limit, budget}, out_{out} {}
+
+  [[nodiscard]] auto write_integer(std::int64_t) -> bool;
+  [[nodiscard]] auto write_real(double) -> bool;
+  [[nodiscard]] auto write_char(std::uint16_t) -> bool;
+  [[nodiscard]] auto write_bool(bool) -> bool;
+  [[nodiscard]] auto begin_array(std::uint32_t) -> bool;
+
+  [[nodiscard]] auto finished() const noexcept -> bool { return complete(); }
+};
+
+class CommonReader: public CommonCursor {
+  Bytes rest_;
+  template<class T>
+  auto take(CommonValue::Kind tag) -> result<T>;
+
+ public:
+  explicit CommonReader(
+    Bytes         src,
+    std::uint32_t depth_limit = limit::max_record_depth,
+    std::uint32_t budget      = limit::max_record_items
+  ) noexcept:
+    CommonCursor{depth_limit, budget}, rest_{src} {}
+
+  // Peek without consuming. The typed read commits both the tag and its payload.
+  [[nodiscard]] auto read_tag() const noexcept -> result<CommonValue::Kind>;
+  [[nodiscard]] auto char_sequence(std::uint32_t count) const noexcept -> bool;
+  [[nodiscard]] auto read_integer() -> result<std::int64_t>;
+  [[nodiscard]] auto read_real() -> result<double>;
+  [[nodiscard]] auto read_char() -> result<std::uint16_t>;
+  [[nodiscard]] auto read_bool() -> result<bool>;
+  [[nodiscard]] auto read_array_len() -> result<std::uint32_t>;
+
+  [[nodiscard]] auto finished() const noexcept -> bool { return complete() && rest_.empty(); }
+};
+
+[[nodiscard]] auto common_payload(Bytes, CommonEntryFormat) -> result<Bytes>;
+[[nodiscard]] auto valid_common(Bytes) -> bool;
+[[nodiscard]] auto encode_common_entry(std::optional<CommonValue> const&, CommonEntryFormat)
+  -> result<std::vector<char>>;
+[[nodiscard]] auto decode_common_entry(Bytes, CommonEntryFormat) -> result<std::optional<CommonValue>>;
 [[nodiscard]] auto encode_untyped_entries(UntypedEntries const&) -> result<std::vector<char>>;
 [[nodiscard]] auto decode_untyped_entries(Bytes) -> result<UntypedEntries>;
 
@@ -140,6 +211,7 @@ class ByteBuffer {
 
   auto write_integer(int value) -> bool { return write_buffer_bytes(&value, sizeof(value)) == sizeof(value); }
 
+  [[nodiscard]] auto char_sequence(std::uint32_t count) const noexcept -> bool;
   [[nodiscard]] auto read_integer() noexcept -> int {
     int value{};
     return read_into(&value, sizeof(value)) == sizeof(value) ? value : 0;

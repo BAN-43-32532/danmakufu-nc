@@ -796,97 +796,111 @@ auto ScriptCommonDataManager::access_handle(std::int64_t id, value* read, value 
 }
 
 namespace {
-using Node = record::CommonValue;
-
-auto to_node(value const& v, unsigned depth, unsigned& budget) -> std::optional<Node> {
-  if (!depth || !budget || !v.has_data()) return {};
-  --budget;
-  if (v.is_integer()) return Node{v.as_int()};
-  if (v.numeric()) return Node{v.as_real()};
+auto write_typed(record::CommonWriter& out, value const& v) -> bool {
+  if (!v.has_data()) return false;
+  if (v.is_integer()) return out.write_integer(v.as_int());
+  if (v.numeric()) return out.write_real(v.as_real());
   if (!v.owns_array()) {
-    if (v.get_type() == &script::char_descriptor) {
-      if (v.as_char() > 0xffff || !text::scalar(v.as_char())) return {};
-      return Node{static_cast<std::uint16_t>(v.as_char())};
-    }
-    return Node{v.as_boolean()};
+    if (v.get_type() != &script::char_descriptor) return out.write_bool(v.as_boolean());
+    auto const ch = v.as_char();
+    return ch <= 0xffff && text::scalar(ch) && out.write_char(static_cast<std::uint16_t>(ch));
   }
-  std::vector<Node> list;
   if (v.get_type()->get_element() == &script::char_descriptor) {
-    // Script strings use Unicode scalars internally. Native files count UTF-16 units.
-    auto unit = [&](std::uint16_t ch) { list.push_back(Node{ch}); };
-    for (auto ch : v.points()) {
-      if (!text::scalar(ch) || !budget) return {};
-      --budget;
-      if (ch <= 0xffff) unit(static_cast<std::uint16_t>(ch));
-      else {
-        if (!budget) return {};
-        --budget;
+    // Native files count UTF-16 code units, including both halves of a surrogate pair.
+    auto const points = v.points();
+    if (points.size() > out.budget()) return false;
+    auto const units =
+      points.size() + static_cast<std::size_t>(std::ranges::count_if(points, [](auto ch) { return ch > 0xffff; }));
+    if (!out.begin_array(static_cast<std::uint32_t>(units))) return false;
+    for (auto ch: points) {
+      if (!text::scalar(ch)) return false;
+      if (ch > 0xffff) {
         ch -= 0x10000;
-        unit(static_cast<std::uint16_t>(0xd800 + (ch >> 10)));
-        unit(static_cast<std::uint16_t>(0xdc00 + (ch & 0x3ff)));
+        if (!out.write_char(static_cast<std::uint16_t>(0xd800 + (ch >> 10)))) return false;
+        ch = 0xdc00 + (ch & 0x3ff);
       }
+      if (!out.write_char(static_cast<std::uint16_t>(ch))) return false;
     }
-    return Node{std::move(list)};
+    return true;
   }
-  for (unsigned i{}; i < v.length_as_array(); ++i) {
-    auto item = to_node(v.index_as_array(i), depth - 1, budget);
-    if (!item) return {};
-    list.push_back(std::move(*item));
-  }
-  return Node{std::move(list)};
+  auto const n = v.length_as_array();
+  if (!out.begin_array(n)) return false;
+  for (unsigned i{}; i < n; ++i)
+    if (!write_typed(out, v.index_as_array(i))) return false;
+  return true;
 }
 
-auto from_node(script_type_manager& types, Node const& node) -> value {
-  switch (node.kind()) {
-  case Node::Kind::integer  : return value::integer(node.integer());
-  case Node::Kind::real     : return {types.get_real_type(), node.real()};
-  case Node::Kind::character: return {types.get_char_type(), static_cast<char32_t>(node.character())};
-  case Node::Kind::boolean  : return {types.get_boolean_type(), node.boolean()};
-  default                   : {
-    auto const& list = node.array();
-    if (!list.empty() && std::ranges::all_of(list, [](auto const& v) { return v.kind() == Node::Kind::character; })) {
-      std::u32string points;
-      points.reserve(list.size());
-      for (std::size_t i{}; i < list.size(); ++i) {
-        char32_t ch = list[i].character();
+auto read_typed(script_type_manager& types, record::CommonReader& in) -> value {
+  auto tag = in.read_tag();
+  if (!tag) return {};
+  using enum record::CommonValue::Kind;
+  switch (*tag) {
+  case integer: {
+    auto v = in.read_integer();
+    return v ? value::integer(*v) : value{};
+  }
+  case real: {
+    auto v = in.read_real();
+    return v ? value{types.get_real_type(), *v} : value{};
+  }
+  case character: {
+    auto v = in.read_char();
+    return v && text::scalar(*v) ? value{types.get_char_type(), static_cast<char32_t>(*v)} : value{};
+  }
+  case boolean: {
+    auto v = in.read_bool();
+    return v ? value{types.get_boolean_type(), *v} : value{};
+  }
+  case array: {
+    auto n = in.read_array_len();
+    if (!n) return {};
+    if (in.char_sequence(*n)) {
+      auto* type   = types.get_string_type();
+      auto  result = value::from_cell(script::Value::sequence(type));
+      for (std::uint32_t i{}; i < *n; ++i) {
+        auto unit = in.read_char();
+        if (!unit) return {};
+        char32_t ch = *unit;
         if (ch >= 0xd800 && ch <= 0xdbff) {
-          if (++i == list.size()) return {};
-          auto low = list[i].character();
-          if (low < 0xdc00 || low > 0xdfff) return {};
-          ch = 0x10000 + ((ch - 0xd800) << 10) + low - 0xdc00;
+          if (++i == *n) return {};
+          auto low = in.read_char();
+          if (!low || *low < 0xdc00 || *low > 0xdfff) return {};
+          ch = 0x10000 + ((ch - 0xd800) << 10) + *low - 0xdc00;
         }
         if (!text::scalar(ch)) return {};
-        points.push_back(ch);
+        result.append(type, value{types.get_char_type(), ch});
       }
-      return point_string(types, points);
+      return result;
     }
-    auto  first  = list.empty() ? value{} : from_node(types, list.front());
-    auto* type   = types.get_array_type(list.empty() ? nullptr : first.get_type());
+    auto first = *n ? read_typed(types, in) : value{};
+    if (*n && !first.has_data()) return {};
+    auto* type   = types.get_array_type(*n ? first.get_type() : nullptr);
     auto  result = value::from_cell(script::Value::sequence(type));
-    for (std::size_t i{}; i < list.size(); ++i) {
-      auto item = i ? from_node(types, list[i]) : first;
+    if (*n) result.append(type, first);
+    for (std::uint32_t i{1}; i < *n; ++i) {
+      auto item = read_typed(types, in);
       if (!item.has_data()) return {};
       result.append(type, item);
     }
     return result;
   }
   }
+  return {};
 }
 }  // namespace
 
-auto ScriptCommonData::typed_value(std::string const& key, unsigned& budget) -> result<std::optional<Node>> {
+auto ScriptCommonData::typed_value(std::string const& key, record::CommonWriter& out) -> bool {
   auto item = get_value(key);
-  if (!item.has_data()) return std::nullopt;
-  auto node = to_node(item, 64, budget);
-  if (!node) return std::unexpected(error::invalid_stream);
-  return node;
+  return !item.has_data() || (write_typed(out, item) && out.finished());
 }
 
-auto ScriptCommonData::read_typed_value(std::string const& key, std::optional<Node> const& node) -> bool {
+auto ScriptCommonData::read_typed_value(std::string const& key, record::Bytes payload, unsigned& budget) -> bool {
   value item;
-  if (node) {
-    item = from_node(*ScriptClientBase::get_default_script_type_manager(), *node);
-    if (!item.has_data()) return false;
+  if (!payload.empty()) {
+    record::CommonReader in{payload, limit::max_record_depth, budget};
+    item = read_typed(*ScriptClientBase::get_default_script_type_manager(), in);
+    if (!item.has_data() || !in.finished()) return false;
+    budget = in.budget();
   }
   set_value(key, std::move(item));
   return true;
@@ -899,19 +913,24 @@ auto ScriptClientBase::common_file(std::string_view area, std::string_view path,
   auto& manager = *common_data_manager_;
   if (save) {
     bool wide = profile_.active == script::Dialect::zlabel;
-    record::UntypedRecordFile data{.version = wide ? 0x26d0010004000000ULL : 0x026d0005ULL,
-                                    .entries = {}, .version_bytes = wide ? 8u : 4u};
+    record::UntypedRecordFile data{
+      .version = wide ? record::zlabel_version : record::ph3sx_version, .entries = {}, .version_bytes = wide ? 8u : 4u
+    };
     {
       std::lock_guard lock(manager.gate());
       auto src = manager.get_data(name);
       if (!src) return false;
-      unsigned budget = 1u << 20;
-      for (auto const& key : src->get_key_list()) {
-        auto node = src->typed_value(key, budget);
-        if (!node) return false;
-        auto encoded = record::encode_common_entry(*node);
-        if (!encoded) return false;
-        data.entries.emplace_back(key, std::move(*encoded));
+      auto budget = limit::max_record_items;
+      for (auto const& key: src->get_key_list()) {
+        auto& bytes = data.entries.emplace_back(key, std::vector<char>{}).data;
+        if (wide) bytes.resize(4);
+        record::CommonWriter out{bytes, limit::max_record_depth, budget};
+        if (!src->typed_value(key, out)) return false;
+        budget = out.budget();
+        if (wide) {
+          auto const size = static_cast<std::uint32_t>(bytes.size() - 4);
+          std::ranges::copy(std::bit_cast<std::array<char, 4>>(size), bytes.begin());
+        }
       }
     }
     auto encoded = record::encode_untyped_record(data, magic);
@@ -928,9 +947,18 @@ auto ScriptClientBase::common_file(std::string_view area, std::string_view path,
     RecordBuffer classic;
     if (!classic.read_from_file(path) || !dest->read_record(classic)) return false;
   } else {
-    for (auto const& [key, bytes] : data->entries) {
-      auto node = record::decode_common_entry(bytes);
-      if (!node || !dest->read_typed_value(key, *node)) return false;
+    using enum record::CommonEntryFormat;
+    auto format = data->version_bytes == 8 ? zlabel_sized : ph3sx_plain;
+    // Early dnc zlabel saves omitted every prefix. Never mix layouts or retry a
+    // malformed sized field as plain once any native field has been identified.
+    if (format == zlabel_sized && std::ranges::none_of(data->entries, [](auto const& entry) {
+      return record::common_payload(entry.data, zlabel_sized).has_value();
+    }))
+      format = ph3sx_plain;
+    auto budget = limit::max_record_items;
+    for (auto const& [key, bytes]: data->entries) {
+      auto payload = record::common_payload(bytes, format);
+      if (!payload || !dest->read_typed_value(key, *payload, budget)) return false;
     }
   }
   manager.set_data(name, std::move(dest));

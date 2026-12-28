@@ -1,5 +1,6 @@
 module dnc.engine.audio.sound;
 import std;
+import dnc.engine.core.type;
 import dnc.engine.core.utility;
 import dnc.engine.asset.unicode;
 
@@ -148,39 +149,75 @@ auto SoundPlayerState::get_fade_volume_rate() const -> double {
   return bus ? bus->system.fade_rate(handle_).value_or(0) : 0;
 }
 
+auto SoundCatalog::cache_stats() const -> StaticCacheStats {
+  std::scoped_lock lock{bus_->gate};
+  return stats_;
+}
+
+auto SoundCatalog::remember(std::string const& path, Cached entry) -> void {
+  auto const size = entry.pcm->bytes();
+  if (size > limit::max_static_audio_cache_bytes) return;
+  while (cache_.size() >= limit::max_static_audio_cache_entries
+         || stats_.bytes > limit::max_static_audio_cache_bytes - size) {
+    auto oldest   = std::ranges::min_element(cache_, {}, [](auto const& item) { return item.second.touched; });
+    stats_.bytes -= oldest->second.pcm->bytes();
+    cache_.erase(oldest);
+  }
+  cache_.emplace(path, std::move(entry));
+  stats_.bytes  += size;
+  stats_.entries = cache_.size();
+}
+
 auto SoundCatalog::acquire(std::string_view path, bool unique, std::function_ref<result<ByteSource>()> open,
                            bool isolated) -> result<Player> {
   if (path.empty()) return std::unexpected(error::invalid_argument);
   std::shared_ptr<ByteSource const> source;
-  auto find = [&]() -> Player {
+  audio::StaticPcm                  pcm;
+  std::unique_lock                  lock{bus_->gate};
+  auto                              find = [&]() -> Player {
+    if (auto it = cache_.find(path); it != cache_.end()) {
+      it->second.touched = ++clock_;
+      pcm                = it->second.pcm;
+      source             = it->second.source;
+    }
     if (auto it = players_.find(path); it != players_.end()) {
       for (auto const& player: it->second) {
         if (player->deleted_.load() || !player->sample_rate()) continue;
-        if (!unique && !isolated && player->reservation_key_.empty()) return player;
+        if (!unique && !isolated && !player->isolated_) return player;
         if (!source) source = player->source_;
-        if (unique || isolated) break;
+        // A queued reservation or a live script binding owns a separate reference.
+        if (
+          isolated
+          && !unique
+          && player->isolated_
+          && player.use_count() == 1
+          && bus_->system.reset_idle_voice(player->handle_)
+        ) {
+          player->reported_.store(false);
+          ++stats_.reuses;
+          return player;
+        }
       }
     }
     return {};
   };
-  {
-    std::scoped_lock lock{bus_->gate};
-    if (auto p = find()) return p;
-  }
+  if (auto player = find()) return player;
   if (!source) {
+    lock.unlock();
     auto input = open();
     if (!input || !*input) return std::unexpected(error::read_failed);
     if (input->size() < 44) return std::unexpected(error::invalid_stream);
-    source = std::make_unique<ByteSource>(std::move(*input));
+    lock.lock();
+    if (auto player = find()) return player;
+    if (!source) source = std::make_unique<ByteSource>(std::move(*input));
   }
-  auto handle = bus_->system.create_voice(ByteSource::shared(source));
+  bool const hit    = pcm != nullptr;
+  auto       handle = bus_->system.create_voice(ByteSource::shared(source), &pcm);
   if (!handle) return std::unexpected(error::invalid_stream);
-  Player           created = std::make_unique<SoundPlayerState>(bus_, *handle, std::string{path}, source, isolated);
-  std::scoped_lock lock{bus_->gate};
+  Player created = std::make_unique<SoundPlayerState>(bus_, *handle, std::string{path}, source, isolated);
+  if (hit) ++stats_.hits;
+  else if (pcm) remember(created->get_path(), {.pcm = std::move(pcm), .source = source, .touched = ++clock_});
   bus_->live.insert_or_assign(handle->index, *handle);
-  if (!unique && !isolated) {
-    if (auto p = find()) return p;
-  }
   players_[created->get_path()].emplace_back(created);
   return created;
 }
@@ -192,11 +229,18 @@ auto SoundCatalog::update(bool advance, double dt_sec) -> status {
   std::scoped_lock    lock{bus_->gate};
   bus_->system.read_activity(activity_);
   for (auto& [path, row]: players_) {
+    bool idle_kept{};
     std::erase_if(row, [&](Player const& p) {
       auto h     = p->handle_;
       auto state = h.index < activity_.size() ? activity_[h.index] : audio::VoiceActivity{};
-      if (!p->deleted_.load() && state.generation == h.generation && (!state.auto_delete || state.playing))
-        return false;
+      if (!p->deleted_.load() && state.generation == h.generation && (!state.auto_delete || state.playing)) {
+        if (!p->isolated_ || state.playing || p.use_count() != 1) return false;
+        // Keep at most one unbound idle voice per resident effect.
+        if (!idle_kept && cache_.contains(path)) {
+          idle_kept = true;
+          return false;
+        }
+      }
       retired.emplace_back(p);
       return true;
     });
@@ -210,6 +254,8 @@ auto SoundCatalog::clear() -> bool {
   {
     std::scoped_lock lock{bus_->gate};
     old.swap(players_);
+    cache_.clear();
+    stats_ = {};
   }
   bool ok = true;
   for (auto const& player: old | std::views::values | std::views::join)

@@ -39,7 +39,24 @@ struct Loop {
   std::uint64_t end{};  // Exclusive. Zero disables looping.
 };
 
+// Only Decoder creates resident samples. Eviction releases the catalog reference,
+// and the last active decoder releases the immutable sample storage.
+class DecodedStaticPcm {
+  friend class Decoder;
+  StreamInfo         info_;
+  std::vector<float> samples_;
+
+ public:
+  [[nodiscard]] auto bytes() const noexcept -> std::size_t { return samples_.capacity() * sizeof(float); }
+};
+
+using StaticPcm = std::shared_ptr<DecodedStaticPcm const>;
+
 class Decoder {
+  friend class AudioSystem;
+  [[nodiscard]] static auto from_static(StaticPcm const& pcm) -> result<Decoder>;
+  [[nodiscard]] auto        resident() const -> StaticPcm;
+
  public:
   static auto open(ByteSource source, bool cache_static = true) -> result<Decoder>;
   Decoder(Decoder&&) noexcept;
@@ -66,7 +83,7 @@ struct OutputStatus {
   std::int32_t         hresult{};
   std::uint64_t        buffers_submitted{};
   std::uint64_t        frames_played{};
-  std::uint64_t        voices_created{};
+  std::uint64_t        voices_created{}, static_decodes{};
   std::uint64_t        voices_played{};
   std::uint64_t        submix_voices_created{}, submix_voices_destroyed{}, commits{}, reroutes{};
   std::array<float, 3> division_gains{1, 1, 1};
@@ -125,7 +142,8 @@ class AudioSystem {
 
   auto               output_status() const -> OutputStatus;
   auto               output_mode() const -> audio_output_mode;
-  auto               create_voice(ByteSource source) -> result<VoiceHandle>;
+  auto               create_voice(ByteSource source, StaticPcm* cache = nullptr) -> result<VoiceHandle>;
+  [[nodiscard]] auto reset_idle_voice(VoiceHandle handle) -> bool;
   auto               destroy_voice(VoiceHandle handle) -> status;
   auto               play(VoiceHandle handle, PlayParams params = {}) -> status;
   auto               stop(VoiceHandle handle) -> status;

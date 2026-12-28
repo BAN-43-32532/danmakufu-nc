@@ -44,7 +44,7 @@ auto valid(int type, Bytes bytes, unsigned depth) -> bool {
   case E::type_unknown : return true;
   default              : return false;
   }
-  if (depth >= 64) return false;
+  if (depth >= limit::max_record_depth) return false;
   Reader input{bytes};
   int    count{};
   if (!input.take(&count, 4) || count < 0 || std::cmp_greater(count, input.rest.size() / 9)) return false;
@@ -76,74 +76,147 @@ auto read_file(std::wstring const& path) -> std::optional<std::vector<char>> {
 }  // namespace
 
 namespace {
-constexpr std::size_t max_payload = 64u << 20;
-constexpr unsigned max_items = 1u << 20;
 constexpr auto invalid = std::unexpected(error::invalid_stream);
 using Buffer = std::vector<char>;
 
 auto emit(Buffer& out, auto value) -> void { out.append_range(std::bit_cast<std::array<char, sizeof(value)>>(value)); }
 
-auto write_value(Buffer& out, CommonValue const& node, unsigned depth, unsigned& budget) -> bool {
-  if (!depth || !budget || out.size() >= max_payload) return false;
-  --budget;
-  using enum CommonValue::Kind;
-  out.push_back(static_cast<char>(node.kind()));
-  switch (node.kind()) {
-  case integer  : emit(out, node.integer()); break;
-  case real     : emit(out, node.real()); break;
-  case character: emit(out, node.character()); break;
-  case boolean  : emit(out, node.boolean()); break;
-  case array    : {
-    auto const& list = node.array();
-    if (list.size() > budget) return false;
-    emit(out, static_cast<std::uint32_t>(list.size()));
-    for (auto const& v: list)
-      if (!write_value(out, v, depth - 1, budget)) return false;
-    break;
-  }
-  }
+using Kind = CommonValue::Kind;
+}  // namespace
+
+auto CommonCursor::consume(std::uint32_t children) noexcept -> bool {
+  if (!depth_ || depth_ > depth_limit_ || (children && depth_ == depth_limit_)) return false;
+  if (pending_ > budget_ || children > budget_ - pending_) return false;
+  --budget_;
+  pending_ = pending_ - 1 + children;
+  --remaining_[depth_ - 1];
+  if (children) remaining_[depth_++] = children;
+  while (depth_ && !remaining_[depth_ - 1]) --depth_;
   return true;
 }
 
-auto read_value(Reader& in, CommonValue& node, unsigned depth, unsigned& budget) -> bool {
-  CommonValue::Kind tag{};
-  if (!depth || !budget || !in.take(&tag, sizeof(tag))) return false;
-  --budget;
+template<class T>
+auto CommonWriter::put(Kind tag, T value, std::uint32_t children) -> bool {
+  if (out_.size() > limit::max_record_payload_bytes - 1 - sizeof(T) || !consume(children)) return false;
+  emit(out_, tag);
+  emit(out_, value);
+  return true;
+}
+
+auto CommonWriter::write_integer(std::int64_t v) -> bool { return put(Kind::integer, v); }
+
+auto CommonWriter::write_real(double v) -> bool { return put(Kind::real, v); }
+
+auto CommonWriter::write_char(std::uint16_t v) -> bool { return put(Kind::character, v); }
+
+auto CommonWriter::write_bool(bool v) -> bool { return put(Kind::boolean, v); }
+
+auto CommonWriter::begin_array(std::uint32_t n) -> bool { return put(Kind::array, n, n); }
+
+auto CommonReader::read_tag() const noexcept -> result<Kind> {
+  if (complete() || !budget() || rest_.empty() || rest_.size() > limit::max_record_payload_bytes) return invalid;
+  auto const tag = static_cast<Kind>(rest_.front());
+  switch (tag) {
+  case Kind::integer  :
+  case Kind::real     :
+  case Kind::character:
+  case Kind::boolean  :
+  case Kind::array    : return tag;
+  default             : return invalid;
+  }
+}
+
+template<class T>
+auto CommonReader::take(Kind tag) -> result<T> {
+  if (read_tag() != tag || rest_.size() < 1 + sizeof(T)) return invalid;
+  Reader in{rest_.subspan(1)};
+  T      v{};
+  if (!in.take(&v, sizeof(T))) return invalid;
+  std::uint32_t children{};
+  if constexpr (std::same_as<T, std::uint32_t>) {
+    if (v > in.rest.size() / 2) return invalid;
+    children = v;
+  }
+  if constexpr (std::same_as<T, std::uint8_t>)
+    if (v > 1) return invalid;
+  if (!consume(children)) return invalid;
+  rest_ = in.rest;
+  return v;
+}
+
+auto CommonReader::char_sequence(std::uint32_t count) const noexcept -> bool {
+  constexpr auto stride = 1 + sizeof(std::uint16_t);
+  if (!count || count > rest_.size() / stride) return false;
+  for (std::uint32_t i{}; i < count; ++i)
+    if (static_cast<Kind>(rest_[i * stride]) != Kind::character) return false;
+  return true;
+}
+
+auto CommonReader::read_integer() -> result<std::int64_t> { return take<std::int64_t>(Kind::integer); }
+
+auto CommonReader::read_real() -> result<double> { return take<double>(Kind::real); }
+
+auto CommonReader::read_char() -> result<std::uint16_t> { return take<std::uint16_t>(Kind::character); }
+
+auto CommonReader::read_bool() -> result<bool> {
+  auto v = take<std::uint8_t>(Kind::boolean);
+  if (!v) return invalid;
+  return *v != 0;
+}
+
+auto CommonReader::read_array_len() -> result<std::uint32_t> { return take<std::uint32_t>(Kind::array); }
+
+namespace {
+auto write_value(CommonWriter& out, CommonValue const& node) -> bool {
+  switch (node.kind()) {
+  case Kind::integer  : return out.write_integer(node.integer());
+  case Kind::real     : return out.write_real(node.real());
+  case Kind::character: return out.write_char(node.character());
+  case Kind::boolean  : return out.write_bool(node.boolean());
+  case Kind::array    : {
+    auto const& list = node.array();
+    if (list.size() > out.budget() || !out.begin_array(static_cast<std::uint32_t>(list.size()))) return false;
+    for (auto const& v: list)
+      if (!write_value(out, v)) return false;
+    return true;
+  }
+  }
+  return false;
+}
+
+// Validation (replay fields) walks the same stream without allocating a tree.
+auto read_value(CommonReader& in, CommonValue* node) -> bool {
+  auto tag = in.read_tag();
+  if (!tag) return false;
   auto scalar = [&](auto v) {
-    if (!in.take(&v, sizeof(v))) return false;
-    node = CommonValue{v};
+    if (!v) return false;
+    if (node) *node = CommonValue{*v};
     return true;
   };
-  using enum CommonValue::Kind;
-  switch (tag) {
-  case integer  : return scalar(std::int64_t{});
-  case real     : return scalar(double{});
-  case character: return scalar(std::uint16_t{});
-  case boolean  : {
-    std::uint8_t v{};
-    if (!in.take(&v, 1) || v > 1) return false;
-    node = CommonValue{v != 0};
-    return true;
-  }
-  case array: {
-    std::uint32_t n{};
-    if (!in.take(&n, 4) || n > budget || n > in.rest.size() / 2) return false;
+  switch (*tag) {
+  case Kind::integer  : return scalar(in.read_integer());
+  case Kind::real     : return scalar(in.read_real());
+  case Kind::character: return scalar(in.read_char());
+  case Kind::boolean  : return scalar(in.read_bool());
+  case Kind::array    : {
+    auto n = in.read_array_len();
+    if (!n) return false;
     std::vector<CommonValue> list;
-    list.reserve(n);
-    for (unsigned i{}; i < n; ++i)
-      if (!read_value(in, list.emplace_back(), depth - 1, budget)) return false;
-    node = CommonValue{std::move(list)};
+    if (node) list.reserve(*n);
+    for (std::uint32_t i{}; i < *n; ++i)
+      if (!read_value(in, node ? &list.emplace_back() : nullptr)) return false;
+    if (node) *node = CommonValue{std::move(list)};
     return true;
   }
-  default: return false;
   }
+  return false;
 }
 
 auto inflate(Bytes src, Compression mode) -> result<Buffer> {
   std::unique_ptr<libdeflate_decompressor, decltype(&libdeflate_free_decompressor)> codec{libdeflate_alloc_decompressor(), &libdeflate_free_decompressor};
   if (!codec) return invalid;
   auto fn = mode == Compression::zlib ? libdeflate_zlib_decompress_ex : libdeflate_deflate_decompress_ex;
-  for (std::size_t size = 4096; size <= max_payload; size *= 2) {
+  for (std::size_t size = limit::initial_inflate_bytes; size <= limit::max_record_payload_bytes; size *= 2) {
     Buffer out(size);
     std::size_t used{}, actual{};
     auto status = fn(codec.get(), src.data(), src.size(), out.data(), size, &used, &actual);
@@ -158,52 +231,66 @@ auto inflate(Bytes src, Compression mode) -> result<Buffer> {
 
 auto encode_common(CommonValue const& node) -> result<Buffer> {
   Buffer out;
-  unsigned budget = max_items;
-  if (!write_value(out, node, 64, budget)) return invalid;
+  CommonWriter writer{out};
+  if (!write_value(writer, node) || !writer.finished()) return invalid;
   return out;
 }
 
 auto decode_common(Bytes src) -> result<CommonValue> {
-  Reader in{src};
+  CommonReader in{src};
   CommonValue node{};
-  unsigned budget = max_items;
-  if (!read_value(in, node, 64, budget) || !in.rest.empty()) return invalid;
+  if (!read_value(in, &node) || !in.finished()) return invalid;
   return node;
 }
 
-auto encode_common_entry(std::optional<CommonValue> const& node) -> result<Buffer> {
-  static_assert(std::endian::native == std::endian::little);
-  Buffer out(sizeof(std::uint32_t), 0);
-  if (node) {
-    unsigned budget = max_items;
-    if (!write_value(out, *node, 64, budget)) return invalid;
-    auto const size = static_cast<std::uint32_t>(out.size() - sizeof(std::uint32_t));
-    std::ranges::copy(std::bit_cast<std::array<char, sizeof(size)>>(size), out.begin());
+auto valid_common(Bytes src) -> bool {
+  CommonReader in{src};
+  return read_value(in, nullptr) && in.finished();
+}
+
+auto common_payload(Bytes src, CommonEntryFormat format) -> result<Bytes> {
+  if (src.size() > limit::max_record_payload_bytes) return invalid;
+  if (format == CommonEntryFormat::ph3sx_plain) return src;
+  Reader in{src};
+  Bytes  payload;
+  if (format != CommonEntryFormat::zlabel_sized || !in.block(payload) || !in.rest.empty()) return invalid;
+  return payload;
+}
+
+auto encode_common_entry(std::optional<CommonValue> const& node, CommonEntryFormat format) -> result<Buffer> {
+  Buffer out;
+  if (format == CommonEntryFormat::zlabel_sized) out.resize(4);
+  else if (format != CommonEntryFormat::ph3sx_plain) return invalid;
+  CommonWriter writer{out};
+  if (node && (!write_value(writer, *node) || !writer.finished())) return invalid;
+  if (format == CommonEntryFormat::zlabel_sized) {
+    auto const size = static_cast<std::uint32_t>(out.size() - 4);
+    std::ranges::copy(std::bit_cast<std::array<char, 4>>(size), out.begin());
   }
   return out;
 }
 
-auto decode_common_entry(Bytes src) -> result<std::optional<CommonValue>> {
-  Reader in{src};
-  std::uint32_t size{};
-  if (in.take(&size, sizeof(size)) && size == in.rest.size()) {
-    if (!size) return std::nullopt;
-    if (auto node = decode_common(in.rest)) return std::move(*node);
-  }
-  // Early dnc files omitted the inner size. Never allocate from an untrusted size.
-  if (src.empty()) return std::nullopt;
-  if (auto node = decode_common(src)) return std::move(*node);
+auto decode_common_entry(Bytes src, CommonEntryFormat format) -> result<std::optional<CommonValue>> {
+  auto payload = common_payload(src, format);
+  if (!payload) return invalid;
+  if (payload->empty()) return std::nullopt;
+  if (auto node = decode_common(*payload)) return std::move(*node);
   return invalid;
 }
 
 auto encode_untyped_entries(UntypedEntries const& entries) -> result<Buffer> {
-  if (entries.size() > max_items) return invalid;
+  if (entries.size() > limit::max_record_items) return invalid;
   Buffer out;
   emit(out, static_cast<std::uint32_t>(entries.size()));
   std::set<std::string_view> keys;
   for (auto const& [key, data] : entries) {
-    if (key.size() > max_payload || data.size() > max_payload ||
-        out.size() + key.size() + data.size() + 8 > max_payload || !keys.insert(key).second) return invalid;
+    if (
+      key.size() > limit::max_record_payload_bytes
+      || data.size() > limit::max_record_payload_bytes
+      || out.size() + key.size() + data.size() + 8 > limit::max_record_payload_bytes
+      || !keys.insert(key).second
+    )
+      return invalid;
     emit(out, static_cast<std::uint32_t>(key.size()));
     out.append_range(key);
     emit(out, static_cast<std::uint32_t>(data.size()));
@@ -216,7 +303,12 @@ auto decode_untyped_entries(Bytes bytes) -> result<UntypedEntries> {
   Reader input{bytes};
   UntypedEntries entries;
   std::uint32_t count{};
-  if (bytes.size() > max_payload || !input.take(&count, 4) || count > max_items || count > input.rest.size() / 8)
+  if (
+    bytes.size() > limit::max_record_payload_bytes
+    || !input.take(&count, 4)
+    || count > limit::max_record_items
+    || count > input.rest.size() / 8
+  )
     return invalid;
   std::set<std::string_view> keys;
   for (std::uint32_t i = 0; i < count; ++i) {
@@ -229,16 +321,49 @@ auto decode_untyped_entries(Bytes bytes) -> result<UntypedEntries> {
   return entries;
 }
 
+namespace {
+constexpr std::string_view replay_magic{"DNHRPY\0\0", 8};
+constexpr std::string_view common_magic{"DNHCDR\0\0", 8};
+constexpr std::string_view config_magic{"DNHCNFG\0", 8};
+
+auto accepts(std::string_view magic, Compression mode) -> bool {
+  if (mode == Compression::automatic) return magic == config_magic || magic == common_magic || magic == replay_magic;
+  if (mode == Compression::plain) return magic == config_magic || magic == common_magic;
+  return (mode == Compression::deflate || mode == Compression::zlib)
+      && (magic == replay_magic || magic == common_magic);
+}
+
+auto version_width(std::string_view magic, std::uint64_t version) -> unsigned {
+  // ph3sx uses DATA_VERSION_* exactly. zlabel compares all but the last 24 bits.
+  if (version == ph3sx_version) return 4;
+  if ((version >> 24) == (zlabel_version >> 24)) return 8;
+  // Legacy dnc configuration fixtures used version 1 at either width.
+  if (magic == config_magic && version == 1) return 4;
+  return 0;
+}
+
+auto zlib_header(Bytes bytes) -> bool {
+  if (bytes.size() < 2) return false;
+  auto const cmf   = static_cast<std::uint8_t>(bytes[0]);
+  auto const flags = static_cast<std::uint8_t>(bytes[1]);
+  return (cmf & 15) == 8 && cmf <= 0x78 && (cmf * 256 + flags) % 31 == 0;
+}
+}  // namespace
+
 auto encode_untyped_record(UntypedRecordFile const& file, std::string_view magic, Compression mode) -> result<Buffer> {
-  if (magic.size() != 8) return invalid;
+  if (!accepts(magic, mode)) return invalid;
+  if (
+    file.version_bytes != version_width(magic, file.version)
+    && !(magic == config_magic && file.version == 1 && file.version_bytes == 8)
+  )
+    return invalid;
   Buffer out(magic.begin(), magic.end());
   if (file.version_bytes == 8) emit(out, file.version);
   else if (file.version_bytes == 4 && file.version <= std::numeric_limits<std::uint32_t>::max()) emit(out, static_cast<std::uint32_t>(file.version));
   else return invalid;
   auto src = encode_untyped_entries(file.entries);
   if (!src) return invalid;
-  if (mode == Compression::automatic)
-    mode = magic.starts_with("DNHRPY") ? Compression::zlib : Compression::plain;
+  if (mode == Compression::automatic) mode = magic == replay_magic ? Compression::zlib : Compression::plain;
   if (mode == Compression::plain) out.append_range(*src);
   else {
     std::unique_ptr<libdeflate_compressor, decltype(&libdeflate_free_compressor)> codec{libdeflate_alloc_compressor(6), &libdeflate_free_compressor};
@@ -253,32 +378,41 @@ auto encode_untyped_record(UntypedRecordFile const& file, std::string_view magic
 }
 
 auto decode_untyped_record(Bytes bytes, std::string_view magic, Compression mode) -> result<UntypedRecordFile> {
-  if (magic.size() != 8 || bytes.size() < 13 || !std::ranges::equal(bytes.first(8), magic)) return invalid;
-  for (unsigned width : {8u, 4u}) {
-    if (bytes.size() <= 8 + width) continue;
-    // A truncated 64-bit config header with zero high word is indistinguishable
-    // from an empty 32-bit config. Native configs always carry settings.
-    if (width == 4 && bytes.size() == 16 && magic.starts_with("DNHCNFG")) continue;
-    for (auto codec : {Compression::plain, Compression::zlib, Compression::deflate}) {
-      if (mode != Compression::automatic && mode != codec) continue;
-      if (mode == Compression::automatic && (magic.starts_with("DNHRPY") ? codec == Compression::plain :
-          !magic.starts_with("DNHCDR") && codec != Compression::plain)) continue;
-      auto src = bytes.subspan(8 + width);
-      Buffer storage;
-      if (codec != Compression::plain) {
-        auto decoded = inflate(src, codec);
-        if (!decoded) continue;
-        storage = std::move(*decoded);
-        src = storage;
+  if (!accepts(magic, mode) || bytes.size() < 16 || !std::ranges::equal(bytes.first(8), magic)) return invalid;
+  Reader        header_bytes{bytes.subspan(8)};
+  std::uint64_t version{};
+  if (!header_bytes.take(&version, sizeof(version))) return invalid;
+  auto width = version_width(magic, version);
+  if (width != 8) {
+    auto const low = static_cast<std::uint32_t>(version);
+    width          = version_width(magic, low);
+    if (width != 4) return invalid;
+    // An empty short config is indistinguishable from a truncated legacy wide header.
+    if (magic == config_magic && version == 1) width = 8;
+    version = low;
+  }
+  auto src = bytes.subspan(8 + width);
+  if (mode == Compression::automatic) {
+    if (magic == config_magic) mode = Compression::plain;
+    else {
+      // Native DNHCDR records are plain. Their bounded count and complete
+      // entry layout distinguish them from compressed compatibility files.
+      if (magic == common_magic) {
+        if (auto entries = decode_untyped_entries(src)) return UntypedRecordFile{version, std::move(*entries), width};
       }
-      auto entries = decode_untyped_entries(src);
-      if (!entries) continue;
-      UntypedRecordFile file{.entries = std::move(*entries), .version_bytes = width};
-      std::ranges::copy(bytes.subspan(8, width), reinterpret_cast<char*>(&file.version));
-      return file;
+      mode = zlib_header(src) ? Compression::zlib : Compression::deflate;
     }
   }
-  return invalid;
+  Buffer storage;
+  if (mode != Compression::plain) {
+    auto decoded = inflate(src, mode);
+    if (!decoded) return invalid;
+    storage = std::move(*decoded);
+    src     = storage;
+  }
+  auto entries = decode_untyped_entries(src);
+  if (!entries) return invalid;
+  return UntypedRecordFile{version, std::move(*entries), width};
 }
 
 auto read_untyped_record(std::string_view path, std::string_view expected_magic) -> result<UntypedRecordFile> {

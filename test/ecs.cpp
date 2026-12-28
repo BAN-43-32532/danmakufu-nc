@@ -208,9 +208,9 @@ void sound_bridge(Application& app) {
   script.Func_PlaySE(a);
   script.Func_ObjSound_Play(first_id);
   script.Func_ObjSound_Play(second_id);
-  check(manager->pending() == 3);
+  check(manager->pending() == 1);
   script.work_object();
-  check(script.Func_ObjSound_IsPlaying(vm, first_id).as_boolean());
+  check(!script.Func_ObjSound_IsPlaying(vm, first_id).as_boolean());
   script.Func_ObjSound_Stop(first_id);
   check(!script.Func_ObjSound_IsPlaying(vm, first_id).as_boolean());
   check(script.Func_ObjSound_IsPlaying(vm, second_id).as_boolean());

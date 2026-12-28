@@ -185,7 +185,8 @@ auto DxScript::Func_StopSound(std::string path) -> void {
   auto it = map_sound_player_.find(PathProperty::get_unique(std::move(path)));
   if (it == map_sound_player_.end()) return;
   auto player = it->second;
-  object_table().delete_reserved_sound(player);
+  if (typed_script()) object_table().cancel_path(player);
+  else object_table().delete_reserved_sound(player);
   if (!player->stop_voice_playback()) ++sound_failures_;
 }
 
@@ -1886,11 +1887,6 @@ auto DxScript::Func_ObjSound_Load(VirtualMachine& vm, int id, std::string path) 
   auto* obj = dx_cast<DxSoundObject>(ports_, get_object_pointer(id));
   if (obj == nullptr) return ScriptValue();
 
-  if (profile_.semantics.typed_int64 && obj->get_player()) {
-    object_table().delete_reserved_sound(obj->get_player());
-    obj->stop_binding();
-    obj->play_style_ref().clear_start_time();
-  }
   bool b_load = obj->load(std::move(path));
 
   return ScriptValue(vm.get_engine()->get_boolean_type(), b_load);
@@ -1912,7 +1908,8 @@ auto DxScript::Func_ObjSound_Stop(int id) -> void {
   runtime::Player player = obj->get_player();
   if (player == nullptr) return;
 
-  object_table().delete_reserved_sound(player);
+  if (typed_script()) object_table().cancel_path(player);
+  else object_table().delete_reserved_sound(player);
   if (!player->stop_voice_playback()) ++sound_failures_;
 }
 
