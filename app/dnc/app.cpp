@@ -125,6 +125,9 @@ bool Application::start(SDL_Window* window) {
   timing.base_fps = core.config.logic_fps ? core.config.logic_fps : config.get_standard_fps();
   timing.speed_percent = core.config.game_speed;
   timing.skip_rate = config.get_skip_rate();
+  timing.sx_skip =
+    game_mode == engine::presentation::GameMode::ph3sx || game_mode == engine::presentation::GameMode::zlabel;
+  timing.rate         = automatic ? 0 : config.get_fps_type();
   timing.high_refresh = present.high_refresh && !sampling && !headless;
   if (!claim(core, Step::graphics)) return false;
   graphics.bind(core.output);

@@ -267,7 +267,7 @@ auto timing() -> void {
     constexpr std::int64_t refresh_144 = 6'944'444;
     auto const             base_144    = 100 * tick;
     auto const             first_adj   = non_int.correction(101 * tick, {base_144 - 1'000'000, refresh_144}, base_144);
-    check(std::abs(first_adj) > 250'000);
+    check(first_adj == 0);
     check(
       non_int.correction(102 * tick + first_adj, {base_144 - 1'000'000 + 2 * refresh_144, refresh_144}, base_144 + tick)
       == 0
@@ -511,6 +511,7 @@ auto input() -> void {
     slot.apply(0, ev, pad_input);
     pad_input.commit_frame();
     check(pad_input.pad_button(0, 3) == key_state::push);
+    check(pad_input.pad_button(0, 4 + SDL_GAMEPAD_BUTTON_DPAD_DOWN) == key_state::free);
     slot.poll_dirs(0, {300, -300, false, false, false, true}, pad_input);
     pad_input.commit_frame();
     check(pad_input.pad_button(0, 3) == key_state::hold);

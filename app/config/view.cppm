@@ -27,7 +27,8 @@ struct View {
   std::vector<std::string>             pads;
   engine::presentation::WindowExtent   logical{640, 480}, display_bounds{3840, 2160};
   std::string                          window_preview{};
-  std::array<bool, 10>                 window_enabled{};
+  std::vector<std::uint8_t>                       window_enabled{};
+  std::vector<engine::presentation::WindowExtent> custom_sizes{};
   std::vector<Rect>                    number_rects{};
   Rect                                 game_mode_rect{}, auto_skip_rect{}, high_refresh_rect{}, logic_auto_rect{};
   Rect                                 skip_key_rect{};

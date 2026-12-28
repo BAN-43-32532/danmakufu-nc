@@ -405,7 +405,10 @@ auto wide_payload(RecordEntry const& entry) -> std::wstring {
 std::string RecordBuffer::get_record_as_string_a(std::string_view key) const {
   auto const* entry = get_entry(key);
   if (!entry) return {};
-  if (entry->type == E::TYPE_STRING_W) return text::to_codepage(wide_payload(*entry), 932);
+  if (entry->type == E::TYPE_STRING_W)
+    return text::to_codepage(
+      wide_payload(*entry), text::script_codepage() == text::CodepagePreference::cp936 ? 936u : 932u
+    );
   if (entry->type == E::TYPE_STRING_A) return std::string(std::from_range, entry->buffer.bytes());
   return {};
 }
@@ -416,7 +419,13 @@ std::string RecordBuffer::get_record_as_string(std::string_view key) const {
   if (entry->type == E::TYPE_STRING_W) return text::to_utf8(wide_payload(*entry)).value_or("");
   if (entry->type != E::TYPE_STRING_A) return {};
   auto bytes = entry->buffer.bytes();
-  return text::to_utf8(text::from_codepage(std::string_view{bytes.begin(), bytes.end()}, 932)).value_or("");
+  return text::to_utf8(
+           text::from_codepage(
+             std::string_view{bytes.begin(), bytes.end()},
+             text::script_codepage() == text::CodepagePreference::cp936 ? 936u : 932u
+           )
+  )
+    .value_or("");
 }
 
 bool RecordBuffer::set_record_as_string(std::string key, std::string_view value) {

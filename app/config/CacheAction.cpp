@@ -42,7 +42,7 @@ static CacheResult cache_action(bool compile, int page, ui::Report report, auto&
     clear(dir + "dnc_shader_cache", true);
     return CacheResult::cleared(removed.files, removed.bytes, removed.failures, report);
   }
-  auto         exe   = dir + "dnc.exe";
+  auto        exe    = engine::platform::process::game_executable(dir);
   std::string args  = "\"" + exe + "\" --precompile . --simd=auto";
   args              += std::array{" --codepage=auto", " --codepage=cp932", " --codepage=cp936"}[page];
   args += " --progress";
@@ -108,8 +108,9 @@ struct CacheJob::State {
   }
 };
 
-CacheJob::CacheJob()  = default;
-CacheJob::~CacheJob() = default;
+CacheJob::CacheJob() = default;
+
+CacheJob::~CacheJob() { cancel(); }
 
 bool CacheJob::start(bool compile, int page, ui::Report report, std::function<void()> wake) {
   if (busy() || page < 0 || page >= std::ssize(ui::encodings)) return false;

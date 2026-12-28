@@ -81,11 +81,13 @@ auto sanitize_message(std::string_view message, std::string_view root) -> std::s
   std::size_t  start{};
   for (std::size_t i = 0; i + 2 < message.size(); ++i) {
     auto slash = [](char c) { return c == '/' || c == '\\'; };
-    if (
-      !(message[i + 1] == ':' && slash(message[i + 2]))
-      && !(slash(message[i]) && slash(message[i + 1]) && (!i || message[i - 1] != ':'))
-    )
-      continue;
+    auto const letter = [](char ch) { return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'); };
+    auto const drive  = letter(message[i])
+                     && message[i + 1] == ':'
+                     && slash(message[i + 2])
+                     && (!i || (!letter(message[i - 1]) && !(message[i - 1] >= '0' && message[i - 1] <= '9')))
+                     && message.substr(i + 1, 3) != "://";
+    if (!drive && !(slash(message[i]) && slash(message[i + 1]) && (!i || message[i - 1] != ':'))) continue;
     auto end = message.find_first_of("\r\n]\"'<>|", i);
     if (end == std::string_view::npos) end = message.size();
     result.append(message.substr(start, i - start))

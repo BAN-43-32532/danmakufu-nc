@@ -289,11 +289,12 @@ void theme_options(std::string_view program) {
   for (int old: {1, 2, 3, 0}) {
     check(legacy.set_record_as_integer("fpsType", old));
     check(legacy.write_to_file(engine::io::utf8_path(file)) && cfg.load_config_file());
-    int const normalized = old == 3 ? 3 : 0;
-    check(cfg.get_fps_type() == normalized && cfg.save_config_file(true));
-    check(legacy.read_from_file(engine::io::utf8_path(file)) && legacy.get_record_as_integer("fpsType") == normalized);
+    check(cfg.get_fps_type() == old && cfg.save_config_file(true));
+    check(legacy.read_from_file(engine::io::utf8_path(file)) && legacy.get_record_as_integer("fpsType") == old);
   }
   check(legacy.set_record_as_boolean("gpu_boost", true) && legacy.set_record_as_integer("padIndex", -2));
+  check(legacy.write_to_file(engine::io::utf8_path(file)) && !cfg.load_config_file() && !cfg.save_editor());
+  check(legacy.set_record_as_integer("padIndex", 0));
   check(legacy.set_record_as_boolean("bLogFile", false) && legacy.set_record_as_boolean("pause_on_blur", false));
   check(legacy.write_to_file(engine::io::utf8_path(file)) && cfg.load_config_file());
   check(!cfg.graphics.contains("gpu_boost") && !cfg.is_log_file() && cfg.graphics.at("pause_on_blur") == "0");
@@ -702,6 +703,19 @@ auto main(int argc, char** argv) -> int {
     check(view.draft.graphics.at("window_size") == "2880x2160");
     view.display_bounds = {3840, 2160};
     check(draw() == none && view.window_enabled[8] && view.window_preview == "2880 x 2160");
+    view.custom_sizes = {
+      {1120,  840},
+      {1120,  840},
+      {1160,  880},
+      {1920, 1280},
+      {1760, 1320}
+    };
+    view.draft.graphics["audio_sample_rate"] = "unexpected";
+    check(
+      draw() == none && view.window_enabled.size() > 10 && view.draft.graphics.at("audio_sample_rate") == "unexpected"
+    );
+    view.custom_sizes.clear();
+    view.draft.graphics["audio_sample_rate"] = "auto";
     view.draft.graphics["window_size"].clear();
     auto toggle = [&](desktop::View::Rect box) {
       check(click((box.min_x + box.max_x) * (.5f / dpi), (box.min_y + box.max_y) * (.5f / dpi)) == none);

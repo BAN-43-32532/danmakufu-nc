@@ -49,8 +49,8 @@ struct Compiler {
   explicit Compiler(std::string root): files(std::move(root)) {}
 
   void add(fs::path const& root, fs::path const& path, bool strict = false) {
-    auto const ext = path.extension();
-    if (ext == L".dat") {
+    auto const ext = engine::utility::ascii_case(engine::io::utf8_path(path.extension().native()), false);
+    if (ext == ".dat") {
       auto archive = engine::vfs::index_archive(engine::io::utf8_path(path.native()));
       if (!archive || !mount(files, engine::io::utf8_path(path.native()))) {
         if (strict) report(failure(path, "archive", "cannot open archive").error());
@@ -59,7 +59,7 @@ struct Compiler {
       for (auto const& entry: *archive) {
         auto relative = (fs::path(engine::io::native_path(entry.directory)) / engine::io::native_path(entry.name)).lexically_normal();
         if (!relative.empty() && !relative.has_root_path() && *relative.begin() != L"..")
-          paths.emplace(root / relative);
+          paths.emplace((entry.encrypted ? path.parent_path() : root) / relative);
       }
     } else paths.insert(path);
   }
@@ -215,18 +215,18 @@ bool precompile(std::string_view input, PrecompileOptions options) {
     }
     if (ec) batch.report(failure(target, "scan", "cannot enumerate directory").error());
   }
+  auto const single_source =
+    single && engine::utility::ascii_case(engine::io::utf8_path(target.extension().native()), false) != ".dat";
   std::vector<fs::path> work;
   for (auto const& file: batch.paths) {
     auto const ext = engine::utility::ascii_case(engine::io::utf8_path(file.extension().native()), false);
-    if (ext == ".dnh" || ext == ".txt" || ext == ".fx" || (single && target.extension() != L".dat"))
-      work.push_back(file);
+    if (ext == ".dnh" || ext == ".txt" || ext == ".fx" || (single_source)) work.push_back(file);
   }
   PrecompileProgress current{.total = static_cast<unsigned>(work.size())};
   if (progress) output(format_progress_line(current) + "\n");
   auto const target_root = single ? target.parent_path() : target;
   for (auto const& file: work) {
-    if (auto result = batch.process(file, single && target.extension() != L".dat"); !result)
-      batch.report(std::move(result.error()));
+    if (auto result = batch.process(file, single_source); !result) batch.report(std::move(result.error()));
     ++current.done;
     current.scripts = batch.summary.scripts;
     current.shaders = batch.summary.shaders;

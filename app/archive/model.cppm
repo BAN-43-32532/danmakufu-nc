@@ -445,6 +445,13 @@ struct Model {
 
   auto install(FolderIndex index) -> bool {
     if (index.packages.empty()) {
+      if (index.skipped) {
+        close_archive();
+        browsing     = true;
+        archive_path = std::move(index.root);
+        last_error   = engine::error::invalid_stream;
+        return false;
+      }
       browsing = false;
       return add(std::array{index.root});
     }
@@ -488,6 +495,13 @@ struct Model {
   }
 
   auto retry(std::string_view key) -> bool {
+    if (pending_archive_path.empty()) {
+      std::error_code ec;
+      if (fs::is_directory(engine::io::native_path(archive_path), ec)) {
+        auto const paths = std::array{archive_path};
+        return drop(paths, key);
+      }
+    }
     return open(pending_archive_path.empty() ? archive_path : pending_archive_path, key);
   }
 

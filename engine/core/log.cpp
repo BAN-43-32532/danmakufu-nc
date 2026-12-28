@@ -150,7 +150,7 @@ struct FileLog::Impl {
   bridge::Queue*             queue{};
   bool                       failed{};
   io::File                   file;
-  std::uint64_t              size{};
+  std::uint64_t              size{}, rotation_base{};
   std::optional<Record>      previous;
   unsigned                   repeats{};
 
@@ -194,8 +194,10 @@ struct FileLog::Impl {
 
   [[nodiscard]] auto rotate(bool allow_fallback = true) -> bool {
     if (!file.close()) failed = true;
-    if (!io::replace(path, backup) && !allow_fallback) return false;
-    return reopen_append();
+    auto const moved = io::replace(path, backup);
+    if ((!moved && !allow_fallback) || !reopen_append()) return false;
+    rotation_base = moved ? 0 : size;
+    return true;
   }
 
   [[nodiscard]] auto start() -> bool {
@@ -230,8 +232,10 @@ struct FileLog::Impl {
       if (!record.channel.empty()) line.append("[").append(record.channel).append("]");
       line.append(" ").append(record.message).append("\r\n");
       if (!file.write(size, std::as_bytes(std::span(line)))) failed = true;
-      size += line.size();
-      if (size > limit.load(std::memory_order_relaxed) && !rotate()) failed = true;
+      else {
+        size += line.size();
+        if (size - rotation_base > limit.load(std::memory_order_relaxed) && !rotate()) failed = true;
+      }
     }
     owner.dispatch(record);
   }

@@ -256,9 +256,8 @@ auto FramePacer::correction(std::int64_t target, VBlankSample sample, std::int64
                      && (std::abs(previous_.refresh_ns - refresh) > refresh / 100
                          || std::abs(phase(sample.time_ns - previous_.time_ns)) > refresh / 50);
   previous_           = sample;
-  if (anchored_ && (!on_grid || unstable)) return 0;
+  if (!on_grid || unstable) return 0;
   auto const initial = !anchored_;
-  if (initial && unstable) return 0;
   anchored_     = true;
   auto error_ns = phase(sample.time_ns - target);
   if (divided) {
@@ -325,7 +324,8 @@ auto FramePacer::finish_at(std::int64_t end, std::int64_t present_ns, VBlankSamp
     auto const refresh = sample.refresh_ns;
     auto const divisor = (refresh + period_ / 2) / period_;
     auto const divided = divisor >= 2 && std::abs(refresh - divisor * period_) <= divisor * period_ / cadence_precision;
-    auto const step = divided ? refresh / divisor : refresh;
+    auto const multiple = std::max<std::int64_t>(1, (period_ + refresh / 2) / refresh);
+    auto const step     = divided ? refresh / divisor : multiple * refresh;
     auto const delay = dynamic_delay_ns();
     auto const phase = (origin_ + delay - end) % step;
     origin_ = end + (phase < 0 ? phase + step : phase) - delay;

@@ -110,11 +110,13 @@ auto GamepadHub::Slot::apply(std::size_t slot, SDL_Event const& event, InputStat
   }
   if (event.type != SDL_EVENT_GAMEPAD_BUTTON_DOWN && event.type != SDL_EVENT_GAMEPAD_BUTTON_UP) return;
   auto const button = event.gbutton.button;
-  input.on_pad_button(slot, 4UZ + button, event.gbutton.down);
   if (button >= SDL_GAMEPAD_BUTTON_DPAD_UP && button <= SDL_GAMEPAD_BUTTON_DPAD_RIGHT) {
     constexpr std::array<std::size_t, 4> directions{2, 3, 0, 1};
     dpad.set(directions[button - SDL_GAMEPAD_BUTTON_DPAD_UP], event.gbutton.down);
     publish(slot, input);
+  } else {
+    auto const index = button > SDL_GAMEPAD_BUTTON_DPAD_RIGHT ? button - 4uz : button;
+    input.on_pad_button(slot, 4uz + index, event.gbutton.down);
   }
 }
 
@@ -267,7 +269,8 @@ auto GamepadHub::poll(InputState& input) -> void {
       input
     );
     for (unsigned b = 0; b < 32; ++b) {
-      input.on_pad_button(i, b + 4, b < SDL_GAMEPAD_BUTTON_COUNT && down(static_cast<SDL_GamepadButton>(b)));
+      auto const button = b < SDL_GAMEPAD_BUTTON_DPAD_UP ? b : b + 4;
+      input.on_pad_button(i, b + 4, button < SDL_GAMEPAD_BUTTON_COUNT && down(static_cast<SDL_GamepadButton>(button)));
     }
   }
 }

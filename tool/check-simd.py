@@ -2,6 +2,7 @@
 
 import re
 import subprocess
+from bisect import bisect_right
 from collections import Counter
 from pathlib import Path
 
@@ -64,7 +65,7 @@ def inspect_kernel(key: str, tier: str, kind: str, rows: list[Row]) -> None:
 
 
 def audit(name: str) -> None:
-    link_map = (BUILD / f"{name}.map").read_text(encoding="utf-8", errors="replace")
+    link_map = (BUILD / "bin" / f"{name}.map").read_text(encoding="utf-8", errors="replace")
     exe = BUILD / "bin" / f"{name}.exe"
     regions = []
     for symbol, addr, size, tier, kind in REGION.findall(link_map):
@@ -76,8 +77,8 @@ def audit(name: str) -> None:
     code = subprocess.check_output(
         ["objdump", "-d", "-M", "intel", "--no-show-raw-insn", exe], text=True, errors="replace"
     )
-    # libdeflate has its own CPUID dispatch. Restrict exclusions to LEA targets
-    # of its named dispatchers, bounded by the PE exception function table.
+    # libdeflate has its own CPUID dispatch. Bound every resolver and its
+    # selected implementations by the PE exception function table.
     pdata = subprocess.check_output(["objdump", "-p", exe], text=True, errors="replace")
     bounds = {
         int(a, 16): int(b, 16) for a, b in re.findall(
@@ -87,12 +88,23 @@ def audit(name: str) -> None:
     gates = [int(a, 16) for a in re.findall(
         r"0x([0-9a-f]+)\s+dispatch_(?:crc32|adler32|decomp)\b", link_map
     )]
+    # LTO can internalize the resolver symbols. Only admit additional
+    # resolvers that call the library's mapped CPU feature initializer.
+    starts = sorted(bounds)
+    for initializer in re.findall(r"0x([0-9a-f]+)\s+libdeflate_init_x86_cpu_features\b", link_map):
+        call = rf"^\s*([0-9a-f]+):\s+call\s+0x{int(initializer, 16):x}\b"
+        for address in re.findall(call, code, re.MULTILINE):
+            pc = int(address, 16)
+            index = bisect_right(starts, pc) - 1
+            if index >= 0 and pc < bounds[starts[index]]:
+                gates.append(starts[index])
     targets = set()
-    for gate in gates:
+    for gate in set(gates):
         if gate not in bounds:
             continue
         start = code.find(f"{gate:x}:")
         require(start >= 0, "missing libdeflate resolver")
+        previous = []
         for match in INSTRUCTION.finditer(code, start - 1):
             address, op, args = match.groups()
             if int(address, 16) >= bounds[gate]:
@@ -100,6 +112,16 @@ def audit(name: str) -> None:
             ref = re.search(r"# 0x([0-9a-f]+)", args)
             if op == "lea" and ref and int(ref[1], 16) in bounds:
                 targets.add(int(ref[1], 16))
+            # The compressor uses a direct call skipped by JZ when the
+            # X86_CPU_FEATURE_AVX2 bit is clear, instead of a LEA table.
+            if (op == "call" and args.startswith("0x") and len(previous) == 2
+                    and previous[0] == ("test", "al,0x8") and previous[1][0] == "je"
+                    and previous[1][1].startswith("0x")):
+                skip = int(previous[1][1].split()[0], 16)
+                target = int(args.split()[0], 16)
+                if int(address, 16) < skip < bounds[gate] and target in bounds:
+                    targets.add(target)
+            previous = [*previous[-1:], (op, args.strip())]
     idx = 0
     groups: list[list[Row]] = [[] for _ in regions]
     for match in INSTRUCTION.finditer(code):

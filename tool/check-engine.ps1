@@ -41,13 +41,14 @@ $gxxCmd = Get-Command g++.exe -ErrorAction SilentlyContinue
 $winlibs = if ($env:DNC_WINLIBS_BIN) { Split-Path $env:DNC_WINLIBS_BIN } elseif ($gxxCmd) { Split-Path (Split-Path $gxxCmd.Source) } else { throw 'g++.exe not found on PATH or DNC_WINLIBS_BIN' }
 $triple = 'x86_64-w64-mingw32'
 $sysroot = "$winlibs/$triple"
-$cpp = "$winlibs/include/c++/16.2.0"
-$gcc = "$winlibs/lib/gcc/$triple/16.2.0"
+$version = (& "$winlibs/bin/g++.exe" -dumpfullversion).Trim()
+$cpp = "$winlibs/include/c++/$version"
+$gcc = "$winlibs/lib/gcc/$triple/$version"
 $gnu = @('--target=x86_64-w64-windows-gnu', "--sysroot=$sysroot")
 $clean = @('-E', 'env', '--unset=CPATH', '--unset=CPLUS_INCLUDE_PATH', '--unset=C_INCLUDE_PATH', '--unset=INCLUDE')
 $deps = Get-Content -Raw -LiteralPath "$root/build/dependency-paths.txt" | ConvertFrom-StringData
 $flags = @(
-    '-nostdlibinc', "-I$engine", '-D_UCRT', '-DDR_MP3_NO_STDIO', '-DOV_EXCLUDE_STATIC_CALLBACKS'
+    '-D_WIN32_WINNT=0x0A00', '-nostdlibinc', "-I$engine", '-D_UCRT', '-DDR_MP3_NO_STDIO', '-DOV_EXCLUDE_STATIC_CALLBACKS'
     "-isystem$($deps.imgui)", "-isystem$($deps.xsimd)/include", "-isystem$($deps.ogg)/include", "-isystem$($deps.vorbis)/include", "-isystem$($deps.dr_libs)"
     "-isystem$($deps.sdl3)/include", "-isystem$($deps.sdl3)/src/video/khronos", "-isystem$($deps.libdeflate)"
     "-isystem$sysroot/include", "-isystem$winlibs/include"
@@ -93,11 +94,24 @@ try {
             continue
         }
         $label = if ($module) { $module } else { [IO.Path]::GetRelativePath($root, $file.FullName) }
-        Write-Host "GCC -fanalyzer $label (C++26 reflection)"
         $rel = [IO.Path]::GetRelativePath($root, $file.FullName)
         $mapFile = "$root/build/CMakeFiles/dnc_engine.dir/$rel.obj.modmap"
         $map = [IO.File]::ReadAllText($mapFile).Replace("`r","")
         $stem = if ($module) { $module } else { $file.BaseName }
+        # Cache a successful analyzer pass only for identical compiler flags,
+        # source, headers and production module inputs.
+        $inputs = foreach ($line in $map.Split("`n")) {
+            if ($line -match '^([\w.]+) (.+)$') {
+                (Get-FileHash -LiteralPath "$root/build/$($Matches[2])").Hash
+            }
+        }
+        $stamp = "$bmi/$stem.analysis.key"
+        $fingerprint = Get-Key "$config $headers $map $inputs $($hash[$file.FullName])"
+        if ($ChangedOnly -and (Test-Path $stamp) -and (Get-Content -Raw $stamp).Trim() -eq $fingerprint) {
+            $gccChecked[$file.FullName] = $true
+            continue
+        }
+        Write-Host "GCC -fanalyzer $label (C++26 reflection)"
         if ($module) {
             $rule = '(?m)^' + [regex]::Escape($module) + ' .+$'
             if ($map -notmatch $rule) { throw "Missing module mapping for $module" }
@@ -107,19 +121,61 @@ try {
         Push-Location "$root/build"
         try {
             $defines = @('-D_WIN32_WINNT=0x0A00')
-            if ($file.Name -eq 'native.cpp') { $defines += '-DDNC_NATIVE_BUILD=1ULL' }
+            if ($file.Name -in 'native.cpp','cache.cpp') { $defines += '-DDNC_NATIVE_BUILD=1ULL' }
             if ($file.Name -eq 'system.cpp') { $defines += '-DCINTERFACE', '-DCOBJMACROS' }
             & "$winlibs/bin/g++.exe" @defines -std=c++26 -freflection -fno-exceptions -fmodules-ts "-fmodule-mapper=llvm-bmi/$stem.modmap" `
                 -march=x86-64 -mno-fma -ffp-contract=off -Wall -Wextra -Wshadow -Wconversion -Werror -fanalyzer `
                 -x c++ -c $file.FullName -o "$bmi/$stem.analysis.obj"
             if ($LASTEXITCODE) { throw "GCC analysis failed: $label" }
         } finally { Pop-Location }
+        $fingerprint | Set-Content $stamp
         $gccChecked[$file.FullName] = $true
+    }
+    # A fresh worktree has no previous hashes. Include committed branch
+    # changes as well as staged, unstaged and new sources.
+    $ranges = @{}
+    if ($ChangedOnly) {
+        $base = git -C $root merge-base main HEAD
+        if ($LASTEXITCODE) { throw 'Cannot determine the incremental check base' }
+        $patch = git -C $root diff --no-color --no-renames --unified=0 $base -- engine app
+        if ($LASTEXITCODE) { throw 'Cannot read the incremental check ranges' }
+        foreach ($line in $patch) {
+            if ($line -match '^\+\+\+ b/(.+)$') {
+                $id = [IO.Path]::GetFullPath($Matches[1], $root)
+                $ranges[$id] = @()
+            } elseif ($line -match '^@@ .* \+(\d+)(?:,(\d+))? @@') {
+                $start = [int]$Matches[1]
+                $count = $Matches[2] ? [int]$Matches[2] : 1
+                if ($count) { $ranges[$id] += ,@($start, ($start + $count - 1)) }
+            }
+        }
+        foreach ($path in (git -C $root ls-files --others --exclude-standard -- engine app)) {
+            $ranges[[IO.Path]::GetFullPath($path, $root)] = @()
+        }
+        $files = @($files | Where-Object { $ranges.ContainsKey($_.FullName) })
+        $appFormatFiles = @($appFormatFiles | Where-Object { $ranges.ContainsKey($_.FullName) })
+
+        # Only build the Clang imports used by the changed units. GCC-only
+        # reflection units above use the production compiler's own BMIs.
+        $needed = @{}
+        function Add-Imports([IO.FileInfo]$unit) {
+            $names = Select-String -LiteralPath $unit.FullName -Pattern '^(?:export )?(?:import|module) ([\w.]+);'
+            foreach ($match in $names) {
+                $name = $match.Matches[0].Groups[1].Value
+                if (!$modules.ContainsKey($name) -or $needed.ContainsKey($name)) { continue }
+                $needed[$name] = $modules[$name]
+                Add-Imports $modules[$name]
+            }
+        }
+        foreach ($file in $files) {
+            if (!$gccChecked.ContainsKey($file.FullName)) { Add-Imports $file }
+        }
+        $modules = $needed
     }
     $pcm = "-fprebuilt-module-path=$bmi"
     # The standard library is the root of the project module graph.
     foreach ($name in 'std','std.compat') {
-        if ($name -eq 'std.compat' -and !(Select-String -Path $files.FullName -Pattern '^import std\.compat;')) { continue }
+        if ($name -eq 'std.compat' -and (!$files.Count -or !(Select-String -Path $files.FullName -Pattern '^import std\.compat;'))) { continue }
         if (Test-Pcm $name (Get-Key "$config $name $((Get-FileHash "$cpp/bits/$name.cc").Hash)")) { continue }
         Write-Host "Precompile $name"
         & "$winlibs/bin/cmake.exe" @clean "$llvm\clang++.exe" @gnu @cxx @flags $pcm -Wno-reserved-module-identifier -x c++-module --precompile "$cpp/bits/$name.cc" -o "$bmi/$name.pcm"
@@ -163,7 +219,8 @@ try {
     })
     Write-Host "clang-format engine=$($files.Count) app=$($appFormatFiles.Count)"
     foreach($file in ($files + $appFormatFiles)) {
-        & "$llvm\clang-format.exe" --dry-run --Werror $file.FullName
+        $lines = @(foreach ($span in $ranges[$file.FullName]) { "--lines=$($span[0]):$($span[1])" })
+        & "$llvm\clang-format.exe" --dry-run --Werror @lines $file.FullName
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
     }
     # The PCM graph is immutable here. Keep LLVM's per-process working sets bounded.
@@ -203,11 +260,16 @@ try {
                     default { '-mno-fma' }
                 }
             }
-            if ($file.Name -eq 'native.cpp') { $lang += '-DDNC_NATIVE_BUILD=1ULL' }
+            if ($file.Name -in 'native.cpp','cache.cpp') { $lang += '-DDNC_NATIVE_BUILD=1ULL' }
             if ($file.Name -eq 'update.cpp') { $lang += $using:updateFlags }
-            if ($file.Name -in 'job.cpp','native.cpp','dialog.cpp','update.cpp','log.cpp') { $lang += '-D_WIN32_WINNT=0x0A00' }
             if ($file.Extension -eq '.c') { $lang = @('-x', 'c', '-std=c23') }
-            $diagnostics = & "$winlibs/bin/cmake.exe" @clean "$llvm\clang-tidy.exe" $file.FullName --quiet '--warnings-as-errors=*' `
+            $ranges = $using:ranges
+            $filter = @()
+            if ($ranges[$file.FullName]) {
+                $changed = @{ name = $file.Name; lines = $ranges[$file.FullName] }
+                $filter = @('--line-filter=' + (ConvertTo-Json -InputObject @($changed) -Compress -Depth 4))
+            }
+            $diagnostics = & "$winlibs/bin/cmake.exe" @clean "$llvm\clang-tidy.exe" $file.FullName @filter --quiet '--warnings-as-errors=*' `
                 --extra-arg=--target=x86_64-w64-windows-gnu "--extra-arg=--sysroot=$sysroot" '--' @gnu @lang @flags 2>&1
             $code = $LASTEXITCODE
             if ($diagnostics) { Write-Host ($diagnostics -join [Environment]::NewLine) }

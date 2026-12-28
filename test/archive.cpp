@@ -34,6 +34,72 @@ auto read(fs::path const& file) -> std::vector<std::byte> {
   return std::move(*data);
 }
 
+auto sx_mounts(fs::path const& root) -> void {
+  // Independent zlib tables for one raw byte at offset 24 or 28, path dir/key.txt.
+  constexpr std::string_view standard{
+    "\x78\x9c\x25\xc3\xb1\x0d\x00\x11\x00\x00\xc0\x53\x5b\xc0\x0a\x1a\x96\xfa\x2f\x44\x27\x0a\xb6\x17\x71\xc9\x65\x44"
+    "\x7c\x9a\xa1\xea\x7e\x5b\x31\x2d\x93\xe0\x4d\xae\x03\x7b\xd8\x04\x94",
+    45
+  };
+  constexpr std::string_view zlabel{
+    "\x78\x9c\x25\xc3\xb1\x0d\x00\x11\x00\x00\xc0\x53\x5b\xc1\x02\x1a\x96\xfa\x2f\x44\x27\x0a\xb6\x17\x71\xc9\x65\x44"
+    "\x7c\x9a\xa1\xea\x7e\x5b\x31\x2d\x93\xe0\x4d\xae\x03\x7b\xf0\x04\x98",
+    45
+  };
+  auto create = [&](bool wide, bool extra) {
+    auto const folder = root / (wide ? "wide" : "standard");
+    check(engine::io::directories(folder.native()));
+    auto const             path  = folder / "archive.DAT";
+    auto                   table = wide ? zlabel : standard;
+    std::vector<std::byte> bytes;
+    auto                   append = [&](auto const& value) { bytes.append_range(std::as_bytes(std::span{&value, 1})); };
+    constexpr std::string_view magic{"DNHARC\0\0", 8};
+    bytes.append_range(std::as_bytes(std::span{magic}));
+    append(1u);
+    if (wide) append(0u);
+    append(1u);
+    append(wide ? 29u : 25u);
+    append(wide ? static_cast<unsigned>(table.size()) : 0xfffffff0u);
+    auto [key, step] = engine::vfs::ph3sx_keys("test");
+    engine::vfs::shift_block(bytes, key, step);
+    bytes.push_back(std::byte{'X'});
+    bytes.append_range(std::as_bytes(std::span{table}));
+    engine::vfs::shift_block(std::span{bytes}.last(table.size()), key, step);
+    if (extra) bytes.push_back(std::byte{});
+    check(engine::io::atomic_write(path.native(), bytes).has_value());
+    return engine::io::utf8_path(path.native());
+  };
+  auto const module = engine::io::utf8_path(root.native());
+  auto const first  = create(false, true);
+  check(!arc::inspect(create(true, true)));
+  auto const              second = create(true, false);
+  engine::vfs::FileSystem files;
+  check(files.mount(first, nullptr, module).value_or(false) && files.mount(second, nullptr, module).value_or(false));
+  check(files.has_directory("standard/dir") && files.has_directory("wide") && !files.resolve("dir/key.txt"));
+  for (auto folder: {"wide", "standard"}) {
+    auto                     name  = std::string{folder} + "/dir/key.txt";
+    auto                     entry = files.resolve(name, module);
+    std::array<std::byte, 1> data{};
+    check(entry && entry->read(data) && data.front() == std::byte{'X'});
+    check(!files.resolve("other/" + name, module));
+  }
+  check(files.unmount(first) && !files.is_mounted(first) && files.is_mounted(second));
+  check(!files.resolve("unrelated/key.txt") && !files.resolve("dir/key.txt"));
+  check(files.resolve("wide/dir/key.txt").has_value() && files.unmount(second));
+  engine::runtime::VfsHost host(module);
+  std::string              conflict;
+  check(host.mount(first, conflict).value_or(false) && host.mount(second, conflict).value_or(false));
+  check(host.has_directory("standard/dir") && host.open("wide/dir/key.txt") && !host.open("dir/key.txt"));
+  host.unmount(first);
+  check(host.mounted(second) && !host.mounted(first));
+  archive_app::Model model;
+  auto const         directory = engine::io::utf8_path((root / "wide").native());
+  model.browsing               = true;
+  check(!model.drop(std::array{directory}, "wrong"));
+  check(model.browsing && model.archive_path == directory && model.last_error == engine::error::invalid_stream);
+  check(model.retry("test") && model.batch());
+}
+
 auto round_trip(fs::path const& root, arc::Format format, bool compressed) -> void {
   auto dir  = root / std::format("tree-{}-{}", std::to_underlying(format), compressed);
   dir      /= format == arc::Format::classic_cp936 ? L"简体龙" : L"弾幕風";
@@ -542,6 +608,8 @@ auto model_and_view(fs::path const& root) -> void {
     && !model.last_error
     && !view.query.front()
   );
+  check(!model.drop(std::array{folder}) && model.browsing && model.archive_path == folder && model.sources.empty());
+  fs::rename(dir / "a.dat", dir / "a.txt");
   check(model.drop(std::array{folder}) && !model.browsing && model.sources.size() == 2);
   check(model.suggested_path() == path_text(root / "inputs.dat"));
   check(model.drop(std::array{path}) && !model.browsing && model.sources.size() == 3);
@@ -688,6 +756,7 @@ auto main(int argc, char** argv) -> int {
     check(fs::remove(engine::io::extended_path(nested.native())));
     nested = nested.parent_path();
   }
+  sx_mounts(root);
   failures(root);
   command_line(root, fs::path(options[0]).parent_path() / "dnc_archive.exe");
   if (options.size() == 2 && options[1] == "--capture-warp") capture_archive();

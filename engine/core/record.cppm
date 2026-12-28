@@ -187,8 +187,12 @@ class RecordBuffer {
   }
 
   [[nodiscard]] bool get_record_as_boolean(std::string_view key) const {
-    bool value{};
-    return get_entry_type(key) == RecordEntry::TYPE_BOOLEAN && get_record(key, value) ? value : bool{};
+    unsigned char value{};
+    auto const    type = get_entry_type(key);
+    return (type == RecordEntry::TYPE_BOOLEAN || type == RecordEntry::TYPE_UNKNOWN)
+        && get_entry_size(key) == sizeof(value)
+        && get_record(key, value)
+        && value == 1;
   }
 
   bool set_record_as_integer(std::string key, int value) {
@@ -197,7 +201,12 @@ class RecordBuffer {
 
   [[nodiscard]] int get_record_as_integer(std::string_view key) const {
     int value{};
-    return get_entry_type(key) == RecordEntry::TYPE_INTEGER && get_record(key, value) ? value : int{};
+    auto const type = get_entry_type(key);
+    return (type == RecordEntry::TYPE_INTEGER || type == RecordEntry::TYPE_UNKNOWN)
+            && get_entry_size(key) == sizeof(value)
+            && get_record(key, value)
+           ? value
+           : int{};
   }
 
   bool set_record_as_float(std::string key, float value) {
@@ -206,7 +215,12 @@ class RecordBuffer {
 
   [[nodiscard]] float get_record_as_float(std::string_view key) const {
     float value{};
-    return get_entry_type(key) == RecordEntry::TYPE_FLOAT && get_record(key, value) ? value : float{};
+    auto const type = get_entry_type(key);
+    return (type == RecordEntry::TYPE_FLOAT || type == RecordEntry::TYPE_UNKNOWN)
+            && get_entry_size(key) == sizeof(value)
+            && get_record(key, value)
+           ? value
+           : float{};
   }
 
   bool set_record_as_double(std::string key, double value) {
@@ -215,7 +229,12 @@ class RecordBuffer {
 
   [[nodiscard]] double get_record_as_double(std::string_view key) const {
     double value{};
-    return get_entry_type(key) == RecordEntry::TYPE_DOUBLE && get_record(key, value) ? value : double{};
+    auto const type = get_entry_type(key);
+    return (type == RecordEntry::TYPE_DOUBLE || type == RecordEntry::TYPE_UNKNOWN)
+            && get_entry_size(key) == sizeof(value)
+            && get_record(key, value)
+           ? value
+           : double{};
   }
 
   [[nodiscard]] auto encode(std::string_view prefix = {}) const -> std::optional<std::vector<char>>;

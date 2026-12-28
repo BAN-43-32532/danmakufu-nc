@@ -404,7 +404,7 @@ void config_recovery() {
   fs::last_write_time(native, fs::last_write_time(cfg_path));
   check(migrated.load_config_file() && migrated.get_window_size() == 2);
   newer();
-  check(migrated.load_config_file() && migrated.get_window_size() == 4 && migrated.get_fps_type() == 0);
+  check(migrated.load_config_file() && migrated.get_window_size() == 4 && migrated.get_fps_type() == 1);
   check(migrated.get_screen_mode() == fullscreen && migrated.get_pad_index() == 2);
   check(migrated.is_log_window() && migrated.is_log_file() && !migrated.is_mouse_visible());
   check(migrated.key(0)->get_key_code() == 33 && migrated.graphics == graphics);

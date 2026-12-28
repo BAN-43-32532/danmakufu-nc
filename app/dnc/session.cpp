@@ -502,7 +502,12 @@ auto executor::event(void* state, SDL_Event* event) -> SDL_AppResult {
       app->initial_screen = false;
     if (event->type == SDL_EVENT_KEY_DOWN) {
       auto const key = event->key.scancode;
-      if (key == SDL_SCANCODE_F12) return event->key.repeat ? SDL_APP_CONTINUE : SDL_APP_SUCCESS;
+      if (
+        key == SDL_SCANCODE_F12
+        && app->game_mode != engine::presentation::GameMode::ph3sx
+        && app->game_mode != engine::presentation::GameMode::zlabel
+      )
+        return event->key.repeat ? SDL_APP_CONTINUE : SDL_APP_SUCCESS;
       if (key == SDL_SCANCODE_PRINTSCREEN) {
         if (!event->key.repeat) app->screenshot = true;
         return SDL_APP_CONTINUE;

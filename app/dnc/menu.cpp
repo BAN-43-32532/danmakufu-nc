@@ -139,7 +139,13 @@ struct Menu {
       fs::recursive_directory_iterator it(directory, fs::directory_options::skip_permission_denied, ec);
       for (; !ec && it != fs::recursive_directory_iterator{} && !stop.stop_requested(); it.increment(ec)) {
         auto name = engine::io::utf8_path(it->path().generic_wstring());
-        if (it->is_directory(ec)) {
+        std::error_code entry_error;
+        auto const      directory_entry = it->is_directory(entry_error);
+        if (entry_error) {
+          it.disable_recursion_pending();
+          continue;
+        }
+        if (directory_entry) {
           if (category == 5) {
             it.disable_recursion_pending();
             add({.path = name, .info = {}});
