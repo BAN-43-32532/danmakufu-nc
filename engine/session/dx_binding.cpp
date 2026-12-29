@@ -126,9 +126,14 @@ auto DxScript::clear_resources() -> void {
 }
 
 auto DxScript::find_texture(std::string const& name) -> Image {
-  Image res;
-  if (auto it = map_texture_.find(name); it != map_texture_.end()) res = it->second;
-  return res;
+  auto it = map_texture_.find(name);
+  if (it == map_texture_.end()) return {};
+  auto const& data = it->second->data;
+  if (data && (!data->loaded() || data->image)) return it->second;
+  // A background request may have failed after the script cached its ticket.
+  map_texture_.erase(it);
+  ++map_texture_version_;
+  return {};
 }
 
 auto DxScript::Func_InstallFont(std::string const& path) -> bool {
@@ -278,7 +283,7 @@ auto DxScript::Func_GetScreenHeight() -> int {
 auto DxScript::Func_LoadTexture(std::string path) -> bool {
   if (path.empty()) return false;
   path = PathProperty::get_unique(std::move(path));
-  if (map_texture_.contains(path)) return true;
+  if (find_texture(path)) return true;
   Image texture = dx_texture(ports_, {});
   if (!texture->create_from_file(path)) return false;
   map_texture_[path] = texture;
@@ -289,7 +294,7 @@ auto DxScript::Func_LoadTexture(std::string path) -> bool {
 auto DxScript::Func_LoadTextureInLoadThread(std::string path) -> bool {
   if (path.empty()) return false;
   path = PathProperty::get_unique(std::move(path));
-  if (map_texture_.contains(path)) return true;
+  if (find_texture(path)) return true;
   Image      texture = dx_texture(ports_, {});
   bool const loaded{texture->create_from_file_in_load_thread(path)};
   if (loaded) {
@@ -1297,8 +1302,8 @@ auto DxScript::Func_ObjShader_SetTexture(ObjShader_SetTextureArgs params) -> voi
   }
   path = PathProperty::get_unique(path);
 
-  if (auto it = map_texture_.find(path); it != map_texture_.end()) {
-    shader->set_texture(name, it->second);
+  if (auto cached = find_texture(path)) {
+    shader->set_texture(name, cached);
   } else {
     Image texture = dx_texture(ports_, {});
     texture->create_from_file(path);
@@ -1412,17 +1417,12 @@ auto DxScript::Func_ObjPrimitive_SetTexture(int id, ScriptValue const& path) -> 
   last_texture_key_ = last ? path : ScriptValue{};
   if (cached(entry)) return;
 
-  auto& textures = map_texture_;
-  auto  found    = textures.find(entry.raw);
-  if (found == textures.end()) {
+  auto texture = find_texture(entry.raw);
+  if (!texture) {
     if (entry.canonical.empty()) entry.canonical = PathProperty::get_unique(entry.raw);
-    found = textures.find(entry.canonical);
+    texture = find_texture(entry.canonical);
   }
-  auto data = found != textures.end() ? found->second->shared_data() : mgr.acquire_canonical(entry.canonical);
-  if (data && data->loaded() && !data->image) {
-    if (entry.canonical.empty()) entry.canonical = PathProperty::get_unique(entry.raw);
-    data = mgr.acquire_canonical(entry.canonical);
-  }
+  auto data            = texture ? texture->shared_data() : mgr.acquire_canonical(entry.canonical);
   entry.cached         = data;
   entry.script_version = map_texture_version_;
 

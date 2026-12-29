@@ -4172,6 +4172,12 @@ ShotData { id=21 rect=(2,3,9,10) collision=(3,-1,2) fixed_angle=false delay_colo
     api.Func_ObjPrimitive_SetTexture(sprite, key);
     api.Func_ObjPrimitive_SetTexture(sprite, key);
     check(attempts == 2 && world->sprites_.texture[world->row_index(sprite)] == sheet);
+    stale    = textures.reserve("async.png").entry;
+    attempts = 0;
+    check(api.Func_LoadTextureInLoadThread("async.png") && attempts == 1);
+    textures.cancel(stale);
+    check(api.Func_LoadTexture("async.png") && attempts == 2);
+    check(api.Func_LoadTextureInLoadThread("async.png") && attempts == 2);
     device.image.reset();
   }
   device.services.textures = nullptr;
