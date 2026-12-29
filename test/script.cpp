@@ -4053,6 +4053,7 @@ auto shot_metadata(std::filesystem::path const& path, DialectProfile profile) ->
   auto&                           device = game::context();
   engine::runtime::TextureCatalog textures;
   auto                            sheet = textures.target("sheet", {32, 32}, true).entry;
+  device.services.textures              = &textures;
   device.image.emplace([sheet](std::string const&, engine::dx::ImageRequest) { return sheet; });
   test_files::write(path, R"(shot_image="sheet.png"
 ShotData { id=21 rect=(2,3,9,10) collision=(3,-1,2) fixed_angle=false delay_color=(4,25,81) render=ADD_RGB }
@@ -4112,10 +4113,24 @@ ShotData { id=21 rect=(2,3,9,10) collision=(3,-1,2) fixed_angle=false delay_colo
   stage.get_intersection_manager()->run_frame_step();
   check(api.Func_GetAllEnemyIntersectionPosition().get_type() == empty_type);
   check(api.Func_ObjShot_Create(typed ? 106 : 134) == -1);
+  auto const shader_id = profile.active == Dialect::zlabel ? api.Func_ObjShader_Create() : -1;
+  if (profile.active == Dialect::zlabel) {
+    check(shader_id >= 0);
+    world->set_object_shader(shader_id, std::make_unique<engine::dx::Shader>());
+  }
   for (int form: std::views::iota(0, 4)) {
     int const  tag    = (typed ? 134 : 106) + form;
     auto const object = api.Func_ObjShot_Create(tag);
     check(object >= 0 && api.Func_Obj_GetType(object) == tag);
+    if (shader_id >= 0) {
+      check(api.Func_ObjShader_SetShaderO(object, shader_id));
+      check(world->shader_slot_at(object) == world->shader_slot_at(shader_id));
+      api.ObjRender_SetRenderTarget(object, "sheet");
+      check(world->slot_targets.contains(object) && world->slot_targets.at(object)->data == sheet);
+      api.Func_ObjShader_ResetShader(object);
+      api.ObjRender_SetRenderTarget(object, "");
+      check(!world->shader_slot_at(object) && !world->slot_targets.contains(object));
+    }
   }
   if (typed) {
     auto const wrapped = api.Func_ObjShot_Create(390);
@@ -4144,6 +4159,22 @@ ShotData { id=21 rect=(2,3,9,10) collision=(3,-1,2) fixed_angle=false delay_colo
     check(missing.index_as_array(0).as_real() == 0. && !get(-1, 2000).has_data());
   }
   device.image.reset();
+  if (profile.active == Dialect::ph3_woo) {
+    auto const sprite = world->insert_sprite(0);
+    check(sprite >= 0);
+    auto stale = textures.reserve("transient.png").entry;
+    int  attempts{};
+    device.image.emplace([&](std::string const&, engine::dx::ImageRequest) { return ++attempts == 1 ? stale : sheet; });
+    auto const key = ScriptValue{types->get_string_type(), std::string_view{"transient.png"}};
+    api.Func_ObjPrimitive_SetTexture(sprite, key);
+    check(world->sprites_.texture[world->row_index(sprite)] == stale);
+    textures.cancel(stale);
+    api.Func_ObjPrimitive_SetTexture(sprite, key);
+    api.Func_ObjPrimitive_SetTexture(sprite, key);
+    check(attempts == 2 && world->sprites_.texture[world->row_index(sprite)] == sheet);
+    device.image.reset();
+  }
+  device.services.textures = nullptr;
 
   using Beam = engine::world::Beam;
   auto add   = [&](double x, double y, Beam form) {
