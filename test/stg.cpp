@@ -846,6 +846,42 @@ void projectiles() {
     fading.render(translucent, {64, 64}, engine::math::identity(), [&](int) { return &batch; });
     check(batch.vertices.size() == 6 && batch.vertices.front().diffuse_color == 0x40ffffffu);
   }
+  // zlabel StgShot.cpp, normal Work and Render. Derive the four
+  // corners from the direction vector, independently of the engine matrix.
+  for (auto fixed: {false, true}) {
+    for (auto heading: {-760., 0., 47., 1080.}) {
+      for (auto wait: {0, 30}) {
+        ShotDataEntry sprite;
+        sprite.rect = sprite.delay_rect = {4, 8, 20, 16};
+        sprite.fixed_angle              = fixed;
+        sprite.delay_color              = 0x7f801020u;
+        sprite.alpha                    = 128;
+        auto reference                  = centered_draw;
+        reference.extended              = true;
+        reference.direction             = heading;
+        reference.angle.z               = 21.f;
+        reference.scale                 = {-1.75f, 3.f, 1.f};
+        reference.delay                 = wait;
+        reference.fade                  = wait ? -1 : 15;
+        batch.clear();
+        reference.render(sprite, {64, 64}, engine::math::identity(), [&](int) { return &batch; });
+        check(batch.vertices.size() == 6);
+        auto const theta  = (21. + (fixed ? 0. : heading + 90.)) * std::numbers::pi / 180.;
+        auto const cosine = std::cos(theta), sine = std::sin(theta);
+        for (auto k: {0u, 1u, 2u, 5u}) {
+          auto const  right = k >= 2, bottom = k % 2 == 1;
+          auto const  dx     = (right ? 8. : -8.) * (wait ? 2. : -1.75);
+          auto const  dy     = (bottom ? 4. : -4.) * (wait ? 2. : 3.);
+          auto const& corner = batch.vertices[k];
+          check(std::abs(corner.position.x - (99.8 + dx * cosine - dy * sine)) < .001);
+          check(std::abs(corner.position.y - (100.2 + dx * sine + dy * cosine)) < .001);
+          check(corner.texcoord.x == (right ? 20.f : 4.f) / 64.f);
+          check(corner.texcoord.y == (bottom ? 16.f : 8.f) / 64.f);
+          check(corner.diffuse_color == (wait ? 0x7f801020u : 0x40ffffffu));
+        }
+      }
+    }
+  }
   for (auto [delay, scale]: {
          std::pair{23, 2.f},
          std::pair{ 0, .5f}
@@ -973,11 +1009,11 @@ void projectiles() {
     auto const mid        = (straight ? extent : length) * .5;
     for (auto k: {0u, 1u, 2u, 5u}) {
       auto const  right = k >= 2, bottom = k % 2 == 1;
-      auto const  u      = (right ? .5 : -.5) * transverse * (straight ? -1. : 1.);
-      auto const  v      = mid + (bottom ? .5 : -.5) * extent * (straight ? -1. : 1.);
-      auto const& vertex = output.vertices[k];
-      check(std::abs(vertex.position.x - (test.position.x + x * v + y * u - .5)) < .001);
-      check(std::abs(vertex.position.y - (test.position.y + y * v - x * u - .5)) < .001);
+      auto const  u            = (right ? .5 : -.5) * transverse * (straight ? -1. : 1.);
+      auto const  longitudinal = mid + (bottom ? .5 : -.5) * extent * (straight ? -1. : 1.);
+      auto const& vertex       = output.vertices[k];
+      check(std::abs(vertex.position.x - (test.position.x + x * longitudinal + y * u - .5)) < .001);
+      check(std::abs(vertex.position.y - (test.position.y + y * longitudinal - x * u - .5)) < .001);
       check(vertex.texcoord.x == static_cast<float>(right ? def.rect.right : def.rect.left) / 64.f);
       check(vertex.texcoord.y == static_cast<float>(bottom ? def.rect.bottom : def.rect.top) / 64.f);
     }
@@ -1050,7 +1086,9 @@ void projectiles() {
         auto const& left    = output.vertices[n ? (n - 1) * 6 + 1 : 0];
         auto const  reverse = closed && n != 1 && n != 2;
         auto const  offset  = (n == 1 ? 2.f : 8.f) * (reverse ? 1.f : -1.f);
-        check(left.position.y == offset - .5f && left.texcoord.x == 0 && left.texcoord.y == n * .25f);
+        check(
+          left.position.y == offset - .5f && left.texcoord.x == 0 && left.texcoord.y == static_cast<float>(n) * .25f
+        );
         check((left.diffuse_color >> 24u) == opacities[n]);
       }
     }
