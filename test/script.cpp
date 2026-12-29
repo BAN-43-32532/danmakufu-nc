@@ -3038,6 +3038,21 @@ void syntax() {
   auto                         compile = [&](std::string source) {
     return std::make_unique<fixture::script_engine>(&types, source, 0, nullptr);
   };
+  {
+    auto const pause = [](fixture::script_machine* vm, int count, fixture::value const* args) -> fixture::value {
+      check(count == 5 && args[0].as_int() == 17 && args[4].index_as_array(0).as_int() == 29);
+      if (!vm->get_resuming()) vm->stop();
+      return args[4];
+    };
+    NativeFunction         binding{"PauseOnce", pause, 5};
+    fixture::script_engine code(&types, R"(let x=PauseOnce(17,2,3,4,[29]);assert(x[0]==29,"restore");)", 1, &binding);
+    check(!code.get_error());
+    fixture::script_machine vm(&code);
+    vm.run();
+    check(vm.get_stopped());
+    vm.resume();
+    check(!vm.get_error() && !vm.get_stopped() && !vm.get_resuming());
+  }
   auto direct = compile(
     "let trace=0; task Inner(){trace=trace*10+2;} task Outer(){trace=1;Inner();trace=trace*10+3;}"
     "@Initialize{Outer();assert(trace==123,\"nested synchronous tasks\");}"
@@ -4221,6 +4236,29 @@ void routed_events() {
       manager.unload_script(id);
     }
     if (profile.active == Dialect::ph3_woo) {
+      auto road = load(R"(
+        let step = 0;
+        function FrameWait(n) { loop(n) { yield; } }
+        task Road04() { NotifyEventAll(1000002, [1,0]); FrameWait(90); step = 1; }
+        @Event { alternative(GetEventType()) case(1000002) { step = 2; } }
+        @Initialize { Road04(); }
+        @MainLoop { yield; SetScriptResult(step); }
+      )");
+      for (auto tick{1}; tick <= 90; ++tick) {
+        check(road->run_script("MainLoop"));
+        check(road->get_result_value().as_int() == (tick == 90 ? 1 : 2));
+      }
+      auto child = load(R"(
+        let seq = 0;
+        function Child() { yield; seq = seq * 10 + 3; }
+        task Sender() { NotifyEventAll(711, [1,0]); Child(); }
+        task End() { NotifyEventAll(712, [1,0]); }
+        @Event { alternative(GetEventType()) case(711) { seq = 1; } case(712) { seq = seq*10+2; } }
+        @Initialize { Sender(); End(); }
+        @MainLoop { yield; SetScriptResult(seq); }
+      )");
+      check(child->run_script("MainLoop"));
+      check(child->get_result_value().as_int() == 123);
       auto sender = load(R"(
         let seq = 0;
         let captured = -1;
@@ -4238,6 +4276,15 @@ void routed_events() {
         && result.index_as_array(1).as_int() == 1
       );
     }
+    auto yielding = load(R"(
+      let answer = 0;
+      task Caller() { answer = 3 + NotifyEvent(GetOwnScriptID(), 731, 9); }
+      @Event { alternative(GetEventType()) case(731) { yield; SetScriptResult(39); } }
+      @Initialize { Caller(); }
+      @MainLoop { yield; SetScriptResult(answer); }
+    )");
+    check(yielding->run_script("MainLoop"));
+    check(yielding->get_result_value().as_int() == 42);
     auto        target = load(R"(
       @Event {
         alternative(GetEventType())

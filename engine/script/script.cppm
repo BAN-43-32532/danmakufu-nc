@@ -141,7 +141,7 @@ struct FlatTask {
   Block*           sub{};
   int              ref_count{};
   unsigned         ip{};
-  bool             has_result{};
+  bool             has_result{}, awaiting_result{};
   Slots<Cell>      variables, stack;
   Slots<FlatTask*> display;
 

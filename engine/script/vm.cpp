@@ -1947,7 +1947,7 @@ auto CompiledScript::route_events() -> void {
           // A notification can reenter and stop this VM. Keep its continuation.
           if (
             callee.event_op == EventOp::notify
-            || (callee.event_op == EventOp::none && (callee.func == indirect || callee.effects.suspends || callee.woo_broadcast))
+            || (callee.event_op == EventOp::none && (callee.func == indirect || callee.effects.reenters || callee.effects.suspends || callee.woo_broadcast))
           )
             arm.may_yield = true;
         } else if (callee.kind == bk_microthread && !callee.fast) {
@@ -2121,6 +2121,7 @@ auto CompiledScript::build(std::span<char const> source, std::span<NativeFunctio
         if (
           target->numeric != NumericBinding::none
           && !target->effects.reenters
+          && !target->effects.suspends
           && op.arg == static_cast<unsigned>(target->arguments)
           && op.arg <= 6
         ) {
@@ -2466,7 +2467,12 @@ auto VirtualMachine::advance(bool profiling, environment* suspended_scope, envir
     do {
       ::engine::diag::invariant(current_thread_index < threads.size());
       environment* current = active_frame();
-      auto const   body    = current->sub->body;
+      // An event may yield back to a task whose expression still needs its result.
+      if (current->awaiting_result) {
+        yield();
+        continue;
+      }
+      auto const body = current->sub->body;
       if constexpr (observe) {
         // The order trace records logical PCs, including each original push/append pair.
         unsigned pc = entering_function ? 0 : current->ip;
@@ -2482,7 +2488,7 @@ auto VirtualMachine::advance(bool profiling, environment* suspended_scope, envir
       }
       if (current->ip >= body.size()) {
         if (current == sync_entry || current == suspended_scope) {
-          // The interrupted callback owns this frame and will pop its arguments.
+          // The outer invocation owns this suspended frame.
           finished = true;
           break;
         }
@@ -3052,10 +3058,12 @@ plain_result:
               }
             }
 slow:
-            current->ip     = ip;
-            auto* target    = engine->targets[c->operand];
+            current->ip               = ip;
+            auto*       target        = engine->targets[c->operand];
             // Resolve a block index only in this program. Never interpret a script integer as a pointer.
-            auto  call_args = c->arg;
+            auto        call_args     = c->arg;
+            auto const  indirect_call = target->func == indirect;
+            ScriptValue handle_value;
             if (target->func == indirect) {
               auto*      first      = current_stack->at + current_stack->length - call_args;
               auto       handle     = call_args ? static_cast<std::uint64_t>(first->as_int()) : 0;
@@ -3077,13 +3085,19 @@ slow:
                 raise_error(L"Invalid function pointer or argument count");
                 break;
               }
+              if (target->func) handle_value = std::move(first[0]);
               for (unsigned i = 1; i < call_args; ++i) first[i - 1] = std::move(first[i]);
               first[--call_args] = ScriptValue{};
               --current_stack->length;
             }
             if (target->func != nullptr) {
-              ScriptValue* argv  = call_args ? current_stack->at + current_stack->length - call_args : nullptr;
-              bool const   timed = profile && target->external_binding;
+              ScriptValue* argv    = call_args ? current_stack->at + current_stack->length - call_args : nullptr;
+              bool const   timed   = profile && target->external_binding;
+              auto const   guarded = indirect_call
+                                  || target->woo_broadcast
+                                  || target->event_op == EventOp::notify
+                                  || target->effects.reenters
+                                  || target->effects.suspends;
               auto const   previous =
                 timed && profile->begin_binding ? profile->begin_binding(profile->context) : std::uint8_t{};
               // Only explicitly registered leaf bindings may bypass the VM ABI.
@@ -3096,7 +3110,8 @@ slow:
                 direct = true;
                 ret    = event_value(target->event_op, argv);
               } else if (
-                id != NumericBinding::none
+                !guarded
+                && id != NumericBinding::none
                 && id <= NumericBinding::atan2
                 && (call_args == 1 || call_args == 2)
                 && argv[0].numeric()
@@ -3106,7 +3121,7 @@ slow:
                 ret.set(
                   &real_descriptor, evaluate_numeric(id, argv[0].number(), call_args == 2 ? argv[1].number() : 0.)
                 );
-              } else if (call_args == static_cast<unsigned>(target->arguments)) {
+              } else if (!guarded && call_args == static_cast<unsigned>(target->arguments)) {
                 auto* context = target->direct_vm ? this : data;
                 if (target->direct_values) direct = target->direct_values(context, argv, result);
                 else if (target->direct && call_args <= max_direct_args)
@@ -3124,19 +3139,50 @@ slow:
                   ret = engine->dialect_.semantics.typed_int64
                         ? ScriptValue::integer(target->number)
                         : ScriptValue(&real_descriptor, static_cast<double>(target->number));
-                else if (
-                  target->woo_broadcast
-                  && call_args == 2
-                  && c->command == pc_call
-                  && current_thread_index == 0
-                  && (current->sub->kind == CompiledScript::bk_normal || current->sub->kind == CompiledScript::bk_sub)
-                  && ip < body.size()
-                  && woo_broadcast()
-                ) {
-                  // Woo can resume this very statement scope during delivery.
-                  // Move its operands off the stack before that stack can grow.
-                  std::array stable{std::move(argv[0]), std::move(argv[1])};
-                  ret = target->func(this, 2, stable.data());
+                else if (guarded) {
+                  // A callback can run the sender to completion and recycle its slot.
+                  // Retain the environment until the queue and the continuation agree.
+                  auto invoke = [&] [[gnu::noinline]] {
+                    std::array<ScriptValue, 4> local{};
+                    std::vector<ScriptValue>   overflow;
+                    if (call_args > local.size()) overflow.resize(call_args);
+                    auto* args = overflow.empty() ? local.data() : overflow.data();
+                    for (unsigned i{}; i < call_args; ++i) args[i] = std::move(argv[i]);
+                    current_stack->length -= call_args;
+                    ++current->ref_count;
+                    auto const push          = c->command == pc_call_and_push_result;
+                    current->awaiting_result = push;
+                    ret = target->func(this, static_cast<int>(call_args), call_args ? args : nullptr);
+                    current->awaiting_result = false;
+                    auto const same =
+                      (sync_entry ? synchronous_ == current
+                                  : current_thread_index < threads.size() && threads[current_thread_index] == current)
+                      && current->ip == ip;
+                    if (same && !error && !termination_requested) {
+                      if (stopped) {
+                        if (indirect_call) current_stack->push_back(std::move(handle_value));
+                        for (unsigned i{}; i < call_args; ++i) current_stack->push_back(std::move(args[i]));
+                        --current->ip;
+                      } else if (push) current_stack->push_back(std::move(ret));
+                    }
+                    release_frame(current);
+                    return same;
+                  };
+                  auto const same = invoke();
+                  if (timed && profile->end_binding)
+                    profile->end_binding(profile->context, target->binding_id, previous);
+                  if (!same || stopped || error || termination_requested) goto switch_frame;
+                  resuming = false;
+                  if (
+                    previous_slot < current_thread_index
+                    && c->command == pc_call
+                    && target->woo_broadcast
+                    && engine->dialect_profile().active == Dialect::ph3_woo
+                  ) {
+                    current_thread_index = previous_slot;
+                    goto switch_frame;
+                  }
+                  break;
                 } else ret = target->func(this, static_cast<int>(call_args), argv);
               }
               if (timed) [[unlikely]] {
@@ -3166,17 +3212,7 @@ slow:
                 } else if (push) current_stack->push_back(std::move(ret));
               }
               if (stopped || (target->external_binding && !direct && current->ip != ip)) goto switch_frame;
-              // A Woo broadcast can enqueue tasks ahead of its sender. The
-              // sender's stack is committed above; resume the old queue slot.
-              if (
-                previous_slot < current_thread_index
-                && c->command == pc_call
-                && target->woo_broadcast
-                && engine->dialect_profile().active == Dialect::ph3_woo
-              ) {
-                current_thread_index = previous_slot;
-                goto switch_frame;
-              }
+
             } else {
               if constexpr (!observe) {
                 if (target->scalar_task && c->command == pc_call && call_args == 1) {
