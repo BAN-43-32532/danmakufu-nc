@@ -4378,6 +4378,29 @@ void routed_events() {
       )");
       check(child->run_script("MainLoop"));
       check(child->get_result_value().as_int() == 123);
+      // Start on thread 0. The inserted sender enters a child during its
+      // callback. The second sender exits before its callback returns.
+      auto nested = load(R"(
+        let order = 0;
+        function Finish() { yield; order = order * 10 + 4; }
+        task Post() { NotifyEventAll(802, [1,0]); Finish(); }
+        @Event { alternative(GetEventType())
+          case(801) { order = 1; Post(); }
+          case(802) { order = order*10+2; yield; order = order*10+3; }
+        }
+        @Initialize { NotifyEventAll(801,[0]); }
+        @MainLoop { yield; SetScriptResult(order); }
+      )");
+      check(nested->run_script("MainLoop"));
+      check(nested->get_result_value().as_int() == 1234);
+      auto ending = load(R"(
+        let entered = 0;
+        task End() { NotifyEventAll(803,[4,5]); }
+        @Event { alternative(GetEventType()) case(803) { entered++; yield; } }
+        @Initialize { End(); }
+        @MainLoop { yield; SetScriptResult(entered); }
+      )");
+      check(ending->run_script("MainLoop") && ending->get_result_value().as_int() == 1);
       auto sender = load(R"(
         let seq = 0;
         let captured = -1;
