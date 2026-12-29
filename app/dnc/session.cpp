@@ -78,6 +78,10 @@ auto configure(Configuration const& config, engine::config::Options const& optio
 
 std::unique_ptr<Session> active_session;
 
+auto stopped_result(Application const& app) noexcept -> SDL_AppResult {
+  return (app.headless || app.sampling) && app.exit_code ? SDL_APP_FAILURE : SDL_APP_SUCCESS;
+}
+
 auto initialize(void** state, std::span<std::string_view const> arguments) -> SDL_AppResult {
   std::vector<std::string_view> args;
   if (!arguments.empty()) args.push_back(arguments.front());
@@ -97,7 +101,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   journal.suppress_dialog = (args.size() > 1 && args[1] == "--precompile")
                          || std::ranges::contains(args, std::string_view{"--headless"})
                          || std::ranges::contains(args, std::string_view{"--frame-samples"});
-  bool profile = false, sampling = false;
+  bool profile = false, sampling = false, loading_bench{};
   int  pulse      = 0;
   auto jit        = engine::script::Jit::async;
   bool disk_cache = true;
@@ -156,6 +160,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
     else if (arg.starts_with("--jit=")) return SDL_APP_FAILURE;
     else if (arg == "--profile") profile = true;
     else if (arg == "--frame-samples") sampling = profile = true;
+    else if (arg == "--loading-bench") loading_bench = sampling = true;
     else if (arg.starts_with("--simd=")) {
       if (!plan.select(arg.substr(7))) {
         engine::io::diagnostic(std::format("Unsupported SIMD tier: {}\n", arg.substr(7)));
@@ -239,6 +244,8 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
     } else if (arg.starts_with("--") && arg != "--no-update") return SDL_APP_FAILURE;
   }
   if ((!warp && !dump.empty()) || (!headless && (warp || (!sampling && (!keys.empty() || stage_limit)))))
+    return SDL_APP_FAILURE;
+  if (loading_bench && (headless || std::ranges::contains(args, std::string_view{"--frame-samples"})))
     return SDL_APP_FAILURE;
   if ((sampling && keys.empty()) || (pulse && !sampling)) return SDL_APP_FAILURE;
   if (through_stages && (!headless || !stage_limit)) return SDL_APP_FAILURE;
@@ -379,6 +386,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   app->backend_request  = std::move(effective);
   app->headless         = headless;
   app->sampling         = sampling;
+  app->loading_bench    = loading_bench;
   app->pause_on_blur    = engine::presentation::option_flag(options, "pause_on_blur", true);
   app->skip_key_enabled = engine::presentation::option_flag(options, "skip_key", true);
   app->socd_last_input  = engine::presentation::option_flag(options, "socd_last_input", false);
@@ -433,6 +441,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
     journal.report("Application initialization failed");
     return SDL_APP_FAILURE;
   }
+  if (!app->running) return stopped_result(*app);
   if (window && !session->core.window.show()) {
     journal.report("Cannot show the game window");
     return SDL_APP_FAILURE;
@@ -553,6 +562,7 @@ auto executor::iterate(void* state) -> SDL_AppResult {
   auto& core = host.core;
   auto* app  = host.app.get();
   return guarded([&] {
+    if (!app->running) return stopped_result(*app);
     if (!app->headless) {
       auto* fps            = &app->timing;
       auto  pause_for_blur = [&] {
@@ -595,18 +605,21 @@ auto executor::iterate(void* state) -> SDL_AppResult {
       {
         host.in_slack = true;
         session.begin_slack();
-        fps->wait([&](std::uint64_t remaining) {
-          auto start    = stamp();
-          bool progress = session.slack_step(remaining) || frames.drain_one();
-          maintenance  += stamp() - start;
-          if (progress) return true;
-          if (SDL_PollEvent(&event)) {
-            start        = stamp();
-            result       = executor::event(state, &event);
-            maintenance += stamp() - start;
-          } else SDL_DelayNS(std::ranges::min(remaining, std::uint64_t{1'000'000}));
-          return result == SDL_APP_CONTINUE;
-        });
+        if (app->loading_bench && !app->keys.empty() && app->frames < app->keys.rbegin()->first - 2)
+          app->resume_timing();
+        else
+          fps->wait([&](std::uint64_t remaining) {
+            auto start    = stamp();
+            bool progress = session.slack_step(remaining) || frames.drain_one();
+            maintenance  += stamp() - start;
+            if (progress) return true;
+            if (SDL_PollEvent(&event)) {
+              start        = stamp();
+              result       = executor::event(state, &event);
+              maintenance += stamp() - start;
+            } else SDL_DelayNS(std::ranges::min(remaining, std::uint64_t{1'000'000}));
+            return result == SDL_APP_CONTINUE;
+          });
       }
       auto events = stamp();
       while (result == SDL_APP_CONTINUE && SDL_PollEvent(&event)) result = executor::event(state, &event);
@@ -630,7 +643,7 @@ auto executor::iterate(void* state) -> SDL_AppResult {
     auto const running = app->iterate();
     if (!app->headless) core.window.set_ime_text_input(core.overlay.wants_text_input());
     if (running) return SDL_APP_CONTINUE;
-    return (app->headless || app->sampling) && app->exit_code ? SDL_APP_FAILURE : SDL_APP_SUCCESS;
+    return stopped_result(*app);
   });
 }
 

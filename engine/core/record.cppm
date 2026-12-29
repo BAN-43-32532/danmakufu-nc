@@ -6,6 +6,19 @@ export namespace engine::record {
 inline constexpr std::string_view header = "RecordBufferFile";
 using Bytes                              = std::span<char const>;
 
+class WriteQueue {
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+
+ public:
+  WriteQueue();
+  ~WriteQueue();
+  [[nodiscard]] auto submit(std::string_view path, Bytes data, bool durable) -> bool;
+  auto               wait(std::string_view path) -> void;
+  auto               drain() -> void;
+  [[nodiscard]] auto writes() const noexcept -> std::size_t;
+};
+
 struct UntypedRecordEntry {
   std::string       key;
   std::vector<char> data;

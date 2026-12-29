@@ -67,10 +67,11 @@ using StaticPcm = std::shared_ptr<DecodedStaticPcm const>;
 class Decoder {
   friend class AudioSystem;
   [[nodiscard]] static auto from_static(StaticPcm const& pcm) -> result<Decoder>;
-  [[nodiscard]] auto        resident() const -> StaticPcm;
 
  public:
-  static auto open(ByteSource source, bool cache_static = true) -> result<Decoder>;
+  [[nodiscard]] auto resident() const -> StaticPcm;
+  [[nodiscard]] auto make_resident() -> status;
+  static auto        open(ByteSource source, bool cache_static = true) -> result<Decoder>;
   Decoder(Decoder&&) noexcept;
   auto operator=(Decoder&&) noexcept -> Decoder&;
   ~Decoder();
@@ -152,8 +153,9 @@ class AudioSystem {
   ~AudioSystem();
   auto quiesce() -> void;
 
-  auto output_status() const -> OutputStatus;
-  auto output_mode() const -> audio_output_mode;
+  auto               output_status() const -> OutputStatus;
+  auto               output_mode() const -> audio_output_mode;
+  [[nodiscard]] auto resident(VoiceHandle handle) const -> StaticPcm;
   auto create_voice(ByteSource source, StaticPcm* cache = nullptr, bool classic = true) -> result<VoiceHandle>;
   [[nodiscard]] auto reset_idle_voice(VoiceHandle handle) -> bool;
   auto               destroy_voice(VoiceHandle handle) -> status;

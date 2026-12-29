@@ -19,11 +19,11 @@ import dnc.engine.stg.game;
 import dnc.engine.script.vm;
 import dnc.engine.asset.unicode;
 import dnc.engine.core.math;
+using engine::config::Configuration;
 using engine::platform::desktop::output;
 using engine::utility::PathProperty;
-using engine::config::Configuration;
-namespace rt = engine::runtime;
-namespace gfx = engine::graphics;
+namespace rt        = engine::runtime;
+namespace gfx       = engine::graphics;
 namespace game      = engine::stg::game;
 namespace collision = engine::collision;
 using DxSoundObject = engine::dx::Sound;
@@ -39,7 +39,7 @@ void check(bool ok, std::source_location loc = std::source_location::current()) 
 }
 
 auto inline_text_bridge(Application& app) -> void {
-  auto const classic = app.dialect.semantics.typed_int64;
+  auto const classic                = app.dialect.semantics.typed_int64;
   app.dialect.semantics.typed_int64 = true;
   engine::dx::Text label;
   label.device = &app.api;
@@ -199,12 +199,15 @@ void sound_bridge(Application& app) {
   check(current->start_voice_playback() && current->stop_voice_playback());
   script.work_object();
   check(!independent->is_voice_playing());
-  auto const classic = app.dialect.semantics.typed_int64;
+  auto const classic                = app.dialect.semantics.typed_int64;
   app.dialect.semantics.typed_int64 = true;
-  auto const first_id = script.Func_ObjSound_Create();
-  auto const second_id = script.Func_ObjSound_Create();
-  check(script.Func_LoadSound(a) && script.Func_ObjSound_Load(vm, first_id, a).as_boolean()
-        && script.Func_ObjSound_Load(vm, second_id, a).as_boolean());
+  auto const first_id               = script.Func_ObjSound_Create();
+  auto const second_id              = script.Func_ObjSound_Create();
+  check(
+    script.Func_LoadSound(a)
+    && script.Func_ObjSound_Load(vm, first_id, a).as_boolean()
+    && script.Func_ObjSound_Load(vm, second_id, a).as_boolean()
+  );
   script.Func_PlaySE(a);
   script.Func_ObjSound_Play(first_id);
   script.Func_ObjSound_Play(second_id);
@@ -217,16 +220,20 @@ void sound_bridge(Application& app) {
   script.Func_RemoveSound(a);
   script.clear_object();
   app.dialect.semantics.typed_int64 = classic;
-  auto const sprite = script.Func_ObjPrimitive_Create(DxScript::OBJ_SPRITE_2D);
-  auto const prim   = script.Func_ObjPrimitive_Create(DxScript::OBJ_PRIMITIVE_2D);
-  auto const empty  = script.create_string_value(L"");
+  auto const sprite                 = script.Func_ObjPrimitive_Create(DxScript::OBJ_SPRITE_2D);
+  auto const prim                   = script.Func_ObjPrimitive_Create(DxScript::OBJ_PRIMITIVE_2D);
+  auto const empty                  = script.create_string_value(L"");
   script.Func_ObjPrimitive_SetTexture(sprite, empty);
   script.Func_ObjPrimitive_SetTexture(prim, empty);
   check(manager->sprite_row(sprite).get_texture() == textures.missing);
   auto texture = script.get_object_pointer(prim)->prim_part()->get_texture();
   check(texture != nullptr && !texture->shared_data() && !script.paths());
   script.Func_ObjPrimitive_SetTexture(prim, script.create_real_value(0));
-  check(script.paths() == 1 && script.raw() == engine::io::utf8_path(script.create_real_value(0).as_string()) && !script.raw().empty());
+  check(
+    script.paths() == 1
+    && script.raw() == engine::io::utf8_path(script.create_real_value(0).as_string())
+    && !script.raw().empty()
+  );
   script.Func_ObjPrimitive_SetTexture(sprite, empty);
   check(script.paths() == 1 && player_for("") == nullptr);
   check(!script.Func_LoadTexture("") && !script.Func_LoadTextureInLoadThread(""));
@@ -276,41 +283,50 @@ void check_texture_bindings(Application& app) {
     return objects.sprite_row(id).get_texture();
   };
 
-  auto path  = std::filesystem::temp_directory_path() / ("texture_" + std::to_string(test_files::process_id()) + ".bmp");
+  auto path = std::filesystem::temp_directory_path() / ("texture_" + std::to_string(test_files::process_id()) + ".bmp");
   auto bytes = engine::image::encode_bmp({4, 2, std::vector<std::uint8_t>(32, 255)});
   check(static_cast<bool>(bytes));
   test_files::write(path, std::as_bytes(std::span(*bytes)));
-  auto                    name = path.generic_wstring();
+  auto                               name = path.generic_wstring();
+  std::vector<std::filesystem::path> preload_paths{path};
+  for (int i = 1; i < 4; ++i) {
+    auto copy = std::filesystem::temp_directory_path() / std::format("texture_{}_{}.bmp", test_files::process_id(), i);
+    test_files::write(copy, std::as_bytes(std::span(*bytes)));
+    preload_paths.push_back(std::move(copy));
+  }
+  std::vector<std::string> preload_names;
+  for (auto const& item: preload_paths) preload_names.push_back(engine::io::utf8_path(item.generic_wstring()));
   engine::session::Config config{};
   config.headless = true;
   engine::session::EngineCore core(config, {});
   auto&                       ctx = core.context;
   check(static_cast<bool>(ctx.jobs.start({3})));
   engine::preload::Queue queue;
-  auto                   start = [&] {
-    check(
-      static_cast<bool>(queue.start(
-        {std::vector<std::string>(16, engine::io::utf8_path(name)), {}}, ctx.jobs, core.content, ctx.files, ""
-      ))
-    );
+  auto                   start = [&](std::vector<std::string> paths) {
+    check(static_cast<bool>(queue.start({std::move(paths), {}}, ctx.jobs, core.content, ctx.files, "")));
   };
   auto wait = [&] {
     for (int i = 0; i < 5000 && queue.pending(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     check(!queue.pending());
   };
-  start();
+  start(std::vector<std::string>(16, engine::io::utf8_path(name)));
+  wait();
+  auto dedup = queue.take_ready(3);
+  check(dedup.size() == 1 && dedup[0].pixels.width == 4 && dedup[0].encoded == *bytes && dedup[0].keyed);
+  start(preload_names);
   wait();
   auto ready = queue.take_ready(3);
   check(ready.size() == 3 && ready[0].pixels.width == 4 && ready[0].encoded == *bytes && ready[0].keyed);
   core.content.change([] { return true; });
   check(queue.take_ready(16).empty());
-  start();
+  start(preload_names);
   queue.cancel();
   check(queue.take_ready(16).empty());
-  start();
+  start(preload_names);
   wait();
   core.content.close();
   check(queue.take_ready(16).empty());
+  for (auto const& item: std::span{preload_paths}.subspan(1)) std::filesystem::remove(item);
   auto                            key  = script.create_string_value(name);
   std::weak_ptr<rt::TextureEntry> weak = bind(first, key);
   check(bind(second, key) == weak.lock() && script.paths() == 1);

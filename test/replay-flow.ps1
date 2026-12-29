@@ -1,7 +1,7 @@
 param([Parameter(Mandatory)][string]$Exe)
 $ErrorActionPreference='Stop'
 $work = (New-Item -ItemType Directory -Path (Join-Path (Split-Path (Split-Path $Exe)) ('replay-flow-' + [guid]::NewGuid()))).FullName
-Copy-Item -LiteralPath $Exe -Destination "$work/dnc.exe"
+New-Item -ItemType HardLink -Path "$work/dnc.exe" -Target $Exe | Out-Null
 Set-Content "$work/th_dnh.def" -Encoding ascii -Value 'package.script.main = flow.dnh'
 Set-Content "$work/player.txt" -Encoding ascii -Value @'
 #TouhouDanmakufu[Player]
@@ -60,7 +60,7 @@ task Run() {
   WriteLog("flow complete");
 }
 '@
-$run = Start-Process -FilePath "$work/dnc.exe" -WorkingDirectory $work -ArgumentList '--headless --frames 100' `
+$run = Start-Process -FilePath "$work/dnc.exe" -WorkingDirectory $work -ArgumentList '--headless --mute=1 --frames 100' `
     -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput "$work/out.txt" -RedirectStandardError "$work/err.txt"
 $log = Get-Content "$work/dnc.log" -Raw
 $out = Get-Content "$work/out.txt" -Raw

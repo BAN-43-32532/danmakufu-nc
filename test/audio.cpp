@@ -293,7 +293,7 @@ auto tempo_probe() -> void {
   auto const wav = wave(3, 32, {raw.begin(), raw.end()}, 48000);
   for (auto rate: {44100u, 48000u, 88200u, 96000u, 192000u}) {
     AudioSystem offline{audio_output_mode::offline_pcm, {}, false, rate};
-    auto h = offline.create_voice(ByteSource::memory(wav)).value();
+    auto        h = offline.create_voice(ByteSource::memory(wav)).value();
     check(offline.sample_rate(h) == 48000 && offline.output_status().sample_rate == rate);
     std::vector<float> samples(rate + 4);
     check(offline.play(h) && offline.render_offline(h, samples) == rate && !offline.is_playing(h));
@@ -303,15 +303,15 @@ auto tempo_probe() -> void {
   AudioSystem fallback{audio_output_mode::offline_pcm, {}, false, 1};
   check(fallback.create_voice(ByteSource::memory(wav)).has_value() && fallback.output_status().sample_rate == 48000);
   for (double speed: {.25, .5, 1., 2., 4.}) {
-    AudioSystem offline{audio_output_mode::offline_pcm, {}, false, 48000, speed};
-    auto h = offline.create_voice(ByteSource::memory(wav)).value();
-    auto const count = static_cast<std::size_t>(48000. / speed);
+    AudioSystem        offline{audio_output_mode::offline_pcm, {}, false, 48000, speed};
+    auto               h     = offline.create_voice(ByteSource::memory(wav)).value();
+    auto const         count = static_cast<std::size_t>(48000. / speed);
     std::vector<float> samples(count + 32);
     check(offline.play(h) && offline.render_offline(h, samples) == count && !offline.is_playing(h));
     samples.resize(count);
     if (speed == 1.) check(samples == signal);
     unsigned crossings{};
-    float peak_delta{};
+    float    peak_delta{};
     for (std::size_t i = 1; i < count; ++i) {
       crossings += samples[i] > 0 && samples[i - 1] <= 0;
       peak_delta = std::ranges::max(peak_delta, std::abs(samples[i] - samples[i - 1]));
@@ -332,13 +332,14 @@ auto tempo_probe() -> void {
     auto expected = .1 + std::fmod(.28 + .1 * speed, .3);
     check(std::abs(offline.voice_snapshot(h)->position - expected) < 1e-8);
     AudioSystem silent{audio_output_mode::silent_virtual_clock, {}, false, 48000, speed};
-    auto v = silent.create_voice(ByteSource::memory(wav)).value();
+    auto        v = silent.create_voice(ByteSource::memory(wav)).value();
     check(silent.play(v) && silent.set_frequency_ratio(v, 1.5f) && silent.advance(.1));
     check(std::abs(silent.voice_snapshot(v)->position - .15 * speed) < 1e-8);
   }
-  AudioSystem audio{audio_output_mode::offline_pcm};
+  AudioSystem           audio{audio_output_mode::offline_pcm};
   runtime::SoundCatalog catalog{audio};
-  auto player = catalog.acquire("clock.wav", false, [&]() -> result<ByteSource> { return ByteSource::memory(wav); }).value();
+  auto                  player =
+    catalog.acquire("clock.wav", false, [&]() -> result<ByteSource> { return ByteSource::memory(wav); }).value();
   check(player->start_voice_playback() && player->set_frequency_ratio(2.f) && player->set_fade_state(-20));
   std::vector<VoiceActivity> voices;
   audio.read_activity(voices);
@@ -356,8 +357,9 @@ auto tempo_probe() -> void {
 auto shared_se(byte_buffer const& bytes) -> void {
   AudioSystem           audio{audio_output_mode::offline_pcm};
   runtime::SoundCatalog catalog{audio};
-  auto acquire = [&] {
-    auto player = catalog.acquire("onset.ogg", false, [&]() -> result<ByteSource> { return ByteSource::memory(bytes); });
+  auto                  acquire = [&] {
+    auto player =
+      catalog.acquire("onset.ogg", false, [&]() -> result<ByteSource> { return ByteSource::memory(bytes); });
     check(player.has_value());
     return std::move(*player);
   };
@@ -373,7 +375,7 @@ auto shared_se(byte_buffer const& bytes) -> void {
 
   // The offline renderer advances the clock by the samples it consumes.
   std::array<float, 240> onset{};
-  auto play = [&] {
+  auto                   play = [&] {
     auto const before = audio.output_status().voices_played;
     check(survivor->start_voice_playback() && survivor->is_voice_playing());
     check(audio.output_status().voices_played == before + 1);
@@ -475,7 +477,7 @@ auto controls(byte_buffer const& wav) -> void {
     check(std::abs(20 * std::log10(woo_gain(rate)) - 33.2 * std::log10(rate)) < 1e-10);
   check(woo_gain(0) == 0 && woo_gain(2) == 1);
   AudioSystem a;
-  auto const  h = a.create_voice(ByteSource::memory(wav)).value();
+  auto const  h           = a.create_voice(ByteSource::memory(wav)).value();
   // DirectSound SetVolume accepts a LONG. Check the four observed effect
   // levels and a pair where rounding each factor separately gives -642.
   auto        check_level = [&](double volume, double group, int hundredths) {
@@ -755,13 +757,21 @@ auto device_tempo(byte_buffer const& bytes) -> void {
     auto const start = std::chrono::steady_clock::now();
     for (auto voice: voices) check(device.play(voice, {.loop_enable = true}).has_value());
     check(playback_progressed(device, voices.front()));
-    auto const elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+    auto const elapsed =
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
     check(device.set_frequency_ratio(voices.back(), 1.25f).has_value());
     std::this_thread::sleep_for(120ms);
     auto status = device.output_status();
     check(status.mode == audio_output_mode::auto_xaudio2 && !status.hresult && status.source_starts == voices.size());
-    std::println("XAudio2 requested={} actual={} Hz tempo=4 voices={} first_progress_ms={} submitted={} frames={}",
-                 rate, status.sample_rate, status.source_starts, elapsed.count(), status.buffers_submitted, status.frames_played);
+    std::println(
+      "XAudio2 requested={} actual={} Hz tempo=4 voices={} first_progress_ms={} submitted={} frames={}",
+      rate,
+      status.sample_rate,
+      status.source_starts,
+      elapsed.count(),
+      status.buffers_submitted,
+      status.frames_played
+    );
   }
 }
 
@@ -794,7 +804,7 @@ auto hardware(byte_buffer const& bytes) -> void {
     check(a.set_volume(*h, 0).has_value());
     auto p = style(bytes, a.voice_snapshot(*h)->stream);
     check(p.retrigger_if_playing);
-    p.loop_enable            = true;
+    p.loop_enable                               = true;
     constexpr unsigned                    count = 10u;
     constexpr std::array<unsigned, count> intervals{1, 1, 2, 2, 3, 3, 4, 4, 6, 6};
     for (unsigned i = 0; i < count; ++i) {
@@ -1121,20 +1131,22 @@ auto static_pcm_cache() -> void {
 }
 
 auto isolated_voice_and_fade(byte_buffer const& wav) -> void {
-  AudioSystem audio{audio_output_mode::silent_virtual_clock};
+  AudioSystem           audio{audio_output_mode::silent_virtual_clock};
   runtime::SoundCatalog catalog{audio};
-  int opens{};
-  auto open = [&]() -> result<ByteSource> {
+  int                   opens{};
+  auto                  open = [&]() -> result<ByteSource> {
     ++opens;
     return ByteSource::owned(wav);
   };
   auto global = catalog.acquire("same", true, open, true).value();
-  auto first = catalog.acquire("same", false, open, true).value();
+  auto first  = catalog.acquire("same", false, open, true).value();
   auto second = catalog.acquire("same", false, open, true).value();
   check(opens == 1 && global != first && first != second && second != global);
   runtime::SoundPlayerState::PlayStyle style;
   style.set_loop_enable(true);
-  check(global->start_voice_playback(style) && first->start_voice_playback(style) && second->start_voice_playback(style));
+  check(
+    global->start_voice_playback(style) && first->start_voice_playback(style) && second->start_voice_playback(style)
+  );
   check(first->stop_voice_playback() && global->is_voice_playing() && second->is_voice_playing());
   check(catalog.fade_all() && catalog.update(true, 1.0));
   check(second->get_fade_volume_rate() == -20 && second->get_volume_rate() == 80);
@@ -1142,20 +1154,21 @@ auto isolated_voice_and_fade(byte_buffer const& wav) -> void {
   check(!second->snapshot() && !global->snapshot() && !first->snapshot());
   auto tiny = wave(1, 16, byte_buffer(3));
   tiny.push_back(std::byte{1});
-  tiny[4] = static_cast<std::byte>(tiny.size() - 8);
+  tiny[4]    = static_cast<std::byte>(tiny.size() - 8);
   auto small = catalog.acquire("tiny", false, [&]() -> result<ByteSource> { return ByteSource::owned(tiny); });
   check(small && (*small)->snapshot()->stream.frames == 1);
   auto bad = catalog.acquire("bad", false, []() -> result<ByteSource> { return ByteSource::owned(byte_buffer(8)); });
   check(!bad && bad.error() == error::invalid_stream);
-  auto missing = catalog.acquire("none", false, []() -> result<ByteSource> { return std::unexpected(error::read_failed); });
+  auto missing =
+    catalog.acquire("none", false, []() -> result<ByteSource> { return std::unexpected(error::read_failed); });
   check(!missing && missing.error() == error::read_failed);
 }
 
 auto subsample_loop_and_resume(byte_buffer const& wav) -> void {
   EngineContext context;
-  auto&         a = context.audio;
-  auto const    h = a.create_voice(ByteSource::memory(wav)).value();
-  auto disabled = [&](double start, double end) {
+  auto&         a        = context.audio;
+  auto const    h        = a.create_voice(ByteSource::memory(wav)).value();
+  auto          disabled = [&](double start, double end) {
     check(a.play(h, {.loop_enable = true, .loop_start = start, .loop_end = end}).has_value());
     check(a.is_playing(h) && !a.voice_snapshot(h)->play.loop_enable && a.stop(h));
   };
@@ -1253,7 +1266,48 @@ auto odd_sized_final_wav_chunk() -> void {
 }  // namespace
 
 auto main(int argc, char** argv) -> int {
-  auto const arguments = engine::platform::normalize_arguments(argc, argv);
+  if (argc == 2 && std::string_view{argv[1]} == "--loading-bench") {
+    using Clock   = std::chrono::steady_clock;
+    auto const ms = [](Clock::time_point begin) {
+      return std::chrono::duration<double, std::milli>{Clock::now() - begin}.count();
+    };
+
+    AudioSystem                 audio{audio_output_mode::auto_xaudio2, {}, true};
+    std::vector<byte_buffer>    clips;
+    std::array<VoiceHandle, 46> handles{};
+    for (unsigned i{}; i < handles.size(); ++i) clips.push_back(wave(1, 16, byte_buffer((64 + i * 4) * 1024), 48000));
+    auto const start{Clock::now()};
+    for (std::size_t i{}; i < handles.size(); ++i)
+      handles[i] = audio.create_voice(ByteSource::memory(clips[i])).value();
+    auto const created{ms(start)};
+    auto const play{Clock::now()};
+    check(audio.play(handles.front()).has_value());
+    auto const first{ms(play)};
+    for (auto h: handles) check(audio.seek(h, 0).has_value());
+    std::println("audio create={} first={} decoded={}", created, first, audio.output_status().static_decodes);
+    check(audio.output_status().static_decodes == handles.size());
+    for (auto h: handles) check(audio.destroy_voice(h).has_value());
+    audio.quiesce();
+    return 0;
+  }
+  {
+    AudioSystem  engine{audio_output_mode::auto_xaudio2, {}, true};
+    auto const   bytes = wave(1, 16, byte_buffer(192 * 1024), 48000);
+    auto const   h     = engine.create_voice(ByteSource::memory(bytes)).value();
+    std::jthread play{[&] {
+      auto const ok = engine.play(h);
+      check(ok || ok.error() == error::invalid_handle);
+    }};
+    check(engine.destroy_voice(h).has_value());
+    auto const next = engine.create_voice(ByteSource::memory(bytes)).value();
+    check(!engine.seek(h, 0) && engine.seek(next, 0));
+    if (engine.output_mode() == audio_output_mode::auto_xaudio2) check(engine.resident(next) != nullptr);
+    engine.clear();
+    check(!engine.play(next));
+    for (int i{}; i < 8; ++i) check(engine.create_voice(ByteSource::memory(bytes)).has_value());
+    engine.quiesce();
+  }
+  auto const                              arguments = engine::platform::normalize_arguments(argc, argv);
   std::span<std::string_view const> const options{arguments};
   if (options.size() > 1) {
     vfs::FileSystem mounts;
@@ -1264,8 +1318,7 @@ auto main(int argc, char** argv) -> int {
         check(entries && mounts.mount(path).value_or(false));
         std::print("{},mounted,{:d}\n", options[i], entries->size());
         for (auto const& entry: *entries) {
-          if (!entry.name.ends_with(".ogg") && !entry.name.ends_with(".wav") && !entry.name.ends_with(".mp3"))
-            continue;
+          if (!entry.name.ends_with(".ogg") && !entry.name.ends_with(".wav") && !entry.name.ends_with(".mp3")) continue;
           auto input = entry.open();
           check(input.has_value());
           auto track = Decoder::open(std::move(*input));
@@ -1406,7 +1459,7 @@ auto main(int argc, char** argv) -> int {
   for (double speed: {.25, 4.}) {
     AudioSystem audio{audio_output_mode::offline_pcm, {}, false, 0, speed};
     for (auto bytes: {&short_ogg, &long_ogg}) {
-      auto h = audio.create_voice(ByteSource::memory(*bytes)).value();
+      auto                   h = audio.create_voice(ByteSource::memory(*bytes)).value();
       std::array<float, 512> original{}, restarted{};
       check(audio.play(h) && audio.render_offline(h, original).value() > 0);
       check(std::ranges::any_of(original, [](float x) { return std::abs(x) > .1f; }));

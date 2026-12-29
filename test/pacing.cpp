@@ -33,8 +33,8 @@ auto main() -> int {
   frame.begin_at(start);
   check(frame.finish_at(start + period / 2, 0, {}) == start + period);
   frame.begin_at(start + period);
-  auto const end = start + 14 * period;
-  auto deadline  = frame.finish_at(end, 0, {});
+  auto const end      = start + 14 * period;
+  auto       deadline = frame.finish_at(end, 0, {});
   check(deadline == end - 2 * period);
   for (int i = 1; i <= 6; ++i) {
     auto const now = std::ranges::max(end, deadline);
@@ -62,7 +62,7 @@ auto main() -> int {
         check(resumed.finish_at(now, 0, {}) == now + period);
         now += period;
       }
-      auto const epoch = now;
+      auto const   epoch = now;
       std::int64_t peak{};
       for (int i = 0; i < 120; ++i) {
         resumed.begin_at(now);
@@ -71,7 +71,7 @@ auto main() -> int {
           check(!resumed.present_due(30, true));
         }
         auto const blank = epoch + (now + 3'000'000 - epoch) / period * period;
-        auto next = resumed.finish_at(now + 3'000'000, 1'000'000, {blank, period});
+        auto       next  = resumed.finish_at(now + 3'000'000, 1'000'000, {blank, period});
         auto const error = std::abs(next - epoch - (i + 1) * period - resumed.dynamic_delay_ns());
         peak             = std::ranges::max(peak, static_cast<std::int64_t>(error));
         check(error <= 250'000 && resumed.last_work_ns() == 2'000'000);
@@ -79,8 +79,15 @@ auto main() -> int {
         if (i >= 50) check(resumed.dynamic_delay_ns() == period - 2'500'000);
         now = next;
       }
-      std::println("pause={}s scenario={} ticks=120 period={} peak_error={} p99={} delay={}", seconds, scenario, period, peak,
-                   resumed.work_p99_ns(), resumed.dynamic_delay_ns());
+      std::println(
+        "pause={}s scenario={} ticks=120 period={} peak_error={} p99={} delay={}",
+        seconds,
+        scenario,
+        period,
+        peak,
+        resumed.work_p99_ns(),
+        resumed.dynamic_delay_ns()
+      );
     }
   }
 
@@ -114,16 +121,16 @@ auto main() -> int {
         check(static_cast<bool>(clock.configure({.high_refresh = true, .display_hz = hz})));
         clock.reset_deadline();
         auto const refresh = clock.period_ns();
-        auto now = start + std::uniform_int_distribution<int>{1'000'000, 8'000'000}(random);
-        unsigned rendered{};
+        auto       now     = start + std::uniform_int_distribution<int>{1'000'000, 8'000'000}(random);
+        unsigned   rendered{};
         for (int i = 0; i < 160; ++i) {
           clock.begin_at(now);
-          bool const draw = clock.schedule().logic_steps != 0;
-          auto const done = now + (i == 0 ? spike : draw ? 3'000'000 : 100'000);
-          auto const blank = start + (done - start) / refresh * refresh;
-          auto const before = clock.dynamic_delay_ns();
+          bool const draw          = clock.schedule().logic_steps != 0;
+          auto const done          = now + (i == 0 ? spike : draw ? 3'000'000 : 100'000);
+          auto const blank         = start + (done - start) / refresh * refresh;
+          auto const before        = clock.dynamic_delay_ns();
           auto const previous_work = clock.last_work_ns();
-          auto const next = clock.finish_at(done, 0, {blank, refresh}, draw);
+          auto const next          = clock.finish_at(done, 0, {blank, refresh}, draw);
           if (!i) check(next >= done && next < done + refresh);
           auto const delay = clock.dynamic_delay_ns();
           check((next - delay - start) % refresh == 0);
@@ -163,14 +170,14 @@ auto main() -> int {
     engine::platform::FramePacer timer;
     check(static_cast<bool>(timer.configure({.display_hz = static_cast<double>(display)})));
     unsigned logic{}, repeats{};
-    double peak_phase{};
+    double   peak_phase{};
     for (int i = 0; i < display * 10; ++i) {
       auto const now = start + std::llround(i * 1e9 / display);
       timer.begin_at(now);
       auto const slot = timer.schedule();
       check(slot.logic_steps <= 1 && slot.alpha >= 0 && slot.alpha <= 1);
-      logic += slot.logic_steps;
-      repeats += slot.logic_steps == 0;
+      logic     += slot.logic_steps;
+      repeats   += slot.logic_steps == 0;
       peak_phase = std::ranges::max(peak_phase, slot.alpha);
       check(logic == 1u + static_cast<unsigned>(i * 60 / display));
       check(std::abs(slot.alpha - static_cast<double>((i * 60) % display) / display) < 1e-6);
@@ -181,10 +188,12 @@ auto main() -> int {
     timer.begin_at(start + 600'000'000'000LL);
     check(timer.schedule().logic_steps == 1);
   }
-  for (auto policy: {engine::platform::Pacing{.high_refresh = false, .display_hz = 144},
-                     engine::platform::Pacing{.fast_mode = true, .display_hz = 240},
-                     engine::platform::Pacing{.uncapped = true, .display_hz = 120},
-                     engine::platform::Pacing{.display_hz = 61}}) {
+  for (auto policy: {
+         engine::platform::Pacing{.high_refresh = false, .display_hz = 144},
+         engine::platform::Pacing{.fast_mode = true, .display_hz = 240},
+         engine::platform::Pacing{.uncapped = true, .display_hz = 120},
+         engine::platform::Pacing{.display_hz = 61}
+  }) {
     engine::platform::FramePacer timer;
     check(static_cast<bool>(timer.configure(policy)));
     for (int i = 0; i < 4; ++i) {
@@ -224,6 +233,10 @@ auto main() -> int {
   variable.begin_at(start + 160'000'000);
   check(variable.schedule().logic_steps == 8);
 
+  check(!variable.recover_heavy_step(26'666'666));
+  check(variable.recover_heavy_step(26'666'667));
+  variable.begin_at(start + 300'000'000);
+  check(variable.schedule().logic_steps == 1);
   using namespace engine::pacing;
   BacklogPacer pacer;
   check(

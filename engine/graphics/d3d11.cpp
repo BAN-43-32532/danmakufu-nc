@@ -1149,27 +1149,15 @@ struct D3d11Backend::Impl {
         {0, 0, 0, 1}
     }
     );
-    auto const w = static_cast<float>(source.width), h = static_cast<float>(source.height);
-    auto const dw = static_cast<float>(target.width), dh = static_cast<float>(target.height);
-    auto       scale   = std::ranges::min(dw / w, dh / h);
-    auto const integer = pass.config.filter == present_filter::integer_nearest;
-    if (integer && scale >= 1) scale = std::floor(scale);
-    auto const           x = (dw - w * scale) * 0.5f, y = (dh - h * scale) * 0.5f;
-    D3D11_VIEWPORT const viewport{integer ? std::floor(x) : x, integer ? std::floor(y) : y, w * scale, h * scale, 0, 1};
+    auto const           w = static_cast<float>(source.width), h = static_cast<float>(source.height);
+    auto const           dw = static_cast<float>(target.width), dh = static_cast<float>(target.height);
+    Constants            values;
+    auto const           rect = present_viewport(pass.config, w, h, dw, dh, values);
+    D3D11_VIEWPORT const viewport{rect.x, rect.y, rect.width, rect.height, 0.f, 1.f};
     auto*                list = context.get();
     ID3D11DeviceContext_RSSetViewports(list, 1, &viewport);
     D3D11_RECT const full_rect{0, 0, static_cast<LONG>(target.width), static_cast<LONG>(target.height)};
     ID3D11DeviceContext_RSSetScissorRects(list, 1, &full_rect);
-    Constants values;
-    values.control = {
-      static_cast<unsigned>(pass.config.filter), pass.config.aa == present_aa::fxaa, pass.config.enable_cas, 0
-    };
-    values.options = {
-      scale,
-      scale,
-      std::ranges::clamp(pass.config.cas_sharpness, 0.f, 1.f),
-      std::ranges::clamp(pass.config.fxaa_strength, 0.f, 1.f)
-    };
     set_hdr(values, pass.config, target.format, stats.display_hdr);
     bind(
       PipelineKey{stream_kind::present, blend_mode::opaque, target.output().samples}.for_target(target.format),

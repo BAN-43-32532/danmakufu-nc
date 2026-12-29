@@ -327,7 +327,6 @@ auto SpriteList2DBuffer::add_vertex(Extent size, Transform3D const& transform, b
 
 auto SpriteList2DBuffer::close_vertex(Transform3D& transform) -> void {
   close_vertex();
-  if (sx) return;
   transform.position_ = {};
   transform.angle_    = {};
   transform.scale_    = {1, 1, 1};

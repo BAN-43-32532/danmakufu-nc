@@ -3,7 +3,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -36,10 +35,10 @@ def run(out, name, game, flags):
         playtest.prepare(inputs, base, clean=game=="hsob")
         if game=="dlw":
             (base/"replay").mkdir()
-            playtest.stage_file(inputs/"replay/DLW_replay1.dat", base/"replay/DLW_replay1.dat")
-        shutil.copyfile(ROOT/'tool'/f'{name}.keys',base/'route.keys')
+            os.link(inputs/"replay/DLW_replay1.dat", base/"replay/DLW_replay1.dat")
+        os.link(ROOT/'tool'/f'{name}.keys',base/'route.keys')
         exe=base/'dnc.exe'
-        shutil.copyfile(Path(sys.argv[1]),exe)
+        os.link(Path(sys.argv[1]),exe)
         trace=out/(name+'.trace')
         args=[exe,'--headless','--mute=1','--keys','route.keys','--simd=avx2',*flags.split()]
         result=subprocess.run(args,cwd=base,env=dict(os.environ,DNC_NO_UPDATE="1",DNC_ORDER_TRACE=str(trace),DNC_ORDER_IDENTITIES=str(trace.with_suffix(".ids")),DNC_ORDER_SEED="12345"),
@@ -79,6 +78,8 @@ def compare(trace):
 
 
 def main():
+    # Order runs never edit the script tree. Keep mutable saves private.
+    playtest.ASSETS.update({".dnh", ".txt", ".def", ".fx", ".inc"})
     select_fixture()
     folder=Path(sys.argv[2]).resolve()
     if not folder.is_relative_to(ROOT / 'build'):
@@ -92,7 +93,7 @@ def main():
         # replay-flow creates a child fixture one level above the binary.
         exe=Path(temp)/'bin/dnc.exe'
         exe.parent.mkdir()
-        shutil.copyfile(Path(sys.argv[1]),exe)
+        os.link(Path(sys.argv[1]),exe)
         trace=folder/'flow.trace'
         subprocess.run(['pwsh','-NoProfile','-File',ROOT/'test/replay-flow.ps1','-Exe',exe],
                        env=dict(os.environ,DNC_NO_UPDATE="1",DNC_ORDER_TRACE=str(trace),DNC_ORDER_IDENTITIES=str(trace.with_suffix(".ids")),DNC_ORDER_SEED='12345'),check=True,timeout=300)

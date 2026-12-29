@@ -14,7 +14,7 @@ constexpr unsigned cull_none = 1, cull_cw = 2, cull_ccw = 3;
 auto RenderSession::start() -> bool {
   release_scratch();
   pivot_source = {};
-  slot = {};
+  slot         = {};
   initial_clears_.clear();
   pending_.clear();
   batches_.clear();
@@ -597,7 +597,13 @@ auto RenderSession::prepare_frame() -> void {
 // Never move glyphs past a depth dependency, canvas readback or offscreen pass.
 auto RenderSession::compose_text() -> void {
   auto const factor = text_scale();
-  if (factor <= 1 || frame.presents.size() != 1 || frame.presents.front().source != canvas) return;
+  if (
+    factor <= 1
+    || frame.presents.size() != 1
+    || frame.presents.front().source != canvas
+    || frame.presents.front().config.stretch_fill
+  )
+    return;
   auto        first = frame.passes.size();
   std::size_t offset{};
   for (auto i = frame.passes.size(); i > 0; --i) {

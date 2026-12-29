@@ -1,6 +1,7 @@
 export module dnc.engine.session;
 import std;
 import dnc.engine.core.directory;
+import dnc.engine.core.record;
 import dnc.engine.core.type;
 export import dnc.engine.core;
 export import dnc.engine.session.content;
@@ -68,6 +69,7 @@ class EngineCore {
   presentation::Output    output;
   overlay::Overlay        overlay;
   content::Catalog        content;
+  record::WriteQueue      saves;
   script::ReadAhead       prefetch;
   script::Runtime         runtime;
 
@@ -137,6 +139,7 @@ class EngineCore {
     if (stopped_) return;
     stopped_ = true;
     context.jobs.stop();
+    saves.drain();
     content.close();
     prefetch.invalidate();
     context.audio.quiesce();

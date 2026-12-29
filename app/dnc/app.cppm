@@ -128,6 +128,7 @@ export struct Application {
   auto paint_scene() -> void;
   auto render() -> void;
   auto start(SDL_Window*) -> bool;
+  auto start_system() -> bool;
   auto iterate() -> bool;
   auto logic_step(bool final_step, unsigned steps) -> bool;
   auto finish() -> void;
@@ -164,6 +165,12 @@ export struct Application {
   SDL_Window* main_window{};
   bool        screenshot{}, initial_screen{true};
 
+  struct StageAssets;
+  std::shared_ptr<StageAssets>           stage_assets;
+  auto                                   connect_preload() -> void;
+  auto                                   flush_manifest() -> void;
+  bool                                   loading_bench{};
+  std::chrono::steady_clock::time_point  last_loading{};
   bool                                   sampling{};
   bool                                   pause_on_blur{true}, blur_paused{}, skip_key_enabled{true};
   bool                                   socd_last_input{};

@@ -725,16 +725,21 @@ struct Services: dx::Device {
     MODE_BLEND_ALPHA_INV
   };
 
-  static constexpr auto                              TARGET_TRANSITION = "__RENDERTARGET_TRANSITION__";
-  simd::Plan                                         plan{};
-  jobs::JobSystem*                                   jobs{};
-  Trace*                                             trace{};
-  Counters*                                          profile{};
-  Callback<void(std::string const&)>                 info;
-  Callback<bool(std::string const&, std::uint64_t*)> mount;
-  session::Camera3D                                  backup3{};
-  session::Camera2D                                  backup2{};
-  std::optional<math::Vec2>                          focus;
+  static constexpr auto                                       TARGET_TRANSITION = "__RENDERTARGET_TRANSITION__";
+  simd::Plan                                                  plan{};
+  jobs::JobSystem*                                            jobs{};
+  bool                                                        async_stage{};
+  Callback<void(std::string const&)>                          prime_asset;
+  Callback<bool(bool)>                                        assets_ready;
+  Callback<void(std::string const&, std::string const&, int)> stage_manifest;
+  Callback<std::string(std::string const&, bool)>             stage_text;
+  Trace*                                                      trace{};
+  Counters*                                                   profile{};
+  Callback<void(std::string const&)>                          info;
+  Callback<bool(std::string const&, std::uint64_t*)>          mount;
+  session::Camera3D                                           backup3{};
+  session::Camera2D                                           backup2{};
+  std::optional<math::Vec2>                                   focus;
 
   auto& projection() { return services.camera ? *services.camera : backup3; }
 
@@ -2191,6 +2196,7 @@ class StgStageScript: public StgControlScript {
   auto Func_GetEnemyBossSceneObjectID() -> int;
 
   auto typed_stage() const -> bool;
+  auto early_ph3sx_patterns() const -> bool;
   auto object_ids(std::span<int const> ids) -> ScriptValue;
 
   auto Func_GetEnemyBossObjectID() -> ScriptValue;
@@ -4797,6 +4803,10 @@ using StgSystemRuntime = engine::stg::SystemController<
 
 class StgSystemController: public StgSystemRuntime {
  public:
+  struct Preparation;
+  std::shared_ptr<Preparation> preparing, hints;
+  auto commit_stage(bool wait, std::string_view key = {}, std::optional<std::string_view> area = {}) -> void;
+  auto prime_script(std::string const& path, int kind) -> void;
   using StgSystemRuntime::StgSystemRuntime;
 
   enum : std::uint8_t { TASK_PRI_WORK = 4, TASK_PRI_RENDER = 4 };

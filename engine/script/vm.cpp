@@ -848,7 +848,9 @@ auto arithmetic(VirtualMachine* vm, int argc, V const* args) -> V {
     return out;
   }
   bool const real = a.numeric() || b.numeric();
-  if (op < left && (real || op == div)) {
+  bool const int_div =
+    op == div && !real && vm && vm->get_engine()->dialect_profile().semantics.early_ph3sx_int_division;
+  if (op < left && (real || (op == div && !int_div))) {
     auto x = floating(a), y = floating(b);
     if constexpr (op == add) return {&real_descriptor, x + y};
     if constexpr (op == sub) return {&real_descriptor, x - y};
@@ -869,13 +871,13 @@ auto arithmetic(VirtualMachine* vm, int argc, V const* args) -> V {
   if constexpr (op == sub) result = u - v;
   if constexpr (op == mul) result = u * v;
   if constexpr (op == negate) result = 0 - u;
-  if constexpr (op == mod || op == quotient) {
+  if constexpr (op == mod || op == quotient || op == div) {
     if (!y) {
       vm->raise_error(op == mod ? L"Integer modulo by zero" : L"Integer division by zero");
       return {};
     }
     if (y == -1) return V::integer(op == mod ? 0 : std::bit_cast<std::int64_t>(0 - u));
-    if constexpr (op == quotient) return V::integer(x / y);
+    if constexpr (op == quotient || op == div) return V::integer(x / y);
     auto r = x % y;
     return V::integer(r && (r < 0) != (y < 0) ? r + y : r);
   }
@@ -1457,7 +1459,7 @@ auto CompiledScript::lower() -> void {
     }
     codes_t{}.swap(b.codes);
   }
-  if (auto status = analyze(program); !status) {
+  if (auto status = analyze(program, false, dialect_.semantics.early_ph3sx_int_division); !status) {
     error_         = true;
     error_line_    = status.error().line;
     error_message_ = to_wide(std::string(status.error().message));

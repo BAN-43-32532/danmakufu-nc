@@ -372,6 +372,103 @@ auto detect_untyped_engine(record::UntypedRecordFile const& file) -> script::Det
   return text.contains("zlabel") ? script::DetectedEngine::zlabel : script::DetectedEngine::ph3sx;
 }
 
+auto lower_ascii(std::string_view input) -> std::string {
+  std::string out{input};
+  for (auto& c: out)
+    if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+  return out;
+}
+
+auto is_zlabel_common_data(std::filesystem::path const& file) -> bool {
+  auto reader = io::File::reader(file.native());
+  if (!reader) return false;
+  auto const size = reader->size();
+  if (!size || *size < 16) return false;
+  std::array<std::byte, 16> header{};
+  if (!reader->read_exact(0, std::span{header})) return false;
+  constexpr std::string_view magic{"DNHCDR\0\0", 8};
+  if (!std::ranges::equal(std::span{header}.first(magic.size()), std::as_bytes(std::span{magic}))) return false;
+  std::uint64_t version{};
+  for (unsigned i{}; i < 8; ++i)
+    version |= static_cast<std::uint64_t>(std::to_integer<unsigned>(header[8 + i])) << (i * 8U);
+  return (version >> 24U) == (record::zlabel_version >> 24U);
+}
+
+auto is_zlabel_executable(std::filesystem::path const& file) -> bool {
+  auto const name = lower_ascii(io::utf8_path(file.filename().native()));
+  if (!name.ends_with(".exe") || name.starts_with("dnc")) return false;
+  auto reader = io::File::reader(file.native());
+  if (!reader) return false;
+  auto const size = reader->size();
+  if (!size || *size < 64 || *size > 32ull * 1024 * 1024) return false;
+
+  constexpr std::size_t      chunk_size{64uz * 1024};
+  constexpr std::size_t      overlap{32uz};
+  constexpr std::string_view self_marker{"dnc_config.dat"};
+  constexpr std::string_view zlabel_tag{"ph3sx-zlabel"};
+  constexpr std::string_view round_base{"round_base\0", 11};
+  constexpr std::string_view floor_base{"floor_base\0", 11};
+  constexpr std::string_view ceil_base{"ceil_base\0", 10};
+
+  std::vector<char> buffer(overlap + chunk_size);
+  std::size_t       keep{};
+  std::uint64_t     offset{};
+  bool              has_tag{};
+  bool              has_round{};
+  bool              has_floor{};
+  bool              has_ceil{};
+
+  while (offset < *size) {
+    auto const count =
+      static_cast<std::size_t>(std::ranges::min(static_cast<std::uint64_t>(chunk_size), *size - offset));
+    auto const total = static_cast<std::size_t>(keep + count);
+    auto const dest  = std::as_writable_bytes(std::span{buffer}.subspan(keep, count));
+    if (!reader->read_exact(offset, dest)) return false;
+    std::string_view const view{buffer.data(), total};
+    if (view.contains(self_marker)) return false;
+    has_tag   |= view.contains(zlabel_tag);
+    has_round |= view.contains(round_base);
+    has_floor |= view.contains(floor_base);
+    has_ceil  |= view.contains(ceil_base);
+    offset    += count;
+    keep       = std::ranges::min(overlap, view.size());
+    std::ranges::copy(view.substr(view.size() - keep), buffer.begin());
+  }
+  return has_tag || (has_round && has_floor && has_ceil);
+}
+
+auto detect_directory_zlabel(std::string const& root) -> bool {
+  std::error_code ec;
+  auto const      root_path = std::filesystem::path{io::native_path(root)};
+  auto const      scan_dat  = [&](std::filesystem::path const& dir) {
+    if (!std::filesystem::is_directory(dir, ec) || ec) {
+      ec.clear();
+      return false;
+    }
+    for (std::filesystem::directory_iterator it{dir, ec}, end; !ec && it != end; it.increment(ec)) {
+      if (!it->is_regular_file(ec) || ec) {
+        ec.clear();
+        continue;
+      }
+      auto const name = lower_ascii(io::utf8_path(it->path().filename().native()));
+      if (name.ends_with(".dat") && is_zlabel_common_data(it->path())) return true;
+    }
+    ec.clear();
+    return false;
+  };
+  if (scan_dat(root_path / "data") || scan_dat(root_path)) return true;
+
+  if (!std::filesystem::is_directory(root_path, ec) || ec) return false;
+  for (std::filesystem::directory_iterator it{root_path, ec}, end; !ec && it != end; it.increment(ec)) {
+    if (!it->is_regular_file(ec) || ec) {
+      ec.clear();
+      continue;
+    }
+    if (is_zlabel_executable(it->path())) return true;
+  }
+  return false;
+}
+
 [[nodiscard]] auto valid_config(RecordBuffer const& record) -> bool {
   if (record.get_record_as_integer("version") != 1) return false;
   for (auto name: {"version", "modeScreen", "sizeWindow", "fpsType", "padIndex", "mapKey_size"}) {
@@ -568,11 +665,15 @@ auto Configuration::load_config_file() -> bool {
       if (*detected == script::DetectedEngine::ph3sx_130 || !has_ph3sx_def_keys_) detected_engine_ = *detected;
     }
   }
+  if (detected_engine_ == script::DetectedEngine::ph3sx && detect_directory_zlabel(root_))
+    detected_engine_ = script::DetectedEngine::zlabel;
   apply_screen_mode(presentation::GameMode::automatic);
   if (!source.exists) return false;
 
   if (auto raw = record::read_untyped_record(native, {.magic = std::string_view("DNHCNFG\0", 8)}); raw) {
-    detected_engine_  = detect_untyped_engine(*raw);
+    detected_engine_ = detect_untyped_engine(*raw);
+    if (detected_engine_ == script::DetectedEngine::ph3sx && detect_directory_zlabel(root_))
+      detected_engine_ = script::DetectedEngine::zlabel;
     native_read_only_ = true;
     apply_screen_mode(presentation::GameMode::automatic);
     if (!primary.exists) {

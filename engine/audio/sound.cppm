@@ -165,6 +165,7 @@ class SoundCatalog {
   explicit SoundCatalog(audio::AudioSystem& device, SoundEvents events = {}):
     bus_(std::make_unique<SoundBus>(device, std::move(events))) {}
 
+  auto               prime(std::string const& path, ByteSource source) -> void;
   [[nodiscard]] auto pin(std::string const& path, std::function_ref<result<ByteSource>()> open) -> result<SoundSource>;
   [[nodiscard]] auto first_player(std::string_view path) const -> Player;
   [[nodiscard]] auto cache_stats() const -> StaticCacheStats;

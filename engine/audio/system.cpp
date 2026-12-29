@@ -689,12 +689,19 @@ struct AudioSystem::Impl {
     }
   };
 
+  struct Decode {
+    VoiceHandle              handle;
+    std::unique_ptr<Decoder> decoder;
+  };
+
   struct Slot {
+    std::shared_ptr<Decode>  decoding;
+    StaticPcm                resident;
     std::uint32_t            generation{1};
     std::unique_ptr<Decoder> decoder;
     bool                     paused{}, mixing{};
 
-    [[nodiscard]] auto occupied() const noexcept -> bool { return mixing || decoder != nullptr; }
+    [[nodiscard]] auto occupied() const noexcept -> bool { return mixing || decoding || decoder != nullptr; }
 
     std::uint64_t              revision{};
     VoiceSnapshot              state;
@@ -709,6 +716,8 @@ struct AudioSystem::Impl {
 
     auto release() -> std::unique_ptr<Decoder> {
       ++generation;
+      decoding.reset();
+      resident.reset();
       mixing = false;
       pcm.reset();
       return std::move(decoder);
@@ -739,19 +748,23 @@ struct AudioSystem::Impl {
   std::vector<Slot>     slots;
   std::array<double, 3> divisions{100, 100, 100};
 
-  std::mutex              mutex;
-  std::condition_variable wake;
-  bool                    pending{}, suspended{};
-  bool                    retry_on_play{};
-  OutputStatus            output{};
-  std::uint64_t           revision{};
-  simd::Plan const        plan;
-  bool const              muted;
-  bool const              offline, realtime;
-  std::uint32_t const     requested_rate;
-  double const            tempo;
-  std::once_flag          stopped;
-  std::jthread            worker;  // Joined before slots or mutex are destroyed.
+  std::mutex                        mutex;
+  std::condition_variable           wake;
+  bool                              pending{}, suspended{};
+  bool                              retry_on_play{};
+  OutputStatus                      output{};
+  std::uint64_t                     revision{};
+  simd::Plan const                  plan;
+  bool const                        muted;
+  bool const                        offline, realtime;
+  std::uint32_t const               requested_rate;
+  double const                      tempo;
+  std::once_flag                    stopped;
+  std::condition_variable           changed;
+  std::deque<std::weak_ptr<Decode>> queue;
+  bool                              closing{};
+  std::array<std::jthread, 2>       decoders;
+  std::jthread                      worker;  // Joined before slots or mutex are destroyed.
 
   Impl(audio_output_mode mode, simd::Plan selected, bool mute, std::uint32_t rate, double speed):
     plan(selected),
@@ -764,7 +777,8 @@ struct AudioSystem::Impl {
     if (offline) output.mode = mode;
     if (realtime) {
       output.ready = false;
-      worker       = std::jthread([this](std::stop_token const& stop) { run(stop); });
+      for (auto& thread: decoders) thread = std::jthread{[this] { decode(); }};
+      worker = std::jthread([this](std::stop_token const& stop) { run(stop); });
     }
   }
 
@@ -776,10 +790,47 @@ struct AudioSystem::Impl {
       worker.request_stop();
       {
         std::lock_guard guard{mutex};
+        closing = true;
+        for (auto& slot: slots)
+          if (slot.decoding) slot.release();
+        changed.notify_all();
         signal();
       }
+      for (auto& thread: decoders) thread.join();
       worker.join();
     });
+  }
+
+  auto decode() -> void {
+    std::unique_lock lock{mutex};
+    while (!closing) {
+      changed.wait(lock, [&] { return closing || !queue.empty(); });
+      if (closing) return;
+      auto job = queue.front().lock();
+      queue.pop_front();
+      if (!job) continue;
+      lock.unlock();
+      auto const ok = job->decoder->make_resident();
+      lock.lock();
+      if (auto* slot = find(job->handle); slot && slot->decoding == job) {
+        if (ok) {
+          slot->decoder      = std::move(job->decoder);
+          slot->state.stream = slot->decoder->info();
+          slot->resident     = slot->decoder->resident();
+          slot->decoding.reset();
+          ++output.static_decodes;
+        } else slot->release();
+        changed.notify_all();
+      }
+    }
+  }
+
+  auto await_voice(VoiceHandle handle, std::unique_lock<std::mutex>& lock) -> Slot* {
+    changed.wait(lock, [&] {
+      auto const* slot = find(handle);
+      return !slot || !slot->decoding;
+    });
+    return find(handle);
   }
 
   auto signal() -> void {
@@ -1229,29 +1280,45 @@ auto AudioSystem::output_mode() const -> audio_output_mode { return output_statu
 
 auto AudioSystem::create_voice(ByteSource source, StaticPcm* cache, bool classic) -> result<VoiceHandle> {
   // The silent clock advances from stream metadata and never requests a PCM buffer.
-  bool const hit = cache && *cache;
-  auto       decoder =
-    hit ? Decoder::from_static(*cache) : Decoder::open(std::move(source), impl_->offline || impl_->realtime);
+  bool const hit   = cache && *cache;
+  auto const bytes = source.size();
+  if (impl_->realtime && !hit) source.retain_view();
+  auto decoder = hit ? Decoder::from_static(*cache) : Decoder::open(std::move(source), impl_->offline);
   if (!decoder) return std::unexpected(decoder.error());
   if (!classic && !decoder->info().supported_by_sx()) return std::unexpected{error::unsupported_format};
   auto            owned = std::make_unique<Decoder>(std::move(*decoder));
   std::lock_guard guard{impl_->mutex};
-  auto&           slots = impl_->slots;
-  std::size_t     index{};
+  if (impl_->closing) return std::unexpected(error::invalid_handle);
+  auto&       slots = impl_->slots;
+  std::size_t index{};
   while (index < slots.size() && (slots[index].occupied() || !slots[index].generation)) ++index;
   if (index == slots.size()) slots.emplace_back();
   auto& slot    = slots[index];
   slot.playback = {};
   slot.state    = {.stream = owned->info(), .tempo = impl_->tempo};
   if (!impl_->requested_rate && !impl_->realtime) impl_->output.sample_rate = slot.state.stream.sample_rate;
-  slot.paused  = false;
+  slot.paused       = false;
+  auto const handle = VoiceHandle{static_cast<std::uint32_t>(index), slot.generation};
+  if (!hit && impl_->realtime && slot.state.stream.uses_static_buffer(bytes)) {
+    slot.decoding = std::make_unique<Impl::Decode>(Impl::Decode{.handle = handle, .decoder = std::move(owned)});
+    impl_->queue.emplace_back(slot.decoding);
+    impl_->changed.notify_all();
+    ++impl_->output.voices_created;
+    return handle;
+  }
   slot.decoder = std::move(owned);
   if (!hit && slot.decoder->resident()) {
     ++impl_->output.static_decodes;
     if (cache) *cache = slot.decoder->resident();
   }
   ++impl_->output.voices_created;
-  return VoiceHandle{static_cast<std::uint32_t>(index), slot.generation};
+  return handle;
+}
+
+auto AudioSystem::resident(VoiceHandle handle) const -> StaticPcm {
+  std::scoped_lock lock{impl_->mutex};
+  auto const*      slot = impl_->find(handle);
+  return slot ? slot->resident : StaticPcm{};
 }
 
 auto AudioSystem::reset_idle_voice(VoiceHandle handle) -> bool {
@@ -1273,6 +1340,7 @@ auto AudioSystem::destroy_voice(VoiceHandle handle) -> status {
   auto*                    slot = impl_->find(handle);
   if (!slot) return std::unexpected(error::invalid_handle);
   retired = slot->release();
+  impl_->changed.notify_all();
   impl_->signal();
   return {};
 }
@@ -1285,12 +1353,14 @@ auto AudioSystem::clear() -> void {
   retired.reserve(impl_->slots.size());
   for (auto& slot: impl_->slots)
     if (slot.occupied()) retired.push_back(slot.release());
+  impl_->queue.clear();
+  impl_->changed.notify_all();
   impl_->signal();
 }
 
 auto AudioSystem::play(VoiceHandle handle, PlayParams params) -> status {
-  std::lock_guard guard{impl_->mutex};
-  auto*           slot = impl_->find(handle);
+  std::unique_lock guard{impl_->mutex};
+  auto*            slot = impl_->await_voice(handle, guard);
   if (!slot) return std::unexpected(error::invalid_handle);
   auto& state = slot->state;
   if (state.playing && !params.retrigger_if_playing) return {};
@@ -1344,8 +1414,8 @@ auto AudioSystem::stop(VoiceHandle handle) -> status {
 
 auto AudioSystem::seek(VoiceHandle handle, double seconds) -> status {
   std::unique_ptr<Decoder> retired;
-  std::lock_guard          guard{impl_->mutex};
-  auto*                    slot = impl_->find(handle);
+  std::unique_lock         guard{impl_->mutex};
+  auto*                    slot = impl_->await_voice(handle, guard);
   if (!slot) return std::unexpected(error::invalid_handle);
   auto& state = slot->state;
   if (!(seconds >= 0 && seconds <= state.stream.duration())) return std::unexpected(error::invalid_argument);
@@ -1491,10 +1561,10 @@ auto AudioSystem::sample_rate(VoiceHandle handle) const -> result<std::uint32_t>
 }
 
 auto AudioSystem::render_offline(VoiceHandle handle, std::span<float> samples) -> result<std::size_t> {
-  if (!impl_->offline) return std::unexpected(error::invalid_argument);
   std::unique_ptr<Decoder> retired;
-  std::lock_guard          guard{impl_->mutex};
-  auto* const              slot = impl_->find(handle);
+  std::unique_lock         guard{impl_->mutex};
+  auto* const              slot = impl_->await_voice(handle, guard);
+  if (!impl_->offline) return std::unexpected(error::invalid_argument);
   if (!slot) return std::unexpected(error::invalid_handle);
   auto const& s = slot->state;
   if (samples.size() % s.stream.channels) return std::unexpected(error::invalid_argument);

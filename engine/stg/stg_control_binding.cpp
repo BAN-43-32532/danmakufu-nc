@@ -55,6 +55,10 @@ auto StgControlScript::Func_SaveCommonDataAreaA1(std::string const& area) -> boo
 
   RecordBuffer record;
   if (!shared_area->write_record(record)) return false;
+  if (auto* saves = client_ports().saves) {
+    auto bytes = record.encode(record::header);
+    return bytes && saves->submit(path_save, *bytes, true);
+  }
   bool res = record.write_to_file(path_save);
 
   return res;
@@ -75,7 +79,8 @@ auto StgControlScript::Func_LoadCommonDataAreaA1(std::string const& area) -> boo
   std::string path_save = EPathProperty::get_common_data_path(path_main, area);
   if (profile_.semantics.typed_int64) return common_file(area, path_save, false);
   RecordBuffer record;
-  bool         res = record.read_from_file(path_save);
+  if (auto* saves = client_ports().saves) saves->wait(path_save);
+  bool res = record.read_from_file(path_save);
   if (!res) return false;
 
   std::shared_ptr<ScriptCommonData> shared_area = std::make_unique<ScriptCommonData>();
@@ -104,6 +109,10 @@ auto StgControlScript::Func_SaveCommonDataAreaA2(SaveCommonDataAreaA2Args const&
 
   RecordBuffer record;
   if (!shared_area->write_record(record)) return false;
+  if (auto* saves = client_ports().saves) {
+    auto bytes = record.encode(record::header);
+    return bytes && saves->submit(path_save, *bytes, false);
+  }
   bool res = record.write_to_file(path_save, {}, false);
 
   return res;
@@ -119,7 +128,8 @@ auto StgControlScript::Func_LoadCommonDataAreaA2(LoadCommonDataAreaA2Args const&
   if (common_data_manager == nullptr) return {};
 
   RecordBuffer record;
-  bool         res = record.read_from_file(path_save);
+  if (auto* saves = client_ports().saves) saves->wait(path_save);
+  bool res = record.read_from_file(path_save);
   if (!res) return false;
 
   std::shared_ptr<ScriptCommonData> shared_area = std::make_unique<ScriptCommonData>();
@@ -401,9 +411,7 @@ auto StgControlScript::RenderToTextureB2(std::string const& name, int id, bool c
   });
 }
 
-auto StgControlScript::Func_GetCurrentFps() -> double {
-  return typed_script() ? GetCurrentRenderFps() : GetCurrentUpdateFps();
-}
+auto StgControlScript::Func_GetCurrentFps() -> double { return GetCurrentUpdateFps(); }
 
 auto StgControlScript::Func_GetStageTime() -> ScriptValue {
   auto*      controller{system_controller_ ? system_controller_->get_stage_controller() : nullptr};

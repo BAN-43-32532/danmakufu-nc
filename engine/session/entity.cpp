@@ -259,10 +259,7 @@ auto List::append_vertex() -> void {
 auto List::freeze_vertices() -> void {
   buffer.sx = device && device->client.dialect && device->client.dialect->semantics.typed_int64;
   buffer.close_vertex();
-  if (buffer.sx) {
-    render_tint = buffer.color;
-    return;
-  }
+  if (buffer.sx) render_tint = buffer.color;
   position_ = {};
   angle_    = {};
   scale_    = {1, 1, 1};

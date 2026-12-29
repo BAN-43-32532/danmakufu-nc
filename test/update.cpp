@@ -27,7 +27,35 @@ void write(Path const& file, std::string_view bytes) { test_files::write(file, b
 
 void versions() {
   static_assert(newer({.candidate = "1.10.0", .current = "1.9.999"}));
+  static_assert(newer({.candidate = "0.2.0", .current = "0.2.0", .candidate_revision = 1, .current_revision = 0}));
+  static_assert(!newer({.candidate = "0.2.0", .current = "0.2.0", .candidate_revision = 1, .current_revision = 1}));
+  static_assert(newer({.candidate = "0.2.1", .current = "0.2.0", .candidate_revision = 0, .current_revision = 99}));
+  static_assert(!newer({.candidate = "0.2.0", .current = "0.2.1", .candidate_revision = 99, .current_revision = 0}));
+  static_assert(parse_release_key("0.2.1+3").has_value() && parse_release_key("0.2.1+3")->revision == 3);
+  static_assert(parse_release_key("0.2.1").has_value() && parse_release_key("0.2.1")->revision == 0);
   check(current_version() == "0.2.0");
+  check(current_revision() == 0);
+  check(format_release_key("0.2.0", 0) == "0.2.0");
+  check(format_release_key("0.2.0", 2) == "0.2.0+2");
+  for (auto bad_key: {"0.2.0+0", "0.2.0+01", "0.2.0+", "0.2.0+abc", "0.2.0+1000000000"})
+    check(!parse_release_key(bad_key));
+  check(engine::presentation::valid_option("ignored_update_version", "0.2.0+1"));
+  check(!engine::presentation::valid_option("ignored_update_version", "0.2.0+0"));
+  Manifest hotfix{};
+  hotfix.tag      = current_version();
+  hotfix.revision = current_revision() + 1;
+  Manifest upgrade{};
+  upgrade.tag = "9.9.9";
+  check(is_hotfix(hotfix) && !is_hotfix(upgrade));
+  for (int lang: {0, 1, 2}) {
+    auto const text = prompt_instruction(hotfix, lang);
+    check(!text.contains(current_version()) && !text.contains("r0") && !text.contains("r1"));
+    check(!text.contains("新版本") && !text.contains("new version"));
+  }
+  check(prompt_instruction(hotfix, 0).contains("hotfix"));
+  check(prompt_instruction(hotfix, 1).contains("热补丁"));
+  check(prompt_instruction(hotfix, 2).contains("ホットフィックス"));
+  check(prompt_instruction(upgrade, 0) == std::format("dnc v{} → v9.9.9", current_version()));
   check(version("1.10.0").has_value());
   check(newer({.candidate = "1.10.0", .current = "1.9.999"}));
   check(!newer({.candidate = "1.0.0", .current = "1.0.0"}));
@@ -123,11 +151,11 @@ void network(std::string base, std::string key) {
     check(!parse({.json = copy, .endpoint = source}));
   }
   auto race = [&](bool reverse) {
-    auto slow    = endpoint("slow");
-    auto fast    = endpoint("fast");
-    auto start   = std::chrono::steady_clock::now();
+    auto       slow     = endpoint("slow");
+    auto       fast     = endpoint("fast");
+    auto       start    = std::chrono::steady_clock::now();
     auto const priority = GetThreadPriority(GetCurrentThread());
-    auto winner  = probe(reverse ? fast + ";" + slow : slow + ";" + fast, key);
+    auto       winner   = probe(reverse ? fast + ";" + slow : slow + ";" + fast, key);
     auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
     std::print("fast source {:d}: {:d} ms\n", reverse ? 1 : 2, static_cast<long long>(elapsed.count()));
     check(GetThreadPriority(GetCurrentThread()) == priority);
@@ -211,12 +239,14 @@ void network(std::string base, std::string key) {
     check(progress.bytes.load() == release.game.size + release.config.size);
   };
   receive();
+
   struct RestartTest {
     engine::platform::SingleInstance lock{};
-    std::string directory;
-    std::filesystem::path config;
-    int calls{};
+    std::string                      directory;
+    std::filesystem::path            config;
+    int                              calls{};
   } state{.directory = root.string(), .config = config};
+
   check(state.lock.acquire("dnc_update_test", state.directory));
   auto unlock = [&] {
     check(state.lock.locked());
@@ -229,7 +259,7 @@ void network(std::string base, std::string key) {
     ++state.calls;
   };
   RestartHooks const hooks{.before_restart = unlock, .after_restart_failure = relock};
-  auto launch = [&](bool success) {
+  auto               launch = [&](bool success) {
     engine::platform::SingleInstance replacement;
     check(replacement.acquire("dnc_update_test", state.directory));
     return success;
@@ -301,6 +331,38 @@ void network(std::string base, std::string key) {
   check(read(tools / "renamed v0.2.0.exe") == old && find_installed_archiver(tools) == renamed);
   install_tools(true, false, true);
   check(!std::filesystem::exists(tools / "renamed.EXE.old") && read(fake) == "third-party");
+
+  // Verify revision parsing and GitHub-style signed-ZIP EOCD comment + DEFLATE extraction.
+  auto const rev_manifest = parse({
+    .json     = R"({"version":"0.2.0","revision":2,"archive_file":"dnc.zip","notes_zh":"热修"})",
+    .endpoint = endpoint("ok"),
+  });
+  check(rev_manifest && rev_manifest->revision == 2 && rev_manifest->archive_url == base + "/ok/dnc.zip");
+  check(!parse({.json = R"({"version":"0.2.0","revision":01})", .endpoint = endpoint("ok")}));
+  auto const gh_endpoint = base + "/BAN-43-32532/danmakufu-nc/releases/latest";
+  auto const gh_release  = probe(gh_endpoint, key);
+  check(gh_release && gh_release->tag == "0.3.0" && gh_release->revision == 2 && !gh_release->archive_url.empty());
+  auto const gh_stage = root / "gh-stage";
+  check(std::filesystem::create_directory(gh_stage));
+  Progress gh_progress{};
+  check(download(gh_stage, *gh_release, gh_progress));
+  check(read(gh_stage / "dnc.exe") == "new game" && read(gh_stage / "dnc_config.exe") == "new config");
+  check(!std::filesystem::exists(gh_stage / "dnc_update.zip"));
+  auto const gh_tampered = probe(base + "/bad-gh/releases/latest", key);
+  check(!gh_tampered && gh_tampered.error() == UpdateError::signature);
+  auto const store_release = probe(base + "/store-gh/releases/latest", key);
+  check(store_release && store_release->tag == "0.3.0");
+  auto const store_stage = root / "store-stage";
+  check(std::filesystem::create_directory(store_stage));
+  Progress store_progress{};
+  check(download(store_stage, *store_release, store_progress));
+  check(read(store_stage / "dnc.exe") == "new game" && read(store_stage / "dnc_config.exe") == "new config");
+  auto const bad_sha_zip = root / "bad-sha.zip";
+  write(bad_sha_zip, read("bad-sha.zip"));
+  auto const bad_sha_stage = root / "bad-sha-stage";
+  check(std::filesystem::create_directory(bad_sha_stage));
+  check(!extract_archive(bad_sha_zip, bad_sha_stage, *gh_release, false));
+  std::println("loopback: revision parsing, GitHub HEAD/Range signed-ZIP comment, DEFLATE/STORE extraction passed");
   std::println("loopback: strict sizes, hash, cancellation, exact repair, rollback, running image, backups passed");
 }
 
@@ -365,14 +427,14 @@ int main(int argc, char** argv) {
   }
   check(arguments.size() == 3 && arguments[1].starts_with("http://127.0.0.1:"));
   auto lang = engine::platform::default_ui_language();
-  auto id = PRIMARYLANGID(GetUserDefaultUILanguage());
+  auto id   = PRIMARYLANGID(GetUserDefaultUILanguage());
   check(lang == (id == LANG_CHINESE ? "zh-CN" : id == LANG_JAPANESE ? "ja" : "en"));
   // GDI can cache a deleted font handle. Verify ownership and bounded live GDI resources.
   auto const before = GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS);
   for (unsigned dpi: {96u, 144u, 192u}) {
     std::vector<MessageFont> batch;
     for (unsigned i{}; i < 64; ++i) batch.emplace_back(message_font(dpi + i));
-    auto font = message_font(dpi);
+    auto font   = message_font(dpi);
     auto handle = font.get();
     check(handle && GetObjectType(handle) == OBJ_FONT);
     auto owner = std::move(font);
@@ -394,8 +456,8 @@ int main(int argc, char** argv) {
     check(github != std::string_view::npos && lenen != std::string_view::npos && github < lenen);
   }
   SpeedTracker speed{};
-  auto start = std::chrono::steady_clock::time_point{};
-  auto at = [&](int ms) { return start + std::chrono::milliseconds{ms}; };
+  auto         start = std::chrono::steady_clock::time_point{};
+  auto         at    = [&](int ms) { return start + std::chrono::milliseconds{ms}; };
   check(!speed.sample(0, start) && !speed.sample(400, at(400)));
   check(speed.sample(500, at(500)) == 1000.);
   check(speed.sample(1200, at(1200)) == 1000.);

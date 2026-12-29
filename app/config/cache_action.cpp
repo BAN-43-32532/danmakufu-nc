@@ -8,6 +8,10 @@ import dnc.engine.core.config;
 import dnc.engine.core.type;
 
 namespace {
+auto is_hex16(std::string_view text) -> bool {
+  return text.size() == 16 && text.find_first_not_of("0123456789abcdef") == text.npos;
+}
+
 auto recognized(std::string_view name, bool shader) -> bool {
   if (!shader && name == engine::io::utf8_path(engine::io::native_key)) return true;
   auto const dot = name.rfind('.');
@@ -15,14 +19,18 @@ auto recognized(std::string_view name, bool shader) -> bool {
   auto const suffix = name.substr(dot);
   name              = name.substr(0, dot);
   if (!shader) {
+    if (suffix == ".asset") return is_hex16(name);
+    if (suffix == ".hot") return name.starts_with("stage-") && is_hex16(name.substr(6));
     return (suffix == ".seq" || suffix == ".src" || suffix == ".ir" || suffix == ".sse2" || suffix == ".avx2")
         && name.find_first_not_of("0123456789") == name.npos;
   }
   if (suffix != ".bin") return false;
   if (name.starts_with("dxbc-")) name.remove_prefix(5);
   else if (name.starts_with("spv-")) name.remove_prefix(4);
+  else if (name.starts_with("pso-")) name.remove_prefix(4);
+  else if (name.starts_with("builtin-")) name.remove_prefix(8);
   else return false;
-  return name.size() == 16 && name.find_first_not_of("0123456789abcdef") == name.npos;
+  return is_hex16(name);
 }
 }  // namespace
 

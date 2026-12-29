@@ -4,6 +4,7 @@ import dnc.engine.platform;
 import dnc.engine.asset.image;
 import dnc.engine.graphics;
 import dnc.engine.core.runtime;
+import dnc.engine.core.math;
 import dnc.vendor.sdl;
 import dnc.app;
 import dnc.engine.session;
@@ -11,7 +12,9 @@ import dnc.engine.core.config;
 import dnc.engine.session.render_session;
 
 namespace {
-unsigned fault{}, depth{};
+unsigned     fault{}, depth{};
+Application* starting{};
+bool         startup_error{};
 
 void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
@@ -22,7 +25,7 @@ void check(bool ok, std::source_location loc = std::source_location::current()) 
 
 void start(unsigned failure) {
   fault = failure;
-  void* state{};
+  void*                            state{};
   std::array<std::string_view, 11> args{
     "session.exe",
     "--headless",
@@ -50,7 +53,92 @@ void start(unsigned failure) {
   executor::quit(state);
   check(depth == 0 && journal.active_log_path.empty() && journal.dialog_log_path().empty());
 }
+
+auto display_matrix() -> void {
+  using namespace engine;
+  presentation::Output  owner;
+  runtime::GraphicsHost display{{}};
+  display.bind(owner);
+  display.request.name       = "d3d11";
+  display.device.prefer_warp = true;
+  display.device.prewarm     = false;
+  display.present.filter     = graphics::present_filter::compat_bilinear;
+  check(display.open(nullptr, {640, 480}, {1280, 800}));
+  display.viewport  = {0, 0, 640, 480};
+  auto const render = [&] {
+    display.pass().clear = {
+      {1, 1, 1, 1},
+      true
+    };
+    check(display.finish(true) && !display.present.stretch_fill);
+    image::Image pixels;
+    check(display.readback(display.output, pixels, {}) && pixels.width == 1280 && pixels.height == 800);
+    auto const lit = [&](unsigned x, unsigned y) { return pixels.rgba[(y * pixels.width + x) * 4] > 127; };
+    unsigned   width{}, height{};
+    for (unsigned x{}; x < pixels.width; ++x) width += lit(x, 400);
+    for (unsigned y{}; y < pixels.height; ++y) height += lit(640, y);
+    std::println("offscreen 1280x800 content={}x{}", width, height);
+    check(height == 800);
+    return width;
+  };
+  constexpr float ratio     = 5.f / 6.f;
+  display.display_transform = math::mul(math::scale(ratio, 1, 1), math::translation(320 * (1 - ratio), 0, 0));
+  auto const rect           = display.presentation_rect({1280, 800});
+  check(rect == graphics::Region{0, 0, 1280, 800});
+  check(display.screen_point(rect, {320, 200}) == std::array{160, 120});
+  auto const width = render();
+  check(width >= 1064 && width <= 1068);
+  display.present.filter     = graphics::present_filter::sharp_bilinear;
+  display.present.enable_cas = true;
+  display.present.aa         = graphics::present_aa::fxaa;
+  display.resize(1280, 800, true);
+  auto const sharp = render();
+  check(sharp >= 1065 && sharp <= 1068);
+  display.present.filter = graphics::present_filter::integer_nearest;
+  display.resize(1280, 800, true);
+  display.windowed_transform = math::identity();
+  check(render() == 1280);
+  display.windowed_transform.reset();
+  display.display_transform.reset();
+  // Removing the override restores the original 4:3 fit.
+  display.present.filter = graphics::present_filter::compat_bilinear;
+  display.resize(1280, 800, true);
+  auto const fitted = render();
+  check(fitted >= 1066 && fitted <= 1067);
+}
+
+auto stopped_session(bool startup) -> void {
+  startup_error = startup;
+  void*                                     state{};
+  constexpr std::array<std::string_view, 3> args{"session.exe", "--headless", "--pause-on-blur=1"};
+  auto const                                result = executor::init(&state, args);
+  check(state && starting && starting->instance.locked());
+  if (startup) {
+    check(result == SDL_APP_SUCCESS && !starting->running && !starting->system);
+  } else {
+    check(result == SDL_APP_CONTINUE && starting->running);
+    starting->headless = false;
+    starting->running  = false;
+    check(executor::iterate(state) == SDL_APP_SUCCESS && !starting->blur_paused);
+  }
+  check(!starting->frames);
+  engine::platform::SingleInstance retry;
+  auto const                       root = starting->instance_directory;
+  check(!retry.acquire("dnc", root));
+  executor::quit(state);
+  starting = nullptr;
+  check(!depth && retry.acquire("dnc", root));
+}
 }  // namespace
+
+auto session_starting(Application& app) -> void {
+  starting = &app;
+  // Exercise windowed error handling after headless device setup, with dialogs suppressed.
+  check(journal.suppress_dialog && !app.main_window);
+  if (startup_error) app.headless = false;
+  app.instance_directory = std::filesystem::current_path().string();
+  check(app.instance.acquire("dnc", app.instance_directory));
+}
 
 bool session_checkpoint(unsigned step) {
   check(++depth == step);
@@ -60,9 +148,13 @@ bool session_checkpoint(unsigned step) {
 void session_release(unsigned step) { check(depth && depth-- == step); }
 
 auto main(int argc, char** argv) -> int {
-  auto const arguments = engine::platform::normalize_arguments(argc, argv);
+  auto const                              arguments = engine::platform::normalize_arguments(argc, argv);
   std::span<std::string_view const> const options{arguments};
   if (options.size() == 2) {
+    if (options[1] == "--startup-error") {
+      stopped_session(true);
+      return 0;
+    }
     std::set_terminate([] { std::_Exit(42); });
     engine::presentation::Output empty;
     empty.visit([](auto&) { std::_Exit(43); });
@@ -79,9 +171,9 @@ auto main(int argc, char** argv) -> int {
   }
   using namespace engine;
   runtime::FrameControl timing;
-  timing.base_fps = 75;
+  timing.base_fps   = 75;
   timing.target_fps = 75;
-  timing.skip_rate = 7;
+  timing.skip_rate  = 7;
   check(timing.effective_logic_hz() == 93.75 && timing.fast_hz() == 656.25);
   runtime::FrameStats rates;
   for (int i = 1; i <= 144; ++i)
@@ -89,23 +181,23 @@ auto main(int argc, char** argv) -> int {
   check(rates.work_fps == 60 && rates.render_fps == 144);
   session::Config cfg{};
   cfg.output_sample_rate = 96000;
-  cfg.headless = true;
+  cfg.headless           = true;
   session::EngineCore core(cfg, {});
   check(!core.output.present());
   check(core.context.audio.output_status().sample_rate == 96000);
   {
-    presentation::Output owner;
+    presentation::Output  owner;
     runtime::GraphicsHost display{{}};
     display.bind(owner);
-    display.request.name = "d3d11";
+    display.request.name       = "d3d11";
     display.device.prefer_warp = true;
-    display.device.prewarm = false;
+    display.device.prewarm     = false;
     check(display.open(nullptr, {32, 24}, {64, 48}));
     check(!display.repeat_present());
     display.viewport = {0, 0, 32, 24};
-    auto& clear = display.pass().clear;
-    clear.enabled = true;
-    clear.color = {1, 0, 0, 1};
+    auto& clear      = display.pass().clear;
+    clear.enabled    = true;
+    clear.color      = {1, 0, 0, 1};
     check(display.finish(true));
     image::Image first, repeated;
     check(display.readback(display.output, first, {}) && first.width == 64 && first.height == 48);
@@ -120,6 +212,7 @@ auto main(int argc, char** argv) -> int {
     display.resize(96, 72);
     check(!display.repeat_present());
   }
+  display_matrix();
   platform::InputState input;
   check(static_cast<bool>(core.pacer.configure({.display_hz = 240})));
   for (int i = 0; i <= 8; ++i) {
@@ -190,7 +283,11 @@ auto main(int argc, char** argv) -> int {
   check(core.context.jobs.start({1}).has_value());
   bool drained{};
   check(core.context.jobs.post_loading([&] { drained = true; }));
+  auto const file = std::filesystem::temp_directory_path()
+                  / std::format("save-{}.bin", std::chrono::steady_clock::now().time_since_epoch().count());
+  check(core.saves.submit(file.string(), std::span{"testing", 7}, false));
   core.quiesce();
+  check(core.saves.writes() == 1 && std::filesystem::file_size(file) == 7 && std::filesystem::remove(file));
   bool updated{};
   catalog.change([&] {
     updated = true;
@@ -201,5 +298,6 @@ auto main(int argc, char** argv) -> int {
   for (unsigned i = 1; i <= static_cast<unsigned>(session::Step::system); ++i) start(i);
   start(0);
   start(0);
+  stopped_session(false);
   std::println("reverse unwind, stale reads and two fresh SDL sessions passed");
 }

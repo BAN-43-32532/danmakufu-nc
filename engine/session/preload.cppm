@@ -122,6 +122,7 @@ struct GpuImage {
 };
 
 struct GpuEffect {
+  bool                   warmed{};
   shader::Program        program;
   graphics::ShaderHandle handle{};
 };
@@ -137,10 +138,16 @@ class Queue {
     std::atomic<std::size_t>    pending{};
   };
 
-  mutable std::mutex      control_;
-  std::uint64_t           queue_id_{};
-  std::shared_ptr<State>  state_;
-  content::Catalog*       catalog_{};
+  mutable std::mutex     control_;
+  std::uint64_t          queue_id_{};
+  std::shared_ptr<State> state_;
+  content::Catalog*      catalog_{};
+  jobs::JobSystem*       jobs_{};
+  vfs::FileSystem*       files_{};
+  std::string            root_;
+  std::set<std::string>  scheduled_;
+  auto                   enqueue_locked(std::string path) -> bool;
+
   std::vector<FontWarmup> fonts_;
 
   auto reset_locked() noexcept -> void {
@@ -190,6 +197,9 @@ class Queue {
     std::string const& root
   ) -> status;
 
+  auto               enqueue(std::string path) -> void;
+  [[nodiscard]] auto take_matching(std::string const& path, std::vector<std::byte> const& bytes)
+    -> std::shared_ptr<GpuImage>;
   [[nodiscard]] auto take_ready(std::size_t max_count) -> std::vector<DecodedTexture>;
 
   auto warm_fonts(text::GlyphAtlas& atlas) -> status;
@@ -311,15 +321,16 @@ struct Residency {
     return {};
   }
 
+  std::atomic<std::uint64_t>                     preload_hits{};
   Queue                                          warmup;
   std::mutex                                     published_mutex;
   std::map<std::string, std::weak_ptr<GpuImage>> published;
 
   auto find_preloaded(std::string const& path, std::vector<std::byte> const& bytes) -> std::shared_ptr<GpuImage>;
 
-  auto consume(auto& gpu, text::GlyphAtlas& atlas) -> status {
+  auto consume(auto& gpu, text::GlyphAtlas& atlas, std::size_t count = 4) -> status {
     if (auto ok = warmup.warm_fonts(atlas); !ok) return ok;
-    auto ready = warmup.take_ready(128);
+    auto ready = warmup.take_ready(count);
     if (ready.empty()) return {};
     std::vector<std::shared_ptr<GpuImage>> batch;
     for (auto& value: ready) {

@@ -628,6 +628,7 @@ class ScriptUnit: public script::SourceStamp {
   std::vector<char>     source_;
 
  public:
+  script::AssetIndex               assets;
   std::shared_ptr<script::LineMap> lines = std::make_unique<script::LineMap>();
 
   [[nodiscard]] auto get_path() const noexcept -> std::wstring const& { return path_; }
@@ -761,20 +762,25 @@ using script::callback;
 using script::NumericBinding;
 using script::ScriptString;
 
+class ScriptCommonDataManager;
+
 struct ClientServices {
-  Callback<void(int, std::size_t)>                                 event{};
-  Callback<void(std::wstring const&)>                              error{};
-  VfsHost*                                                         files{};
-  script::VmRuntimeHooks                                           hooks{};
-  std::uint32_t                                                    seed{};
-  Random::Observe                                                  observe{};
-  Callback<void(std::wstring const&)>                              log{};
-  Callback<std::uint8_t(bool)>                                     enter{};
-  Callback<void(std::uint8_t)>                                     leave{};
-  Callback<void(std::wstring const&)>                              warn{};
-  std::optional<script::DialectProfile>                            dialect{};
-  std::string                                                      parent_directory{};
-  Callback<int(std::string_view, std::string_view, std::uint32_t)> message{};
+  Callback<void(value const*, value const*, ScriptCommonDataManager*)> stage_fence{};
+  Callback<void(script::AssetIndex const&)>                            preload{};
+  record::WriteQueue*                                                  saves{};
+  Callback<void(int, std::size_t)>                                     event{};
+  Callback<void(std::wstring const&)>                                  error{};
+  VfsHost*                                                             files{};
+  script::VmRuntimeHooks                                               hooks{};
+  std::uint32_t                                                        seed{};
+  Random::Observe                                                      observe{};
+  Callback<void(std::wstring const&)>                                  log{};
+  Callback<std::uint8_t(bool)>                                         enter{};
+  Callback<void(std::uint8_t)>                                         leave{};
+  Callback<void(std::wstring const&)>                                  warn{};
+  std::optional<script::DialectProfile>                                dialect{};
+  std::string                                                          parent_directory{};
+  Callback<int(std::string_view, std::string_view, std::uint32_t)>     message{};
 };
 
 class ScriptRandom {
@@ -842,11 +848,29 @@ class ScriptRandom {
     return mode_ == Mode::ph3_mt_u32 ? random_.ph3_real(low, high, observe_) : random_.real(low, high, observe_);
   }
 };
-class ScriptCommonDataManager;
+
 using ScriptEngineData = engine::runtime::ScriptUnit;
 
 class ScriptEngineCache: public engine::runtime::ScriptUnits {
+  std::uint64_t const owner_ = client_thread_id();
+
  public:
+  // Main-thread-only view valid for the synchronous duration of enter(). Workers still verify every source.
+  struct Prepared {
+    std::uint64_t                                                    ticket{};
+    std::map<std::wstring, std::shared_ptr<ScriptUnit>, std::less<>> units;
+  };
+
+  Prepared const* committing{};
+
+  [[nodiscard]] auto prepared(std::wstring const& path, std::uint64_t signature, std::uint64_t ticket) const
+    -> std::shared_ptr<ScriptUnit> {
+    if (client_thread_id() != owner_ || !committing || committing->ticket != ticket) return {};
+    auto const it = committing->units.find(path);
+    if (it == committing->units.end() || it->second->bindings != signature) return {};
+    return it->second;
+  }
+
   auto clear_contents() -> void;
 };
 
@@ -874,6 +898,10 @@ class ScriptClientBase {
   ScriptClientBase(ScriptClientBase&&)                         = delete;
   auto operator=(ScriptClientBase const&) -> ScriptClientBase& = delete;
   auto operator=(ScriptClientBase&&) -> ScriptClientBase&      = delete;
+
+  auto fence_stage(value const* key = nullptr, value const* area = nullptr) const -> void {
+    if (services_.stage_fence) services_.stage_fence(key, area, common_data_manager_.get());
+  }
 
   [[nodiscard]] auto client_ports() const noexcept -> ClientServices const& { return services_; }
 
@@ -1698,6 +1726,7 @@ class ManagedClient: public Base {
   [[= script::ScriptFn{.name = "NotifyEvent"}]] auto Func_NotifyEvent(NotifyEventArgs params) -> value {
     auto const& [id, type, argument] = params;
     if (!script_manager_ || !this->check_run_in_main_thread()) return {};
+    this->fence_stage();
     auto target = script_manager_->get_script(id, !this->typed_script(), this->typed_script());
     if (!target) return {};
     return target->request_event(type, {&argument, 1});
@@ -1705,6 +1734,7 @@ class ManagedClient: public Base {
 
   [[= script::ScriptFn{.name = "NotifyEventAll"}]] auto Func_NotifyEventAll(int type, value const& argument) -> void {
     if (!script_manager_ || !this->check_run_in_main_thread()) return;
+    this->fence_stage();
     script_manager_->request_event_all(type, {&argument, 1});
   }
 
@@ -1788,6 +1818,7 @@ class ManagedClient: public Base {
       notify(script_machine* vm, int n, value const* args) -> value {
       auto& self = *static_cast<ManagedClient*>(vm->data);
       if (!self.script_manager_ || !self.check_run_in_main_thread()) return {};
+      self.fence_stage();
       auto target = self.script_manager_->get_script(args[0].as_int(), false, true);
       if (!target) return {};
       return target->request_event(static_cast<int>(args[1].as_int()), {args + 2, static_cast<std::size_t>(n - 2)});
@@ -1804,6 +1835,7 @@ class ManagedClient: public Base {
       broadcast(script_machine* vm, int n, value const* args) -> value {
       auto& self = *static_cast<ManagedClient*>(vm->data);
       if (!self.script_manager_ || !self.check_run_in_main_thread()) return {};
+      self.fence_stage();
       self.script_manager_->request_event_all(
         static_cast<int>(args[0].as_int()), {args + 1, static_cast<std::size_t>(n - 1)}
       );

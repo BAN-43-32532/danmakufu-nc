@@ -143,6 +143,14 @@ preprocess(std::string_view source, include_resolver resolve = reject_include, s
 auto compile(std::string_view source, Diagnostics* diagnostics = nullptr) -> std::expected<Program, std::string>;
 
 // An empty directory disables disk access. Only the cleanup history is shared.
+struct PipelineStore {
+  static constexpr auto     limit{64uz << 20};
+  std::string               directory, identity;
+  [[nodiscard]] auto        load() const -> bytecode;
+  auto                      save(bytecode const& data) const -> void;
+  [[nodiscard]] static auto hash(std::span<std::byte const> data) noexcept -> std::uint64_t;
+};
+
 struct Cache {
   auto        builtin(std::span<std::byte const> key, bytecode& code, std::function_ref<long()> build) const -> long;
   std::string directory;
@@ -157,7 +165,7 @@ struct Cache {
 
 namespace detail {
 // Bump when either the injected effect wrapper or its compile flags change.
-inline constexpr std::uint64_t effect_wrapper_revision = 4;
+inline constexpr std::uint64_t effect_wrapper_revision = 5;
 // Only for freshly compiled, trusted built-ins. External bytecode also requires validation.
 [[nodiscard]] auto translate_builtin(std::span<std::byte const> bytes) -> std::expected<SpirvModule, ShaderError>;
 [[nodiscard]] auto encode_program(Program value) -> bytecode;

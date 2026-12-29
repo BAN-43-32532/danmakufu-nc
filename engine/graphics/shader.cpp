@@ -483,7 +483,9 @@ cbuffer DncScene:register(b0){
  uint4 dnc_control:packoffset(c8);
  float4 dnc_options:packoffset(c10);
  float2 dnc_scale:packoffset(c11);
+ float4 dnc_bounds:packoffset(c12);
  float4 dnc_balance:packoffset(c13);
+ float4 dnc_inv_tex:packoffset(c14);
 };
 // t0..t7 belong to the effect, including its second sampler.
 Texture2D dnc_backdrop:register(t8);
@@ -516,6 +518,18 @@ bool dnc_passes(float alpha) {
  if(op==6)return a!=ref;
  if(op==7)return a>=ref;
  return op==0 || op==8;
+}
+float2 dnc_clamp_uv(float2 uv){
+ if(dnc_inv_tex.x>0&&all(dnc_bounds.zw>dnc_bounds.xy)){
+   float2 eps=0.25*dnc_inv_tex.xy;
+   if(all(uv>=dnc_bounds.xy-eps)&&all(uv<=dnc_bounds.zw+eps)){
+     float2 mid=(dnc_bounds.xy+dnc_bounds.zw)*0.5;
+     float2 lo=min(mid,dnc_bounds.xy+0.5*dnc_inv_tex.xy);
+     float2 hi=max(mid,dnc_bounds.zw-0.5*dnc_inv_tex.xy);
+     return clamp(uv,lo,hi);
+   }
+ }
+ return uv;
 }
 )";
     if (!constants.empty()) output += "cbuffer UserParams:register(b1){\n" + constants + "};\n";
@@ -585,7 +599,7 @@ bool dnc_passes(float alpha) {
         return key == "vface" ? "(dnc_front?1.0:-1.0)" : "dnc_front";
       }
       if (standalone) {
-        if (key == "texcoord0" || key == "texcoord") return "dnc_uv";
+        if (key == "texcoord0" || key == "texcoord") return "dnc_clamp_uv(dnc_uv)";
         if (key == "color0" || key == "color") return "dnc_color";
         return {};
       }

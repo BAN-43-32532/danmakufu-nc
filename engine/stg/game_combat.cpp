@@ -62,6 +62,12 @@ auto extended_combat() -> bool {
   return dialect && dialect->semantics.typed_int64;
 }
 
+auto direct_damage_rates() -> bool {
+  auto const& client{context().client};
+  if (!client.dialect || !client.dialect->semantics.direct_damage_rate) return false;
+  return !(client.dialect->active == script::Dialect::ph3sx && client.files && client.files->has_v130_archive());
+}
+
 auto geometry(Target const& t) -> collision::Circle {
   auto& c = static_cast<StgIntersectionTarget_Circle*>(t.get())->get_circle();
   return {c.x_value(), c.y_value(), c.get_r()};
@@ -441,7 +447,7 @@ StgEnemyObject::StgEnemyObject(StgStageController* stage_controller):
   DxScriptPrimitiveObject2D(Shape::sprite),
   StgMoveObject(stage_controller),
   StgIntersectionObject(Kind::enemy),
-  core_{.direct_rates = extended_combat()} {
+  core_{.direct_rates = direct_damage_rates()} {
   actor = true;
   axis.emplace([this](bool y, double v) { (y ? pos_y_ : pos_x_) = v; });
   tick.emplace([this] { simulate(); });

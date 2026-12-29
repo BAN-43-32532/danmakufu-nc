@@ -14,6 +14,7 @@ import dnc.vendor.sdl;
 import dnc.engine.graphics.builtin;
 import dnc.engine.graphics.vk_instance;
 import dnc.engine.core.type;
+import dnc.engine.graphics.shader;
 
 namespace engine::graphics {
 using namespace detail;
@@ -135,6 +136,9 @@ struct Device: vk::Instance {
   PFN_vkUpdateDescriptorSets                    update_descriptor_sets{};
   PFN_vkCreatePipelineLayout                    create_pipeline_layout{};
   PFN_vkDestroyPipelineLayout                   destroy_pipeline_layout{};
+  PFN_vkCreatePipelineCache                     create_cache{};
+  PFN_vkDestroyPipelineCache                    destroy_cache{};
+  PFN_vkGetPipelineCacheData                    cache_data{};
   PFN_vkCreateGraphicsPipelines                 create_graphics_pipelines{};
   PFN_vkDestroyPipeline                         destroy_pipeline{};
   PFN_vkCreateRenderPass                        create_render_pass{};
@@ -314,6 +318,9 @@ struct Device: vk::Instance {
           && entry(update_descriptor_sets, "vkUpdateDescriptorSets")
           && entry(create_pipeline_layout, "vkCreatePipelineLayout")
           && entry(destroy_pipeline_layout, "vkDestroyPipelineLayout")
+          && entry(create_cache, "vkCreatePipelineCache")
+          && entry(destroy_cache, "vkDestroyPipelineCache")
+          && entry(cache_data, "vkGetPipelineCacheData")
           && entry(create_graphics_pipelines, "vkCreateGraphicsPipelines")
           && entry(destroy_pipeline, "vkDestroyPipeline")
           && entry(create_render_pass, "vkCreateRenderPass")
@@ -539,7 +546,7 @@ struct VulkanBackend::Impl: Device {
   std::array<Stage, 7 + builtin::Bytecode::path_count>   builtin_stages{};
   SDL_Window*                                            target_window{};
   hdr_mode                                               requested_hdr{};
-  bool                                                   prewarm_enabled{true};
+  bool                                                   prewarm_enabled{true}, defer_effects{};
   std::array<VkRenderPass, 12>                           passes{};
   Pipelines                                              pipelines;
   std::vector<Surface>                                   surfaces;
@@ -623,9 +630,61 @@ struct VulkanBackend::Impl: Device {
     s = {};
   }
 
+  shader::PipelineStore store;
+  VkPipelineCache       pipeline_cache{};
+
+  auto open_cache() -> void {
+    if (disk_cache.directory.empty()) return;
+    store.directory = disk_cache.directory;
+    store.identity  = std::format(
+      "vk-{}-{}-{}-{}-",
+      properties.vendorID,
+      properties.deviceID,
+      properties.driverVersion,
+      shader::detail::effect_wrapper_revision
+    );
+    for (auto byte: properties.pipelineCacheUUID) store.identity += std::format("{:02x}", byte);
+    auto const                      bytes = store.load();
+    auto                            ci = info<VkPipelineCacheCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO);
+    VkPipelineCacheHeaderVersionOne header{};
+    if (bytes.size() >= sizeof header) {
+      std::ranges::copy(std::span{bytes}.first(sizeof header), std::as_writable_bytes(std::span{&header, 1}).begin());
+      if (
+        header.headerSize == sizeof header
+        && header.headerVersion == VK_PIPELINE_CACHE_HEADER_VERSION_ONE
+        && header.vendorID == properties.vendorID
+        && header.deviceID == properties.deviceID
+        && std::ranges::equal(header.pipelineCacheUUID, properties.pipelineCacheUUID)
+      ) {
+        ci.initialDataSize = bytes.size();
+        ci.pInitialData    = bytes.data();
+      }
+    }
+    if (create_cache(device, &ci, nullptr, &pipeline_cache) == VK_SUCCESS)
+      stats.pipeline_cache_bytes = ci.initialDataSize;
+    else {
+      ci.initialDataSize = 0;
+      ci.pInitialData    = nullptr;
+      if (create_cache(device, &ci, nullptr, &pipeline_cache) != VK_SUCCESS) pipeline_cache = {};
+    }
+  }
+
   ~Impl() {
     if (!device || !device_wait_idle) return;
     device_wait_idle(device);
+    if (pipeline_cache) {
+      std::size_t size{};
+      if (
+        cache_data(device, pipeline_cache, &size, nullptr) == VK_SUCCESS && size && size <= shader::PipelineStore::limit
+      ) {
+        auto bytes = shader::bytecode(size);
+        if (cache_data(device, pipeline_cache, &size, bytes.data()) == VK_SUCCESS) {
+          bytes.resize(size);
+          store.save(bytes);
+        }
+      }
+      destroy_cache(device, pipeline_cache, nullptr);
+    }
     if (commands) destroy_command_pool(device, commands, nullptr);
     for (auto& frame: frames) {
       if (frame.pool) destroy_descriptor_pool(device, frame.pool, nullptr);
@@ -1089,9 +1148,11 @@ struct VulkanBackend::Impl: Device {
   }
 
   [[nodiscard]] auto setup(DeviceConfig const& config) -> bool {
+    defer_effects   = config.defer_effects;
     prewarm_enabled = config.prewarm;
     disk_cache      = config.shader_cache;
     if (!connect(config)) return false;
+    open_cache();
     alignment             = std::ranges::max(Size{16}, properties.limits.minUniformBufferOffsetAlignment);
     auto pool             = info<VkCommandPoolCreateInfo>(VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO);
     pool.queueFamilyIndex = family;
@@ -1272,12 +1333,18 @@ struct VulkanBackend::Impl: Device {
     ci.layout              = layout;
     ci.renderPass          = render_pass(k.samples, state.depth, k.format);
     VkPipeline out{};
-    if (!ci.renderPass || !check(create_graphics_pipelines(device, {}, 1, &ci, nullptr, &out))) return {};
+    if (!ci.renderPass || !check(create_graphics_pipelines(device, pipeline_cache, 1, &ci, nullptr, &out))) return {};
     return out;
   }
 
-  auto warm_effect(ShaderHandle id, pixel_format format) -> bool {
+  auto warm_effect(
+    ShaderHandle                          id,
+    pixel_format                          format,
+    std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max()
+  ) -> bool {
     return prewarm_effect(id, effects[id.index].program, format, [&](PipelineKey key, ShaderBinding const& b) {
+      if (deadline != std::chrono::steady_clock::time_point::max() && std::chrono::steady_clock::now() >= deadline)
+        return false;
       auto const& vs   = effects[id.index].stages[b.technique][b.pass].vertex;
       bool        skin = std::ranges::any_of(vs.fields, [](auto const& field) {
         return field.input && field.semantic == "BLENDWEIGHT";
@@ -1760,26 +1827,12 @@ struct VulkanBackend::Impl: Device {
       {},
       {}
     );
-    auto const w = static_cast<float>(source.width), h = static_cast<float>(source.height);
-    auto const dw = static_cast<float>(target.width), dh = static_cast<float>(target.height);
-    auto       scale   = std::ranges::min(dw / w, dh / h);
-    auto const integer = pass.config.filter == present_filter::integer_nearest;
-    if (integer && scale >= 1) scale = std::floor(scale);
-    auto const       x = (dw - w * scale) * 0.5f, y = (dh - h * scale) * 0.5f;
-    VkViewport const viewport{
-      integer ? std::floor(x) : x, (integer ? std::floor(y) : y) + h * scale, w * scale, -h * scale, 0, 1
-    };
+    auto const       w = static_cast<float>(source.width), h = static_cast<float>(source.height);
+    auto const       dw = static_cast<float>(target.width), dh = static_cast<float>(target.height);
+    Constants        values;
+    auto const       rect = present_viewport(pass.config, w, h, dw, dh, values);
+    VkViewport const viewport{rect.x, rect.y + rect.height, rect.width, -rect.height, 0.f, 1.f};
     cmd_set_viewport(cmd, 0, 1, &viewport);
-    Constants values;
-    values.control = {
-      static_cast<unsigned>(pass.config.filter), pass.config.aa == present_aa::fxaa, pass.config.enable_cas, 0
-    };
-    values.options = {
-      scale,
-      scale,
-      std::ranges::clamp(pass.config.cas_sharpness, 0.f, 1.f),
-      std::ranges::clamp(pass.config.fxaa_strength, 0.f, 1.f)
-    };
     set_hdr(values, pass.config, target.format, stats.display_hdr);
     bind(
       PipelineKey{stream_kind::present, blend_mode::opaque, target.output().samples}.for_target(target.format),
@@ -2134,16 +2187,23 @@ auto VulkanBackend::create_shader(shader::Program const& program, decltype(shade
       d.release(item);
       return unavailable;
     }
-  auto const i  = insert(d.effects, item, [](auto const& e) { return e.program.techniques.empty(); });
-  auto       id = ShaderHandle{i, d.effects[i].generation};
-  if (
-    impl_->prewarm_enabled
-    && (!impl_->warm_effect(id, pixel_format::rgba8_unorm) || (impl_->requested_hdr != hdr_mode::off && !impl_->warm_effect(id, pixel_format::rgba16_float)))
-  ) {
+  auto const i            = insert(d.effects, item, [](auto const& e) { return e.program.techniques.empty(); });
+  auto       id           = ShaderHandle{i, d.effects[i].generation};
+  auto const warm_formats = [&] {
+    if (!impl_->warm_effect(id, pixel_format::rgba8_unorm)) return false;
+    return impl_->stats.active_hdr == hdr_output::sdr || impl_->warm_effect(id, pixel_format::rgba16_float);
+  };
+  if (impl_->prewarm_enabled && !impl_->defer_effects && !warm_formats()) {
     if (auto cleanup = destroy_shader(id); !cleanup) return std::unexpected(cleanup.error());
     return unavailable;
   }
   return id;
+}
+
+auto VulkanBackend::warm_shader(ShaderHandle id, std::chrono::steady_clock::time_point deadline) -> bool {
+  if (!impl_ || !impl_->valid_shader(id) || !impl_->defer_effects || !impl_->prewarm_enabled) return true;
+  return impl_->warm_effect(id, pixel_format::rgba8_unorm, deadline)
+      && (impl_->stats.active_hdr == hdr_output::sdr || impl_->warm_effect(id, pixel_format::rgba16_float, deadline));
 }
 
 auto VulkanBackend::destroy_shader(ShaderHandle h) -> status {

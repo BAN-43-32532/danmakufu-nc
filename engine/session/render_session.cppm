@@ -177,25 +177,35 @@ struct RenderSession: engine::preload::Residency {
 
   bool warm_requested_{};
 
-  auto resume_warmup() -> void {
-    if (active() && warm_requested_ && !pacer.plan_budget(0).hard_drain) {
-      with_renderer([&](auto& gpu) { static_cast<void>(consume(gpu, atlas)); });
-      // Workers may finish after scene entry, and each consume takes at most 128 images.
-      warm_requested_ = warmup.has_work();
-    }
-  }
+  auto resume_warmup() -> void { warm_requested_ = warmup.has_work(); }
 
   auto begin_slack() -> void {
     if (!active()) return;
     begin_maintenance(with_renderer([](auto& gpu) { return gpu.retirement_backlog(); }));
-    // A skipped sample wait may provide no callbacks. Only overdue/overfull ready work has a floor.
+    resume_warmup();
+    uploaded_batch_ = false;
     while (slack_step(0)) {}
   }
 
+  bool          uploaded_batch_{};
+  std::uint64_t upload_estimate_{1'000'000};
+
   auto slack_step(std::uint64_t remaining) -> bool {
     retirement.slack_ns = remaining;
-    if (!pacer.plan_budget(remaining).target_steps || !drain_retired_step()) return false;
-    pacer.on_step_done(retirement.last_ns);
+    if (pacer.plan_budget(remaining).target_steps && drain_retired_step()) {
+      pacer.on_step_done(retirement.last_ns);
+      return true;
+    }
+    if (!warm_requested_ || uploaded_batch_ || remaining < upload_estimate_ + 500'000) return false;
+    uploaded_batch_  = true;
+    auto const start = std::chrono::steady_clock::now();
+    with_renderer([&](auto& gpu) { static_cast<void>(consume(gpu, atlas, 4)); });
+    auto const elapsed =
+      std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count();
+    upload_estimate_ = std::ranges::clamp(
+      (upload_estimate_ * 3 + static_cast<std::uint64_t>(elapsed)) / 4, std::uint64_t{250'000}, std::uint64_t{4'000'000}
+    );
+    resume_warmup();
     return true;
   }
 

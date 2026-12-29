@@ -161,6 +161,17 @@ auto FramePacer::configure(Pacing config) -> status {
   return {};
 }
 
+auto FramePacer::recover_heavy_step(std::int64_t elapsed_ns) noexcept -> bool {
+  if (
+    config_.fast_mode
+    || config_.uncapped
+    || static_cast<double>(elapsed_ns) * config_.tick_hz * config_.pseudo_slow <= 2e9
+  )
+    return false;
+  reset_phase();
+  return true;
+}
+
 auto FramePacer::schedule() noexcept -> FrameSchedule {
   if (!split_) return {};
   auto last = std::exchange(last_slot_, start_);

@@ -27,8 +27,13 @@ auto client_profile(ClientServices const& services, script::DialectProfile fallb
     && !profile.semantics.early_ph3sx_delete_event
     && services.files
     && services.files->has_v130_archive()
-  )
-    profile.syntax.integer_decimal_literals = false;
+  ) {
+    profile.syntax.integer_decimal_literals    = false;
+    profile.semantics.early_ph3sx_delete_event = true;
+    profile.semantics.early_ph3sx_pattern_args = true;
+    profile.semantics.direct_damage_rate       = false;
+    profile.semantics.early_ph3sx_int_division = true;
+  }
   return profile;
 }
 
@@ -194,6 +199,11 @@ auto ScriptClientBase::set_source_from_file(std::wstring path) -> bool {
   if (!manager) return fail(missing(path));
   auto& files = *manager;
   if (cache_ != nullptr) {
+    if (auto ready = cache_->prepared(path, registry_, files.catalog().ticket())) {
+      dependency_hash_ = ready->dependencies.digest;
+      engine_          = std::move(ready);
+      return true;
+    }
     auto                        cached = cache_->find(path, registry_);
     engine::runtime::ScriptHost bridge(&files);
     if (cached != nullptr && bridge.verify(compilation_, *cached.get(), path)) {
@@ -268,6 +278,7 @@ auto ScriptClientBase::compile_source_unit() -> bool {
       cache_->publish(engine_->get_path(), engine_);
   }
 
+  if (services_.preload && !engine_->assets.paths.empty()) services_.preload(engine_->assets);
   return reset();
 }
 
@@ -670,6 +681,7 @@ auto ScriptClientBase::Func_SetCommonData(script_machine& vm, value const& key, 
 }
 
 auto ScriptClientBase::Func_GetCommonData(script_machine& vm, value const& key, value const& input) -> value {
+  fence_stage(&key);
   return common_data_manager_->access<false, false>(vm, {nullptr, key, input});
 }
 
@@ -694,6 +706,7 @@ ScriptClientBase::api_set_area_common_data(script_machine& vm, value const& area
 auto
 ScriptClientBase::api_get_area_common_data(script_machine& vm, value const& area, value const& key, value const& input)
   -> value {
+  fence_stage(&key, &area);
   return common_data_manager_->access<true, false>(vm, {&area, key, input});
 }
 
@@ -987,8 +1000,10 @@ auto ScriptClientBase::common_file(std::string_view area, std::string_view path,
     auto            native = io::native_path(path);
     auto            parent = std::filesystem::path(native).parent_path();
     if (!parent.empty()) std::filesystem::create_directories(parent, ec);
+    if (services_.saves) return !ec && services_.saves->submit(path, *encoded, true);
     return !ec && io::atomic_write(native, std::as_bytes(std::span(*encoded)), true).has_value();
   }
+  if (services_.saves) services_.saves->wait(path);
   auto data = record::read_untyped_record(path, {.magic = magic});
   auto dest = manager.make_area();
   if (!data) {

@@ -103,6 +103,39 @@ auto StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
   }
       ))
     return info_system->record_error("invalid replay key record");
+  // A player may mount an archive during initialization. Loose files have priority over every
+  // mount. Retain only units whose entire verified include tree came from loose files.
+  auto const&                 cache    = system_controller_->get_script_engine_cache();
+  auto*                       files    = context().client.files;
+  auto const*                 original = cache ? cache->committing : nullptr;
+  ScriptEngineCache::Prepared loose;
+  if (original && files && files->catalog().valid(original->ticket)) {
+    auto const physical = [&](std::wstring const& name) {
+      return files->catalog().lookup(io::utf8_path(name), [](auto const& stamp) { return !stamp.archived; });
+    };
+    for (auto const& [name, unit]: original->units) {
+      if (physical(name) && std::ranges::all_of(unit->dependencies.inputs, physical, &script::Include::path))
+        loose.units.emplace(name, unit);
+    }
+  }
+
+  struct Restore {
+    ScriptEngineCache*                 cache;
+    ScriptEngineCache::Prepared const* before;
+
+    ~Restore() {
+      if (before) cache->committing = before;
+    }
+  } restore{cache.get(), original};
+
+  auto const refresh = [&] {
+    if (loose.units.empty()) return;
+    auto const next = files->catalog().ticket();
+    if (next != original->ticket) {
+      loose.ticket      = next;
+      cache->committing = &loose;
+    }
+  };
   initialize_combat(info_stage_);
   pause_manager_                           = std::make_unique<StgPauseScene>(system_controller_);
   StgPackageController* package_controller = system_controller_->get_package_controller();
@@ -126,6 +159,7 @@ auto StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
     );
     if (!engine::stg::launch(script_manager_, {path_system_script, StgStageScript::TYPE_SYSTEM})) return;
   }
+  refresh();
   std::shared_ptr<StgPlayerObject>         obj_player  = nullptr;
   std::shared_ptr<ScriptInformation const> info_player = info_stage_->get_player_script_information();
   if (info_player == nullptr) return info_system->record_error("player not found");
@@ -151,6 +185,7 @@ auto StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
     if (prev_player_info != nullptr) obj_player->set_player_information(prev_player_info);
   }
   if (obj_player != nullptr) info_stage_->set_player_object_information(obj_player->get_player_information());
+  refresh();
   auto main = engine::stg::stage_script(
     {engine::stg::ScriptType(info_main->type_code()),
      info_main->get_script_path(),
@@ -163,6 +198,7 @@ auto StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
   })
   )
     return;
+  refresh();
   std::string path_back = info_main->get_background_path();
   if (path_back == ScriptInformation::DEFAULT) path_back = "";
   if (path_back.size() > 0) {
@@ -516,6 +552,7 @@ auto StgSystemController::start_scene(
 auto StgSystemController::run_frame_step() -> FrameAction {
   auto action{FrameAction::proceed};
   if (!info_system_) return action;
+  commit_stage(false);
   if (auto event{context().control.focus_event()}) {
     if (auto* package{get_package_controller()}) {
       if (auto manager{package->get_script_manager()}) manager->request_event_all(event);
@@ -724,9 +761,200 @@ auto StgSystemController::render_script_object(int pri_min, int pri_max, bool ma
   if (object_manager_package != nullptr) object_manager_package->clear_render_object();
 }
 
+struct StgSystemController::Preparation {
+  std::chrono::steady_clock::duration   barriers{};
+  ScriptEngineCache::Prepared           snapshot;
+  std::shared_ptr<Preparation>          candidates;
+  std::shared_ptr<StgStageStartData>    data;
+  std::atomic<unsigned>                 pending{}, hits{};
+  std::mutex                            mutex;
+  std::set<std::string, std::less<>>    writes, dynamic_areas;
+  std::set<std::pair<int, std::string>> scripts;
+  bool                                  dynamic{};
+
+  auto done() -> void {
+    if (pending.fetch_sub(1) == 1) pending.notify_all();
+  }
+
+  auto record(std::shared_ptr<runtime::ScriptUnit> const& unit) -> void {
+    auto const& assets = unit->assets;
+    if (assets.hit) ++hits;
+    std::scoped_lock lock{mutex};
+    snapshot.units.emplace(unit->get_path(), unit);
+    dynamic |= assets.dynamic_write;
+    for (auto const& name: assets.dynamic_areas) dynamic_areas.insert(script::common_key(script::to_script_text(name)));
+    for (auto const& key: assets.writes) writes.insert(script::common_key(script::to_script_text(key)));
+  }
+};
+
+namespace {
+auto prepare_script(
+  std::shared_ptr<StgSystemController::Preparation> const& batch,
+  std::shared_ptr<ScriptEngineCache> const&                cache,
+  std::string                                              path,
+  int                                                      kind,
+  Services*                                                api   = &context(),
+  unsigned                                                 depth = 0
+) -> void {
+  if (path.empty() || !api->jobs) return;
+  path = PathProperty::get_unique(path);
+  {
+    std::scoped_lock lock{batch->mutex};
+    if (batch->scripts.size() >= 32 || !batch->scripts.emplace(kind, path).second) return;
+    if (batch->scripts.size() == 1 && api->client.files) batch->snapshot.ticket = api->client.files->catalog().ticket();
+    ++batch->pending;
+  }
+  if (!api->jobs->post_compute([batch, cache, path = std::move(path), kind, api, depth] {
+    // Never create a stage, attach a live object manager, run script code or advance the script id.
+    Services worker;
+    worker.client.files            = api->client.files;
+    worker.client.hooks            = api->client.hooks;
+    worker.client.dialect          = api->client.dialect;
+    worker.client.parent_directory = api->client.parent_directory;
+    SessionScope scope{worker};
+    if (kind < 0) {
+      // Speculative menu choices never participate in the selected stage's CommonData fence.
+      auto const meta = ScriptInformation::create_script_information(worker.client, path, false);
+      if (meta && meta->type_code() == ScriptInformation::TYPE_PLAYER)
+        prepare_script(batch, cache, path, StgStageScript::TYPE_PLAYER, api, 1);
+      else if (meta && meta->type_code() != ScriptInformation::TYPE_PACKAGE) {
+        auto const main = engine::stg::stage_script(
+          {static_cast<engine::stg::ScriptType>(meta->type_code()),
+           path,
+           EPathProperty::get_system_resource_directory()}
+        );
+        if (main.path != path) prepare_script(batch, cache, main.path, StgStageScript::TYPE_STAGE, api, 1);
+        prepare_script(batch, cache, path, StgStageScript::TYPE_STAGE, api, 1);
+        auto const dir         = PathProperty::get_file_directory(path);
+        auto const system_path = meta->get_system_path();
+        auto const back        = meta->get_background_path();
+        if (!system_path.empty() && system_path != ScriptInformation::DEFAULT)
+          prepare_script(
+            batch, cache, EPathProperty::extend_relative_to_full(dir, system_path), StgStageScript::TYPE_SYSTEM, api, 2
+          );
+        if (!back.empty() && back != ScriptInformation::DEFAULT)
+          prepare_script(
+            batch, cache, EPathProperty::extend_relative_to_full(dir, back), StgStageScript::TYPE_STAGE, api, 2
+          );
+      }
+      batch->done();
+      return;
+    }
+    std::shared_ptr<StgStageScript> unit;
+    if (kind == StgStageScript::TYPE_SYSTEM) unit = std::make_unique<StgStageSystemScript>(nullptr);
+    else if (kind == StgStageScript::TYPE_ITEM) unit = std::make_unique<StgStageItemScript>(nullptr);
+    else if (kind == StgStageScript::TYPE_SHOT) unit = std::make_unique<StgStageShotScript>(nullptr);
+    else if (kind == StgStageScript::TYPE_PLAYER) unit = std::make_unique<StgStagePlayerScript>(nullptr);
+    else unit = std::make_unique<StgStageScript>(nullptr);
+    unit->set_script_engine_cache(cache);
+    if (unit->set_source_from_file(io::native_path(path)) && unit->compile_source_unit()) {
+      auto const code = unit->compiled_engine();
+      batch->record(code);
+      for (auto const& [asset, role]: code->assets.paths) {
+        using script::AssetRole;
+        if (role == AssetRole::file) {
+          if (api->prime_asset) api->prime_asset(asset);
+        } else if (depth < 3 && role != AssetRole::candidate) {
+          auto const child = role == AssetRole::item ? StgStageScript::TYPE_ITEM
+                           : role == AssetRole::shot ? StgStageScript::TYPE_SHOT
+                                                     : kind;
+          prepare_script(batch, cache, asset, child, api, depth + 1);
+        }
+      }
+    } else {
+      std::scoped_lock lock{batch->mutex};
+      batch->dynamic = true;
+    }
+    batch->done();
+  }))
+    batch->done();
+}
+}  // namespace
+
+auto StgSystemController::prime_script(std::string const& path, int kind) -> void {
+  if (!context().async_stage || path.empty()) return;
+  if (!hints) hints = std::make_unique<Preparation>();
+  if (kind < 0) {
+    if (!hints->candidates) hints->candidates = std::make_unique<Preparation>();
+    prepare_script(hints->candidates, script_engine_cache_, path, kind);
+  } else prepare_script(hints, script_engine_cache_, path, kind);
+}
+
 auto StgSystemController::start_stg_scene(std::shared_ptr<StgStageStartData> const& start_data) -> void {
-  context().clear_key_state();
-  enter(start_data);
+  commit_stage(true);
+  auto&      api    = context();
+  auto const stage  = start_data ? start_data->get_stage_information() : nullptr;
+  auto const main   = stage ? stage->get_main_script_information() : nullptr;
+  auto const player = stage ? stage->get_player_script_information() : nullptr;
+  if (!api.async_stage || !api.jobs || !main || !player) {
+    api.clear_key_state();
+    enter(start_data);
+    return;
+  }
+  preparing = std::move(hints);
+  if (!preparing) preparing = std::make_unique<Preparation>();
+  preparing->data  = start_data;
+  auto const& path = main->get_script_path();
+  auto const  dir  = PathProperty::get_file_directory(path);
+  if (api.stage_manifest) api.stage_manifest(path, player->get_script_path(), stage->get_stage_index());
+  auto system_path = main->get_system_path();
+  if (system_path == ScriptInformation::DEFAULT)
+    system_path = EPathProperty::get_stg_default_script_directory() + "Default_System.txt";
+  if (!system_path.empty())
+    prepare_script(
+      preparing,
+      script_engine_cache_,
+      EPathProperty::extend_relative_to_full(dir, system_path),
+      StgStageScript::TYPE_SYSTEM
+    );
+  prepare_script(preparing, script_engine_cache_, player->get_script_path(), StgStageScript::TYPE_PLAYER);
+  auto const script_path = engine::stg::stage_script(
+    {static_cast<engine::stg::ScriptType>(main->type_code()), path, EPathProperty::get_system_resource_directory()}
+  );
+  prepare_script(preparing, script_engine_cache_, script_path.path, StgStageScript::TYPE_STAGE);
+  auto const back = main->get_background_path();
+  if (!back.empty() && back != ScriptInformation::DEFAULT)
+    prepare_script(
+      preparing, script_engine_cache_, EPathProperty::extend_relative_to_full(dir, back), StgStageScript::TYPE_STAGE
+    );
+}
+
+auto StgSystemController::commit_stage(bool wait, std::string_view key, std::optional<std::string_view> area) -> void {
+  if (!preparing) return;
+  auto& api   = context();
+  auto& count = preparing->pending;
+  if (wait) {
+    auto const begin = std::chrono::steady_clock::now();
+    while (auto n = count.load()) count.wait(n);
+    preparing->barriers += std::chrono::steady_clock::now() - begin;
+    if (
+      !key.empty()
+      && !preparing->dynamic
+      && !preparing->writes.contains(key)
+      && (preparing->dynamic_areas.empty() || (area && !preparing->dynamic_areas.contains(*area)))
+    )
+      return;
+  } else if (count.load()) return;
+  auto const ready = std::chrono::steady_clock::now();
+  if (api.assets_ready && !api.assets_ready(wait)) return;
+  auto const prepared = std::exchange(preparing, {});
+  auto const started  = std::chrono::steady_clock::now();
+  api.clear_key_state();
+  if (script_engine_cache_) script_engine_cache_->committing = &prepared->snapshot;
+  enter(prepared->data);
+  if (script_engine_cache_) script_engine_cache_->committing = nullptr;
+  io::diagnostic(
+    std::format(
+      "stage_commit_ms={} sidecar_hits={} forced={} prepared={} dynamic={} keyed={} wait_ms={}\n",
+      std::chrono::duration<double, std::milli>{std::chrono::steady_clock::now() - started}.count(),
+      prepared->hits.load(),
+      wait,
+      prepared->snapshot.units.size(),
+      prepared->dynamic,
+      !key.empty(),
+      std::chrono::duration<double, std::milli>{prepared->barriers + (started - ready)}.count()
+    )
+  );
 }
 
 auto StgSystemController::create_replay_information() -> std::unique_ptr<ReplayInformation> {

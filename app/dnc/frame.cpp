@@ -99,7 +99,9 @@ auto Application::iterate() -> bool {
   }
   for (unsigned i = 0; i < schedule.logic_steps; ++i) {
     bool const paused = stage_paused;
+    auto const start  = headless ? 0 : core.pacer.now_ns();
     if (!logic_step(i + 1 == schedule.logic_steps, schedule.logic_steps)) return false;
+    if (!headless && core.pacer.recover_heavy_step(core.pacer.now_ns() - start)) break;
     if (paused && !stage_paused) break;  // Discard catch-up steps from the paused clock.
   }
   return running;
@@ -276,6 +278,32 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
       telemetry::Order::mark(
         telemetry::Order::scene, info->get_scene(), data != nullptr ? data->get_current_frame() : 0
       );
+    if (loading_bench) {
+      auto const now{std::chrono::steady_clock::now()};
+      if (last_loading.time_since_epoch().count())
+        engine::io::diagnostic(
+          std::format(
+            "loading {} interval={} work={} stage={}\n",
+            frames,
+            std::chrono::duration<double, std::milli>{now - last_loading}.count(),
+            static_cast<double>(last_update_time) / 10000.,
+            data != nullptr
+          )
+        );
+      last_loading = now;
+    }
+    if (loading_bench && data && !sampled_frame) {
+      auto const& stats = core.output.visit([](auto& gpu) { return gpu.telemetry(); });
+      engine::io::diagnostic(
+        std::format(
+          "preload hits={} pso_hits={} pso_bytes={} adapter={}\n",
+          graphics.preload_hits.load(),
+          stats.pipeline_hits,
+          stats.pipeline_cache_bytes,
+          stats.adapter_name
+        )
+      );
+    }
     bool const tracking     = live_stage ? data != nullptr && !replay : replay;
     int        stage_frames = tracking ? data->get_current_frame() : 0;
     // Package scripts may start temporary stages before activating a replay.
@@ -304,7 +332,7 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
       && (!tracking || stage_frames < sampled_frame || (stage_reported && !data->is_end()))
     ) {
       journal.write(std::format("headless stage boundary frame={} stage_frames={}", frames, sampled_frame));
-      sampled_frame = 0;
+      sampled_frame  = 0;
       stage_reported = false;
       input_hash     = 14695981039346656037ULL;
     }

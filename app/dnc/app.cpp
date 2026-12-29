@@ -126,15 +126,15 @@ auto Application::start(SDL_Window* window) -> bool {
   if (!core.config.scripts.empty()) engine::script::CompiledScript::prime_cache();
   if (!claim(core, Step::timing)) return false;
   timing.bind(&core.pacer);
-  automatic            = config.get_fps_type() == Configuration::fps_auto;
-  timing.base_fps      = core.config.logic_fps ? core.config.logic_fps : config.get_standard_fps();
-  timing.target_fps    = core.config.game_fps;
-  timing.skip_rate     = config.get_skip_rate();
-  timing.sx_skip       = game_mode == engine::presentation::GameMode::ph3sx_130
-                      || game_mode == engine::presentation::GameMode::ph3sx
-                      || game_mode == engine::presentation::GameMode::zlabel;
-  timing.rate          = automatic ? 0 : config.get_fps_type();
-  timing.high_refresh  = present.high_refresh && !sampling && !headless;
+  automatic           = config.get_fps_type() == Configuration::fps_auto;
+  timing.base_fps     = core.config.logic_fps ? core.config.logic_fps : config.get_standard_fps();
+  timing.target_fps   = core.config.game_fps;
+  timing.skip_rate    = config.get_skip_rate();
+  timing.sx_skip      = game_mode == engine::presentation::GameMode::ph3sx_130
+                     || game_mode == engine::presentation::GameMode::ph3sx
+                     || game_mode == engine::presentation::GameMode::zlabel;
+  timing.rate         = automatic ? 0 : config.get_fps_type();
+  timing.high_refresh = present.high_refresh && !sampling && !headless;
   if (!claim(core, Step::graphics)) return false;
   graphics.bind(core.output);
   if (!headless) graphics.overlay = &core.overlay;
@@ -144,6 +144,7 @@ auto Application::start(SDL_Window* window) -> bool {
   graphics.dpi                       = initial_dpi;
   graphics.shader_cache.directory    = core.config.shaders;
   graphics.device.shader_cache       = graphics.shader_cache;
+  graphics.device.defer_effects      = !headless;
   graphics.device.prefer_warp        = warp && backend_request.gpu == gfx::gpu_preference::automatic;
   graphics.device.hdr                = present.hdr.mode;
   graphics.device.gpu                = backend_request.gpu;
@@ -196,15 +197,15 @@ auto Application::start(SDL_Window* window) -> bool {
   reset_keys();
   if (!claim(core, Step::tasks)) return false;
   connect();
-  if (!claim(core, Step::system)) return false;
-  reset();
+  if (!start_system()) return false;
   journal.write("Application initialized.");
   return true;
 }
 
 auto Application::connect() -> void {
-  api.services = {&textures, sounds.get(), &graphics, &input, &api.backup3, &api.backup2};
-  api.client   = client_services(files, dialect);
+  api.services     = {&textures, sounds.get(), &graphics, &input, &api.backup3, &api.backup2};
+  api.client       = client_services(files, dialect);
+  api.client.saves = &core.saves;
   if (main_window && !headless && !sampling)
     api.client.message.emplace([](auto title, auto body, std::uint32_t flags) {
       return engine::platform::show_script_dialog({.title = title, .body = body, .flags = flags});
@@ -333,7 +334,15 @@ auto Application::connect() -> void {
     auto it = bindings.find(id);
     return it == bindings.end() ? nullptr : &it->second;
   });
-  api.mouse.emplace([this] { return engine::platform::desktop::cursor(main_window); });
+  api.mouse.emplace([this] {
+    auto const cursor = engine::platform::desktop::cursor(main_window);
+    if (!main_window || !(graphics.fullscreen() ? graphics.display_transform : graphics.windowed_transform))
+      return cursor;
+    // Script display matrices use independent client-to-canvas ratios, before the script's own transform.
+    auto const rect   = graphics.presentation_rect({core.metrics.pixel_width, core.metrics.pixel_height});
+    auto const [x, y] = graphics.screen_point(rect, cursor);
+    return engine::math::Vec2{static_cast<float>(x), static_cast<float>(y)};
+  });
   api.fps.emplace([this](bool work_fps) { return work_fps ? timing.stats.work_fps : fps(); });
   api.fast.emplace([this](int code) { fast_key = code; });
   api.clock.emplace([](bool seed) {
@@ -351,6 +360,7 @@ auto Application::connect() -> void {
     return names;
   });
   connect_assets();
+  connect_preload();
 }
 
 auto Application::finish() -> void {
@@ -359,6 +369,7 @@ auto Application::finish() -> void {
   files.wait();
   files.shutdown();
   core.quiesce();
+  flush_manifest();
   while (core.step() > Step::application) {
     switch (release_step(core)) {
     case Step::system:

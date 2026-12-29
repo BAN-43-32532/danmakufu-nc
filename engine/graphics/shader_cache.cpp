@@ -13,8 +13,9 @@ import dnc.engine.core.type;
 namespace engine::shader {
 namespace {
 using Bytes                   = std::span<std::byte const>;
-constexpr std::uint64_t magic = 0x3145484341434e44ull, version = 6, dxbc_sm5 = 1, spirv_13 = 2, builtin_sm5 = 3;
-constexpr auto          limit = 64uz << 20u;
+constexpr std::uint64_t magic = 0x3145484341434e44ull, version = 6, dxbc_sm5 = 1, spirv_13 = 2, builtin_sm5 = 3,
+                        pipeline_blob = 4;
+constexpr auto          limit         = 64uz << 20u;
 
 auto fnv1a(Bytes data, std::uint64_t seed = 14695981039346656037ull) noexcept -> std::uint64_t {
   for (auto b: data) {
@@ -363,6 +364,8 @@ auto deserialize_value(Bytes data, bytecode& value) -> bool {
 
 auto serialize_value(bytecode& data) noexcept -> Bytes { return data; }
 
+auto serialize_value(Bytes data) noexcept -> Bytes { return data; }
+
 struct Record {
   std::string   path;
   std::uint64_t target, fingerprint, input_length, key, input_check;
@@ -374,7 +377,7 @@ struct Record {
     input_length(data.size()),
     key(compute_key(kind, fingerprint, data)),
     input_check(murmur64(data, fingerprint ^ (input_length * 0x9e3779b97f4a7c15ull) ^ kind)) {
-    path += kind == builtin_sm5 ? "/builtin-" : kind == dxbc_sm5 ? "/dxbc-" : "/spv-";
+    path += kind == pipeline_blob ? "/pso-" : kind == builtin_sm5 ? "/builtin-" : kind == dxbc_sm5 ? "/dxbc-" : "/spv-";
     for (unsigned i = 0; i < 16; ++i) path += "0123456789abcdef"[(key >> (60u - 4u * i)) & 15u];
     path += ".bin";
   }
@@ -404,6 +407,12 @@ struct Record {
     if (!ok) return false;
     auto const check = payload_hashes(h, data);
     if (check.first != h.checksum || check.second != h.checksum2) return false;
+    if constexpr (std::same_as<decltype(value), bytecode&>) {
+      if (target == pipeline_blob) {
+        value = std::move(data);
+        return true;
+      }
+    }
     return deserialize_value(data, value);
   }
 
@@ -432,6 +441,26 @@ auto cached(std::string const& directory, std::uint64_t target, Bytes input, boo
   return result;
 }
 }  // namespace
+
+auto PipelineStore::hash(Bytes data) noexcept -> std::uint64_t {
+  return murmur64(data, detail::effect_wrapper_revision);
+}
+
+auto PipelineStore::load() const -> bytecode {
+  bytecode data;
+  if (!directory.empty()) {
+    Record const record{directory, pipeline_blob, std::as_bytes(std::span{identity})};
+    if (!record.load(data)) data.clear();
+  }
+  return data;
+}
+
+auto PipelineStore::save(bytecode const& data) const -> void {
+  if (directory.empty() || data.empty() || data.size() > limit || !io::directories(io::native_path(directory))) return;
+  Record const record{directory, pipeline_blob, std::as_bytes(std::span{identity})};
+  auto const   view = Bytes{data};
+  record.save(view);
+}
 
 auto Cache::builtin(Bytes key, bytecode& code, std::function_ref<long()> build) const -> long {
   if (directory.empty() || key.empty()) return build();

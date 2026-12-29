@@ -768,7 +768,7 @@ auto contract(Region const& b) -> Types {
 // A block worklist converges on branch and loop joins. Across routines
 // summaries only gain bits. Escaping stores kill local proofs on reentry.
 // Keep runtime guards on speculative sites, including uninitialized captures.
-auto refine(Program& p, Captures const& writes) -> void {
+auto refine(Program& p, Captures const& writes, bool early_int_division = false) -> void {
   std::vector<Summary> summary(p.blocks.size());
   for (unsigned id = 0; id < p.blocks.size(); ++id) {
     auto const& b    = p.blocks[id];
@@ -916,7 +916,8 @@ auto refine(Program& p, Captures const& writes) -> void {
             // the typed arithmetic operators retain the tag except division.
             if (callee.kind == Routine::builtin && operands == domain(Kind::integer)) {
               auto const& name = callee.name;
-              if (name == "$divide") result = domain(Kind::real);
+              if (name == "$divide" || name == "divide")
+                result = early_int_division ? domain(Kind::integer) : domain(Kind::real);
               else if (
                 name == "$add"
                 || name == "$subtract"
@@ -984,7 +985,230 @@ auto refine(Program& p, Captures const& writes) -> void {
 }
 }  // namespace
 
-auto analyze(Program& program, bool diagnostics) -> std::expected<void, Diagnostic> {
+auto analyze_assets(Program const& program, std::function_ref<std::string(int)> directory) -> AssetIndex {
+  using Word = std::optional<std::string_view>;
+  std::deque<std::string> strings;
+  auto const              intern = [&](std::string text) -> Word { return strings.emplace_back(std::move(text)); };
+  AssetIndex              result;
+  if (program.blocks.empty()) return result;
+  std::set<std::pair<std::string, AssetRole>> paths;
+  std::set<std::string>                       writes;
+  auto const                                  menu = std::ranges::any_of(program.code, [&](auto const& op) {
+    return (op.command == pc_call || op.command == pc_call_and_push_result)
+        && program.blocks[op.operand].name == "SetStagePlayerScript";
+  });
+  std::vector<unsigned>                       assignments(program.blocks.front().local_slots);
+  for (auto const& op: program.code) {
+    if (op.operand || op.arg >= assignments.size()) continue;
+    if (op.command == pc_assign) ++assignments[op.arg];
+    if (op.command == pc_assign_writable || op.command == pc_push_variable_writable) assignments[op.arg] = 2;
+  }
+  // Only initialization and routines it can call can create an immediate read dependency.
+  // Brace blocks do not carry a lexical parent in classic IR. Recover that edge from their call.
+  std::vector<unsigned> parents(program.blocks.size());
+  std::vector<Word>     parameter(program.blocks.size());
+  std::vector<bool>     ambiguous(program.blocks.size());
+  for (unsigned i{}; i < program.blocks.size(); ++i) {
+    auto const& owner = program.blocks[i];
+    auto const  body  = std::span{program.code}.subspan(owner.begin, owner.length);
+    for (std::size_t j{}; j < body.size(); ++j) {
+      auto const& op = body[j];
+      if (op.command != pc_call && op.command != pc_call_and_push_result) continue;
+      auto const& child = program.blocks[op.operand];
+      if ((child.kind == Routine::normal || child.kind == Routine::loop) && child.level == owner.level + 1)
+        parents[op.operand] = i;
+      if (child.arguments != 1 || !child.length || op.arg != 1) continue;
+      auto& value = parameter[op.operand];
+      if (j && body[j - 1].command == pc_push_value) {
+        auto const& literal = program.literals[body[j - 1].operand];
+        if (literal.form == Literal::Form::string && literal.text.size() <= 4096) {
+          auto arg = intern(text::to_utf8(literal.text).value_or(""));
+          if (!value || arg == value) {
+            value = arg;
+            continue;
+          }
+        }
+      }
+      ambiguous[op.operand] = true;
+    }
+  }
+  std::vector<bool>     reachable(program.blocks.size());
+  std::vector<unsigned> pending{0};
+  for (unsigned i{}; i < program.blocks.size(); ++i)
+    if (program.blocks[i].name == "Initialize" || program.blocks[i].name == "Loading") pending.push_back(i);
+  while (!pending.empty()) {
+    auto const index = pending.back();
+    pending.pop_back();
+    if (reachable[index]) continue;
+    reachable[index]   = true;
+    auto const& region = program.blocks[index];
+    for (auto const& op: std::span{program.code}.subspan(region.begin, region.length)) {
+      if (op.command == pc_yield) break;
+      if ((op.command == pc_call || op.command == pc_call_and_push_result) && !reachable[op.operand])
+        pending.push_back(op.operand);
+    }
+  }
+  std::vector<Word>              globals(assignments.size()), stack;
+  std::vector<std::vector<Word>> frames(program.blocks.size()), arguments(program.blocks.size());
+  // Revisit a forwarding routine once, after seeing all of its initialization callers.
+  // Retain a formal only when every call supplies the same constant for that position.
+  std::vector<std::size_t>       deferred;
+  constexpr auto                 max_length = 4096uz;
+  for (std::size_t index{}; index < program.blocks.size() + deferred.size(); ++index) {
+    auto const  revisit = index >= program.blocks.size();
+    auto const  i       = revisit ? deferred[index - program.blocks.size()] : index;
+    auto const& region  = program.blocks[i];
+    if (!region.length) continue;
+    stack.clear();
+    if (revisit) {
+      frames[i].clear();
+      stack.assign_range(arguments[i] | std::views::reverse);
+    } else if (!ambiguous[i] && parameter[i]) stack.push_back(parameter[i]);
+    auto& locals = frames[i];
+    locals.resize(region.local_slots);
+    bool immediate = reachable[i];
+    for (auto const& op: std::span{program.code}.subspan(region.begin, region.length)) {
+      if (op.command == pc_push_value) {
+        auto const& value = program.literals[op.operand];
+        stack.push_back(
+          value.form == Literal::Form::string && value.text.size() <= max_length
+            ? intern(text::to_utf8(value.text).value_or(""))
+            : Word{}
+        );
+      } else if (op.command == pc_push_variable) {
+        if (!op.operand && op.arg < globals.size()) stack.push_back(globals[op.arg]);
+        else {
+          auto scope = i;
+          while (scope && program.blocks[scope].level > op.operand) {
+            auto const parent =
+              program.blocks[scope].lexical_parent ? program.blocks[scope].lexical_parent : parents[scope];
+            if (parent >= program.blocks.size() || program.blocks[parent].level >= program.blocks[scope].level) break;
+            scope = parent;
+          }
+          stack.push_back(
+            program.blocks[scope].level == op.operand && op.arg < frames[scope].size() ? frames[scope][op.arg] : Word{}
+          );
+        }
+      } else if (op.command == pc_assign || op.command == pc_pop) {
+        if (stack.empty()) continue;
+        if (op.command == pc_assign) {
+          if (!op.operand && op.arg < globals.size() && assignments[op.arg] == 1) globals[op.arg] = stack.back();
+          else if (op.operand == region.level && op.arg < locals.size()) locals[op.arg] = stack.back();
+        }
+        stack.pop_back();
+      } else if (op.command == pc_call || op.command == pc_call_and_push_result) {
+        auto const& name     = program.blocks[op.operand].name;
+        auto const  base     = stack.size() - std::ranges::min(stack.size(), static_cast<std::size_t>(op.arg));
+        auto const  argument = [&](unsigned slot) -> Word {
+          if (slot >= op.arg || stack.size() < op.arg) return {};
+          return stack[base + slot];
+        };
+        auto const& called = program.blocks[op.operand];
+        if (!revisit && immediate && called.length && called.arguments && called.arguments <= 32 && !called.variadic) {
+          auto&      values = arguments[op.operand];
+          bool const first  = values.empty();
+          if (first) values.resize(called.arguments);
+          for (unsigned slot{}; slot < values.size(); ++slot) {
+            if (first) values[slot] = argument(slot);
+            else if (values[slot] != argument(slot)) values[slot].reset();
+          }
+        }
+        Word folded;
+        if (name == "GetCurrentScriptDirectory" || name == "GetMainScriptDirectory")
+          folded = intern(directory(name == "GetMainScriptDirectory" ? 0 : op.line));
+        else if (
+          name == "concatenate"
+          && op.arg == 2
+          && stack.size() >= 2
+          && stack[base]
+          && stack.back()
+          && stack[base]->size() + stack.back()->size() <= max_length
+        )
+          folded = intern(std::string{*stack[base]}.append(*stack.back()));
+        else if (name == "SetCommonData" || name == "SetAreaCommonData" || name == "SetCommonDataPtr") {
+          if (immediate) {
+            auto const key  = argument(name == "SetAreaCommonData" ? 1u : 0u);
+            auto const area = name == "SetAreaCommonData" ? argument(0) : Word{};
+            if (key && name != "SetCommonDataPtr") writes.emplace(*key);
+            else if (area) result.dynamic_areas.emplace_back(*area);
+            else if (!revisit && region.arguments && !region.variadic && name != "SetCommonDataPtr") {
+              if (deferred.empty() || deferred.back() != i) deferred.push_back(i);
+            } else result.dynamic_write = true;
+          }
+        } else if (name == "SetDefaultCommonDataArea" || name == "ClearCommonData" || name == "DeleteCommonData") {
+          if (immediate) result.dynamic_write = true;
+        } else if (
+          name == "ClearAreaCommonData"
+          || name == "DeleteAreaCommonData"
+          || name == "DeleteWholeAreaCommonData"
+          || name == "LoadCommonDataAreaA1"
+          || name == "LoadCommonDataAreaA2"
+          || name == "CopyCommonDataArea"
+        ) {
+          if (immediate) {
+            if (auto area = argument(0)) result.dynamic_areas.emplace_back(*area);
+            else result.dynamic_write = true;
+          }
+        } else if (paths.size() < 512) {
+          Word path;
+          if (
+            name == "LoadScript"
+            || name == "LoadScriptInThread"
+            || name == "StartShotScript"
+            || name == "StartItemScript"
+            || name == "SetStageMainScript"
+            || name == "SetStagePlayerScript"
+            || name == "AddArchiveFile"
+            || name == "LoadEnemyShotData"
+            || name == "LoadPlayerShotData"
+            || name == "LoadItemData"
+            || name == "LoadTexture"
+            || name == "LoadMesh"
+            || name == "LoadSound"
+          )
+            path = argument(0);
+          else if (
+            name == "ObjPrim_SetTexture"
+            || name == "ObjMesh_Load"
+            || name == "ObjShader_SetShaderF"
+            || name == "ObjSound_Load"
+          )
+            path = argument(1);
+          else if (name == "ObjShader_SetTexture") path = argument(2);
+          if (path && !path->empty() && !path->contains('\0')) {
+            auto role = AssetRole::file;
+            if (name == "SetStageMainScript" || name == "SetStagePlayerScript") role = AssetRole::candidate;
+            if (name == "LoadScript" || name == "LoadScriptInThread") role = AssetRole::script;
+            if (name == "StartItemScript") role = AssetRole::item;
+            if (name == "StartShotScript") role = AssetRole::shot;
+            paths.emplace(*path, role);
+          }
+        }
+        // Preserve finite script choices even when an array index is supplied at run time.
+        if (folded && paths.size() < 512 && !folded->contains('\0')) {
+          if (menu && !region.level && folded->ends_with(".dnh")) paths.emplace(*folded, AssetRole::candidate);
+          else if (
+            folded->ends_with(".wav")
+            || folded->ends_with(".ogg")
+            || folded->ends_with(".mqo")
+            || folded->ends_with(".fx")
+          )
+            paths.emplace(*folded, AssetRole::file);
+        }
+        stack.resize(base);
+        if (op.command == pc_call_and_push_result) stack.push_back(std::move(folded));
+      } else if (op.command != pc_skip) {
+        if (op.command == pc_yield) immediate = false;
+        stack.clear();
+      }
+    }
+  }
+  for (auto const& [name, role]: paths) result.paths.push_back({.name = name, .role = role});
+  result.writes.assign(writes.begin(), writes.end());
+  return result;
+}
+
+auto analyze(Program& program, bool diagnostics, bool early_int_division) -> std::expected<void, Diagnostic> {
   for (auto& r: program.blocks) {
     if (r.kind == Routine::builtin) r.primitive = primitive(r.name);
     // A native callback may reenter the scheduler through an event or
@@ -1032,7 +1256,7 @@ auto analyze(Program& program, bool diagnostics) -> std::expected<void, Diagnost
     if (auto result = infer(program, r, writes); !result) return result;
   compact(program);
   propagate_globals(program);
-  if (diagnostics) refine(program, writes);
+  if (diagnostics) refine(program, writes, early_int_division);
   std::unordered_map<std::uint64_t, unsigned> numbers;
   std::unordered_map<std::int64_t, unsigned>  integers;
   std::unordered_map<std::wstring, unsigned>  strings;

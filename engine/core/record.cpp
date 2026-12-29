@@ -6,6 +6,95 @@ import dnc.engine.core.type;
 import dnc.engine.asset.unicode;
 
 namespace engine::record {
+struct WriteQueue::Impl {
+  struct Write {
+    std::wstring           path;
+    std::vector<std::byte> data;
+    bool                   durable{};
+  };
+
+  std::mutex               gate;
+  std::condition_variable  wake;
+  std::deque<Write>        pending;
+  std::wstring             active;
+  std::atomic<std::size_t> count{};
+  bool                     closing{};
+  std::jthread             worker;
+
+  static auto normalize(std::string_view name) -> std::wstring {
+    std::error_code ec;
+    auto const      path = std::filesystem::absolute(io::native_path(name), ec);
+    if (ec) return {};
+    return path.lexically_normal().native();
+  }
+
+  auto run() -> void {
+    std::unique_lock lock{gate};
+    for (;;) {
+      wake.wait(lock, [&] { return closing || !pending.empty(); });
+      if (pending.empty()) return;
+      auto item = std::move(pending.front());
+      pending.pop_front();
+      active = item.path;
+      lock.unlock();
+      ++count;
+      if (!io::atomic_write(item.path, item.data, item.durable))
+        io::diagnostic(std::format("CommonData write failed: {}\n", io::utf8_path(item.path)));
+      lock.lock();
+      active.clear();
+      wake.notify_all();
+    }
+  }
+
+  ~Impl() {
+    {
+      std::scoped_lock lock{gate};
+      closing = true;
+    }
+    wake.notify_all();
+  }
+};
+
+WriteQueue::WriteQueue(): impl_{std::make_unique<Impl>()} {}
+
+WriteQueue::~WriteQueue() = default;
+
+auto WriteQueue::submit(std::string_view path, Bytes data, bool durable) -> bool {
+  if (path.empty() || path.contains('\0')) return false;
+  auto name = Impl::normalize(path);
+  if (name.empty()) return false;
+  auto&       state = *impl_;
+  auto const  bytes = std::as_bytes(data);
+  Impl::Write next{
+    .path = std::move(name), .data = {bytes.begin(), bytes.end()},
+         .durable = durable
+  };
+  std::unique_lock lock{state.gate};
+  if (!state.worker.joinable()) state.worker = std::jthread{[&state] { state.run(); }};
+  // Bound bursts across distinct paths without reordering writes across files.
+  state.wake.wait(lock, [&] { return state.pending.size() < 128 || state.pending.back().path == next.path; });
+  if (!state.pending.empty() && state.pending.back().path == next.path) state.pending.back() = std::move(next);
+  else state.pending.push_back(std::move(next));
+  state.wake.notify_all();
+  return true;
+}
+
+auto WriteQueue::wait(std::string_view path) -> void {
+  auto const name = Impl::normalize(path);
+  if (name.empty()) return;
+  std::unique_lock lock{impl_->gate};
+  impl_->wake.wait(lock, [&] {
+    return impl_->active != name && std::ranges::find(impl_->pending, name, &Impl::Write::path) == impl_->pending.end();
+  });
+}
+
+auto WriteQueue::drain() -> void {
+  std::unique_lock lock{impl_->gate};
+  impl_->wake.wait(lock, [&] { return impl_->active.empty() && impl_->pending.empty(); });
+}
+
+auto WriteQueue::writes() const noexcept -> std::size_t { return impl_->count.load(); }
+
 namespace {
 constexpr std::size_t bound = std::numeric_limits<int>::max();
 static_assert(

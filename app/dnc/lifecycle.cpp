@@ -5,6 +5,7 @@ import dnc.engine.session;
 extern "C++" {
 auto session_checkpoint(unsigned) -> bool;
 auto session_release(unsigned) -> void;
+auto session_starting(Application&) -> void;
 }
 #endif
 
@@ -25,4 +26,13 @@ auto claim(engine::session::EngineCore& owner, Step step) -> bool {
 #else
   return true;
 #endif
+}
+
+auto Application::start_system() -> bool {
+  if (!claim(core, Step::system)) return false;
+#ifdef DNC_SESSION_TEST
+  session_starting(*this);
+#endif
+  reset();
+  return true;
 }

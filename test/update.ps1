@@ -14,6 +14,7 @@ using System.Threading.Tasks;
 public sealed class FixtureServer : IDisposable {
     public readonly Dictionary<string,byte[]> Files = new();
     public readonly ConcurrentQueue<(string name, double time)> Requests = new();
+    public readonly ConcurrentQueue<(string name, long start, long end)> Ranges = new();
     readonly TcpListener server = new(IPAddress.Loopback, 0);
     public int Start() {
         server.Start();
@@ -31,9 +32,25 @@ public sealed class FixtureServer : IDisposable {
             using var input = new StreamReader(stream);
             var first = await input.ReadLineAsync();
             if (first == null) return;
-            var name = first.Split(' ')[1].TrimStart('/');
+            var parts = first.Split(' ');
+            var method = parts[0];
+            var name = parts[1].TrimStart('/');
             Requests.Enqueue((name, Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency));
-            while (!string.IsNullOrEmpty(await input.ReadLineAsync())) {}
+            long? rangeStart = null, rangeEnd = null;
+            string line;
+            while (!string.IsNullOrEmpty(line = await input.ReadLineAsync())) {
+                if (line.StartsWith("Range: bytes=", StringComparison.OrdinalIgnoreCase)) {
+                    var spec = line.Substring(13).Trim().Split('-');
+                    if (spec.Length == 2 && long.TryParse(spec[0], out var rs) && long.TryParse(spec[1], out var re)) {
+                        rangeStart = rs; rangeEnd = re;
+                    }
+                }
+            }
+            if (name == "BAN-43-32532/danmakufu-nc/releases/latest" || name == "bad-gh/releases/latest" || name == "store-gh/releases/latest") {
+                var loc = $"http://127.0.0.1:{((IPEndPoint)server.LocalEndpoint).Port}/{name.Replace("/releases/latest", "")}/releases/tag/v0.3.0";
+                await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 302 Found\r\nLocation: {loc}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+                return;
+            }
             var ok = Files.TryGetValue(name, out var data);
             data ??= Array.Empty<byte>();
             var delay = name switch {
@@ -42,8 +59,24 @@ public sealed class FixtureServer : IDisposable {
                 "fast/manifest.json" => 20, _ => 0
             };
             await Task.Delay(delay);
-            var status = ok ? "200 OK" : "404 Not Found";
-            await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {data.Length}\r\n\r\n"));
+            if (!ok) {
+                await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"));
+                return;
+            }
+            if (method == "HEAD") {
+                await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {data.Length}\r\nAccept-Ranges: bytes\r\n\r\n"));
+                return;
+            }
+            if (rangeStart.HasValue && rangeEnd.HasValue) {
+                Ranges.Enqueue((name, rangeStart.Value, rangeEnd.Value));
+                var s = Math.Max(0, rangeStart.Value);
+                var e = Math.Min(data.Length - 1, rangeEnd.Value);
+                var len = (int)(e - s + 1);
+                await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 206 Partial Content\r\nConnection: close\r\nContent-Range: bytes {s}-{e}/{data.Length}\r\nContent-Length: {len}\r\n\r\n"));
+                await stream.WriteAsync(data, (int)s, len);
+                return;
+            }
+            await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {data.Length}\r\n\r\n"));
             await stream.WriteAsync(data, 0, name is "disconnect/dnc.exe" or "disconnect/dnc_config.exe" ? data.Length/2 : data.Length);
         } catch (IOException) {} catch (SocketException) {}
     }
@@ -81,10 +114,50 @@ try {
         $server.Files["$mode/dnc.exe"]=(@{short=$utf.GetBytes('new gam');long=$utf.GetBytes('new game!')}[$mode] ?? $game)
         $server.Files["$mode/dnc_config.exe"]=($mode -eq 'corrupt' ? $utf.GetBytes('bad config') : $config)
     }
+    function New-SignedZip([byte[]]$GameBytes, [byte[]]$ConfigBytes, [byte[]]$ManifestBytes, [byte[]]$SigBytes, [IO.Compression.CompressionLevel]$Level, [bool]$TamperSig) {
+        $ms = [IO.MemoryStream]::new()
+        $za = [IO.Compression.ZipArchive]::new($ms, [IO.Compression.ZipArchiveMode]::Create, $true)
+        foreach ($pair in @(@('dnc.exe', $GameBytes), @('dnc_config.exe', $ConfigBytes))) {
+            $e = $za.CreateEntry($pair[0], $Level)
+            $es = $e.Open()
+            $es.Write($pair[1], 0, $pair[1].Length)
+            $es.Dispose()
+        }
+        # Keep the ZIP larger than both tail windows so a full download cannot satisfy a probe.
+        $padding = $za.CreateEntry('padding.bin', [IO.Compression.CompressionLevel]::NoCompression).Open()
+        $padding.Write([byte[]]::new(65536), 0, 65536)
+        $padding.Dispose()
+        $za.Dispose()
+        $sigHex = [Convert]::ToHexString($SigBytes).ToLowerInvariant()
+        if ($TamperSig) { $sigHex = ($sigHex[0] -eq '0' ? '1' : '0') + $sigHex.Substring(1) }
+        [byte[]]$comment = $utf.GetBytes("DNC_MANIFEST_V1`n$sigHex`n") + $ManifestBytes
+        $raw = $ms.ToArray()
+        $raw[$raw.Length - 2] = [byte]($comment.Length -band 0xff)
+        $raw[$raw.Length - 1] = [byte](($comment.Length -shr 8) -band 0xff)
+        $out = [byte[]]::new($raw.Length + $comment.Length)
+        [Buffer]::BlockCopy($raw, 0, $out, 0, $raw.Length)
+        [Buffer]::BlockCopy($comment, 0, $out, $raw.Length, $comment.Length)
+        return ,$out
+    }
+    $ghManifest = @{
+        version='0.3.0'; revision=2
+        dnc_file='dnc.exe'; dnc_sha256=Get-FixtureDigest $game; dnc_size=$game.Length
+        config_file='dnc_config.exe'; config_sha256=Get-FixtureDigest $config; config_size=$config.Length
+        notes_en='Zip release'; notes_zh='压缩包更新'; notes_ja='ZIP更新'
+    }
+    $ghBody = $utf.GetBytes(($ghManifest | ConvertTo-Json -Compress))
+    $ghSig  = $key.SignData($ghBody, [Security.Cryptography.HashAlgorithmName]::SHA256)
+    $server.Files['BAN-43-32532/danmakufu-nc/releases/download/v0.3.0/dnc_v0.3.0.zip'] = New-SignedZip $game $config $ghBody $ghSig ([IO.Compression.CompressionLevel]::Optimal) $false
+    $server.Files['bad-gh/releases/download/v0.3.0/dnc_v0.3.0.zip'] = New-SignedZip $game $config $ghBody $ghSig ([IO.Compression.CompressionLevel]::Optimal) $true
+    $longBody = $utf.GetBytes((' ' * 8192) + ($ghManifest | ConvertTo-Json -Compress))
+    $longSig = $key.SignData($longBody, [Security.Cryptography.HashAlgorithmName]::SHA256)
+    $server.Files['store-gh/releases/download/v0.3.0/dnc_v0.3.0.zip'] = New-SignedZip $game $config $longBody $longSig ([IO.Compression.CompressionLevel]::NoCompression) $false
+    $badShaZip = New-SignedZip ($utf.GetBytes('BAD GAME')) $config $ghBody $ghSig ([IO.Compression.CompressionLevel]::Optimal) $false
     $port = $server.Start()
     [void][IO.Directory]::CreateDirectory("$work/game")
     [IO.File]::Copy($Exe,"$work/game/dnc.exe")
     [IO.File]::WriteAllBytes("$work/fixture.exe",$tool)
+    [IO.File]::WriteAllBytes("$work/bad-sha.zip",$badShaZip)
     foreach ($name in 'manifest.json','manifest.sig') { [IO.File]::WriteAllBytes("$work/$name",$server.Files["ok/$name"]) }
     $q = $key.ExportParameters($false).Q
     $public = [Convert]::ToHexString([byte[]]($q.X+$q.Y)).ToLowerInvariant()
@@ -102,6 +175,19 @@ try {
     if ($fast.Count -ne 18 -or $slow.Count -ne 18) { throw 'Request count' }
     foreach ($i in 0..17) {
         if ([Math]::Abs($fast[$i].Item2-$slow[$i].Item2) -ge 0.150) { throw 'Sources not concurrent' }
+    }
+    foreach ($repo in 'BAN-43-32532/danmakufu-nc','store-gh') {
+        $zip = "$repo/releases/download/v0.3.0/dnc_v0.3.0.zip"
+        $ranges = @($server.Ranges.ToArray() | Where-Object Item1 -eq $zip)
+        $windows = if ($repo -eq 'store-gh') { @(8192,65557) } else { @(8192) }
+        if ($ranges.Count -ne $windows.Count) { throw "Unexpected Range count for $zip" }
+        $size = $server.Files[$zip].Length
+        for ($i=0; $i -lt $ranges.Count; ++$i) {
+            if ($ranges[$i].Item2 -ne $size - $windows[$i] -or $ranges[$i].Item3 -ne $size - 1) {
+                throw "Unexpected ZIP tail range for $zip"
+            }
+        }
+        Write-Host "$repo tail bytes $($windows -join ', ')"
     }
     $paths=$rows.Item1
     foreach ($name in 'dnc.exe','dnc_config.exe') {

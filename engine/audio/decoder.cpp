@@ -375,24 +375,31 @@ auto Decoder::open(ByteSource source, bool cache_static) -> result<Decoder> {
   )
     return std::unexpected(error::invalid_stream);
   if (cache_static && info.uses_static_buffer(decoder.impl_->input.source.size())) {
-    std::vector<float> samples(static_cast<std::size_t>(info.frames * info.channels));
-    auto               got = decoder.read(samples);
-    if (!got) return std::unexpected(got.error());
-    if (!*got) return std::unexpected(error::invalid_stream);
-    if (*got < info.frames) {
-      samples.resize(*got * info.channels);
-      decoder.impl_->info.frames = *got;
-    }
-    auto pcm                = std::make_unique<DecodedStaticPcm>();
-    pcm->info_              = decoder.impl_->info;
-    pcm->samples_           = std::move(samples);
-    decoder.impl_->resident = std::move(pcm);
-    decoder.impl_->cursor   = 0;
-    decoder.impl_->ogg.reset();
-    decoder.impl_->mp3.reset();
-    decoder.impl_->input.source = ByteSource{};
+    if (auto ok = decoder.make_resident(); !ok) return std::unexpected(ok.error());
   }
   return decoder;
+}
+
+auto Decoder::make_resident() -> status {
+  auto const metadata = info();
+  if (!metadata.uses_static_buffer(impl_->input.source.size())) return std::unexpected(error::invalid_argument);
+  std::vector<float> samples(static_cast<std::size_t>(metadata.frames * metadata.channels));
+  auto               got = read(samples);
+  if (!got) return std::unexpected(got.error());
+  if (!*got) return std::unexpected(error::invalid_stream);
+  if (*got < metadata.frames) {
+    samples.resize(*got * metadata.channels);
+    impl_->info.frames = *got;
+  }
+  auto pcm        = std::make_unique<DecodedStaticPcm>();
+  pcm->info_      = impl_->info;
+  pcm->samples_   = std::move(samples);
+  impl_->resident = std::move(pcm);
+  impl_->cursor   = 0;
+  impl_->ogg.reset();
+  impl_->mp3.reset();
+  impl_->input.source = ByteSource{};
+  return {};
 }
 
 auto Decoder::from_static(StaticPcm const& pcm) -> result<Decoder> {

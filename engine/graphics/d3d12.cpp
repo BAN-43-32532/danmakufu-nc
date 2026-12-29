@@ -335,7 +335,12 @@ constexpr auto blend_state(blend_mode mode, blend_profile profile = {}, bool fus
   };
 }
 
+auto blob_hash(D3D12_SHADER_BYTECODE const& blob) noexcept -> std::uint64_t {
+  return shader::PipelineStore::hash({static_cast<std::byte const*>(blob.pShaderBytecode), blob.BytecodeLength});
+}
+
 struct Effect {
+  std::uint64_t                                   signature{};
   shader::Program                                 program;
   Com<ID3D12RootSignature>                        root;
   std::map<PipelineKey, Com<ID3D12PipelineState>> pipelines;
@@ -354,7 +359,7 @@ struct D3d12Backend::Impl {
   FrameTelemetry                                  stats;
   SDL_Window*                                     target_window{};
   hdr_mode                                        requested_hdr{};
-  bool                                            prewarm_enabled{true};
+  bool                                            prewarm_enabled{true}, defer_effects{};
   Com<IDXGIFactory4>                              factory;
   Com<ID3D12Device>                               device;
   Com<ID3D12InfoQueue>                            info;
@@ -378,7 +383,56 @@ struct D3d12Backend::Impl {
   pacing::FrameIntervals                          intervals{};
   std::array<float, 4>                            clear_color{};
 
+  std::uint64_t              root_digest{};
+  std::string                adapter_key;
+  shader::PipelineStore      store;
+  // The D3D runtime borrows the initial blob until the library is released.
+  shader::bytecode           initial;
+  Com<ID3D12PipelineLibrary> library;
+  bool                       dirty{};
+
+  auto open_library(DeviceConfig const& config) -> void {
+    if (config.shader_cache.directory.empty()) return;
+    Com<ID3D12Device1> extended;
+    if (FAILED(ID3D12Device_QueryInterface(device.get(), IID_ID3D12Device1, extended.address()))) return;
+    store = {
+      .directory = config.shader_cache.directory,
+      .identity  = std::format(
+        "dx12-{}-{}-{}-{}-{}",
+        adapter_key,
+        root_digest,
+        static_cast<unsigned>(dx_format(pixel_format::rgba8_unorm)),
+        static_cast<unsigned>(dx_format(pixel_format::rgba16_float)),
+        shader::detail::effect_wrapper_revision
+      )
+    };
+    initial = store.load();
+    if (
+      !initial.empty()
+      && SUCCEEDED(ID3D12Device1_CreatePipelineLibrary(
+        extended.get(), initial.data(), initial.size(), IID_ID3D12PipelineLibrary, library.address()
+      ))
+    ) {
+      stats.pipeline_cache_bytes = initial.size();
+      return;
+    }
+    initial.clear();
+    if (
+      FAILED(
+        ID3D12Device1_CreatePipelineLibrary(extended.get(), nullptr, 0, IID_ID3D12PipelineLibrary, library.address())
+      )
+    )
+      library.reset();
+  }
+
   ~Impl() {
+    if (dirty && library.get() && !stats.device_removed) {
+      auto const size{ID3D12PipelineLibrary_GetSerializedSize(library.get())};
+      if (size && size <= shader::PipelineStore::limit) {
+        auto bytes = shader::bytecode(size);
+        if (SUCCEEDED(ID3D12PipelineLibrary_Serialize(library.get(), bytes.data(), bytes.size()))) store.save(bytes);
+      }
+    }
     graphics.wait(graphics.serial);
     copy.wait(copy.serial);
     if (latency) CloseHandle(latency);
@@ -454,7 +508,12 @@ struct D3d12Backend::Impl {
         return false;
       }
       stats.adapter_name = text::to_utf8(desc.Description).value_or(std::string{});
-      stats.is_warp      = warp;
+      LARGE_INTEGER driver{};
+      if (FAILED(IDXGIAdapter1_CheckInterfaceSupport(adapter, IID_IDXGIDevice, &driver))) driver = {};
+      adapter_key = std::format(
+        "{}-{}-{}-{}-{}-{}", desc.VendorId, desc.DeviceId, desc.SubSysId, desc.Revision, stats.luid, driver.QuadPart
+      );
+      stats.is_warp = warp;
       return true;
     };
     Com<IDXGIAdapter1> adapter;
@@ -504,7 +563,8 @@ struct D3d12Backend::Impl {
     return true;
   }
 
-  auto make_root(Com<ID3D12RootSignature>& output, shader::Program const* program = nullptr) -> bool {
+  auto make_root(Com<ID3D12RootSignature>& output, std::uint64_t& digest, shader::Program const* program = nullptr)
+    -> bool {
     D3D12_DESCRIPTOR_RANGE            range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, program ? shader_slots + 1 : 2u, 0, 0, 0};
     std::vector<D3D12_ROOT_PARAMETER> params(program ? 3u : 2u);
     params[0].ParameterType                   = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
@@ -575,7 +635,7 @@ struct D3d12Backend::Impl {
         if (!state.mip_enabled) item.MaxLOD = 0;
       }
     }
-    D3D12_ROOT_SIGNATURE_DESC signature{
+    D3D12_ROOT_SIGNATURE_DESC description{
       program ? 3u : 2u,
       params.data(),
       program ? shader_slots + 6u : 6u,
@@ -583,16 +643,23 @@ struct D3d12Backend::Impl {
       D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT
     };
     Com<ID3DBlob> blob;
-    if (!check(D3D12SerializeRootSignature(&signature, D3D_ROOT_SIGNATURE_VERSION_1, blob.put(), nullptr)))
+    if (!check(D3D12SerializeRootSignature(&description, D3D_ROOT_SIGNATURE_VERSION_1, blob.put(), nullptr)))
       return false;
     auto const data = binary(blob.get());
+    digest          = blob_hash(data);
     return check(ID3D12Device_CreateRootSignature(
       device.get(), 0, data.pShaderBytecode, data.BytecodeLength, IID_ID3D12RootSignature, output.address()
     ));
   }
 
-  auto warm_effect(ShaderHandle id, pixel_format format) -> bool {
+  auto warm_effect(
+    ShaderHandle                          id,
+    pixel_format                          format,
+    std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max()
+  ) -> bool {
     return prewarm_effect(id, effects[id.index].program, format, [&](PipelineKey key, ShaderBinding const& b) {
+      if (deadline != std::chrono::steady_clock::time_point::max() && std::chrono::steady_clock::now() >= deadline)
+        return false;
       bool const skin = effects[id.index].program.techniques[b.technique].passes[b.pass].skin;
       if (skin) {
         if (key.kind == stream_kind::sprites) return true;
@@ -620,7 +687,8 @@ struct D3d12Backend::Impl {
   }
 
   auto pipeline(DeviceConfig const& config) -> bool {
-    if (!check(builtin::optimized(config.shader_cache.directory).status) || !make_root(root)) return false;
+    if (!check(builtin::optimized(config.shader_cache.directory).status) || !make_root(root, root_digest)) return false;
+    open_library(config);
     return !prewarm_enabled || prewarm_pipelines(pixel_format::rgba8_unorm);
   }
 
@@ -731,8 +799,46 @@ struct D3d12Backend::Impl {
       if (!pass.pixel.empty()) desc.PS = {pass.pixel.data(), pass.pixel.size()};
     }
     Com<ID3D12PipelineState> state;
-    if (!check(ID3D12Device_CreateGraphicsPipelineState(device.get(), &desc, IID_ID3D12PipelineState, state.address())))
-      return false;
+    std::wstring             name;
+    if (library.get()) {
+      auto const fields = std::to_array<unsigned>(
+        {static_cast<unsigned>(key.kind),
+         static_cast<unsigned>(key.blend),
+         key.samples,
+         key.test,
+         key.write,
+         static_cast<unsigned>(key.cull),
+         static_cast<unsigned>(key.primitive),
+         key.skin,
+         static_cast<unsigned>(key.profile),
+         key.projected,
+         key.wireframe,
+         static_cast<unsigned>(key.format),
+         static_cast<unsigned>(key.path),
+         key.fused}
+      );
+      name = std::format(
+        L"{:x}-{:x}-{:x}-{:x}",
+        effect ? effect->signature : root_digest,
+        blob_hash(desc.VS),
+        blob_hash(desc.PS),
+        shader::PipelineStore::hash(std::as_bytes(std::span{fields}))
+      );
+      if (
+        SUCCEEDED(ID3D12PipelineLibrary_LoadGraphicsPipeline(
+          library.get(), name.c_str(), &desc, IID_ID3D12PipelineState, state.address()
+        ))
+      )
+        ++stats.pipeline_hits;
+    }
+    if (!state.get()) {
+      if (!check(
+            ID3D12Device_CreateGraphicsPipelineState(device.get(), &desc, IID_ID3D12PipelineState, state.address())
+          ))
+        return false;
+      if (library.get() && SUCCEEDED(ID3D12PipelineLibrary_StorePipeline(library.get(), name.c_str(), state.get())))
+        dirty = true;
+    }
     cache.emplace(key, std::move(state));
     ++stats.pipelines_created;
     return true;
@@ -814,6 +920,7 @@ struct D3d12Backend::Impl {
   }
 
   auto setup(DeviceConfig const& config) -> bool {
+    defer_effects   = config.defer_effects;
     prewarm_enabled = config.prewarm;
     if (
       !select(config)
@@ -1385,27 +1492,15 @@ struct D3d12Backend::Impl {
         {0, 0, 0, 1}
     }
     );
-    auto const w = static_cast<float>(source.width), h = static_cast<float>(source.height);
-    auto const dw = static_cast<float>(target.width), dh = static_cast<float>(target.height);
-    auto       scale   = std::ranges::min(dw / w, dh / h);
-    auto const integer = pass.config.filter == present_filter::integer_nearest;
-    if (integer && scale >= 1) scale = std::floor(scale);
-    auto const           x = (dw - w * scale) * 0.5f, y = (dh - h * scale) * 0.5f;
-    D3D12_VIEWPORT const viewport{integer ? std::floor(x) : x, integer ? std::floor(y) : y, w * scale, h * scale, 0, 1};
+    auto const           w = static_cast<float>(source.width), h = static_cast<float>(source.height);
+    auto const           dw = static_cast<float>(target.width), dh = static_cast<float>(target.height);
+    Constants            values;
+    auto const           rect = present_viewport(pass.config, w, h, dw, dh, values);
+    D3D12_VIEWPORT const viewport{rect.x, rect.y, rect.width, rect.height, 0.f, 1.f};
     auto*                list = graphics.current().commands.get();
     ID3D12GraphicsCommandList_RSSetViewports(list, 1, &viewport);
     D3D12_RECT const full_rect{0, 0, static_cast<LONG>(target.width), static_cast<LONG>(target.height)};
     ID3D12GraphicsCommandList_RSSetScissorRects(list, 1, &full_rect);
-    Constants values;
-    values.control = {
-      static_cast<unsigned>(pass.config.filter), pass.config.aa == present_aa::fxaa, pass.config.enable_cas, 0
-    };
-    values.options = {
-      scale,
-      scale,
-      std::ranges::clamp(pass.config.cas_sharpness, 0.f, 1.f),
-      std::ranges::clamp(pass.config.fxaa_strength, 0.f, 1.f)
-    };
     set_hdr(values, pass.config, target.format, stats.display_hdr);
     bind(
       cursor,
@@ -1571,23 +1666,32 @@ auto D3d12Backend::create_shader(shader::Program const& program) -> result<Shade
         return bad_argument;
   }
   Com<ID3D12RootSignature> root;
-  if (!impl_->make_root(root, &program)) return unavailable;
+  std::uint64_t            digest{};
+  if (!impl_->make_root(root, digest, &program)) return unavailable;
   auto&    slots = impl_->effects;
   unsigned index = 0;
   while (index < slots.size() && slots[index].root.get()) ++index;
   if (index == slots.size()) slots.emplace_back();
-  auto& effect   = slots[index];
-  effect.program = program;
-  effect.root    = std::move(root);
-  auto id        = ShaderHandle{index, effect.generation};
-  if (
-    impl_->prewarm_enabled
-    && (!impl_->warm_effect(id, pixel_format::rgba8_unorm) || (impl_->requested_hdr != hdr_mode::off && !impl_->warm_effect(id, pixel_format::rgba16_float)))
-  ) {
+  auto& effect            = slots[index];
+  effect.signature        = digest;
+  effect.program          = program;
+  effect.root             = std::move(root);
+  auto       id           = ShaderHandle{index, effect.generation};
+  auto const warm_formats = [&] {
+    if (!impl_->warm_effect(id, pixel_format::rgba8_unorm)) return false;
+    return impl_->stats.active_hdr == hdr_output::sdr || impl_->warm_effect(id, pixel_format::rgba16_float);
+  };
+  if (impl_->prewarm_enabled && !impl_->defer_effects && !warm_formats()) {
     if (auto cleanup = destroy_shader(id); !cleanup) return std::unexpected(cleanup.error());
     return unavailable;
   }
   return id;
+}
+
+auto D3d12Backend::warm_shader(ShaderHandle id, std::chrono::steady_clock::time_point deadline) -> bool {
+  if (!impl_ || !impl_->valid_shader(id) || !impl_->defer_effects || !impl_->prewarm_enabled) return true;
+  return impl_->warm_effect(id, pixel_format::rgba8_unorm, deadline)
+      && (impl_->stats.active_hdr == hdr_output::sdr || impl_->warm_effect(id, pixel_format::rgba16_float, deadline));
 }
 
 auto D3d12Backend::destroy_shader(ShaderHandle handle) -> status {

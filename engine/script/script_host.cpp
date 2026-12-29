@@ -55,6 +55,75 @@ auto disk_name(std::wstring path) -> std::wstring {
 }
 }  // namespace
 
+namespace {
+auto asset_index(
+  script::Program const&        code,
+  script::LineMap const&        lines,
+  script::Cache const&          cache,
+  script::DialectProfile const& profile
+) -> script::AssetIndex {
+  auto const digest =
+    profile.fingerprint(script::fingerprint(std::as_bytes(std::span{lines.root_path()}), cache.key ^ 0x414f5408u));
+  auto const path = cache.directory.empty() ? std::wstring{} : cache.directory + std::format(L"/{:016x}.asset", digest);
+  constexpr auto limit = 2uz << 20;
+  if (!path.empty()) {
+    if (auto file = io::File::reader(path)) {
+      auto const                   size = file->size().value_or(0);
+      std::array<std::uint64_t, 2> header{};
+      if (
+        size > sizeof header
+        && size <= limit
+        && file->read_exact(0, std::as_writable_bytes(std::span{header}))
+        && header.front() == digest
+      ) {
+        std::string data(size - sizeof header, '\0');
+        auto        bytes = std::as_writable_bytes(std::span{data});
+        if (
+          file->read_exact(sizeof header, bytes)
+          && script::fingerprint(bytes, digest) == header.back()
+          && data.back() == '\0'
+        ) {
+          script::AssetIndex result;
+          result.hit = true;
+          for (std::string_view rest{data}; !rest.empty();) {
+            auto const end   = rest.find('\0');
+            auto const entry = rest.substr(0, end);
+            if (entry == "?") result.dynamic_write = true;
+            else if (entry.size() > 1 && entry.front() >= '0' && entry.front() <= '4')
+              result.paths.push_back(
+                {.name = std::string{entry.substr(1)}, .role = static_cast<script::AssetRole>(entry.front() - '0')}
+              );
+            else if (entry.starts_with('A')) result.dynamic_areas.emplace_back(entry.substr(1));
+            else if (entry.starts_with('W')) result.writes.emplace_back(entry.substr(1));
+            rest.remove_prefix(end + 1);
+          }
+          return result;
+        }
+      }
+    }
+  }
+  auto result = script::analyze_assets(code, [&](int line) {
+    auto const name = !line || profile.semantics.current_dir == script::CurrentDirMode::root_script
+                      ? lines.root_path()
+                      : lines.path_at(line);
+    return utility::PathProperty::get_file_directory(io::utf8_path(name));
+  });
+  if (!path.empty()) {
+    std::string data{result.dynamic_write ? "?" : "-"};
+    data.push_back('\0');
+    for (auto const& [name, role]: result.paths)
+      data += static_cast<char>('0' + std::to_underlying(role)) + name + '\0';
+    for (auto const& area: result.dynamic_areas) data += 'A' + area + '\0';
+    for (auto const& key: result.writes) data += 'W' + key + '\0';
+    auto const       bytes = std::as_bytes(std::span{data});
+    std::array const header{digest, script::fingerprint(bytes, digest)};
+    if (bytes.size() + sizeof header <= limit)
+      static_cast<void>(io::atomic_write(path, bytes, false, std::as_bytes(std::span{header})));
+  }
+  return result;
+}
+}  // namespace
+
 auto ScriptUnit::build(ScriptBuild request) -> bool {
   script::Cache cache;
   cache.times = request.times;
@@ -65,10 +134,9 @@ auto ScriptUnit::build(ScriptBuild request) -> bool {
   }
   auto program = std::make_unique<Code>(request.hooks);
   // Preserve a failed compilation for line diagnostics. Only a manifest miss requests source expansion.
-  if (
-    !program->compile(request.types, source_, request.functions, std::move(cache), request.dialect) && !program->error()
-  )
+  if (!program->compile(request.types, source_, request.functions, cache, request.dialect) && !program->error())
     return false;
+  if (!program->error() && !path_.empty()) assets = asset_index(program->bytecode(), *lines, cache, request.dialect);
   program_ = std::move(program);
   return true;
 }

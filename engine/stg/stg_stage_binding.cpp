@@ -608,6 +608,14 @@ auto StgStageScript::typed_stage() const -> bool {
   return profile && profile->semantics.typed_int64;
 }
 
+auto StgStageScript::early_ph3sx_patterns() const -> bool {
+  if (machine_ && machine_->get_engine()->dialect_profile().semantics.early_ph3sx_pattern_args) return true;
+  auto const& client{context().client};
+  return client.dialect
+      && (client.dialect->semantics.early_ph3sx_pattern_args
+          || (client.dialect->active == script::Dialect::ph3sx && client.files && client.files->has_v130_archive()));
+}
+
 auto StgStageScript::object_ids(std::span<int const> ids) -> ScriptValue {
   if (!typed_stage()) return create_real_array_value(ids | std::ranges::to<std::vector<double>>());
   auto* types  = get_default_script_type_manager();
@@ -1719,26 +1727,56 @@ auto StgStageScript::Func_ObjMove_AddPatternA1(ObjMove_AddPatternA1Args params) 
 
 auto StgStageScript::Func_ObjMove_AddPatternA2(ObjMove_AddPatternA2Args params) -> void {
   auto& [id, delay, speed, angle, acceleration, angular, limit] = params;
-  // Extended scripts pass max speed before turn speed, then graphic before target.
-  if (typed_stage())
+  // ph3sx v1.30–v1.31 keeps (accel, angular, max_speed); v1.32a+ swaps max_speed and angular.
+  if (typed_stage()) {
+    bool const early = early_ph3sx_patterns();
     return ObjMove_AddPatternA5(
-      id, delay, speed, angle, acceleration, angular, limit, 0, 0, stg::MovePattern::NO_CHANGE, -1
+      id,
+      delay,
+      speed,
+      angle,
+      acceleration,
+      early ? limit : angular,
+      early ? angular : limit,
+      0,
+      0,
+      stg::MovePattern::NO_CHANGE,
+      -1
     );
+  }
   plan_motion<false, 2>({id, delay, speed, angle, acceleration, angular, limit});
 }
 
 auto StgStageScript::Func_ObjMove_AddPatternA3(ObjMove_AddPatternA3Args params) -> void {
   auto& [id, delay, speed, angle, acceleration, angular, limit, shot] = params;
-  // Extended scripts pass max speed before turn speed, then graphic before target.
-  if (typed_stage()) return ObjMove_AddPatternA5(id, delay, speed, angle, acceleration, angular, limit, 0, 0, shot, -1);
+  if (typed_stage()) {
+    bool const early = early_ph3sx_patterns();
+    return ObjMove_AddPatternA5(
+      id, delay, speed, angle, acceleration, early ? limit : angular, early ? angular : limit, 0, 0, shot, -1
+    );
+  }
   plan_motion<false, 3>({id, delay, speed, angle, acceleration, angular, limit, 0, shot});
 }
 
 auto StgStageScript::Func_ObjMove_AddPatternA4(ObjMove_AddPatternA4Args params) -> void {
   auto& [id, delay, speed, angle, acceleration, angular, limit, relative, shot] = params;
-  // Extended scripts pass max speed before turn speed, then graphic before target.
-  if (typed_stage())
-    return ObjMove_AddPatternA5(id, delay, speed, angle, acceleration, angular, limit, 0, 0, relative, shot);
+  // ph3sx v1.30–v1.31 keeps (accel, angular, max_speed, relative, shot); v1.32a+ swaps both pairs.
+  if (typed_stage()) {
+    bool const early = early_ph3sx_patterns();
+    return ObjMove_AddPatternA5(
+      id,
+      delay,
+      speed,
+      angle,
+      acceleration,
+      early ? limit : angular,
+      early ? angular : limit,
+      0,
+      0,
+      early ? shot : relative,
+      early ? relative : shot
+    );
+  }
   plan_motion<false, 4>({id, delay, speed, angle, acceleration, angular, limit, static_cast<double>(relative), shot});
 }
 

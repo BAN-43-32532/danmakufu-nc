@@ -16,6 +16,7 @@ auto StgPackageScript::next_stage_ready() -> bool {
 
 auto StgPackageScript::Func_ClosePackage() -> void {
   if (!package_controller_) return;
+  if (auto* owner = package_controller_->get_system_controller()) owner->commit_stage(true);
   StgPackageController* package_controller = package_controller_;
 
   auto* info_package = package_controller->get_package_information();
@@ -25,6 +26,7 @@ auto StgPackageScript::Func_ClosePackage() -> void {
 
 auto StgPackageScript::Func_InitializeStageScene() -> void {
   if (!package_controller_) return;
+  if (auto* owner = package_controller_->get_system_controller()) owner->commit_stage(true);
   StgPackageController* package_controller = package_controller_;
 
   StgSystemController* system_controller = package_controller->get_system_controller();
@@ -40,6 +42,7 @@ auto StgPackageScript::Func_InitializeStageScene() -> void {
 
 auto StgPackageScript::Func_FinalizeStageScene() -> void {
   if (!package_controller_) return;
+  if (auto* owner = package_controller_->get_system_controller()) owner->commit_stage(true);
   StgPackageController* package_controller = package_controller_;
   StgSystemController*  system_controller  = package_controller->get_system_controller();
   if (system_controller == nullptr) return;
@@ -70,7 +73,9 @@ auto StgPackageScript::Func_FinalizeStageScene() -> void {
 }
 
 auto StgPackageScript::Func_StartStageScene() -> void {
+  auto const started{std::chrono::steady_clock::now()};
   if (!package_controller_) return;
+  if (auto* owner = package_controller_->get_system_controller()) owner->commit_stage(true);
   StgPackageController* package_controller = package_controller_;
   if (!next_stage_ready()) return;
 
@@ -130,6 +135,12 @@ auto StgPackageScript::Func_StartStageScene() -> void {
   if (info_stage->get_player_script_information() == nullptr) return report_script_error(L"player not found");
 
   system_controller->start_stg_scene(next_stage_data);
+  io::diagnostic(
+    std::format(
+      "stage_start_ms={}\n",
+      std::chrono::duration<double, std::milli>{std::chrono::steady_clock::now() - started}.count()
+    )
+  );
   if (info_system->is_error()) return report_script_error(script::to_script_text(info_system->error_message_text()));
 }
 
@@ -174,6 +185,8 @@ auto StgPackageScript::Func_SetStageMainScript(std::string const& path) -> void 
       script::to_script_text(error.empty() ? ErrorUtility::get_file_not_found_error_message(path) : error)
     );
   info_stage->set_main_script_information(info_script);
+  if (auto* owner = package_controller->get_system_controller())
+    owner->prime_script(info_script->get_script_path(), StgStageScript::TYPE_STAGE);
 }
 
 auto StgPackageScript::Func_SetStagePlayerScript(std::string const& path) -> bool {
@@ -199,6 +212,9 @@ auto StgPackageScript::Func_SetStagePlayerScript(std::string const& path) -> boo
   std::shared_ptr<ScriptInformation const> info_script =
     ScriptInformation::create_script_information(path, "", source, true, nullptr, typed_script());
   info_stage->set_player_script_information(info_script);
+  if (info_script)
+    if (auto* owner = package_controller->get_system_controller())
+      owner->prime_script(info_script->get_script_path(), StgStageScript::TYPE_PLAYER);
 
   return true;
 }
@@ -227,6 +243,7 @@ auto StgPackageScript::Func_GetStageSceneState() -> int {
   auto* info_system = system_controller->get_system_information();
   if (info_system == nullptr) return {};
 
+  if (system_controller->preparing) return -1;
   int res   = -1;
   int scene = info_system->get_scene();
   if (scene == StgSystemInformation::SCENE_PACKAGE_CONTROL) res = STAGE_STATE_FINISHED;
@@ -256,6 +273,7 @@ auto StgPackageScript::Func_GetStageSceneResult() -> int {
 
 auto StgPackageScript::Func_PauseStageScene(bool paused) -> void {
   if (!package_controller_) return;
+  if (auto* owner = package_controller_->get_system_controller()) owner->commit_stage(true);
   StgPackageController* package_controller = package_controller_;
   StgSystemController*  system_controller  = package_controller->get_system_controller();
   if (system_controller == nullptr) return;
@@ -276,6 +294,7 @@ auto StgPackageScript::Func_PauseStageScene(bool paused) -> void {
 
 auto StgPackageScript::Func_TerminateStageScene() -> void {
   if (!package_controller_) return;
+  if (auto* owner = package_controller_->get_system_controller()) owner->commit_stage(true);
   StgPackageController* package_controller = package_controller_;
   StgSystemController*  system_controller  = package_controller->get_system_controller();
   if (system_controller == nullptr) return;

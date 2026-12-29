@@ -92,8 +92,8 @@ auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated) -> vo
     && (integrated ? !r.telemetry().is_warp : r.telemetry().is_warp || std::same_as<backend_type, VulkanBackend>)
   );
   std::println("adapter={}", r.telemetry().adapter_name);
-  auto const cold    = r.telemetry().pipelines_created;
-  auto handle  = r.create_shader(*program);
+  auto const cold   = r.telemetry().pipelines_created;
+  auto       handle = r.create_shader(*program);
   require(r.telemetry().pipelines_created == cold);
   auto rt      = r.create_render_target(8, 8);
   auto texture = [&](std::array<std::uint8_t, 4> rgba) {
@@ -153,7 +153,7 @@ auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated) -> vo
   draw.texture = {};
   draw.profile = blend_profile::native;
   draw.shader  = binding;
-  auto view = r.render_target_texture(*rt);
+  auto view    = r.render_target_texture(*rt);
   require(view.has_value());
   draw.shader.textures[7] = *view;
   require(!r.submit({{pass}}));
@@ -162,10 +162,10 @@ auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated) -> vo
   verify({48, 80, 0, 128});
   draw.blend = blend_mode::premultiplied_alpha;
   verify({24, 40, 0, 128});
-  draw.blend           = blend_mode::opaque;
-  draw.profile         = engine::graphics::blend_profile::ph3_legacy;
-  auto& sprites        = pass.sprites.emplace_back();
-  sprites.profile      = engine::graphics::blend_profile::ph3_legacy;
+  draw.blend      = blend_mode::opaque;
+  draw.profile    = engine::graphics::blend_profile::ph3_legacy;
+  auto& sprites   = pass.sprites.emplace_back();
+  sprites.profile = engine::graphics::blend_profile::ph3_legacy;
   sprites.instances.push_back({.w = 8, .h = 8});
   sprites.blend = blend_mode::opaque;
   set("gain", 0, 0.25F);
@@ -188,12 +188,12 @@ auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated) -> vo
   draw.shader.technique = 1;
   draw.shader.cbuffer_bytes.clear();
   verify({192, 0, 0, 128});
-  diff.label = "custom VS COLOR0";
+  diff.label       = "custom VS COLOR0";
   draw.shader.pass = 3;
   for (auto& vertex: draw.vertices) vertex.color = 0xffc43117u;
   verify({196, 49, 23, 255});
   for (auto& vertex: draw.vertices) vertex.color = 0xffffffffu;
-  draw.shader.pass = 2;
+  draw.shader.pass  = 2;
   auto const warmed = r.telemetry().pipelines_created;
   require(warmed > cold);
   verify({192, 0, 0, 128});
@@ -323,6 +323,51 @@ technique main {pass p0 {PixelShader=compile ps_3_0 shade();}}
   verify({0, 0, 255, 255});
   require(r.destroy_shader(*typed_handle).has_value());
   std::print("typed FX int/bool/uint/int2[] pixels=2x64 exact, RTV feedback rejected\n");
+  {
+    auto const clamp_fx = fx::compile(R"fx(
+texture src;
+sampler2D s0 = sampler_state { Texture=<src>; MinFilter=Linear; MagFilter=Linear; AddressU=Wrap; AddressV=Wrap; };
+float4 shade(float2 uv:TEXCOORD0):COLOR0{
+  float4 c = tex2D(s0, uv);
+  c.a = 1.0;
+  return c;
+}
+technique main { pass p0 { PixelShader = compile ps_3_0 shade(); } }
+)fx");
+    if (!clamp_fx) std::print(stderr, "{}", clamp_fx.error());
+    require(clamp_fx.has_value());
+    auto const                         clamp_handle = r.create_shader(*clamp_fx);
+    auto const                         clamp_rt     = r.create_render_target(4, 4);
+    std::array<std::uint8_t, 16> const texel_bytes{0, 0, 0, 255, 255, 255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 0};
+    auto const clamp_tex = r.create_texture(2, 2, pixel_format::rgba8_unorm, std::as_bytes(std::span{texel_bytes}));
+    require(clamp_handle && clamp_rt && clamp_tex);
+    RenderPass clamp_pass{};
+    clamp_pass.target         = *clamp_rt;
+    clamp_pass.logical_width  = 4.f;
+    clamp_pass.logical_height = 4.f;
+    clamp_pass.clear          = {
+      {0, 0, 0, 0},
+      true
+    };
+    auto& clamp_draw                 = clamp_pass.draws.emplace_back();
+    clamp_draw.primitive             = topology::triangle_strip;
+    clamp_draw.blend                 = blend_mode::opaque;
+    clamp_draw.cull                  = cull_mode::none;
+    clamp_draw.shader                = {*clamp_handle};
+    clamp_draw.shader.textures.at(0) = *clamp_tex;
+    clamp_draw.vertices              = {
+      {0.f, 0.f, 0.f,  0.f,  0.f, 0xffffffffu},
+      {4.f, 0.f, 0.f, 0.5f,  0.f, 0xffffffffu},
+      {0.f, 4.f, 0.f,  0.f, 0.5f, 0xffffffffu},
+      {4.f, 4.f, 0.f, 0.5f, 0.5f, 0xffffffffu},
+    };
+    std::vector<std::uint8_t> out_pixels;
+    unsigned                  ow{}, oh{};
+    require(r.submit({{clamp_pass}}) && r.readback_rgba(*clamp_rt, ow, oh, out_pixels) && ow == 4 && oh == 4);
+    for (std::size_t i = 0; i < out_pixels.size(); i += 4)
+      require(out_pixels[i] == 0 && out_pixels[i + 1] == 0 && out_pixels[i + 2] == 0 && out_pixels[i + 3] == 255);
+    require(r.destroy_texture(*clamp_tex) && r.destroy_render_target(*clamp_rt) && r.destroy_shader(*clamp_handle));
+  }
   diff.label   = "skin";
   auto skinned = r.create_shader(skin);
   require(skinned.has_value());
@@ -376,7 +421,7 @@ technique main {pass p0 {PixelShader=compile ps_3_0 shade();}}
     stats.retired_resources,
     stats.pending_retirements
   );
-  require(stats.pending_retirements == 0 && stats.retired_resources == 12 && stats.debug_error_count == 0);
+  require(stats.pending_retirements == 0 && stats.retired_resources == 15 && stats.debug_error_count == 0);
   auto next = r.create_shader(*program);
   require(
     next && next->index == handle->index && *next != *handle && !r.destroy_shader(*handle) && r.destroy_shader(*next)
@@ -423,7 +468,7 @@ auto translation() -> void {
       }));
     }
   }
-  static_assert(fx::detail::effect_wrapper_revision == 4);
+  static_assert(fx::detail::effect_wrapper_revision == 5);
   fx::Diagnostics compiled;
   auto const      custom = fx::compile(fixtures::effect, &compiled);
   if (!custom) std::print(stderr, "{}", custom.error());
@@ -563,7 +608,7 @@ auto translation() -> void {
     require(!fixtures::translate(ext_pass.pixel).words.empty());
   }
   auto const shader = fixtures::translate(pass.pixel);
-  binding(shader, uniform_buffer, 0, 0, 224);
+  binding(shader, uniform_buffer, 0, 0, 240);
   binding(shader, sampled_image, 8, 24);
   binding(shader, sampler, 8, 18);
   binding(shader, uniform_buffer, 1, 1, 80);
@@ -604,13 +649,13 @@ auto translation() -> void {
   auto broken = pass.pixel;
   broken.pop_back();
   require(!fx::translate_dxbc(broken));
-  broken          = pass.pixel;
+  broken                = pass.pixel;
   auto const word       = [&](std::size_t pos) { return read_field<std::uint32_t>(broken, pos * 4); };
   // Keep the negated source token, substituting IMAD/IEQ/AND for float ops.
   // HLSL optimizers can otherwise fold integer negation into another instruction.
   auto const rewrite_op = [&](fx::bytecode& blob, std::uint32_t from_op, std::uint32_t to_op) {
     auto const rword = [&](std::size_t pos) { return read_field<std::uint32_t>(blob, pos * 4); };
-    bool hit = false;
+    bool       hit   = false;
     for (std::size_t n = 0; n < rword(7); ++n) {
       auto const start = rword(8 + n) / 4;
       if (rword(start) != 0x58454853) continue;
@@ -841,17 +886,17 @@ auto corpus(std::filesystem::path const& root) -> int {
       auto target = renderer.create_render_target(8, 8);
       require(target.has_value());
       gfx::RenderFrame frame;
-      auto& render = frame.passes.emplace_back();
-      render.target = *target;
+      auto&            render = frame.passes.emplace_back();
+      render.target           = *target;
       unsigned technique_index{};
       for (auto const& technique: program->techniques) {
         unsigned pass_index{};
         for (auto const& pass: technique.passes) {
-          auto& draw = render.draws.emplace_back();
-          draw.profile = gfx::blend_profile::ph3sx_separate;
-          draw.shader.shader = *shader;
-          draw.shader.technique = technique_index;
-          draw.shader.pass = pass_index++;
+          auto& draw                = render.draws.emplace_back();
+          draw.profile              = gfx::blend_profile::ph3sx_separate;
+          draw.shader.shader        = *shader;
+          draw.shader.technique     = technique_index;
+          draw.shader.pass          = pass_index++;
           draw.shader.cbuffer_bytes = pass.defaults;
           if (pass.skin) draw.skin.resize(3);
           else draw.vertices.resize(3);
@@ -894,7 +939,86 @@ auto corpus(std::filesystem::path const& root) -> int {
 }  // namespace
 
 auto main(int argc, char** argv) -> int {
-  auto const arguments = engine::platform::normalize_arguments(argc, argv);
+  if (argc == 2 && std::string_view{argv[1]} == "--loading-bench") {
+    using Clock   = std::chrono::steady_clock;
+    auto const ms = [](Clock::time_point begin) {
+      return std::chrono::duration<double, std::milli>{Clock::now() - begin}.count();
+    };
+
+    namespace gfx = engine::graphics;
+    auto const root{
+      std::filesystem::temp_directory_path() / std::format("pso-{}", Clock::now().time_since_epoch().count())
+    };
+    require(std::filesystem::create_directory(root));
+    auto const run = [&]<class Backend>() {
+      for (int i{}; i < 3; ++i) {
+        if (i == 2) {
+          bool found{};
+          for (auto const& entry: std::filesystem::directory_iterator{root}) {
+            if (!entry.path().filename().string().starts_with("pso-")) continue;
+            found = true;
+            std::filesystem::resize_file(entry.path(), 3);
+          }
+          require(found);
+        }
+        gfx::DeviceConfig config{};
+        config.gpu                    = gfx::gpu_preference::high_performance;
+        config.defer_effects          = true;
+        config.shader_cache.directory = engine::io::utf8_path(root.native()) + "/";
+        auto const             start{Clock::now()};
+        gfx::Renderer<Backend> renderer;
+        require(renderer.initialize(config).has_value());
+        auto const               init{ms(start)};
+        std::vector<fx::Program> programs;
+        for (int n{1}; n <= 4; ++n) {
+          auto const path   = root / std::format("probe-{}.fx", n);
+          auto const source = std::format(
+            "float4 shade(float2 uv:TEXCOORD0):COLOR0{{return float4(uv,0.{}f,1);}} technique t{{pass "
+            "p{{PixelShader=compile ps_3_0 shade();}}}}",
+            n
+          );
+          if (!i) test_files::write(path, source);
+          auto const code    = test_files::read(path);
+          auto       program = config.shader_cache.compile(std::string_view{code.data(), code.size()});
+          require(program.has_value());
+          programs.push_back(std::move(*program));
+        }
+        auto     frame = Clock::now();
+        double   peak{};
+        unsigned slices{};
+        for (auto const& program: programs) {
+          auto handle = renderer.create_shader(program);
+          require(handle.has_value());
+          while (!renderer.warm_shader(*handle, frame + std::chrono::microseconds{1800})) {
+            peak  = std::ranges::max(peak, ms(frame));
+            frame = Clock::now();
+            require(++slices < 500);
+          }
+        }
+        peak             = std::ranges::max(peak, ms(frame));
+        auto const stats = renderer.telemetry();
+        std::println(
+          "{} {} {} init={} total={} warm={} hits={} bytes={} slices={}",
+          Backend::backend_name,
+          stats.adapter_name,
+          i,
+          init,
+          ms(start),
+          peak,
+          stats.pipeline_hits,
+          stats.pipeline_cache_bytes,
+          slices + 1
+        );
+        require((stats.pipeline_cache_bytes != 0) == (i == 1));
+        if (i == 1 && std::same_as<Backend, gfx::D3d12Backend>) require(stats.pipeline_hits > 0);
+      }
+    };
+    run.operator()<gfx::D3d12Backend>();
+    run.operator()<gfx::VulkanBackend>();
+    std::filesystem::remove_all(root);
+    return 0;
+  }
+  auto const                              arguments = engine::platform::normalize_arguments(argc, argv);
   std::span<std::string_view const> const options{arguments};
   if (options.size() == 3 && options[1] == "--corpus") return corpus(options[2]);
   bool const integrated = options.size() == 2 && options[1] == "--gpu=integrated";

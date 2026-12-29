@@ -110,7 +110,9 @@ struct Label {
   std::uint32_t color{0xffffffffu};
 
   auto set_font_bold(bool value) -> void { bold = value; }
+
   auto set_syntactic_analysis(bool value) -> void { markup = value; }
+
   bool bold{}, markup{true};
 
   void set_font_size(int s) { size = s; }
@@ -265,8 +267,11 @@ void files(std::filesystem::path const& root) {
   engine::text::set_script_codepage("cp936");
   auto gbk = engine::text::to_codepage(L"简体中文[r]第二行", 936);
   check(text.file_.open_bytes(std::as_bytes(std::span(gbk))) && text.get_line(1) == L"简体中文[r]第二行");
-  engine::text::set_script_codepage(previous == engine::text::CodepagePreference::cp932 ? "cp932" :
-                                    previous == engine::text::CodepagePreference::cp936 ? "cp936" : "auto");
+  engine::text::set_script_codepage(
+    previous == engine::text::CodepagePreference::cp932   ? "cp932"
+    : previous == engine::text::CodepagePreference::cp936 ? "cp936"
+                                                          : "auto"
+  );
   {
     auto read_raw = [&](std::wstring const& file) {
       ScriptBinaryFile raw;
@@ -275,7 +280,8 @@ void files(std::filesystem::path const& root) {
       return std::string(reinterpret_cast<char const*>(bytes.data()), bytes.size());
     };
     auto utf16_bytes = [](std::wstring s, bool be) {
-      if (be) for (auto& ch: s) ch = static_cast<wchar_t>(std::byteswap(static_cast<std::uint16_t>(ch)));
+      if (be)
+        for (auto& ch: s) ch = static_cast<wchar_t>(std::byteswap(static_cast<std::uint16_t>(ch)));
       return std::string(reinterpret_cast<char const*>(s.data()), s.size() * sizeof(wchar_t));
     };
     auto const u8_bom = std::string("\xef\xbb\xbf") + engine::text::to_utf8(L"一行\n二行").value();
@@ -372,7 +378,7 @@ void catalogs() {
 
 void records(std::filesystem::path const& root) {
   using namespace engine::record;
-  ByteBuffer buffer;
+  ByteBuffer          buffer;
   std::array<char, 4> storage{};
   buffer.attach_buffer(storage.data(), 4);
   check(buffer.write_integer(73) && buffer.get_size() == 4 && buffer.get_pointer() == storage.data());
@@ -471,10 +477,10 @@ void utility_cases() {
     std::string const long_file = long_base + "\\子目录\\脚本.dnh";
     check(PathProperty::get_relative_directory({.from = long_base, .to = long_file}) == ".\\子目录\\");
     std::string const mod      = PathProperty::module_directory();
-    auto               mod_flip = mod;
+    auto              mod_flip = mod;
     if (mod_flip.size() >= 2 && mod_flip[1] == ':') {
       mod_flip[0] = (mod_flip[0] >= 'a' && mod_flip[0] <= 'z') ? static_cast<char>(mod_flip[0] - 32)
-                                                                 : static_cast<char>(mod_flip[0] + 32);
+                                                               : static_cast<char>(mod_flip[0] + 32);
       check(PathProperty::get_path_without_module_directory(mod_flip + "子目录\\test.dnh") == "子目录/test.dnh");
       check(PathProperty::get_directory_without_module_directory(mod_flip + "子目录\\test.dnh") == "子目录\\");
     }
@@ -484,7 +490,9 @@ void utility_cases() {
   PropertyFile prop;
   check(prop.parse(std::string_view("// comment\r\n  x.y =  47  \n/* comment */ window.title = Example \r\n")));
   check(
-    prop.has_property("x.y") && prop.get_real("x.y") == 47 && prop.get_integer("x.y") == 47
+    prop.has_property("x.y")
+    && prop.get_real("x.y") == 47
+    && prop.get_integer("x.y") == 47
     && prop.get_string("window.title") == "Example"
     && prop.get_string("absent", "default") == "default"
   );
@@ -559,12 +567,17 @@ void utility_cases() {
   check(!engine::record::encode_untyped_record({.version = 1, .entries = {}, .version_bytes = 4}, magic));
   auto encoded = encode_untyped(1);
   auto decoded = engine::record::decode_untyped_record(std::span<char const>(encoded), magic);
-  check(decoded && decoded->version == 1 && decoded->entries.size() == 1
-        && decoded->entries[0].key == "key" && std::string_view(decoded->entries[0].data.data(), 5) == "value");
+  check(
+    decoded
+    && decoded->version == 1
+    && decoded->entries.size() == 1
+    && decoded->entries[0].key == "key"
+    && std::string_view(decoded->entries[0].data.data(), 5) == "value"
+  );
   for (std::size_t size = 0; size < encoded.size(); ++size)
     check(!engine::record::decode_untyped_record(std::span(encoded).first(size), magic));
   constexpr std::string_view replay_magic{"DNHCDR\0\0", 8};
-  auto replay = encoded;
+  auto                       replay = encoded;
   check(!engine::record::decode_untyped_record(replay, replay_magic));
   std::ranges::copy(replay_magic, replay.begin());
   check(!engine::record::decode_untyped_record(replay, replay_magic));
@@ -657,7 +670,7 @@ void configs(std::filesystem::path const& root) {
     check(probe("AddArchiveFile(F(0,1), 1); /***/ GetCurrentUpdateFps();") == ph3sx);
     check(probe("AddArchiveFile(F(0,1), 1); GetCurrentUpdateFps(); let x = as_real(1);") == ph3sx_130);
     {
-      std::array<std::byte, 20> hdr{};
+      std::array<std::byte, 20>  hdr{};
       constexpr std::string_view magic{"DNHARC\0\0", 8};
       std::ranges::copy(std::as_bytes(std::span{magic}), hdr.begin());
       auto [b, s] = vfs::v130_keys({});
@@ -671,7 +684,11 @@ void configs(std::filesystem::path const& root) {
   original.set_pad_index(2);
   check(original.save_config_file());
   RecordBuffer old, complete;
-  check(old.read_from_file(engine::io::utf8_path(native)) && old.get_entry_count() == 10 && old.get_entry_size("mapKey") == 196);
+  check(
+    old.read_from_file(engine::io::utf8_path(native))
+    && old.get_entry_count() == 10
+    && old.get_entry_size("mapKey") == 196
+  );
   check(
     complete.read_from_file(engine::io::utf8_path(primary))
     && complete.set_record_as_string_a("future", "retained")
@@ -733,18 +750,20 @@ void configs(std::filesystem::path const& root) {
     append(std::span<char const>(magic));
     scalar(std::uint64_t{1});
     scalar(std::uint32_t{11});
-    auto mode = std::array<char, 1>{1};
-    auto fps = std::int32_t{0};
-    auto window32 = std::uint32_t{2};
-    auto window64 = std::uint64_t{2};
-    auto size32 = std::uint32_t{100};
-    auto size64 = std::uint64_t{104};
-    auto pad = std::int32_t{0};
-    auto yes = std::array<char, 1>{1};
-    auto no = std::array<char, 1>{0};
+    auto              mode     = std::array<char, 1>{1};
+    auto              fps      = std::int32_t{0};
+    auto              window32 = std::uint32_t{2};
+    auto              window64 = std::uint64_t{2};
+    auto              size32   = std::uint32_t{100};
+    auto              size64   = std::uint64_t{104};
+    auto              pad      = std::int32_t{0};
+    auto              yes      = std::array<char, 1>{1};
+    auto              no       = std::array<char, 1>{0};
     std::vector<char> map;
-    auto map_scalar = [&](auto value) {
-      map.insert(map.end(), reinterpret_cast<char const*>(&value), reinterpret_cast<char const*>(&value) + sizeof(value));
+    auto              map_scalar = [&](auto value) {
+      map.insert(
+        map.end(), reinterpret_cast<char const*>(&value), reinterpret_cast<char const*>(&value) + sizeof(value)
+      );
     };
     if (wide) map_scalar(std::uint64_t{12});
     else map_scalar(std::uint32_t{12});
@@ -772,31 +791,43 @@ void configs(std::filesystem::path const& root) {
     field("pathLaunch", std::span<char const>(launch));
     auto native_file = folder / "config.dat";
     for (auto bad_offset: {length_end - (wide ? 8uz : 4uz), map_start, map_start + (wide ? 8uz : 4uz) + 8}) {
-      auto corrupt = bytes;
+      auto corrupt        = bytes;
       corrupt[bad_offset] = 0;
       check(io::atomic_write(native_file.wstring(), std::as_bytes(std::span(corrupt))).has_value());
       Configuration rejected(io::utf8_path(folder.wstring()));
       check(!rejected.load_config_file() && !rejected.save_editor() && rejected.get_window_size() == 0);
     }
     check(io::atomic_write(native_file.wstring(), std::as_bytes(std::span(bytes))).has_value());
-    auto original_bytes = vfs::read_file_bytes(io::utf8_path(native_file.wstring()));
-    auto original_time = fs::last_write_time(native_file);
+    auto          original_bytes = vfs::read_file_bytes(io::utf8_path(native_file.wstring()));
+    auto          original_time  = fs::last_write_time(native_file);
     Configuration migrated(io::utf8_path(folder.wstring()));
-    check(migrated.graphics.at("window_size") == "1280x960"
-          && migrated.key(10)->get_key_code() == 0x1d && migrated.is_log_file()
-          && migrated.detected_engine() == (zlabel ? script::DetectedEngine::zlabel : script::DetectedEngine::ph3sx));
+    check(
+      migrated.graphics.at("window_size") == "1280x960"
+      && migrated.key(10)->get_key_code() == 0x1d
+      && migrated.is_log_file()
+      && migrated.detected_engine() == (zlabel ? script::DetectedEngine::zlabel : script::DetectedEngine::ph3sx)
+    );
     check(migrated.get_window_size() == Configuration::window_size_1280x960 && migrated.graphics.at("vsync") == "1");
-    migrated.graphics["game_mode"] = "ph3";
+    migrated.graphics["game_mode"]   = "ph3";
     migrated.graphics["window_size"] = "960x720";
     check(migrated.save_config_file(true));
     Configuration with_primary(io::utf8_path(folder.wstring()));
-    check(with_primary.detected_engine() == migrated.detected_engine() && with_primary.graphics.at("game_mode") == "ph3"
-          && with_primary.graphics.at("window_size") == "960x720" && with_primary.save_config_file());
+    check(
+      with_primary.detected_engine() == migrated.detected_engine()
+      && with_primary.graphics.at("game_mode") == "ph3"
+      && with_primary.graphics.at("window_size") == "960x720"
+      && with_primary.save_config_file()
+    );
     check(fs::remove(folder / "th_dnh.def"));
     Configuration detected(io::utf8_path(folder.wstring()));
     check(detected.detected_engine() == migrated.detected_engine() && !detected.has_ph3sx_def_keys());
     auto after_bytes = vfs::read_file_bytes(io::utf8_path(native_file.wstring()));
-    check(original_bytes && after_bytes && *original_bytes == *after_bytes && fs::last_write_time(native_file) == original_time);
+    check(
+      original_bytes
+      && after_bytes
+      && *original_bytes == *after_bytes
+      && fs::last_write_time(native_file) == original_time
+    );
     check(fs::remove_all(folder) > 0);
   };
   migrate_native(false, false);
@@ -854,27 +885,87 @@ void configs(std::filesystem::path const& root) {
   store();
   check(sx.load_config_file() && sx.detected_engine() == script::DetectedEngine::zlabel);
   check(fs::remove_all(folder) == 2);
+
+  // Directory-based zlabel fallback when config.dat is absent or omits "zlabel".
+  auto const zl_dir =
+    fs::current_path() / std::format("zlabel-detect-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+  check(fs::create_directories(zl_dir / "data"));
+  auto write_bytes = [](fs::path const& target, std::string_view content) {
+    check(io::atomic_write(target.native(), std::as_bytes(std::span{content})).has_value());
+  };
+  write_bytes(zl_dir / "th_dnh.def", "window.size.list = 640x480\n");
+  {
+    std::string common{"DNHCDR\0\0", 8};
+    auto const  ver = record::zlabel_version;
+    for (unsigned i{}; i < 8; ++i) common.push_back(static_cast<char>((ver >> (i * 8U)) & 0xffu));
+    write_bytes(zl_dir / "data" / "data_package.dat", common);
+    Configuration detected_common(io::utf8_path(zl_dir.native()));
+    check(detected_common.detected_engine() == script::DetectedEngine::zlabel);
+    check(fs::remove(zl_dir / "data" / "data_package.dat"));
+  }
+  {
+    std::string            fake_exe(128, '\0');
+    std::string_view const tag{"ph3sx-zlabel"};
+    std::ranges::copy(tag, fake_exe.begin() + 16);
+    write_bytes(zl_dir / "th_game.exe", fake_exe);
+    Configuration detected_exe(io::utf8_path(zl_dir.native()));
+    check(detected_exe.detected_engine() == script::DetectedEngine::zlabel);
+    std::string_view const self_tag{"dnc_config.dat"};
+    std::ranges::copy(self_tag, fake_exe.begin() + 64);
+    write_bytes(zl_dir / "th_game.exe", fake_exe);
+    Configuration excluded_exe(io::utf8_path(zl_dir.native()));
+    check(excluded_exe.detected_engine() == script::DetectedEngine::ph3sx);
+  }
+  check(fs::remove_all(zl_dir) >= 2);
 }
 
 void dialect_cases() {
   using namespace engine::script;
   using engine::presentation::GameMode;
-  auto const woo = DialectProfile::ph3_woo_default();
-  auto const sx = DialectProfile::ph3sx_default();
+  auto const woo    = DialectProfile::ph3_woo_default();
+  auto const sx     = DialectProfile::ph3sx_default();
   auto const zlabel = DialectProfile::zlabel_default();
   auto const sx_130 = DialectProfile::ph3sx_130_default();
   check(woo.syntax.bits() == 0x0e && woo.semantics.bits() == 0x27000000);
-  check(sx.active == Dialect::ph3sx && matches(sx.enabled, Dialect::ph3sx)
-        && sx.syntax.typed_declarations && sx.syntax.c_for_loop && sx.syntax.hex_bin_oct_literals
-        && sx.syntax.wait_statement && sx.syntax.integer_decimal_literals
-        && sx.semantics.typed_int64 && sx.semantics.varargs_and_overload
-        && !sx.semantics.early_ph3sx_delete_event);
-  check(sx_130.active == Dialect::ph3sx && matches(sx_130.enabled, Dialect::ph3sx)
-        && !sx_130.syntax.integer_decimal_literals && sx_130.semantics.early_ph3sx_delete_event);
-  check(zlabel.active == Dialect::zlabel && matches(zlabel.enabled, Dialect::ph3sx)
-        && matches(zlabel.enabled, Dialect::zlabel) && zlabel.syntax.zlabel_keywords);
-  check(woo.fingerprint() != sx.fingerprint() && sx.fingerprint() != zlabel.fingerprint()
-        && woo.fingerprint() != zlabel.fingerprint() && sx_130.fingerprint() != sx.fingerprint());
+  check(
+    sx.active == Dialect::ph3sx
+    && matches(sx.enabled, Dialect::ph3sx)
+    && sx.syntax.typed_declarations
+    && sx.syntax.c_for_loop
+    && sx.syntax.hex_bin_oct_literals
+    && sx.syntax.wait_statement
+    && sx.syntax.integer_decimal_literals
+    && sx.semantics.typed_int64
+    && sx.semantics.varargs_and_overload
+    && !sx.semantics.early_ph3sx_delete_event
+    && !sx.semantics.early_ph3sx_pattern_args
+    && sx.semantics.direct_damage_rate
+    && !sx.semantics.early_ph3sx_int_division
+  );
+  check(
+    sx_130.active == Dialect::ph3sx
+    && matches(sx_130.enabled, Dialect::ph3sx)
+    && !sx_130.syntax.integer_decimal_literals
+    && sx_130.semantics.early_ph3sx_delete_event
+    && sx_130.semantics.early_ph3sx_pattern_args
+    && !sx_130.semantics.direct_damage_rate
+    && sx_130.semantics.early_ph3sx_int_division
+  );
+  check(
+    zlabel.active == Dialect::zlabel
+    && matches(zlabel.enabled, Dialect::ph3sx)
+    && matches(zlabel.enabled, Dialect::zlabel)
+    && zlabel.syntax.zlabel_keywords
+    && !zlabel.semantics.early_ph3sx_pattern_args
+    && zlabel.semantics.direct_damage_rate
+    && !zlabel.semantics.early_ph3sx_int_division
+  );
+  check(
+    woo.fingerprint() != sx.fingerprint()
+    && sx.fingerprint() != zlabel.fingerprint()
+    && woo.fingerprint() != zlabel.fingerprint()
+    && sx_130.fingerprint() != sx.fingerprint()
+  );
   check(sx.enabled == (Dialect::core | Dialect::ph3sx) && zlabel.enabled == (sx.enabled | Dialect::zlabel));
   constexpr std::array requested{
     GameMode::automatic, GameMode::woo, GameMode::ph3, GameMode::ph3sx_130, GameMode::ph3sx, GameMode::zlabel
@@ -889,19 +980,30 @@ void dialect_cases() {
       if (mode == GameMode::woo) check(resolved.semantics.rng == RngMode::woo_std_uniform);
       if (mode == GameMode::ph3sx_130) {
         check(resolved.semantics.rng == RngMode::ph3sx_xoshiro256ss);
-        check(!resolved.syntax.integer_decimal_literals && resolved.semantics.early_ph3sx_delete_event);
+        check(
+          !resolved.syntax.integer_decimal_literals
+          && resolved.semantics.early_ph3sx_delete_event
+          && resolved.semantics.early_ph3sx_pattern_args
+          && !resolved.semantics.direct_damage_rate
+          && resolved.semantics.early_ph3sx_int_division
+        );
       }
       if (mode == GameMode::ph3sx) {
         check(resolved.semantics.rng == RngMode::ph3sx_xoshiro256ss);
-        check(resolved.syntax.integer_decimal_literals && !resolved.semantics.early_ph3sx_delete_event);
+        check(
+          resolved.syntax.integer_decimal_literals
+          && !resolved.semantics.early_ph3sx_delete_event
+          && !resolved.semantics.early_ph3sx_pattern_args
+          && resolved.semantics.direct_damage_rate
+          && !resolved.semantics.early_ph3sx_int_division
+        );
       }
-      auto expected = mode == GameMode::zlabel                                ? Dialect::zlabel
-                    : mode == GameMode::ph3sx_130 || mode == GameMode::ph3sx  ? Dialect::ph3sx
-                    : mode == GameMode::woo || mode == GameMode::ph3          ? Dialect::ph3_woo
-                    : engine == DetectedEngine::zlabel                        ? Dialect::zlabel
-                    : engine == DetectedEngine::ph3sx_130 || engine == DetectedEngine::ph3sx
-                                                                              ? Dialect::ph3sx
-                                                                              : Dialect::ph3_woo;
+      auto expected = mode == GameMode::zlabel                                               ? Dialect::zlabel
+                    : mode == GameMode::ph3sx_130 || mode == GameMode::ph3sx                 ? Dialect::ph3sx
+                    : mode == GameMode::woo || mode == GameMode::ph3                         ? Dialect::ph3_woo
+                    : engine == DetectedEngine::zlabel                                       ? Dialect::zlabel
+                    : engine == DetectedEngine::ph3sx_130 || engine == DetectedEngine::ph3sx ? Dialect::ph3sx
+                                                                                             : Dialect::ph3_woo;
       check(resolved.active == expected);
       auto const on  = resolve_dialect(mode, engine, "on");
       auto const off = resolve_dialect(mode, engine, "off");
@@ -1053,11 +1155,9 @@ void text_cases() {
   o.extended = true;
   if (auto const archive = engine::platform::desktop::environment("DNC_TEST_TEXT_ARCHIVE"); !archive.empty()) {
     auto const member  = engine::platform::desktop::environment("DNC_TEST_TEXT_MEMBER");
-    auto entries = engine::vfs::index_archive(archive);
+    auto       entries = engine::vfs::index_archive(archive);
     check(!member.empty() && entries.has_value());
-    auto it = std::ranges::find_if(*entries, [&](auto const& entry) {
-      return entry.directory + entry.name == member;
-    });
+    auto it = std::ranges::find_if(*entries, [&](auto const& entry) { return entry.directory + entry.name == member; });
     check(it != entries->end());
     std::vector<std::byte> bytes(it->size);
     check(it->read(bytes).has_value());
@@ -1069,7 +1169,7 @@ void text_cases() {
   }
   for (int bound: {0, -1}) {
     o.height = o.width = bound;
-    info = layout(LR"([f sz=14 bc=(255,255,0)] //a/b/*b*/\]\[\\\q)");
+    info               = layout(LR"([f sz=14 bc=(255,255,0)] //a/b/*b*/\]\[\\\q)");
     check(info.lines.size() == 1 && info.diagnostic.empty());
     check(std::ranges::equal(info.lines[0].codes, std::u32string_view{UR"( //a/b/*b*/][\\q)"}));
     p = positions(info);
@@ -1077,27 +1177,27 @@ void text_cases() {
   }
   check(!layout(L"]").diagnostic.empty() && !layout(LR"(a\\])").diagnostic.empty());
   info = layout(L"[font wg=500 it=true ox=-2 oy=3 tc=0x112233 oc=(1, 2, 3)]A[f bg=0 tr=255 ob=9]B[f rs]C");
-  p = positions(info);
+  p    = positions(info);
   check(p.size() == 3 && p[0].x == -2 && p[0].y == 3 && p[0].italic && p[0].weight == 500);
   check(p[0].top == 0xff112233u && p[0].edge == 0x80010203u);
   check(p[1].top == 0xffff2233u && p[1].edge == 0x80010209u && p[1].bottom == 0xff2000ffu);
   check(!p[2].italic && p[2].weight == 400 && p[2].top == o.font.top);
   info = layout(LR"([ruby rb="abcd" rt="xy" sz=2 wg=500 ox=2 oy=-1 op=3])");
-  p = positions(info);
+  p    = positions(info);
   check(p.size() == 5 && p[0].weight == 500 && p[0].size == 12 && p[0].pitch == 14 && p[0].x == 2 && p[0].y == -13);
   o.width = 17;
   for (auto reset: {L"r", L"rs", L"reset", L"c", L"clr", L"clear"}) {
     info = layout(std::format(L"[f wg=600][f {}]X", reset));
-    p = positions(info);
+    p    = positions(info);
     check(p.size() == 1 && p.front().weight == o.font.weight);
   }
-  info = layout(L"A[f sz=14 wg=500]BC");
+  info       = layout(L"A[f sz=14 wg=500]BC");
   info.first = 2;
-  p = positions(info);
+  p          = positions(info);
   check(p.size() == 2 && p[0].weight == 500 && p[1].size == 14);
-  o.markup      = false;
+  o.markup = false;
   o.width = o.height = 0;
-  info = layout(L"ABC");
+  info               = layout(L"ABC");
   check(info.lines.size() == 1 && info.width == 30 && info.height == 20 && positions(info).size() == 3);
   o.width       = 100;
   o.height      = 100;
@@ -1188,7 +1288,12 @@ void native_hosts(std::filesystem::path const& root) {
   save(path, "one");
   IncludeBatch batch;
   auto         digest = files.include(io::utf8_path(path), ReadMode::digest, batch);
-  check(digest && digest->size == 3 && files.cached(io::utf8_path(path), 3, batch) == digest->hash && !files.cached(io::utf8_path(path), 4, batch));
+  check(
+    digest
+    && digest->size == 3
+    && files.cached(io::utf8_path(path), 3, batch) == digest->hash
+    && !files.cached(io::utf8_path(path), 4, batch)
+  );
   save(path, "two");
   check(!files.cached(io::utf8_path(path), 3, batch));
   auto current = files.include(io::utf8_path(path), ReadMode::normalized, batch);
@@ -1201,8 +1306,8 @@ void native_hosts(std::filesystem::path const& root) {
   auto table = word(25) + word(0) + word(1) + "A" + word(0) + word(3) + word(0) + word(49);
   save(pack, "ArchiveFile" + word(1) + std::string(1, '\0') + word(0) + table + "abc");
   std::string conflict;
-  auto         before  = files.epoch();
-  auto         mounted = files.mount(io::utf8_path(pack), conflict);
+  auto        before  = files.epoch();
+  auto        mounted = files.mount(io::utf8_path(pack), conflict);
   check(mounted && *mounted && files.epoch() != before && !files.cached(io::utf8_path(path), 3, batch));
   auto member = (root / "A").wstring();
   auto first  = files.resolve(io::utf8_path(member));
@@ -1298,8 +1403,8 @@ void native_hosts(std::filesystem::path const& root) {
   display.m[3][1]      = -3.f;
   auto quad            = session::RenderSession::display_quad(display, {640.f, 480.f});
   check(quad[0].x == 7 && quad[0].y == -3 && quad[3].x == 647 && quad[3].y == 477 && quad[3].v == 1);
-  RenderHost   host_draw{graphics};
-  ShaderHost   shader;
+  RenderHost host_draw{graphics};
+  ShaderHost shader;
   check(!shader.bind(graphics, {}, -1));
   std::shared_ptr<preload::GpuEffect> effect = std::make_unique<preload::GpuEffect>();
   effect->program.techniques.emplace_back().passes.emplace_back();
@@ -1674,7 +1779,9 @@ struct SceneScript {
 
   struct Result {
     auto is_integer() const noexcept -> bool { return true; }
+
     auto as_int() const noexcept -> std::int64_t { return -1; }
+
     double as_real() const noexcept { return -1.0; }
   };
 
@@ -1748,13 +1855,13 @@ void scenes() {
   data.archive = "main.dat";
   data.type    = stg::ScriptType::stage;
   system->set_main_script_information(std::make_unique<stg::ScriptInformation>(data));
-  data.path                                      = "test/player.dnh";
-  data.id                                        = "ship";
-  data.type                                      = stg::ScriptType::player;
-  data.archive                                   = "player.dat";
+  data.path                                            = "test/player.dnh";
+  data.id                                              = "ship";
+  data.type                                            = stg::ScriptType::player;
+  data.archive                                         = "player.dat";
   std::shared_ptr<stg::ScriptInformation const> player = std::make_unique<stg::ScriptInformation>(data);
-  std::vector<std::string>               mounts;
-  auto                                    mount = [&](auto const& name) { mounts.emplace_back(name); };
+  std::vector<std::string>                      mounts;
+  auto                                          mount = [&](auto const& name) { mounts.emplace_back(name); };
   stg::ReplayInformation                        invalid;
   host.launch_scene(player, &invalid, mount);
   check(system->is_error() && !host.get_stage_controller());
@@ -1763,7 +1870,7 @@ void scenes() {
   host.launch_scene(player, {}, mount);
   check(mounts == std::vector<std::string>{"main.dat", "player.dat"});
   check(host.get_stage_controller() && system->scene == stg::Scene::stage);
-  auto                                          info = host.get_stage_controller()->get_stage_information();
+  auto info = host.get_stage_controller()->get_stage_information();
   stg::ExtensionController<System, SceneScript, stg::game::stage_event> pause{&host, stg::Extension::pause};
   pause.start_scene();
   auto current = pause.get_script_manager();
@@ -1773,7 +1880,7 @@ void scenes() {
   pause.tick([&] { reset = true; });
   check(reset && !info->paused && current->finalized && !pause.get_script_manager());
   check(stage->script->events == std::vector<int>{16, 17});
-  for (auto profile : {script::DialectProfile::ph3sx_default(), script::DialectProfile::zlabel_default()}) {
+  for (auto profile: {script::DialectProfile::ph3sx_default(), script::DialectProfile::zlabel_default()}) {
     stg::game::Services services;
     services.client.dialect = profile;
     stg::game::SessionScope scope{services};
@@ -2156,8 +2263,10 @@ void runtimes() {
   obs.remove([](int v) { return v == 20; });
   check(obs.limit(60, fps) == 60);
   // Frozen 9178663 MinGW sequence, first and last 1000 steps of 10000.
-  auto bytes = engine::vfs::read_file_bytes(engine::io::utf8_path((std::filesystem::path(__FILE__).parent_path() / "mt19937.bin").native()));
-  using Row  = std::array<std::uint64_t, 7>;
+  auto bytes = engine::vfs::read_file_bytes(
+    engine::io::utf8_path((std::filesystem::path(__FILE__).parent_path() / "mt19937.bin").native())
+  );
+  using Row = std::array<std::uint64_t, 7>;
   check(bytes && bytes->size() == 2000 * sizeof(Row));
   {
     using engine::presentation::GameMode;
@@ -2215,8 +2324,8 @@ void runtimes() {
   {
     static std::vector<std::uint32_t> words;
     words.clear();
-    Random observed{5489u};
-    auto trace = [](std::uint32_t word) { words.push_back(word); };
+    Random           observed{5489u};
+    auto             trace = [](std::uint32_t word) { words.push_back(word); };
     constexpr double limit = std::numeric_limits<double>::max();
     check(observed.ph3_real(0, std::numeric_limits<double>::infinity(), trace) == 0);
     check(observed.ph3_real(std::numeric_limits<double>::quiet_NaN(), 0, trace) == 0);
@@ -2632,7 +2741,7 @@ auto dx_extensions() -> void {
   pose.position_.x = 3;
   vertices.add_vertex({8, 8}, pose);
   vertices.close_vertex(pose);
-  check(vertices.vertices()[0].position.x == 3.75f && pose.position_.x == 3 && vertices.color == 0xffffffffu);
+  check(vertices.vertices()[0].position.x == 3.75f && pose.position_.x == 0 && vertices.color == 0xffffffffu);
   api.SetInvalidPositionReturn(-10, -20);
   check(api.ObjRender_GetPosition(-1) == std::vector<double>{-10, -20, 0});
   check(api.Func_GetObject2dPosition(-1) == std::vector<double>{-10, -20});
@@ -2734,21 +2843,21 @@ auto dx_extensions() -> void {
 }
 
 auto render_semantics() -> void {
-  namespace dx = engine::dx;
-  namespace m = engine::math;
+  namespace dx  = engine::dx;
+  namespace m   = engine::math;
   namespace gfx = engine::graphics;
-  namespace fx = engine::shader;
+  namespace fx  = engine::shader;
   engine::runtime::GraphicsHost host{{}};
-  host.request.name = "d3d11";
+  host.request.name       = "d3d11";
   host.device.prefer_warp = true;
-  host.device.prewarm = false;
+  host.device.prewarm     = false;
   check(host.open(nullptr, {640, 480}, {640, 480}));
-  engine::session::Camera3D camera;
-  engine::session::Camera2D plane;
+  engine::session::Camera3D       camera;
+  engine::session::Camera2D       plane;
   engine::runtime::TextureCatalog textures;
-  dx::Device device;
+  dx::Device                      device;
   device.client.dialect = engine::script::DialectProfile::zlabel_default();
-  device.services = {.textures = &textures, .graphics = &host, .camera = &camera, .camera2d = &plane};
+  device.services       = {.textures = &textures, .graphics = &host, .camera = &camera, .camera2d = &plane};
   dx::configure_device(device);
   dx::DxScript api{device};
   api.set_max_object(16);
@@ -2787,7 +2896,7 @@ auto render_semantics() -> void {
     return image;
   };
   auto outer{target("outer")}, inner{target("inner")};
-  host.cull = 3;
+  host.cull  = 3;
   host.depth = host.write_depth = true;
   host.set_fog(true, 0xff1248c0, {8, 100});
   auto preserved = [&] {
@@ -2859,9 +2968,23 @@ auto render_semantics() -> void {
   batch.image = outer;
   api.Func_ObjSpriteList2D_SetSourceRect({sprites, 0, 0, 16, 32});
   api.Func_ObjSpriteList2D_SetDestRect({sprites, 1.25, 2.5, 17.25, 34.5});
+  api.Func_ObjRender_SetPosition(sprites, 10, 20, 0);
+  api.Func_ObjRender_SetAngleZ(sprites, 45);
+  api.Func_ObjRender_SetScaleXYZ(sprites, 2, 3, 1);
   api.Func_ObjRender_SetAlpha({sprites, 128});
   api.Func_ObjSpriteList2D_AddVertex(sprites);
   api.Func_ObjSpriteList2D_CloseVertex(sprites);
+  check(
+    batch.position_.x == 0
+    && batch.position_.y == 0
+    && batch.position_.z == 0
+    && batch.angle_.x == 0
+    && batch.angle_.y == 0
+    && batch.angle_.z == 0
+    && batch.scale_.x == 1
+    && batch.scale_.y == 1
+    && batch.scale_.z == 1
+  );
   check(api.ObjRender_GetAlpha(sprites) == 255 && api.ObjPrim_GetVertexAlpha(sprites, 0) == 128);
   api.Func_ObjRender_SetAlpha({sprites, 128});
   batch.render_target = inner;
@@ -2874,8 +2997,8 @@ auto render_semantics() -> void {
   preserved();
   auto const flat{api.ObjParticleList_Create(api.ZL_OBJ_PARTICLE_LIST_2D)};
   auto const space{api.ObjParticleList_Create(api.ZL_OBJ_PARTICLE_LIST_3D)};
-  auto* sprite{api.get_object_pointer(flat)->prim_part()};
-  auto* billboard{api.get_object_pointer(space)->prim_part()};
+  auto*      sprite{api.get_object_pointer(flat)->prim_part()};
+  auto*      billboard{api.get_object_pointer(space)->prim_part()};
   check(sprite->kind == dx::Class::plane && static_cast<dx::Plane*>(sprite)->actor_sprite());
   check(billboard->kind == dx::Class::billboard);
   for (auto* object: {sprite, billboard}) {
@@ -2949,18 +3072,18 @@ auto render_semantics() -> void {
   auto cached{fx::detail::decode_program(fx::detail::encode_program(*program))};
   check(cached && *cached == *program);
   dx::Effect effect{std::make_unique<dx::Shader>()};
-  effect->device = &device;
-  effect->effect = std::make_unique<engine::preload::GpuEffect>();
+  effect->device          = &device;
+  effect->effect          = std::make_unique<engine::preload::GpuEffect>();
   effect->effect->program = std::move(*cached);
   auto const& fields{effect->effect->program.techniques.front().passes.front().constants};
-  auto field = [&](std::string_view name, std::string_view key = {}) -> fx::Constant const& {
+  auto        field = [&](std::string_view name, std::string_view key = {}) -> fx::Constant const& {
     auto const it{std::ranges::find(fields, name, &fx::Constant::name)};
     check(it != fields.end() && it->semantic == key);
     return *it;
   };
   auto value = [&](fx::Constant const& c, unsigned index = 0) {
     auto const& bytes{host.frame.passes.back().draws.back().shader.cbuffer_bytes};
-    auto const offset{c.offset + 4 * index};
+    auto const  offset{c.offset + 4 * index};
     check(offset + 4 <= bytes.size());
     std::array<std::byte, 4> word{};
     std::ranges::copy_n(bytes.begin() + offset, 4, word.begin());
@@ -2968,11 +3091,10 @@ auto render_semantics() -> void {
   };
   auto matrix = [&](fx::Constant const& c, m::Mat4 const& expected) {
     for (unsigned i{}; i < 4; ++i)
-      for (unsigned j{}; j < 4; ++j)
-        check(value(c, c.row_major ? 4 * i + j : 4 * j + i) == expected.m[i][j]);
+      for (unsigned j{}; j < 4; ++j) check(value(c, c.row_major ? 4 * i + j : 4 * j + i) == expected.m[i][j]);
   };
   host.set_fog(true, 0xff1248c0, {8, 100});
-  billboard->shader = effect;
+  billboard->shader        = effect;
   billboard->vertex_shader = true;
   billboard->set_rgb_components(196, 49, 23);
   billboard->render_frame();
@@ -2994,9 +3116,9 @@ auto render_semantics() -> void {
   billboard->render_frame();
   matrix(field("objectMatrix", "WORLD"), m::identity());
   plane.reset({640, 480});
-  plane.b_enable_ = true;
-  plane.ratio_x_ = 2;
-  sprite->shader = effect;
+  plane.b_enable_       = true;
+  plane.ratio_x_        = 2;
+  sprite->shader        = effect;
   sprite->vertex_shader = true;
   sprite->render_frame();
   auto const ortho{m::ortho_off_center_lh(32, 416, 464, 16, 0, 1)};
@@ -3004,11 +3126,11 @@ auto render_semantics() -> void {
   matrix(field("vp", "VIEWPROJECTION"), ortho);
   matrix(field("combined", "WORLDVIEWPROJ"), m::mul(plane.matrix(), ortho));
   auto const id{api.Func_ObjPrimitive_Create(api.ZL_OBJ_SPRITE_2D)};
-  auto* object{api.get_object_pointer(id)};
+  auto*      object{api.get_object_pointer(id)};
   api.Func_ObjSprite2D_SetDestRect({id, 0, 0, 32, 32});
   api.Func_ObjRender_SetPosition(id, 40, 30, 0);
   object->vertex_shader = true;
-  object->shader = effect;
+  object->shader        = effect;
   object->render_frame();
   matrix(field("objectMatrix", "WORLD"), m::mul(m::translation(40, 30, 0), plane.matrix()));
   matrix(field("combined", "WORLDVIEWPROJ"), m::mul(plane.matrix(), ortho));
@@ -3038,7 +3160,7 @@ void concrete_objects() {
       check(!catalog.named("shared") && target->asset());
     }
     check(!catalog.find("shared"));
-    auto&           objects = api.object_table();
+    auto& objects = api.object_table();
     objects.set_max_object(8);
     check(api.ObjParticleList_Create(model::DxScript::ZL_OBJ_TEXT) == model::DxScript::ID_INVALID);
     check(api.ObjParticleList_Create(model::DxScript::ZL_OBJ_SOUND) == model::DxScript::ID_INVALID);
@@ -3051,6 +3173,7 @@ void concrete_objects() {
     objects.work_object();
     check(instances.empty());
   }
+
   model::Device   context;
   model::DxScript client(context);
   auto&           pool = client.object_table();
@@ -3081,14 +3204,15 @@ void concrete_objects() {
   auto sound = client.Func_ObjSound_Create();
   check(sound >= 0 && !static_cast<model::Sound&>(*pool.get_object(sound)).get_player());
   {
-    engine::audio::AudioSystem audio{engine::audio::audio_output_mode::silent_virtual_clock};
+    engine::audio::AudioSystem    audio{engine::audio::audio_output_mode::silent_virtual_clock};
     engine::runtime::SoundCatalog sounds{audio};
-    auto wav = std::filesystem::path(__FILE__).parent_path() / "packed.wav";
-    auto& obj = static_cast<model::Sound&>(*pool.get_object(sound));
-    obj.player_ = sounds.acquire("probe", true, [&] {
+    auto                          wav = std::filesystem::path(__FILE__).parent_path() / "packed.wav";
+    auto&                         obj = static_cast<model::Sound&>(*pool.get_object(sound));
+    obj.player_                       = sounds
+                                          .acquire("probe", true, [&] {
       return engine::ByteSource::file(wav.c_str(), {0, std::filesystem::file_size(wav)});
     }).value();
-    auto const rate = obj.player_->sample_rate();
+    auto const rate                   = obj.player_->sample_rate();
     check(rate > 0 && client.ObjSound_GetInfo(sound, 2).as_int() == rate);
     client.ObjSound_SetFrequency(sound, rate * 1.5);
     check(obj.player_->snapshot()->frequency_ratio == 1.5f);
@@ -3166,10 +3290,10 @@ void concrete_scene() {
       world->set_max_object(32);
       game::StgStageScript host(&stage);
       host.set_object_manager(world);
-      int player_id = world->create_player_object();
-      auto player = stage.get_player_object();
-      int child = static_cast<int>(host.Func_ObjEnemy_Create(game::StgStageScript::OBJ_ENEMY));
-      auto* enemy = game::as_stg<game::StgEnemyObject>(world->get_object_pointer(child));
+      int   player_id = world->create_player_object();
+      auto  player    = stage.get_player_object();
+      int   child     = static_cast<int>(host.Func_ObjEnemy_Create(game::StgStageScript::OBJ_ENEMY));
+      auto* enemy     = game::as_stg<game::StgEnemyObject>(world->get_object_pointer(child));
       check(player && enemy);
       auto group = host.ObjMoveParent_Create();
       check(group >= 0);
@@ -3203,7 +3327,7 @@ void concrete_scene() {
       host.ObjPatternShot_AddTransform(pattern, 0, 5., {});
       auto spawned = host.ObjPatternShot_FireReturn(pattern);
       check(spawned.length_as_array() == 1);
-      int laser_id = static_cast<int>(spawned.index_as_array(0).as_int());
+      int            laser_id = static_cast<int>(spawned.index_as_array(0).as_int());
       game::ShotView laser{*world, laser_id};
       check(laser.valid() && laser.get_delay() == 13);
       check(laser.data.lasers.width[laser.slot()] == 9 && laser.data.lasers.length[laser.slot()] == 61);
@@ -3233,13 +3357,13 @@ void concrete_scene() {
     objects->work_object();
     check(!objects->matches_generation(id, old));
     auto first_parent = script.ObjMoveParent_Create();
-    auto marker = script.Obj_Create();
-    auto last_parent = script.ObjMoveParent_Create();
+    auto marker       = script.Obj_Create();
+    auto last_parent  = script.ObjMoveParent_Create();
     check(first_parent >= 0 && marker >= 0 && last_parent >= 0);
     script.ObjMoveParent_SetTransformAngularVelocity(first_parent, 5.);
     script.ObjMoveParent_SetTransformAngularVelocity(last_parent, 7.);
     auto* observer = objects->get_object_pointer(marker);
-    bool observed{};
+    bool  observed{};
     observer->requires_tick_ = true;
     observer->tick.emplace([&] {
       observed = script.ObjMoveParent_GetTransformAngle(first_parent) == 5.
@@ -3423,10 +3547,9 @@ auto batch4_wiring_cases() -> void {
   label.set_fixed_width(24);
   check(label.options.fixed_width == 24 && label.get_fixed_width() == 24);
 
-  engine::image::Image img{.width = 2, .height = 2, .rgba = {
-    255, 0, 0, 255,   0, 255, 0, 255,
-    0, 0, 255, 255,   255, 255, 255, 128
-  }};
+  engine::image::Image img{
+    .width = 2, .height = 2, .rgba = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 128}
+  };
   for (int format = 0; format <= 5; ++format) {
     auto encoded = engine::image::encode_image(img, format);
     check(encoded.has_value() && !encoded->empty());
@@ -3435,7 +3558,8 @@ auto batch4_wiring_cases() -> void {
     else if (format == 1) check(bytes.size() > 4 && bytes[0] == std::byte{0xff} && bytes[1] == std::byte{0xd8});
     else if (format == 2) check(bytes.size() == 18 + img.rgba.size() && bytes[2] == std::byte{2});
     else if (format == 3) check(bytes.size() > 8 && bytes[0] == std::byte{0x89} && bytes[1] == std::byte{'P'});
-    else if (format == 4) check(bytes.size() == 128 + img.rgba.size() && bytes[0] == std::byte{'D'} && bytes[3] == std::byte{' '});
+    else if (format == 4)
+      check(bytes.size() == 128 + img.rgba.size() && bytes[0] == std::byte{'D'} && bytes[3] == std::byte{' '});
     else if (format == 5) check(bytes.size() > 10 && bytes[0] == std::byte{'P'} && bytes[1] == std::byte{'6'});
   }
   check(!engine::image::encode_image(img, 99).has_value());
@@ -3443,10 +3567,10 @@ auto batch4_wiring_cases() -> void {
   auto const dir = fs::temp_directory_path()
                  / ("dnc-vfs-offset-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
   check(fs::create_directory(dir));
-  auto const archive_path = dir / "prefixed.dat";
-  auto const utf8_path    = engine::io::utf8_path(archive_path.native());
+  auto const             archive_path = dir / "prefixed.dat";
+  auto const             utf8_path    = engine::io::utf8_path(archive_path.native());
   std::vector<std::byte> bytes(16, std::byte{0x5a});
-  auto put_u32 = [&](std::uint32_t value) {
+  auto                   put_u32 = [&](std::uint32_t value) {
     for (unsigned i = 0; i < 4; ++i) bytes.push_back(static_cast<std::byte>((value >> (8u * i)) & 0xffu));
   };
   auto put_str = [&](std::string_view text) {
@@ -3473,7 +3597,7 @@ auto batch4_wiring_cases() -> void {
   bytes.insert(bytes.end(), std::as_bytes(std::span(payload)).begin(), std::as_bytes(std::span(payload)).end());
   check(engine::vfs::write_file_atomic(utf8_path, bytes, false));
   engine::vfs::FileSystem vfs;
-  auto const mounted = vfs.mount(utf8_path, nullptr, {}, 16);
+  auto const              mounted = vfs.mount(utf8_path, nullptr, {}, 16);
   check(mounted.has_value() && *mounted);
   auto const entry = vfs.resolve("sub/hello.txt");
   check(entry.has_value());
@@ -3490,11 +3614,19 @@ int main() {
   engine::diag::PrecompileProgress progress{
     .done = 2, .total = 3, .scripts = 1, .shaders = 1, .current_file = "folder\r\nmain.dnh"
   };
-  auto const line = engine::diag::format_progress_line(progress);
+  auto const line   = engine::diag::format_progress_line(progress);
   auto const parsed = engine::diag::parse_progress_line(line);
-  check(parsed && parsed->done == 2 && parsed->total == 3 && parsed->scripts == 1 && parsed->shaders == 1
-        && parsed->current_file == "folder  main.dnh");
-  check(!engine::diag::parse_progress_line("precompile progress done=x total=3 scripts=0 shaders=0 fragments=0 failures=0 file="));
+  check(
+    parsed
+    && parsed->done == 2
+    && parsed->total == 3
+    && parsed->scripts == 1
+    && parsed->shaders == 1
+    && parsed->current_file == "folder  main.dnh"
+  );
+  check(!engine::diag::parse_progress_line(
+    "precompile progress done=x total=3 scripts=0 shaders=0 fragments=0 failures=0 file="
+  ));
   concrete_scene();
   dx_extensions();
   batch4_wiring_cases();

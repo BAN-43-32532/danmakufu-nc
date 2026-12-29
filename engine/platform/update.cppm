@@ -48,6 +48,7 @@ using Version = std::array<std::string_view, 3>;
 
 struct VersionComparison {
   std::string_view candidate, current;
+  std::uint32_t    candidate_revision{}, current_revision{};
 };
 
 [[nodiscard]] constexpr auto newer(VersionComparison versions) noexcept -> bool {
@@ -58,8 +59,32 @@ struct VersionComparison {
     if (x.size() != y.size()) return x.size() > y.size();
     if (x != y) return x > y;
   }
-  return false;
+  return versions.candidate_revision > versions.current_revision;
 }
+
+struct ReleaseKey {
+  Version       version{};
+  std::uint32_t revision{};
+};
+
+[[nodiscard]] constexpr auto parse_release_key(std::string_view text) noexcept
+  -> std::expected<ReleaseKey, UpdateError> {
+  auto const plus = text.find('+');
+  auto const tag  = plus == text.npos ? text : text.substr(0, plus);
+  auto const ver  = version(tag);
+  if (!ver) return std::unexpected{ver.error()};
+  if (plus == text.npos) return ReleaseKey{.version = *ver, .revision = 0};
+  auto const tail = text.substr(plus + 1);
+  if (tail.empty() || tail.size() > 9 || tail.front() == '0') return std::unexpected{UpdateError::invalid_version};
+  std::uint32_t rev{};
+  for (char c: tail) {
+    if (c < '0' || c > '9') return std::unexpected{UpdateError::invalid_version};
+    rev = rev * 10u + static_cast<std::uint32_t>(c - '0');
+  }
+  return ReleaseKey{.version = *ver, .revision = rev};
+}
+
+[[nodiscard]] auto format_release_key(std::string_view tag, std::uint32_t revision) -> std::string;
 
 struct Asset {
   std::string   url, sha256, mirror;
@@ -68,12 +93,18 @@ struct Asset {
 
 struct Manifest {
   std::string                tag;
+  std::uint32_t              revision{};
+  std::string                archive_url, archive_mirror;
   Asset                      game, config, archiver;
   std::array<std::string, 3> notes;
 
   [[nodiscard]] auto has_archiver() const noexcept -> bool { return !archiver.url.empty(); }
 
   [[nodiscard]] auto has_target() const noexcept -> bool { return !game.url.empty() && !config.url.empty(); }
+};
+
+struct SignedComment {
+  std::string manifest, signature;
 };
 
 using ManifestResult = std::expected<Manifest, UpdateError>;
@@ -131,14 +162,20 @@ using Path    = std::filesystem::path;
 using Options = std::map<std::string, std::string>;
 using Save    = Callback<bool()>;
 
-auto current_version() noexcept -> std::string_view;
-auto enabled(std::span<std::string_view const> arguments, bool automatic) noexcept -> bool;
+auto               current_version() noexcept -> std::string_view;
+auto               current_revision() noexcept -> std::uint32_t;
+[[nodiscard]] auto is_hotfix(Manifest const& release) noexcept -> bool;
+[[nodiscard]] auto prompt_instruction(Manifest const& release, int language) -> std::string;
+auto               enabled(std::span<std::string_view const> arguments, bool automatic) noexcept -> bool;
 
 struct ManifestInput {
   std::string_view json;
   std::string_view endpoint;
 };
 
+[[nodiscard]] auto extract_zip_comment(std::span<std::byte const> tail) -> std::optional<SignedComment>;
+[[nodiscard]] auto
+extract_archive(Path const& zip_path, Path const& folder, Manifest const& release, bool include_archiver) -> bool;
 [[nodiscard]] auto parse(ManifestInput input) -> ManifestResult;
 auto               verify(std::string_view bytes, std::string_view signature, std::string_view public_key) -> bool;
 [[nodiscard]] auto probe(std::string_view endpoints, std::string_view public_key, std::stop_token stop = {})

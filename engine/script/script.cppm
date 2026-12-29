@@ -693,12 +693,28 @@ struct Program {
   std::uint64_t              inferred{}, expressions{}, folded{}, invariants{};
 };
 
+enum class AssetRole : std::uint8_t { file, script, item, shot, candidate };
+
+struct AssetPath {
+  std::string name;
+  AssetRole   role{};
+};
+
+struct AssetIndex {
+  std::vector<AssetPath>   paths;
+  std::vector<std::string> writes, dynamic_areas;
+  bool                     dynamic_write{}, hit{};
+};
+
+[[nodiscard]] auto analyze_assets(Program const& program, std::function_ref<std::string(int)> directory) -> AssetIndex;
+
 struct Diagnostic {
   std::int32_t     line;
   std::string_view message;
 };
 
-[[nodiscard]] auto analyze(Program& program, bool diagnostics = false) -> std::expected<void, Diagnostic>;
+[[nodiscard]] auto analyze(Program& program, bool diagnostics = false, bool early_int_division = false)
+  -> std::expected<void, Diagnostic>;
 [[nodiscard]] auto fingerprint(std::span<std::byte const> bytes, std::uint64_t seed = 14695981039346656037ULL) noexcept
   -> std::uint64_t;
 

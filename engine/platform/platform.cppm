@@ -165,8 +165,9 @@ class FramePacer {
   }
 
  public:
-  auto begin_frame() -> void;
-  auto end_frame(std::int64_t present_ns = 0, bool sync = false, bool rendered = true) -> std::int64_t;
+  [[nodiscard]] auto recover_heavy_step(std::int64_t elapsed_ns) noexcept -> bool;
+  auto               begin_frame() -> void;
+  auto               end_frame(std::int64_t present_ns = 0, bool sync = false, bool rendered = true) -> std::int64_t;
   auto finish_at(std::int64_t end, std::int64_t present_ns, VBlankSample sample, bool rendered = true) -> std::int64_t;
   auto begin_at(std::int64_t now) -> void;
   [[nodiscard]] auto correction(std::int64_t target, VBlankSample sample, std::int64_t now) -> std::int64_t;

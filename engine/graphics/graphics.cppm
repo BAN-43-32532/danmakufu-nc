@@ -391,6 +391,7 @@ struct PresentConfig {
   bool                      subpixel{true};
   bool                      separate_text{true};
   bool                      high_refresh{true};
+  bool                      stretch_fill{};
 };
 
 struct PresentPass {
@@ -532,7 +533,7 @@ struct Draw2d {
   }
 };
 
-inline auto sampling_bounds(Draw2d const& draw) noexcept -> std::array<float, 4> {
+inline auto sampling_bounds(Draw2d const& draw, bool quad_only = false) noexcept -> std::array<float, 4> {
   if (draw.merged_bounds[3] >= 0) return draw.merged_bounds;
   auto                 vertices = draw.stream();
   std::array<float, 4> bounds{1, 1, 0, 0};
@@ -551,19 +552,13 @@ inline auto sampling_bounds(Draw2d const& draw) noexcept -> std::array<float, 4>
     }
     if (corners == 15) return bounds;
   }
-  return {0, 0, 1, 1};
+  return quad_only ? std::array<float, 4>{} : std::array<float, 4>{0, 0, 1, 1};
 }
 
 inline auto vertex_bounds(Draw2d const& draw) noexcept -> std::array<float, 4> {
-  if (
-    draw.projected
-    || draw.glyph
-    || !draw.texture.generation
-    || draw.shader.shader.generation
-    || draw.sampler < sampler_mode::linear_wrap
-    || !draw.instances.empty()
-  )
-    return {};
+  if (draw.projected || draw.glyph || !draw.instances.empty()) return {};
+  if (draw.shader.shader.generation) return sampling_bounds(draw, true);
+  if (!draw.texture.generation || draw.sampler < sampler_mode::linear_wrap) return {};
   return sampling_bounds(draw);
 }
 
@@ -776,6 +771,7 @@ struct DeviceConfig {
   gpu_preference gpu{};
   hdr_mode       hdr{};
   bool           require_gpu{};  // One hardware class only, without software fallback.
+  bool           defer_effects{};
   bool           prewarm{true};  // Precompile the game core PSOs during initialization and HDR resize.
 
   [[nodiscard]] constexpr auto accepts(bool integrated) const noexcept -> bool {
@@ -802,6 +798,7 @@ struct FrameTelemetry {
   bool           device_removed{};
   std::int32_t   last_hresult{};
   bool           debug_layer_active{}, gbv_active{};
+  std::uint64_t  pipeline_hits{}, pipeline_cache_bytes{};
   std::uint64_t  copy_batches{}, texture_uploads{}, pipelines_created{};
   std::uint64_t  debug_error_count{}, sprite_draws{}, sprite_instances{}, mesh_uploads{}, mesh_draws{};
 };
@@ -955,20 +952,21 @@ class D3d12Backend {
   ) -> result<TextureHandle>;
   auto create_mesh(std::span<Vertex3d const> vertices, std::span<std::uint32_t const> indices) -> result<MeshHandle>;
   auto create_shader(shader::Program const& program) -> result<ShaderHandle>;
-  auto destroy_shader(ShaderHandle handle) -> status;
-  auto destroy_mesh(MeshHandle mesh) -> status;
-  auto create_render_target(RenderTargetDesc desc) -> result<RenderTargetHandle>;
-  auto destroy_texture(TextureHandle texture) -> status;
-  auto create_render_target(std::uint32_t width, std::uint32_t height) -> result<RenderTargetHandle>;
-  auto render_target_texture(RenderTargetHandle target) const -> result<TextureHandle>;
-  auto destroy_render_target(RenderTargetHandle target) -> status;
-  auto submit(RenderFrame const& frame) -> status;
-  auto present() -> status;
-  auto wait_for_frame() -> status;
-  auto retirement_backlog() -> RetirementBacklog;
-  auto pending_retirements() const noexcept -> std::size_t;
-  auto wait_idle() -> status;
-  auto drain_retired_step() -> bool;
+  [[nodiscard]] auto warm_shader(ShaderHandle id, std::chrono::steady_clock::time_point deadline) -> bool;
+  auto               destroy_shader(ShaderHandle handle) -> status;
+  auto               destroy_mesh(MeshHandle mesh) -> status;
+  auto               create_render_target(RenderTargetDesc desc) -> result<RenderTargetHandle>;
+  auto               destroy_texture(TextureHandle texture) -> status;
+  auto               create_render_target(std::uint32_t width, std::uint32_t height) -> result<RenderTargetHandle>;
+  auto               render_target_texture(RenderTargetHandle target) const -> result<TextureHandle>;
+  auto               destroy_render_target(RenderTargetHandle target) -> status;
+  auto               submit(RenderFrame const& frame) -> status;
+  auto               present() -> status;
+  auto               wait_for_frame() -> status;
+  auto               retirement_backlog() -> RetirementBacklog;
+  auto               pending_retirements() const noexcept -> std::size_t;
+  auto               wait_idle() -> status;
+  auto               drain_retired_step() -> bool;
   auto
   readback_rgba(RenderTargetHandle target, std::uint32_t& width, std::uint32_t& height, std::vector<std::uint8_t>& out)
     -> status;
@@ -1087,20 +1085,21 @@ class VulkanBackend {
     shader::Program const&            program,
     decltype(shader::translate_dxbc)& translate = shader::translate_dxbc
   ) -> result<ShaderHandle>;
-  auto destroy_shader(ShaderHandle handle) -> status;
-  auto destroy_mesh(MeshHandle mesh) -> status;
-  auto create_render_target(RenderTargetDesc desc) -> result<RenderTargetHandle>;
-  auto destroy_texture(TextureHandle texture) -> status;
-  auto create_render_target(std::uint32_t width, std::uint32_t height) -> result<RenderTargetHandle>;
-  auto render_target_texture(RenderTargetHandle target) const -> result<TextureHandle>;
-  auto destroy_render_target(RenderTargetHandle target) -> status;
-  auto submit(RenderFrame const& frame) -> status;
-  auto present() -> status;
-  auto wait_for_frame() -> status;
-  auto retirement_backlog() -> RetirementBacklog;
-  auto pending_retirements() const noexcept -> std::size_t;
-  auto wait_idle() -> status;
-  auto drain_retired_step() -> bool;
+  [[nodiscard]] auto warm_shader(ShaderHandle id, std::chrono::steady_clock::time_point deadline) -> bool;
+  auto               destroy_shader(ShaderHandle handle) -> status;
+  auto               destroy_mesh(MeshHandle mesh) -> status;
+  auto               create_render_target(RenderTargetDesc desc) -> result<RenderTargetHandle>;
+  auto               destroy_texture(TextureHandle texture) -> status;
+  auto               create_render_target(std::uint32_t width, std::uint32_t height) -> result<RenderTargetHandle>;
+  auto               render_target_texture(RenderTargetHandle target) const -> result<TextureHandle>;
+  auto               destroy_render_target(RenderTargetHandle target) -> status;
+  auto               submit(RenderFrame const& frame) -> status;
+  auto               present() -> status;
+  auto               wait_for_frame() -> status;
+  auto               retirement_backlog() -> RetirementBacklog;
+  auto               pending_retirements() const noexcept -> std::size_t;
+  auto               wait_idle() -> status;
+  auto               drain_retired_step() -> bool;
   auto
   readback_rgba(RenderTargetHandle target, std::uint32_t& width, std::uint32_t& height, std::vector<std::uint8_t>& out)
     -> status;
@@ -1142,6 +1141,11 @@ class Renderer {
 
   auto create_mesh(std::span<Vertex3d const> vertices, std::span<std::uint32_t const> indices) -> result<MeshHandle> {
     return backend_.create_mesh(vertices, indices);
+  }
+
+  [[nodiscard]] auto warm_shader(ShaderHandle id, std::chrono::steady_clock::time_point deadline) -> bool {
+    if constexpr (requires { backend_.warm_shader(id, deadline); }) return backend_.warm_shader(id, deadline);
+    return true;
   }
 
   auto create_shader(shader::Program const& program) -> result<ShaderHandle> { return backend_.create_shader(program); }
@@ -1691,6 +1695,29 @@ export struct alignas(16) Constants {
   std::array<float, 4>    hdr_params{}, hdr_balance{};
   std::array<float, 4>    inv_tex_size{0.f, 0.f, 1.f, 1.f};
 };
+
+struct PresentViewport {
+  float x, y, width, height;
+};
+
+[[nodiscard]] inline auto
+present_viewport(PresentConfig const& config, float w, float h, float dw, float dh, Constants& values) noexcept
+  -> PresentViewport {
+  auto const sx = dw / w, sy = dh / h;
+  auto       scale   = std::ranges::min(sx, sy);
+  auto const integer = config.filter == present_filter::integer_nearest;
+  if (integer && scale >= 1) scale = std::floor(scale);
+  values.control = {static_cast<unsigned>(config.filter), config.aa == present_aa::fxaa, config.enable_cas, 0};
+  values.options = {
+    config.stretch_fill ? sx : scale,
+    config.stretch_fill ? sy : scale,
+    std::ranges::clamp(config.cas_sharpness, 0.f, 1.f),
+    std::ranges::clamp(config.fxaa_strength, 0.f, 1.f)
+  };
+  if (config.stretch_fill) return {0.f, 0.f, dw, dh};
+  auto const x = (dw - w * scale) * .5f, y = (dh - h * scale) * .5f;
+  return {integer ? std::floor(x) : x, integer ? std::floor(y) : y, w * scale, h * scale};
+}
 
 // control.w bits 1..4 store the comparison. Keep present and effect contracts unchanged.
 constexpr unsigned discard_zero_alpha{1u << 5u}, unorm_coverage{1u << 6u}, fused_coverage{1u << 7u};

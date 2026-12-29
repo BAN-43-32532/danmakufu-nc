@@ -47,20 +47,28 @@ auto GraphicsHost::fullscreen() const -> bool {
   return device.window && (SDL_GetWindowFlags(device.window) & sdl::window_fullscreen);
 }
 
+namespace {
+auto use_fullscreen_display(GraphicsHost const& host) noexcept -> bool {
+  return host.fullscreen() || (!host.device.window && !host.windowed_transform && !host.windowed_shader);
+}
+}  // namespace
+
 auto GraphicsHost::finish(bool display) -> bool {
   auto&      session    = *this;
   auto const slot_begin = std::chrono::steady_clock::now();
   if (display) {
     session.wait_for_slot();
-    auto const  full{fullscreen() || (!device.window && !windowed_transform && !windowed_shader)};
+    auto const  full{use_fullscreen_display(*this)};
     auto const& matrix{full ? display_transform : windowed_transform};
     auto const& shader{full ? display_shader : windowed_shader};
     auto const& effect{full ? display_effect : windowed_effect};
     auto        previous{std::move(binding)};
     bool const  bound{shader && shader->bind(*this, effect, 0)};
     if (matrix || bound) transform_canvas(matrix.value_or(math::identity()), bound);
-    binding = std::move(previous);
-    session.frame.presents.push_back({session.canvas, session.output, session.present});
+    binding           = std::move(previous);
+    auto pass_present = session.present;
+    if (matrix.has_value()) pass_present.stretch_fill = true;
+    session.frame.presents.push_back({session.canvas, session.output, pass_present});
   }
   auto const waited = std::chrono::steady_clock::now() - slot_begin;
   if (session.drill) session.times.slot += std::chrono::duration<double, std::milli>(waited).count();
@@ -152,6 +160,8 @@ auto GraphicsHost::set_viewport(session::Viewport value) noexcept -> void {
 
 auto GraphicsHost::presentation_rect(session::Extent client) const noexcept -> graphics::Region {
   if (width <= 0 || height <= 0 || client.width <= 0 || client.height <= 0) return {};
+  if (use_fullscreen_display(*this) ? display_transform : windowed_transform)
+    return {0, 0, client.width, client.height};
   auto ratio = std::ranges::min(static_cast<double>(client.width) / width, static_cast<double>(client.height) / height);
   auto w     = static_cast<int>(std::ranges::min(width * ratio + .5, static_cast<double>(client.width)));
   auto h     = static_cast<int>(std::ranges::min(height * ratio + .5, static_cast<double>(client.height)));

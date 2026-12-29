@@ -260,6 +260,14 @@ class ByteSource {
 
   [[nodiscard]] explicit operator bool() const noexcept { return valid_; }
 
+  // A borrowed memory view must not escape into deferred decoding.
+  auto retain_view() -> void {
+    if (!view_.empty()) {
+      bytes_.assign(view_.begin(), view_.end());
+      view_ = {};
+    }
+  }
+
   auto set_read_limit(std::size_t bytes) noexcept -> void { limit_ = bytes; }
 
   [[nodiscard]] auto seek(std::uint64_t offset) noexcept -> bool {

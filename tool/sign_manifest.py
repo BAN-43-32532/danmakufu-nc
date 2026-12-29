@@ -3,6 +3,7 @@ import argparse
 import ctypes as ct
 import json
 from pathlib import Path
+import zipfile
 
 cng = ct.WinDLL("bcrypt")
 handle = ct.c_void_p
@@ -72,9 +73,14 @@ def main():
     mode.add_argument("--generate", action="store_true")
     mode.add_argument("--sign", type=Path, metavar="manifest.json")
     parser.add_argument("--archiver", type=Path, help="include this optional sibling release asset before signing")
+    parser.add_argument("--revision", type=int, default=0, help="optional internal revision number (>0 written to manifest)")
+    parser.add_argument("--archive", type=str, help="optional sibling zip archive name (e.g. dnc.zip) written to manifest")
+    parser.add_argument("--embed-zip", type=Path, help="write signed DNC_MANIFEST_V1 comment into this zip archive")
     args = parser.parse_args()
-    if args.generate and args.archiver:
-        parser.error("--archiver requires --sign")
+    if args.generate and (args.archiver or args.revision or args.archive or args.embed_zip):
+        parser.error("signing options require --sign")
+    if args.revision < 0 or args.revision > 999999999:
+        parser.error("--revision must be between 0 and 999999999")
     path = args.key.resolve()
     if path.is_relative_to(Path(__file__).resolve().parents[1]):
         parser.error("Choose a private-key location outside the repository")
@@ -87,25 +93,45 @@ def main():
     data = manifest.read_bytes()
     if manifest.name != "manifest.json" or not 0 < len(data) <= 65536:
         parser.error("Expected manifest.json (1 to 65536 bytes)")
+    modified = False
+    fields = json.loads(data)
+    if args.revision > 0:
+        fields["revision"] = args.revision
+        modified = True
+    if args.archive:
+        if "/" in args.archive or "\\" in args.archive or not args.archive.endswith(".zip"):
+            parser.error("--archive must be a plain .zip filename")
+        fields["archive_file"] = args.archive
+        modified = True
     if args.archiver:
         asset = args.archiver.resolve()
         if asset.parent != manifest.parent or asset.name != "dnc_archiver.exe":
             parser.error("Expected dnc_archiver.exe beside manifest.json")
         payload = asset.read_bytes()
-        fields = json.loads(data)
         fields.update(archiver_url=asset.name, archiver_size=len(payload), archiver_sha256=sha256(payload).hex())
+        if not payload:
+            parser.error("Empty archiver")
+        modified = True
+    if modified:
         data = json.dumps(fields, ensure_ascii=False, separators=(",", ":")).encode()
-        if not payload or len(data) > 65536:
-            parser.error("Empty archiver or oversized manifest")
+        if len(data) > 65536:
+            parser.error("Oversized manifest")
     data.decode("utf-8")
     signature = manifest.with_suffix(".sig")
     if signature.resolve() == path:
         parser.error("Refusing to overwrite the private key")
     with Publisher(path.read_bytes()) as signer:
         signed = signer.sign(data)
-        if args.archiver:
+        if modified:
             manifest.write_bytes(data)
         signature.write_bytes(signed)
+        if args.embed_zip:
+            comment = b"DNC_MANIFEST_V1\n" + signed.hex().encode("ascii") + b"\n" + data
+            if len(comment) > 65535:
+                parser.error("Signed manifest comment exceeds ZIP 65535-byte limit")
+            zip_path = args.embed_zip.resolve()
+            with zipfile.ZipFile(zip_path, "a") as zf:
+                zf.comment = comment
         print(signature)
 
 

@@ -344,7 +344,7 @@ inline auto parse_audio_sample_rate(std::string_view value) noexcept -> std::uin
   if (key == "legacy_multiline_string_line_offset") return value == "auto" || value == "on" || value == "off";
   if (key == "game_mode") return std::ranges::contains(game_modes, value);
   if (key == "gpu") return known_gpu(value);
-  if (key == "ignored_update_version") return value.empty() || update::version(value).has_value();
+  if (key == "ignored_update_version") return value.empty() || update::parse_release_key(value).has_value();
   if (key == "ui_theme") return value == "auto" || value == "light" || value == "dark";
   if (key == "ui_language") return value == "en" || value == "zh-CN" || value == "ja";
   if (key == "script_codepage") return value == "auto" || value == "cp932" || value == "cp936";

@@ -312,13 +312,16 @@ StgShotDataList::StgShotDataList() { list_renderer_.resize(RENDER_TYPE_COUNT); }
 
 auto StgShotDataList::add_shot_data_list(std::string const& path, bool reload) -> bool {
   if (!reload && list_read_path_.find(path) != list_read_path_.end()) return true;
-  auto reader = context().get_file_reader(path);
-  if (!reader || !reader->open_stream()) {
-    fail(ErrorUtility::get_file_not_found_error_message(path));
-    return false;
+  auto source = context().stage_text ? context().stage_text(path, reload) : std::string{};
+  if (source.empty()) {
+    auto reader = context().get_file_reader(path);
+    if (!reader || !reader->open_stream()) {
+      fail(ErrorUtility::get_file_not_found_error_message(path));
+      return false;
+    }
+    source = reader->read_all_string();
   }
-  std::string source = reader->read_all_string();
-  auto        loaded = engine::stg::parse_shot_data(source, path, table_, [&](std::string const& path_image) {
+  auto loaded = engine::stg::parse_shot_data(source, path, table_, [&](std::string const& path_image) {
     std::shared_ptr<Texture> texture = std::make_unique<Texture>();
     texture->device                  = &context();
     bool texture_loaded              = texture->create_from_file(path_image);
@@ -682,8 +685,16 @@ auto transform_shot(ShotView& shot, ShotStyle& style) -> void {
       }
       break;
     }
-    case 7 : angular(time, v[1], v[2], 0., 0., 0.); break;
-    case 8 : angular(time, v[1], v[2], v[3], v[4], v[5], number<int>(v[6]), number<int>(v[7])); break;
+    case 7: angular(time, v[1], v[2], 0., 0., 0.); break;
+    case 8: {
+      auto const& client{context().client};
+      bool const
+        early = client.dialect
+             && (client.dialect->semantics.early_ph3sx_pattern_args
+                 || (client.dialect->active == script::Dialect::ph3sx && client.files && client.files->has_v130_archive()));
+      angular(time, v[1], v[2], v[3], early ? v[5] : v[4], early ? v[4] : v[5], number<int>(v[6]), number<int>(v[7]));
+      break;
+    }
     case 9 :
     case 10:
     case 11:
@@ -1368,13 +1379,16 @@ StgItemDataList::StgItemDataList() { list_renderer_.resize(RENDER_TYPE_COUNT); }
 
 auto StgItemDataList::add_item_data_list(std::string const& path, bool reload) -> bool {
   if (!reload && list_read_path_.find(path) != list_read_path_.end()) return true;
-  auto reader = context().get_file_reader(path);
-  if (!reader || !reader->open_stream()) {
-    fail(ErrorUtility::get_file_not_found_error_message(path));
-    return false;
+  auto source = context().stage_text ? context().stage_text(path, reload) : std::string{};
+  if (source.empty()) {
+    auto reader = context().get_file_reader(path);
+    if (!reader || !reader->open_stream()) {
+      fail(ErrorUtility::get_file_not_found_error_message(path));
+      return false;
+    }
+    source = reader->read_all_string();
   }
-  std::string source = reader->read_all_string();
-  auto        loaded = engine::stg::parse_item_data(source, path, table_, [&](std::string const& path_image) {
+  auto loaded = engine::stg::parse_item_data(source, path, table_, [&](std::string const& path_image) {
     std::shared_ptr<Texture> texture = std::make_unique<Texture>();
     texture->device                  = &context();
     bool texture_loaded              = texture->create_from_file(path_image);

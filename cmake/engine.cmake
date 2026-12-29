@@ -16,7 +16,9 @@ target_link_libraries(dnc_engine PUBLIC dnc_platform_defs dnc_checks
     "$<$<NOT:$<IN_LIST:$<TARGET_PROPERTY:NAME>,dnc_config;dnc_config_ui_test;dnc_archiver;dnc_archiver_test>>:vorbis;dr_mp3>"
     ${dnc_engine_libraries} "$<LINK_ONLY:SDL3::SDL3-static>" ${dnc_runtime})
 set_property(SOURCE engine/platform/update.cpp APPEND PROPERTY COMPILE_DEFINITIONS
-    "DNC_ENGINE_VERSION=\"${PROJECT_VERSION}\"" "DNC_UPDATE_PUBLIC_KEY=\"${DNC_UPDATE_PUBLIC_KEY}\"")
+    "DNC_ENGINE_VERSION=\"${PROJECT_VERSION}\""
+    "DNC_ENGINE_REVISION=${DNC_VERSION_REVISION}"
+    "DNC_UPDATE_PUBLIC_KEY=\"${DNC_UPDATE_PUBLIC_KEY}\"")
 
 add_library(dnc_log STATIC engine/core/log.cpp third_party/wrapper/spdlog_bridge.cpp)
 target_sources(dnc_log PUBLIC FILE_SET CXX_MODULES FILES third_party/wrapper/spdlog.cppm)

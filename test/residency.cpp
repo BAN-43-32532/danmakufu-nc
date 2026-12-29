@@ -153,9 +153,14 @@ auto restore_batch(std::string const& backend) -> void {
   for (int i = 0; i < 5000 && session.warmup.pending(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
   check(!session.warmup.pending());
   session.scene(1);
-  check(session.images.size() == std::ranges::min(count, 128u) && session.atlas.rasterizations());
-  check(session.warmup.has_work() == (count > 128));
-  session.collect();
+  check(session.images.empty());
+  for (unsigned i{}; i < (count + 3) / 4; ++i) {
+    session.begin_slack();
+    check(!session.slack_step(100));
+    check(session.slack_step(8'000'000));
+    check(session.images.size() == std::ranges::min(count, (i + 1) * 4));
+  }
+  check(session.atlas.rasterizations());
   check(session.images.size() == count && !session.warmup.has_work());
   auto image = session.find_preloaded(manifest.textures[0], make_image(1)->encoded);
   check(image && image->handle.generation && image->pixels.rgba.empty() && image->keyed);

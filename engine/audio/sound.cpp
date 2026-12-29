@@ -168,6 +168,15 @@ auto SoundCatalog::remember(std::string const& path, Cached entry) -> void {
   stats_.entries = cache_.size();
 }
 
+auto SoundCatalog::prime(std::string const& path, ByteSource source) -> void {
+  if (!source || source.size() >= (1u << 20)) return;
+  SoundSource bytes   = std::make_unique<ByteSource>(std::move(source));
+  auto        decoder = audio::Decoder::open(ByteSource::shared(bytes));
+  if (!decoder || !decoder->resident()) return;
+  std::scoped_lock lock{bus_->gate};
+  if (!cache_.contains(path)) remember(path, {.pcm = decoder->resident(), .source = bytes, .touched = ++clock_});
+}
+
 auto SoundCatalog::pin(std::string const& path, std::function_ref<result<ByteSource>()> open) -> result<SoundSource> {
   {
     std::scoped_lock lock{bus_->gate};
@@ -217,6 +226,10 @@ SoundCatalog::acquire(std::string_view path, bool unique, std::function_ref<resu
       for (auto pos = row.begin(); pos != row.end(); ++pos) {
         auto const& player = *pos;
         if (player->deleted_.load() || !player->sample_rate()) continue;
+        if (!pcm) {
+          pcm = bus_->system.resident(player->handle_);
+          if (pcm) remember(player->get_path(), {.pcm = pcm, .source = player->source_, .touched = ++clock_});
+        }
         if (!unique && !isolated && !player->isolated_) return player;
         if (!source) source = player->source_;
         // A queued reservation or a live script binding owns a separate reference.
@@ -279,7 +292,11 @@ auto SoundCatalog::update(bool advance, double dt_sec) -> status {
   for (auto& [path, row]: players_) {
     bool idle_kept{};
     std::erase_if(row, [&](Player const& p) {
-      auto h     = p->handle_;
+      auto h = p->handle_;
+      if (!cache_.contains(path)) {
+        if (auto pcm = bus_->system.resident(h))
+          remember(path, {.pcm = std::move(pcm), .source = p->source_, .touched = ++clock_});
+      }
       auto state = h.index < activity_.size() ? activity_[h.index] : audio::VoiceActivity{};
       if (
         !p->deleted_.load()

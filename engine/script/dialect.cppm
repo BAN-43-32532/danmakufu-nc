@@ -66,6 +66,9 @@ struct SemanticsConfig {
   bool           legacy_multiline_string_line_offset{true};
   bool           restore_event_args{};
   bool           early_ph3sx_delete_event{};
+  bool           early_ph3sx_pattern_args{};
+  bool           direct_damage_rate{};
+  bool           early_ph3sx_int_division{};
 
   [[nodiscard]] constexpr auto bits() const noexcept -> std::uint64_t {
     return static_cast<unsigned>(current_dir)
@@ -78,7 +81,10 @@ struct SemanticsConfig {
          | (static_cast<unsigned>(varargs_and_overload) << 28U)
          | (static_cast<unsigned>(legacy_multiline_string_line_offset) << 29U)
          | (static_cast<unsigned>(restore_event_args) << 30U)
-         | (static_cast<std::uint64_t>(early_ph3sx_delete_event) << 31U);
+         | (static_cast<std::uint64_t>(early_ph3sx_delete_event) << 31U)
+         | (static_cast<std::uint64_t>(early_ph3sx_pattern_args) << 32U)
+         | (static_cast<std::uint64_t>(direct_damage_rate) << 33U)
+         | (static_cast<std::uint64_t>(early_ph3sx_int_division) << 34U);
   }
 };
 
@@ -118,6 +124,7 @@ struct DialectProfile {
     profile.syntax.integer_decimal_literals               = true;
     profile.semantics.typed_int64                         = true;
     profile.semantics.varargs_and_overload                = true;
+    profile.semantics.direct_damage_rate                  = true;
     return profile;
   }
 
@@ -125,6 +132,9 @@ struct DialectProfile {
     auto profile                               = ph3sx_default();
     profile.syntax.integer_decimal_literals    = false;
     profile.semantics.early_ph3sx_delete_event = true;
+    profile.semantics.early_ph3sx_pattern_args = true;
+    profile.semantics.direct_damage_rate       = false;
+    profile.semantics.early_ph3sx_int_division = true;
     return profile;
   }
 

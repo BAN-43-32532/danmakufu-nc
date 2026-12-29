@@ -1852,6 +1852,7 @@ struct ScriptApi {
   [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = read}]] auto
     GetCommonDataPtr(std::int64_t id, value const& fallback) -> value {
     auto result = fallback;
+    client.fence_stage();
     client.common_data_manager_->access_handle(id, &result, nullptr);
     return result;
   }
