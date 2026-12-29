@@ -7,6 +7,11 @@ import dnc.engine.core.archive;
 import dnc.engine.core.record;
 import dnc.engine.core.directory;
 import dnc.engine.asset.unicode;
+import dnc.engine.asset.image;
+import dnc.engine.graphics.shader;
+import dnc.engine.stg.shot;
+import dnc.engine.session.entity;
+import dnc.engine.session.preload;
 import dnc.test.fixture;
 import dnc.app.diagnostic;
 import dnc.engine.core.type;
@@ -4177,6 +4182,82 @@ ShotData { id=21 rect=(2,3,9,10) collision=(3,-1,2) fixed_angle=false delay_colo
   }
 }
 
+auto shot_pixels(engine::stg::game::Services& device, engine::runtime::GraphicsHost& screen) -> void {
+  namespace game = engine::stg::game;
+  screen.width = screen.height = 32;
+  screen.device                = {.width = 32, .height = 32, .prefer_warp = true, .prewarm = false};
+  screen.request.name          = "d3d11";
+  screen.request.strict        = true;
+  check(screen.start());
+  screen.reset_state(engine::math::identity());
+  screen.reset_targets();
+  device.set_allow_render_target_change(true);
+  engine::runtime::TextureCatalog catalog;
+  engine::dx::Image               rt = std::make_unique<engine::dx::Texture>();
+  rt->data                           = catalog.target("shot-target", {32, 32}, true).entry;
+  engine::dx::Texture texture{};
+  texture.data = catalog.reserve("shot-mask").entry;
+  auto bytes   = engine::image::encode_image(
+    {
+      1, 1, {255, 255, 255, 255}
+  },
+    2
+  );
+  check(bytes.has_value());
+  check(catalog.complete(texture.data, &screen, [&](bool) -> engine::runtime::ImageBytes {
+    return *bytes;
+  }).has_value());
+  auto effect = [](engine::math::Vec4 color) {
+    auto code = engine::shader::compile(R"fx(
+      float4x4 world : WORLD;
+      float4x4 vp : VIEWPROJECTION;
+      float4 tint : ICOLOR;
+      float4 color_;
+      sampler samp0_ : register(s0);
+      struct Link { float4 pos : POSITION; float4 color : COLOR0; float2 uv : TEXCOORD0; };
+      Link vs(float3 p:POSITION, float4 c:COLOR0, float2 uv:TEXCOORD0) {
+        Link v; v.pos=mul(mul(float4(p,1),world),vp); v.color=c*tint; v.uv=uv; return v;
+      }
+      float4 ps(Link v) : COLOR0 { return tex2D(samp0_,v.uv)*v.color*color_; }
+      technique Main { pass P { VertexShader=compile vs_3_0 vs(); PixelShader=compile ps_3_0 ps(); } }
+    )fx");
+    check(code.has_value());
+    engine::dx::Effect fx = std::make_unique<engine::dx::Shader>();
+    fx->effect            = std::make_unique<engine::preload::GpuEffect>();
+    fx->effect->program   = std::move(*code);
+    fx->set_vector("color_", color);
+    return fx;
+  };
+  game::OrderedSprites queue;
+  constexpr auto       blend = game::DirectGraphics::MODE_BLEND_ALPHA;
+  auto                 paint = [&](float x, engine::dx::Image const& target, engine::dx::Effect const& fx) {
+    auto* batch = queue.select(blend, texture, target, fx);
+    check(batch != nullptr);
+    batch->quad(
+      {0, 0, 1, 1}, engine::stg::RectF{-3, -3, 3, 3}, {1, 1}, 0x80ffffffu, engine::math::translation(x, 16, 0), true
+    );
+  };
+  auto calls = 0;
+  device.observe.emplace([&](engine::session::VertexStream) { ++calls; });
+  device.with_render_target(rt, [&] { device.clear_render_target(); });
+  auto red = effect({1, 0, 0, 1});
+  paint(6, rt, red);
+  paint(16, rt, red);
+  paint(26, rt, effect({0, 1, 0, 1}));
+  paint(6, {}, {});
+  paint(26, {}, {});
+  queue.submit(false);
+  device.observe.reset();
+  check(calls == 4 && !device.get_render_target() && !screen.target);
+  screen.flush();
+  engine::image::Image pixels;
+  check(screen.readback(rt->data->image->rt, pixels, {}));
+  check(pixels.width == 32 && pixels.height == 32);
+  auto channel = [&](unsigned x, unsigned c) { return pixels.rgba[4 * (16 * 32 + x) + c]; };
+  for (auto x: {6u, 16u}) check(channel(x, 0) == 128 && !channel(x, 1));
+  check(!channel(26, 0) && channel(26, 1) == 128 && !channel(11, 0));
+}
+
 void routed_events() {
   namespace fs   = std::filesystem;
   namespace game = engine::stg::game;
@@ -4197,6 +4278,7 @@ void routed_events() {
       screen.height            = 480;
       device.services.graphics = &screen;
       shot_metadata(path, profile);
+      if (profile.active == Dialect::zlabel) shot_pixels(device, screen);
       device.services.graphics = nullptr;
     }
     game::ScriptManager manager;
@@ -4241,7 +4323,7 @@ void routed_events() {
         function FrameWait(n) { loop(n) { yield; } }
         task Road04() { NotifyEventAll(1000002, [1,0]); FrameWait(90); step = 1; }
         @Event { alternative(GetEventType()) case(1000002) { step = 2; } }
-        @Initialize { Road04(); }
+        @Initialize { Road04(); let after = step; }
         @MainLoop { yield; SetScriptResult(step); }
       )");
       for (auto tick{1}; tick <= 90; ++tick) {
