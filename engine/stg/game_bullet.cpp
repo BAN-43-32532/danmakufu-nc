@@ -31,10 +31,16 @@ auto OrderedSprites::select(int mode, Texture const& texture, dx::Image const& t
       auto const& program = effect->effect->program;
       if (auto tech = effect->parameters().select(program); tech && *tech < program.techniques.size()) {
         auto const& passes = program.techniques[*tech].passes;
-        vertex             = !passes.empty() && !passes.front().vertex.empty();
+        // Pixel-only passes can use object semantics too. A multi-pass
+        // technique must finish one object before starting the next.
+        vertex             = passes.size() > 1
+                          || (!passes.empty()
+                              && (!passes.front().vertex.empty() || std::ranges::any_of(passes.front().constants, [](auto const& field) {
+          return field.semantic == "ICOLOR" || field.semantic == "WORLD" || field.semantic == "VIEWPROJECTION";
+        })));
       }
     }
-    // Each vertex effect owns a distinct WORLD and ICOLOR, even for adjacent shots.
+    // Keep per-object constants distinct even for adjacent shots using one effect.
     if (vertex || !prior || last->texture != &texture || prior->target != target || prior->effect != effect) {
       auto& material = materials.emplace_back(Material{.target = target, .effect = effect, .vertex = vertex});
       runs.push_back({.texture = &texture, .first = layer.batch.vertices.size(), .material = materials.size()});
@@ -68,23 +74,54 @@ auto OrderedSprites::submit(bool item) -> void {
       if (last <= first) continue;
       auto const* state = material ? &layer.materials[material - 1] : nullptr;
       auto        emit  = [&] {
-        runtime::VertexContext constants{};
-        if (state && state->vertex) {
-          constants.world = &state->parameters.world;
-          constants.tint  = state->parameters.tint;
+        session::VertexStream stream{
+          session::Primitive::triangles,
+          static_cast<int>((last - first) / 3),
+          vertices.data() + first,
+          {},
+          0,
+          item,
+          false
+        };
+        auto* host = context().services.graphics;
+        if (!state || !state->vertex || !host) {
+          context().draw(stream, texture->data.get(), state ? state->effect : dx::Effect{});
+          return;
         }
-        context().draw(
-          {session::Primitive::triangles,
-           static_cast<int>((last - first) / 3),
-           vertices.data() + first,
-           {},
-           0,
-           item,
-           false},
-          texture->data.get(),
-          state ? state->effect : dx::Effect{},
-          constants
-        );
+        auto const& fx      = *state->effect;
+        auto const& program = fx.effect->program;
+        auto const  tech    = fx.parameters().select(program);
+        if (!tech || *tech >= program.techniques.size()) return;
+        auto const&            passes = program.techniques[*tech].passes;
+        runtime::VertexContext constants{.world = &state->parameters.world, .tint = state->parameters.tint};
+        auto                   previous = std::move(host->binding);
+        for (auto const& [pass, code]: std::views::enumerate(passes)) {
+          if (!fx.bind(*host, fx.effect, static_cast<int>(pass), constants)) continue;
+          if (!code.vertex.empty()) {
+            context().draw(stream, texture->data.get(), {});
+            continue;
+          }
+          auto const values = constants.constants(*host);
+          fx.parameters().constants(code, host->binding.cbuffer_bytes, &values);
+          auto                                      draw = stream;
+          // Without a vertex program, transform a local quad exactly once.
+          // Long ribbons already carry screen-space nodes and identity WORLD.
+          std::array<session::TransformedVertex, 6> quad;
+          if (last - first == quad.size()) {
+            for (auto k = 0uz; k < quad.size(); ++k) {
+              auto& v       = quad[k];
+              v             = vertices[first + k];
+              v.position.x += .5f;
+              v.position.y += .5f;
+              v.position    = math::mul(v.position, state->parameters.world);
+              v.position.x -= .5f;
+              v.position.y -= .5f;
+            }
+            draw.vertices = quad.data();
+          }
+          context().draw(draw, texture->data.get(), {});
+        }
+        host->binding = std::move(previous);
       };
       if (state && state->target && context().is_allow_render_target_change())
         context().with_render_target(state->target, emit);

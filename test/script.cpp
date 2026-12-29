@@ -4281,11 +4281,29 @@ auto shot_pixels(engine::stg::game::Services& device, engine::runtime::GraphicsH
   paint(6, rt, red);
   paint(16, rt, red);
   paint(26, rt, effect({0, 1, 0, 1}));
+  auto pair = engine::shader::compile(R"fx(
+    float4 tint : ICOLOR;
+    float4 first(float2 uv:TEXCOORD0):COLOR0 {return tint*float4(1,0,0,1);}
+    float4 last(float2 uv:TEXCOORD0):COLOR0 {return tint*float4(0,0,1,1);}
+    technique Main {
+      pass A { PixelShader=compile ps_3_0 first(); }
+      pass B { PixelShader=compile ps_3_0 last(); }
+    }
+  )fx");
+  check(pair.has_value());
+  engine::dx::Effect duo = std::make_unique<engine::dx::Shader>();
+  duo->effect            = std::make_unique<engine::preload::GpuEffect>();
+  duo->effect->program   = std::move(*pair);
+  auto* cut              = queue.select(blend, texture, rt, duo);
+  check(cut != nullptr);
+  cut->quad(
+    {0, 0, 1, 1}, engine::stg::RectF{-3, -3, 3, 3}, {1, 1}, 0x80ffffffu, engine::math::translation(16, 6, 0), true
+  );
   paint(6, {}, {});
   paint(26, {}, {});
   queue.submit(false);
   device.observe.reset();
-  check(calls == 4 && !device.get_render_target() && !screen.target);
+  check(calls == 6 && !device.get_render_target() && !screen.target);
   screen.flush();
   engine::image::Image pixels;
   check(screen.readback(rt->data->image->rt, pixels, {}));
@@ -4293,6 +4311,8 @@ auto shot_pixels(engine::stg::game::Services& device, engine::runtime::GraphicsH
   auto channel = [&](unsigned x, unsigned c) { return pixels.rgba[4 * (16 * 32 + x) + c]; };
   for (auto x: {6u, 16u}) check(channel(x, 0) == 128 && !channel(x, 1));
   check(!channel(26, 0) && channel(26, 1) == 128 && !channel(11, 0));
+  constexpr auto center = 4 * (6 * 32 + 16);
+  check(pixels.rgba[center] == 64 && pixels.rgba[center + 1] == 0 && pixels.rgba[center + 2] == 128);
 }
 
 void routed_events() {

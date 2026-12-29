@@ -848,36 +848,39 @@ void projectiles() {
   }
   // zlabel StgShot.cpp, normal Work and Render. Derive the four
   // corners from the direction vector, independently of the engine matrix.
-  for (auto fixed: {false, true}) {
-    for (auto heading: {-760., 0., 47., 1080.}) {
-      for (auto wait: {0, 30}) {
-        ShotDataEntry sprite;
-        sprite.rect = sprite.delay_rect = {4, 8, 20, 16};
-        sprite.fixed_angle              = fixed;
-        sprite.delay_color              = 0x7f801020u;
-        sprite.alpha                    = 128;
-        auto reference                  = centered_draw;
-        reference.extended              = true;
-        reference.direction             = heading;
-        reference.angle.z               = 21.f;
-        reference.scale                 = {-1.75f, 3.f, 1.f};
-        reference.delay                 = wait;
-        reference.fade                  = wait ? -1 : 15;
-        batch.clear();
-        reference.render(sprite, {64, 64}, engine::math::identity(), [&](int) { return &batch; });
-        check(batch.vertices.size() == 6);
-        auto const theta  = (21. + (fixed ? 0. : heading + 90.)) * std::numbers::pi / 180.;
-        auto const cosine = std::cos(theta), sine = std::sin(theta);
-        for (auto k: {0u, 1u, 2u, 5u}) {
-          auto const  right = k >= 2, bottom = k % 2 == 1;
-          auto const  dx     = (right ? 8. : -8.) * (wait ? 2. : -1.75);
-          auto const  dy     = (bottom ? 4. : -4.) * (wait ? 2. : 3.);
-          auto const& corner = batch.vertices[k];
-          check(std::abs(corner.position.x - (99.8 + dx * cosine - dy * sine)) < .001);
-          check(std::abs(corner.position.y - (100.2 + dx * sine + dy * cosine)) < .001);
-          check(corner.texcoord.x == (right ? 20.f : 4.f) / 64.f);
-          check(corner.texcoord.y == (bottom ? 16.f : 8.f) / 64.f);
-          check(corner.diffuse_color == (wait ? 0x7f801020u : 0x40ffffffu));
+  for (bool fractional: {false, true}) {
+    for (auto fixed: {false, true}) {
+      for (auto heading: {-760., 0., 47., 1080.}) {
+        for (auto wait: {0, 30}) {
+          ShotDataEntry sprite;
+          sprite.rect = sprite.delay_rect = {4, 8, 20, 16};
+          sprite.fixed_angle              = fixed;
+          sprite.delay_color              = 0x7f801020u;
+          sprite.alpha                    = 128;
+          auto reference                  = centered_draw;
+          reference.extended              = true;
+          reference.subpixel              = fractional;
+          reference.direction             = heading;
+          reference.angle.z               = 21.f;
+          reference.scale                 = {-1.75f, 3.f, 1.f};
+          reference.delay                 = wait;
+          reference.fade                  = wait ? -1 : 15;
+          batch.clear();
+          reference.render(sprite, {64, 64}, engine::math::identity(), [&](int) { return &batch; });
+          check(batch.vertices.size() == 6);
+          auto const theta  = (21. + (fixed ? 0. : heading + 90.)) * std::numbers::pi / 180.;
+          auto const cosine = std::cos(theta), sine = std::sin(theta);
+          for (auto k: {0u, 1u, 2u, 5u}) {
+            auto const  right = k >= 2, bottom = k % 2 == 1;
+            auto const  dx     = (right ? 8. : -8.) * (wait ? 2. : -1.75);
+            auto const  dy     = (bottom ? 4. : -4.) * (wait ? 2. : 3.);
+            auto const& corner = batch.vertices[k];
+            check(std::abs(corner.position.x - (99.8 + dx * cosine - dy * sine)) < .001);
+            check(std::abs(corner.position.y - (100.2 + dx * sine + dy * cosine)) < .001);
+            check(corner.texcoord.x == (right ? 20.f : 4.f) / 64.f);
+            check(corner.texcoord.y == (bottom ? 16.f : 8.f) / 64.f);
+            check(corner.diffuse_color == (wait ? 0x7f801020u : 0x40ffffffu));
+          }
         }
       }
     }

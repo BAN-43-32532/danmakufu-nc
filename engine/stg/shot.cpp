@@ -421,7 +421,7 @@ auto ShotDraw::render(
     auto translation  = math::translation(static_cast<float>(position.x), static_cast<float>(position.y), z);
     return math::mul(math::mul(math::mul(scale_matrix, rot), translation), camera);
   };
-  if (!source_only && (regular || delayed || !extended) && subpixel) {
+  if (!source_only && (regular || delayed || !extended) && (subpixel || extended)) {
     auto const half_width = regular ? 0.f : static_cast<float>(beams.width[slot] * .5);
     RectF      float_rect =
       regular || delayed ? shifted_rect(src)
