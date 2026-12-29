@@ -911,6 +911,57 @@ void nested_events(TypeRegistry& types, Jit mode) {
     check(!vm.get_error() && result.as_int() == (profile.active == Dialect::ph3_woo ? 23 : 213));
   }
 
+  // Road04 is entered by a task created inside MainLoop. The task
+  // immediately runs to its first yield. MainLoop's own yield revisits
+  // it in the same tick, both with and without the Woo broadcast.
+  for (auto announce: {false, true}) {
+    std::array road_api{
+      NativeFunction{"NotifyEventAll",   enter, 2},
+      NativeFunction{       "Capture", capture, 1}
+    };
+    auto source = std::string{R"(
+      let frame = 0;
+      let step = 0;
+      function FrameWait(n) { loop(n) { yield; } }
+      function Road04() {
+    )"};
+    if (announce) source += "NotifyEventAll(1000002, [1,0]);";
+    source += R"(
+        FrameWait(90);
+        step = 1;
+        FrameWait(80);
+        step = 2;
+      }
+      task Practice() { Road04(); }
+      task StageMain() { if (frame == 60) { Practice(); } }
+      @Event { }
+      @MainLoop { StageMain(); frame++; yield; Capture(step); }
+    )";
+    CompiledScript road;
+    check(road.compile(types, source, road_api, {}, DialectProfile::ph3_woo_default()));
+    ScriptValue    result;
+    VirtualMachine machine{&road};
+    machine.data = &result;
+    machine.run();
+    // Independent countdown of scheduler visits. The last visit exits
+    // the first loop and reaches the next wait in the same dispatch.
+    auto remaining = 90;
+    auto expected  = 0;
+    for (auto tick = 0; tick <= 230; ++tick) {
+      auto visits = tick < 60 ? 0 : tick == 60 ? 2 : 1;
+      while (visits-- > 0 && expected < 2) {
+        if (!remaining) {
+          ++expected;
+          remaining = 80;
+        }
+        --remaining;
+      }
+      machine.call("MainLoop");
+      check(!machine.get_error() && result.as_int() == expected);
+    }
+    check(expected == 2 && machine.get_thread_count() == 1);
+  }
+
   CompiledScript code;
   check(code.compile(
     types,
