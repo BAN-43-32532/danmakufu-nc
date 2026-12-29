@@ -57,7 +57,9 @@ struct DxProbe {
   [[= ScriptFn{}]] auto Add(Args args) -> double { return args.whole + args.fraction; }
 
   [[= ScriptFn{.name = "Many"}]] auto variadic(int base, std::span<ScriptValue const> rest) -> double {
-    return base + std::ranges::fold_left(rest, 0., [](double total, ScriptValue const& value) { return total + value.as_real(); });
+    return base + std::ranges::fold_left(rest, 0., [](double total, ScriptValue const& value) {
+      return total + value.as_real();
+    });
   }
 
   auto scale(int whole, double fraction) -> double { return whole * fraction; }
@@ -72,54 +74,72 @@ struct DxProbe {
 };
 
 constexpr auto sx_only = std::to_underlying(Dialect::ph3sx);
+
 struct Extension {
   auto Func_Old(int id) -> int { return id; }
-  [[= ScriptFn{.dialects = sx_only, .name = "New"}]]
-  auto Func_New(std::string_view a, int n, std::string_view b) -> int {
+
+  [[= ScriptFn{.dialects = sx_only, .name = "New"}]] auto Func_New(std::string_view a, int n, std::string_view b)
+    -> int {
     return static_cast<int>(a.size() + b.size()) + n;
   }
-  [[= ScriptFn{.dialects = sx_only, .name = "Extra"}]]
-  auto extra(int n) -> int { return n; }
+
+  [[= ScriptFn{.dialects = sx_only, .name = "Extra"}]] auto extra(int n) -> int { return n; }
 };
-enum class ExtensionConstant { original = 1, added [[= ScriptConst{.dialects = sx_only, .name = "ADDED"}]] = 42 };
+enum class ExtensionConstant { original = 1, added[[= ScriptConst{.dialects = sx_only, .name = "ADDED"}]] = 42 };
 constexpr auto make_extension = [](std::string_view name, auto n) { return dx_constant<n.value>(name); };
-constexpr auto classic_mask = Dialect::core | Dialect::ph3_woo;
-constexpr auto sx_mask = Dialect::core | Dialect::ph3sx;
-constexpr auto additions = collect_bindings<Extension, DxAdapter>(sx_mask);
+constexpr auto classic_mask   = Dialect::core | Dialect::ph3_woo;
+constexpr auto sx_mask        = Dialect::core | Dialect::ph3sx;
+constexpr auto additions      = collect_bindings<Extension, DxAdapter>(sx_mask);
 static_assert(collect_bindings<Extension, DxAdapter>(classic_mask).size() == 0);
 static_assert(additions.size() == 2 && additions[1].name == "New" && additions[1].arguments == 3);
 constexpr auto mixed = collect_prefixed_bindings<Extension, DxAdapter, "Func_", std::array<BindingTrait, 0>{}>();
 static_assert(mixed.size() == 3 && mixed[1].dialects == sx_only && mixed[2].name == "Old");
 constexpr auto extension_constants = collect_constants<ExtensionConstant, NativeFunction, make_extension>(sx_mask);
 static_assert(collect_constants<ExtensionConstant, NativeFunction, make_extension>(classic_mask).size() == 1);
-static_assert(extension_constants.size() == 2 && extension_constants[1].name == "ADDED"
-              && extension_constants[1].number == 42 && extension_constants[1].dialects == sx_only);
+static_assert(
+  extension_constants.size() == 2
+  && extension_constants[1].name == "ADDED"
+  && extension_constants[1].number == 42
+  && extension_constants[1].dialects == sx_only
+);
 static_assert(collect_enum_constants<ExtensionConstant, NativeFunction, make_extension>()[1].dialects == sx_only);
 
 constexpr auto reflected = collect_bindings<DxProbe, DxAdapter>();
 static_assert(reflected.size() == 4 && reflected[0].arguments == 1 && reflected[1].arguments == 2);
 static_assert(reflected[3].variadic && reflected[3].arguments == 1);
-constexpr auto first_constant = dx_constant<41>("FirstConstant");
+constexpr auto first_constant  = dx_constant<41>("FirstConstant");
 constexpr auto second_constant = dx_constant<-72>("SecondConstant");
 static_assert(first_constant.func == second_constant.func && first_constant.literal && second_constant.literal);
-constexpr auto dx_scale = DxAdapter::bind<DxProbe, &DxProbe::scale>("Scale", &DxProbe::scale, true);
+constexpr auto dx_scale   = DxAdapter::bind<DxProbe, &DxProbe::scale>("Scale", &DxProbe::scale, true);
 constexpr auto dx_measure = DxAdapter::bind<DxProbe, &DxProbe::measure>("Measure", &DxProbe::measure, true);
 
 void dx_binding_thunks(TypeRegistry& types) {
-  DxProbe host;
+  DxProbe        host;
   CompiledScript code;
-  auto scale = dx_scale;
+  auto           scale = dx_scale;
   scale.direct         = [](void*, double const*) -> double { std::terminate(); };
-  scale.func = [](VirtualMachine* vm, int count, ScriptValue const* args) {
+  scale.func           = [](VirtualMachine* vm, int count, ScriptValue const* args) {
     ++static_cast<DxProbe*>(vm->data)->boxed;
     return dx_scale.func(vm, count, args);
   };
-  std::array bindings{reflected[0], reflected[1], reflected[2], reflected[3], first_constant, second_constant, scale};
+  // Only the explicitly pure probe may take the scalar fast path.
+  // A scalar ABI alone says nothing about callbacks or suspension.
+  auto guarded          = scale;
+  guarded.name          = "GuardedScale";
+  guarded.effects       = Effects::unknown();
+  guarded.direct_values = [](void*, ScriptValue const*, double&) -> bool { std::terminate(); };
+  scale.effects         = {};
+  std::array bindings{
+    reflected[0], reflected[1], reflected[2], reflected[3], first_constant, second_constant, scale, guarded
+  };
   // A literal callback expects the literal value, not the argument count.
   // Poison it to detect accidental direct invocation by any VM dispatch path.
   for (auto& binding: bindings)
-    if (binding.literal) binding.func = [](VirtualMachine*, int, ScriptValue const*) -> ScriptValue { std::terminate(); };
-  check(code.compile(types, R"(
+    if (binding.literal)
+      binding.func = [](VirtualMachine*, int, ScriptValue const*) -> ScriptValue { std::terminate(); };
+  check(code.compile(
+    types,
+    R"(
     @Verify {
       assert(Add(2)==2 && Add(4,1.5)==5.5 && Many(1)==1 && Many(2,3,4)==9,"reflection");
       assert(FirstConstant==41 && SecondConstant==-72,"constants");
@@ -127,7 +147,10 @@ void dx_binding_thunks(TypeRegistry& types) {
       Add(1,2);
       Many(2,3);
     }
-  )", bindings));
+    @Barrier { assert(GuardedScale(3,2.5)==7.5,"reentrant scalar"); }
+  )",
+    bindings
+  ));
   CompiledScript invalid;
   check(!invalid.compile(types, "@Verify {Many();}", bindings));
   VirtualMachine machine(&code);
@@ -135,8 +158,10 @@ void dx_binding_thunks(TypeRegistry& types) {
   machine.run();
   machine.call("Verify");
   check(!machine.get_error() && host.boxed == 1);
+  machine.call("Barrier");
+  check(!machine.get_error() && host.boxed == 2);
   std::array scalar_args{ScriptValue(nullptr, 3.), ScriptValue(nullptr, 2.5)};
-  double result{};
+  double     result{};
   check(dx_scale.direct_values(&host, scalar_args.data(), result) && result == 7.5);
   scalar_args[0] = ScriptValue(code.get_string_type(), std::wstring{L"not numeric"});
   check(!dx_scale.direct_values(&host, scalar_args.data(), result));
@@ -155,11 +180,11 @@ void dx_binding_thunks(TypeRegistry& types) {
 
 constexpr auto functions = [] {
   std::array result{
-    NativeFunction{"Capture", capture, 1},
-    NativeFunction{"Fail", fail, 1},
-    NativeFunction{"Arity", sum_values, 1},
-    NativeFunction{"Arity", sum_values, 2},
-    NativeFunction{"Many", sum_values, 1}
+    NativeFunction{"Capture",    capture, 1},
+    NativeFunction{   "Fail",       fail, 1},
+    NativeFunction{  "Arity", sum_values, 1},
+    NativeFunction{  "Arity", sum_values, 2},
+    NativeFunction{   "Many", sum_values, 1}
   };
   result[4].variadic = true;
   return result;
@@ -186,9 +211,9 @@ void numeric() {
 }
 
 void value_storage(TypeRegistry& types) {
-  auto* real_type = types.get_array_type(types.get_real_type());
-  auto* bool_type = types.get_array_type(types.get_boolean_type());
-  auto* char_type = types.get_array_type(types.get_char_type());
+  auto* real_type   = types.get_array_type(types.get_real_type());
+  auto* bool_type   = types.get_array_type(types.get_boolean_type());
+  auto* char_type   = types.get_array_type(types.get_char_type());
   auto* string_type = types.get_array_type(types.get_string_type());
   check(real_type == types.get_array_type(types.get_real_type()));
   check(bool_type == types.get_array_type(types.get_boolean_type()));
@@ -391,9 +416,7 @@ void scalar_regions(TypeRegistry& types, Jit mode) {
   fault.call("Try");
   check(!fault.get_error() && captured.has_data() && captured.as_real() == 0.);
 
-  for (auto bad:
-       {"let a=[1];\nlet n=ceil(a[1]);\nCapture(n);",
-        "let v=1;let n=trunc(v);\nn=\"bad\";\nCapture(n);"}) {
+  for (auto bad: {"let a=[1];\nlet n=ceil(a[1]);\nCapture(n);", "let v=1;let n=trunc(v);\nn=\"bad\";\nCapture(n);"}) {
     CompiledScript reject;
     check(reject.compile(types, std::string_view(bad), functions, {}));
     ScriptValue    result;
@@ -414,11 +437,11 @@ void checked_operands(TypeRegistry& types, Jit mode) {
   Runtime runtime;
   runtime.options.mode = mode;
   CompiledScript::Installation install(runtime, hooks);
-  NativeFunction deleted{"Deleted", [](VirtualMachine* vm, int, ScriptValue const* args) -> ScriptValue {
+  NativeFunction               deleted{"Deleted", [](VirtualMachine* vm, int, ScriptValue const* args) -> ScriptValue {
     ++*static_cast<unsigned*>(vm->data);
     return {vm->get_engine()->get_boolean_type(), args->as_real() == 0.};
   }, 1, NumericBinding::deleted};
-  constexpr std::string_view source = R"(
+  constexpr std::string_view   source = R"(
     let a=[[1],[2]]; let n=1; let copy=a[n]; copy[0]=8;
     assert(a[n][0]==2 && copy[0]==8,"nested ownership");
     let s="xyz"; assert(s[n]==s[1],"subscript");
@@ -427,19 +450,19 @@ void checked_operands(TypeRegistry& types, Jit mode) {
     assert(!Deleted(live) && Deleted(dead),"take and");
     assert(!(Deleted(live) && Deleted(dead)),"skip and");
   )";
-  CompiledScript code;
+  CompiledScript               code;
   check(code.compile(types, source, std::span(&deleted, 1), {}));
-  unsigned calls{};
+  unsigned       calls{};
   VirtualMachine vm(&code);
   vm.data = &calls;
   vm.run();
   check(!vm.get_error() && calls == 4);
   for (auto index: {"-1", "2"}) {
     CompiledScript bad;
-    auto program = std::format("let a=[1,2]; let i={};\nCapture(a[i]);", index);
+    auto           program = std::format("let a=[1,2]; let i={};\nCapture(a[i]);", index);
     check(bad.compile(types, program, functions, {}));
     VirtualMachine invalid(&bad);
-    ScriptValue result;
+    ScriptValue    result;
     invalid.data = &result;
     invalid.run();
     check(invalid.get_error() && invalid.get_error_line() == 2 && !result.has_data());
@@ -640,16 +663,16 @@ void errors(TypeRegistry& types) {
 
 struct EventTest {
   engine::world::Events<ScriptValue> events;
-  ScriptValue result;
+  ScriptValue                        result;
 
   auto send(VirtualMachine& vm, int type, std::span<ScriptValue const> args = {}) -> ScriptValue {
     return events.send(type, args, result, [&] { check(vm.notify_event(type, result)); }, true);
   }
 
   static auto notify(VirtualMachine* vm, int, ScriptValue const* args) -> ScriptValue {
-    auto& test = *static_cast<EventTest*>(vm->data);
-    bool const sync = vm->synchronous_event();
-    auto result = test.send(*vm, static_cast<int>(args->as_int()), {args + 1, 1});
+    auto&      test   = *static_cast<EventTest*>(vm->data);
+    bool const sync   = vm->synchronous_event();
+    auto       result = test.send(*vm, static_cast<int>(args->as_int()), {args + 1, 1});
     check(sync == vm->synchronous_event());
     return result;
   }
@@ -666,17 +689,35 @@ struct EventTest {
 
 void event_storage() {
   engine::world::Events<int> events;
-  int result = 99;
-  std::array values{1, 2, 3, 4, 5, 6};
-  check(events.send(1, values, result, [&] {
+  int                        result = 99;
+  std::array                 values{1, 2, 3, 4, 5, 6};
+  check(
+    events.send(
+      1,
+      values,
+      result,
+      [&] {
     check(events.args.data() == values.data());
     result = 77;
-    check(events.send(2, events.args.subspan(1), result, [&] {
+    check(
+      events.send(
+        2,
+        events.args.subspan(1),
+        result,
+        [&] {
       check(events.args.data() == values.data() + 1);
       result = 55;
-    }, true) == 55);
+    },
+        true
+      )
+      == 55
+    );
     check(events.type == 1 && events.args.data() == values.data() && result == 77);
-  }, true) == 77);
+  },
+      true
+    )
+    == 77
+  );
   check(events.args.empty() && result == 99);
   events.send(3, values, result, [&] {
     events.send(4, events.args.subspan(1), result, [] {});
@@ -686,8 +727,8 @@ void event_storage() {
     events.send(6, events.args.last(2), result, [] {});
   });
   check(events.type == 0 && events.args.size() == 2 && events.args.front() == 5 && result == 99);
-  auto profile = DialectProfile::ph3sx_default();
-  auto key = profile.fingerprint();
+  auto profile                         = DialectProfile::ph3sx_default();
+  auto key                             = profile.fingerprint();
   profile.semantics.restore_event_args = false;
   check(key != profile.fingerprint());
   check(!DialectProfile::dnh_012m_default().semantics.restore_event_args);
@@ -704,9 +745,9 @@ void event_routes(TypeRegistry& types, fs::path const& directory) {
     NativeFunction{"Fail", fail, 1, Leaf{}},
     dx_constant<2048>("EV_USER")
   };
-  api[5].effects = {};
-  api[6].effects = {};
-  constexpr std::string_view source = R"(
+  api[5].effects                     = {};
+  api[6].effects                     = {};
+  constexpr std::string_view source  = R"(
     let resumed = 0;
     task Spawn() { yield; resumed = 42; }
     function Helper() { Spawn(); }
@@ -731,18 +772,18 @@ void event_routes(TypeRegistry& types, fs::path const& directory) {
       case(EV_USER+21) { SetScriptResult(GetEventArgument(0.9999999)); }
     }
   )";
-  auto const profile = DialectProfile::zlabel_default();
+  auto const                 profile = DialectProfile::zlabel_default();
   for (int pass{}; pass < 4; ++pass) {
     engine::jobs::JobSystem jobs;
-    Runtime runtime;
+    Runtime                 runtime;
     runtime.options.mode = pass == 0 ? Jit::off : pass == 2 ? Jit::async : Jit::sync;
     if (pass == 2) {
       check(jobs.start().has_value());
       runtime.options.jobs = &jobs;
     }
     CompiledScript::Installation install(runtime);
-    CompiledScript code;
-    Cache cache{directory.wstring(), 4169};
+    CompiledScript               code;
+    Cache                        cache{directory.wstring(), 4169};
     cache.manifest = pass == 3;
     check(code.compile(types, pass == 3 ? std::string_view{} : source, api, cache, profile));
     auto const& router = code.subscribed_events();
@@ -751,7 +792,7 @@ void event_routes(TypeRegistry& types, fs::path const& directory) {
     check(router.find(1)->const_literal != ~0u && router.find(2)->const_literal != ~0u);
     check(!router.find(3)->may_yield && router.find(4)->may_yield && router.find(5)->spawns_task);
     check(router.find(10)->may_yield && !router.find(10)->spawns_task);
-    EventTest state;
+    EventTest      state;
     VirtualMachine vm(&code);
     vm.data = &state;
     vm.bind_events(state.events, state.result);
@@ -790,11 +831,11 @@ void event_routes(TypeRegistry& types, fs::path const& directory) {
   CompiledScript empty_default;
   check(empty_default.compile(types, "@Event{alternative(GetEventType()) case(1){} others{}}", api, {}, profile));
   check(empty_default.subscribed_events().enabled && empty_default.accepts_wildcard_events());
-  for (std::string_view src: {
-    "@Event{alternative(GetEventType()) case(1.25){SetScriptResult(1);}}",
-    "@Event{alternative(GetEventType()) case(1){SetScriptResult(1);} SetScriptResult(2);}",
-    "@Event{alternative(GetEventType()) case(1){SetScriptResult(1);} case(Sync()){SetScriptResult(2);}}",
-    "@Event{alternative(GetEventArgument(0)) case(1){SetScriptResult(1);}}"}) {
+  for (std::string_view src:
+       {"@Event{alternative(GetEventType()) case(1.25){SetScriptResult(1);}}",
+        "@Event{alternative(GetEventType()) case(1){SetScriptResult(1);} SetScriptResult(2);}",
+        "@Event{alternative(GetEventType()) case(1){SetScriptResult(1);} case(Sync()){SetScriptResult(2);}}",
+        "@Event{alternative(GetEventArgument(0)) case(1){SetScriptResult(1);}}"}) {
     CompiledScript dynamic;
     check(dynamic.compile(types, src, api, {}, profile));
     check(dynamic.subscribed_events().dynamic_fallback && dynamic.accepts_wildcard_events());
@@ -805,24 +846,31 @@ void nested_events(TypeRegistry& types, Jit mode) {
   Runtime runtime;
   runtime.options.mode = mode;
   CompiledScript::Installation install(runtime);
-  auto enter = [](VirtualMachine* vm, int, ScriptValue const*) -> ScriptValue {
+  auto                         enter = [](VirtualMachine* vm, int, ScriptValue const*) -> ScriptValue {
     vm->notify();
     return ScriptValue(vm->get_engine()->get_real_type(), 7.);
   };
-  std::array bindings{NativeFunction{"Fail", fail, 1}, NativeFunction{"Capture", capture, 1},
-                      NativeFunction{"Enter", enter, 0}};
+  std::array bindings{
+    NativeFunction{   "Fail",    fail, 1},
+    NativeFunction{"Capture", capture, 1},
+    NativeFunction{  "Enter",   enter, 0}
+  };
   // A notification can interrupt run() before the first external call().
   // The nested yield must still visit the waiting task in normal order.
   CompiledScript startup;
-  check(startup.compile(types, R"(
+  check(startup.compile(
+    types,
+    R"(
     let log = 0;
     task Child() { yield; log = log * 10 + 2; }
     function Start() { Child(); let n = Enter(); Capture(log * 10 + n); }
     @Event { log = 1; yield; log = log * 10 + 3; }
     Start();
-  )", bindings));
+  )",
+    bindings
+  ));
   {
-    ScriptValue result;
+    ScriptValue    result;
     VirtualMachine vm(&startup);
     vm.data = &result;
     vm.run();
@@ -831,7 +879,10 @@ void nested_events(TypeRegistry& types, Jit mode) {
 
   // A void Woo broadcast retains its queue position after committing the
   // sender's arguments. A result-bearing notification must resume the sender.
-  std::array notify{NativeFunction{"NotifyEventAll", enter, 0}, NativeFunction{"Capture", capture, 1}};
+  std::array notify{
+    NativeFunction{"NotifyEventAll",   enter, 0},
+    NativeFunction{       "Capture", capture, 1}
+  };
   for (auto profile: {DialectProfile::ph3_woo_default(), DialectProfile::zlabel_default()}) {
     CompiledScript queue;
     check(queue.compile(
@@ -848,7 +899,7 @@ void nested_events(TypeRegistry& types, Jit mode) {
       {},
       profile
     ));
-    ScriptValue result;
+    ScriptValue    result;
     VirtualMachine vm(&queue);
     vm.data = &result;
     vm.run();
@@ -861,15 +912,19 @@ void nested_events(TypeRegistry& types, Jit mode) {
   }
 
   CompiledScript code;
-  check(code.compile(types, R"(
+  check(code.compile(
+    types,
+    R"(
     let depth = 0; let stop = 0;
     function Nested() { let saved = [[1,2],[3,4]]; Enter(); Capture(saved); }
     @Raise { Nested(); Capture(2); }
     @Terminate { stop = 1; Nested(); Capture(3); }
     @Event { depth += 1; if(depth < 3) { Nested(); } else { Fail(stop); } Capture(4); }
-  )", bindings));
+  )",
+    bindings
+  ));
   for (auto stop: {false, true}) {
-    ScriptValue result;
+    ScriptValue    result;
     VirtualMachine vm(&code);
     vm.data = &result;
     vm.run();
@@ -1032,24 +1087,27 @@ auto frontend_scopes(TypeRegistry& types) -> void {
 }
 
 void utf16_include_owner() {
-  auto const woo = DialectProfile::ph3_woo_default();
-  auto strict = woo;
+  auto const woo                                   = DialectProfile::ph3_woo_default();
+  auto       strict                                = woo;
   strict.semantics.legacy_utf16_include_line_count = false;
   check(woo.fingerprint() != strict.fingerprint());
   check(!DialectProfile::dnh_012m_default().semantics.legacy_utf16_include_line_count);
   check(!DialectProfile::ph3sx_default().semantics.legacy_utf16_include_line_count);
   std::string const root{"#include \"./enm/lib_Control.dnh\"\n"};
-  auto const wide = IncludeExpander::normalize(root);
-  std::string const control = std::string(19, '\n')
+  auto const        wide = IncludeExpander::normalize(root);
+  std::string const control =
+    std::string(19, '\n')
     + "#include \"./../img/stg/01_enmback.dnh\"\n#include \"./../img/stg/02_enmback.dnh\"\n"
       "#include \"./../stg/03_enmback.dnh\"\n#include \"./../img/stg/04_enmback.dnh\"\nlet tail = 1;";
-  auto const second = engine::text::to_codepage(*engine::text::from_utf8("//　木霊背景"), 932);
+  auto const                          second = engine::text::to_codepage(*engine::text::from_utf8("//　木霊背景"), 932);
   std::map<std::wstring, std::string> files{
-    {L"/enm/lib_Control.dnh", control}, {L"/img/stg/01_enmback.dnh", "// first"},
-    {L"/img/stg/02_enmback.dnh", second}, {L"/img/stg/03_enmback.dnh", "// third"},
+    {   L"/enm/lib_Control.dnh",     control},
+    {L"/img/stg/01_enmback.dnh",  "// first"},
+    {L"/img/stg/02_enmback.dnh",      second},
+    {L"/img/stg/03_enmback.dnh",  "// third"},
     {L"/img/stg/04_enmback.dnh", "// fourth"}
   };
-  bool child_utf16{}, broken{};
+  bool                      child_utf16{}, broken{};
   std::vector<std::wstring> reads;
   auto load = [&](std::wstring const& path, std::optional<unsigned>) -> std::expected<IncludeInput, ReadError> {
     reads.push_back(path);
@@ -1063,16 +1121,16 @@ void utf16_include_owner() {
       .utf16_source = child_utf16 && it->second == control
     };
   };
-  auto canonical = [](std::wstring path) { return fs::path(path).lexically_normal().generic_wstring(); };
+  auto    canonical = [](std::wstring path) { return fs::path(path).lexically_normal().generic_wstring(); };
   LineMap lines;
-  auto expand = [&](std::span<char const> source, DialectProfile profile, Cache cache = {}) {
+  auto    expand = [&](std::span<char const> source, DialectProfile profile, Cache cache = {}) {
     reads.clear();
     return IncludeExpander::expand({load, canonical, canonical, L"/"}, L"/root", source, lines, cache, profile);
   };
   auto dir = fs::temp_directory_path() / std::format("dnc-include-{}", std::random_device{}());
   check(fs::create_directory(dir));
   Cache cache{.directory = dir.wstring() + L"/"};
-  auto result = expand(wide, woo, cache);
+  auto  result = expand(wide, woo, cache);
   check(result && result->used_fallback && !result->manifest_hit && fs::is_empty(dir));
   check(fs::remove(dir));
   check(std::ranges::contains(reads, std::wstring{L"/img/stg/03_enmback.dnh"}));
@@ -1083,12 +1141,14 @@ void utf16_include_owner() {
   child_utf16 = true;
   check(expand(root, woo).has_value());
   child_utf16 = false;
-  broken = true;
+  broken      = true;
   check(!expand(wide, woo) && reads.back() == L"/stg/03_enmback.dnh");
-  broken = false;
+  broken                        = false;
   files[L"/stg/03_enmback.dnh"] = "// preferred";
-  auto preferred = expand(wide, woo);
-  check(preferred && !preferred->used_fallback && !std::ranges::contains(reads, std::wstring{L"/img/stg/03_enmback.dnh"}));
+  auto preferred                = expand(wide, woo);
+  check(
+    preferred && !preferred->used_fallback && !std::ranges::contains(reads, std::wstring{L"/img/stg/03_enmback.dnh"})
+  );
   files.erase(L"/stg/03_enmback.dnh");
   files.erase(L"/img/stg/03_enmback.dnh");
   auto missing = expand(wide, woo);
@@ -1128,7 +1188,7 @@ void zlabel_literal_execution(TypeRegistry& types) {
       assert(flags == 13.0 && typeof(flags) == 2, "base float suffix");
     }
   )";
-  CompiledScript code;
+  CompiledScript             code;
   if (!code.compile(types, source, functions, {}, DialectProfile::zlabel_default())) {
     std::println("zlabel compile {} {}", code.error_line(), engine::text::to_utf8(code.error_message()).value_or(""));
     check(false);
@@ -1137,7 +1197,9 @@ void zlabel_literal_execution(TypeRegistry& types) {
   vm.run();
   vm.call("Verify");
   if (vm.get_error())
-    std::println("zlabel runtime {} {}", vm.get_error_line(), engine::text::to_utf8(vm.get_error_message()).value_or(""));
+    std::println(
+      "zlabel runtime {} {}", vm.get_error_line(), engine::text::to_utf8(vm.get_error_message()).value_or("")
+    );
   check(!vm.get_error());
 }
 
@@ -1254,25 +1316,29 @@ void typed_execution(TypeRegistry& types, DialectProfile profile, Cache cache = 
       Capture(wide);
     }
   )";
-  CompiledScript code;
+  CompiledScript             code;
   if (!code.compile(types, cache.manifest ? std::string_view{} : source, functions, cache, profile)) {
     std::println("typed compile {} {}", code.error_line(), engine::text::to_utf8(code.error_message()).value_or(""));
     check(false);
   }
-  ScriptValue result;
+  ScriptValue    result;
   VirtualMachine vm(&code);
   vm.data = &result;
   vm.run();
   vm.call("Verify");
-  if (vm.get_error()) std::println("typed runtime {} {}", vm.get_error_line(),
-                                  engine::text::to_utf8(vm.get_error_message()).value_or(""));
+  if (vm.get_error())
+    std::println(
+      "typed runtime {} {}", vm.get_error_line(), engine::text::to_utf8(vm.get_error_message()).value_or("")
+    );
   check(!vm.get_error() && result.is_integer() && result.as_int() == (1LL << 60) + 3);
 }
 
 auto typed_result_bytes(TypeRegistry& types, DialectProfile profile, Runtime& runtime) {
   CompiledScript::Installation install{runtime, VmRuntimeHooks::observing<scalar_probe>(nullptr)};
-  CompiledScript code;
-  check(code.compile(types, R"(
+  CompiledScript               code;
+  check(code.compile(
+    types,
+    R"(
     let n = 9007199254740995;
     function Check(x) { return modc(x, 7); }
     let i = 0;
@@ -1289,8 +1355,12 @@ auto typed_result_bytes(TypeRegistry& types, DialectProfile profile, Runtime& ru
       converted = source;
       Capture([Check(n), Check(-n), compare(n,n-1), i, m, order, converted]);
     }
-  )", functions, {}, profile));
-  ScriptValue result;
+  )",
+    functions,
+    {},
+    profile
+  ));
+  ScriptValue    result;
   VirtualMachine vm{&code};
   vm.data = &result;
   vm.run();
@@ -1307,13 +1377,13 @@ auto typed_result_bytes(TypeRegistry& types, DialectProfile profile, Runtime& ru
 }
 
 void typed_cases(TypeRegistry& types, Runtime& runtime, fs::path const& path) {
-  constexpr auto sx = DialectProfile::ph3sx_default();
-  constexpr auto zlabel = DialectProfile::zlabel_default();
-  auto saved = runtime.options;
+  constexpr auto          sx     = DialectProfile::ph3sx_default();
+  constexpr auto          zlabel = DialectProfile::zlabel_default();
+  auto                    saved  = runtime.options;
   engine::jobs::JobSystem jobs;
   check(jobs.start().has_value());
   runtime.options.mode = Jit::off;
-  auto const expected = typed_result_bytes(types, sx, runtime);
+  auto const expected  = typed_result_bytes(types, sx, runtime);
   check(!expected.empty());
   for (auto mode: {Jit::off, Jit::sync, Jit::async, Jit::eager}) {
     runtime.options.mode = mode;
@@ -1323,7 +1393,7 @@ void typed_cases(TypeRegistry& types, Runtime& runtime, fs::path const& path) {
     zlabel_literal_execution(types);
   }
   jobs.stop();
-  runtime.options = saved;
+  runtime.options      = saved;
   runtime.options.mode = Jit::off;
   Cache cache{path.wstring(), 456};
   typed_execution(types, sx, cache);
@@ -1339,23 +1409,35 @@ void typed_cases(TypeRegistry& types, Runtime& runtime, fs::path const& path) {
   cache.manifest = true;
   typed_execution(types, sx, cache);
   constexpr auto exact = DxAdapter::bind<DxProbe, &DxProbe::exact>("Exact", &DxProbe::exact, true);
-  std::array entries{exact, first_constant};
+  std::array     entries{exact, first_constant};
   for (auto mode: {Jit::off, Jit::sync}) {
     runtime.options.mode = mode;
     CompiledScript bindings;
-    check(bindings.compile(types, R"(
+    check(bindings.compile(
+      types,
+      R"(
       assert(Exact((1 << 60) + 3) - (1 << 60) == 3 && Exact(FirstConstant) == 41, "integer ABI");
-    )", entries, {}, sx));
-    DxProbe host;
+    )",
+      entries,
+      {},
+      sx
+    ));
+    DxProbe        host;
     VirtualMachine bound(&bindings);
     bound.data = &host;
     bound.run();
     check(!bound.get_error());
   }
   runtime.options.mode = Jit::off;
-  for (std::string_view invalid: {"var x=1 % 0;", "var x=1 ~/ 0;", "var x=[1][-1..1];",
-                                 "let x=1; x=[1];", "let x=[1]; x=[true];", "let x=contains([1],[1]);",
-                                 "let x=remove([1],[1]);", "let x=replace([1],[1],2);"}) {
+  for (std::string_view invalid:
+       {"var x=1 % 0;",
+        "var x=1 ~/ 0;",
+        "var x=[1][-1..1];",
+        "let x=1; x=[1];",
+        "let x=[1]; x=[true];",
+        "let x=contains([1],[1]);",
+        "let x=remove([1],[1]);",
+        "let x=replace([1],[1],2);"}) {
     CompiledScript code;
     check(code.compile(types, invalid, functions, {}, sx));
     VirtualMachine vm(&code);
@@ -1426,9 +1508,11 @@ void typed_cases(TypeRegistry& types, Runtime& runtime, fs::path const& path) {
     vm.run();
     check(vm.get_error());
   }
-  for (auto profile : {sx, zlabel}) {
+  for (auto profile: {sx, zlabel}) {
     CompiledScript code;
-    check(code.compile(types, "func F(int n){return n;} assert(invoke(__funcptr(F),42)==42, \"ptr\");", functions, {}, profile));
+    check(code.compile(
+      types, "func F(int n){return n;} assert(invoke(__funcptr(F),42)==42, \"ptr\");", functions, {}, profile
+    ));
     VirtualMachine vm(&code);
     vm.run();
     check(!vm.get_error());
@@ -1439,7 +1523,8 @@ void typed_cases(TypeRegistry& types, Runtime& runtime, fs::path const& path) {
         func foo() { int secret = 42; func inner() { return secret; } return __funcptr(inner); }
         func bar(int handle) { int unrelated = 3; return invoke(handle); }
         bar(foo());
-      )"} : std::string_view{R"(
+      )"}
+                                      : std::string_view{R"(
         func foo() {
           int secret = 42;
           func inner() { return secret; }
@@ -1448,7 +1533,7 @@ void typed_cases(TypeRegistry& types, Runtime& runtime, fs::path const& path) {
         }
         assert(invoke(__funcptr(foo)) == 84, "lexical parent");
       )"};
-      Cache nested{path.wstring(), cross_scope ? 1001u : 1002u};
+      Cache      nested{path.wstring(), cross_scope ? 1001u : 1002u};
       for (bool warm: {false, true}) {
         nested.manifest = warm;
         CompiledScript code;
@@ -1460,7 +1545,7 @@ void typed_cases(TypeRegistry& types, Runtime& runtime, fs::path const& path) {
       }
     }
   }
-  for (std::string_view source : {"invoke(1);", "range(0,1,0);", "range(0,1,-1);", "as_x(1,99);"}) {
+  for (std::string_view source: {"invoke(1);", "range(0,1,0);", "range(0,1,-1);", "as_x(1,99);"}) {
     CompiledScript code;
     check(code.compile(types, source, functions, {}, zlabel));
     VirtualMachine vm(&code);
@@ -1468,27 +1553,41 @@ void typed_cases(TypeRegistry& types, Runtime& runtime, fs::path const& path) {
     check(vm.get_error());
   }
   CompiledScript extra;
-  check(extra.compile(types, R"(
+  check(extra.compile(
+    types,
+    R"(
     assert(range(3) == [0,1,2] && range(3,0) == [3,2,1] && range(0,6,2) == [0,2,4], "range");
     assert(generate(3,4) == [4,4,4] && reverse([1,2]) == [2,1], "build");
     assert(sort([4,1,3]) == [1,3,4] && sort([4,1,3],true) == [4,3,1], "sort");
     assert(all([true,true]) && any([false,true]) && !all([true,false]), "reduce");
     assert(matches([1,2,1],1) == 2 && indexof([1,2,1],1,-1) == 2 && indexof([1],2) == -1, "find");
     assert(apo(2) == 0 && round_base(5,2) == 6 && ceil_base(3,2) == 4 && floor_base(3,2) == 2, "base");
-  )", functions, {}, zlabel));
+  )",
+    functions,
+    {},
+    zlabel
+  ));
   VirtualMachine zvm(&extra);
   zvm.run();
   if (zvm.get_error()) std::println("zlabel line {}", zvm.get_error_line());
   check(!zvm.get_error());
   CompiledScript ptr;
-  check(ptr.compile(types, std::string_view{"func F(int n){return n;} Capture(__funcptr(F,1));"}, functions, {}, zlabel));
-  ScriptValue output;
+  check(
+    ptr.compile(types, std::string_view{"func F(int n){return n;} Capture(__funcptr(F,1));"}, functions, {}, zlabel)
+  );
+  ScriptValue    output;
   VirtualMachine vm(&ptr);
   vm.data = &output;
   vm.run();
   check(!vm.get_error() && (output.as_int() >> 32) == 0x6a530001);
   CompiledScript wait;
-  check(wait.compile(types, std::string_view{"task Delay(){wait(2);Capture(42);} @Initialize{Delay();} @MainLoop{yield;}"}, functions, {}, sx));
+  check(wait.compile(
+    types,
+    std::string_view{"task Delay(){wait(2);Capture(42);} @Initialize{Delay();} @MainLoop{yield;}"},
+    functions,
+    {},
+    sx
+  ));
   VirtualMachine delayed(&wait);
   output.clear();
   delayed.data = &output;
@@ -1518,7 +1617,7 @@ void typed_cases(TypeRegistry& types, Runtime& runtime, fs::path const& path) {
 int audit(std::string_view dialect, fs::path const& root) {
   if (dialect != "zlabel" && dialect != "ph3sx") return 2;
   unsigned units{};
-  auto profile = dialect == "zlabel" ? DialectProfile::zlabel_default() : DialectProfile::ph3sx_default();
+  auto     profile = dialect == "zlabel" ? DialectProfile::zlabel_default() : DialectProfile::ph3sx_default();
   unsigned failures{};
   for (auto const& file: fs::recursive_directory_iterator(root)) {
     if (!file.is_regular_file() || file.path().extension() != ".unit") continue;
@@ -1526,7 +1625,7 @@ int audit(std::string_view dialect, fs::path const& root) {
     check(!source.empty());
     ++units;
     auto result = audit_source(source, profile);
-    auto id = file.path().stem().string();
+    auto id     = file.path().stem().string();
     if (!result.error.empty()) {
       ++failures;
       auto message = engine::text::to_utf8(result.error).value_or("invalid diagnostic");
@@ -1545,7 +1644,7 @@ int audit(std::string_view dialect, fs::path const& root) {
   }
   return !units ? 2 : failures ? 1 : 0;
 }
-}
+}  // namespace
 
 int main(int argc, char** argv) {
   if (argc == 4 && std::string_view(argv[1]) == "--audit") return audit(argv[2], argv[3]);
