@@ -188,11 +188,7 @@ auto View::device() -> void {
   group(labels::game_section);
   auto& game_mode = draft.graphics.at("game_mode");
   if (game_mode == "auto") {
-    using enum engine::script::DetectedEngine;
-    auto const detected_mode = detected_engine == zlabel    ? visual::GameMode::zlabel
-                             : detected_engine == ph3sx_130 ? visual::GameMode::ph3sx_130
-                             : detected_engine == ph3sx     ? visual::GameMode::ph3sx
-                                                            : visual::GameMode::woo;
+    auto const detected_mode = engine::script::effective_game_mode(visual::GameMode::automatic, detected_engine);
     auto const detected_name = std::string_view{label(labels::game_modes[std::to_underlying(detected_mode)])};
     game_mode_preview        = std::vformat(label(labels::auto_detected_format), std::make_format_args(detected_name));
   } else {

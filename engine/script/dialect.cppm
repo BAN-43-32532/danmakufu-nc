@@ -4,7 +4,7 @@ import dnc.engine.script;
 import dnc.engine.session.presentation;
 
 export namespace engine::script {
-enum class DetectedEngine : std::uint8_t { classic, ph3sx_130, ph3sx, zlabel };
+enum class DetectedEngine : std::uint8_t { ph3, woo, ph3sx_130, ph3sx, zlabel };
 // The mask ABI reserves 32 slots, including future dialects.
 // NOLINTNEXTLINE(performance-enum-size)
 enum class Dialect : std::uint32_t {
@@ -165,8 +165,8 @@ struct DialectProfile {
   if (detected == DetectedEngine::zlabel) return zlabel;
   if (detected == DetectedEngine::ph3sx_130) return ph3sx_130;
   if (detected == DetectedEngine::ph3sx) return ph3sx;
-  // Classic automatic mode keeps the original Woo random sequence.
-  return woo;
+  if (detected == DetectedEngine::woo) return woo;
+  return ph3;
 }
 
 [[nodiscard]] constexpr auto

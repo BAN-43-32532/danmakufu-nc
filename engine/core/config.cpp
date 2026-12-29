@@ -394,50 +394,177 @@ auto is_zlabel_common_data(std::filesystem::path const& file) -> bool {
   return (version >> 24U) == (record::zlabel_version >> 24U);
 }
 
-auto is_zlabel_executable(std::filesystem::path const& file) -> bool {
-  auto const name = lower_ascii(io::utf8_path(file.filename().native()));
-  if (!name.ends_with(".exe") || name.starts_with("dnc")) return false;
+auto read_pe_major_linker(io::File& reader, std::uint64_t size) -> std::optional<std::uint8_t> {
+  if (size < 0x40) return std::nullopt;
+  std::array<std::byte, 0x40> dos{};
+  if (!reader.read_exact(0, std::span{dos})) return std::nullopt;
+  if (dos[0] != std::byte{'M'} || dos[1] != std::byte{'Z'}) return std::nullopt;
+  std::uint32_t e_lfanew{};
+  for (unsigned i{}; i < 4; ++i)
+    e_lfanew |= static_cast<std::uint32_t>(std::to_integer<unsigned>(dos[0x3c + i])) << (i * 8U);
+  if (e_lfanew > size || size - e_lfanew < 0x1b) return std::nullopt;
+  std::array<std::byte, 0x1b> pe{};
+  if (!reader.read_exact(e_lfanew, std::span{pe})) return std::nullopt;
+  constexpr std::string_view signature{"PE\0\0", 4};
+  if (!std::ranges::equal(std::span{pe}.first(signature.size()), std::as_bytes(std::span{signature})))
+    return std::nullopt;
+  return std::to_integer<std::uint8_t>(pe[0x1a]);
+}
+
+auto engine_rank(script::DetectedEngine engine) noexcept -> unsigned {
+  using enum script::DetectedEngine;
+  switch (engine) {
+  case ph3      : return 0;
+  case woo      : return 1;
+  case ph3sx_130: return 2;
+  case ph3sx    : return 3;
+  case zlabel   : return 4;
+  }
+  return 0;
+}
+
+auto classify_executable(std::filesystem::path const& file) -> std::optional<script::DetectedEngine> {
   auto reader = io::File::reader(file.native());
-  if (!reader) return false;
+  if (!reader) return std::nullopt;
   auto const size = reader->size();
-  if (!size || *size < 64 || *size > 32ull * 1024 * 1024) return false;
+  if (!size || *size < 64 || *size > 32ull * 1024 * 1024) return std::nullopt;
+  auto const linker_major = read_pe_major_linker(*reader, *size);
 
   constexpr std::size_t      chunk_size{64uz * 1024};
-  constexpr std::size_t      overlap{32uz};
+  constexpr std::size_t      overlap{64uz};
   constexpr std::string_view self_marker{"dnc_config.dat"};
   constexpr std::string_view zlabel_tag{"ph3sx-zlabel"};
+  constexpr std::string_view u16_zlabel{
+    "p\0h\0"
+    "3\0s\0x\0-\0z\0l\0a\0b\0e\0l\0",
+    24
+  };
+  constexpr std::string_view sprite_anim{"ObjSpriteAnim"};
   constexpr std::string_view round_base{"round_base\0", 11};
   constexpr std::string_view floor_base{"floor_base\0", 11};
   constexpr std::string_view ceil_base{"ceil_base\0", 10};
+  constexpr std::string_view ph3sx_tag{"ph3sx"};
+  constexpr std::string_view u16_ph3sx{
+    "p\0h\0"
+    "3\0s\0x\0",
+    10
+  };
+  constexpr std::string_view sx_window_list{"GetConfigWindowSizeList"};
+  constexpr std::string_view sx_rt_ex{"CreateRenderTargetEx"};
+  constexpr std::string_view v130_tag{"v1.30"};
+  constexpr std::string_view u16_v130{
+    "v\0"
+    "1\0.\0"
+    "3\0"
+    "0\0",
+    10
+  };
+  constexpr std::string_view v133_tag{"v1.33"};
+  constexpr std::string_view u16_v133{
+    "v\0"
+    "1\0.\0"
+    "3\0"
+    "3\0",
+    10
+  };
+  constexpr std::string_view woo_dnh{"dnh_woo"};
+  constexpr std::string_view woo_bslash{"_woo\\"};
+  constexpr std::string_view woo_slash{"_woo/"};
+  constexpr std::string_view woo_edition{"Woo-Edition"};
+  constexpr std::string_view woo_open_nf{"open nf"};
+  constexpr std::string_view u16_open_nf{"o\0p\0e\0n\0 \0n\0f\0", 14};
+  constexpr std::string_view u16_pre{
+    "[\0.\0"
+    "1\0 \0p\0r\0e\0",
+    14
+  };
+  constexpr std::string_view dnh_def{"th_dnh.def"};
+  constexpr std::string_view dnh_name{"TouhouDanmakufu"};
+  constexpr std::string_view u16_dnh{"T\0o\0u\0h\0o\0u\0D\0a\0n\0m\0a\0k\0u\0f\0u\0", 30};
+  constexpr std::string_view dnh_cnfg{"DNHCNFG"};
+  constexpr std::string_view dnh_cfg_dat{"config.dat"};
 
   std::vector<char> buffer(overlap + chunk_size);
   std::size_t       keep{};
   std::uint64_t     offset{};
-  bool              has_tag{};
-  bool              has_round{};
-  bool              has_floor{};
-  bool              has_ceil{};
+  bool              has_zlabel{}, has_round{}, has_floor{}, has_ceil{};
+  bool              has_ph3sx{}, has_v130{}, has_v133{};
+  bool              has_woo{}, has_classic{};
 
   while (offset < *size) {
     auto const count =
       static_cast<std::size_t>(std::ranges::min(static_cast<std::uint64_t>(chunk_size), *size - offset));
     auto const total = static_cast<std::size_t>(keep + count);
     auto const dest  = std::as_writable_bytes(std::span{buffer}.subspan(keep, count));
-    if (!reader->read_exact(offset, dest)) return false;
+    if (!reader->read_exact(offset, dest)) return std::nullopt;
     std::string_view const view{buffer.data(), total};
-    if (view.contains(self_marker)) return false;
-    has_tag   |= view.contains(zlabel_tag);
-    has_round |= view.contains(round_base);
-    has_floor |= view.contains(floor_base);
-    has_ceil  |= view.contains(ceil_base);
-    offset    += count;
-    keep       = std::ranges::min(overlap, view.size());
+    if (view.contains(self_marker)) return std::nullopt;
+    has_zlabel |= view.contains(zlabel_tag) || view.contains(u16_zlabel) || view.contains(sprite_anim);
+    has_round  |= view.contains(round_base);
+    has_floor  |= view.contains(floor_base);
+    has_ceil   |= view.contains(ceil_base);
+    has_ph3sx |=
+      view.contains(ph3sx_tag) || view.contains(u16_ph3sx) || view.contains(sx_window_list) || view.contains(sx_rt_ex);
+    has_v130    |= view.contains(v130_tag) || view.contains(u16_v130);
+    has_v133    |= view.contains(v133_tag) || view.contains(u16_v133);
+    has_woo     |= view.contains(woo_dnh)
+                || view.contains(woo_bslash)
+                || view.contains(woo_slash)
+                || view.contains(woo_edition)
+                || view.contains(woo_open_nf)
+                || view.contains(u16_open_nf);
+    has_classic |= view.contains(u16_pre)
+                || view.contains(dnh_def)
+                || view.contains(dnh_name)
+                || view.contains(u16_dnh)
+                || view.contains(dnh_cnfg)
+                || view.contains(dnh_cfg_dat);
+    offset      += count;
+    keep         = std::ranges::min(overlap, view.size());
     std::ranges::copy(view.substr(view.size() - keep), buffer.begin());
   }
-  return has_tag || (has_round && has_floor && has_ceil);
+  if (has_zlabel || (has_round && has_floor && has_ceil)) return script::DetectedEngine::zlabel;
+  if (has_ph3sx) return (has_v130 && !has_v133) ? script::DetectedEngine::ph3sx_130 : script::DetectedEngine::ph3sx;
+  if (has_woo) return script::DetectedEngine::woo;
+  if (has_classic && linker_major)
+    return *linker_major >= 14 ? script::DetectedEngine::woo : script::DetectedEngine::ph3;
+  return std::nullopt;
 }
 
-auto detect_directory_zlabel(std::string const& root) -> bool {
+auto detect_directory_executables(std::string const& root) -> std::optional<script::DetectedEngine> {
+  std::error_code ec;
+  auto const      root_path = std::filesystem::path{io::native_path(root)};
+  if (!std::filesystem::is_directory(root_path, ec) || ec) return std::nullopt;
+
+  auto const excluded = [](std::string_view name) {
+    return !name.ends_with(".exe")
+        || name.starts_with("dnc")
+        || name.contains("archiver")
+        || name.contains("launcher")
+        || name.starts_with("unins")
+        || name.starts_with("setup");
+  };
+  auto const scan = [&](bool config_tools) -> std::optional<script::DetectedEngine> {
+    std::optional<script::DetectedEngine> best;
+    for (std::filesystem::directory_iterator it{root_path, ec}, end; !ec && it != end; it.increment(ec)) {
+      if (!it->is_regular_file(ec) || ec) {
+        ec.clear();
+        continue;
+      }
+      auto const name = lower_ascii(io::utf8_path(it->path().filename().native()));
+      if (excluded(name) || name.starts_with("config") != config_tools) continue;
+      if (auto found = classify_executable(it->path())) {
+        if (!best || engine_rank(*found) > engine_rank(*best)) best = *found;
+      }
+    }
+    ec.clear();
+    return best;
+  };
+  if (auto main_exe = scan(false)) return main_exe;
+  return scan(true);
+}
+
+auto detect_directory_zlabel_data(std::string const& root) -> bool {
   std::error_code ec;
   auto const      root_path = std::filesystem::path{io::native_path(root)};
   auto const      scan_dat  = [&](std::filesystem::path const& dir) {
@@ -456,17 +583,7 @@ auto detect_directory_zlabel(std::string const& root) -> bool {
     ec.clear();
     return false;
   };
-  if (scan_dat(root_path / "data") || scan_dat(root_path)) return true;
-
-  if (!std::filesystem::is_directory(root_path, ec) || ec) return false;
-  for (std::filesystem::directory_iterator it{root_path, ec}, end; !ec && it != end; it.increment(ec)) {
-    if (!it->is_regular_file(ec) || ec) {
-      ec.clear();
-      continue;
-    }
-    if (is_zlabel_executable(it->path())) return true;
-  }
-  return false;
+  return scan_dat(root_path / "data") || scan_dat(root_path);
 }
 
 [[nodiscard]] auto valid_config(RecordBuffer const& record) -> bool {
@@ -651,39 +768,58 @@ auto Configuration::load_config_file() -> bool {
   b_mouse_visible_                      = true;
   keys_                                 = input::defaults;
   native_read_only_                     = false;
-  detected_engine_ = has_ph3sx_def_keys_ ? script::DetectedEngine::ph3sx : script::DetectedEngine::classic;
+  detected_engine_                      = script::DetectedEngine::ph3;
   auto const main = root + "dnc_config.dat", native = root + "config.dat";
   graphics = defaults();
   if (unfocused_processing_) graphics["pause_on_blur"] = "0";
   persisted_.clear_contents();
-  invalid_config_     = false;
-  auto const primary  = query_mtime(main);
-  auto const original = query_mtime(native);
-  auto const source   = primary.exists ? primary : original;
-  if (!original.exists && !has_standard_fps_def_key_) {
-    if (auto detected = detect_package_engine(root_, path_package_script_)) {
-      if (*detected == script::DetectedEngine::ph3sx_130 || !has_ph3sx_def_keys_) detected_engine_ = *detected;
-    }
+  invalid_config_           = false;
+  auto const primary        = query_mtime(main);
+  auto const original       = query_mtime(native);
+  auto const source         = primary.exists ? primary : original;
+  auto const exe_engine     = detect_directory_executables(root_);
+  auto const zlabel_data    = detect_directory_zlabel_data(root_);
+  auto       untyped_raw    = record::read_untyped_record(native, {.magic = std::string_view("DNHCNFG\0", 8)});
+  auto const untyped_engine = untyped_raw ? std::optional{detect_untyped_engine(*untyped_raw)} : std::nullopt;
+  auto const package_engine = (!original.exists && !has_standard_fps_def_key_)
+                              ? detect_package_engine(root_, path_package_script_)
+                              : std::nullopt;
+
+  using enum script::DetectedEngine;
+  if (zlabel_data || untyped_engine == zlabel || exe_engine == zlabel) {
+    detected_engine_ = zlabel;
+  } else if (exe_engine) {
+    if (*exe_engine == ph3sx_130) detected_engine_ = ph3sx_130;
+    else if (*exe_engine == ph3sx) detected_engine_ = ph3sx;
+    else if (package_engine == ph3sx_130) detected_engine_ = ph3sx_130;
+    else if (untyped_engine) detected_engine_ = *untyped_engine;
+    else if (package_engine) detected_engine_ = *package_engine;
+    else detected_engine_ = *exe_engine;
+  } else if (package_engine == ph3sx_130) {
+    detected_engine_ = ph3sx_130;
+  } else if (untyped_engine) {
+    detected_engine_ = *untyped_engine;
+  } else if (package_engine) {
+    detected_engine_ = *package_engine;
+  } else if (has_ph3sx_def_keys_) {
+    detected_engine_ = ph3sx;
+  } else {
+    detected_engine_ = ph3;
   }
-  if (detected_engine_ == script::DetectedEngine::ph3sx && detect_directory_zlabel(root_))
-    detected_engine_ = script::DetectedEngine::zlabel;
+
+  native_read_only_ = static_cast<bool>(untyped_raw);
   apply_screen_mode(presentation::GameMode::automatic);
   if (!source.exists) return false;
 
   std::optional<record::UntypedRecordFile> untyped_native;
-  if (auto raw = record::read_untyped_record(native, {.magic = std::string_view("DNHCNFG\0", 8)}); raw) {
-    detected_engine_ = detect_untyped_engine(*raw);
-    if (detected_engine_ == script::DetectedEngine::ph3sx && detect_directory_zlabel(root_))
-      detected_engine_ = script::DetectedEngine::zlabel;
-    native_read_only_ = true;
-    apply_screen_mode(presentation::GameMode::automatic);
+  if (untyped_raw) {
     if (!primary.exists) {
-      invalid_config_ = !apply_untyped_fields(*raw, *this, keys_);
+      invalid_config_ = !apply_untyped_fields(*untyped_raw, *this, keys_);
       if (invalid_config_) return false;
       graphics["ui_language"] = platform::default_ui_language();
       return true;
     }
-    untyped_native = std::move(*raw);
+    untyped_native = std::move(*untyped_raw);
   }
 
   auto load = [](auto const& path, RecordBuffer& record) {

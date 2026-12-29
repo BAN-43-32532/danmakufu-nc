@@ -57,9 +57,9 @@ auto StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
   auto const info_parent = info_system->get_main_script_information();
   if (!info_main || (!info_stage_->is_replay() && !info_parent))
     return info_system->record_error("missing main script");
-  auto const mode =
-    profile ? profile->semantics.rng
-            : script::resolve_dialect(system_controller_->game_mode, script::DetectedEngine::classic).semantics.rng;
+  auto const mode = profile
+                    ? profile->semantics.rng
+                    : script::resolve_dialect(system_controller_->game_mode, script::DetectedEngine::ph3).semantics.rng;
   info_stage_->get_mersenne_twister()->set_mode(engine::stg::stage_rng(mode, system_controller_->replay_rng));
   static_assert(
     engine::stg::replay_keys

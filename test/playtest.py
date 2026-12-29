@@ -64,6 +64,11 @@ def prepare(source: Path, target: Path, *, clean: bool = False, replay: bool = F
             continue
         if (source / name).is_file():
             stage_file(source / name, target / name)
+    for item in source.iterdir():
+        if item.is_file() and item.suffix.lower() == ".exe" and not item.name.lower().startswith("dnc"):
+            if item.is_symlink() or getattr(item, "is_junction", lambda: False)():
+                raise ValueError(f"Unexpected link at {item}")
+            os.link(item, target / item.name)
     launcher = source.parent / "launcher.ini"
     if launcher.is_file():
         stage_file(launcher, target.parent / launcher.name)

@@ -42,7 +42,7 @@ class Configuration {
   bool                                    has_standard_fps_def_key_{};
   bool                                    native_read_only_{};
   std::vector<presentation::WindowExtent> window_size_list_;
-  script::DetectedEngine                  detected_engine_{script::DetectedEngine::classic};
+  script::DetectedEngine                  detected_engine_{script::DetectedEngine::ph3};
 
  public:
   enum : std::uint8_t {

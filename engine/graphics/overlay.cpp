@@ -37,9 +37,10 @@ auto startup(log::FileLog& file, std::string_view version, Startup const& s, pre
   auto backend = presentation::option_value(options, "backend");
   if (backend == "d3d11" || backend == "d3d12" || backend == "vulkan") values["backend"] = backend;
   if (presentation::valid_option("script_codepage", s.codepage)) values["script_codepage"] = s.codepage;
-  auto const effective          = s.effective_game_mode == presentation::GameMode::automatic
-                                  ? presentation::parse_game_mode(values.at("game_mode"))
-                                  : s.effective_game_mode;
+  auto effective = s.effective_game_mode == presentation::GameMode::automatic
+                   ? presentation::parse_game_mode(values.at("game_mode"))
+                   : s.effective_game_mode;
+  if (effective == presentation::GameMode::automatic) effective = presentation::GameMode::ph3;
   values["effective_game_mode"] = presentation::game_modes[std::to_underlying(effective)];
   constexpr std::array names{"balanced", "crisp", "hd_smooth", "pixel_art", "classic", "custom"};
   std::string          result;

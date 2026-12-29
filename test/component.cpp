@@ -663,10 +663,10 @@ void configs(std::filesystem::path const& root) {
     check(
       probe(R"test(AddArchiveFile(F(0,1), 1); // GetCurrentUpdateFps()
       let name = "GetConfigWindowSizeList()"; /* GetCurrentRenderFps() */)test")
-      == classic
+      == ph3
     );
-    check(probe("function GetScriptStatus(x){} GetScriptStatus(3); GetCurrentUpdateFps();") == classic);
-    check(probe("AddArchiveFile(F(0,1)); GetCurrentUpdateFps();") == classic);
+    check(probe("function GetScriptStatus(x){} GetScriptStatus(3); GetCurrentUpdateFps();") == ph3);
+    check(probe("AddArchiveFile(F(0,1)); GetCurrentUpdateFps();") == ph3);
     check(probe("AddArchiveFile(F(0,1), 1); /***/ GetCurrentUpdateFps();") == ph3sx);
     check(probe("AddArchiveFile(F(0,1), 1); GetCurrentUpdateFps(); let x = as_real(1);") == ph3sx_130);
     {
@@ -930,6 +930,101 @@ void configs(std::filesystem::path const& root) {
     check(excluded_exe.detected_engine() == script::DetectedEngine::ph3sx);
   }
   check(fs::remove_all(zl_dir) >= 2);
+
+  // Synthetic PE executable detection & universal ph3 fallback.
+  auto const pe_root =
+    fs::current_path() / std::format("pe-detect-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+  auto make_pe = [](std::uint8_t linker_major, std::string_view payload) {
+    std::string image(0x80, '\0');
+    image[0]    = 'M';
+    image[1]    = 'Z';
+    image[0x3c] = 0x40;
+    image[0x40] = 'P';
+    image[0x41] = 'E';
+    image[0x5a] = static_cast<char>(linker_major);
+    image.append(payload);
+    return image;
+  };
+  auto reset_dir = [&](std::string_view sub) {
+    auto dir_path = pe_root / sub;
+    fs::create_directories(dir_path);
+    return dir_path;
+  };
+  {
+    auto d = reset_dir("empty");
+    check(Configuration{io::utf8_path(d.native())}.detected_engine() == script::DetectedEngine::ph3);
+  }
+  {
+    auto d = reset_dir("linker7");
+    write_bytes(d / "game.exe", make_pe(7, "th_dnh.def"));
+    check(Configuration{io::utf8_path(d.native())}.detected_engine() == script::DetectedEngine::ph3);
+  }
+  {
+    auto d = reset_dir("linker14");
+    write_bytes(d / "game.exe", make_pe(14, "th_dnh.def"));
+    check(Configuration{io::utf8_path(d.native())}.detected_engine() == script::DetectedEngine::woo);
+  }
+  {
+    auto d = reset_dir("coexist");
+    write_bytes(d / "th_ph3.exe", make_pe(7, "th_dnh.def"));
+    write_bytes(d / "th_woo.exe", make_pe(14, "th_dnh.def"));
+    check(Configuration{io::utf8_path(d.native())}.detected_engine() == script::DetectedEngine::woo);
+  }
+  {
+    auto                       d = reset_dir("sx130_untyped");
+    constexpr std::string_view u16_v130{
+      "v\0"
+      "1\0.\0"
+      "3\0"
+      "0\0b\0-\0s\0p\0",
+      16
+    };
+    std::string payload{"ph3sx "};
+    payload.append(u16_v130);
+    write_bytes(d / "th_sp.exe", make_pe(14, payload));
+    auto const cfg_bytes = record::encode_untyped_record(
+      record::UntypedRecordFile{
+        .version       = 1,
+        .entries       = {{"modeScreen", {1}}, {"sizeWindow", binary(0u)}, {"fpsType", binary(0)}, {"mapKey", *nested}},
+        .version_bytes = 4
+    },
+      magic
+    );
+    check(cfg_bytes && io::atomic_write((d / "config.dat").native(), std::as_bytes(std::span{*cfg_bytes})).has_value());
+    check(Configuration{io::utf8_path(d.native())}.detected_engine() == script::DetectedEngine::ph3sx_130);
+  }
+  {
+    auto                       d = reset_dir("sx133");
+    constexpr std::string_view u16_v133{
+      "v\0"
+      "1\0.\0"
+      "3\0"
+      "3\0a\0-\0p\0r\0e\0"
+      "2\0",
+      20
+    };
+    std::string payload{"ph3sx "};
+    payload.append(u16_v133);
+    write_bytes(d / "game.exe", make_pe(14, payload));
+    check(Configuration{io::utf8_path(d.native())}.detected_engine() == script::DetectedEngine::ph3sx);
+  }
+  {
+    auto d = reset_dir("cfg7");
+    write_bytes(d / "config.exe", make_pe(7, "th_dnh.def"));
+    check(Configuration{io::utf8_path(d.native())}.detected_engine() == script::DetectedEngine::ph3);
+  }
+  {
+    auto d = reset_dir("cfg14");
+    write_bytes(d / "config.exe", make_pe(14, "th_dnh.def"));
+    check(Configuration{io::utf8_path(d.native())}.detected_engine() == script::DetectedEngine::woo);
+  }
+  {
+    auto d = reset_dir("main_over_cfg");
+    write_bytes(d / "game.exe", make_pe(7, "th_dnh.def"));
+    write_bytes(d / "config.exe", make_pe(14, "th_dnh.def"));
+    check(Configuration{io::utf8_path(d.native())}.detected_engine() == script::DetectedEngine::ph3);
+  }
+  check(fs::remove_all(pe_root) > 0);
 }
 
 void dialect_cases() {
@@ -984,7 +1079,7 @@ void dialect_cases() {
     GameMode::automatic, GameMode::woo, GameMode::ph3, GameMode::ph3sx_130, GameMode::ph3sx, GameMode::zlabel
   };
   constexpr std::array detected{
-    DetectedEngine::classic, DetectedEngine::ph3sx_130, DetectedEngine::ph3sx, DetectedEngine::zlabel
+    DetectedEngine::ph3, DetectedEngine::woo, DetectedEngine::ph3sx_130, DetectedEngine::ph3sx, DetectedEngine::zlabel
   };
   for (auto mode: requested)
     for (auto engine: detected) {
@@ -1031,7 +1126,8 @@ void dialect_cases() {
             : engine == DetectedEngine::ph3sx_130
                                                ? GameMode::ph3sx_130
             : engine == DetectedEngine::ph3sx  ? GameMode::ph3sx
-                                               : GameMode::woo)
+            : engine == DetectedEngine::woo    ? GameMode::woo
+                                               : GameMode::ph3)
       );
     }
 }
@@ -2286,7 +2382,7 @@ void runtimes() {
     using engine::script::DetectedEngine;
     for (auto mode: {GameMode::ph3, GameMode::woo, GameMode::ph3sx}) {
       ScriptRandom stream{314159u};
-      stream.set_mode(engine::script::resolve_dialect(mode, DetectedEngine::classic).semantics.rng);
+      stream.set_mode(engine::script::resolve_dialect(mode, DetectedEngine::ph3).semantics.rng);
       if (mode != GameMode::woo) check(stream.seed_rng() == 314159);
       check(stream.get_real(4, 4) == 4);
       if (mode == GameMode::ph3) {

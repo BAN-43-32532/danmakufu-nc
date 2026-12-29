@@ -161,7 +161,7 @@ def run_case(game: str, case: str, folder: Path, exe: Path, out: Path, timeout: 
     if (len(lines) < 3 or not re.search(r"\[INFO\]\[app\] dnc \S+ \([^)]+\)", lines[0])
             or "[INFO][config] screen_mode=" not in lines[1] or " package_script=[" not in lines[1]
             or "[INFO][config] backend=" not in lines[2] or "headless=true" not in lines[2]
-            or not re.search(r" game_mode=auto effective_game_mode=(woo|ph3|ph3sx|zlabel) ", lines[2])):
+            or not re.search(r" game_mode=auto effective_game_mode=(woo|ph3|ph3sx_130|ph3sx|zlabel) ", lines[2])):
         issues.append("missing startup fingerprint or config")
     if any(re.search(r"(?i)[a-z]:[/\\]|Users[/\\]|(?:^|[\s\[\x22])(?:\\\\|//)\w", line)
            for line in lines if "[INFO][script]" not in line):

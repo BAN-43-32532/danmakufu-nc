@@ -59,7 +59,7 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens,
     if (token == "--get-options") return print({"ui_language", "script_codepage"});
     if (token == "--get-ui-theme") return print({"ui_theme"});
     if (token == "--get-detected-engine") {
-      constexpr std::array names{"classic", "ph3sx_130", "ph3sx", "zlabel"};
+      constexpr std::array names{"ph3", "woo", "ph3sx_130", "ph3sx", "zlabel"};
       static_assert(names.size() == std::to_underlying(engine::script::DetectedEngine::zlabel) + 1);
       return emit(std::format("{}\n", names[std::to_underlying(config.detected_engine())]), true) ? 0 : 1;
     }
