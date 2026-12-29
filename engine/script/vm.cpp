@@ -2397,8 +2397,8 @@ auto VirtualMachine::interrupt(CompiledScript::Block* event, unsigned pc) -> voi
     advance(timer.enabled, parent);
   }
   if (error || termination_requested) {
-    // Unwind only this invocation. The interrupted callback still owns its
-    // argument slots; a suspended child may also retain a captured frame.
+    // Unwind only this invocation. A callback owns its detached arguments,
+    // and a suspended child may retain a captured frame.
     while (threads[0] != parent) {
       auto* frame = threads[0];
       threads[0]  = frame->parent;
@@ -2529,7 +2529,7 @@ auto VirtualMachine::advance(bool profiling, environment* suspended_scope, envir
           // counter or a type change. Never scan beyond a runnable task.
           while (current_thread_index > 1) {
             auto* next = threads[current_thread_index - 1];
-            if (next->sub != current->sub || next->ip != index || !next->stack.length) break;
+            if (next->sub != current->sub || next->ip != index || next->awaiting_result || !next->stack.length) break;
             auto& n = next->stack.back();
             if (!n.numeric() || !(n.number() > 0.)) break;
             n.set(&real_descriptor, n.number() - 1.);
@@ -3483,7 +3483,10 @@ slow:
                     if (trace->shared) {
                       while (run < current_thread_index) {
                         auto* next = threads[current_thread_index - run];
-                        if (next->sub != current->sub || next->ip != index || !next->stack.length) break;
+                        if (
+                          next->sub != current->sub || next->ip != index || next->awaiting_result || !next->stack.length
+                        )
+                          break;
                         auto& count = next->stack.back();
                         if (!count.numeric() || !(count.number() > 0.)) break;
                         count.set(&real_descriptor, count.number() - 1.);
