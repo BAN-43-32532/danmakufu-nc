@@ -107,7 +107,9 @@ auto Application::key(int id) const -> int {
   return it == bindings.end() ? 0 : it->second.get_key_state();
 }
 
-auto Application::skip() const -> bool { return automatic ? !timing.critical && timing.automatic > 0 : timing.skip(); }
+auto Application::skip() const -> bool {
+  return automatic && !timing.fast ? !timing.critical && timing.automatic > 0 : timing.skip();
+}
 
 auto Application::fps() const -> float { return automatic ? timing.stats.work_fps : timing.stats.render_fps; }
 

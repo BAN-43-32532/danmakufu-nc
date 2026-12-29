@@ -144,11 +144,16 @@ auto FramePacer::configure(Pacing config) -> status {
     return std::unexpected(error::invalid_argument);
   bool const split  = config.high_refresh && !config.fast_mode && !config.uncapped && config.display_hz > hz + 1.;
   auto const period = std::llround(1e9 / (split ? config.display_hz : hz));
-  bool const clear_history = split != split_
-                          || (split && period != period_)
-                          || config.tick_hz != config_.tick_hz
-                          || config.uncapped != config_.uncapped
-                          || config.frame_delay != config_.frame_delay;
+  bool const only_fast_toggle = config.fast_mode != config_.fast_mode
+                             && config.high_refresh == config_.high_refresh
+                             && config.display_hz == config_.display_hz
+                             && config.tick_hz == config_.tick_hz
+                             && config.uncapped == config_.uncapped
+                             && config.frame_delay == config_.frame_delay;
+  bool const clear_history    = (!only_fast_toggle && (split != split_ || (split && period != period_)))
+                             || config.tick_hz != config_.tick_hz
+                             || config.uncapped != config_.uncapped
+                             || config.frame_delay != config_.frame_delay;
   if (clear_history) reset_deadline();
   else if (period != period_ || config.fast_mode != config_.fast_mode || config.pseudo_slow != config_.pseudo_slow)
     reset_phase();  // Preserve normal-speed measurements across short speed changes.
@@ -235,7 +240,10 @@ auto FramePacer::begin_frame() -> void { begin_at(now_ns()); }
 
 auto FramePacer::begin_at(std::int64_t now) -> void {
   // Beyond the maximum skip budget there is no useful debt to recover.
-  if (origin_ && now - origin_ > 21 * period_) reset_deadline();
+  auto const stall_period = config_.fast_mode && config_.display_hz >= 10
+                            ? std::ranges::max(period_, std::llround(1e9 / config_.display_hz))
+                            : period_;
+  if (origin_ && now - origin_ > 21 * stall_period) reset_deadline();
   start_ = now;
   if (!origin_) origin_ = now - dynamic_delay_ns();
 }
@@ -284,12 +292,13 @@ auto FramePacer::correction(std::int64_t target, VBlankSample sample, std::int64
 }
 
 auto FramePacer::present_throttled(PresentQuery query) const noexcept -> bool {
-  auto const hz = (query.tick_hz > 0 ? query.tick_hz : config_.tick_hz) * config_.pseudo_slow;
-  return !query.fast_mode && query.display_hz >= 10 && query.display_hz < hz - hz / cadence_precision;
+  auto const hz = query.fast_mode ? (query.tick_hz > 0 ? query.tick_hz : config_.fast_hz)
+                                  : (query.tick_hz > 0 ? query.tick_hz : config_.tick_hz) * config_.pseudo_slow;
+  return query.display_hz >= 10 && query.display_hz < hz - hz / cadence_precision;
 }
 
 auto FramePacer::present_due(double display_hz, bool rendered) noexcept -> bool {
-  if (!present_throttled({display_hz, config_.tick_hz, config_.fast_mode})) {
+  if (!present_throttled({display_hz, config_.fast_mode ? config_.fast_hz : config_.tick_hz, config_.fast_mode})) {
     credit_ = 0;
     due_    = false;
     return rendered;
@@ -317,8 +326,11 @@ auto FramePacer::end_frame(std::int64_t present_ns, bool sync, bool rendered) ->
 
 auto FramePacer::finish_at(std::int64_t end, std::int64_t present_ns, VBlankSample sample, bool rendered)
   -> std::int64_t {
-  auto const elapsed = std::ranges::max(std::int64_t{0}, end - start_);
-  if (elapsed > 21 * period_) {
+  auto const elapsed      = std::ranges::max(std::int64_t{0}, end - start_);
+  auto const stall_period = config_.fast_mode && config_.display_hz >= 10
+                            ? std::ranges::max(period_, std::llround(1e9 / config_.display_hz))
+                            : period_;
+  if (elapsed > 21 * stall_period) {
     // The clock stopped between begin and present. Never turn this gap into work or skipped ticks.
     reset_deadline();
     origin_ = end + period_;

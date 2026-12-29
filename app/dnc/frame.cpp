@@ -210,12 +210,13 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
   bool const capture_frame = warp && captures.contains(frames + 1);
   bool const capture_stage = warp && stage_captures.contains(stage_tick);
   bool const
-    render           = warp
-                    && (capture_frame
-                        || capture_stage
-                        || (sample_only ? (stage_limit ? stage_tick == stage_limit : frames + 1 == frame_limit) : stage_tick >= warp_from));
-  bool const display = headless || (final_step && timing.present_due(sync_display_hz, screenshot || !skip()));
-  bool const draw    = render || (!headless && final_step && (screenshot || display));
+    render               = warp
+                        && (capture_frame
+                            || capture_stage
+                            || (sample_only ? (stage_limit ? stage_tick == stage_limit : frames + 1 == frame_limit) : stage_tick >= warp_from));
+  bool const want_render = screenshot || !skip() || (timing.fast && sync_display_hz > 0);
+  bool const display     = headless || (final_step && timing.present_due(sync_display_hz, want_render));
+  bool const draw        = render || (!headless && final_step && (screenshot || display));
   if (draw) {
     telemetry::Measure timer(telemetry::Profile::rendering);
     telemetry::Part    submit(telemetry::Profile::submit);
@@ -252,11 +253,11 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
     stage_paused = false;
     resume_timing();
   } else if (!final_step) {
-    if (automatic) timing.advance_auto(0, 0);
+    if (automatic && !timing.fast) timing.advance_auto(0, 0);
     else timing.advance_fixed();
   } else if (!headless)
     timing.end(std::exchange(graphics.present_ns, 0), backend_request.vsync, display, skip(), [this] {
-      if (automatic) timing.advance_auto();
+      if (automatic && !timing.fast) timing.advance_auto();
       else timing.advance_fixed();
     }, steps);
 

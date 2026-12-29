@@ -605,7 +605,9 @@ auto executor::iterate(void* state) -> SDL_AppResult {
       auto*         gfx     = app;
       auto&         session = gfx->graphics;
       app->sync_display_hz  = app->backend_request.vsync ? core.metrics.rate.hz : 0;
-      if (!core.pacer.present_throttled({app->sync_display_hz, fps->effective_logic_hz(), fps->fast}))
+      if (!core.pacer.present_throttled(
+            {app->sync_display_hz, fps->fast ? fps->fast_hz() : fps->effective_logic_hz(), fps->fast}
+          ))
         session.wait_for_slot();
       auto         drain  = stamp();
       auto&        frames = host.retired;

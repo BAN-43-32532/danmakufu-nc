@@ -296,4 +296,58 @@ auto main() -> int {
   drive(0, 500);
   check(!pending);
   check(pacer.telemetry().ewma_step_ns == 100);
+
+  // Fast-forward VSync throttling and Frame Delay history preservation.
+  {
+    engine::platform::FramePacer fast_clock;
+    check(fast_clock.configure({.fast_hz = 1200, .fast_mode = true, .display_hz = 60}).has_value());
+    check(fast_clock.present_throttled({60, 1200, true}));
+    int fast_shown{};
+    for (int i = 0; i < 1200; ++i) fast_shown += fast_clock.present_due(60, true);
+    check(fast_shown == 60);
+
+    engine::platform::FramePacer delay_clock;
+    check(delay_clock.configure({.fast_hz = 2400, .high_refresh = true, .display_hz = 144}).has_value());
+    for (int i = 0; i < 8; ++i) delay_clock.record_work(3'000'000);
+    auto const warm_p99   = delay_clock.work_p99_ns();
+    auto const warm_delay = delay_clock.dynamic_delay_ns();
+    check(warm_p99 == 3'000'000 && warm_delay > 0);
+    check(
+      delay_clock.configure({.fast_hz = 2400, .fast_mode = true, .high_refresh = true, .display_hz = 144}).has_value()
+    );
+    check(delay_clock.work_p99_ns() == warm_p99);
+    delay_clock.begin_at(start);
+    static_cast<void>(delay_clock.finish_at(start + 16'670'000, 16'000'000, {}, true));
+    check(delay_clock.work_p99_ns() == warm_p99);
+    check(
+      delay_clock.configure({.fast_hz = 2400, .fast_mode = false, .high_refresh = true, .display_hz = 144}).has_value()
+    );
+    check(delay_clock.work_p99_ns() == warm_p99 && delay_clock.dynamic_delay_ns() == warm_delay);
+
+    engine::platform::FramePacer vsync_fast;
+    check(vsync_fast.configure({.fast_hz = 2400, .high_refresh = true, .display_hz = 60}).has_value());
+    for (int i = 0; i < 8; ++i) vsync_fast.record_work(3'000'000);
+    check(vsync_fast.work_p99_ns() == 3'000'000);
+    check(
+      vsync_fast.configure({.fast_hz = 2400, .fast_mode = true, .high_refresh = true, .display_hz = 60}).has_value()
+    );
+    vsync_fast.begin_at(start);
+    static_cast<void>(vsync_fast.finish_at(start + 16'670'000, 16'000'000, {}, true));
+    check(vsync_fast.work_p99_ns() == 3'000'000);
+
+    engine::runtime::FrameControl fast_ctrl;
+    fast_ctrl.critical  = false;
+    fast_ctrl.fast      = true;
+    fast_ctrl.sx_skip   = true;
+    fast_ctrl.rate      = 0;
+    fast_ctrl.skip_rate = 10;
+    int skipped_count{};
+    for (int tick = 0; tick < 22; ++tick) {
+      bool const should_skip = fast_ctrl.skip();
+      check(should_skip == (tick % 11 != 0));
+      skipped_count += should_skip;
+      fast_ctrl.advance_fixed();
+    }
+    check(skipped_count == 20);
+  }
 }
