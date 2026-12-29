@@ -60,7 +60,7 @@ void movement() {
   body.detach();
   check(!body.is_bound_to_slot() && world.movers[10] == nullptr && body.speed_value() == 5);
   {
-    MotionBody rotating;
+    MotionBody  rotating;
     MovePattern orbit(&rotating, MoveKind::xy);
     orbit.set_speed_x(2);
     orbit.set_rotation({.angle = 0, .velocity = 90});
@@ -233,7 +233,7 @@ auto extended_motion() -> void {
     check(near(axis.speed_value(), 4.));
   }
   MotionWorld world;
-  MotionBody body;
+  MotionBody  body;
   body.set_speed_value(3.);
   body.bind(world, 1, true);
   MovePattern first{&body, MoveKind::xy};
@@ -260,7 +260,7 @@ auto extended_motion() -> void {
   body.step();
   check(near(body.get_position_x(), 11.) && near(body.get_position_y(), 15.));
 
-  MotionBody line;
+  MotionBody  line;
   MovePattern speed{&line, MoveKind::line};
   speed.extended();
   speed.set_at_speed({10., 0.}, 3.);
@@ -307,13 +307,13 @@ auto extended_motion() -> void {
   for (int i{}; i < 8; ++i) line.step();
   check(line.get_position_x() == 11.);
 
-  MotionBody item;
+  MotionBody  item;
   MovePattern homing{&item, MoveKind::other};
   homing.set_item_move_type(ItemMoveKind::to_player);
   item.set_pattern(homing);
-  bool alive{true};
-  auto player = []() -> MotionContext::Point { return Position{100., 0.}; };
-  auto live = [&] { return alive; };
+  bool          alive{true};
+  auto          player = []() -> MotionContext::Point { return Position{100., 0.}; };
+  auto          live   = [&] { return alive; };
   MotionContext ctx{.player_position = player, .player_alive = live, .extended = true};
   item.step(ctx);
   check(near(item.get_position_x(), 6.075));
@@ -326,13 +326,27 @@ auto extended_motion() -> void {
 
 auto laser_geometry() -> void {
   constexpr auto mode = col::Geometry::ph3sx_obb;
-  HitLine beam{{0., 0.}, {10., 0.}, 4.};
+  HitLine        beam{
+    { 0., 0.},
+    {10., 0.},
+    4.
+  };
   check(col::intersect(HitCircle{5., 3., 1.}, beam, mode));
   check(!col::intersect(HitCircle{5., 3.01, 1.}, beam, mode));
   check(col::intersect(HitCircle{5., 3.01, 1.}, beam));
   check(col::intersect(HitCircle{10.6, 2.7, 1.}, beam, mode));
   check(!col::intersect(HitCircle{10.8, 2.8, 1.}, beam, mode));
-  check(col::intersect(beam, HitLine{{5., -4.}, {5., 4.}, 1.}, mode));
+  check(
+    col::intersect(
+      beam,
+      HitLine{
+        {5., -4.},
+        {5.,  4.},
+        1.
+  },
+      mode
+    )
+  );
   check(
     col::intersect(
       beam,
@@ -345,17 +359,43 @@ auto laser_geometry() -> void {
     )
   );
 
-  IntersectionSpace field{{320, 640}, mode};
+  IntersectionSpace field{
+    {320, 640},
+    mode
+  };
   using enum col::TargetType;
   auto add = [&](auto shape, unsigned id, col::TargetType type) {
-    field.add(TargetEntry{shape, col::OwnerRef{id, 1, col::OwnerKind::legacy_slot, type, col::enemy_to_shot}});
+    field.add(
+      TargetEntry{
+        shape, col::OwnerRef{id, 1, col::OwnerKind::legacy_slot, type, col::enemy_to_shot}
+    }
+    );
   };
-  add(HitLine{{10., 500.}, {30., 500.}, 4.}, 1, player_shot);
+  add(
+    HitLine{
+      {10., 500.},
+      {30., 500.},
+      4.
+  },
+    1,
+    player_shot
+  );
   add(HitCircle{15., 503., 1.}, 2, enemy);
   add(HitCircle{15., 503.5, 1.}, 3, enemy);
-  add(HitLine{{20., 490.}, {20., 510.}, 1.}, 4, enemy);
+  add(
+    HitLine{
+      {20., 490.},
+      {20., 510.},
+      1.
+  },
+    4,
+    enemy
+  );
   std::vector<unsigned> hits;
-  auto visit = [&](auto a, auto b, auto) { check(a.id == 1); hits.push_back(b.id); };
+  auto                  visit = [&](auto a, auto b, auto) {
+    check(a.id == 1);
+    hits.push_back(b.id);
+  };
   field.check_target_list(engine::simd::Plan{}, visit, [](auto) { return true; }, [] { return 0; });
   std::ranges::sort(hits);
   check(hits == std::vector<unsigned>{2, 4});
@@ -371,7 +411,7 @@ auto laser_geometry() -> void {
 }
 
 auto extended_shot_data() -> void {
-  ShotDataTable table;
+  ShotDataTable              table;
   constexpr std::string_view source{R"(shot_image="s.png"
 delay_id=4
 ShotData { id=1 rect=(0,0,6,9) render=SHADOW }
@@ -736,23 +776,23 @@ void projectiles() {
   check(v[1].texcoord.y == .5f && v[2].texcoord.x == .5f && modulate(0x80402010u, .5, false) == 0x40201008u);
   def.rect = {0, 0, 15, 15};
   ShotDraw centered_draw{
-    .position = {100.3, 100.7},
-    .direction = 0,
-    .z = 0,
-    .angle = {},
-    .scale = {1, 1, 1},
-    .color = 0xffffffffu,
-    .age = 0,
-    .delay = 10,
-    .fade = -1,
-    .blend = 0,
+    .position     = {100.3, 100.7},
+    .direction    = 0,
+    .z            = 0,
+    .angle        = {},
+    .scale        = {1, 1, 1},
+    .color        = 0xffffffffu,
+    .age          = 0,
+    .delay        = 10,
+    .fade         = -1,
+    .blend        = 0,
     .source_blend = 0,
-    .delay_blend = 0,
-    .form = Beam::normal,
-    .beams = beams,
-    .slot = index,
-    .curve = nullptr,
-    .subpixel = true
+    .delay_blend  = 0,
+    .form         = Beam::normal,
+    .beams        = beams,
+    .slot         = index,
+    .curve        = nullptr,
+    .subpixel     = true
   };
   {
     auto fading     = centered_draw;
@@ -766,7 +806,10 @@ void projectiles() {
     fading.render(translucent, {64, 64}, engine::math::identity(), [&](int) { return &batch; });
     check(batch.vertices.size() == 6 && batch.vertices.front().diffuse_color == 0x40ffffffu);
   }
-  for (auto [delay, scale]: {std::pair{23, 2.f}, std::pair{0, .5f}}) {
+  for (auto [delay, scale]: {
+         std::pair{23, 2.f},
+         std::pair{ 0, .5f}
+  }) {
     centered_draw.delay = delay;
     centered_draw.scale = {scale, scale, 1};
     for (float angle: {0.f, 45.f, 90.f, 180.f}) {
@@ -782,53 +825,55 @@ void projectiles() {
       check(std::abs(center.x - 99.8f) < 1e-4f && std::abs(center.y - 100.2f) < 1e-4f);
     }
   }
-  for (auto offset: {std::array{.5f, .5f}, std::array{-.5f, -.5f}}) {
-    def.rect = offset[0] > 0 ? RectI{0, 128, 63, 191} : RectI{1, 1, 64, 64};
+  for (auto offset: {
+         std::array{ .5f,  .5f},
+         std::array{-.5f, -.5f}
+  }) {
+    def.rect                   = offset[0] > 0 ? RectI{0, 128, 63, 191} : RectI{1, 1, 64, 64};
     centered_draw.pivot_offset = offset;
-    centered_draw.delay = 0;
-    centered_draw.scale = {1, 1, 1};
+    centered_draw.delay        = 0;
+    centered_draw.scale        = {1, 1, 1};
     for (float angle: {0.f, 45.f, 90.f, 180.f, 270.f}) {
       centered_draw.angle.z = angle;
       batch.clear();
       centered_draw.render(def, {256, 256}, engine::math::identity(), [&](int) { return &batch; });
       check(batch.vertices.size() == 6);
-      auto const& a = batch.vertices[0];
-      auto const& b = batch.vertices[2];
-      auto const& c = batch.vertices[1];
-      auto const u = (32. / 256. - a.texcoord.x) / (b.texcoord.x - a.texcoord.x);
+      auto const& a      = batch.vertices[0];
+      auto const& b      = batch.vertices[2];
+      auto const& c      = batch.vertices[1];
+      auto const  u      = (32. / 256. - a.texcoord.x) / (b.texcoord.x - a.texcoord.x);
       auto const  factor = ((offset[0] > 0 ? 160. : 32.) / 256. - a.texcoord.y) / (c.texcoord.y - a.texcoord.y);
       auto const  px = a.position.x + u * (b.position.x - a.position.x) + factor * (c.position.x - a.position.x) + .5;
       auto const  py = a.position.y + u * (b.position.y - a.position.y) + factor * (c.position.y - a.position.y) + .5;
       check(std::abs(px - 100.3) < 1e-4 && std::abs(py - 100.7) < 1e-4);
     }
   }
-  def.rect = {0, 0, 15, 15};
+  def.rect                   = {0, 0, 15, 15};
   centered_draw.pivot_offset = {};
   batch.clear();
-  batch.quad({0, 0, 15, 15}, RectF{-7.5f, -7.5f, 7.5f, 7.5f}, {64, 64}, 0xffffffffu,
-             engine::math::identity(), true);
+  batch.quad({0, 0, 15, 15}, RectF{-7.5f, -7.5f, 7.5f, 7.5f}, {64, 64}, 0xffffffffu, engine::math::identity(), true);
   check(batch.vertices.size() == 6 && batch.vertices[0].position.x == -8.f && batch.vertices[0].position.y == -8.f);
-  beams.width[index] = 4;
+  beams.width[index]  = 4;
   beams.tail_x[index] = 120.65;
   beams.tail_y[index] = 100.7;
   ShotDraw loose_draw{
-    .position = {100.3, 100.7},
-    .direction = 0,
-    .z = 0,
-    .angle = {},
-    .scale = {1, 1, 1},
-    .color = 0xffffffffu,
-    .age = 0,
-    .delay = 0,
-    .fade = -1,
-    .blend = 0,
+    .position     = {100.3, 100.7},
+    .direction    = 0,
+    .z            = 0,
+    .angle        = {},
+    .scale        = {1, 1, 1},
+    .color        = 0xffffffffu,
+    .age          = 0,
+    .delay        = 0,
+    .fade         = -1,
+    .blend        = 0,
     .source_blend = 0,
-    .delay_blend = 0,
-    .form = Beam::loose,
-    .beams = beams,
-    .slot = index,
-    .curve = nullptr,
-    .subpixel = true
+    .delay_blend  = 0,
+    .form         = Beam::loose,
+    .beams        = beams,
+    .slot         = index,
+    .curve        = nullptr,
+    .subpixel     = true
   };
   batch.clear();
   loose_draw.render(def, {64, 64}, engine::math::identity(), [&](int) { return &batch; });
@@ -843,10 +888,10 @@ void projectiles() {
     auto const& b = quad.vertices[2].position;
     return std::hypot(a.x - b.x, a.y - b.y);
   };
-  beams.width[index]  = 17;
-  beams.source[index] = 1;
-  def.delay_rect      = def.rect;
-  auto emitter        = loose_draw;
+  beams.width[index]   = 17;
+  beams.source[index]  = 1;
+  def.delay_rect       = def.rect;
+  auto emitter         = loose_draw;
   emitter.form         = Beam::straight;
   emitter.source_blend = 1;
   for (double angle: {0., 45., 90., 180.}) {
@@ -863,11 +908,60 @@ void projectiles() {
     }
     check(std::abs(centroid.x - 99.8f) < 1e-4f && std::abs(centroid.y - 100.2f) < 1e-4f);
   }
+  // Reference the sx centered frame axes independently of the production matrix.
+  auto beam_oracle = [&](ShotDraw test, float sx, float sy, int width, int length, double angle) {
+    auto const straight    = test.form == Beam::straight;
+    test.extended          = true;
+    test.scale             = {sx, sy, 0.f};
+    beams.width[index]     = width;
+    beams.length[index]    = length;
+    beams.source[index]    = 0;
+    beams.direction[index] = angle;
+    auto const radians     = angle * std::numbers::pi / 180.;
+    auto const x = std::cos(radians), y = std::sin(radians);
+    beams.tail_x[index] = test.position.x + length * x;
+    beams.tail_y[index] = test.position.y + length * y;
+    QuadBatchBuilder output;
+    test.render(def, {64, 64}, engine::math::identity(), [&](int) { return &output; });
+    if (!straight && (!length || !width)) {
+      check(output.vertices.empty());
+      return;
+    }
+    check(output.vertices.size() == 6);
+    auto const transverse = (straight ? std::ranges::max(2., std::abs(width) * beams.growth[index]) : width) * sx;
+    auto const extent     = static_cast<double>(length) * sy;
+    auto const mid        = (straight ? extent : length) * .5;
+    for (auto k: {0u, 1u, 2u, 5u}) {
+      auto const  right = k >= 2, bottom = k % 2 == 1;
+      auto const  u      = (right ? .5 : -.5) * transverse * (straight ? -1. : 1.);
+      auto const  v      = mid + (bottom ? .5 : -.5) * extent * (straight ? -1. : 1.);
+      auto const& vertex = output.vertices[k];
+      check(std::abs(vertex.position.x - (test.position.x + x * v + y * u - .5)) < .001);
+      check(std::abs(vertex.position.y - (test.position.y + y * v - x * u - .5)) < .001);
+      check(vertex.texcoord.x == static_cast<float>(right ? def.rect.right : def.rect.left) / 64.f);
+      check(vertex.texcoord.y == static_cast<float>(bottom ? def.rect.bottom : def.rect.top) / 64.f);
+    }
+  };
+  for (auto pixel: {false, true}) {
+    emitter.subpixel = loose_draw.subpixel = pixel;
+    for (auto angle: {0., -90., 45., 36045.}) {
+      beams.growth[index] = .05;
+      beam_oracle(emitter, 1.f, 1.f, 1, 90, angle);
+      beam_oracle(emitter, 1.f, 1.f, 0, 0, angle);
+      beams.growth[index] = 1.;
+      for (auto sx: {-1.8f, 1.8f, 0.f, .0001f}) {
+        beam_oracle(emitter, sx, 3.2f, 75, 90, angle);
+        beam_oracle(loose_draw, sx, 3.2f, 75, 90, angle);
+      }
+      beam_oracle(loose_draw, 1.f, 1.f, 0, 90, angle);
+      beam_oracle(loose_draw, 1.f, 1.f, 1, 0, angle);
+    }
+  }
   engine::world::CurveHistory segment;
   segment.push({0, 0}, 2);
   segment.push({12, 16}, 2);
   beams.width[index] = 15;
-  draw.curve = &segment;
+  draw.curve         = &segment;
   for (bool subpixel: {false, true}) {
     draw.subpixel = subpixel;
     batch.clear();
@@ -917,7 +1011,7 @@ void pickups() {
     );
   };
   collection.options[1].intersection = false;
-  collection.options[1].mask = 0;
+  collection.options[1].mask         = 0;
   work(true);
   check(!taken && !items.flags[r].attract);
   collection.options[1] = {};
@@ -960,8 +1054,16 @@ void pickups() {
   auto const& v = batch.vertices.front();
   for (bool snap: {false, true}) {
     QuadBatchBuilder output;
-    ItemDraw draw{.position = {20.75, 17.25}, .angle = {}, .scale = {1, 1, 1}, .z = 0,
-                  .color = 0xffffffffu, .age = 0, .blend = 1, .snap = snap};
+    ItemDraw         draw{
+      .position = {20.75, 17.25},
+      .angle    = {},
+      .scale    = {1, 1, 1},
+      .z        = 0,
+      .color    = 0xffffffffu,
+      .age      = 0,
+      .blend    = 1,
+      .snap     = snap
+    };
     draw.render(def, {16, 16}, engine::math::identity(), output);
     auto const& corner = output.vertices.front().position;
     check(corner.x == (snap ? 14.5f : 15.25f) && corner.y == (snap ? 11.5f : 11.75f));
@@ -1242,10 +1344,10 @@ void replay_codec() {
   data.stages[1].end_frame = 10;
   auto raw                 = encode_replay(data);
   check(raw.has_value());
-  auto result = decode_replay(*raw);
-  auto multilingual = data;
+  auto result          = decode_replay(*raw);
+  auto multilingual    = data;
   multilingual.comment = "字幕\U0001f31f";
-  auto encoded = encode_replay(multilingual);
+  auto encoded         = encode_replay(multilingual);
   check(encoded.has_value());
   auto decoded = decode_replay(*encoded);
   check(decoded && decoded->comment == multilingual.comment && encode_replay(*decoded) == encoded);
@@ -1361,9 +1463,7 @@ void metadata() {
   );
   check(!parse("#ScriptVersion[2]"));
   auto simple = parse(R"(#TouhouDanmakufu[Player] #Image["././test"] #ReplayName["R"])");
-  check(
-    simple && simple->type == ScriptType::player && simple->image == "script/./test" && simple->replay_name == "R"
-  );
+  check(simple && simple->type == ScriptType::player && simple->image == "script/./test" && simple->replay_name == "R");
   auto broken = parse("\n\n#TouhouDanmakufu[Stage)");
   check(!broken && broken.error().line == 3 && broken.error().message == "Invalid script header");
   check(!parse("#TouhouDanmakufu[???]", false));
@@ -1382,7 +1482,7 @@ void metadata() {
     && !excluded_extension(".PNG")
   );
   std::vector<std::string> names{"./c", "./a", "b"};
-  auto                      paths = player_paths({"C:/d/a.txt", "D:/", names});
+  auto                     paths = player_paths({"C:/d/a.txt", "D:/", names});
   sort_players(paths, std::identity{});
   check(paths == std::vector<std::string>{"C:/d/a", "C:/d/c", "D:/b"});
 }

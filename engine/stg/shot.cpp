@@ -200,10 +200,10 @@ auto ShotDraw::render(
       return;
     }
     if (!curve || curve->size() < 2) return;
-    bool const          connected{style && style->tip_connect};
-    auto const          count{curve->size() - (connected ? 0u : 1u)};
-    auto                point = [&](std::size_t index) { return (*curve)[index % curve->size()]; };
-    double              rate  = (static_cast<double>(src.bottom) - src.top) / static_cast<double>(curve->size());
+    bool const connected{style && style->tip_connect};
+    auto const count{curve->size() - (connected ? 0u : 1u)};
+    auto       point = [&](std::size_t index) { return (*curve)[index % curve->size()]; };
+    double rate = (static_cast<double>(src.bottom) - src.top) / static_cast<double>(extended ? count : curve->size());
     std::vector<double> caps;
     if (style && style->cap && beams.width[slot] > 0) {
       caps.resize(count);
@@ -255,20 +255,37 @@ auto ShotDraw::render(
         double     half_width   = subpixel ? half : std::trunc(half);
         auto const node{(i + static_cast<unsigned>(j >= 2)) % curve->size()};
         auto       color_at_node{segment};
-        auto       cosine{c}, sine{s};
+        if (extended) {
+          // sx interpolates alpha per node. Short strips have no interior ramp.
+          auto const middle      = count / 2;
+          auto const ratio       = !middle ? 0.
+                                 : node < middle
+                                   ? (middle == 1 ? 1. : 1. - static_cast<double>(node) / static_cast<double>(middle - 1))
+                                 : node > middle ? static_cast<double>(node - middle + 1) / static_cast<double>(middle)
+                                                 : 0.;
+          auto const fade_factor = std::ranges::max(0., 1. - ratio * beams.tip[slot]);
+          color_at_node          = scale_alpha(color, static_cast<float>(fade_factor) * alpha_rate);
+        }
+        auto cosine{c}, sine{s};
         if (style && node < style->nodes.size()) {
           auto const& data_node{style->nodes[node]};
           half_width = std::copysign(std::ranges::max(1., std::abs(half_width) * data_node.width), half_width);
           if (data_node.color != 0xffffffffu) {
-            color_at_node = 0;
+            auto const base_color = color_at_node;
+            color_at_node         = 0;
             for (unsigned shift{}; shift < 32; shift += 8)
-              color_at_node |= (((segment >> shift) & 255u) * ((data_node.color >> shift) & 255u) / 255u) << shift;
+              color_at_node |= (((base_color >> shift) & 255u) * ((data_node.color >> shift) & 255u) / 255u) << shift;
           }
           if (data_node.angle) {
             auto const dir{simd::sincos(radians(*data_node.angle))};
             cosine = -dir.cosine;
             sine   = -dir.sine;
           }
+        }
+        if (extended) {
+          auto const multiplier     = style && node < style->nodes.size() ? style->nodes[node].width : 1.;
+          auto const radius_at_node = std::ranges::max(1., beams.width[slot] * .5 * multiplier);
+          half_width                = (j % 2 ? radius_at_node : -radius_at_node) * scale.x;
         }
         if (style && style->smooth > 0) {
           auto const span{std::ranges::min(static_cast<std::size_t>(style->smooth), curve->size() - 1)};
@@ -315,7 +332,42 @@ auto ShotDraw::render(
   }
   if (!regular) {
     if (!delayed || !style || !style->custom_spin) roll = direction + 90;
-    if (!delayed) {
+    if (!delayed && extended) {
+      auto const straight = form == Beam::straight;
+      auto const dx       = beams.tail_x[slot] - position.x;
+      auto const dy       = beams.tail_y[slot] - position.y;
+      auto const length   = straight ? static_cast<double>(beams.length[slot]) : std::hypot(dx, dy);
+      auto const width    = static_cast<float>(beams.width[slot]);
+      if (!straight && (!(length > 0.) || width == 0.f)) return;
+      auto const axis = simd::sincos(direction_vector(beams.direction[slot]));
+      auto const x    = straight ? axis.cosine : dx / length;
+      auto const y    = straight ? axis.sine : dy / length;
+      auto const span = length * scale.y;
+      auto const extent =
+        straight ? std::ranges::max(2.f, std::abs(width) * static_cast<float>(beams.growth[slot])) : width;
+      auto const local = centered_f(src);
+      auto const w = local.right - local.left, h = local.bottom - local.top;
+      if (!source_only && w != 0.f && h != 0.f && std::isfinite(span) && std::isfinite(extent * scale.x)) {
+        // Straight beams face local -Y, loose beams face +Y and scale about the midpoint.
+        auto const sign   = straight ? -1.f : 1.f;
+        auto const sx     = extent * scale.x / w * sign;
+        auto const sy     = span / h * sign;
+        auto const center = (straight ? span : length) * .5;
+        auto const pixel  = [&](double value) {
+          auto const v = static_cast<float>(value);
+          return style && enabled(style->rounding, false) ? std::round(v) : v;
+        };
+        auto world    = math::identity();
+        world.m[0][0] = static_cast<float>(sx * y);
+        world.m[0][1] = static_cast<float>(-sx * x);
+        world.m[1][0] = static_cast<float>(sy * x);
+        world.m[1][1] = static_cast<float>(sy * y);
+        world.m[3]    = {pixel(position.x + x * center), pixel(position.y + y * center), z, 1.f};
+        dest->quad(src, local, size, tint, math::mul(world, camera), true);
+      }
+      if (!straight) return;
+      roll = beams.direction[slot];
+    } else if (!delayed) {
       auto w = beams.width[slot];
       if (form == Beam::straight) {
         factors = {static_cast<float>(beams.growth[slot]), 1, 1};
@@ -335,7 +387,7 @@ auto ShotDraw::render(
     auto translation  = math::translation(static_cast<float>(position.x), static_cast<float>(position.y), z);
     return math::mul(math::mul(math::mul(scale_matrix, rot), translation), camera);
   };
-  if (!source_only && subpixel) {
+  if (!source_only && (regular || delayed || !extended) && subpixel) {
     auto const half_width = regular ? 0.f : static_cast<float>(beams.width[slot] * .5);
     RectF      float_rect =
       regular || delayed ? shifted_rect(src)
@@ -348,19 +400,26 @@ auto ShotDraw::render(
             static_cast<float>(std::hypot(beams.tail_x[slot] - position.x, beams.tail_y[slot] - position.y))
           };
     dest->quad(src, float_rect, size, tint, matrix(factors), true);
-  } else if (!source_only) dest->quad(src, rect, size, tint, matrix(factors));
+  } else if (!source_only && (regular || delayed || !extended)) dest->quad(src, rect, size, tint, matrix(factors));
   if (!body_only && form == Beam::straight && beams.source[slot] && fade < 0) {
     auto const source_rect = source_only ? def.rect_at(age) : def.delay_rect;
     if (style && style->custom_spin) roll = style->velocity * age;
-    float factor = style ? static_cast<float>(style->source_x) : 1.f;
+    auto const factor       = style ? static_cast<float>(style->source_x) : 1.f;
+    auto       source_color = extended && style && style->tint ? style->tint : def.delay_color;
+    if (extended && style && style->color_mix) {
+      auto const base = source_color;
+      source_color    = 0;
+      for (unsigned shift{}; shift < 32; shift += 8)
+        source_color |= (((base >> shift) & 255u) * ((color >> shift) & 255u) / 255u) << shift;
+    }
     if (auto* source = batch(style && style->blend ? style->blend : (source_blend ? source_blend : mode))) {
-      if (subpixel) {
+      if (subpixel || extended) {
         float const half_source = static_cast<float>(beams.width[slot]) * (2.f / 3.f);
         source->quad(
           source_rect,
           RectF{-half_source, -half_source, half_source, half_source},
           size,
-          def.delay_color,
+          source_color,
           matrix({factor, factor, 1}),
           true
         );
@@ -396,14 +455,23 @@ auto ShotDraw::render_end(
   }
   float factor = static_cast<float>(style->source_y);
   auto  m      = math::mul(
-    math::mul(math::mul(math::scale(factor, factor, 1), sprite_rotation({}, beams.direction[slot] + 270)), translation),
+    math::mul(
+      math::mul(
+        math::scale(factor, factor, 1),
+        sprite_rotation(
+          {},
+          extended ? (style->custom_spin ? style->velocity * age : beams.direction[slot]) : beams.direction[slot] + 270
+        )
+      ),
+      translation
+    ),
     camera
   );
-  if (subpixel) {
+  if (subpixel || extended) {
     float w = static_cast<float>(beams.width[slot]) * (2.f / 3.f);
     dest->quad(src, RectF{-w, -w, w, w}, size, tint, m, true);
   } else {
-    int w = beams.width[slot] * 2 / 3;
+    auto const w = static_cast<int>(std::int64_t{beams.width[slot]} * 2 / 3);
     dest->quad(src, {-w, -w, w, w}, size, tint, m);
   }
 }
