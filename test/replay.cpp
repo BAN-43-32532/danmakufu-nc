@@ -1,5 +1,5 @@
-#include <cstdio>
 #include <version>
+#include <cstdio>
 #include <cstring>
 #include <windows.h>
 #undef get_user_name
@@ -44,11 +44,18 @@ void extended_record(fs::path const& root) {
   using namespace engine::record;
   using namespace engine::stg;
   using namespace engine::script;
-  using V = CommonValue;
-  constexpr auto huge = std::numeric_limits<std::int64_t>::max();
+  using V                         = CommonValue;
+  constexpr auto             huge = std::numeric_limits<std::int64_t>::max();
   constexpr std::string_view magic{"DNHCDR\0\0", 8};
-  auto sample = std::to_array<V>({V{huge}, V{3.125}, V{true}, V{std::uint16_t{U'字'}}, V{std::vector<V>{}},
-    V{std::vector<V>{V{std::uint16_t{U'A'}}, V{std::uint16_t{U'B'}}}}, V{std::vector<V>{V{std::vector<V>{V{huge}}}}}});
+  auto                       sample = std::to_array<V>(
+    {V{huge},
+     V{3.125},
+     V{true},
+     V{std::uint16_t{U'字'}},
+     V{std::vector<V>{}},
+     V{std::vector<V>{V{std::uint16_t{U'A'}}, V{std::uint16_t{U'B'}}}},
+     V{std::vector<V>{V{std::vector<V>{V{huge}}}}}}
+  );
   static_assert(std::is_nothrow_move_constructible_v<V> && std::is_nothrow_move_assignable_v<V>);
   constexpr auto tags = std::to_array<char>({1, 2, 8, 4, 16, 16, 16});
   V              target;
@@ -128,11 +135,14 @@ void extended_record(fs::path const& root) {
   for (unsigned i{}; i <= engine::limit::max_record_depth; ++i) deep.append_range(std::array<char, 5>{16, 1, 0, 0, 0});
   deep.append_range(std::array<char, 2>{8, 0});
   check(!decode_common(deep));
-  for (auto format : {ReplayFormat::ph3sx, ReplayFormat::zlabel}) {
-    bool wide = format == ReplayFormat::zlabel;
-    auto version = wide ? 0x26d0010004000000ULL : 0x026d0005ULL;
-    UntypedRecordFile file{version, {{"one", {'x'}}, {"empty", {}}}, wide ? 8u : 4u};
-    for (auto mode : {Compression::plain, Compression::deflate, Compression::zlib}) {
+  for (auto format: {ReplayFormat::ph3sx, ReplayFormat::zlabel}) {
+    bool              wide    = format == ReplayFormat::zlabel;
+    auto              version = wide ? 0x26d0010004000000ULL : 0x026d0005ULL;
+    UntypedRecordFile file{
+      version, {{"one", {'x'}}, {"empty", {}}},
+       wide ? 8u : 4u
+    };
+    for (auto mode: {Compression::plain, Compression::deflate, Compression::zlib}) {
       auto encoded = encode_untyped_record(file, magic, mode);
       check(encoded.has_value());
       auto result = decode_untyped_record(*encoded, magic);
@@ -167,30 +177,35 @@ void extended_record(fs::path const& root) {
       std::ranges::copy(cfg, packed_file.begin());
       check(!decode_untyped_record(packed_file, cfg) && !decode_untyped_record(packed_file, cfg, codec));
     }
-    auto oversized = file;
-    oversized.entries = {{"userData", {0, 0, 32, 0}}};
+    auto oversized    = file;
+    oversized.entries = {
+      {"userData", {0, 0, 32, 0}}
+    };
     auto invalid = encode_untyped_record(oversized, std::string_view{"DNHRPY\0\0", 8});
     check(invalid && !decode_replay(std::as_bytes(std::span(*invalid))));
     file.entries.push_back(file.entries.front());
     check(!encode_untyped_entries(file.entries));
     ReplayData data;
-    data.format = format;
+    data.format         = format;
     data.format_version = version;
-    data.average_fps = 59.125;
-    data.player_id = "player";
-    data.user_name = "録画";
-    data.total_score = huge;
-    data.user_data = values;
-    for (int i : {1, 4}) {
-      auto& stage = data.stages[i];
-      stage.main_id = "stage";
-      stage.last_score = huge - i;
+    data.average_fps    = 59.125;
+    data.player_id      = "player";
+    data.user_name      = "録画";
+    data.total_score    = huge;
+    data.user_data      = values;
+    for (int i: {1, 4}) {
+      auto& stage       = data.stages[i];
+      stage.main_id     = "stage";
+      stage.last_score  = huge - i;
       stage.start_score = huge - 5;
       stage.graze = stage.point = huge;
-      stage.key_record = {{-1, 1, 1}, {0x1d, 17, 3}};
-      stage.end_frame = 31;
-      stage.rand_seed = 0xffffffffu;
-      stage.fps = {59.f, 60.f};
+      stage.key_record          = {
+        {  -1,  1, 1},
+        {0x1d, 17, 3}
+      };
+      stage.end_frame           = 31;
+      stage.rand_seed           = 0xffffffffu;
+      stage.fps                 = {59.f, 60.f};
       stage.common_data["area"] = values;
     }
     data.comment = std::string{"A\0BC", 4};
@@ -243,16 +258,16 @@ void extended_record(fs::path const& root) {
     auto area = info->get_stage_data(4)->get_common_data("area");
     check(area && area->get_value("0").as_int() == huge && area->get_value("5").utf8() == "AB");
     check(fs::remove(engine::io::native_path(recording)));
-    for (auto n : {std::size_t{7}, std::size_t{15}, packed->size() - 1})
+    for (auto n: {std::size_t{7}, std::size_t{15}, packed->size() - 1})
       check(!decode_replay(std::span(*packed).first(n)));
     packed->back() ^= std::byte{1};
     check(!decode_replay(*packed));
 
     ScriptClientBase host({}, wide ? DialectProfile::zlabel_default() : DialectProfile::ph3sx_default());
-    auto path = engine::io::utf8_path((root / (wide ? "wide.bin" : "narrow.bin")).native());
-    auto& store = *host.get_common_data_manager();
+    auto             path  = engine::io::utf8_path((root / (wide ? "wide.bin" : "narrow.bin")).native());
+    auto&            store = *host.get_common_data_manager();
     store.create_area("A");
-    auto cell = value::integer(huge);
+    auto cell  = value::integer(huge);
     auto token = store.load_handle("A", "score", &cell);
     check(token > 0xffffffffLL && store.access_handle(token, nullptr, nullptr));
     engine::runtime::ScriptCommonDataManager second;
@@ -262,8 +277,9 @@ void extended_record(fs::path const& root) {
     value      shared;
     check(imported && second.access_handle(imported, &shared, nullptr) && shared.as_int() == huge);
     check(store.load_handle("A", "score", nullptr) == token);
-    auto* types = ScriptClientBase::get_default_script_type_manager();
-    constexpr std::string_view sample_text{"A\xf0\x9f\x98\x80" "B"};
+    auto*                      types = ScriptClientBase::get_default_script_type_manager();
+    constexpr std::string_view sample_text{"A\xf0\x9f\x98\x80"
+                                           "B"};
     store.get_data("A")->set_value("text", value(types->get_string_type(), sample_text));
     store.get_data("A")->set_value("flag", value(types->get_boolean_type(), true));
     auto source = store.get_data("A");
@@ -345,10 +361,10 @@ void extended_record(fs::path const& root) {
     check(fs::remove(engine::io::native_path(output)));
     auto id = store.load_handle("A", "score", nullptr);
     // Unpaired high and low surrogates must not replace the live area.
-    for (auto corrupt : {14u, 17u}) {
+    for (auto corrupt: {14u, 17u}) {
       auto const offset   = corrupt - (wide ? 0u : 4u);
       entry->data[offset] = 0;
-      auto malformed = encode_untyped_record(*saved, magic);
+      auto malformed      = encode_untyped_record(*saved, magic);
       check(
         malformed
         && engine::io::atomic_write(engine::io::native_path(path), std::as_bytes(std::span(*malformed)), true)
@@ -462,7 +478,7 @@ void replay_name_truncation() {
 
 void config_recovery(fs::path const& dir) {
   check(fs::create_directory(dir));
-  auto const cfg_path = dir / "dnc_config.dat", native = dir / "config.dat";
+  auto const                    cfg_path = dir / "dnc_config.dat", native = dir / "config.dat";
   auto const                    folder = engine::io::utf8_path(dir.native());
   engine::config::Configuration cfg(folder);
   check(!cfg.load_config_file() && !fs::exists(cfg_path) && !fs::exists(native));
@@ -495,7 +511,10 @@ void config_recovery(fs::path const& dir) {
         "bMouseVisible"})
     check(legacy.is_exists(name));
   RecordBuffer full;
-  check(full.read_from_file(engine::io::utf8_path(cfg_path.wstring())) && full.get_entry_count() == 10 + std::ssize(graphics));
+  check(
+    full.read_from_file(engine::io::utf8_path(cfg_path.wstring()))
+    && full.get_entry_count() == 10 + std::ssize(graphics)
+  );
   check(!legacy.is_exists("ui_theme") && full.get_record_as_string_a("ui_theme") == graphics.at("ui_theme"));
   check(!legacy.is_exists("disable_ime") && full.get_record_as_boolean("disable_ime"));
   check(!legacy.is_exists("game_mode") && full.get_record_as_string_a("game_mode") == "ph3");
@@ -515,7 +534,7 @@ void config_recovery(fs::path const& dir) {
 
   fs::remove(native);
   fs::rename(cfg_path, native);
-  auto const       prior = bytes(native);
+  auto const                    prior = bytes(native);
   engine::config::Configuration migrated(folder);
   check(migrated.load_config_file() && migrated.get_window_size() == 2 && migrated.graphics == graphics);
   check(!fs::exists(cfg_path) && migrated.save_config_file(true) && bytes(native) == prior);
@@ -539,6 +558,17 @@ void config_recovery(fs::path const& dir) {
   check(migrated.get_screen_mode() == fullscreen && migrated.get_pad_index() == 2);
   check(migrated.is_log_window() && migrated.is_log_file() && !migrated.is_mouse_visible());
   check(migrated.key(0)->get_key_code() == 33 && migrated.graphics == graphics);
+  migrated.graphics["window_size"] = "1440x1080";
+  check(migrated.save_config_file(true));
+  legacy.set_record_as_integer("sizeWindow", 3);
+  check(legacy.write_to_file(engine::io::utf8_path(native.wstring())));
+  newer();
+  check(migrated.load_config_file() && migrated.get_window_size() == 3 && migrated.graphics.at("window_size").empty());
+  legacy.set_record_as_integer("sizeWindow", 4);
+  check(legacy.write_to_file(engine::io::utf8_path(native.wstring())));
+  newer();
+  check(migrated.load_config_file() && migrated.get_window_size() == 4);
+  migrated.graphics = graphics;
   check(migrated.save_config_file(true));
   write_bytes(native, "broken legacy");
   newer();
@@ -620,7 +650,7 @@ void keys(RecordBuffer& rec) {
   key->set_key_state(KEY_FREE);
   player.update(true, sample, apply);
   check(key->get_key_state() == KEY_HOLD);  // no synthetic release at EOF
-  RecordBuffer bad;
+  RecordBuffer       bad;
   std::array<int, 6> raw{7, 0, KEY_PUSH, 7, 0, KEY_HOLD};
   bad.set_record("data", raw.data(), sizeof(raw));
   for (int count: {-1, INT_MAX, 0, 1, 3}) {
@@ -671,9 +701,9 @@ void roundtrip(fs::path const& root) {
   stage->set_last_score(12345678902LL);
   stage->set_player_life(3.5);
   stage->set_graze(112);
-  auto*                             types       = ScriptClientBase::get_default_script_type_manager();
-  ScriptCommonData                  area;
-  auto                              string_type = types->get_array_type(types->get_char_type());
+  auto*            types = ScriptClientBase::get_default_script_type_manager();
+  ScriptCommonData area;
+  auto             string_type = types->get_array_type(types->get_char_type());
   area.set_value("note", value(string_type, std::wstring(L"保存\U0001f31f")));
   area.set_value("empty", value(string_type, std::wstring{}));
   area.set_value("flag", value(types->get_boolean_type(), true));
@@ -762,11 +792,13 @@ auto replay_inputs(std::string const& path) -> void {
       for (auto key: engine::stg::replay_keys) input.add(key);
       check(input.read(*stage->get_replay_key_record()));
       engine::runtime::ScriptRandom random;
-      random.set_mode(info->format == engine::stg::ReplayFormat::classic
-        ? engine::script::RngMode::ph3_mt_u32 : engine::script::RngMode::ph3sx_xoshiro256ss);
+      random.set_mode(
+        info->format == engine::stg::ReplayFormat::classic ? engine::script::RngMode::ph3_mt_u32
+                                                           : engine::script::RngMode::ph3sx_xoshiro256ss
+      );
       random.initialize_state(stage->get_rand_seed());
       std::uint64_t digest{};
-      auto apply = [&](int key, int state) {
+      auto          apply = [&](int key, int state) {
         digest = digest * 257u + static_cast<unsigned>(key) * 4u + static_cast<unsigned>(state);
       };
       for (std::uint32_t frame{}; frame < stage->get_end_frame(); ++frame) {
@@ -777,13 +809,18 @@ auto replay_inputs(std::string const& path) -> void {
     };
     auto first = run();
     check(first == run());
-    std::println("stage {} frames {} seed {:#x} input and RNG digest {:x}", index, stage->get_end_frame(),
-                 stage->get_rand_seed(), first);
+    std::println(
+      "stage {} frames {} seed {:#x} input and RNG digest {:x}",
+      index,
+      stage->get_end_frame(),
+      stage->get_rand_seed(),
+      first
+    );
   }
 }
 
 auto main(int argc, char** argv) -> int {
-  auto const arguments = engine::platform::normalize_arguments(argc, argv);
+  auto const                              arguments = engine::platform::normalize_arguments(argc, argv);
   std::span<std::string_view const> const options{arguments};
   if (options.size() == 3 && options[1] == "--replay-inputs") {
     replay_inputs(std::string{options[2]});
@@ -792,7 +829,11 @@ auto main(int argc, char** argv) -> int {
   if (options.size() == 2 && options[1] == "--config-fixture") {
     auto const dir = fs::path(PathProperty::get_module_directory());
     check(!fs::exists(dir / "config.dat") && !fs::exists(dir / "dnc_config.dat"));
-    return engine::config::Configuration{engine::io::utf8_path(PathProperty::get_module_directory())}.save_config_file(false) ? 0 : 1;
+    return engine::config::Configuration{engine::io::utf8_path(PathProperty::get_module_directory())}.save_config_file(
+             false
+           )
+           ? 0
+           : 1;
   }
   auto root = fs::current_path()
             / ("replay-test-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()));

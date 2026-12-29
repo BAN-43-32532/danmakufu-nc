@@ -1,10 +1,11 @@
+#include <version>
 #include <cstdint>
 #include <cstdio>
-#include <version>
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_hints.h>
 #include <windows.h>
+// The IMM header requires Win32 handle declarations.
 #include <imm.h>
 
 import std;
@@ -98,8 +99,8 @@ auto configuration() -> void {
   static_assert(resolve_theme(0, false) == ThemeMode::light);
   static_assert(resolve_theme(2, false, "unknown") == ThemeMode::dark);
   constexpr auto light = palette_for(ThemeMode::light), dark = palette_for(ThemeMode::dark),
-                 high = palette_for(ThemeMode::high_contrast);
-  auto contrast       = [](std::uint32_t a, std::uint32_t b) {
+                 high     = palette_for(ThemeMode::high_contrast);
+  auto           contrast = [](std::uint32_t a, std::uint32_t b) {
     auto luminance = [](std::uint32_t rgb) {
       auto channel = [](unsigned v) {
         auto s = static_cast<double>(v & 255) / 255.;
@@ -155,12 +156,27 @@ auto configuration() -> void {
   }
   );
   check(fit_window(sizes.back(), {1920, 1080}, sizes) == WindowExtent{1440, 1080});
+  check(fit_window({1280, 960}, {1920, 961}, sizes) == WindowExtent{1280, 960});
+  check(
+    client_bounds(0).width == std::numeric_limits<int>::max()
+    && client_bounds(0).height == std::numeric_limits<int>::max()
+  );
+  {
+    std::vector<WindowExtent> custom{
+      { 640,  480},
+      {1120,  840},
+      {1280,  960},
+      {1600, 1200}
+    };
+    check(fit_window({1600, 1200}, {1920, 961}, custom) == WindowExtent{1280, 960});
+    check(fit_window({1280, 960}, {1920, 900}, custom) == WindowExtent{1120, 840});
+  }
   for (auto size: sizes) check(parse_window_size(format_window_size(size)) == size);
   auto wide = window_size_presets(1280, 720);
   check(wide.front() == WindowExtent{1280, 720} && wide.back() == WindowExtent{3840, 2160});
   check(std::ranges::is_sorted(wide, {}, &WindowExtent::height));
   check(!parse_window_size("320x239") && !parse_window_size("320x240 ") && parse_window_size("320x240"));
-  auto                          model      = ConfigModel::from_configuration(cfg);
+  auto model                               = ConfigModel::from_configuration(cfg);
   model.graphics["ui_language"]            = "ja";
   model.graphics["ignored_update_version"] = "1.0.0";
   model.graphics["mute"]                   = "1";
@@ -665,17 +681,18 @@ auto main(int argc, char** argv) -> int {
     return 1;
   }
   {
-    auto const dir = process::module_directory();
-    std::stop_source timeout;
-    std::mutex mutex;
+    auto const              dir = process::module_directory();
+    std::stop_source        timeout;
+    std::mutex              mutex;
     std::condition_variable timer;
-    bool finished{};
-    std::jthread watchdog{[&] {
+    bool                    finished{};
+    std::jthread            watchdog{[&] {
       std::unique_lock lock{mutex};
       if (!timer.wait_for(lock, std::chrono::seconds{5}, [&] { return finished; })) timeout.request_stop();
     }};
-    auto const child = process::run(dir, dir + "dnc_platform_test.exe", "dnc_platform_test.exe --probe-crash",
-                                    {.stop = timeout.get_token()});
+    auto const              child = process::run(
+      dir, dir + "dnc_platform_test.exe", "dnc_platform_test.exe --probe-crash", {.stop = timeout.get_token()}
+    );
     {
       std::lock_guard lock{mutex};
       finished = true;
@@ -692,9 +709,10 @@ auto main(int argc, char** argv) -> int {
   check(normalized.size() == 4 && normalized[0] == "dnc.exe" && normalized[1].empty());
   check(normalized[2] == "--headless" && normalized[3] == "stage.dnh");
   auto directory = std::format("{}\\single-instance", std::filesystem::current_path().string());
-  auto variant = directory;
+  auto variant   = directory;
   std::ranges::replace(variant, '\\', '/');
-  for (auto& ch: variant) if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - ('a' - 'A'));
+  for (auto& ch: variant)
+    if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - ('a' - 'A'));
   variant += "///";
   SingleInstance canonical, alias;
   check(canonical.acquire("dnc_platform_test", "C:/a//b/./c/.."));
@@ -730,7 +748,10 @@ auto main(int argc, char** argv) -> int {
     .headless = true
   };
   check(show_error_dialog(spec) == DialogAction::suppressed);
-  check(format_error_clipboard(spec) == "dnc\r\n\r\nLoad failed\r\n\r\nMissing file\r\n\r\n路径\r\n\r\nLog: C:\\日志\\game.log");
+  check(
+    format_error_clipboard(spec)
+    == "dnc\r\n\r\nLoad failed\r\n\r\nMissing file\r\n\r\n路径\r\n\r\nLog: C:\\日志\\game.log"
+  );
   check(format_error_clipboard({.title = "Config", .summary = "Busy"}) == "Config\r\n\r\nBusy");
   if (arguments.size() == 2 && arguments[1] == "--window") {
     Window window;
@@ -761,10 +782,10 @@ auto main(int argc, char** argv) -> int {
     }));
     receiver.publish_window(window.sdl_window());
     std::atomic_bool done{};
-    bool accepted{};
-    std::jthread sender{[&] {
+    bool             accepted{};
+    std::jthread     sender{[&] {
       auto result = process::run(dir, dir + "dnc_platform_test.exe", "dnc_platform_test.exe --forward", {});
-      accepted = result && result->code == 0;
+      accepted    = result && result->code == 0;
       done.store(true);
     }};
     while (!done.load()) {
@@ -783,8 +804,8 @@ auto main(int argc, char** argv) -> int {
     std::println("Hidden SDL window publication, ownership and release passed");
     check(window.ime_enabled());
     // A private desktop can have no default IME. Exercise a real, owned context in that case.
-    auto initial = ImmGetContext(hwnd);
-    bool const owned = !initial;
+    auto       initial = ImmGetContext(hwnd);
+    bool const owned   = !initial;
     if (owned) {
       initial = ImmCreateContext();
       check(initial != nullptr);

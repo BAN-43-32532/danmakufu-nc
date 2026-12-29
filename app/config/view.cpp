@@ -144,10 +144,12 @@ auto View::device() -> void {
   gui::SameLine(0, 26 * scale);
   gui::RadioButton(label(labels::device[1]), &draft.mode_screen, 0);
   gui::BeginDisabled(!draft.mode_screen);
-  auto& value = draft.graphics.at("window_size");
-  auto  saved = visual::parse_window_size(value).value_or(
-    visual::resolve_window_extent({logical.width, logical.height, draft.size_window})
-  );
+  auto&      value = draft.graphics.at("window_size");
+  auto const default_size =
+    !custom_sizes.empty() && draft.size_window >= 0 && std::cmp_less(draft.size_window, custom_sizes.size())
+      ? custom_sizes[static_cast<std::size_t>(draft.size_window)]
+      : visual::resolve_window_extent({logical.width, logical.height, draft.size_window});
+  auto saved = visual::parse_window_size(value).value_or(default_size);
   auto sizes = visual::window_size_presets(logical.width, logical.height);
   sizes.append_range(custom_sizes);
   sizes.push_back(saved);
@@ -267,9 +269,10 @@ auto View::flag(labels::Text const& text, char const* key) -> void {
 auto View::number(char const* key, int n, int low, int high, char const* unit) -> void {
   auto& value       = draft.graphics.at(key);
   float input_width = std::ceil(gui::CalcTextSize("00000").x + 2 * gui::GetStyle().FramePadding.x);
-  float reserved    =
-    input_width + std::ranges::max(gui::CalcTextSize("nit").x, gui::CalcTextSize(unit).x)
-    + 2 * gui::GetStyle().ItemSpacing.x + 2;
+  float reserved    = input_width
+                    + std::ranges::max(gui::CalcTextSize("nit").x, gui::CalcTextSize(unit).x)
+                    + 2 * gui::GetStyle().ItemSpacing.x
+                    + 2;
   gui::PushID(key);
   gui::SetNextItemWidth(-reserved);
   if (gui::SliderInt("##slider", &n, low, high, "", ImGuiSliderFlags_AlwaysClamp)) value = std::to_string(n);

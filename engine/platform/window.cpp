@@ -190,9 +190,26 @@ auto client_bounds(std::uint32_t display) noexcept -> ClientBounds {
   SDL_Rect bounds{};
   if (!display || !SDL_GetDisplayUsableBounds(display, &bounds))
     return {std::numeric_limits<int>::max(), std::numeric_limits<int>::max()};
-  // Windows per-monitor v2 reports work area pixels. Scale only the frame allowance.
-  auto margin = static_cast<int>(std::lround(48.0 * std::ranges::max(1.f, SDL_GetDisplayContentScale(display))));
-  return {bounds.w, std::ranges::max(1, bounds.h - margin)};
+  // Windows per-monitor v2 reports work area pixels. Subtract only the visible titlebar and 1 px bottom hairline.
+  auto const scale = std::ranges::max(1.f, SDL_GetDisplayContentScale(display));
+  int        extra_h{};
+#ifdef _WIN32
+  RECT            rect{};
+  constexpr DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+  auto const      dpi   = static_cast<UINT>(std::lround(96.0 * static_cast<double>(scale)));
+  using AdjustForDpi    = BOOL(WINAPI*)(LPRECT, DWORD, BOOL, DWORD, UINT);
+  bool adjusted{};
+  if (auto user32 = GetModuleHandleW(L"user32.dll")) {
+    auto const addr = std::bit_cast<std::uintptr_t>(GetProcAddress(user32, "AdjustWindowRectExForDpi"));
+    if (auto const fn = std::bit_cast<AdjustForDpi>(addr)) adjusted = fn(&rect, style, FALSE, 0, dpi) != FALSE;
+  }
+  if (!adjusted) adjusted = AdjustWindowRectEx(&rect, style, FALSE, 0) != FALSE;
+  extra_h = adjusted ? std::ranges::max(0, static_cast<int>(-rect.top)) + 1
+                     : static_cast<int>(std::lround(32.0 * static_cast<double>(scale)));
+#else
+  extra_h = static_cast<int>(std::lround(32.0 * static_cast<double>(scale)));
+#endif
+  return {bounds.w, std::ranges::max(1, bounds.h - extra_h)};
 }
 
 auto Window::open(WindowConfig const& config) -> status {
@@ -205,13 +222,36 @@ auto Window::open(WindowConfig const& config) -> status {
     impl_.reset();
     return std::unexpected(error::platform_unavailable);
   }
-  auto [max_w, max_h]  = client_bounds(SDL_GetPrimaryDisplay());
-  auto sizes           = presentation::window_size_presets(config.logical_width, config.logical_height);
+  auto const primary = SDL_GetPrimaryDisplay();
+  auto       display = primary;
+  float      mx{}, my{};
+  SDL_GetGlobalMouseState(&mx, &my);
+  SDL_Point const cursor{.x = static_cast<int>(std::lround(mx)), .y = static_cast<int>(std::lround(my))};
+  if (auto const hovered = SDL_GetDisplayForPoint(&cursor)) display = hovered;
+  auto [max_w, max_h] = client_bounds(display);
+  auto sizes          = presentation::window_size_presets(config.logical_width, config.logical_height);
+  for (auto const [cw, ch]: config.custom_sizes) sizes.push_back({cw, ch});
+  std::ranges::sort(sizes, {}, [](auto size) { return std::pair{size.width, size.height}; });
+  sizes.erase(std::ranges::unique(sizes).begin(), sizes.end());
   auto [width, height] = presentation::fit_window({config.width, config.height}, {max_w, max_h}, sizes);
   impl_->window        = SDL_CreateWindow(
     config.title.c_str(), width, height, sdl::window_high_pixel_density | sdl::window_hidden | config.flags
   );
-  if (!impl_->window || !native_handle() || (config.fullscreen && !SDL_SetWindowFullscreen(impl_->window, true))) {
+  if (!impl_->window || !native_handle()) {
+    impl_.reset();
+    return std::unexpected(error::platform_unavailable);
+  }
+  if (display && display != primary && !config.fullscreen) {
+    SDL_Rect usable{};
+    if (SDL_GetDisplayUsableBounds(display, &usable)) {
+      int top{}, left{}, bottom{}, right{};
+      SDL_GetWindowBordersSize(impl_->window, &top, &left, &bottom, &right);
+      auto const pos_x = usable.x + left + std::ranges::max(0, (usable.w - left - right - width) / 2);
+      auto const pos_y = usable.y + top + std::ranges::max(0, (usable.h - top - bottom - height) / 2);
+      SDL_SetWindowPosition(impl_->window, pos_x, pos_y);
+    }
+  }
+  if (config.fullscreen && !SDL_SetWindowFullscreen(impl_->window, true)) {
     impl_.reset();
     return std::unexpected(error::platform_unavailable);
   }

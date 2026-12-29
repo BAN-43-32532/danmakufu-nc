@@ -63,16 +63,25 @@ struct Session {
 auto configure(Configuration const& config, engine::config::Options const& options) -> engine::platform::WindowConfig {
   auto title = config.get_window_title();
   if (title.empty()) title = std::string{"dnc "} + DNC_ENGINE_VERSION;
-  auto w = config.get_screen_width(), h = config.get_screen_height();
-  auto extent = engine::presentation::parse_window_size(options.at("window_size"))
-                  .value_or(engine::presentation::resolve_window_extent({w, h, config.get_window_size()}));
+  auto        w            = config.get_screen_width();
+  auto        h            = config.get_screen_height();
+  auto const& custom_sizes = config.window_size_list();
+  auto const  size_index   = config.get_window_size();
+  auto const  fallback     = !custom_sizes.empty() && size_index >= 0 && std::cmp_less(size_index, custom_sizes.size())
+                             ? custom_sizes[static_cast<std::size_t>(size_index)]
+                             : engine::presentation::resolve_window_extent({w, h, size_index});
+  auto const  extent       = engine::presentation::parse_window_size(options.at("window_size")).value_or(fallback);
+  std::vector<engine::platform::ClientBounds> bounds_list;
+  bounds_list.reserve(custom_sizes.size());
+  for (auto const size: custom_sizes) bounds_list.push_back({size.width, size.height});
   return {
     .title          = title,
     .width          = extent.width,
     .height         = extent.height,
     .fullscreen     = config.get_screen_mode() == 0,
     .logical_width  = w,
-    .logical_height = h
+    .logical_height = h,
+    .custom_sizes   = std::move(bounds_list)
   };
 }
 

@@ -670,6 +670,7 @@ auto Configuration::load_config_file() -> bool {
   apply_screen_mode(presentation::GameMode::automatic);
   if (!source.exists) return false;
 
+  std::optional<record::UntypedRecordFile> untyped_native;
   if (auto raw = record::read_untyped_record(native, {.magic = std::string_view("DNHCNFG\0", 8)}); raw) {
     detected_engine_ = detect_untyped_engine(*raw);
     if (detected_engine_ == script::DetectedEngine::ph3sx && detect_directory_zlabel(root_))
@@ -682,6 +683,7 @@ auto Configuration::load_config_file() -> bool {
       graphics["ui_language"] = platform::default_ui_language();
       return true;
     }
+    untyped_native = std::move(*raw);
   }
 
   auto load = [](auto const& path, RecordBuffer& record) {
@@ -704,8 +706,38 @@ auto Configuration::load_config_file() -> bool {
   if (primary.exists && !native_read_only_) {
     RecordBuffer legacy;
     if (original.modified > primary.modified && load(native, legacy)) {
+      auto const prev_size = size_window_;
       if (!apply_native_fields(legacy, *this, keys_) || !write_native_fields(persisted_, *this, keys_, &legacy))
         return false;
+      auto const expected = presentation::resolve_window_extent({screen_.width, screen_.height, size_window_});
+      if (
+        size_window_ != prev_size
+        || (!graphics["window_size"].empty() && presentation::parse_window_size(graphics["window_size"]) != expected)
+      )
+        graphics["window_size"].clear();
+    }
+  } else if (primary.exists && native_read_only_ && untyped_native && original.modified > primary.modified) {
+    auto const saved_mode   = mode_screen_;
+    auto const saved_size   = size_window_;
+    auto const saved_fps    = fps_type_;
+    auto const saved_pad    = pad_index_;
+    auto const saved_log    = b_log_window_;
+    auto const saved_file   = b_log_file_;
+    auto const saved_mouse  = b_mouse_visible_;
+    auto const saved_keys   = keys_;
+    auto const saved_window = graphics["window_size"];
+    auto const saved_vsync  = graphics["vsync"];
+    if (!(apply_untyped_fields(*untyped_native, *this, keys_) && write_native_fields(persisted_, *this, keys_))) {
+      mode_screen_            = saved_mode;
+      size_window_            = saved_size;
+      fps_type_               = saved_fps;
+      pad_index_              = saved_pad;
+      b_log_window_           = saved_log;
+      b_log_file_             = saved_file;
+      b_mouse_visible_        = saved_mouse;
+      keys_                   = saved_keys;
+      graphics["window_size"] = saved_window;
+      graphics["vsync"]       = saved_vsync;
     }
   }
   return true;

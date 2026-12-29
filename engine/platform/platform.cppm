@@ -279,12 +279,13 @@ struct ClientBounds {
 [[nodiscard]] auto client_bounds(std::uint32_t display) noexcept -> ClientBounds;
 
 struct WindowConfig {
-  std::string   title;
-  int           width{}, height{};
-  bool          fullscreen{};
-  std::uint64_t flags{};
-  bool          disable_ime{};
-  int           logical_width{}, logical_height{};
+  std::string               title;
+  int                       width{}, height{};
+  bool                      fullscreen{};
+  std::uint64_t             flags{};
+  bool                      disable_ime{};
+  int                       logical_width{}, logical_height{};
+  std::vector<ClientBounds> custom_sizes{};
 };
 
 struct WindowMetrics {

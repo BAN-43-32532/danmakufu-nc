@@ -808,8 +808,21 @@ void configs(std::filesystem::path const& root) {
       && migrated.detected_engine() == (zlabel ? script::DetectedEngine::zlabel : script::DetectedEngine::ph3sx)
     );
     check(migrated.get_window_size() == Configuration::window_size_1280x960 && migrated.graphics.at("vsync") == "1");
-    migrated.graphics["game_mode"]   = "ph3";
-    migrated.graphics["window_size"] = "960x720";
+    migrated.graphics["window_size"]   = "640x480";
+    migrated.graphics["cas_sharpness"] = "77";
+    check(migrated.save_config_file(true));
+    auto const bumped_time = fs::last_write_time(folder / "dnc_config.dat") + std::chrono::seconds(5);
+    fs::last_write_time(native_file, bumped_time);
+    Configuration synced(io::utf8_path(folder.wstring()));
+    check(
+      synced.graphics.at("window_size") == "1280x960"
+      && synced.get_window_size() == Configuration::window_size_1280x960
+      && synced.graphics.at("cas_sharpness") == "77"
+    );
+    fs::last_write_time(native_file, original_time);
+    migrated.graphics["cas_sharpness"] = "35";
+    migrated.graphics["game_mode"]     = "ph3";
+    migrated.graphics["window_size"]   = "960x720";
     check(migrated.save_config_file(true));
     Configuration with_primary(io::utf8_path(folder.wstring()));
     check(
