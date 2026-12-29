@@ -957,6 +957,29 @@ void projectiles() {
       beam_oracle(loose_draw, 1.f, 1.f, 1, 0, angle);
     }
   }
+  {
+    // Effect vertices carry white diffuse. Only ICOLOR receives the object tint.
+    auto colored     = emitter;
+    colored.extended = colored.subpixel = true;
+    colored.color                       = 0x80402010u;
+    colored.scale                       = {-1.8f, 3.2f, 0.f};
+    beams.width[index]                  = 75;
+    beams.length[index]                 = 90;
+    beams.direction[index]              = 0.;
+    beams.growth[index]                 = 1.;
+    QuadBatchBuilder::Parameters params;
+    QuadBatchBuilder             local{.vertices = {}, .extended = true, .parameters = &params};
+    colored.render(def, {64, 64}, engine::math::identity(), [&](int) { return &local; });
+    check(
+      local.vertices.size() == 6 && params.tint == scale_alpha(colored.color, static_cast<float>(def.alpha) / 255.f)
+    );
+    for (auto const& point: local.vertices) check(point.diffuse_color == 0xffffffffu);
+    auto point        = local.vertices[0].position;
+    point.x          += .5f;
+    point.y          += .5f;
+    auto const corner = engine::math::mul(point, params.world);
+    check(std::abs(corner.x - 388.3f) < .001f && std::abs(corner.y - 168.2f) < .001f);
+  }
   engine::world::CurveHistory segment;
   segment.push({0, 0}, 2);
   segment.push({12, 16}, 2);

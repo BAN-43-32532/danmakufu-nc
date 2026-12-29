@@ -23,9 +23,15 @@ struct RectF {
 };
 
 struct QuadBatchBuilder {
+  struct Parameters {
+    math::Mat4 world{math::identity()};
+    Color      tint{0xffffffffu};
+  };
+
   std::vector<TransformedVertex> vertices;
   static constexpr std::size_t   limit = 65536;
   bool                           extended{};
+  Parameters*                    parameters{};
 
   auto clear() -> void { vertices.clear(); }
 

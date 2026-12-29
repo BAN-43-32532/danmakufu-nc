@@ -108,6 +108,19 @@ auto
 QuadBatchBuilder::quad(RectI src, RectF dest, TextureSize size, Color color, math::Mat4 const& matrix, bool subpixel)
   -> void {
   if (!(size.width > 0 && size.height > 0)) return;
+  if (parameters) {
+    parameters->world = matrix;
+    parameters->tint  = color;
+    auto local        = corners(src, size, dest, 0xffffffffu);
+    for (auto& v: local) {
+      // pixel_edge restores local coordinates before the vertex effect.
+      v.position.x -= .5f;
+      v.position.y -= .5f;
+      v.position.z  = 0.f;
+    }
+    append(local);
+    return;
+  }
   auto v = corners(src, size, dest, color);
   for (auto& p: v) {
     p.position = math::mul(p.position, matrix);
@@ -176,6 +189,14 @@ auto ShotDraw::render(
   };
   if (form == Beam::curve) {
     if (delayed) {
+      if (extended) {
+        auto const roll        = style && style->custom_spin ? style->velocity * age : direction + 90.;
+        auto const f           = static_cast<float>(expansion);
+        auto const translation = math::translation(static_cast<float>(position.x), static_cast<float>(position.y), z);
+        auto const transform   = math::mul(math::scale(f, f, 1.f), sprite_rotation({}, roll));
+        dest->quad(src, shifted_rect(src), size, tint, math::mul(math::mul(transform, translation), camera), true);
+        return;
+      }
       auto v            = subpixel ? corners(src, size, shifted_rect(src), tint) : corners(src, size, rect, tint);
       auto const [s, c] = simd::sincos(
         style && style->custom_spin ? radians(static_cast<float>(style->velocity * age)) : direction + radians(270.f)
@@ -200,6 +221,7 @@ auto ShotDraw::render(
       return;
     }
     if (!curve || curve->size() < 2) return;
+    if (dest->parameters) dest->parameters->tint = color;
     bool const connected{style && style->tip_connect};
     auto const count{curve->size() - (connected ? 0u : 1u)};
     auto       point = [&](std::size_t index) { return (*curve)[index % curve->size()]; };
@@ -264,7 +286,8 @@ auto ShotDraw::render(
                                  : node > middle ? static_cast<double>(node - middle + 1) / static_cast<double>(middle)
                                                  : 0.;
           auto const fade_factor = std::ranges::max(0., 1. - ratio * beams.tip[slot]);
-          color_at_node          = scale_alpha(color, static_cast<float>(fade_factor) * alpha_rate);
+          color_at_node =
+            scale_alpha(dest->parameters ? 0xffffffffu : color, static_cast<float>(fade_factor) * alpha_rate);
         }
         auto cosine{c}, sine{s};
         if (style && node < style->nodes.size()) {

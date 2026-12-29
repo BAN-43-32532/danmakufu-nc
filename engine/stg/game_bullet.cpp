@@ -13,11 +13,34 @@ auto extended_shots() -> bool {
 }
 }  // namespace
 
-auto OrderedSprites::select(int mode, Texture const& texture) -> QuadBatchBuilder* {
+auto OrderedSprites::select(int mode, Texture const& texture, dx::Image const& target, dx::Effect const& effect)
+  -> QuadBatchBuilder* {
   if (mode <= DirectGraphics::MODE_BLEND_NONE || std::cmp_greater_equal(mode, layers_.size())) return nullptr;
-  auto& layer = layers_[static_cast<std::size_t>(mode)];
-  if (layer.runs.empty() || layer.runs.back().texture != &texture)
-    layer.runs.push_back({.texture = &texture, .first = layer.batch.vertices.size()});
+  auto&       layer      = layers_[static_cast<std::size_t>(mode)];
+  auto&       runs       = layer.runs;
+  auto&       materials  = layer.materials;
+  auto const* last       = runs.empty() ? nullptr : &runs.back();
+  auto const* prior      = last && last->material ? &materials[last->material - 1] : nullptr;
+  layer.batch.parameters = nullptr;
+  if (!target && !effect) {
+    if (!last || prior || last->texture != &texture)
+      runs.push_back({.texture = &texture, .first = layer.batch.vertices.size()});
+  } else {
+    auto vertex = false;
+    if (effect && effect->effect) {
+      auto const& program = effect->effect->program;
+      if (auto tech = effect->parameters().select(program); tech && *tech < program.techniques.size()) {
+        auto const& passes = program.techniques[*tech].passes;
+        vertex             = !passes.empty() && !passes.front().vertex.empty();
+      }
+    }
+    // Each vertex effect owns a distinct WORLD and ICOLOR, even for adjacent shots.
+    if (vertex || !prior || last->texture != &texture || prior->target != target || prior->effect != effect) {
+      auto& material = materials.emplace_back(Material{.target = target, .effect = effect, .vertex = vertex});
+      runs.push_back({.texture = &texture, .first = layer.batch.vertices.size(), .material = materials.size()});
+      if (vertex) layer.batch.parameters = &material.parameters;
+    }
+  }
   return &layer.batch;
 }
 
@@ -40,9 +63,16 @@ auto OrderedSprites::submit(bool item) -> void {
     auto& vertices = layer.batch.vertices;
     context().set_blend_mode(mode);
     for (std::size_t i{}; i < runs.size(); ++i) {
-      auto const [texture, first] = runs[i];
-      auto const last             = i + 1 == runs.size() ? vertices.size() : runs[i + 1].first;
-      if (last > first)
+      auto const [texture, first, material] = runs[i];
+      auto const last                       = i + 1 == runs.size() ? vertices.size() : runs[i + 1].first;
+      if (last <= first) continue;
+      auto const* state = material ? &layer.materials[material - 1] : nullptr;
+      auto        emit  = [&] {
+        runtime::VertexContext constants{};
+        if (state && state->vertex) {
+          constants.world = &state->parameters.world;
+          constants.tint  = state->parameters.tint;
+        }
         context().draw(
           {session::Primitive::triangles,
            static_cast<int>((last - first) / 3),
@@ -52,9 +82,16 @@ auto OrderedSprites::submit(bool item) -> void {
            item,
            false},
           texture->data.get(),
-          {}
+          state ? state->effect : dx::Effect{},
+          constants
         );
+      };
+      if (state && state->target && context().is_allow_render_target_change())
+        context().with_render_target(state->target, emit);
+      else emit();
     }
+    layer.batch.parameters = nullptr;
+    layer.materials.clear();
     layer.batch.clear();
     runs.clear();
   }
@@ -968,6 +1005,10 @@ auto ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
     draw.position.x = round(draw.position.x);
     draw.position.y = round(draw.position.y);
   }
+  dx::Image target;
+  if (queue && !objects->slot_targets.empty() && context().is_allow_render_target_change()) {
+    if (auto it = objects->slot_targets.find(object_id); it != objects->slot_targets.end()) target = it->second;
+  }
   auto submit = [&](auto* image) {
     auto const& tex = image->get_texture();
     if (!tex) return;
@@ -991,7 +1032,7 @@ auto ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
       {static_cast<float>(tex->get_width()), static_cast<float>(tex->get_height())},
       camera,
       [&](int mode) {
-      if (queue) return queue->select(mode, *tex);
+      if (queue) return queue->select(mode, *tex, target, data.shader[row]);
       auto* renderer = image->get_renderer_from_graphics_blend_type(mode);
       return renderer ? &renderer->batch : nullptr;
     }
@@ -1022,7 +1063,7 @@ auto ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
         {static_cast<float>(tex->get_width()), static_cast<float>(tex->get_height())},
         camera,
         [&](int mode) {
-        if (queue) return queue->select(mode, *tex);
+        if (queue) return queue->select(mode, *tex, target, data.shader[row]);
         auto* renderer = image->get_renderer_from_graphics_blend_type(mode);
         return renderer ? &renderer->batch : nullptr;
       }
@@ -1618,8 +1659,11 @@ auto StgItemManager::draw_user(int id, engine::math::Mat4 mat, bool subpixel, bo
   if (!texture || !m) return;
   auto const        mode = items.blend[r] ? items.blend[r] : def->get_render_type();
   QuadBatchBuilder* batch{};
-  if (extended_shots()) batch = queue_.select(mode, *texture);
-  else if (auto* renderer = def->get_renderer()) batch = &renderer->batch;
+  if (extended_shots()) {
+    auto&      targets = object_table().slot_targets;
+    auto const it      = targets.find(id);
+    batch              = queue_.select(mode, *texture, it == targets.end() ? dx::Image{} : it->second, items.shader[r]);
+  } else if (auto* renderer = def->get_renderer()) batch = &renderer->batch;
   if (!batch) return;
   engine::stg::ItemDraw{
     .position = {m->get_position_x(), m->get_position_y()},

@@ -3927,20 +3927,30 @@ class RenderPriorities {
 // ph3sx visits a whole owner queue in blend order, preserving registration
 // order even when a texture is used again after a different one.
 class OrderedSprites {
+  struct Material {
+    dx::Image                    target;
+    dx::Effect                   effect;
+    QuadBatchBuilder::Parameters parameters{};
+    bool                         vertex{};
+  };
+
   struct Run {
     Texture const* texture{};
     std::size_t    first{};
+    std::size_t    material{};
   };
 
   struct Layer {
-    QuadBatchBuilder batch{.vertices = {}, .extended = true};
-    std::vector<Run> runs;
+    QuadBatchBuilder      batch{.vertices = {}, .extended = true};
+    std::vector<Run>      runs;
+    std::vector<Material> materials;
   };
 
   std::array<Layer, DirectGraphics::MODE_BLEND_ALPHA_INV + 1> layers_{};
 
  public:
-  auto select(int mode, Texture const& texture) -> QuadBatchBuilder*;
+  auto select(int mode, Texture const& texture, dx::Image const& target = {}, dx::Effect const& effect = {})
+    -> QuadBatchBuilder*;
   auto submit(bool item) -> void;
 };
 
