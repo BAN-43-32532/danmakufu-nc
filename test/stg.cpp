@@ -691,6 +691,11 @@ void projectiles() {
     check(x == 10 && y == 0);
   }, [&](double, double) { ++rewards; });
   check(rewards == 1);
+  for (auto x: {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(), -1.e100}) {
+    auto invalid = shot.geometry(body, nullptr);
+    invalid.pos  = {x, -3.75};
+    invalid.convert(true, [](double px, double py) { check(px == 0 && py == -3); }, [](double, double) {});
+  }
   auto     line = shots.append({2, 0, 1, 0, 0, false}, Beam::straight);
   ShotCore laser{shots, line};
   auto     i     = shots.laser_row[line];

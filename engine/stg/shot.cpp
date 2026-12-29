@@ -5,6 +5,14 @@ import dnc.engine.simd;
 
 namespace engine::stg {
 namespace {
+// Keep the two legacy truncations (offset, then endpoint) separate. Script
+// coordinates outside the integer domain follow the binding's zero conversion.
+constexpr auto legacy_pixel(double value) noexcept -> int {
+  return value >= std::numeric_limits<int>::lowest() && value <= std::numeric_limits<int>::max()
+         ? static_cast<int>(value)
+         : 0;
+}
+
 constexpr auto radians(auto x) noexcept { return x * (std::numbers::pi_v<float> / 180.f); }
 
 constexpr auto direction_vector(double angle) { return angle * std::numbers::pi / 180; }
@@ -398,11 +406,11 @@ auto ShotDraw::render(
       if (form == Beam::straight) {
         factors = {static_cast<float>(beams.growth[slot]), 1, 1};
         roll    = beams.direction[slot] + 270;
-        rect    = subpixel ? RectI{} : RectI{-w / 2, beams.length[slot], w / 2, 0};
+        rect    = subpixel ? RectI{} : RectI{-(w / 2), beams.length[slot], w / 2, 0};
       } else {
         factors   = {1, 1, 1};
         double dx = beams.tail_x[slot] - position.x, dy = beams.tail_y[slot] - position.y;
-        rect = {-w / 2, 0, w / 2, static_cast<int>(std::sqrt(dx * dx + dy * dy))};
+        rect = {-(w / 2), 0, w / 2, legacy_pixel(std::sqrt(dx * dx + dy * dy))};
         if (!extended) tint = modulate(tint, alpha, false);
       }
     }
@@ -538,8 +546,8 @@ auto ShotGeometry::outside(RectI rect) const -> bool {
   }
   if (form == Beam::straight) {
     auto dir = engine::simd::sincos(direction_vector(beams.direction[i]));
-    ex       = static_cast<int>(x + static_cast<int>(beams.length[i] * dir.cosine));
-    ey       = static_cast<int>(y + static_cast<int>(beams.length[i] * dir.sine));
+    ex       = legacy_pixel(x + legacy_pixel(beams.length[i] * dir.cosine));
+    ey       = legacy_pixel(y + legacy_pixel(beams.length[i] * dir.sine));
   }
   return (x < rect.left && ex < rect.left)
       || (x > rect.right && ex > rect.right)
@@ -630,24 +638,24 @@ auto ShotGeometry::targets(HitShapes& out, ShotDataEntry const& entry, double sp
     }
   } else if (form == Beam::straight) {
     if (beams.growth[i] < 1. && !player_owned) return;
-    auto d      = engine::simd::sincos(direction_vector(beams.direction[i]));
-    int  length = std::ranges::max(beams.length[i] - beams.trim_end[i], 0);
+    auto       d      = engine::simd::sincos(direction_vector(beams.direction[i]));
+    auto const length = std::ranges::max(static_cast<double>(beams.length[i]) - beams.trim_end[i], 0.);
     line(
-      static_cast<int>(x + beams.trim_start[i] * d.cosine),
-      static_cast<int>(y + beams.trim_start[i] * d.sine),
-      static_cast<int>(x + static_cast<int>(length * d.cosine)),
-      static_cast<int>(y + static_cast<int>(length * d.sine))
+      legacy_pixel(x + beams.trim_start[i] * d.cosine),
+      legacy_pixel(y + beams.trim_start[i] * d.sine),
+      legacy_pixel(x + legacy_pixel(length * d.cosine)),
+      legacy_pixel(y + legacy_pixel(length * d.sine))
     );
   } else {
     auto ex = beams.tail_x[i], ey = beams.tail_y[i];
-    int  length = static_cast<int>(std::sqrt(square(ex - x) + square(ey - y)));
+    int  length = legacy_pixel(std::sqrt(square(ex - x) + square(ey - y)));
     int  start = std::ranges::min(length, beams.trim_start[i]), end = std::ranges::min(length, beams.trim_end[i]);
     auto d = engine::simd::sincos(direction_vector(angle));
     line(
-      static_cast<int>(x - start * d.cosine),
-      static_cast<int>(y - start * d.sine),
-      static_cast<int>(ex + end * d.cosine),
-      static_cast<int>(ey + end * d.sine)
+      legacy_pixel(x - start * d.cosine),
+      legacy_pixel(y - start * d.sine),
+      legacy_pixel(ex + end * d.cosine),
+      legacy_pixel(ey + end * d.sine)
     );
   }
 }
@@ -658,8 +666,8 @@ auto ShotGeometry::convert(
   std::function_ref<void(double, double)> reward
 ) const -> void {
   if (form == Beam::normal) {
-    auto const px = extended ? pos.x : static_cast<double>(static_cast<int>(pos.x));
-    auto const py = extended ? pos.y : static_cast<double>(static_cast<int>(pos.y));
+    auto const px = extended ? pos.x : static_cast<double>(legacy_pixel(pos.x));
+    auto const py = extended ? pos.y : static_cast<double>(legacy_pixel(pos.y));
     emit(px, py);
     reward(px, py);
     return;
@@ -718,11 +726,11 @@ auto ShotGeometry::convert(
     return;
   }
   double distance =
-    loose ? static_cast<int>(std::sqrt(square(beams.tail_x[i] - x) + square(beams.tail_y[i] - y))) : beams.length[i];
+    loose ? legacy_pixel(std::sqrt(square(beams.tail_x[i] - x) + square(beams.tail_y[i] - y))) : beams.length[i];
   auto d = engine::simd::sincos(direction_vector(loose ? angle : beams.direction[i]));
   engine::world::BeamConversion{
-    static_cast<int>(x),
-    static_cast<int>(y),
+    legacy_pixel(x),
+    legacy_pixel(y),
     distance,
     static_cast<double>(beams.item_spacing[i]),
     loose ? -d.cosine : d.cosine,
