@@ -85,10 +85,13 @@ auto TextureCatalog::reserve(std::string const& key) -> Ticket {
     }
   };
 
+  // The last failed resident may be released here. Its destructor acquires gate.
+  TextureRef       existing;
   std::scoped_lock lock(index_->gate);
   if (auto it = index_->named.find(key); it != index_->named.end()) return {it->second, false};
   auto& slot = index_->entries[key];
-  if (auto existing = slot.lock()) {
+  existing   = slot.lock();
+  if (existing) {
     if (!existing->loaded() || existing->image) return {std::move(existing), false};
     ++index_->version;
   }
