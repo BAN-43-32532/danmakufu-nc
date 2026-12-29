@@ -4219,7 +4219,11 @@ ShotData { id=21 rect=(2,3,9,10) collision=(3,-1,2) fixed_angle=false delay_colo
   }
 }
 
-auto shot_pixels(engine::stg::game::Services& device, engine::runtime::GraphicsHost& screen) -> void {
+auto shot_pixels(
+  engine::stg::game::Services&   device,
+  engine::runtime::GraphicsHost& screen,
+  std::filesystem::path const&   path
+) -> void {
   namespace game = engine::stg::game;
   screen.width = screen.height = 32;
   screen.device                = {.width = 32, .height = 32, .prefer_warp = true, .prewarm = false};
@@ -4313,6 +4317,101 @@ auto shot_pixels(engine::stg::game::Services& device, engine::runtime::GraphicsH
   check(!channel(26, 0) && channel(26, 1) == 128 && !channel(11, 0));
   constexpr auto center = 4 * (6 * 32 + 16);
   check(pixels.rgba[center] == 64 && pixels.rgba[center + 1] == 0 && pixels.rgba[center + 2] == 128);
+
+  // Exercise the actual manager, including slot lookup, owner queue,
+  // shader reference, RT and readback for each script-visible form.
+  device.services.textures = &catalog;
+  device.image.emplace([&](std::string const& name, engine::dx::ImageRequest) {
+    return name == "shot-target" ? rt->data : texture.data;
+  });
+  test_files::write(path, R"(shot_image="mask.png"
+ShotData { id=21 rect=(0,0,1,1) fixed_angle=true render=ALPHA }
+)");
+  {
+    game::StgStageController stage{nullptr};
+    stage.initialize_combat(std::make_unique<game::StgStageInformation>());
+    // Stage creation initializes focus using the full-size game field.
+    // Match its camera to the offscreen target before projecting the shots.
+    device.plane().sx = true;
+    stage.get_stage_information()->set_stg_frame_rect({0, 0, 32, 32});
+    auto* manager = stage.get_shot_manager();
+    check(manager && manager->load_enemy_shot_data(engine::io::utf8_path(path.native())));
+    game::StgStageScript api{&stage};
+    auto                 world = stage.get_main_object_manager();
+    world->set_max_object(16);
+    api.set_object_manager(world);
+    auto const shader_id = api.Func_ObjShader_Create();
+    check(shader_id >= 0);
+    using Beam = engine::world::Beam;
+    std::array palette{red, effect({0, 1, 0, 1}), effect({0, 0, 1, 1}), effect({1, 1, 0, 1})};
+    auto       priority = -1;
+    for (int i{}; i < 4; ++i) {
+      auto const id = api.Func_ObjShot_Create(134 + i);
+      check(id >= 0);
+      game::ShotView view{*world, id};
+      view.set_shot_data_id(21);
+      auto const y = 4. + 8. * i;
+      view.set_x_value(i ? 8. : 12.);
+      view.set_y_value(y);
+      view.data.blend[view.row] = blend;
+      view.data.color[view.row] = 0x80ffffffu;
+      if (view.form() == Beam::normal) view.data.scale[view.row] = {6, 6, 1};
+      else {
+        auto&      lasers = view.data.lasers;
+        auto const slot   = view.slot();
+        lasers.set_width(slot, 6);
+        lasers.set_length(slot, 8);
+        lasers.tip[slot]       = 0.;
+        lasers.source[slot]    = 0;
+        lasers.direction[slot] = 0.;
+        lasers.growth[slot]    = 1.;
+        lasers.tail_x[slot]    = 16.;
+        lasers.tail_y[slot]    = y;
+        if (view.form() == Beam::curve) {
+          view.history().push({16., y}, 8);
+          view.history().push({8., y}, 8);
+        }
+      }
+      world->set_object_shader(shader_id, palette[static_cast<unsigned>(i)]);
+      check(api.Func_ObjShader_SetShaderO(id, shader_id));
+      api.ObjRender_SetRenderTarget(id, "shot-target");
+      check(world->slot_targets.contains(id) && world->slot_targets.at(id)->data == rt->data);
+      api.Func_ObjShot_Regist(id);
+      if (!i) priority = view.get_render_priority_i();
+      check(view.is_active() && view.get_render_priority_i() == priority);
+      check(view.data.flags[view.row].visible && !view.is_deleted());
+      check(view.data.shader[view.row] == palette[static_cast<unsigned>(i)]);
+      check(view.stage_get_shot_data() && view.stage_get_shot_data()->get_texture()->data == texture.data);
+      check(view.get_position_x() == (i ? 8. : 12.) && view.get_position_y() == y);
+      check(view.data.delay[view.row] == 0 && view.data.fade[view.row] < 0);
+      check(texture.get_width() == 1 && texture.get_height() == 1);
+    }
+    device.with_render_target(rt, [&] { device.clear_render_target(); });
+    check(device.is_allow_render_target_change());
+    auto const transform = device.plane().matrix();
+    check(transform.m[3][0] == 0 && transform.m[3][1] == 0);
+    calls = 0;
+    device.observe.emplace([&](engine::session::VertexStream stream) {
+      check(stream.count == 2 && device.get_render_target() && device.get_render_target()->data == rt->data);
+      ++calls;
+    });
+    manager->render_frame(priority);
+    device.observe.reset();
+    check(calls == 4);
+    check(!device.get_render_target() && !screen.target);
+    screen.flush();
+    check(screen.readback(rt->data->image->rt, pixels, {}));
+    for (unsigned i{}; i < 4; ++i) {
+      auto const pixel = 4 * ((4 + 8 * i) * 32 + 12);
+      auto const r = pixels.rgba[pixel], g = pixels.rgba[pixel + 1], b = pixels.rgba[pixel + 2];
+      auto const match =
+        r == (i == 0 || i == 3 ? 128 : 0) && g == (i == 1 || i == 3 ? 128 : 0) && b == (i == 2 ? 128 : 0);
+      if (!match) std::println(stderr, "form={} rgb=({},{},{})", i, r, g, b);
+      check(match);
+    }
+  }
+  device.image.reset();
+  device.services.textures = nullptr;
 }
 
 void routed_events() {
@@ -4335,7 +4434,7 @@ void routed_events() {
       screen.height            = 480;
       device.services.graphics = &screen;
       shot_metadata(path, profile);
-      if (profile.active == Dialect::zlabel) shot_pixels(device, screen);
+      if (profile.active == Dialect::zlabel) shot_pixels(device, screen, path);
       device.services.graphics = nullptr;
     }
     game::ScriptManager manager;
