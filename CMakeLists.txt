@@ -13,13 +13,14 @@ foreach(name IN ITEMS TMP TEMP TMPDIR)
     set(ENV{${name}} "${dnc_temp_dir}")
 endforeach()
 
-project(dnc VERSION 0.1.3 LANGUAGES C CXX RC)
+project(dnc VERSION 0.2.0 LANGUAGES C CXX RC)
 
 set(DNC_VERSION_TAG "v${PROJECT_VERSION}")
 set(DNC_VERSION_NUMBER "${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSION_PATCH},0")
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 
 include(cmake/option.cmake)
@@ -29,3 +30,4 @@ include(cmake/dep.cmake)
 include(cmake/engine.cmake)
 include(cmake/app.cmake)
 include(cmake/test.cmake)
+add_subdirectory(test)

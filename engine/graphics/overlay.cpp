@@ -10,7 +10,7 @@ namespace gfx = graphics;
 auto startup(log::FileLog& file, std::string_view version, Startup const& s, presentation::Options const& options)
   -> void {
   file.write(version, log::Level::info, "app");
-  auto                 package = log::sanitize_path({.path = s.package, .root = s.root});
+  auto package = log::sanitize_path({.path = s.package, .root = s.root});
   file.write(
     std::format(
       "screen_mode={} logical_size={}x{} window_size={}x{} fps_mode={} log_window={} log_file={} mouse_visible={} "
@@ -37,8 +37,9 @@ auto startup(log::FileLog& file, std::string_view version, Startup const& s, pre
   auto backend = presentation::option_value(options, "backend");
   if (backend == "d3d11" || backend == "d3d12" || backend == "vulkan") values["backend"] = backend;
   if (presentation::valid_option("script_codepage", s.codepage)) values["script_codepage"] = s.codepage;
-  auto const effective = s.effective_game_mode == presentation::GameMode::automatic
-                       ? presentation::parse_game_mode(values.at("game_mode")) : s.effective_game_mode;
+  auto const effective          = s.effective_game_mode == presentation::GameMode::automatic
+                                  ? presentation::parse_game_mode(values.at("game_mode"))
+                                  : s.effective_game_mode;
   values["effective_game_mode"] = presentation::game_modes[std::to_underlying(effective)];
   constexpr std::array names{"balanced", "crisp", "hd_smooth", "pixel_art", "classic", "custom"};
   std::string          result;
@@ -63,7 +64,7 @@ auto startup(log::FileLog& file, std::string_view version, Startup const& s, pre
         "socd_last_input",
         "high_refresh",
         "logic_fps",
-        "game_speed",
+        "game_fps",
         "audio_sample_rate",
         "audio_speed"})
     result.append(key).append("=").append(values.at(key)).append(" ");
@@ -271,7 +272,7 @@ auto Overlay::copy_text() const -> std::string {
 
 auto Overlay::attach(log::FileLog& file, std::string version, bool open, bool hide_cursor, SDL_Window* window) -> void {
   window_ = window;
-  ring_ = std::make_unique<log::Ring>();
+  ring_   = std::make_unique<log::Ring>();
   if (file_) file_->remove_sink(sink_id_);
   show(false);
   state_.reset();
@@ -290,7 +291,7 @@ auto Overlay::set_theme(config_ui::ThemeMode mode) noexcept -> void {
 
 auto Overlay::show(bool open) -> void {
   if (!ring_ || visible_ == open) return;
-  visible_ = open;
+  visible_    = open;
   text_input_ = false;
   if (visible_ && !state_) state_ = std::make_unique<State>();
   state_->host.activate();

@@ -17,7 +17,7 @@ namespace col = engine::collision;
 void check(bool ok, std::source_location where = std::source_location::current()) {
   if (!ok) {
     std::println("STG failure at line {}", where.line());
-    std::exit(1);
+    std::terminate();
   }
 }
 
@@ -63,7 +63,7 @@ void movement() {
     MotionBody rotating;
     MovePattern orbit(&rotating, MoveKind::xy);
     orbit.set_speed_x(2);
-    orbit.set_rotation(0, 90);
+    orbit.set_rotation({.angle = 0, .velocity = 90});
     rotating.set_pattern(orbit);
     rotating.step({});
     check(near(rotating.get_position_x(), 0) && near(rotating.get_position_y(), 2));
@@ -71,7 +71,7 @@ void movement() {
     rotating.cancel_movement();
     check(rotating.get_pattern()->type_code() == MovePattern::TYPE_NONE && rotating.speed_value() == 0);
     MovePattern ramp(&rotating, MoveKind::line);
-    ramp.set_at_frame({8, 2}, 2, 3);
+    ramp.set_at_frame({8, 2}, {.frames = 2, .easing = 3});
     rotating.set_pattern(ramp);
     check(rotating.speed_value() == 0);
     rotating.step({});
@@ -83,9 +83,9 @@ void movement() {
   }
   {
     ShotStyle::Ramp ramp{.start = 0, .end = 1, .rate = 4, .lerp = 1};
-    check(near(ramp.evaluate(1, 1), .15625));
+    check(near(ramp.evaluate({.remaining = 1, .mode = 1}), .15625));
     ramp.lerp = 2;
-    check(near(ramp.evaluate(1, 1), .103515625));
+    check(near(ramp.evaluate({.remaining = 1, .mode = 1}), .103515625));
   }
   MotionBody replacement;
   replacement.set_speed_value(4);
@@ -115,7 +115,7 @@ void movement() {
   check(near(fixed.get_position_y(), 8) && near(fixed.speed_value(), moved.speed_value()));
   MovePattern detached;
   detached.set_at_speed({12, 0}, 4);
-  detached.set_at_frame({12, 0}, 3);
+  detached.set_at_frame({12, 0}, {.frames = 3});
   detached.set_at_wait({12, 0}, {.weight = 2, .max_speed = 4});
   check(detached.speed_value() == 0);
   for (double invalid:
@@ -129,7 +129,7 @@ void movement() {
       MotionBody  target;
       MovePattern invalid_line(&target, MoveKind::line);
       if (kind == LineKind::speed) invalid_line.set_at_speed({12, 0}, invalid);
-      if (kind == LineKind::frame) invalid_line.set_at_frame({12, 0}, invalid);
+      if (kind == LineKind::frame) invalid_line.set_at_frame({12, 0}, {.frames = invalid});
       if (kind == LineKind::weight) invalid_line.set_at_wait({12, 0}, {.weight = invalid, .max_speed = 3});
       target.set_pattern(invalid_line);
       target.step();
@@ -141,7 +141,7 @@ void movement() {
     MotionBody  line;
     MovePattern p(&line, MoveKind::line);
     if (type == LineKind::speed) p.set_at_speed({12, 0}, 4);
-    if (type == LineKind::frame) p.set_at_frame({12, 0}, 3);
+    if (type == LineKind::frame) p.set_at_frame({12, 0}, {.frames = 3});
     if (type == LineKind::weight) p.set_at_wait({12, 0}, {.weight = 2, .max_speed = 4});
     line.set_pattern(p);
     line.step();
@@ -208,6 +208,30 @@ void item_modes() {
 }
 
 auto extended_motion() -> void {
+  for (bool horizontal: {true, false}) {
+    MotionBody  axis;
+    MovePattern initial{&axis, MoveKind::xy};
+    initial.extended();
+    initial.set_speed_x(horizontal ? 1. : 0.);
+    initial.set_speed_y(horizontal ? 0. : 1.);
+    initial.set_acceleration_x(horizontal ? 2. : 0.);
+    initial.set_acceleration_y(horizontal ? 0. : 2.);
+    initial.set_max_speed_x(horizontal ? 4. : 0.);
+    initial.set_max_speed_y(horizontal ? 0. : 4.);
+    axis.add_pattern(0, initial);
+    MovePattern polar{&axis, MoveKind::angle};
+    polar.extended();
+    polar.set_angular_ramp({});
+    polar.set_speed_value(MovePattern::NO_CHANGE);
+    polar.set_direction_angle(MovePattern::NO_CHANGE);
+    polar.set_acceleration(MovePattern::NO_CHANGE);
+    polar.set_max_speed(MovePattern::NO_CHANGE);
+    axis.add_pattern(0, polar);
+    axis.step();
+    check(near(axis.speed_value(), 3.));
+    axis.step();
+    check(near(axis.speed_value(), 4.));
+  }
   MotionWorld world;
   MotionBody body;
   body.set_speed_value(3.);
@@ -229,6 +253,8 @@ auto extended_motion() -> void {
   next.set_max_speed_y(MovePattern::NO_CHANGE);
   body.add_pattern(-1, first);
   body.add_pattern(-1, next);
+  body.add_pattern(0, first, true);
+  body.add_pattern(0, next, true);
   body.step();
   check(near(body.get_position_x(), 4.) && near(body.get_position_y(), 6.));
   body.step();
@@ -240,7 +266,40 @@ auto extended_motion() -> void {
   speed.set_at_speed({10., 0.}, 3.);
   line.set_pattern(speed);
   for (int i{}; i < 3; ++i) line.step();
-  check(near(line.get_position_x(), 10.));
+  check(near(line.get_position_x(), 10.) && near(line.speed_value(), 10. / 3.));
+  line.step();
+  check(line.speed_value() == 0.);
+  speed.set_at_speed({10.25, 0.}, 1.);
+  line.set_pattern(speed);
+  line.step();
+  check(near(line.get_position_x(), 10.) && line.speed_value() == 0.);
+  MotionBody stopped{true};
+  stopped.bind(world, 2, true);
+  MovePattern angular{&stopped, MoveKind::angle};
+  angular.set_direction_angle(-90.);
+  angular.set_speed_value(1.);
+  angular.set_shot_data_id(17);
+  stopped.add_pattern(1, angular);
+  int           image{};
+  auto          update = [&](int id) { image = id; };
+  MotionContext tick{.extended = true, .image = update};
+  stopped.step(tick);
+  check(stopped.get_pattern() && image == 0 && stopped.move_frame() == 1);
+  stopped.step(tick);
+  check(stopped.get_direction_angle() == 270. && near(stopped.get_position_y(), -1.) && image == 17);
+  stopped.cancel_movement();
+  stopped.step(tick);
+  check(!stopped.get_pattern() && stopped.move_frame() == 3);
+  MovePattern xy{&stopped, MoveKind::xy};
+  xy.set_speed_x(3);
+  xy.set_speed_y(-4);
+  xy.set_rotation({.angle = 90.});
+  stopped.set_pattern(xy);
+  stopped.set_speed_value(10.);
+  auto const velocity = stopped.get_pattern()->velocity();
+  check(near(velocity.x, 8.) && near(velocity.y, 6.));
+  stopped.set_direction_angle(180.);
+  check(near(stopped.get_pattern()->velocity().x, -10.));
   MovePattern weight{&line, MoveKind::line};
   weight.extended();
   weight.set_at_wait({11., 0.}, {.weight = 2., .max_speed = 1.});
@@ -274,7 +333,17 @@ auto laser_geometry() -> void {
   check(col::intersect(HitCircle{10.6, 2.7, 1.}, beam, mode));
   check(!col::intersect(HitCircle{10.8, 2.8, 1.}, beam, mode));
   check(col::intersect(beam, HitLine{{5., -4.}, {5., 4.}, 1.}, mode));
-  check(!col::intersect(beam, HitLine{{11., -4.}, {11., 4.}, 1.}, mode));
+  check(
+    col::intersect(
+      beam,
+      HitLine{
+        {11., -4.},
+        {11.,  4.},
+        1.
+  },
+      mode
+    )
+  );
 
   IntersectionSpace field{{320, 640}, mode};
   using enum col::TargetType;
@@ -307,14 +376,32 @@ auto extended_shot_data() -> void {
 delay_id=4
 ShotData { id=1 rect=(0,0,6,9) render=SHADOW }
 ShotData { id=2 collision=(1.5,-2.25,3.5) delay_id=5 render=ALPHA_INV }
+ShotData { id=3 rect=(0,0,88,88) AnimationData { animation_data=(2,1,2,11,16,0) animation_data=(2,2,3,8,9) } }
+ShotData { id=4 AnimationData { animation_data=(8,1,2,6,7) } rect=(2,3,9,10) }
+ShotData { id=5 delay_rect=(8,5,9,7) render=INV_DESTRGB }
+ShotData { id=2147483647 collision=(12,13) }
 )"};
   check(parse_shot_data(source, "a/test.txt", table, [](auto const&) { return 0; }, true).has_value());
-  auto const& a = *table.entries.at(1);
-  auto const& b = *table.entries.at(2);
+  auto const& a = *table.entries[1];
+  auto const& b = *table.entries[2];
   check(a.delay_id == 4 && a.delay_color == 0xffffffffu && a.collisions.front().radius == -1.);
   check(a.render_blend == 6 && b.render_blend == 8 && b.delay_id == 5);
   auto const& c = b.collisions.front();
   check(c.radius == 1.5 && c.dx == -2.25 && c.dy == 3.5);
+  auto const& d = *table.entries[3];
+  check(d.rect_at(2) == RectI{1, 2, 11, 16} && d.rect_at(3) == RectI{2, 3, 8, 9});
+  check(d.collisions.front().radius == 10.f / 3.f - 3.f);
+  auto const& e = *table.entries[4];
+  check(e.rect_at(3) == RectI{2, 3, 9, 10} && e.total_frames == 1);
+  check(table.entries[5]->delay_rect.left == -1 && table.entries[5]->render_blend == 1);
+  check(table.entries[5]->collisions.front().radius == 0.);
+  check(table.entries.size() == 2147483648uz && !table.entries[2147483646]);
+  check(table.entries[2147483647]->collisions.front().radius == 0.);
+  constexpr std::string_view invalid{R"(shot_image="s.png"
+ShotData { id=2 AnimationData { animation_data=(1,2,3) } }
+)"};
+  check(!parse_shot_data(invalid, "a/test.txt", table, [](auto const&) { return 0; }, true));
+  check(table.entries[2].get() == &b);
 }
 
 void hits() {
@@ -423,6 +510,7 @@ ShotData /* two */ {id=3 rect=(0,0,30,60) angular_velocity=-1.5 delay_color=(4,5
   check(parse(R"(shot_image="./s.png"
 ShotData {id=4 rect=(-3.9,+2.4,8e2,10) angular_velocity=rand(+1.25,-2.5e-1)}
 ShotData {id=5 rect=(-99999999999,0,99999999999,8) collision=2 angular_velocity=-4.5e-}
+ShotData {id=7 collision=(3.9,-4.6,6.5) render=SHADOW delay_id=8 delay_render=INV_DESTRGB}
 )")
           .has_value());
   auto const& four = *shots.entries[4];
@@ -431,6 +519,12 @@ ShotData {id=5 rect=(-99999999999,0,99999999999,8) collision=2 angular_velocity=
   auto const& five = *shots.entries[5];
   check(five.rect.left == std::numeric_limits<int>::min() && five.rect.right == std::numeric_limits<int>::max());
   check(five.angular_velocity == -4.5);
+  check(centered(five.rect).right == std::numeric_limits<int>::max());
+  check(centered_f(five.rect).left == -2147483648.f);
+  auto const& seven   = *shots.entries[7];
+  auto const& classic = seven.collisions.front();
+  check(classic.radius == 3. && classic.dx == -4. && classic.dy == 6.);
+  check(seven.render_blend == 1 && seven.delay_id == -1 && seven.delay_render_blend == 7);
   auto long_token =
     std::string("shot_image=\"./s.png\"\nShotData {id=6 angular_velocity=1") + std::string(1200, '0') + "e-1200}";
   check(parse(long_token).has_value() && shots.entries[6]->angular_velocity == 1.);
@@ -551,6 +645,37 @@ void projectiles() {
   check(shapes.lines.size() == 1 && shapes.lines[0].x == 17 && shapes.lines[0].u == 98 && shapes.lines[0].width == 4);
   shots.expiry[line] = 0;
   check(laser.finish(true, [] { return false; }) == Removal::fade);
+  ShotStyle  settings;
+  ShotCore   typed{shots, line, true, &settings};
+  auto const strike = [&] { typed.hit(col::TargetType::enemy, false, [] { check(false); }, [] { return false; }); };
+  shots.life[line]  = 1.5;
+  shots.rules[line].resist = true;
+  strike();
+  check(shots.life[line] == 1.5);
+  shots.rules[line].resist = false;
+  strike();
+  strike();
+  check(shots.life[line] == -.5 && typed.finish(true, [] { return true; }) == Removal::immediate);
+  shots.life[line] = 1;
+  check(typed.finish(true, [] { return false; }) == Removal::fade);
+  settings.expiry = Removal::to_item;
+  check(typed.finish(true, [] { return false; }) == Removal::to_item);
+  shots.delay[line]        = 1;
+  beams.growth[i]          = .05;
+  auto const advance_laser = [&] {
+    typed.advance(body, nullptr, {[] {}, [](int) {}, [] {}, [] {}, [] { return false; }});
+  };
+  advance_laser();
+  check(shots.delay[line] == 0 && beams.growth[i] == .05f);
+  advance_laser();
+  check(beams.growth[i] == .05f + .1f);
+  shapes.clear();
+  settings.scale_x = 2;
+  settings.scale_y = .5;
+  typed.geometry(body, nullptr).targets(shapes, def, 0, true);
+  check(
+    shapes.lines.size() == 1 && shapes.lines[0].x == 12.5 && shapes.lines[0].u == 57.5 && shapes.lines[0].width == 8
+  );
   auto curve = shots.append({3, 0, 1, 0, 0, false}, Beam::curve);
   auto index = shots.laser_row[curve];
   beams.set_length(index, 4);
@@ -565,6 +690,17 @@ void projectiles() {
   trail.geometry(body, &history).targets(shapes, def, 0, false);
   check(shapes.lines.size() == 3);
   QuadBatchBuilder batch;
+  {
+    QuadBatchBuilder                 expanded{.vertices = {}, .extended = true};
+    std::array<TransformedVertex, 4> quad{};
+    for (int k{}; k < 11000; ++k) {
+      batch.append(quad);
+      expanded.append(quad);
+    }
+    check(batch.vertices.size() == QuadBatchBuilder::limit && expanded.vertices.size() == 66000);
+    check(modulate(0x80ffffffu, std::numeric_limits<double>::quiet_NaN(), false) == 0);
+    batch.clear();
+  }
   def.rect = {0, 0, 8, 16};
   ShotDraw draw{
     {60, 0},
@@ -618,6 +754,18 @@ void projectiles() {
     .curve = nullptr,
     .subpixel = true
   };
+  {
+    auto fading     = centered_draw;
+    fading.delay    = 0;
+    fading.extended = true;
+    fading.fade     = 15;
+    ShotDataEntry translucent;
+    translucent.rect  = def.rect;
+    translucent.alpha = 128;
+    batch.clear();
+    fading.render(translucent, {64, 64}, engine::math::identity(), [&](int) { return &batch; });
+    check(batch.vertices.size() == 6 && batch.vertices.front().diffuse_color == 0x40ffffffu);
+  }
   for (auto [delay, scale]: {std::pair{23, 2.f}, std::pair{0, .5f}}) {
     centered_draw.delay = delay;
     centered_draw.scale = {scale, scale, 1};
@@ -648,9 +796,9 @@ void projectiles() {
       auto const& b = batch.vertices[2];
       auto const& c = batch.vertices[1];
       auto const u = (32. / 256. - a.texcoord.x) / (b.texcoord.x - a.texcoord.x);
-      auto const v = ((offset[0] > 0 ? 160. : 32.) / 256. - a.texcoord.y) / (c.texcoord.y - a.texcoord.y);
-      auto const px = a.position.x + u * (b.position.x - a.position.x) + v * (c.position.x - a.position.x) + .5;
-      auto const py = a.position.y + u * (b.position.y - a.position.y) + v * (c.position.y - a.position.y) + .5;
+      auto const  factor = ((offset[0] > 0 ? 160. : 32.) / 256. - a.texcoord.y) / (c.texcoord.y - a.texcoord.y);
+      auto const  px = a.position.x + u * (b.position.x - a.position.x) + factor * (c.position.x - a.position.x) + .5;
+      auto const  py = a.position.y + u * (b.position.y - a.position.y) + factor * (c.position.y - a.position.y) + .5;
       check(std::abs(px - 100.3) < 1e-4 && std::abs(py - 100.7) < 1e-4);
     }
   }
@@ -819,6 +967,26 @@ void pickups() {
     check(corner.x == (snap ? 14.5f : 15.25f) && corner.y == (snap ? 11.5f : 11.75f));
     check(draw.position.x == 20.75 && draw.position.y == 17.25);
   }
+  {
+    QuadBatchBuilder output{.vertices = {}, .extended = true};
+    ItemDraw         draw{
+      .position = {20.5, -5},
+      .angle    = {},
+      .scale    = {1, 1, 1},
+      .z        = 0,
+      .color    = 0xffffffffu,
+      .age      = 0,
+      .blend    = 1,
+      .snap     = true
+    };
+    draw.render(def, {16, 16}, engine::math::identity(), output);
+    check(output.vertices.empty());
+    def.has_out = true;
+    draw.render(def, {16, 16}, engine::math::identity(), output);
+    check(output.vertices.size() == 6);
+    auto const& p = output.vertices.front().position;
+    check(p.x == 17.5f && p.y == .5f);
+  }
   check(v.position.x == 16.5f && v.position.y == -.5f && v.texcoord.x == .25f && v.diffuse_color == 0x80ffffffu);
 }
 
@@ -826,33 +994,33 @@ auto damage_rates() -> void {
   using enum EnemyCore::Hit;
   EnemyCore classic{.life = 200.};
   check(classic.rate_damage_shot == 100. && classic.rate_damage_spell == 100.);
-  classic.apply_hit(shot, 10.);
+  classic.apply_hit(shot, {.amount = 10.});
   classic.rate_damage_shot = 1.;
-  classic.apply_hit(shot, 100.);
+  classic.apply_hit(shot, {.amount = 100.});
   check(classic.life == 189.);
 
   EnemyCore sx{.direct_rates = true, .life = 200.};
   check(sx.rate_damage_shot == 1. && sx.rate_damage_spell == 1. && sx.maximum_damage == 16777216.);
   sx.begin_frame();
-  sx.apply_hit(shot, 10.);
+  sx.apply_hit(shot, {.amount = 10.});
   sx.rate_damage_shot  = .075;
   sx.rate_damage_spell = .5;
   sx.shot_rates[7]     = 2.;
-  sx.apply_hit(shot, 100., 7);
-  sx.apply_hit(spell_shot, 10., 7);
-  sx.apply_hit(spell, 10.);
+  sx.apply_hit(shot, {.amount = 100., .shot_data_id = 7});
+  sx.apply_hit(spell_shot, {.amount = 10., .shot_data_id = 7});
+  sx.apply_hit(spell, {.amount = 10.});
   check(sx.life == 160. && sx.intersected_player_shot_count == 3);
   sx.begin_frame();
   check(sx.previous_damage == 40. && sx.intersected_player_shot_count == 0);
   sx.maximum_damage = 12.;
-  sx.apply_hit(shot, 100., 8);
+  sx.apply_hit(shot, {.amount = 100., .shot_data_id = 8});
   check(sx.life == 152.5);
-  sx.apply_hit(spell, 100.);
-  sx.apply_hit(shot, 100., 7);
+  sx.apply_hit(spell, {.amount = 100.});
+  sx.apply_hit(shot, {.amount = 100., .shot_data_id = 7});
   check(sx.life == 148.);
   sx.begin_frame();
   check(sx.previous_damage == 12.);
-  sx.apply_hit(spell, 4.);
+  sx.apply_hit(spell, {.amount = 4.});
   sx.begin_frame();
   check(sx.previous_damage == 2.);
   sx.begin_frame();
@@ -880,9 +1048,9 @@ auto extended_player() -> void {
   frame();
   check(player.state == down && player.countdown == 1);
   frame();
-  check(player.state == normal && rebirths == 1 && player.invincibility_frame == 3);
+  check(player.state == normal && rebirths == 1 && player.invincibility_frame == 2);
   frame();
-  check(targets == 1 && !player.begin_hit(stats) && player.invincibility_frame == 2);
+  check(targets == 1 && !player.begin_hit(stats) && player.invincibility_frame == 1);
   frame();
   frame();
   check(targets == 3 && player.invincibility_frame == 0 && player.begin_hit(stats));
@@ -899,12 +1067,26 @@ auto extended_player() -> void {
 void actors() {
   EnemyCore enemy{.life = 100, .rate_damage_shot = 50, .rate_damage_spell = 200};
   using Hit = EnemyCore::Hit;
-  enemy.apply_hit(Hit::shot, 10);
-  enemy.apply_hit(Hit::spell_shot, 10);
-  enemy.apply_hit(Hit::spell, 10);
+  enemy.apply_hit(Hit::shot, {.amount = 10});
+  enemy.apply_hit(Hit::spell_shot, {.amount = 10});
+  enemy.apply_hit(Hit::spell, {.amount = 10});
   check(enemy.life == 55 && enemy.intersected_player_shot_count == 2);
   enemy.add_life(-60);
   check(enemy.dead() && enemy.life == 0);
+  {
+    BossSceneState<> growing;
+    auto             first = std::make_unique<BossStepData>();
+    first->max_life        = {5, 9};
+    auto* step             = first.get();
+    growing.add(0, std::move(first));
+    int parts{};
+    check(growing.next([](BossEvent) {}, [&](auto*, auto, double life) {
+      growing.add(0, std::make_unique<BossStepData>());
+      growing.add(4, std::make_unique<BossStepData>());
+      check(growing.active == step && life == (++parts == 1 ? 5 : 9));
+    }, [](auto) {}));
+    check(parts == 2 && growing.active == step && growing.count() == 3);
+  }
   BossSceneState<> scene;
   auto             add = [&](unsigned group, double life) {
     auto data      = std::make_unique<BossStepData>();
@@ -1080,12 +1262,12 @@ void replay_codec() {
   auto offset = [&](std::string_view key) {
     auto found = std::ranges::search(*raw, std::as_bytes(std::span(key)));
     check(!found.empty());
-    return std::size_t(found.end() - raw->begin());
+    return static_cast<std::size_t>(found.end() - raw->begin());
   };
   auto damage = [&](std::size_t pos, int value) {
     auto copy = *raw;
     check(pos + 4 <= copy.size());
-    std::memcpy(copy.data() + pos, &value, 4);
+    std::ranges::copy(std::bit_cast<std::array<std::byte, 4>>(value), copy.begin() + pos);
     check(!decode_replay(copy));
   };
   damage(6, std::numeric_limits<int>::max());
@@ -1148,7 +1330,7 @@ void metadata() {
 #ID["1234567🌟9"] #Title["Game"] #Text["Body"]
 #Image["./../../a.png"] #BGM["bgm"] #System["sys"] #Background["bg"]
 #Player["a", "b"] #ScriptVersion[3])");
-  check(info && info->type == ScriptType::package && info->replay_name == "1234567🌟");
+  check(info && info->type == ScriptType::package && info->replay_name == "1234567\xef\xbf\xbd");
   check(
     info->image == "script/../../a.png"
     && info->title == "Game"
@@ -1158,6 +1340,17 @@ void metadata() {
     && info->bgm == "bgm"
   );
   check(info->players == std::vector<std::string>{"a", "b"});
+  auto typed = [](std::string_view source) {
+    return parse_metadata({"script/a.dnh", {}, std::as_bytes(std::span(source)), true, true});
+  };
+  check(!typed("#TouhouDanmakufu[Player]"));
+  constexpr std::string_view bare{"#TouhouDanmakufu[Package]"};
+  auto const                 source = std::as_bytes(std::span(bare));
+  check(!parse_metadata({"main.dnh", {}, source, false, true}));
+  check(parse_metadata({"main.dnh", {}, source, false, false}).has_value());
+  auto named = typed(R"(#TouhouDanmakufu[Player] #Title["player"] #BGM["sound.ogg"])");
+  check(named && named->bgm == "DEFAULT" && named->replay_name.empty());
+  check(excluded_extension(".jpg", true) && excluded_extension(".ttf", true) && !excluded_extension("jpg", true));
   auto defaults = parse("#Unknown[thing]", false);
   check(
     defaults
@@ -1278,17 +1471,17 @@ void session_flow() {
   auto           emit = [&](E op) { events.emplace_back(op); };
   system.start_extension(Extension::save, nullptr, emit);
   check(events == std::vector<E>{E::manager, E::script});
-  system.resolve_extension(Extension::save, nullptr, false, int(Choice::cancel), emit);
+  system.resolve_extension(Extension::save, nullptr, false, static_cast<int>(Choice::cancel), emit);
   check(events[2] == E::go_end && events.back() == E::finalize);
   events.clear();
   system.start_extension(Extension::pause, &state, emit);
   check(state.paused && events == std::vector<E>{E::enter, E::manager, E::transition, E::script});
   system.resolve_extension(Extension::pause, &state, false, std::numeric_limits<double>::quiet_NaN(), emit);
   check(state.paused && events.size() == 4);
-  system.resolve_extension(Extension::pause, &state, false, int(Choice::retry), emit);
+  system.resolve_extension(Extension::pause, &state, false, static_cast<int>(Choice::retry), emit);
   check(!state.paused && system.retry && events.back() == E::leave);
   system.reset_retry();
-  system.resolve_extension(Extension::end, &state, false, int(Choice::save), emit);
+  system.resolve_extension(Extension::end, &state, false, static_cast<int>(Choice::save), emit);
   check(events[events.size() - 3] == E::go_save);
   system.enter_end(true, [] {
     check(false);

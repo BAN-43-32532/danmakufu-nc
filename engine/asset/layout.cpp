@@ -98,9 +98,9 @@ auto color_value(View value) -> std::optional<std::uint32_t> {
 
 struct Tag {
   std::wstring id, base, ruby, literal{L"["};
-  FontStyle font;
-  int offset_x{}, offset_y{}, pitch{}, size_offset{};
-  bool clear{}, invalid{};
+  FontStyle    font;
+  int          offset_x{}, offset_y{}, pitch{}, size_offset{};
+  bool         clear{}, invalid{};
 
   auto parse(std::vector<std::wstring> const& words, bool extended) -> void {
     if (words.empty()) return;
@@ -110,21 +110,27 @@ struct Tag {
     if (id == L"ruby") font.weight = 700;
     for (std::size_t i = 1; i < words.size(); ++i) {
       View key = words[i];
-      if (key == L"clear" || (extended && (key == L"r" || key == L"rs" || key == L"reset"
-                                          || key == L"c" || key == L"clr"))) {
+      if (
+        key == L"clear"
+        || (extended && (key == L"r" || key == L"rs" || key == L"reset" || key == L"c" || key == L"clr"))
+      ) {
         clear = true;
         continue;
       }
-      bool const color = extended && key.size() == 2 && View{L"bto"}.contains(key[0])
-                         && View{L"rgbc"}.contains(key[1]);
-      if (key != L"rb" && key != L"rt" && key != L"size" && !color
-          && !(extended && (key == L"sz" || key == L"wg" || key == L"it" || key == L"ox"
-                            || key == L"oy" || key == L"op"))) continue;
+      bool const color = extended && key.size() == 2 && View{L"bto"}.contains(key[0]) && View{L"rgbc"}.contains(key[1]);
+      if (
+        key != L"rb"
+        && key != L"rt"
+        && key != L"size"
+        && !color
+        && !(extended && (key == L"sz" || key == L"wg" || key == L"it" || key == L"ox" || key == L"oy" || key == L"op"))
+      )
+        continue;
       if (i + 2 >= words.size() || words[i + 1] != L"=") {
         invalid = true;
         return;
       }
-      i += 2;
+      i         += 2;
       View value = words[i];
       if (key == L"rb" || key == L"rt") {
         if (value.size() < 2 || value.front() != L'"' || value.back() != L'"') invalid = true;
@@ -135,9 +141,9 @@ struct Tag {
           if (auto rgb = color_value(value)) dst = (dst & 0xff000000u) | *rgb;
           else invalid = true;
         } else if (auto n = integer(value)) {
-          auto shift = key[1] == L'r' ? 16 : key[1] == L'g' ? 8 : 0;
+          auto shift   = key[1] == L'r' ? 16u : key[1] == L'g' ? 8u : 0u;
           auto channel = static_cast<std::uint32_t>(std::ranges::clamp(*n, 0, 255));
-          dst = (dst & ~(255u << shift)) | (channel << shift);
+          dst          = (dst & ~(255u << shift)) | (channel << shift);
         } else invalid = true;
       } else if (key == L"it") font.italic = value == L"1" || value == L"true";
       else if (auto n = integer(value)) {
@@ -207,7 +213,7 @@ auto layout_text(View source, LayoutOptions const& options, Measure measure, std
   -> TextInfo {
   TextInfo info;
   Line     line;
-  line.width  = options.left;
+  line.width = options.left;
   Mark current{.font = options.font, .ruby = {}};
   auto border = options.font.inset();
   auto finish = [&](bool advance) {
@@ -286,8 +292,13 @@ auto layout_text(View source, LayoutOptions const& options, Measure measure, std
           info.diagnostic = L"DxTextToken::GetInterger: Incorrect token type";
           continue;
         }
-        current = {.index = line.codes.size(), .font = tag.clear ? options.font : std::move(tag.font),
-                   .offset_x = tag.clear ? 0 : tag.offset_x, .offset_y = tag.clear ? 0 : tag.offset_y, .ruby = {}};
+        current = {
+          .index    = line.codes.size(),
+          .font     = tag.clear ? FontStyle{options.font} : std::move(tag.font),
+          .offset_x = tag.clear ? 0 : tag.offset_x,
+          .offset_y = tag.clear ? 0 : tag.offset_y,
+          .ruby     = {}
+        };
         line.marks.push_back(current);
       } else if (tag.id == L"ruby") {
         if (tag.invalid) {
@@ -299,12 +310,12 @@ auto layout_text(View source, LayoutOptions const& options, Measure measure, std
         visible    = append(tag.base);
         auto units = ruby_units(tag.ruby);
         if (visible && units > 0 && !tag.ruby.empty()) {
-          auto const half = std::ranges::max(1, clamp_pixel(std::int64_t{options.font.height / 2} + tag.size_offset));
+          auto const half  = std::ranges::max(1, clamp_pixel(std::int64_t{options.font.height / 2} + tag.size_offset));
           auto const width = measure(tag.base, current.font).width;
-          auto pitch = std::ranges::max(0, clamp_pixel(std::int64_t{width} / units - half));
+          auto       pitch = std::ranges::max(0, clamp_pixel(std::int64_t{width} / units - half));
           if (options.extended) {
             auto const span = std::ranges::max(std::int64_t{}, std::int64_t{width} - half / 2);
-            auto const gap = span / units - half / 2;
+            auto const gap  = span / units - half / 2;
             pitch = clamp_pixel(std::ranges::clamp(gap, std::int64_t{}, std::int64_t{half} * 6 / 5) + tag.pitch);
           }
           auto line_at = [&](std::size_t i) -> Line& { return i < info.lines.size() ? info.lines[i] : line; };
@@ -313,9 +324,14 @@ auto layout_text(View source, LayoutOptions const& options, Measure measure, std
             index = 0;
           }
           tag.font.height = half;
-          line_at(start).marks.push_back({.index = index, .font = std::move(tag.font),
-                                          .offset_x = options.extended ? tag.offset_x : pitch / 2,
-                                          .offset_y = tag.offset_y, .ruby = std::move(tag.ruby), .pitch = pitch});
+          line_at(start).marks.push_back(
+            {.index    = index,
+             .font     = std::move(tag.font),
+             .offset_x = options.extended ? tag.offset_x : pitch / 2,
+             .offset_y = tag.offset_y,
+             .ruby     = std::move(tag.ruby),
+             .pitch    = pitch}
+          );
         }
       } else visible = append(decode(tag.literal, false));
     }
@@ -347,22 +363,36 @@ place_text(TextInfo const& info, LayoutOptions const& options, std::function_ref
     height = clamp_pixel(height + delta);
     std::size_t mark{};
     auto const* font = &options.font;
-    int offset_x{}, offset_y{};
+    int         offset_x{}, offset_y{};
     for (std::size_t j = 0; j < line.codes.size(); ++j) {
       while (mark < line.marks.size() && line.marks[mark].index == j) {
         auto const& tag = line.marks[mark++];
         if (tag.ruby.empty()) {
-          font = &tag.font;
+          font     = &tag.font;
           offset_x = tag.offset_x;
           offset_y = tag.offset_y;
-        } else if (!draw({.x = clamp_pixel(x + tag.offset_x), .y = clamp_pixel(y - tag.font.height + tag.offset_y),
-                          .size = tag.font.height, .ruby = tag.ruby, .pitch = tag.pitch,
-                          .leading = clamp_pixel(std::int64_t{options.leading} + options.font.height - tag.font.height),
-                          .weight = tag.font.weight})) return;
+        } else if (!draw(
+                     {.x       = clamp_pixel(x + tag.offset_x),
+                      .y       = clamp_pixel(y - tag.font.height + tag.offset_y),
+                      .size    = tag.font.height,
+                      .ruby    = tag.ruby,
+                      .pitch   = tag.pitch,
+                      .leading = clamp_pixel(std::int64_t{options.leading} + options.font.height - tag.font.height),
+                      .weight  = tag.font.weight}
+                   ))
+          return;
       }
-      auto advance = draw({.x = clamp_pixel(x + offset_x), .y = clamp_pixel(y + offset_y), .size = font->height,
-                           .code = line.codes[j], .weight = font->weight, .italic = font->italic,
-                           .top = font->top, .bottom = font->bottom, .edge = font->edge});
+      auto advance = draw(
+        {.x      = clamp_pixel(x + offset_x),
+         .y      = clamp_pixel(y + offset_y),
+         .size   = font->height,
+         .code   = line.codes[j],
+         .weight = font->weight,
+         .italic = font->italic,
+         .top    = font->top,
+         .bottom = font->bottom,
+         .edge   = font->edge}
+      );
       if (!advance) return;
       x = clamp_pixel(x + *advance);
     }

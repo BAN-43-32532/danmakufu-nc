@@ -6,7 +6,7 @@ import dnc.engine.core.math;
 
 namespace engine::dx {
 auto Texture::request(std::string const& path, ImageRequest mode) -> bool {
-  data = device && device->image ? (*device->image)(path, mode) : nullptr;
+  data = device && device->image ? device->image(path, mode) : nullptr;
   return data != nullptr;
 }
 
@@ -18,14 +18,14 @@ auto Device::get_texture(std::string const& path) -> Image {
 }
 
 auto Shader::create_from_file(std::string const& file) -> bool {
-  if (!device || !device->program || !(*device->program)(*this, file) || !effect) return false;
+  if (!device || !device->program || !device->program(*this, file) || !effect) return false;
   path = file;
   if (!effect->program.techniques.empty()) set_technique(effect->program.techniques.front().name);
   return true;
 }
 
 auto Mesh::create_from_file(std::string const& path) -> bool {
-  return device && device->model && (*device->model)(*this, path);
+  return device && device->model && device->model(*this, path);
 }
 
 auto Device::activate(Shader* shader, int pass) -> void {
@@ -47,20 +47,20 @@ auto Shader::end_effect() -> void {
   if (device && !device->passes.end(this, [this](Shader*) { device->activate(nullptr, 0); }, [this](Shader* s, int p) {
     device->activate(s, p);
   }) && device->failure)
-    (*device->failure)("EndShader failed");
+    device->failure("EndShader failed");
 }
 
 auto Device::set_render_target(Image const& image_ref) -> void {
   if (!allow_target_change && target && image_ref != target) return;
   if (select) {
-    (*select)(image_ref);
+    select(image_ref);
     target = image_ref;
     return;
   }
   auto* graphics = services.graphics;
   auto  surface  = image_ref && image_ref->data ? image_ref->data->asset() : nullptr;
   if (!graphics || (image_ref && !surface) || !graphics->select_target(surface)) {
-    if (failure) (*failure)("Invalid render target");
+    if (failure) failure("Invalid render target");
     return;
   }
   target = image_ref;
@@ -74,7 +74,10 @@ auto Device::with_render_target(Image const& image_ref, std::function_ref<void()
     session::Viewport       viewport{};
     math::Mat4              world{}, view{}, projection{};
     graphics::FogParams     fog{};
-    bool                    lighting{}, depth{}, write_depth{};
+    session::Light          light{};
+    session::Material       material{};
+    bool                    target_change{}, specular{}, lighting{}, depth{}, write_depth{};
+    unsigned                shade{}, fill{};
     unsigned                cull{}, blend{}, filter{};
     float                   threshold{};
     graphics::alpha_compare comparison{};
@@ -90,9 +93,15 @@ auto Device::with_render_target(Image const& image_ref, std::function_ref<void()
     .view           = host->view,
     .projection     = host->projection,
     .fog            = host->fog,
+    .light          = host->light,
+    .material       = host->material,
+    .target_change  = allow_target_change,
+    .specular       = host->specular,
     .lighting       = host->lighting,
     .depth          = host->depth,
     .write_depth    = host->write_depth,
+    .shade          = host->shade,
+    .fill           = host->fill,
     .cull           = host->cull,
     .blend          = host->blend,
     .filter         = host->filter,
@@ -105,6 +114,12 @@ auto Device::with_render_target(Image const& image_ref, std::function_ref<void()
   auto restore = [&] {
     allow_target_change = true;
     set_render_target(previous);
+    allow_target_change  = saved.target_change;
+    host->light          = saved.light;
+    host->material       = saved.material;
+    host->specular       = saved.specular;
+    host->shade          = saved.shade;
+    host->fill           = saved.fill;
     host->viewport       = saved.viewport;
     host->world          = saved.world;
     host->view           = saved.view;
@@ -142,7 +157,10 @@ auto Device::clear_render_target() -> void {
 }
 
 auto Device::draw(
-  session::VertexStream stream, runtime::TextureEntry const* entry, Effect const& effect, runtime::VertexContext context
+  session::VertexStream        stream,
+  runtime::TextureEntry const* entry,
+  Effect const&                effect,
+  runtime::VertexContext       context
 ) -> void {
   auto* graphics = services.graphics;
   if (!graphics) return;
@@ -155,7 +173,7 @@ auto Device::draw(
   constexpr unsigned linear_filter = 10;
   stream.linear                    = graphics->filter == linear_filter;
   graphics->submit_draw(stream, entry, [this](session::VertexStream vertices) {
-    if (observe) (*observe)(vertices);
+    if (observe) observe(vertices);
   });
   if (effect) graphics->binding = std::move(previous);
 }
@@ -171,9 +189,18 @@ Label::Label() {
 
 auto Label::set_font_type(std::string_view name) -> void {
   options.font.family  = io::native_path(name).substr(0, 31);
-  options.font.charset = std::ranges::all_of(name, [](char c) {
-    return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
-        || c == ' ' || c == '-' || c == '_';
-  }) ? 1 : 128;
+  options.font.charset = std::ranges::all_of(
+                           name,
+                           [](char c) {
+    return (c >= '0' && c <= '9')
+        || (c >= 'A' && c <= 'Z')
+        || (c >= 'a' && c <= 'z')
+        || c == ' '
+        || c == '-'
+        || c == '_';
+  }
+                         )
+                         ? 1
+                         : 128;
 }
 }  // namespace engine::dx

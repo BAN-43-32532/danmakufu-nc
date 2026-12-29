@@ -26,7 +26,7 @@ resolve_theme(int sdl_system_theme, bool high_contrast, std::string_view overrid
 [[nodiscard]] constexpr auto palette_for(ThemeMode mode) noexcept -> ThemePalette {
   if (mode == ThemeMode::high_contrast) return {0, 0, 0, 0x303030, 0x484848, 0xffffff, 0xffffff, 0xffffff, 0xffff00, 0};
   if (mode == ThemeMode::dark)
-    return {0x121417, 0x1a1d22, 0x272b33, 0x343a45, 0x434a58, 0x515765, 0xf2f3f5, 0xb2b7c2, 0xeaecef, 0x121417};
+    return {0x111214, 0x191a1d, 0x24262a, 0x303338, 0x3c4047, 0x32353b, 0xf2f3f5, 0x9a9ea6, 0xeaecef, 0x111214};
   return {0xf2f3f4, 0xffffff, 0xe9ebee, 0xdcdfe4, 0xced2d9, 0xd2d5db, 0x141517, 0x5f636b, 0x18191c, 0xffffff};
 }
 
@@ -277,20 +277,21 @@ struct ConfigModel {
       mode_screen = 1;
       size_window = 0;
       graphics["window_size"].clear();
-      fps_type              = 0;
-      graphics["high_refresh"] = "1";
-      graphics["logic_fps"] = "auto";
-      graphics["game_speed"] = "100";
+      fps_type                      = 0;
+      graphics["high_refresh"]      = "1";
+      graphics["logic_fps"]         = "auto";
+      graphics["game_fps"]          = "60";
       graphics["audio_sample_rate"] = "auto";
-      graphics["audio_speed"] = "original";
-      graphics["mute"]      = "0";
-      graphics["game_mode"] = "auto";
+      graphics["audio_speed"]       = "original";
+      graphics["mute"]              = "0";
+      graphics["game_mode"]         = "auto";
+      graphics["script_codepage"]   = "auto";
       graphics["socd_last_input"]   = "0";
       break;
     case ConfigTab::graphics:
-      graphics["backend"]   = "auto";
-      graphics["gpu"]       = "auto";
-      graphics["vsync"]     = "1";
+      graphics["backend"] = "auto";
+      graphics["gpu"]     = "auto";
+      graphics["vsync"]   = "1";
       presentation::reset_hdr(graphics);
       presentation::apply_visual_preset(graphics, presentation::VisualPreset::hd_smooth);
       break;
@@ -299,14 +300,13 @@ struct ConfigModel {
       pad_index = 0;
       break;
     case ConfigTab::option:
-      log_window                  = false;
-      log_file                    = true;
-      graphics["pause_on_blur"]   = "1";
-      graphics["skip_key"]        = "1";
-      mouse_visible               = true;
-      graphics["auto_update"]     = "1";
-      graphics["disable_ime"]     = "1";
-      graphics["script_codepage"] = "auto";
+      log_window                = false;
+      log_file                  = true;
+      graphics["pause_on_blur"] = "1";
+      graphics["skip_key"]      = "1";
+      mouse_visible             = true;
+      graphics["auto_update"]   = "1";
+      graphics["disable_ime"]   = "1";
       break;
     }
   }

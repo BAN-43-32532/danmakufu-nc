@@ -24,9 +24,9 @@ auto identity(std::string const& path) -> FileIdentity {
     GetFileInformationByHandle(h, &file) && GetFileInformationByHandleEx(h, FileBasicInfo, &basic, sizeof basic);
   if (!CloseHandle(h) || !ok) return {};
   return {
-    .index = (std::uint64_t{file.nFileIndexHigh} << 32u) | file.nFileIndexLow,
+    .index  = (std::uint64_t{file.nFileIndexHigh} << 32u) | file.nFileIndexLow,
     .change = static_cast<std::uint64_t>(basic.ChangeTime.QuadPart),
-    .write = static_cast<std::uint64_t>(basic.LastWriteTime.QuadPart),
+    .write  = static_cast<std::uint64_t>(basic.LastWriteTime.QuadPart),
     .length = (std::uint64_t{file.nFileSizeHigh} << 32u) | file.nFileSizeLow,
     .volume = file.dwVolumeSerialNumber
   };

@@ -1,5 +1,6 @@
 export module dnc.engine.asset.elfreina;
 import std;
+import dnc.engine.core.type;
 import dnc.engine.core.math;
 
 export namespace engine::mesh {
@@ -23,7 +24,7 @@ struct ElfreinaMaterial {
 struct Part {
   std::wstring                name;
   std::vector<ElfreinaVertex> vertices;
-  std::vector<std::uint16_t>          indices;
+  std::vector<std::uint16_t>  indices;
   std::size_t                 material{}, depth_bone{};
 };
 
@@ -61,7 +62,7 @@ struct Elfreina {
   std::vector<ElfreinaMaterial>                  materials;
   std::vector<Bone>                              bones;
   std::map<std::wstring, Animation, std::less<>> animations;
-  [[nodiscard]] auto                             matrices(Pose pose) const -> std::optional<std::vector<math::Mat4>>;
+  [[nodiscard]] auto                             matrices(Pose pose) const -> result<std::vector<math::Mat4>>;
   [[nodiscard]] auto bone_matrix(Pose pose, std::wstring_view name, Placement transform) const
     -> std::optional<math::Mat4>;
 };

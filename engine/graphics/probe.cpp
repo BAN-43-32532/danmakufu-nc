@@ -74,8 +74,8 @@ auto system_white(std::wstring_view device, std::string& id) noexcept -> float {
 }  // namespace
 
 auto query_display_hdr(SDL_Window* window) noexcept -> DisplayHdrInfo {
-  DisplayHdrInfo     info{};
-  auto               monitor = MonitorFromWindow(static_cast<HWND>(platform::native_window_handle(window)), MONITOR_DEFAULTTOPRIMARY);
+  DisplayHdrInfo info{};
+  auto monitor = MonitorFromWindow(static_cast<HWND>(platform::native_window_handle(window)), MONITOR_DEFAULTTOPRIMARY);
   Com<IDXGIFactory4> factory;
   if (FAILED(CreateDXGIFactory2(0, IID_IDXGIFactory4, factory.address()))) return info;
   Com<IDXGIAdapter1> adapter;

@@ -324,7 +324,7 @@ struct Operand {
 };
 
 struct Block {
-  Word merge{}, otherwise{}, header{}, next{};
+  Word        merge{}, otherwise{}, header{}, next{};
   std::size_t dispatch{};
   Words       cases{};
 };
@@ -488,9 +488,9 @@ struct Translator: Builder {
     for (std::size_t n = 0; n < interfaces.size(); ++n) {
       auto const& field = result.interfaces[n];
       if (field.input) continue;
-      auto const value = emit(raw, load, {outputs[field.reg]});
-      auto const first = static_cast<Word>(std::countr_zero(field.mask));
-      auto const count = static_cast<Word>(std::popcount(field.mask));
+      auto const          value = emit(raw, load, {outputs[field.reg]});
+      auto const          first = static_cast<Word>(std::countr_zero(field.mask));
+      auto const          count = static_cast<Word>(std::popcount(field.mask));
       std::array<Word, 4> lanes{};
       Word                index{};
       for (Word lane{}; lane < 4; ++lane)
@@ -1061,7 +1061,7 @@ struct Translator: Builder {
       {sqrt_op, fp, fp, ext_inst, 31, true},
       {rsq_op, fp, fp, ext_inst, 32, true}
     });
-    auto const type = [&](Kind k) { return k == fp ? floats : k == si ? ints : k == mask ? flags : raw; };
+    auto const            type  = [&](Kind k) { return k == fp ? floats : k == si ? ints : k == mask ? flags : raw; };
     for (auto const& rule: rules) {
       if (rule.code != op) continue;
       bool const controlled = op >= deriv_rtx_coarse_op && op <= deriv_rty_fine_op;
@@ -1095,7 +1095,7 @@ struct Translator: Builder {
       return;
     }
     sample_offset = 0;
-    auto ext = token;
+    auto ext      = token;
     while (ext >> 31u) {
       ext             = take();
       auto const info = ext & 0x7fffffffu;
@@ -1219,9 +1219,9 @@ struct Translator: Builder {
     }
     if (!error.message.empty()) return;
     for (std::size_t pos = 2; pos < code.size();) {
-      offset          = static_cast<std::size_t>(code.data() - data.data()) + pos;
-      token           = code[pos];
-      opcode          = token & 2047u;
+      offset = static_cast<std::size_t>(code.data() - data.data()) + pos;
+      token  = code[pos];
+      opcode = token & 2047u;
       if (opcode == std::to_underlying(customdata_op)) {
         if (token >> 11u != 3 || started || immediate.var || pos + 2 > code.size()) {
           unsupported("unexpected custom data");

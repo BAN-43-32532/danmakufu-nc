@@ -61,6 +61,8 @@ struct Expanded {
   bool              used_fallback{};
 };
 
+enum class IncludeScope : std::uint8_t { global, stage, package };
+
 struct IncludeExpander {
   [[nodiscard]] static auto normalize(std::span<char const> bytes) -> std::vector<char>;
   [[nodiscard]] static auto
@@ -72,8 +74,9 @@ struct IncludeExpander {
     LineMap&              lines,
     Cache                 cache,
     DialectProfile const& profile,
-    bool                  force_text = false,
-    bool                  converted_root = {}
+    bool                  force_text     = false,
+    bool                  converted_root = {},
+    IncludeScope          scope          = IncludeScope::global
   ) -> std::expected<Expanded, IncludeError>;
 };
 
@@ -104,11 +107,9 @@ class CommonArea {
     gate_->invalidate();
   }
 
-  // Tokens survive replacement of a value, never erasure of its key.
-  std::map<std::string, std::uint64_t> tokens;
   auto clear() -> void {
     std::lock_guard guard(*gate_);
-    tokens.clear();
+    tokens_.clear();
     fields_.clear();
     gate_->invalidate();
   }
@@ -133,7 +134,7 @@ class CommonArea {
   auto erase(std::string const& name) -> void {
     std::lock_guard guard(*gate_);
     if (fields_.find(name)) {
-      tokens.erase(name);
+      tokens_.erase(name);
       fields_.erase(name);
       gate_->invalidate();
     }
@@ -142,7 +143,7 @@ class CommonArea {
   auto replace(Map map) -> void {
     std::lock_guard guard(*gate_);
     for (auto const& row: map) row.second.publish();
-    tokens.clear();
+    tokens_.clear();
     fields_.replace(std::move(map));
     gate_->invalidate();
   }
@@ -163,8 +164,10 @@ class CommonArea {
  protected:
   template<class, class, class>
   friend class BasicCommonDataStore;
-  std::shared_ptr<Gate> gate_;
-  world::Slots<Cell>    fields_;
+  std::shared_ptr<Gate>                gate_;
+  world::Slots<Cell>                   fields_;
+  // Erasure invalidates the identity even if a later key reuses the same storage.
+  std::map<std::string, std::uint64_t> tokens_;
 };
 
 template<class Cell, class Area, class Ref>
@@ -213,6 +216,7 @@ class BasicCommonDataStore {
   auto epoch() const noexcept -> std::uint64_t { return epoch_.load(std::memory_order_acquire); }
 
   auto gate() const noexcept -> Gate& { return *gate_; }
+
   auto make_area() const -> Ref { return Ref(std::make_unique<Area>(gate_)); }
 
   auto clear() -> void {
@@ -309,9 +313,9 @@ class BasicCommonDataStore {
   ) -> Cell {
     std::unique_lock guard(*gate_, std::defer_lock);
     if (!owner_thread || !exclusive()) guard.lock();
-    auto const                            version = epoch();
-    auto*                                 slot    = fc.slot;
-    std::optional<std::unique_lock<Gate>> other;
+    auto const             version = epoch();
+    auto*                  slot    = fc.slot;
+    std::unique_lock<Gate> other;
     if (!fc.matches(area, key, version, gate_.get())) {
       auto cached = [&](unsigned i, Cell const& item) -> world::Key const& {
         return sites[i].resolve(item, names_.identity(), [&]() -> auto& { return intern_key(item); });
@@ -319,7 +323,7 @@ class BasicCommonDataStore {
       auto* data = Named ? borrow(areas_.locate(cached(0, *area), false)) : current();
       fc.slot    = nullptr;
       if (!data) return write_buffer_bytes ? Cell{} : input;
-      if (data->gate_ != gate_) other.emplace(*data->gate_);
+      if (data->gate_ != gate_) other = std::unique_lock{*data->gate_};
       slot = data->fields_.locate(cached(Named ? 1 : 0, key), write_buffer_bytes);
       if (!slot) return input;
       if (!other) {
@@ -363,6 +367,7 @@ class ScriptRegistry {
     std::wstring    path;
     std::thread::id loader{};
     std::uint64_t   ticket{};
+    bool            discarded{};
   };
 
   std::atomic<Id>*   sequence_;
@@ -379,7 +384,7 @@ class ScriptRegistry {
 
   auto lookup(Id id, bool search_load = true) const -> Owner {
     if (search_load)
-      if (auto it = loads_.find(id); it != loads_.end()) return it->second.owner;
+      if (auto it = loads_.find(id); it != loads_.end() && !it->second.discarded) return it->second.owner;
     for (auto const& item: starting_)
       if (Hooks::id(item) == id) return item;
     for (auto const& item: ready_)
@@ -480,8 +485,13 @@ class ScriptRegistry {
     auto const id = Hooks::id(owner);
     {
       std::scoped_lock lock(mutex_);
-      if (success) loads_[id] = {owner, {}};
-      else loads_.erase(id);
+      auto             it = loads_.find(id);
+      if (it == loads_.end()) {
+        if (success) loads_.emplace(id, Load{owner, {}});
+      } else if (it->second.owner == owner) {
+        if (success && !it->second.discarded) it->second = Load{owner, {}};
+        else loads_.erase(it);
+      }
     }
     Hooks::publish(owner);
   }
@@ -494,7 +504,7 @@ class ScriptRegistry {
     {
       std::scoped_lock guard(mutex_);
       auto             it = loads_.find(id);
-      if (it == loads_.end()) return lookup(id);
+      if (it == loads_.end() || it->second.discarded) return lookup(id, false);
       auto& slot = it->second;
       owner      = slot.owner;
       if (!Hooks::loaded(owner)) {
@@ -515,13 +525,26 @@ class ScriptRegistry {
   }
 
   auto unload(Id id) -> void {
-    std::lock_guard guard(mutex_);
-    loads_.erase(id);
+    Owner pending;
+    {
+      std::lock_guard guard(mutex_);
+      auto            it = loads_.find(id);
+      if (it == loads_.end()) return;
+      auto& state = it->second;
+      if (state.loader != std::thread::id{}) {
+        // The loader publishes completion after relinquishing its mutable data.
+        state.discarded = true;
+        return;
+      }
+      if (!state.path.empty()) pending = state.owner;
+      loads_.erase(it);
+    }
+    if (pending) Hooks::publish(pending);
   }
 
   auto running(Id id) const -> bool {
     std::lock_guard guard(mutex_);
-    auto includes = [id](auto const& queue) {
+    auto            includes = [id](auto const& queue) {
       return std::ranges::any_of(queue, [id](auto const& item) { return Hooks::id(item) == id; });
     };
     return includes(running_) || includes(ready_) || includes(starting_);
@@ -533,7 +556,7 @@ class ScriptRegistry {
     {
       std::lock_guard guard(mutex_);
       auto            it = loads_.find(id);
-      if (it == loads_.end() || it->second.owner != owner) return;
+      if (it == loads_.end() || it->second.discarded || it->second.owner != owner || lookup(id, false)) return;
       if (unload_after_start) loads_.erase(it);
       Hooks::starting(owner, worker);
       if (worker) starting_.push_back(owner);
@@ -564,6 +587,12 @@ class ScriptRegistry {
     auto it = running_.begin();
     while (it != running_.end()) {
       auto owner = *it;
+      if constexpr (requires { owner->paused(); }) {
+        if (owner->paused()) {
+          ++it;
+          continue;
+        }
+      }
       if (type != -1 && Hooks::type(owner) != type) {
         ++it;
         continue;
@@ -575,7 +604,7 @@ class ScriptRegistry {
       if constexpr (std::ranges::random_access_range<Run>) it = running_.begin() + position;
       if (ending) {
         std::lock_guard guard(mutex_);
-        it       = running_.erase(it);
+        it = running_.erase(it);
         ++running_version_;
         closing_ = true;
       } else {
@@ -585,7 +614,26 @@ class ScriptRegistry {
     }
   }
 
+  // The manager joins its loaders before orphaning. Drop owners outside the registry lock.
+  auto orphan() -> void {
+    decltype(loads_)   loads;
+    Run                running;
+    std::vector<Owner> starting, ready;
+    {
+      std::lock_guard lock(mutex_);
+      loads.swap(loads_);
+      running.swap(running_);
+      starting.swap(starting_);
+      ready.swap(ready_);
+      ++running_version_;
+      closing_ = false;
+    }
+    for (auto const& [id, state]: loads)
+      if (!state.path.empty()) Hooks::publish(state.owner);
+  }
+
   auto running() noexcept -> Run& { return running_; }
+
   [[nodiscard]] auto running_version() const noexcept -> std::uint64_t { return running_version_; }
 
   auto has_closing() const noexcept -> bool { return closing_; }
@@ -604,11 +652,12 @@ class ScriptRegistry {
     return owner == nullptr || Hooks::ended(owner);
   }
 
-  auto saved_result(Id id, bool search_load) const -> std::optional<Cell> {
+  auto saved_result(Id id, bool search_load, bool search_closed = true) const -> std::optional<Cell> {
     std::lock_guard guard(mutex_);
     auto            owner = lookup(id, search_load);
     if (owner != nullptr && Hooks::loaded(owner) && !Hooks::initializing(owner)) return Hooks::result(owner);
-    if (auto it = results_.find(id); it != results_.end()) return it->second;
+    if (search_closed)
+      if (auto it = results_.find(id); it != results_.end()) return it->second;
     return {};
   }
 

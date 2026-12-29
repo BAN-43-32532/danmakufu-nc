@@ -6,6 +6,8 @@ import subprocess
 import statistics
 from pathlib import Path
 
+import playtest
+
 root = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(root / 'tool'))
@@ -15,11 +17,10 @@ from private_window import run_private
 def prepare(folder):
     src = root / 'playtest/hsob'
     folder.mkdir(parents=True, exist_ok=False)
-    for name in ('config.dat', 'th_dnh.def'):
-        shutil.copyfile(src/name, folder/name)
+    playtest.prepare(src, folder, clean=True)
     shutil.copyfile(root/'tool/hsob-scene.keys', folder/'route.keys')
     scripts = folder/'script/th_hsob'
-    shutil.copytree(src/'script/th_hsob', scripts, ignore=shutil.ignore_patterns('data'))
+
     def patch(name, old, new):
         path = scripts/name
         raw = path.read_bytes()
@@ -61,7 +62,7 @@ def run(folder, exe, label, n, pulse=0):
         run_private(args+['--mute=1','--pulse-frame',str(pulse)], folder, output)
     else:
         with output.open('wb') as f:
-            subprocess.run(args+['--headless'],cwd=folder,stdout=f,stderr=f,timeout=90,check=True)
+            subprocess.run(args+['--headless','--mute=1'],cwd=folder,stdout=f,stderr=f,timeout=90,check=True)
     frames = []
     for line in output.read_text(errors='replace').splitlines():
         if line.startswith('frame '):

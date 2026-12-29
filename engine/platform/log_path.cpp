@@ -17,7 +17,7 @@ auto sanitize_path(LogPath target) -> std::string {
     std::string text(input);
     std::ranges::replace(text, '\\', '/');
     std::string_view rest(text);
-    bool const        unc = rest.starts_with("//");
+    bool const       unc = rest.starts_with("//");
     std::string      result;
     if (unc) result = "//";
     else if (rest.size() > 1 && rest[1] == ':') {
@@ -25,7 +25,7 @@ auto sanitize_path(LogPath target) -> std::string {
       rest.remove_prefix(2);
       if (rest.starts_with('/')) result += '/';
     } else if (rest.starts_with('/')) result = "/";
-    auto const                     boundary = result.size();
+    auto const                    boundary = result.size();
     std::vector<std::string_view> parts;
     for (auto part: rest | std::views::split('/')) {
       std::string_view name(part);
@@ -48,10 +48,9 @@ auto sanitize_path(LogPath target) -> std::string {
   auto matches = [&] {
     if (base.empty() || base.size() > value.size()) return false;
 #ifdef _WIN32
-    auto prefix = text::from_utf8(std::string_view{value}.substr(0, base.size()));
+    auto prefix    = text::from_utf8(std::string_view{value}.substr(0, base.size()));
     auto directory = text::from_utf8(base);
-    return prefix && directory
-        && CompareStringOrdinal(prefix->c_str(), -1, directory->c_str(), -1, TRUE) == CSTR_EQUAL;
+    return prefix && directory && CompareStringOrdinal(prefix->c_str(), -1, directory->c_str(), -1, TRUE) == CSTR_EQUAL;
 #else
     return value.starts_with(base);
 #endif
@@ -60,9 +59,7 @@ auto sanitize_path(LogPath target) -> std::string {
     if (value.size() == base.size()) return ".";
     if (value[base.size()] == '/') return value.substr(base.size() + 1);
   }
-  if (
-    value.starts_with('/') || (value.size() > 1 && value[1] == ':') || value.starts_with("../") || value == ".."
-  ) {
+  if (value.starts_with('/') || (value.size() > 1 && value[1] == ':') || value.starts_with("../") || value == "..") {
     if (
       (path.starts_with("//") || path.starts_with("\\\\"))
       && std::ranges::count(value, '/') < (value.starts_with("//") ? 4 : 3)
@@ -78,9 +75,9 @@ auto sanitize_path(LogPath target) -> std::string {
 // Legacy diagnostics can embed paths in brackets, quotes or nested compiler messages.
 auto sanitize_message(std::string_view message, std::string_view root) -> std::string {
   std::string result;
-  std::size_t  start{};
+  std::size_t start{};
   for (std::size_t i = 0; i + 2 < message.size(); ++i) {
-    auto slash = [](char c) { return c == '/' || c == '\\'; };
+    auto       slash  = [](char c) { return c == '/' || c == '\\'; };
     auto const letter = [](char ch) { return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'); };
     auto const drive  = letter(message[i])
                      && message[i + 1] == ':'

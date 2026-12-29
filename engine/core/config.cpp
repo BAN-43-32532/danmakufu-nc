@@ -1,6 +1,7 @@
 module dnc.engine.core.config;
 import std;
 import dnc.engine.core.directory;
+import dnc.engine.core.vfs;
 import dnc.engine.platform;
 import dnc.engine.core.type;
 import dnc.engine.core.utility;
@@ -16,14 +17,16 @@ using Backends = graphics::BackendList<graphics::D3d12Backend, graphics::D3d11Ba
 auto enabled(std::string_view value) -> bool { return text::parse_bool_flag(value).value_or(false); }
 
 [[nodiscard]] auto choices(bool inspect_gpus) -> std::vector<Choice> {
-  std::vector<Choice> list{Choice{.name = "auto", .available = true}};
+  std::vector<Choice> list{
+    Choice{.name = "auto", .available = true}
+  };
   for (auto const& item: Backends::enumerate({}, inspect_gpus)) {
-    list.push_back({
-      .name             = std::string{item.name},
-      .available        = item.available,
-      .high_performance = item.high_performance,
-      .integrated       = item.integrated
-    });
+    list.push_back(
+      {.name             = std::string{item.name},
+       .available        = item.available,
+       .high_performance = item.high_performance,
+       .integrated       = item.integrated}
+    );
     list.front().high_performance |= item.high_performance;
     list.front().integrated       |= item.integrated;
   }
@@ -42,34 +45,19 @@ Configuration::Configuration(std::string root, std::string_view override_page): 
     path_package_script_ = prop.get_string("package.script.main");
     if (!path_package_script_.empty()) path_package_script_ = root_ + path_package_script_;
     window_title_ = prop.get_string("window.title");
-    screen_width_  = std::ranges::clamp(prop.get_integer("screen.width", 640), 64, 3840);
-    screen_height_ = std::ranges::clamp(prop.get_integer("screen.height", 480), 64, 2160);
-    standard_fps_  = std::ranges::max(1, prop.get_integer("standard.fps", 60));
-    skip_rate_     = std::ranges::clamp(prop.get_integer("skip.rate", 20), 1, 50);
+    definition_   = {.width = prop.get_integer("screen.width", 640), .height = prop.get_integer("screen.height", 480)};
+    definition_sizes_ = prop.get_string("window.size.list");
+    standard_fps_     = std::ranges::max(1, prop.get_integer("standard.fps", 60));
+    skip_rate_        = std::ranges::clamp(prop.get_integer("skip.rate", 20), 1, 50);
     unfocused_processing_ =
       prop.get_string("unfocused.processing") == "true" || prop.get_integer("unfocused.processing") != 0;
-    auto sizes = prop.get_string("window.size.list");
-    for (auto& ch: sizes)
-      if (ch == ',' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '\v' || ch == '\f') ch = ' ';
-    for (auto token: std::string_view{sizes} | std::views::split(' ')) {
-      std::string_view const part{token};
-      auto const separator = part.find('x');
-      if (separator == part.npos || separator == 0 || separator + 1 == part.size()) continue;
-      presentation::WindowExtent extent{};
-      auto const width = std::from_chars(part.data(), part.data() + separator, extent.width);
-      auto const height = std::from_chars(part.data() + separator + 1, part.data() + part.size(), extent.height);
-      if (width.ec == std::errc{} && width.ptr == part.data() + separator && height.ec == std::errc{}
-          && height.ptr == part.data() + part.size() && extent.width >= 1 && extent.height >= 1)
-        window_size_list_.push_back(
-          {std::ranges::clamp(extent.width, 64, 3840), std::ranges::clamp(extent.height, 64, 2160)}
-        );
-    }
-    has_ph3sx_def_keys_ = prop.has_property("window.size.list") || prop.has_property("unfocused.processing")
-                       || prop.has_property("skip.rate") || prop.has_property("standard.fps");
+    has_standard_fps_def_key_ = prop.has_property("standard.fps");
+    has_ph3sx_def_keys_       = prop.has_property("window.size.list")
+                             || prop.has_property("unfocused.processing")
+                             || prop.has_property("skip.rate")
+                             || has_standard_fps_def_key_;
   }
-  if (!load_config_file()) {
-    graphics["ui_language"] = platform::default_ui_language();
-  }
+  if (!load_config_file()) { graphics["ui_language"] = platform::default_ui_language(); }
   text::set_script_codepage(override_page.empty() ? graphics.at("script_codepage") : override_page);
 }
 
@@ -149,10 +137,10 @@ auto apply_untyped_fields(record::UntypedRecordFile const& file, Configuration& 
   auto const size = find_untyped(file, "sizeWindow");
   auto const map  = read_key_map(file);
   static_assert(std::endian::native == std::endian::little);
-  std::uint8_t mode_value{};
-  std::int32_t fps_value{}, pad_value{};
+  std::uint8_t  mode_value{};
+  std::int32_t  fps_value{}, pad_value{};
   std::uint64_t window{};
-  auto const pad = find_untyped(file, "padIndex");
+  auto const    pad = find_untyped(file, "padIndex");
   if (
     !read_scalar(mode, mode_value)
     || mode_value > 1
@@ -173,8 +161,8 @@ auto apply_untyped_fields(record::UntypedRecordFile const& file, Configuration& 
   cfg.set_pad_index(pad_value);
   if (window < cfg.window_size_list().size()) {
     auto const extent = cfg.window_size_list()[window];
-    int index{};
-    auto& value = cfg.graphics["window_size"];
+    int        index{};
+    auto&      value = cfg.graphics["window_size"];
     presentation::choose_window({cfg.get_screen_width(), cfg.get_screen_height()}, extent, index, value);
     if (value.empty()) value = presentation::format_window_size(extent);
     cfg.set_window_size(index);
@@ -196,7 +184,7 @@ auto apply_untyped_fields(record::UntypedRecordFile const& file, Configuration& 
 // widths, key ordering, unknown fields and analog vs D-pad direction codes.
 auto save_untyped(std::string const& path, Configuration const& cfg) -> bool {
   constexpr std::string_view magic{"DNHCNFG\0", 8};
-  auto                       file = record::read_untyped_record(path, magic);
+  auto                       file = record::read_untyped_record(path, {.magic = magic});
   if (!file) return false;
   auto map = read_key_map(*file);
   if (!map) return false;
@@ -243,8 +231,136 @@ auto save_untyped(std::string const& path, Configuration const& cfg) -> bool {
   return encoded && io::atomic_write(io::native_path(path), std::as_bytes(std::span{*encoded})).has_value();
 }
 
+auto detect_archive_header(std::string const& archive_path, std::uint64_t offset)
+  -> std::optional<script::DetectedEngine> {
+  auto file = io::File::reader(io::native_path(archive_path));
+  if (!file) return std::nullopt;
+  auto const size = file->size();
+  if (!size || *size < offset + 20) return std::nullopt;
+  std::array<std::byte, 28> raw{};
+  std::size_t const         wanted =
+    static_cast<std::size_t>(std::ranges::min(static_cast<std::uint64_t>(raw.size()), *size - offset));
+  if (!file->read_exact(offset, std::span{raw}.first(wanted))) return std::nullopt;
+  constexpr std::string_view magic{"DNHARC\0\0", 8};
+  {
+    std::array<std::byte, 20> hdr{};
+    std::ranges::copy(std::span{raw}.first(hdr.size()), hdr.begin());
+    auto [base, step] = vfs::v130_keys({});
+    vfs::shift_block_sp(hdr, base, step);
+    if (std::ranges::equal(std::span{hdr}.first(magic.size()), std::as_bytes(std::span{magic})))
+      return script::DetectedEngine::ph3sx_130;
+  }
+  if (wanted == raw.size()) {
+    std::array<std::byte, 28> hdr = raw;
+    auto [base, step]             = vfs::ph3sx_keys({});
+    vfs::shift_block(hdr, base, step);
+    if (std::ranges::equal(std::span{hdr}.first(magic.size()), std::as_bytes(std::span{magic})))
+      return script::DetectedEngine::ph3sx;
+  }
+  return std::nullopt;
+}
+
+// An unpacked entry point can identify an extended engine when neither
+// configuration format supplies a dialect. Require two different ph3sx
+// signatures (or a recognized archive header) and disregard script-defined names.
+auto detect_package_engine(std::string const& root, std::string const& path) -> std::optional<script::DetectedEngine> {
+  if (path.empty()) return std::nullopt;
+  auto file = io::File::reader(io::native_path(path));
+  if (!file) return std::nullopt;
+  auto const size = file->size();
+  if (!size || !*size || *size > 128ull * 1024) return std::nullopt;
+  std::vector<char> source(*size);
+  if (!file->read_exact(0, std::as_writable_bytes(std::span{source}))) return std::nullopt;
+  using utility::Token;
+
+  struct Signature {
+    std::wstring_view name;
+    unsigned          arguments;
+  };
+
+  constexpr auto                        signatures = std::to_array<Signature>({
+    {            L"AddArchiveFile", 2},
+    {      L"CreateRenderTargetEx", 3},
+    {    L"GetArchiveFilePathList", 2},
+    {   L"GetConfigWindowSizeList", 0},
+    {L"GetConfigVirtualKeyMapping", 1},
+    {       L"GetCurrentRenderFps", 0},
+    {       L"GetCurrentUpdateFps", 0},
+    {     L"SaveRenderedTextureA3", 7},
+    {           L"GetScriptStatus", 1}
+  });
+  std::bitset<signatures.size()>        calls, declarations;
+  std::optional<script::DetectedEngine> archive_hint;
+  bool                                  early_sx_call{};
+  utility::Scanner                      scan{source};
+  bool                                  declaring{};
+  while (scan.has_next()) {
+    auto& token = scan.advance_to_next();
+    if (token.type_code() == Token::tk_newline) continue;
+    bool const declaration = std::exchange(declaring, false);
+    if (token.type_code() != Token::tk_id) continue;
+    auto const& name          = token.get_identifier();
+    declaring                 = name == L"function" || name == L"task" || name == L"sub";
+    auto const match          = std::ranges::find(signatures, name, &Signature::name);
+    bool const is_add_archive = name == L"AddArchiveFile";
+    bool const is_as_real     = name == L"as_real";
+    if (match == signatures.end() && !is_as_real) continue;
+    auto const index = match == signatures.end() ? std::size_t{} : static_cast<std::size_t>(match - signatures.begin());
+    if (declaration) {
+      if (match != signatures.end()) declarations.set(index);
+      continue;
+    }
+    if (!scan.has_next() || scan.advance_to_next(false).type_code() != Token::tk_openp) continue;
+    unsigned      depth{1}, arguments{};
+    std::string   archive_rel;
+    std::uint64_t archive_offset{};
+    while (scan.has_next()) {
+      auto&      tok  = scan.advance_to_next(is_add_archive);
+      auto const kind = tok.type_code();
+      if (kind == Token::tk_newline) continue;
+      if (kind == Token::tk_closep || kind == Token::tk_closeb || kind == Token::tk_closec) {
+        if (--depth == 0) {
+          if (kind == Token::tk_closep) {
+            if (match != signatures.end() && arguments == match->arguments) calls.set(index);
+            if (is_as_real && arguments == 1) early_sx_call = true;
+            if (is_add_archive && !archive_rel.empty() && (arguments == 1 || arguments == 2)) {
+              if (auto hint = detect_archive_header(root + archive_rel, archive_offset)) {
+                if (*hint == script::DetectedEngine::ph3sx_130) return script::DetectedEngine::ph3sx_130;
+                archive_hint = *hint;
+              }
+            }
+          }
+          break;
+        }
+      } else {
+        if (depth == 1) {
+          if (!arguments) arguments = 1;
+          if (kind == Token::tk_comma) ++arguments;
+          else if (is_add_archive && arguments == 1 && kind == Token::tk_string && archive_rel.empty()) {
+            if (auto utf8 = text::to_utf8(tok.get_string())) {
+              std::string_view rel{*utf8};
+              while (rel.starts_with("./") || rel.starts_with(".\\") || rel.starts_with('/') || rel.starts_with('\\'))
+                rel.remove_prefix(rel.starts_with('.') ? 2 : 1);
+              archive_rel = rel;
+            }
+          } else if (is_add_archive && arguments == 2 && kind == Token::tk_int) {
+            auto const value = tok.get_integer();
+            if (value >= 0) archive_offset = static_cast<std::uint64_t>(value);
+          }
+        }
+        if (kind == Token::tk_openp || kind == Token::tk_openb || kind == Token::tk_openc) ++depth;
+      }
+    }
+  }
+  if (scan.has_error()) return std::nullopt;
+  if (archive_hint) return *archive_hint;
+  if ((calls & ~declarations).count() >= 2)
+    return early_sx_call ? script::DetectedEngine::ph3sx_130 : script::DetectedEngine::ph3sx;
+  return std::nullopt;
+}
+
 auto detect_untyped_engine(record::UntypedRecordFile const& file) -> script::DetectedEngine {
-  auto launch = find_untyped(file, "pathLaunch");
+  auto        launch = find_untyped(file, "pathLaunch");
   std::string text(launch.begin(), launch.end());
   if (text.contains('\0') && launch.size() % sizeof(wchar_t) == 0) {
     std::wstring wide(launch.size() / sizeof(wchar_t), L'\0');
@@ -381,37 +497,84 @@ auto apply_graphics_fields(RecordBuffer& record, Options& graphics) -> void {
 }
 }  // namespace
 
+auto Configuration::apply_screen_mode(presentation::GameMode requested) -> void {
+  using presentation::GameMode;
+  using presentation::WindowExtent;
+  auto const mode = script::effective_game_mode(requested, detected_engine_);
+  window_size_list_.clear();
+  bool const sx = mode == GameMode::ph3sx || mode == GameMode::ph3sx_130;
+  if (!sx && mode != GameMode::zlabel) {
+    screen_ = {
+      .width  = std::ranges::clamp(definition_.width, 640, 1920),
+      .height = std::ranges::clamp(definition_.height, 480, 1200)
+    };
+    return;
+  }
+  int const  minimum{sx ? 150 : 64};
+  auto const bounded = [minimum](WindowExtent size) {
+    return WindowExtent{
+      .width = std::ranges::clamp(size.width, minimum, 3840), .height = std::ranges::clamp(size.height, minimum, 2160)
+    };
+  };
+  screen_ = bounded(definition_);
+  // Both extended engines search for non-overlapping [0-9]+x[0-9]+ pairs.
+  std::string_view rest{definition_sizes_};
+  auto const       number = [&rest]() {
+    int        result{};
+    auto const start  = rest.data();
+    auto const parsed = std::from_chars(start, start + rest.size(), result);
+    rest.remove_prefix(static_cast<std::size_t>(parsed.ptr - start));
+    return parsed.ec == std::errc::result_out_of_range ? std::numeric_limits<int>::max() : result;
+  };
+  while (!rest.empty()) {
+    auto const first = rest.find_first_of("0123456789");
+    if (first == rest.npos) break;
+    rest.remove_prefix(first);
+    int const width{number()};
+    if (!rest.starts_with('x')) continue;
+    rest.remove_prefix(1);
+    if (rest.empty() || rest.front() < '0' || rest.front() > '9') continue;
+    window_size_list_.push_back(bounded({.width = width, .height = number()}));
+  }
+  if (window_size_list_.empty())
+    window_size_list_ = {
+      { 640, 480},
+      { 800, 600},
+      { 960, 720},
+      {1280, 960}
+    };
+}
+
 auto Configuration::load_config_file() -> bool {
   auto const& root = root_;
   mode_screen_     = 1;
   size_window_ = fps_type_ = pad_index_ = 0;
   b_log_window_                         = false;
   b_log_file_                           = true;
-  b_mouse_visible_            = true;
-  keys_                       = input::defaults;
-  native_read_only_           = false;
-  detected_engine_            = has_ph3sx_def_keys_ ? script::DetectedEngine::ph3sx : script::DetectedEngine::classic;
+  b_mouse_visible_                      = true;
+  keys_                                 = input::defaults;
+  native_read_only_                     = false;
+  detected_engine_ = has_ph3sx_def_keys_ ? script::DetectedEngine::ph3sx : script::DetectedEngine::classic;
   auto const main = root + "dnc_config.dat", native = root + "config.dat";
   graphics = defaults();
   if (unfocused_processing_) graphics["pause_on_blur"] = "0";
-  auto const ensure_sizes = [&] {
-    if (window_size_list_.empty())
-      for (int scale: {4, 5, 6, 8})
-        window_size_list_.push_back(
-          {std::ranges::min(3840, screen_width_ * scale / 4), std::ranges::min(2160, screen_height_ * scale / 4)}
-        );
-  };
-  if (has_ph3sx_def_keys_) ensure_sizes();
   persisted_.clear_contents();
-  invalid_config_    = false;
-  auto const primary = query_mtime(main);
-  auto const source  = primary.exists ? primary : query_mtime(native);
+  invalid_config_     = false;
+  auto const primary  = query_mtime(main);
+  auto const original = query_mtime(native);
+  auto const source   = primary.exists ? primary : original;
+  if (!original.exists && !has_standard_fps_def_key_) {
+    if (auto detected = detect_package_engine(root_, path_package_script_)) {
+      if (*detected == script::DetectedEngine::ph3sx_130 || !has_ph3sx_def_keys_) detected_engine_ = *detected;
+    }
+  }
+  apply_screen_mode(presentation::GameMode::automatic);
   if (!source.exists) return false;
 
-  if (auto raw = record::read_untyped_record(native, std::string_view("DNHCNFG\0", 8)); raw) {
-    detected_engine_ = detect_untyped_engine(*raw);
+  if (auto raw = record::read_untyped_record(native, {.magic = std::string_view("DNHCNFG\0", 8)}); raw) {
+    detected_engine_  = detect_untyped_engine(*raw);
     native_read_only_ = true;
-    ensure_sizes();
+    apply_screen_mode(presentation::GameMode::automatic);
     if (!primary.exists) {
       invalid_config_ = !apply_untyped_fields(*raw, *this, keys_);
       if (invalid_config_) return false;
@@ -436,11 +599,10 @@ auto Configuration::load_config_file() -> bool {
   if (!primary.exists) set_log_file(true);
   apply_graphics_fields(persisted_, graphics);
   auto const mode = presentation::parse_game_mode(graphics.at("game_mode"));
-  if (mode == presentation::GameMode::ph3sx || mode == presentation::GameMode::zlabel) ensure_sizes();
+  apply_screen_mode(mode);
   if (primary.exists && !native_read_only_) {
-    auto const   other = query_mtime(native);
     RecordBuffer legacy;
-    if (other.modified > primary.modified && load(native, legacy)) {
+    if (original.modified > primary.modified && load(native, legacy)) {
       if (!apply_native_fields(legacy, *this, keys_) || !write_native_fields(persisted_, *this, keys_, &legacy))
         return false;
     }
@@ -475,7 +637,7 @@ auto Configuration::save(Save mode) -> bool {
   }
   if (!valid_config(data)) return false;
   auto save = [&](std::string const& name, RecordBuffer const& value) {
-    return value.write_to_file(root_ + name, record::header, true, RecordBuffer::Verify(valid_config));
+    return value.write_to_file(root_ + name, {}, true, RecordBuffer::Verify(valid_config));
   };
   if (mode == Save::legacy_and_custom && !native_read_only_) {
     RecordBuffer native;

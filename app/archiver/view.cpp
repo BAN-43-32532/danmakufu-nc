@@ -83,6 +83,7 @@ auto combo(char const* id, std::size_t selected, auto name, std::size_t count = 
 
 auto format_id(arc::Format format) -> l::Id {
   if (format == arc::Format::utf8) return l::utf8;
+  if (format == arc::Format::ph3sx_sp) return l::ph3sx_sp;
   if (format == arc::Format::ph3sx) return l::ph3sx;
   return format == arc::Format::classic_cp932 ? l::cp932 : format == arc::Format::classic_cp936 ? l::cp936 : l::utf16;
 }
@@ -123,6 +124,7 @@ auto View::loaded(bool success) -> void {
 
 auto View::close_archive() -> void {
   model.close_archive();
+  archive_key.fill(0);
   query.fill(0);
   single_entry.reset();
   expand_key = focus_filter = show_key = false;
@@ -160,7 +162,7 @@ auto View::filter_field() -> void {
 }
 
 auto View::table(float height) -> void {
-  bool const browse = model.browsing;
+  bool const  browse  = model.browsing;
   auto const& indices = browse ? model.visible : model.source_visible;
   if (browse ? model.archive_path.empty() : model.sources.empty()) {
     gui::PushStyleColor(ImGuiCol_ChildBg, color(palette.panel_bg));
@@ -291,9 +293,10 @@ auto View::table(float height) -> void {
 }
 
 auto View::key_field() -> void {
-  bool retry = model.browsing && (!model.pending_archive_path.empty() || !model.archive_path.empty());
-  auto width = gui::CalcTextSize(label(l::show_key)).x + gui::GetFrameHeight() + gui::GetStyle().ItemInnerSpacing.x;
-  auto const gap   = gui::GetStyle().ItemSpacing.x;
+  if (!model.batch()) gui::InputScalar(label(l::offset), ImGuiDataType_U64, &model.options.read_offset);
+  bool const retry = model.browsing && !model.retry_target().empty();
+  auto width     = gui::CalcTextSize(label(l::show_key)).x + gui::GetFrameHeight() + gui::GetStyle().ItemInnerSpacing.x;
+  auto const gap = gui::GetStyle().ItemSpacing.x;
   auto const retry_width  = gui::CalcTextSize(label(l::retry)).x + 2 * gui::GetStyle().FramePadding.x;
   bool       inline_retry = retry && gui::GetContentRegionAvail().x >= width + retry_width + 2 * gap + 165 * scale;
   gui::SetNextItemWidth(-width - gap - (inline_retry ? retry_width + gap : 0.f));
@@ -309,10 +312,7 @@ auto View::key_field() -> void {
   if (retry) {
     if (inline_retry) gui::SameLine();
     bool pressed = gui::Button(label(l::retry));
-    if (pressed || enter) {
-      if (model.batch() && model.pending_archive_path.empty()) row_action = l::retry;
-      else loaded(model.retry(archive_key.data()));
-    }
+    if (pressed || enter) row_action = l::retry;
     if (!model.pending_archive_path.empty()) { gui::TextWrapped("%s", label(l::retry_hint)); }
   }
 }
@@ -322,21 +322,21 @@ auto View::settings() -> void {
   if (!advanced) return;
   auto& options = model.options;
   gui::SetNextItemWidth(226 * scale);
-  auto const current = std::ranges::find(Model::formats, options.format);
+  auto const current  = std::ranges::find(Model::formats, options.format);
   auto const selected = combo(label(l::format), current - Model::formats.begin(), [&](auto i) {
     return label(format_id(Model::formats[i]));
   }, Model::formats.size());
-  options.format = Model::formats[selected];
-  if (options.format == arc::Format::ph3sx) key_field();
+  options.format      = Model::formats[selected];
+  if (options.format >= arc::Format::ph3sx) key_field();
   if (options.format == arc::Format::utf8) gui::TextWrapped("%s", label(l::compatibility));
   gui::SetNextItemWidth(150 * scale);
   gui::SliderInt(label(l::level), &options.compression_level, 1, 12, "%d", ImGuiSliderFlags_AlwaysClamp);
-  if (options.format != arc::Format::ph3sx) gui::Checkbox(label(l::compress_table), &options.compress_table);
+  if (options.format < arc::Format::ph3sx) gui::Checkbox(label(l::compress_table), &options.compress_table);
   gui::Checkbox(label(l::skip_media), &options.skip_media_compression);
 }
 
 auto View::draw() -> labels::Id {
-  auto action = l::ready;
+  auto        action = l::ready;
   auto const& io     = gui::GetIO();
   row_action         = l::ready;
   auto key           = [&](ImGuiKey k) { return gui::IsKeyPressed(k, false); };
@@ -359,8 +359,8 @@ auto View::draw() -> labels::Id {
   gui::Begin(
     "##archiver", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings
   );
-  auto const gap          = gui::GetStyle().ItemSpacing.x;
-  auto const line         = gui::GetFrameHeightWithSpacing();
+  auto const gap  = gui::GetStyle().ItemSpacing.x;
+  auto const line = gui::GetFrameHeightWithSpacing();
   auto const button_width =
     std::ranges::max(168 * scale, gui::CalcTextSize(label(l::close)).x + gui::GetStyle().FramePadding.x * 2);
   ImVec2 tab{std::floor((gui::GetContentRegionAvail().x - gap) * .5f), 38 * scale};
@@ -369,12 +369,13 @@ auto View::draw() -> labels::Id {
     if (inspect) gui::SameLine();
     auto title = label(inspect ? l::browse : l::create);
     if (model.browsing == inspect ? primary_button(title, tab, palette) : gui::Button(title, tab)) {
+      if (model.browsing != inspect) show_key = false;
       model.browsing = inspect;
       reset_status();
       if (inspect && !model.pending_archive_path.empty()) expand_key = true;
     }
   }
-  bool const browse = model.browsing;
+  bool const  browse         = model.browsing;
   auto const  area           = gui::GetContentRegionAvail();
   auto const  left           = area.x - button_width - gap;
   auto const& style          = gui::GetStyle();
@@ -428,18 +429,23 @@ auto View::draw() -> labels::Id {
     gui::EndDisabled();
     return pressed;
   };
-  bool const loaded_archive = !model.archive_path.empty();
+  bool const loaded_archive = !model.retry_target().empty();
   if (browse) {
     if (button(l::open)) action = l::open;
     if (button(l::close, loaded_archive)) close_archive();
-    if (button(l::verify, !model.archive_path.empty() && model.pending_archive_path.empty())) action = l::verify;
+    if (button(l::verify, model.can_process())) action = l::verify;
   } else {
     if (button(l::add_files)) action = l::add_files;
     if (button(l::add_folder)) action = l::add_folder;
     if (button(l::rescan, !model.roots.empty())) loaded(model.rescan());
   }
   for (bool value: {true, false}) {
-    if (button(value ? l::select_all : l::clear_selection, !(browse ? model.visible : model.source_visible).empty())) {
+    if (
+      button(
+        value ? l::select_all : l::clear_selection,
+        browse ? model.can_process() && !model.visible.empty() : !model.source_visible.empty()
+      )
+    ) {
       if (browse) model.select(value);
       else model.include_visible(value);
     }
@@ -494,7 +500,7 @@ auto View::draw() -> labels::Id {
           bytes += row.input.size;
         }
     }
-    auto details   = std::string{label(status)};
+    auto details = std::string{label(status)};
     if (status == l::ready)
       details = std::format(
         "{} {} / {}   {} {}   {}",
@@ -528,7 +534,7 @@ auto View::draw() -> labels::Id {
       if (gui::Button(label(l::show_folder))) action = l::show_folder;
       gui::SameLine();
     }
-    bool can_unpack = !model.archive_path.empty() && model.pending_archive_path.empty();
+    bool can_unpack = model.can_process();
     if (browse) {
       gui::BeginDisabled(!count || !can_unpack);
       if (gui::Button(label(l::unpack_selected))) action = l::unpack_selected;

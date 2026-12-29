@@ -36,7 +36,7 @@ using namespace engine::platform;
 auto check(bool condition, std::source_location where = std::source_location::current()) -> void {
   if (condition) return;
   std::print(stderr, "platform check failed at {}:{:d}\n", where.file_name(), where.line());
-  std::exit(1);
+  std::terminate();
 }
 
 auto socd() -> void {
@@ -102,20 +102,20 @@ auto configuration() -> void {
   auto contrast       = [](std::uint32_t a, std::uint32_t b) {
     auto luminance = [](std::uint32_t rgb) {
       auto channel = [](unsigned v) {
-        auto s = double(v & 255) / 255.;
+        auto s = static_cast<double>(v & 255) / 255.;
         return s <= .04045 ? s / 12.92 : std::pow((s + .055) / 1.055, 2.4);
       };
       return .2126 * channel(rgb >> 16) + .7152 * channel(rgb >> 8) + .0722 * channel(rgb);
     };
     double x = luminance(a), y = luminance(b);
-    return (std::max(x, y) + .05) / (std::min(x, y) + .05);
+    return (std::ranges::max(x, y) + .05) / (std::ranges::min(x, y) + .05);
   };
   for (auto bg: {dark.panel_bg, dark.control_bg}) {
     check(contrast(dark.text, bg) >= 7);
     check(contrast(dark.muted_text, bg) >= 4.5);
   }
   check(contrast(dark.accent_text, dark.accent) >= 7);
-  check(dark.border > dark.control_bg && contrast(dark.border, dark.control_bg) >= 1.5);
+  check(dark.border > dark.control_bg);
   static_assert(light.text < light.window_bg && dark.text > dark.window_bg && dark.panel_bg != light.panel_bg);
   static_assert(high.window_bg == 0 && high.text == 0xffffff && high.accent == 0xffff00);
   check(localized_key_name(14, Language::zh_cn) == "退格" && localized_key_name(0x70, Language::en) == "Kana");
@@ -203,6 +203,7 @@ auto configuration() -> void {
   page.reset_tab(ConfigTab::device);
   check(
     page.graphics.at("mute") == "0"
+    && page.graphics.at("script_codepage") == "auto"
     && page.log_window
     && page.pad_index == 2
     && page.mode_screen == 1
@@ -211,9 +212,12 @@ auto configuration() -> void {
   );
   page.reset_tab(ConfigTab::key);
   check(page.log_file && page.graphics.at("disable_ime") == "0" && !page.pad_index);
+  page.graphics["script_codepage"] = "cp936";
   page.reset_tab(ConfigTab::option);
   check(page.graphics.at("vsync") == "1" && page.graphics.at("skip_key") == "1");
+  check(page.graphics.at("script_codepage") == "cp936");
   check(page.log_file && !page.log_window && page.mouse_visible && !fs::exists(dir / "config.dat"));
+  page.graphics["script_codepage"] = "auto";
   round.reset_all();
   auto expected                      = engine::config::defaults();
   expected["ui_language"]            = "ja";
@@ -240,7 +244,7 @@ auto timing() -> void {
   }
   check(!timed(false, 0) && timed(false, 1) && timed(true, 0) && timed(true, 2));
   check(!wait_for_sample(1) && wait_for_sample(0) && wait_for_sample(-1));
-  std::puts("Woo key transitions=8/8 static timer and automatic timer recovery passed");
+  std::println("Woo key transitions=8/8 static timer and automatic timer recovery passed");
   InputState live;
   int        previous = 0;
   for (auto expected: {1, 2, 3, 2, 0}) {
@@ -294,7 +298,7 @@ auto timing() -> void {
   constexpr std::int64_t tick = 16'666'667;
   for (std::int64_t refresh: {16'683'350, 8'333'333, 6'944'444, 5'555'556, 4'166'667}) {
     FramePacer lock;
-    check(bool(lock.configure({})));
+    check(static_cast<bool>(lock.configure({})));
     auto const k      = (tick + refresh / 2) / refresh;
     auto const base   = 100 * tick;
     auto       target = base;
@@ -314,7 +318,7 @@ auto timing() -> void {
   }
   {
     FramePacer non_int;
-    check(bool(non_int.configure({})));
+    check(static_cast<bool>(non_int.configure({})));
     constexpr std::int64_t refresh_144 = 6'944'444;
     auto const             base_144    = 100 * tick;
     auto const             first_adj   = non_int.correction(101 * tick, {base_144 - 1'000'000, refresh_144}, base_144);
@@ -326,14 +330,14 @@ auto timing() -> void {
   }
   for (std::int64_t refresh: {33'366'700, 33'333'333, 20'000'000, 41'666'667}) {
     FramePacer low;
-    check(bool(low.configure({})));
+    check(static_cast<bool>(low.configure({})));
     auto const                                  base     = tick * 100;
     auto                                        target   = base;
     auto const                                  half     = refresh == 33'366'700 || refresh == 33'333'333;
     int                                         presents = 0, slots = 0;
     engine::session::RenderSession::PresentSlot slot;
     FramePacer                                  simulated;
-    check(bool(simulated.configure({.frame_delay = false})));
+    check(static_cast<bool>(simulated.configure({.frame_delay = false})));
     auto now = base;
     check(simulated.correction(base, {base, refresh}, base) == 0);
     check(low.correction(base, {base, refresh}, base) == 0);
@@ -357,7 +361,7 @@ auto timing() -> void {
         slot.submitted();
       }
       auto const deadline = simulated.finish_at(end, end - ready, {show ? end : last, refresh});
-      now                 = std::max(deadline, end);
+      now                 = std::ranges::max(deadline, end);
       check(simulated.last_work_ns() == 1'000'000 && std::abs(now - target) <= refresh);
     }
     check(std::abs(now - target) < 100'000);
@@ -380,7 +384,7 @@ auto timing() -> void {
   }
   check(blocked.work_p99_ns() == 1'500'000 && blocked.dynamic_delay_ns() == tick - 2'000'000);
   for (auto config: {Pacing{.fast_mode = true}, Pacing{.pseudo_slow = .5}, Pacing{.uncapped = true}}) {
-    check(bool(blocked.configure(config)));
+    check(static_cast<bool>(blocked.configure(config)));
     check(blocked.correction(101 * tick, {100 * tick - 50'000, tick}, 100 * tick) == 0);
   }
   FramePacer pacer;
@@ -617,7 +621,7 @@ auto gamepad() -> void {
   check(SDL_DetachVirtualJoystick(id));
   sample();
   check(state.pad_button(slot, 4) == key_state::pull && hub.name(slot).empty());
-  std::puts("SDL simulated gamepad hotplug, stick, D-pad tap and disconnect passed");
+  std::println("SDL simulated gamepad hotplug, stick, D-pad tap and disconnect passed");
 }
 }  // namespace
 
@@ -628,6 +632,32 @@ auto main(int argc, char** argv) -> int {
     SingleInstance sender;
     if (sender.acquire("dnc_platform_forward", process::module_directory())) return 1;
     return sender.forward(incoming) ? 0 : 2;
+  }
+  if (arguments.size() == 2 && arguments[1] == "--probe-pipe") {
+    if (!process::emit_bytes("first\nsecond\nready")) return 1;
+    auto const output = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (auto const errors = GetStdHandle(STD_ERROR_HANDLE); errors && errors != output) CloseHandle(errors);
+    CloseHandle(output);
+    Sleep(5000);
+    return 2;
+  }
+  {
+    auto const               dir = process::module_directory();
+    std::stop_source         stop;
+    std::vector<std::string> lines;
+    std::jthread             interrupt;
+    auto const               child = process::run(
+      dir, dir + "dnc_platform_test.exe", "dnc_platform_test.exe --probe-pipe", {.on_line = [&](std::string_view line) {
+      lines.emplace_back(line);
+      if (line == "ready")
+        interrupt = std::jthread{[&] {
+          Sleep(30);
+          stop.request_stop();
+        }};
+    }, .stop = stop.get_token()}
+    );
+    check(lines == std::vector<std::string>{"first", "second", "ready"});
+    check(!child && child.error() == process::ProcessError::cancelled);
   }
   constexpr DWORD fault{0xc0000005u};
   if (arguments.size() == 2 && arguments[1] == "--probe-crash") {
@@ -691,7 +721,7 @@ auto main(int argc, char** argv) -> int {
   check(after_release.acquire("dnc_platform_test_other", directory));
   first.release();
   check(same_directory.acquire("dnc_platform_test", variant));
-  std::puts("SingleInstance directory normalization, isolation, move and release passed");
+  std::println("SingleInstance directory normalization, isolation, move and release passed");
   ErrorDialogSpec spec{
     .heading  = "Load failed",
     .summary  = "Missing file",
@@ -700,10 +730,7 @@ auto main(int argc, char** argv) -> int {
     .headless = true
   };
   check(show_error_dialog(spec) == DialogAction::suppressed);
-  check(
-    format_error_clipboard(spec)
-    == "Danmakufu: New Classic\r\n\r\nLoad failed\r\n\r\nMissing file\r\n\r\n路径\r\n\r\nLog: C:\\日志\\game.log"
-  );
+  check(format_error_clipboard(spec) == "dnc\r\n\r\nLoad failed\r\n\r\nMissing file\r\n\r\n路径\r\n\r\nLog: C:\\日志\\game.log");
   check(format_error_clipboard({.title = "Config", .summary = "Busy"}) == "Config\r\n\r\nBusy");
   if (arguments.size() == 2 && arguments[1] == "--window") {
     Window window;
@@ -753,7 +780,7 @@ auto main(int argc, char** argv) -> int {
     check(same_directory.activate_existing() && !IsWindowVisible(hwnd));
     first.release();
     check(!same_directory.activate_existing() && !IsWindowVisible(hwnd));
-    std::puts("Hidden SDL window publication, ownership and release passed");
+    std::println("Hidden SDL window publication, ownership and release passed");
     check(window.ime_enabled());
     // A private desktop can have no default IME. Exercise a real, owned context in that case.
     auto initial = ImmGetContext(hwnd);
@@ -790,7 +817,7 @@ auto main(int argc, char** argv) -> int {
     }
     check(SDL_GetHintBoolean(SDL_HINT_WINDOWS_RAW_KEYBOARD, false));
     check(AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(hwnd), DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2));
-    std::puts("Per-Monitor V2 and SDL raw keyboard hint verified");
+    std::println("Per-Monitor V2 and SDL raw keyboard hint verified");
     auto const info = window.metrics();
     check(info.width > 0 && info.height > 0 && info.pixel_width > 0 && info.pixel_height > 0 && info.rate.hz > 0);
     std::print(

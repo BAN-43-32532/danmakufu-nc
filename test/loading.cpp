@@ -13,7 +13,7 @@ import dnc.engine.core.callback;
 namespace {
 std::string contents(engine::runtime::ResourceReader& reader) {
   std::string s(static_cast<std::size_t>(reader.size()), '\0');
-  if (reader.read(std::as_writable_bytes(std::span{s})) != s.size()) std::abort();
+  if (reader.read(std::as_writable_bytes(std::span{s})) != s.size()) std::terminate();
   return s;
 }
 
@@ -48,40 +48,39 @@ auto zlib_stored(std::string_view s) -> std::string {
 void write_bytes(std::filesystem::path const& path, std::string_view data) { test_files::write(path, data); }
 
 void check_reader_bounds(engine::result<engine::runtime::ResourceReader> reader, std::string_view expected) {
-  if (!reader || !reader->open()) std::abort();
+  if (!reader || !reader->open()) std::terminate();
   auto const size = static_cast<int>(expected.size());
-  if (reader->size() != size) std::abort();
-  if (reader->seek(-1) || reader->position() != 0) std::abort();
-  if (reader->seek(size + 1) || reader->position() != 0) std::abort();
+  if (reader->size() != size) std::terminate();
+  if (reader->seek(-1) || reader->position() != 0) std::terminate();
+  if (reader->seek(size + 1) || reader->position() != 0) std::terminate();
   int const mid = size / 2;
-  if (!reader->seek(mid) || reader->position() != mid) std::abort();
+  if (!reader->seek(mid) || reader->position() != mid) std::terminate();
   std::array<char, 32> buf{};
   auto const           tail = expected.substr(static_cast<std::size_t>(mid));
-  if (reader->read(std::as_writable_bytes(std::span(buf))) != tail.size()) std::abort();
-  if (std::string_view(buf.data(), tail.size()) != tail) std::abort();
-  if (reader->position() != size) std::abort();
-  if (reader->read(std::as_writable_bytes(std::span(buf)).first(4)) != 0) std::abort();
-  if (!reader->seek(0) || reader->position() != 0) std::abort();
-  if (!reader->seek(size) || reader->position() != size) std::abort();
+  if (reader->read(std::as_writable_bytes(std::span(buf))) != tail.size()) std::terminate();
+  if (std::string_view(buf.data(), tail.size()) != tail) std::terminate();
+  if (reader->position() != size) std::terminate();
+  if (reader->read(std::as_writable_bytes(std::span(buf)).first(4)) != 0) std::terminate();
+  if (!reader->seek(0) || reader->position() != 0) std::terminate();
+  if (!reader->seek(size) || reader->position() != size) std::terminate();
   reader->close();
 }
 
 void check_vfs_and_reader_bounds() {
   namespace fs    = std::filesystem;
-  auto const root = fs::current_path() / ("loading_reg_" + std::to_string(GetCurrentProcessId()));
-  fs::remove_all(root);
-  fs::create_directories(root / "dir");
+  auto const root = fs::current_path() / std::format("loading-{}-{}", GetCurrentProcessId(), GetTickCount64());
+  if (!fs::create_directory(root) || !fs::create_directory(root / "dir")) std::terminate();
 
   // ByteSource::file() missing vs existing 0-byte file (scoped so handles close before fs::remove_all).
   {
     auto const missing = root / "missing_zero.bin";
     auto       bad_src = engine::ByteSource::file(missing.c_str(), {0, 0});
-    if (bad_src.valid() || static_cast<bool>(bad_src) || bad_src.size() != 0 || bad_src.seek(0)) std::abort();
+    if (bad_src.valid() || static_cast<bool>(bad_src) || bad_src.size() != 0 || bad_src.seek(0)) std::terminate();
     engine::vfs::Entry missing_entry{engine::io::utf8_path(missing.native()), {}, "missing_zero.bin", 0, 0, 0, false};
     auto const         missing_open = missing_entry.open();
     auto const         missing_read = missing_entry.read({});
-    if (missing_open || missing_open.error() != engine::error::read_failed) std::abort();
-    if (missing_read || missing_read.error() != engine::error::read_failed) std::abort();
+    if (missing_open || missing_open.error() != engine::error::read_failed) std::terminate();
+    if (missing_read || missing_read.error() != engine::error::read_failed) std::terminate();
 
     auto const empty_file = root / "empty_zero.bin";
     write_bytes(empty_file, "");
@@ -93,10 +92,10 @@ void check_vfs_and_reader_bounds() {
       || !empty_src.seek(0)
       || empty_src.seek(1)
     )
-      std::abort();
+      std::terminate();
     engine::vfs::Entry empty_entry{engine::io::utf8_path(empty_file.native()), {}, "empty_zero.bin", 0, 0, 0, false};
     auto const         empty_open = empty_entry.open();
-    if (!empty_open || !empty_open->valid() || empty_open->size() != 0 || !empty_entry.read({})) std::abort();
+    if (!empty_open || !empty_open->valid() || empty_open->size() != 0 || !empty_entry.read({})) std::terminate();
   }
 
   // Build plain-table archive with uncompressed, compressed, and "H\r" verbatim CT_COMPRESS entries.
@@ -156,44 +155,48 @@ void check_vfs_and_reader_bounds() {
     files.bind(context.jobs, context.files, nullptr);
 
     std::string conflict;
-    if (!files.mount(engine::io::utf8_path(archive_path.wstring()), conflict)) std::abort();
-    if (!files.mount(engine::io::utf8_path(bad_path.wstring()), conflict)) std::abort();
+    if (!files.mount(engine::io::utf8_path(archive_path.wstring()), conflict)) std::terminate();
+    if (!files.mount(engine::io::utf8_path(bad_path.wstring()), conflict)) std::terminate();
 
     check_reader_bounds(files.resolve(engine::io::utf8_path(loose_path.wstring())), "hello");
     check_reader_bounds(files.resolve(engine::io::utf8_path((root / "dir/raw.txt").wstring())), "hello");
     check_reader_bounds(files.resolve(engine::io::utf8_path((root / "dir/packed.txt").wstring())), "packed");
 
     auto verbatim = context.files.open(engine::io::utf8_path((root / "dir/verbatim.txt").wstring()));
-    if (!verbatim || !verbatim->valid() || verbatim->size() != 2) std::abort();
+    if (!verbatim || !verbatim->valid() || verbatim->size() != 2) std::terminate();
     std::array<std::byte, 2> vb{};
-    if (verbatim->read(vb) != 2 || vb[0] != std::byte{'H'} || vb[1] != std::byte{'\r'}) std::abort();
+    if (verbatim->read(vb) != 2 || vb[0] != std::byte{'H'} || vb[1] != std::byte{'\r'}) std::terminate();
 
     auto verb_reader = files.resolve(engine::io::utf8_path((root / "dir/verbatim.txt").wstring()));
     if (!verb_reader || !verb_reader->open() || !verb_reader->compressed() || contents(*verb_reader) != "H\r")
-      std::abort();
+      std::terminate();
     verb_reader->close();
 
     auto const bad_open = context.files.open(engine::io::utf8_path((root / "dir/bad_verbatim.txt").wstring()));
-    if (bad_open || bad_open.error() != engine::error::invalid_stream) std::abort();
+    if (bad_open || bad_open.error() != engine::error::invalid_stream) std::terminate();
 
     // Extracted engine::vfs path, atomic write, and zlib inflate helpers.
     auto const parts = engine::vfs::split_path(R"(C:\a\b\file.txt)");
-    if (parts.drive != "C:" || parts.dir != R"(\a\b\)" || parts.name != "file" || parts.ext != ".txt") std::abort();
-    if (engine::vfs::module_path().empty()) std::abort();
-    if (engine::vfs::canonicalize_path(R"(C:\a\b\..\c\.\d)") != R"(C:\a\c\d)") std::abort();
+    if (parts.drive != "C:" || parts.dir != R"(\a\b\)" || parts.name != "file" || parts.ext != ".txt") std::terminate();
+    if (engine::vfs::module_path().empty()) std::terminate();
+    if (engine::vfs::canonicalize_path(R"(C:\a\b\..\c\.\d)") != R"(C:\a\c\d)") std::terminate();
     auto const       atomic_path = root / "atomic.bin";
     std::string_view payload("atomic-data");
-    if (!engine::vfs::write_file_atomic(engine::io::utf8_path(atomic_path.wstring()), std::as_bytes(std::span(payload)))) std::abort();
+    if (!engine::vfs::write_file_atomic(
+          engine::io::utf8_path(atomic_path.wstring()), std::as_bytes(std::span(payload))
+        ))
+      std::terminate();
     auto const got_atomic = test_files::read(atomic_path);
-    if (got_atomic != payload) std::abort();
+    if (got_atomic != payload) std::terminate();
     auto const packed_bytes = std::as_bytes(std::span(z_data));
     auto const inf_auto     = engine::vfs::inflate_zlib(packed_bytes);
     auto const inf_exact    = engine::vfs::inflate_zlib(packed_bytes, 6);
-    if (!inf_auto || !inf_exact || inf_auto->size() != 6 || *inf_auto != *inf_exact) std::abort();
-    if (engine::vfs::inflate_zlib(packed_bytes, 5)) std::abort();
+    if (!inf_auto || !inf_exact || inf_auto->size() != 6 || *inf_auto != *inf_exact) std::terminate();
+    if (engine::vfs::inflate_zlib(packed_bytes, 5) || engine::vfs::inflate_zlib(packed_bytes, 7)) std::terminate();
     auto const read_back = engine::vfs::read_file_bytes(engine::io::utf8_path(atomic_path.wstring()), payload.size());
-    if (!read_back || read_back->size() != payload.size()) std::abort();
-    if (engine::vfs::read_file_bytes(engine::io::utf8_path(atomic_path.wstring()), payload.size() + 1)) std::abort();
+    if (!read_back || read_back->size() != payload.size()) std::terminate();
+    if (engine::vfs::read_file_bytes(engine::io::utf8_path(atomic_path.wstring()), payload.size() + 1))
+      std::terminate();
   }
 
   fs::remove_all(root);
@@ -203,17 +206,17 @@ void check_vfs_and_reader_bounds() {
 void check_file_loading() {
   engine::EngineContext context;
   auto&                 pool = context.jobs;
-  if (!pool.start({1})) std::abort();
+  if (!pool.start({1})) std::terminate();
   int   calls{};
   auto* listener = &calls;
   auto  post     = [&](Files& files) {
     bool closed = files.closed();
     if (files.post(listener, engine::Callback<void()>{[&files, &calls, path = std::wstring(L"same")] {
-      if (path != L"same") std::abort();
+      if (path != L"same") std::terminate();
       ++calls;
       files.wait();
     }}) == closed)
-      std::abort();
+      std::terminate();
   };
   {
     Files files;
@@ -226,9 +229,9 @@ void check_file_loading() {
       entered.notify_one();
       release.wait(false);
     }))
-      std::abort();
+      std::terminate();
     entered.wait(false);
-    if (files.idle()) std::abort();
+    if (files.idle()) std::terminate();
     post(files);
     files.unsubscribe(listener);
     files.subscribe(listener);
@@ -238,12 +241,12 @@ void check_file_loading() {
     release = true;
     release.notify_one();
     files.wait();
-    if (calls != 2 || !files.idle()) std::abort();
+    if (calls != 2 || !files.idle()) std::terminate();
     post(files);
     files.wait();
     files.shutdown();
     post(files);
-    if (calls != 3) std::abort();
+    if (calls != 3) std::terminate();
     files.unsubscribe(listener);
   }
   {
@@ -254,6 +257,6 @@ void check_file_loading() {
     files.wait();
     files.shutdown();
   }
-  if (calls != 4) std::abort();
+  if (calls != 4) std::terminate();
   check_vfs_and_reader_bounds();
 }

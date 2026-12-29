@@ -41,31 +41,35 @@ auto Paths::extend_relative_to_full(std::string_view dir, std::string path) -> s
 
 auto ScriptInformation::create_script_information(
   runtime::ClientServices const& host,
-  std::string const&            path,
+  std::string const&             path,
   bool                           need,
-  std::string*                  error
+  std::string*                   error
 ) -> Info {
   if (!host.files) return {};
   auto reader = host.files->resolve(path);
   if (!reader || !reader->open()) {
-    if (host.warn) (*host.warn)(script::to_script_text("Cannot open file \"" + utility::PathProperty::reduce_module_directory(path) + "\""));
+    if (host.warn)
+      host.warn(
+        script::to_script_text("Cannot open file \"" + utility::PathProperty::reduce_module_directory(path) + "\"")
+      );
     return {};
   }
   int const size = reader->size();
   if (size < 0) return {};
   std::string bytes(static_cast<std::size_t>(size), '\0');
   if (size && reader->read(std::as_writable_bytes(std::span(bytes))) != bytes.size()) return {};
-  return create_script_information(path, "", bytes, need, error);
+  return create_script_information(path, "", bytes, need, error, host.dialect && host.dialect->semantics.typed_int64);
 }
 
 auto ScriptInformation::create_script_information(
   std::string const& path,
   std::string_view   archive,
-  std::string const&  bytes,
-  bool                need,
-  std::string*       error
+  std::string const& bytes,
+  bool               need,
+  std::string*       error,
+  bool               extended
 ) -> Info {
-  auto data = parse_metadata({path, archive, std::as_bytes(std::span(bytes)), need});
+  auto data = parse_metadata({path, archive, std::as_bytes(std::span(bytes)), need, extended});
   if (data) return std::make_unique<ScriptInformation>(std::move(*data));
   if (error && data.error().line && std::in_range<int>(data.error().line))
     *error = utility::parse_error(path, static_cast<int>(data.error().line), data.error().message);
@@ -88,12 +92,12 @@ auto ScriptInformation::adapt(std::vector<ScriptMetadata> scripts) -> List {
   return result;
 }
 
-auto ScriptInformation::create_script_information_list(std::string const& path, bool need) -> List {
-  return adapt(scan_metadata(path, need));
+auto ScriptInformation::create_script_information_list(std::string const& path, bool need, bool extended) -> List {
+  return adapt(scan_metadata(path, need, extended));
 }
 
-auto ScriptInformation::find_player_script_information_list(std::string const& root) -> List {
-  return adapt(find_players(root));
+auto ScriptInformation::find_player_script_information_list(std::string const& root, bool extended) -> List {
+  return adapt(find_players(root, extended));
 }
 
 auto ScriptInformation::sort_player_list(List& list) -> void {
@@ -103,7 +107,7 @@ auto ScriptInformation::sort_player_list(List& list) -> void {
   });
 }
 
-auto ScriptInformation::is_exclude_extension(std::string_view extension) -> bool {
-  return excluded_extension(extension);
+auto ScriptInformation::is_exclude_extension(std::string_view extension, bool extended) -> bool {
+  return excluded_extension(extension, extended);
 }
 }  // namespace engine::stg

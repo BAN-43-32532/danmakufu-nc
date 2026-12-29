@@ -28,8 +28,15 @@ struct Mapping {
   }
 
   auto view(std::string const& path) -> Bytes {
-    file =
-      CreateFileW(io::extended_path(io::native_path(path)).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    file = CreateFileW(
+      io::extended_path(io::native_path(path)).c_str(),
+      GENERIC_READ,
+      FILE_SHARE_READ,
+      nullptr,
+      OPEN_EXISTING,
+      0,
+      nullptr
+    );
     LARGE_INTEGER size{};
     if (file == INVALID_HANDLE_VALUE || !GetFileSizeEx(file, &size) || size.QuadPart < 20) return {};
     mapping = CreateFileMappingW(file, nullptr, PAGE_READONLY, 0, 0, nullptr);
@@ -106,22 +113,21 @@ auto unpack(Bytes src, std::span<std::byte> out, std::size_t* written = nullptr,
   if (!exact_input)
     return libdeflate_zlib_decompress(d.handle, src.data(), src.size(), out.data(), out.size(), written);
   std::size_t consumed{};
-  auto const rc = libdeflate_zlib_decompress_ex(
-    d.handle, src.data(), src.size(), out.data(), out.size(), &consumed, written
-  );
+  auto const  rc =
+    libdeflate_zlib_decompress_ex(d.handle, src.data(), src.size(), out.data(), out.size(), &consumed, written);
   return rc == LIBDEFLATE_SUCCESS && consumed != src.size() ? LIBDEFLATE_BAD_DATA : rc;
 }
 
 constexpr auto invalid = std::unexpected(error::invalid_stream);
 
 auto decode_table(Bytes block, bool strict) -> result<std::vector<std::byte>> {
-  if (block.empty() || block.size() > (256uz << 20)) return invalid;
-  auto const             limit = std::ranges::min(block.size() * 1032uz, 256uz << 20);
+  if (block.empty() || block.size() > (256uz << 20u)) return invalid;
+  auto const             limit = std::ranges::min(block.size() * 1032uz, 256uz << 20u);
   std::vector<std::byte> storage;
   for (auto n = std::ranges::min(limit, block.size() * 4);; n = std::ranges::min(n * 2, limit)) {
     storage.resize(n);
     std::size_t actual{};
-    auto const rc = unpack(block, storage, &actual, strict);
+    auto const  rc = unpack(block, storage, &actual, strict);
     if (rc == LIBDEFLATE_SUCCESS) {
       storage.resize(actual);
       return storage;
@@ -130,12 +136,8 @@ auto decode_table(Bytes block, bool strict) -> result<std::vector<std::byte>> {
   }
 }
 
-auto parse_ph3sx(
-  std::string const& path,
-  Bytes file,
-  ArchiveIndex* index,
-  std::string_view requested_key
-) -> result<std::vector<Entry>> {
+auto parse_ph3sx(std::string const& path, Bytes file, ArchiveIndex* index, std::string_view requested_key)
+  -> result<std::vector<Entry>> {
   if (file.size() < 28) return invalid;
   auto [base, step] = ph3sx_keys(requested_key);
   std::array<std::byte, 28> header{};
@@ -150,32 +152,32 @@ auto parse_ph3sx(
     shift_block(header, base, step);
     if (!std::ranges::equal(std::span(header).first(8), std::as_bytes(std::span(magic)))) return invalid;
   }
-  Cursor fields{Bytes(header).subspan(16)};
-  auto const count = fields.number();
+  Cursor     fields{Bytes(header).subspan(16)};
+  auto const count        = fields.number();
   auto const table_offset = fields.number();
-  auto const table_size = fields.number();
+  auto const table_size   = fields.number();
   if (table_offset < 28 || table_offset > file.size() || table_size != file.size() - table_offset) return invalid;
-  if (table_size > (256uz << 20)) return invalid;
+  if (table_size > (256uz << 20u)) return invalid;
   std::vector<std::byte> table(file.begin() + table_offset, file.end());
   shift_block(table, base, step);
   auto decoded = decode_table(table, true);
   if (!decoded) return invalid;
   if (count > decoded->size() / 25) return invalid;
-  Cursor rows{Bytes(*decoded)};
+  Cursor             rows{Bytes(*decoded)};
   std::vector<Entry> entries;
   entries.reserve(count);
   for (std::uint32_t i = 0; i < count; ++i) {
-    auto record_size = rows.number();
+    auto record_size  = rows.number();
     auto record_bytes = rows.take(record_size);
     if (!rows.ok || record_bytes.empty()) return invalid;
     Cursor record{record_bytes};
-    auto normalized = record.string(0, true);
+    auto   normalized = record.string(0, true);
     if (!record.ok || normalized.empty()) return invalid;
     auto type = record.take(1);
     if (!record.ok || type.empty()) return invalid;
-    auto full = record.number();
-    auto packed = record.number();
-    auto offset = record.number();
+    auto full       = record.number();
+    auto packed     = record.number();
+    auto offset     = record.number();
     auto local_base = record.take(1);
     auto local_step = record.take(1);
     if (!record.ok || !record.bytes.empty() || type.front() > std::byte{1}) return invalid;
@@ -186,21 +188,35 @@ auto parse_ph3sx(
       if (part.empty() || part == "." || part == ".." || part.back() == '.' || part.back() == ' ') return invalid;
       if (std::ranges::any_of(part, [](unsigned char c) { return c < 0x20; })) return invalid;
     }
-    auto slash = normalized.find_last_of('/');
+    auto       slash      = normalized.find_last_of('/');
     // The upstream writer can leave CT_ZLIB on an empty file with no stream.
     bool const compressed = type.front() == std::byte{1} && (full || packed);
-    Entry entry{path, slash == normalized.npos ? std::string{} : normalized.substr(0, slash + 1),
-                slash == normalized.npos ? normalized : normalized.substr(slash + 1), offset, full, packed,
-                compressed, true,
-                static_cast<std::uint8_t>(local_base.front()), static_cast<std::uint8_t>(local_step.front())};
+    Entry      entry{
+      path,
+      slash == normalized.npos ? std::string{} : normalized.substr(0, slash + 1),
+      slash == normalized.npos ? normalized : normalized.substr(slash + 1),
+      offset,
+      full,
+      packed,
+      compressed,
+      Cipher::linear,
+      static_cast<std::uint8_t>(local_base.front()),
+      static_cast<std::uint8_t>(local_step.front())
+    };
     auto length = entry.compressed ? packed : full;
-    if (full > 0x7fffffffu || offset < 28 || offset > table_offset || length > table_offset - offset
-        || (entry.compressed ? !packed || full > packed * 1032ull : packed && packed != full)) return invalid;
+    if (
+      full > 0x7fffffffu
+      || offset < 28
+      || offset > table_offset
+      || length > table_offset - offset
+      || (entry.compressed ? !packed || full > packed * 1032ull : packed && packed != full)
+    )
+      return invalid;
     entries.push_back(std::move(entry));
   }
   if (!rows.bytes.empty()) return invalid;
   if (index) {
-    index->encoding = IndexEncoding::ph3sx;
+    index->encoding         = IndexEncoding::ph3sx;
     index->compressed_table = true;
   }
   return entries;
@@ -271,7 +287,7 @@ auto parse_ph3sx_standard(std::string const& path, Bytes file, ArchiveIndex* ind
       full,
       packed,
       compressed,
-      true,
+      Cipher::linear,
       static_cast<std::uint8_t>(local_base.front()),
       static_cast<std::uint8_t>(local_step.front())
     };
@@ -294,17 +310,103 @@ auto parse_ph3sx_standard(std::string const& path, Bytes file, ArchiveIndex* ind
   return entries;
 }
 
+auto parse_ph3sx_v130(std::string const& path, Bytes file, ArchiveIndex* index, std::string_view key)
+  -> result<std::vector<Entry>> {
+  std::array<std::byte, 20> header{};
+  if (file.size() < header.size()) return invalid;
+  auto [base, step] = v130_keys(key);
+  std::ranges::copy(file.first(header.size()), header.begin());
+  shift_block_sp(header, base, step);
+  constexpr std::string_view magic{"DNHARC\0\0", 8};
+  if (!std::ranges::equal(Bytes(header).first(8), std::as_bytes(std::span(magic)))) return invalid;
+  Cursor     fields{Bytes(header).subspan(8)};
+  auto const count = fields.number(), table_offset = fields.number(), table_size = fields.number();
+  if (
+    table_offset < header.size()
+    || table_offset > file.size()
+    || table_size != file.size() - table_offset
+    || table_size > (256uz << 20u)
+  )
+    return invalid;
+  std::vector<std::byte> table(file.begin() + table_offset, file.end());
+  shift_block_sp(table, base, step);
+  auto decoded = decode_table(table, true);
+  if (!decoded) return invalid;
+  if (count > decoded->size() / 25) return invalid;
+  Cursor             rows{Bytes(*decoded)};
+  std::vector<Entry> entries;
+  entries.reserve(count);
+  for (std::uint32_t i = 0; i < count; ++i) {
+    auto record_size  = rows.number();
+    auto record_bytes = rows.take(record_size);
+    if (!rows.ok || record_bytes.empty()) return invalid;
+    Cursor     record{record_bytes};
+    auto       directory = record.string(0, true);
+    auto const name      = record.string(0, true);
+    if (!record.ok || name.empty()) return invalid;
+    if (!directory.empty() && !directory.ends_with('/') && !directory.ends_with('\\')) directory += '/';
+    auto normalized = directory + name;
+    if (!record.ok || normalized.empty()) return invalid;
+    auto type = record.take(1);
+    if (!record.ok || type.empty()) return invalid;
+    auto full       = record.number();
+    auto packed     = record.number();
+    auto offset     = record.number();
+    auto local_base = record.take(1);
+    auto local_step = record.take(1);
+    if (!record.ok || !record.bytes.empty() || type.front() > std::byte{1}) return invalid;
+    std::ranges::replace(normalized, '\\', '/');
+    if (normalized.contains(':') || normalized.find_first_of("<>\"|?*") != normalized.npos) return invalid;
+    for (auto component: std::views::split(normalized, '/')) {
+      auto part = std::string_view(component);
+      if (part.empty() || part == "." || part == ".." || part.back() == '.' || part.back() == ' ') return invalid;
+      if (std::ranges::any_of(part, [](unsigned char c) { return c < 0x20; })) return invalid;
+    }
+    auto       slash      = normalized.find_last_of('/');
+    // The upstream writer can leave CT_ZLIB on an empty file with no stream.
+    bool const compressed = type.front() == std::byte{1} && (full || packed);
+    Entry      entry{
+      path,
+      slash == normalized.npos ? std::string{} : normalized.substr(0, slash + 1),
+      slash == normalized.npos ? normalized : normalized.substr(slash + 1),
+      offset,
+      full,
+      packed,
+      compressed,
+      Cipher::nonlinear_sp,
+      static_cast<std::uint8_t>(local_base.front()),
+      static_cast<std::uint8_t>(local_step.front())
+    };
+    auto length = entry.compressed ? packed : full;
+    if (
+      full > 0x7fffffffu
+      || offset < 20
+      || offset > table_offset
+      || length > table_offset - offset
+      || (entry.compressed ? !packed || full > packed * 1032ull : packed && packed != full)
+    )
+      return invalid;
+    entries.push_back(std::move(entry));
+  }
+  if (!rows.bytes.empty()) return invalid;
+  if (index) {
+    index->encoding         = IndexEncoding::ph3sx_sp;
+    index->compressed_table = true;
+  }
+  return entries;
+}
+
 auto parse_archive(
   std::string const& path,
-  bool& narrow,
-  ArchiveIndex* index = nullptr,
-  std::string_view key = {},
-  std::uint64_t read_offset = 0
+  bool&              narrow,
+  ArchiveIndex*      index       = nullptr,
+  std::string_view   key         = {},
+  std::uint64_t      read_offset = 0
 ) -> result<std::vector<Entry>> {
-  Mapping                    mapping;
-  auto const                 raw = mapping.view(path);
+  Mapping    mapping;
+  auto const raw = mapping.view(path);
   if (read_offset > raw.size()) return invalid;
-  auto const                 file = raw.subspan(static_cast<std::size_t>(read_offset));
+  auto const file   = raw.subspan(static_cast<std::size_t>(read_offset));
   auto const adjust = [&](result<std::vector<Entry>> parsed) -> result<std::vector<Entry>> {
     if (!parsed || read_offset == 0) return parsed;
     for (auto& entry: *parsed) {
@@ -316,12 +418,16 @@ auto parse_archive(
   };
   constexpr std::string_view signature = "ArchiveFile";
   if (!std::ranges::starts_with(file, std::as_bytes(std::span(signature)))) {
+    if (!index || index->encoding == IndexEncoding::automatic || index->encoding == IndexEncoding::ph3sx_sp) {
+      auto parsed = parse_ph3sx_v130(path, file, index, key);
+      if (parsed || (index && index->encoding == IndexEncoding::ph3sx_sp)) return adjust(std::move(parsed));
+    }
     if (index && index->encoding != IndexEncoding::automatic && index->encoding != IndexEncoding::ph3sx) return invalid;
     auto entries = parse_ph3sx(path, file, index, key);
     if (entries) return adjust(std::move(entries));
     return adjust(parse_ph3sx_standard(path, file, index, key));
   }
-  if (!key.empty() || (index && index->encoding == IndexEncoding::ph3sx)) return invalid;
+  if (!key.empty() || (index && index->encoding >= IndexEncoding::ph3sx)) return invalid;
   if (index && file.size() > 0x7fffffff) return invalid;
   Cursor                 table{file.subspan(signature.size())};
   auto const             count       = table.number();
@@ -338,7 +444,7 @@ auto parse_archive(
     if (!table.ok || !packed) return invalid;
     auto decoded = decode_table(block, index != nullptr);
     if (!decoded) return invalid;
-    storage = std::move(*decoded);
+    storage     = std::move(*decoded);
     table.bytes = storage;
   }
   if (count > table.bytes.size() / 28) return invalid;
@@ -350,6 +456,7 @@ auto parse_archive(
       Entry      entry{path, record.string(page, index != nullptr), record.string(page, index != nullptr)};
       auto const type   = record.number();
       entry.compressed  = type == 1;
+      entry.plain_table = !compressed;
       entry.size        = record.number();
       entry.packed      = record.number();
       entry.offset      = record.number();
@@ -377,19 +484,22 @@ auto parse_archive(
       for (auto const& entry: entries)
         if (entry.offset < data_start || (!entry.compressed && entry.packed && entry.packed != entry.size))
           return invalid;
-      index->encoding = page == 932 ? IndexEncoding::cp932 : page == 936 ? IndexEncoding::cp936
-        : page == 65001 ? IndexEncoding::utf8 : IndexEncoding::utf16;
+      index->encoding = page == 932   ? IndexEncoding::cp932
+                      : page == 936   ? IndexEncoding::cp936
+                      : page == 65001 ? IndexEncoding::utf8
+                                      : IndexEncoding::utf16;
     }
     return entries;
   };
   if (index) {
     switch (index->encoding) {
-    case IndexEncoding::utf16: return adjust(parse(table, 0));
-    case IndexEncoding::cp932: return adjust(parse(table, 932));
-    case IndexEncoding::cp936: return adjust(parse(table, 936));
-    case IndexEncoding::utf8: return adjust(parse(table, 65001));
+    case IndexEncoding::utf16    : return adjust(parse(table, 0));
+    case IndexEncoding::cp932    : return adjust(parse(table, 932));
+    case IndexEncoding::cp936    : return adjust(parse(table, 936));
+    case IndexEncoding::utf8     : return adjust(parse(table, 65001));
     case IndexEncoding::automatic: break;
-    case IndexEncoding::ph3sx: return invalid;
+    case IndexEncoding::ph3sx_sp :
+    case IndexEncoding::ph3sx    : return invalid;
     }
   }
   auto wide = parse(table, 0);
@@ -407,10 +517,11 @@ auto index_archive(std::string const& path) -> result<std::vector<Entry>> {
   return parse_archive(path, narrow);
 }
 
-auto inspect_index(std::string const& path, IndexEncoding encoding, std::string_view key) -> result<ArchiveIndex> {
+auto inspect_index(std::string const& path, IndexEncoding encoding, std::string_view key, std::uint64_t read_offset)
+  -> result<ArchiveIndex> {
   ArchiveIndex index{encoding, false, {}};
-  bool narrow{};
-  auto entries = parse_archive(path, narrow, &index, key);
+  bool         narrow{};
+  auto         entries = parse_archive(path, narrow, &index, key, read_offset);
   if (!entries) return invalid;
   index.entries = std::move(*entries);
   return index;
@@ -424,31 +535,51 @@ auto Entry::read(std::span<std::byte> target) const -> status {
   if (!end || offset > *end || (compressed ? packed : size) > *end - offset) return std::unexpected(error::read_failed);
   if (!compressed) {
     if (!source->read_exact(offset, target)) return std::unexpected(error::read_failed);
-    if (encrypted) {
+    if (cipher != Cipher::none) {
       auto base = key_base;
-      shift_block(std::as_writable_bytes(target), base, key_step);
+      transform_block(std::as_writable_bytes(target), base, key_step, cipher);
     }
     return {};
   }
-  auto const storage = std::make_unique_for_overwrite<std::byte[]>(packed);
+  auto const storage = ByteStorage<std::byte>{packed};
   auto const input   = std::span(storage.get(), packed);
   if (!source->read_exact(offset, input)) return invalid;
-  if (encrypted) {
+  if (cipher != Cipher::none) {
     auto base = key_base;
-    shift_block(input, base, key_step);
+    transform_block(input, base, key_step, cipher);
   }
-  if (packed && unpack(input, target, nullptr, encrypted) == LIBDEFLATE_SUCCESS) return {};
-  // The public Woo FileArchiver labels verbatim copies CT_COMPRESS. Only
-  // accept its equal lengths and plain table. Never mask a bad zlib checksum.
-  if (encrypted || packed != size) return invalid;
-  std::byte table{};
-  if (!source->read_exact(15, std::span(&table, 1)) || table != std::byte{}) return invalid;
+  return decompress(input, target);
+}
+
+auto Entry::decompress(std::span<std::byte const> input, std::span<std::byte> target) const -> status {
+  if (input.size() != packed || target.size() != size) return std::unexpected(error::invalid_argument);
+  if (packed && unpack(input, target, nullptr, true) == LIBDEFLATE_SUCCESS) return {};
+  // Woo may mark a verbatim block as compressed. Equal sizes alone cannot
+  // distinguish it from a zlib stream whose Adler-32 trailer was damaged.
+  if (!plain_table || cipher != Cipher::none || packed != size) return invalid;
+  if (input.size() >= 8) {
+    auto const cmf = std::to_integer<std::uint32_t>(input[0]);
+    auto const flg = std::to_integer<std::uint32_t>(input[1]);
+    if ((cmf & 15u) == 8 && cmf <= 0x78 && (cmf * 256 + flg) % 31 == 0) {
+      Decompressor decoder;
+      if (!decoder.handle) return std::unexpected(error::read_failed);
+      auto const  body = input.subspan(2, input.size() - 6);
+      std::size_t consumed{};
+      if (
+        libdeflate_deflate_decompress_ex(
+          decoder.handle, body.data(), body.size(), target.data(), target.size(), &consumed, nullptr
+        )
+        == LIBDEFLATE_SUCCESS
+      )
+        return invalid;
+    }
+  }
   std::ranges::copy(input, target.begin());
   return {};
 }
 
 auto Entry::open() const -> result<ByteSource> {
-  if (!compressed && !encrypted) {
+  if (!compressed && cipher == Cipher::none) {
     auto source = ByteSource::file(io::native_path(path).c_str(), {offset, size});
     if (!source.valid() || source.size() != size) return std::unexpected(error::read_failed);
     return source;
@@ -484,7 +615,7 @@ auto fold_path(std::wstring key) -> std::string {
 }
 
 auto mount_key(std::string const& input) -> std::string {
-  auto const path = io::native_path(input);
+  auto const   path = io::native_path(input);
   // Use the same absolute Win32 spelling as file opening, including . and ..
   auto         size = GetFullPathNameW(path.c_str(), 0, nullptr, nullptr);
   std::wstring key(size, L'\0');
@@ -500,7 +631,7 @@ auto archive_relative(fs::path path, std::string_view module) -> fs::path {
   if (path.is_absolute()) {
     if (module.empty()) return {};
     auto const root = fs::path(io::native_path(module)).lexically_normal();
-    auto part = path.begin();
+    auto       part = path.begin();
     for (auto const& component: root) {
       if (component.empty()) continue;
       if (part == path.end() || fold_path(component.native()) != fold_path(part->native())) return {};
@@ -527,22 +658,19 @@ auto FileSystem::is_mounted(std::string_view path) -> bool {
   return mounts_.contains(mount_key(std::string{path}));
 }
 
-auto FileSystem::mount(
-  std::string const& path,
-  std::string*       conflict,
-  std::string_view   module,
-  std::uint64_t      read_offset
-) -> result<bool> {
+auto
+FileSystem::mount(std::string const& path, std::string* conflict, std::string_view module, std::uint64_t read_offset)
+  -> result<bool> {
   auto const key = mount_key(path);
   {
     std::scoped_lock const lock{mutex_};
     if (mounts_.contains(key)) return false;
   }
-  bool                   narrow{};
-  auto                   entries = parse_archive(path, narrow, nullptr, {}, read_offset);
+  bool narrow{};
+  auto entries = parse_archive(path, narrow, nullptr, {}, read_offset);
   if (!entries) return std::unexpected(entries.error());
   std::string external_base;
-  if (!entries->empty() && entries->front().encrypted) {
+  if (!entries->empty() && entries->front().cipher != Cipher::none) {
     auto const root = module.empty() ? io::utf8_path(fs::path{io::native_path(module_path())}.parent_path().native())
                                      : std::string{module};
     auto const relative = archive_relative(fs::path{io::native_path(path)}.lexically_normal(), root);
@@ -566,11 +694,12 @@ auto FileSystem::mount(
     }
   auto& group_info         = mounts_[key];
   group_info.narrow        = narrow;
+  group_info.early_sx      = !entries->empty() && entries->front().cipher == Cipher::nonlinear_sp;
   group_info.external_base = external_base;
   auto const archive_dir   = fs::path{io::native_path(path)}.lexically_normal().parent_path().generic_wstring();
   group_info.base_dir      = archive_dir.empty() ? std::string{} : io::utf8_path(archive_dir) + '/';
   if (narrow) ++narrow_count_;
-  auto& names = group_info.names;
+  auto& names      = group_info.names;
   auto& full_paths = group_info.full_paths;
   group_info.entry_paths.reserve(entries->size());
   for (auto& e: *entries) {
@@ -584,9 +713,9 @@ auto FileSystem::mount(
     }
     auto full_key = full_path(e);
     if (mounted_entries_.insert(full_key).second) full_paths.push_back(std::move(full_key));
-    auto name = fold_path(io::native_path(e.name));
+    auto  name  = fold_path(io::native_path(e.name));
     auto& group = by_name_[name];
-    if (std::ranges::find(names, name) == names.end()) names.push_back(name);
+    if (group.empty() || group.back().mount != &group_info) names.push_back(std::move(name));
     group.push_back({std::move(e), &group_info});
   }
   narrow_only_.store(narrow_count_ == mounts_.size());
@@ -594,15 +723,20 @@ auto FileSystem::mount(
 }
 
 auto FileSystem::archive_paths(std::string const& path, bool full) -> std::vector<std::string> {
-  auto const key = mount_key(path);
+  auto const             key = mount_key(path);
   std::scoped_lock const lock{mutex_};
-  auto const it = mounts_.find(key);
+  auto const             it = mounts_.find(key);
   if (it == mounts_.end()) return {};
   if (!full) return it->second.entry_paths;
   std::vector<std::string> result;
   result.reserve(it->second.entry_paths.size());
   for (auto const& rel: it->second.entry_paths) result.push_back(it->second.base_dir + rel);
   return result;
+}
+
+auto FileSystem::has_v130_archive() -> bool {
+  std::scoped_lock const lock{mutex_};
+  return std::ranges::any_of(mounts_ | std::views::values, &Mount::early_sx);
 }
 
 auto FileSystem::clear() -> bool {
@@ -639,7 +773,7 @@ auto FileSystem::has_directory(std::string_view path, std::string_view module) -
   auto dir = archive_relative(fs::path(io::native_path(path)).lexically_normal(), module);
   if (!dir.has_filename()) dir = dir.parent_path();
   if (dir.empty() || dir.has_root_path() || *dir.begin() == L"..") return false;
-  auto const prefix = dir == L"." ? std::string{} : fold_path(dir.native()) + '\\';
+  auto const       prefix = dir == L"." ? std::string{} : fold_path(dir.native()) + '\\';
   std::scoped_lock lock{mutex_};
   for (auto const& [key, group]: mounts_) {
     if (prefix.empty() && !group.names.empty()) return true;
@@ -671,24 +805,24 @@ auto FileSystem::resolve(std::string const& path, std::string_view module) -> re
   if (auto const size{io::file_size(input.native())})
     return Entry{.path = io::utf8_path(input.native()), .size = *size};
 
-  auto const name = input.filename().native();
+  auto const             name = input.filename().native();
   std::scoped_lock const lock{mutex_};
-  auto const it = by_name_.find(fold_path(name));
+  auto const             it = by_name_.find(fold_path(name));
   if (it == by_name_.end()) return std::unexpected(error::read_failed);
   // Woo accepts a unique basename irrespective of the requested directory.
-  if (it->second.size() == 1 && !it->second.front().encrypted) return it->second.front();
+  if (it->second.size() == 1 && it->second.front().cipher == Cipher::none) return it->second.front();
 
   bool const unrooted = input.is_absolute() && module.empty();
-  auto const rel = unrooted ? input.relative_path() : archive_relative(input, module);
+  auto const rel      = unrooted ? input.relative_path() : archive_relative(input, module);
   if (rel.empty()) return std::unexpected(error::read_failed);
-  auto const folded = fold_path(rel.native());
+  auto const   folded = fold_path(rel.native());
   Entry const* exact{};
   Entry const* suffix{};
-  std::size_t longest{};
+  std::size_t  longest{};
   for (auto const& e: it->second) {
-    auto const candidate = (fs::path(io::native_path(e.directory)) / io::native_path(e.name))
-                             .lexically_normal().relative_path();
-    if (e.encrypted && !module.empty()) {
+    auto const candidate =
+      (fs::path(io::native_path(e.directory)) / io::native_path(e.name)).lexically_normal().relative_path();
+    if (e.cipher != Cipher::none && !module.empty()) {
       auto const& base = e.mount->external_base;
       if (!base.empty()) {
         auto const local = archive_relative(fs::path{io::native_path(base)} / candidate, module);
@@ -699,12 +833,16 @@ auto FileSystem::resolve(std::string const& path, std::string_view module) -> re
     if (candidate == rel) return e;
     auto const key = fold_path(candidate.native());
     if (key == folded && !exact) exact = &e;
-    if (e.encrypted) continue;
+    if (e.cipher != Cipher::none) continue;
     // Without a module root, retain Woo's case-sensitive basename for suffix lookups.
     if (unrooted && candidate.filename() != input.filename()) continue;
-    if (key.size() > longest && folded.size() > key.size() && folded.ends_with(key)
-        && folded[folded.size() - key.size() - 1] == '\\') {
-      suffix = &e;
+    if (
+      key.size() > longest
+      && folded.size() > key.size()
+      && folded.ends_with(key)
+      && folded[folded.size() - key.size() - 1] == '\\'
+    ) {
+      suffix  = &e;
       longest = key.size();
     }
   }
@@ -762,7 +900,7 @@ auto canonicalize_path(std::string_view input) -> std::string {
   std::ranges::replace(normalized, '/', '\\');
   std::string_view path = normalized;
   std::string      prefix;
-  std::size_t       pos = 0;
+  std::size_t      pos = 0;
   if (path.starts_with("\\\\")) {
     pos = 2;
     for (int n = 0; n < 2 && pos < path.size(); ++n) {
@@ -825,15 +963,14 @@ auto inflate_zlib(std::span<std::byte const> src, std::optional<std::size_t> exa
     if (*exact_output > max_bytes) return std::unexpected(error::invalid_argument);
     std::vector<std::byte> out(*exact_output);
     auto const             target = *exact_output ? std::span(out) : std::span(&dummy, 0);
-    if (unpack(src, target, &actual) != LIBDEFLATE_SUCCESS) return invalid;
-    out.resize(actual);
+    if (unpack(src, target, nullptr, true) != LIBDEFLATE_SUCCESS) return invalid;
     return out;
   }
   std::size_t            cap = src.size() > max_bytes / 4u ? max_bytes : std::ranges::max(src.size() * 4u, 64uz);
   std::vector<std::byte> out;
   for (;;) {
     out.resize(cap);
-    auto const rc = unpack(src, out, &actual);
+    auto const rc = unpack(src, out, &actual, true);
     if (rc == LIBDEFLATE_SUCCESS) {
       out.resize(actual);
       return out;

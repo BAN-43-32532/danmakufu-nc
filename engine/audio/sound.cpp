@@ -11,7 +11,7 @@ SoundBus::~SoundBus() {
   for (auto handle: live | std::views::values) {
     auto result = system.destroy_voice(handle);
     if (!result && result.error() != error::invalid_handle && events.failure)
-      (*events.failure)(std::string{}, static_cast<int>(result.error()));
+      events.failure(std::string{}, static_cast<int>(result.error()));
   }
 }
 
@@ -26,7 +26,7 @@ SoundPlayerState::~SoundPlayerState() {
     }
     auto result = bus->system.destroy_voice(handle_);
     if (!result && result.error() != error::invalid_handle && bus->events.failure)
-      (*bus->events.failure)(path_, static_cast<int>(result.error()));
+      bus->events.failure(path_, static_cast<int>(result.error()));
   }
 }
 
@@ -47,7 +47,7 @@ auto SoundPlayerState::start_voice_playback(PlayStyle const& style) -> bool {
   auto& system = bus->system;
   auto& hooks  = bus->events;
   auto  fail   = [&](int code) {
-    if (!reported_.exchange(true) && hooks.failure) (*hooks.failure)(path_, code);
+    if (!reported_.exchange(true) && hooks.failure) hooks.failure(path_, code);
     return false;
   };
   auto snap = system.voice_snapshot(handle_, false);
@@ -58,7 +58,7 @@ auto SoundPlayerState::start_voice_playback(PlayStyle const& style) -> bool {
     style.get_loop_start_time(),
     style.get_loop_end_time(),
     style.is_restart(),
-    snap->stream.uses_static_buffer(source_->size())
+    snap->stream.retrigger(source_->size(), isolated_)
   };
   if (!params.retrigger_if_playing) {
     auto             key = PathProperty::get_file_name(path_);
@@ -68,12 +68,12 @@ auto SoundPlayerState::start_voice_playback(PlayStyle const& style) -> bool {
       params.loop_end   = it->second.time_loop_end;
     }
   }
-  if (hooks.order) (*hooks.order)(params.retrigger_if_playing);
+  if (hooks.order) hooks.order(params.retrigger_if_playing);
   auto before = hooks.trace ? system.output_status().voices_played : 0;
   auto result = system.play(handle_, params);
   if (result) reported_.store(false);
   if (hooks.trace)
-    (*hooks.trace)(
+    hooks.trace(
       path_,
       {bus->frame.load(),
        system.output_status().voices_played - before,
@@ -90,7 +90,7 @@ auto SoundPlayerState::stop_voice_playback() -> bool {
   auto report = bus->events.lifetime && is_voice_playing();
   auto result = bus->system.stop(handle_);
   if (report && bus->events.trace)
-    (*bus->events.trace)(path_, {bus->frame.load(), 0, is_voice_playing(), deleted_.load(), true});
+    bus->events.trace(path_, {bus->frame.load(), 0, is_voice_playing(), deleted_.load(), true});
   return result.has_value();
 }
 
@@ -168,8 +168,40 @@ auto SoundCatalog::remember(std::string const& path, Cached entry) -> void {
   stats_.entries = cache_.size();
 }
 
-auto SoundCatalog::acquire(std::string_view path, bool unique, std::function_ref<result<ByteSource>()> open,
-                           bool isolated) -> result<Player> {
+auto SoundCatalog::pin(std::string const& path, std::function_ref<result<ByteSource>()> open) -> result<SoundSource> {
+  {
+    std::scoped_lock lock{bus_->gate};
+    if (auto it = sources_.find(path); it != sources_.end())
+      if (auto bytes = it->second.lock()) return bytes;
+  }
+  auto input = open();
+  if (!input || !*input) return std::unexpected{error::read_failed};
+  if (input->size() <= 64) return std::unexpected{error::invalid_stream};
+  SoundSource source = std::make_unique<ByteSource>(std::move(*input));
+  auto        stream = audio::Decoder::open(ByteSource::shared(source), false);
+  if (!stream) return std::unexpected{stream.error()};
+  if (!stream->info().supported_by_sx()) return std::unexpected{error::unsupported_format};
+  std::scoped_lock lock{bus_->gate};
+  auto&            entry = sources_[path];
+  if (auto bytes = entry.lock()) return bytes;
+  entry = source;
+  return source;
+}
+
+auto SoundCatalog::first_player(std::string_view path) const -> Player {
+  std::scoped_lock lock{bus_->gate};
+  auto const       it = players_.find(path);
+  if (it == players_.end()) return {};
+  for (auto const& player: it->second) {
+    if (player->deleted_.load() || !player->sample_rate()) continue;
+    if (player.use_count() > 1 || player->is_voice_playing()) return player;
+  }
+  return {};
+}
+
+auto
+SoundCatalog::acquire(std::string_view path, bool unique, std::function_ref<result<ByteSource>()> open, bool isolated)
+  -> result<Player> {
   if (path.empty()) return std::unexpected(error::invalid_argument);
   std::shared_ptr<ByteSource const> source;
   audio::StaticPcm                  pcm;
@@ -181,7 +213,9 @@ auto SoundCatalog::acquire(std::string_view path, bool unique, std::function_ref
       source             = it->second.source;
     }
     if (auto it = players_.find(path); it != players_.end()) {
-      for (auto const& player: it->second) {
+      auto& row = it->second;
+      for (auto pos = row.begin(); pos != row.end(); ++pos) {
+        auto const& player = *pos;
         if (player->deleted_.load() || !player->sample_rate()) continue;
         if (!unique && !isolated && !player->isolated_) return player;
         if (!source) source = player->source_;
@@ -195,10 +229,14 @@ auto SoundCatalog::acquire(std::string_view path, bool unique, std::function_ref
         ) {
           player->reported_.store(false);
           ++stats_.reuses;
-          return player;
+          // StopSound selects the oldest managed player, including a reused voice.
+          std::ranges::rotate(pos, pos + 1, row.end());
+          return row.back();
         }
       }
     }
+    if (isolated && !source)
+      if (auto it = sources_.find(path); it != sources_.end()) source = it->second.lock();
     return {};
   };
   if (auto player = find()) return player;
@@ -211,13 +249,22 @@ auto SoundCatalog::acquire(std::string_view path, bool unique, std::function_ref
     if (auto player = find()) return player;
     if (!source) source = std::make_unique<ByteSource>(std::move(*input));
   }
+  lock.unlock();
   bool const hit    = pcm != nullptr;
-  auto       handle = bus_->system.create_voice(ByteSource::shared(source), &pcm);
+  auto       handle = bus_->system.create_voice(ByteSource::shared(source), &pcm, !isolated);
   if (!handle) return std::unexpected(error::invalid_stream);
   Player created = std::make_unique<SoundPlayerState>(bus_, *handle, std::string{path}, source, isolated);
-  if (hit) ++stats_.hits;
-  else if (pcm) remember(created->get_path(), {.pcm = std::move(pcm), .source = source, .touched = ++clock_});
+  lock.lock();
   bus_->live.insert_or_assign(handle->index, *handle);
+  // Decode without holding the catalog lock. A concurrent classic load may have won.
+  if (!unique && !isolated)
+    if (auto player = find()) {
+      lock.unlock();
+      return player;
+    }
+  if (hit) ++stats_.hits;
+  else if (pcm && !cache_.contains(path))
+    remember(created->get_path(), {.pcm = std::move(pcm), .source = source, .touched = ++clock_});
   players_[created->get_path()].emplace_back(created);
   return created;
 }
@@ -228,12 +275,17 @@ auto SoundCatalog::update(bool advance, double dt_sec) -> status {
   std::vector<Player> retired;
   std::scoped_lock    lock{bus_->gate};
   bus_->system.read_activity(activity_);
+  std::erase_if(sources_, [](auto const& entry) { return entry.second.expired(); });
   for (auto& [path, row]: players_) {
     bool idle_kept{};
     std::erase_if(row, [&](Player const& p) {
       auto h     = p->handle_;
       auto state = h.index < activity_.size() ? activity_[h.index] : audio::VoiceActivity{};
-      if (!p->deleted_.load() && state.generation == h.generation && (!state.auto_delete || state.playing)) {
+      if (
+        !p->deleted_.load()
+        && state.generation == h.generation
+        && (!state.auto_delete || state.playing || p.use_count() > 1)
+      ) {
         if (!p->isolated_ || state.playing || p.use_count() != 1) return false;
         // Keep at most one unbound idle voice per resident effect.
         if (!idle_kept && cache_.contains(path)) {
@@ -255,11 +307,12 @@ auto SoundCatalog::clear() -> bool {
     std::scoped_lock lock{bus_->gate};
     old.swap(players_);
     cache_.clear();
+    sources_.clear();
     stats_ = {};
   }
   bool ok = true;
   for (auto const& player: old | std::views::values | std::views::join)
-    if (!player->stop_voice_playback()) ok = false;
+    if (player->sample_rate() && !player->stop_voice_playback()) ok = false;
   return ok;
 }
 
@@ -271,7 +324,7 @@ auto SoundCatalog::fade_all() -> bool {
   }
   bool ok = true;
   for (auto const& p: snapshot)
-    if (!p->start_fade_delete(-20)) ok = false;
+    if (p->sample_rate() && !p->start_fade_delete(-20)) ok = false;
   return ok;
 }
 
@@ -281,7 +334,7 @@ auto SoundCatalog::volume(audio::division group, double rate) -> status {
 }
 
 auto SoundCatalog::load_info(std::vector<char>& text, std::function_ref<void(SoundInfo const&)> notify)
-  -> std::expected<void, std::pair<int, std::string>> {
+  -> std::expected<void, SoundInfoError> {
   using utility::Scanner;
   using utility::Token;
   Scanner scanner(text);
@@ -305,23 +358,23 @@ auto SoundCatalog::load_info(std::vector<char>& text, std::function_ref<void(Sou
           element = tok.element_at_index();
           if (element == L"name") {
             scanner.check_type(scanner.advance_to_next(), Token::tk_equal);
-            tok        = scanner.advance_to_next();
-            info.name  = engine::text::to_utf8(tok.get_string()).value_or(std::string{});
+            tok       = scanner.advance_to_next();
+            info.name = engine::text::to_utf8(tok.get_string()).value_or(std::string{});
           }
           if (element == L"title") {
             scanner.check_type(scanner.advance_to_next(), Token::tk_equal);
-            tok         = scanner.advance_to_next();
-            info.title  = engine::text::to_utf8(tok.get_string()).value_or(std::string{});
+            tok        = scanner.advance_to_next();
+            info.title = engine::text::to_utf8(tok.get_string()).value_or(std::string{});
           }
           if (element == L"loop_start_time") {
             scanner.check_type(scanner.advance_to_next(), Token::tk_equal);
-            tok                   = scanner.advance_to_next();
-            info.time_loop_start  = tok.get_real();
+            tok                  = scanner.advance_to_next();
+            info.time_loop_start = tok.get_real();
           }
           if (element == L"loop_end_time") {
             scanner.check_type(scanner.advance_to_next(), Token::tk_equal);
-            tok                 = scanner.advance_to_next();
-            info.time_loop_end  = tok.get_real();
+            tok                = scanner.advance_to_next();
+            info.time_loop_end = tok.get_real();
           }
         }
 
@@ -338,9 +391,12 @@ auto SoundCatalog::load_info(std::vector<char>& text, std::function_ref<void(Sou
   }
 
   if (scanner.has_error())
-    return std::unexpected(std::pair{
-      scanner.line_index_now(), engine::text::to_utf8(scanner.error_message_text()).value_or(std::string{})
-    });
+    return std::unexpected(
+      SoundInfoError{
+        .line    = scanner.line_index_now(),
+        .message = engine::text::to_utf8(scanner.error_message_text()).value_or(std::string{})
+      }
+    );
   return {};
 }
 }  // namespace engine::runtime

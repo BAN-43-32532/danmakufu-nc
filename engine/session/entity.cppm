@@ -93,9 +93,9 @@ struct DxObjectState {
 };
 
 struct DxRenderState {
-  bool         b_z_write_{}, b_z_test_{}, b_fog_enable_{};
-  int          mode_culling_{1}, type_blend_{1}, id_relative_{-1};
-  math::Vec3   position_{}, angle_{}, scale_{1, 1, 1};
+  bool        b_z_write_{}, b_z_test_{}, b_fog_enable_{};
+  int         mode_culling_{1}, type_blend_{1}, id_relative_{-1};
+  math::Vec3  position_{}, angle_{}, scale_{1, 1, 1};
   std::string name_relative_bone_;
 
   auto angle_value() -> math::Vec3 { return angle_; }
@@ -120,7 +120,7 @@ template<class Mesh>
 struct DxMeshState {
   Mesh          mesh_{};
   int           time_{};
-  std::string  anime_;
+  std::string   anime_;
   std::uint32_t color_{0xffffffffu};
   bool          b_coordinate_2d_{};
 
@@ -413,9 +413,9 @@ class DxObjectTable: public session::ScenePool<Entry, TextureRef, ShaderRef>, pu
 
     auto set_destination_rect(auto const& r) -> void { set_dest_rect(r.left, r.top, r.right, r.bottom); }
 
-    auto set_destination_center() -> void {
+    auto set_destination_center(session::PivotSource* scratch = nullptr) -> void {
       if (auto* image = get_texture().get(); image && image->get_width() > 0 && image->get_height() > 0)
-        set_dest_center(image->get_width(), image->get_height(), image->asset().get());
+        set_dest_center(image->get_width(), image->get_height(), image->asset().get(), scratch);
     }
   };
 
@@ -715,15 +715,16 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
     this->reset_table();
   }
 
-  [[nodiscard]] auto update(auto& host, auto active) -> bool {
+  [[nodiscard]] auto update(auto& host, auto active, bool extended = false) -> bool {
     this->compact([](Entry& obj) {
       if (obj == nullptr) return false;
       obj = Entry{};
       return true;
     });
     host.compact_motion_bodies();
+    bool const started = !extended || this->flush_sounds();
     active();
-    return this->flush_sounds();
+    return extended ? started : this->flush_sounds();
   }
 
   auto get_render_bucket_capacity() const -> int { return static_cast<int>(buckets_.size()); }
@@ -804,7 +805,7 @@ struct Texture {
 using Image = std::shared_ptr<Texture>;
 
 struct Shader: runtime::ShaderHost {
-  std::string path;
+  std::string                         path;
   Device*                             device{};
   std::shared_ptr<preload::GpuEffect> effect;
   auto                                create_from_file(std::string const&) -> bool;
@@ -838,11 +839,11 @@ struct Shader: runtime::ShaderHost {
 using Effect = std::shared_ptr<Shader>;
 
 struct Mesh: runtime::MeshInstance {
-  Device*      device{};
-  bool         skinned{};
+  Device*     device{};
+  bool        skinned{};
   std::string path_;
-  Effect       shader_, skin;
-  auto         create_from_file(std::string const&) -> bool;
+  Effect      shader_, skin;
+  auto        create_from_file(std::string const&) -> bool;
 };
 
 struct Camera {
@@ -864,31 +865,31 @@ struct TextGeometry {
 };
 
 struct Device {
-  std::map<std::string, Effect, std::less<>> shaders;
-  std::array<double, 2> invalid_position{};
-  std::array<double, 3> division_rates{100, 100, 100};
-  std::optional<Callback<int(std::string_view)>>                                        units;
-  runtime::Services                                                                      services{};
-  runtime::ClientServices                                                                client{};
-  Camera                                                                                 camera{};
-  Image                                                                                  target;
-  shader::PassStack<Shader*>                                                             passes;
-  std::optional<Callback<runtime::TextureRef(std::string const&, ImageRequest)>>        image;
-  std::optional<Callback<runtime::Player(std::string const&, bool)>>                    sound;
-  std::optional<Callback<bool(Mesh&, std::string const&)>>                              model;
-  std::optional<Callback<bool(Shader&, std::string const&)>>                            program;
-  std::optional<Callback<std::string()>>                                                last_error;
-  std::optional<Callback<bool(std::string const&)>>                                     font;
-  std::optional<Callback<TextGeometry(std::string const&, text::LayoutOptions const&)>> layout;
-  std::optional<Callback<input::VirtualKey*(int)>>                                       key;
-  std::optional<Callback<math::Vec2()>>                                                  mouse;
-  std::optional<Callback<void(Texture*, std::string const&, Rectangle const&)>>         save;
-  std::optional<Callback<void(session::VertexStream)>>                                   observe;
-  std::optional<Callback<void(std::string const&)>>                                     failure;
-  std::optional<Callback<void(Image const&)>>                                            select;
+  std::map<std::string, Effect, std::less<>>                             shaders;
+  std::array<double, 2>                                                  invalid_position{};
+  std::array<double, 3>                                                  division_rates{100, 100, 100};
+  Callback<int(std::string_view)>                                        units;
+  runtime::Services                                                      services{};
+  runtime::ClientServices                                                client{};
+  Camera                                                                 camera{};
+  Image                                                                  target;
+  shader::PassStack<Shader*>                                             passes;
+  Callback<runtime::TextureRef(std::string const&, ImageRequest)>        image;
+  Callback<runtime::Player(std::string const&, bool)>                    sound;
+  Callback<bool(Mesh&, std::string const&)>                              model;
+  Callback<bool(Shader&, std::string const&)>                            program;
+  Callback<std::string()>                                                last_error;
+  Callback<bool(std::string const&)>                                     font;
+  Callback<TextGeometry(std::string const&, text::LayoutOptions const&)> layout;
+  Callback<input::VirtualKey*(int)>                                      key;
+  Callback<math::Vec2()>                                                 mouse;
+  Callback<void(Texture*, std::string const&, Rectangle const&)>         save;
+  Callback<void(session::VertexStream)>                                  observe;
+  Callback<void(std::string const&)>                                     failure;
+  Callback<void(Image const&)>                                           select;
 
   [[nodiscard]] auto acquire_canonical(std::string const& path) const -> runtime::TextureRef {
-    return image ? (*image)(path, ImageRequest::canonical) : nullptr;
+    return image ? image(path, ImageRequest::canonical) : nullptr;
   }
 
   [[nodiscard]] auto version() const noexcept -> std::uint64_t {
@@ -902,21 +903,21 @@ struct Device {
   [[nodiscard]] auto get_texture(std::string const& path) -> Image;
 
   [[nodiscard]] auto get_player(std::string const& path, bool create = false) const -> runtime::Player {
-    return sound ? (*sound)(path, create) : nullptr;
+    return sound ? sound(path, create) : nullptr;
   }
 
-  [[nodiscard]] auto shader_error() const -> std::string { return last_error ? (*last_error)() : std::string{}; }
+  [[nodiscard]] auto shader_error() const -> std::string { return last_error ? last_error() : std::string{}; }
 
-  [[nodiscard]] auto add_font_from_file(std::string const& path) const -> bool { return font && (*font)(path); }
+  [[nodiscard]] auto add_font_from_file(std::string const& path) const -> bool { return font && font(path); }
 
-  [[nodiscard]] auto get_virtual_key(int id) const -> input::VirtualKey* { return key ? (*key)(id) : nullptr; }
+  [[nodiscard]] auto get_virtual_key(int id) const -> input::VirtualKey* { return key ? key(id) : nullptr; }
 
   [[nodiscard]] auto get_virtual_key_state(int id) const -> int {
     auto* k = get_virtual_key(id);
     return k ? k->get_key_state() : 0;
   }
 
-  [[nodiscard]] auto get_mouse_position() const -> math::Vec2 { return mouse ? (*mouse)() : math::Vec2{}; }
+  [[nodiscard]] auto get_mouse_position() const -> math::Vec2 { return mouse ? mouse() : math::Vec2{}; }
 
   [[nodiscard]] auto get_screen_width() const -> int { return services.graphics ? services.graphics->width : 0; }
 
@@ -938,7 +939,9 @@ struct Device {
   [[nodiscard]] auto get_render_target() const -> Image { return target; }
 
   bool allow_target_change{true};
+
   auto set_allow_render_target_change(bool allow) -> void { allow_target_change = allow; }
+
   [[nodiscard]] auto is_allow_render_target_change() const -> bool { return allow_target_change; }
 
   auto set_render_target(Image const&) -> void;
@@ -946,7 +949,7 @@ struct Device {
   auto clear_render_target() -> void;
 
   auto save_surface(Texture* texture, std::string const& path, Rectangle const* rect) -> void {
-    if (save && rect) (*save)(texture, path, *rect);
+    if (save && rect) save(texture, path, *rect);
   }
 
   auto draw(session::VertexStream, runtime::TextureEntry const*, Effect const&, runtime::VertexContext = {}) -> void;
@@ -955,12 +958,13 @@ struct Device {
 
 struct Label {
   text::LayoutOptions options{};
-  std::string        text;
+  std::string         text;
   std::uint32_t       color{0xffffffffu};
   bool                camera{true};
   Label();
 
   auto set_fixed_width(int value) -> void { options.fixed_width = value; }
+
   [[nodiscard]] auto get_fixed_width() const -> int { return options.fixed_width; }
 
   auto set_text(std::string s) -> void { text = std::move(s); }
@@ -1035,22 +1039,22 @@ class Object: public script::DxObjectState, public script::DxRenderState {
  public:
   explicit Object(Class type = Class::basic);
   ~Object();
-  Object(Object const&)            = delete;
-  Object(Object&&)                 = delete;
+  Object(Object const&)                    = delete;
+  Object(Object&&)                         = delete;
   auto operator=(Object const&) -> Object& = delete;
   auto operator=(Object&&) -> Object&      = delete;
   enum class StgTag : std::uint8_t { none, enemy, boss_scene, player, player_spell };
-  Class const                                 kind;
-  StgTag                                      stg_tag{StgTag::none};
-  Objects*                                    manager_{};
-  Device*                                     device{};
-  Image                                       render_target;
-  std::array<int, 3>                          filters{-1, -1, -1};
-  bool                                        vertex_shader{}, default_transform{true};
-  std::uint32_t                               render_tint{0xffffffffu};
-  Effect                                      shader;
-  std::optional<Callback<void()>>             tick;
-  std::optional<Callback<void(bool, double)>> axis;
+  Class const                  kind;
+  StgTag                       stg_tag{StgTag::none};
+  Objects*                     manager_{};
+  Device*                      device{};
+  Image                        render_target;
+  std::array<int, 3>           filters{-1, -1, -1};
+  bool                         vertex_shader{}, default_transform{true};
+  std::uint32_t                render_tint{0xffffffffu};
+  Effect                       shader;
+  Callback<void()>             tick;
+  Callback<void(bool, double)> axis;
 
   auto initialize_state() noexcept -> void {}
 
@@ -1065,23 +1069,23 @@ class Object: public script::DxObjectState, public script::DxRenderState {
 
   [[nodiscard]] auto raw_z() const -> double { return position_.z; }
 
-  auto                 set_x_value(double) -> void;
-  auto                 set_y_value(double) -> void;
-  auto                 set_z(double) -> void;
-  auto                 set_angle_x(double) -> void;
-  auto                 set_angle_y(double) -> void;
-  auto                 set_angle_z(double) -> void;
-  auto                 set_scale_x(double) -> void;
-  auto                 set_scale_y(double) -> void;
-  auto                 set_scale_z(double) -> void;
-  auto                 set_rgb_components(int r, int g, int b) -> void;
-  auto                 set_opacity(int) -> void;
-  [[nodiscard]] auto   get_shader() const -> Effect;
-  auto                 set_shader(Effect) -> void;
-  auto                 run_frame_step() -> void;
-  auto                 render_frame() -> void;
-  auto                 draw_object() -> void;
-  auto                 set_render_state() -> void;
+  auto               set_x_value(double) -> void;
+  auto               set_y_value(double) -> void;
+  auto               set_z(double) -> void;
+  auto               set_angle_x(double) -> void;
+  auto               set_angle_y(double) -> void;
+  auto               set_angle_z(double) -> void;
+  auto               set_scale_x(double) -> void;
+  auto               set_scale_y(double) -> void;
+  auto               set_scale_z(double) -> void;
+  auto               set_rgb_components(int r, int g, int b) -> void;
+  auto               set_opacity(int) -> void;
+  [[nodiscard]] auto get_shader() const -> Effect;
+  auto               set_shader(Effect) -> void;
+  auto               run_frame_step() -> void;
+  auto               render_frame() -> void;
+  auto               draw_object() -> void;
+  auto               set_render_state() -> void;
 
   [[nodiscard]] auto transform() const -> session::Transform3D { return {position_, angle_, scale_}; }
 };
@@ -1093,7 +1097,7 @@ struct ParticleInstance {
 };
 
 struct ParticleList {
-  bool auto_clear{true};
+  bool                          auto_clear{true};
   ParticleInstance              next;
   std::vector<ParticleInstance> instances, previous;
 };
@@ -1154,14 +1158,15 @@ struct Plane: Primitive {
 
   [[nodiscard]] auto actor_sprite() -> Plane* { return actor ? this : nullptr; }
 
-  auto set_destination_center() -> void;
+  auto set_destination_center(session::PivotSource* scratch = nullptr) -> void;
 
   auto set_permit_camera(bool permit) -> void { camera = permit; }
 };
 
 struct List: Plane {
-  bool auto_clear{};
+  bool                        auto_clear{};
   session::SpriteList2DBuffer previous;
+
   List(): Plane(Shape::list) {}
 
   [[nodiscard]] auto get_sprite_pointer() -> List* { return this; }
@@ -1209,7 +1214,11 @@ struct Trail: Space {
 };
 
 struct DirectionalLightingState {
-  std::optional<bool>                enabled, specular;
+  struct Settings {
+    bool enabled{}, specular{};
+  };
+
+  std::optional<Settings>            settings;
   std::optional<math::Vec3>          direction;
   std::optional<session::ColorValue> diffuse, ambient, highlight;
 };
@@ -1228,6 +1237,7 @@ struct Text: Object, script::DxTextState<Label, text::TextInfo, runtime::TextBat
   Text();
 
   auto set_vertex_tint(std::uint32_t value) -> void { render_tint = text_.color = value; }
+
   auto set_fixed_width(int value) -> void {
     text_.set_fixed_width(value);
     b_change_ = true;
@@ -1253,8 +1263,8 @@ struct Sound: Object, script::DxSoundState {
 
   ~Sound() { stop_binding(); }
 
-  Sound(Sound const&)            = delete;
-  Sound(Sound&&)                 = delete;
+  Sound(Sound const&)                    = delete;
+  Sound(Sound&&)                         = delete;
   auto operator=(Sound const&) -> Sound& = delete;
   auto operator=(Sound&&) -> Sound&      = delete;
   auto load(std::string path) -> bool;
@@ -1267,8 +1277,8 @@ struct EffectObject: Object {
 struct FileObject: Object {
   explicit FileObject(Class type): Object(type) { requires_tick_ = false; }
 
-  auto               open_r(std::string const& path) -> bool;
-  auto               open_w(std::string const& path) -> bool;
+  auto               open_r(std::string const& path, bool extended) -> bool;
+  auto               open_w(std::string const& path, bool extended) -> bool;
   auto               store() -> bool;
   [[nodiscard]] auto size() const -> std::uint64_t;
 };
@@ -1285,38 +1295,38 @@ using Entry = std::shared_ptr<Object>;
 using Table = runtime::DxObjectManager<Entry, runtime::TextureRef, Effect>;
 
 struct Objects: Table {
-  Device*                                                           device{};
-  std::optional<Callback<void(unsigned)>>                           retire_shot, retire_item;
-  std::optional<Callback<void(bool)>>                               compact_bodies;
-  std::optional<Callback<void()>>                                   active_step;
-  std::optional<Callback<double(int, bool, std::optional<double>)>> body_axis;
-  std::optional<Callback<void(int)>>                                deleted;
-  std::optional<Callback<void(int, int)>>                           worked;
-  std::optional<Callback<void(Entry const&)>>                       attached;
+  Device*                                            device{};
+  Callback<void(unsigned)>                           retire_shot, retire_item;
+  Callback<void(bool)>                               compact_bodies;
+  Callback<void()>                                   active_step;
+  Callback<double(int, bool, std::optional<double>)> body_axis;
+  Callback<void(int)>                                deleted;
+  Callback<void(int, int)>                           worked;
+  Callback<void(Entry const&)>                       attached;
 
   explicit Objects(Device* context = nullptr, int capacity = 65536): dx::Table(capacity), device(context) {}
 
   ~Objects() { disconnect(); }
 
-  Objects(Objects const&)            = delete;
-  Objects(Objects&&)                 = delete;
+  Objects(Objects const&)                    = delete;
+  Objects(Objects&&)                         = delete;
   auto operator=(Objects const&) -> Objects& = delete;
   auto operator=(Objects&&) -> Objects&      = delete;
 
   auto release_shot(unsigned id) -> void {
-    if (retire_shot) (*retire_shot)(id);
+    if (retire_shot) retire_shot(id);
   }
 
   auto release_item(unsigned row) -> void {
-    if (retire_item) (*retire_item)(row);
+    if (retire_item) retire_item(row);
   }
 
   auto compact_motion_bodies(bool all = false) -> void {
-    if (compact_bodies) (*compact_bodies)(all);
+    if (compact_bodies) compact_bodies(all);
   }
 
   auto body_axis_ref(int id, bool y, std::optional<double> set = {}) -> double {
-    return body_axis ? (*body_axis)(id, y, set) : 0;
+    return body_axis ? body_axis(id, y, set) : 0;
   }
 
   [[nodiscard]] auto object_position(int id, math::Vec3& pos) -> bool;
@@ -1334,16 +1344,22 @@ struct Objects: Table {
     dx::Table::clear_render_object();
     drain_transient();
   }
+
   std::unordered_map<int, std::array<int, 3>> sprite_filters;
-  std::unordered_map<int, Image> slot_targets;
-  std::unordered_set<int> untransformed;
-  std::vector<std::int64_t> exist_frames;
-  unsigned last_property_key{};
-  auto advance_frames() -> void;
+  std::unordered_map<int, Image>              slot_targets;
+  std::unordered_set<int>                     untransformed;
+  std::vector<std::int64_t>                   exist_frames;
+
+  auto advance_frame(unsigned id, world::Handle ticket) -> void {
+    if (!world_.valid(id, ticket)) return;
+    if (id >= exist_frames.size()) exist_frames.resize(world_.capacity());
+    ++exist_frames[id];
+  }
+
   auto draw_slot(int id, std::function_ref<void()> draw) -> void;
-  auto                                        prepare_render_object() -> void;
-  auto                                        draw_priority_bucket(int, bool* cleared = nullptr) -> void;
-  auto                                        draw_sprite(unsigned) -> void;
-  auto                                        render_object() -> void;
+  auto prepare_render_object() -> void;
+  auto draw_priority_bucket(int, bool* cleared = nullptr) -> void;
+  auto draw_sprite(unsigned) -> void;
+  auto render_object() -> void;
 };
 }  // namespace engine::dx

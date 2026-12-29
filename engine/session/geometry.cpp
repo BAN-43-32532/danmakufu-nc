@@ -47,9 +47,9 @@ auto orientation(Vec3 angles) -> Mat4 {
   auto [x, y, z, w] = q;
   return {
     {{{1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w), 0},
-     {2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w), 0},
-     {2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y), 0},
-     {0, 0, 0, 1}}}
+      {2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w), 0},
+      {2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y), 0},
+      {0, 0, 0, 1}}}
   };
 }
 
@@ -60,13 +60,13 @@ auto hermite(Vec3 p, Vec3 v, Vec3 q, Vec3 w, float t) -> Vec3 {
 }  // namespace
 
 auto Camera3D::reset() noexcept -> void {
-  auto projection = mat_projection_;
-  auto dimensions = screen;
+  auto       projection = mat_projection_;
+  auto       dimensions = screen;
   auto const profile{sx};
   *this           = {};
   mat_projection_ = projection;
   screen          = dimensions;
-  sx = profile;
+  sx              = profile;
 }
 
 auto Camera3D::position() const -> Vec3 {
@@ -82,18 +82,17 @@ auto Camera3D::position() const -> Vec3 {
 auto Camera3D::view() const -> Mat4 {
   auto eye = position();
   auto yaw = camera_angle(yaw_), pitch = camera_angle(pitch_);
-  auto up     = project_point({0, 1, 0}, orientation({yaw, pitch, camera_angle(roll_)}));
+  auto up = project_point({0, 1, 0}, orientation({yaw, pitch, camera_angle(roll_)}));
   auto direction{look_at_mode ? look_at - eye : pos_ - eye};
   if (direction == Vec3{}) {
     // Preserve the orbit direction even when the eye reaches the focus.
     auto unit{*this};
-    unit.pos_ = {};
+    unit.pos_    = {};
     unit.radius_ = 1;
-    direction = look_at_mode ? Vec3{0, 0, 1} : Vec3{} - unit.position();
+    direction    = look_at_mode ? Vec3{0, 0, 1} : Vec3{} - unit.position();
   }
   if (!look_at_mode) direction = project_point(direction, orientation({yaw, pitch, 0}));
-  if (math::cross(up, direction) == Vec3{})
-    up = direction.x == 0 ? Vec3{1, 0, 0} : Vec3{0, 1, 0};
+  if (math::cross(up, direction) == Vec3{}) up = direction.x == 0 ? Vec3{1, 0, 0} : Vec3{0, 1, 0};
   return math::look_at_lh(eye, eye + direction, up);
 }
 
@@ -138,7 +137,7 @@ auto Camera2D::left_top(Vec2 focus, double ratio_x, double ratio_y, Viewport cli
 }
 
 auto Camera2D::matrix(bool subpixel) const -> Mat4 {
-  auto p     = origin(subpixel);
+  auto p = origin(subpixel);
   if (sx) {
     auto const x = pos_.x - p.x, y = pos_.y - p.y;
     auto const c = std::cos(radians(angle_z_)), sine = std::sin(radians(angle_z_));
@@ -255,8 +254,8 @@ auto centered(Rect src) noexcept -> Rect {
   return {-x, -y, x, y};
 }
 
-auto Primitive2DBuffer::set_dest_center(Extent size, preload::GpuImage const* image) -> void {
-  pivot_offset = center_rect(vertices(), size, image);
+auto Primitive2DBuffer::set_dest_center(Extent size, preload::GpuImage const* image, PivotSource* scratch) -> void {
+  pivot_offset = center_rect(vertices(), size, image, scratch);
 }
 
 auto Primitive2DBuffer::dest_rect() -> Rect {
@@ -277,12 +276,12 @@ auto Primitive2DBuffer::expand(
   if (!camera && !transform.changed() && !(subpixel && (pivot[0] != 0.f || pivot[1] != 0.f))) return input;
   auto const dx  = subpixel ? (.5f - pivot[0]) : 0.f;
   auto const dy  = subpixel ? (.5f - pivot[1]) : 0.f;
-  auto mat = apply_local ? transform.local() : math::identity();
+  auto       mat = apply_local ? transform.local() : math::identity();
   if (camera) mat = mul(mat, *camera);
   auto dest = scratch.resize(input.size());
   for (std::size_t i = 0; i < input.size(); ++i) {
     auto& v = dest[i] = input[i];
-    auto p = project_point({v.position.x + dx, v.position.y + dy, v.position.z}, mat);
+    auto  p           = project_point({v.position.x + dx, v.position.y + dy, v.position.z}, mat);
     v.position.x      = p.x;
     v.position.y      = p.y;
     v.position.z      = p.z;
@@ -302,21 +301,23 @@ auto SpriteList2DBuffer::add_vertex(Extent size, Transform3D const& transform, b
   auto                             mat = transform.local();
   std::array<TransformedVertex, 4> corners;
   for (unsigned i = 0; i < 4; ++i) {
-    bool  right = (i & 1u) != 0, bottom = (i & 2u) != 0;
+    bool       right = (i & 1u) != 0, bottom = (i & 2u) != 0;
     auto const coordinate_x = right ? destination.right : destination.left;
     auto const coordinate_y = bottom ? destination.bottom : destination.top;
     auto       x            = subpixel ? static_cast<float>(coordinate_x) - pivot_offset[0]
                                        : static_cast<float>(sx ? coordinate_x : std::trunc(coordinate_x)) - .5f;
     auto       y            = subpixel ? static_cast<float>(coordinate_y) - pivot_offset[1]
                                        : static_cast<float>(sx ? coordinate_y : std::trunc(coordinate_y)) - .5f;
-    float u    = static_cast<float>(right ? source.right : source.left) / static_cast<float>(size.width);
-    float v    = static_cast<float>(bottom ? source.bottom : source.top) / static_cast<float>(size.height);
-    auto p = mul(Vec4{x, y, 1, 1}, mat);
+    float      u            = static_cast<float>(right ? source.right : source.left) / static_cast<float>(size.width);
+    float      v            = static_cast<float>(bottom ? source.bottom : source.top) / static_cast<float>(size.height);
+    auto       p            = mul(Vec4{x, y, 1, 1}, mat);
     if (subpixel) {
       p.x -= .5f;
       p.y -= .5f;
     }
-    corners[i] = {p, color, {u, v}};
+    corners[i] = {
+      p, color, {u, v}
+    };
   }
   auto start = count;
   auto out   = resize(count + 6);

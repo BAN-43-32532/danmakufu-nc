@@ -64,13 +64,14 @@ auto encode(std::wstring_view text, bool terminated = false) -> std::vector<char
   std::vector<char> bytes(2 + text.size() * 2 + (terminated ? 2 : 0));
   bytes[0] = static_cast<char>(0xff);
   bytes[1] = static_cast<char>(0xfe);
-  if (!text.empty()) std::memcpy(bytes.data() + 2, text.data(), text.size() * 2);
+  std::ranges::copy(std::as_bytes(std::span{text}), std::as_writable_bytes(std::span{bytes}).subspan(2).begin());
   return bytes;
 }
 
 auto unpack(std::span<char const> bytes) -> std::wstring {
   std::wstring result(bytes.size() / 2 - 1, L'\0');
-  if (!result.empty()) std::memcpy(result.data(), bytes.data() + 2, result.size() * 2);
+  auto         target = std::as_writable_bytes(std::span{result});
+  std::ranges::copy(std::as_bytes(bytes.subspan(2, target.size())), target.begin());
   return result;
 }
 
@@ -85,8 +86,8 @@ auto legacy_count_lines_utf16_as_cp932(std::span<char const> normalized) noexcep
   int lines{1};
   for (std::size_t i{2}; i < normalized.size();) {
     auto const b = static_cast<unsigned char>(normalized[i]);
-    lines += b == 0x0a;
-    i += (b >= 0x81 && b <= 0x9f) || (b >= 0xe0 && b <= 0xfc) ? 2 : 1;
+    lines       += b == 0x0a;
+    i           += (b >= 0x81 && b <= 0x9f) || (b >= 0xe0 && b <= 0xfc) ? 2 : 1;
   }
   return lines;
 }
@@ -246,13 +247,16 @@ auto IncludeExpander::expand(
   Cache                 cache,
   DialectProfile const& profile,
   bool                  force_text,
-  bool                  converted_root
+  bool                  converted_root,
+  IncludeScope          scope
 ) -> std::expected<Expanded, IncludeError> {
   Expanded   out;
   auto const key = cache.directory.empty() || path.empty() ? path : callbacks.disk_name(path);
   out.seed       = fingerprint(
     std::as_bytes(std::span(key)), profile.fingerprint(cache.key) ^ std::to_underlying(text::script_codepage())
   );
+  if (scope != IncludeScope::global && matches(profile.enabled, Dialect::ph3sx))
+    out.seed = fingerprint(std::as_bytes(std::span{&scope, 1}), out.seed);
   cache.key                       = out.seed;
   cache.manifest                  = true;
   auto&                  manifest = out.dependencies;
@@ -293,13 +297,15 @@ auto IncludeExpander::expand(
   auto const             error        = [&](int line, std::wstring message) {
     return std::unexpected(IncludeError{std::move(message), line, encode(body)});
   };
-  bool utf16_active = le && !converted_root;
+  bool                   utf16_active = le && !converted_root;
   std::optional<LineMap> legacy_lines;
   if (profile.semantics.legacy_utf16_include_line_count) legacy_lines = lines;
-  auto const& syntax = profile.syntax;
+  auto const&  syntax = profile.syntax;
   Conditionals conditions{};
   if (matches(profile.enabled, Dialect::ph3sx)) {
     conditions.macros.emplace(L"_DNH_PH3SX_");
+    if (scope == IncludeScope::stage) conditions.macros.emplace(L"SCRIPT_STAGE");
+    if (scope == IncludeScope::package) conditions.macros.emplace(L"SCRIPT_PACKAGE");
     if (matches(profile.enabled, Dialect::zlabel)) {
       conditions.macros.emplace(L"_DNH_PH3SX_ZLABEL_");
       conditions.macros.emplace(L"_DNH_ZLABEL_");
@@ -371,22 +377,22 @@ auto IncludeExpander::expand(
     auto const dot_rel    = name.starts_with(L"./") || name.starts_with(L".\\");
     auto const local      = dot_rel || parent;
     auto const owner      = lines.path_at(line);
-    auto resolve = [&](std::wstring_view origin, std::wstring_view suffix) {
-      auto const sep = origin.find_last_of(L"/\\");
-      auto const dir = origin.substr(0, sep == origin.npos ? 0 : sep + 1);
-      bool const rooted = (dir.size() >= 2 && dir[1] == L':') || dir.starts_with(L'/') || dir.starts_with(L'\\');
-      std::wstring base = rooted ? std::wstring(dir) : std::wstring(module_dir).append(dir);
+    auto       resolve    = [&](std::wstring_view origin, std::wstring_view suffix) {
+      auto const   sep    = origin.find_last_of(L"/\\");
+      auto const   dir    = origin.substr(0, sep == origin.npos ? 0 : sep + 1);
+      bool const   rooted = (dir.size() >= 2 && dir[1] == L':') || dir.starts_with(L'/') || dir.starts_with(L'\\');
+      std::wstring base   = rooted ? std::wstring(dir) : std::wstring(module_dir).append(dir);
       return callbacks.canonical(base.append(suffix));
     };
-    auto const suffix = std::wstring_view(name).substr(dot_rel ? 2 : 0);
-    auto resolved = local ? resolve(owner, suffix) : callbacks.canonical(std::wstring(module_dir).append(name));
+    auto const   suffix   = std::wstring_view(name).substr(dot_rel ? 2 : 0);
+    auto         resolved = local ? resolve(owner, suffix) : callbacks.canonical(std::wstring(module_dir).append(name));
     std::wstring replacement;
     if (!seen.contains(resolved)) {
-      auto file = callbacks.read(resolved, std::nullopt);
+      auto file    = callbacks.read(resolved, std::nullopt);
       // Older ph3 treated the first parent prefix like "./". Try that
       // spelling only on a missing file, never on an encoding or I/O error.
       auto missing = [&] { return !file && file.error() == ReadError::missing; };
-      auto retry = [&](std::wstring candidate) {
+      auto retry   = [&](std::wstring candidate) {
         // Positive dependencies cannot express the absence of a higher priority file.
         out.used_fallback = true;
         cache.directory.clear();
@@ -394,7 +400,7 @@ auto IncludeExpander::expand(
         auto alternate = callbacks.read(candidate, std::nullopt);
         if (alternate || alternate.error() != ReadError::missing) {
           resolved = std::move(candidate);
-          file = std::move(alternate);
+          file     = std::move(alternate);
         }
         return false;
       };
@@ -452,13 +458,13 @@ enum class Tag : std::uint8_t { real, character, boolean, array, integer };
 constexpr auto typed_tags = std::to_array<std::uint8_t>({2, 4, 8, 16, 1});
 
 struct Decoder {
-  bool typed{};
+  bool                       typed{};
   std::span<std::byte const> bytes;
 
   template<class T>
   auto take() -> T {
     T value{};
-    std::memcpy(&value, bytes.data(), sizeof(T));
+    std::ranges::copy(bytes.first(sizeof(T)), std::as_writable_bytes(std::span{&value, 1}).begin());
     bytes = bytes.subspan(sizeof(T));
     return value;
   }
@@ -512,7 +518,7 @@ struct Decoder {
 };
 
 struct Encoder {
-  bool typed{};
+  bool                   typed{};
   std::vector<std::byte> bytes;
 
   auto put(auto value) -> void {

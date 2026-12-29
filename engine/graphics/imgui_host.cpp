@@ -20,7 +20,8 @@ auto apply_theme(config_ui::ThemeMode mode, float scale) -> void {
   ImGuiStyle s;
   // Both tools use the project palette. Derive intermediate shades from it
   // so table selections, check marks and progress bars stay in the same theme.
-  auto       blend = [](std::uint32_t a, std::uint32_t b, float t) {
+  auto       blend = [](std::array<std::uint32_t, 2> endpoints, float t) {
+    auto const [a, b] = endpoints;
     auto x = color(a), y = color(b);
     return ImVec4{std::lerp(x.x, y.x, t), std::lerp(x.y, y.y, t), std::lerp(x.z, y.z, t), 1};
   };
@@ -42,15 +43,15 @@ auto apply_theme(config_ui::ThemeMode mode, float scale) -> void {
   bool const dark                           = mode == config_ui::ThemeMode::dark;
   bool const light                          = mode == config_ui::ThemeMode::light;
   c[ImGuiCol_Border] = c[ImGuiCol_TableBorderLight] = c[ImGuiCol_Separator] = color(palette.border);
-  c[ImGuiCol_TableBorderStrong] = color(dark ? 0x697181 : light ? 0xb3b9c3 : palette.border);
+  c[ImGuiCol_TableBorderStrong] = color(dark ? palette.border : light ? 0xb3b9c3 : palette.border);
   c[ImGuiCol_TableRowBg]        = color(palette.panel_bg);
-  c[ImGuiCol_TableRowBgAlt]     = color(dark ? 0x21252c : light ? 0xf5f6f8 : 0x181818);
+  c[ImGuiCol_TableRowBgAlt]     = color(dark ? 0x1e2024 : light ? 0xf5f6f8 : 0x181818);
   c[ImGuiCol_TableHeaderBg] = c[ImGuiCol_Button] = c[ImGuiCol_FrameBg] = color(palette.control_bg);
   c[ImGuiCol_ButtonHovered] = c[ImGuiCol_FrameBgHovered] = color(palette.control_hover);
   c[ImGuiCol_ButtonActive] = c[ImGuiCol_FrameBgActive] = color(palette.control_active);
   c[ImGuiCol_Header]                                   = color(palette.control_hover);
   c[ImGuiCol_HeaderHovered]                            = color(palette.control_active);
-  c[ImGuiCol_HeaderActive]                             = blend(palette.control_active, palette.text, .12f);
+  c[ImGuiCol_HeaderActive]                             = blend({palette.control_active, palette.text}, .12f);
   c[ImGuiCol_TextLink] = c[ImGuiCol_CheckMark] = c[ImGuiCol_SliderGrab] = c[ImGuiCol_SliderGrabActive] =
     c[ImGuiCol_NavCursor]                                               = color(palette.accent);
   c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgCollapsed] = c[ImGuiCol_MenuBarBg] = c[ImGuiCol_TabDimmed] =
@@ -66,10 +67,10 @@ auto apply_theme(config_ui::ThemeMode mode, float scale) -> void {
       c[ImGuiCol_UnsavedMarker] = c[ImGuiCol_NavWindowingHighlight] = color(palette.accent);
   c[ImGuiCol_TabDimmedSelectedOverline] = c[ImGuiCol_PlotLines] = color(palette.muted_text);
   c[ImGuiCol_PlotHistogram]                                     = c[ImGuiCol_PlotHistogramHovered] =
-    blend(palette.control_active, palette.muted_text, light ? .36f : .18f);
-  c[ImGuiCol_ScrollbarGrab]        = color(dark ? 0x697181 : light ? 0xaeb5bf : 0x888888);
-  c[ImGuiCol_ScrollbarGrabHovered] = color(dark ? 0x8991a0 : light ? 0x9199a6 : 0xcccccc);
-  c[ImGuiCol_ScrollbarGrabActive]  = color(dark ? 0xb2b7c2 : light ? 0x737d8a : 0xffffff);
+    blend({palette.control_active, palette.muted_text}, light ? .36f : .18f);
+  c[ImGuiCol_ScrollbarGrab]        = color(dark ? palette.control_bg : light ? 0xaeb5bf : 0x888888);
+  c[ImGuiCol_ScrollbarGrabHovered] = color(dark ? palette.control_hover : light ? 0x9199a6 : 0xcccccc);
+  c[ImGuiCol_ScrollbarGrabActive]  = color(dark ? palette.control_active : light ? 0x737d8a : 0xffffff);
   s.DisabledAlpha                  = .68f;
   c[ImGuiCol_TreeLines]            = color(palette.border);
   auto selection                   = color(palette.accent);
@@ -201,7 +202,7 @@ convert(ImDrawData const& data, std::vector<gfx::Vertex2d>& vertices, gfx::Rende
     auto const stream = std::span(vertices).subspan(base);
     for (auto const& cmd: list->CmdBuffer) {
       if (cmd.UserCallback || !cmd.ElemCount) continue;
-      auto const& clip = cmd.ClipRect;
+      auto const& clip   = cmd.ClipRect;
       int         x      = std::ranges::max(0, static_cast<int>(clip.x - data.DisplayPos.x)),
                   y      = std::ranges::max(0, static_cast<int>(clip.y - data.DisplayPos.y));
       int         right  = std::ranges::min(pass.viewport.right, static_cast<int>(clip.z - data.DisplayPos.x)),
@@ -222,14 +223,14 @@ convert(ImDrawData const& data, std::vector<gfx::Vertex2d>& vertices, gfx::Rende
 }  // namespace
 
 struct Host::State {
-  ImGuiContext*     context = gui::CreateContext();
-  Clock::time_point last    = Clock::now();
-  std::uint64_t     generation{};
-  std::string       clipboard;
+  ImGuiContext*              context = gui::CreateContext();
+  Clock::time_point          last    = Clock::now();
+  std::uint64_t              generation{};
+  std::string                clipboard;
   std::vector<gfx::Vertex2d> vertices;
   gfx::RenderFrame           frame;
-  int               width{}, height{};
-  float             mouse_scale{1};
+  int                        width{}, height{};
+  float                      mouse_scale{1};
 
   State() {
     gui::SetCurrentContext(context);
@@ -373,8 +374,8 @@ auto Host::submit(
 ) -> status {
   activate();
   gui::Render();
-  auto& s    = *state_;
-  auto& data = *gui::GetDrawData();
+  auto&      s       = *state_;
+  auto&      data    = *gui::GetDrawData();
   bool const changed = s.owner != &output || s.lifetime.expired() || s.generation != output.generation();
   if (changed) {
     s.release();

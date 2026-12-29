@@ -53,7 +53,7 @@ namespace {
 auto read(Handle& handle, Size offset, void* dest, Size length, Size& actual) noexcept -> bool {
   auto at = position(offset);
   DWORD count{};
-  auto const size = static_cast<DWORD>(std::min<Size>(length, MAXDWORD));
+  auto const size = static_cast<DWORD>(std::ranges::min(length, Size{MAXDWORD}));
   if (!ReadFile(handle.value, dest, size, &count, &at) && GetLastError() != ERROR_HANDLE_EOF) return false;
   actual = count;
   return true;
@@ -64,7 +64,7 @@ auto write(Handle& handle, Size offset, void const* src, Size length) noexcept -
   while (length) {
     auto at = position(offset);
     DWORD count{};
-    auto const size = static_cast<DWORD>(std::min<Size>(length, MAXDWORD));
+    auto const size = static_cast<DWORD>(std::ranges::min(length, Size{MAXDWORD}));
     if (!WriteFile(handle.value, data, size, &count, &at) || !count) return false;
     data += count;
     length -= count;

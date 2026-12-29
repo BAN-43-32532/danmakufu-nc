@@ -77,15 +77,13 @@ auto Application::iterate() -> bool {
   if (!running) return false;
   engine::platform::FrameSchedule schedule;
   if (!headless) {
-    auto* stage = system ? system->get_stage_controller() : nullptr;
-    auto const data = stage ? stage->get_stage_information() : nullptr;
+    auto*      stage  = system ? system->get_stage_controller() : nullptr;
+    auto const data   = stage ? stage->get_stage_information() : nullptr;
     bool const paused = data && data->is_pause();
     if (std::exchange(stage_paused, paused) != paused) resume_timing();
-    auto limit = clocks.limit(timing.fps, [](auto& s) -> std::optional<int> {
-      if (auto slow = s.lock()) return slow->get_fps();
-      return {};
-    });
-    if (!timing.begin(limit, core.metrics.rate.hz)) return false;
+    // Only the current stage participates. A closed stage can still be retained by a replay.
+    auto const limit = stage ? stage->frame_limit(timing.fps) : timing.fps;
+    if (!timing.begin({.limit = limit, .display_hz = core.metrics.rate.hz})) return false;
     schedule = core.pacer.schedule();
   }
   graphics.interpolation_alpha = static_cast<float>(schedule.alpha);
@@ -127,7 +125,7 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
     };
     if (pulse && sampled_frame + 1 == pulse) inject(game::Services::KEY_USER1, KEY_PUSH);
     if (pulse && sampled_frame == pulse) inject(game::Services::KEY_USER1, KEY_PULL);
-    if (hold_shot && sampled_frame) inject(game::Services::KEY_SHOT, sampled_frame == 1 ? KEY_PUSH : KEY_HOLD);
+    if (hold_shot && sampled_frame > 0) inject(game::Services::KEY_SHOT, sampled_frame == 1 ? KEY_PUSH : KEY_HOLD);
     if (auto it = keys.find(frames); it != keys.end()) inject(it->second, KEY_PULL);
     if (auto it = keys.find(frames + 1); it != keys.end()) inject(it->second, KEY_PUSH);
     // Menu routes end when the stage opens. Only a live stage may consume
@@ -149,6 +147,15 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
       telemetry::Order::mark(telemetry::Order::input, key, this->key(key));
   }
   using engine::session::Phase;
+  // A package can replace the stage controller within the same work step.
+  std::shared_ptr<game::StgStageInformation> previous_stage;
+  double                                     previous_life{};
+  if (through_stages && sampled_frame && !stage_reported && system) {
+    if (auto* stage{system->get_stage_controller()}) {
+      previous_stage = stage->get_stage_information();
+      if (auto player{stage->get_player_object()}) previous_life = player->get_life();
+    }
+  }
   if (invincible && headless && system) {
     if (auto* stage = system->get_stage_controller()) {
       auto const data = stage->get_stage_information();
@@ -167,7 +174,7 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
 
   if (graphics.active()) {
     warm_shaders();
-    auto* info = system ? system->get_system_information().get() : nullptr;
+    auto* info = system ? system->get_system_information() : nullptr;
     if (info != nullptr && info->get_scene() == game::StgSystemInformation::SCENE_STG) initial_screen = false;
     auto& session = graphics;
     session.scene(info != nullptr ? info->get_scene() : -1);
@@ -175,8 +182,8 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
     auto* collisions = stage ? stage->get_intersection_manager() : nullptr;
     if (collisions) collisions->observing = core.overlay.wants_info();
     if (core.overlay.wants_info()) {
-      auto& view = core.overlay.snapshot;
-      view       = {timing.stats.render_fps, session.atlas.rasterizations(), task_count()};
+      auto& view     = core.overlay.snapshot;
+      view           = {timing.stats.render_fps, session.atlas.rasterizations(), task_count()};
       view.logic_fps = timing.stats.work_fps;
       view.retirements(session.retirement.pending, session.pacer.telemetry());
       if (auto* package = system ? system->get_package_controller() : nullptr)
@@ -235,9 +242,9 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
   }
   bool resumed{};
   if (!headless && stage_paused) {
-    auto* stage = system ? system->get_stage_controller() : nullptr;
-    auto const data = stage ? stage->get_stage_information() : nullptr;
-    resumed = !data || !data->is_pause();
+    auto*      stage = system ? system->get_stage_controller() : nullptr;
+    auto const data  = stage ? stage->get_stage_information() : nullptr;
+    resumed          = !data || !data->is_pause();
   }
   if (resumed) {
     stage_paused = false;
@@ -257,10 +264,11 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
   if (!core.advance(Phase::idle)) return false;
   if (headless || sampling) {
     ++frames;
-    if (!stage_limit && frames < frame_limit && running) return true;
-    auto* stg     = package_only ? system.get() : nullptr;
+    auto* stg = system.get();
+    if (!stage_limit && frames < frame_limit && running && (!stg || !stg->get_system_information()->is_error()))
+      return true;
     auto* package = stg ? stg->get_package_controller() : nullptr;
-    auto* info    = stg ? stg->get_system_information().get() : nullptr;
+    auto* info    = stg ? stg->get_system_information() : nullptr;
     auto* stage   = stg ? stg->get_stage_controller() : nullptr;
     auto* data    = stage ? stage->get_stage_information().get() : nullptr;
     bool  replay  = data != nullptr && data->is_replay();
@@ -271,34 +279,64 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
     bool const tracking     = live_stage ? data != nullptr && !replay : replay;
     int        stage_frames = tracking ? data->get_current_frame() : 0;
     // Package scripts may start temporary stages before activating a replay.
-    if (stage && (!through_stages || replay)) keys.clear();
-    if (through_stages && sampled_frame && (!tracking || stage_frames < sampled_frame)) {
+    if (tracking && (!through_stages || replay)) keys.clear();
+    auto const report_stage{[&](game::StgStageInformation* finished, double lives) {
+      engine::io::diagnostic(
+        std::format(
+          "stage end frame={} stage={} result={} stage_frames={} score={} graze={} life={} input_hash={:016x}\n",
+          frames,
+          finished->get_stage_index(),
+          finished->get_result(),
+          finished->get_current_frame(),
+          finished->get_score(),
+          finished->get_graze(),
+          lives,
+          input_hash
+        )
+      );
+      stage_reported = true;
+    }};
+    if (previous_stage && previous_stage.get() != data && previous_stage->is_end())
+      report_stage(previous_stage.get(), previous_life);
+    if (
+      through_stages
+      && sampled_frame
+      && (!tracking || stage_frames < sampled_frame || (stage_reported && !data->is_end()))
+    ) {
       journal.write(std::format("headless stage boundary frame={} stage_frames={}", frames, sampled_frame));
       sampled_frame = 0;
+      stage_reported = false;
+      input_hash     = 14695981039346656037ULL;
     }
     auto*      shots      = stage ? stage->get_shot_manager() : nullptr;
     auto const shot_count = shots ? shots->get_shot_count_all() : 0;
     if (tracking && info && !info->is_error() && stage_frames > sampled_frame) {
+      if (through_stages && !sampled_frame)
+        engine::io::diagnostic(
+          std::format("stage begin frame={} stage={} replay={}\n", frames, data->get_stage_index(), replay)
+        );
       sampled_frame = stage_frames;
       max_shots     = std::ranges::max(max_shots, shot_count);
       // FNV-1a over the live virtual keys (left through user2), once per stage frame.
       for (int key = game::Services::KEY_LEFT; key <= game::Services::KEY_USER2; ++key)
         input_hash = (input_hash ^ this->key(key)) * 1099511628211ULL;
     }
+    if (through_stages && tracking && data->is_end() && !stage_reported && sampled_frame > 0) {
+      auto const player{stage->get_player_object()};
+      report_stage(data, player ? player->get_life() : 0.);
+    }
     bool ended  = !running || (tracking && data->is_end());
-    bool failed = info == nullptr || info->is_error();
+    bool failed = info ? info->is_error() : !(menu && stage_limit && frames < frame_limit && running);
     if (failed && info != nullptr) {
       auto problem = info->error_message_text();
       journal.write(problem, Level::error);
-      engine::io::diagnostic(
-        std::format("script failure: {}\n", problem)
-      );
+      engine::io::diagnostic(std::format("script failure: {}\n", problem));
     }
     if (probe && tracking && !failed) {
       probe->enter(telemetry::Profile::other);
-      auto end               = probe->last;
-      auto dt                = [&](int i) { return static_cast<double>(probe->ticks[i] - before[i]) * probe->tick_ms; };
-      auto [created, played] = voices();
+      auto       end = probe->last;
+      auto       dt  = [&](int i) { return static_cast<double>(probe->ticks[i] - before[i]) * probe->tick_ms; };
+      auto const audio_status = core.context.audio.output_status();
       engine::io::diagnostic(
         std::format(
           "frame {} shots={} work={:.5f} interval={:.5f} vm={:.5f} bindings={:.5f} objects={:.5f} collision={:.5f} "
@@ -314,8 +352,8 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
           dt(telemetry::Profile::rendering),
           dt(telemetry::Profile::other),
           static_cast<int>(display && draw),
-          static_cast<unsigned long long>(created),
-          static_cast<unsigned long long>(played)
+          audio_status.voices_created,
+          audio_status.voices_played
         )
       );
       if (last_sample)
@@ -357,8 +395,10 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
       if (probe->pulse_only && probe->op_detail) probe->report_pulse();
       last_sample = end;
     }
-    bool const more = through_stages ? !failed && running && frames < frame_limit :
-      stage_limit && !failed && !ended && stage_frames < stage_limit && frames - stage_frames < frame_limit;
+    bool const more =
+      through_stages
+        ? !failed && running && frames < frame_limit
+        : stage_limit && !failed && !ended && stage_frames < stage_limit && frames - stage_frames < frame_limit;
     if (more) {
       if (!headless || warp || checkpoints.empty()) return true;
       auto where = std::ranges::find(checkpoints, stage_frames);
@@ -366,18 +406,30 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
       checkpoints.erase(where);
     }
     exit_code =
-      !more && (failed || (!through_stages && stage_limit && (!tracking || !stage_frames || (!ended && stage_frames < stage_limit))));
+      !more
+      && (failed || (!through_stages && stage_limit && (!tracking || !stage_frames || (!ended && stage_frames < stage_limit))));
     if (warp && (!through_stages || draw) && !capture(graphics.output, dump, {}, true)) exit_code = 1;
     double life = 0;
     if (stage && !failed) {
       auto player = stage->get_player_object();
       if (player != nullptr) life = player->get_life();
     }
-    auto [created, played] = voices();
-    auto  objects          = package ? package->get_main_object_manager() : nullptr;
-    auto* stage_scripts    = stage && !failed ? stage->get_script_manager_p() : nullptr;
-    auto  package_scripts  = package ? package->get_script_manager() : nullptr;
-    auto  summary          = std::format(
+    if (auto const* profiler{telemetry::Profile::get()}; profiler && headless)
+      engine::io::diagnostic(
+        std::format(
+          "pivot decodes={} bytes={} clock={}\n",
+          graphics.pivot_source.decodes,
+          graphics.pivot_source.bytes,
+          profiler->tsc      ? "tsc"
+          : profiler->legacy ? "steady"
+                             : "qpc"
+        )
+      );
+    auto const audio_status    = core.context.audio.output_status();
+    auto       objects         = package ? package->get_main_object_manager() : nullptr;
+    auto*      stage_scripts   = stage && !failed ? stage->get_script_manager_p() : nullptr;
+    auto       package_scripts = package ? package->get_script_manager() : nullptr;
+    auto       summary         = std::format(
       "{} frames={} scene={} package_objects={} script_threads={} state={} replay={:d} stage={} stage_frames={} "
       "score={} graze={} life={:.6g} max_shots={} audio_voices_created={} audio_voices_played={} elapsed_ms={}",
       headless ? "headless" : "window",
@@ -397,8 +449,8 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
       data != nullptr ? data->get_graze() : 0,
       life,
       max_shots,
-      created,
-      played,
+      audio_status.voices_created,
+      audio_status.voices_played,
       engine::platform::desktop::ticks() - started
     );
     if (replay && package) {
@@ -408,9 +460,8 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
     }
     if (tracking && data) {
       auto rng = data->get_mersenne_twister();
-      summary += std::format(
-        " seed={} input_hash={:016x} paused={:d}", rng ? rng->get_seed() : 0, input_hash, data->is_pause()
-      );
+      summary +=
+        std::format(" seed={} input_hash={:016x} paused={:d}", rng ? rng->get_seed() : 0, input_hash, data->is_pause());
     }
     journal.write(summary);
     output(summary + "\n");

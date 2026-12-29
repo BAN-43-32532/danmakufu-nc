@@ -25,7 +25,7 @@ struct LogPath {
 
 [[nodiscard]] inline auto fingerprint(std::string_view version, std::string_view commit, std::string_view config)
   -> std::string {
-  return std::format("Danmakufu: New Classic {} ({}, {})", version, commit, config);
+  return std::format("dnc {} ({}, {})", version, commit, config);
 }
 
 class Ring {
@@ -101,9 +101,9 @@ class FileLog {
   std::map<SinkId, Observer> sinks_;
   auto                       register_sink(Sink sink, std::optional<Level> minimum) -> SinkId;
   auto                       dispatch(Record const& record) -> void;
-  auto                       current() -> std::shared_ptr<Impl>;
+  std::atomic<std::uint64_t> limit_{};
   mutable std::mutex         mutex_;
   std::mutex                 lifecycle_;
-  std::shared_ptr<Impl>      impl_;
+  std::unique_ptr<Impl>      impl_;
 };
 }  // namespace engine::log

@@ -121,19 +121,31 @@ struct Diagnostics {
   std::string translated, warnings;
 };
 
-struct IncludeResolver {
-  virtual auto resolve(std::string_view name, std::string_view parent, bool system)
-    -> std::expected<std::pair<std::string, std::string>, std::string> = 0;
+struct IncludeSource {
+  std::string path, contents;
 };
 
-auto preprocess(std::string_view source, std::string_view path = {}, IncludeResolver* resolver = nullptr)
+using include_result = std::expected<IncludeSource, std::string>;
+
+struct IncludeRequest {
+  std::string_view name, parent;
+  bool             system;
+};
+
+using include_resolver = std::function_ref<include_result(IncludeRequest)>;
+
+inline auto reject_include(IncludeRequest) -> include_result { return std::unexpected("No shader include resolver"); }
+
+[[nodiscard]] auto
+preprocess(std::string_view source, include_resolver resolve = reject_include, std::string_view path = {})
   -> std::expected<std::string, std::string>;
 
 auto compile(std::string_view source, Diagnostics* diagnostics = nullptr) -> std::expected<Program, std::string>;
 
 // An empty directory disables disk access. Only the cleanup history is shared.
 struct Cache {
-  std::string       directory;
+  auto        builtin(std::span<std::byte const> key, bytecode& code, std::function_ref<long()> build) const -> long;
+  std::string directory;
   [[nodiscard]] auto compile(std::string_view source, bool* hit = nullptr) const -> std::expected<Program, std::string>;
   [[nodiscard]] auto translate_dxbc(std::span<std::byte const> bytes, bool* hit = nullptr) const
     -> std::expected<SpirvModule, ShaderError>;

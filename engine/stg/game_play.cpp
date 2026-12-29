@@ -7,9 +7,10 @@ import dnc.engine.core.directory;
 namespace engine::stg::game {
 static constexpr auto half(int extent) noexcept -> int { return extent / 2; }
 
-StgStageController::StgStageController(StgSystemController* system_controller) {
-  system_controller_ = system_controller;
-  if (system_controller_) info_system_ = system_controller_->get_system_information();
+StgStageController::StgStageController(StgSystemController* system_controller): system_controller_{system_controller} {}
+
+auto StgStageController::get_system_information() const noexcept -> StgSystemInformation* {
+  return system_controller_ ? system_controller_->get_system_information() : nullptr;
 }
 
 StgStageController::~StgStageController() {
@@ -22,36 +23,44 @@ StgStageController::~StgStageController() {
 }
 
 auto StgStageController::initialize_combat(std::shared_ptr<StgStageInformation> const& info) -> void {
-  info_stage_ = info;
-  object_manager_main_ = std::make_unique<StgStageScriptObjectManager>(this);
-  script_manager_ = std::make_unique<StgStageScriptManager>(this);
-  enemy_manager_ = std::make_unique<StgEnemyManager>(this);
-  shot_manager_ = std::make_unique<StgShotManager>(this);
-  item_manager_ = std::make_unique<StgItemManager>(this);
-  intersection_manager_ = std::make_unique<StgIntersectionManager>();
+  info_stage_                  = info;
+  object_manager_main_         = std::make_unique<StgStageScriptObjectManager>(this);
+  script_manager_              = std::make_unique<StgStageScriptManager>(this);
+  enemy_manager_               = std::make_unique<StgEnemyManager>(this);
+  shot_manager_                = std::make_unique<StgShotManager>(this);
+  item_manager_                = std::make_unique<StgItemManager>(this);
+  intersection_manager_        = std::make_unique<StgIntersectionManager>();
+  intersection_manager_->world = object_manager_main_.get();
 }
 
 auto StgStageController::initialize_state(std::shared_ptr<StgStageStartData> const& start_data) -> void {
-  if (!start_data || !system_controller_ || !info_system_ || !start_data->get_stage_information()) return;
+  auto* info_system = get_system_information();
+  if (!start_data || !info_system || !start_data->get_stage_information()) return;
   context().perform(Action::reset_fpu);
   EDirectInput* input = &context();
   input->clear_key_state();
-  DirectGraphics* graphics  = &context();
-  auto*           camera_3d = &graphics->projection();
-  camera_3d->reset();
-  camera_3d->set_projection(384, 448, 10, 2000);
-
-  context().reset_plane();
+  auto const& profile  = context().client.dialect;
+  bool const  extended = profile && profile->semantics.typed_int64;
+  if (!extended) {
+    auto& camera = context().projection();
+    camera.reset();
+    camera.set_projection(384, 448, 10, 2000);
+    context().reset_plane();
+  }
   std::shared_ptr<StgStageInformation>          info_stage        = start_data->get_stage_information();
   std::shared_ptr<ReplayInformation::StageData> replay_stage_data = start_data->get_stage_replay_data();
   std::shared_ptr<StgStageInformation>          prev_stage_data   = start_data->get_prev_stage_information();
   std::shared_ptr<StgPlayerInformation>         prev_player_info  = start_data->get_prev_player_information();
   info_stage_                                                     = std::move(info_stage);
   info_stage_->set_replay(replay_stage_data != nullptr);
-  auto const& profile = context().client.dialect;
-  auto const mode = profile ? profile->semantics.rng
-                            : script::resolve_dialect(system_controller_->game_mode, script::DetectedEngine::classic).semantics.rng;
-  info_stage_->get_mersenne_twister()->set_mode(engine::stg::stage_rng(mode, system_controller_->replay_rng_ph3));
+  auto const info_main   = info_stage_->get_main_script_information();
+  auto const info_parent = info_system->get_main_script_information();
+  if (!info_main || (!info_stage_->is_replay() && !info_parent))
+    return info_system->record_error("missing main script");
+  auto const mode =
+    profile ? profile->semantics.rng
+            : script::resolve_dialect(system_controller_->game_mode, script::DetectedEngine::classic).semantics.rng;
+  info_stage_->get_mersenne_twister()->set_mode(engine::stg::stage_rng(mode, system_controller_->replay_rng));
   static_assert(
     engine::stg::replay_keys
     == std::array<int, 11>{
@@ -70,23 +79,21 @@ auto StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
   );
   key_replay_manager_ = std::make_unique<KeyReplayManager>(&context());
   engine::stg::configure_keys(
-    *key_replay_manager_, info_stage_->is_replay(), info_system_->get_replay_target_key_list()
+    *key_replay_manager_, info_stage_->is_replay(), info_system->get_replay_target_key_list()
   );
   if (replay_stage_data == nullptr) replay_stage_data = std::make_unique<ReplayInformation::StageData>();
   info_stage_->set_replay_data(replay_stage_data);
-  info_slow_ = std::make_unique<PseudoSlowInformation>();
+  info_slow_ = std::make_unique<PseudoSlowInformation>(extended ? context().standard_fps : STANDARD_FPS);
 
-  if (auto& slow = context().slow; slow) (*slow)(true, info_slow_);
+  clock_active_ = true;
   if (prev_stage_data != nullptr) info_stage_->inherit(*prev_stage_data);
   if (!engine::stg::prepare_replay(
         *info_stage_, *replay_stage_data, *key_replay_manager_, system_controller_->live_stage_seed, [&] {
-    std::shared_ptr<ScriptInformation> info_parent =
-      system_controller_->get_system_information()->get_main_script_information();
-    std::shared_ptr<ScriptInformation> info_main            = info_stage_->get_main_script_information();
-    std::string                       path_parent_script   = info_parent->get_script_path();
-    std::string                       path_main_script     = info_main->get_script_path();
-    std::string                       filename_main_script = PathProperty::get_file_name(path_main_script);
-    std::string path_main_script_relative = PathProperty::get_relative_directory(path_parent_script, path_main_script);
+    std::string path_parent_script   = info_parent->get_script_path();
+    std::string path_main_script     = info_main->get_script_path();
+    std::string filename_main_script = PathProperty::get_file_name(path_main_script);
+    std::string path_main_script_relative =
+      PathProperty::get_relative_directory({.from = path_parent_script, .to = path_main_script});
     replay_stage_data->set_main_script_id(info_main->id_value());
     replay_stage_data->set_main_script_name(filename_main_script);
     replay_stage_data->set_main_script_relative_path(path_main_script_relative);
@@ -95,7 +102,7 @@ auto StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
     static_cast<engine::stg::PlayerStats&>(*prev_player_info) = stats;
   }
       ))
-    return info_system_->record_error("invalid replay key record");
+    return info_system->record_error("invalid replay key record");
   initialize_combat(info_stage_);
   pause_manager_                           = std::make_unique<StgPauseScene>(system_controller_);
   StgPackageController* package_controller = system_controller_->get_package_controller();
@@ -105,11 +112,6 @@ auto StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
     ScriptManager::add_relative_script_manager_mutual(package_script_manager, stage_script_manager);
   }
   std::shared_ptr<StgStageScriptObjectManager> object_manager = script_manager_->get_object_manager();
-  std::shared_ptr<ScriptInformation>           info_main      = info_stage_->get_main_script_information();
-  if (!info_main) {
-    info_system_->record_error("missing main script");
-    return;
-  }
   std::string dir_info = PathProperty::get_file_directory(info_main->get_script_path());
   ELogger::write_top(
     std::format("Main script: [{}]", PathProperty::reduce_module_directory(info_main->get_script_path()).c_str())
@@ -124,9 +126,9 @@ auto StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
     );
     if (!engine::stg::launch(script_manager_, {path_system_script, StgStageScript::TYPE_SYSTEM})) return;
   }
-  std::shared_ptr<StgPlayerObject>   obj_player  = nullptr;
-  std::shared_ptr<ScriptInformation> info_player = info_stage_->get_player_script_information();
-  if (info_player == nullptr) return info_system_->record_error("player not found");
+  std::shared_ptr<StgPlayerObject>         obj_player  = nullptr;
+  std::shared_ptr<ScriptInformation const> info_player = info_stage_->get_player_script_information();
+  if (info_player == nullptr) return info_system->record_error("player not found");
   std::string path_player_script = info_player->get_script_path();
   if (path_player_script.size() > 0) {
     ELogger::write_top(
@@ -140,8 +142,7 @@ auto StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
       stage_setup_replay_target_common_data_area(id);
       auto base = script_manager_->get_script(id);
       if (base == nullptr || base->get_script_type() != StgStageScript::TYPE_PLAYER) return false;
-      auto* script = static_cast<StgStagePlayerScript*>(base.get());
-      obj_player->set_script(script);
+      obj_player->set_script(std::static_pointer_cast<StgStagePlayerScript>(base));
       script_manager_->set_player_script_id(id);
       return true;
     })
@@ -173,7 +174,7 @@ auto StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
   }
   std::string path_bgm = info_main->get_bgm_path();
   if (path_bgm == ScriptInformation::DEFAULT) path_bgm = "";
-  if (path_bgm.size() > 0) {
+  if (!extended && !path_bgm.empty()) {
     path_bgm = EPathProperty::extend_relative_to_full(dir_info, path_bgm);
     ELogger::write_top(std::format("BGM: [{}]", PathProperty::reduce_module_directory(path_bgm).c_str()));
     std::shared_ptr<SoundPlayer> player = context().get_player(path_bgm);
@@ -192,7 +193,7 @@ auto StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
       replay_stage_data->set_player_power(obj_player->get_power());
       replay_stage_data->set_player_rebirth_frame(obj_player->get_rebirth_frame());
     }
-    path_player_script                  = info_player->get_script_path();
+    path_player_script                 = info_player->get_script_path();
     std::string filename_player_script = PathProperty::get_file_name(path_player_script);
     replay_stage_data->set_player_script_file_name(filename_player_script);
     replay_stage_data->set_player_script_id(info_player->id_value());
@@ -202,16 +203,21 @@ auto StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
 }
 
 auto StgStageController::close_scene() -> void {
-  if (auto& slow = context().slow; slow) (*slow)(false, info_slow_);
+  clock_active_ = false;
   if (!info_stage_->is_replay()) {
-    std::shared_ptr<RecordBuffer> rec_key = std::make_unique<RecordBuffer>();
-    key_replay_manager_->write_record(*rec_key);
-    std::shared_ptr<ReplayInformation::StageData> replay_stage_data = info_stage_->get_replay_data();
-    replay_stage_data->set_replay_key_record(rec_key);
+    auto  replay_stage_data = info_stage_->get_replay_data();
+    auto* record            = replay_stage_data->get_replay_key_record();
+    record->clear_contents();
+    key_replay_manager_->write_record(*record);
     info_stage_->close(*replay_stage_data, static_cast<int>(context().ticks()));
   }
-  if (system_controller_->get_system_information()->is_package_mode() && script_manager_ &&
-      context().client.dialect && context().client.dialect->semantics.typed_int64) script_manager_->orphan_all_scripts();
+  if (
+    system_controller_->get_system_information()->is_package_mode()
+    && script_manager_
+    && context().client.dialect
+    && context().client.dialect->semantics.typed_int64
+  )
+    script_manager_->orphan_all_scripts();
 }
 
 auto StgStageController::stage_setup_replay_target_common_data_area(std::int64_t id_script) -> void {
@@ -228,20 +234,23 @@ auto StgStageController::stage_setup_replay_target_common_data_area(std::int64_t
 }
 
 auto StgStageController::run_frame_step() -> void {
+  auto* info_system = get_system_information();
+  if (!info_system) return;
   using P                         = engine::stg::Phase;
   auto*                   input   = &context();
-  bool                    package = info_system_->is_package_mode();
+  bool                    package = info_system->is_package_mode();
   engine::stg::FrameInput keys{
     package,
     !package && !input->is_target_key_code(DIK_BACK) && input->get_key_state(DIK_BACK) == KEY_PUSH,
     input->get_virtual_key_state(EDirectInput::KEY_PAUSE) == KEY_PUSH
   };
   auto phase = [](int n) {
-    if (context().phase) (*context().phase)(n);
+    if (context().phase) context().phase(n);
   };
+  std::shared_ptr<StgPlayerObject> frame_player;
   info_stage_->work(keys, [&](P op) {
     switch (op) {
-    case P::retry: info_system_->set_retry(); break;
+    case P::retry: info_system->set_retry(); break;
     case P::observe:
       if (context().trace) {
         context().trace->mark(Trace::stage, info_stage_->get_stage_index(), info_stage_->get_current_frame());
@@ -252,8 +261,8 @@ auto StgStageController::run_frame_step() -> void {
     case P::resume    : pause_manager_->finish_sequence(); break;
     case P::pause_work: pause_manager_->run_frame_step(); break;
     case P::keys:
-      if (input->client.dialect && input->client.dialect->semantics.typed_int64) object_manager_main_->cleanup_stage();
       key_replay_manager_->update_state_for_frame();
+      if (input->client.dialect && input->client.dialect->semantics.typed_int64) object_manager_main_->cleanup_stage();
       if (context().trace)
         for (int key = EDirectInput::KEY_LEFT; key <= EDirectInput::KEY_USER2; ++key)
           context().trace->mark(Trace::replay, key, input->get_virtual_key_state(key));
@@ -263,7 +272,8 @@ auto StgStageController::run_frame_step() -> void {
     case P::shot  : script_manager_->run_frame_step(StgStageScript::TYPE_SHOT); break;
     case P::item  : script_manager_->run_frame_step(StgStageScript::TYPE_ITEM); break;
     case P::move_player:
-      if (auto player = get_player_object(); player != nullptr) player->apply_movement();
+      frame_player = get_player_object();
+      if (frame_player) frame_player->apply_movement();
       break;
     case P::player: script_manager_->run_frame_step(StgStageScript::TYPE_PLAYER); break;
     case P::objects:
@@ -277,15 +287,15 @@ auto StgStageController::run_frame_step() -> void {
       phase(2);
       enemy_manager_->regist_intersection_target();
       break;
-    case P::shot_hits  : shot_manager_->regist_intersection_target(); break;
-    case P::collisions : intersection_manager_->run_frame_step(); break;
+    case P::shot_hits : shot_manager_->regist_intersection_target(); break;
+    case P::collisions: intersection_manager_->run_frame_step(); break;
     case P::finish_hits:
       phase(0);
       if (input->client.dialect && input->client.dialect->semantics.typed_int64)
-        if (auto player{get_player_object()}) player->send_graze_event();
+        if (frame_player) frame_player->send_graze_event();
       break;
-    case P::sample     : info_stage_->get_replay_data()->add_frame_per_second(context().get_current_fps()); break;
-    default            : break;
+    case P::sample: info_stage_->get_replay_data()->add_frame_per_second(context().get_current_fps()); break;
+    default       : break;
     }
   });
 }
@@ -331,14 +341,26 @@ auto StgStageController::get_player_object() -> std::shared_ptr<StgPlayerObject>
 
 StgStageInformation::StgStageInformation(): StageInformation(context().client) {
   set_stg_frame_rect(get_stg_frame_rect());
-  rand_->initialize_state(context().ticks(true));
+  auto const& profile = context().client.dialect;
+  auto const  seed    = context().ticks(true);
+  rand_->initialize_state(profile && profile->semantics.typed_int64 ? seed ^ 0xf5682aebu : seed);
 }
 
 auto StgStageInformation::set_stg_frame_rect(RECT value, bool reset) -> void {
   rect = {value.left, value.top, value.right, value.bottom};
   if (!reset) return;
-  context().focus = math::Vec2{number<float>(rect.half_width()), number<float>(rect.half_height())};
+  auto const& profile = context().client.dialect;
+  if (profile && profile->semantics.typed_int64)
+    context().focus = math::Vec2{
+      number<float>(static_cast<double>(rect.right) - rect.left) / 2.f,
+      number<float>(static_cast<double>(rect.bottom) - rect.top) / 2.f
+    };
+  else context().focus = math::Vec2{number<float>(rect.half_width()), number<float>(rect.half_height())};
   context().reset_plane();
+}
+
+auto StgStageController::frame_limit(int normal) const -> int {
+  return clock_active_ && info_slow_ ? std::ranges::min(normal, info_slow_->get_fps()) : normal;
 }
 
 auto PseudoSlowInformation::get_fps() -> int { return slow_.fps(); }
@@ -430,7 +452,9 @@ auto StgUserExtendSceneScriptManager::create_script(int type) -> std::shared_ptr
 }
 
 auto StgUserExtendSceneScriptManager::call_script_finalize_all() -> void {
-  auto report = [&](auto const& error) { system_controller_->get_system_information()->record_error(io::utf8_path(error)); };
+  auto report = [&](auto const& error) {
+    system_controller_->get_system_information()->record_error(io::utf8_path(error));
+  };
   engine::stg::finalize_scripts(group_.running(), report);
 }
 
@@ -475,8 +499,8 @@ StgReplaySaveScript::StgReplaySaveScript(StgSystemController* controller): StgUs
 namespace flow = engine::stg;
 
 auto StgSystemController::start_scene(
-  std::shared_ptr<ScriptInformation>        info_player,
-  std::shared_ptr<ReplayInformation> const& info_replay
+  std::shared_ptr<ScriptInformation const> info_player,
+  ReplayInformation*                       info_replay
 ) -> void {
   DirectGraphics* graphics  = &context();
   auto*           camera_3d = &graphics->projection();
@@ -489,8 +513,9 @@ auto StgSystemController::start_scene(
   launch_scene(std::move(info_player), info_replay, [](auto const& path) { context().add_archive_file(path); });
 }
 
-auto StgSystemController::run_frame_step() -> void {
-  if (!info_system_) return;
+auto StgSystemController::run_frame_step() -> FrameAction {
+  auto action{FrameAction::proceed};
+  if (!info_system_) return action;
   if (auto event{context().control.focus_event()}) {
     if (auto* package{get_package_controller()}) {
       if (auto manager{package->get_script_manager()}) manager->request_event_all(event);
@@ -500,7 +525,7 @@ auto StgSystemController::run_frame_step() -> void {
   }
   if (!info_system_->is_error()) control([](auto& player) { return player.get_state() == StgPlayerObject::STATE_END; });
   if (auto& fetch = context().error; fetch)
-    if (auto error = (*fetch)(); !error.empty()) {
+    if (auto error = fetch(); !error.empty()) {
       Logger::write_error(error);
       info_system_->record_error(error);
     }
@@ -510,31 +535,32 @@ auto StgSystemController::run_frame_step() -> void {
     case Op::clear_sound: context().perform(Action::clear_sounds); break;
     case Op::retry      : {
       context().perform(Action::clear_shaders);
-      if (!info_system_->is_package_mode()) return do_retry();
-      retry();
+      if (info_system_->is_package_mode()) retry();
+      else action = FrameAction::retry;
       break;
     }
     case Op::reset     : context().perform(Action::reset_archives); break;
     case Op::show_error: {
       auto error = info_system_->error_message_text();
-      if (context().dialog) (*context().dialog)(error);
+      if (context().dialog) context().dialog(error);
       else Logger::write_error(error);
       break;
     }
     case Op::stop:
       context().set_fast_mode_key(DIK_LCONTROL);
-      do_end();
+      action = FrameAction::stop;
       break;
     default: break;
     }
   });
+  return action;
 }
 
 auto StgSystemController::render_frame() -> void {
   if (!info_system_ || info_system_->is_error()) return;
   render_scenes([&] { render_script_object(); });
   if (auto& fetch = context().error; fetch)
-    if (auto error = (*fetch)(); !error.empty()) {
+    if (auto error = fetch(); !error.empty()) {
       DirectGraphics* graphics  = &context();
       auto*           camera_2d = &graphics->plane();
       camera_2d->b_enable_      = false;
@@ -557,10 +583,11 @@ auto StgSystemController::render_script_object() -> void {
     capacity = std::ranges::max(
       capacity, static_cast<int>(package_controller_->get_main_object_manager()->get_render_bucket_capacity()) - 1
     );
-  info_system_->ranges(capacity, [&](flow::PriorityRange r) { render_script_object(r.first, r.last); });
+  info_system_->ranges(capacity, [&](flow::PriorityRange r) { render_script_object(r.first, r.last, true); });
 }
 
-auto StgSystemController::render_script_object(int pri_min, int pri_max) -> void {
+auto StgSystemController::render_script_object(int pri_min, int pri_max, bool main_pass) -> void {
+  bool const extended = context().client.dialect && context().client.dialect->semantics.typed_int64;
   std::shared_ptr<StgStageScriptObjectManager> object_manager_stage   = nullptr;
   std::shared_ptr<DxScriptObjectManager>       object_manager_package = nullptr;
   int                                          scene                  = info_system_->get_scene();
@@ -602,31 +629,31 @@ auto StgSystemController::render_script_object(int pri_min, int pri_max) -> void
   RECT rc_stg_frame = stage_details ? stage_details->get_stg_frame_rect()
                                     : RECT{0, 0, graphics->get_screen_width(), graphics->get_screen_height()};
   flow::StageState const menu{};
-  auto const& layers = stage_details ? static_cast<flow::StageState const&>(*stage_details) : menu;
-  int        stg_width       = rc_stg_frame.right - rc_stg_frame.left;
-  int        stg_height      = rc_stg_frame.bottom - rc_stg_frame.top;
-  POINT      stg_center      = {rc_stg_frame.left + stg_width / 2, rc_stg_frame.top + stg_height / 2};
-  int        invalid_pri_min = info_system_->get_invalid_render_priority_min();
+  auto const&            layers          = stage_details ? static_cast<flow::StageState const&>(*stage_details) : menu;
+  int                    stg_width       = rc_stg_frame.right - rc_stg_frame.left;
+  int                    stg_height      = rc_stg_frame.bottom - rc_stg_frame.top;
+  POINT                  stg_center      = {rc_stg_frame.left + stg_width / 2, rc_stg_frame.top + stg_height / 2};
+  int                    invalid_pri_min = info_system_->get_invalid_render_priority_min();
   auto const             shots           = valid_stage ? stage_controller_->get_shot_manager() : nullptr;
   auto const             items           = valid_stage ? stage_controller_->get_item_manager() : nullptr;
-  auto const shot_layers     = shots ? shots->visible_priorities() : RenderPriorities{};
-  auto const item_layers     = items ? items->visible_priorities() : RenderPriorities{};
-  focus_pos.x               -= static_cast<float>(half(stg_width));
-  focus_pos.y               -= static_cast<float>(half(stg_height));
+  auto const             shot_layers     = shots ? shots->visible_priorities() : RenderPriorities{};
+  auto const             item_layers     = items ? items->visible_priorities() : RenderPriorities{};
+  focus_pos.x                           -= static_cast<float>(half(stg_width));
+  focus_pos.y                           -= static_cast<float>(half(stg_height));
   bool     fog_enabled                   = false;
-  D3DCOLOR fog_color         = 0xffffffffu;
-  float    fog_start         = 0;
-  float    fog_end           = 0;
+  D3DCOLOR fog_color                     = 0xffffffffu;
+  float    fog_start                     = 0;
+  float    fog_end                       = 0;
   if (object_manager_stage != nullptr) {
-    fog_enabled  = object_manager_stage->is_fog_enable();
-    fog_color    = object_manager_stage->get_fog_color();
-    fog_start    = object_manager_stage->get_fog_start();
-    fog_end      = object_manager_stage->get_fog_end();
+    fog_enabled = object_manager_stage->is_fog_enable();
+    fog_color   = object_manager_stage->get_fog_color();
+    fog_start   = object_manager_stage->get_fog_start();
+    fog_end     = object_manager_stage->get_fog_end();
   } else if (object_manager_package != nullptr) {
-    fog_enabled  = object_manager_package->is_fog_enable();
-    fog_color    = object_manager_package->get_fog_color();
-    fog_start    = object_manager_package->get_fog_start();
-    fog_end      = object_manager_package->get_fog_end();
+    fog_enabled = object_manager_package->is_fog_enable();
+    fog_color   = object_manager_package->get_fog_color();
+    fog_start   = object_manager_package->get_fog_start();
+    fog_end     = object_manager_package->get_fog_end();
   }
   graphics->set_vertex_fog(fog_enabled, fog_color, fog_start, fog_end);
   if (valid_stage) {
@@ -634,8 +661,8 @@ auto StgSystemController::render_script_object(int pri_min, int pri_max) -> void
     context().reset_plane();
     graphics->reset_view_port();
   }
-  bool depth_cleared_2d                   = false;
-  using Layer                             = flow::Layer;
+  bool depth_cleared_2d = false;
+  using Layer           = flow::Layer;
   flow::render_layers(layers, {pri_min, pri_max}, [&](Layer layer, int i_pri) {
     if (!valid_stage && layer != Layer::package) return;
     if (layer == Layer::enter) {
@@ -662,12 +689,14 @@ auto StgSystemController::render_script_object(int pri_min, int pri_max) -> void
     if (layer == Layer::stage && object_manager_stage != nullptr && !paused) {
       std::shared_ptr<Shader> shader = object_manager_stage->get_shader(i_pri);
       if (shader != nullptr) { shader->begin_effect(); }
+      if (extended && items && item_layers.contains(i_pri)) items->render_frame(i_pri);
       if (shots && shot_layers.contains(i_pri)) shots->render_frame(i_pri);
-      if (items && item_layers.contains(i_pri)) items->render_frame(i_pri);
-      if (auto* hits{stage_controller_->get_intersection_manager()}; hits && hits->visualization_priority == i_pri)
-        hits->draw_visualization();
-      if (object_manager_stage != nullptr) object_manager_stage->draw_priority_bucket(i_pri, &depth_cleared_2d);
+      if (!extended && items && item_layers.contains(i_pri)) items->render_frame(i_pri);
+      object_manager_stage->draw_priority_bucket(i_pri, &depth_cleared_2d);
       if (shader != nullptr) { shader->end_effect(); }
+      if (main_pass)
+        if (auto* hits{stage_controller_->get_intersection_manager()}; hits && hits->visualization_priority == i_pri)
+          hits->draw_visualization();
     }
     if (layer == Layer::package && object_manager_package != nullptr) {
       std::shared_ptr<Shader> shader = object_manager_package->get_shader(i_pri);
@@ -700,9 +729,9 @@ auto StgSystemController::start_stg_scene(std::shared_ptr<StgStageStartData> con
   enter(start_data);
 }
 
-auto StgSystemController::create_replay_information() -> std::shared_ptr<ReplayInformation> {
-  auto recording = record_replay([] { return context().date ? (*context().date)() : ReplayDate{}; });
-  auto const& profile = context().client.dialect;
+auto StgSystemController::create_replay_information() -> std::unique_ptr<ReplayInformation> {
+  auto        recording = record_replay([] { return context().date ? context().date() : ReplayDate{}; });
+  auto const& profile   = context().client.dialect;
   if (recording && profile && profile->semantics.typed_int64)
     recording->format = profile->active == script::Dialect::zlabel ? ReplayFormat::zlabel : ReplayFormat::ph3sx;
   return recording;

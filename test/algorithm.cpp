@@ -18,7 +18,7 @@ thread_local Word volatile allocations{};
 void check(bool ok, std::source_location where = std::source_location::current()) {
   if (!ok) {
     std::print(stderr, "algorithm check failed at {:d}\n", where.line());
-    std::exit(1);
+    std::terminate();
   }
 }
 
@@ -33,7 +33,7 @@ double percentile(Samples values, unsigned p = 50) {
 struct Random {
   std::mt19937 gen{0x4d5a};
 
-  double unit() { return double(gen()) / 4294967296.; }
+  double unit() { return static_cast<double>(gen()) / 4294967296.; }
 };
 
 struct Point {
@@ -60,10 +60,10 @@ Box bounds(Circle c) { return {c.p.x - c.r, c.p.y - c.r, c.p.x + c.r, c.p.y + c.
 
 Box bounds(Segment s) {
   return {
-    std::min(s.a.x, s.b.x) - s.width,
-    std::min(s.a.y, s.b.y) - s.width,
-    std::max(s.a.x, s.b.x) + s.width,
-    std::max(s.a.y, s.b.y) + s.width
+    std::ranges::min(s.a.x, s.b.x) - s.width,
+    std::ranges::min(s.a.y, s.b.y) - s.width,
+    std::ranges::max(s.a.x, s.b.x) + s.width,
+    std::ranges::max(s.a.y, s.b.y) + s.width
   };
 }
 
@@ -155,7 +155,7 @@ struct Scene {
   void advance(int frame) {
     for (unsigned i = 0; i < bodies.size(); ++i) {
       auto&  b    = bodies[i];
-      double dx   = ((i + unsigned(frame)) % 4 == 0) ? .25 : -.0625;
+      double dx   = ((i + static_cast<unsigned>(frame)) % 4 == 0) ? .25 : -.0625;
       b.c.p.x    += dx;
       b.line.a.x += dx;
       b.line.b.x += dx;
@@ -204,7 +204,7 @@ struct Links {
 
   void add(int cell, Id id) {
     entries.push_back({id, head[cell]});
-    head[cell] = int(entries.size() - 1);
+    head[cell] = static_cast<int>(entries.size() - 1);
   }
 
   void visit(int cell, auto const& emit) const {
@@ -218,11 +218,12 @@ struct Grid {
   int   cols, rows;
   Links lists;
 
-  explicit Grid(Scene const& s): cols((s.w + 31) / 32), rows((s.h + 31) / 32), lists(unsigned(cols * rows)) {}
+  explicit Grid(Scene const& s):
+    cols((s.w + 31) / 32), rows((s.h + 31) / 32), lists(static_cast<unsigned>(cols * rows)) {}
 
   void cells(Box b, auto const& f) const {
-    auto x = [&](double v) { return std::clamp(int(v / 32), 0, cols - 1); };
-    auto y = [&](double v) { return std::clamp(int(v / 32), 0, rows - 1); };
+    auto x = [&](double v) { return std::ranges::clamp(static_cast<int>(v / 32), 0, cols - 1); };
+    auto y = [&](double v) { return std::ranges::clamp(static_cast<int>(v / 32), 0, rows - 1); };
     for (int j = y(b.t); j <= y(b.b); ++j)
       for (int i = x(b.l); i <= x(b.r); ++i) f(j * cols + i);
   }
@@ -246,7 +247,7 @@ struct Quad {
 
   explicit Quad(Scene const& s): sx(32. / s.w), sy(32. / s.h) {}
 
-  static int coord(double value) { return std::clamp(int(value), 0, 31); }
+  static int coord(double value) { return std::ranges::clamp(static_cast<int>(value), 0, 31); }
 
   void build(Scene const& s) {
     lists.reset();
@@ -254,7 +255,11 @@ struct Quad {
       auto box = s.bodies[i].box;
       int  x = coord(box.l * sx), y = coord(box.t * sy), diff = (x ^ coord(box.r * sx)) | (y ^ coord(box.b * sy)),
            cell = 0;
-      for (int bit = 16; bit > diff; bit >>= 1) cell = 4 * cell + 1 + int(bool(x & bit)) + 2 * int(bool(y & bit));
+      for (int bit = 16; bit > diff; bit >>= 1)
+        cell = 4 * cell
+             + 1
+             + static_cast<int>(static_cast<bool>(x & bit))
+             + 2 * static_cast<int>(static_cast<bool>(y & bit));
       lists.add(cell, i);
     }
   }
@@ -290,14 +295,14 @@ struct Sweep {
     width = 0;
     for (Id i = 0; i < sorted.size(); ++i) {
       auto b    = s.bodies[i].box;
-      width     = std::max(width, b.r - b.l);
+      width     = std::ranges::max(width, b.r - b.l);
       sorted[i] = {b.l, i};
     }
     std::ranges::sort(sorted, [](auto const& a, auto const& b) { return a.left < b.left; });
   }
 
   void query(Box b, auto const& emit) const {
-    auto it = std::lower_bound(sorted.begin(), sorted.end(), b.l - width, [](Edge a, double p) { return a.left < p; });
+    auto it = std::ranges::lower_bound(sorted, b.l - width, {}, &Edge::left);
     for (; it != sorted.end() && it->left <= b.r; ++it) emit(it->id);
   }
 
@@ -386,7 +391,7 @@ spatial(char const* label, int w, int h, int kind, unsigned n, int rounds, engin
 bool guarded(Segment s, Circle c) {
   auto   v = s.b - s.a, p = c.p - s.a, q = c.p - s.b;
   double d = dot(v, v), a = dot(p, p), b = dot(q, q), r = sq(c.r);
-  auto   near = [](double x, double y) { return std::abs(x - y) <= 1e-10 * std::max({1., x, y}); };
+  auto   near = [](double x, double y) { return std::abs(x - y) <= 1e-10 * std::ranges::max({1., x, y}); };
   if (!(d > 1e-12 && d < 1e12 && a < 1e12 && b < 1e12 && c.r >= 0 && s.width >= 0) || near(a, r) || near(b, r))
     return original(s, c);
   if (a < r || b < r) return true;
@@ -412,7 +417,12 @@ void narrow(int rounds) {
     chain.push_back({start, end, 3});
     start  = end;
     auto b = bounds(chain.back());
-    box    = {std::min(b.l, box.l), std::min(b.t, box.t), std::max(b.r, box.r), std::max(b.b, box.b)};
+    box    = {
+      std::ranges::min(b.l, box.l),
+      std::ranges::min(b.t, box.t),
+      std::ranges::max(b.r, box.r),
+      std::ranges::max(b.b, box.b)
+    };
   }
   std::vector<Id> expected, result;
   result.reserve(probes.size());
@@ -510,10 +520,10 @@ struct Item {
 void sorting(unsigned n, int rounds) {
   Random            rng;
   std::vector<Item> input(n), scratch(n);
-  for (unsigned i = 0; i < n; ++i) input[i] = {unsigned(rng.gen() % 101), i};
+  for (unsigned i = 0; i < n; ++i) input[i] = {static_cast<unsigned>(rng.gen() % 101), i};
   auto less     = [](Item a, Item b) { return a.priority < b.priority; };
   auto expected = input;
-  std::stable_sort(expected.begin(), expected.end(), less);
+  std::ranges::stable_sort(expected, less);
   auto run = [&](char const* label, auto prepare, auto operation) {
     Samples times;
     Word    alloc = 0, init = 0;
@@ -536,7 +546,7 @@ void sorting(unsigned n, int rounds) {
   };
   auto vec = [&] { return copy_input(input); };
   run("list", [&] { return std::list<Item>(input.begin(), input.end()); }, [&](auto& a) { a.sort(less); });
-  run("stable", vec, [&](auto& a) { std::stable_sort(a.begin(), a.end(), less); });
+  run("stable", vec, [&](auto& a) { std::ranges::stable_sort(a, less); });
   auto pass = [](auto const& a, auto& b, auto key, auto counts) {
     for (auto x: a) ++counts[key(x)];
     unsigned offset = 0;
@@ -594,7 +604,7 @@ void hot(int rounds) {
     handlers[i] = i * 13;
   }
   for (unsigned i = 0; i < ops; ++i) {
-    requests[i] = unsigned(rng.gen() % keys);
+    requests[i] = static_cast<unsigned>(rng.gen() % keys);
     ids[i]      = flat.intern(names[requests[i]], keys);
   }
   auto run = [&](char const* name, auto operation) {
@@ -613,7 +623,7 @@ void hot(int rounds) {
     Word sum = 0;
     for (unsigned i = 0; i < ops; ++i) {
       auto& v = lookup(i);
-      if (i % 4 == 0) v += i + unsigned(frame);
+      if (i % 4 == 0) v += i + static_cast<unsigned>(frame);
       sum += v;
     }
     return sum;
@@ -630,7 +640,7 @@ void hot(int rounds) {
   }) == ref);
   auto dispatch = [&](int f, auto const& table) {
     Word sum = 0;
-    for (auto i: requests) sum += table.at((i + unsigned(f)) % keys);
+    for (auto i: requests) sum += table.at((i + static_cast<unsigned>(f)) % keys);
     return sum;
   };
   auto expected = run("event_map", [&](int f) { return dispatch(f, events); });
@@ -643,13 +653,13 @@ void churn(unsigned n, int rounds) {
   Random            rng;
   std::vector<Id>   input(n);
   for (Id i = 0; i < n; ++i) input[i] = i;
-  std::shuffle(input.begin(), input.end(), rng.gen);
+  std::ranges::shuffle(input, rng.gen);
   for (int mode = 0; mode < 3; ++mode) {
     Samples times;
     for (int f = 0; f <= rounds; ++f) {
       dense = input;
       for (Id i = 0; i < n; ++i) sparse[input[i]] = i;
-      unsigned start = unsigned(f) % 4;
+      unsigned start = static_cast<unsigned>(f) % 4;
       for (Id k = 0; k < n / 4; ++k) removed[k] = input[4 * k + start];
       auto begin = Clock::now();
       Id   size  = n;
@@ -789,7 +799,7 @@ void motion(engine::jobs::JobSystem& jobs, unsigned n, int rounds, engine::simd:
       b = run(pool, true);
       a = run(serial, false);
     }
-    check(std::memcmp(serial.chunks.data(), pool.chunks.data(), sizeof(Block) * init.size()) == 0);
+    check(std::ranges::equal(std::as_bytes(std::span{serial.chunks}), std::as_bytes(std::span{pool.chunks})));
     check(serial.commands == pool.commands);
     std::size_t k = 0;
     for (unsigned j = 0; j < init.size(); ++j) {
@@ -818,10 +828,12 @@ void motion(engine::jobs::JobSystem& jobs, unsigned n, int rounds, engine::simd:
 }  // namespace
 
 // Test executable only. Count ordinary allocations on the sorting thread.
+// Calling a C++ allocator here would re-enter the replacement operator new.
+// The matching C allocation and both forms of delete are checked by check-policy.ps1.
 [[gnu::noipa]] void* operator new(std::size_t n) {
   allocations = allocations + 1;
   if (auto* p = std::malloc(n ? n : 1)) return p;
-  std::abort();
+  std::terminate();
 }
 
 [[gnu::noipa]] void operator delete(void* p) noexcept { std::free(p); }
@@ -860,7 +872,7 @@ auto main(int argc, char** argv) -> int {
     hot(rounds);
   }
   engine::jobs::JobSystem jobs;
-  check(bool(jobs.start()));
+  check(static_cast<bool>(jobs.start()));
   auto t = jobs.telemetry();
   std::print(
     "cpu {:d} {:d} {:d} {:d} {:d} {:d} {:d} {:d}\n",
@@ -886,5 +898,5 @@ auto main(int argc, char** argv) -> int {
     }
   }
   jobs.stop();
-  std::puts("verified");
+  std::println("verified");
 }

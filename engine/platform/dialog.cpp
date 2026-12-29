@@ -14,7 +14,7 @@ import dnc.engine.asset.unicode;
 
 namespace engine::platform {
 namespace {
-constexpr std::string_view default_title = "Danmakufu: New Classic";
+constexpr std::string_view default_title = "dnc";
 constexpr int              copy_error = 100, open_log = 101;
 
 auto copy_report(HWND owner, std::string const& report) -> bool {
@@ -87,10 +87,8 @@ auto native_dialog(ErrorDialogSpec const& spec, std::string const& report) -> bo
   auto const copy  = text::from_utf8(spec.copy_label);
   auto const close = text::from_utf8(spec.close_label);
   if (!copy || !close) return false;
-  std::array<TASKDIALOG_BUTTON, 3> buttons{{
-    {copy_error, copy->empty() ? L"Copy Error" : copy->c_str()}
-  }};
-  unsigned count = 1;
+  std::array<TASKDIALOG_BUTTON, 3> buttons{{{copy_error, copy->empty() ? L"Copy Error" : copy->c_str()}}};
+  unsigned                         count = 1;
   if (has_log) buttons[count++] = {open_log, L"Open Log"};
   if (!close->empty()) buttons[count++] = {IDCLOSE, close->c_str()};
   TASKDIALOGCONFIG dialog{};
@@ -124,23 +122,34 @@ auto format_error_clipboard(ErrorDialogSpec const& spec) -> std::string {
   return result;
 }
 
+auto show_script_dialog(ScriptDialog request) -> int {
+  auto const title = engine::text::from_utf8(request.title);
+  auto const body  = engine::text::from_utf8(request.body);
+  if (!title || !body) return 0;
+  constexpr unsigned excluded =
+    MB_SYSTEMMODAL | MB_TASKMODAL | MB_DEFAULT_DESKTOP_ONLY | MB_SETFOREGROUND | MB_SERVICE_NOTIFICATION;
+  constexpr unsigned standard = MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2;
+  static_assert((excluded & standard) == 0);
+  return MessageBoxW(nullptr, body->c_str(), title->c_str(), request.flags & ~excluded);
+}
+
 auto show_error_dialog(ErrorDialogSpec const& spec) -> DialogAction {
   if (spec.headless) return DialogAction::suppressed;
   auto content = spec;
   if (content.title.empty()) content.title = default_title;
   auto const report = format_error_clipboard(content);
   if (!native_dialog(content, report)) {
-    std::string const              copy(spec.copy_label.empty() ? "Copy Error" : spec.copy_label);
-    std::string const              close(spec.close_label.empty() ? "Close" : spec.close_label);
-    auto const buttons = std::to_array<SDL_MessageBoxButtonData>({
+    std::string const        copy(spec.copy_label.empty() ? "Copy Error" : spec.copy_label);
+    std::string const        close(spec.close_label.empty() ? "Close" : spec.close_label);
+    auto const               buttons = std::to_array<SDL_MessageBoxButtonData>({
       {                                                                                  0, copy_error,  copy.c_str()},
       {sdl::messagebox_button_returnkey_default | sdl::messagebox_button_escapekey_default,    IDCLOSE, close.c_str()}
     });
     std::string const        title(content.title);
-    SDL_MessageBoxData const       box{
+    SDL_MessageBoxData const box{
       sdl::messagebox_error, spec.owner, title.c_str(), report.c_str(), 2, buttons.data(), nullptr
     };
-    int                      selected{};
+    int selected{};
     if (SDL_ShowMessageBox(&box, &selected) && selected == copy_error)
       copy_report(static_cast<HWND>(native_window_handle(spec.owner)), report);
   }

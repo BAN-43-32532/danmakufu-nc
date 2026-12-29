@@ -28,10 +28,10 @@ struct Image {
 
 auto               analyze_alpha(Image& image) noexcept -> void;
 [[nodiscard]] auto premultiply_rgba(Image const& src) -> result<Image>;
-auto probe(std::span<std::byte const> bytes) -> result<ImageInfo>;
-auto decode(std::span<std::byte const> bytes) -> result<Image>;
-auto encode_bmp(Image const& image) -> result<std::vector<std::byte>>;
-auto encode_image(Image const& image, int format) -> result<std::vector<std::byte>>;
-auto apply_color_key(Image& image, bool enabled) -> void;
-auto dilate_alpha_edges(Image& image) -> void;
+auto               probe(std::span<std::byte const> bytes) -> result<ImageInfo>;
+auto               decode(std::span<std::byte const> bytes) -> result<Image>;
+auto               encode_bmp(Image const& image) -> result<std::vector<std::byte>>;
+auto               encode_image(Image const& image, int format) -> result<std::vector<std::byte>>;
+auto               apply_color_key(Image& image, bool enabled) -> void;
+auto               dilate_alpha_edges(Image& image) -> void;
 }  // namespace engine::image

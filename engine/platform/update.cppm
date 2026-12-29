@@ -3,24 +3,46 @@ import std;
 import dnc.vendor.sdl;
 import dnc.engine.core.callback;
 
+export namespace engine::limit {
+// Updater wire budgets. Three decimal components fit the release tag field.
+inline constexpr std::size_t   max_version_bytes         = 32;
+// Bound per-field storage and total UTF-8 manifest bytes before conversion.
+inline constexpr std::size_t   max_update_field_bytes    = 2048;
+inline constexpr std::size_t   max_update_manifest_bytes = 65536;
+// Unknown fields are skipped recursively. The public format itself is flat.
+inline constexpr unsigned      max_update_depth          = 16;
+// Cap each staged executable at 512 MiB before allocating disk space.
+inline constexpr std::uint64_t max_update_asset_bytes    = 512ull << 20u;
+}  // namespace engine::limit
+
 export namespace engine::update {
+enum class UpdateError : std::uint8_t {
+  invalid_version,
+  invalid_url,
+  invalid_manifest,
+  invalid_asset,
+  invalid_key,
+  transport,
+  signature,
+  cancelled
+};
 using Version = std::array<std::string_view, 3>;
 
-[[nodiscard]] constexpr auto version(std::string_view text) noexcept -> std::optional<Version> {
-  if (text.size() > 32) return {};
+[[nodiscard]] constexpr auto version(std::string_view text) noexcept -> std::expected<Version, UpdateError> {
+  if (text.size() > limit::max_version_bytes) return std::unexpected{UpdateError::invalid_version};
   Version     parts{};
   std::size_t pos{};
   for (auto& part: parts) {
     if (&part != &parts.front()) {
-      if (pos == text.size() || text[pos] != '.') return {};
+      if (pos == text.size() || text[pos] != '.') return std::unexpected{UpdateError::invalid_version};
       ++pos;
     }
     auto first = pos;
     while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') ++pos;
-    if (pos == first || (pos - first > 1 && text[first] == '0')) return {};
+    if (pos == first || (pos - first > 1 && text[first] == '0')) return std::unexpected{UpdateError::invalid_version};
     part = text.substr(first, pos - first);
   }
-  if (pos != text.size()) return {};
+  if (pos != text.size()) return std::unexpected{UpdateError::invalid_version};
   return parts;
 }
 
@@ -46,11 +68,15 @@ struct Asset {
 
 struct Manifest {
   std::string                tag;
-  Asset                      game, config;
+  Asset                      game, config, archiver;
   std::array<std::string, 3> notes;
+
+  [[nodiscard]] auto has_archiver() const noexcept -> bool { return !archiver.url.empty(); }
 
   [[nodiscard]] auto has_target() const noexcept -> bool { return !game.url.empty() && !config.url.empty(); }
 };
+
+using ManifestResult = std::expected<Manifest, UpdateError>;
 
 struct Progress {
   std::atomic<std::uint64_t> bytes{};
@@ -58,7 +84,7 @@ struct Progress {
 };
 
 struct TransferMetrics {
-  std::uint64_t bytes{}, total{};
+  std::uint64_t         bytes{}, total{};
   std::optional<double> bytes_per_sec{};
 };
 
@@ -66,10 +92,12 @@ struct TransferMetrics {
 
 class SpeedTracker {
   using Clock = std::chrono::steady_clock;
+
   struct Sample {
     Clock::time_point at;
-    std::uint64_t bytes;
+    std::uint64_t     bytes;
   };
+
   std::deque<Sample> samples_;
 
  public:
@@ -84,10 +112,20 @@ class SpeedTracker {
   }
 };
 
-auto show_download_dialog(SDL_Window* owner, Manifest const& release, int language,
-                          std::function_ref<bool(Progress&)> runner) -> bool;
-auto               show_error_dialog(SDL_Window* owner, int language, bool save_failed = false) -> void;
-[[nodiscard]] auto message_font(unsigned dpi) -> std::shared_ptr<void>;
+auto show_download_dialog(
+  SDL_Window*                        owner,
+  Manifest const&                    release,
+  int                                language,
+  std::function_ref<bool(Progress&)> runner
+) -> bool;
+auto show_error_dialog(SDL_Window* owner, int language, bool save_failed = false) -> void;
+
+struct DeleteFont {
+  auto operator()(void* font) const noexcept -> void;
+};
+
+using MessageFont = std::unique_ptr<void, DeleteFont>;
+[[nodiscard]] auto message_font(unsigned dpi) -> MessageFont;
 
 using Path    = std::filesystem::path;
 using Options = std::map<std::string, std::string>;
@@ -95,17 +133,27 @@ using Save    = Callback<bool()>;
 
 auto current_version() noexcept -> std::string_view;
 auto enabled(std::span<std::string_view const> arguments, bool automatic) noexcept -> bool;
-auto parse(std::string_view json, std::string_view endpoint) -> std::optional<Manifest>;
-auto verify(std::string_view bytes, std::string_view signature, std::string_view public_key) -> bool;
-auto probe(std::string_view endpoints, std::string_view public_key, std::stop_token stop = {})
-  -> std::optional<Manifest>;
-auto cleanup(Path const& root) -> void;
-auto repair(Path const& root, Manifest const& release, std::stop_token const& stop = {}) -> bool;
-auto download(Path const& folder, Manifest const& release, Progress& progress) -> bool;
+
+struct ManifestInput {
+  std::string_view json;
+  std::string_view endpoint;
+};
+
+[[nodiscard]] auto parse(ManifestInput input) -> ManifestResult;
+auto               verify(std::string_view bytes, std::string_view signature, std::string_view public_key) -> bool;
+[[nodiscard]] auto probe(std::string_view endpoints, std::string_view public_key, std::stop_token stop = {})
+  -> ManifestResult;
+[[nodiscard]] auto find_installed_archiver(Path const& root) -> std::optional<Path>;
+auto               cleanup(Path const& root) -> void;
+auto               repair(Path const& root, Manifest const& release, std::stop_token const& stop = {}) -> bool;
+auto               download(Path const& folder, Manifest const& release, Progress& progress) -> bool;
+
+// Both callbacks run synchronously within install(), before returning to the UI.
 struct RestartHooks {
-  void* context{};
-  void (*before_restart)(void*){};
-  void (*after_restart_failure)(void*){};
+  static auto noop() noexcept -> void {}
+
+  std::function_ref<void()> before_restart{noop};
+  std::function_ref<void()> after_restart_failure{noop};
 };
 
 auto install(Path const& root, Path const& folder, bool keep, std::function_ref<bool()> launch, RestartHooks hooks = {})
@@ -119,11 +167,6 @@ struct Choice {
 
 enum class ManualState : std::uint8_t { idle, checking, up_to_date, available, failed };
 
-struct ManualResult {
-  ManualState             state{ManualState::idle};
-  std::optional<Manifest> manifest{};
-};
-
 using Wake = void (*)();
 
 class ManualCheck {
@@ -135,11 +178,10 @@ class ManualCheck {
   ~ManualCheck();
   [[nodiscard]] auto begin(Wake wake = nullptr) -> bool;
   [[nodiscard]] auto state() const noexcept -> ManualState;
-  [[nodiscard]] auto poll() -> ManualResult;
   [[nodiscard]] auto execute(SDL_Window* owner, Options& options, Save save, RestartHooks hooks = {}) -> bool;
 };
 
-auto prompt(SDL_Window* owner, Manifest const& release, int language, bool keep = true) -> Choice;
+auto               prompt(SDL_Window* owner, Manifest const& release, int language, bool keep = true) -> Choice;
 auto               prompt_manual(SDL_Window* owner, Manifest const& release, int language) -> void;
 [[nodiscard]] auto manual_download_text(int language) noexcept -> std::string_view;
 auto apply_choice(Options& options, std::string_view remote, Choice choice, std::function_ref<bool()> save) -> bool;

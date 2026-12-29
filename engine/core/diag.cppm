@@ -86,7 +86,7 @@ struct PrecompileProgress {
   if (!text.starts_with(prefix)) return {};
   text.remove_prefix(prefix.size());
   PrecompileProgress progress;
-  auto field = [&](std::string_view key, unsigned& value) {
+  auto               field = [&](std::string_view key, unsigned& value) {
     if (!text.starts_with(key)) return false;
     text.remove_prefix(key.size());
     auto const [end, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
@@ -94,9 +94,15 @@ struct PrecompileProgress {
     text.remove_prefix(static_cast<std::size_t>(end - text.data()));
     return true;
   };
-  if (!field("", progress.done) || !field(" total=", progress.total) || !field(" scripts=", progress.scripts)
-      || !field(" shaders=", progress.shaders) || !field(" fragments=", progress.fragments)
-      || !field(" failures=", progress.errors) || !text.starts_with(" file="))
+  if (
+    !field("", progress.done)
+    || !field(" total=", progress.total)
+    || !field(" scripts=", progress.scripts)
+    || !field(" shaders=", progress.shaders)
+    || !field(" fragments=", progress.fragments)
+    || !field(" failures=", progress.errors)
+    || !text.starts_with(" file=")
+  )
     return {};
   text.remove_prefix(6);
   if (text.find_first_of("\r\n") != text.npos || text.contains('\0')) return {};

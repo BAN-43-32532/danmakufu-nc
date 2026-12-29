@@ -17,10 +17,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tool"))
 from private_window import K, U, api, run_private
 
-GAMES = ("dlw", "hsob", "thrss", "bsm", "gml", "ibp", "th_ad", "iefh")
-# Disabled until ph3sx encrypted archives and dialect support land; move into GAMES to unlock.
-PENDING_PH3SX = ("sp", "tk_ep", "tcl", "fnpc")
-ROUTES = {"dlw": "dlw-replay1", "hsob": "hsob-scene"}
+import playtest
+
+GAMES = playtest.discover()
+ROUTES = {"dlw": "dlw-replay1", "hsob": "hsob-scene", "hsob_jp_prac": "hsob-scene"}
 HEAD = ["case", "status", "frames", "stage_frames", "replay", "created", "played", "live",
         "root_errors", "script_errors", "missing_files", "elapsed_ms", "detail"]
 
@@ -51,14 +51,6 @@ def verify_worker() -> None:
             process, ct.byref(mask), ct.byref(system)) or mask.value.bit_count() < 2:
         raise RuntimeError("multi-core process affinity required")
     print(name, "affinity", hex(mask.value), flush=True)
-
-
-def link_or_copy(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> str:
-    try:
-        os.link(src, dst)
-        return os.fspath(dst)
-    except OSError:
-        return shutil.copyfile(src, dst)
 
 
 def replace_once(path: Path, before: bytes, after: bytes) -> None:
@@ -93,25 +85,10 @@ def game_over(folder: Path, choice: str) -> None:
 
 
 def prepare(game: str, folder: Path, exe: Path, case: str) -> list[str]:
-    source = ROOT / "playtest" / game
-    if game == "th_ad":
-        source /= "th_ad_v.1.10a"
-    for filename in ("th_dnh.def", "config.dat", "DLW.dat"):
-        if (source / filename).is_file():
-            link_or_copy(source / filename, folder / filename)
-    for part in ("script", "resource", "languages", "data"):
-        if (source / part).is_dir():
-            if game == "hsob" and part == "script":
-                shutil.copytree(source / "script/th_hsob", folder / "script/th_hsob",
-                                ignore=shutil.ignore_patterns("data"), copy_function=link_or_copy)
-            else:
-                shutil.copytree(source / part, folder / part, copy_function=link_or_copy)
-    if game == "dlw":
-        (folder / "replay").mkdir()
-        link_or_copy(source / "replay/DLW_replay1.dat", folder / "replay/DLW_replay1.dat")
+    playtest.prepare(GAMES[game], folder, clean=game.startswith("hsob"), replay=game=="dlw", settings=True)
     if game == "th_ad" and case != game:
         game_over(folder, case)
-    link_or_copy(exe, folder / "dnc.exe")
+    shutil.copyfile(exe, folder / "dnc.exe")
     args = [str(folder / "dnc.exe"), "--headless", "--mute=1"]
     if case == "title":
         # The executor clears scripted keys at stage entry. Choose Game Start
@@ -126,7 +103,7 @@ def prepare(game: str, folder: Path, exe: Path, case: str) -> list[str]:
         args += ["--keys", "route.keys"]
     if game == "dlw":
         return args + ["--stage-frames", "2000", "--frames", "4200"]
-    if game == "hsob":
+    if game.startswith("hsob"):
         return args + "--live-stage --hold-shot --stage-seed 12345 --stage-frames 180 --frames 1800".split()
     return args + ["--frames", "1200" if game == "th_ad" else "900"]
 
@@ -142,7 +119,7 @@ def decode(data: bytes) -> str:
 
 def run_case(game: str, case: str, folder: Path, exe: Path, out: Path, timeout: int) -> list[str]:
     args = prepare(game, folder, exe, case)
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("DNC_", "DNC_"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("DNC_")}
     env.update(DNC_NO_UPDATE="1", DNC_AUDIO_TRACE="1", DNC_AUDIO_LIFETIME="1", DNC_ORDER_SEED="12345")
     print(case, args[1:], flush=True)
     issues = []
@@ -181,7 +158,7 @@ def run_case(game: str, case: str, folder: Path, exe: Path, out: Path, timeout: 
     if shutdown != ["0"]:
         issues.append("live handles or missing census")
     lines = log_text.splitlines()
-    if (len(lines) < 3 or not re.search(r"\[INFO\]\[app\] Danmakufu: New Classic \S+ \([^)]+\)", lines[0])
+    if (len(lines) < 3 or not re.search(r"\[INFO\]\[app\] dnc \S+ \([^)]+\)", lines[0])
             or "[INFO][config] screen_mode=" not in lines[1] or " package_script=[" not in lines[1]
             or "[INFO][config] backend=" not in lines[2] or "headless=true" not in lines[2]
             or not re.search(r" game_mode=auto effective_game_mode=(woo|ph3|ph3sx|zlabel) ", lines[2])):
@@ -260,7 +237,7 @@ def read_summary(path: Path, selection: str) -> list[list[str]]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("game", choices=(*GAMES, *PENDING_PH3SX, "all"), default="all", nargs="?")
+    parser.add_argument("game", choices=(*GAMES, "all"), default="all", nargs="?")
     parser.add_argument("--exe", type=Path, default=ROOT / "build/bin/dnc.exe")
     parser.add_argument("--timeout", type=int, default=90)
     parser.add_argument("--worker", type=Path, help=argparse.SUPPRESS)
@@ -286,7 +263,9 @@ def main() -> int:
         for game, case in routes(opts.game):
             try:
                 with tempfile.TemporaryDirectory(dir=opts.worker) as tmp:
-                    row = run_case(game, case, Path(tmp), opts.exe, opts.worker, opts.timeout)
+                    folder = Path(tmp) / "game"
+                    folder.mkdir()
+                    row = run_case(game, case, folder, opts.exe, opts.worker, opts.timeout)
             except (OSError, ValueError) as error:
                 row = [case, "FAIL", *([""] * (len(HEAD)-3)), str(error)]
             writer.writerow(row)

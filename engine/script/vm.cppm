@@ -153,7 +153,7 @@ class ScriptValue {
   auto get_type() const -> TypeData* {
     if (numeric()) return &real_descriptor;
     switch (cell_.kind()) {
-    case Kind::integer: return &int_descriptor;
+    case Kind::integer  : return &int_descriptor;
     case Kind::character: return &char_descriptor;
     case Kind::boolean  : return &bool_descriptor;
     case Kind::array    : return static_cast<TypeData*>(cell_.descriptor());
@@ -196,8 +196,6 @@ using ObjectLeafFn = double (*)(NumericBinding, void*, double const*, world::Slo
 enum class VmPhase : std::uint8_t { bytecode, cache };
 
 // Process-lifetime, noncapturing hooks. Absent hooks leave the unobserved specialization intact.
-// Sixteen function pointers replace sixteen optional owning wrappers (no allocation claimed).
-// Round 3 P-core baseline, d38801c vs d04fb82 including this change: DLW run CIs cross zero.
 struct VmObserver {
   bool                    (*order_active)() noexcept {};
   void                    (*order_mark_task)(std::size_t, std::size_t) noexcept {};
@@ -209,12 +207,16 @@ struct VmObserver {
   std::array<double, 16>* (*cache_times)(bool) noexcept {};
   void                    (*record_compile_stats)(Program const&, bool) noexcept {};
   void                    (*record_native)(Counters) noexcept {};
-  std::uint8_t            (*begin_binding)() noexcept {};
-  void                    (*end_binding)(std::string const*, std::uint8_t) noexcept {};
-  std::int64_t            (*begin_dispatch)() noexcept {};
-  void                    (*end_dispatch)(unsigned, std::int64_t) noexcept {};
-  void                    (*native_step)(unsigned) noexcept {};
-  void                    (*native_hit)(unsigned) noexcept {};
+  void*                   context{};
+  void*                   (*current_context)() noexcept {};
+  bool                    (*op_enabled)(void*) noexcept {};
+  unsigned                (*binding_id)(std::string const&){};
+  std::uint8_t            (*begin_binding)(void*) noexcept {};
+  void                    (*end_binding)(void*, unsigned, std::uint8_t) noexcept {};
+  std::int64_t            (*begin_dispatch)(void*) noexcept {};
+  void                    (*end_dispatch)(void*, unsigned, std::int64_t) noexcept {};
+  void                    (*native_step)(void*, unsigned) noexcept {};
+  void                    (*native_hit)(void*, unsigned) noexcept {};
 
   [[nodiscard]] auto ordered() const noexcept -> bool { return order_active && (*order_active)() && order_mark_task; }
 
@@ -268,7 +270,7 @@ struct NativeFunction {
   DirectValueFn    direct_values{};
   Effects          effects{Effects::unknown()};
   int              number{};
-  bool             variadic{}, integral_result{}, scalar_overload{}, direct_vm{};
+  bool             variadic{}, integral_result{}, scalar_overload{}, direct_vm{}, integral_input{};
 
   DialectMask dialects{std::to_underlying(Dialect::core)};
   constexpr NativeFunction() = default;
@@ -322,9 +324,9 @@ class TypeRegistry {
 // Unresolved names may be defined in other include units in the same package.
 struct SourceAudit {
   std::set<std::string> declarations, calls, reads, writes;
-  std::wstring error;
-  int line{};
-  bool lexical{};
+  std::wstring          error;
+  int                   line{};
+  bool                  lexical{};
 };
 
 [[nodiscard]] auto audit_source(std::span<char const> source, DialectProfile profile) -> SourceAudit;
@@ -336,11 +338,11 @@ struct EventArm {
 };
 
 struct EventRouter {
-  static constexpr unsigned system_event_limit = 2048;
+  static constexpr unsigned                          system_event_limit = 2048;
   std::array<std::uint64_t, system_event_limit / 64> system_mask{};
-  std::vector<EventArm> arms;
-  std::optional<EventArm> others;
-  bool enabled{}, dynamic_fallback{};
+  std::vector<EventArm>                              arms;
+  std::optional<EventArm>                            others;
+  bool                                               enabled{}, dynamic_fallback{}, woo_sender{};
 
   [[nodiscard]] auto find(int code) const noexcept -> EventArm const* {
     auto const key = static_cast<unsigned>(code);
@@ -384,6 +386,7 @@ class CompiledScript {
     if (key < EventRouter::system_event_limit) return (router_.system_mask[key / 64] >> (key % 64)) & 1u;
     return router_.find(type) != nullptr;
   }
+
   [[nodiscard]] auto subscribed_events() const noexcept -> EventRouter const& { return router_; }
 
   [[nodiscard]] auto bytecode() const noexcept -> Program const& { return program; }
@@ -430,25 +433,12 @@ class CompiledScript {
 
  private:
   struct Code {
-    command_kind command;
-    int          line;
+    command_kind command{};
+    int          line{};
     ScriptValue  data;
-
-    union {
-      struct {
-        int      level;
-        unsigned variable;
-      };
-
-      struct {
-        Block*   sub;
-        unsigned arguments;
-      };
-
-      struct {
-        int ip;
-      };
-    };
+    Block*       sub{};
+    int          operand{};
+    unsigned     arg{};
 
     Code() = default;
 
@@ -460,12 +450,12 @@ class CompiledScript {
     };
 
     Code(int the_line, command_kind the_command, VariableAddress address):
-      command(the_command), line(the_line), level(address.depth), variable(address.slot) {}
+      command(the_command), line(the_line), operand(address.depth), arg(address.slot) {}
 
     Code(int the_line, command_kind the_command, Block* the_sub, unsigned the_arguments):
-      command(the_command), line(the_line), sub(the_sub), arguments(the_arguments) {}
+      command(the_command), line(the_line), sub(the_sub), arg(the_arguments) {}
 
-    Code(int the_line, command_kind the_command, int the_ip): command(the_command), line(the_line), ip(the_ip) {}
+    Code(int the_line, command_kind the_command, int the_ip): command(the_command), line(the_line), operand(the_ip) {}
 
     Code(int the_line, command_kind the_command, ScriptValue const& the_data):
       command(the_command), line(the_line), data(the_data) {}
@@ -482,6 +472,7 @@ class CompiledScript {
     int                          arguments;
     std::string                  name;
     callback                     func;
+    unsigned                     binding_id{};
     bool                         external_binding{}, leaf{}, variadic{}, scalar_overload{}, direct_vm{};
     Effects                      effects{};
     NumericBinding               numeric{};
@@ -505,8 +496,8 @@ class CompiledScript {
  private:
   EventRouter router_;
   auto        route_events() -> void;
-  Program program;
-  Native  native;
+  Program     program;
+  Native      native;
 
  public:
   // The owner outlives every loader using this installation.
@@ -553,9 +544,9 @@ class CompiledScript {
   bool           need_source_{};
   auto           parse(std::span<char const> source, std::span<NativeFunction const> functions, bool cached) -> void;
   auto           build(std::span<char const> source, std::span<NativeFunction const> functions, Cache cache) -> void;
-  std::vector<Block*> targets;
+  std::vector<Block*>                        targets;
   // Built on the loading thread before publication. Never write another thread's Profile.
-  std::vector<std::string>                   leaf_names;
+  std::vector<unsigned>                      leaf_ids;
   std::vector<ScriptValue>                   constants;
   auto                                       lower() -> void;
   auto                                       link(bool cached) -> void;
@@ -588,9 +579,14 @@ class VirtualMachine {
 
   auto listens() const noexcept -> bool { return listener_ != nullptr; }
 
-  [[nodiscard]] auto handles_event(int code) const noexcept -> bool { return engine->handles_event(code); }
+  [[nodiscard]] auto handles_event(int code) const noexcept -> bool {
+    return engine->handles_event(code) || (subscribed_events().woo_sender && woo_broadcast());
+  }
 
-  [[nodiscard]] auto accepts_wildcard_events() const noexcept -> bool { return engine->accepts_wildcard_events(); }
+  [[nodiscard]] auto accepts_wildcard_events() const noexcept -> bool {
+    return engine->accepts_wildcard_events() || subscribed_events().woo_sender;
+  }
+
   [[nodiscard]] auto subscribed_events() const noexcept -> EventRouter const& { return engine->subscribed_events(); }
 
   [[nodiscard]] auto ordered() const noexcept -> bool { return engine->hooks_.observer().ordered(); }
@@ -643,9 +639,9 @@ class VirtualMachine {
 
   auto terminate(std::wstring const& message) -> void {
     termination_requested = true;
-    error         = true;
-    error_message = message;
-    finished      = true;
+    error                 = true;
+    error_message         = message;
+    finished              = true;
   }
 
   auto get_engine() -> CompiledScript* { return engine; }
@@ -678,21 +674,25 @@ class VirtualMachine {
   using stack_t     = variables_t;
   using environment = FlatTask<ScriptValue, CompiledScript::Block>;
   FramePool<environment> arena;
+
   // A logical lvalue survives COW detachment but not a whole-slot assignment.
   struct PendingWrite {
     environment* frame{};
     environment* owner{};
-    unsigned slot{};
-    bool rebound{};
+    unsigned     slot{};
+    bool         rebound{};
   };
-  std::vector<PendingWrite> writes_;
+
+  std::vector<PendingWrite>   writes_;
   world::Events<ScriptValue>* events_{};
-  ScriptValue* result_{};
-  environment* synchronous_{};
+  ScriptValue*                result_{};
+  environment*                synchronous_{};
+
   auto active_frame() -> environment* { return synchronous_ ? synchronous_ : threads[current_thread_index]; }
+
   auto event_value(EventOp op, ScriptValue const* args) -> ScriptValue;
   auto interrupt(CompiledScript::Block* event, unsigned pc) -> void;
-  auto woo_broadcast() -> bool;
+  auto woo_broadcast() const noexcept -> bool;
   auto run_sync(unsigned pc) -> void;
 
  public:
@@ -706,10 +706,11 @@ class VirtualMachine {
     environment* entry{};
     unsigned     caller{};
   };
+
   std::vector<CallFrame> call_frames_;
-  auto                      release_frame(environment* frame) -> void;
-  environment*              first_using_environment{};
-  auto                      new_environment(environment* parent, CompiledScript::Block* b) -> environment*;
+  auto                   release_frame(environment* frame) -> void;
+  environment*           first_using_environment{};
+  auto                   new_environment(environment* parent, CompiledScript::Block* b) -> environment*;
 
   using threads_t = TaskQueue<environment>;
 

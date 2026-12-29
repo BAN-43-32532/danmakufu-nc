@@ -10,7 +10,7 @@ using namespace engine::jobs;
 void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
     std::print(stderr, "jobs test failed at {:d}\n", loc.line());
-    std::abort();
+    std::terminate();
   }
 }
 
@@ -223,9 +223,9 @@ int main() {
     check(other.post_loading([p = std::make_unique<int>(42), &drained] { drained = *p; }));
   }
   check(drained == 42);
-  std::puts("FIFO, parallel ranges, channel hops, shutdown passed");
+  std::println("FIFO, parallel ranges, channel hops, shutdown passed");
   worker_safety();
-  std::puts("worker safety and stopped Switch passed");
+  std::println("worker safety and stopped Switch passed");
   check(sync_wait(chain(50000)) == 50000);
-  std::puts("symmetric transfer depth=50000 passed");
+  std::println("symmetric transfer depth=50000 passed");
 }

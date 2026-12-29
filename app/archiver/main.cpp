@@ -51,28 +51,40 @@ auto wake() -> void {
 }
 
 struct Mailbox {
-  std::mutex                               mutex;
-  std::optional<std::vector<std::string>> paths;
-  std::optional<FolderIndex>               folder;
-  std::string                              error_detail, output_path;
-  bool                                     error{};
-  arc::Progress                            progress;
-  labels::Id                               result{labels::ready};
+  std::mutex                   mutex;
+  FolderIndex                  folder;
+  arc::ArchiveSummary          archive;
+  std::string                  retry_path;
+  std::optional<engine::error> retry_error;
+  std::string                  error_detail, output_path;
+  arc::Progress                progress;
+  labels::Id                   result{labels::ready};
 };
 
-// SDL may return dialog results on another thread, including during shutdown.
+struct DialogReply {
+  std::vector<std::string> paths;
+  bool                     error{};
+};
+
+// The session owns the slot until it quits. If the picker is still open then,
+// ownership passes to the SDL callback, which never needs the session.
+struct DialogCompletion {
+  DialogReply      reply;
+  std::atomic_flag finished{};
+};
+
 auto receive(void* context, char const* const* files, int) -> void {
-  std::unique_ptr<std::shared_ptr<Mailbox>> owner(static_cast<std::shared_ptr<Mailbox>*>(context));
-  auto&                                     box = **owner;
-  {
-    std::scoped_lock lock{box.mutex};
-    box.paths.emplace();
-    box.error = !files;
-    if (files)
-      for (; *files; ++files) {
-        if (engine::text::from_utf8(*files)) box.paths->emplace_back(*files);
-        else box.error = true;
-      }
+  auto* slot  = static_cast<DialogCompletion*>(context);
+  auto& reply = slot->reply;
+  reply.error = !files;
+  if (files)
+    for (; *files; ++files) {
+      if (engine::text::from_utf8(*files)) reply.paths.emplace_back(*files);
+      else reply.error = true;
+    }
+  if (slot->finished.test_and_set(std::memory_order_acq_rel)) {
+    std::unique_ptr<DialogCompletion> cleanup{slot};
+    return;
   }
   wake();
 }
@@ -89,18 +101,22 @@ struct Session {
   labels::Id                           pending{labels::ready};
   Inbox                                inbox;
   std::string                          recent_open, recent_save, recent_extract, default_location;
-  std::vector<std::string>            dropped;
-  std::shared_ptr<Mailbox>             box{new Mailbox};
+  std::vector<std::string>             dropped;
+  std::unique_ptr<DialogCompletion>    dialog;
+  Mailbox                              box;
+  // Blocking archive and filesystem calls share a cancellable worker, joined before box is destroyed.
   std::jthread                         worker;
 
-  Session(engine::config::Configuration const& cfg, SDL_Window* target):
-    config(cfg),
-    window(target) {
+  Session(engine::config::Configuration const& cfg, SDL_Window* target): config(cfg), window(target) {
     auto const& lang = config.graphics.at("ui_language");
     view.language    = lang == "zh-CN" ? 1uz : lang == "ja" ? 2uz : 0uz;
   }
 
   ~Session() {
+    if (dialog) {
+      auto* pending_slot = dialog.release();
+      if (pending_slot->finished.test_and_set(std::memory_order_acq_rel)) dialog.reset(pending_slot);
+    }
     if (text_input_active) SDL_StopTextInput(window);
   }
 
@@ -151,11 +167,13 @@ struct Session {
 
   auto start(labels::Id action, std::string destination = {}) -> void {
     bool  scanning = action == labels::scanning || action == labels::retry;
-    bool  pack    = action == labels::start;
-    bool  verify  = action == labels::verify;
-    auto& state   = view.model;
-    auto  inputs  = pack ? state.selected_inputs() : std::vector<arc::PackInput>{};
-    auto  indices = action == labels::unpack_selected ? state.selected_indices() : std::vector<std::size_t>{};
+    bool  pack     = action == labels::start;
+    bool  verify   = action == labels::verify;
+    auto& state    = view.model;
+    if (!pack && !scanning && !state.can_process()) return;
+    if (action == labels::retry && state.retry_target().empty()) return;
+    auto inputs  = pack ? state.selected_inputs() : std::vector<arc::PackInput>{};
+    auto indices = action == labels::unpack_selected ? state.selected_indices() : std::vector<std::size_t>{};
     if (action == labels::unpack_one) {
       if (!view.single_entry || *view.single_entry >= state.names.size()) return;
       indices.push_back(*view.single_entry);
@@ -163,28 +181,29 @@ struct Session {
     }
     if (action == labels::unpack_selected && indices.empty()) return;
     view.reset_status();
-    view.busy     = true;
+    view.busy   = true;
     view.status = scanning ? labels::scanning : pack ? labels::packing : verify ? labels::verifying : labels::unpacking;
     view.progress = {};
     {
-      std::scoped_lock lock{box->mutex};
-      box->error_detail.clear();
-      box->output_path.clear();
-      box->progress = {};
-      box->result   = labels::ready;
+      std::scoped_lock lock{box.mutex};
+      box.error_detail.clear();
+      box.output_path.clear();
+      box.progress = {};
+      box.result   = labels::ready;
     }
-    worker = std::jthread([mail     = box,
+    worker = std::jthread([mail     = &box,
                            language = view.language,
                            pack,
                            verify,
                            scanning,
-                           retry    = action == labels::retry,
-                           packages = pack || scanning ? std::vector<Package>{} : state.package_selection(indices),
-                           inputs   = std::move(inputs),
-                           indices  = std::move(indices),
-                           target   = std::move(destination),
-                           options  = view.job_options(pack),
-                           path     = state.archive_path](std::stop_token stop) mutable {
+                           retry      = action == labels::retry,
+                           file_retry = action == labels::retry && !state.retry_folder(),
+                           packages   = pack || scanning ? std::vector<Package>{} : state.package_selection(indices),
+                           inputs     = std::move(inputs),
+                           indices    = std::move(indices),
+                           target     = std::move(destination),
+                           options    = view.job_options(pack),
+                           path       = state.archive_path](std::stop_token stop) mutable {
       auto next   = std::chrono::steady_clock::now();
       auto notify = [&](arc::Progress const& progress) {
         auto now = std::chrono::steady_clock::now();
@@ -196,25 +215,44 @@ struct Session {
         }
         wake();
       };
-      std::string    failed_entry;
-      engine::status result;
-      std::optional<FolderIndex> found;
-      if (scanning) {
+      std::string         failed_entry;
+      engine::status      result;
+      FolderIndex         found;
+      arc::ArchiveSummary summary;
+      if (file_retry) {
+        auto inspected = arc::inspect(target, arc::Format::auto_detect, options.key, options.read_offset);
+        if (inspected) summary = std::move(*inspected);
+        else result = std::unexpected(inspected.error());
+      } else if (scanning) {
         auto index = scan_folder(target, options.key, stop, notify);
         if (!index) result = std::unexpected(index.error());
         else if (retry && index->packages.empty()) result = std::unexpected(engine::error::invalid_stream);
-        else found.emplace(std::move(*index));
+        else found = std::move(*index);
         if (!result) failed_entry = target;
       } else if (!packages.empty()) {
         result = process_folder(path, packages, target, options.key, stop, notify, failed_entry);
       } else if (pack) result = arc::pack(target, inputs, options, stop, notify);
       else if (verify) {
-        auto report = arc::verify(path, arc::Format::auto_detect, 0, stop, notify, &failed_entry, options.key);
+        auto report =
+          arc::verify(path, arc::Format::auto_detect, 0, stop, notify, &failed_entry, options.key, options.read_offset);
         if (!report) result = std::unexpected(report.error());
-      } else result = arc::unpack(path, target, indices, {.key = options.key}, stop, notify);
+      } else
+        result = arc::unpack(
+          {.archive = path, .directory = target},
+          indices,
+          {.key = options.key, .read_offset = options.read_offset},
+          stop,
+          notify
+        );
       {
         std::scoped_lock lock{mail->mutex};
-        if (found) {
+        if (scanning && stop.stop_requested()) mail->result = labels::cancelled;
+        else if (file_retry || (retry && !result)) {
+          mail->retry_path = std::move(target);
+          if (!result) mail->retry_error = result.error();
+          else mail->archive = std::move(summary);
+          mail->result = labels::retry;
+        } else if (!found.root.empty()) {
           mail->folder = std::move(found);
           mail->result = labels::scanning;
         } else if (result) {
@@ -251,16 +289,17 @@ struct Session {
     }
     view.reset_status();
     if (action == labels::retry) {
-      start(action, view.model.archive_path);
+      start(action, view.model.retry_target());
       return;
     }
     if (action == labels::verify) {
       start(action);
       return;
     }
-    pending                                       = action;
-    view.dialog                                   = true;
-    auto                                  context = new std::shared_ptr<Mailbox>(box);
+    pending                                                      = action;
+    view.dialog                                                  = true;
+    dialog                                                       = std::make_unique<DialogCompletion>();
+    auto*                                                context = dialog.get();
     static constexpr std::array<SDL_DialogFileFilter, 2> filters{
       {{"*.dat", "dat"}, {"All Files", "*"}}
     };
@@ -304,52 +343,65 @@ struct Session {
   }
 
   auto poll() -> void {
-    std::optional<FolderIndex>               found;
-    std::optional<std::vector<std::string>> reply;
-    bool                                     error{};
+    FolderIndex                  found;
+    std::string                  retried;
+    arc::ArchiveSummary          summary;
+    std::optional<engine::error> failure;
     {
-      std::scoped_lock lock{box->mutex};
+      std::scoped_lock lock{box.mutex};
       if (view.busy) {
-        view.progress = box->progress;
+        view.progress = box.progress;
         dirty         = std::ranges::max(dirty, 1);
-        if (box->result != labels::ready) {
-          found             = std::exchange(box->folder, std::nullopt);
-          view.status = box->result;
-          view.error_detail = std::move(box->error_detail);
-          if (!box->output_path.empty()) {
-            view.output_path      = std::move(box->output_path);
+        if (box.result != labels::ready) {
+          if (box.result == labels::scanning) found = std::exchange(box.folder, {});
+          if (box.result == labels::retry) {
+            retried = std::move(box.retry_path);
+            summary = std::move(box.archive);
+            failure = std::exchange(box.retry_error, std::nullopt);
+          }
+          view.status       = box.result;
+          view.error_detail = std::move(box.error_detail);
+          if (!box.output_path.empty()) {
+            view.output_path      = std::move(box.output_path);
             view.output_directory = view.status == labels::created ? parent(view.output_path) : view.output_path;
           }
-          view.busy   = false;
-          dirty       = 2;
+          view.busy = false;
+          dirty     = 2;
         }
       }
-      reply = std::exchange(box->paths, std::nullopt);
-      error = box->error;
     }
-    if (found) view.loaded(view.model.install(std::move(*found)));
-    if (!reply) return;
+    if (!found.root.empty()) view.loaded(view.model.install(std::move(found)));
+    if (!retried.empty()) {
+      view.loaded(
+        failure ? view.model.failed_open(std::move(retried), *failure)
+                : view.model.install(std::move(retried), std::move(summary))
+      );
+    }
+    if (!dialog || !dialog->finished.test(std::memory_order_acquire)) return;
+    auto [reply, error] = std::move(dialog->reply);
+    dialog.reset();
     view.dialog = false;
     dirty       = 2;
     if (error) view.status = labels::failed;
-    else if (reply->empty()) view.status = labels::cancelled;
+    else if (reply.empty()) view.status = labels::cancelled;
     else if (
       pending == labels::start
       || pending == labels::unpack_all
       || pending == labels::unpack_selected
       || pending == labels::unpack_one
     ) {
-      auto& path = reply->front();
-      if (pending == labels::start && !std::filesystem::path(engine::io::native_path(path)).has_extension()) path += ".dat";
+      auto& path = reply.front();
+      if (pending == labels::start && !std::filesystem::path(engine::io::native_path(path)).has_extension())
+        path += ".dat";
       if (pending == labels::start) recent_save = parent(path);
       else recent_extract = path;
       start(pending, std::move(path));
     } else {
-      recent_open = parent(reply->front());
-      if (pending == labels::open) view.loaded(view.model.open(reply->front(), view.archive_key.data()));
+      recent_open = parent(reply.front());
+      if (pending == labels::open) view.loaded(view.model.open(reply.front(), view.archive_key.data()));
       else {
         view.model.browsing = false;
-        view.loaded(view.model.add(*reply));
+        view.loaded(view.model.add(reply));
       }
     }
   }
@@ -454,7 +506,7 @@ struct Application {
     SDL_SetHint("SDL_WINDOWS_DPI_AWARENESS", "permonitorv2");
     if (!SDL_Init(sdl::init_video)) return false;
     window.reset(SDL_CreateWindow(
-      "Danmakufu: New Classic", 720, 520, sdl::window_hidden | sdl::window_high_pixel_density | sdl::window_resizable
+      "dnc Archiver", 720, 520, sdl::window_hidden | sdl::window_high_pixel_density | sdl::window_resizable
     ));
     if (!window || !size_window(window.get(), window_scale(window.get()), true)) return false;
     SDL_SetWindowPosition(window.get(), sdl::windowpos_centered, sdl::windowpos_centered);
@@ -475,6 +527,7 @@ struct Application {
 // SDL borrows the session until AppQuit, including partial initialization failures.
 std::optional<Application> application;
 }  // namespace
+
 auto init(void** state, std::span<std::string_view const> args) -> SDL_AppResult {
   auto [filtered, allow_multiple] = engine::platform::startup_arguments(args);
   auto paths                      = gui_paths(filtered);

@@ -75,11 +75,11 @@ inline auto inverse(math::Mat4* out, std::nullptr_t, math::Mat4 const* matrix) -
 enum class Primitive : std::uint8_t { points = 1, lines, line_strip, triangles, triangle_strip, triangle_fan };
 
 struct VertexStream {
-  Primitive              primitive;
-  int                    count;
-  void const*            vertices;
+  Primitive                      primitive;
+  int                            count;
+  void const*                    vertices;
   std::span<std::uint16_t const> indices;
-  int                    format;
-  bool                   sprite, linear;
+  int                            format;
+  bool                           sprite, linear;
 };
 }  // namespace engine::session

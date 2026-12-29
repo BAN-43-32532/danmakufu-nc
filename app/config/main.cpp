@@ -54,27 +54,27 @@ auto size_window(SDL_Window* window, float dpi, bool initial) -> bool {
 }
 
 struct Session {
-  engine::config::Configuration& cfg;
+  engine::config::Configuration&    cfg;
   engine::platform::SingleInstance& instance;
-  std::string                    instance_directory;
-  View                           view;
-  SDL_Window*                    window;
-  engine::presentation::Output   output;
-  engine::imgui::Host            host;
-  engine::imgui::Stats           stats;
-  engine::platform::GamepadHub   hub;
-  engine::platform::InputState   input;
-  CacheJob                       job;
-  engine::update::Check          updates;
-  engine::update::ManualCheck    manual_updates;
-  model::ThemeMode               mode{};
-  int                            width{}, height{};
-  bool                           quit{}, focused{}, text_input_active{};
-  bool                           restart_lock{};
-  std::uint32_t                  current_display{};
-  int                            dirty = 2;
-  bool                           iterating{};
-  SDL_TimerID                    job_timer{};
+  std::string                       instance_directory;
+  View                              view;
+  SDL_Window*                       window;
+  engine::presentation::Output      output;
+  engine::imgui::Host               host;
+  engine::imgui::Stats              stats;
+  engine::platform::GamepadHub      hub;
+  engine::platform::InputState      input;
+  CacheJob                          job;
+  engine::update::Check             updates;
+  engine::update::ManualCheck       manual_updates;
+  model::ThemeMode                  mode{};
+  int                               width{}, height{};
+  bool                              quit{}, focused{}, text_input_active{};
+  bool                              restart_lock{};
+  std::uint32_t                     current_display{};
+  int                               dirty = 2;
+  bool                              iterating{};
+  SDL_TimerID                       job_timer{};
 
   ~Session() {
     if (job_timer) SDL_RemoveTimer(job_timer);
@@ -93,13 +93,19 @@ struct Session {
     return interval;
   }
 
-  Session(engine::config::Configuration& config, SDL_Window* target, engine::platform::SingleInstance& lock,
-          std::string directory):
+  Session(
+    engine::config::Configuration&    config,
+    SDL_Window*                       target,
+    engine::platform::SingleInstance& lock,
+    std::string                       directory
+  ):
     cfg(config),
     instance(lock),
     instance_directory(std::move(directory)),
     view{model::ConfigModel::from_configuration(cfg), engine::config::choices(true), {}},
-    window(target) {}
+    window(target) {
+    view.detected_engine = cfg.detected_engine();
+  }
 
   auto theme() const -> model::ThemeMode {
     std::string_view preference = view.draft.graphics.at("ui_theme");
@@ -133,29 +139,13 @@ struct Session {
     gui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     if (hub.initialize()) refresh_pads();
     current_display = SDL_GetDisplayForWindow(window);
-    view.display = gfx::query_display_hdr(window);
+    view.display    = gfx::query_display_hdr(window);
     update_style();
     return SDL_SetWindowTitle(window, view.title());
   }
 
-  auto update_hooks() -> engine::update::RestartHooks {
-    return {
-      .context = this,
-      .before_restart = [](void* context) {
-        auto& session = *static_cast<Session*>(context);
-        session.restart_lock = session.instance.locked();
-        session.instance.release();
-      },
-      .after_restart_failure = [](void* context) {
-        auto& session = *static_cast<Session*>(context);
-        if (session.restart_lock && session.instance.acquire("dnc_config", session.instance_directory))
-          session.instance.publish_window(session.window);
-      }
-    };
-  }
-
   auto save_update_preferences() -> bool {
-    cfg.graphics["auto_update"] = view.draft.graphics.at("auto_update");
+    cfg.graphics["auto_update"]            = view.draft.graphics.at("auto_update");
     cfg.graphics["ignored_update_version"] = view.draft.graphics.at("ignored_update_version");
     return cfg.save_config_file(true);
   }
@@ -221,16 +211,12 @@ struct Session {
     case Action::cancel : quit = true; break;
     case Action::compile:
     case Action::clear:
-      view.busy = job.start(
-        action == Action::compile, labels::index(labels::encodings, view.draft.graphics.at("script_codepage")),
-        engine::config_text::Report::window, [] { wake(); }
-      );
+      view.busy =
+        job.start(action == Action::compile, view.draft.graphics, engine::config_text::Report::window, [] { wake(); });
       if (!view.busy) view.error = &labels::cache_error;
       else if (!job_timer) job_timer = SDL_AddTimer(60, tick, nullptr);
       break;
-    case Action::cancel_cache:
-      job.cancel();
-      break;
+    case Action::cancel_cache: job.cancel(); break;
     case Action::check_update:
       view.checking_update = manual_updates.begin([] { wake(); });
       view.update_status.clear();
@@ -251,31 +237,39 @@ struct Session {
   }
 
   auto iterate() -> SDL_AppResult {
+    auto release = [&] {
+      restart_lock = instance.locked();
+      instance.release();
+    };
+    auto recover = [&] {
+      if (restart_lock && instance.acquire("dnc_config", instance_directory)) instance.publish_window(window);
+    };
+    engine::update::RestartHooks const hooks{.before_restart = release, .after_restart_failure = recover};
     if (view.busy && view.set_cache_progress(job.progress())) mark_dirty(1);
     if (job.poll(view.result)) {
       view.busy = false;
       view.cache_progress.reset();
       mark_dirty(2);
     }
-    if (manual_updates.state() != engine::update::ManualState::idle) {
-      auto result = manual_updates.poll();
-      if (result.state != engine::update::ManualState::checking && view.checking_update) {
+    if (auto const status = manual_updates.state(); status != engine::update::ManualState::idle) {
+      if (status != engine::update::ManualState::checking && view.checking_update) {
         view.checking_update = false;
-        auto const language = view.language();
-        if (result.state == engine::update::ManualState::failed)
-          view.update_status = labels::update_check_failed[language];
-        else if (result.state == engine::update::ManualState::up_to_date) {
+        auto const language  = view.language();
+        if (status == engine::update::ManualState::failed) view.update_status = labels::update_check_failed[language];
+        else if (status == engine::update::ManualState::up_to_date) {
           auto const version = engine::update::current_version();
           view.update_status = std::vformat(labels::up_to_date[language], std::make_format_args(version));
-        }
-        else if (result.state == engine::update::ManualState::available && manual_updates.execute(
-                   window, view.draft.graphics, engine::update::Save([&] { return save_update_preferences(); }),
-                   update_hooks()
-                 )) quit = true;
+        } else if (
+          status == engine::update::ManualState::available
+          && manual_updates.execute(
+            window, view.draft.graphics, engine::update::Save([&] { return save_update_preferences(); }), hooks
+          )
+        )
+          quit = true;
         mark_dirty(2);
       }
     }
-    if (updates.poll(window, true, update_hooks())) quit = true;
+    if (updates.poll(window, true, hooks)) quit = true;
     if (!job.busy() && !view.checking_update && !updates.pending() && job_timer)
       SDL_RemoveTimer(std::exchange(job_timer, 0));
     if (dirty) {
@@ -311,7 +305,7 @@ struct Session {
       refresh_display(event.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED, true);
       return;
     case SDL_EVENT_WINDOW_HDR_STATE_CHANGED    :
-    case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+    case SDL_EVENT_WINDOW_DISPLAY_CHANGED      :
     case SDL_EVENT_SYSTEM_THEME_CHANGED        : refresh_display(false); return;
     case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED: refresh_display(false, true); return;
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED   : mark_dirty(2); return;
@@ -377,8 +371,8 @@ struct Session {
         return renderer.resize(static_cast<unsigned>(w), static_cast<unsigned>(h));
       }))
         return false;
-      width        = w;
-      height       = h;
+      width  = w;
+      height = h;
     }
     auto info       = output.visit([](auto& renderer) { return renderer.telemetry(); });
     view.active_hdr = info.active_hdr;
@@ -412,7 +406,7 @@ struct Application {
     SDL_SetHint("SDL_WINDOWS_DPI_AWARENESS", "permonitorv2");
     if (!SDL_Init(sdl::init_video)) return false;
     window.reset(SDL_CreateWindow(
-      "Danmakufu: New Classic", 920, 688, sdl::window_hidden | sdl::window_high_pixel_density | sdl::window_resizable
+      "dnc Config", 920, 688, sdl::window_hidden | sdl::window_high_pixel_density | sdl::window_resizable
     ));
     if (!window || !size_window(window.get(), window_scale(window.get()), true)) return false;
     SDL_SetWindowPosition(window.get(), sdl::windowpos_centered, sdl::windowpos_centered);
@@ -433,6 +427,7 @@ struct Application {
 // SDL borrows the session until AppQuit, including partial initialization failures.
 std::optional<Application> application;
 }  // namespace
+
 auto init(void** state, std::span<std::string_view const> args) -> SDL_AppResult {
   auto [filtered, allow_multiple] = engine::platform::startup_arguments(args);
   std::vector<std::string_view> startup_args;

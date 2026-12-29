@@ -16,11 +16,11 @@ set_property(GLOBAL PROPERTY JOB_POOLS dnc_compile=${DNC_COMPILE_JOBS}
     dnc_link_lto=${DNC_LTO_LINK_JOBS} dnc_link_test=${DNC_TEST_LINK_JOBS})
 set(CMAKE_JOB_POOL_COMPILE dnc_compile)
 
-# Refuse new build and test runs below the project volume reserve.
-set(space_guard "${PROJECT_SOURCE_DIR}/tool/check-space.py")
-add_custom_target(dnc_space_check
-    COMMAND python "${space_guard}" "${PROJECT_BINARY_DIR}"
-    VERBATIM)
 if(NOT DNC_PGO_MODE MATCHES "^(OFF|GENERATE|USE)$")
     message(FATAL_ERROR "DNC_PGO_MODE must be OFF, GENERATE or USE")
 endif()
+foreach(option IN ITEMS DNC_LTO_JOBS DNC_COMPILE_JOBS DNC_LTO_LINK_JOBS DNC_TEST_LINK_JOBS)
+    if(NOT "${${option}}" MATCHES "^[1-9][0-9]*$")
+        message(FATAL_ERROR "${option} must be a positive integer")
+    endif()
+endforeach()

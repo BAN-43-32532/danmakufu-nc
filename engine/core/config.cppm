@@ -27,19 +27,22 @@ class Configuration {
   enum class Save : std::uint8_t { legacy_and_custom, editor, options };
   [[nodiscard]] auto                                    save(Save mode) -> bool;
   static constexpr int                                  version = 1;
-  std::string                                          root_;
+  std::string                                           root_;
   std::array<input::VirtualKey, input::defaults.size()> keys_ = input::defaults;
   record::RecordBuffer                                  persisted_;
   int                                                   mode_screen_{1}, size_window_{}, fps_type_{}, pad_index_{};
-  bool         b_log_window_{}, b_log_file_{true}, b_mouse_visible_{true}, invalid_config_{};
-  std::string path_package_script_, window_title_;
-  int          screen_width_{640}, screen_height_{480};
-  int          standard_fps_{60}, skip_rate_{20};
-  bool         unfocused_processing_{};
-  bool         has_ph3sx_def_keys_{};
-  bool         native_read_only_{};
+  bool                                    b_log_window_{}, b_log_file_{true}, b_mouse_visible_{true}, invalid_config_{};
+  std::string                             path_package_script_, window_title_;
+  presentation::WindowExtent              definition_{.width = 640, .height = 480};
+  std::string                             definition_sizes_;
+  presentation::WindowExtent              screen_{.width = 640, .height = 480};
+  int                                     standard_fps_{60}, skip_rate_{20};
+  bool                                    unfocused_processing_{};
+  bool                                    has_ph3sx_def_keys_{};
+  bool                                    has_standard_fps_def_key_{};
+  bool                                    native_read_only_{};
   std::vector<presentation::WindowExtent> window_size_list_;
-  script::DetectedEngine detected_engine_{script::DetectedEngine::classic};
+  script::DetectedEngine                  detected_engine_{script::DetectedEngine::classic};
 
  public:
   enum : std::uint8_t {
@@ -106,9 +109,11 @@ class Configuration {
 
   [[nodiscard]] auto get_window_title() const -> std::string { return window_title_; }
 
-  [[nodiscard]] auto get_screen_width() const -> int { return screen_width_; }
+  auto apply_screen_mode(presentation::GameMode mode) -> void;
 
-  [[nodiscard]] auto get_screen_height() const -> int { return screen_height_; }
+  [[nodiscard]] auto get_screen_width() const -> int { return screen_.width; }
+
+  [[nodiscard]] auto get_screen_height() const -> int { return screen_.height; }
 
   [[nodiscard]] auto get_standard_fps() const -> int { return standard_fps_; }
 
@@ -117,6 +122,7 @@ class Configuration {
   [[nodiscard]] auto unfocused_processing() const -> bool { return unfocused_processing_; }
 
   [[nodiscard]] auto has_ph3sx_def_keys() const -> bool { return has_ph3sx_def_keys_; }
+
   [[nodiscard]] auto window_size_list() const -> auto const& { return window_size_list_; }
 
   [[nodiscard]] auto detected_engine() const -> script::DetectedEngine { return detected_engine_; }

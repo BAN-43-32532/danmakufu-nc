@@ -1,6 +1,7 @@
 """Offline CNG publisher. Keep the private ECC blob outside the checkout."""
 import argparse
 import ctypes as ct
+import json
 from pathlib import Path
 
 cng = ct.WinDLL("bcrypt")
@@ -70,7 +71,10 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--generate", action="store_true")
     mode.add_argument("--sign", type=Path, metavar="manifest.json")
+    parser.add_argument("--archiver", type=Path, help="include this optional sibling release asset before signing")
     args = parser.parse_args()
+    if args.generate and args.archiver:
+        parser.error("--archiver requires --sign")
     path = args.key.resolve()
     if path.is_relative_to(Path(__file__).resolve().parents[1]):
         parser.error("Choose a private-key location outside the repository")
@@ -83,12 +87,25 @@ def main():
     data = manifest.read_bytes()
     if manifest.name != "manifest.json" or not 0 < len(data) <= 65536:
         parser.error("Expected manifest.json (1 to 65536 bytes)")
+    if args.archiver:
+        asset = args.archiver.resolve()
+        if asset.parent != manifest.parent or asset.name != "dnc_archiver.exe":
+            parser.error("Expected dnc_archiver.exe beside manifest.json")
+        payload = asset.read_bytes()
+        fields = json.loads(data)
+        fields.update(archiver_url=asset.name, archiver_size=len(payload), archiver_sha256=sha256(payload).hex())
+        data = json.dumps(fields, ensure_ascii=False, separators=(",", ":")).encode()
+        if not payload or len(data) > 65536:
+            parser.error("Empty archiver or oversized manifest")
     data.decode("utf-8")
     signature = manifest.with_suffix(".sig")
     if signature.resolve() == path:
         parser.error("Refusing to overwrite the private key")
     with Publisher(path.read_bytes()) as signer:
-        signature.write_bytes(signer.sign(data))
+        signed = signer.sign(data)
+        if args.archiver:
+            manifest.write_bytes(data)
+        signature.write_bytes(signed)
         print(signature)
 
 

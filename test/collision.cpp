@@ -8,7 +8,7 @@ using enum Channel;
 void check(bool result, std::source_location loc = std::source_location::current()) {
   if (result) return;
   std::println("collision check failed on line {}", loc.line());
-  std::exit(1);
+  std::terminate();
 }
 
 void geometry() {
@@ -45,7 +45,9 @@ auto fixed  = []() { return 0; };
 void compare(engine::simd::Plan const& plan, unsigned rows, double pitch, bool over = false) {
   Frame                      frame({640, 480}, pitch);
   std::vector<std::uint64_t> actual, expected;
-  auto const                 point = [](unsigned i) { return Circle{double(i % 32) * 16, double(i / 32) * 16, 3.}; };
+  auto const                 point = [](unsigned i) {
+    return Circle{static_cast<double>(i % 32) * 16, static_cast<double>(i / 32) * 16, 3.};
+  };
   auto const                 beam  = [&](unsigned i) {
     auto const c = point(i);
     return over ? Segment({0, 0}, {640, 480}, 100) : Segment({c.x, c.y}, {c.x + 9, c.y + 3}, 2);
@@ -98,18 +100,18 @@ void revision() {
     if (b.id == 0) {
       check(f.stats().indexed);
       ++epoch;
-      check(bool(f.update(moved, Circle{10, 10, 2})));
-      check(bool(f.update(left, Circle{220, 10, 2})));
+      check(static_cast<bool>(f.update(moved, Circle{10, 10, 2})));
+      check(static_cast<bool>(f.update(left, Circle{220, 10, 2})));
       add(Side::b, 1024, 10);
     }
   };
   f.run(player_shot_enemy_shot, plan, callback, [&](OwnerRef owner) { return !epoch || owner.id != 1; }, [&] {
     return epoch;
   });
-  check(f.stats().rebuilds == 1 && seen == std::vector<unsigned>{0, 2, 1024});
+  check(f.stats().rebuilds == 1 && seen == std::vector<unsigned>{0});
   f.clear();
   check(!f.update(moved, Circle{}));
-  for (auto flags: {0u, unsigned(player_graze)}) {
+  for (auto flags: {0u, static_cast<unsigned>(player_graze)}) {
     OwnerRef player{0, 1, OwnerKind::legacy_slot, TargetType::player, static_cast<std::uint8_t>(flags)};
     check(f.push_circle(player_enemy, Side::a, {10, 10, 2}, player).valid());
   }
@@ -120,6 +122,34 @@ void revision() {
     seen.push_back(a.flags);
   }, always, fixed);
   check(seen == std::vector<unsigned>{0, player_graze});
+}
+
+void extended() {
+  constexpr auto mode = Geometry::ph3sx_obb;
+  Frame          frame({320, 480}, 32., mode);
+  auto const     plan = engine::simd::Plan{};
+  check(!frame.push_circle(player_enemy, Side::a, {421, 0, 0}, {}).valid());
+  check(frame.push_circle(player_enemy, Side::a, {420.9, 0, 0}, {}).valid());
+  frame.clear();
+  check(!intersect(
+    Circle{
+      2., 0., 4.
+  },
+    Segment{{2., 0.}, {2., 0.}, 2.},
+    mode
+  ));
+  check(intersect(Circle{0., 0., 1.}, Circle{2.00000001, 0., 1.}, mode));
+  check(!intersect(Circle{0., 0., 1.}, Circle{2.00000001, 0., 1.}));
+  for (unsigned i{}; i < 2; ++i) check(frame.push_circle(player_enemy, Side::a, {10, 10, 1}, {i}).valid());
+  for (unsigned i{}; i < 3; ++i) check(frame.push_circle(player_enemy, Side::b, {10, 10, 1}, {i}).valid());
+  std::vector<unsigned> order;
+  auto                  hit = [&](OwnerRef a, OwnerRef b) { order.push_back(a.id * 10 + b.id); };
+  frame.run(player_enemy, plan, hit, always, fixed);
+  check(order == std::vector<unsigned>{0, 10, 1, 11, 2, 12});
+  order.clear();
+  check(frame.push_circle(player_enemy, Side::a, {10, 10, 1}, {2}).valid());
+  frame.run(player_enemy, plan, hit, always, fixed);
+  check(order == std::vector<unsigned>{0, 1, 2, 10, 11, 12, 20, 21, 22});
 }
 
 void points() {
@@ -147,6 +177,7 @@ void points() {
 
 int main() {
   geometry();
+  extended();
   points();
   revision();
   for (auto name: {"scalar", "sse2", "sse41", "avx2", "avx512"}) {

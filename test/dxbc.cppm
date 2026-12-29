@@ -35,9 +35,9 @@ inline auto compile(
     std::print("{}", std::string_view(static_cast<const char*>(errors->GetBufferPointer()), errors->GetBufferSize()));
     errors->Release();
   }
-  if (FAILED(hr)) std::exit(1);
+  if (FAILED(hr)) std::terminate();
   engine::shader::bytecode result(code->GetBufferSize());
-  std::memcpy(result.data(), code->GetBufferPointer(), result.size());
+  std::ranges::copy_n(static_cast<std::byte const*>(code->GetBufferPointer()), result.size(), result.begin());
   code->Release();
   return result;
 }
@@ -64,7 +64,7 @@ inline auto translate(engine::shader::bytecode const& code) -> engine::shader::S
   if (!module) {
     auto const& e = module.error();
     std::println("Translation failed at {} opcode={}: {}", e.word_offset, e.opcode, e.message);
-    std::exit(1);
+    std::terminate();
   }
   return std::move(*module);
 }

@@ -129,7 +129,7 @@ auto face(
 ) -> bool {
   auto const count = line.number<std::size_t>();
   if (!line.valid || !count || count > line.rest.size() / 2) return false;
-  auto                  id = std::int32_t{-1};
+  auto                  id       = std::int32_t{-1};
   bool const            extended = mode == MqoMode::extended;
   std::array<Vertex, 4> corners{};
   std::vector<Vertex>   polygon;
@@ -139,7 +139,7 @@ auto face(
     polygon.resize(count);
     v = polygon;
   }
-  bool                  indexed = false;
+  bool indexed = false;
   while (true) {
     auto const key = line.word();
     if (key.empty()) break;
@@ -279,10 +279,10 @@ auto parse_mqo(std::span<std::byte const> bytes, MqoMode mode) -> result<Model> 
     converted = std::move(*encoded);
     source    = converted;
   } else if (source.starts_with("\xef\xbb\xbf")) source.remove_prefix(3);
-  Tokens input{source};
-  Model  model;
+  Tokens            input{source};
+  Model             model;
   std::vector<Tint> tints;
-  bool   found = false;
+  bool              found = false;
   while (!input.rest.empty()) {
     Tokens     line{input.next()};
     auto const key = line.word();

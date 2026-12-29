@@ -20,9 +20,9 @@ auto list_directory(std::string_view path) -> result<std::vector<DirEntry>> {
   auto wide = text::from_utf8(path);
   if (!wide || path.empty() || path.contains('\0')) return std::unexpected(error::invalid_argument);
   if (!wide->ends_with(L'\\') && !wide->ends_with(L'/')) *wide += L'\\';
-  auto const pattern = extended_path(*wide + L"*");
+  auto const       pattern = extended_path(*wide + L"*");
   WIN32_FIND_DATAW item{};
-  auto first = FindFirstFileExW(pattern.c_str(), FindExInfoBasic, &item, FindExSearchNameMatch, nullptr, 0);
+  auto             first = FindFirstFileExW(pattern.c_str(), FindExInfoBasic, &item, FindExSearchNameMatch, nullptr, 0);
   std::vector<DirEntry> entries;
   if (first == INVALID_HANDLE_VALUE) {
     if (GetLastError() == ERROR_FILE_NOT_FOUND) return entries;
@@ -38,7 +38,7 @@ auto list_directory(std::string_view path) -> result<std::vector<DirEntry>> {
     entries.push_back(
       {.name             = std::move(*utf8),
        .is_directory     = static_cast<bool>(attrs & FILE_ATTRIBUTE_DIRECTORY),
-       .is_regular_file  = !(attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_DEVICE)),
+       .is_regular_file  = !(attrs & (DWORD{FILE_ATTRIBUTE_DIRECTORY} | DWORD{FILE_ATTRIBUTE_DEVICE})),
        .is_reparse_point = static_cast<bool>(attrs & FILE_ATTRIBUTE_REPARSE_POINT)}
     );
   } while (FindNextFileW(first, &item));

@@ -16,16 +16,18 @@ using E = RecordEntry;
 struct Reader {
   Bytes rest;
 
-  auto take(void* target, std::size_t size) -> bool {
-    if (size > rest.size()) return false;
-    if (size) std::memcpy(target, rest.data(), size);
-    rest = rest.subspan(size);
+  template<class T>
+  requires std::is_trivially_copyable_v<T> auto take(T& target) noexcept -> bool {
+    if (rest.size() < sizeof(T)) return false;
+    auto buffer = std::as_writable_bytes(std::span{&target, 1});
+    std::ranges::copy(std::as_bytes(rest.first(sizeof(T))), buffer.begin());
+    rest = rest.subspan(sizeof(T));
     return true;
   }
 
   auto block(Bytes& value) -> bool {
     int n{};
-    if (!take(&n, sizeof(n)) || n < 0 || std::cmp_greater(n, rest.size())) return false;
+    if (!take(n) || n < 0 || std::cmp_greater(n, rest.size())) return false;
     value = rest.first(n);
     rest  = rest.subspan(n);
     return true;
@@ -47,13 +49,19 @@ auto valid(int type, Bytes bytes, unsigned depth) -> bool {
   if (depth >= limit::max_record_depth) return false;
   Reader input{bytes};
   int    count{};
-  if (!input.take(&count, 4) || count < 0 || std::cmp_greater(count, input.rest.size() / 9)) return false;
+  if (
+    !input.take(count)
+    || count < 0
+    || std::cmp_greater(count, limit::max_record_items)
+    || std::cmp_greater(count, input.rest.size() / 9)
+  )
+    return false;
   std::set<std::string_view> keys;
   for (int i = 0; i < count; ++i) {
     signed char tag{};
     Bytes       key, value;
     if (
-      !input.take(&tag, 1)
+      !input.take(tag)
       || !input.block(key)
       || !input.block(value)
       || !keys.emplace(key.data(), key.size()).second
@@ -64,20 +72,21 @@ auto valid(int type, Bytes bytes, unsigned depth) -> bool {
   return input.rest.empty();
 }
 
-auto read_file(std::wstring const& path) -> std::optional<std::vector<char>> {
+auto read_file(std::wstring const& path) -> result<std::vector<char>> {
   auto file = io::File::reader(path);
-  if (!file) return {};
+  if (!file) return std::unexpected(error::read_failed);
   auto length = file->size();
-  if (!length || *length > bound) return {};
+  if (!length || *length > bound) return std::unexpected(error::read_failed);
   std::vector<char> raw(*length);
-  if (!file->read_exact(0, std::as_writable_bytes(std::span(raw))) || !file->close()) return {};
+  if (!file->read_exact(0, std::as_writable_bytes(std::span(raw))) || !file->close())
+    return std::unexpected(error::read_failed);
   return raw;
 }
 }  // namespace
 
 namespace {
 constexpr auto invalid = std::unexpected(error::invalid_stream);
-using Buffer = std::vector<char>;
+using Buffer           = std::vector<char>;
 
 auto emit(Buffer& out, auto value) -> void { out.append_range(std::bit_cast<std::array<char, sizeof(value)>>(value)); }
 
@@ -131,7 +140,7 @@ auto CommonReader::take(Kind tag) -> result<T> {
   if (read_tag() != tag || rest_.size() < 1 + sizeof(T)) return invalid;
   Reader in{rest_.subspan(1)};
   T      v{};
-  if (!in.take(&v, sizeof(T))) return invalid;
+  if (!in.take(v)) return invalid;
   std::uint32_t children{};
   if constexpr (std::same_as<T, std::uint32_t>) {
     if (v > in.rest.size() / 2) return invalid;
@@ -213,13 +222,15 @@ auto read_value(CommonReader& in, CommonValue* node) -> bool {
 }
 
 auto inflate(Bytes src, Compression mode) -> result<Buffer> {
-  std::unique_ptr<libdeflate_decompressor, decltype(&libdeflate_free_decompressor)> codec{libdeflate_alloc_decompressor(), &libdeflate_free_decompressor};
+  std::unique_ptr<libdeflate_decompressor, decltype(&libdeflate_free_decompressor)> codec{
+    libdeflate_alloc_decompressor(), &libdeflate_free_decompressor
+  };
   if (!codec) return invalid;
   auto fn = mode == Compression::zlib ? libdeflate_zlib_decompress_ex : libdeflate_deflate_decompress_ex;
   for (std::size_t size = limit::initial_inflate_bytes; size <= limit::max_record_payload_bytes; size *= 2) {
-    Buffer out(size);
+    Buffer      out(size);
     std::size_t used{}, actual{};
-    auto status = fn(codec.get(), src.data(), src.size(), out.data(), size, &used, &actual);
+    auto        status = fn(codec.get(), src.data(), src.size(), out.data(), size, &used, &actual);
     if (status == LIBDEFLATE_INSUFFICIENT_SPACE) continue;
     if (status != LIBDEFLATE_SUCCESS || used != src.size()) return invalid;
     out.resize(actual);
@@ -230,7 +241,7 @@ auto inflate(Bytes src, Compression mode) -> result<Buffer> {
 }  // namespace
 
 auto encode_common(CommonValue const& node) -> result<Buffer> {
-  Buffer out;
+  Buffer       out;
   CommonWriter writer{out};
   if (!write_value(writer, node) || !writer.finished()) return invalid;
   return out;
@@ -238,7 +249,7 @@ auto encode_common(CommonValue const& node) -> result<Buffer> {
 
 auto decode_common(Bytes src) -> result<CommonValue> {
   CommonReader in{src};
-  CommonValue node{};
+  CommonValue  node{};
   if (!read_value(in, &node) || !in.finished()) return invalid;
   return node;
 }
@@ -283,7 +294,7 @@ auto encode_untyped_entries(UntypedEntries const& entries) -> result<Buffer> {
   Buffer out;
   emit(out, static_cast<std::uint32_t>(entries.size()));
   std::set<std::string_view> keys;
-  for (auto const& [key, data] : entries) {
+  for (auto const& [key, data]: entries) {
     if (
       key.size() > limit::max_record_payload_bytes
       || data.size() > limit::max_record_payload_bytes
@@ -300,12 +311,12 @@ auto encode_untyped_entries(UntypedEntries const& entries) -> result<Buffer> {
 }
 
 auto decode_untyped_entries(Bytes bytes) -> result<UntypedEntries> {
-  Reader input{bytes};
+  Reader         input{bytes};
   UntypedEntries entries;
-  std::uint32_t count{};
+  std::uint32_t  count{};
   if (
     bytes.size() > limit::max_record_payload_bytes
-    || !input.take(&count, 4)
+    || !input.take(count)
     || count > limit::max_record_items
     || count > input.rest.size() / 8
   )
@@ -313,9 +324,10 @@ auto decode_untyped_entries(Bytes bytes) -> result<UntypedEntries> {
   std::set<std::string_view> keys;
   for (std::uint32_t i = 0; i < count; ++i) {
     Bytes key, value;
-    if (!input.block(key) || !input.block(value) || !keys.emplace(key.data(), key.size()).second)
-      return invalid;
-    entries.push_back({std::string(key.data(), key.size()), {value.begin(), value.end()}});
+    if (!input.block(key) || !input.block(value) || !keys.emplace(key.data(), key.size()).second) return invalid;
+    entries.push_back({
+      std::string(key.data(), key.size()), {value.begin(), value.end()}
+    });
   }
   if (!input.rest.empty()) return invalid;
   return entries;
@@ -336,7 +348,7 @@ auto accepts(std::string_view magic, Compression mode) -> bool {
 auto version_width(std::string_view magic, std::uint64_t version) -> unsigned {
   // ph3sx uses DATA_VERSION_* exactly. zlabel compares all but the last 24 bits.
   if (version == ph3sx_version) return 4;
-  if ((version >> 24) == (zlabel_version >> 24)) return 8;
+  if ((version >> 24u) == (zlabel_version >> 24u)) return 8;
   // Legacy dnc configuration fixtures used version 1 at either width.
   if (magic == config_magic && version == 1) return 4;
   return 0;
@@ -346,7 +358,7 @@ auto zlib_header(Bytes bytes) -> bool {
   if (bytes.size() < 2) return false;
   auto const cmf   = static_cast<std::uint8_t>(bytes[0]);
   auto const flags = static_cast<std::uint8_t>(bytes[1]);
-  return (cmf & 15) == 8 && cmf <= 0x78 && (cmf * 256 + flags) % 31 == 0;
+  return (cmf & 15u) == 8 && cmf <= 0x78 && (cmf * 256 + flags) % 31 == 0;
 }
 }  // namespace
 
@@ -357,19 +369,24 @@ auto encode_untyped_record(UntypedRecordFile const& file, std::string_view magic
     && !(magic == config_magic && file.version == 1 && file.version_bytes == 8)
   )
     return invalid;
+  // The decoder must reject a truncated 64-bit version field.
+  if (magic == config_magic && file.version == 1 && file.version_bytes == 4 && file.entries.empty()) return invalid;
   Buffer out(magic.begin(), magic.end());
   if (file.version_bytes == 8) emit(out, file.version);
-  else if (file.version_bytes == 4 && file.version <= std::numeric_limits<std::uint32_t>::max()) emit(out, static_cast<std::uint32_t>(file.version));
+  else if (file.version_bytes == 4 && file.version <= std::numeric_limits<std::uint32_t>::max())
+    emit(out, static_cast<std::uint32_t>(file.version));
   else return invalid;
   auto src = encode_untyped_entries(file.entries);
   if (!src) return invalid;
   if (mode == Compression::automatic) mode = magic == replay_magic ? Compression::zlib : Compression::plain;
   if (mode == Compression::plain) out.append_range(*src);
   else {
-    std::unique_ptr<libdeflate_compressor, decltype(&libdeflate_free_compressor)> codec{libdeflate_alloc_compressor(6), &libdeflate_free_compressor};
+    std::unique_ptr<libdeflate_compressor, decltype(&libdeflate_free_compressor)> codec{
+      libdeflate_alloc_compressor(6), &libdeflate_free_compressor
+    };
     if (!codec) return invalid;
     Buffer compressed(libdeflate_zlib_compress_bound(codec.get(), src->size()));
-    auto n = libdeflate_zlib_compress(codec.get(), src->data(), src->size(), compressed.data(), compressed.size());
+    auto   n = libdeflate_zlib_compress(codec.get(), src->data(), src->size(), compressed.data(), compressed.size());
     if (n < 6) return invalid;
     auto block = Bytes(compressed).first(n);
     out.append_range(mode == Compression::deflate ? block.subspan(2, n - 6) : block);
@@ -381,7 +398,7 @@ auto decode_untyped_record(Bytes bytes, std::string_view magic, Compression mode
   if (!accepts(magic, mode) || bytes.size() < 16 || !std::ranges::equal(bytes.first(8), magic)) return invalid;
   Reader        header_bytes{bytes.subspan(8)};
   std::uint64_t version{};
-  if (!header_bytes.take(&version, sizeof(version))) return invalid;
+  if (!header_bytes.take(version)) return invalid;
   auto width = version_width(magic, version);
   if (width != 8) {
     auto const low = static_cast<std::uint32_t>(version);
@@ -415,10 +432,10 @@ auto decode_untyped_record(Bytes bytes, std::string_view magic, Compression mode
   return UntypedRecordFile{version, std::move(*entries), width};
 }
 
-auto read_untyped_record(std::string_view path, std::string_view expected_magic) -> result<UntypedRecordFile> {
+auto read_untyped_record(std::string_view path, FileHeader expected) -> result<UntypedRecordFile> {
   auto bytes = read_file(io::native_path(path));
   if (!bytes) return std::unexpected(error::read_failed);
-  return decode_untyped_record(*bytes, expected_magic);
+  return decode_untyped_record(*bytes, expected.magic);
 }
 
 auto ByteBuffer::operator=(ByteBuffer&& other) noexcept -> ByteBuffer& {
@@ -456,7 +473,8 @@ auto ByteBuffer::set_size(int size) -> bool {
   if (size < 0) return false;
   auto n = static_cast<std::size_t>(size);
   if (n <= local_.size()) {
-    if (!owned_.empty() && n) std::ranges::copy_n(owned_.begin(), std::ranges::min(size_, n), local_.begin());
+    if (!owned_.empty() && n)
+      std::ranges::copy_n(owned_.begin(), static_cast<std::ptrdiff_t>(std::ranges::min(size_, n)), local_.begin());
     owned_.clear();
     if (n > size_) std::ranges::fill(local_.subspan(size_, n - size_), char{});
   } else {
@@ -590,14 +608,14 @@ auto RecordBuffer::get_record_as_record_buffer(std::string_view key, RecordBuffe
   return e && e->type == E::type_record && value.decode(e->buffer.bytes());
 }
 
-auto RecordBuffer::encode(std::string_view prefix) const -> std::optional<std::vector<char>> {
-  if (prefix.size() > bound - 4 || entries_.size() > bound) return {};
+auto RecordBuffer::encode(std::string_view prefix) const -> result<std::vector<char>> {
+  if (prefix.size() > bound - 4 || entries_.size() > limit::max_record_items) return invalid;
   std::vector<char> raw(std::from_range, prefix);
   auto              integer = [&](int n) { raw.append_range(std::bit_cast<std::array<char, 4>>(n)); };
   integer(get_entry_count());
   for (auto const& [key, e]: entries_) {
     auto bytes = e.buffer.bytes();
-    if (9 + key.size() + bytes.size() > bound - raw.size() || !valid(e.type, bytes, 1)) return {};
+    if (9 + key.size() + bytes.size() > bound - raw.size() || !valid(e.type, bytes, 1)) return invalid;
     raw.push_back(static_cast<char>(e.type));
     integer(static_cast<int>(key.size()));
     raw.append_range(key);
@@ -611,12 +629,18 @@ auto RecordBuffer::decode(Bytes bytes, std::string_view prefix) -> bool {
   if (bytes.size() > bound || !std::ranges::starts_with(bytes, prefix)) return false;
   Reader input{bytes.subspan(prefix.size())};
   int    count{};
-  if (!input.take(&count, 4) || count < 0 || std::cmp_greater(count, input.rest.size() / 9)) return false;
+  if (
+    !input.take(count)
+    || count < 0
+    || std::cmp_greater(count, limit::max_record_items)
+    || std::cmp_greater(count, input.rest.size() / 9)
+  )
+    return false;
   RecordBuffer next;
   for (int i = 0; i < count; ++i) {
     signed char type{};
     Bytes       name, data;
-    if (!input.take(&type, 1) || !input.block(name) || !input.block(data) || !valid(type, data, 1)) return false;
+    if (!input.take(type) || !input.block(name) || !input.block(data) || !valid(type, data, 1)) return false;
     std::string key(std::from_range, name);
     if (next.is_exists(key) || !next.set_record(type, std::move(key), data.data(), data.size())) return false;
   }
@@ -625,28 +649,28 @@ auto RecordBuffer::decode(Bytes bytes, std::string_view prefix) -> bool {
   return true;
 }
 
-auto RecordBuffer::read_from_file(std::string_view path, std::string_view prefix) -> bool {
+auto RecordBuffer::read_from_file(std::string_view path, FileHeader expected) -> bool {
   auto bytes = read_file(io::native_path(path));
-  if (bytes && decode(*bytes, prefix)) return true;
+  if (bytes && decode(*bytes, expected.magic)) return true;
   clear_contents();
   return false;
 }
 
-auto RecordBuffer::write_to_file(
-  std::string_view      path,
-  std::string_view      prefix,
-  bool                  durable,
-  std::optional<Verify> verify
-) const -> bool {
-  auto bytes = encode(prefix);
+auto RecordBuffer::write_to_file(std::string_view path, FileHeader expected, bool durable, Verify verify) const
+  -> bool {
+  auto bytes = encode(expected.magic);
   if (!bytes) return false;
   auto check = [&](std::wstring const& temp) {
     auto         actual = read_file(temp);
     RecordBuffer restored;
-    return actual && *actual == *bytes && restored.decode(*actual, prefix) && (!verify || (*verify)(restored));
+    return actual && *actual == *bytes && restored.decode(*actual, expected.magic) && verify(restored);
   };
   return io::atomic_write(
-           io::native_path(path), std::as_bytes(std::span(*bytes)), durable, {}, std::function_ref<bool(std::wstring const&)>(check)
+           io::native_path(path),
+           std::as_bytes(std::span(*bytes)),
+           durable,
+           {},
+           std::function_ref<bool(std::wstring const&)>(check)
   )
     .has_value();
 }

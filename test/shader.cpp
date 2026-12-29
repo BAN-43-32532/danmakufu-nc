@@ -2,7 +2,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 
 import std;
 import dnc.engine.platform;
@@ -24,8 +23,24 @@ namespace fx = engine::shader;
 auto require(bool value, std::source_location loc = std::source_location::current()) -> void {
   if (!value) {
     std::println(stderr, "Shader test failed at line {}", loc.line());
-    std::exit(1);
+    std::terminate();
   }
+}
+
+template<class T>
+auto read_field(std::span<std::byte const> bytes, std::size_t offset) -> T {
+  static_assert(std::is_trivially_copyable_v<T>);
+  require(offset <= bytes.size() && bytes.size() - offset >= sizeof(T));
+  T value{};
+  std::ranges::copy(bytes.subspan(offset, sizeof(T)), std::as_writable_bytes(std::span{&value, 1}).begin());
+  return value;
+}
+
+template<class T>
+auto write_field(std::span<std::byte> bytes, std::size_t offset, T const& value) -> void {
+  static_assert(std::is_trivially_copyable_v<T>);
+  require(offset <= bytes.size() && bytes.size() - offset >= sizeof(T));
+  std::ranges::copy(std::as_bytes(std::span{&value, 1}), bytes.subspan(offset).begin());
 }
 
 template<engine::graphics::render_backend backend_type>
@@ -93,7 +108,7 @@ auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated) -> vo
   auto set = [&](std::string_view name, unsigned offset, auto const& value) {
     auto const it = std::ranges::find(layout.constants, name, &fx::Constant::name);
     require(it != layout.constants.end() && it->offset == offset && it->size == sizeof(value));
-    std::memcpy(binding.cbuffer_bytes.data() + it->offset, &value, sizeof(value));
+    write_field(binding.cbuffer_bytes, it->offset, value);
   };
   set("gain", 0, 0.5F);
   set("tint", 16, std::array{0.5F, 1.F, 1.F, 1.F});
@@ -180,7 +195,7 @@ auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated) -> vo
   for (auto& vertex: draw.vertices) vertex.color = 0xffffffffu;
   draw.shader.pass = 2;
   auto const warmed = r.telemetry().pipelines_created;
-  if constexpr (!std::same_as<backend_type, D3d11Backend>) require(warmed > cold);
+  require(warmed > cold);
   verify({192, 0, 0, 128});
   require(r.telemetry().pipelines_created == warmed);
   require(r.destroy_shader(*handle) && !r.destroy_shader(*handle) && !r.submit({{pass}}));
@@ -319,7 +334,7 @@ technique main {pass p0 {PixelShader=compile ps_3_0 shade();}}
   for (auto const& c: vs.constants) {
     auto store = [&](unsigned i, float value) {
       require(i * 4 < c.size);
-      std::memcpy(data.data() + c.offset + i * 4, &value, 4);
+      write_field(data, c.offset + i * 4, value);
     };
     if (c.name == "mWorldMatrixArray" || c.name == "mViewProj") {
       for (unsigned i = 0; i < c.columns; ++i) store(5 * i, 1);
@@ -356,7 +371,7 @@ technique main {pass p0 {PixelShader=compile ps_3_0 shade();}}
   auto const stats = r.telemetry();
   std::println(
     "FX pixels=4x64 exact b1=32 t0+t7 debug_layer={} debug_error_count={} retired={} pending={}",
-    int(stats.debug_layer_active),
+    static_cast<int>(stats.debug_layer_active),
     stats.debug_error_count,
     stats.retired_resources,
     stats.pending_retirements
@@ -502,7 +517,9 @@ auto translation() -> void {
     bad_spv          = reference;
     bad_spv.words[0] = 0;
     require(!fx::detail::decode_spirv(fx::detail::encode_spirv(bad_spv)));
-    cache.directory = engine::io::utf8_path((fs::directory_iterator(dir)->path() / "no-directory").native());
+    auto const blocker = dir / "blocker";
+    test_files::write(blocker, std::string_view{"regular file"});
+    cache.directory = engine::io::utf8_path((blocker / "no-directory").native());
     compare(false);
     fs::remove_all(dir);
   }
@@ -537,8 +554,7 @@ auto translation() -> void {
       auto const it = std::ranges::find(ext_pass.constants, name, &fx::Constant::name);
       require(it != ext_pass.constants.end() && it->size == expected.size_bytes());
       for (std::size_t k = 0; k < expected.size(); ++k) {
-        float val{};
-        std::memcpy(&val, ext_pass.defaults.data() + it->offset + k * sizeof(float), sizeof(float));
+        auto const val = read_field<float>(ext_pass.defaults, it->offset + k * sizeof(float));
         require(val == expected[k]);
       }
     };
@@ -589,19 +605,11 @@ auto translation() -> void {
   broken.pop_back();
   require(!fx::translate_dxbc(broken));
   broken          = pass.pixel;
-  auto const word = [&](std::size_t pos) {
-    std::uint32_t x{};
-    std::memcpy(&x, broken.data() + pos * 4, 4);
-    return x;
-  };
+  auto const word       = [&](std::size_t pos) { return read_field<std::uint32_t>(broken, pos * 4); };
   // Keep the negated source token, substituting IMAD/IEQ/AND for float ops.
   // HLSL optimizers can otherwise fold integer negation into another instruction.
   auto const rewrite_op = [&](fx::bytecode& blob, std::uint32_t from_op, std::uint32_t to_op) {
-    auto const rword = [&](std::size_t pos) {
-      std::uint32_t x{};
-      std::memcpy(&x, blob.data() + pos * 4, 4);
-      return x;
-    };
+    auto const rword = [&](std::size_t pos) { return read_field<std::uint32_t>(blob, pos * 4); };
     bool hit = false;
     for (std::size_t n = 0; n < rword(7); ++n) {
       auto const start = rword(8 + n) / 4;
@@ -610,7 +618,7 @@ auto translation() -> void {
         require(((rword(i) >> 24) & 127u) != 0);
         if ((rword(i) & 2047u) != from_op) continue;
         auto const next_op = (rword(i) & ~2047u) | to_op;
-        std::memcpy(blob.data() + i * 4, &next_op, 4);
+        write_field(blob, i * 4, next_op);
         hit = true;
       }
     }
@@ -640,12 +648,12 @@ auto translation() -> void {
     auto const start = word(8 + n) / 4;
     if (word(start) != 0x58454853) continue;
     auto const invalid_length = word(start + 4) & 0x80ffffffu;
-    std::memcpy(broken.data() + (start + 4) * 4, &invalid_length, 4);
+    write_field(broken, (start + 4) * 4, invalid_length);
     auto const truncated = fx::translate_dxbc(broken);
     require(!truncated && truncated.error().code == fx::TranslationError::malformed_dxbc);
     broken             = pass.pixel;
     auto const unknown = word(start + 4) | 2047u;
-    std::memcpy(broken.data() + (start + 4) * 4, &unknown, 4);
+    write_field(broken, (start + 4) * 4, unknown);
   }
   auto const bad = fx::translate_dxbc(broken);
   require(
@@ -658,7 +666,7 @@ auto translation() -> void {
   auto const  find  = [&](unsigned op) {
     for (std::size_t k = 5; k < words.size(); k += words[k] >> 16)
       if ((words[k] & 65535) == op) return k;
-    std::exit(1);
+    std::terminate();
   };
   auto const reject = [&](std::size_t pos, unsigned value) {
     auto altered = words;

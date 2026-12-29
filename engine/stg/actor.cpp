@@ -10,7 +10,8 @@ auto EnemyCore::begin_frame() -> void {
   frame_damage    = 0.;
 }
 
-auto EnemyCore::apply_hit(Hit kind, double damage, int shot_data_id, double damage_reduction_rate) -> void {
+auto EnemyCore::apply_hit(Hit kind, Damage hit) -> void {
+  auto [damage, shot_data_id, damage_reduction_rate] = hit;
   if (kind == Hit::other) return;
   bool const shot{kind == Hit::shot || kind == Hit::spell_shot};
   int const  prior_hits{intersected_player_shot_count};
@@ -25,7 +26,7 @@ auto EnemyCore::apply_hit(Hit kind, double damage, int shot_data_id, double dama
       auto const divisor{1. + static_cast<double>(prior_hits) * damage_reduction_rate};
       if (divisor > 0.) damage /= divisor;
     }
-    damage        = std::ranges::min(damage, std::ranges::max(0., maximum_damage - frame_damage));
+    if (frame_damage + damage > maximum_damage) damage = maximum_damage - frame_damage;
     frame_damage += damage;
   } else {
     damage /= 100.;
@@ -50,7 +51,7 @@ auto BossStepData::current_score() const -> std::int64_t {
 }
 
 auto settle(BossStepData& step, BossSceneCallbacks cb) -> void {
-  bool expired = step.timer == 0 || step.timer == 1;
+  bool const expired = step.timer == 1;
   if (step.timer > 0) --step.timer;
   if (expired || (step.is_last_spell && step.misses > 0)) {
     cb.zero_life();
@@ -93,8 +94,6 @@ auto PlayerCore::accept_spell(PlayerStats& stats) -> void {
 
 auto PlayerCore::tick(PlayerStats& stats, PlayerCallbacks cb, bool notify_shootdown) -> void {
   using enum PlayerState;
-  // Count down before callbacks so a new extended spell or rebirth gets its full duration.
-  if (extended && invincibility_frame > 0) --invincibility_frame;
   switch (state) {
   case normal:
     if (extended || hit_id == -1) {
@@ -110,16 +109,23 @@ auto PlayerCore::tick(PlayerStats& stats, PlayerCallbacks cb, bool notify_shootd
     [[fallthrough]];
   case hit:
     if (cb.bomb()) cb.cast();
-    if (state != hit || --countdown >= 0) break;
+    if (state != hit) break;
+    if (countdown > 0) {
+      --countdown;
+      break;
+    }
+    countdown = -1;
     if (!cb.last_spell()) --stats.life;
     if (extended) stats.rebirth_frame = rebirth_max;
     if (!notify_shootdown) {
+      countdown = 0;
+      cb.visible(true);
       cb.respawn();
       state = normal;
       break;
     }
     cb.shot_down();
-    cb.visible(false);
+    if (!extended || stats.life >= 0 || !enable_state_end) cb.visible(false);
     if (stats.life < 0 && enable_state_end) {
       state = end;
       break;
@@ -129,7 +135,8 @@ auto PlayerCore::tick(PlayerStats& stats, PlayerCallbacks cb, bool notify_shootd
     if (extended) break;
     [[fallthrough]];
   case down:
-    if (--countdown <= 0) {
+    if (countdown > 0) --countdown;
+    if (countdown <= 0) {
       cb.visible(true);
       cb.respawn();
       state = normal;
@@ -138,8 +145,8 @@ auto PlayerCore::tick(PlayerStats& stats, PlayerCallbacks cb, bool notify_shootd
     break;
   case end: cb.visible(false); break;
   }
-  if (!extended) invincibility_frame = std::ranges::max(invincibility_frame - 1, 0);
-  hit_id = -1;
+  invincibility_frame = invincibility_frame > 0 ? invincibility_frame - 1 : 0;
+  hit_id              = -1;
 }
 
 auto PlayerCore::circles(

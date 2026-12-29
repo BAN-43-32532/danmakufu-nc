@@ -41,45 +41,29 @@ auto ResourceReader::size() const noexcept -> int {
 }
 
 auto VfsHost::bind(jobs::JobSystem& jobs, vfs::FileSystem& files, content::Catalog* catalog) -> void {
-  std::shared_ptr<jobs::JobSystem> previous;
-  {
-    std::scoped_lock lock(gate_);
-    if (closed_ || switching_ || (fallback_ && fallback_->is_loading_thread())) return;
-    if (!fallback_) {
-      jobs_    = &jobs;
-      files_   = &files;
-      catalog_ = catalog ? catalog : &local_;
-      ++epoch_;
-      return;
-    }
+  std::unique_lock lock{gate_};
+  if (closed_ || switching_) return;
+  if (fallback_ && jobs_ == fallback_.get()) {
+    if (jobs_->is_loading_thread()) return;
     switching_ = true;
-    previous   = std::move(fallback_);
-    draining_  = previous.get();
-    if (previous) jobs_ = nullptr;
-  }
-  if (previous) {
-    previous->wait_loading_idle();
-    previous->stop();
-  }
-  {
-    std::scoped_lock lock(gate_);
+    draining_  = std::exchange(jobs_, nullptr);
+    lock.unlock();
+    fallback_->wait_loading_idle();
+    fallback_->stop();
+    lock.lock();
     draining_  = nullptr;
     switching_ = false;
     switching_.notify_all();
     if (closed_) return;
-    jobs_    = &jobs;
-    files_   = &files;
-    catalog_ = catalog ? catalog : &local_;
-    ++epoch_;
   }
+  jobs_    = &jobs;
+  files_   = &files;
+  catalog_ = catalog ? catalog : &local_;
+  ++epoch_;
 }
 
-auto VfsHost::mount(
-  std::string const& path,
-  std::string&       conflict,
-  std::uint64_t*     confirmed,
-  std::uint64_t      read_offset
-) -> result<bool> {
+auto VfsHost::mount(std::string const& path, std::string& conflict, std::uint64_t* confirmed, std::uint64_t read_offset)
+  -> result<bool> {
   auto const before = epoch();
   auto       target = mounts();
   if (target.files.is_mounted(path)) {
@@ -87,8 +71,8 @@ auto VfsHost::mount(
     return false;
   }
   std::string duplicate;
-  auto result = target.files.mount(path, &duplicate, {}, read_offset);
-  conflict = duplicate;
+  auto        result = target.files.mount(path, &duplicate, {}, read_offset);
+  conflict           = duplicate;
   if (result && *result) {
     target.catalog.change([] { return true; });
     ++epoch_;
@@ -113,9 +97,7 @@ auto VfsHost::clear() -> void {
   ++epoch_;
 }
 
-auto VfsHost::has_directory(std::string_view path) const -> bool {
-  return mounts().files.has_directory(path, root_);
-}
+auto VfsHost::has_directory(std::string_view path) const -> bool { return mounts().files.has_directory(path, root_); }
 
 auto VfsHost::resolve(std::string const& path) const -> result<ResourceReader> { return resolve(mounts(), path); }
 
@@ -169,7 +151,7 @@ auto VfsHost::include(std::string const& path, ReadMode mode, IncludeBatch& batc
       out.bytes = old.normalized;
     }
     out.utf16_source = old.utf16_source;
-    out.hash = old.hash;
+    out.hash         = old.hash;
     return true;
   }) && target.catalog.valid(reader->ticket()))
     return out;
@@ -177,7 +159,7 @@ auto VfsHost::include(std::string const& path, ReadMode mode, IncludeBatch& batc
   std::vector<char> bytes(length);
   if (reader->read(std::as_writable_bytes(std::span(bytes))) != length) return std::unexpected(error::read_failed);
   out.utf16_source = std::string_view(bytes.data(), bytes.size()).starts_with("\xff\xfe");
-  out.hash = script::fingerprint(std::as_bytes(std::span(bytes)));
+  out.hash         = script::fingerprint(std::as_bytes(std::span(bytes)));
   if (mode == ReadMode::raw) out.bytes = std::move(bytes);
   else if (mode == ReadMode::normalized) {
     out.bytes = script::IncludeExpander::normalize(bytes);
@@ -244,13 +226,11 @@ auto VfsHost::idle() -> bool {
 }
 
 auto VfsHost::wait() -> void {
-  jobs::JobSystem*                 pool{};
-  std::shared_ptr<jobs::JobSystem> keep;
+  jobs::JobSystem* pool{};
   for (;;) {
     {
       std::scoped_lock lock(gate_);
       if (!switching_) {
-        keep = fallback_;
         pool = jobs_;
         break;
       }
@@ -262,8 +242,7 @@ auto VfsHost::wait() -> void {
 }
 
 auto VfsHost::shutdown() -> void {
-  jobs::JobSystem*                 pool{};
-  std::shared_ptr<jobs::JobSystem> keep;
+  jobs::JobSystem* pool{};
   {
     std::scoped_lock lock(gate_);
     closed_ = true;
@@ -274,7 +253,6 @@ auto VfsHost::shutdown() -> void {
       if (!pool || pool->is_loading_thread()) return;
       switching_ = true;
       draining_  = pool;
-      keep       = std::move(fallback_);
       jobs_      = nullptr;
     }
   }
@@ -283,7 +261,7 @@ auto VfsHost::shutdown() -> void {
     return;
   }
   pool->wait_loading_idle();
-  if (keep) keep->stop();
+  if (pool == fallback_.get()) pool->stop();
   {
     std::scoped_lock lock(gate_);
     draining_  = nullptr;

@@ -101,9 +101,9 @@ constexpr auto constants = [] consteval {
   for (auto const& entry: entries) {
     if (entry.name == "GetScreenWidth" || entry.name == "GetScreenHeight") {
       bool const width{entry.name == "GetScreenWidth"};
-      auto& field{table[fixed_constants.size() + (width ? 0 : 1)]};
-      field = entry;
-      field.name = width ? "SCREEN_WIDTH" : "SCREEN_HEIGHT";
+      auto&      field{table[fixed_constants.size() + (width ? 0 : 1)]};
+      field          = entry;
+      field.name     = width ? "SCREEN_WIDTH" : "SCREEN_HEIGHT";
       field.dialects = sx_mask;
     }
   }

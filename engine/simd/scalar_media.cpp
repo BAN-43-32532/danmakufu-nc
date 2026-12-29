@@ -5,7 +5,7 @@ namespace engine::simd::detail {
 namespace {
 struct ScalarMedia {
   static auto gain(std::span<float> a) noexcept -> void {
-    for (auto& x: a) x = x <= 0 ? 0 : x >= 1 ? 1 : std::pow(x, 1.66F);
+    for (auto& x: a) x = !(x > 0) ? 0 : x >= 1 ? 1 : std::pow(x, 1.66f);
   }
 
   static auto mix(Mix const& m) noexcept -> void {

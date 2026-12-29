@@ -70,6 +70,7 @@ class SparseSet {
 
  public:
   auto values() noexcept -> std::span<T> { return values_; }
+
   [[nodiscard]] auto find(Id id) noexcept -> T* {
     if (id >= sparse_.size()) return nullptr;
     auto const i = sparse_[id];
@@ -310,8 +311,9 @@ struct Extent {
 };
 
 struct EnemyPoint {
-  Id     id;
-  double x, y;
+  Id       id;
+  double   x, y;
+  unsigned generation{};
 };
 
 struct Statistics {
@@ -319,7 +321,15 @@ struct Statistics {
   bool        indexed{}, budget_exceeded{};
 };
 
-[[nodiscard]] auto intersect(Circle const&, Circle const&) noexcept -> bool;
+struct Point {
+  float x{}, y{};
+};
+
+using polygon_view = std::span<Point const>;
+[[nodiscard]] auto corners(Segment const&) noexcept -> std::array<Point, 4>;
+[[nodiscard]] auto contains(polygon_view, Point) noexcept -> bool;
+[[nodiscard]] auto intersect(polygon_view, polygon_view) noexcept -> bool;
+[[nodiscard]] auto intersect(Circle const&, Circle const&, Geometry = Geometry::classic_capsule) noexcept -> bool;
 [[nodiscard]] auto intersect(Circle const&, Segment const&, Geometry = Geometry::classic_capsule) noexcept -> bool;
 
 [[nodiscard]] auto intersect(Segment const&, Segment const&, Geometry = Geometry::classic_capsule) noexcept -> bool;
@@ -363,7 +373,7 @@ class Frame {
   };
 
   struct Scratch {
-    simd::Circles                  batch, projected;
+    simd::Circles                  batch;
     simd::Hits                     hits;
     std::array<Id, simd::capacity> indices;
     ecs::Grid                      grid;
@@ -376,6 +386,7 @@ class Frame {
   double                   width_, height_, pitch_;
   Geometry                 geometry_;
   Box                      field_;
+  std::size_t              rows_{}, cols_{};
   std::uint64_t            changes_{};
   Statistics               stats_{};
 
@@ -419,8 +430,10 @@ class Frame {
         && std::invocable<revision_fn&>
   auto run(Channel channel, simd::Plan const& plan, callback&& on_hit, validate&& is_valid, revision_fn&& revision)
     -> void {
-    stats_                   = {};
-    auto const&        space = spaces_[std::to_underlying(channel)];
+    stats_            = {};
+    auto const& space = spaces_[std::to_underlying(channel)];
+    rows_             = space.a.entries.size();
+    cols_             = space.b.entries.size();
     std::optional<Key> cursor;
     for (;;) {
       auto const before   = revision();
@@ -432,6 +445,7 @@ class Frame {
         auto const b = space.b.entries[pair.b].owner;
         if (!is_valid(a) || !is_valid(b)) continue;
         on_hit(a, b);
+        if (space.a.entries.size() < rows_ || space.b.entries.size() < cols_) return;
         if (revision() != before || changes_ != snapshot) {
           cursor = pair.key;
           ++stats_.rebuilds;

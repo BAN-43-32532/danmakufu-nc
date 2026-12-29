@@ -474,6 +474,32 @@ class ObjPropStore {
     }
   }
 
+  [[nodiscard]] auto count(Id head) const noexcept -> std::int64_t {
+    std::int64_t size{};
+    for (auto i = head; i; i = pool_[i].next)
+      for (auto const& cell: pool_[i].cells) size += static_cast<int>(cell.key != 0);
+    return size;
+  }
+
+  struct Copy {
+    Id&       destination;
+    Id const& source;
+  };
+
+  auto replace(Copy request) -> void {
+    auto& [destination, source] = request;
+    // ph3sx clears the destination before observing the source, including self-copy.
+    release(destination);
+    Id last{};
+    for (Id i = source; i; i = pool_[i].next) {
+      auto const block   = allocate();
+      pool_[block].cells = pool_[i].cells;
+      if (last) pool_[last].next = block;
+      else destination = block;
+      last = block;
+    }
+  }
+
   auto block_count() const noexcept -> std::size_t { return pool_.size() - 1; }
 
   auto release(Id& head) -> void {
@@ -514,9 +540,9 @@ class SpriteColumns {
 
  public:
   struct Flags {
-    bool z_write{}, z_test{}, fog{};
+    bool                 z_write{}, z_test{}, fog{};
     std::array<float, 2> pivot_offset{};
-    int  cull{};
+    int                  cull{};
   };
 
   std::vector<Vec>                   position, angle, scale;
@@ -617,8 +643,16 @@ class MovePatternStore {
 
   auto pending(Id id) const noexcept -> bool { return id < index_.size() && index_[id]; }
 
-  auto due(Id id, int frame) const noexcept -> bool {
-    return pending(id) && active_[index_[id] - 1].first.frame <= frame;
+  struct Clock {
+    int  frame;
+    bool extended{};
+  };
+
+  auto due(Id id, Clock now) const noexcept -> bool {
+    auto const [frame, extended] = now;
+    if (!pending(id)) return false;
+    auto const deadline = active_[index_[id] - 1].first.frame;
+    return extended ? static_cast<unsigned>(deadline) <= static_cast<unsigned>(frame) : deadline == frame;
   }
 
   auto schedule(Id id, int frame, Pattern pattern, bool fifo = false) -> void {
@@ -630,15 +664,16 @@ class MovePatternStore {
       index_[id] = static_cast<Id>(active_.size());
       return;
     }
-    auto* slot = &active_[index_[id] - 1].first;
-    while ((slot->frame < frame || (fifo && slot->frame == frame)) && slot->next) slot = &overflow_[slot->next];
+    auto* slot   = &active_[index_[id] - 1].first;
+    auto  before = [fifo](int a, int b) { return fifo ? static_cast<unsigned>(a) < static_cast<unsigned>(b) : a < b; };
+    while ((before(slot->frame, frame) || (fifo && slot->frame == frame)) && slot->next) slot = &overflow_[slot->next];
     if (!fifo && slot->frame == frame) {
       slot->pattern = std::move(pattern);
       return;
     }
     Id    node = free_ ? free_ : static_cast<Id>(overflow_.size());
     Entry entry{frame, std::move(pattern), 0};
-    if (frame < slot->frame) std::swap(*slot, entry);
+    if (before(frame, slot->frame)) std::swap(*slot, entry);
     slot->next = node;
     if (free_) {
       free_           = overflow_[node].next;
@@ -646,8 +681,31 @@ class MovePatternStore {
     } else overflow_.push_back(std::move(entry));
   }
 
-  auto take(Id id, int frame) -> std::optional<Pattern> {
-    if (!due(id, frame)) return {};
+  // Duplicate the ordered linked list in linear time. Indices remain valid
+  // if the active array or overflow pool grows while copying.
+  auto copy_pending(Id source, Id destination, auto retarget) -> void {
+    if (source == destination) return;
+    erase(destination);
+    if (!pending(source)) return;
+    auto entry = active_[index_[source] - 1].first;
+    retarget(entry.pattern);
+    schedule(destination, entry.frame, std::move(entry.pattern));
+    auto& first = active_[index_[destination] - 1].first;
+    Id    tail{};
+    while (entry.next) {
+      entry = overflow_[entry.next];
+      retarget(entry.pattern);
+      auto const slot = free_ ? free_ : static_cast<Id>(overflow_.size());
+      if (free_) free_ = overflow_[slot].next;
+      else overflow_.emplace_back();
+      (tail ? overflow_[tail] : first).next = slot;
+      overflow_[slot]                       = {.frame = entry.frame, .pattern = std::move(entry.pattern)};
+      tail                                  = slot;
+    }
+  }
+
+  auto take(Id id, int frame, bool extended = false) -> std::optional<Pattern> {
+    if (!due(id, {.frame = frame, .extended = extended})) return {};
     auto& first  = active_[index_[id] - 1].first;
     auto  result = std::move(first.pattern);
     if (first.next) first = pop(first.next);
@@ -699,6 +757,7 @@ class CurveHistory {
   auto size() const noexcept -> std::size_t { return count_; }
 
   auto operator[](std::size_t i) noexcept -> Point& { return points_[(head_ + i) % points_.size()]; }
+
   auto operator[](std::size_t i) const noexcept -> Point const& { return points_[(head_ + i) % points_.size()]; }
 
   auto trim(int length) noexcept -> void {
@@ -746,7 +805,22 @@ class LaserColumns {
 
   auto columns(auto&& visit) -> void {
     visit(
-      kind, length, width, hit_width, trim_start, trim_end, tail_x, tail_y, direction, growth, source, tip, item_spacing
+      kind,
+      length,
+      width,
+      hit_width,
+      trim_start,
+      trim_end,
+      tail_x,
+      tail_y,
+      direction,
+      growth,
+      source,
+      tip,
+      item_spacing,
+      distance,
+      axis_x,
+      axis_y
     );
   }
 
@@ -754,12 +828,14 @@ class LaserColumns {
   static constexpr Id       absent = ~Id{};
   std::vector<Beam>         kind;
   std::vector<int>          length, width, hit_width, trim_start, trim_end;
-  std::vector<double>       tail_x, tail_y, direction, growth, tip, item_spacing;
+  std::vector<double>       tail_x, tail_y, direction, growth, tip, item_spacing, distance;
+  std::vector<float>        axis_x, axis_y;
   std::vector<std::uint8_t> source;
 
   auto append(Id id, Beam form) -> Id {
     auto i = rows_.append(id);
     columns([](auto&... col) { (col.emplace_back(), ...); });
+    axis_x[i]    = 1.f;
     kind[i]      = form;
     // Woo constructor defaults. A negative dimension inherits the first size.
     hit_width[i] = trim_start[i] = trim_end[i] = -1;
@@ -769,6 +845,10 @@ class LaserColumns {
     tip[i]                                     = 1.;
     item_spacing[i]                            = 24.;
     return i;
+  }
+
+  auto copy_row(Id origin, Id destination) -> void {
+    columns([&](auto&... col) { ((col[destination] = col[origin]), ...); });
   }
 
   auto set_length(Id i, int pixels) -> void {
@@ -855,7 +935,8 @@ class BodyColumns: public DrawColumns<Vec, Shader> {
 
  public:
   struct Rule {
-    bool clip{true}, erase{}, spell{}, custom{}, collision{true}, convert{true}, hit{}, registered{};
+    bool clip{true}, erase{}, spell{}, custom{}, collision{true}, convert{true}, hit{}, registered{}, resist{},
+      deleting{};
   };
 
   std::vector<int>          type;
@@ -882,6 +963,21 @@ class BodyColumns: public DrawColumns<Vec, Shader> {
     double       layer;
     bool         user;
   };
+
+  // The destination already owns its row and (for lasers) a distinct laser row.
+  // Activation and manager registration are external to the cloned payload.
+  auto copy_row(Id source, Id destination) -> void {
+    auto const active = this->flags[destination].active;
+    if constexpr (projectile) {
+      auto const row = laser_row[destination];
+      columns([&](auto&... col) { ((col[destination] = col[source]), ...); });
+      laser_row[destination] = row;
+      if (row != LaserColumns::absent) lasers.copy_row(laser_row[source], row);
+      rules[destination].registered = false;
+      rules[destination].deleting   = false;
+    } else columns([&](auto&... col) { ((col[destination] = col[source]), ...); });
+    this->flags[destination].active = active;
+  }
 
   auto append(Initial init, Beam beam = Beam::normal) -> Id {
     auto i = rows_.append(init.id);
@@ -1010,14 +1106,15 @@ class CallSites {
     FieldSlotCache<Value>      field;
   };
 
-  static constexpr auto                 entries = std::ranges::max(std::size_t{1}, 4096 / sizeof(Entry));
-  std::vector<std::unique_ptr<Entry[]>> pages_;
+  static constexpr auto entries = std::ranges::max(std::size_t{1}, 4096 / sizeof(Entry));
+  using Page                    = std::array<Entry, entries>;
+  std::vector<std::unique_ptr<Page>> pages_;
 
   auto entry(std::size_t pc) -> Entry& {
     auto page = pc / entries;
     if (pages_.size() <= page) pages_.resize(page + 1);
-    if (!pages_[page]) pages_[page] = std::make_unique<Entry[]>(entries);
-    return pages_[page][pc % entries];
+    if (!pages_[page]) pages_[page] = std::make_unique<Page>();
+    return (*pages_[page])[pc % entries];
   }
 
  public:
@@ -1136,8 +1233,8 @@ struct Events {
   int                type{};
   std::span<T const> args{};
 
-  Events() = default;
-  Events(Events const&) = delete;
+  Events()                                 = default;
+  Events(Events const&)                    = delete;
   auto operator=(Events const&) -> Events& = delete;
 
   auto send(int code, std::span<T const> values, T& result, auto&& run, bool borrow = false) -> T {
@@ -1154,8 +1251,9 @@ struct Events {
         if (restore) dest.args = view;
         output = std::move(previous);
       }
-    } scope{.dest = *this, .saved = type, .view = args, .output = result,
-            .previous = std::move(result), .restore = borrow};
+    } scope{
+      .dest = *this, .saved = type, .view = args, .output = result, .previous = std::move(result), .restore = borrow
+    };
 
     type = code;
     if (borrow) args = values;

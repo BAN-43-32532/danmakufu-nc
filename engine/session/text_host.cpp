@@ -64,8 +64,8 @@ auto TextBatch::draw(
     if (!std::isfinite(value) || value < lower || value >= -lower) return 0.f;
     return subpixel ? value : static_cast<float>(text::clamp_pixel(static_cast<std::int64_t>(value)));
   };
-  auto const offset_x = offset(placement.x);
-  auto const offset_y = offset(placement.y);
+  auto const                  offset_x = offset(placement.x);
+  auto const                  offset_y = offset(placement.y);
   session::SpriteList2DBuffer buffer;
   buffer.set_vertex_count(4);
   for (auto const& sprite: sprites) {
@@ -78,9 +78,8 @@ auto TextBatch::draw(
       float const half_offset = subpixel ? .5f : 0.f;
       for (auto& vertex: buffer.vertices()) {
         auto& point = vertex.position;
-        auto  v     = math::mul(
-          math::Vec4{point.x + half_offset - center.x, point.y + half_offset - center.y, point.z, 1}, matrix
-        );
+        auto  v =
+          math::mul(math::Vec4{point.x + half_offset - center.x, point.y + half_offset - center.y, point.z, 1}, matrix);
         if (!std::isfinite(v.w) || v.w == 0) continue;
         point.x = v.x / v.w + (center.x + offset_x) - half_offset;
         point.y = v.y / v.w + (center.y + offset_y) - half_offset;
@@ -123,8 +122,8 @@ auto TextHost::glyph(
   if (!result || result->instances.size() != result->pages.size()) return {};
   std::shared_ptr<Glyph> entry = std::make_unique<Glyph>();
   entry->width                 = text::clamp_pixel(std::int64_t{metrics->advance} + 2LL * key.font.inset());
-  entry->quads    = std::move(*result);
-  auto const side = graphics.atlas.side();
+  entry->quads                 = std::move(*result);
+  auto const side              = graphics.atlas.side();
   if (side <= 0 || !std::in_range<int>(side)) return {};
   for (auto const& page: entry->quads.pages) {
     if (!page) return {};
@@ -149,7 +148,7 @@ auto TextHost::build(
   std::function_ref<std::optional<GlyphMetrics>(text::GlyphCacheKey const&)> measure,
   std::function_ref<void(text::Placement, TextBatch&)>                       ruby
 ) -> TextBatch {
-  TextBatch batch;
+  TextBatch  batch;
   auto const fixed =
     options.fixed_width > 0 ? text::clamp_pixel(std::int64_t{options.fixed_width} + options.spacing) : 0;
   for (int attempt = 0; attempt < 2; ++attempt) {
@@ -176,12 +175,14 @@ auto TextHost::build(
       auto        size   = static_cast<float>(side);
       auto        border = style.inset();
       std::size_t index{};
-      auto const subpixel = graphics.subpixel_rendering();
+      auto const  subpixel = graphics.subpixel_rendering();
       for (auto const& q: entry->quads.instances) {
-        double x = subpixel ? static_cast<double>(placement.x) + border + q.x
-                            : static_cast<float>(text::clamp_pixel(static_cast<std::int64_t>(placement.x) + border)) + q.x;
-        double y = subpixel ? static_cast<double>(placement.y) + border + q.y
-                            : static_cast<float>(text::clamp_pixel(static_cast<std::int64_t>(placement.y) + border)) + q.y;
+        double x = subpixel
+                   ? static_cast<double>(placement.x) + border + q.x
+                   : static_cast<float>(text::clamp_pixel(static_cast<std::int64_t>(placement.x) + border)) + q.x;
+        double y = subpixel
+                   ? static_cast<double>(placement.y) + border + q.y
+                   : static_cast<float>(text::clamp_pixel(static_cast<std::int64_t>(placement.y) + border)) + q.y;
         batch.sprites.push_back({
           {          x,           y,     x + q.w,     y + q.h},
           {q.u0 * size, q.v0 * size, q.u1 * size, q.v1 * size},

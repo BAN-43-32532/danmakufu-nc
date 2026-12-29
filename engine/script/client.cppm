@@ -47,7 +47,10 @@ inline auto dx_constant_callback(VirtualMachine* vm, int value, ScriptValue cons
 
 template<int Number>
 constexpr auto dx_constant(std::string_view name) -> NativeFunction {
-  return {name, LiteralBinding{dx_constant_callback, Number}, 0};
+  return {
+    name, LiteralBinding{dx_constant_callback, Number},
+     0
+  };
 }
 
 template<class... Args>
@@ -90,7 +93,7 @@ struct DxAdapter {
     else {
       static_assert(scalar<T>);
       if constexpr (std::integral<T>)
-        if (arg.is_integer()) return static_cast<T>(arg.as_int());
+        if (typed || arg.is_integer()) return static_cast<T>(arg.as_int());
       if constexpr (std::floating_point<T>)
         if (typed) return static_cast<T>(arg.as_real(true));
       return number<T>(arg.as_real(typed));
@@ -104,15 +107,18 @@ struct DxAdapter {
     else if constexpr (std::is_same_v<T, bool>) return ScriptValue(vm.get_engine()->get_boolean_type(), result);
     else if constexpr (scalar<T>) {
       if constexpr (std::integral<T>)
-        if (vm.get_engine()->dialect_profile().semantics.typed_int64) return ScriptValue::integer(static_cast<std::int64_t>(result));
+        if (vm.get_engine()->dialect_profile().semantics.typed_int64)
+          return ScriptValue::integer(static_cast<std::int64_t>(result));
       return ScriptValue(vm.get_engine()->get_real_type(), static_cast<double>(result));
-    }
-    else if constexpr (std::is_same_v<T, std::wstring>) return ScriptValue(vm.get_engine()->get_string_type(), result);
+    } else if constexpr (std::is_same_v<T, std::wstring>)
+      return ScriptValue(vm.get_engine()->get_string_type(), result);
     else if constexpr (std::is_same_v<T, std::string>) return ScriptValue(vm.get_engine()->get_string_type(), result);
     else if constexpr (std::is_same_v<T, std::vector<std::string>>) {
       auto strings = result | std::views::transform(to_script_text) | std::ranges::to<std::vector>();
       return static_cast<Host*>(vm.data)->create_string_array_value(strings);
-    } else if constexpr (std::is_same_v<T, std::vector<double>>)
+    } else if constexpr (std::is_same_v<T, std::vector<int>>)
+      return static_cast<Host*>(vm.data)->create_integer_array(result);
+    else if constexpr (std::is_same_v<T, std::vector<double>>)
       return static_cast<Host*>(vm.data)->create_real_array_value(result);
     else if constexpr (std::is_same_v<T, std::vector<ScriptValue>>)
       return static_cast<Host*>(vm.data)->create_value_array_value(result);
@@ -124,7 +130,7 @@ struct DxAdapter {
     template<class T>
     static constexpr bool     context  = std::is_same_v<T, Host&> || std::is_same_v<T, VirtualMachine&>;
     static constexpr unsigned contexts = (0u + ... + static_cast<unsigned>(context<Args>));
-    static constexpr bool variadic = [] {
+    static constexpr bool     variadic = [] {
       if constexpr (sizeof...(Args) == 0) return false;
       else return std::is_same_v<Args...[sizeof...(Args) - 1], std::span<ScriptValue const>>;
     }();
@@ -160,7 +166,7 @@ struct DxAdapter {
       } else if constexpr (std::is_same_v<T, std::string_view>) {
         constexpr auto slot = std::ranges::count(std::span(views).first(I), true);
         return args[I - contexts].utf8({}, scratch[slot]);
-      } else if constexpr (api_view && (std::same_as<T, double> || std::same_as<T, std::int64_t>)) {
+      } else if constexpr (api_view && (std::same_as<T, double> || std::same_as<T, std::int64_t>) ) {
         // Script conversions preserve nonfinite doubles and the VM's integer rounding rules.
         auto const& arg = args[I - contexts];
         if constexpr (std::same_as<Input, ScriptValue>) {
@@ -168,27 +174,29 @@ struct DxAdapter {
           else return arg.as_int();
         } else if constexpr (std::same_as<T, double>) return static_cast<double>(arg);
         else return ScriptValue(&real_descriptor, arg).as_int();
-      } else if constexpr (Numeric) return number<T>(args[I - contexts].number());
-      else if constexpr (std::is_same_v<Input, ScriptValue>) return decode<T>(
-        args[I - contexts], vm && vm->get_engine()->dialect_profile().semantics.typed_int64
-      );
+      } else if constexpr (Numeric) {
+        auto const& arg = args[I - contexts];
+        if constexpr (std::integral<T>)
+          if (arg.is_integer()) return static_cast<T>(arg.as_int());
+        return number<T>(arg.number());
+      } else if constexpr (std::is_same_v<Input, ScriptValue>)
+        return decode<T>(args[I - contexts], vm && vm->get_engine()->dialect_profile().semantics.typed_int64);
       else return number<T>(args[I - contexts]);
     }
 
     template<bool Numeric = false, class Input, std::size_t... I>
-    static auto invoke(void* owner, VirtualMachine* vm, Input const* args, std::size_t count, std::index_sequence<I...>) -> R {
+    static auto invoke(void* owner, VirtualMachine* vm, Input const* args, std::size_t count, std::index_sequence<I...>)
+      -> R {
       // A direct standard-library call that needs a machine receives the
       // current VM as context, even for a separately instantiated script.
       if constexpr (direct_vm) {
         if (!vm) {
-          vm = static_cast<VirtualMachine*>(owner);
+          vm    = static_cast<VirtualMachine*>(owner);
           owner = vm->data;
         }
       }
       Scratch scratch;
-      if constexpr (requires {
-                      (receiver(owner).*fn)(argument<Numeric, Args, I>(owner, vm, args, count, scratch)...);
-                    })
+      if constexpr (requires { (receiver(owner).*fn)(argument<Numeric, Args, I>(owner, vm, args, count, scratch)...); })
         return (receiver(owner).*fn)(argument<Numeric, Args, I>(owner, vm, args, count, scratch)...);
       else return (receiver(owner).*fn)({argument<Numeric, Args, I>(owner, vm, args, count, scratch)...});
     }
@@ -225,7 +233,8 @@ struct DxAdapter {
       if constexpr (std::is_void_v<R>) {
         invoke<true>(owner, nullptr, args, arity, std::index_sequence_for<Args...>{});
         result = 0.;
-      } else result = static_cast<double>(invoke<true>(owner, nullptr, args, arity, std::index_sequence_for<Args...>{}));
+      } else
+        result = static_cast<double>(invoke<true>(owner, nullptr, args, arity, std::index_sequence_for<Args...>{}));
       return true;
     }
   };
@@ -233,14 +242,14 @@ struct DxAdapter {
   template<class Host, auto fn, class R, class... Inputs>
   static consteval auto make(std::string_view name, auto attr) -> Entry {
     if constexpr (std::same_as<decltype(fn), callback>) {
-      auto count = attr.arity;
+      auto  count = attr.arity;
       Entry entry{name, fn, static_cast<unsigned>(count < 0 ? -count - 1 : count)};
       entry.variadic = count < 0;
-      entry.leaf = attr.leaf;
-      entry.effects = attr.effects(name);
+      entry.leaf     = attr.leaf;
+      entry.effects  = attr.effects(name);
       return entry;
     } else {
-      auto entry = bind<Host, fn>(name, fn, attr.leaf, attr.numeric);
+      auto entry    = bind<Host, fn>(name, fn, attr.leaf, attr.numeric);
       entry.effects = attr.effects(name);
       return entry;
     }
@@ -252,15 +261,21 @@ struct DxAdapter {
     -> Entry {
     if constexpr (sizeof...(Inputs) == 1 && (requires { typename std::remove_cvref_t<Inputs>::Signature; } && ...))
       return describe<Host, fn, Owner, R>(name, leaf, numeric, typename std::remove_cvref_t<Inputs>::Signature{}...);
-    else if constexpr (sizeof...(Inputs) == 1 && (std::is_aggregate_v<std::remove_cvref_t<Inputs>> && ...)
-                       && !(std::same_as<Inputs, Host&> || ...))
+    else if constexpr (
+      sizeof...(Inputs) == 1
+      && (std::is_aggregate_v<std::remove_cvref_t<Inputs>> && ...)
+      && !(std::same_as<Inputs, Host&> || ...)
+    )
       return describe_aggregate<Host, fn, Owner, R, std::remove_cvref_t<Inputs>...>(name, leaf, numeric);
     else return describe<Host, fn, Owner, R>(name, leaf, numeric, Parameters<Inputs...>{});
   }
 
   template<class Host, auto fn, class Owner, class R, class... Inputs>
   static consteval auto bind(
-    std::string_view name, R (Owner::*)(Inputs...) const, bool leaf = false, NumericBinding numeric = NumericBinding::none
+    std::string_view name,
+    R                (Owner::*)(Inputs...) const,
+    bool             leaf    = false,
+    NumericBinding   numeric = NumericBinding::none
   ) -> Entry {
     return bind<Host, fn>(name, static_cast<R (Owner::*)(Inputs...)>(nullptr), leaf, numeric);
   }
@@ -282,16 +297,17 @@ struct DxAdapter {
     -> Entry {
     using Call = Thunk<Host, fn, Owner, R, Args...>;
     Entry entry(name, Call::boxed, Call::arity, numeric);
-    entry.leaf        = leaf;
-    entry.effects     = api_effects(name, leaf, numeric);
-    entry.return_kind = kind<R>();
-    entry.variadic    = Call::variadic;
+    entry.leaf            = leaf;
+    entry.effects         = api_effects(name, leaf, numeric);
+    entry.return_kind     = kind<R>();
+    entry.variadic        = Call::variadic;
+    entry.integral_input  = !Call::api_view && (std::integral<Args> || ...);
     entry.integral_result = std::integral<R> && !std::same_as<R, bool>;
     if constexpr (
       Call::arity <= max_direct_args
       && ((Call::template context<Args> || scalar<Args>) && ...)
       && (std::is_void_v<R> || scalar<R>)
-      && !(std::integral<R> && (std::same_as<R, std::int64_t> || std::same_as<R, std::uint64_t>))
+      && !(std::integral<R> && (std::same_as<R, std::int64_t> || std::same_as<R, std::uint64_t>) )
     ) {
       entry.direct_vm = Call::direct_vm;
       if constexpr (Call::api_view || !(std::same_as<Args, VirtualMachine&> || ...))
@@ -379,24 +395,26 @@ class ScriptGroup {
   using Registry = ScriptRegistry<Owner, Cell, Hooks, Run>;
 
   struct Node;
+
   struct Batch {
-    std::vector<Owner> owners;
+    std::vector<Owner>               owners, refresh;
     std::vector<std::weak_ptr<Node>> links;
   };
 
   struct Subscription {
-    std::size_t ordinal{};
+    std::size_t                                 ordinal{};
     std::weak_ptr<typename Owner::element_type> owner;
   };
+
   using Bucket = std::vector<Subscription>;
 
   struct Node {
-    Registry          table;
-    std::atomic<bool> attached{true}, paused{};
-    std::deque<Batch> batches;
-    std::size_t depth{}, indexed_size{};
-    std::uint64_t version{~std::uint64_t{}};
-    Bucket wildcard;
+    Registry                        table;
+    std::atomic<bool>               attached{true}, paused{};
+    std::deque<Batch>               batches;
+    std::size_t                     depth{}, indexed_size{};
+    std::uint64_t                   version{~std::uint64_t{}};
+    Bucket                          wildcard;
     std::unordered_map<int, Bucket> by_event;
 
     explicit Node(std::atomic<std::int64_t>* ids): table(ids) {}
@@ -410,16 +428,23 @@ class ScriptGroup {
       for (auto const& owner: live) {
         Subscription sub{.ordinal = ordinal++, .owner = owner};
         if (owner->accepts_wildcard_events() || owner->event_ordered()) wildcard.push_back(sub);
-        else for (auto const& arm: owner->subscribed_events().arms) by_event[arm.code].push_back(sub);
+        else
+          for (auto const& arm: owner->subscribed_events().arms) {
+            auto& bucket = by_event[arm.code];
+            if (bucket.empty() || bucket.back().ordinal != sub.ordinal) bucket.push_back(sub);
+          }
       }
       indexed_size = live.size();
-      version = table.running_version();
+      version      = table.running_version();
     }
 
     auto snapshot(std::vector<Owner>& out, std::optional<int> type) -> void {
       auto const& live = table.running();
       if (live.empty()) return;
-      if constexpr (requires(Owner const& o) { o->subscribed_events(); o->event_ordered(); }) {
+      if constexpr (requires(Owner const& o) {
+                      o->subscribed_events();
+                      o->event_ordered();
+                    }) {
         if (type && !live.front()->event_ordered()) {
           index();
           std::span<Subscription const> exact;
@@ -444,9 +469,22 @@ class ScriptGroup {
   static auto deliver(std::shared_ptr<Node> const& node, Batch& batch, std::optional<int> type, auto& send) -> void {
     if (!node || !node->attached || node->paused) return;
     node->snapshot(batch.owners, type);
-    for (auto const& owner: batch.owners) {
+    auto version = node->table.running_version();
+    auto append  = false;
+    for (std::size_t i{}; i < batch.owners.size();) {
+      auto const& owner = batch.owners[i++];
       if (!node->attached || node->paused) break;
       if (!Hooks::ended(owner) && !send(owner)) break;
+      append |= version != node->table.running_version();
+      if (!append || i != batch.owners.size()) continue;
+      // RequestEventAll visits scripts started by a handler in this broadcast.
+      // Nested sends may also have erased earlier listeners from the live list.
+      version = node->table.running_version();
+      append  = false;
+      node->snapshot(batch.refresh, type);
+      for (auto const& item: batch.refresh)
+        if (std::ranges::find(batch.owners, item) == batch.owners.end()) batch.owners.push_back(item);
+      batch.refresh.clear();
     }
     batch.owners.clear();
   }
@@ -481,11 +519,16 @@ class ScriptGroup {
   }
 
   auto get_script(std::int64_t id, bool search_load, bool search_relative) const -> Owner {
-    return search(search_relative, [&](auto& registry) { return registry.find(id, search_load); });
+    return search(search_relative, [&](auto& registry) {
+      return registry.find(id, search_load && &registry == &node_->table);
+    });
   }
 
   auto get_script_result(std::int64_t id, bool search_load, bool search_relative) const -> Cell {
-    return search(search_relative, [&](auto& registry) { return registry.saved_result(id, search_load); }).value_or(Cell{});
+    return search(search_relative, [&](auto& registry) {
+      auto const local = &registry == &node_->table;
+      return registry.saved_result(id, search_load && local, local);
+    }).value_or(Cell{});
   }
 
   auto link(ScriptGroup& other) -> void { links_.emplace_back(other.node_); }
@@ -502,15 +545,18 @@ class ScriptGroup {
     // deque preserves the outer snapshot while an inner send grows the pool.
     if (local->depth == local->batches.size()) local->batches.emplace_back();
     auto& batch = local->batches[local->depth++];
+
     struct Release {
-      Node& node;
+      Node&  node;
       Batch& batch;
+
       ~Release() {
         batch.owners.clear();
         batch.links.clear();
         --node.depth;
       }
     } release{.node = *local, .batch = batch};
+
     std::erase_if(links_, [](auto const& weak) {
       auto n = weak.lock();
       return !n || !n->attached;
@@ -625,25 +671,31 @@ struct ExpansionRequest {
   script::Cache          cache;
   script::DialectProfile profile;
   bool                   retain{};
+  script::IncludeScope   scope{};
 };
 
 [[nodiscard]] auto
 source_error(script::LineMap const& lines, int line, std::wstring_view message, std::wstring_view source)
   -> std::wstring;
 using CommonFields = world::Slots<script::ScriptValue>::Map;
-[[nodiscard]] auto read_common(record::RecordBuffer const& record, script::TypeRegistry& types, bool replay, bool typed = false)
-  -> std::optional<CommonFields>;
+[[nodiscard]] auto
+read_common(record::RecordBuffer const& record, script::TypeRegistry& types, bool replay, bool typed = false)
+  -> result<CommonFields>;
 
 [[nodiscard]] auto write_common(record::RecordBuffer& record, auto const& rows, bool typed = false) -> bool {
+  ::engine::record::RecordBuffer next;
   for (auto const& [key, item]: rows) {
+    if (next.is_exists(key)) return false;
     auto bytes = script::encode_record(item.cell(), typed);
     if (bytes.empty() || bytes.size() > std::numeric_limits<int>::max()) return false;
-    if (
-      (!typed && !record.set_record_as_integer(std::string(key.c_str()) + "_size", static_cast<int>(bytes.size())))
-      || !record.set_record(key, bytes.data(), bytes.size())
-    )
-      return false;
+    if (!typed) {
+      auto size_key = std::string(key) + "_size";
+      if (next.is_exists(size_key) || !next.set_record_as_integer(std::move(size_key), static_cast<int>(bytes.size())))
+        return false;
+    }
+    if (!next.set_record(key, bytes.data(), bytes.size())) return false;
   }
+  record = std::move(next);
   return true;
 }
 
@@ -651,18 +703,16 @@ template<class Owner, class Hooks, class Run = std::vector<Owner>>
 class ScriptManagerHost: public script::ScriptGroup<Owner, script::ScriptValue, Hooks, Run> {
  public:
   using script::ScriptGroup<Owner, script::ScriptValue, Hooks, Run>::ScriptGroup;
-  std::optional<Callback<void()>> cancel;
+  Callback<void()> cancel;
 
   auto stop_loading() -> void {
-    if (auto action = std::exchange(cancel, std::nullopt)) (*action)();
+    if (auto action = std::exchange(cancel, {})) action();
   }
 
   auto running() -> Run& { return this->table().running(); }
 
   auto dispatch(int type, auto&& fail) -> void {
     this->work(type, [&](Owner const& item, bool ending, char const* event) {
-      if constexpr (requires { item->paused(); })
-        if (!ending && item->paused()) return true;
       if (ending && item->take_object_delete()) cleanup(item);
       if (!item->is_event_exists(event) || item->run_script(event)) return true;
       fail(item->error_message_text());
@@ -696,7 +746,6 @@ class ScriptManagerHost: public script::ScriptGroup<Owner, script::ScriptValue, 
     this->table().publish(item, ok);
     return ok ? id : -1;
   }
-
 };
 }  // namespace engine::runtime
 
@@ -713,18 +762,19 @@ using script::NumericBinding;
 using script::ScriptString;
 
 struct ClientServices {
-  std::optional<Callback<void(int, std::size_t)>>    event{};
-  std::optional<Callback<void(std::wstring const&)>> error{};
-  VfsHost*                                           files{};
-  script::VmRuntimeHooks                             hooks{};
-  std::uint32_t                                      seed{};
-  Random::Observe                                    observe{};
-  std::optional<Callback<void(std::wstring const&)>> log{};
-  std::optional<Callback<std::uint8_t(bool)>>        enter{};
-  std::optional<Callback<void(std::uint8_t)>>        leave{};
-  std::optional<Callback<void(std::wstring const&)>> warn{};
-  std::optional<script::DialectProfile> dialect{};
-  std::string parent_directory{};
+  Callback<void(int, std::size_t)>                                 event{};
+  Callback<void(std::wstring const&)>                              error{};
+  VfsHost*                                                         files{};
+  script::VmRuntimeHooks                                           hooks{};
+  std::uint32_t                                                    seed{};
+  Random::Observe                                                  observe{};
+  Callback<void(std::wstring const&)>                              log{};
+  Callback<std::uint8_t(bool)>                                     enter{};
+  Callback<void(std::uint8_t)>                                     leave{};
+  Callback<void(std::wstring const&)>                              warn{};
+  std::optional<script::DialectProfile>                            dialect{};
+  std::string                                                      parent_directory{};
+  Callback<int(std::string_view, std::string_view, std::uint32_t)> message{};
 };
 
 class ScriptRandom {
@@ -749,24 +799,31 @@ class ScriptRandom {
 
   [[nodiscard]] auto get_seed() const noexcept -> int { return random_.seed(); }
 
-  auto seed_rng() -> int {
-    if (mode_ == Mode::ph3_mt_u32) {
-      auto const seed = get_int();
-      initialize_state(static_cast<std::uint32_t>(seed));
-      return seed;
+  auto seed_rng() -> int { return mode_ == Mode::woo_std_uniform ? random_.reseed(observe_) : get_seed(); }
+
+  auto get_int() -> int {
+    if (mode_ == Mode::ph3_mt_u32) return random_.ph3_word(observe_);
+    if (mode_ == Mode::woo_std_uniform) return get_int(0, std::numeric_limits<int>::max());
+    auto const word = random_.next_u64();
+    if (observe_) {
+      observe_(static_cast<std::uint32_t>(word));
+      observe_(static_cast<std::uint32_t>(word >> 32));
     }
-    if (mode_ != Mode::ph3sx_xoshiro256ss) return random_.reseed(observe_);
-    initialize_state(static_cast<std::uint32_t>(random_.next_u64() >> 1));
-    return get_seed();
+    return std::bit_cast<int>(static_cast<std::uint32_t>(word >> 1));
   }
 
-  auto get_int(int low = 0, int high = std::numeric_limits<int>::max()) -> int {
+  auto get_int(int low, int high) -> int {
     if (mode_ == Mode::ph3sx_xoshiro256ss) return static_cast<int>(get_real(low, high));
     if (mode_ == Mode::ph3_mt_u32) return random_.ph3_int(low, high, observe_);
     return random_.integer(low, high, observe_);
   }
 
-  auto get_int64(std::int64_t low = 0, std::int64_t high = std::numeric_limits<std::int64_t>::max()) -> std::int64_t {
+  auto get_int64() -> std::int64_t {
+    if (mode_ == Mode::woo_std_uniform) return get_int64(0, std::numeric_limits<std::int64_t>::max());
+    return static_cast<std::int64_t>(get_real());
+  }
+
+  auto get_int64(std::int64_t low, std::int64_t high) -> std::int64_t {
     if (mode_ == Mode::ph3sx_xoshiro256ss) {
       double const n = get_real(static_cast<double>(low), static_cast<double>(high));
       if (n >= 0x1p63) return std::numeric_limits<std::int64_t>::max();
@@ -778,7 +835,9 @@ class ScriptRandom {
 
   auto use_ph3_real(bool enabled) noexcept -> void { set_mode(enabled ? Mode::ph3_mt_u32 : Mode::woo_std_uniform); }
 
-  auto get_real(double low = 0, double high = 3.402822e+38) -> double {
+  auto get_real() -> double { return get_real(0, mode_ == Mode::woo_std_uniform ? 3.402822e38 : 1.); }
+
+  auto get_real(double low, double high) -> double {
     if (mode_ == Mode::ph3sx_xoshiro256ss) return random_.xoshiro_real(low, high, observe_);
     return mode_ == Mode::ph3_mt_u32 ? random_.ph3_real(low, high, observe_) : random_.real(low, high, observe_);
   }
@@ -793,10 +852,11 @@ class ScriptEngineCache: public engine::runtime::ScriptUnits {
 
 class ScriptClientBase {
   friend struct script::DxAdapter;
-  ClientServices services_;
-  bool paused_{};
-  ScriptRandom private_random_{};
+  ClientServices       services_;
+  std::atomic<bool>    paused_{};
+  ScriptRandom         private_random_{};
   script::RandomCounts standalone_counts_{};
+
   auto counts() noexcept -> script::RandomCounts& {
     if (auto shared = script::CompiledScript::random_counts()) return *shared;
     return standalone_counts_;
@@ -836,6 +896,7 @@ class ScriptClientBase {
   }
 
   ~ScriptClientBase();
+
   [[nodiscard]] auto registered_functions() const -> std::span<function const> { return func_; }
   friend struct ScriptApi;
   auto register_standard() -> void;
@@ -857,12 +918,14 @@ class ScriptClientBase {
 
   auto set_path(std::wstring path) -> void { engine_->set_path(std::move(path)); }
 
-  auto               compile_source_unit() -> bool;
+  auto compile_source_unit() -> bool;
+
   [[nodiscard]] auto typed_script() const noexcept -> bool { return profile_.semantics.typed_int64; }
+
   auto reset() -> bool;
-  auto               run_script() -> bool;
-  auto               run_script(std::string target) -> bool;
-  auto               is_event_exists(std::string const& name) -> bool;
+  auto run_script() -> bool;
+  auto run_script(std::string target) -> bool;
+  auto is_event_exists(std::string const& name) -> bool;
 
   auto is_error() const noexcept -> bool { return has_error_; }
 
@@ -898,6 +961,16 @@ class ScriptClientBase {
   auto create_string_value(std::string const& s) -> value;
   auto create_string_value(std::wstring const& s) -> value;
   auto create_real_array_value(std::span<double const> list) -> value;
+
+  auto create_integer_array(auto const& list) -> value {
+    if (!typed_script()) return create_real_array_value(list | std::ranges::to<std::vector<double>>());
+    auto* types  = get_default_script_type_manager();
+    auto* array  = types->get_array_type(types->get_int_type());
+    auto  result = value::from_cell(script::Value::sequence(array));
+    for (auto n: list) result.append(array, value::integer(n));
+    return result;
+  }
+
   auto create_string_array_value(std::vector<std::string>& list) -> value;
   auto create_string_array_value(std::vector<std::wstring>& list) -> value;
   auto create_value_array_value(std::vector<value>& list) -> value;
@@ -911,102 +984,86 @@ class ScriptClientBase {
   auto get_common_data_manager() -> ScriptCommonDataManager* { return common_data_manager_.get(); }
 
   // 共通関数：スクリプト引数結果
-  [[= script::ScriptFn{.name = "GetScriptArgument"}]]
-  auto Func_GetScriptArgument(double raw) -> value;
-  [[= script::ScriptFn{.name = "GetScriptArgumentCount"}]]
-  auto Func_GetScriptArgumentCount() -> int;
-  [[= script::ScriptFn{.name = "SetScriptResult"}]]
-  auto Func_SetScriptResult(value const& result) -> void;
-  [[= script::ScriptFn{.name = "min", .leaf = true, .numeric = NumericBinding::min}]]
-  auto Func_Min(double x, double y) -> double;
-  [[= script::ScriptFn{.name = "max", .leaf = true, .numeric = NumericBinding::max}]]
-  auto Func_Max(double x, double y) -> double;
-  [[= script::ScriptFn{.name = "log", .leaf = true, .numeric = NumericBinding::log}]]
-  auto Func_Log(double x) -> double;
-  [[= script::ScriptFn{.name = "log10", .leaf = true, .numeric = NumericBinding::log10}]]
-  auto Func_Log10(double x) -> double;
-  [[= script::ScriptFn{.name = "cos", .leaf = true, .numeric = NumericBinding::cos}]]
-  auto Func_Cos(double x) -> double;
-  [[= script::ScriptFn{.name = "sin", .leaf = true, .numeric = NumericBinding::sin}]]
-  auto Func_Sin(double x) -> double;
-  [[= script::ScriptFn{.name = "tan", .leaf = true, .numeric = NumericBinding::tan}]]
-  auto Func_Tan(double x) -> double;
-  [[= script::ScriptFn{.name = "acos", .leaf = true, .numeric = NumericBinding::acos}]]
-  auto Func_Acos(double x) -> double;
-  [[= script::ScriptFn{.name = "asin", .leaf = true, .numeric = NumericBinding::asin}]]
-  auto Func_Asin(double x) -> double;
-  [[= script::ScriptFn{.name = "atan", .leaf = true, .numeric = NumericBinding::atan}]]
-  auto Func_Atan(double x) -> double;
-  [[= script::ScriptFn{.name = "atan2", .leaf = true, .numeric = NumericBinding::atan2}]]
-  auto Func_Atan2(double x, double y) -> double;
-  [[= script::ScriptFn{.name = "rand", .leaf = true}]]
-  auto api_rand(double low, double high) -> double;
-  [[= script::ScriptFn{.name = "ToString", .leaf = true}]]
-  auto Func_ToString(script_machine& vm, value const& input) -> ScriptString;
-  [[= script::ScriptFn{.name = "IntToString", .leaf = true}]]
-  auto Func_IntToString(int number) -> std::wstring;
-  [[= script::ScriptFn{.name = "itoa", .leaf = true}]]
-  auto Func_ItoA(int number) -> std::wstring;
-  [[= script::ScriptFn{.name = "rtoa", .leaf = true}]]
-  auto Func_RtoA(double number) -> std::wstring;
-  [[= script::ScriptFn{.name = "rtos", .leaf = true}]]
-  auto Func_RtoS(std::wstring const& format, double num) -> std::wstring;
-  [[= script::ScriptFn{.name = "vtos", .leaf = true}]]
-  auto Func_VtoS(std::wstring const& format, value const& input) -> std::wstring;
-  [[= script::ScriptFn{.name = "atoi", .leaf = true}]]
-  auto Func_AtoI(std::wstring const& text) -> int;
-  [[= script::ScriptFn{.name = "ator", .leaf = true}]]
-  auto Func_AtoR(std::wstring const& text) -> double;
-  [[= script::ScriptFn{.name = "TrimString"}]]
-  auto Func_TrimString(std::wstring const& text) -> std::wstring;
-  [[= script::ScriptFn{.name = "SplitString"}]]
-  auto Func_SplitString(std::wstring const& text, std::wstring const& delimiter) -> std::vector<std::wstring>;
-  [[= script::ScriptFn{.name = "GetModuleDirectory"}]]
-  auto Func_GetModuleDirectory() -> std::wstring;
-  [[= script::ScriptFn{.name = "GetMainScriptDirectory"}]]
-  auto Func_GetMainScriptDirectory() -> std::wstring;
-  [[= script::ScriptFn{.name = "GetCurrentScriptDirectory"}]]
-  auto Func_GetCurrentScriptDirectory(script_machine& vm) -> ScriptString;
-  [[= script::ScriptFn{.name = "GetFileDirectory"}]]
-  auto Func_GetFileDirectory(std::wstring const& path) -> std::wstring;
-  [[= script::ScriptFn{.name = "GetFilePathList"}]]
-  auto Func_GetFilePathList(std::wstring const& path) -> std::vector<std::wstring>;
-  [[= script::ScriptFn{.name = "GetDirectoryList"}]]
-  auto Func_GetDirectoryList(std::wstring const& path) -> std::vector<std::wstring>;
-  [[= script::ScriptFn{.name = "GetCurrentDateTimeS"}]]
-  auto Func_GetCurrentDateTimeS() -> std::wstring;
-  [[= script::ScriptFn{.name = "WriteLog"}]]
-  auto Func_WriteLog(std::wstring const& message) -> void;
-  [[= script::ScriptFn{.name = "RaiseError"}]]
-  auto Func_RaiseError(std::wstring const& message) -> void;
-  [[= script::ScriptFn{.name = "SetDefaultCommonDataArea"}]]
-  auto Func_SetDefaultCommonDataArea(std::wstring const& area) -> void;
-  [[= script::ScriptFn{.name = "SetCommonData", .leaf = true}]]
-  auto Func_SetCommonData(script_machine& vm, value const& key, value const& input) -> void;
-  [[= script::ScriptFn{.name = "GetCommonData", .leaf = true}]]
-  auto Func_GetCommonData(script_machine& vm, value const& key, value const& input) -> value;
-  [[= script::ScriptFn{.name = "ClearCommonData"}]]
-  auto Func_ClearCommonData() -> void;
-  [[= script::ScriptFn{.name = "DeleteCommonData", .leaf = true}]]
-  auto Func_DeleteCommonData(value const& key) -> void;
-  [[= script::ScriptFn{.name = "SetAreaCommonData", .leaf = true}]]
-  auto api_set_area_common_data(script_machine& vm, value const& area, value const& key, value const& input) -> void;
-  [[= script::ScriptFn{.name = "GetAreaCommonData", .leaf = true}]]
-  auto api_get_area_common_data(script_machine& vm, value const& area, value const& key, value const& input) -> value;
-  [[= script::ScriptFn{.name = "ClearAreaCommonData"}]]
-  auto Func_ClearAreaCommonData(std::wstring const& area) -> void;
-  [[= script::ScriptFn{.name = "DeleteAreaCommonData", .leaf = true}]]
-  auto Func_DeleteAreaCommonData(std::wstring const& area, value const& key) -> void;
-  [[= script::ScriptFn{.name = "CreateCommonDataArea", .leaf = true}]]
-  auto Func_CreateCommonDataArea(std::wstring const& area) -> void;
-  [[= script::ScriptFn{.name = "CopyCommonDataArea"}]]
-  auto Func_CopyCommonDataArea(std::wstring const& dst, std::wstring const& src) -> void;
-  [[= script::ScriptFn{.name = "IsCommonDataAreaExists", .leaf = true}]]
-  auto Func_IsCommonDataAreaExists(std::wstring const& area) -> bool;
-  [[= script::ScriptFn{.name = "GetCommonDataAreaKeyList"}]]
-  auto Func_GetCommonDataAreaKeyList() -> std::vector<std::wstring>;
-  [[= script::ScriptFn{.name = "GetCommonDataValueKeyList"}]]
-  auto Func_GetCommonDataValueKeyList(std::wstring const& area) -> std::vector<std::wstring>;
+  [[= script::ScriptFn{.name = "GetScriptArgument"}]] auto      Func_GetScriptArgument(double raw) -> value;
+  [[= script::ScriptFn{.name = "GetScriptArgumentCount"}]] auto Func_GetScriptArgumentCount() -> int;
+  [[= script::ScriptFn{.name = "SetScriptResult"}]] auto        Func_SetScriptResult(value const& result) -> void;
+  [[= script::ScriptFn{.name = "min", .leaf = true, .numeric = NumericBinding::min}]] auto Func_Min(double x, double y)
+    -> double;
+  [[= script::ScriptFn{.name = "max", .leaf = true, .numeric = NumericBinding::max}]] auto Func_Max(double x, double y)
+    -> double;
+  [[= script::ScriptFn{.name = "log", .leaf = true, .numeric = NumericBinding::log}]] auto Func_Log(double x) -> double;
+  [[= script::ScriptFn{.name = "log10", .leaf = true, .numeric = NumericBinding::log10}]] auto Func_Log10(double x)
+    -> double;
+  [[= script::ScriptFn{.name = "cos", .leaf = true, .numeric = NumericBinding::cos}]] auto Func_Cos(double x) -> double;
+  [[= script::ScriptFn{.name = "sin", .leaf = true, .numeric = NumericBinding::sin}]] auto Func_Sin(double x) -> double;
+  [[= script::ScriptFn{.name = "tan", .leaf = true, .numeric = NumericBinding::tan}]] auto Func_Tan(double x) -> double;
+  [[= script::ScriptFn{.name = "acos", .leaf = true, .numeric = NumericBinding::acos}]] auto Func_Acos(double x)
+    -> double;
+  [[= script::ScriptFn{.name = "asin", .leaf = true, .numeric = NumericBinding::asin}]] auto Func_Asin(double x)
+    -> double;
+  [[= script::ScriptFn{.name = "atan", .leaf = true, .numeric = NumericBinding::atan}]] auto Func_Atan(double x)
+    -> double;
+  [[= script::ScriptFn{.name = "atan2", .leaf = true, .numeric = NumericBinding::atan2}]] auto
+                                                                Func_Atan2(double x, double y) -> double;
+  [[= script::ScriptFn{.name = "rand", .leaf = true}]] auto     api_rand(double low, double high) -> double;
+  [[= script::ScriptFn{.name = "ToString", .leaf = true}]] auto Func_ToString(script_machine& vm, value const& input)
+    -> ScriptString;
+  [[= script::ScriptFn{.name = "IntToString", .leaf = true}]] auto Func_IntToString(int number) -> std::wstring;
+  [[= script::ScriptFn{.name = "itoa", .leaf = true}]] auto        Func_ItoA(int number) -> std::wstring;
+  [[= script::ScriptFn{.name = "rtoa", .leaf = true}]] auto        Func_RtoA(double number) -> std::wstring;
+  [[= script::ScriptFn{.name = "rtos", .leaf = true}]] auto        Func_RtoS(std::wstring const& format, double num)
+    -> std::wstring;
+  [[= script::ScriptFn{.name = "vtos", .leaf = true}]] auto Func_VtoS(std::wstring const& format, value const& input)
+    -> std::wstring;
+  [[= script::ScriptFn{.name = "atoi", .leaf = true}]] auto Func_AtoI(std::wstring const& text) -> int;
+  [[= script::ScriptFn{.name = "ator", .leaf = true}]] auto Func_AtoR(std::wstring const& text) -> double;
+  [[= script::ScriptFn{.name = "TrimString"}]] auto         Func_TrimString(std::wstring const& text) -> std::wstring;
+  [[= script::ScriptFn{
+    .name = "SplitString"
+  }]] auto Func_SplitString(std::wstring const& text, std::wstring const& delimiter) -> std::vector<std::wstring>;
+  [[= script::ScriptFn{.name = "GetModuleDirectory"}]] auto        Func_GetModuleDirectory() -> std::wstring;
+  [[= script::ScriptFn{.name = "GetMainScriptDirectory"}]] auto    Func_GetMainScriptDirectory() -> std::wstring;
+  [[= script::ScriptFn{.name = "GetCurrentScriptDirectory"}]] auto Func_GetCurrentScriptDirectory(script_machine& vm)
+    -> ScriptString;
+  [[= script::ScriptFn{.name = "GetFileDirectory"}]] auto Func_GetFileDirectory(std::wstring const& path)
+    -> std::wstring;
+  [[= script::ScriptFn{.name = "GetFilePathList"}]] auto Func_GetFilePathList(std::wstring const& path)
+    -> std::vector<std::wstring>;
+  [[= script::ScriptFn{.name = "GetDirectoryList"}]] auto Func_GetDirectoryList(std::wstring const& path)
+    -> std::vector<std::wstring>;
+  [[= script::ScriptFn{.name = "GetCurrentDateTimeS"}]] auto Func_GetCurrentDateTimeS() -> std::wstring;
+  [[= script::ScriptFn{.name = "WriteLog"}]] auto            Func_WriteLog(std::wstring const& message) -> void;
+  [[= script::ScriptFn{.name = "RaiseError"}]] auto          Func_RaiseError(std::wstring const& message) -> void;
+  [[= script::ScriptFn{
+    .name = "SetDefaultCommonDataArea"
+  }]] auto Func_SetDefaultCommonDataArea(std::wstring const& area) -> void;
+  [[= script::ScriptFn{.name = "SetCommonData", .leaf = true}]] auto
+    Func_SetCommonData(script_machine& vm, value const& key, value const& input) -> void;
+  [[= script::ScriptFn{.name = "GetCommonData", .leaf = true}]] auto
+    Func_GetCommonData(script_machine& vm, value const& key, value const& input) -> value;
+  [[= script::ScriptFn{.name = "ClearCommonData"}]] auto                Func_ClearCommonData() -> void;
+  [[= script::ScriptFn{.name = "DeleteCommonData", .leaf = true}]] auto Func_DeleteCommonData(value const& key) -> void;
+  [[= script::ScriptFn{.name = "SetAreaCommonData", .leaf = true}]] auto
+    api_set_area_common_data(script_machine& vm, value const& area, value const& key, value const& input) -> void;
+  [[= script::ScriptFn{.name = "GetAreaCommonData", .leaf = true}]] auto
+    api_get_area_common_data(script_machine& vm, value const& area, value const& key, value const& input) -> value;
+  [[= script::ScriptFn{.name = "ClearAreaCommonData"}]] auto Func_ClearAreaCommonData(std::wstring const& area) -> void;
+  [[= script::ScriptFn{.name = "DeleteAreaCommonData", .leaf = true}]] auto
+    Func_DeleteAreaCommonData(std::wstring const& area, value const& key) -> void;
+  [[= script::ScriptFn{.name = "CreateCommonDataArea", .leaf = true}]] auto Func_CreateCommonDataArea(
+    std::wstring const& area
+  ) -> void;
+  [[= script::ScriptFn{
+    .name = "CopyCommonDataArea"
+  }]] auto Func_CopyCommonDataArea(std::wstring const& dst, std::wstring const& src) -> void;
+  [[= script::ScriptFn{.name = "IsCommonDataAreaExists", .leaf = true}]] auto Func_IsCommonDataAreaExists(
+    std::wstring const& area
+  ) -> bool;
+  [[= script::ScriptFn{.name = "GetCommonDataAreaKeyList"}]] auto Func_GetCommonDataAreaKeyList()
+    -> std::vector<std::wstring>;
+  [[= script::ScriptFn{
+    .name = "GetCommonDataValueKeyList"
+  }]] auto Func_GetCommonDataValueKeyList(std::wstring const& area) -> std::vector<std::wstring>;
 
   // Compatibility callbacks for callers registering these bindings separately.
   static auto Func_Rand(script_machine* vm, int, value const* args) -> value {
@@ -1051,16 +1108,27 @@ class ScriptClientBase {
   std::vector<function>                  func_;
   ::engine::script::DialectProfile const profile_;
   std::uint64_t                          registry_{}, overlay_key_{};
+  using IncludeScope = ::engine::script::IncludeScope;
+  IncludeScope include_scope_{};
+
+  auto set_include_scope(IncludeScope scope) -> void {
+    if (!script::matches(profile_.enabled, script::Dialect::ph3sx)) return;
+    include_scope_   = scope;
+    auto const bytes = std::as_bytes(std::span{&scope, 1});
+    registry_        = ::engine::script::fingerprint(bytes, registry_);
+    overlay_key_     = ::engine::script::fingerprint(bytes, overlay_key_);
+  }
 
   static auto signature(std::span<function const> table) -> std::uint64_t {
     auto key = static_cast<std::uint64_t>(table.size());
     for (auto const& fn: table) {
       key = ::engine::script::fingerprint(std::as_bytes(std::span(std::string_view(fn.name))), key);
-      std::array<std::uint64_t, 12> fields{
+      std::array<std::uint64_t, 14> fields{
         fn.variadic,
         static_cast<unsigned>(fn.direct_values != nullptr)
           | (static_cast<unsigned>(fn.scalar_overload) << 1)
-          | (static_cast<unsigned>(fn.direct_vm) << 2),
+          | (static_cast<unsigned>(fn.direct_vm) << 2)
+          | (static_cast<unsigned>(fn.integral_input) << 3),
         fn.effects.bits(),
         std::bit_cast<std::uintptr_t>(fn.func) - std::bit_cast<std::uintptr_t>(&signature),
         fn.arguments,
@@ -1070,7 +1138,10 @@ class ScriptClientBase {
         static_cast<unsigned>(fn.number),
         static_cast<unsigned>(fn.return_kind),
         fn.direct ? std::bit_cast<std::uintptr_t>(fn.direct) - std::bit_cast<std::uintptr_t>(&signature) : 0,
-        fn.dialects
+        fn.dialects,
+        fn.integral_result,
+        fn.direct_values ? std::bit_cast<std::uintptr_t>(fn.direct_values) - std::bit_cast<std::uintptr_t>(&signature)
+                         : 0
       };
       key = ::engine::script::fingerprint(std::as_bytes(std::span(fields)), key);
     }
@@ -1082,10 +1153,10 @@ class ScriptClientBase {
   std::uint64_t                            client_thread_id_{};
   std::int64_t                             id_script_{ID_SCRIPT_FREE};
 
-  std::mutex           argument_lock_;
-  std::map<int, value> arguments_;
-  int                  argument_count_{};
-  value                value_res_;
+  std::mutex            argument_lock_;
+  std::map<int, value>  arguments_;
+  int                   argument_count_{};
+  value                 value_res_;
   world::Events<value>* event_context_{};
 
   auto add_function(std::string_view name, callback f, unsigned arguments) -> void;
@@ -1101,16 +1172,19 @@ class ScriptClientBase {
     if (script::matches(profile_.enabled, script::Dialect::ph3sx)) {
       // Host tables are added after the standard library. Keep a dialect-specific
       // overload ahead of legacy bindings of the same name and arity.
-      for (auto const& f : Table) {
+      for (auto const& f: Table) {
         if (!(f.dialects & profile_.enabled)) continue;
         auto existing = std::ranges::find_if(func_, [&](auto const& item) {
-          return item.name == f.name && (item.arguments == f.arguments ||
-            (f.variadic && item.arguments >= f.arguments) || (item.variadic && f.arguments >= item.arguments));
+          return item.name == f.name
+              && (item.arguments == f.arguments
+                  || (f.variadic && item.arguments >= f.arguments)
+                  || (item.variadic && f.arguments >= item.arguments));
         });
         if (existing == func_.end()) func_.push_back(f);
         else if (!script::matches(f.dialects, script::Dialect::core)) *existing = f;
       }
-    } else if (core && ::engine::script::matches(profile_.enabled, ::engine::script::Dialect::core)) func_.append_range(Table);
+    } else if (core && ::engine::script::matches(profile_.enabled, ::engine::script::Dialect::core))
+      func_.append_range(Table);
     else
       for (auto const& f: Table)
         if (f.dialects & profile_.enabled) func_.push_back(f);
@@ -1131,11 +1205,13 @@ using InternedKey = engine::world::Key;
 using CommonMutex = std::recursive_mutex;
 
 class ScriptCommonData: public engine::script::CommonArea<value, CommonMutex> {
+  friend class ScriptCommonDataManager;
+
  public:
   using CommonArea::CommonArea;
   ~ScriptCommonData();
-  ScriptCommonData(ScriptCommonData const&)            = delete;
-  ScriptCommonData(ScriptCommonData&&)                 = delete;
+  ScriptCommonData(ScriptCommonData const&)                    = delete;
+  ScriptCommonData(ScriptCommonData&&)                         = delete;
   auto operator=(ScriptCommonData const&) -> ScriptCommonData& = delete;
   auto operator=(ScriptCommonData&&) -> ScriptCommonData&      = delete;
 
@@ -1168,20 +1244,25 @@ class ScriptCommonDataManager:
  public:
   explicit ScriptCommonDataManager(std::uint64_t main_thread_id = 0);
   ~ScriptCommonDataManager();
-  ScriptCommonDataManager(ScriptCommonDataManager const&)            = delete;
-  ScriptCommonDataManager(ScriptCommonDataManager&&)                 = delete;
+  ScriptCommonDataManager(ScriptCommonDataManager const&)                    = delete;
+  ScriptCommonDataManager(ScriptCommonDataManager&&)                         = delete;
   auto operator=(ScriptCommonDataManager const&) -> ScriptCommonDataManager& = delete;
   auto operator=(ScriptCommonDataManager&&) -> ScriptCommonDataManager&      = delete;
 
   auto load_handle(std::string const& area, std::string const& key, value const* initial) -> std::int64_t;
   auto access_handle(std::int64_t id, value* read, value const* write) -> bool;
+
  private:
   struct Slot {
     std::weak_ptr<ScriptCommonData> area;
-    std::string name, key;
-    std::uint64_t token{};
+    std::string                     name, key;
   };
-  std::vector<Slot> slots_;
+
+  // Handles belong to the key, but each manager admits them separately.
+  std::unordered_map<std::uint64_t, Slot> slots_;
+  std::size_t                             next_sweep_{};
+  auto                                    sweep_handles() -> void;
+
  public:
   auto structure_epoch() const noexcept { return epoch(); }
 
@@ -1287,8 +1368,8 @@ class ScriptManagerCore {
     PendingLoad(ScriptManagerCore& manager, Owner const& script, std::wstring const& path):
       table(manager.group_.pin_registry()), owner(script), ticket(table->enqueue(owner, path)) {}
 
-    PendingLoad(PendingLoad const&)            = delete;
-    PendingLoad(PendingLoad&&)                 = delete;
+    PendingLoad(PendingLoad const&)                    = delete;
+    PendingLoad(PendingLoad&&)                         = delete;
     auto operator=(PendingLoad const&) -> PendingLoad& = delete;
     auto operator=(PendingLoad&&) -> PendingLoad&      = delete;
 
@@ -1297,9 +1378,9 @@ class ScriptManagerCore {
     }
   };
 
-  VfsHost*                                           files_{};
-  std::optional<Callback<void(std::wstring const&)>> error_{};
-  std::uint64_t                                      thread_ = client_thread_id();
+  VfsHost*                            files_{};
+  Callback<void(std::wstring const&)> error_{};
+  std::uint64_t                       thread_ = client_thread_id();
 
   auto host() noexcept -> Host& { return static_cast<Host&>(*this); }
 
@@ -1321,8 +1402,8 @@ class ScriptManagerCore {
     group_.detach();
   }
 
-  ScriptManagerCore(ScriptManagerCore const&)            = delete;
-  ScriptManagerCore(ScriptManagerCore&&)                 = delete;
+  ScriptManagerCore(ScriptManagerCore const&)                    = delete;
+  ScriptManagerCore(ScriptManagerCore&&)                         = delete;
   auto operator=(ScriptManagerCore const&) -> ScriptManagerCore& = delete;
   auto operator=(ScriptManagerCore&&) -> ScriptManagerCore&      = delete;
 
@@ -1380,7 +1461,7 @@ class ScriptManagerCore {
 
   auto load_script_file(std::wstring const& path, Owner const& script) {
     return group_.load_script(path, script, [&](std::wstring error) {
-      if (error_) (*error_)(error);
+      if (error_) error_(error);
       host().record_error(std::move(error));
     });
   }
@@ -1415,7 +1496,8 @@ class ScriptManagerCore {
 
   auto request_event_all(int type, std::span<value const> args = {}) -> void { group_.notify(type, args); }
 
-  [[nodiscard]] auto get_script_result(std::int64_t id, bool search_load = true, bool search_relative = false) -> value {
+  [[nodiscard]] auto get_script_result(std::int64_t id, bool search_load = true, bool search_relative = false)
+    -> value {
     return group_.get_script_result(id, search_load, search_relative);
   }
 
@@ -1444,9 +1526,7 @@ class ManagedClient: public Base {
 
   ManagedClient() { register_managed(); }
 
-  explicit ManagedClient(runtime::ClientServices const& services): Base(services) {
-    register_managed();
-  }
+  explicit ManagedClient(runtime::ClientServices const& services): Base(services) { register_managed(); }
 
   auto set_script_manager(Manager* manager) -> void {
     script_manager_ = manager;
@@ -1460,8 +1540,8 @@ class ManagedClient: public Base {
   auto reset() -> bool {
     ended_                 = false;
     pending_object_delete_ = false;
-    event_.type = 0;
-    event_.args = {};
+    event_.type            = this->typed_script() ? -1 : 0;
+    event_.args            = {};
     return Base::reset();
   }
 
@@ -1482,14 +1562,15 @@ class ManagedClient: public Base {
   auto take_object_delete() -> bool { return pending_object_delete_.exchange(false, std::memory_order_acq_rel); }
 
   [[nodiscard]] auto event_ordered() const noexcept -> bool {
-    return this->client_ports().event.has_value() || (this->machine_ && this->machine_->ordered());
+    return this->client_ports().event || (this->machine_ && this->machine_->ordered());
   }
 
   [[nodiscard]] auto accepts_wildcard_events() const noexcept -> bool {
     return this->machine_ && this->machine_->accepts_wildcard_events();
   }
+
   [[nodiscard]] auto subscribed_events() const noexcept -> script::EventRouter const& {
-    static const script::EventRouter empty{};
+    static script::EventRouter const empty{};
     return this->machine_ ? this->machine_->subscribed_events() : empty;
   }
 
@@ -1512,11 +1593,11 @@ class ManagedClient: public Base {
       || !this->machine_->listens()
       || (!this->machine_->ordered() && !this->machine_->handles_event(type))
     ) {
-      if (mark) (*mark)(type, count);
+      if (mark) mark(type, count);
       return {};
     }
     auto&& args = std::forward<Build>(build_args)();
-    if (mark) (*mark)(type, args.size());
+    if (mark) mark(type, args.size());
     return event_.send(type, args, this->value_res_, [&] {
       this->machine_->notify_event(type, this->value_res_);
       if (this->machine_->get_error()) {
@@ -1538,15 +1619,18 @@ class ManagedClient: public Base {
   }
 
  public:
-  [[= script::ScriptFn{.name = "LoadScript"}]]
-  auto Func_LoadScript(std::wstring path) -> std::int64_t { return load(path, false); }
+  [[= script::ScriptFn{.name = "LoadScript"}]] auto Func_LoadScript(std::wstring path) -> std::int64_t {
+    return load(path, false);
+  }
 
-  [[= script::ScriptFn{.name = "LoadScriptInThread"}]]
-  auto Func_LoadScriptInThread(std::wstring path) -> std::int64_t { return load(path, true); }
+  [[= script::ScriptFn{.name = "LoadScriptInThread"}]] auto Func_LoadScriptInThread(std::wstring path) -> std::int64_t {
+    return load(path, true);
+  }
 
   [[= script::ScriptFn{.name = "StartScript"}]] auto Func_StartScript(std::int64_t id) -> void {
     if (script_manager_) {
-      if (script::matches(this->profile_.enabled, script::Dialect::ph3sx) && script_manager_->running_script(id)) return;
+      if (script::matches(this->profile_.enabled, script::Dialect::ph3sx) && script_manager_->running_script(id))
+        return;
       script_manager_->start_loaded_script(id);
       if (script_manager_->is_error()) this->report_script_error(script_manager_->load_error());
     }
@@ -1556,15 +1640,15 @@ class ManagedClient: public Base {
     if (script_manager_) script_manager_->close_script(id);
   }
 
-  [[= script::ScriptFn{.name = "IsCloseScript", .leaf = true}]]
-  auto Func_IsCloseScript(std::int64_t id) -> bool {
+  [[= script::ScriptFn{.name = "IsCloseScript", .leaf = true}]] auto Func_IsCloseScript(std::int64_t id) -> bool {
     if (!script_manager_ || !this->typed_script()) return !script_manager_ || script_manager_->is_close_script(id);
     auto target = script_manager_->get_script(id, true, true);
     return !target || target->is_end_script();
   }
 
-  [[= script::ScriptFn{.name = "GetOwnScriptID", .leaf = true}]]
-  auto Func_GetOwnScriptID() -> std::int64_t { return this->get_script_id(); }
+  [[= script::ScriptFn{.name = "GetOwnScriptID", .leaf = true}]] auto Func_GetOwnScriptID() -> std::int64_t {
+    return this->get_script_id();
+  }
 
   [[= script::ScriptFn{.name = "GetEventType", .leaf = true}]] auto Func_GetEventType() -> int { return event_.type; }
 
@@ -1595,7 +1679,8 @@ class ManagedClient: public Base {
   }
 
   [[= script::ScriptFn{.name = "GetScriptResult"}]] auto Func_GetScriptResult(std::int64_t id) -> value {
-    return script_manager_ ? script_manager_->get_script_result(id, !this->typed_script(), this->typed_script()) : value{};
+    return script_manager_ ? script_manager_->get_script_result(id, !this->typed_script(), this->typed_script())
+                           : value{};
   }
 
   [[= script::ScriptFn{.name = "SetAutoDeleteObject", .leaf = true}]] auto Func_SetAutoDeleteObject(bool enable)
@@ -1669,14 +1754,13 @@ class ManagedClient: public Base {
   }
 
   auto object_ids(script_machine& vm, bool filter_owner, std::int64_t owner = 0) -> value {
-    auto* type = vm.get_engine()->get_array_type(vm.get_engine()->get_int_type());
-    auto result = value::from_cell(script::Value::sequence(type));
+    auto* type   = vm.get_engine()->get_array_type(vm.get_engine()->get_int_type());
+    auto  result = value::from_cell(script::Value::sequence(type));
     if constexpr (requires { this->get_object_manager()->get_valid_object_identifier(); }) {
       if (auto objects = this->get_object_manager()) {
-        for (auto id : objects->get_valid_object_identifier()) {
-          auto item = objects->get_object(id);
-          if (item && (!filter_owner || item->get_script_id() == owner)) result.append(type, value::integer(id));
-        }
+        if (filter_owner && owner == -1) return result;
+        for (auto id: objects->get_valid_object_identifier())
+          if (!filter_owner || this->Obj_GetParentScriptID(id) == owner) result.append(type, value::integer(id));
       }
     }
     return result;
@@ -1720,8 +1804,9 @@ class ManagedClient: public Base {
       broadcast(script_machine* vm, int n, value const* args) -> value {
       auto& self = *static_cast<ManagedClient*>(vm->data);
       if (!self.script_manager_ || !self.check_run_in_main_thread()) return {};
-      self.script_manager_->request_event_all(static_cast<int>(args[0].as_int()),
-                                             {args + 1, static_cast<std::size_t>(n - 1)});
+      self.script_manager_->request_event_all(
+        static_cast<int>(args[0].as_int()), {args + 1, static_cast<std::size_t>(n - 1)}
+      );
       return {};
     }
   };
@@ -1731,24 +1816,31 @@ class ManagedClient: public Base {
   struct ClassicBindings {
     static constexpr auto const& table() {
       static constexpr auto entries = script::collect_bindings<ManagedClient, script::DxAdapter>(
-        std::to_underlying(script::Dialect::core), "LoadScript");
+        std::to_underlying(script::Dialect::core), "LoadScript"
+      );
       return entries;
     }
+
     constexpr auto size() const { return table().size(); }
+
     constexpr auto begin() const { return table().begin(); }
+
     constexpr auto end() const { return table().end(); }
+
     constexpr auto data() const { return table().data(); }
+
     constexpr auto operator[](std::size_t i) const -> function const& { return table()[i]; }
   };
+
   static constexpr ClassicBindings bindings{};
 
   auto register_managed() -> void {
-    this->event_context_ = &event_;
+    this->event_context_        = &event_;
     static constexpr auto table = ClassicBindings::table();
     this->template add_function<table>();
     if (script::matches(this->profile_.enabled, script::Dialect::ph3sx)) {
-      static constexpr auto extended = script::collect_bindings<ManagedClient, script::DxAdapter>(
-        std::to_underlying(script::Dialect::ph3sx));
+      static constexpr auto extended =
+        script::collect_bindings<ManagedClient, script::DxAdapter>(std::to_underlying(script::Dialect::ph3sx));
       this->template add_function<extended>();
       static constexpr auto events = script::collect_bindings<EventBinding, script::DxAdapter>(EventBinding::mask);
       this->template add_function<events>();
@@ -1759,14 +1851,12 @@ class ManagedClient: public Base {
 
 namespace engine::runtime {
 // Common keys still use the legacy CP932 or escaped Unicode key scheme.
-inline auto area_key(std::string_view key) -> std::string {
-  return script::common_key(script::to_script_text(key));
-}
+inline auto area_key(std::string_view key) -> std::string { return script::common_key(script::to_script_text(key)); }
 
 auto point_string(auto& types, std::u32string_view input) -> value {
-  auto* type = types.get_string_type();
-  auto result = value::from_cell(script::Value::sequence(type));
-  for (auto ch : input) result.append(type, value{types.get_char_type(), ch});
+  auto* type   = types.get_string_type();
+  auto  result = value::from_cell(script::Value::sequence(type));
+  for (auto ch: input) result.append(type, value{types.get_char_type(), ch});
   return result;
 }
 }  // namespace engine::runtime

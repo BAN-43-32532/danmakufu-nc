@@ -34,7 +34,7 @@ namespace {
 void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
     output(std::format("ecs failed at {}\n", loc.line()));
-    std::exit(1);
+    std::terminate();
   }
 }
 
@@ -66,7 +66,7 @@ void sound_bridge(Application& app) {
   auto& files      = app.files;
   auto& textures   = app.textures;
   auto& device     = app.api;
-  auto  player_for = [&](auto const& name) { return (*device.sound)(name, false); };
+  auto  player_for = [&](auto const& name) { return device.sound(name, false); };
 
   struct Manager final: DxScriptObjectManager {
     auto pending() const { return map_reserved_sound_.size(); }
@@ -242,7 +242,7 @@ void sound_bridge(Application& app) {
   independent->mark_for_deletion();
   independent = nullptr;
   app.update_audio();
-  check(bool(sink.flush()));
+  check(static_cast<bool>(sink.flush()));
   sink.remove_sink(listener);
   journal.sink = nullptr;
   sink.close();
@@ -278,17 +278,21 @@ void check_texture_bindings(Application& app) {
 
   auto path  = std::filesystem::temp_directory_path() / ("texture_" + std::to_string(test_files::process_id()) + ".bmp");
   auto bytes = engine::image::encode_bmp({4, 2, std::vector<std::uint8_t>(32, 255)});
-  check(bool(bytes));
+  check(static_cast<bool>(bytes));
   test_files::write(path, std::as_bytes(std::span(*bytes)));
   auto                    name = path.generic_wstring();
   engine::session::Config config{};
   config.headless = true;
   engine::session::EngineCore core(config, {});
   auto&                       ctx = core.context;
-  check(bool(ctx.jobs.start({3})));
+  check(static_cast<bool>(ctx.jobs.start({3})));
   engine::preload::Queue queue;
   auto                   start = [&] {
-    check(bool(queue.start({std::vector<std::string>(16, engine::io::utf8_path(name)), {}}, ctx.jobs, core.content, ctx.files, "")));
+    check(
+      static_cast<bool>(queue.start(
+        {std::vector<std::string>(16, engine::io::utf8_path(name)), {}}, ctx.jobs, core.content, ctx.files, ""
+      ))
+    );
   };
   auto wait = [&] {
     for (int i = 0; i < 5000 && queue.pending(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -340,7 +344,7 @@ void check_texture_bindings(Application& app) {
   // Hold the registry gate until the caller's wrapper has gone away.
   auto block = [&](auto test) {
     std::atomic<bool> entered{}, release{};
-    check(bool(app.core.context.jobs.post_loading([&] {
+    check(static_cast<bool>(app.core.context.jobs.post_loading([&] {
       entered = true;
       entered.notify_one();
       release.wait(false);
@@ -359,7 +363,7 @@ void check_texture_bindings(Application& app) {
     check(data->get_width() == 4 && !data->loaded());
     pending = data;
     check(files.post(&textures, engine::Callback<void()>{[&] {
-      if (!pending->loaded()) std::abort();
+      if (!pending->loaded()) std::terminate();
     }}));
     textures.clear();
   });
@@ -387,7 +391,7 @@ void graphics_pipeline(rt::GraphicsHost& session) {
   namespace gfx = engine::graphics;
   std::array<engine::session::TransformedVertex, 4> quad;
   for (unsigned i = 0; i < 4; ++i) {
-    auto x = float(i % 2), y = float(i / 2);
+    auto x = static_cast<float>(i % 2), y = static_cast<float>(i / 2);
     quad[i] = {
       {x * 32, y * 32, 0, 1},
       0xffffffff, {x, y}
@@ -519,7 +523,7 @@ void check_async_and_render_object() {
   engine::session::Config cfg{};
   cfg.headless = true;
   engine::session::EngineCore core(cfg, {});
-  check(bool(core.context.jobs.start({1})));
+  check(static_cast<bool>(core.context.jobs.start({1})));
   engine::script::CompiledScript::Installation install{core.runtime};
   Configuration                                config(engine::io::utf8_path(PathProperty::get_module_directory()));
   rt::TextureRef                               survivor;
@@ -554,7 +558,7 @@ void check_async_and_render_object() {
     old.reset();
     check(survivor == textures.find("reuse"));
     auto missing = app.image("__missing_async_texture__.png", background);
-    check(bool(missing));
+    check(static_cast<bool>(missing));
     app.files.wait();
     check(missing->loaded() && !missing->asset());
     auto [missing_info, fresh] = textures.request("__missing_async_info__.png");
@@ -677,7 +681,7 @@ void session_test_script_and_fps() {
   rt::FrameControl fps;
   fps.rate = -1;
   fps.fps  = 0;
-  check(fps.begin(0));
+  check(fps.begin({.limit = 0}));
   fps.end(0, false, false, false, [] {});
 }
 }  // namespace

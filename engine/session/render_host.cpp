@@ -67,7 +67,8 @@ auto skin_source() noexcept -> std::string_view {
          "\t\t\to.diffuse.w = materialAmbient.w * materialDiffuse.w;\r\n"
          "\t\t\r\n"
          "\t\t\to.tex0 = i.tex0;\r\n"
-         "\t\t\to.fog = fogFar <= fogNear ? (o.pos.z < fogFar ? 1.0f : 0.0f) : 1.0f - (o.pos.z - fogNear) / (fogFar - fogNear);\r\n"
+         "\t\t\to.fog = fogFar <= fogNear ? (o.pos.z < fogFar ? 1.0f : 0.0f) : 1.0f - (o.pos.z - fogNear) / (fogFar - "
+         "fogNear);\r\n"
          "\t\t\r\n"
          "\t\t\treturn o;\r\n"
          "\t\t}\r\n"
@@ -96,22 +97,6 @@ auto shader_text(VfsHost& files, std::string const& key) -> std::expected<std::s
   if (!utf) return std::unexpected("Invalid shader encoding: " + key);
   return std::move(*utf);
 }
-
-struct ShaderInclude final: shader::IncludeResolver {
-  VfsHost& files;
-
-  explicit ShaderInclude(VfsHost& host): files{host} {}
-
-  auto resolve(std::string_view name, std::string_view parent, bool system)
-    -> std::expected<std::pair<std::string, std::string>, std::string> override {
-    auto child   = system ? utility::PathProperty::module_directory()
-                          : std::string{parent.substr(0, parent.find_last_of("/\\") + 1)};
-    child       += name;
-    auto content = shader_text(files, child);
-    if (!content) return std::unexpected(content.error());
-    return std::pair{std::move(child), std::move(*content)};
-  }
-};
 }  // namespace
 
 auto compile_shader(GraphicsHost& host, VfsHost* files, ShaderSource input) -> shader::BuildResult {
@@ -125,20 +110,22 @@ auto compile_shader(GraphicsHost& host, VfsHost* files, ShaderSource input) -> s
   }
   auto const* program = input.text ? input.text : &source;
   if (files && program->contains('#')) {
-    ShaderInclude includes{*files};
-    auto          result = shader::preprocess(*program, input.key, &includes);
+    auto const includes = [files](shader::IncludeRequest request) -> shader::include_result {
+      auto const [name, parent, system] = request;
+      auto child                        = system ? utility::PathProperty::module_directory()
+                                                 : std::string{parent.substr(0, parent.find_last_of("/\\") + 1)};
+      child                            += name;
+      auto content                      = shader_text(*files, child);
+      if (!content) return std::unexpected(content.error());
+      return shader::IncludeSource{.path = std::move(child), .contents = std::move(*content)};
+    };
+    auto result = shader::preprocess(*program, includes, input.key);
     if (!result) return std::unexpected("Invalid shader include: " + label + " " + result.error());
     expanded = std::move(*result);
-    program = &expanded;
+    program  = &expanded;
   }
   auto result = host.shader_cache.compile(*program);
-  if (!result)
-    return std::unexpected(
-      "ShaderManager: Shader compile failed ["
-      + label
-      + "]\r\n\t"
-      + result.error()
-    );
+  if (!result) return std::unexpected("ShaderManager: Shader compile failed [" + label + "]\r\n\t" + result.error());
   return std::move(*result);
 }
 
@@ -215,24 +202,28 @@ auto VertexContext::constants(GraphicsHost const& host) const -> shader::VertexC
     0,
     1
   )};
-  auto const transform{world ? *world : math::identity()};
-  auto const view_projection{spatial ? math::mul(host.view, host.projection) : ortho};
+  auto const  transform{world ? *world : math::identity()};
+  auto const  view_projection{spatial ? math::mul(host.view, host.projection) : ortho};
   return {
-    .world = transform,
-    .view = spatial ? host.view : math::identity(),
-    .projection = spatial ? host.projection : ortho,
-    .view_projection = view_projection,
+    .world                 = transform,
+    .view                  = spatial ? host.view : math::identity(),
+    .projection            = spatial ? host.projection : ortho,
+    .view_projection       = view_projection,
     .world_view_projection = spatial ? math::mul(transform, view_projection)
-                                     : camera ? math::mul(*camera, ortho) : ortho,
-    .tint = math::Color::from_argb_u32(tint),
-    .fog_color = host.fog.color,
-    .fog_distance = {host.fog.start, host.fog.end},
-    .fog_enabled = spatial && host.fog.enabled
+                           : camera  ? math::mul(*camera, ortho)
+                                     : ortho,
+    .tint                  = math::Color::from_argb_u32(tint),
+    .fog_color             = host.fog.color,
+    .fog_distance          = {host.fog.start, host.fog.end},
+    .fog_enabled           = spatial && host.fog.enabled
   };
 }
 
 auto ShaderHost::bind(
-  GraphicsHost& host, std::shared_ptr<preload::GpuEffect> const& effect, int pass, VertexContext context
+  GraphicsHost&                              host,
+  std::shared_ptr<preload::GpuEffect> const& effect,
+  int                                        pass,
+  VertexContext                              context
 ) const -> bool {
   if (!effect || pass < 0) return false;
   auto        selected = state_.select(effect->program);

@@ -9,23 +9,15 @@ import subprocess
 import tempfile
 import time
 
+import playtest
+
 ROOT = Path(__file__).resolve().parents[1]
 GAMES = ("thrss", "bsm", "gml", "ibp", "th_ad", "iefh")
 
 
 def setup(game, root, exe):
-    src = ROOT / "playtest" / game
-    if game == "th_ad":
-        src /= "th_ad_v.1.10a"
-    for folder in ("script", "resource", "languages", "data"):
-        if (src / folder).is_dir():
-            shutil.copytree(src / folder, root / folder, copy_function=os.link)
-    for name in ("th_dnh.def", "config.dat"):
-        if (src / name).is_file():
-            os.link(src / name, root / name)
-    if game == "bsm" and (src / "dnc_config.dat").exists():
-        os.link(src / "dnc_config.dat", root / "dnc_config.dat")
-    os.link(exe, root / "dnc.exe")
+    playtest.prepare(playtest.discover()[game], root, settings=True)
+    shutil.copyfile(exe, root / "dnc.exe")
 
 
 def route(game):

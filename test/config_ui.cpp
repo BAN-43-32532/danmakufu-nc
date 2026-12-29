@@ -63,7 +63,7 @@ void theme_options(std::string_view program) {
     && effective.ui_nits == 140
   );
   for (int n = 0; n <= 10000; ++n)
-    check(std::abs(graphics::pq_to_nits(graphics::nits_to_pq(float(n))) - float(n)) < .5f);
+    check(std::abs(graphics::pq_to_nits(graphics::nits_to_pq(static_cast<float>(n))) - static_cast<float>(n)) < .5f);
   check(
     graphics::default_peak_slider_max(600) == 1000
     && graphics::default_peak_slider_max(601) == 2000
@@ -108,7 +108,7 @@ void theme_options(std::string_view program) {
     std::unique_ptr<SDL_Process, decltype(&SDL_DestroyProcess)> child(
       SDL_CreateProcess(args.data(), true), SDL_DestroyProcess
     );
-    check(bool(child));
+    check(static_cast<bool>(child));
     int                                        code = -1;
     std::size_t                                size{};
     std::unique_ptr<void, decltype(&SDL_free)> bytes(SDL_ReadProcess(child.get(), &size, &code), SDL_free);
@@ -125,20 +125,21 @@ void theme_options(std::string_view program) {
   }
   process("--legacy-multiline-string-line-offset=1", 2, "");
   check(config::defaults().at("game_mode") == "auto");
-  for (auto value: {"auto", "woo", "ph3", "ph3sx", "zlabel"}) check(config::valid("game_mode", value));
+  for (auto value: {"auto", "woo", "ph3", "ph3sx_130", "ph3sx", "zlabel"}) check(config::valid("game_mode", value));
   for (auto value: {"", "Woo", "1"}) check(!config::valid("game_mode", value));
-  process("--get-timing", 0, "high_refresh=1 logic_fps=auto game_speed=100 audio_sample_rate=auto audio_speed=original\n");
-  for (auto arg: {"--high-refresh=0", "--logic-fps=97", "--game-speed=125", "--audio-rate=88200", "--audio-speed=follow"})
+  process("--get-timing", 0, "high_refresh=1 logic_fps=auto game_fps=60 audio_sample_rate=auto audio_speed=original\n");
+  for (auto arg: {"--high-refresh=0", "--logic-fps=97", "--game-fps=120", "--audio-rate=88200", "--audio-speed=follow"})
     process(arg, 0, "");
-  process("--get-timing", 0, "high_refresh=0 logic_fps=97 game_speed=125 audio_sample_rate=88200 audio_speed=follow\n");
-  for (auto arg: {"--logic-fps=14", "--logic-fps=481", "--logic-fps=60.5", "--game-speed=24", "--game-speed=401",
-                  "--game-speed=100x", "--audio-rate=22050", "--audio-speed=bogus", "--high-refresh=2"})
+  process("--get-timing", 0, "high_refresh=0 logic_fps=97 game_fps=120 audio_sample_rate=88200 audio_speed=follow\n");
+  for (auto arg: {"--logic-fps=14", "--logic-fps=481", "--logic-fps=60.5", "--game-fps=59", "--game-fps=301",
+                  "--game-fps=60.5", "--game-fps=100x", "--audio-rate=22050", "--audio-speed=bogus", "--high-refresh=2"})
     process(arg, 2, "");
-  for (auto arg: {"--high-refresh=1", "--logic-fps=auto", "--game-speed=100", "--audio-rate=auto", "--audio-speed=original"})
+  for (auto arg: {"--high-refresh=1", "--logic-fps=auto", "--game-fps=60", "--audio-rate=auto", "--audio-speed=original"})
     process(arg, 0, "");
   for (auto rate: presentation::audio_rates) check(config::valid("audio_sample_rate", rate));
   for (auto fps: {"15", "480"}) check(config::valid("logic_fps", fps));
-  for (auto speed: {"25", "400"}) check(config::valid("game_speed", speed));
+  check(!config::valid("game_fps", "59") && !config::valid("game_fps", "301"));
+  for (auto fps: {"60", "300"}) check(config::valid("game_fps", fps));
   process("--separate-text=0", 0, "");
   process("--get-graphics", 0, "sprite_filter=bicubic filter=sharp_bilinear subpixel=1 separate_text=0 cas=1 cas_sharpness=35 fxaa=0 fxaa_strength=100\r\n");
   process("--separate-text=bogus", 2, "");
@@ -152,6 +153,8 @@ void theme_options(std::string_view program) {
   process("--get-game-mode", 0, "game_mode=auto\n");
   process("--game-mode=ph3", 0, "");
   process("--get-game-mode", 0, "game_mode=ph3\n");
+  process("--game-mode=ph3sx_130", 0, "");
+  process("--get-game-mode", 0, "game_mode=ph3sx_130\n");
   process("--game-mode=ph3sx", 0, "");
   process("--get-game-mode", 0, "game_mode=ph3sx\n");
   process("--game-mode=zlabel", 0, "");
@@ -169,12 +172,20 @@ void theme_options(std::string_view program) {
     auto        path = exe.string();
     std::array<char const*, 4> args{path.c_str(), "--allow-multiple", "--get-ui-theme", nullptr};
     std::unique_ptr<SDL_Process, decltype(&SDL_DestroyProcess)> child(SDL_CreateProcess(args.data(), true), SDL_DestroyProcess);
-    check(bool(child));
+    check(static_cast<bool>(child));
     int                                        code = -1;
     std::size_t                                size{};
     std::unique_ptr<void, decltype(&SDL_free)> bytes(SDL_ReadProcess(child.get(), &size, &code), SDL_free);
     check(code == 0 && size == std::string_view("ui_theme=dark\n").size());
     check(bytes && std::string_view(static_cast<char const*>(bytes.get()), size) == "ui_theme=dark\n");
+  }
+  {
+    config::Configuration fresh{engine::io::utf8_path(dir.wstring())};
+    auto const            original = fresh.graphics;
+    auto const            window   = fresh.get_window_size();
+    constexpr auto invalid = std::to_array<std::string_view>({"--mute=1", "--window-size=1280x960", "--gpu=bad"});
+    check(desktop::cli(fresh, invalid) == 2);
+    check(fresh.graphics == original && fresh.get_window_size() == window);
   }
   auto command = [&](std::string_view option, int expected, std::string_view output) {
     config::Configuration fresh(engine::io::utf8_path(dir.wstring()));
@@ -350,8 +361,8 @@ void footer_geometry(engine::imgui::Host& host, desktop::View& view, float dpi) 
     for (auto lang: config_text::languages) {
       view.draft.graphics.at("ui_language") = lang;
       for (auto [width, height, rows]: sizes) {
-        auto w = static_cast<int>(float(width) * dpi);
-        auto h = static_cast<int>(float(height) * dpi);
+        auto w = static_cast<int>(static_cast<float>(width) * dpi);
+        auto h = static_cast<int>(static_cast<float>(height) * dpi);
         host.begin({w, h, 1});
         check(view.draw() == desktop::Action::none);
         for (auto tab: {config_ui::ConfigTab::device, config_ui::ConfigTab::graphics}) {
@@ -363,7 +374,9 @@ void footer_geometry(engine::imgui::Host& host, desktop::View& view, float dpi) 
             check(view.number_rects.size() == 12);
             for (std::size_t i = 0; i < view.number_rects.size(); ++i) {
               auto box = view.number_rects[i];
-              check(box.min_x >= 0 && box.max_x <= float(w) && box.max_x > box.min_x && box.max_y > box.min_y);
+              check(
+                box.min_x >= 0 && box.max_x <= static_cast<float>(w) && box.max_x > box.min_x && box.max_y > box.min_y
+              );
               for (auto prev: std::span(view.number_rects).first(i))
                 check(
                   box.min_x >= prev.max_x
@@ -391,7 +404,7 @@ void footer_geometry(engine::imgui::Host& host, desktop::View& view, float dpi) 
         bounds[3].min_x -= label_width(config_text::theme);
         for (std::size_t i = 0; i < bounds.size(); ++i) {
           auto a = bounds[i];
-          verify(a.min_x >= 0 && a.max_x <= float(w) && a.min_y >= 0 && a.max_y <= float(h));
+          verify(a.min_x >= 0 && a.max_x <= static_cast<float>(w) && a.min_y >= 0 && a.max_y <= static_cast<float>(h));
           verify(a.min_x < a.max_x && a.min_y < a.max_y);
           if (i % 2) verify(a.min_y == bounds[i - 1].min_y);
           for (auto b: std::span(bounds).first(i)) {
@@ -401,7 +414,7 @@ void footer_geometry(engine::imgui::Host& host, desktop::View& view, float dpi) 
         }
         auto const left = bounds[0], middle = bounds[2], right = bounds[4];
         verify(left.min_x == style.WindowPadding.x);
-        verify(std::abs(bounds[5].max_x + style.WindowPadding.x - float(w)) <= 1);
+        verify(std::abs(bounds[5].max_x + style.WindowPadding.x - static_cast<float>(w)) <= 1);
         if (rows == 1) {
           verify(left.min_y == middle.min_y && middle.min_y == right.min_y);
           verify(std::abs((middle.min_x - bounds[1].max_x) - (right.min_x - bounds[3].max_x)) <= 2);
@@ -476,6 +489,14 @@ void translations() {
         automatic,
         game_section,
         game_mode_label,
+        auto_detected_format,
+        auto_skip_tip,
+        high_refresh_tip,
+        socd_tip,
+        audio_speed_tip,
+        separate_text_tip,
+        fxaa_tip,
+        cas_tip,
         skip_key,
         socd_last_input,
         no_pad,
@@ -534,6 +555,7 @@ void translations() {
          maintenance
        })
     for (auto const& row: rows) validate(row);
+  check(tabs[0][1] == "基本");
   check(tabs[3][1] == "其他");
   check(CacheResult::cleared(2, 123, 0).status[1] == "清除 2 个缓存文件，释放 123 字节，失败 0 项。");
 }
@@ -590,7 +612,7 @@ auto main(int argc, char** argv) -> int {
   presentation::Output output;
   auto                 renderer = std::make_unique<graphics::Renderer<graphics::D3d11Backend>>();
   auto&                gpu      = *renderer;
-  check(bool(gpu.initialize({.prefer_warp = !capture, .enable_debug_layer = true, .prewarm = false})));
+  check(static_cast<bool>(gpu.initialize({.prefer_warp = !capture, .enable_debug_layer = true, .prewarm = false})));
   check(gpu.telemetry().is_warp != capture);
   output.install(std::move(renderer));
   imgui::Host   host;
@@ -605,7 +627,7 @@ auto main(int argc, char** argv) -> int {
   for (float dpi: {1.f, 1.25f, 1.5f}) {
     int  w = static_cast<int>(920 * dpi), h = static_cast<int>(688 * dpi);
     auto target = gpu.create_render_target(static_cast<unsigned>(w), static_cast<unsigned>(h));
-    check(bool(target));
+    check(static_cast<bool>(target));
     for (auto mode: {ThemeMode::light, ThemeMode::dark, ThemeMode::high_contrast}) {
       view.style(mode, dpi);
       for (auto lang: config_text::languages) {
@@ -639,7 +661,7 @@ auto main(int argc, char** argv) -> int {
               view.update_status.clear();
             }
             if (pixels_needed && i == 2)
-              check(bool(host.submit(output, stats, *target)) && stats.draws && stats.passes == 1);
+              check(static_cast<bool>(host.submit(output, stats, *target)) && stats.draws && stats.passes == 1);
             else gui::EndFrame();
           }
           if (tab == ConfigTab::device) {
@@ -647,21 +669,28 @@ auto main(int argc, char** argv) -> int {
             check(socd.min_x > 0 && socd.min_x < socd.max_x && socd.max_x <= static_cast<float>(w));
             check(socd.min_y > 0 && socd.min_y < socd.max_y && socd.max_y < view.footer_layout.controls[0].min_y);
             auto const& box = view.game_mode_rect;
-            check(box.min_x > 0 && box.min_x < box.max_x && box.max_x <= float(w));
+            check(box.min_x > 0 && box.min_x < box.max_x && box.max_x <= static_cast<float>(w));
             check(box.min_y > 0 && box.min_y < box.max_y && box.max_y < view.footer_layout.controls[0].min_y);
+            auto const& audio = view.audio_speed_rect;
+            check(audio.min_x > 0 && audio.min_x < audio.max_x && audio.max_x <= static_cast<float>(w));
+            check(audio.min_y > 0 && audio.min_y < audio.max_y && audio.max_y < view.footer_layout.controls[0].min_y);
           }
           if (!pixels_needed) continue;
           unsigned                  width{}, height{};
           std::vector<std::uint8_t> pixels;
-          check(bool(gpu.readback_rgba(*target, width, height, pixels)));
+          check(static_cast<bool>(gpu.readback_rgba(*target, width, height, pixels)));
           check(width == static_cast<unsigned>(w) && height == static_cast<unsigned>(h));
           auto sample = [&](int x, int y) {
             auto off = (static_cast<std::size_t>(y) * width + static_cast<unsigned>(x)) * 4;
-            return (unsigned(pixels[off]) << 16) | (unsigned(pixels[off + 1]) << 8) | pixels[off + 2];
+            return (static_cast<unsigned>(pixels[off]) << 16)
+                 | (static_cast<unsigned>(pixels[off + 1]) << 8)
+                 | pixels[off + 2];
           };
           check(sample(5, 5) == view.palette.window_bg);
           check(
-            sample(static_cast<int>(float(32 + std::to_underlying(tab) * 222) * dpi), static_cast<int>(30 * dpi))
+            sample(
+              static_cast<int>(static_cast<float>(32 + std::to_underlying(tab) * 222) * dpi), static_cast<int>(30 * dpi)
+            )
             == view.palette.accent
           );
           if (
@@ -688,7 +717,7 @@ auto main(int argc, char** argv) -> int {
     auto draw = [&] {
       host.begin({w, h, 1});
       auto action = view.draw();
-      if (capture) check(bool(host.submit(output, stats, *target)));
+      if (capture) check(static_cast<bool>(host.submit(output, stats, *target)));
       else gui::EndFrame();
       return action;
     };
@@ -744,8 +773,10 @@ auto main(int argc, char** argv) -> int {
     check(view.draft.fps_type == 3);
     toggle(view.high_refresh_rect);
     check(view.draft.graphics.at("high_refresh") == "0");
-    toggle(view.logic_auto_rect);
-    check(view.draft.graphics.at("logic_fps") == "60");
+    view.draft.graphics["game_fps"] = "120";
+    check(draw() == none);
+    toggle(view.game_fps_reset_rect);
+    check(view.draft.graphics.at("game_fps") == "60");
     check(view.draft.graphics.at("socd_last_input") == "0");
     toggle(view.socd_last_input_rect);
     check(view.draft.graphics.at("socd_last_input") == "1");
@@ -762,7 +793,7 @@ auto main(int argc, char** argv) -> int {
     check(click(793, 32) == none && view.tab == ConfigTab::option);
     check(draw() == none && draw() == none);
     auto center = [dpi](desktop::View::Rect const& rect) {
-      return std::pair{(rect.min_x + rect.max_x) * (.5f / dpi), (rect.min_y + rect.max_y) * (.5f / dpi)};
+      return std::array{(rect.min_x + rect.max_x) * (.5f / dpi), (rect.min_y + rect.max_y) * (.5f / dpi)};
     };
     auto [ime_x, ime_y] = center(view.disable_ime_rect);
     auto [blur_x, blur_y] = center(view.pause_on_blur_rect);
@@ -841,7 +872,7 @@ auto main(int argc, char** argv) -> int {
         if (capture) {
           unsigned                  width{}, height{};
           std::vector<std::uint8_t> pixels;
-          check(bool(gpu.readback_rgba(*target, width, height, pixels)));
+          check(static_cast<bool>(gpu.readback_rgba(*target, width, height, pixels)));
           auto file = std::format("build/config4/gpu-{}.rgba", name);
           check(io::atomic_write(std::wstring(std::from_range, file), std::as_bytes(std::span(pixels))).has_value());
         }
@@ -897,7 +928,7 @@ auto main(int argc, char** argv) -> int {
       view.backends.front() = {.name = "auto", .available = true, .high_performance = true, .integrated = true};
     }
     footer_geometry(host, view, dpi);
-    check(bool(gpu.destroy_render_target(*target)));
+    check(static_cast<bool>(gpu.destroy_render_target(*target)));
   }
   view.tab = ConfigTab::graphics;
   view.draft.reset_all();
@@ -910,22 +941,24 @@ auto main(int argc, char** argv) -> int {
     host.begin({w, h, 1});
     check(view.draw(target.generation ? &output : nullptr) == desktop::Action::none && !view.preview_failed);
     if (target.generation)
-      check(bool(host.submit(output, stats, target, view.ui_nits(), view.encoded)) && stats.passes == 1);
+      check(static_cast<bool>(host.submit(output, stats, target, view.ui_nits(), view.encoded)) && stats.passes == 1);
     else gui::EndFrame();
   };
   auto inspect = [&](int w, int h, graphics::RenderTargetHandle target, unsigned step) {
     if (!capture) return;
     unsigned           tw{}, th{};
     std::vector<float> pixels;
-    check(gpu.readback_rgba16f(target, tw, th, pixels) && int(tw) == w && int(th) == h);
+    check(gpu.readback_rgba16f(target, tw, th, pixels) && static_cast<int>(tw) == w && static_cast<int>(th) == h);
     check(
       io::atomic_write(std::format(L"build/config4/hdr-{}-{}x{}.raw", step, w, h), std::as_bytes(std::span(pixels)))
         .has_value()
     );
   };
   auto fp16 = [&](int w, int h) {
-    auto target = gpu.create_render_target({unsigned(w), unsigned(h), false, 1, graphics::pixel_format::rgba16_float});
-    check(bool(target));
+    auto target = gpu.create_render_target(
+      {static_cast<unsigned>(w), static_cast<unsigned>(h), false, 1, graphics::pixel_format::rgba16_float}
+    );
+    check(static_cast<bool>(target));
     return *target;
   };
   view.style(ThemeMode::dark, 1);
@@ -966,7 +999,7 @@ auto main(int argc, char** argv) -> int {
     render(1000, 940);
     io.AddKeyEvent(ImGuiKey_Escape, false);
     render(1000, 940);
-    check(bool(gpu.destroy_render_target(target)));
+    check(static_cast<bool>(gpu.destroy_render_target(target)));
   }
   view.display  = {.hdr_active = true, .min_nits = .05f, .max_nits = 410, .sdr_white_nits = 240, .display_id = "beef"};
   auto& options = view.draft.graphics;
@@ -980,7 +1013,7 @@ auto main(int argc, char** argv) -> int {
            std::pair{880, 640},
            std::pair{700, 520}
     }) {
-      int  w = int(float(width) * dpi), h = int(float(height) * dpi);
+      int w = static_cast<int>(static_cast<float>(width) * dpi), h = static_cast<int>(static_cast<float>(height) * dpi);
       graphics::RenderTargetHandle card{};
       auto                         draw  = [&] { render(w, h); };
       auto click = [&](desktop::View::Rect box) {
@@ -1001,7 +1034,7 @@ auto main(int argc, char** argv) -> int {
       auto input = [&](unsigned index, std::string_view text) {
         click(view.calibration_rects.at(index));
         for (char ch: text) {
-          io.AddInputCharacter(unsigned(ch));
+          io.AddInputCharacter(static_cast<unsigned>(ch));
           draw();
         }
         key(ImGuiKey_Enter);
@@ -1033,8 +1066,8 @@ auto main(int argc, char** argv) -> int {
               if (
                 a.min_x < 0
                 || a.min_y < 0
-                || a.max_x > float(w)
-                || a.max_y > float(h)
+                || a.max_x > static_cast<float>(w)
+                || a.max_y > static_cast<float>(h)
                 || a.max_x <= a.min_x
                 || a.max_y <= a.min_y
               ) {
@@ -1145,7 +1178,7 @@ auto main(int argc, char** argv) -> int {
             check(!view.popup_open && options == saved);
           }
           if (card.generation) {
-            check(bool(gpu.destroy_render_target(card)));
+            check(static_cast<bool>(gpu.destroy_render_target(card)));
             card = {};
           }
         }
@@ -1164,7 +1197,7 @@ auto main(int argc, char** argv) -> int {
       gpu.telemetry().debug_layer_active,
       gpu.telemetry().debug_error_count
     );
-  check(bool(gpu.wait_idle()) && !gpu.telemetry().debug_error_count);
+  check(static_cast<bool>(gpu.wait_idle()) && !gpu.telemetry().debug_error_count);
   std::println("108 footer layouts, including 27 extreme narrow viewports");
   std::println("108 UI layouts, three palettes, three DPI levels, three languages, four tabs. Debug errors 0");
 }

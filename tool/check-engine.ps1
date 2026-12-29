@@ -1,8 +1,11 @@
 #Requires -Version 7.2
-param([switch]$ChangedOnly)
+param([switch]$ChangedOnly, [string[]]$Source, [ValidateRange(1, 6)][int]$Jobs = 6)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 & "$PSScriptRoot/check-policy.ps1"
+$selected = @{}
+foreach ($unit in $Source) { $selected[[IO.Path]::GetFullPath($unit, $root)] = $true }
+if ($selected.Count) { $ChangedOnly = $true }
 $engine = Join-Path $root 'engine'
 $app = Join-Path $root 'app'
 $files = @(
@@ -45,6 +48,7 @@ $version = (& "$winlibs/bin/g++.exe" -dumpfullversion).Trim()
 $cpp = "$winlibs/include/c++/$version"
 $gcc = "$winlibs/lib/gcc/$triple/$version"
 $gnu = @('--target=x86_64-w64-windows-gnu', "--sysroot=$sysroot")
+$cmake = (Get-Command cmake.exe -CommandType Application | Select-Object -First 1).Source
 $clean = @('-E', 'env', '--unset=CPATH', '--unset=CPLUS_INCLUDE_PATH', '--unset=C_INCLUDE_PATH', '--unset=INCLUDE')
 $deps = Get-Content -Raw -LiteralPath "$root/build/dependency-paths.txt" | ConvertFrom-StringData
 $flags = @(
@@ -54,7 +58,8 @@ $flags = @(
     "-isystem$sysroot/include", "-isystem$winlibs/include"
 )
 $cxx = @(
-    '-std=c++26', '-nostdinc++', '-Wno-pragma-once-outside-header'
+    # Match dnc_configure_compiler for both the standard library PCM and importing units.
+    '-std=c++26', '-fno-exceptions', '-nostdinc++', '-Wno-pragma-once-outside-header'
     "-isystem$cpp", "-isystem$cpp/$triple", "-isystem$cpp/backward"
 )
 
@@ -62,7 +67,12 @@ function Get-Key([string]$content) {
     [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($content)))
 }
 $ver=(& "$llvm\clang++.exe" --version) -join ' '
-$config=Get-Key "$ver $gnu $cxx $flags $((Get-FileHash $PSCommandPath).Hash) $((Get-FileHash "$cpp/bits/std.cc").Hash)"
+$cache = Get-Content -LiteralPath "$root/build/CMakeCache.txt"
+$engineVersion = ($cache -match '^CMAKE_PROJECT_VERSION:STATIC=') -replace '^.*=', ''
+$key = ($cache -match '^DNC_UPDATE_PUBLIC_KEY:STRING=') -replace '^.*=', ''
+if (!$engineVersion -or $null -eq $key) { throw 'Missing update definitions in the Release CMake cache' }
+$updateFlags = @(('-DDNC_ENGINE_VERSION="' + $engineVersion + '"'), ('-DDNC_UPDATE_PUBLIC_KEY="' + $key + '"'))
+$config=Get-Key "$ver $version $updateFlags $gnu $cxx $flags $((Get-FileHash $PSCommandPath).Hash) $((Get-FileHash "$cpp/bits/std.cc").Hash)"
 $bmi=[IO.Directory]::CreateDirectory("$root/build/llvm-bmi").FullName
 $lock=[IO.File]::Open("$bmi/lock",'OpenOrCreate','ReadWrite','None')
 try {
@@ -77,8 +87,11 @@ try {
     if(Test-Path "$bmi/passed.json"){$previous=Get-Content "$bmi/passed.json" -Raw|ConvertFrom-Json -AsHashtable}
     function Test-Pcm([string]$module,[string]$key) {
         $ready[$module]=$key
-        (Test-Path "$bmi/$module.pcm") -and (Test-Path "$bmi/$module.key") -and
-            ((Get-Content "$bmi/$module.key" -Raw).Trim() -eq $key)
+        if ((Test-Path "$bmi/$module.pcm") -and (Test-Path "$bmi/$module.key") -and
+            ((Get-Content "$bmi/$module.key" -Raw).Trim() -eq $key)) { return $true }
+        # An interrupted rebuild must never retain the previous validity stamp.
+        [IO.File]::Delete("$bmi/$module.key")
+        return $false
     }
     # The WinLibs standard library exposes std::meta only with compiler reflection.
     # Analyze reflection units with the production GCC and its real
@@ -102,6 +115,10 @@ try {
             continue
         }
         if ($module) { $gccRoots[$module] = @($module) }
+        if ($selected.Count -and !$selected.ContainsKey($file.FullName)) {
+            $gccChecked[$file.FullName] = $true
+            continue
+        }
         $label = if ($module) { $module } else { [IO.Path]::GetRelativePath($root, $file.FullName) }
         $rel = [IO.Path]::GetRelativePath($root, $file.FullName)
         $mapFile = "$root/build/CMakeFiles/dnc_engine.dir/$rel.obj.modmap"
@@ -195,7 +212,16 @@ try {
         foreach ($path in (git -C $root ls-files --others --exclude-standard -- engine app)) {
             $ranges[[IO.Path]::GetFullPath($path, $root)] = @()
         }
-        $files = @($files | Where-Object { $ranges.ContainsKey($_.FullName) })
+        if ($selected.Count) {
+            foreach ($unit in $selected.Keys) {
+                if (!$hash.ContainsKey($unit) -or !$unit.StartsWith($engine, [StringComparison]::OrdinalIgnoreCase)) { throw "Not an engine source: $unit" }
+                $ranges[$unit] = @()
+            }
+            $files = @($files | Where-Object { $selected.ContainsKey($_.FullName) })
+            $appFormatFiles = @()
+        } else {
+            $files = @($files | Where-Object { $ranges.ContainsKey($_.FullName) })
+        }
         $appFormatFiles = @($appFormatFiles | Where-Object { $ranges.ContainsKey($_.FullName) })
 
         # Only build the Clang imports used by the changed units. GCC-only
@@ -219,7 +245,7 @@ try {
         if ($name -eq 'std.compat' -and (!$files.Count -or !(Select-String -Path $files.FullName -Pattern '^import std\.compat;'))) { continue }
         if (Test-Pcm $name (Get-Key "$config $name $((Get-FileHash "$cpp/bits/$name.cc").Hash)")) { continue }
         Write-Host "Precompile $name"
-        & "$winlibs/bin/cmake.exe" @clean "$llvm\clang++.exe" @gnu @cxx @flags $pcm -Wno-reserved-module-identifier -x c++-module --precompile "$cpp/bits/$name.cc" -o "$bmi/$name.pcm"
+        & $cmake @clean "$llvm\clang++.exe" @gnu @cxx @flags $pcm -Wno-reserved-module-identifier -x c++-module --precompile "$cpp/bits/$name.cc" -o "$bmi/$name.pcm"
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         $ready[$name] | Set-Content "$bmi/$name.key"
     }
@@ -241,7 +267,7 @@ try {
                     'dnc.vendor.xsimd_sse2_*' { '-msse2' }
                     default { }
                 })
-                & "$winlibs/bin/cmake.exe" @clean "$llvm\clang++.exe" @gnu @cxx @flags @isa $pcm -x c++-module --precompile $file.FullName -o "$bmi/$name.pcm"
+                & $cmake @clean "$llvm\clang++.exe" @gnu @cxx @flags @isa $pcm -x c++-module --precompile $file.FullName -o "$bmi/$name.pcm"
                 if ($LASTEXITCODE) { throw "BMI failed: $name" }
                 $ready[$name] | Set-Content "$bmi/$name.key"
             }
@@ -255,7 +281,7 @@ try {
         $deps = ($importsByFile[$file.FullName] | ForEach-Object { $ready[$_] }) -join ','
         $id=$file.FullName
         $passed[$id]=Get-Key "$config $headers $deps $($hash[$id])"
-        if(!$ChangedOnly -or $previous[$id] -ne $passed[$id]) { $file }
+        if($selected.Count -or !$ChangedOnly -or $previous[$id] -ne $passed[$id]) { $file }
     })
     Write-Host "clang-format engine=$($files.Count) app=$($appFormatFiles.Count)"
     foreach($file in ($files + $appFormatFiles)) {
@@ -264,17 +290,12 @@ try {
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
     }
     # The PCM graph is immutable here. Keep LLVM's per-process working sets bounded.
-    $cache = Get-Content -LiteralPath "$root/build/CMakeCache.txt"
-    $version = ($cache -match '^CMAKE_PROJECT_VERSION:STATIC=') -replace '^.*=', ''
-    $key = ($cache -match '^DNC_UPDATE_PUBLIC_KEY:STRING=') -replace '^.*=', ''
-    if (!$version -or $null -eq $key) { throw 'Missing update definitions in the Release CMake cache' }
-    $updateFlags = @(('-DDNC_ENGINE_VERSION="' + $version + '"'), ('-DDNC_UPDATE_PUBLIC_KEY="' + $key + '"'))
-    $throttle = [Math]::Clamp([Environment]::ProcessorCount, 1, 6)
+    $throttle = [Math]::Clamp([Environment]::ProcessorCount, 1, $Jobs)
     Write-Host "clang-tidy parallelism=$throttle"
     $failed = @($files | Where-Object { !$skipClang.ContainsKey($_.FullName) } | ForEach-Object -Parallel {
         $ErrorActionPreference = 'Stop'
         $file = $_
-        $winlibs = $using:winlibs
+        $cmake = $using:cmake
         $llvm = $using:llvm
         $sysroot = $using:sysroot
         $root = $using:root
@@ -301,6 +322,7 @@ try {
                 }
             }
             if ($file.Name -in 'native.cpp','cache.cpp') { $lang += '-DDNC_NATIVE_BUILD=1ULL' }
+            if ($file.Name -eq 'shader_cache.cpp') { $lang += '-DDNC_SHADER_BUILD=1ULL' }
             if ($file.Name -eq 'update.cpp') { $lang += $using:updateFlags }
             if ($file.Extension -eq '.c') { $lang = @('-x', 'c', '-std=c23') }
             $ranges = $using:ranges
@@ -309,7 +331,7 @@ try {
                 $changed = @{ name = $file.Name; lines = $ranges[$file.FullName] }
                 $filter = @('--line-filter=' + (ConvertTo-Json -InputObject @($changed) -Compress -Depth 4))
             }
-            $diagnostics = & "$winlibs/bin/cmake.exe" @clean "$llvm\clang-tidy.exe" $file.FullName @filter --quiet '--warnings-as-errors=*' `
+            $diagnostics = & $cmake @clean "$llvm\clang-tidy.exe" $file.FullName @filter --quiet '--warnings-as-errors=*' `
                 --extra-arg=--target=x86_64-w64-windows-gnu "--extra-arg=--sysroot=$sysroot" '--' @gnu @lang @flags 2>&1
             $code = $LASTEXITCODE
             if ($diagnostics) { Write-Host ($diagnostics -join [Environment]::NewLine) }
@@ -320,6 +342,11 @@ try {
         }
     } -ThrottleLimit $throttle)
     if ($failed.Count) { throw "clang-tidy failed: $($failed -join ', ')" }
+    if ($selected.Count) {
+        foreach ($entry in $previous.GetEnumerator()) {
+            if (!$passed.ContainsKey($entry.Key)) { $passed[$entry.Key] = $entry.Value }
+        }
+    }
     $passed|ConvertTo-Json|Set-Content "$bmi/passed.json"
     Write-Host "Passed $($files.Count) files"
 } finally {

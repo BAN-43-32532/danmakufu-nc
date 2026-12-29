@@ -209,7 +209,7 @@ auto decode_blocks(bytes_view blocks, Image& image, image_format format) -> void
         if (u >= image.width || v >= image.height) continue;
         auto color = colors[(indices >> (2 * i)) & 3u];
         if (bc3) color[3] = alpha[(bits >> (3 * i)) & 7u];
-        else if (!bc1) color[3] = static_cast<byte>(((p[i / 2] >> (4 * (i % 2))) & 15u) * 17);
+        else if (!bc1) color[3] = static_cast<byte>(((unsigned{p[i / 2]} >> (4u * (i % 2))) & 15u) * 17);
         put(image, u, v, color);
       }
     }
@@ -223,7 +223,7 @@ auto dds_rgb(bytes_view data, Image& image, unsigned stride) -> void {
   for (unsigned y{}; y < image.height; ++y) {
     auto const* row = data.data() + 128 + y * pitch;
     for (unsigned x{}; x < image.width; ++x) {
-      auto const* src = row + x * stride;
+      auto const* src = row + std::size_t{x} * stride;
       put(image, x, y, {src[2], src[1], src[0], alpha ? src[3] : byte{255}});
     }
   }
@@ -395,22 +395,15 @@ auto unfilter(byte filter, byte* dst, bytes_view row, byte const* prev, unsigned
 }
 
 struct Scratch {
-  std::unique_ptr<byte[]> data;
-  std::size_t             capacity{};
+  ByteStorage<byte> data;
 
   auto acquire(std::size_t need) -> byte* {
-    if (need > capacity) {
-      data     = std::make_unique_for_overwrite<byte[]>(need);
-      capacity = need;
-    }
+    if (need > data.size()) data = ByteStorage<byte>{need};
     return data.get();
   }
 
   auto trim() noexcept -> void {
-    if (capacity > 32uz * 1024 * 1024) {
-      data.reset();
-      capacity = 0;
-    }
+    if (data.size() > 32uz * 1024 * 1024) data = {};
   }
 };
 
@@ -463,7 +456,7 @@ struct Png {
         if (compressed.empty()) compressed = payload;
         else if (!payload.empty()) {
           if (joined.empty()) {
-            joined.reserve(data.size() - pos + compressed.size() + payload.size());
+            joined.reserve(compressed.size() + payload.size());
             joined.insert(joined.end(), compressed.begin(), compressed.end());
           }
           joined.insert(joined.end(), payload.begin(), payload.end());
@@ -539,9 +532,13 @@ struct Png {
       decoder.reset(libdeflate_alloc_decompressor());
       if (!decoder) return false;
     }
-    auto const rc =
-      libdeflate_zlib_decompress(decoder.get(), compressed.data(), compressed.size(), raw.data(), total, nullptr);
-    if (rc != LIBDEFLATE_SUCCESS) return false;
+    std::size_t consumed{};
+    auto const  rc = libdeflate_zlib_decompress_ex(
+      decoder.get(), compressed.data(), compressed.size(), raw.data(), total, &consumed, nullptr
+    );
+    if (rc != LIBDEFLATE_SUCCESS || consumed > compressed.size()) return false;
+    // Some legacy encoders pad the IDAT payload after the Adler trailer.
+    if (!std::ranges::all_of(compressed.subspan(consumed), [](byte v) { return v == 0; })) return false;
     image.rgba.resize(4ull * image.width * image.height);
     for (auto pass: layout) {
       if (pass.x >= image.width) continue;
@@ -603,7 +600,7 @@ auto bmp_rle(bytes_view data, Image& image, std::span<pixel const> palette, bool
       if (n > image.width - x || aligned > stream.size()) return false;
       for (unsigned i{}; i < n; ++i) {
         auto const raw   = count ? value : stream[packed ? i / 2 : i];
-        auto const index = packed ? (raw >> (i % 2 ? 0 : 4)) & 15u : raw;
+        auto const index = packed ? (unsigned{raw} >> (i % 2 ? 0u : 4u)) & 15u : raw;
         if (index >= palette.size()) return false;
         if (emit) put(image, x, image.height - 1 - y, palette[index]);
         ++x;
@@ -634,7 +631,7 @@ auto bmp(bytes_view data, Image& image, unsigned stride) -> bool {
     std::vector<pixel> palette;
     palette.reserve(count);
     for (unsigned i{}; i < count; ++i) {
-      auto const* entry = p + 14 + dib + i * 4;
+      auto const* entry = p + 14 + dib + i * 4uz;
       palette.push_back({entry[2], entry[1], entry[0], 255});
     }
     if (compressed) return bmp_rle(data.subspan(offset), image, palette, depth == 4);
@@ -643,7 +640,7 @@ auto bmp(bytes_view data, Image& image, unsigned stride) -> bool {
       auto const* row = p + offset + pitch * y;
       for (unsigned x{}; x < image.width; ++x) {
         auto const bit   = x * depth;
-        auto const index = (row[bit / 8] >> (8 - depth - bit % 8)) & (limit - 1);
+        auto const index = (unsigned{row[bit / 8]} >> (8u - depth - bit % 8)) & (limit - 1);
         if (index >= count) return false;
         put(image, x, le32(p + 22) >> 31u ? y : image.height - y - 1, palette[index]);
       }
@@ -691,10 +688,10 @@ auto tga_color(byte const* src, unsigned depth, bool alpha) -> pixel {
   if (depth <= 16) {
     auto const word = le16(src);
     return {
-      expand5((word >> 10) & 31u),
-      expand5((word >> 5) & 31u),
+      expand5((word >> 10u) & 31u),
+      expand5((word >> 5u) & 31u),
       expand5(word & 31u),
-      static_cast<byte>(depth == 16 && alpha && !(word & 0x8000) ? 0 : 255)
+      static_cast<byte>(depth == 16 && alpha && !(word & 0x8000u) ? 0 : 255)
     };
   }
   return {src[2], src[1], src[0], depth == 32 ? src[3] : byte{255}};
@@ -854,7 +851,9 @@ auto encode_wic(Image const& image, CLSID const& encoder_id) -> result<std::vect
   using graphics::detail::Com;
   auto const w = image.width, h = image.height;
   if (!w || !h || std::size_t{w} * h > max_pixels || image.rgba.size() != std::size_t{w} * h * 4) return invalid;
-  if (std::size_t{w} * 4 > std::numeric_limits<UINT>::max() || std::size_t{h} * w * 4 > std::numeric_limits<UINT>::max())
+  if (
+    std::size_t{w} * 4 > std::numeric_limits<UINT>::max() || std::size_t{h} * w * 4 > std::numeric_limits<UINT>::max()
+  )
     return invalid;
 
   struct Apartment {
@@ -870,16 +869,8 @@ auto encode_wic(Image const& image, CLSID const& encoder_id) -> result<std::vect
   *stream.put() = SHCreateMemStream(nullptr, 0);
   Com<IWICBitmapEncoder>     encoder;
   Com<IWICBitmapFrameEncode> frame;
-  WICPixelFormatGUID         pixel_format{GUID_WICPixelFormat32bppBGRA};
-  auto const                 stride = static_cast<UINT>(w * 4);
-  auto const                 total  = static_cast<UINT>(h * stride);
-  std::vector<BYTE>          bgra(image.rgba.size());
-  for (std::size_t i = 0; i < image.rgba.size(); i += 4) {
-    bgra[i + 0] = image.rgba[i + 2];
-    bgra[i + 1] = image.rgba[i + 1];
-    bgra[i + 2] = image.rgba[i + 0];
-    bgra[i + 3] = image.rgba[i + 3];
-  }
+  WICPixelFormatGUID         pixel_format =
+    IsEqualGUID(encoder_id, CLSID_WICJpegEncoder) ? GUID_WICPixelFormat24bppBGR : GUID_WICPixelFormat32bppBGRA;
   if (
     !stream
     || FAILED(CoCreateInstance(encoder_id, nullptr, CLSCTX_INPROC_SERVER, IID_IWICBitmapEncoder, encoder.address()))
@@ -888,12 +879,28 @@ auto encode_wic(Image const& image, CLSID const& encoder_id) -> result<std::vect
     || FAILED(IWICBitmapFrameEncode_Initialize(frame.get(), nullptr))
     || FAILED(IWICBitmapFrameEncode_SetSize(frame.get(), w, h))
     || FAILED(IWICBitmapFrameEncode_SetPixelFormat(frame.get(), &pixel_format))
-    || FAILED(IWICBitmapFrameEncode_WritePixels(frame.get(), h, stride, total, bgra.data()))
+  )
+    return invalid;
+  // SetPixelFormat negotiates the layout. JPEG normally selects packed BGR.
+  bool const alpha = IsEqualGUID(pixel_format, GUID_WICPixelFormat32bppBGRA);
+  if (!alpha && !IsEqualGUID(pixel_format, GUID_WICPixelFormat24bppBGR)) return invalid;
+  auto const        channels = alpha ? 4u : 3u;
+  auto const        stride   = w * channels;
+  auto const        total    = stride * h;
+  std::vector<BYTE> pixels(total);
+  for (std::size_t i = 0, dst = 0; i < image.rgba.size(); i += 4, dst += channels) {
+    pixels[dst]     = image.rgba[i + 2];
+    pixels[dst + 1] = image.rgba[i + 1];
+    pixels[dst + 2] = image.rgba[i];
+    if (alpha) pixels[dst + 3] = image.rgba[i + 3];
+  }
+  if (
+    FAILED(IWICBitmapFrameEncode_WritePixels(frame.get(), h, stride, total, pixels.data()))
     || FAILED(IWICBitmapFrameEncode_Commit(frame.get()))
     || FAILED(IWICBitmapEncoder_Commit(encoder.get()))
   )
     return invalid;
-  STATSTG stat{};
+  STATSTG       stat{};
   LARGE_INTEGER zero{};
   if (FAILED(IStream_Stat(stream.get(), &stat, STATFLAG_NONAME)) || stat.cbSize.QuadPart <= 0) return invalid;
   if (stat.cbSize.QuadPart > std::numeric_limits<std::int32_t>::max()) return invalid;
@@ -907,7 +914,15 @@ auto encode_wic(Image const& image, CLSID const& encoder_id) -> result<std::vect
 
 auto encode_tga(Image const& image) -> result<std::vector<std::byte>> {
   auto const w = image.width, h = image.height;
-  if (!w || !h || w > 65535u || h > 65535u || image.rgba.size() != std::size_t{w} * h * 4) return invalid;
+  if (
+    !w
+    || !h
+    || w > 65535u
+    || h > 65535u
+    || std::size_t{w} * h > max_pixels
+    || image.rgba.size() != std::size_t{w} * h * 4
+  )
+    return invalid;
   std::vector<std::byte> out(18 + image.rgba.size());
   out[2]  = std::byte{2};
   out[12] = static_cast<std::byte>(w & 0xffu);

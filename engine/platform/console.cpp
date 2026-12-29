@@ -50,5 +50,4 @@ auto emit(std::string_view text, bool failure) -> bool {
   // SDL maps its own failure result to 1. Preserve the CLI usage code.
   ExitProcess(2);
 }
-
 }  // namespace engine::platform::console

@@ -36,6 +36,7 @@ struct ExplicitEffects {
   bool    present{};
 
   constexpr ExplicitEffects() = default;
+
   constexpr ExplicitEffects(Effects effects) noexcept: value(effects), present(true) {}
 };
 
@@ -46,7 +47,7 @@ struct ScriptFn {
   NumericBinding  numeric{NumericBinding::none};
   ExplicitEffects fx{};
   // Negative counts use the upstream convention -(minimum + 1) for variadic callbacks.
-  int arity{};
+  int             arity{};
 
   [[nodiscard]] constexpr auto effects(std::string_view exported) const noexcept -> Effects {
     return fx.present ? fx.value : api_effects(exported, leaf, numeric);
@@ -129,20 +130,26 @@ template<class Host, class Adapter, std::meta::info fn, class Attribute = Script
 consteval auto binding_entry(std::index_sequence<I...>) {
   [[maybe_unused]] static constexpr auto params = std::define_static_array(std::meta::parameters_of(fn));
   constexpr auto attr = std::meta::extract<Attribute>(std::meta::annotations_of_with_type(fn, ^^Attribute).front());
-  using R = typename [:std::meta::return_type_of(fn):];
-  constexpr auto ptr = binding_pointer<Host, fn, R, typename [:std::meta::type_of(params[I]):]...>();
+  using R             = typename[:std::meta::return_type_of(fn):];
+  constexpr auto ptr  = binding_pointer<Host, fn, R, typename[:std::meta::type_of(params[I]):]...>();
   constexpr auto name = static_binding_name<fn, attr.name>();
   if constexpr (std::same_as<Attribute, ScriptScalarFn>) {
     static_assert(std::same_as<R, double>);
-    return Adapter::template make<Host, ptr, R, typename [:std::meta::type_of(params[I]):]...>(
+    return Adapter::template make<Host, ptr, R, typename[:std::meta::type_of(params[I]):]...>(
       name, ScriptFn{.leaf = true, .fx = Effects{}}
     );
   } else {
-    auto entry = Adapter::template make<Host, ptr, R, typename [:std::meta::type_of(params[I]):]...>(name, attr);
+    auto entry = Adapter::template make<Host, ptr, R, typename[:std::meta::type_of(params[I]):]...>(name, attr);
     if constexpr (requires { entry.dialects; }) entry.dialects = attr.dialects;
     return entry;
   }
 }
+
+// GCC UBSan instruments function addresses even inside consteval comparisons.
+// Template argument identity still distinguishes each thunk from a null pointer.
+template<auto Fn>
+inline constexpr bool bound_callback =
+  !std::same_as<std::integral_constant<decltype(Fn), Fn>, std::integral_constant<decltype(Fn), nullptr>>;
 
 // Resolve against the full table before dialect selection. A filtered-out
 // primary also removes its scalar overload, but an orphan is always an error.
@@ -150,16 +157,25 @@ template<class Host, class Adapter>
 consteval auto attach_scalars([[maybe_unused]] std::span<typename Adapter::Entry> entries) -> void {
   static constexpr auto functions = annotated_functions<Host, ScriptScalarFn>();
   template for (constexpr auto fn: functions) {
-    constexpr auto count = std::meta::parameters_of(fn).size();
-    auto scalar = binding_entry<Host, Adapter, fn, ScriptScalarFn>(std::make_index_sequence<count>{});
+    constexpr auto count  = std::meta::parameters_of(fn).size();
+    constexpr auto scalar = binding_entry<Host, Adapter, fn, ScriptScalarFn>(std::make_index_sequence<count>{});
+    static_assert(bound_callback<scalar.direct> && bound_callback<scalar.direct_values>);
     auto match = std::ranges::find_if(entries, [&](auto const& entry) {
       return entry.name == scalar.name && entry.arguments == scalar.arguments;
     });
-    if (match == entries.end() || !match->leaf || match->variadic || match->direct || match->direct_values
-        || !scalar.direct || !scalar.direct_values || scalar.direct_vm || scalar.variadic)
+    if (
+      match == entries.end()
+      || !match->leaf
+      || match->variadic
+      || match->direct
+      || match->direct_values
+      || scalar.direct_vm
+      || scalar.variadic
+    )
       binding_trait_error();
-    match->direct = scalar.direct;
-    match->direct_values = scalar.direct_values;
+    match->direct          = scalar.direct;
+    match->direct_values   = scalar.direct_values;
+    match->integral_input  = scalar.integral_input;
     match->scalar_overload = true;
   }
 }
@@ -216,7 +232,7 @@ struct BindingSet {
 
 export template<class Enum, class Entry, auto MakeFn>
 consteval auto collect_constants(DialectMask enabled) {
-  static constexpr auto items = std::define_static_array(std::meta::enumerators_of(^^Enum));
+  static constexpr auto           items = std::define_static_array(std::meta::enumerators_of(^^Enum));
   BindingSet<Entry, items.size()> result{};
   template for (constexpr auto item: items) {
     constexpr auto attr = constant_attribute(item);
@@ -241,7 +257,7 @@ consteval auto collect_bindings(DialectMask enabled, std::string_view first = {}
   }
   if constexpr (!annotated_functions<Host, ScriptScalarFn>().empty()) {
     attach_scalars<Host, Adapter>(std::span{result.storage.data(), result.count});
-    auto removed = std::ranges::remove_if(std::span{result.storage.data(), result.count}, [enabled](auto const& e) {
+    auto removed  = std::ranges::remove_if(std::span{result.storage.data(), result.count}, [enabled](auto const& e) {
       return !(enabled & e.dialects);
     });
     result.count -= removed.size();
@@ -266,8 +282,10 @@ consteval auto prefixed_functions() {
   for (auto fn: std::meta::members_of(^^Host, std::meta::access_context::unchecked())) {
     if (!std::meta::is_function(fn) || !std::meta::has_identifier(fn)) continue;
     if (!std::meta::annotations_of_with_type(fn, ^^ScriptScalarFn).empty()) continue;
-    if (std::meta::identifier_of(fn).starts_with(prefix)
-        || !std::meta::annotations_of_with_type(fn, ^^ScriptFn).empty()) functions.push_back(fn);
+    if (
+      std::meta::identifier_of(fn).starts_with(prefix) || !std::meta::annotations_of_with_type(fn, ^^ScriptFn).empty()
+    )
+      functions.push_back(fn);
   }
   return std::define_static_array(functions);
 }
@@ -290,7 +308,7 @@ consteval auto collect_prefixed_bindings() {
     if constexpr (!std::meta::annotations_of_with_type(fn, ^^ScriptFn).empty()) {
       if constexpr (!trait.member.empty()) binding_trait_error();
       constexpr auto count = std::meta::parameters_of(fn).size();
-      result[index] = binding_entry<Host, Adapter, fn>(std::make_index_sequence<count>{});
+      result[index]        = binding_entry<Host, Adapter, fn>(std::make_index_sequence<count>{});
     } else {
       constexpr auto exported_buf = trait.alias.empty() ? NameBuffer(member_sv.substr(Prefix.size)) : trait.alias;
       constexpr std::string_view exported{std::define_static_string(exported_buf.view()), exported_buf.size};
@@ -322,7 +340,7 @@ consteval auto collect_enum_constants() {
     constexpr auto attr = constant_attribute(item);
     if constexpr (!alias.empty() && !attr.name.empty()) binding_trait_error();
     constexpr auto exported = static_binding_name<item, alias.empty() ? attr.name : alias>();
-    result[index] = MakeFn(exported, std::integral_constant<int, static_cast<int>([:item:])>{});
+    result[index]           = MakeFn(exported, std::integral_constant<int, static_cast<int>([:item:])>{});
     if constexpr (requires(Entry e) { e.dialects; }) result[index].dialects = attr.dialects;
     ++index;
   }

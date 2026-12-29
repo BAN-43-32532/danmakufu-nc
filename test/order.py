@@ -8,19 +8,13 @@ import subprocess
 import sys
 import tempfile
 
+import playtest
+from reference import dlw_fixture
+
 GOLD = json.loads(Path(__file__).with_suffix('.json').read_text())
 
 IDENTITIES = json.loads(Path(__file__).with_name("order-identity.json").read_text())
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def dlw_fixture(root):
-    digest = hashlib.sha256()
-    scripts = sorted(p.relative_to(root).as_posix() for p in (root / 'script').rglob('*.txt'))
-    for name in ['DLW.dat', 'replay/DLW_replay1.dat', *scripts]:
-        digest.update(name.encode('utf-8') + b'\0')
-        digest.update(hashlib.sha256((root / name).read_bytes()).digest())
-    return digest.hexdigest()
 
 
 # Both digests were measured with the retained v0.1.3 release (exe SHA256
@@ -39,18 +33,10 @@ def run(out, name, game, flags):
     with tempfile.TemporaryDirectory(dir=ROOT/'build') as tmp:
         base = Path(tmp)
         inputs = ROOT/'playtest'/game
-        for file in ['th_dnh.def', 'config.dat']:
-            if (inputs/file).is_file():
-                shutil.copyfile(inputs/file, base/file)
-        # Local saves and replays change which HSoB menu entries can be selected.
-        ignore = shutil.ignore_patterns('data', 'replay') if game == 'hsob' else None
-        shutil.copytree(inputs/'script', base/'script', ignore=ignore, copy_function=os.link)
-        if game=='dlw':
-            for folder in ['data','resource','languages']:
-                shutil.copytree(inputs/folder,base/folder,copy_function=os.link)
-            os.link(inputs/'DLW.dat', base/'DLW.dat')
-            (base/'replay').mkdir()
-            shutil.copyfile(inputs/'replay/DLW_replay1.dat',base/'replay/DLW_replay1.dat')
+        playtest.prepare(inputs, base, clean=game=="hsob")
+        if game=="dlw":
+            (base/"replay").mkdir()
+            playtest.stage_file(inputs/"replay/DLW_replay1.dat", base/"replay/DLW_replay1.dat")
         shutil.copyfile(ROOT/'tool'/f'{name}.keys',base/'route.keys')
         exe=base/'dnc.exe'
         shutil.copyfile(Path(sys.argv[1]),exe)

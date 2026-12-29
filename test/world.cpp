@@ -1,11 +1,12 @@
+#include <cstdio>
 #include <cstdlib>
 import std;
 import dnc.engine.sim.world;
 namespace {
 auto require(bool ok, std::source_location source = std::source_location::current()) -> void {
   if (!ok) {
-    std::println(std::cerr, "World failure at line {}", source.line());
-    std::abort();
+    std::println(stderr, "World failure at line {}", source.line());
+    std::terminate();
   }
 }
 
@@ -103,6 +104,17 @@ int main() {
     for (Id i = 5; i <= 8; ++i) props.locate(handle, i, true);
     require(props.block_count() == peak);
   }
+  {
+    Id         destination{};
+    auto const live = props.count(handle);
+    require(live > 4);
+    props.replace({.destination = destination, .source = handle});
+    require(props.count(destination) == live && **props.locate(destination, 12, false) == 12);
+    props.erase({destination, 12});
+    require(props.count(destination) == live - 1 && props.count(handle) == live);
+    props.replace({.destination = destination, .source = destination});
+    require(!destination && props.count(handle) == live);
+  }
   props.erase({handle, 3});
   require(!props.locate(handle, 3, false) && **props.locate(handle, 12, false) == 12);
   for (Id i : {1U,2U,4U}) props.erase({handle, i});
@@ -148,7 +160,7 @@ int main() {
   w.grow(128);
   for (int i = 0; i < 128; ++i) {
     auto h = w.insert();
-    require(h == unsigned(i));
+    require(h == static_cast<unsigned>(i));
     w.activate(h, i % 2 == 0);
   }
   auto old = w.current(64);
@@ -253,7 +265,7 @@ int main() {
     schedule.schedule(12,20,6);
     require(schedule.size()==2 && schedule.blocks()==2 && !schedule.take(12,19));
     require(schedule.take(12,20)==6 && schedule.take(12,40)==4 && schedule.take(12,90)==1);
-    require(!schedule.pending(12) && schedule.due(15,30));
+    require(!schedule.pending(12) && schedule.due(15, {.frame = 30}));
     schedule.schedule(15,60,7);
     schedule.erase(15);
     require(!schedule.size() && !schedule.take(15,30));
@@ -343,11 +355,11 @@ int main() {
   require(path.size()==0);
   path.push({1.,0.},0);
   require(path.size()==0);
-  for(int i=0;i<13;++i)path.push({double(i),double(-i)},3);
+  for (int i = 0; i < 13; ++i) path.push({static_cast<double>(i), static_cast<double>(-i)}, 3);
   require(path.size()==3 && path[0].x==12. && path[2].y==-10.);
   path.push({13.,0.},1);
   require(path.size()==1 && path[0].x==13.);
-  for(int i=14;i<19;++i)path.push({double(i),0.},6);
+  for (int i = 14; i < 19; ++i) path.push({static_cast<double>(i), 0.}, 6);
   require(path.size()==6 && path[0].x==18. && path[5].x==13.);
   path.push({19.,0.},3);
   require(path.size()==3 && path[0].x==19. && path[1].x==18. && path[2].x==17.);
@@ -360,7 +372,7 @@ int main() {
   for(auto kind:{Beam::normal,Beam::loose,Beam::straight,Beam::curve}){
     auto id=beam_ids.insert(Kind::shot);
     beam_ids.relocate(id,beams.append({id,0,1,-1,.5,false},kind));
-    movements.push_back(int(id));
+    movements.push_back(static_cast<int>(id));
     require(beams.form(beam_ids.row(id))==kind);
   }
   auto& extra=beams.lasers;

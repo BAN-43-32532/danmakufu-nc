@@ -24,6 +24,18 @@ auto woo_gain(double rate) -> double {
 }
 
 namespace {
+// DirectSound takes integer hundredths of a dB, truncated after combining the
+// player and division levels. Express this step in rate units so the scalar
+// and SIMD paths can both apply their existing 33.2 dB curve.
+[[nodiscard]] auto direct_sound_rate(double combined) noexcept -> double {
+  auto const rate = static_cast<float>(combined);
+  if (!(rate > 0.F)) return 0.;
+  if (rate >= 1.F) return 1.;
+  auto const hundredths = static_cast<int>(33.2F * std::log10(rate) * 100.F);
+  if (hundredths <= -10000) return 0.;
+  return std::pow(10., static_cast<double>(hundredths) / 3320.);
+}
+
 // This is the Windows IXAPO ABI. Only the audio processor touches the envelope.
 static_assert(sizeof(XAPO_LOCKFORPROCESS_BUFFER_PARAMETERS) == sizeof(void*) + sizeof(UINT32));
 static_assert(alignof(XAPO_PROCESS_BUFFER_PARAMETERS) == 1);
@@ -84,7 +96,7 @@ struct PeakLimiter {
     **out = {
       {0x52500415, 0xaf9b, 0x44a6, {0x87, 0x6d, 0x97, 0x18, 0x2e, 0xfd, 0xb6, 0x03}},
       L"dnc Peak Limiter",
-      L"Danmakufu: New Classic",
+      L"dnc",
       1,
       0,
       0x3f,
@@ -288,7 +300,7 @@ struct Endpoint {
     if (FAILED(hr)) return hr;
     hr = IXAudio2_RegisterForCallbacks(device, &events.callback);
     if (FAILED(hr)) return hr;
-    registered = true;
+    registered       = true;
     auto open_master = [&](std::uint32_t rate) {
       return IXAudio2_CreateMasteringVoice(device, &master, 2, rate, 0, nullptr, nullptr, AudioCategory_GameEffects);
     };
@@ -326,7 +338,7 @@ struct Endpoint {
       if (FAILED(hr)) return hr;
     }
     std::lock_guard lock{mutex};
-    output.sample_rate = info.InputSampleRate;
+    output.sample_rate    = info.InputSampleRate;
     output.limiter_active = active;
     return S_OK;
   }
@@ -351,7 +363,7 @@ struct Endpoint {
 struct Playback {
   VoiceHandle              handle;
   std::uint64_t            revision;
-  std::shared_ptr<Decoder> decoder;
+  std::unique_ptr<Decoder> decoder;
   VoiceSnapshot            state;
 };
 
@@ -386,10 +398,10 @@ namespace {
 // fixed even when the best waveform match lies to either side of its nominal hop.
 class PcmStream {
   std::vector<float> input_, tail_, ready_;
-  std::size_t channels_{}, hop_{}, radius_{};
-  std::uint64_t base_{}, synthesized_{}, length_{};
-  double cursor_{}, tempo_{1};
-  Loop loop_{};
+  std::size_t        channels_{}, hop_{}, radius_{};
+  std::uint64_t      base_{}, synthesized_{}, length_{};
+  double             cursor_{}, tempo_{1};
+  Loop               loop_{};
 
   auto append(Decoder& decoder) -> status {
     auto const center = static_cast<std::uint64_t>(std::llround(static_cast<double>(synthesized_) * tempo_));
@@ -398,36 +410,36 @@ class PcmStream {
     auto const end  = std::ranges::min(length_, center + radius_ + 2 * hop_);
     auto const drop = std::ranges::min(first - base_, input_.size() / channels_);
     input_.erase(input_.begin(), input_.begin() + static_cast<std::ptrdiff_t>(drop * channels_));
-    base_ += drop;
+    base_         += drop;
     auto const old = input_.size();
     input_.resize(static_cast<std::size_t>(end - base_) * channels_);
     if (input_.size() > old) {
       auto samples = std::span(input_).subspan(old);
-      auto count = decoder.read(samples, loop_);
+      auto count   = decoder.read(samples, loop_);
       if (!count) return std::unexpected(count.error());
       if (*count != samples.size() / channels_) return std::unexpected(error::read_failed);
     }
     auto const available = input_.size() / channels_;
     if (!available) return std::unexpected(error::read_failed);
-    auto const limit = available > 2 * hop_ ? available - 2 * hop_ : 0;
+    auto const  limit = available > 2 * hop_ ? available - 2 * hop_ : 0;
     std::size_t best  = std::ranges::min(static_cast<std::size_t>(center - base_), limit);
     if (!tail_.empty()) {
       // Shared channel alignment preserves the stereo image. Coarse search then
       // refine in single samples, bounding the cost even on high-rate sources.
-      double score = -std::numeric_limits<double>::infinity();
-      auto consider = [&](std::size_t pos) {
-        double dot{}, power{};
+      double score    = -std::numeric_limits<double>::infinity();
+      auto   consider = [&](std::size_t pos) {
+        double     dot{}, power{};
         auto const stride = std::ranges::max(std::size_t{1}, hop_ / 64) * channels_;
         for (std::size_t i = 0; i < tail_.size(); i += stride) {
           for (std::size_t c = 0; c < channels_; ++c) {
             auto const x = input_[pos * channels_ + i + c];
-            dot += x * tail_[i + c];
-            power += x * x;
+            dot         += x * tail_[i + c];
+            power       += x * x;
           }
         }
         auto const similarity = dot / std::sqrt(power + 1e-16);
         if (similarity > score) {
-          best = pos;
+          best  = pos;
           score = similarity;
         }
       };
@@ -440,14 +452,15 @@ class PcmStream {
     auto const offset = ready_.size();
     ready_.resize(offset + hop_ * channels_);
     for (std::size_t i = 0; i < hop_ * channels_; ++i) {
-      auto const sample = input_[best * channels_ + i];
-      ready_[offset + i] = tail_.empty() ? sample
-        : std::lerp(tail_[i], sample, static_cast<float>(i / channels_) / static_cast<float>(hop_));
+      auto const sample  = input_[best * channels_ + i];
+      ready_[offset + i] = tail_.empty()
+                           ? sample
+                           : std::lerp(tail_[i], sample, static_cast<float>(i / channels_) / static_cast<float>(hop_));
     }
     tail_.resize(hop_ * channels_);
     for (std::size_t i = 0; i < tail_.size(); ++i) {
       auto const index = (best + hop_) * channels_ + i;
-      tail_[i] = index < input_.size() ? input_[index] : 0.f;
+      tail_[i]         = index < input_.size() ? input_[index] : 0.f;
     }
     synthesized_ += hop_;
     return {};
@@ -459,11 +472,11 @@ class PcmStream {
     tail_.clear();
     ready_.clear();
     base_ = synthesized_ = 0;
-    cursor_ = 0;
-    channels_ = s.stream.channels;
-    loop_ = pcm_loop(s);
-    tempo_ = s.tempo;
-    length_ = loop_.end ? std::numeric_limits<std::uint64_t>::max() : s.stream.frames - start;
+    cursor_              = 0;
+    channels_            = s.stream.channels;
+    loop_                = pcm_loop(s);
+    tempo_               = s.tempo;
+    length_              = loop_.end ? std::numeric_limits<std::uint64_t>::max() : s.stream.frames - start;
     hop_                 = std::ranges::max(
       std::size_t{1},
       static_cast<std::size_t>(std::ranges::min(static_cast<std::uint64_t>(s.stream.sample_rate / 100), length_ / 4))
@@ -480,7 +493,7 @@ class PcmStream {
       auto count = decoder.read(dest, loop_);
       if (count) {
         synthesized_ += *count;
-        cursor_ += static_cast<double>(*count);
+        cursor_      += static_cast<double>(*count);
       }
       return count;
     }
@@ -501,8 +514,8 @@ class PcmStream {
           synthesized_ += *count;
         } else if (auto ok = append(decoder); !ok) return std::unexpected(ok.error());
       }
-      auto const i = ready_.size() - static_cast<std::size_t>(synthesized_ - frame) * channels_;
-      auto const next = i + channels_ < ready_.size() ? i + channels_ : i;
+      auto const i        = ready_.size() - static_cast<std::size_t>(synthesized_ - frame) * channels_;
+      auto const next     = i + channels_ < ready_.size() ? i + channels_ : i;
       auto const fraction = static_cast<float>(cursor_ - static_cast<double>(frame));
       for (std::size_t c = 0; c < channels_; ++c)
         dest[n * channels_ + c] = std::lerp(ready_[i + c], ready_[next + c], fraction);
@@ -559,9 +572,8 @@ struct Channel {
     group = s.division;
     XAUDIO2_SEND_DESCRIPTOR dest{0, endpoint.bus(group)};
     XAUDIO2_VOICE_SENDS     sends{1, &dest};
-    auto const              hr = IXAudio2_CreateSourceVoice(
-      endpoint.device, &voice, &format, 0, XAUDIO2_MAX_FREQ_RATIO, nullptr, &sends, nullptr
-    );
+    auto const              hr =
+      IXAudio2_CreateSourceVoice(endpoint.device, &voice, &format, 0, XAUDIO2_MAX_FREQ_RATIO, nullptr, &sends, nullptr);
     if (FAILED(hr)) return hr;
     handle   = job.handle;
     rate     = s.stream.sample_rate;
@@ -620,7 +632,7 @@ struct Channel {
       levels_dirty = true;
       ++endpoint.reroutes;
     }
-    // The source carries only its own Woo gain. Stage 0 applies the division gain once.
+    // Source and submix levels together reproduce the DirectSound volume.
     if (levels_dirty || vol != last_volume) {
       hr = IXAudio2SourceVoice_SetVolume(voice, vol, endpoint.operation());
       if (FAILED(hr)) return hr;
@@ -679,26 +691,30 @@ struct AudioSystem::Impl {
 
   struct Slot {
     std::uint32_t            generation{1};
-    std::shared_ptr<Decoder> decoder;
-    bool                     paused{};
-    std::uint64_t            revision{};
-    VoiceSnapshot            state;
-    Clock                    playback, fade;
+    std::unique_ptr<Decoder> decoder;
+    bool                     paused{}, mixing{};
+
+    [[nodiscard]] auto occupied() const noexcept -> bool { return mixing || decoder != nullptr; }
+
+    std::uint64_t              revision{};
+    VoiceSnapshot              state;
+    Clock                      playback, fade;
     std::unique_ptr<PcmStream> pcm;
-    double                   initial_volume{};
+    double                     initial_volume{};
 
     auto reset_fade() -> void {
       initial_volume = state.volume;
       fade           = {};
     }
 
-    auto release() -> std::shared_ptr<Decoder> {
+    auto release() -> std::unique_ptr<Decoder> {
       ++generation;
+      mixing = false;
       pcm.reset();
       return std::move(decoder);
     }
 
-    auto tick(double dt_sec, bool drained = false, bool hardware = false) -> std::shared_ptr<Decoder> {
+    auto tick(double dt_sec, bool drained = false, bool hardware = false) -> std::unique_ptr<Decoder> {
       if (state.fade_rate != 0) {
         fade.tick(hardware ? dt_sec / state.frequency_ratio : dt_sec);
         state.volume = std::ranges::clamp(initial_volume + state.fade_rate * fade.seconds, 0.0, 100.0);
@@ -731,20 +747,22 @@ struct AudioSystem::Impl {
   std::uint64_t           revision{};
   simd::Plan const        plan;
   bool const              muted;
-  bool const              offline;
+  bool const              offline, realtime;
   std::uint32_t const     requested_rate;
   double const            tempo;
+  std::once_flag          stopped;
   std::jthread            worker;  // Joined before slots or mutex are destroyed.
 
   Impl(audio_output_mode mode, simd::Plan selected, bool mute, std::uint32_t rate, double speed):
     plan(selected),
     muted(mute),
     offline(mode == audio_output_mode::offline_pcm),
+    realtime(mode == audio_output_mode::auto_xaudio2),
     requested_rate(rate >= XAUDIO2_MIN_SAMPLE_RATE && rate <= XAUDIO2_MAX_SAMPLE_RATE ? rate : 0),
-    tempo(std::isfinite(speed) ? std::ranges::clamp(speed, .25, 4.) : 1.) {
+    tempo(std::isfinite(speed) ? std::ranges::clamp(speed, .25, 5.) : 1.) {
     output.sample_rate = requested_rate;
     if (offline) output.mode = mode;
-    if (mode == audio_output_mode::auto_xaudio2) {
+    if (realtime) {
       output.ready = false;
       worker       = std::jthread([this](std::stop_token const& stop) { run(stop); });
     }
@@ -753,14 +771,15 @@ struct AudioSystem::Impl {
   ~Impl() { quiesce(); }
 
   auto quiesce() -> void {
-    if (worker.joinable()) {
+    std::call_once(stopped, [this] {
+      if (!worker.joinable()) return;
       worker.request_stop();
       {
         std::lock_guard guard{mutex};
         signal();
       }
       worker.join();
-    }
+    });
   }
 
   auto signal() -> void {
@@ -778,8 +797,8 @@ struct AudioSystem::Impl {
     auto state            = slot.state;
     state.position        = slot.playback.seconds;
     state.division_volume = divisions[std::to_underlying(state.division)];
-    auto const rate       = state.volume * state.division_volume / 10000.0;
-    state.gain            = raw_rate ? rate : woo_gain(rate);
+    auto const rate       = state.volume / 100.0 * state.division_volume / 100.0;
+    state.gain            = raw_rate ? rate : woo_gain(direct_sound_rate(rate));
     return state;
   }
 
@@ -938,9 +957,29 @@ struct AudioSystem::Impl {
     VoiceRack rack{
       *this, {max_idle_voices, max_draining_voices}
     };
+
+    // The worker exclusively owns the decoders while pumping without the control
+    // lock. On failure or normal completion only the original generation can
+    // reclaim them. Reused slots and released voices leave destruction to work.
+    struct ReturnDecoders {
+      Impl&                  host;
+      std::vector<Playback>& batch;
+
+      ~ReturnDecoders() {
+        if (batch.empty()) return;
+        std::lock_guard guard{host.mutex};
+        for (auto& job: batch) {
+          if (auto* slot = host.find(job.handle)) {
+            slot->decoder = std::move(job.decoder);
+            slot->mixing  = false;
+          }
+        }
+      }
+    };
+
     std::vector<Playback>                 work;
     std::vector<float>                    gains;
-    std::vector<std::shared_ptr<Decoder>> retired;
+    std::vector<std::unique_ptr<Decoder>> retired;
     auto                                  last = std::chrono::steady_clock::now();
     while (!stop.stop_requested()) {
       hr = endpoint.events.failure.load();
@@ -974,125 +1013,136 @@ struct AudioSystem::Impl {
             if (auto decoder = slot.tick(dt)) retired.push_back(std::move(decoder));
             continue;
           }
+          slot.mixing = true;
           work.push_back({
             {i, slot.generation},
-            slot.revision, slot.decoder, snapshot(slot, true)
+            slot.revision, std::move(slot.decoder), snapshot(slot, true)
           });
         }
       }
-      // Batch Woo's gain curve after releasing the control lock. XAudio2 owns PCM mixing.
-      gains.resize(work.size());
-      for (std::size_t i = 0; i < work.size(); ++i) gains[i] = static_cast<float>(work[i].state.volume / 100.0);
-      plan.gain(gains);
-      for (std::size_t i = 0; i < work.size(); ++i) work[i].state.gain = gains[i];
+      {
+        ReturnDecoders restore{*this, work};
+        // Batch Woo's gain curve after releasing the control lock. XAudio2 owns PCM mixing.
+        gains.resize(work.size());
+        for (std::size_t i = 0; i < work.size(); ++i)
+          gains[i] = static_cast<float>(direct_sound_rate(work[i].state.gain));
+        plan.gain(gains);
 
-      if (++endpoint.operation_set == 0) ++endpoint.operation_set;
-      hr = endpoint.set_groups(rates);
-      if (FAILED(hr)) return hr;
-      rack.drain();
-      std::size_t w = 0;
-      for (std::uint32_t i = 0; i < rack.voices.size(); ++i) {
-        auto& pair = rack.voices[i];
-        if (!pair.active && !pair.standby) continue;
-        while (w < work.size() && work[w].handle.index < i) ++w;
-        bool const keep = w < work.size()
-                       && work[w].handle.index == i
-                       && pair.active
-                       && work[w].handle == pair.active->handle
-                       && work[w].state.stream.sample_rate == pair.active->rate
-                       && work[w].state.stream.channels == pair.active->channels;
-        if (keep) continue;
-        hr = rack.retire(endpoint, std::move(pair.active));
+        if (++endpoint.operation_set == 0) ++endpoint.operation_set;
+        hr = endpoint.set_groups(rates);
         if (FAILED(hr)) return hr;
-        hr = rack.retire(endpoint, std::move(pair.standby));
-        if (FAILED(hr)) return hr;
-      }
-      if (rack.destroyed) {
-        std::lock_guard guard{mutex};
-        output.source_voices_destroyed += rack.take_destroyed();
-      }
-      if (!work.empty() && work.back().handle.index >= rack.voices.size())
-        rack.voices.resize(static_cast<std::size_t>(work.back().handle.index) + 1);
-      for (auto const& job: work) {
-        if (stop.stop_requested()) break;
-        auto& pair = rack.voices[job.handle.index];
-        // Stop is asynchronous. Keep queued PCM alive and start the next revision on the other voice.
-        if (pair.active && pair.active->revision != job.revision) {
-          if (pair.active->revision) {
-            hr = pair.active->flush(endpoint);
-            if (FAILED(hr)) return hr;
-          }
-          pair.active.swap(pair.standby);
-          if (pair.active && pair.active->busy()) {
-            hr = IXAudio2SourceVoice_FlushSourceBuffers(pair.active->voice);
-            if (FAILED(hr)) return hr;
-            if (pair.active->busy()) rack.stopping.push_back(std::move(pair.active));
-          }
+        // Compensate for the level already applied on the division bus. Rounding
+        // the two levels separately would lose another hundredth for some pairs.
+        for (std::size_t i = 0; i < work.size(); ++i) {
+          auto&      state = work[i].state;
+          auto const group = endpoint.previous[std::to_underlying(state.division)];
+          state.gain       = group > 0.F ? gains[i] / group : 0.F;
         }
-        if (!pair.active) {
-          pair.active = rack.pool.acquire({job.state.stream.channels, job.state.stream.sample_rate});
-          if (pair.active) {
-            pair.active->handle = job.handle;
-          } else {
-            auto candidate = std::make_unique<Channel>();
-            hr             = candidate->open(endpoint, job);
-            if (FAILED(hr)) {
-              if (is_device_loss(hr, endpoint)) return hr;
-              auto const open_hr = hr;
-              if (pair.standby) {
-                auto const rhr = rack.retire(endpoint, std::move(pair.standby));
-                if (FAILED(rhr)) return rhr;
-              }
-              std::shared_ptr<Decoder> released;
-              std::lock_guard          guard{mutex};
-              output.source_voices_destroyed += rack.take_destroyed();
-              auto* slot                      = find(job.handle);
-              if (slot && slot->revision == job.revision && slot->state.playing) {
-                slot->state.playing = false;
-                output.hresult      = open_hr;
-                if (slot->state.auto_delete) released = slot->release();
-              }
-              continue;
+        rack.drain();
+        std::size_t w = 0;
+        for (std::uint32_t i = 0; i < rack.voices.size(); ++i) {
+          auto& pair = rack.voices[i];
+          if (!pair.active && !pair.standby) continue;
+          while (w < work.size() && work[w].handle.index < i) ++w;
+          bool const keep = w < work.size()
+                         && work[w].handle.index == i
+                         && pair.active
+                         && work[w].handle == pair.active->handle
+                         && work[w].state.stream.sample_rate == pair.active->rate
+                         && work[w].state.stream.channels == pair.active->channels;
+          if (keep) continue;
+          hr = rack.retire(endpoint, std::move(pair.active));
+          if (FAILED(hr)) return hr;
+          hr = rack.retire(endpoint, std::move(pair.standby));
+          if (FAILED(hr)) return hr;
+        }
+        if (rack.destroyed) {
+          std::lock_guard guard{mutex};
+          output.source_voices_destroyed += rack.take_destroyed();
+        }
+        if (!work.empty() && work.back().handle.index >= rack.voices.size())
+          rack.voices.resize(static_cast<std::size_t>(work.back().handle.index) + 1);
+        for (auto const& job: work) {
+          if (stop.stop_requested()) break;
+          auto& pair = rack.voices[job.handle.index];
+          // Stop is asynchronous. Keep queued PCM alive and start the next revision on the other voice.
+          if (pair.active && pair.active->revision != job.revision) {
+            if (pair.active->revision) {
+              hr = pair.active->flush(endpoint);
+              if (FAILED(hr)) return hr;
             }
-            pair.active = std::move(candidate);
-            std::lock_guard guard{mutex};
-            ++output.source_voices_created;
+            pair.active.swap(pair.standby);
+            if (pair.active && pair.active->busy()) {
+              hr = IXAudio2SourceVoice_FlushSourceBuffers(pair.active->voice);
+              if (FAILED(hr)) return hr;
+              if (pair.active->busy()) rack.stopping.push_back(std::move(pair.active));
+            }
           }
+          if (!pair.active) {
+            pair.active = rack.pool.acquire({job.state.stream.channels, job.state.stream.sample_rate});
+            if (pair.active) {
+              pair.active->handle = job.handle;
+            } else {
+              auto candidate = std::make_unique<Channel>();
+              hr             = candidate->open(endpoint, job);
+              if (FAILED(hr)) {
+                if (is_device_loss(hr, endpoint)) return hr;
+                auto const open_hr = hr;
+                if (pair.standby) {
+                  auto const rhr = rack.retire(endpoint, std::move(pair.standby));
+                  if (FAILED(rhr)) return rhr;
+                }
+                std::unique_ptr<Decoder> released;
+                std::lock_guard          guard{mutex};
+                output.source_voices_destroyed += rack.take_destroyed();
+                auto* slot                      = find(job.handle);
+                if (slot && slot->revision == job.revision && slot->state.playing) {
+                  slot->state.playing = false;
+                  output.hresult      = open_hr;
+                  if (slot->state.auto_delete) released = slot->release();
+                }
+                continue;
+              }
+              pair.active = std::move(candidate);
+              std::lock_guard guard{mutex};
+              ++output.source_voices_created;
+            }
+          }
+          auto& channel          = *pair.active;
+          hr                     = channel.prepare(job);
+          auto const    starting = !channel.started;
+          auto const    previous = channel.played;
+          std::uint64_t submitted{};
+          if (SUCCEEDED(hr)) hr = channel.pump(endpoint, job, submitted);
+          if (FAILED(hr) && hr != HRESULT_FROM_WIN32(ERROR_INVALID_DATA)) return hr;
+          auto const               result = std::exchange(hr, S_OK);
+          std::unique_ptr<Decoder> released;
+          std::lock_guard          guard{mutex};
+          output.buffers_submitted       += submitted;
+          output.source_voices_destroyed += rack.take_destroyed();
+          if (starting && SUCCEEDED(result)) ++output.source_starts;
+          auto* slot = find(job.handle);
+          if (!slot || slot->revision != job.revision || !slot->state.playing) continue;
+          if (FAILED(result)) {
+            slot->state.playing = false;
+            output.hresult      = result;
+            if (slot->state.auto_delete) released = slot->release();
+            continue;
+          }
+          // A suspension can race the unlocked decoder pump. Account for its final samples on resume.
+          if (suspended) {
+            channel.played = previous;
+            continue;
+          }
+          auto const frames     = channel.played - previous;
+          output.frames_played += frames;
+          released = slot->tick(static_cast<double>(frames) / job.state.stream.sample_rate, channel.drained, true);
         }
-        auto& channel          = *pair.active;
-        hr                     = channel.prepare(job);
-        auto const    starting = !channel.started;
-        auto const    previous = channel.played;
-        std::uint64_t submitted{};
-        if (SUCCEEDED(hr)) hr = channel.pump(endpoint, job, submitted);
-        if (FAILED(hr) && hr != HRESULT_FROM_WIN32(ERROR_INVALID_DATA)) return hr;
-        auto const               result = std::exchange(hr, S_OK);
-        std::shared_ptr<Decoder> released;
-        std::lock_guard          guard{mutex};
-        output.buffers_submitted       += submitted;
-        output.source_voices_destroyed += rack.take_destroyed();
-        if (starting && SUCCEEDED(result)) ++output.source_starts;
-        auto* slot = find(job.handle);
-        if (!slot || slot->revision != job.revision || !slot->state.playing) continue;
-        if (FAILED(result)) {
-          slot->state.playing = false;
-          output.hresult      = result;
-          if (slot->state.auto_delete) released = slot->release();
-          continue;
-        }
-        // A suspension can race the unlocked decoder pump. Account for its final samples on resume.
-        if (suspended) {
-          channel.played = previous;
-          continue;
-        }
-        auto const frames     = channel.played - previous;
-        output.frames_played += frames;
-        released              = slot->tick(static_cast<double>(frames) / job.state.stream.sample_rate, channel.drained, true);
+        hr = endpoint.commit();
+        if (FAILED(hr)) return hr;
+        hr = rack.committed();
+        if (FAILED(hr)) return hr;
       }
-      hr = endpoint.commit();
-      if (FAILED(hr)) return hr;
-      hr = rack.committed();
-      if (FAILED(hr)) return hr;
       wait(stop);
     }
     return S_OK;
@@ -1146,10 +1196,9 @@ struct AudioSystem::Impl {
   }
 
   auto advance(double dt) -> void {
-    std::vector<std::shared_ptr<Decoder>> released;
+    std::vector<std::unique_ptr<Decoder>> released;
     std::lock_guard                       guard{mutex};
     if (suspended) return;
-    released.reserve(slots.size());
     for (auto& slot: slots)
       if (slot.decoder) {
         slot.pcm.reset();
@@ -1160,7 +1209,7 @@ struct AudioSystem::Impl {
   auto find(VoiceHandle handle) -> Slot* {
     if (handle.index >= slots.size()) return nullptr;
     auto& slot = slots[handle.index];
-    return slot.decoder && slot.generation == handle.generation ? &slot : nullptr;
+    return slot.occupied() && slot.generation == handle.generation ? &slot : nullptr;
   }
 };
 
@@ -1178,24 +1227,25 @@ auto AudioSystem::output_status() const -> OutputStatus {
 
 auto AudioSystem::output_mode() const -> audio_output_mode { return output_status().mode; }
 
-auto AudioSystem::create_voice(ByteSource source, StaticPcm* cache) -> result<VoiceHandle> {
+auto AudioSystem::create_voice(ByteSource source, StaticPcm* cache, bool classic) -> result<VoiceHandle> {
   // The silent clock advances from stream metadata and never requests a PCM buffer.
   bool const hit = cache && *cache;
   auto       decoder =
-    hit ? Decoder::from_static(*cache) : Decoder::open(std::move(source), impl_->offline || impl_->worker.joinable());
+    hit ? Decoder::from_static(*cache) : Decoder::open(std::move(source), impl_->offline || impl_->realtime);
   if (!decoder) return std::unexpected(decoder.error());
-  std::shared_ptr<Decoder> owned = std::make_unique<Decoder>(std::move(*decoder));
-  std::lock_guard          guard{impl_->mutex};
-  auto&                    slots = impl_->slots;
-  std::size_t              index{};
-  while (index < slots.size() && (slots[index].decoder || !slots[index].generation)) ++index;
+  if (!classic && !decoder->info().supported_by_sx()) return std::unexpected{error::unsupported_format};
+  auto            owned = std::make_unique<Decoder>(std::move(*decoder));
+  std::lock_guard guard{impl_->mutex};
+  auto&           slots = impl_->slots;
+  std::size_t     index{};
+  while (index < slots.size() && (slots[index].occupied() || !slots[index].generation)) ++index;
   if (index == slots.size()) slots.emplace_back();
   auto& slot    = slots[index];
   slot.playback = {};
   slot.state    = {.stream = owned->info(), .tempo = impl_->tempo};
-  if (!impl_->requested_rate && !impl_->worker.joinable()) impl_->output.sample_rate = slot.state.stream.sample_rate;
-  slot.paused   = false;
-  slot.decoder  = std::move(owned);
+  if (!impl_->requested_rate && !impl_->realtime) impl_->output.sample_rate = slot.state.stream.sample_rate;
+  slot.paused  = false;
+  slot.decoder = std::move(owned);
   if (!hit && slot.decoder->resident()) {
     ++impl_->output.static_decodes;
     if (cache) *cache = slot.decoder->resident();
@@ -1209,7 +1259,7 @@ auto AudioSystem::reset_idle_voice(VoiceHandle handle) -> bool {
   auto*           slot = impl_->find(handle);
   if (!slot || slot->state.playing || slot->state.auto_delete || slot->state.fade_delete) return false;
   slot->revision = ++impl_->revision;
-  slot->state    = {.stream = slot->decoder->info(), .tempo = impl_->tempo};
+  slot->state    = {.stream = slot->state.stream, .tempo = impl_->tempo};
   slot->paused   = false;
   slot->playback = {};
   slot->pcm.reset();
@@ -1218,7 +1268,7 @@ auto AudioSystem::reset_idle_voice(VoiceHandle handle) -> bool {
 }
 
 auto AudioSystem::destroy_voice(VoiceHandle handle) -> status {
-  std::shared_ptr<Decoder> retired;
+  std::unique_ptr<Decoder> retired;
   std::lock_guard          guard{impl_->mutex};
   auto*                    slot = impl_->find(handle);
   if (!slot) return std::unexpected(error::invalid_handle);
@@ -1230,11 +1280,11 @@ auto AudioSystem::destroy_voice(VoiceHandle handle) -> status {
 auto AudioSystem::quiesce() -> void { impl_->quiesce(); }
 
 auto AudioSystem::clear() -> void {
-  std::vector<std::shared_ptr<Decoder>> retired;
+  std::vector<std::unique_ptr<Decoder>> retired;
   std::lock_guard                       guard{impl_->mutex};
   retired.reserve(impl_->slots.size());
   for (auto& slot: impl_->slots)
-    if (slot.decoder) retired.push_back(slot.release());
+    if (slot.occupied()) retired.push_back(slot.release());
   impl_->signal();
 }
 
@@ -1245,14 +1295,16 @@ auto AudioSystem::play(VoiceHandle handle, PlayParams params) -> status {
   auto& state = slot->state;
   if (state.playing && !params.retrigger_if_playing) return {};
   auto const duration = state.stream.duration();
+  if (params.loop_enable && (!std::isfinite(params.loop_start) || !std::isfinite(params.loop_end)))
+    return std::unexpected{error::invalid_argument};
   if (params.loop_end == 0 || params.loop_end > duration) params.loop_end = duration;
   if (params.loop_enable) {
-    params.loop_start = std::ranges::max(0.0, params.loop_start);
-    auto const loop = pcm_loop(state.stream, params.loop_start, params.loop_end);
+    params.loop_start  = std::ranges::max(0.0, params.loop_start);
+    auto const loop    = pcm_loop(state.stream, params.loop_start, params.loop_end);
     params.loop_enable = params.loop_start < params.loop_end && loop.begin < loop.end;
   }
   auto const resume = !params.start_time && !state.playing && slot->paused && params.resume_from_pause;
-  auto start = resume ? slot->playback.seconds : params.start_time.value_or(0.0);
+  auto       start  = resume ? slot->playback.seconds : params.start_time.value_or(0.0);
   if (!std::isfinite(start)) return std::unexpected(error::invalid_argument);
   if (resume && params.loop_enable && start >= params.loop_end) {
     start = params.loop_start + std::fmod(start - params.loop_end, params.loop_end - params.loop_start);
@@ -1261,9 +1313,9 @@ auto AudioSystem::play(VoiceHandle handle, PlayParams params) -> status {
   // Do not round an out-of-range start straight back to EOF when the mixer converts to PCM.
   auto const end = params.loop_enable ? pcm_frame(state.stream, params.loop_end) : state.stream.frames;
   if (!end || !state.stream.sample_rate) return std::unexpected(error::invalid_stream);
-  start = std::ranges::clamp(start, 0.0, static_cast<double>(end - 1) / state.stream.sample_rate);
+  start             = std::ranges::clamp(start, 0.0, static_cast<double>(end - 1) / state.stream.sample_rate);
   params.start_time = start;
-  slot->paused   = false;
+  slot->paused      = false;
   slot->pcm.reset();
   slot->revision = ++impl_->revision;
   slot->playback = {start};
@@ -1279,7 +1331,7 @@ auto AudioSystem::play(VoiceHandle handle, PlayParams params) -> status {
 }
 
 auto AudioSystem::stop(VoiceHandle handle) -> status {
-  std::shared_ptr<Decoder> retired;
+  std::unique_ptr<Decoder> retired;
   std::lock_guard          guard{impl_->mutex};
   auto*                    slot = impl_->find(handle);
   if (!slot) return std::unexpected(error::invalid_handle);
@@ -1291,7 +1343,7 @@ auto AudioSystem::stop(VoiceHandle handle) -> status {
 }
 
 auto AudioSystem::seek(VoiceHandle handle, double seconds) -> status {
-  std::shared_ptr<Decoder> retired;
+  std::unique_ptr<Decoder> retired;
   std::lock_guard          guard{impl_->mutex};
   auto*                    slot = impl_->find(handle);
   if (!slot) return std::unexpected(error::invalid_handle);
@@ -1318,7 +1370,7 @@ auto AudioSystem::read_activity(std::vector<VoiceActivity>& activity) const -> v
   activity.resize(impl_->slots.size());
   for (std::size_t i = 0; i < activity.size(); ++i) {
     auto const& slot = impl_->slots[i];
-    activity[i]      = {slot.decoder ? slot.generation : 0, slot.state.playing, slot.state.auto_delete};
+    activity[i]      = {slot.occupied() ? slot.generation : 0, slot.state.playing, slot.state.auto_delete};
   }
 }
 
@@ -1342,7 +1394,7 @@ auto AudioSystem::set_volume(VoiceHandle handle, double percent) -> status {
 auto AudioSystem::set_frequency_ratio(VoiceHandle handle, float ratio) -> status {
   if (!std::isfinite(ratio)) return std::unexpected(error::invalid_argument);
   std::lock_guard guard{impl_->mutex};
-  auto* slot = impl_->find(handle);
+  auto*           slot = impl_->find(handle);
   if (!slot) return std::unexpected(error::invalid_handle);
   slot->state.frequency_ratio = std::ranges::clamp(
     static_cast<float>(ratio), static_cast<float>(XAUDIO2_MIN_FREQ_RATIO), static_cast<float>(XAUDIO2_MAX_FREQ_RATIO)
@@ -1440,7 +1492,7 @@ auto AudioSystem::sample_rate(VoiceHandle handle) const -> result<std::uint32_t>
 
 auto AudioSystem::render_offline(VoiceHandle handle, std::span<float> samples) -> result<std::size_t> {
   if (!impl_->offline) return std::unexpected(error::invalid_argument);
-  std::shared_ptr<Decoder> retired;
+  std::unique_ptr<Decoder> retired;
   std::lock_guard          guard{impl_->mutex};
   auto* const              slot = impl_->find(handle);
   if (!slot) return std::unexpected(error::invalid_handle);
@@ -1454,9 +1506,9 @@ auto AudioSystem::render_offline(VoiceHandle handle, std::span<float> samples) -
     slot->pcm = std::make_unique<PcmStream>();
     slot->pcm->reset(s, start);
   }
-  auto const rate = impl_->requested_rate ? impl_->requested_rate : s.stream.sample_rate;
-  double const step = static_cast<double>(s.stream.sample_rate) * s.frequency_ratio / rate;
-  auto count = slot->pcm->read(*slot->decoder, samples, step);
+  auto const   rate  = impl_->requested_rate ? impl_->requested_rate : s.stream.sample_rate;
+  double const step  = static_cast<double>(s.stream.sample_rate) * s.frequency_ratio / rate;
+  auto         count = slot->pcm->read(*slot->decoder, samples, step);
   if (!count) return std::unexpected(count.error());
   retired = slot->tick(static_cast<double>(*count) / rate, slot->pcm->done());
   return *count;
@@ -1475,7 +1527,7 @@ auto AudioSystem::suspended() const noexcept -> bool {
 }
 
 auto AudioSystem::advance(double dt_sec) -> status {
-  if (!std::isfinite(dt_sec) || dt_sec < 0 || impl_->worker.joinable()) return std::unexpected(error::invalid_argument);
+  if (!std::isfinite(dt_sec) || dt_sec < 0 || impl_->realtime) return std::unexpected(error::invalid_argument);
   impl_->advance(dt_sec);
   return {};
 }

@@ -30,22 +30,38 @@ auto inside(fs::path dir, fs::path const& root) -> bool {
 }
 }  // namespace
 
-auto ScriptTextFile::open_read(std::wstring_view path) -> bool {
+auto ScriptTextFile::open_read(std::wstring_view path, line_format format) -> bool {
   std::vector<std::byte> bytes;
-  bool const loaded = load(path, bytes);
-  return open_bytes(bytes) && loaded;
+  bool const             loaded = load(path, bytes);
+  return open_bytes(bytes, format) && loaded;
 }
 
-auto ScriptTextFile::open_bytes(std::span<std::byte const> bytes) -> bool {
+auto ScriptTextFile::open_bytes(std::span<std::byte const> bytes, line_format format) -> bool {
   close();
   clear_lines();
-  size_ = bytes.size();
+  size_        = bytes.size();
   auto decoded = text::decode_script_text(bytes);
   if (!decoded) return false;
   encoding_ = decoded->encoding;
-  if (decoded->text.contains(L"\r\n")) crlf_ = true;
-  else if (decoded->text.contains(L'\n')) crlf_ = false;
-  else crlf_ = true;
+  if (format == line_format::extended) {
+    crlf_                   = false;
+    bool              first = true;
+    std::wstring_view rest{decoded->text};
+    while (!rest.empty()) {
+      auto const end  = rest.find(L'\n');
+      auto       line = rest.substr(0, end);
+      if (!line.empty() && first) {
+        crlf_ = line.back() == L'\r';
+        first = false;
+      }
+      while (line.ends_with(L'\r')) line.remove_suffix(1);
+      lines_.emplace_back(line);
+      if (end == rest.npos) break;
+      rest.remove_prefix(end + 1);
+    }
+    return true;
+  }
+  crlf_ = format == line_format::classic || decoded->text.contains(L"\r\n") || !decoded->text.contains(L'\n');
   std::wstring_view input{decoded->text};
   if (input.empty()) return true;
   for (;;) {
@@ -55,7 +71,7 @@ auto ScriptTextFile::open_bytes(std::span<std::byte const> bytes) -> bool {
     input.remove_prefix(end);
     input.remove_prefix(input.starts_with(L"\r\n") ? 2 : 1);
     // LF terminates the last line. A lone CR retains the classic trailing empty field.
-    if (input.empty() && decoded->text.back() == L'\n') break;
+    if (format != line_format::classic && input.empty() && decoded->text.back() == L'\n') break;
   }
   return true;
 }
@@ -83,15 +99,37 @@ auto writable_path(WriteTarget target) -> io::Path {
 
 auto ScriptTextFile::open_write(WriteTarget target) -> bool {
   close();
-  size_ = 0;
+  size_     = 0;
   auto path = writable_path(target);
   if (path.empty() || !io::atomic_write(path, {})) return false;
+  root_   = target.allowed_root;
+  output_ = std::move(path);
+  return true;
+}
+
+auto ScriptTextFile::open_rw(WriteTarget target) -> bool {
+  close();
+  auto path = writable_path(target);
+  if (path.empty()) return false;
+  std::error_code ec;
+  if (fs::exists(path, ec)) {
+    if (!open_read(path, line_format::extended)) return false;
+  } else {
+    if (ec || !io::atomic_write(path, {})) return false;
+    size_ = 0;
+    lines_.clear();
+  }
+  if (!size_) {
+    encoding_ = text::Encoding::utf16_le_bom;
+    crlf_     = false;
+  }
+  root_   = target.allowed_root;
   output_ = std::move(path);
   return true;
 }
 
 auto ScriptTextFile::store() -> bool {
-  if (output_.empty()) return false;
+  if (!writable() || writable_path({output_, root_}) != output_) return false;
   std::wstring joined{};
   for (std::size_t i{}; i < lines_.size(); ++i) {
     if (i) joined += crlf_ ? L"\r\n" : L"\n";
@@ -99,8 +137,11 @@ auto ScriptTextFile::store() -> bool {
   }
 
   std::string contents{};
-  if (encoding_ == text::Encoding::utf16_le || encoding_ == text::Encoding::utf16_le_bom
-      || encoding_ == text::Encoding::utf16_be_bom) {
+  if (
+    encoding_ == text::Encoding::utf16_le
+    || encoding_ == text::Encoding::utf16_le_bom
+    || encoding_ == text::Encoding::utf16_be_bom
+  ) {
     if (encoding_ != text::Encoding::utf16_le) joined.insert(0, 1, L'\ufeff');
     bool const big = encoding_ == text::Encoding::utf16_be_bom;
     if (big != (std::endian::native == std::endian::big))
@@ -112,7 +153,7 @@ auto ScriptTextFile::store() -> bool {
   }
   if (encoding_ == text::Encoding::cp932 || encoding_ == text::Encoding::cp936) {
     auto const page = encoding_ == text::Encoding::cp936 ? 936u : 932u;
-    contents = text::to_codepage(joined, page);
+    contents        = text::to_codepage(joined, page);
     // Fall back to UTF-8 if a new line cannot round-trip through the original code page.
     if (text::from_codepage(contents, page) != joined) contents.clear();
   }
@@ -135,20 +176,26 @@ auto ScriptBinaryFile::open_rw(WriteTarget target) -> bool {
   if (fs::exists(path, ec)) {
     if (!load(path, bytes_)) return false;
   } else if (ec || !io::atomic_write(path, {})) return false;
+  root_   = target.allowed_root;
   output_ = std::move(path);
   return true;
 }
 
 auto ScriptBinaryFile::store() -> bool {
-  return !output_.empty() && io::atomic_write(output_, bytes_).has_value();
+  return writable() && writable_path({output_, root_}) == output_ && io::atomic_write(output_, bytes_).has_value();
 }
 
 auto ScriptBinaryFile::write_bytes(std::span<std::byte const> data) -> bool {
-  if (output_.empty() || data.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()) - cursor_) return false;
+  if (output_.empty() || data.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()) - cursor_)
+    return false;
   // A caller can write back a view obtained from read_bytes(), even across a resize.
   std::vector<std::byte> snapshot{};
-  if (!data.empty() && !bytes_.empty() && !std::less{}(data.data(), bytes_.data())
-      && std::less{}(data.data(), bytes_.data() + size())) {
+  if (
+    !data.empty()
+    && !bytes_.empty()
+    && !std::less{}(data.data(), bytes_.data())
+    && std::less{}(data.data(), bytes_.data() + size())
+  ) {
     snapshot.assign_range(data);
     data = snapshot;
   }
@@ -185,8 +232,7 @@ auto ScriptBinaryFile::read_string(std::size_t bytes, text::CodePage page) -> st
   std::wstring result;
   result.reserve(input.size() / 2);
   for (std::size_t i = 0; i + 1 < input.size(); i += 2) {
-    std::uint16_t unit;
-    std::memcpy(&unit, &input[i], sizeof unit);
+    auto unit = std::bit_cast<std::uint16_t>(std::array{input[i], input[i + 1]});
     if ((page == text::CodePage::utf16_be) != (std::endian::native == std::endian::big)) unit = std::byteswap(unit);
     result.push_back(static_cast<wchar_t>(unit));
   }

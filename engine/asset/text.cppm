@@ -10,19 +10,19 @@ export namespace engine::text {
 enum class alignment : std::uint8_t { leading, center, trailing };
 
 struct TextStyle {
-  std::string family{"Yu Gothic UI"};
-  float       font_size_px{24}, raster_scale{1};
-  int         weight{400};
+  std::string  family{"Yu Gothic UI"};
+  float        font_size_px{24}, raster_scale{1};
+  int          weight{400};
   std::uint8_t charset{1};
-  bool        italic{}, underline{};
-  float       max_width{};
-  alignment   align{};
-  math::Color top_color{1, 1, 1, 1}, bottom_color{1, 1, 1, 1};
-  float       outline_width_px{};
-  math::Color outline_color{0, 0, 0, 1};
-  float       shadow_offset_x{}, shadow_offset_y{};
-  math::Color shadow_color{0, 0, 0, 0.5f};
-  bool        shadow_border{};
+  bool         italic{}, underline{};
+  float        max_width{};
+  alignment    align{};
+  math::Color  top_color{1, 1, 1, 1}, bottom_color{1, 1, 1, 1};
+  float        outline_width_px{};
+  math::Color  outline_color{0, 0, 0, 1};
+  float        shadow_offset_x{}, shadow_offset_y{};
+  math::Color  shadow_color{0, 0, 0, 0.5f};
+  bool         shadow_border{};
 };
 
 // Positions and metrics are logical pixels. UVs address the physical R8 atlas.

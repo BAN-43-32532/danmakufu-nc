@@ -1,0 +1,89 @@
+{
+  "writer": {
+    "state_and_audio": "v0.1.3 fe151415d886183a74828c3bccffecb7e0db6c143179fe864f6a2a597713dc49",
+    "images": "9deadcf cd7cccbef70d5d8a3565bb1c14baa3e3a1235e76edd876d80ad6fde726a4152f"
+  },
+  "inputs": {
+    "dlw": "7ec160dc67aae976cde2a21edf94b88114ec009769e00b84dfa7a77069949d03",
+    "replay2": "679e56fc3bc838b4a17e8a67f8795c7cbd1a0a2af5b934b8eab8566afd20144b",
+    "hsob": "94e8c2b336605a6ba86cc8e72ab87e01d81049e5d8b80ccb325b86c6ff6049a3"
+  },
+  "audio": {
+    "hsob": {
+      "state": "headless frames=1519 scene=2 package_objects=13 script_threads=350 state=running replay=0 stage=1 stage_frames=630 score=68680 graze=0 life=2 max_shots=32 audio_voices_created=71 audio_voices_played=131 seed=82280055 input_hash=b0c0acee58299456 paused=0",
+      "digest": "9cb34c9bb934a316277e02af81e791c3707f3a506a81f12f30a0f26782a234a5",
+      "events": 131,
+      "shots": 85
+    },
+    "dlw": {
+      "state": "headless frames=2882 scene=2 package_objects=17 script_threads=134 state=running replay=1 stage=4 stage_frames=2000 score=387950 graze=297 life=3 max_shots=977 audio_voices_created=282 audio_voices_played=1229 replay_file=DLW_replay1.dat seed=1318066699 input_hash=624f383f32ec0d87 paused=0",
+      "digest": "3fbc319ac60394927ed5f0377ac5410f2623a5136c32a863ff86446feaa4ca3c",
+      "events": 1229,
+      "shots": 663
+    },
+    "stage4": {
+      "state": "headless frames=2882 scene=2 package_objects=17 script_threads=324 state=running replay=1 stage=19 stage_frames=2000 score=1658805720 graze=11109 life=10 max_shots=462 audio_voices_created=282 audio_voices_played=2610 replay_file=DLW_replay1.dat seed=188340420 input_hash=a8431d322a568063 paused=0",
+      "digest": "0a7ac714c19d8c662b7b6ec134ee2f03c89490755bc4d90c5fe703226d2463e4",
+      "events": 2610,
+      "shots": 509
+    }
+  },
+  "dlw": [
+    "headless frames=2882 scene=2 package_objects=17 script_threads=134 state=running replay=1 stage=4 stage_frames=2000 score=387950 graze=297 life=3 max_shots=977 audio_voices_created=282 audio_voices_played=1229 replay_file=DLW_replay1.dat seed=1318066699 input_hash=624f383f32ec0d87 paused=0",
+    "headless frames=2882 scene=2 package_objects=17 script_threads=390 state=running replay=1 stage=19 stage_frames=2000 score=2016125510 graze=12324 life=10 max_shots=515 audio_voices_created=282 audio_voices_played=2147 replay_file=DLW_replay2.dat seed=1889372527 input_hash=ca54a59c136441ff paused=0",
+    "headless frames=18077 scene=2 package_objects=17 script_threads=162 state=running replay=1 stage=19 stage_frames=17195 score=5689742480 graze=16249 life=12 max_shots=3144 audio_voices_created=282 audio_voices_played=22940 replay_file=DLW_replay2.dat seed=1889372527 input_hash=c03da42e32d48961 paused=0",
+    "headless frames=2882 scene=2 package_objects=17 script_threads=324 state=running replay=1 stage=19 stage_frames=2000 score=1658805720 graze=11109 life=10 max_shots=462 audio_voices_created=282 audio_voices_played=2610 replay_file=DLW_replay1.dat seed=188340420 input_hash=a8431d322a568063 paused=0",
+    "headless frames=5882 scene=2 package_objects=17 script_threads=445 state=running replay=1 stage=19 stage_frames=5000 score=1714382750 graze=11712 life=10 max_shots=628 audio_voices_created=282 audio_voices_played=5590 replay_file=DLW_replay1.dat seed=188340420 input_hash=adc118f2a381bd1f paused=0",
+    "headless frames=19728 scene=2 package_objects=17 script_threads=163 state=running replay=1 stage=19 stage_frames=18846 score=4738879990 graze=15115 life=11 max_shots=3167 audio_voices_created=282 audio_voices_played=24738 replay_file=DLW_replay1.dat seed=188340420 input_hash=ee94f587b21abaf2 paused=0"
+  ],
+  "hsob": {
+    "d3d11": {
+      "stage1.bmp": "f440ae8d993c749b82478fd084967600199e791a3a21276873b806337bbc0c74",
+      "stage1.bmp.f337.bmp": "2bdf471dbedff01ce9227cb29b92e1391a367fa7c5de2d24619a6cf27ba4d66a",
+      "stage1.bmp.f436.bmp": "7357b771666f0eaffea16e66fe55df86a6a0bf2040b87ae3875de5e9d737dc85",
+      "stage1.bmp.f474.bmp": "964523d2bf4c1ef61c4d95fe40652cac1e51e605aecb0a44e9c325071c7a31eb",
+      "stage1.bmp.f583.bmp": "8beab7c6585230747e7370914f82731cfe73e466b41031be4ee3becbba97602f",
+      "stage1.bmp.f587.bmp": "922179fad8ee7344ab425e8dd243d35ed66203d8358664ed2078b51c803a0b66",
+      "stage1.bmp.f591.bmp": "7ad763818cb2ad72fde7f18be932ffa9027112aefd2c8b8c85faf9fe0cc16540",
+      "stage1.bmp.f705.bmp": "21678684f80ea118bf65939c4c172b7c2a60dd0bd92dde5790044b32dd677a60",
+      "stage1.bmp.f733.bmp": "696c9b81cf60f294630563ba3a1d7be8eb88b27a4b60168812ec31045089bff9",
+      "stage1.bmp.f754.bmp": "dbde92184ef1208be1db5105f1c5716edf2059c2bed38a1adb0e8dd3fbf3c662",
+      "stage1.bmp.f798.bmp": "6237e777288273e2168006137493f2834094a5817b44a51874db48a727428f0e",
+      "stage1.bmp.f843.bmp": "9f1a3900d1741084cd2ea5d3f0bcbd038ec87571288edcb4a88e1810044089b2",
+      "stage1.bmp.f858.bmp": "a08e5498c43ae28cca679f3186024d8b3c1083e53c2840012747d743851de948",
+      "stage1.bmp.f878.bmp": "f4fadadc461a34cbf3673eb2d95f6010b6c60f66f8d4acb7d52c7755a6fb8fd2"
+    },
+    "d3d12": {
+      "stage1.bmp": "f440ae8d993c749b82478fd084967600199e791a3a21276873b806337bbc0c74",
+      "stage1.bmp.f337.bmp": "2bdf471dbedff01ce9227cb29b92e1391a367fa7c5de2d24619a6cf27ba4d66a",
+      "stage1.bmp.f436.bmp": "7357b771666f0eaffea16e66fe55df86a6a0bf2040b87ae3875de5e9d737dc85",
+      "stage1.bmp.f474.bmp": "964523d2bf4c1ef61c4d95fe40652cac1e51e605aecb0a44e9c325071c7a31eb",
+      "stage1.bmp.f583.bmp": "8beab7c6585230747e7370914f82731cfe73e466b41031be4ee3becbba97602f",
+      "stage1.bmp.f587.bmp": "922179fad8ee7344ab425e8dd243d35ed66203d8358664ed2078b51c803a0b66",
+      "stage1.bmp.f591.bmp": "7ad763818cb2ad72fde7f18be932ffa9027112aefd2c8b8c85faf9fe0cc16540",
+      "stage1.bmp.f705.bmp": "21678684f80ea118bf65939c4c172b7c2a60dd0bd92dde5790044b32dd677a60",
+      "stage1.bmp.f733.bmp": "696c9b81cf60f294630563ba3a1d7be8eb88b27a4b60168812ec31045089bff9",
+      "stage1.bmp.f754.bmp": "dbde92184ef1208be1db5105f1c5716edf2059c2bed38a1adb0e8dd3fbf3c662",
+      "stage1.bmp.f798.bmp": "6237e777288273e2168006137493f2834094a5817b44a51874db48a727428f0e",
+      "stage1.bmp.f843.bmp": "9f1a3900d1741084cd2ea5d3f0bcbd038ec87571288edcb4a88e1810044089b2",
+      "stage1.bmp.f858.bmp": "a08e5498c43ae28cca679f3186024d8b3c1083e53c2840012747d743851de948",
+      "stage1.bmp.f878.bmp": "f4fadadc461a34cbf3673eb2d95f6010b6c60f66f8d4acb7d52c7755a6fb8fd2"
+    },
+    "vulkan": {
+      "stage1.bmp": "551e2cd8bbb6bd214cfea6ed373e5a350ef00ef6c51b5b56484a15326de8cd4d",
+      "stage1.bmp.f337.bmp": "0d35693d15d2c803a490ac3ff049cbd64666f87b1845b7e177ffe86cd482eb4d",
+      "stage1.bmp.f436.bmp": "23d33078de963a8486c4e15352b82f232fa86567b6beb970cec08c58a6f17aa3",
+      "stage1.bmp.f474.bmp": "5e244d06cebb337d42f6fe80a3ed65c53f5e2e5bafa40a756e7473ff604bdf7a",
+      "stage1.bmp.f583.bmp": "c4163a368a962325d0bb69b8055373f5688bc6bfed86ef4fe462b217584484ca",
+      "stage1.bmp.f587.bmp": "b4aa8dcc8ca1a17b9a5a20a9ae4c49460d26fdff4f7ab5161d462aeed9e75f31",
+      "stage1.bmp.f591.bmp": "4c3c34efab42ec6d24ea32f59531aa038b63c5dc3d6ed5034eccaf2c22d7781e",
+      "stage1.bmp.f705.bmp": "77b74a5b5cf34d6f34dfc2169676a4157fd3815adbf0188118879235e5c6c46d",
+      "stage1.bmp.f733.bmp": "b0695eed579cf261c311c4eefc39d2123c0a0c149a2a143765d4010291f9b1b8",
+      "stage1.bmp.f754.bmp": "959099d3a3425c23504660180663d9741d372e371ed062637215ca72a0985e47",
+      "stage1.bmp.f798.bmp": "40a11e25d119dcbfa722980c37197573e4391c0dbe5cfa4bde92c704ee5f24b9",
+      "stage1.bmp.f843.bmp": "007e96c1b111fb4116b51402a840fcc2c6ddefa770ed51e79aaed5e62b075e92",
+      "stage1.bmp.f858.bmp": "4e35a83193c7aa90368d86a669240cd2c4b7f4351db3d0b88c956007c5783964",
+      "stage1.bmp.f878.bmp": "6074d3114ab20737fd25f40781ebf709036048e599156c0b54b08dfb6b0efa20"
+    }
+  }
+}

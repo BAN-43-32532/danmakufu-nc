@@ -27,7 +27,7 @@ struct Verifier {
   std::vector<Definition> ids;
   Words                   targets, annotations;
   Word                    section{}, entry{}, model{}, block{};
-  Op                      merge{};
+  std::optional<Op>       merge;
   bool                    derivative_control{};
   bool                    shader{}, memory{}, origin{}, inside{}, ended{}, terminated{}, variables{};
 
@@ -340,13 +340,13 @@ struct Verifier {
     if (!block || terminated) return false;
     variables = false;
     if (
-      merge != Op{}
+      merge.has_value()
       && !(merge == selection_merge && op == switch_branch)
       && op != conditional
       && (merge != loop_merge || op != branch)
     )
       return false;
-    merge = {};
+    merge.reset();
     switch (op) {
     case loop_merge:
     case selection_merge:

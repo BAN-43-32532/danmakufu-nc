@@ -15,7 +15,8 @@ auto DxObjectState::priority_index(std::size_t count) const noexcept -> int {
 
 auto SoundReservations::reserve(runtime::Player const& player, runtime::SoundPlayerState::PlayStyle const& style)
   -> void {
-  if (player) map_reserved_sound_.insert_or_assign(player->reservation_key(), Pending{.player = player, .style = style});
+  if (player)
+    map_reserved_sound_.insert_or_assign(player->reservation_key(), Pending{.player = player, .style = style});
 }
 
 auto SoundReservations::cancel(runtime::Player const& player) -> void {

@@ -41,7 +41,7 @@ auto dx_directory(Ports const&, std::string const& path) -> bool {
 }
 
 auto dx_text_width(Ports const& ports, std::string const& text) -> int {
-  if (ports.fonts && ports.fonts->units) return (*ports.fonts->units)(text);
+  if (ports.fonts && ports.fonts->units) return ports.fonts->units(text);
   int count{};
   for (auto c: script::to_script_text(text)) {
     if (count > std::numeric_limits<int>::max() - 2) break;
@@ -61,7 +61,11 @@ DxScript::DxScript(Ports const& adapters): ScriptClientBase(runtime::ClientServi
 auto DxScript::connect(Device& context) -> void {
   ports_               = {&context, &context, &context, &context, &context, &context, context.services};
   obj_manager_->device = &context;
-  auto const sx        = context.client.dialect && context.client.dialect->semantics.typed_int64;
+}
+
+// Publish the profile once, before any worker can attach a script to the device.
+auto configure_device(Device& context) -> void {
+  auto const sx = context.client.dialect && context.client.dialect->semantics.typed_int64;
   if (auto* input = context.services.input)
     input->woo_reset = context.client.dialect && context.client.dialect->active == script::Dialect::ph3_woo;
   if (auto* camera = context.services.camera) camera->sx = sx;

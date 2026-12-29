@@ -1,5 +1,6 @@
 module dnc.engine.asset.elfreina;
 import std;
+import dnc.engine.core.type;
 import dnc.engine.core.math;
 import dnc.engine.asset.unicode;
 import dnc.engine.session.render_type;
@@ -127,8 +128,8 @@ struct Parser {
       fail(L"Expected quoted name");
       return {};
     }
-    auto v       = take();
-    auto inner   = v.substr(1, v.size() - 2);
+    auto v     = take();
+    auto inner = v.substr(1, v.size() - 2);
     if (auto utf8 = text::from_utf8(inner)) return std::move(*utf8);
     auto decoded = text::decode_text(std::as_bytes(std::span(inner)), text::script_codepage());
     if (!decoded) {
@@ -505,9 +506,9 @@ auto sample(Track const& track, SampleTime tick) -> Mat4 {
   auto [x, y, z, w] = safe(a * s + b * (d < 0 ? -u : u));
   Mat4 rotation{
     {{{1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w), 0},
-     {2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w), 0},
-     {2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y), 0},
-     {0, 0, 0, 1}}}
+      {2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w), 0},
+      {2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y), 0},
+      {0, 0, 0, 1}}}
   };
   return math::mul(math::mul(math::scale(scale.x, scale.y, scale.z), rotation), math::translation(p.x, p.y, p.z));
 }
@@ -547,11 +548,11 @@ auto Animation::time(double frame) const noexcept -> int {
   return std::isfinite(t) && t >= 0 && t <= integer_limit ? static_cast<int>(t) : 0;
 }
 
-auto Elfreina::matrices(Pose pose) const -> std::optional<std::vector<Mat4>> {
+auto Elfreina::matrices(Pose pose) const -> result<std::vector<Mat4>> {
   auto it = animations.find(pose.animation);
-  if (it == animations.end() || bones.size() > bone_limit) return {};
+  if (it == animations.end() || bones.size() > bone_limit) return std::unexpected{error::invalid_argument};
   auto const& a = it->second;
-  if (a.tracks.size() != bones.size()) return {};
+  if (a.tracks.size() != bones.size()) return std::unexpected{error::invalid_argument};
   auto                       time = a.time(pose.frame);
   std::vector<Mat4>          world(bones.size()), result(bones.size());
   std::vector<unsigned char> state(bones.size());
@@ -572,7 +573,7 @@ auto Elfreina::matrices(Pose pose) const -> std::optional<std::vector<Mat4>> {
     return true;
   };
   for (std::size_t i = 0; i < bones.size(); ++i)
-    if (!visit(i)) return {};
+    if (!visit(i)) return std::unexpected{error::invalid_argument};
   return result;
 }
 

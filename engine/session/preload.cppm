@@ -10,6 +10,8 @@ import dnc.engine.graphics.shader;
 import dnc.engine.asset.text;
 
 export namespace engine::preload {
+enum class MipmapMode : std::uint8_t { inherit, off, on };
+
 [[nodiscard]] constexpr auto bmp_color_key(std::string_view path) noexcept -> bool {
   if (path.size() < 4) return false;
   auto const ext = path.substr(path.size() - 4);
@@ -26,11 +28,11 @@ struct FontWarmup {
 
 struct PreloadManifest {
   std::vector<std::string> textures;
-  std::vector<FontWarmup>   fonts;
+  std::vector<FontWarmup>  fonts;
 };
 
 struct DecodedTexture {
-  std::string           path;
+  std::string            path;
   std::uint64_t          ticket{}, queue_id{};
   image::Image           pixels;
   std::vector<std::byte> encoded;
@@ -40,17 +42,25 @@ struct DecodedTexture {
 // Only the main thread installs handles. A script can outlive a scene, so the
 // cache keeps one reference until both the last client and GPU are finished.
 struct GpuImage {
-  image::Image                 pixels;
-  std::vector<std::byte>       encoded;
-  bool                         keyed{};
-  graphics::SceneEpoch::Stamp  stamp;
-  std::uint64_t                cost{}, ticket{}, queue_id{};
-  bool                         target{}, glyph{}, pending_clear{};
-  text::glyph_page             page;
-  graphics::TextureHandle      handle{}, mip{}, premult_handle{};
-  image::Image::Bounds         opaque_bounds{};
-  std::uint32_t                src_width{}, src_height{};
-  bool                         has_semi_alpha{}, all_opaque{};
+  inline static std::atomic<std::uint64_t> next_id{1};
+  std::uint64_t                            image_id{next_id.fetch_add(1, std::memory_order_relaxed)};
+  GpuImage()                                   = default;
+  GpuImage(GpuImage const&)                    = delete;
+  auto operator=(GpuImage const&) -> GpuImage& = delete;
+  GpuImage(GpuImage&&)                         = default;
+  auto operator=(GpuImage&&) -> GpuImage&      = default;
+  ~GpuImage()                                  = default;
+  image::Image                pixels;
+  std::vector<std::byte>      encoded;
+  bool                        keyed{};
+  graphics::SceneEpoch::Stamp stamp;
+  std::uint64_t               cost{}, ticket{}, queue_id{};
+  bool                        target{}, glyph{}, pending_clear{};
+  text::glyph_page            page;
+  graphics::TextureHandle     handle{}, mip{}, premult_handle{};
+  image::Image::Bounds        opaque_bounds{};
+  std::uint32_t               src_width{}, src_height{};
+  bool                        has_semi_alpha{}, all_opaque{};
 
   auto remember_alpha() noexcept -> void {
     if (!pixels.analyzed) image::analyze_alpha(pixels);
@@ -80,23 +90,34 @@ struct GpuImage {
     draw.texture = use_copy ? premult_handle : use_mip ? mip : handle;
     draw.scope   = use_copy ? graphics::alpha_scope::premultiplied : graphics::alpha_scope::straight;
   }
+
   bool                         auto_scale{};
   float                        target_scale{1.f};
   unsigned                     rt_width{}, rt_height{};
   graphics::RenderTargetHandle rt{};
   graphics::pixel_format       rt_format{};
-  struct Pivot {
-    std::array<float, 2> offset{};
-    std::uint64_t used{};
+
+  using PivotKey = std::array<int, 5>;
+
+  struct PivotHash {
+    auto operator()(PivotKey const& key) const noexcept -> std::size_t {
+      auto h{0uz};
+      for (auto value: key) h = (h ^ static_cast<unsigned>(value)) * 16777619uz;
+      return h;
+    }
   };
-  mutable std::map<std::array<int, 4>, Pivot> pivot_cache;
-  mutable std::uint64_t pivot_clock{};
-  std::optional<bool> mipmap;
-  bool pad_to_power{};
+
+  mutable std::unordered_map<PivotKey, std::array<float, 2>, PivotHash> pivot_cache;
+  mutable std::vector<PivotKey>                                         pivot_keys;
+  mutable std::size_t                                                   pivot_next{};
+  MipmapMode                                                            mipmap{};
+  bool                                                                  pad_to_power{};
+
   struct Clear {
-    std::uint32_t color{};
+    std::uint32_t    color{};
     graphics::Region rect{};
   };
+
   std::vector<Clear> clears;
 };
 
@@ -146,6 +167,15 @@ class Queue {
     return state_ ? state_->pending.load() : 0;
   }
 
+  [[nodiscard]] auto has_work() const -> bool {
+    std::scoped_lock control{control_};
+    if (!fonts_.empty()) return true;
+    if (!state_) return false;
+    if (state_->pending.load()) return true;
+    std::scoped_lock lock{state_->mutex};
+    return !state_->ready.empty();
+  }
+
   [[nodiscard]] auto valid(std::uint64_t ticket, std::uint64_t queue_id = 0) const -> bool {
     if (!ticket) return true;
     std::lock_guard lock(control_);
@@ -153,10 +183,10 @@ class Queue {
   }
 
   auto start(
-    PreloadManifest     manifest,
-    jobs::JobSystem&    jobs,
-    content::Catalog&   catalog,
-    vfs::FileSystem&    files,
+    PreloadManifest    manifest,
+    jobs::JobSystem&   jobs,
+    content::Catalog&  catalog,
+    vfs::FileSystem&   files,
     std::string const& root
   ) -> status;
 
@@ -281,8 +311,8 @@ struct Residency {
     return {};
   }
 
-  Queue                                           warmup;
-  std::mutex                                      published_mutex;
+  Queue                                          warmup;
+  std::mutex                                     published_mutex;
   std::map<std::string, std::weak_ptr<GpuImage>> published;
 
   auto find_preloaded(std::string const& path, std::vector<std::byte> const& bytes) -> std::shared_ptr<GpuImage>;
@@ -320,7 +350,13 @@ struct Residency {
   }
 
   auto evict(auto& gpu, std::size_t index, auto& release) -> void {
-    auto& item = images[index];
+    auto&            item = images[index];
+    // Only preloaded textures can still be promoted from a published weak reference.
+    std::unique_lock lock{published_mutex, std::defer_lock};
+    if (item->ticket) {
+      lock.lock();
+      if (item.use_count() != 1) return;
+    }
     if (item->rt.generation) release(gpu.destroy_render_target(item->rt));
     else if (item->handle.generation) release(gpu.destroy_texture(item->handle));
     if (item->mip.generation) stale_maps.push_back(item->mip);

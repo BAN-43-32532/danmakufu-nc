@@ -24,35 +24,33 @@ auto context() -> Services& {
 ScriptManager::ScriptManager(): ScriptManagerCore(context().client) {}
 
 auto fail(std::string const& message) -> void {
-  if (auto& service = context().failure; service) (*service)(message);
+  if (auto& service = context().failure; service) service(message);
   else Logger::write_error(message);
 }
 
 auto Logger::write_top(std::string const& message) -> void {
-  if (auto& service = context().info; service) (*service)(message);
+  if (auto& service = context().info; service) service(message);
 }
 
 auto Logger::write_error(std::string const& message) -> void {
-  if (auto const& error = context().client.error) (*error)(script::to_script_text(message));
+  if (auto const& error = context().client.error) error(script::to_script_text(message));
 }
 
 auto File::get_file_path_list(std::string const& directory) -> std::vector<std::string> {
-  if (auto& service = context().list; service) return (*service)(directory);
+  if (auto& service = context().list; service) return service(directory);
   return {};
 }
 
 auto Services::add_archive_file(std::string const& path, std::uint64_t* epoch) -> bool {
-  if (mount) return (*mount)(path, epoch);
+  if (mount) return mount(path, epoch);
   if (!client.files) return false;
   std::string conflict;
   return client.files->mount(path, conflict, epoch).has_value();
 }
 
-auto Services::get_file_reader(std::string const& path) -> std::shared_ptr<FileReader> {
-  if (!client.files) return {};
-  auto result = client.files->resolve(path);
-  if (!result) return {};
-  return std::make_unique<FileReader>(FileReader{std::move(*result)});
+auto Services::get_file_reader(std::string const& path) -> engine::result<FileReader> {
+  if (!client.files) return std::unexpected{engine::error::invalid_handle};
+  return client.files->resolve(path).transform([](auto file) { return FileReader{std::move(file)}; });
 }
 
 auto watch(dx::Objects& objects) -> void {
@@ -91,7 +89,8 @@ StgPackageScriptManager::~StgPackageScriptManager() { group_.stop_loading(); }
 
 auto StgPackageScriptManager::run_frame_step() -> void {
   if (!is_error()) StgControlScriptManager::run_all();
-  if (is_error()) return system_controller_->get_system_information()->record_error(script::from_script_text(load_error()));
+  if (is_error())
+    return system_controller_->get_system_information()->record_error(script::from_script_text(load_error()));
   object_manager_->work_object();
 }
 
@@ -114,6 +113,7 @@ auto StgPackageScriptManager::create_script(int type) -> std::shared_ptr<Managed
 
 StgPackageScript::StgPackageScript(StgPackageController* package_controller):
   StgControlScript(package_controller ? package_controller->get_system_controller() : nullptr) {
+  set_include_scope(IncludeScope::package);
   register_stg_package_bindings(*this);
   type_script_        = TYPE_PACKAGE_MAIN;
   package_controller_ = package_controller;
@@ -150,10 +150,18 @@ auto StgStageScriptManager::create_script(int type) -> std::shared_ptr<ManagedSc
 }
 
 auto StgStageScriptManager::orphan_all_scripts() -> void {
+  group_.stop_loading();
   auto scripts = group_.running();
-  for (auto type: {StgStageScript::TYPE_STAGE, StgStageScript::TYPE_ITEM, StgStageScript::TYPE_SHOT,
-                   StgStageScript::TYPE_PLAYER, StgStageScript::TYPE_SYSTEM}) close_script_on_type(type);
-  for (auto& script: scripts) if (script) script->set_script_manager(nullptr);
+  for (auto type:
+       {StgStageScript::TYPE_STAGE,
+        StgStageScript::TYPE_ITEM,
+        StgStageScript::TYPE_SHOT,
+        StgStageScript::TYPE_PLAYER,
+        StgStageScript::TYPE_SYSTEM})
+    close_script_on_type(type);
+  for (auto& script: scripts)
+    if (script) script->set_script_manager(nullptr);
+  registry_.orphan();
 }
 
 auto StgStageScriptObjectManager::cleanup_stage() -> void {
@@ -165,12 +173,11 @@ auto StgStageScriptObjectManager::cleanup_stage() -> void {
   compact_motion_bodies();
   for (auto it = patterns.begin(); it != patterns.end();) {
     auto& [id, entry] = *it;
-    auto owner = entry.owner.lock();
-    if (!owner || owner != get_object(id)) {
+    if (!is_existing_object(id) || !valid_ticket(id, entry.ticket)) {
       it = patterns.erase(it);
       continue;
     }
-    if (entry.pattern->auto_delete && !movement_at(entry.pattern->parent)) delete_object(id);
+    if (entry.pattern.auto_delete && !movement_at(entry.pattern.parent)) delete_object(id);
     ++it;
   }
 }
@@ -185,6 +192,21 @@ auto StgStageScriptManager::get_shot_script() -> std::shared_ptr<ManagedScript> 
   if (id_shot_script_ == StgControlScriptManager::ID_INVALID) return {};
   auto res = get_script(id_shot_script_);
   return res != nullptr && res->is_load() ? res : std::shared_ptr<ManagedScript>{};
+}
+
+MotionState::MotionState(StgStageController* stage):
+  MotionBody{stage && context().client.dialect && context().client.dialect->semantics.typed_int64}, stage_{stage} {}
+
+auto MotionState::apply_image(int image) -> void {
+  if (!stage_ || image == engine::stg::MovePattern::NO_CHANGE) return;
+  auto world = stage_->get_main_object_manager();
+  if (world && world->is_shot_slot(motion_id()) && world->movement_at(static_cast<int>(motion_id())) == this)
+    ShotView{*world, static_cast<int>(motion_id())}.set_shot_data_id(image);
+}
+
+auto MotionState::add_pattern(int delay, engine::stg::MovePattern pattern, bool force) -> void {
+  MotionBody::add_pattern(delay, pattern, force);
+  if (!delay && !force && uses_extended_motion()) apply_image(pattern.get_shot_data_id());
 }
 
 auto MotionState::stage_move(bool selected) -> void {
@@ -217,7 +239,12 @@ auto MotionState::stage_move(bool selected) -> void {
     return p && p->get_state() == StgPlayerObject::STATE_NORMAL;
   };
   auto const& dialect = game::context().client.dialect;
-  Context context{resolve, player, alive, attract, dialect && dialect->semantics.typed_int64};
+  auto        image   = [this](int graphic) { apply_image(graphic); };
+  auto        matches = [this](int id, unsigned generation) {
+    auto world = stage_ ? stage_->get_main_object_manager() : nullptr;
+    return world && world->is_existing_object(id) && world->slot_ticket(id).generation == generation;
+  };
+  Context context{resolve, player, alive, attract, dialect && dialect->semantics.typed_int64, image, matches};
   if (selected) prepare_item(context);
   else step(context);
   if (!moving_from_parent) update_dependents();
@@ -225,7 +252,7 @@ auto MotionState::stage_move(bool selected) -> void {
 
 auto MotionState::update_dependents() -> void {
   if (stage_ && !dependents.empty()) {
-    auto world = stage_->get_main_object_manager();
+    auto       world   = stage_->get_main_object_manager();
     auto const pending = dependents;
     for (int id: pending)
       if (auto* group = world->find_parent(id); group && world->resolve_motion(group->target) == this)
@@ -237,7 +264,7 @@ struct StgStageScriptObjectManager::Batch {
   ShotExtras                            extras;
   MotionDomain                          plans, items;
   engine::world::PagedRows<MotionState> item_motion;
-  std::vector<MotionState>              shot_motion;
+  engine::world::PagedRows<MotionState> shot_motion;
   bool                                  active{};
 };
 
@@ -250,6 +277,11 @@ static_assert(
 static_assert(StgStageScript::OBJ_CURVE_LASER == StgStageScript::OBJ_SHOT + static_cast<int>(ShotView::Beam::curve));
 
 auto StgStageScriptObjectManager::add_normal(std::int64_t owner, bool active, ShotView::Beam form) -> int {
+  auto const& dialect = context().client.dialect;
+  if (dialect && dialect->semantics.typed_int64) {
+    auto* shots = stage_controller_->get_shot_manager();
+    if (!shots || shots->get_shot_count_all() >= StgShotManager::shot_max) return DxScript::ID_INVALID;
+  }
   auto pri = engine::stg::normalized_layer(
     stage_controller_->get_stage_information()->get_shot_object_priority(), get_render_bucket_capacity()
   );
@@ -263,6 +295,19 @@ auto StgStageScriptObjectManager::insert_shot(std::int64_t owner, bool active, d
   detach(id);
   legacy_[id] = nullptr;
   auto i      = shots_.append({id, owner, ShotView::OWNER_ENEMY, DirectGraphics::MODE_BLEND_NONE, pri, false}, form);
+  if (auto const& dialect = context().client.dialect; dialect && dialect->semantics.typed_int64) {
+    auto const laser       = form != ShotView::Beam::normal;
+    shots_.life[i]         = laser ? 9999999. : 1.;
+    shots_.rules[i].resist = laser;
+    if (laser) {
+      auto const slot               = shots_.laser_row[i];
+      shots_.lasers.direction[slot] = 0.;
+      if (form == ShotView::Beam::curve) {
+        shots_.lasers.tip[slot]          = 0.;
+        shots_.lasers.item_spacing[slot] = 6.;
+      }
+    } else shots_.interval[i] = -1;
+  }
   world_.relocate(id, i);
   ++total_object_create_count_;
   batch->shot_motion.emplace_back(stage_controller_).bind_motion(batch->plans, id, form == ShotView::Beam::normal);
@@ -271,7 +316,7 @@ auto StgStageScriptObjectManager::insert_shot(std::int64_t owner, bool active, d
 }
 
 auto StgStageScriptObjectManager::stage_release_shot(unsigned id) -> void {
-  auto  i      = row_index(id);
+  auto       i        = row_index(id);
   auto&      extras   = batch->extras;
   bool const retained = object_hits_ && object_hits_->retain_shot(*this, id);
   if (auto* ref = extras.contacts.find(id)) (*ref)->retire(retained);
@@ -414,18 +459,18 @@ auto StgStageScriptObjectManager::set_relative(MoveParent const& p, MotionState&
 
 auto StgStageScriptObjectManager::update_parent(MoveParent& p) -> void {
   if (p.updating) return;
-  p.updating   = true;
-  auto  old    = p.position;
-  auto* target = resolve_motion(p.target);
-  p.position   = {target ? target->get_position_x() : 0., target ? target->get_position_y() : 0.};
-  auto const owner = p.owner;
+  p.updating          = true;
+  auto  old           = p.position;
+  auto* target        = resolve_motion(p.target);
+  p.position          = {target ? target->get_position_x() : 0., target ? target->get_position_y() : 0.};
+  auto const owner    = p.owner;
   auto const children = p.children;
-  p.velocity += p.acceleration;
+  p.velocity         += p.acceleration;
   if (p.acceleration > 0.) p.velocity = std::ranges::min(p.velocity, p.limit);
   if (p.acceleration < 0.) p.velocity = std::ranges::max(p.velocity, p.limit);
   p.angle = std::fmod(p.angle + p.velocity, 360.);
   if (p.angle < 0.) p.angle += 360.;
-  auto   a     = p.angle * std::numbers::pi / 180.;
+  auto   a = p.angle * std::numbers::pi / 180.;
   double c = std::cos(a), s = std::sin(a);
   for (auto key: children) {
     auto* child = resolve_motion(key);
@@ -449,11 +494,10 @@ auto StgStageScriptObjectManager::update_parent(MoveParent& p) -> void {
       }
     }
     child->moving_from_parent = true;
-    bool const move = p.move_child;
+    bool const move           = p.move_child;
     child->update_dependents();
     child = resolve_motion(key);
-    if (move && child && child->parent_id == owner.id && world_.valid(owner.id, owner.ticket))
-      child->stage_move();
+    if (move && child && child->parent_id == owner.id && world_.valid(owner.id, owner.ticket)) child->stage_move();
     child = resolve_motion(key);
     if (child) child->moving_from_parent = false;
     if (!world_.valid(owner.id, owner.ticket) || find_parent(owner.id) != &p) return;
@@ -496,10 +540,9 @@ auto StgStageScriptObjectManager::maintain_parents() -> void {
     }
   }
   for (auto it = patterns.begin(); it != patterns.end();) {
-    auto const  owner       = it->second.owner.lock();
-    bool const  alive       = owner && is_existing_object(it->first) && get_object(it->first) == owner;
-    auto const* p           = it->second.pattern.get();
-    bool const  parent_gone = p && p->auto_delete && (p->parent < 0 || !is_existing_object(p->parent));
+    bool const  alive       = is_existing_object(it->first) && valid_ticket(it->first, it->second.ticket);
+    auto const& p           = it->second.pattern;
+    bool const  parent_gone = p.auto_delete && (p.parent < 0 || !is_existing_object(p.parent));
     if (!alive || parent_gone) {
       if (alive) delete_object(it->first);
       it = patterns.erase(it);
@@ -520,11 +563,12 @@ auto StgStageScriptObjectManager::work_stage_objects(StgIntersectionManager& hit
 auto StgStageScriptObjectManager::stage_work_active() -> void {
   // Objects::update has now compacted both the old active list and the motion pools.
   if (object_hits_) object_hits_->begin_objects();
-  auto* ctx     = context().jobs ? &context() : nullptr;
-  auto* manager = stage_controller_ ? stage_controller_->get_shot_manager() : nullptr;
-  auto* tap     = context().trace;
+  auto*      ctx      = context().jobs ? &context() : nullptr;
+  auto*      manager  = stage_controller_ ? stage_controller_->get_shot_manager() : nullptr;
+  auto*      tap      = context().trace;
+  bool const extended = context().client.dialect && context().client.dialect->semantics.typed_int64;
   if (
-    (context().client.dialect && context().client.dialect->semantics.typed_int64)
+    extended
     || !ctx
     || !manager
     || batch->active
@@ -535,7 +579,9 @@ auto StgStageScriptObjectManager::stage_work_active() -> void {
   ) {
     {
       bool const trace = context().trace != nullptr;
-      work_active(trace || !parents.empty() || !patterns.empty(), [&](unsigned id, engine::world::Handle ticket, engine::world::Kind kind, Entry& obj) {
+      work_active(
+        extended || trace || !parents.empty() || !patterns.empty(),
+        [&](unsigned id, engine::world::Handle ticket, engine::world::Kind kind, Entry& obj) {
         using K = engine::world::Kind;
         if (trace) {
           if (is_body_slot(id))
@@ -554,11 +600,16 @@ auto StgStageScriptObjectManager::stage_work_active() -> void {
         if (kind == K::shot) tick_shot(static_cast<int>(id));
         else if (kind == K::item) advance_item_slot(static_cast<int>(id));
         else if (obj != nullptr) {
-          if (auto* parent = find_parent(static_cast<int>(id));
-              parent && !parent->auto_delete && !resolve_motion(parent->target)) update_parent(*parent);
+          if (
+            auto* parent = find_parent(static_cast<int>(id));
+            parent && !parent->auto_delete && !resolve_motion(parent->target)
+          )
+            update_parent(*parent);
           if (obj->requires_tick_) obj->run_frame_step();
         }
-      });
+        if (extended) advance_frame(id, ticket);
+      }
+      );
     }
 
     return;
@@ -643,7 +694,8 @@ StgStageScriptObjectManager::StgStageScriptObjectManager(StgStageController* sta
 }
 
 StgStageScriptObjectManager::~StgStageScriptObjectManager() {
-  for (auto& ref: shot_extras().contacts.values()) if (ref) ref->retire();
+  for (auto& ref: shot_extras().contacts.values())
+    if (ref) ref->retire();
   if (id_obj_player_ != DxScript::ID_INVALID) {
     auto obj = as_stg_shared<StgPlayerObject>(get_object(id_obj_player_));
     if (obj != nullptr) obj->clear_contents();
@@ -660,6 +712,8 @@ StgStageScript::StgStageScript(StgStageController* stage_controller):
   StgControlScript(stage_controller ? stage_controller->get_system_controller() : nullptr) {
   stage_controller_ = stage_controller;
   type_script_      = TYPE_STAGE;
+  set_include_scope(IncludeScope::stage);
+  clone_stage_ = [](DxScript& script, int id) { return static_cast<StgStageScript&>(script).clone_stage_object(id); };
   register_stg_stage_bindings(*this);
   if (!stage_controller) return;
   std::shared_ptr<StgStageInformation> info = stage_controller_->get_stage_information();
@@ -672,11 +726,9 @@ StgStageScript::StgStageScript(StgStageController* stage_controller):
 
 auto StgStageScript::delay_blend() -> int& { return stage_controller_->get_shot_manager()->delay_blend; }
 
-auto StgStageScript::get_stg_object_manager() -> std::shared_ptr<StgStageScriptObjectManager> {
-  if (!script_manager_) return {};
-  StgStageScriptManager*                       script_manager = static_cast<StgStageScriptManager*>(script_manager_);
-  std::shared_ptr<StgStageScriptObjectManager> object_manager = script_manager->get_object_manager();
-  return object_manager;
+auto StgStageScript::get_stg_object_manager() -> StgStageScriptObjectManager* {
+  auto* scripts = static_cast<StgStageScriptManager*>(script_manager_);
+  return scripts ? scripts->get_object_manager().get() : nullptr;
 }
 
 StgStageSystemScript::StgStageSystemScript(StgStageController* stage_controller): StgStageScript(stage_controller) {

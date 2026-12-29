@@ -19,7 +19,7 @@ BEGIN
    VALUE "InternalName", "@target@\0"
    VALUE "LegalCopyright", "Copyright (C) BAN_43_32532\0"
    VALUE "OriginalFilename", "@target@.exe\0"
-   VALUE "ProductName", "Danmakufu: New Classic\0"
+   VALUE "ProductName", "@description@\0"
    VALUE "ProductVersion", "@DNC_VERSION_TAG@\0"
   END
  END

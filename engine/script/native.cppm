@@ -138,7 +138,7 @@ struct Output {
   unsigned consumed{}, produced{}, resume{~0u};
 };
 
-inline constexpr unsigned expression_head = 128, leaf_first = 3, not_code = 127;
+inline constexpr unsigned leaf_first = 3, not_code = expression_head - 1;
 
 struct Counters {
   unsigned compiled{}, loaded{}, rejected{}, traces{};

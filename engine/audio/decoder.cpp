@@ -59,7 +59,11 @@ struct WavDecoder {
     // Expand backward in the caller's buffer so unread narrow samples survive.
     auto       bytes = std::as_writable_bytes(out).first(frames * alignment);
     auto const count = input.read(bytes) / alignment;
-    if (format == 3) return count;
+    if (format == 3) {
+      for (auto& sample: out.first(count * channels))
+        if (!std::isfinite(sample)) sample = 0;
+      return count;
+    }
     if (bits == 16) {
       for (auto i = count * channels; i != 0;) {
         --i;
@@ -87,13 +91,24 @@ struct WavDecoder {
   }
 };
 
-static_assert(std::endian::native == std::endian::little && sizeof(WavDecoder) == 16);
+static_assert(
+  std::endian::native == std::endian::little
+  && std::is_standard_layout_v<WavDecoder>
+  && sizeof(WavDecoder) == 16
+  && alignof(WavDecoder) == 4
+);
 
 struct Mp3Decoder {
   drmp3                         state{};
   std::vector<drmp3_seek_point> points;
   std::uint64_t                 total{};
   bool                          ready{};
+
+  Mp3Decoder()                                     = default;
+  Mp3Decoder(Mp3Decoder const&)                    = delete;
+  Mp3Decoder(Mp3Decoder&&)                         = delete;
+  auto operator=(Mp3Decoder const&) -> Mp3Decoder& = delete;
+  auto operator=(Mp3Decoder&&) -> Mp3Decoder&      = delete;
 
   ~Mp3Decoder() {
     if (ready) drmp3_uninit(&state);
@@ -209,8 +224,8 @@ struct OggDecoder {
     if (!frames) return 0;
     auto const requested =
       static_cast<int>(std::ranges::min(frames, static_cast<std::size_t>(std::numeric_limits<int>::max())));
-    float**    planar{};
-    long       n{};
+    float** planar{};
+    long    n{};
     for (int retry = 0; retry <= 4; ++retry) {
       n = ov_read_float(&state, &planar, requested, nullptr);
       if (input.failed) return std::unexpected(error::read_failed);
@@ -251,6 +266,7 @@ struct Decoder::Impl {
       return std::unexpected(error::invalid_stream);  // WAVE
     input.length = std::ranges::min(input.length, static_cast<std::uint64_t>(8ULL + size));
     std::uint64_t payload{}, bytes{};
+    bool          extensible{};
     while (input.tell() < input.length) {
       if (!input.fetch(tag) || !input.fetch(size)) return std::unexpected(error::invalid_stream);
       auto const start  = input.tell();
@@ -260,6 +276,8 @@ struct Decoder::Impl {
       if (tag == 0x20746d66) {  // fmt
         if (size < sizeof(wav) || !input.fetch(wav)) return std::unexpected(error::invalid_stream);
         if (wav.format == 0xfffe) {
+          extensible = true;
+
           struct Extension {
             std::uint16_t length, valid_bits;
             std::uint32_t mask, subtype, guid_a, guid_b, guid_c;
@@ -291,7 +309,9 @@ struct Decoder::Impl {
     input.offset = payload;
     input.length = bytes;
     if (wav.format == 0x0055) {
-      info = (mp3 = std::make_unique<Mp3Decoder>())->open(input);
+      info                 = (mp3 = std::make_unique<Mp3Decoder>())->open(input);
+      info.wave_bytes      = static_cast<std::uint32_t>(bytes);
+      info.wave_extensible = extensible;
       return {};
     }
     bool const pcm = wav.format == 1 && (wav.bits == 8 || wav.bits == 16 || wav.bits == 24 || wav.bits == 32);
@@ -306,8 +326,16 @@ struct Decoder::Impl {
     )
       return std::unexpected(error::invalid_stream);
     input.length = (bytes / wav.alignment) * wav.alignment;
-    info = {.codec = codec::wav, .sample_rate = wav.rate, .channels = wav.channels,
-            .frames = bytes / wav.alignment, .bits_per_sample = wav.bits, .block_align = wav.alignment};
+    info         = {
+      .codec           = codec::wav,
+      .sample_rate     = wav.rate,
+      .channels        = wav.channels,
+      .frames          = bytes / wav.alignment,
+      .bits_per_sample = wav.bits,
+      .block_align     = wav.alignment,
+      .wave_bytes      = static_cast<std::uint32_t>(bytes),
+      .wave_extensible = extensible
+    };
     return {};
   }
 
@@ -346,11 +374,7 @@ auto Decoder::open(ByteSource source, bool cache_static) -> result<Decoder> {
     || info.channels > max_decoder_channels
   )
     return std::unexpected(error::invalid_stream);
-  if (
-    cache_static
-    && info.uses_static_buffer(decoder.impl_->input.source.size())
-    && info.decoded_bytes_within(max_static_buffer_bytes)
-  ) {
+  if (cache_static && info.uses_static_buffer(decoder.impl_->input.source.size())) {
     std::vector<float> samples(static_cast<std::size_t>(info.frames * info.channels));
     auto               got = decoder.read(samples);
     if (!got) return std::unexpected(got.error());

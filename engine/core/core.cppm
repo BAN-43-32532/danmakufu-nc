@@ -13,11 +13,11 @@ struct EngineContext {
   audio::AudioSystem audio;
 
   explicit EngineContext(
-    audio::audio_output_mode mode = audio::audio_output_mode::silent_virtual_clock,
-    simd::Plan               plan = {},
-    bool                     mute = false,
+    audio::audio_output_mode mode               = audio::audio_output_mode::silent_virtual_clock,
+    simd::Plan               plan               = {},
+    bool                     mute               = false,
     std::uint32_t            output_sample_rate = 0,
-    double                   tempo = 1
+    double                   tempo              = 1
   ):
     audio(mode, plan, mute, output_sample_rate, tempo) {}
 

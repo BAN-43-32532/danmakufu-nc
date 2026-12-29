@@ -23,11 +23,15 @@ from io import BytesIO
 import math
 import pathlib
 import random
-import struct
 import xml.etree.ElementTree as ET
 
 import cairosvg
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+if __package__:
+    from .icon_format import decode_ico_frames, write_ico
+else:
+    from icon_format import decode_ico_frames, write_ico
 
 OUT_DIR = pathlib.Path(__file__).resolve().parents[2] / "app"
 ARTIFACT_DIR = pathlib.Path(__file__).resolve().parent / "workspace"
@@ -617,94 +621,6 @@ def render_with_shadow(target_px: int) -> tuple[Image.Image, dict[str, int]]:
     return out, cnt
 
 
-def encode_dib_entry(im: Image.Image) -> bytes:
-    im = im.convert("RGBA")
-    w, h = im.size
-    and_stride = ((w + 31) // 32) * 4
-    xor_size = w * h * 4
-    and_size = and_stride * h
-    header = struct.pack(
-        "<IiiHHIIiiII", 40, w, h * 2, 1, 32, 0, xor_size + and_size, 0, 0, 0, 0
-    )
-    pixels = im.load()
-    xor_buf = bytearray(xor_size)
-    and_buf = bytearray(and_size)
-    pos = 0
-    for y in range(h - 1, -1, -1):
-        row_off = (h - 1 - y) * and_stride
-        for x in range(w):
-            r, g, b, a = pixels[x, y]
-            xor_buf[pos] = b
-            xor_buf[pos + 1] = g
-            xor_buf[pos + 2] = r
-            xor_buf[pos + 3] = a
-            pos += 4
-            if a == 0:
-                and_buf[row_off + (x >> 3)] |= 1 << (7 - (x & 7))
-    return header + bytes(xor_buf) + bytes(and_buf)
-
-
-def encode_png_entry(im: Image.Image) -> bytes:
-    buf = BytesIO()
-    im.convert("RGBA").save(buf, format="PNG", optimize=True)
-    return buf.getvalue()
-
-
-def write_ico(frames: list[Image.Image], out_path: pathlib.Path) -> list[tuple[int, str, int]]:
-    entries: list[tuple[int, int, str, bytes]] = []
-    for im in frames:
-        w, h = im.size
-        assert w == h
-        if w >= 256:
-            payload, fmt_lbl = encode_png_entry(im), "PNG"
-        else:
-            payload, fmt_lbl = encode_dib_entry(im), "DIB32"
-        entries.append((w, h, fmt_lbl, payload))
-
-    icondir = struct.pack("<HHH", 0, 1, len(entries))
-    offset = 6 + 16 * len(entries)
-    dir_entries = bytearray()
-    payloads = bytearray()
-    meta: list[tuple[int, str, int]] = []
-    for w, h, fmt_lbl, data in entries:
-        bw = 0 if w >= 256 else w
-        bh = 0 if h >= 256 else h
-        dir_entries += struct.pack("<BBBBHHII", bw, bh, 0, 0, 1, 32, len(data), offset)
-        payloads += data
-        offset += len(data)
-        meta.append((w, fmt_lbl, len(data)))
-    out_path.write_bytes(icondir + bytes(dir_entries) + bytes(payloads))
-    return meta
-
-
-def decode_ico_frames(ico_path: pathlib.Path) -> list[Image.Image]:
-    data = ico_path.read_bytes()
-    reserved, img_type, count = struct.unpack_from("<HHH", data, 0)
-    assert reserved == 0 and img_type == 1
-    frames: list[Image.Image] = []
-    for i in range(count):
-        bw, bh, cc, res, planes, bpp, size, offset = struct.unpack_from("<BBBBHHII", data, 6 + 16 * i)
-        w = 256 if bw == 0 else bw
-        h = 256 if bh == 0 else bh
-        blob = data[offset:offset + size]
-        if blob[:8] == b"\x89PNG\r\n\x1a\n":
-            im = Image.open(BytesIO(blob)).convert("RGBA")
-        else:
-            bi_size, bi_w, bi_h, bi_planes, bi_bc, bi_comp = struct.unpack_from("<IiiHHI", blob, 0)
-            assert bi_size == 40 and bi_w == w and bi_h == h * 2 and bi_bc == 32 and bi_comp == 0
-            im = Image.new("RGBA", (w, h))
-            px = im.load()
-            pos = 40
-            for y in range(h - 1, -1, -1):
-                for x in range(w):
-                    b, g, r, a = blob[pos], blob[pos + 1], blob[pos + 2], blob[pos + 3]
-                    px[x, y] = (r, g, b, a)
-                    pos += 4
-        assert im.size == (w, h)
-        frames.append(im)
-    return frames
-
-
 def paste_centered(canvas: Image.Image, fg: Image.Image, box: tuple[int, int, int, int]) -> None:
     x0, y0, x1, y1 = box
     canvas.alpha_composite(fg, (x0 + (x1 - x0 - fg.width) // 2, y0 + (y1 - y0 - fg.height) // 2))
@@ -752,7 +668,7 @@ def build_verify_sheet(
     bgs = [
         ("白底 #FFFFFF", (255, 255, 255, 255), (42, 44, 48, 255), 108, 396),
         ("中灰 #808080", (128, 128, 128, 255), (255, 255, 255, 255), 406, 694),
-        ("深底 #1A1A1A", (26, 28, 32, 255), (225, 228, 232, 255), 704, 992),
+        ("深底 #1A1C20", (26, 28, 32, 255), (225, 228, 232, 255), 704, 992),
     ]
     slots: list[tuple[int, int]] = []
     cur_x = 0
@@ -852,7 +768,7 @@ def main() -> None:
 
     # 2. Upper-limit ceiling SVG & 1024x1024 PNG
     svg_1024, counts_1024 = build_svg_for_size(CEIL_SIZE, include_shadow_filter=True, layer="all")
-    CEIL_SVG_PATH.write_text(svg_1024, encoding="utf-8")
+    CEIL_SVG_PATH.write_text(svg_1024, encoding="utf-8", newline="\n")
     im_1024, _ = render_with_shadow(CEIL_SIZE)
     im_1024.save(CEIL_PNG_PATH, format="PNG", optimize=True)
     validate_ceiling(CEIL_SVG_PATH, CEIL_PNG_PATH, im_1024)

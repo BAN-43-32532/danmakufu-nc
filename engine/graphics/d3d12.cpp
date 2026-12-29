@@ -12,6 +12,7 @@ module;
 
 module dnc.engine.graphics;
 import std;
+import dnc.engine.core.pacing;
 import dnc.engine.platform;
 import dnc.vendor.sdl;
 import dnc.engine.core.diag;
@@ -304,21 +305,21 @@ auto binary(ID3DBlob* blob) -> D3D12_SHADER_BYTECODE {
 
 constexpr auto blend_state(blend_mode mode, blend_profile profile = {}, bool fused = false)
   -> D3D12_RENDER_TARGET_BLEND_DESC {
-  constexpr auto factors = std::to_array<D3D12_BLEND>({
-    D3D12_BLEND_ZERO,
-    D3D12_BLEND_ONE,
-    D3D12_BLEND_SRC_ALPHA,
-    D3D12_BLEND_INV_SRC_ALPHA,
-    D3D12_BLEND_SRC_COLOR,
-    D3D12_BLEND_INV_SRC_COLOR,
-    D3D12_BLEND_INV_DEST_COLOR,
-    D3D12_BLEND_DEST_ALPHA,
-    D3D12_BLEND_INV_DEST_ALPHA
-  });
-  constexpr auto operations = std::to_array<D3D12_BLEND_OP>({
-    D3D12_BLEND_OP_ADD, D3D12_BLEND_OP_SUBTRACT, D3D12_BLEND_OP_REV_SUBTRACT, D3D12_BLEND_OP_MIN, D3D12_BLEND_OP_MAX
-  });
-  auto           spec{blend_spec(mode, profile)};
+  constexpr auto factors = std::to_array<D3D12_BLEND>(
+    {D3D12_BLEND_ZERO,
+     D3D12_BLEND_ONE,
+     D3D12_BLEND_SRC_ALPHA,
+     D3D12_BLEND_INV_SRC_ALPHA,
+     D3D12_BLEND_SRC_COLOR,
+     D3D12_BLEND_INV_SRC_COLOR,
+     D3D12_BLEND_INV_DEST_COLOR,
+     D3D12_BLEND_DEST_ALPHA,
+     D3D12_BLEND_INV_DEST_ALPHA}
+  );
+  constexpr auto operations = std::to_array<D3D12_BLEND_OP>(
+    {D3D12_BLEND_OP_ADD, D3D12_BLEND_OP_SUBTRACT, D3D12_BLEND_OP_REV_SUBTRACT, D3D12_BLEND_OP_MIN, D3D12_BLEND_OP_MAX}
+  );
+  auto spec{blend_spec(mode, profile)};
   if (fused) spec.color_src = blend_factor::one;
   return {
     mode != blend_mode::opaque,
@@ -351,7 +352,7 @@ using clock_type                = std::chrono::steady_clock;
 struct D3d12Backend::Impl {
   bool                                            initialized{};
   FrameTelemetry                                  stats;
-  SDL_Window* target_window{};
+  SDL_Window*                                     target_window{};
   hdr_mode                                        requested_hdr{};
   bool                                            prewarm_enabled{true};
   Com<IDXGIFactory4>                              factory;
@@ -374,7 +375,7 @@ struct D3d12Backend::Impl {
   std::vector<Surface>                            surfaces;
   std::deque<Retirement>                          retired;
   clock_type::time_point                          previous{};
-  std::array<std::int64_t, 120>                   intervals{}, sorted_intervals{};
+  pacing::FrameIntervals                          intervals{};
   std::array<float, 4>                            clear_color{};
 
   ~Impl() {
@@ -618,8 +619,8 @@ struct D3d12Backend::Impl {
     return static_cast<bool>(prepare(PipelineKey{stream_kind::present}.for_target(target_format(stats.active_hdr))));
   }
 
-  auto pipeline() -> bool {
-    if (!check(builtin::optimized().status) || !make_root(root)) return false;
+  auto pipeline(DeviceConfig const& config) -> bool {
+    if (!check(builtin::optimized(config.shader_cache.directory).status) || !make_root(root)) return false;
     return !prewarm_enabled || prewarm_pipelines(pixel_format::rgba8_unorm);
   }
 
@@ -637,36 +638,36 @@ struct D3d12Backend::Impl {
     key.technique = binding.technique;
     key.pass      = binding.pass;
     if (cache.contains(key)) return true;
-    constexpr auto                            instance = D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA;
-    static constexpr auto sprites = std::to_array<D3D12_INPUT_ELEMENT_DESC>({
+    constexpr auto                       instance = D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA;
+    static constexpr auto                sprites  = std::to_array<D3D12_INPUT_ELEMENT_DESC>({
       {"POSITION", 0,    DXGI_FORMAT_R32G32B32_FLOAT, 0,  0, instance, 1},
       {"TEXCOORD", 0,       DXGI_FORMAT_R32G32_FLOAT, 0, 12, instance, 1},
       {"TEXCOORD", 1,    DXGI_FORMAT_R32G32B32_FLOAT, 0, 20, instance, 1},
       {"TEXCOORD", 2, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 32, instance, 1},
-      {   "COLOR", 0, DXGI_FORMAT_B8G8R8A8_UNORM, 0, 48, instance, 1},
+      {   "COLOR", 0,     DXGI_FORMAT_B8G8R8A8_UNORM, 0, 48, instance, 1},
       {"TEXCOORD", 3,            DXGI_FORMAT_R8_UINT, 0, 52, instance, 1},
-      {   "COLOR", 1, DXGI_FORMAT_B8G8R8A8_UNORM, 0, 56, instance, 1}
+      {   "COLOR", 1,     DXGI_FORMAT_B8G8R8A8_UNORM, 0, 56, instance, 1}
     });
-    constexpr auto                            vertex = D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA;
-    static constexpr auto mesh = std::to_array<D3D12_INPUT_ELEMENT_DESC>({
+    constexpr auto                       vertex   = D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA;
+    static constexpr auto                mesh     = std::to_array<D3D12_INPUT_ELEMENT_DESC>({
       {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0,  0, vertex, 0},
       {"TEXCOORD", 0,    DXGI_FORMAT_R32G32_FLOAT, 0, 24, vertex, 0},
-      {   "COLOR", 0, DXGI_FORMAT_B8G8R8A8_UNORM, 0, 32, vertex, 0}
+      {   "COLOR", 0,  DXGI_FORMAT_B8G8R8A8_UNORM, 0, 32, vertex, 0}
     });
-    static constexpr auto layout = std::to_array<D3D12_INPUT_ELEMENT_DESC>({
+    static constexpr auto                layout   = std::to_array<D3D12_INPUT_ELEMENT_DESC>({
       {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0,  0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
       {"TEXCOORD", 0,    DXGI_FORMAT_R32G32_FLOAT, 0, 12, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
-      {   "COLOR", 0, DXGI_FORMAT_B8G8R8A8_UNORM, 0, 20, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0}
+      {   "COLOR", 0,  DXGI_FORMAT_B8G8R8A8_UNORM, 0, 20, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0}
     });
     constexpr D3D12_DEPTH_STENCILOP_DESC face{
       D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_COMPARISON_FUNC_ALWAYS
     };
-    constexpr auto                     off           = blend_state(blend_mode::opaque);
-    auto const&                        code          = builtin::optimized();
-    auto const                         vertex_shader = code.vertices[static_cast<unsigned>(key.kind)];
-    auto const pixel_shader                          = key.skin ? code.skin
-                                                     : key.kind == stream_kind::present ? code.present
-                                                                                        : code.select(std::to_underlying(key.path));
+    constexpr auto off           = blend_state(blend_mode::opaque);
+    auto const&    code          = builtin::optimized();
+    auto const     vertex_shader = code.vertices[static_cast<unsigned>(key.kind)];
+    auto const     pixel_shader  = key.skin                         ? code.skin
+                                 : key.kind == stream_kind::present ? code.present
+                                                                    : code.select(std::to_underlying(key.path));
     D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{
       .pRootSignature = effect ? effect->root.get() : root.get(),
       .VS             = {vertex_shader.data(), vertex_shader.size()},
@@ -711,11 +712,12 @@ struct D3d12Backend::Impl {
     if (key.kind == stream_kind::mesh) desc.InputLayout = {mesh.data(), 3};
     if (key.kind == stream_kind::present) desc.InputLayout = {};
     desc.BlendState.RenderTarget[0] = blend_state(key.blend, key.profile, key.fused);
-    desc.SampleDesc.Count = key.samples;
+    desc.SampleDesc.Count           = key.samples;
     if (key.wireframe) desc.RasterizerState.FillMode = D3D12_FILL_MODE_WIREFRAME;
     desc.RasterizerState.DepthClipEnable   = key.depth_clip();
     desc.RasterizerState.MultisampleEnable = key.samples > 1;
-    constexpr auto modes = std::to_array<D3D12_CULL_MODE>({D3D12_CULL_MODE_NONE, D3D12_CULL_MODE_FRONT, D3D12_CULL_MODE_BACK});
+    constexpr auto modes =
+      std::to_array<D3D12_CULL_MODE>({D3D12_CULL_MODE_NONE, D3D12_CULL_MODE_FRONT, D3D12_CULL_MODE_BACK});
     desc.RasterizerState.CullMode = modes[static_cast<unsigned>(key.cull)];
     if (key.test || key.write) {
       desc.DSVFormat                        = depth_format;
@@ -798,7 +800,7 @@ struct D3d12Backend::Impl {
       || !check(IDXGISwapChain3_SetMaximumFrameLatency(swap.get(), 1))
     )
       return false;
-    target_window          = config.window;
+    target_window = config.window;
     requested_hdr = config.hdr;
     if (
       requested_hdr != hdr_mode::off
@@ -823,7 +825,7 @@ struct D3d12Backend::Impl {
       || !check(visible.create(
         device.get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, capacity * ring_size * (shader_slots + 1), true
       ))
-      || !pipeline()
+      || !pipeline(config)
     )
       return false;
     D3D12_SHADER_RESOURCE_VIEW_DESC null_view{};
@@ -1145,10 +1147,7 @@ struct D3d12Backend::Impl {
       clear_color  = {c.r, c.g, c.b, c.a};
       ID3D12GraphicsCommandList_ClearRenderTargetView(list, view, clear_color.data(), area ? 1u : 0u, area);
     }
-    D3D12_VIEWPORT const viewport{0, 0, static_cast<float>(target.width), static_cast<float>(target.height), 0, 1};
-    D3D12_RECT const     rect{0, 0, static_cast<LONG>(target.width), static_cast<LONG>(target.height)};
-    ID3D12GraphicsCommandList_RSSetViewports(list, 1, &viewport);
-    ID3D12GraphicsCommandList_RSSetScissorRects(list, 1, &rect);
+
     return view;
   }
 
@@ -1194,11 +1193,11 @@ struct D3d12Backend::Impl {
         0,
         1
       };
-      auto const       c = clamp_region(rect, {target.width, target.height});
-      D3D12_RECT const clip{c.left, c.top, c.right, c.bottom};
-      ID3D12GraphicsCommandList_RSSetViewports(list, 1, &vp);
-      ID3D12GraphicsCommandList_RSSetScissorRects(list, 1, &clip);
     }
+    auto const       pass_clip{pass_scissor(pass.viewport, {target.width, target.height})};
+    D3D12_RECT const clip_rect{pass_clip.left, pass_clip.top, pass_clip.right, pass_clip.bottom};
+    ID3D12GraphicsCommandList_RSSetViewports(list, 1, &vp);
+    ID3D12GraphicsCommandList_RSSetScissorRects(list, 1, &clip_rect);
 
     auto const depth = dsv.cpu(pass.target.index);
     if (target.depth) {
@@ -1214,9 +1213,8 @@ struct D3d12Backend::Impl {
       ID3D12GraphicsCommandList_OMSetRenderTargets(list, 1, &view, false, enabled ? &depth : nullptr);
       has_depth = enabled;
     };
-    auto const pass_clip   = pass_scissor(pass.viewport, {target.width, target.height});
-    auto       active_clip = pass_clip;
-    auto       set_clip    = [&](Region desired) {
+    auto active_clip = pass_clip;
+    auto set_clip    = [&](Region desired) {
       if (desired == active_clip) return;
       active_clip = desired;
       D3D12_RECT const scissor{desired.left, desired.top, desired.right, desired.bottom};
@@ -1323,10 +1321,10 @@ struct D3d12Backend::Impl {
       }
       if (!draw.skin.empty()) upload(cursor, draw.skin);
       else if (!reuse) upload(cursor, draw.stream());
-      auto const type = draw.primitive == topology::triangles ? D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST
+      auto const type = draw.primitive == topology::triangles      ? D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST
                       : draw.primitive == topology::triangle_strip ? D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP
-                      : draw.primitive == topology::points    ? D3D_PRIMITIVE_TOPOLOGY_POINTLIST
-                                                              : D3D_PRIMITIVE_TOPOLOGY_LINELIST;
+                      : draw.primitive == topology::points         ? D3D_PRIMITIVE_TOPOLOGY_POINTLIST
+                                                                   : D3D_PRIMITIVE_TOPOLOGY_LINELIST;
       set_topology(cursor, list, type);
       if (!draw.indices.empty()) {
         auto&      slot  = graphics.current();
@@ -1396,6 +1394,8 @@ struct D3d12Backend::Impl {
     D3D12_VIEWPORT const viewport{integer ? std::floor(x) : x, integer ? std::floor(y) : y, w * scale, h * scale, 0, 1};
     auto*                list = graphics.current().commands.get();
     ID3D12GraphicsCommandList_RSSetViewports(list, 1, &viewport);
+    D3D12_RECT const full_rect{0, 0, static_cast<LONG>(target.width), static_cast<LONG>(target.height)};
+    ID3D12GraphicsCommandList_RSSetScissorRects(list, 1, &full_rect);
     Constants values;
     values.control = {
       static_cast<unsigned>(pass.config.filter), pass.config.aa == present_aa::fxaa, pass.config.enable_cas, 0
@@ -1806,23 +1806,13 @@ auto D3d12Backend::present() -> status {
     auto const ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now - d.previous).count();
     if (ns > 20'830'000) ++stats.present_spikes_over_20_83ms;
     d.intervals[(count - 1) % d.intervals.size()] = ns;
-    auto& sorted                                  = d.sorted_intervals;
-    sorted                                        = d.intervals;
-    auto const n   = static_cast<std::ptrdiff_t>(std::ranges::min(count, static_cast<std::uint64_t>(sorted.size())));
-    auto const nth = sorted.begin() + (99 * n - 1) / 100;
-    std::ranges::nth_element(sorted.begin(), nth, sorted.begin() + n);
-    stats.present_p99_ns = *nth;
+    stats.present_p99_ns                          = pacing::p99(d.intervals, count);
   }
   d.previous = now;
   return {};
 }
 
-auto D3d12Backend::read_pixels(
-  RenderTargetHandle         target,
-  std::uint32_t&             width,
-  std::uint32_t&             height,
-  std::vector<std::uint8_t>& out
-) -> status {
+auto D3d12Backend::read_pixels(RenderTargetHandle target, ReadbackSize size, std::vector<std::uint8_t>& out) -> status {
   if (!impl_ || !impl_->initialized || impl_->stats.device_removed) return unavailable;
   auto& d = *impl_;
   auto* s = d.find(target);
@@ -1854,7 +1844,8 @@ auto D3d12Backend::read_pixels(
     );
   D3D12_RANGE empty{};
   ID3D12Resource_Unmap(readback.get(), 0, &empty);
-  std::pair<std::uint32_t&, std::uint32_t&>{width, height} = std::pair{s->width, s->height};
+  size.width  = s->width;
+  size.height = s->height;
   return {};
 }
 
@@ -1865,7 +1856,7 @@ D3d12Backend::readback_rgba16f(RenderTargetHandle target, unsigned& width, unsig
   if (!s) return bad_handle;
   if (s->format != pixel_format::rgba16_float) return bad_argument;
   std::vector<std::uint8_t> bytes;
-  if (auto ok = read_pixels(target, width, height, bytes); !ok) return ok;
+  if (auto ok = read_pixels(target, {.width = width, .height = height}, bytes); !ok) return ok;
   unpack_float(bytes, out);
   return {};
 }
@@ -1876,7 +1867,7 @@ auto D3d12Backend::readback_rgba(
   unsigned&                  height,
   std::vector<std::uint8_t>& out
 ) -> status {
-  if (auto ok = read_pixels(target, width, height, out); !ok) return ok;
+  if (auto ok = read_pixels(target, {.width = width, .height = height}, out); !ok) return ok;
   convert_readback(impl_->find(target)->format, out);
   return {};
 }

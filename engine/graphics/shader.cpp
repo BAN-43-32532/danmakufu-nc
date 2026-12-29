@@ -461,11 +461,11 @@ struct Compiler {
         for (auto const& stage: group.passes)
           if (auto it = functions.find(stage.vs.name); it != functions.end())
             for (auto arg: arguments(it->second.begin + 2))
-              if (tokens[arg.begin] == name || (tokens[arg.begin] == "in" && tokens[arg.begin + 1] == name)) input = true;
+              if (tokens[arg.begin] == name || (tokens[arg.begin] == "in" && tokens[arg.begin + 1] == name))
+                input = true;
       if (input) instance_fields.merge(attributes);
     }
-    if (!instance_fields.empty())
-      constants += "float4 i_color, i_xyz_pos_x_scale, i_yz_scale_xy_ang, i_z_ang_extra;\n";
+    if (!instance_fields.empty()) constants += "float4 i_color, i_xyz_pos_x_scale, i_yz_scale_xy_ang, i_z_ang_extra;\n";
     return slots();
   }
 
@@ -604,7 +604,7 @@ bool dnc_passes(float alpha) {
       bool const out = tokens[start] == "out", inout = tokens[start] == "inout";
       if (tokens[start] == "in" || out || inout) ++arg.begin;
       if (arg.begin + 2 > arg.end) return std::unexpected("Invalid entry parameter");
-      auto const type = tokens[arg.begin];
+      auto const type   = tokens[arg.begin];
       auto const name   = std::string{tokens[arg.begin + 1]};
       bool const direct = arg.begin + 4 == arg.end && tokens[arg.begin + 2] == ":";
       if (out || inout) {
@@ -648,7 +648,7 @@ bool dnc_passes(float alpha) {
         if (!direct) return std::unexpected("Missing pixel semantic");
         auto const value = input(type, tokens[arg.begin + 3]);
         if (value.empty()) return std::unexpected("Unsupported pixel input");
-        if (inout) setup += name + "=" + value + ";\n";
+        if (inout) setup.append(name).append("=").append(value).append(";\n");
         parameter(args, inout ? name : value);
       }
     }
@@ -727,7 +727,7 @@ bool dnc_passes(float alpha) {
             auto const it  = std::ranges::find(samplers, tokens[arg], &Resource::name);
             if (it != samplers.end()) {
               auto const n = std::to_string(it->slot);
-              words[arg]   = "dnc_texture" + n + ",dnc_sampler" + n;
+              words[arg]   = std::format("dnc_texture{0},dnc_sampler{0}", n);
             } else words[arg] = "dnc_image_" + words[arg] + "," + words[arg];
           }
         }
@@ -896,29 +896,31 @@ bool dnc_passes(float alpha) {
 };
 }  // namespace
 
-auto preprocess(view source, view path, IncludeResolver* resolver) -> result<std::string> {
+auto preprocess(view source, include_resolver resolver, view path) -> result<std::string> {
   if (source.starts_with("\xef\xbb\xbf")) source.remove_prefix(3);
 
   struct Includes: ID3DInclude {
-    IncludeResolver*                                           resolver{};
-    view                                                       root;
-    std::map<void const*, std::pair<std::string, std::string>> files;
-    std::size_t                                                total{};
+    include_resolver                     resolver;
+    view                                 root;
+    std::map<void const*, IncludeSource> files;
+    std::size_t                          total{};
 
     static auto STDMETHODCALLTYPE
     open(ID3DInclude* base, D3D_INCLUDE_TYPE kind, char const* name, void const* parent, void const** data, UINT* bytes)
       -> HRESULT {
       auto& self = *static_cast<Includes*>(base);
-      if (!self.resolver || self.files.size() >= 32) return E_FAIL;
+      if (self.files.size() >= 32) return E_FAIL;
       auto it   = self.files.find(parent);
-      auto file = self.resolver->resolve(
-        name, it == self.files.end() ? self.root : view{it->second.first}, kind == D3D_INCLUDE_SYSTEM
+      auto file = self.resolver(
+        {.name   = name,
+         .parent = it == self.files.end() ? self.root : view{it->second.path},
+         .system = kind == D3D_INCLUDE_SYSTEM}
       );
-      if (!file || file->second.size() > 16 * 1024 * 1024 - self.total) return E_FAIL;
-      self.total += file->second.size();
-      file->second.reserve(32);
-      *bytes = static_cast<UINT>(file->second.size());
-      *data  = file->second.data();
+      if (!file || file->contents.size() > 16uz * 1024 * 1024 - self.total) return E_FAIL;
+      self.total += file->contents.size();
+      file->contents.reserve(32);
+      *bytes = static_cast<UINT>(file->contents.size());
+      *data  = file->contents.data();
       self.files.emplace(*data, std::move(*file));
       return S_OK;
     }
@@ -940,7 +942,7 @@ auto preprocess(view source, view path, IncludeResolver* resolver) -> result<std
   auto text =
     view{static_cast<char const*>(ID3D10Blob_GetBufferPointer(output.ptr)), ID3D10Blob_GetBufferSize(output.ptr)};
   if (text.ends_with('\0')) text.remove_suffix(1);
-  if (text.size() > 16 * 1024 * 1024) return std::unexpected("Expanded shader too large");
+  if (text.size() > 16uz * 1024 * 1024) return std::unexpected("Expanded shader too large");
   std::string expanded;
   for (auto line: text | std::views::split('\n')) {
     auto part = view{line};

@@ -54,12 +54,10 @@ auto restore(ReplayValues& values, ScriptCommonData& area, bool typed) -> bool {
 }
 }  // namespace
 
-ReplayInformation::StageData::StageData(): record_key_(std::make_unique<RecordBuffer>()) {
-  if (!record_key_->set_record_as_integer("count", 0) || !record_key_->set_record("data", nullptr, 0))
-    record_key_.reset();
+ReplayInformation::StageData::StageData() {
+  if (!record_key_.set_record_as_integer("count", 0) || !record_key_.set_record("data", nullptr, 0))
+    record_key_.clear_contents();
 }
-
-ReplayInformation::ReplayInformation(): user_data_(std::make_unique<ScriptCommonData>()) {}
 
 auto ReplayInformation::get_stage_index_list() -> std::vector<int> {
   return map_stage_data_ | std::views::keys | std::ranges::to<std::vector<int>>();
@@ -68,24 +66,24 @@ auto ReplayInformation::get_stage_index_list() -> std::vector<int> {
 auto ReplayInformation::get_date_as_string() -> std::string { return date.format(); }
 
 auto ReplayInformation::set_user_data(std::string const& key, script::ScriptValue const& val) -> void {
-  user_data_->set_value(key, val);
+  user_data_.set_value(key, val);
 }
 
 auto ReplayInformation::get_user_data(std::string const& key) -> script::ScriptValue {
-  return user_data_->get_value(key);
+  return user_data_.get_value(key);
 }
 
-auto ReplayInformation::is_user_data_exists(std::string const& key) -> bool { return user_data_->is_exists(key); }
+auto ReplayInformation::is_user_data_exists(std::string const& key) -> bool { return user_data_.is_exists(key); }
 
 auto ReplayInformation::save_to_file(std::string const& script_path, int index) -> bool {
   ReplayData data;
   static_cast<ReplayHeader&>(data) = *this;
-  bool const typed = data.format != ReplayFormat::classic;
-  if (index <= 0 || !snapshot(*user_data_, data.user_data, typed)) return false;
+  bool const typed                 = data.format != ReplayFormat::classic;
+  if (index <= 0 || !snapshot(user_data_, data.user_data, typed)) return false;
   for (auto& [id, source]: map_stage_data_) {
     if (source == nullptr) return false;
     auto keys = source->get_replay_key_record();
-    if (keys == nullptr || !input::KeyReplayManager::valid(*keys)) return false;
+    if (!input::KeyReplayManager::valid(*keys)) return false;
     auto& stage = data.stages[id] = *source;
     if (!source->export_areas(stage, typed)) return false;
     stage.key_record.resize(static_cast<std::size_t>(keys->get_record_as_integer("count")));
@@ -98,41 +96,36 @@ auto ReplayInformation::save_to_file(std::string const& script_path, int index) 
   return save_replay(ReplayCatalog(script_path).path(index), data);
 }
 
-namespace {
-auto adapt(ReplayData data) -> std::shared_ptr<ReplayInformation> {
-  std::shared_ptr<ReplayInformation> result = std::make_unique<ReplayInformation>();
-  static_cast<ReplayHeader&>(*result)       = std::move(static_cast<ReplayHeader&>(data));
-  ScriptCommonData values;
-  bool const typed = data.format != ReplayFormat::classic;
-  if (!restore(data.user_data, values, typed)) return nullptr;
-  for (auto const& key: values.get_key_list()) result->set_user_data(key, values.get_value(key));
+auto ReplayInformation::from_data(ReplayData data) -> std::unique_ptr<ReplayInformation> {
+  auto result                         = std::make_unique<ReplayInformation>();
+  static_cast<ReplayHeader&>(*result) = std::move(static_cast<ReplayHeader&>(data));
+  bool const typed                    = result->format != ReplayFormat::classic;
+  if (!restore(data.user_data, result->user_data_, typed)) return nullptr;
   for (auto& [id, source]: data.stages) {
-    std::shared_ptr<ReplayInformation::StageData> stage  = std::make_unique<ReplayInformation::StageData>();
-    auto                                          record = stage->get_replay_key_record();
+    auto stage  = std::make_unique<ReplayInformation::StageData>();
+    auto record = stage->get_replay_key_record();
     if (
-      !record
-      || !std::in_range<int>(source.key_record.size())
+      !std::in_range<int>(source.key_record.size())
       || !record->set_record_as_integer("count", static_cast<int>(source.key_record.size()))
       || !record->set_record("data", source.key_record.data(), std::span(source.key_record).size_bytes())
     )
       return {};
-    source.key_record                     = {};
+    source.key_record                     = std::vector<ReplayKey>{};
     static_cast<StageReplayData&>(*stage) = std::move(source);
     if (!stage->import_areas(typed)) return {};
-    result->set_stage_data(id, stage);
+    result->set_stage_data(id, std::move(stage));
   }
   return result;
 }
-}  // namespace
 
 auto ReplayInformation::create_from_file(std::string const& script_path, std::string const& source_filename)
-  -> std::shared_ptr<ReplayInformation> {
+  -> std::unique_ptr<ReplayInformation> {
   return create_from_file(ReplayCatalog(script_path).directory + source_filename);
 }
 
-auto ReplayInformation::create_from_file(std::string const& location) -> std::shared_ptr<ReplayInformation> {
+auto ReplayInformation::create_from_file(std::string const& location) -> std::unique_ptr<ReplayInformation> {
   auto data = load_replay(location);
-  return data ? adapt(std::move(*data)) : nullptr;
+  return data ? from_data(std::move(*data)) : nullptr;
 }
 
 auto ReplayInformation::StageData::get_frame_per_second_average() -> double { return average_fps(); }
@@ -155,16 +148,14 @@ auto ReplayInformation::StageData::get_common_data_area_list() -> std::set<std::
 }
 
 auto ReplayInformation::StageData::get_common_data(std::string const& area)
-  -> std::shared_ptr<runtime::ScriptCommonData> {
-  std::shared_ptr<runtime::ScriptCommonData> result = std::make_unique<ScriptCommonData>();
+  -> std::unique_ptr<runtime::ScriptCommonData> {
+  auto result = std::make_unique<ScriptCommonData>();
   if (auto it = areas_.find(area); it != areas_.end()) result->copy(it->second);
   return result;
 }
 
-auto ReplayInformation::StageData::set_common_data(
-  std::string const&                                area,
-  std::shared_ptr<runtime::ScriptCommonData> const& data
-) -> void {
+auto ReplayInformation::StageData::set_common_data(std::string const& area, runtime::ScriptCommonData const* data)
+  -> void {
   auto& snapshot_area = areas_[area];
   if (data) snapshot_area.copy(*data);
   else snapshot_area.clear();
@@ -173,8 +164,8 @@ auto ReplayInformation::StageData::set_common_data(
 auto ReplayInformationManager::update_information_list(std::string const& script) -> void {
   map_info_.clear();
   for (auto& [slot, data]: ReplayCatalog(script).scan()) {
-    auto info = adapt(std::move(data));
-    if (info != nullptr) map_info_[slot] = info;
+    auto info = ReplayInformation::from_data(std::move(data));
+    if (info) map_info_.insert_or_assign(slot, std::move(info));
   }
 }
 
@@ -182,8 +173,13 @@ auto ReplayInformationManager::get_index_list() -> std::vector<int> {
   return map_info_ | std::views::keys | std::ranges::to<std::vector<int>>();
 }
 
-auto ReplayInformationManager::get_information(int index) -> std::shared_ptr<ReplayInformation> {
+auto ReplayInformationManager::get_information(int index) const -> ReplayInformation* {
   auto const found = map_info_.find(index);
-  return found == map_info_.end() ? nullptr : found->second;
+  return found == map_info_.end() ? nullptr : found->second.get();
+}
+
+auto ReplayInformationManager::take_information(int index) -> std::unique_ptr<ReplayInformation> {
+  auto entry = map_info_.extract(index);
+  return entry.empty() ? nullptr : std::move(entry.mapped());
 }
 }  // namespace engine::stg

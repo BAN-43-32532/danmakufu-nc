@@ -6,6 +6,7 @@ import dnc.engine.core.callback;
 import dnc.engine.session.vfs_host;
 import dnc.engine.script.client;
 import dnc.engine.platform.order;
+import dnc.engine.platform.desktop;
 import dnc.engine.session.entity;
 import dnc.engine.stg.system;
 import dnc.engine.stg.game;
@@ -43,7 +44,7 @@ namespace {
 void check(bool ok, std::source_location at = std::source_location::current()) {
   if (!ok) {
     std::println("Component failure at {}", at.line());
-    std::exit(1);
+    std::terminate();
   }
 }
 
@@ -142,7 +143,7 @@ void objects() {
   int  visited = 0;
   table.draw_passes([&](int priority) {
     table.draw_bucket(priority, [&](unsigned id, auto, Ref& keep) {
-      check(id == unsigned(a) && effect->depth == 1);
+      check(id == static_cast<unsigned>(a) && effect->depth == 1);
       del(id);
       del(b);
       check(keep && keep->is_deleted() && !table.acquire(id));
@@ -160,7 +161,7 @@ void objects() {
   check(visited == 1 && effect->depth == 0);
   table.work_active(false, [&](unsigned id, auto, auto, Ref& obj) {
     ++visited;
-    check(id == unsigned(b));
+    check(id == static_cast<unsigned>(b));
     del(id);
     check(obj->is_deleted());
   });
@@ -444,7 +445,7 @@ void records(std::filesystem::path const& root) {
   auto name = (root / "record.dat").wstring();
   check(data.write_to_file(engine::io::utf8_path(name)));
   auto deny = [](RecordBuffer const& candidate) { return !candidate.is_exists("nested"); };
-  check(!copy.write_to_file(engine::io::utf8_path(name), header, true, RecordBuffer::Verify(deny)));
+  check(!copy.write_to_file(engine::io::utf8_path(name), {}, true, RecordBuffer::Verify(deny)));
   check(inner.read_from_file(engine::io::utf8_path(name)) && inner.encode() == data.encode());
   check(std::ranges::distance(std::filesystem::directory_iterator(root)) == 1);
 }
@@ -457,14 +458,18 @@ void utility_cases() {
     ascii_case("abc123語", true) == "ABC123語" && number<int>(" +72tail") == 72 && number<double>(L" -2.25s") == -2.25
   );
   check(PathProperty::get_unique("C:\\demo\\a\\..\\b.dnh") == "C:/demo/b.dnh");
-  check(PathProperty::get_relative_directory("C:\\demo", "C:\\demo\\sub\\test.dnh") == ".\\sub\\");
+  // Woo uses PathCanonicalizeW. A doubled separator leaves an empty component
+  // for ".." to consume, unlike an explicit "." or a single separator.
+  check(PathProperty::get_unique("C:/demo/a//../b.dnh") == "C:/demo/a/b.dnh");
+  check(PathProperty::get_unique("C:/demo/a/./../b.dnh") == "C:/demo/b.dnh");
+  check(PathProperty::get_relative_directory({.from = "C:\\demo", .to = "C:\\demo\\sub\\test.dnh"}) == ".\\sub\\");
   {
     std::string long_base{"C:\\"};
     for (int i = 0; i < 130; ++i) long_base += "中";
     long_base += "\\";
     for (int i = 0; i < 135; ++i) long_base += "文";
     std::string const long_file = long_base + "\\子目录\\脚本.dnh";
-    check(PathProperty::get_relative_directory(long_base, long_file) == ".\\子目录\\");
+    check(PathProperty::get_relative_directory({.from = long_base, .to = long_file}) == ".\\子目录\\");
     std::string const mod      = PathProperty::module_directory();
     auto               mod_flip = mod;
     if (mod_flip.size() >= 2 && mod_flip[1] == ':') {
@@ -551,6 +556,7 @@ void utility_cases() {
     return bytes;
   };
   constexpr std::string_view magic{"DNHCNFG\0", 8};
+  check(!engine::record::encode_untyped_record({.version = 1, .entries = {}, .version_bytes = 4}, magic));
   auto encoded = encode_untyped(1);
   auto decoded = engine::record::decode_untyped_record(std::span<char const>(encoded), magic);
   check(decoded && decoded->version == 1 && decoded->entries.size() == 1
@@ -565,7 +571,7 @@ void utility_cases() {
   check(!engine::record::decode_untyped_record(encoded, magic, engine::record::Compression::zlib));
   for (auto offset: {16, 20, 27}) {
     auto corrupt = encoded;
-    std::fill_n(corrupt.begin() + offset, 4, char(-1));
+    std::ranges::fill_n(corrupt.begin() + offset, 4, static_cast<char>(-1));
     check(!engine::record::decode_untyped_record(corrupt, magic));
   }
   auto duplicate = encode_untyped(2);
@@ -588,7 +594,7 @@ void configs(std::filesystem::path const& root) {
   Configuration original(engine::io::utf8_path(dir));
   check(
     original.get_screen_width() == 3840
-    && original.get_screen_height() == 64
+    && original.get_screen_height() == 150
     && original.get_window_title() == "My Game"
     && original.get_package_script_path() == io::utf8_path(dir) + "/script/game.dnh"
     && original.get_standard_fps() == 72
@@ -602,6 +608,65 @@ void configs(std::filesystem::path const& root) {
     && original.window_size_list()[2].height == 960
   );
   check(original.key(0)->get_key_code() == 203 && original.key(11)->get_pad_button() == 10 && !original.key(12));
+  original.apply_screen_mode(presentation::GameMode::zlabel);
+  check(original.get_screen_height() == 64);
+  original.apply_screen_mode(presentation::GameMode::ph3);
+  check(
+    original.get_screen_width() == 1920 && original.get_screen_height() == 480 && original.window_size_list().empty()
+  );
+  original.apply_screen_mode(presentation::GameMode::automatic);
+  check(original.get_screen_height() == 150 && original.window_size_list().size() == 3);
+  {
+    auto const folder = root / "extent";
+    fs::create_directories(folder);
+    auto load = [&](std::string_view text) {
+      check(io::atomic_write((folder / "th_dnh.def").wstring(), std::as_bytes(std::span{text})).has_value());
+      return Configuration{io::utf8_path(folder.wstring())};
+    };
+    auto config = load("window.size.list = a0x1!12X30_234x567|9999999999999x9000\n");
+    check(config.window_size_list().size() == 3);
+    check(config.window_size_list()[0] == presentation::WindowExtent{150, 150});
+    check(config.window_size_list()[1] == presentation::WindowExtent{234, 567});
+    check(config.window_size_list()[2] == presentation::WindowExtent{3840, 2160});
+    auto fallback = load("standard.fps = 60\nscreen.width = 1280\nscreen.height = 720\n");
+    check(
+      fallback.window_size_list().size() == 4
+      && fallback.window_size_list().front() == presentation::WindowExtent{640, 480}
+    );
+    check(fs::remove_all(folder) == 2);
+  }
+  {
+    auto folder = root / "detect";
+    fs::create_directories(folder);
+    auto write = [&](std::string_view name, std::string_view text) {
+      check(io::atomic_write((folder / name).wstring(), std::as_bytes(std::span(text))).has_value());
+    };
+    write("th_dnh.def", "package.script.main = entry.txt\n");
+    auto probe = [&](std::string_view text) {
+      write("entry.txt", text);
+      return Configuration{io::utf8_path(folder.wstring())}.detected_engine();
+    };
+    using enum script::DetectedEngine;
+    check(
+      probe(R"test(AddArchiveFile(F(0,1), 1); // GetCurrentUpdateFps()
+      let name = "GetConfigWindowSizeList()"; /* GetCurrentRenderFps() */)test")
+      == classic
+    );
+    check(probe("function GetScriptStatus(x){} GetScriptStatus(3); GetCurrentUpdateFps();") == classic);
+    check(probe("AddArchiveFile(F(0,1)); GetCurrentUpdateFps();") == classic);
+    check(probe("AddArchiveFile(F(0,1), 1); /***/ GetCurrentUpdateFps();") == ph3sx);
+    check(probe("AddArchiveFile(F(0,1), 1); GetCurrentUpdateFps(); let x = as_real(1);") == ph3sx_130);
+    {
+      std::array<std::byte, 20> hdr{};
+      constexpr std::string_view magic{"DNHARC\0\0", 8};
+      std::ranges::copy(std::as_bytes(std::span{magic}), hdr.begin());
+      auto [b, s] = vfs::v130_keys({});
+      vfs::shift_block_sp(hdr, b, s);
+      check(io::atomic_write((folder / "data.dat").wstring(), hdr).has_value());
+      check(probe("AddArchiveFile(\"data.dat\");") == ph3sx_130);
+    }
+    check(fs::remove_all(folder) == 4);
+  }
   original.set_window_size(3);
   original.set_pad_index(2);
   check(original.save_config_file());
@@ -779,7 +844,7 @@ void configs(std::filesystem::path const& root) {
   sx.key(4)->set_pad_button(18);
   sx.set_fps_type(1);
   check(sx.save_config_file() && fs::remove(folder / "dnc_config.dat"));
-  auto saved = record::read_untyped_record(path, magic);
+  auto saved = record::read_untyped_record(path, {.magic = magic});
   check(saved && saved->version_bytes == 4 && saved->entries.size() == 6 && saved->entries.back().data.front() == 19);
   auto keys      = record::decode_untyped_entries(saved->entries[3].data);
   bindings[4][3] = 22;
@@ -797,28 +862,46 @@ void dialect_cases() {
   auto const woo = DialectProfile::ph3_woo_default();
   auto const sx = DialectProfile::ph3sx_default();
   auto const zlabel = DialectProfile::zlabel_default();
+  auto const sx_130 = DialectProfile::ph3sx_130_default();
   check(woo.syntax.bits() == 0x0e && woo.semantics.bits() == 0x27000000);
   check(sx.active == Dialect::ph3sx && matches(sx.enabled, Dialect::ph3sx)
         && sx.syntax.typed_declarations && sx.syntax.c_for_loop && sx.syntax.hex_bin_oct_literals
-        && sx.syntax.wait_statement && sx.semantics.typed_int64 && sx.semantics.varargs_and_overload);
+        && sx.syntax.wait_statement && sx.syntax.integer_decimal_literals
+        && sx.semantics.typed_int64 && sx.semantics.varargs_and_overload
+        && !sx.semantics.early_ph3sx_delete_event);
+  check(sx_130.active == Dialect::ph3sx && matches(sx_130.enabled, Dialect::ph3sx)
+        && !sx_130.syntax.integer_decimal_literals && sx_130.semantics.early_ph3sx_delete_event);
   check(zlabel.active == Dialect::zlabel && matches(zlabel.enabled, Dialect::ph3sx)
         && matches(zlabel.enabled, Dialect::zlabel) && zlabel.syntax.zlabel_keywords);
   check(woo.fingerprint() != sx.fingerprint() && sx.fingerprint() != zlabel.fingerprint()
-        && woo.fingerprint() != zlabel.fingerprint());
+        && woo.fingerprint() != zlabel.fingerprint() && sx_130.fingerprint() != sx.fingerprint());
   check(sx.enabled == (Dialect::core | Dialect::ph3sx) && zlabel.enabled == (sx.enabled | Dialect::zlabel));
-  constexpr std::array requested{GameMode::automatic, GameMode::woo, GameMode::ph3, GameMode::ph3sx, GameMode::zlabel};
-  constexpr std::array detected{DetectedEngine::classic, DetectedEngine::ph3sx, DetectedEngine::zlabel};
+  constexpr std::array requested{
+    GameMode::automatic, GameMode::woo, GameMode::ph3, GameMode::ph3sx_130, GameMode::ph3sx, GameMode::zlabel
+  };
+  constexpr std::array detected{
+    DetectedEngine::classic, DetectedEngine::ph3sx_130, DetectedEngine::ph3sx, DetectedEngine::zlabel
+  };
   for (auto mode: requested)
     for (auto engine: detected) {
       auto const resolved = resolve_dialect(mode, engine);
       if (mode == GameMode::ph3) check(resolved.semantics.rng == RngMode::ph3_mt_u32);
       if (mode == GameMode::woo) check(resolved.semantics.rng == RngMode::woo_std_uniform);
-      if (mode == GameMode::ph3sx) check(resolved.semantics.rng == RngMode::ph3sx_xoshiro256ss);
-      auto expected = mode == GameMode::zlabel ? Dialect::zlabel
-                    : mode == GameMode::ph3sx ? Dialect::ph3sx
-                    : mode == GameMode::woo || mode == GameMode::ph3 ? Dialect::ph3_woo
-                    : engine == DetectedEngine::zlabel ? Dialect::zlabel
-                    : engine == DetectedEngine::ph3sx ? Dialect::ph3sx : Dialect::ph3_woo;
+      if (mode == GameMode::ph3sx_130) {
+        check(resolved.semantics.rng == RngMode::ph3sx_xoshiro256ss);
+        check(!resolved.syntax.integer_decimal_literals && resolved.semantics.early_ph3sx_delete_event);
+      }
+      if (mode == GameMode::ph3sx) {
+        check(resolved.semantics.rng == RngMode::ph3sx_xoshiro256ss);
+        check(resolved.syntax.integer_decimal_literals && !resolved.semantics.early_ph3sx_delete_event);
+      }
+      auto expected = mode == GameMode::zlabel                                ? Dialect::zlabel
+                    : mode == GameMode::ph3sx_130 || mode == GameMode::ph3sx  ? Dialect::ph3sx
+                    : mode == GameMode::woo || mode == GameMode::ph3          ? Dialect::ph3_woo
+                    : engine == DetectedEngine::zlabel                        ? Dialect::zlabel
+                    : engine == DetectedEngine::ph3sx_130 || engine == DetectedEngine::ph3sx
+                                                                              ? Dialect::ph3sx
+                                                                              : Dialect::ph3_woo;
       check(resolved.active == expected);
       auto const on  = resolve_dialect(mode, engine, "on");
       auto const off = resolve_dialect(mode, engine, "off");
@@ -826,8 +909,15 @@ void dialect_cases() {
       check(on.fingerprint() != off.fingerprint());
       check(resolved.fingerprint() == (expected == Dialect::ph3_woo ? on : off).fingerprint());
       auto const effective = effective_game_mode(mode, engine);
-      check(effective == (mode != GameMode::automatic ? mode : engine == DetectedEngine::zlabel ? GameMode::zlabel
-                         : engine == DetectedEngine::ph3sx ? GameMode::ph3sx : GameMode::woo));
+      check(
+        effective
+        == (mode != GameMode::automatic        ? mode
+            : engine == DetectedEngine::zlabel ? GameMode::zlabel
+            : engine == DetectedEngine::ph3sx_130
+                                               ? GameMode::ph3sx_130
+            : engine == DetectedEngine::ph3sx  ? GameMode::ph3sx
+                                               : GameMode::woo)
+      );
     }
 }
 
@@ -961,10 +1051,10 @@ void text_cases() {
   check(layout(L"X//Y").lines.at(0).codes.size() == 1);
   check(layout(L"[f sz=14]X").lines.at(0).codes.size() > 1);
   o.extended = true;
-  if (auto const* archive = std::getenv("DNC_TEST_TEXT_ARCHIVE")) {
-    auto const* member = std::getenv("DNC_TEST_TEXT_MEMBER");
+  if (auto const archive = engine::platform::desktop::environment("DNC_TEST_TEXT_ARCHIVE"); !archive.empty()) {
+    auto const member  = engine::platform::desktop::environment("DNC_TEST_TEXT_MEMBER");
     auto entries = engine::vfs::index_archive(archive);
-    check(member && entries.has_value());
+    check(!member.empty() && entries.has_value());
     auto it = std::ranges::find_if(*entries, [&](auto const& entry) {
       return entry.directory + entry.name == member;
     });
@@ -1075,7 +1165,7 @@ void native_hosts(std::filesystem::path const& root) {
 
     std::size_t read_into(char* target, std::size_t n) {
       ++calls;
-      std::fill_n(target, n, 'x');
+      std::ranges::fill_n(target, n, 'x');
       return length;
     }
   } reader{-1};
@@ -1188,6 +1278,10 @@ void native_hosts(std::filesystem::path const& root) {
   check(write_common(records, values));
   auto restored = read_common(records, types, true);
   check(restored && restored->at("value").as_real() == 4.25);
+  values["value_size"] = values.at("value");
+  check(!write_common(records, values));
+  check(records.get_entry_count() == 2 && read_common(records, types, true).has_value());
+  values.erase("value_size");
   check(records.set_record_as_integer("value_size", -1) && !read_common(records, types, true));
   record::RecordBuffer typed;
   values["integer"] = script::ScriptValue::integer(9007199254740993LL);
@@ -1202,7 +1296,7 @@ void native_hosts(std::filesystem::path const& root) {
   auto         display = engine::math::identity();
   display.m[3][0]      = 7.f;
   display.m[3][1]      = -3.f;
-  auto quad            = session::RenderSession::display_quad(display, 640.f, 480.f);
+  auto quad            = session::RenderSession::display_quad(display, {640.f, 480.f});
   check(quad[0].x == 7 && quad[0].y == -3 && quad[3].x == 647 && quad[3].y == 477 && quad[3].v == 1);
   RenderHost   host_draw{graphics};
   ShaderHost   shader;
@@ -1416,7 +1510,9 @@ void shader_cases() {
     bytecode packed;
     state.constants(typed, packed);
     std::array<std::int32_t, 12> values{};
-    std::memcpy(values.data(), packed.data(), packed.size());
+    auto                         target = std::as_writable_bytes(std::span{values});
+    check(packed.size() <= target.size());
+    std::ranges::copy(packed, target.begin());
     check(values[0] == 16777217 && values[4] == -1 && values[8] == 16777219);
   }
   check(!state.scalar("missing") && !state.vector("missing") && !state.matrix("missing"));
@@ -1458,7 +1554,8 @@ void shader_cases() {
   state.set("x", Vec4{1, 2, 3, 4});
   state.constants(pass, bytes);
   Vec4 got{};
-  std::memcpy(&got, bytes.data(), sizeof(got));
+  check(bytes.size() >= sizeof(got));
+  std::ranges::copy_n(bytes.begin(), sizeof(got), std::as_writable_bytes(std::span{&got, 1}).begin());
   check(got == Vec4{1, 2, 3, 4});
   PassStack<int>   stack;
   std::vector<int> sequence;
@@ -1538,7 +1635,7 @@ struct RegistryHooks {
 
   static bool initializing(Ref const& s) { return s->starting; }
 
-  static Value result(Ref const& s) { return Value(double(s->id)); }
+  static Value result(Ref const& s) { return Value(static_cast<double>(s->id)); }
 
   static bool needs_cleanup(Ref const&) { return false; }
 
@@ -1655,10 +1752,11 @@ void scenes() {
   data.id                                        = "ship";
   data.type                                      = stg::ScriptType::player;
   data.archive                                   = "player.dat";
-  std::shared_ptr<stg::ScriptInformation> player = std::make_unique<stg::ScriptInformation>(data);
+  std::shared_ptr<stg::ScriptInformation const> player = std::make_unique<stg::ScriptInformation>(data);
   std::vector<std::string>               mounts;
   auto                                    mount = [&](auto const& name) { mounts.emplace_back(name); };
-  host.launch_scene(player, std::make_unique<stg::ReplayInformation>(), mount);
+  stg::ReplayInformation                        invalid;
+  host.launch_scene(player, &invalid, mount);
   check(system->is_error() && !host.get_stage_controller());
   system->clear_retry_flag();
   mounts.clear();
@@ -1842,6 +1940,7 @@ void review() {
       go.wait(false);
     })));
     entered.wait(false);
+    std::jthread drain{[&] { vfs.wait(); }};
     std::jthread bind([&] { vfs.bind(pool, fs, &catalog); });
     std::jthread close([&] { vfs.shutdown(); });
     while (!vfs.closed()) std::this_thread::yield();
@@ -1849,6 +1948,7 @@ void review() {
     go.notify_one();
     bind.join();
     close.join();
+    drain.join();
     check(vfs.idle() && !vfs.post(&key, Callback<void()>([] {})));
   }
   pool.stop();
@@ -1994,6 +2094,7 @@ void clients() {
       return true;
     });
     check(root.table().result(second).real() == static_cast<double>(second));
+    check(peer.get_script_result(second, false, true).kind() == engine::script::Kind::empty);
   }
   calls.clear();
   root.broadcast(send);
@@ -2064,9 +2165,12 @@ void runtimes() {
     for (auto mode: {GameMode::ph3, GameMode::woo, GameMode::ph3sx}) {
       ScriptRandom stream{314159u};
       stream.set_mode(engine::script::resolve_dialect(mode, DetectedEngine::classic).semantics.rng);
+      if (mode != GameMode::woo) check(stream.seed_rng() == 314159);
       check(stream.get_real(4, 4) == 4);
       if (mode == GameMode::ph3) {
         std::mt19937 mt{314159u};
+        for (int i{}; i < 32; ++i) check(stream.get_int() == static_cast<int>(mt() >> 1));
+        check(stream.get_real() == mt() * (1. / 4294967295.));
         for (int i{}; i < 4; ++i) {
           check(stream.get_int(-33, 87) == static_cast<int>(mt() * (120. / 4294967295.) - 33));
           check(stream.get_int64(0, 1000) == static_cast<std::int64_t>(mt() * (1000. / 4294967295.)));
@@ -2088,13 +2192,13 @@ void runtimes() {
     using engine::script::RngMode;
     ScriptRandom live{0xf543f6aau}, playback;
     live.set_mode(engine::stg::stage_rng(RngMode::ph3_mt_u32, {}));
-    playback.set_mode(engine::stg::stage_rng(RngMode::woo_std_uniform, true));
+    playback.set_mode(engine::stg::stage_rng(RngMode::woo_std_uniform, RngMode::ph3_mt_u32));
     playback.initialize_state(0xf543f6aau);
     for (int i{}; i < 100; ++i) {
       check(live.get_real() == playback.get_real());
       check(live.get_int(-40, 40) == playback.get_int(-40, 40));
     }
-    check(engine::stg::stage_rng(RngMode::ph3sx_xoshiro256ss, true) == RngMode::ph3sx_xoshiro256ss);
+    check(engine::stg::stage_rng(RngMode::ph3sx_xoshiro256ss, RngMode::ph3_mt_u32) == RngMode::ph3sx_xoshiro256ss);
     ScriptRandom replay{5489u};
     replay.use_ph3_real(true);
     check(replay.get_real(7, 7) == 7);
@@ -2124,17 +2228,20 @@ void runtimes() {
   std::size_t offset{};
   for (int i = 0; i < 10000; ++i) {
     Row actual{
-      std::uint64_t(rng.integer()),
+      static_cast<std::uint64_t>(rng.integer()),
       std::bit_cast<std::uint64_t>(rng.real(-5, 100)),
-      std::uint64_t(rng.integer64()),
+      static_cast<std::uint64_t>(rng.integer64()),
       std::bit_cast<std::uint64_t>(rng.real()),
-      std::uint64_t(rng.integer(-340, 150)),
-      std::uint64_t(rng.integer64(-2000, 4000)),
-      std::uint64_t(i % 997 ? rng.seed() : rng.reseed())
+      static_cast<std::uint64_t>(rng.integer(-340, 150)),
+      static_cast<std::uint64_t>(rng.integer64(-2000, 4000)),
+      static_cast<std::uint64_t>(i % 997 ? rng.seed() : rng.reseed())
     };
     if (i < 1000 || i >= 9000) {
       Row expected{};
-      std::memcpy(expected.data(), bytes->data() + offset, sizeof(Row));
+      check(offset + sizeof(Row) <= bytes->size());
+      std::ranges::copy(
+        std::span{*bytes}.subspan(offset, sizeof(Row)), std::as_writable_bytes(std::span{expected}).begin()
+      );
       offset += sizeof(Row);
       check(actual == expected);
     }
@@ -2380,6 +2487,7 @@ auto dx_extensions() -> void {
   dx::Device                      device{};
   device.client.dialect = engine::script::DialectProfile::zlabel_default();
   device.services       = {.textures = &textures, .graphics = &host, .input = &input, .camera = &camera};
+  dx::configure_device(device);
   dx::DxScript api{device};
   api.set_max_object(64);
   input.keys[255] = 1;
@@ -2424,16 +2532,20 @@ auto dx_extensions() -> void {
   check(api.ObjRender_GetColorHex(mesh) == 0x123456);
   api.ObjRender_SetRelativeObject(text, mesh);
   check(label.id_relative_ == mesh);
-  api.Func_SetFogParam(3, 47, 1, 2, 3);
-  api.Func_SetFogEnable(false);
-  api.Func_SetFogEnable(true);
   auto& table{api.object_table()};
+  api.Func_SetFogParam(3, 47, 1, 2, 3);
   check(
     table.is_fog_enable()
     && table.get_fog_start() == 3
     && table.get_fog_end() == 47
-    && table.get_fog_color() == 0xff010203u
+    && table.get_fog_color() == 0x00010203u
   );
+  api.SetFogParam(3, 47, 0x80010203);
+  check(table.get_fog_color() == 0x80010203u);
+  api.Func_SetFogEnable(false);
+  check(!table.is_fog_enable());
+  api.Func_SetFogEnable(true);
+  check(table.is_fog_enable() && table.get_fog_start() == 0 && table.get_fog_end() == 0 && table.get_fog_color() == 0u);
   api.Func_Obj_SetRenderPriority({mesh, std::numeric_limits<double>::quiet_NaN()});
   check(api.Func_Obj_GetRenderPriorityI(mesh) == 0);
   api.Func_Obj_SetRenderPriority({mesh, .259});
@@ -2443,6 +2555,14 @@ auto dx_extensions() -> void {
   api.Func_ObjRender_SetPosition(text, .25, .5, 4);
   api.Func_ObjRender_SetPosition(mesh, .25, .5, 10);
   check(api.GetObjectDistanceSq(text, mesh) == 36);
+  auto const peer = api.Func_ObjMesh_Create();
+  api.Func_ObjRender_SetPosition(mesh, 1., 0., 0.);
+  api.Func_ObjRender_SetPosition(peer, 0., 1., 0.);
+  check(api.GetObjectDeltaAngle(mesh, peer) == 90.);
+  check(api.Func_GetObjectDistance(mesh, peer) == std::sqrt(2.f));
+  api.Func_ObjRender_SetPosition(peer, 0., 1., 1.);
+  check(std::abs(api.GetObjectDeltaAngle(mesh, peer) - 135.) < .0001);
+  api.Func_ObjRender_SetPosition(mesh, .25, .5, 10);
   auto const sprite{api.Func_ObjPrimitive_Create(api.ZL_OBJ_SPRITE_2D)};
   auto&      plane{static_cast<dx::Plane&>(*api.get_object_pointer(sprite))};
   api.Func_ObjRender_SetPosition(sprite, .25, .75, 100);
@@ -2490,7 +2610,9 @@ auto dx_extensions() -> void {
   check(plane.render_target != nullptr);
   api.ObjRender_SetRenderTarget(sprite, "missing");
   check(!plane.render_target);
-  check(api.ClearRenderTargetA2("rt", 1, 2, 3, 4) && image->clears.back().color == 0x04010203u);
+  check(api.ClearRenderTargetA2("rt", 1, 2, 3, 4) && image->clears.back().color == 0x01020304u);
+  check(api.ClearRenderTargetA2("rt", 300, -5, 7, 8) && image->clears.back().color == 0xff000708u);
+  check(api.ClearRenderTargetA3("rt", 300, -5, 7, 8, 0, 0, 3, 3) && image->clears.back().color == 0x082cfb07u);
   check(api.ClearRenderTargetA3("rt", 5, 6, 7, 8, -5, 3, 60, 9));
   check(image->clears.back().rect == engine::graphics::Region{0, 3, 32, 9});
   check(api.ClearRenderTargetA1("rt") && image->clears.empty() && image->pending_clear);
@@ -2528,12 +2650,27 @@ auto dx_extensions() -> void {
   auto        xy = [&](double x, double y) { return api.create_real_array_value(std::array{x, y}); };
   std::vector points{xy(0, 0), xy(4, 0), xy(4, 4), xy(0, 4)};
   auto const  box{api.create_value_array_value(points)};
+  check(box.get_type()->get_element() == points.front().get_type());
+  std::vector<engine::script::ScriptValue> empty_values;
+  std::vector<std::string>                 empty_text;
+  auto*                                    types = api.get_default_script_type_manager();
+  check(api.create_value_array_value(empty_values).get_type() == types->get_array_type(nullptr));
+  check(api.create_real_array_value({}).get_type()->get_element() == types->get_real_type());
+  check(api.create_string_array_value(empty_text).get_type()->get_element() == types->get_string_type());
   check(api.IsIntersected_Point_Polygon(1, 1, box) && !api.IsIntersected_Point_Polygon(5, 5, box));
-  check(api.IsIntersected_Point_Line(1, 1, 0, 0, 3, 0, 2));
+  check(!api.IsIntersected_Point_Line(1, 1, 0, 0, 3, 0, 2));
+  check(api.IsIntersected_Point_Line(1, -1, 0, 0, 3, 0, 2));
+  check(api.IsIntersected_Point_Line(1, 2, 0, 0, 3, 0, 1));
+  check(!api.IsIntersected_Point_Line(-1, 0, 0, 0, 3, 0, 1));
+  check(!api.IsIntersected_Line_Ellipse(0, 0, 1, 0, 2, 0, 0, 2, 2));
+  check(api.IsIntersected_Line_Line(0, 0, 1, 0, 1, 0, 1, 1, 1, 1));
+  check(!api.IsIntersected_Line_Line(0, 0, 1, 0, 1, 0, 0, 1, 0, 1));
   check(api.IsIntersected_Point_RegularPolygon(0, 0, 0, 0, 3, 4, 45));
   check(api.IsIntersected_Circle_Circle(0, 0, 2, 3, 0, 1) && api.IsIntersected_Circle_Ellipse(0, 0, 2, 3, 0, 1, 4));
   check(
-    api.IsIntersected_Circle_Polygon(5, 2, 1, box) && api.IsIntersected_Circle_RegularPolygon(4, 0, 1, 0, 0, 3, 4, 0)
+    api.IsIntersected_Circle_Polygon(5, 2, 1, box)
+    && !api.IsIntersected_Circle_RegularPolygon(4, 0, 1, 0, 0, 3, 4, 0)
+    && api.IsIntersected_Circle_RegularPolygon(4, 0, 1.1, 0, 0, 3, 4, 0)
   );
   check(
     api.IsIntersected_Line_Line(0, 0, 4, 4, 1, 4, 0, 0, 4, 1) && api.IsIntersected_Line_Polygon(2, -1, 2, 5, 2, box)
@@ -2587,13 +2724,13 @@ auto dx_extensions() -> void {
     .width = 1, .height = 1, .rgba = {255, 255, 255, 255}
   };
   for (int i{}; i < 2048; ++i) {
-    auto const value{engine::session::pivot_offset(&atlas, {0, 0, static_cast<double>(i + 1), 1})};
+    auto const value{engine::session::pivot_offset(&atlas, {0, 0, static_cast<double>(i + 3), 3})};
     check(std::isfinite(value[0]));
   }
-  auto const first{engine::session::pivot_offset(&atlas, {0, 0, 1, 1})};
-  auto const last{engine::session::pivot_offset(&atlas, {0, 0, 2049, 1})};
-  check(first == last && atlas.pivot_cache.size() == 2048 && atlas.pivot_cache.contains({0, 0, 1, 1}));
-  check(!atlas.pivot_cache.contains({0, 0, 2, 1}));
+  auto const first{engine::session::pivot_offset(&atlas, {0, 0, 3, 3})};
+  auto const last{engine::session::pivot_offset(&atlas, {0, 0, 2051, 3})};
+  check(first == last && atlas.pivot_cache.size() == 2048 && atlas.pivot_cache.contains({0, 0, 2051, 3, 0}));
+  check(!atlas.pivot_cache.contains({0, 0, 3, 3, 0}));
 }
 
 auto render_semantics() -> void {
@@ -2612,6 +2749,7 @@ auto render_semantics() -> void {
   dx::Device device;
   device.client.dialect = engine::script::DialectProfile::zlabel_default();
   device.services = {.textures = &textures, .graphics = &host, .camera = &camera, .camera2d = &plane};
+  dx::configure_device(device);
   dx::DxScript api{device};
   api.set_max_object(16);
   check(plane.sx && host.profile == gfx::blend_profile::ph3sx_separate);
@@ -2661,6 +2799,22 @@ auto render_semantics() -> void {
   device.set_render_target(outer);
   check(host.target == outer->data->asset());
   preserved();
+  auto const light    = host.light.direction;
+  auto const specular = host.specular;
+  auto const shade    = host.shade;
+  auto const fill     = host.fill;
+  device.set_allow_render_target_change(false);
+  device.with_render_target(outer, [&] {
+    host.light.direction = {3, 4, 5};
+    host.specular        = !specular;
+    host.shade           = shade + 1;
+    host.fill            = fill + 1;
+    device.set_allow_render_target_change(true);
+  });
+  check(!device.is_allow_render_target_change() && host.light.direction == light && host.specular == specular);
+  check(host.shade == shade && host.fill == fill);
+  device.with_render_target(inner, [] { check(false); });
+  device.set_allow_render_target_change(true);
   device.with_render_target(inner, [&] {
     preserved();
     host.reset_state(m::identity());
@@ -2685,6 +2839,18 @@ auto render_semantics() -> void {
     / std::format("dx_crop_{}.bmp", std::chrono::steady_clock::now().time_since_epoch().count())
   };
   auto const path{engine::io::utf8_path(output.native())};
+  check(!api.save_rendered_texture("outer", path, -8, -8, -1, -1, api.IFF_BMP));
+  check(!std::filesystem::exists(output));
+  check(api.Func_SaveRenderedTextureA1({"outer", path}).as_boolean());
+  check(std::filesystem::file_size(output) > 640 * 480 && std::filesystem::remove(output));
+  auto const crop = api.Func_SaveRenderedTextureA2({"outer", path, 0, 0, 8, 8});
+  check(crop.get_type() == api.get_default_script_type_manager()->get_boolean_type() && crop.as_boolean());
+  check(std::filesystem::file_size(output) > 8 * 8 && std::filesystem::remove(output));
+  for (int format = api.IFF_BMP; format <= api.IFF_PPM; ++format) {
+    check(api.save_rendered_texture("outer", path, -8, -8, 8, 8, format));
+    check(std::filesystem::file_size(output) > 8 && std::filesystem::remove(output));
+  }
+  check(!api.Func_SaveRenderedTextureA2({"outer", path, -8, -8, -1, -1}).as_boolean());
   check(!api.SaveRenderedTextureA3("outer", path, -8, -8, -1, -1, api.IFF_BMP));
   check(api.SaveRenderedTextureA3("outer", path, -8, -8, 8, 8, api.IFF_BMP));
   check(std::filesystem::file_size(output) > 8 * 8 && std::filesystem::remove(output));
@@ -2928,8 +3094,9 @@ void concrete_objects() {
     check(obj.player_->snapshot()->frequency_ratio == 1.5f);
     client.ObjSound_SeekSampleCount(sound, rate / 2);
     client.ObjSound_SetResumeEnable(sound, true);
-    auto const expected = std::min<std::uint64_t>(rate / 2, obj.player_->snapshot()->stream.frames);
-    check(obj.style_.get_start_time() == double(expected) / rate && obj.style_.is_restart());
+    auto const expected =
+      std::ranges::min(static_cast<std::uint64_t>(rate / 2), obj.player_->snapshot()->stream.frames);
+    check(obj.style_.get_start_time() == static_cast<double>(expected) / rate && obj.style_.is_restart());
     check(client.ObjSound_GetInfo(sound, 7).as_int() == static_cast<std::int64_t>(expected));
     client.ObjSound_Seek(sound, 0.0);
     check(obj.style_.get_start_time() == 0.0 && obj.play() && obj.player_->snapshot()->position == 0);
@@ -2961,7 +3128,7 @@ void concrete_scene() {
     game::SessionScope session(services);
     check(&game::context() == &services);
     game::StgSystemController controller;
-    controller.run_frame_step();
+    check(controller.run_frame_step() == game::StgSystemController::FrameAction::proceed);
     controller.render_frame();
     controller.initialize_state(std::make_unique<game::StgSystemInformation>());
     check(controller.get_common_data_manager() && !controller.get_stage_controller());
@@ -3031,7 +3198,7 @@ void concrete_scene() {
       host.ObjPatternShot_SetDelay(pattern, 13);
       host.ObjPatternShot_SetBasePoint(pattern, 41., 22.);
       host.ObjPatternShot_SetBasePointOffset(pattern, .5, -1.);
-      host.ObjPatternShot_SetLaserParameter(pattern, 9, 61, {});
+      host.ObjPatternShot_SetLaserParameter(pattern, 9, 61);
       host.ObjPatternShot_SetShotParent(pattern, group);
       host.ObjPatternShot_AddTransform(pattern, 0, 5., {});
       auto spawned = host.ObjPatternShot_FireReturn(pattern);

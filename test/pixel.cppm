@@ -20,14 +20,15 @@ export struct PixelComparison {
       frames.push_back(image);
       return;
     }
-    if (index >= frames.size() || image.size() != frames[index].size()) std::abort();
+    if (index >= frames.size() || image.size() != frames[index].size()) std::terminate();
     auto const& expected = frames[index++];
     int         peak{};
     std::size_t different{}, beyond{};
     for (std::size_t i = 0; i < image.size(); i += 4) {
       int delta{};
-      for (unsigned c = 0; c < 4; ++c) delta = std::max(delta, std::abs(int(image[i + c]) - int(expected[i + c])));
-      peak       = std::max(peak, delta);
+      for (unsigned c = 0; c < 4; ++c)
+        delta = std::ranges::max(delta, std::abs(static_cast<int>(image[i + c]) - static_cast<int>(expected[i + c])));
+      peak       = std::ranges::max(peak, delta);
       different += delta != 0;
       beyond    += delta > 1;
     }
@@ -40,7 +41,7 @@ export struct PixelComparison {
       std::println("vulkan vs d3d12 {} {} max_diff={} LSB pixels={}/{} beyond_one={}",
                    index, label, peak, different, image.size() / 4, beyond);
     }
-    maximum   = std::max(maximum, peak);
+    maximum   = std::ranges::max(maximum, peak);
     channels += image.size();
   }
 

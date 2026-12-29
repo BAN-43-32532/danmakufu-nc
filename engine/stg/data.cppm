@@ -40,24 +40,60 @@ struct ShotDataEntry: AnimatedEntry {
 struct ItemDataEntry: AnimatedEntry {
   int   type_item{-1};
   RectI out_rect;
+  bool  has_out{};
+};
+
+// Ordinary sprite IDs fit in a 16-bit slot. Higher script-defined IDs
+// stay sparse: loading a single large ID must not allocate every lower slot.
+template<class Value>
+class DataIndex {
+  static constexpr auto                  direct_count = 1uz << 16u;
+  std::vector<Value>                     direct_;
+  std::unordered_map<std::size_t, Value> sparse_;
+  std::size_t                            extent_{};
+  Value                                  empty_{};
+
+ public:
+  auto put(std::size_t id, Value value) -> void {
+    if (id < direct_count) {
+      if (direct_.size() <= id) direct_.resize(id + 1);
+      direct_[id] = std::move(value);
+    } else sparse_.insert_or_assign(id, std::move(value));
+    extent_ = std::ranges::max(extent_, id + 1);
+  }
+
+  [[nodiscard]] auto empty() const noexcept -> bool { return !extent_; }
+
+  [[nodiscard]] auto size() const noexcept -> std::size_t { return extent_; }
+
+  [[nodiscard]] auto operator[](std::size_t id) const noexcept -> Value const& {
+    if (id < direct_.size()) return direct_[id];
+    if (id < extent_ && id >= direct_count) {
+      auto const it = sparse_.find(id);
+      if (it != sparse_.end()) return it->second;
+    }
+    return empty_;
+  }
 };
 
 template<class Entry>
 struct DataTable {
   // Published entries may still be in use by a renderer during a reload.
-  std::vector<std::shared_ptr<Entry const>> entries;
-  std::vector<std::string>                 textures;
-  std::vector<std::size_t>                  updated;
-  Entry                                     defaults;
-  int                                       error_line{1};
+  DataIndex<std::shared_ptr<Entry const>> entries;
+  std::vector<std::string>                textures;
+  std::vector<std::size_t>                updated;
+  Entry                                   defaults;
+  int                                     error_line{1};
 };
 
 using ShotDataTable  = DataTable<ShotDataEntry>;
 using ItemDataTable  = DataTable<ItemDataEntry>;
 using ResolveTexture = std::function_ref<int(std::string const&)>;
 using ParseResult    = std::expected<void, std::string>;
-[[nodiscard]] auto parse_shot_data(std::span<char const>, std::string_view, ShotDataTable&, ResolveTexture, bool extended = false)
+[[nodiscard]] auto
+parse_shot_data(std::span<char const>, std::string_view, ShotDataTable&, ResolveTexture, bool extended = false)
   -> ParseResult;
-[[nodiscard]] auto parse_item_data(std::span<char const>, std::string_view, ItemDataTable&, ResolveTexture)
+[[nodiscard]] auto
+parse_item_data(std::span<char const>, std::string_view, ItemDataTable&, ResolveTexture, bool extended = false)
   -> ParseResult;
 }  // namespace engine::stg

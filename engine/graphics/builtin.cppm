@@ -2,23 +2,25 @@ export module dnc.engine.graphics.builtin;
 import std;
 
 export namespace engine::graphics::builtin {
+inline std::string const no_cache{};
+
 struct Bytecode {
-  std::array<std::span<std::byte const>, 4> vertices{};
-  std::span<std::byte const>                pixel{}, skin{}, present{};
-  long                                      status{};
+  std::array<std::span<std::byte const>, 4>          vertices{};
+  std::span<std::byte const>                         pixel{}, skin{}, present{};
+  long                                               status{};
   static constexpr unsigned                          path_count{3};
   std::array<std::span<std::byte const>, path_count> specialized{};
 
   [[nodiscard]] auto select(unsigned path) const noexcept -> std::span<std::byte const> {
-    return path && !specialized[path - 1].empty() ? specialized[path - 1] : pixel;
+    return path && path <= path_count && !specialized[path - 1].empty() ? specialized[path - 1] : pixel;
   }
 };
 
 // Device-independent SM5 code is immutable for the lifetime of the executable.
-[[nodiscard]] auto bytecode() -> Bytecode const&;
+[[nodiscard]] auto bytecode(std::string const& directory = no_cache) -> Bytecode const&;
 
 // The original library remains the fallback for effects and legacy constant buffers.
-[[nodiscard]] auto optimized() -> Bytecode const&;
+[[nodiscard]] auto optimized(std::string const& directory = no_cache) -> Bytecode const&;
 
 inline constexpr std::string_view source = R"(
 cbuffer Scene : register(b0) {
@@ -598,4 +600,14 @@ float4 ps_present(Screen v):SV_Target{
  return color;
 }
 )";
+}  // namespace engine::graphics::builtin
+
+namespace engine::graphics::builtin {
+auto compile_stage(
+  std::string const&      directory,
+  char const*             entry,
+  char const*             target,
+  unsigned                path,
+  std::vector<std::byte>& storage
+) -> long;
 }  // namespace engine::graphics::builtin

@@ -14,10 +14,11 @@ auto Pickup::collect(ItemCallbacks cb) const -> void {
   cb.erase();
 }
 
-auto Collection::attracts(Collector const& c, Position p, int type, int mask) const -> bool {
-  if ((mask&2) && (all || types.contains(type))) return true;
-  if ((mask&4) && c.auto_collect_line >= 0 && c.player.y <= c.auto_collect_line) return true;
-  if (!(mask&8)) return false;
+auto Collection::attracts(Collector const& c, Position p, int type, ItemOptions const& rule) const -> bool {
+  auto const flags = static_cast<unsigned>(rule.mask);
+  if ((flags & 2u) && (all || types.contains(type))) return true;
+  if ((flags & 4u) && c.auto_collect_line >= 0 && c.player.y <= c.auto_collect_line) return true;
+  if (!(flags & 8u)) return false;
   for (auto circle: circles) {
     auto x = p.x - circle.center.x, y = p.y - circle.center.y;
     if (std::sqrt(x * x + y * y) <= circle.radius) return true;
@@ -65,20 +66,31 @@ auto digits(std::int64_t score, Position pos, std::function_ref<void(Digit)> emi
 auto
 ItemDraw::render(ItemDataEntry const& entry, TextureSize size, math::Mat4 const& camera, QuadBatchBuilder& batch) const
   -> void {
-  auto src   = entry.rect_at(age);
-  float half = subpixel ? static_cast<float>(src.bottom - src.top) * .5f
-                        : static_cast<float>((src.bottom - src.top) / 2);
-  bool  above = static_cast<float>(position.y) + half <= 0;
-  if (above) src = entry.out_rect;
-  auto scaling     = above ? math::identity() : math::scale(scale.x, scale.y, scale.z);
-  auto rotation    = above ? math::identity() : sprite_rotation(angle, angle.z);
-  float center = subpixel ? static_cast<float>(src.bottom - src.top) * .5f
-                          : static_cast<float>((src.bottom - src.top) / 2);
-  auto coordinate = [this](double v) { return static_cast<float>(snap ? std::trunc(v) : v); };
-  auto translation = math::translation(coordinate(position.x), above ? center : coordinate(position.y), z);
-  auto matrix      = math::mul(math::mul(math::mul(scaling, rotation), translation), camera);
-  auto const tint = modulate(color, entry.alpha / 255., blend != 2);
-  if (subpixel) batch.quad(src, centered_f(src), size, tint, matrix, true);
+  auto       src         = entry.rect_at(age);
+  auto const half_height = [](RectI rectangle) {
+    // Both sprite formats place the indicator at an integral half height.
+    auto const pixels = (static_cast<std::int64_t>(rectangle.bottom) - rectangle.top) / 2;
+    return static_cast<float>(pixels);
+  };
+  float const half  = half_height(src);
+  bool const  above = static_cast<float>(position.y) + half <= 0;
+  if (above) {
+    if (batch.extended && !entry.has_out) return;
+    src = entry.out_rect;
+  }
+  auto const  scaling    = above ? math::identity() : math::scale(scale.x, scale.y, scale.z);
+  auto const  rotation   = above ? math::identity() : sprite_rotation(batch.extended ? math::Vec3{} : angle, angle.z);
+  float const center     = batch.extended ? half : half_height(src);
+  auto        coordinate = [this, &batch](double v) {
+    auto const value = static_cast<float>(v);
+    if (!snap) return value;
+    return batch.extended ? std::round(value) : static_cast<float>(std::trunc(v));
+  };
+  auto       translation = math::translation(coordinate(position.x), above ? center : coordinate(position.y), z);
+  auto       matrix      = math::mul(math::mul(math::mul(scaling, rotation), translation), camera);
+  auto const tint        = batch.extended ? scale_alpha(color, static_cast<float>(entry.alpha) / 255.f)
+                                          : modulate(color, entry.alpha / 255., blend != 2);
+  if (subpixel || batch.extended) batch.quad(src, centered_f(src), size, tint, matrix, true);
   else batch.quad(src, centered(src), size, tint, matrix);
 }
 }  // namespace engine::stg

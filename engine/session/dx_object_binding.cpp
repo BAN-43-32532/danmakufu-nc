@@ -275,12 +275,12 @@ auto copy_object(Ports const& ports, Object& source) -> Entry {
   switch (source.kind) {
   case Class::spline            : result = copy_simulation<Spline>(ports, source); break;
   case Class::spring_mass_system: result = copy_simulation<SpringSystem>(ports, source); break;
-  case Class::basic    : result = dx_create<Object>(ports); break;
-  case Class::plane    : result = dx_create<Plane>(ports); break;
-  case Class::space    : result = dx_create<Space>(ports); break;
-  case Class::billboard: result = dx_create<Billboard>(ports); break;
-  case Class::effect   : result = dx_create<EffectObject>(ports); break;
-  case Class::list     : {
+  case Class::basic             : result = dx_create<Object>(ports); break;
+  case Class::plane             : result = dx_create<Plane>(ports); break;
+  case Class::space             : result = dx_create<Space>(ports); break;
+  case Class::billboard         : result = dx_create<Billboard>(ports); break;
+  case Class::effect            : result = dx_create<EffectObject>(ports); break;
+  case Class::list              : {
     auto  list{dx_create<List>(ports)};
     auto& old{static_cast<List&>(source)};
     list->previous   = old.previous;
@@ -338,6 +338,12 @@ auto copy_object(Ports const& ports, Object& source) -> Entry {
     break;
   }
   }
+  return result;
+}
+}  // namespace
+
+auto DxScript::clone_shell(Object& source, Entry const& result) -> int {
+  if (!result) return ID_INVALID;
   auto& dest{*result};
   dest.type_object_                         = source.type_object_;
   dest.requires_tick_                       = source.requires_tick_;
@@ -369,9 +375,10 @@ auto copy_object(Ports const& ports, Object& source) -> Entry {
       static_cast<Space&>(to).billboard = static_cast<Space&>(*from).billboard;
     }
   }
-  return result;
+  auto const id = add_object(result, source.b_active_);
+  if (id != ID_INVALID) dest.id_script_ = source.id_script_;
+  return id;
 }
-}  // namespace
 
 auto DxScript::sprite_start_animation(int id, int animation, bool reversed, int loops) -> void {
   if (auto* state{sprite_animation(get_object_pointer(id))}) {
@@ -668,15 +675,23 @@ auto DxScript::spring_remove_plane(int id, int index) -> void {
   if (auto* system{simulation<SpringSystem>(get_object_pointer(id))}) remove_at(system->planes, index);
 }
 
-auto DxScript::Obj_Clone(int id) -> int {
-  if (!check_run_in_main_thread()) return ID_INVALID;
-  auto source{get_object(id)};
+auto DxScript::clone_plain(int id) -> int {
+  auto source = get_object(id);
   if (!source || source->stg_tag != Object::StgTag::none) return ID_INVALID;
-  auto copy{copy_object(ports_, *source)};
-  if (!copy) return ID_INVALID;
-  auto const result{add_object(copy, source->b_active_)};
+  return clone_shell(*source, copy_object(ports_, *source));
+}
+
+auto DxScript::Obj_Clone(int id) -> int {
+  if (!check_run_in_main_thread() || !obj_manager_ || id < 0 || !object_table().is_existing_object(id))
+    return ID_INVALID;
+  auto const result = clone_stage_ ? clone_stage_(*this, id) : clone_plain(id);
   if (result == ID_INVALID) return result;
-  copy->id_script_ = source->id_script_;
+  auto& table = object_table();
+  if (auto it = table.slot_targets.find(id); it != table.slot_targets.end())
+    table.slot_targets.emplace(result, it->second);
+  if (auto it = table.sprite_filters.find(id); it != table.sprite_filters.end())
+    table.sprite_filters.emplace(result, it->second);
+  if (table.untransformed.contains(id)) table.untransformed.insert(result);
   auto&      frames{object_table().exist_frames};
   auto const age{Obj_GetExistFrame(id)};
   if (std::cmp_greater_equal(result, frames.size())) frames.resize(static_cast<std::size_t>(result) + 1);
@@ -689,39 +704,25 @@ auto DxScript::Obj_Clone(int id) -> int {
 auto DxScript::Obj_CopyValueTable(int dest, int source, int mode) -> std::int64_t {
   auto& table{object_table()};
   if (!table.is_existing_object(dest) || !table.is_existing_object(source)) return 0;
-  auto& from{table.property_set_index(source)};
-  auto& to{table.property_set_index(dest)};
-  auto& store{table.properties_};
-  if (mode == 0 && dest != source) store.release(to);
-  std::int64_t count{};
-  // Interned keys are dense. Copy before allocating a destination block can relocate the pool.
-  for (unsigned key{1}; key <= table.last_property_key; ++key) {
-    auto* value{store.locate(from, key, false)};
-    if (!value) continue;
-    ++count;
-    if (dest == source || mode < 0 || mode > 2 || (mode == 2 && store.locate(to, key, false))) continue;
-    auto saved{*value};
-    *store.locate(to, key, true) = std::move(saved);
-  }
-  return count;
+  auto const& from  = table.property_set_index(source);
+  auto&       store = table.properties_;
+  auto const  size  = store.count(from);
+  // The original mode 1 and 2 lookups consult the source itself.
+  if (!mode) store.replace({.destination = table.property_set_index(dest), .source = from});
+  return size;
 }
 
 auto DxScript::Obj_CopyValueTableI(int dest, int source, int mode) -> std::int64_t {
   auto& table{object_table()};
   if (!table.is_existing_object(dest) || !table.is_existing_object(source)) return 0;
-  auto& maps{table.integer_properties};
-  if (mode == 0 && dest != source) maps.erase(dest);
-  auto it{maps.find(source)};
-  if (it == maps.end()) return 0;
-  auto const& from{it->second};
-  if (dest != source && mode >= 0 && mode <= 2) {
-    auto& to{maps[dest]};
-    for (auto const& [key, value]: from) {
-      if (mode == 2) to.try_emplace(key, value);
-      else to.insert_or_assign(key, value);
-    }
+  auto&      maps = table.integer_properties;
+  auto const it   = maps.find(source);
+  auto const size = it == maps.end() ? 0 : static_cast<std::int64_t>(it->second.size());
+  if (!mode) {
+    if (dest == source || it == maps.end()) maps.erase(dest);
+    else maps.insert_or_assign(dest, it->second);
   }
-  return static_cast<std::int64_t>(from.size());
+  return size;
 }
 
 auto DxScript::Obj_GetExistFrame(int id) -> std::int64_t {
@@ -777,7 +778,7 @@ auto DxScript::ObjPrim_GetTexture(int id) -> std::string {
   return texture ? texture->get_name() : std::string{};
 }
 
-auto DxScript::ObjPrim_GetVertexAlpha(int id, int index) -> int {
+auto DxScript::ObjPrim_GetVertexAlpha(int id, int index) -> double {
   auto const color{vertex_color(object_table(), id, index)};
   return session::get_color_a(color);
 }
@@ -877,12 +878,12 @@ auto DxScript::ObjFileB_WriteLong(int id, std::int64_t value) -> int {
   return obj && obj->file.write_i64(value) ? 8 : 0;
 }
 
-auto DxScript::ObjFileB_WriteFloat(int id, double value) -> int {
+auto DxScript::ObjFileB_WriteFloat(int id, double value) -> double {
   auto* obj{dx_cast<Binary>(ports_, get_object_pointer(id))};
   return obj && obj->file.write_f32(static_cast<float>(value)) ? 4 : 0;
 }
 
-auto DxScript::ObjFileB_WriteDouble(int id, double value) -> int {
+auto DxScript::ObjFileB_WriteDouble(int id, double value) -> double {
   auto* obj{dx_cast<Binary>(ports_, get_object_pointer(id))};
   return obj && obj->file.write_f64(value) ? 8 : 0;
 }

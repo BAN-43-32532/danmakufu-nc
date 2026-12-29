@@ -25,6 +25,7 @@ struct RectF {
 struct QuadBatchBuilder {
   std::vector<TransformedVertex> vertices;
   static constexpr std::size_t   limit = 65536;
+  bool                           extended{};
 
   auto clear() -> void { vertices.clear(); }
 
@@ -36,24 +37,41 @@ struct QuadBatchBuilder {
 [[nodiscard]] auto centered(RectI src) -> RectI;
 [[nodiscard]] auto centered_f(RectI src) -> RectF;
 [[nodiscard]] auto modulate(Color, double, bool alpha_only) -> Color;
+[[nodiscard]] auto scale_alpha(Color, float rate) noexcept -> Color;
 [[nodiscard]] auto sprite_rotation(math::Vec3 angles, double roll) -> math::Mat4;
 
 struct ShotTransform {
-  int act{};
+  int                   act{};
   std::array<double, 8> params{};
 };
 
+enum class Switch : std::uint8_t { inherit, off, on };
+
+constexpr auto override_with(bool enabled) -> Switch { return enabled ? Switch::on : Switch::off; }
+
+constexpr auto enabled(Switch state, bool fallback) -> bool {
+  return state == Switch::inherit ? fallback : state == Switch::on;
+}
+
+enum class Removal : std::uint8_t { none, clip, immediate, fade, to_item, faded };
+
 struct ShotStyle {
   std::vector<ShotTransform> transforms;
-  std::size_t next_transform{};
-  int wait{};
-  double trim_start{.1}, trim_end{.1};
+  std::size_t                next_transform{};
+  int                        wait{};
+  double                     trim_start{.1}, trim_end{.1};
+
   struct Ramp {
     double start{}, end{}, rate{1};
     int    lerp{};
 
-    auto evaluate(int remaining, int mode) const -> double {
-      double t = rate ? remaining / rate : 0;
+    struct Phase {
+      int remaining, mode;
+    };
+
+    auto evaluate(Phase phase) const -> double {
+      auto const [remaining, mode] = phase;
+      double t                     = rate != 0. ? remaining / rate : 0;
       if (mode != 1) return std::ranges::min(start + t, end);
       if (lerp == 1) t = t * t * (3 - 2 * t);
       if (lerp == 2) t = t * t * t * (10 + t * (6 * t - 15));
@@ -64,30 +82,33 @@ struct ShotStyle {
   };
 
   struct Node {
-    std::int64_t handle{};
-    float        width{1};
+    std::int64_t          handle{};
+    float                 width{1};
     std::optional<double> angle;
-    unsigned color{0xffffffffu};
+    unsigned              color{0xffffffffu};
   };
 
   std::deque<Node> nodes;
-  bool track_nodes{}, player_notified{}, penetrate_shot{true}, tip_connect{}, uniform_motion{};
-  int smooth{};
-  double angle_rounding{}, laser_turn{}, damage_reduction_rate{};
+  bool             track_nodes{}, player_notified{}, penetrate_shot{true}, tip_connect{}, uniform_motion{};
+  int              smooth{};
+  double           angle_rounding{}, laser_turn{}, damage_reduction_rate{};
 
   auto find_node(std::int64_t handle) const -> std::size_t {
     auto it = std::ranges::find(nodes, handle, &Node::handle);
     return static_cast<std::size_t>(it - nodes.begin());
   }
+
   std::unordered_map<std::uint64_t, int> cooldown;
   Ramp                                   size{.5, 2, 15}, alpha{1, 1, 15};
-  std::optional<bool>                    fixed, rounding;
-  double                                 scale_x{1}, scale_y{1}, velocity{}, extension{}, length{-1};
+  Switch                                 fixed{}, rounding{};
+  double                                 scale_x{1}, scale_y{1}, velocity{};
+  float                                  extension{}, length{-1.f};
   double                                 source_x{1}, source_y{1};
   unsigned                               tint{};
-  int  mode{}, blend{}, graphic{-1}, expiry_type{-1}, end_graphic{-1}, limit{}, hit_interval{};
-  std::optional<bool> move{};
-  bool custom_size{}, custom_spin{}, color_mix{}, scale_mix{}, end{}, cap{};
+  int                                    mode{}, blend{}, graphic{-1}, end_graphic{-1}, limit{}, hit_interval{};
+  Removal                                expiry{Removal::fade};
+  bool                                   move{};
+  bool custom_trim{}, custom_size{}, custom_spin{}, color_mix{}, scale_mix{}, end{}, cap{};
 };
 
 struct ShotDraw {
@@ -104,7 +125,7 @@ struct ShotDraw {
   ShotStyle const*           style{};
   bool                       subpixel{};
   std::array<float, 2>       pivot_offset{};
-  bool                       body_only{}, source_only{}, custom_delay_graphic{};
+  bool                       body_only{}, source_only{}, custom_delay_graphic{}, extended{};
   auto                       render_end(
     ShotDataEntry const&,
     TextureSize,
@@ -118,7 +139,6 @@ struct ShotDraw {
 
 inline constexpr double spell_resist = 256. * 256. * 256.;
 inline constexpr int    fade_frames  = 30;
-enum class Removal : std::uint8_t { none, clip, immediate, fade, to_item, faded };
 
 struct ShotCallbacks {
   std::function_ref<void()>    move;
@@ -133,13 +153,30 @@ struct ShotArea {
   Position center;
   double   radius;
   bool     protect;
+  bool     extended{};
+  bool     unbounded{};
 
   auto visit(auto& entries, auto&& resolve, auto&& apply) const -> void {
+    // sx evaluates the square in 32 bits, then promotes it for comparison.
+    // Use unsigned multiplication to define the original wrapped result.
+    auto const r =
+      extended && radius >= 0. && radius <= std::numeric_limits<int>::max() ? static_cast<std::uint32_t>(radius) : 0u;
+    auto const square = static_cast<std::int32_t>(r * r);
     for (std::size_t i = 0; i < entries.size(); ++i) {
       auto shot = resolve(entries[i]);
-      if (!shot || (owner != 2 && owner != shot->owner) || (protect && shot->life == spell_resist)) continue;
-      auto dx = center.x - shot->position.x, dy = center.y - shot->position.y;
-      if (std::sqrt(dx * dx + dy * dy) <= radius) apply(entries[i].id);
+      if (
+        !shot
+        || (owner != 2 && owner != shot->owner)
+        || (protect && (extended ? shot->resist : shot->life == spell_resist))
+      )
+        continue;
+      if (!unbounded) {
+        auto const dx = center.x - shot->position.x, dy = center.y - shot->position.y;
+        if (extended) {
+          if (!(std::abs(dx) <= radius && std::abs(dy) <= radius && dx * dx + dy * dy <= square)) continue;
+        } else if (!(std::sqrt(dx * dx + dy * dy) <= radius)) continue;
+      }
+      apply(entries[i].id);
     }
   }
 };
@@ -148,6 +185,7 @@ struct ShotLocation {
   Position position;
   double   life;
   int      owner;
+  bool     resist{};
 };
 
 auto compact_shots(auto& entries, auto&& retain, auto&& release) -> void {
@@ -173,8 +211,8 @@ struct ShotGeometry {
   world::LaserColumns const& beams;
   unsigned                   slot;
   world::CurveHistory const* curve;
-  bool extended{};
-  ShotStyle const* style{};
+  bool                       extended{};
+  ShotStyle const*           style{};
   [[nodiscard]] auto         outside(RectI clip) const -> bool;
   auto                       targets(HitShapes&, ShotDataEntry const&, double spin, bool player_owned) const -> void;
   auto                       convert(
@@ -186,10 +224,12 @@ struct ShotGeometry {
 
 template<class Columns>
 struct ShotCore {
-  Columns& data;
-  unsigned row;
-  bool extended{};
+  Columns&         data;
+  unsigned         row;
+  bool             extended{};
   ShotStyle const* style{};
+
+  auto resistant() const -> bool { return extended ? data.rules[row].resist : data.life[row] == spell_resist; }
 
   auto geometry(MotionBody& body, world::CurveHistory const* curve) const -> ShotGeometry {
     return {
@@ -198,12 +238,13 @@ struct ShotCore {
       data.form(row),
       data.lasers,
       data.laser_row[row],
-      curve, extended, style
+      curve,
+      extended,
+      style
     };
   }
 
-  auto advance(MotionBody& body, world::CurveHistory* curve, ShotCallbacks cb, std::optional<bool> delay_motion = {})
-    -> void {
+  auto advance(MotionBody& body, world::CurveHistory* curve, ShotCallbacks cb, bool delay_motion = false) -> void {
     auto form = data.form(row);
     if (form == Beam::curve && !curve) return;
     auto& beams = data.lasers;
@@ -212,8 +253,8 @@ struct ShotCore {
       beams.tail_x[i] = body.get_position_x();
       beams.tail_y[i] = body.get_position_y();
     }
-    bool const moving = !data.delay[row] || delay_motion.value_or(form == Beam::curve);
-    bool const uniform{form == Beam::curve && style && style->uniform_motion};
+    bool const   moving = !data.delay[row] || delay_motion || (!extended && form == Beam::curve);
+    bool const   uniform{form == Beam::curve && style && style->uniform_motion};
     double const before_x{uniform ? body.get_position_x() : 0.}, before_y{uniform ? body.get_position_y() : 0.};
     if (moving) cb.move();
     if (form == Beam::curve) {
@@ -223,32 +264,50 @@ struct ShotCore {
           (*curve)[j].x += dx;
           (*curve)[j].y += dy;
         }
-      } else if (moving) curve->push({body.get_position_x(), body.get_position_y()}, beams.length[i], extended);
-    }
-    else if (form == Beam::normal || form == Beam::straight) {
+      } else if (extended && !uniform)
+        curve->push(
+          {static_cast<float>(body.get_position_x()), static_cast<float>(body.get_position_y())}, beams.length[i], true
+        );
+      else if (moving) curve->push({body.get_position_x(), body.get_position_y()}, beams.length[i], false);
+    } else if (form == Beam::normal || form == Beam::straight) {
       auto* p = body.get_pattern();
-      if (p && p->get_shot_data_id() != no_change && p->get_shot_data_id() != data.image[row])
+      if (!extended && p && p->get_shot_data_id() != no_change && p->get_shot_data_id() != data.image[row])
         cb.image(p->get_shot_data_id());
     } else if (moving) {
       auto& x  = beams.tail_x[i];
       auto& y  = beams.tail_y[i];
       auto  dx = x - body.get_position_x(), dy = y - body.get_position_y();
-      if (std::sqrt(dx * dx + dy * dy) > beams.length[i]) {
-        auto d     = simd::sincos(body.get_direction_angle() * std::numbers::pi / 180);
-        if (extended) {
-          x = body.get_position_x() - beams.length[i] * d.cosine;
-          y = body.get_position_y() - beams.length[i] * d.sine;
-        } else {
-          x += body.speed_value() * d.cosine;
-          y += body.speed_value() * d.sine;
+      if (extended) {
+        beams.distance[i] = std::hypot(dx, dy);
+        if (beams.distance[i] >= beams.length[i]) {
+          x = body.get_position_x() - static_cast<float>(beams.length[i]) * beams.axis_x[i];
+          y = body.get_position_y() - static_cast<float>(beams.length[i]) * beams.axis_y[i];
         }
+      } else if (std::sqrt(dx * dx + dy * dy) > beams.length[i]) {
+        auto const d = simd::sincos(body.get_direction_angle() * std::numbers::pi / 180);
+        x           += body.speed_value() * d.cosine;
+        y           += body.speed_value() * d.sine;
       }
+    }
+    if (extended && form != Beam::normal) {
+      auto const angle          = form == Beam::straight ? beams.direction[i] : body.get_direction_angle();
+      auto const [sine, cosine] = simd::sincos(angle * std::numbers::pi / 180.);
+      beams.axis_x[i]           = static_cast<float>(cosine);
+      beams.axis_y[i]           = static_cast<float>(sine);
     }
     if (!data.delay[row]) cb.reserved();
     if (form == Beam::normal) data.advance(row);
     else {
-      data.delay[row] = data.delay[row] > 0 ? data.delay[row] - 1 : 0;
-      if (form == Beam::straight && !data.delay[row]) beams.growth[i] = std::ranges::min(1., beams.growth[i] + .1);
+      auto const delayed = data.delay[row] > 0;
+      data.delay[row]    = delayed ? data.delay[row] - 1 : 0;
+      if (form == Beam::straight) {
+        if (extended) {
+          auto const previous = static_cast<float>(beams.growth[i]);
+          beams.growth[i]     = delayed        ? std::ranges::max(.05f, previous - .1f)
+                              : !data.age[row] ? 1.f
+                                               : std::ranges::min(1.f, previous + .1f);
+        } else if (!data.delay[row]) beams.growth[i] = std::ranges::min(1., beams.growth[i] + .1);
+      }
       ++data.age[row];
       if (data.fade[row] >= 0) --data.fade[row];
     }
@@ -257,44 +316,63 @@ struct ShotCore {
   }
 
   auto finish(bool clock, auto&& outside) -> Removal {
+    if (extended && data.life[row] <= 0) return Removal::immediate;
     if (data.rules[row].clip && outside()) return Removal::clip;
     if (data.life[row] <= 0) return Removal::immediate;
-    if (data.fade[row] == 0) return Removal::faded;
+    if (!extended && data.fade[row] == 0) return Removal::faded;
     if (clock && !data.delay[row]) {
-      if (data.expiry[row] <= 0) return data.form(row) == Beam::straight ? Removal::fade : Removal::immediate;
+      if (data.expiry[row] <= 0) {
+        if (extended) {
+          if (style && style->expiry != Removal::fade) return style->expiry;
+          return data.fade[row] == 0 ? Removal::faded : Removal::fade;
+        }
+        return data.form(row) == Beam::straight ? Removal::fade : Removal::immediate;
+      }
       --data.expiry[row];
     }
-    return Removal::none;
+    return data.fade[row] == 0 ? Removal::faded : Removal::none;
   }
 
   auto hit(collision::TargetType type, bool erase, auto&& convert, auto&& deleted) -> void {
     using enum collision::TargetType;
-    double damage = 0;
-    if (type == player && data.graze[row] <= 0) data.graze[row] = data.interval[row];
-    if ((type == player_spell || type == player_shot) && erase && data.life[row] != spell_resist) convert();
-    if ((type == enemy || (type == enemy_shot && (!style || style->penetrate_shot))) &&
-        data.form(row) == Beam::normal) damage = 1;
-    if (!deleted() && data.life[row] != spell_resist) data.life[row] = std::ranges::max(data.life[row] - damage, 0.);
+    if (type == player && data.graze[row] <= 0)
+      data.graze[row] = extended && data.interval[row] <= 0 ? std::numeric_limits<int>::max() : data.interval[row];
+    if (resistant()) return;
+    if ((type == player_spell || type == player_shot) && erase) {
+      convert();
+      if (deleted()) return;
+    }
+    auto const damage = type == enemy || (type == enemy_shot && (!style || style->penetrate_shot));
+    if (extended) {
+      if (damage) --data.life[row];
+    } else if (data.form(row) == Beam::normal) {
+      data.life[row] = std::ranges::max(data.life[row] - (damage ? 1. : 0.), 0.);
+    }
   }
 
   auto set_image(int id, auto&& lookup, auto&& random) -> void {
-    if (extended && id < 0) {
-      if (id != std::numeric_limits<int>::min()) data.image[row] = -id;
-      return;
-    }
     if (data.form(row) != Beam::normal) {
       data.image[row] = id;
       return;
     }
+    bool const preserve = extended && id < 0;
+    if (preserve && id == std::numeric_limits<int>::min()) return;
     auto old        = lookup();
-    data.image[row] = id;
+    data.image[row] = preserve ? -id : id;
     auto entry      = lookup();
     if (!entry || entry == old) return;
-    if (extended || data.spin[row] != 0) {
+    double const low = entry->angular_velocity_rand_min, high = entry->angular_velocity_rand_max;
+    if (extended) {
+      auto const velocity = low == high ? low : random(low, high);
+      if (preserve) return;
+      data.spin[row]    = velocity;
+      data.angle[row].z = 0;
+      return;
+    }
+    if (data.spin[row] != 0) {
       data.spin[row]    = 0;
       data.angle[row].z = 0;
     }
-    double low = entry->angular_velocity_rand_min, high = entry->angular_velocity_rand_max;
     if (low != 0 || high != 0) data.spin[row] = random(low, high);
   }
 };
@@ -364,17 +442,17 @@ struct Collection {
   };
 
   struct ItemOptions {
-    int  mask{15};
-    std::optional<bool> rounding;
+    int                   mask{15};
+    Switch                rounding{};
     std::optional<double> radius;
-    bool intersection{true}, auto_delete{true}, default_motion{true};
+    bool                  intersection{true}, auto_delete{true}, default_motion{true};
   };
 
   std::unordered_map<int, ItemOptions> options;
-  std::vector<Circle> circles;
-  std::set<int>       types;
-  bool                all{}, cancel{};
-  [[nodiscard]] auto                   attracts(Collector const&, Position, int type, int mask = 15) const -> bool;
+  std::vector<Circle>                  circles;
+  std::set<int>                        types;
+  bool                                 all{}, cancel{};
+  [[nodiscard]] auto                   attracts(Collector const&, Position, int type, ItemOptions const&) const -> bool;
 
   auto work(
     auto&            entries,
@@ -411,7 +489,7 @@ struct Collection {
       if (!active || cancel) {
         if (flags.attract) mover->refresh();
         flags.attract = false;
-      } else if (flags.permit && attracts(c, p, items.type[*row], rule.mask)) flags.attract = true;
+      } else if (flags.permit && attracts(c, p, items.type[*row], rule)) flags.attract = true;
     }
     entries.resize(dst);
     circles.clear();
@@ -437,7 +515,8 @@ auto batch_item(auto& items, unsigned r, MotionBody& body, auto&& select, auto&&
   auto  kind  = items.type[r];
   bool  score = !flags.user && kind == score_popup;
   if (
-    body.get_pattern()->type_code() != MovePattern::TYPE_OTHER
+    !body.get_pattern()
+    || body.get_pattern()->type_code() != MovePattern::TYPE_OTHER
     || (!flags.user && kind == bonus)
     || (score && items.fade[r] > 30)
     || !select()
@@ -461,7 +540,11 @@ auto tick_item(
   auto&&      clip,
   bool        default_movement = true
 ) -> void {
-  if (default_movement && mover.get_pattern()->type_code() != MovePattern::TYPE_OTHER && items.flags[row].attract) {
+  if (
+    default_movement
+    && (!mover.get_pattern() || mover.get_pattern()->type_code() != MovePattern::TYPE_OTHER)
+    && items.flags[row].attract
+  ) {
     auto target = player();
     auto angle  = math::atan2(target.y - mover.get_position_y(), target.x - mover.get_position_x());
     mover.set_speed_value(8);

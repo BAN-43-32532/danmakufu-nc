@@ -184,10 +184,10 @@ auto fold_constant_arrays(Program& p) -> void {
       if (body[i].command != pc_push_value) continue;
       auto const& seed = p.literals[body[i].operand];
       if (seed.kind != Kind::array || seed.form != Form::string || !seed.text.empty()) continue;
-      std::vector<double> elements;
+      std::vector<double>       elements;
       std::vector<std::int64_t> integers;
-      Kind                kind = Kind::empty;
-      auto                end  = i + 1;
+      Kind                      kind = Kind::empty;
+      auto                      end  = i + 1;
       while (end + 1 < body.size() && !jumps[end] && !jumps[end + 1]) {
         auto const& push = body[end];
         auto const& call = body[end + 1];
@@ -214,7 +214,8 @@ auto fold_constant_arrays(Program& p) -> void {
                       : kind == Kind::boolean ? Form::bool_array
                                               : Form::char_array;
       body[i].operand = static_cast<unsigned>(p.literals.size());
-      p.literals.emplace_back(Kind::array, form, 0., std::wstring{}, std::move(elements)).integers = std::move(integers);
+      p.literals.emplace_back(Kind::array, form, 0., std::wstring{}, std::move(elements)).integers =
+        std::move(integers);
       for (auto j = i + 1; j < end; ++j) body[j].command = pc_skip;
       ++p.folded;
       i = end - 1;
@@ -302,17 +303,19 @@ auto propagate_globals(Program& p) -> void {
 // Both outcomes leave the selector on the stack for the original pc_pop.
 auto build_switches(Program& p) -> void {
   for (auto const& r: p.blocks) {
-    auto body = std::span(p.code).subspan(r.begin, r.length);
+    auto       body     = std::span(p.code).subspan(r.begin, r.length);
     // Small event switches also serve as the link-time subscription table.
-    bool const listener = r.event && r.name == "Event" && !body.empty() &&
-                          body.front().command == pc_call_and_push_result &&
-                          p.blocks[body.front().operand].name == "GetEventType";
+    bool const listener = r.event
+                       && r.name == "Event"
+                       && !body.empty()
+                       && body.front().command == pc_call_and_push_result
+                       && p.blocks[body.front().operand].name == "GetEventType";
     if (body.size() < (listener ? 7uz : 4uz * 7)) continue;
     auto const        jumps = incoming_jumps(body);
     std::vector<bool> visited(body.size());
     for (unsigned head = 0; head < body.size(); ++head) {
       if (body[head].command != pc_dup || visited[head]) continue;
-      bool const event = listener && head == 1;
+      bool const                 event = listener && head == 1;
       std::map<double, unsigned> arms;
       unsigned                   labels{}, pc = head;
       while (pc < body.size() && body[pc].command == pc_dup && (pc == head || jumps[pc] == 1)) {
@@ -321,8 +324,8 @@ auto build_switches(Program& p) -> void {
         std::vector<double> keys;
         while (
           cursor + 7 < body.size() && body[cursor].command == pc_dup && body[cursor + 1].command == pc_push_value) {
-          visited[cursor]     = true;
-          auto label = [&](unsigned index) -> std::optional<double> {
+          visited[cursor] = true;
+          auto label      = [&](unsigned index) -> std::optional<double> {
             auto const& literal = p.literals[body[index].operand];
             if (literal.kind == Kind::real && std::isfinite(literal.number)) return literal.number;
             if (event && literal.kind == Kind::integer && std::in_range<int>(literal.integer))
@@ -335,8 +338,8 @@ auto build_switches(Program& p) -> void {
           auto cmp = cursor + 2;
           // A user event is often declared as EV_USER + an integer offset.
           if (event && body[cmp].command == pc_push_value && body[cmp + 1].command == pc_call_and_push_result) {
-            auto second = label(cmp);
-            auto const& op = body[cmp + 1];
+            auto        second = label(cmp);
+            auto const& op     = body[cmp + 1];
             auto const& callee = p.blocks[op.operand];
             if (!second || op.arg != 2 || callee.kind != Routine::builtin) break;
             if (op.primitive == add || callee.name == "$add") key += *second;
@@ -345,8 +348,11 @@ auto build_switches(Program& p) -> void {
             if (!std::isfinite(key)) break;
             cmp += 2;
           }
-          if (body[cmp].command == pc_call_and_push_result && body[cmp].arg == 1 &&
-              (body[cmp].primitive == negate || (event && p.blocks[body[cmp].operand].name == "$negative"))) {
+          if (
+            body[cmp].command == pc_call_and_push_result
+            && body[cmp].arg == 1
+            && (body[cmp].primitive == negate || (event && p.blocks[body[cmp].operand].name == "$negative"))
+          ) {
             key = -key;
             ++cmp;
           }
@@ -583,8 +589,11 @@ auto infer(Program& p, Region& r, Captures const& writes) -> std::expected<void,
     case pc_call_and_push_result: {
       if (c.operand >= p.blocks.size()) return std::unexpected(Diagnostic{c.line, "Invalid call"});
       auto const& subroutine = p.blocks[c.operand];
-      if (subroutine.kind != Routine::loop && subroutine.kind != Routine::normal
-          && (subroutine.variadic ? c.arg < subroutine.arguments : c.arg != subroutine.arguments))
+      if (
+        subroutine.kind != Routine::loop
+        && subroutine.kind != Routine::normal
+        && (subroutine.variadic ? c.arg < subroutine.arguments : c.arg != subroutine.arguments)
+      )
         return std::unexpected(Diagnostic{c.line, "Argument count mismatch"});
       auto const b = c.arg ? pop() : Fact{};
       auto const a = c.arg >= 2 ? pop() : Fact{};
@@ -604,7 +613,7 @@ auto infer(Program& p, Region& r, Captures const& writes) -> std::expected<void,
       if (c.numeric || c.primitive == length || c.primitive == compare) result.kind = Kind::real;
       if (c.primitive == compare && subroutine.return_kind == Kind::integer) {
         // The floating-point folder would discard the typed comparison's integer tag.
-        c.numeric = false;
+        c.numeric   = false;
         result.kind = Kind::integer;
       }
       if (
@@ -692,9 +701,9 @@ auto infer(Program& p, Region& r, Captures const& writes) -> std::expected<void,
 // A bit for each possible runtime kind. Zero is the bottom element (no
 // predecessor yet). An unknown input admits every kind. This lets an
 // initialized loop counter survive a back edge, including descent over char.
-using Types             = unsigned;
-constexpr Types unknown = ((1u << static_cast<unsigned>(Kind::empty)) - 1)
-                        | (1u << static_cast<unsigned>(Kind::integer));
+using Types = unsigned;
+constexpr Types unknown =
+  ((1u << static_cast<unsigned>(Kind::empty)) - 1) | (1u << static_cast<unsigned>(Kind::integer));
 
 auto domain(Kind k) -> Types { return k == Kind::empty ? unknown : 1u << static_cast<unsigned>(k); }
 
@@ -894,7 +903,7 @@ auto refine(Program& p, Captures const& writes) -> void {
             if (callee.kind != Routine::builtin) invalidate();
             Types operands{};
             for (unsigned j = c.arg; j > 0; --j) {
-              auto v = pop();
+              auto v    = pop();
               operands |= v;
               if (j <= target.args.size()) add_types(target.args[j - 1], v);
               if (j == 1 && callee.kind == Routine::builtin) {
@@ -908,10 +917,22 @@ auto refine(Program& p, Captures const& writes) -> void {
             if (callee.kind == Routine::builtin && operands == domain(Kind::integer)) {
               auto const& name = callee.name;
               if (name == "$divide") result = domain(Kind::real);
-              else if (name == "$add" || name == "$subtract" || name == "$multiply" || name == "$negative"
-                       || name == "$quotient" || name == "$remainder" || name == "$power"
-                       || name == "$left" || name == "$right" || name == "$and" || name == "$or"
-                       || name == "$xor" || name == "$invert" || name.starts_with("bit_"))
+              else if (
+                name == "$add"
+                || name == "$subtract"
+                || name == "$multiply"
+                || name == "$negative"
+                || name == "$quotient"
+                || name == "$remainder"
+                || name == "$power"
+                || name == "$left"
+                || name == "$right"
+                || name == "$and"
+                || name == "$or"
+                || name == "$xor"
+                || name == "$invert"
+                || name.starts_with("bit_")
+              )
                 result = domain(Kind::integer);
             }
             if (c.command == pc_call) continue;
@@ -968,6 +989,10 @@ auto analyze(Program& program, bool diagnostics) -> std::expected<void, Diagnost
     if (r.kind == Routine::builtin) r.primitive = primitive(r.name);
     // A native callback may reenter the scheduler through an event or
     // suspend its caller. Unknown callbacks are never synchronous leaves.
+    if (r.kind == Routine::builtin && r.name == "invoke") {
+      r.effects     = Effects::unknown();
+      r.may_reenter = r.may_yield = r.effect = r.escapes = true;
+    }
     if (r.kind == Routine::binding) {
       r.may_reenter = !r.leaf || r.effects.reenters;
       if (!r.leaf) r.effects = Effects::unknown();
@@ -982,8 +1007,7 @@ auto analyze(Program& program, bool diagnostics) -> std::expected<void, Diagnost
   for (auto const& r: program.blocks) {
     if (!r.event || r.name != "Event" || r.length < 3) continue;
     auto tail = std::span(program.code).subspan(r.begin, r.length).last<3>();
-    if (tail[0].command == pc_pop && tail[1].command == pc_call && tail[2].command == pc_case_end)
-      tail[0].arg = 1;
+    if (tail[0].command == pc_pop && tail[1].command == pc_call && tail[2].command == pc_case_end) tail[0].arg = 1;
   }
   auto const writes = captures(program);
   // Each pass removes at least one anonymous scope call. A newly
@@ -1010,16 +1034,17 @@ auto analyze(Program& program, bool diagnostics) -> std::expected<void, Diagnost
   propagate_globals(program);
   if (diagnostics) refine(program, writes);
   std::unordered_map<std::uint64_t, unsigned> numbers;
-  std::unordered_map<std::int64_t, unsigned> integers;
+  std::unordered_map<std::int64_t, unsigned>  integers;
   std::unordered_map<std::wstring, unsigned>  strings;
   // Include all 64 bits of each integer or floating point element, including signed zero.
-  auto hash = [](Literal const* l) {
+  auto                                        hash = [](Literal const* l) {
     if (l->form == Literal::Form::integer_array)
       return fingerprint(std::as_bytes(std::span{l->integers}), static_cast<unsigned>(l->form));
     return fingerprint(std::as_bytes(std::span(l->numbers)), static_cast<unsigned>(l->form));
   };
   auto equal = [](Literal const* a, Literal const* b) {
-    return a->form == b->form && a->integers == b->integers
+    return a->form == b->form
+        && a->integers == b->integers
         && std::ranges::equal(std::as_bytes(std::span(a->numbers)), std::as_bytes(std::span(b->numbers)));
   };
   std::unordered_map<Literal const*, unsigned, decltype(hash), decltype(equal)> arrays;

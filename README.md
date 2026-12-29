@@ -20,15 +20,15 @@ Use WinLibs GCC 16.2 (x86-64 UCRT with C++26 reflection and standard library mod
 git clone https://github.com/BAN-43-32532/danmakufu-nc.git
 cd danmakufu-nc
 cmake --preset release
-cmake --build --preset release
-ctest --test-dir build --output-on-failure
+cmake --build --preset release-tests
+ctest --preset release -j 8 --output-on-failure
 ```
 
-The runtime and both tools (`dnc_config.exe` and `dnc_archiver.exe`) are written to `build/bin/`. Configure with `-DDNC_COMPILE_JOBS=1` to reduce peak memory, or `-DDNC_PLAYTEST_GAMES=` to disable local deployment.
+Use `cmake --build --preset release` to build just the applications. The runtime and both tools (`dnc_config.exe` and `dnc_archiver.exe`) are written to `build/bin/`. Configure with `-DDNC_COMPILE_JOBS=1` to reduce peak memory, or `-DDNC_PLAYTEST_GAMES=` to disable local deployment.
 
 ### Dependencies and offline builds
 
-The repository includes CPM.cmake v0.43.2 and pins each dependency by commit in [cmake/deps](cmake/deps). The first configure needs network access. Set the `CPM_SOURCE_CACHE` environment variable to share checkouts across projects. The default cache is `.cpm-cache/` beside the build tree. Keep it when removing `build/` and use `cmake --preset release -DCPM_OFFLINE=ON` to rebuild offline. Set `-DCPM_OFFLINE=OFF` to populate missing dependencies.
+The repository includes CPM.cmake v0.43.2 and pins each dependency by commit in [cmake/dep](cmake/dep). The first configure needs network access. Set the `CPM_SOURCE_CACHE` environment variable to share checkouts across projects. The default cache is `.cpm-cache/` beside the build tree. Keep it when removing `build/` and use `cmake --preset release -DCPM_OFFLINE=ON` to rebuild offline. Set `-DCPM_OFFLINE=OFF` to populate missing dependencies.
 
 CPM checks out only the required nested dependencies of LLFIO, quickcpplib and Outcome. Configure verifies the revisions and required files. Local adapters, header overlays and the modified core-math routines remain under `third_party/`.
 

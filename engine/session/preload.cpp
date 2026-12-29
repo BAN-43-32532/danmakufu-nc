@@ -5,10 +5,10 @@ import dnc.engine.asset.unicode;
 
 namespace engine::preload {
 auto Queue::start(
-  PreloadManifest     manifest,
-  jobs::JobSystem&    jobs,
-  content::Catalog&   catalog,
-  vfs::FileSystem&    files,
+  PreloadManifest    manifest,
+  jobs::JobSystem&   jobs,
+  content::Catalog&  catalog,
+  vfs::FileSystem&   files,
   std::string const& root
 ) -> status {
   std::lock_guard control(control_);
@@ -82,8 +82,7 @@ auto Queue::warm_fonts(text::GlyphAtlas& atlas) -> status {
   return {};
 }
 
-auto
-Queue::configure(jobs::JobSystem& jobs, content::Catalog& catalog, vfs::FileSystem& files, std::string const& root)
+auto Queue::configure(jobs::JobSystem& jobs, content::Catalog& catalog, vfs::FileSystem& files, std::string const& root)
   -> void {
   auto const* name = SDL_getenv("DNC_PRELOAD");
   if (!name) return;

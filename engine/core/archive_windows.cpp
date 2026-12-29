@@ -5,11 +5,9 @@ module dnc.engine.core.archive;
 import std;
 
 namespace engine::archive {
-namespace {
-struct Close {
-  auto operator()(void* value) const noexcept -> void { CloseHandle(value); }
-};
-}  // namespace
+auto Close::operator()(void* handle) const noexcept -> void { CloseHandle(handle); }
+
+auto Unmap::operator()(void* view) const noexcept -> void { UnmapViewOfFile(view); }
 
 auto kind(std::wstring const& path) -> Kind {
   auto const attrs = GetFileAttributesW(io::extended_path(path).c_str());
@@ -38,7 +36,7 @@ auto folded(std::string const& input) -> std::string {
 }
 
 // Pin each parent without delete sharing until publication. Never follow a junction.
-auto pin_directory(std::wstring const& path) -> std::shared_ptr<void> {
+auto pin_directory(std::wstring const& path) -> file_owner {
   auto handle = CreateFileW(
     io::extended_path(path).c_str(),
     FILE_READ_ATTRIBUTES,
@@ -49,11 +47,12 @@ auto pin_directory(std::wstring const& path) -> std::shared_ptr<void> {
     nullptr
   );
   if (handle == INVALID_HANDLE_VALUE) return {};
-  std::shared_ptr<void>      pin(handle, Close{});
+  file_owner                 pin(handle, Close{});
   BY_HANDLE_FILE_INFORMATION info{};
   if (
     !GetFileInformationByHandle(handle, &info)
-    || (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != FILE_ATTRIBUTE_DIRECTORY
+    || (info.dwFileAttributes & (DWORD{FILE_ATTRIBUTE_DIRECTORY} | DWORD{FILE_ATTRIBUTE_REPARSE_POINT}))
+         != FILE_ATTRIBUTE_DIRECTORY
   )
     return {};
   return pin;
@@ -77,7 +76,7 @@ auto map_input(std::wstring const& path, std::uint64_t expected) -> Mapping {
     nullptr
   );
   if (handle == INVALID_HANDLE_VALUE) return {};
-  std::shared_ptr<void>      file(handle, Close{});
+  file_owner                 file(handle, Close{});
   LARGE_INTEGER              length{};
   BY_HANDLE_FILE_INFORMATION info{};
   if (
@@ -87,13 +86,16 @@ auto map_input(std::wstring const& path, std::uint64_t expected) -> Mapping {
     || !std::cmp_equal(length.QuadPart, expected)
   )
     return {};
-  if (!expected) return {file, {}};
+  if (!expected) return {.owner = std::move(file), .view = {}, .data = {}};
   std::unique_ptr<void, Close> mapping(CreateFileMappingW(handle, nullptr, PAGE_READONLY, 0, 0, nullptr));
   if (!mapping) return {};
   auto view = MapViewOfFile(mapping.get(), FILE_MAP_READ, 0, 0, 0);
   if (!view) return {};
   // Keep the non-shared write/delete handle alive as long as the bytes are in use.
-  auto release = [file](void* data) { UnmapViewOfFile(data); };
-  return {std::shared_ptr<void>(view, release), {static_cast<std::byte const*>(view), expected}};
+  return {
+    .owner = std::move(file),
+    .view  = std::unique_ptr<void, Unmap>{view},
+    .data  = {static_cast<std::byte const*>(view), expected}
+  };
 }
 }  // namespace engine::archive

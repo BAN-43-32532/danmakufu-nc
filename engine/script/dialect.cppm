@@ -4,7 +4,7 @@ import dnc.engine.script;
 import dnc.engine.session.presentation;
 
 export namespace engine::script {
-enum class DetectedEngine : std::uint8_t { classic, ph3sx, zlabel };
+enum class DetectedEngine : std::uint8_t { classic, ph3sx_130, ph3sx, zlabel };
 // The mask ABI reserves 32 slots, including future dialects.
 // NOLINTNEXTLINE(performance-enum-size)
 enum class Dialect : std::uint32_t {
@@ -65,6 +65,7 @@ struct SemanticsConfig {
   bool           typed_int64{}, varargs_and_overload{};
   bool           legacy_multiline_string_line_offset{true};
   bool           restore_event_args{};
+  bool           early_ph3sx_delete_event{};
 
   [[nodiscard]] constexpr auto bits() const noexcept -> std::uint64_t {
     return static_cast<unsigned>(current_dir)
@@ -76,7 +77,8 @@ struct SemanticsConfig {
          | (static_cast<unsigned>(typed_int64) << 27U)
          | (static_cast<unsigned>(varargs_and_overload) << 28U)
          | (static_cast<unsigned>(legacy_multiline_string_line_offset) << 29U)
-         | (static_cast<unsigned>(restore_event_args) << 30U);
+         | (static_cast<unsigned>(restore_event_args) << 30U)
+         | (static_cast<std::uint64_t>(early_ph3sx_delete_event) << 31U);
   }
 };
 
@@ -90,47 +92,55 @@ struct DialectProfile {
 
   [[nodiscard]] static constexpr auto dnh_012m_default() noexcept -> DialectProfile {
     DialectProfile profile{};
-    profile.active                              = Dialect::dnh_012m;
-    profile.syntax.script_version_2              = true;
-    profile.enabled                             = Dialect::core | Dialect::dnh_012m;
-    profile.semantics.split_line_truncates_tail = true;
+    profile.active                                    = Dialect::dnh_012m;
+    profile.syntax.script_version_2                   = true;
+    profile.enabled                                   = Dialect::core | Dialect::dnh_012m;
+    profile.semantics.split_line_truncates_tail       = true;
     profile.semantics.legacy_utf16_include_line_count = false;
     return profile;
   }
 
   [[nodiscard]] static constexpr auto ph3sx_default() noexcept -> DialectProfile {
     DialectProfile profile{};
-    profile.active                              = Dialect::ph3sx;
-    profile.semantics.rng                       = RngMode::ph3sx_xoshiro256ss;
-    profile.enabled                             = Dialect::core | Dialect::ph3sx;
-    profile.semantics.split_line_truncates_tail = false;
-    profile.semantics.legacy_utf16_include_line_count = false;
+    profile.active                                        = Dialect::ph3sx;
+    profile.semantics.rng                                 = RngMode::ph3sx_xoshiro256ss;
+    profile.enabled                                       = Dialect::core | Dialect::ph3sx;
+    profile.semantics.split_line_truncates_tail           = false;
+    profile.semantics.legacy_utf16_include_line_count     = false;
     profile.semantics.legacy_multiline_string_line_offset = false;
-    profile.semantics.restore_event_args = true;
-    profile.syntax.bitwise_ops         = true;
-    profile.syntax.ternary_op          = true;
-    profile.syntax.typed_declarations  = true;
-    profile.syntax.c_for_loop           = true;
-    profile.syntax.hex_bin_oct_literals = true;
-    profile.syntax.wait_statement      = true;
-    profile.syntax.integer_decimal_literals = true;
-    profile.semantics.typed_int64      = true;
-    profile.semantics.varargs_and_overload = true;
+    profile.semantics.restore_event_args                  = true;
+    profile.syntax.bitwise_ops                            = true;
+    profile.syntax.ternary_op                             = true;
+    profile.syntax.typed_declarations                     = true;
+    profile.syntax.c_for_loop                             = true;
+    profile.syntax.hex_bin_oct_literals                   = true;
+    profile.syntax.wait_statement                         = true;
+    profile.syntax.integer_decimal_literals               = true;
+    profile.semantics.typed_int64                         = true;
+    profile.semantics.varargs_and_overload                = true;
+    return profile;
+  }
+
+  [[nodiscard]] static constexpr auto ph3sx_130_default() noexcept -> DialectProfile {
+    auto profile                               = ph3sx_default();
+    profile.syntax.integer_decimal_literals    = false;
+    profile.semantics.early_ph3sx_delete_event = true;
     return profile;
   }
 
   [[nodiscard]] static constexpr auto zlabel_default() noexcept -> DialectProfile {
-    auto profile = ph3sx_default();
-    profile.active = Dialect::zlabel;
-    profile.enabled = Dialect::core | Dialect::ph3sx | Dialect::zlabel;
-    profile.syntax.zlabel_keywords = true;
+    auto profile                            = ph3sx_default();
+    profile.active                          = Dialect::zlabel;
+    profile.enabled                         = Dialect::core | Dialect::ph3sx | Dialect::zlabel;
+    profile.syntax.zlabel_keywords          = true;
     profile.syntax.integer_decimal_literals = false;
     return profile;
   }
 
   [[nodiscard]] auto fingerprint(std::uint64_t seed = 14695981039346656037ULL) const noexcept -> std::uint64_t {
-    // Invalidate manifests and IR built before conditional expansion, native scope isolation, and literal typing changes.
-    constexpr std::uint64_t frontend_revision{3};
+    // Invalidate manifests and IR built before conditional expansion, native scope isolation, and literal typing
+    // changes.
+    constexpr std::uint64_t      frontend_revision{4};
     std::array<std::uint64_t, 5> fields{
       std::to_underlying(active), enabled, syntax.bits(), semantics.bits(), frontend_revision
     };
@@ -143,18 +153,20 @@ struct DialectProfile {
   using enum presentation::GameMode;
   if (requested != automatic) return requested;
   if (detected == DetectedEngine::zlabel) return zlabel;
+  if (detected == DetectedEngine::ph3sx_130) return ph3sx_130;
   if (detected == DetectedEngine::ph3sx) return ph3sx;
   // Classic automatic mode keeps the original Woo random sequence.
   return woo;
 }
 
-[[nodiscard]] constexpr auto resolve_dialect(
-  presentation::GameMode requested, DetectedEngine detected, std::string_view multiline = "auto"
-) noexcept -> DialectProfile {
-  auto const mode = effective_game_mode(requested, detected);
-  auto profile = mode == presentation::GameMode::zlabel ? DialectProfile::zlabel_default()
-               : mode == presentation::GameMode::ph3sx ? DialectProfile::ph3sx_default()
-                                                       : DialectProfile::ph3_woo_default();
+[[nodiscard]] constexpr auto
+resolve_dialect(presentation::GameMode requested, DetectedEngine detected, std::string_view multiline = "auto") noexcept
+  -> DialectProfile {
+  auto const mode    = effective_game_mode(requested, detected);
+  auto       profile = mode == presentation::GameMode::zlabel    ? DialectProfile::zlabel_default()
+                     : mode == presentation::GameMode::ph3sx_130 ? DialectProfile::ph3sx_130_default()
+                     : mode == presentation::GameMode::ph3sx     ? DialectProfile::ph3sx_default()
+                                                                 : DialectProfile::ph3_woo_default();
   if (mode == presentation::GameMode::ph3) profile.semantics.rng = RngMode::ph3_mt_u32;
   if (multiline == "on" || multiline == "off")
     profile.semantics.legacy_multiline_string_line_offset = multiline == "on";
@@ -171,7 +183,8 @@ struct ApiOverlayEntry {
 template<class Entry>
 constexpr auto binding_conflict(Entry const& left, Entry const& right) -> bool {
   return left.name == right.name
-      && (left.arguments == right.arguments || (left.variadic && left.arguments < right.arguments)
+      && (left.arguments == right.arguments
+          || (left.variadic && left.arguments < right.arguments)
           || (right.variadic && right.arguments < left.arguments));
 }
 
@@ -192,7 +205,11 @@ template<class Entry>
   for (auto const& spec: overlays) {
     if (!(profile.enabled & spec.dialects)) continue;
     auto const it = std::ranges::find_if(result, [&](auto const& entry) {
-      if constexpr (requires { entry.arguments; entry.variadic; }) return binding_conflict(entry, spec.entry);
+      if constexpr (requires {
+                      entry.arguments;
+                      entry.variadic;
+                    })
+        return binding_conflict(entry, spec.entry);
       else return entry.name == spec.entry.name;
     });
     if (it == result.end()) result.push_back(spec.entry);
@@ -345,40 +362,40 @@ template<class Entry>
   if (name == "Obj_SetValue") return {properties, properties, true};
   // Named leaves below have been audited independently of their prefixes.
   // Keep storage allocation separate from changing an object's lifetime.
-  constexpr auto state_reads = std::to_array<std::string_view>({
-    "GetCameraFocusPermitPriorityI",
-    "GetEnemyBossSceneObjectID",
-    "GetEventArgument",
-    "GetEventType",
-    "GetFreePlayerScriptCount",
-    "GetItemRenderPriorityI",
-    "GetOwnScriptID",
-    "GetPackageTime",
-    "GetPlayerDownStateFrame",
-    "GetPlayerID",
-    "GetPlayerInvincibilityFrame",
-    "GetPlayerRebirthFrame",
-    "GetPlayerRenderPriorityI",
-    "GetPlayerScriptID",
-    "GetShotDelayRenderBlendType",
-    "GetShotRenderPriorityI",
-    "GetStageSceneState",
-    "GetStgFrameHeight",
-    "GetStgFrameLeft",
-    "GetStgFrameRenderPriorityMaxI",
-    "GetStgFrameRenderPriorityMinI",
-    "GetStgFrameTop",
-    "GetStgFrameWidth",
-    "IsCloseScript",
-    "IsCommonDataAreaExists",
-    "IsPermitPlayerShot",
-    "IsPermitPlayerSpell",
-    "IsPlayerLastSpellWait",
-    "IsPlayerSpellActive",
-    "IsValidReplayIndex",
-    "GetAreaCommonData",
-    "GetCommonData"
-  });
+  constexpr auto state_reads = std::to_array<std::string_view>(
+    {"GetCameraFocusPermitPriorityI",
+     "GetEnemyBossSceneObjectID",
+     "GetEventArgument",
+     "GetEventType",
+     "GetFreePlayerScriptCount",
+     "GetItemRenderPriorityI",
+     "GetOwnScriptID",
+     "GetPackageTime",
+     "GetPlayerDownStateFrame",
+     "GetPlayerID",
+     "GetPlayerInvincibilityFrame",
+     "GetPlayerRebirthFrame",
+     "GetPlayerRenderPriorityI",
+     "GetPlayerScriptID",
+     "GetShotDelayRenderBlendType",
+     "GetShotRenderPriorityI",
+     "GetStageSceneState",
+     "GetStgFrameHeight",
+     "GetStgFrameLeft",
+     "GetStgFrameRenderPriorityMaxI",
+     "GetStgFrameRenderPriorityMinI",
+     "GetStgFrameTop",
+     "GetStgFrameWidth",
+     "IsCloseScript",
+     "IsCommonDataAreaExists",
+     "IsPermitPlayerShot",
+     "IsPermitPlayerSpell",
+     "IsPlayerLastSpellWait",
+     "IsPlayerSpellActive",
+     "IsValidReplayIndex",
+     "GetAreaCommonData",
+     "GetCommonData"}
+  );
   if (std::ranges::contains(state_reads, name)) return {state};
   if (name == "IsIntersected_Line_Circle") return {};
   if (name == "IntToString") return {none, none, true};
@@ -418,58 +435,58 @@ template<class Entry>
     || name == "CreateCommonDataArea"
   )
     return {state, state, true};
-  constexpr auto queries = std::to_array<std::string_view>({
-    "GetShotDataInfoA1",
-    "IsIntersected_Obj_Obj",
-    "ObjCol_GetIntersectedCount",
-    "ObjCol_IsIntersected",
-    "ObjEnemyBossScene_GetInfo",
-    "ObjEnemy_GetInfo",
-    "ObjItem_GetInfo",
-    "ObjShot_GetDamageReductionRate",
-    "ObjStLaser_GetAngle"
-  });
+  constexpr auto queries = std::to_array<std::string_view>(
+    {"GetShotDataInfoA1",
+     "IsIntersected_Obj_Obj",
+     "ObjCol_GetIntersectedCount",
+     "ObjCol_IsIntersected",
+     "ObjEnemyBossScene_GetInfo",
+     "ObjEnemy_GetInfo",
+     "ObjItem_GetInfo",
+     "ObjShot_GetDamageReductionRate",
+     "ObjStLaser_GetAngle"}
+  );
   if (std::ranges::contains(queries, name)) return {all, none, true};
-  constexpr auto state_writes = std::to_array<std::string_view>({
-    "SetForbidPlayerShot",
-    "SetForbidPlayerSpell",
-    "SetPlayerAutoItemCollectLine",
-    "SetPlayerClip",
-    "SetPlayerDownStateFrame",
-    "SetPlayerInvincibilityFrame",
-    "SetPlayerLife",
-    "SetPlayerPower",
-    "SetPlayerRebirthFrame",
-    "SetPlayerRebirthLossFrame",
-    "SetPlayerSpeed",
-    "SetPlayerSpell",
-    "SetShotAutoDeleteClip",
-    "SetShotDelayRenderBlendType"
-  });
+  constexpr auto state_writes = std::to_array<std::string_view>(
+    {"SetForbidPlayerShot",
+     "SetForbidPlayerSpell",
+     "SetPlayerAutoItemCollectLine",
+     "SetPlayerClip",
+     "SetPlayerDownStateFrame",
+     "SetPlayerInvincibilityFrame",
+     "SetPlayerLife",
+     "SetPlayerPower",
+     "SetPlayerRebirthFrame",
+     "SetPlayerRebirthLossFrame",
+     "SetPlayerSpeed",
+     "SetPlayerSpell",
+     "SetShotAutoDeleteClip",
+     "SetShotDelayRenderBlendType"}
+  );
   if (std::ranges::contains(state_writes, name)) return {all, state};
-  constexpr auto object_writes = std::to_array<std::string_view>({
-    "ObjCrLaser_SetTipDecrement",
-    "ObjEnemyBossScene_SetSpellTimer",
-    "ObjEnemy_AddLife",
-    "ObjEnemy_SetDamageRate",
-    "ObjEnemy_SetLife",
-    "ObjItem_SetAutoCollectEnable",
-    "ObjItem_SetRenderScoreEnable",
-    "ObjLaser_SetGrazeInvalidFrame",
-    "ObjLaser_SetInvalidLength",
-    "ObjLaser_SetItemDistance",
-    "ObjShot_SetAutoDelete",
-    "ObjShot_SetDamageReductionRate",
-    "ObjShot_SetDeleteFrame",
-    "ObjShot_SetEraseShot",
-    "ObjShot_SetGrazeInvalidFrame",
-    "ObjShot_SetIntersectionEnable",
-    "ObjShot_SetItemChange",
-    "ObjShot_SetSpellFactor",
-    "ObjSpell_SetDamage",
-    "ObjSpell_SetEraseShot",
-    "ObjSpell_SetPenetration"
-  });
+  constexpr auto object_writes = std::to_array<std::string_view>(
+    {"ObjCrLaser_SetTipDecrement",
+     "ObjEnemyBossScene_SetSpellTimer",
+     "ObjEnemy_AddLife",
+     "ObjEnemy_SetDamageRate",
+     "ObjEnemy_SetLife",
+     "ObjItem_SetAutoCollectEnable",
+     "ObjItem_SetRenderScoreEnable",
+     "ObjLaser_SetGrazeInvalidFrame",
+     "ObjLaser_SetInvalidLength",
+     "ObjLaser_SetItemDistance",
+     "ObjShot_SetAutoDelete",
+     "ObjShot_SetDamageReductionRate",
+     "ObjShot_SetDeleteFrame",
+     "ObjShot_SetEraseShot",
+     "ObjShot_SetGrazeInvalidFrame",
+     "ObjShot_SetIntersectionEnable",
+     "ObjShot_SetItemChange",
+     "ObjShot_SetSpellFactor",
+     "ObjSpell_SetDamage",
+     "ObjSpell_SetEraseShot",
+     "ObjSpell_SetPenetration"}
+  );
   if (std::ranges::contains(object_writes, name)) return {all, properties};
   if (name == "ObjShot_SetSourceBlendType") return {identity, blend};
   if (name == "ObjStLaser_SetAngle") return {position, position};
@@ -489,17 +506,17 @@ template<class Entry>
     || name == "ator"
   )
     return {none, none, true};
-  constexpr auto creations = std::to_array<std::string_view>({
-    "CreateItemA1",
-    "CreateItemA2",
-    "CreateItemScore",
-    "CreateItemU1",
-    "CreateItemU2",
-    "ObjItem_Create",
-    "ObjItem_Regist",
-    "ObjShot_AddShotA1",
-    "ObjShot_AddShotA2"
-  });
+  constexpr auto creations = std::to_array<std::string_view>(
+    {"CreateItemA1",
+     "CreateItemA2",
+     "CreateItemScore",
+     "CreateItemU1",
+     "CreateItemU2",
+     "ObjItem_Create",
+     "ObjItem_Regist",
+     "ObjShot_AddShotA1",
+     "ObjShot_AddShotA2"}
+  );
   if (std::ranges::contains(creations, name)) return {all, all, true, true};
   return Effects::unknown();
 }

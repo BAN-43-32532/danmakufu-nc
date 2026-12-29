@@ -44,7 +44,7 @@ struct TimedToken {
   std::string token{};
 };
 
-[[nodiscard]] auto parse_timed_tokens(std::string_view text) -> std::optional<std::vector<TimedToken>>;
+[[nodiscard]] auto parse_timed_tokens(std::string_view text) -> result<std::vector<TimedToken>>;
 [[nodiscard]] auto from_utf32(std::u32string_view points) -> result<std::wstring>;
 [[nodiscard]] auto utf8_byte_count(std::wstring_view text) noexcept -> std::size_t;
 
@@ -70,6 +70,6 @@ struct TimedToken {
 
 auto               append_point(std::wstring& output, char32_t cp) -> void;
 [[nodiscard]] auto truncate_points(std::wstring_view text, std::size_t max_points) -> std::wstring;
-[[nodiscard]] auto split_command_line(std::wstring_view cmd) -> std::optional<std::vector<std::wstring>>;
-[[nodiscard]] auto parse_bool_flag(std::string_view value) noexcept -> std::optional<bool>;
+[[nodiscard]] auto split_command_line(std::wstring_view cmd) -> result<std::vector<std::wstring>>;
+[[nodiscard]] auto parse_bool_flag(std::string_view value) noexcept -> result<bool>;
 }  // namespace engine::text

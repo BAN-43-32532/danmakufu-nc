@@ -46,11 +46,14 @@ auto integer(Word value) -> int {
 auto decimal(Word token) -> double {
   bool const negative = token.starts_with('-');
   if (negative || token.starts_with('+')) token.remove_prefix(1);
-  constexpr std::size_t            precision = 800;
-  std::string                      ascii(precision + 32, '\0');
-  std::size_t                      count{};
-  std::int64_t                     scale{};
-  bool                             fraction{}, sticky{};
+  double direct{};
+  if (!token.empty() && std::from_chars(token.data(), token.data() + token.size(), direct).ec == std::errc{})
+    return negative ? -direct : direct;
+  constexpr std::size_t precision = 800;
+  std::string           ascii(precision + 32, '\0');
+  std::size_t           count{};
+  std::int64_t          scale{};
+  bool                  fraction{}, sticky{};
   for (; !token.empty(); token.remove_prefix(1)) {
     auto c = token.front();
     if (c == '.') {
@@ -91,9 +94,9 @@ auto decimal(Word token) -> double {
 }
 
 struct Scanner {
-  Word         input;
-  bool         extended{};
-  std::size_t  pos{};
+  Word        input;
+  bool        extended{};
+  std::size_t pos{};
   std::string error{};
   enum class Kind : std::uint8_t { other, string, integral, real, identifier, line };
   Kind kind{};
@@ -193,24 +196,43 @@ struct Scanner {
     auto rect(std::size_t i = 0) const -> RectI { return {values[i], values[i + 1], values[i + 2], values[i + 3]}; }
   };
 
-  auto args(std::size_t minimum = 0) -> Arguments {
-    Arguments result;
+  template<class Collect>
+  auto arguments(Collect collect) -> std::size_t {
     expect("=");
     auto const value = next();
     if (value != "(") {
-      result.values[0] = integer(value);
-      result.count     = 1;
-    } else {
-      while (error.empty()) {
-        auto token = next();
-        if (token == ")") break;
-        if (token == ",") continue;
-        if (result.count < result.values.size()) result.values[result.count] = integer(token);
-        ++result.count;
-      }
+      collect(0uz, value);
+      return 1;
     }
+    std::size_t count{};
+    while (error.empty()) {
+      auto token = next();
+      if (token == ")") break;
+      if (token != ",") collect(count++, token);
+    }
+    return count;
+  }
+
+  auto args(std::size_t minimum = 0) -> Arguments {
+    Arguments result;
+    result.count = arguments([&](std::size_t i, Word value) {
+      if (i < result.values.size()) result.values[i] = integer(value);
+    });
     if (result.count < minimum) fail("Invalid argument count");
     return result;
+  }
+
+  auto collision() -> CollisionCircle {
+    CollisionCircle circle;
+    auto const      count = arguments([&](std::size_t i, Word value) {
+      if (i >= 3) return;
+      auto const coordinate = extended ? static_cast<float>(decimal(value)) : static_cast<float>(integer(value));
+      if (!i) circle.radius = coordinate;
+      else if (i == 1) circle.dx = coordinate;
+      else circle.dy = coordinate;
+    });
+    if (count != 1 && count != 3) return {};
+    return circle;
   }
 
   auto color() -> std::uint32_t {
@@ -222,13 +244,18 @@ struct Scanner {
   }
 
   auto animation(AnimatedEntry& entry) -> void {
+    if (extended) {
+      entry.rect = {};
+      entry.frames.clear();
+      entry.total_frames = 0;
+    }
     expect("{");
     while (error.empty()) {
       auto const key = next();
       if (key == "}") break;
       if (key != "animation_data") continue;
-      auto const row = args();
-      if (row.count != 5) continue;
+      auto const row = args(extended ? 5 : 0);
+      if (row.count < 5 || (!extended && row.count != 5)) continue;
       auto const duration = row.values[0];
       auto const total    = static_cast<std::int64_t>(entry.total_frames) + duration;
       if (!std::in_range<int>(total)) {
@@ -238,6 +265,10 @@ struct Scanner {
       entry.total_frames = static_cast<int>(total);
       entry.frames.push_back({row.rect(1), duration});
     }
+    if (extended && !entry.frames.empty()) {
+      entry.rect = entry.frames.front().rect;
+      if (entry.total_frames <= 1) entry.frames.resize(1);
+    }
   }
 
   auto blend(bool shot, int fallback) -> int {
@@ -245,36 +276,25 @@ struct Scanner {
     auto const mode = next();
     if (mode == "ADD" || mode == "ADD_RGB") return 2;
     if (mode == "ADD_ARGB") return 3;
-    if (mode == "SHADOW") return 6;
-    if (mode == "ALPHA_INV") return 8;
-    if (!shot) return fallback;
+    if (extended && mode == "SHADOW") return 6;
+    if (extended && mode == "ALPHA_INV") return 8;
+    if (!shot && !extended) return fallback;
     if (mode == "MULTIPLY") return 4;
     if (mode == "SUBTRACT") return 5;
-    if (mode == "INV_DESTRGB") return 7;
+    if (!extended && mode == "INV_DESTRGB") return 7;
     return 1;
   }
 
   auto shot_field(Word key, ShotDataEntry& entry) -> void {
     if (key == "delay_color") entry.delay_color = color();
-    else if (key == "delay_id") entry.delay_id = scalar();
-    else if (key == "delay_rect") entry.delay_rect = args(4).rect();
+    else if (extended && key == "delay_id") entry.delay_id = scalar();
+    else if (!extended && key == "delay_rect") entry.delay_rect = args(4).rect();
     else if (key == "delay_render") entry.delay_render_blend = blend(true, 1);
     else if (key == "fixed_angle") {
       expect("=");
       entry.fixed_angle = next() == "true";
     } else if (key == "collision") {
-      expect("=");
-      auto token = next();
-      bool const grouped = token == "(";
-      if (grouped) token = next();
-      auto& circle = entry.collisions.emplace_back();
-      circle.radius = number(token);
-      if (grouped && next() != ")") {
-        circle.dx = number(next());
-        expect(",");
-        circle.dy = number(next());
-        expect(")");
-      }
+      entry.collisions.push_back(collision());
     } else if (key == "angular_velocity") {
       expect("=");
       auto const value = next();
@@ -300,24 +320,32 @@ struct Scanner {
       auto const key = next();
       if (key == "}") break;
       if (key == "id") id = scalar();
-      else if (key == "rect") entry.rect = args(4).rect();
-      else if (key == "alpha") {
+      else if (key == "rect") {
+        entry.rect = args(4).rect();
+        if (extended) {
+          entry.frames.clear();
+          entry.total_frames = 1;
+        }
+      } else if (key == "alpha") {
         entry.alpha        = scalar();
         entry.is_alpha_set = true;
       } else if (key == "render") entry.render_blend = blend(shot, entry.render_blend);
       else if (key == "AnimationData") animation(entry);
       else if constexpr (shot) shot_field(key, entry);
       else if (key == "type") entry.type_item = scalar();
-      else if (key == "out") entry.out_rect = args(4).rect();
+      else if (key == "out") {
+        entry.out_rect = args(4).rect();
+        entry.has_out  = true;
+      }
     }
     if constexpr (shot) {
       if (entry.collisions.empty()) {
-        auto r = entry.rect;
-        auto w = std::abs(static_cast<std::int64_t>(r.right) - r.left);
-        auto h = std::abs(static_cast<std::int64_t>(r.bottom) - r.top);
-        auto side = std::ranges::min(w, h);
+        auto r      = entry.rect;
+        auto w      = std::abs(static_cast<std::int64_t>(r.right) - r.left);
+        auto h      = std::abs(static_cast<std::int64_t>(r.bottom) - r.top);
+        auto side   = std::ranges::min(w, h);
         auto radius = extended
-                      ? static_cast<double>(side) / 3. - 3.
+                      ? (!entry.total_frames && entry.frames.empty() ? 0.f : static_cast<float>(side) / 3.f - 3.f)
                       : static_cast<double>(std::ranges::max(std::int64_t{3}, static_cast<std::int64_t>(side / 3 - 3)));
         entry.collisions.push_back({radius});
       }
@@ -327,8 +355,13 @@ struct Scanner {
 };
 
 template<class Entry>
-auto parse(std::span<char const> bytes, Word source_path, DataTable<Entry>& out, ResolveTexture resolve, bool extended = false)
-  -> ParseResult {
+auto parse(
+  std::span<char const> bytes,
+  Word                  source_path,
+  DataTable<Entry>&     out,
+  ResolveTexture        resolve,
+  bool                  extended = false
+) -> ParseResult {
   constexpr bool shot = std::same_as<Entry, ShotDataEntry>;
   out.updated.clear();
   out.error_line = 1;
@@ -337,11 +370,11 @@ auto parse(std::span<char const> bytes, Word source_path, DataTable<Entry>& out,
   auto source = text::to_utf8(decoded->text);
   if (!source) return std::unexpected("Invalid text encoding");
   Scanner scan{*source, extended};
-  auto                         defaults = out.defaults;
+  auto    defaults = out.defaults;
   if constexpr (shot) {
     if (extended && out.entries.empty()) defaults.delay_color = 0xffffffffu;
   }
-  std::string                 image;
+  std::string                  image;
   RectI                        delay{-1, -1, -1, -1};
   std::map<std::size_t, Entry> pending;
   while (scan.more()) {
@@ -362,8 +395,8 @@ auto parse(std::span<char const> bytes, Word source_path, DataTable<Entry>& out,
       }
     } else if constexpr (shot) {
       if (key == "delay_color") defaults.delay_color = scan.color();
-      else if (key == "delay_id") defaults.delay_id = scan.scalar();
-      else if (key == "delay_rect") delay = scan.args(4).rect();
+      else if (extended && key == "delay_id") defaults.delay_id = scan.scalar();
+      else if (!extended && key == "delay_rect") delay = scan.args(4).rect();
     }
     // The top-level reader consumes the separator after each identifier.
     if (scan.more()) scan.next();
@@ -384,14 +417,11 @@ auto parse(std::span<char const> bytes, Word source_path, DataTable<Entry>& out,
   if (out.textures.size() <= texture) out.textures.resize(texture + 1);
   out.textures[texture] = std::move(path);
   out.defaults          = std::move(defaults);
-  if (!pending.empty() && out.entries.size() <= pending.rbegin()->first)
-    out.entries.resize(pending.rbegin()->first + 1);
   for (auto& [id, entry]: pending) {
     if constexpr (shot)
       if (entry.delay_rect.left < 0) entry.delay_rect = delay;
     entry.texture_index = index;
-    // Avoid the duplicate make_shared tag emitted by MinGW for named modules and the logging TU.
-    out.entries[id]     = std::make_unique<Entry const>(std::move(entry));
+    out.entries.put(id, std::make_unique<Entry const>(std::move(entry)));
     out.updated.push_back(id);
   }
   return {};
@@ -403,8 +433,8 @@ auto parse_shot_data(std::span<char const> bytes, Word path, ShotDataTable& out,
   return parse(bytes, path, out, resolve, extended);
 }
 
-auto parse_item_data(std::span<char const> bytes, Word path, ItemDataTable& out, ResolveTexture resolve)
+auto parse_item_data(std::span<char const> bytes, Word path, ItemDataTable& out, ResolveTexture resolve, bool extended)
   -> ParseResult {
-  return parse(bytes, path, out, resolve);
+  return parse(bytes, path, out, resolve, extended);
 }
 }  // namespace engine::stg

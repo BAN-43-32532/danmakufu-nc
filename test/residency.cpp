@@ -15,7 +15,7 @@ namespace {
 auto check(bool ok, std::source_location loc = std::source_location::current()) -> void {
   if (!ok) {
     std::print(stderr, "residency failed at {:d}\n", loc.line());
-    std::exit(1);
+    std::terminate();
   }
 }
 
@@ -52,24 +52,51 @@ auto make_image(std::uint8_t channel) {
   std::shared_ptr<engine::preload::GpuImage> image = std::make_unique<engine::preload::GpuImage>();
   image->pixels                                    = {64, 64, std::vector<std::uint8_t>(64 * 64 * 4, channel)};
   auto encoded                                     = engine::image::encode_bmp(image->pixels);
-  check(bool(encoded));
+  check(static_cast<bool>(encoded));
   image->encoded = std::move(*encoded);
   return image;
+}
+
+auto failed_registration() -> void {
+  int                          errors{};
+  engine::session::RenderHooks reports;
+  reports.failure.emplace([&](std::string const& message) {
+    check(message.contains("GPU resource allocation failed"));
+    ++errors;
+  });
+  engine::runtime::GraphicsHost host{reports};
+  host.width = host.height = 64;
+  host.device              = {.width = 64, .height = 64, .prefer_warp = true, .prewarm = false};
+  host.request.name        = "d3d11";
+  check(host.start());
+  auto img = make_image(55);
+  img->pixels.rgba.pop_back();
+  std::shared_ptr<engine::preload::GpuEffect> effect   = std::make_unique<engine::preload::GpuEffect>();
+  auto const                                  bytes    = host.resident_;
+  auto const                                  uploaded = host.uploaded_;
+  for (int i{}; i < 2; ++i) {
+    check(!host.resolve(img).generation && !host.resolve(effect).generation);
+    check(host.images.empty() && host.effects.empty());
+    check(host.resident_ == bytes && host.uploaded_ == uploaded && img->cost == 0);
+  }
+  check(errors == 4 && img->pixels.rgba.size() == 64 * 64 * 4 - 1);
+  img->pixels.rgba.push_back(55);
+  check(host.resolve(img).generation && host.images.size() == 1 && img->pixels.rgba.empty());
 }
 
 auto warmup_cancel_race() -> void {
   engine::content::Catalog catalog;
   engine::vfs::FileSystem  vfs;
   engine::jobs::JobSystem  jobs;
-  check(bool(jobs.start({2})));
+  check(static_cast<bool>(jobs.start({2})));
   engine::preload::Residency session;
   auto                       image = make_image(1);
-  check(bool(session.warmup.start({}, jobs, catalog, vfs, "")));
+  check(static_cast<bool>(session.warmup.start({}, jobs, catalog, vfs, "")));
   image->ticket   = catalog.ticket();
   image->queue_id = 1;
   check(session.warmup.valid(image->ticket, image->queue_id));
   session.warmup.cancel();
-  check(bool(session.warmup.start({}, jobs, catalog, vfs, "")));
+  check(static_cast<bool>(session.warmup.start({}, jobs, catalog, vfs, "")));
   check(!session.warmup.valid(image->ticket, image->queue_id));
   std::barrier  gate(2);
   constexpr int rounds = 128;
@@ -88,7 +115,7 @@ auto warmup_cancel_race() -> void {
     gate.arrive_and_wait();
     session.warmup.cancel();
     if (i % 2) catalog.change([] { return true; });
-    check(bool(session.warmup.start({}, jobs, catalog, vfs, "")));
+    check(static_cast<bool>(session.warmup.start({}, jobs, catalog, vfs, "")));
     gate.arrive_and_wait();
   }
   reader.join();
@@ -103,7 +130,7 @@ auto restore_batch(std::string const& backend) -> void {
   engine::content::Catalog catalog;
   engine::vfs::FileSystem  vfs;
   engine::jobs::JobSystem  jobs;
-  check(bool(jobs.start({2})));
+  check(static_cast<bool>(jobs.start({2})));
   engine::runtime::GraphicsHost session(hooks);
   session.width = session.height = 64;
   session.device                 = {.width = 64, .height = 64, .prefer_warp = backend != "vulkan", .prewarm = false};
@@ -115,17 +142,21 @@ auto restore_batch(std::string const& backend) -> void {
   std::filesystem::create_directories(root);
   engine::preload::PreloadManifest manifest;
   manifest.fonts.push_back({"Score 001122", {}});
-  for (unsigned i = 0; i < 4; ++i) {
+  auto const count = backend == "d3d11" ? 132u : 4u;
+  for (unsigned i = 0; i < count; ++i) {
     auto path   = (root / (std::to_string(i) + (i ? ".bmp" : ".BmP"))).generic_wstring();
     auto pixels = make_image(static_cast<std::uint8_t>(i + 1));
     check(engine::vfs::write_file_atomic(engine::io::utf8_path(path), pixels->encoded));
     manifest.textures.push_back(engine::io::utf8_path(path));
   }
-  check(bool(session.warmup.start(manifest, jobs, catalog, vfs, "")));
+  check(static_cast<bool>(session.warmup.start(manifest, jobs, catalog, vfs, "")));
   for (int i = 0; i < 5000 && session.warmup.pending(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
   check(!session.warmup.pending());
   session.scene(1);
-  check(session.images.size() == 4 && session.atlas.rasterizations());
+  check(session.images.size() == std::ranges::min(count, 128u) && session.atlas.rasterizations());
+  check(session.warmup.has_work() == (count > 128));
+  session.collect();
+  check(session.images.size() == count && !session.warmup.has_work());
   auto image = session.find_preloaded(manifest.textures[0], make_image(1)->encoded);
   check(image && image->handle.generation && image->pixels.rgba.empty() && image->keyed);
   static_assert(engine::preload::bmp_color_key("texture.BMP"));
@@ -133,7 +164,7 @@ auto restore_batch(std::string const& backend) -> void {
 
   // Restart with the same catalog ticket. A previous queue must not become valid again.
   session.warmup.cancel();
-  check(bool(session.warmup.start({}, jobs, catalog, vfs, "")));
+  check(static_cast<bool>(session.warmup.start({}, jobs, catalog, vfs, "")));
   check(!session.find_preloaded(manifest.textures[2], make_image(3)->encoded));
   catalog.change([] { return true; });
   check(!session.find_preloaded(manifest.textures[1], make_image(2)->encoded));
@@ -146,6 +177,7 @@ auto restore_batch(std::string const& backend) -> void {
 
 int main() {
   gpu_fallback();
+  failed_registration();
   warmup_cancel_race();
   for (auto name: {"d3d12", "d3d11", "vulkan"}) restore_batch(name);
   {
@@ -184,11 +216,12 @@ int main() {
     unsigned                     steps{};
     pacer.run_slack_maintenance(deadline, 1'000'000, [&] {
       auto const before = session.images.size();
-      auto const left   = std::max<std::int64_t>(0, deadline - pacer.now_ns() - 1'000'000);
-      auto       more   = session.slack_step(std::uint64_t(left));
+      auto const left =
+        std::ranges::max(std::int64_t{}, static_cast<std::int64_t>(deadline - pacer.now_ns() - 1'000'000));
+      auto more = session.slack_step(static_cast<std::uint64_t>(left));
       if (!more && session.images.size() > 1) {
         session.begin_slack();
-        more = session.slack_step(std::uint64_t(left));
+        more = session.slack_step(static_cast<std::uint64_t>(left));
       }
       check(session.images.size() + 1 >= before);
       ++steps;

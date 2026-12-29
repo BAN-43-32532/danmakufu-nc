@@ -2,48 +2,121 @@ module dnc.engine.sim.ecs;
 import std;
 
 namespace engine::collision {
-auto intersect(Circle const& a, Circle const& b) noexcept -> bool {
+namespace {
+constexpr auto point(double x, double y) noexcept -> Point { return {static_cast<float>(x), static_cast<float>(y)}; }
+
+constexpr auto square(float x, float y) noexcept -> float { return x * x + y * y; }
+
+auto thin(Point a, Point b, Point c, Point d) noexcept -> bool {
+  auto const x = b.x - a.x, y = b.y - a.y, u = d.x - c.x, v = d.y - c.y;
+  auto const det = x * v - u * y;
+  // DxIntersect::Line_Line returns the nonzero area test even for parallel lines.
+  if (det == 0.f) return a.x * (c.y - b.y) + c.x * (b.y - a.y) + b.x * (a.y - c.y) != 0;
+  auto const inv = 1.f / det;
+  auto const dx = (a.x - c.x) * inv, dy = (a.y - c.y) * inv;
+  auto const s = x * dy - y * dx, t = u * dy - v * dx;
+  return s >= 0 && s <= 1 && t >= 0 && t <= 1;
+}
+
+auto wide(Circle const& c, Segment const& s) noexcept -> bool {
+  auto const p = point(c.x, c.y), a = point(s.x, s.y), b = point(s.u, s.v);
+  auto const r = static_cast<float>(c.r), w = static_cast<float>(s.width);
+  auto const dx = b.x - a.x, dy = b.y - a.y, h = std::sqrt(square(dx, dy));
+  if (h == 0) return false;
+  auto const u = dx / h, v = dy / h, x = (a.x + b.x) * .5f - p.x, y = (a.y + b.y) * .5f - p.y;
+  auto const cross = std::abs(u * y - v * x) * 2, along = std::abs(v * y + u * x) * 2;
+  if (cross <= w) return along <= h || along <= h + 2 * r;
+  if (along <= h) return cross <= w + 2 * r;
+  auto const scale = w / h * .5f, nx = dx * scale, ny = dy * scale;
+  auto const near_corner = [&](Point q) {
+    return square(q.x - ny - p.x, q.y + nx - p.y) <= r * r || square(q.x + ny - p.x, q.y - nx - p.y) <= r * r;
+  };
+  return near_corner(a) || near_corner(b);
+}
+}  // namespace
+
+auto corners(Segment const& s) noexcept -> std::array<Point, 4> {
+  auto const a = point(s.x, s.y), b = point(s.u, s.v);
+  auto const dx = b.x - a.x, dy = b.y - a.y, length = std::hypot(dx, dy);
+  auto const scale = length != 0.f ? static_cast<float>(s.width) / length * .5f : 0.f;
+  auto const x = dy * scale, y = -dx * scale;
+  return {
+    Point{a.x + x, a.y + y},
+    Point{b.x + x, b.y + y},
+    Point{b.x - x, b.y - y},
+    Point{a.x - x, a.y - y}
+  };
+}
+
+auto contains(polygon_view vertices, Point p) noexcept -> bool {
+  if (vertices.size() < 2) return false;
+  bool inside{};
+  auto a = vertices.back();
+  for (auto b: vertices) {
+    if ((a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+    a = b;
+  }
+  return inside;
+}
+
+auto intersect(polygon_view a, polygon_view b) noexcept -> bool {
+  if (a.size() < 2 || b.size() < 2) return false;
+
+  struct Projection {
+    // ph3sx starts the upper endpoint at FLT_MIN, including for negative coordinates.
+    float low{std::numeric_limits<float>::max()}, high{std::numeric_limits<float>::min()};
+  };
+
+  for (auto poly: {a, b}) {
+    auto x = poly.back();
+    for (auto y: poly) {
+      auto const project = [&](polygon_view vertices) {
+        Projection span;
+        for (auto p: vertices) {
+          auto const t = (y.y - x.y) * p.x + (x.x - y.x) * p.y;
+          span.low     = std::ranges::min(span.low, t);
+          span.high    = std::ranges::max(span.high, t);
+        }
+        return span;
+      };
+      auto const first = project(a), second = project(b);
+      if (first.high < second.low || second.high < first.low) return false;
+      x = y;
+    }
+  }
+  return true;
+}
+
+auto intersect(Circle const& a, Circle const& b, Geometry mode) noexcept -> bool {
+  if (mode == Geometry::ph3sx_obb) {
+    auto const p = point(a.x, a.y), q = point(b.x, b.y);
+    auto const r = static_cast<float>(a.r) + static_cast<float>(b.r);
+    return square(p.x - q.x, p.y - q.y) <= r * r;
+  }
   auto const x = a.x - b.x, y = a.y - b.y, r = a.r + b.r;
   return x * x + y * y <= r * r;
 }
 
-namespace {
-struct Distance {
-  double along, across;
-};
-
-// Project to the nearest point of the rectangle. Outside both spans the nearest point is a corner.
-auto separation(double x, double y, Segment const& s) noexcept -> Distance {
-  auto const dx = x - s.x, dy = y - s.y;
-  auto const u = s.length ? s.unit_x : 1., v = s.unit_y;
-  auto const along = dx * u + dy * v;
-  return {along - std::ranges::clamp(along, 0., s.length),
-          std::ranges::max(0., std::abs(dy * u - dx * v) - s.width * .5)};
-}
-}  // namespace
-
 auto intersect(Segment const& a, Segment const& b, Geometry mode) noexcept -> bool {
   if (mode == Geometry::classic_capsule) return false;
-  auto const dx = (a.x - b.x) + (a.u - b.u), dy = (a.y - b.y) + (a.v - b.v);
-  auto extent = [](Segment const& line, double x, double y) {
-    auto const u = line.length ? line.unit_x : 1.;
-    return std::abs(line.dx * x + line.dy * y) + line.width * std::abs(u * y - line.unit_y * x);
-  };
-  auto overlap = [&](double x, double y) {
-    return std::abs(dx * x + dy * y) <= extent(a, x, y) + extent(b, x, y);
-  };
-  auto axes = [&](Segment const& line) {
-    auto const u = line.length ? line.unit_x : 1., v = line.unit_y;
-    return overlap(u, v) && overlap(-v, u);
-  };
-  return axes(a) && axes(b);
+  auto const first  = std::abs(static_cast<float>(a.width)) > 1;
+  auto const second = std::abs(static_cast<float>(b.width)) > 1;
+  if (first && second) return intersect(corners(a), corners(b));
+  if (!first && !second) return thin(point(a.x, a.y), point(a.u, a.v), point(b.x, b.y), point(b.u, b.v));
+  auto const& line  = first ? b : a;
+  auto const  start = point(line.x, line.y), end = point(line.u, line.v);
+  auto const  poly = corners(first ? a : b);
+  if (contains(poly, start) || contains(poly, end)) return true;
+  auto prev = poly.back();
+  for (auto p: poly) {
+    if (thin(start, end, prev, p)) return true;
+    prev = p;
+  }
+  return false;
 }
 
 auto intersect(Circle const& c, Segment const& s, Geometry mode) noexcept -> bool {
-  if (mode == Geometry::ph3sx_obb) {
-    auto const [x, y] = separation(c.x, c.y, s);
-    return x * x + y * y <= c.r * c.r;
-  }
+  if (mode == Geometry::ph3sx_obb) return wide(c, s);
   auto const x = c.x - s.x, y = c.y - s.y, u = c.x - s.u, v = c.y - s.v;
   if (c.r >= std::sqrt(x * x + y * y) || c.r >= std::sqrt(u * u + v * v)) return true;
   if (s.dx * x + s.dy * y < 0. || (-s.dx) * u + (-s.dy) * v < 0. || s.length <= 0.) return false;
@@ -89,6 +162,23 @@ namespace {
 constexpr auto capacity = simd::capacity;
 constexpr auto margin   = 100.;
 constexpr auto invalid  = std::numeric_limits<Id>::max();
+
+auto extended_bounds(Circle c) noexcept -> Box {
+  auto const p      = point(c.x, c.y);
+  auto const radius = static_cast<float>(c.r);
+  return {std::trunc(p.x - radius), std::trunc(p.y - radius), std::trunc(p.x + radius), std::trunc(p.y + radius)};
+}
+
+auto extended_bounds(Segment const& s) noexcept -> Box {
+  auto const a = point(s.x, s.y), b = point(s.u, s.v);
+  auto const w = static_cast<float>(s.width) * .5f;
+  return {
+    std::trunc(std::ranges::min(a.x, b.x) - w),
+    std::trunc(std::ranges::min(a.y, b.y) - w),
+    std::trunc(std::ranges::max(a.x, b.x) + w),
+    std::trunc(std::ranges::max(a.y, b.y) + w)
+  };
+}
 
 auto overlap(Box a, Box b) noexcept -> bool {
   return a.right >= b.left && a.left <= b.right && a.top <= b.bottom && a.bottom >= b.top;
@@ -147,11 +237,18 @@ auto Frame::Columns::box(Id i) const noexcept -> Box {
 auto Frame::register_box(Channel channel, Side side, Box box, RectDomainCheck check) -> TargetIndex {
   auto&      lane   = columns(channel, side);
   auto const square = Box{-margin, -margin, width_ + margin, height_ + margin};
-  if (!(height_ > 0.) || !std::isfinite(height_) || !(width_ > 0.) || !std::isfinite(width_) || lane.entries.size() >= invalid || !accepts(box, box))
+  if (
+    !(height_ > 0.)
+    || !std::isfinite(height_)
+    || !(width_ > 0.)
+    || !std::isfinite(width_)
+    || lane.entries.size() >= invalid
+    || !accepts(box, box)
+  )
     return {channel, side, invalid};
   // Finite ordered boxes clipped to the Woo square always fit its margin.
   // Keep raw registration bounds immutable and defer pixel conversion to hits.
-  if (check == RectDomainCheck::raw) {
+  if (geometry_ == Geometry::ph3sx_obb || check == RectDomainCheck::raw) {
     if (!accepts(box, square)) return {channel, side, invalid};
   }
   lane.registration.push_back(box);
@@ -160,7 +257,8 @@ auto Frame::register_box(Channel channel, Side side, Box box, RectDomainCheck ch
 }
 
 auto Frame::push_circle(Channel channel, Side side, Circle c, OwnerRef owner, RectDomainCheck check) -> TargetIndex {
-  auto const target = register_box(channel, side, bounds(c), check);
+  auto const target =
+    register_box(channel, side, geometry_ == Geometry::ph3sx_obb ? extended_bounds(c) : bounds(c), check);
   if (!target.valid()) return target;
   auto&      lane = columns(channel, side);
   auto const i    = static_cast<Id>(lane.circle_ids.size());
@@ -174,7 +272,7 @@ auto Frame::push_circle(Channel channel, Side side, Circle c, OwnerRef owner, Re
     && owner.target_type == TargetType::enemy
     && owner.kind == OwnerKind::legacy_slot
   )
-    next_.push_back({owner.id, c.x, c.y});
+    next_.push_back({owner.id, c.x, c.y, owner.generation});
   return target;
 }
 
@@ -182,7 +280,8 @@ auto Frame::push_line(Channel channel, Side side, Segment const& line, OwnerRef 
   -> TargetIndex {
   if (!std::isfinite(line.length) || !std::isfinite(line.u) || !std::isfinite(line.v) || line.width < 0.)
     return {channel, side, invalid};
-  auto const target = register_box(channel, side, bounds(line), check);
+  auto const target =
+    register_box(channel, side, geometry_ == Geometry::ph3sx_obb ? extended_bounds(line) : bounds(line), check);
   if (!target.valid()) return target;
   auto& lane = columns(channel, side);
   lane.entries.push_back({owner, static_cast<Id>(lane.lines.size()), ShapeKind::line});
@@ -237,7 +336,7 @@ auto Frame::build(Space const& space) -> bool {
   }
   grid.reset();
   for (Id i = 0; i < cols; ++i) {
-    if (!grid.append(space.b.box(i), links)) {
+    if (!grid.append(geometry_ == Geometry::ph3sx_obb ? space.b.registration[i] : space.b.box(i), links)) {
       stats_.budget_exceeded = true;
       return false;
     }
@@ -269,6 +368,10 @@ auto Frame::key(Space const& space, Id a, Id b) const noexcept -> Key {
     return r;
   };
   auto const x = rank(space.a.registration[a]), y = rank(space.b.registration[b]);
+  // Only pairs on a single ancestor path were present at registration. A callback
+  // can move either shape but cannot create a new pair between disjoint cells.
+  if (x.visit + (341u >> (2 * x.depth)) <= y.visit || y.visit + (341u >> (2 * y.depth)) <= x.visit)
+    return {invalid, 0, 0, 0, 0};
   if (x.depth < y.depth) return {y.visit, 1, x.depth, a, b};
   if (y.depth < x.depth) return {x.visit, 2, y.depth, b, a};
   return {x.visit, 0, 0, a, b};
@@ -282,7 +385,10 @@ auto Frame::gather(Channel channel, simd::Plan const& plan, std::optional<Key> c
   auto const& b     = space.b;
   if (a.entries.empty() || b.entries.empty()) return;
   auto const emit = [&](Id i, Id j) {
-    auto const order = key(space, i, j);
+    if (i >= rows_ || j >= cols_) return;
+    auto const order =
+      geometry_ == Geometry::ph3sx_obb ? (rows_ >= cols_ ? Key{0, 0, 0, i, j} : Key{0, 0, 0, j, i}) : key(space, i, j);
+    if (order.visit == invalid) return;
     if (!cursor || order > *cursor) s.pairs.push_back({order, i, j});
   };
   auto const batch = [&](Columns const& rows, Id row, simd::Circles const& circles, std::size_t count, auto send) {
@@ -290,16 +396,7 @@ auto Frame::gather(Channel channel, simd::Plan const& plan, std::optional<Key> c
     stats_.candidates += count;
     ++stats_.batches;
     if (e.shape == ShapeKind::circle) plan.circles(circles, rows.circle(e.index), s.hits, count);
-    else if (geometry_ == Geometry::ph3sx_obb) {
-      auto const& line = rows.lines[e.index];
-      for (std::size_t i{}; i < count; ++i) {
-        auto const [x, y] = separation(circles.x[i], circles.y[i], line);
-        s.projected.x[i] = x;
-        s.projected.y[i] = y;
-        s.projected.r[i] = circles.r[i];
-      }
-      plan.circles(s.projected, {0., 0., 0.}, s.hits, count);
-    } else plan.chain(circles, std::span(&rows.lines[e.index], 1), s.hits, count);
+    else plan.chain(circles, std::span(&rows.lines[e.index], 1), s.hits, count);
     for (std::size_t k = 0; k < s.hits.count; ++k) send(s.hits.ids[k]);
   };
   auto const direct = [&](bool reverse) {
@@ -330,7 +427,31 @@ auto Frame::gather(Channel channel, simd::Plan const& plan, std::optional<Key> c
     }
   };
   stats_.indexed = build(space);
-  if (!stats_.indexed) {
+  if (geometry_ == Geometry::ph3sx_obb) {
+    // The original queues LONG rectangle overlaps in major-side order and
+    // evaluates the live float geometry at dispatch. Retain this boundary even
+    // when indexing the immutable rectangles or refreshing after a callback.
+    for (Id i{}; i < rows_; ++i) {
+      auto const& row   = a.entries[i];
+      auto const  check = [&](Id j) {
+        if (j >= cols_ || !overlap(a.registration[i], b.registration[j])) return;
+        ++stats_.candidates;
+        auto const& col = b.entries[j];
+        auto const  hit =
+          row.shape == ShapeKind::circle
+            ? (col.shape == ShapeKind::circle ? intersect(a.circle(row.index), b.circle(col.index), geometry_)
+                                              : intersect(a.circle(row.index), b.lines[col.index], geometry_))
+            : (col.shape == ShapeKind::circle ? intersect(b.circle(col.index), a.lines[row.index], geometry_)
+                                              : intersect(a.lines[row.index], b.lines[col.index], geometry_));
+        if (hit) emit(i, j);
+      };
+      if (stats_.indexed) {
+        for (auto j: s.grid.query(a.registration[i])) check(j);
+      } else {
+        for (Id j{}; j < cols_; ++j) check(j);
+      }
+    }
+  } else if (!stats_.indexed) {
     auto const  reverse = b.circle_ids.size() < a.circle_ids.size();
     auto const& rows    = reverse ? b : a;
     auto const& cols    = reverse ? a : b;
@@ -346,13 +467,6 @@ auto Frame::gather(Channel channel, simd::Plan const& plan, std::optional<Key> c
     }
     direct(false);
     direct(true);
-    if (geometry_ == Geometry::ph3sx_obb)
-      for (auto i: a.line_ids)
-        for (auto j: b.line_ids) {
-          if (!overlap(a.box(i), b.box(j))) continue;
-          ++stats_.candidates;
-          if (intersect(a.lines[a.entries[i].index], b.lines[b.entries[j].index], geometry_)) emit(i, j);
-        }
   } else {
     for (Id i = 0; i < a.entries.size(); ++i) {
       auto const& row        = a.entries[i];
@@ -366,8 +480,11 @@ auto Frame::gather(Channel channel, simd::Plan const& plan, std::optional<Key> c
         auto const& e = b.entries[j];
         if (e.shape == ShapeKind::line) {
           ++stats_.candidates;
-          if (row.shape == ShapeKind::circle ? intersect(a.circle(row.index), b.lines[e.index], geometry_)
-                                             : intersect(a.lines[row.index], b.lines[e.index], geometry_)) emit(i, j);
+          if (
+            row.shape == ShapeKind::circle ? intersect(a.circle(row.index), b.lines[e.index], geometry_)
+                                           : intersect(a.lines[row.index], b.lines[e.index], geometry_)
+          )
+            emit(i, j);
           continue;
         }
         auto const c = b.circle(e.index);

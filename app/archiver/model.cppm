@@ -92,10 +92,10 @@ struct FolderIndex {
 };
 
 inline auto scan_folder(
-  std::string                          root,
-  std::string_view                     key,
-  std::stop_token                      stop,
-  std::optional<arc::ProgressCallback> notify = {}
+  std::string            root,
+  std::string_view       key,
+  std::stop_token        stop,
+  arc::progress_callback notify = arc::ignore_progress
 ) -> engine::result<FolderIndex> {
   FolderIndex result;
   result.root = std::move(root);
@@ -136,7 +136,7 @@ inline auto scan_folder(
         );
       } else if (arc::folded(path_text(file.extension())) == ".DAT") result.skip(name);
       ++scanned;
-      if (notify) (*notify)({.completed_items = scanned});
+      notify({.completed_items = scanned});
     }
   }
   // Reserve actual directory names first. Two archives with the same stem must
@@ -160,7 +160,7 @@ inline auto process_folder(
   std::string&             destination,
   std::string_view         key,
   std::stop_token          stop,
-  arc::ProgressCallback    notify,
+  arc::progress_callback   notify,
   std::string&             failed
 ) -> engine::status {
   if (packages.empty()) return std::unexpected(engine::error::invalid_argument);
@@ -206,7 +206,9 @@ inline auto process_folder(
       if (relative.empty() || relative.has_root_path() || *relative.begin() == ".." || relative == ".")
         return std::unexpected(engine::error::invalid_argument);
       auto target = path_text(output / relative);
-      auto result = arc::unpack(path, target, {}, {.overwrite = false, .key = std::string{key}}, stop, update);
+      auto result = arc::unpack(
+        {.archive = path, .directory = target}, {}, {.overwrite = false, .key = std::string{key}}, stop, update
+      );
       if (!result) return result;
     }
     ++progress.completed_items;
@@ -219,29 +221,45 @@ inline auto process_folder(
 
 struct Model {
   static constexpr std::array formats{
-    arc::Format::classic_utf16, arc::Format::classic_cp932, arc::Format::classic_cp936,
-    arc::Format::utf8, arc::Format::ph3sx
+    arc::Format::classic_utf16,
+    arc::Format::classic_cp932,
+    arc::Format::classic_cp936,
+    arc::Format::utf8,
+    arc::Format::ph3sx,
+    arc::Format::ph3sx_sp
   };
-  std::vector<std::string>  roots;
-  std::vector<Source>        sources;
+  std::vector<std::string>     roots;
+  std::vector<Source>          sources;
   std::set<SourceKey>          removed;
   std::optional<std::size_t>   anchor_source, anchor_entry;
   std::vector<std::size_t>     source_visible;
   std::string                  source_filter, pending_archive_path;
   std::optional<engine::error> last_error;
   Sort                         source_sort, archive_sort;
-  arc::PackOptions           options;
-  bool                       browsing{};
-  std::string               archive_path;
-  arc::ArchiveSummary        archive;
-  std::vector<std::string>   names;
-  std::vector<std::string>  search_names;
-  std::vector<bool>          checked;
-  std::vector<std::size_t>   visible;
+  arc::PackOptions             options;
+  bool                         browsing{};
+  std::string                  archive_path;
+  arc::ArchiveSummary          archive;
+  std::vector<std::string>     names;
+  std::vector<std::string>     search_names;
+  std::vector<std::uint8_t>    checked;
+  std::vector<std::size_t>     visible;
 
   FolderIndex folder;
 
-  auto batch() const -> bool { return !folder.packages.empty(); }
+  [[nodiscard]] auto batch() const noexcept -> bool { return !folder.packages.empty(); }
+
+  [[nodiscard]] auto can_process() const noexcept -> bool {
+    return !archive_path.empty() && pending_archive_path.empty() && (folder.root.empty() || batch());
+  }
+
+  [[nodiscard]] auto retry_target() const noexcept -> std::string const& {
+    return pending_archive_path.empty() ? archive_path : pending_archive_path;
+  }
+
+  [[nodiscard]] auto retry_folder() const noexcept -> bool {
+    return !folder.root.empty() && retry_target() == folder.root;
+  }
 
   auto raw(std::size_t i) const -> std::uint64_t { return batch() ? folder.packages[i].raw : archive.entries[i].size; }
 
@@ -321,10 +339,11 @@ struct Model {
 
   auto rescan() -> bool {
     std::vector<arc::PackInput> inputs;
-    std::vector<std::string>   existing;
+    std::vector<std::string>    existing;
     for (auto const& path: roots) {
       std::error_code ec;
-      if (std::filesystem::exists(engine::io::extended_path(engine::io::native_path(path)), ec)) existing.push_back(path);
+      if (std::filesystem::exists(engine::io::extended_path(engine::io::native_path(path)), ec))
+        existing.push_back(path);
       if (ec) {
         last_error = engine::error::read_failed;
         return false;
@@ -448,9 +467,11 @@ struct Model {
     if (index.packages.empty()) {
       if (index.skipped) {
         close_archive();
-        browsing     = true;
-        archive_path = std::move(index.root);
-        last_error   = engine::error::invalid_stream;
+        browsing             = true;
+        folder               = std::move(index);
+        archive_path         = folder.root;
+        pending_archive_path = folder.root;
+        last_error           = engine::error::invalid_stream;
         return false;
       }
       browsing = false;
@@ -488,22 +509,27 @@ struct Model {
 
   auto open(std::string path, std::string_view key = {}) -> bool {
     browsing    = true;
-    auto result = arc::inspect(path, arc::Format::auto_detect, key);
+    auto result = arc::inspect(path, arc::Format::auto_detect, key, options.read_offset);
     if (result) return install(std::move(path), std::move(*result));
+    return failed_open(std::move(path), result.error());
+  }
+
+  auto failed_open(std::string path, engine::error why) -> bool {
+    browsing             = true;
     pending_archive_path = std::move(path);
-    last_error           = result.error();
+    last_error           = why;
     return false;
   }
 
   auto retry(std::string_view key) -> bool {
-    if (pending_archive_path.empty()) {
-      std::error_code ec;
-      if (fs::is_directory(engine::io::native_path(archive_path), ec)) {
-        auto const paths = std::array{archive_path};
-        return drop(paths, key);
-      }
+    if (retry_target().empty()) return false;
+    if (retry_folder()) {
+      auto index = scan_folder(folder.root, key, {});
+      if (!index) return failed_open(folder.root, index.error());
+      if (index->packages.empty()) return failed_open(folder.root, engine::error::invalid_stream);
+      return install(std::move(*index));
     }
-    return open(pending_archive_path.empty() ? archive_path : pending_archive_path, key);
+    return open(retry_target(), key);
   }
 
   auto drop(std::span<std::string const> paths, std::string_view key = {}, bool launch = false) -> bool {
@@ -520,7 +546,8 @@ struct Model {
       }
       if (fs::is_regular_file(engine::io::extended_path(native), ec)) {
         if (arc::folded(path_text(fs::path{native}.extension())) == ".DAT") return open(path, key);
-        if (auto result = arc::inspect(path, arc::Format::auto_detect, key)) return install(path, std::move(*result));
+        if (auto result = arc::inspect(path, arc::Format::auto_detect, key, options.read_offset))
+          return install(path, std::move(*result));
       }
     }
     browsing = false;
@@ -528,7 +555,7 @@ struct Model {
   }
 
   auto toggle(std::size_t row, bool shift) -> void {
-    if (row >= visible.size()) return;
+    if (!can_process() || row >= visible.size()) return;
     auto index  = visible[row];
     bool value  = !checked[index];
     auto anchor = std::ranges::find(visible, anchor_entry.value_or(names.size()));
@@ -542,12 +569,14 @@ struct Model {
   }
 
   auto directory(std::size_t index, bool value) -> void {
+    if (!can_process() || index >= names.size()) return;
     auto parent = [](std::string_view path) { return path.substr(0, path.find_last_of("/\\") + 1); };
     for (std::size_t i = 0; i < names.size(); ++i)
       if (parent(names[i]) == parent(names[index])) checked[i] = value;
   }
 
   auto select(bool value) -> void {
+    if (!can_process()) return;
     for (auto i: visible) checked[i] = value;
   }
 

@@ -11,6 +11,8 @@ auto open_folder(std::string_view path) -> bool;
 auto exists(std::string_view path) -> bool;
 auto environment(std::string_view key) -> std::string;
 auto ticks() noexcept -> std::uint32_t;
+auto cycles() noexcept -> std::int64_t;
+auto cycle_ms() noexcept -> double;
 auto counter() noexcept -> std::int64_t;
 auto frequency() noexcept -> std::int64_t;
 auto local_time() noexcept -> engine::stg::ReplayDate;

@@ -36,7 +36,10 @@ auto KeyReplayManager::valid(record::RecordBuffer const& data) -> bool {
   int previous{};
   while (!bytes.empty()) {
     Event e{};
-    std::memcpy(&e, bytes.data(), sizeof(e));
+    static_assert(
+      std::is_standard_layout_v<Event> && std::is_trivially_copyable_v<Event> && alignof(Event) == alignof(int)
+    );
+    std::ranges::copy(std::as_bytes(bytes.first(sizeof(e))), std::as_writable_bytes(std::span{&e, 1}).begin());
     if (e.frame < previous || e.state < 0 || e.state > 3) return false;
     previous = e.frame;
     bytes    = bytes.subspan(sizeof(e));

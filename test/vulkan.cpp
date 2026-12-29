@@ -63,6 +63,9 @@ auto sdr_formats() -> bool {
 }
 
 struct Surface {
+  Surface()                                                       = default;
+  Surface(Surface const&)                                         = delete;
+  auto                      operator=(Surface const&) -> Surface& = delete;
   VkInstance                instance{};
   VkSurfaceKHR              handle{};
   PFN_vkGetInstanceProcAddr lookup{};
@@ -92,6 +95,9 @@ struct Device {
 
   explicit Device(Surface const& owner): surface(owner) {}
 
+  Device(Device const&)                    = delete;
+  auto operator=(Device const&) -> Device& = delete;
+
   ~Device() {
     if (!handle) return;
     for (auto shader: shaders)
@@ -116,10 +122,10 @@ struct Device {
     info.pQueueCreateInfos    = &q;
     if (surface.load<PFN_vkCreateDevice>("vkCreateDevice")(gpu, &info, nullptr, &handle) != VK_SUCCESS) return false;
     auto bindings = std::vector<VkDescriptorSetLayoutBinding>{};
-    for (unsigned slot = 0; slot < 23; ++slot) {
-      auto const type = slot < 2  ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
-                      : slot < 10 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE
-                                  : VK_DESCRIPTOR_TYPE_SAMPLER;
+    for (unsigned slot = 0; slot < 25; ++slot) {
+      auto const type = slot < 2                ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC
+                      : slot < 10 || slot == 24 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE
+                                                : VK_DESCRIPTOR_TYPE_SAMPLER;
       bindings.push_back({slot, type, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr});
     }
     VkDescriptorSetLayoutCreateInfo set{};
@@ -422,7 +428,7 @@ auto transformed_quad_without_depth_clamp() -> bool {
   )
     return false;
   if (!backend.destroy_render_target(*output) || !backend.destroy_render_target(*scene)) return false;
-  std::puts("Vulkan sharp_wrap -> EASU readback passed");
+  std::println("Vulkan sharp_wrap -> EASU readback passed");
   RenderPass sprite_pass{*rt, {{0, 0, 0, 1}}};
   auto&      sprites = sprite_pass.sprites.emplace_back();
   sprites.instances  = {
@@ -439,7 +445,7 @@ auto transformed_quad_without_depth_clamp() -> bool {
   while (backend.drain_retired_step()) {}
   auto const info = backend.telemetry();
   if (info.device_removed || info.debug_error_count) return false;
-  std::puts("Vulkan transformed_quad without depthClamp passed");
+  std::println("Vulkan transformed_quad without depthClamp passed");
   return true;
 }
 
@@ -499,7 +505,7 @@ auto main(int argc, char** argv) -> int {
   constexpr auto required = SDL_WINDOW_HIDDEN | SDL_WINDOW_VULKAN;
   if ((SDL_GetWindowFlags(handle) & required) != required) return 1;
   auto const result = check_surface(handle, modules);
-  if (result == unavailable) std::puts("No Vulkan device with graphics and presentation support");
+  if (result == unavailable) std::println("No Vulkan device with graphics and presentation support");
   if (result == 0) {
     using namespace engine::graphics;
     static_assert(VulkanBackend::sdl_window_flags == SDL_WINDOW_VULKAN);
@@ -534,6 +540,6 @@ auto main(int argc, char** argv) -> int {
     }
     if (!transformed_quad_without_depth_clamp()) return 1;
   }
-  if (result == 1) std::fputs("Vulkan surface check failed\n", stderr);
+  if (result == 1) std::println(stderr, "Vulkan surface check failed");
   return result;
 }

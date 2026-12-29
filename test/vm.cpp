@@ -1,4 +1,5 @@
 import std;
+import dnc.test.fixture;
 import dnc.engine.core.job;
 import dnc.engine.asset.unicode;
 import dnc.engine.script.vm;
@@ -20,7 +21,7 @@ namespace fs = std::filesystem;
 void check(bool ok, std::source_location where = std::source_location::current()) {
   if (!ok) {
     std::println("VM test failed at line {}", where.line());
-    std::exit(1);
+    std::terminate();
   }
 }
 
@@ -108,7 +109,7 @@ void dx_binding_thunks(TypeRegistry& types) {
   DxProbe host;
   CompiledScript code;
   auto scale = dx_scale;
-  scale.direct = [](void*, double const*) -> double { std::abort(); };
+  scale.direct         = [](void*, double const*) -> double { std::terminate(); };
   scale.func = [](VirtualMachine* vm, int count, ScriptValue const* args) {
     ++static_cast<DxProbe*>(vm->data)->boxed;
     return dx_scale.func(vm, count, args);
@@ -295,10 +296,35 @@ auto task_order(TypeRegistry& types) -> std::vector<double> {
   return values;
 }
 
+unsigned             scheduled{};
+constexpr VmObserver order_probe{.order_active = []() noexcept {
+  return true;
+}, .order_mark_task = [](std::size_t, std::size_t) noexcept { ++scheduled; }};
+
+auto empty_function_turns(TypeRegistry& types) -> void {
+  Runtime runtime;
+  runtime.options.mode = Jit::off;
+  CompiledScript::Installation install{runtime, VmRuntimeHooks::observing<order_probe>(nullptr)};
+  CompiledScript               code;
+  constexpr std::string_view   source = R"(
+    function Empty(first,second) {}
+    @Once  { Empty(1,2); }
+    @Twice { Empty(1,2); Empty(3,4); }
+  )";
+  check(code.compile(types, source, {}, {}));
+  VirtualMachine vm{&code};
+  vm.run();
+  scheduled = 0;
+  vm.call("Once");
+  auto const once = std::exchange(scheduled, 0u);
+  vm.call("Twice");
+  check(!vm.get_error() && scheduled == once + 3);
+}
+
 unsigned             native_steps{};
 constexpr VmObserver scalar_probe{.profiling_active = []() noexcept { return true; }, .detail_enabled = []() noexcept {
   return true;
-}, .native_step = [](unsigned) noexcept { ++native_steps; }};
+}, .op_enabled = [](void*) noexcept { return true; }, .native_step = [](void*, unsigned) noexcept { ++native_steps; }};
 
 void scalar_regions(TypeRegistry& types, Jit mode) {
   Runtime runtime;
@@ -566,7 +592,7 @@ void lexical(TypeRegistry& types) {
   auto load = [&](std::wstring const& name, std::optional<unsigned>) -> std::expected<IncludeInput, ReadError> {
     ++attempts;
     if (name != secondary) return std::unexpected(ReadError::missing);
-    return IncludeInput{IncludeExpander::normalize(child), 1, unsigned(child.size())};
+    return IncludeInput{IncludeExpander::normalize(child), 1, static_cast<unsigned>(child.size())};
   };
   auto result = IncludeExpander::expand({load, identity, identity, L"/"}, L"/game/menu/main", legacy, lines, {}, {});
   check(result && attempts == 2 && result->dependencies.inputs.size() == 1);
@@ -584,7 +610,7 @@ void lexical(TypeRegistry& types) {
   std::vector<std::wstring>  seen_paths;
   auto record_load = [&](std::wstring const& name, std::optional<unsigned>) -> std::expected<IncludeInput, ReadError> {
     seen_paths.push_back(name);
-    return IncludeInput{IncludeExpander::normalize(child), 1, unsigned(child.size())};
+    return IncludeInput{IncludeExpander::normalize(child), 1, static_cast<unsigned>(child.size())};
   };
   auto edge_ok = IncludeExpander::expand(
     {record_load, identity, identity, L"C:/mod/"}, L"D:/外部/main.dnh", edge_includes, lines, {}, {}
@@ -808,18 +834,29 @@ void nested_events(TypeRegistry& types, Jit mode) {
   std::array notify{NativeFunction{"NotifyEventAll", enter, 0}, NativeFunction{"Capture", capture, 1}};
   for (auto profile: {DialectProfile::ph3_woo_default(), DialectProfile::zlabel_default()}) {
     CompiledScript queue;
-    check(queue.compile(types, R"(
+    check(queue.compile(
+      types,
+      R"(
       let log = 0;
       task First() { NotifyEventAll(); log = log * 10 + 1; yield; }
       task Second() { log = 2; yield; log = log * 10 + 3; yield; }
       @Event { Second(); }
       @Start { First(); Capture(log); }
-    )", notify, {}, profile));
+      @Verify { Capture(log); }
+    )",
+      notify,
+      {},
+      profile
+    ));
     ScriptValue result;
     VirtualMachine vm(&queue);
     vm.data = &result;
     vm.run();
     vm.call("Start");
+    // Woo resumes Start during delivery. Its old queue slot runs Second again
+    // after Start's final statement, before the next external call.
+    check(!vm.get_error() && result.as_int() == (profile.active == Dialect::ph3_woo ? 2 : 213));
+    vm.call("Verify");
     check(!vm.get_error() && result.as_int() == (profile.active == Dialect::ph3_woo ? 23 : 213));
   }
 
@@ -882,14 +919,32 @@ auto conditional_includes(TypeRegistry& types) -> void {
   auto read = [&](std::wstring const& path, std::optional<unsigned>) -> std::expected<IncludeInput, ReadError> {
     ++reads;
     if (path != L"/child") return std::unexpected(ReadError::missing);
-    return IncludeInput{.normalized = IncludeExpander::normalize(child), .digest = 1, .size = unsigned(child.size())};
+    return IncludeInput{
+      .normalized = IncludeExpander::normalize(child), .digest = 1, .size = static_cast<unsigned>(child.size())
+    };
   };
   auto identity = [](std::wstring path) { return path; };
-  auto expand   = [&](std::string_view source, DialectProfile profile) {
+  auto expand   = [&](std::string_view source, DialectProfile profile, IncludeScope scope = IncludeScope::global) {
     reads = 0;
-    return IncludeExpander::expand({read, identity, identity, L"/"}, L"/main", source, lines, {}, profile);
+    return IncludeExpander::expand(
+      {read, identity, identity, L"/"}, L"/main", source, lines, {}, profile, false, false, scope
+    );
   };
   for (auto profile: {DialectProfile::ph3sx_default(), DialectProfile::zlabel_default()}) {
+    constexpr std::string_view scoped =
+      "#ifdef SCRIPT_PACKAGE\nlet p = 1;\n#endif\n#ifdef SCRIPT_STAGE\nlet s = 2;\n#endif";
+    auto const package = expand(scoped, profile, IncludeScope::package);
+    auto const stage   = expand(scoped, profile, IncludeScope::stage);
+    auto const global  = expand(scoped, profile);
+    check(package && stage && global && package->seed != stage->seed && stage->seed != global->seed);
+    check(
+      error_source(package->source, 2) == L"let p = 1;"
+      && error_source(package->source, 5).find_first_not_of(L' ') == std::wstring::npos
+    );
+    check(
+      error_source(stage->source, 5) == L"let s = 2;"
+      && error_source(stage->source, 2).find_first_not_of(L' ') == std::wstring::npos
+    );
     auto const expanded = expand(root, profile);
     check(expanded && reads == 1 && expanded->root_lines == 20 && expanded->dependencies.inputs.size() == 1);
     auto const& source   = expanded->source;
@@ -1001,8 +1056,12 @@ void utf16_include_owner() {
     if (broken && path == L"/stg/03_enmback.dnh") return std::unexpected(ReadError::encoding);
     auto it = files.find(path);
     if (it == files.end()) return std::unexpected(ReadError::missing);
-    return IncludeInput{.normalized = IncludeExpander::normalize(it->second), .digest = 1,
-                        .size = unsigned(it->second.size()), .utf16_source = child_utf16 && it->second == control};
+    return IncludeInput{
+      .normalized   = IncludeExpander::normalize(it->second),
+      .digest       = 1,
+      .size         = static_cast<unsigned>(it->second.size()),
+      .utf16_source = child_utf16 && it->second == control
+    };
   };
   auto canonical = [](std::wstring path) { return fs::path(path).lexically_normal().generic_wstring(); };
   LineMap lines;
@@ -1039,7 +1098,7 @@ void utf16_include_owner() {
   body.replace(body.find("03_enmback"), 2, "01");
   auto duplicate = expand(wide, woo);
   check(duplicate && duplicate->dependencies.inputs.size() == 4);
-  std::puts("UTF-16 include fallback, ownership, precedence, isolation and errors passed");
+  std::println("UTF-16 include fallback, ownership, precedence, isolation and errors passed");
 }
 }  // namespace
 
@@ -1090,6 +1149,8 @@ void typed_execution(TypeRegistry& types, DialectProfile profile, Cache cache = 
     function Plus(int a) { return a + 1; }
     function Trap() { Fail(0); return true; }
     @Verify {
+      real[] legacy = [1, 2]; real half = legacy[0] / 2;
+      assert(half == 0.5 && typeof(legacy[1]) == 2, "early sx declarations");
       let real = 0b101f + 0o10f;
       assert(real == 13.0 && typeof(real) == 2 && 0xff == 255 && 0x10f == 271 && typeof(0x10f) == 1 && 0x7f == 127 && 0x0f == 15, "base suffix");
       assert(12.75i == 12 && 2e3i == 2 && 9223372036854775808 == hi, "integer literal");
@@ -1149,6 +1210,7 @@ void typed_execution(TypeRegistry& types, DialectProfile profile, Cache cache = 
       assert('\x22' == as_char(34) && length("x\ny\\") == 4, "escapes");
       assert(text[1..3] == "bc" && text[4..1] == "dcb" && as_int(c) == 65, "slice");
       assert(as_int("9223372036854775807") == hi && as_string(lo) == "-9223372036854775808", "cast");
+      assert(as_real(true) == 1.0 && as_real(8) == 8.0 && as_real(false) == 0.0, "early sx real cast");
       assert(as_float("1.25") == 1.25 && as_int(0.9999999) == 1 && as_int(b) == 1, "conversion");
       int[] data = [lo, wide, hi]; var copy = data; copy[1] += 1;
       assert(data[1] == wide && copy[1] == wide + 1 && length(data) == 3, "array");
@@ -1169,6 +1231,10 @@ void typed_execution(TypeRegistry& types, DialectProfile profile, Cache cache = 
       for each (v in [1]) sum += v;
       ascent (int j : 0..2) sum += j;
       assert(sum == wide + 7, "foreach");
+      assert(as_int("+-1")==0 && as_int("+1")==1, "single sign");
+      let flags=[false]; flags[0]=1;
+      let chars="AB"; chars[1]=67;
+      assert(flags[0] && chars=="AC", "scalar conversion on subscript assignment");
       assert(as_bool("x") && !as_bool("") && as_char(true) == '1' && as_int([1,2]) == 2, "casts");
       assert(text[1..99] == "bcd" && text[1..1] == "", "clamp");
       assert(bit_right(bit_left(3, 60), 60) == 3 && bit_not(0) == -1, "shift");
@@ -1266,10 +1332,9 @@ void typed_cases(TypeRegistry& types, Runtime& runtime, fs::path const& path) {
   });
   check(file != fs::directory_iterator{});
   {
-    std::ifstream input(file->path(), std::ios::binary);
-    std::array<std::uint64_t, 2> header{};
-    input.read(std::bit_cast<char*>(header.data()), sizeof(header));
-    check(input.good() && header[1] == 26);
+    std::uint64_t generation{};
+    check(test_files::read_at(file->path(), sizeof(generation), std::as_writable_bytes(std::span{&generation, 1})));
+    check(generation == 26);
   }
   cache.manifest = true;
   typed_execution(types, sx, cache);
@@ -1297,15 +1362,60 @@ void typed_cases(TypeRegistry& types, Runtime& runtime, fs::path const& path) {
     vm.run();
     check(vm.get_error());
   }
-  for (std::string_view bad: {"const int a = 1; a = 2;", "int a = 0b102;", "int x = 0x;", "continue;",
-                             "int x = true ? 3;", "let a = __funcptr(B);", "function F(){ @Nested{} }",
-                             "sub<int> F(){}", "sub F(int x){}", "@Event(int x){}", "ascent(const int i in 0..2){}",
-                             "descent(const int i in 0..2){}", "if(true) let x=1; Capture(x);"}) {
+  for (std::string_view bad:
+       {"sin = 0;",
+        "function F(){} F++;",
+        "const int a = 1; a = 2;",
+        "int a = 0b102;",
+        "int x = 0x;",
+        "continue;",
+        "int x = true ? 3;",
+        "let a = __funcptr(B);",
+        "function F(){ @Nested{} }",
+        "sub<int> F(){}",
+        "sub F(int x){}",
+        "@Event(int x){}",
+        "ascent(const int i in 0..2){}",
+        "descent(const int i in 0..2){}",
+        "if(true) let x=1; Capture(x);"}) {
     CompiledScript code;
     check(!code.compile(types, bad, functions, {}, sx));
   }
-  for (std::string_view bad: {"int a=1;", "let x=0x12;", "let x=true?1:2;", "let x=1<<3;",
-                             "for(;;){}", "wait(1);", "func A(){}", "let x=as_int(1);", "function F(){ @Nested{} }"}) {
+  for (std::string_view expression: {"empty() == empty()", "erase(empty(),0)", "[1] ~ empty()"}) {
+    auto const     source = std::string{"function empty(){} let invalid = "} + std::string{expression} + ";";
+    CompiledScript code;
+    check(code.compile(types, source, functions));
+    VirtualMachine vm(&code);
+    vm.run();
+    check(vm.get_error());
+  }
+  for (auto const& expression: {std::string(512, '!') + "true", std::string(512, '(') + "1" + std::string(512, ')')}) {
+    CompiledScript code;
+    check(!code.compile(types, "let v = " + expression + ";", functions));
+  }
+  for (std::string_view jump: {"break;", "loop(2){task jump(){break;}}", "sub finish(){break;} loop(2){finish;}"}) {
+    CompiledScript classic;
+    check(classic.compile(types, jump, functions));
+    VirtualMachine vm{&classic};
+    vm.run();
+    check(!vm.get_error());
+    for (auto profile: {sx, zlabel}) {
+      CompiledScript typed;
+      check(!typed.compile(types, jump, functions, {}, profile));
+    }
+  }
+  for (std::string_view bad:
+       {"sin = 0;",
+        "function F(){} F++;",
+        "int a=1;",
+        "let x=0x12;",
+        "let x=true?1:2;",
+        "let x=1<<3;",
+        "for(;;){}",
+        "wait(1);",
+        "func A(){}",
+        "let x=as_int(1);",
+        "function F(){ @Nested{} }"}) {
     CompiledScript code;
     check(!code.compile(types, bad, functions));
   }
@@ -1389,7 +1499,11 @@ void typed_cases(TypeRegistry& types, Runtime& runtime, fs::path const& path) {
     delayed.call("MainLoop");
   }
   check(!delayed.get_error() && output.as_int() == 42);
-  auto const wide_space = IncludeExpander::normalize("int x = 1;\xe3\x80\x80""Capture(x);");
+  // U+4e00 and U+5000 have the same low byte.
+  auto const wide_space = IncludeExpander::normalize(
+    "function abs(x){return x+1;} int \xe4\xb8\x80 = 1;\xe3\x80\x80"
+    "int \xe5\x80\x80 = 2; Capture(abs(\xe5\x80\x80 - \xe4\xb8\x80 - 1));"
+  );
   check(audit_source(wide_space, sx).error.empty());
   CompiledScript wide_code;
   check(wide_code.compile(types, wide_space, functions, {}, sx));
@@ -1402,27 +1516,34 @@ void typed_cases(TypeRegistry& types, Runtime& runtime, fs::path const& path) {
 }
 
 int audit(std::string_view dialect, fs::path const& root) {
+  if (dialect != "zlabel" && dialect != "ph3sx") return 2;
+  unsigned units{};
   auto profile = dialect == "zlabel" ? DialectProfile::zlabel_default() : DialectProfile::ph3sx_default();
   unsigned failures{};
   for (auto const& file: fs::recursive_directory_iterator(root)) {
     if (!file.is_regular_file() || file.path().extension() != ".unit") continue;
-    std::ifstream stream(file.path(), std::ios::binary);
-    std::string source(std::istreambuf_iterator<char>{stream}, {});
-    check(stream.good() && !source.empty());
+    auto const source = test_files::read(file.path());
+    check(!source.empty());
+    ++units;
     auto result = audit_source(source, profile);
     auto id = file.path().stem().string();
     if (!result.error.empty()) {
       ++failures;
       auto message = engine::text::to_utf8(result.error).value_or("invalid diagnostic");
-      std::println("{}\t{}\t{}\t{}", id, result.lexical ? "lex" : "syntax", result.line,
-                   message.substr(0, message.find_first_of("\r\n")));
+      std::println(
+        "{}\t{}\t{}\t{}",
+        id,
+        result.lexical ? "lex" : "syntax",
+        result.line,
+        message.substr(0, message.find_first_of("\r\n"))
+      );
     } else std::println("{}\tok", id);
     for (auto const& name: result.declarations) std::println("{}\tdecl\t{}", id, name);
     for (auto const& name: result.calls) std::println("{}\tcall\t{}", id, name);
     for (auto const& name: result.reads) std::println("{}\tread\t{}", id, name);
     for (auto const& name: result.writes) std::println("{}\twrite\t{}", id, name);
   }
-  return failures ? 1 : 0;
+  return !units ? 2 : failures ? 1 : 0;
 }
 }
 
@@ -1450,6 +1571,7 @@ int main(int argc, char** argv) {
   value_storage(types);
   dx_binding_thunks(types);
   ordered_writes(types);
+  empty_function_turns(types);
   scalar_regions(types, Jit::off);
   scalar_regions(types, Jit::sync);
   checked_operands(types, Jit::off);

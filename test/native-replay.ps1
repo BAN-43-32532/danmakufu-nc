@@ -14,9 +14,8 @@ if ($run) {
     $Results=(New-Item -ItemType Directory "$root/build/replays-$([guid]::NewGuid())").FullName
     "output=$Results"
     $game=New-Item -ItemType Directory "$Results/game"
-    foreach ($name in 'th_dnh.def','config.dat','script','data','resource','languages','DLW.dat') {
-        Copy-Item -LiteralPath "$root/playtest/dlw/$name" -Destination $game.FullName -Recurse
-    }
+    python -B "$PSScriptRoot/playtest.py" "$root/playtest/dlw" $game.FullName
+    if ($LASTEXITCODE) { throw 'Cannot stage DLW resources' }
     $replay=New-Item -ItemType Directory "$game/replay"
     Copy-Item -LiteralPath "$root/playtest/dlw/replay/DLW_replay1.dat" -Destination $replay.FullName
     Copy-Item -LiteralPath $Replay2 -Destination "$game/replay/DLW_replay2.dat"
@@ -25,6 +24,14 @@ if ($run) {
     # Select the second slot before entering the same stage selection menu.
     (Get-Content "$game/dlw-stage4.keys") -replace '^730 SHOT$',"680 DOWN`n730 SHOT" |
         Set-Content "$game/second.keys" -Encoding ascii
+}
+. "$PSScriptRoot/reference.ps1"
+$inputRoot = "$Results/game"
+if (Test-Path -LiteralPath "$inputRoot/replay/DLW_replay2.dat") {
+    $reference = Get-PlaytestReference dlw $inputRoot -Second
+    if ($reference) { $gold = $reference.dlw }
+} else {
+    $inputRoot = ''
 }
 $jobs=foreach ($mode in 'off','sync','async','warm'){
     foreach ($tier in 'avx2','scalar','sse2'){
@@ -53,14 +60,10 @@ if ($run) {
         $base=$using:game
         $id="$($tasks[0].tier)-$($tasks[0].key)"
         $game=New-Item -ItemType Directory "$using:Results/worker-$id"
-        foreach($item in Get-ChildItem -LiteralPath $base.FullName -Recurse){
-            $target=Join-Path $game.FullName ([IO.Path]::GetRelativePath($base.FullName,$item.FullName))
-            if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Unexpected fixture link'}
-            if($item.PSIsContainer){[IO.Directory]::CreateDirectory($target)|Out-Null}
-            elseif($item.Name -eq 'DLW.dat' -or $item.Extension -in '.png','.ogg','.wav','.otf','.bmp','.jpg','.zip'){
-                try {New-Item -ItemType HardLink -Path $target -Target $item.FullName -ErrorAction Stop|Out-Null}
-                catch {Copy-Item -LiteralPath $item.FullName -Destination $target}
-            } else {Copy-Item -LiteralPath $item.FullName -Destination $target}
+        python -B "$using:root/test/playtest.py" $base.FullName $game.FullName --replay
+        if ($LASTEXITCODE) { throw "Cannot stage DLW worker $id" }
+        foreach ($item in 'dnc.exe','first.keys','second.keys','dlw-stage4.keys') {
+            Copy-Item -LiteralPath (Join-Path $base.FullName $item) -Destination $game.FullName
         }
         # Checkpoints observe a prefix of the same deterministic trajectory.
         # Run one process per (mode, ISA, input), keeping warm after async.
@@ -68,7 +71,7 @@ if ($run) {
             $cases=@($tasks|Where-Object mode -eq $kind|Sort-Object limit)
             $last=$cases[-1]
             $mode=if($kind -eq 'warm'){'async'}else{$kind}
-            $flags="--headless --profile --simd=$($last.tier) --keys $($last.key) --stage-frames $($last.limit) --jit=$mode"
+            $flags="--headless --mute=1 --profile --simd=$($last.tier) --keys $($last.key) --stage-frames $($last.limit) --jit=$mode"
             if($kind -in 'sync','off'){$flags+=' --no-script-cache'}
             foreach($checkpoint in ($cases | Select-Object -SkipLast 1)){$flags+=" --checkpoint $($checkpoint.limit)"}
             $proc=Start-Process "$game/dnc.exe" -WorkingDirectory $game.FullName -WindowStyle Hidden -Wait -PassThru -ArgumentList $flags -RedirectStandardOutput "$game/$kind.out" -RedirectStandardError "$game/$kind.err"
@@ -107,7 +110,7 @@ foreach ($mode in 'off','sync','async','warm') {
             if ($log -notmatch $pattern) { throw "$path unexpected native counters" }
             "$path.out"
         }
-        Write-Output "$mode $tier $(& "$PSScriptRoot/binary64.ps1" -Dlw $states)"
+        Write-Output "$mode $tier $(& "$PSScriptRoot/binary64.ps1" -Dlw $states -DlwRoot $inputRoot)"
     }
 }
 

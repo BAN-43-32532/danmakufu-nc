@@ -16,7 +16,7 @@ using namespace engine::graphics;
 void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
     std::println(stderr, "Overlay check failed on line {}", loc.line());
-    std::abort();
+    std::terminate();
   }
 }
 
@@ -41,7 +41,7 @@ void overlay_themes(engine::presentation::Output& output, engine::graphics::Rend
   check(
     colors_of(dark)
     == std::array{
-      0x121417u, 0x1a1d22u, 0x272b33u, 0x343a45u, 0x434a58u, 0x515765u, 0xf2f3f5u, 0xb2b7c2u, 0xeaecefu, 0x121417u
+      0x111214u, 0x191a1du, 0x24262au, 0x303338u, 0x3c4047u, 0x32353bu, 0xf2f3f5u, 0x9a9ea6u, 0xeaecefu, 0x111214u
     }
   );
   check(
@@ -56,7 +56,9 @@ void overlay_themes(engine::presentation::Output& output, engine::graphics::Rend
   for (auto mode: {light, dark, high_contrast, light}) {
     overlay.set_theme(mode);
     check(
-      bool(overlay.render(output, 920, 688, 1.f, target)) && overlay.stats().draws > 0 && overlay.stats().passes == 1
+      static_cast<bool>(overlay.render(output, 920, 688, 1.f, target))
+      && overlay.stats().draws > 0
+      && overlay.stats().passes == 1
     );
     auto const  palette = config_ui::palette_for(mode);
     auto const& colors  = gui::GetStyle().Colors;
@@ -68,7 +70,7 @@ void overlay_themes(engine::presentation::Output& output, engine::graphics::Rend
     matches(ImGuiCol_Text, palette.text);
     matches(ImGuiCol_CheckMark, palette.accent);
     matches(ImGuiCol_TitleBgActive, palette.control_bg);
-    matches(ImGuiCol_ScrollbarGrab, mode == dark ? 0x697181 : mode == light ? 0xaeb5bf : 0x888888);
+    matches(ImGuiCol_ScrollbarGrab, mode == dark ? palette.control_bg : mode == light ? 0xaeb5bf : 0x888888);
     matches(ImGuiCol_ResizeGripHovered, palette.control_hover);
     matches(ImGuiCol_TabSelectedOverline, palette.accent);
     matches(ImGuiCol_TabDimmed, palette.panel_bg);
@@ -81,7 +83,7 @@ void overlay_themes(engine::presentation::Output& output, engine::graphics::Rend
   io.AddMousePosEvent(300, 110);
   for (bool down: {true, false}) {
     io.AddMouseButtonEvent(0, down);
-    check(bool(overlay.render(output, 920, 688, 1.f, target)));
+    check(static_cast<bool>(overlay.render(output, 920, 688, 1.f, target)));
   }
   check(overlay.wants_text_input());
   overlay.show(false);
@@ -115,7 +117,7 @@ void exercise() {
     auto  renderer = std::make_unique<Renderer<Backend>>();
     auto& gpu      = *renderer;
     check(
-      bool(gpu.initialize(
+      static_cast<bool>(gpu.initialize(
         {.prefer_warp = !std::same_as<Backend, VulkanBackend>, .enable_debug_layer = true, .prewarm = false}
       ))
     );
@@ -125,23 +127,23 @@ void exercise() {
     if constexpr (std::same_as<Backend, D3d12Backend>) {
       if (cycle == 0) {
         auto theme_target = gpu.create_render_target(920, 688);
-        check(bool(theme_target));
+        check(static_cast<bool>(theme_target));
         overlay_themes(output, *theme_target);
-        check(bool(gpu.destroy_render_target(*theme_target)));
+        check(static_cast<bool>(gpu.destroy_render_target(*theme_target)));
       }
     }
     auto target = gpu.create_render_target(800, 540);
-    check(bool(target));
+    check(static_cast<bool>(target));
     auto draw = [&] {
       RenderPass pass;
       pass.target = *target;
-      check(bool(gpu.submit({{pass}})));
-      check(bool(ui.render(output, 800, 540, 1, *target)));
+      check(static_cast<bool>(gpu.submit({{pass}})));
+      check(static_cast<bool>(ui.render(output, 800, 540, 1, *target)));
     };
     auto pixels = [&] {
       unsigned                  w{}, h{};
       std::vector<std::uint8_t> bytes;
-      check(bool(gpu.readback_rgba(*target, w, h, bytes)) && w == 800 && h == 540);
+      check(static_cast<bool>(gpu.readback_rgba(*target, w, h, bytes)) && w == 800 && h == 540);
       return bytes;
     };
     auto before = ui.stats();
@@ -172,7 +174,7 @@ void exercise() {
       std::array<int, 4> counts{};
       for (std::size_t i = 0; i < bytes.size(); i += 4) {
         auto r = bytes[i], g = bytes[i + 1], b = bytes[i + 2];
-        auto const rgb = (unsigned(r) << 16) | (unsigned(g) << 8) | b;
+        auto const rgb = (static_cast<unsigned>(r) << 16) | (static_cast<unsigned>(g) << 8) | b;
         if (rgb == 0x9a5b00) ++counts[0];
         if (rgb == 0xb3261e) ++counts[1];
         if (rgb == 0x18191c) ++counts[2];
@@ -207,7 +209,7 @@ void exercise() {
     check(pixels() != first);
     check(ui.event(toggle) && !ui.visible());
     check(!ui.wants_info() && !ui.wants_text_input());
-    check(bool(gpu.destroy_render_target(*target)) && !gpu.telemetry().debug_error_count);
+    check(static_cast<bool>(gpu.destroy_render_target(*target)) && !gpu.telemetry().debug_error_count);
     output.reset();
   }
 }

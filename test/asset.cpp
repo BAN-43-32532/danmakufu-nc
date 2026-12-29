@@ -116,7 +116,7 @@ auto digest(void const* data, size_t size) -> std::string {
     || BCryptHashData(h, (PUCHAR) data, static_cast<ULONG>(size), 0)
     || BCryptFinishHash(h, hash.data(), static_cast<ULONG>(hash.size()), 0)
   )
-    std::abort();
+    std::terminate();
   BCryptDestroyHash(h);
   BCryptCloseAlgorithmProvider(alg, 0);
   std::string result;
@@ -139,6 +139,7 @@ struct Audit {
 
   fs::path                        traces;
   unsigned                        experiments{};
+  unsigned                        stage_shots{514};
   std::map<std::string, size_t>   counts;
   std::map<std::uint32_t, size_t> opcodes;
   test_files::Writer              translated;
@@ -245,7 +246,7 @@ struct Audit {
       auto const ns       = elapsed(begin);
       counts["image_ns"] += ns;
       if (text.starts_with("\x89PNG")) counts["png_ns"] += ns;
-      if (!image) return fail(name, "image " + std::to_string(int(image.error())));
+      if (!image) return fail(name, "image " + std::to_string(static_cast<int>(image.error())));
       std::println("image_sha {} {} {}", image->width, image->height, digest(image->rgba.data(), image->rgba.size()));
       ++counts["image" + name.extension().string()];
     } else if (
@@ -268,7 +269,7 @@ struct Audit {
         if (filename == "se_plst00.ogg") run("hsob.log", 85);
         if (filename == "se_plst00.wav") {
           run("dlw.log", 663);
-          run("stage4.log", 514);
+          run("stage4.log", stage_shots);
         }
       }
       auto       info   = decoder->info();
@@ -431,6 +432,32 @@ struct Audit {
   }
 };
 
+auto jpeg_layout() -> bool {
+  using namespace engine::image;
+  // Odd width exposes both channel and scanline stride mistakes.
+  Image stripes{49, 17, std::vector<std::uint8_t>(49 * 17 * 4, 0)};
+  for (unsigned y{}; y < stripes.height; ++y)
+    for (unsigned x{}; x < stripes.width; ++x) {
+      auto const offset                                   = 4 * (y * stripes.width + x);
+      stripes.rgba[offset + std::ranges::min(x / 16, 2u)] = 255;
+      stripes.rgba[offset + 3]                            = 255;
+    }
+  for (int format: {1, 3}) {
+    auto data = encode_image(stripes, format);
+    if (!data) return false;
+    auto decoded = decode(*data);
+    if (!decoded || decoded->width != stripes.width || decoded->height != stripes.height) return false;
+    if (format == 3 && stripes.rgba != decoded->rgba) return false;
+    for (unsigned y{}; y < stripes.height; ++y)
+      for (unsigned x: {8u, 24u, 40u})
+        for (unsigned channel{}; channel < 4; ++channel) {
+          auto const index = 4 * (y * stripes.width + x) + channel;
+          if (std::abs(decoded->rgba[index] - stripes.rgba[index]) > 12) return false;
+        }
+  }
+  return true;
+}
+
 auto alpha_metadata() -> bool {
   using namespace engine::image;
   Image pixels{6, 5, std::vector<std::uint8_t>(6 * 5 * 4)};
@@ -477,9 +504,9 @@ auto alpha_metadata() -> bool {
 auto main(int argc, char** argv) -> int {
   auto const arguments = engine::platform::normalize_arguments(argc, argv);
   std::span<std::string_view const> const options{arguments};
-  if (!alpha_metadata()) return 1;
+  if (!alpha_metadata() || !jpeg_layout()) return 1;
   if (options.size() == 2 && options[1] == "--alpha") {
-    std::println("Alpha bounds, color key, dilation and premultiplication passed");
+    std::println("Alpha bounds, color key, dilation, premultiplication and JPEG/PNG scanlines passed");
     return 0;
   }
   if (options.size() < 3) return 2;
@@ -502,6 +529,14 @@ auto main(int argc, char** argv) -> int {
     if (options.size() < 5) return 2;
     audit.traces = options[3];
     first        = 4;
+    if (options[first] == "--stage-shots") {
+      if (options.size() < 7) return 2;
+      auto const value  = options[first + 1];
+      auto const end    = value.data() + value.size();
+      auto const parsed = std::from_chars(value.data(), end, audit.stage_shots);
+      if (parsed.ec != std::errc{} || parsed.ptr != end || !audit.stage_shots) return 2;
+      first += 2;
+    }
   }
   for (std::size_t i{first}; i < options.size(); ++i) audit.scan(fs::absolute(options[i]), files);
   if (!audit.traces.empty() && audit.experiments != 3) return 1;

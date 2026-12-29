@@ -411,7 +411,7 @@ struct Logic {
     D    cc  = delta * ((z + z0) * (1. / 24.) - .5) + z3 * ct;
     DD   p   = product(r.hi, s0);
     D    low = p.lo + (r.lo * s0 + r.hi * sc);
-    D    es  = 0x1p-76 + choose(r.hi < 0., -r.hi, r.hi) * (0x1p-70 + z3 * 0x1p-61);
+    D    es  = 0x1p-76 + choose(r.hi < 0., -r.hi, r.hi) * (0x1p-70 + z3 * 0x1p-60);
     D    ec  = 0x1p-70 + z3 * 0x1p-58;
     D    sr = p.hi + (low - es), cr = c0 + (cc - ec);
     auto safe = (sr == (p.hi + (low + es))) & (cr == (c0 + (cc + ec)));

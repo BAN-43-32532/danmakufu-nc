@@ -4,6 +4,7 @@ import dnc.engine.core.math;
 import dnc.engine.core.utility;
 import dnc.engine.platform;
 import dnc.engine.audio;
+import dnc.engine.audio.spectrum;
 import dnc.engine.audio.sound;
 import dnc.engine.script.vm;
 import dnc.engine.session.render_session;
@@ -23,58 +24,13 @@ auto configure(Image const& texture, bool mipmap, bool npot) -> bool {
   auto&            entry{*texture->data};
   std::scoped_lock lock{entry.mutex};
   if (entry.loaded() && !entry.image) return false;
-  entry.mipmap       = mipmap;
+  entry.mipmap       = mipmap ? preload::MipmapMode::on : preload::MipmapMode::off;
   entry.pad_to_power = !npot;
   if (entry.loaded()) {
-    entry.image->mipmap       = mipmap;
+    entry.image->mipmap       = entry.mipmap;
     entry.image->pad_to_power = !npot;
   }
   return true;
-}
-
-auto spectrum(std::span<float const> data, unsigned channels, std::span<double> result, bool logarithmic) -> void {
-  auto const frames{data.size() / channels};
-  if (frames < 4) return;
-  auto const                        high{std::bit_ceil(frames)}, low{high / 2};
-  auto const                        size{high - frames < frames - low ? high : low};
-  auto const                        count{std::ranges::min(size, frames)};
-  std::vector<std::complex<double>> bins(size);
-  auto const                        tau{2 * std::numbers::pi};
-  for (std::size_t i{}; i < count; ++i) {
-    double sample{};
-    for (unsigned c{}; c < channels; ++c) sample += data[i * channels + c];
-    auto const phase{tau * static_cast<double>(i) / static_cast<double>(count - 1)};
-    bins[i] = sample / channels * .54 * (1 - std::cos(phase));
-  }
-  // In-place radix-2 FFT, omitting the DC bin from the returned spectrum.
-  for (std::size_t i{1}, j{}; i < size; ++i) {
-    auto bit{size / 2};
-    for (; j & bit; bit >>= 1) j ^= bit;
-    j ^= bit;
-    if (i < j) std::ranges::swap(bins[i], bins[j]);
-  }
-  for (std::size_t width{2}; width <= size; width *= 2) {
-    auto const step{std::polar(1., -tau / static_cast<double>(width))};
-    for (std::size_t start{}; start < size; start += width) {
-      std::complex<double> phase{1};
-      for (auto i{start}; i < start + width / 2; ++i) {
-        auto const offset{i + width / 2};
-        auto const odd{phase * bins[offset]};
-        bins[offset] = bins[i] - odd;
-        bins[i]     += odd;
-        phase       *= step;
-      }
-    }
-  }
-  for (std::size_t i{}; i < result.size(); ++i) {
-    auto pos{static_cast<double>(i) / static_cast<double>(result.size())};
-    if (logarithmic) pos = 2 * (std::pow(10., 1.69460519893 * pos) - 1) / 99;
-    pos = 1 + pos * static_cast<double>(count / 2 - 1);
-    auto const from{static_cast<std::size_t>(pos)};
-    auto const to{std::ranges::min(from + 1, count / 2)};
-    auto const f{pos - static_cast<double>(from)};
-    result[i] = std::lerp(std::log1p(std::norm(bins[from])), std::log1p(std::norm(bins[to])), f * f * (3 - 2 * f));
-  }
 }
 }  // namespace
 
@@ -94,8 +50,17 @@ auto DxScript::ObjSound_GetSamplesFFT(int id, int duration, int resolution, bool
   auto const frames{
     std::ranges::clamp(static_cast<std::uint64_t>(duration) * rate / 1000, std::uint64_t{32}, std::uint64_t{rate / 4})
   };
-  std::vector<float> samples(frames * voice->stream.channels);
-  if (decoder->read(samples)) spectrum(samples, voice->stream.channels, result, logarithmic);
+  auto const channels = voice->stream.channels;
+  if (channels > 2 || decoder->info().channels != channels) return result;
+  audio::Spectrum const spectrum{
+    .frames      = frames,
+    .channels    = channels,
+    .bits        = voice->stream.bits_per_sample,
+    .zlabel      = profile_.active == script::Dialect::zlabel,
+    .logarithmic = logarithmic
+  };
+  std::vector<float> samples((spectrum.zlabel ? frames : frames / channels) * channels);
+  if (auto got = decoder->read(samples)) spectrum.analyze(std::span{samples}.first(*got * channels), result);
   return result;
 }
 
@@ -198,8 +163,20 @@ auto DxScript::LoadTextureInLoadThreadEx(std::string path, bool mipmap, bool npo
   return found != map_texture_.end() && configure(found->second, mipmap, npot);
 }
 
-auto DxScript::ClearRenderTargetA2(std::string_view name, int r, int g, int b, int a) -> bool {
-  return ClearRenderTargetA3(name, r, g, b, a, 0, 0, std::numeric_limits<int>::max(), std::numeric_limits<int>::max());
+auto DxScript::ClearRenderTargetA2(std::string_view name, int a, int r, int g, int b) -> bool {
+  // The packed overload saturates ARGB. The rectangular overload takes RGBA bytes.
+  auto const channel = [](int n) { return std::ranges::clamp(n, 0, 255); };
+  return ClearRenderTargetA3(
+    name,
+    channel(r),
+    channel(g),
+    channel(b),
+    channel(a),
+    0,
+    0,
+    std::numeric_limits<int>::max(),
+    std::numeric_limits<int>::max()
+  );
 }
 
 auto DxScript::ClearRenderTargetA3(
@@ -225,7 +202,7 @@ auto DxScript::ClearRenderTargetA3(
   top    = std::ranges::clamp(top, 0, height);
   bottom = std::ranges::clamp(bottom, 0, height);
   if (left >= right || top >= bottom) return false;
-  auto const             color{argb(a, r, g, b)};
+  auto const             color{argb(a & 255, r & 255, g & 255, b & 255)};
   graphics::Region const rect{left, top, right, bottom};
   if (device->rendering())
     device->with_render_target(target, [&] {
@@ -312,12 +289,9 @@ auto DxScript::ObjShader_GetMatrixArray(int id, std::string_view name) -> Script
 }
 
 auto DxScript::ObjShader_GetIntArray(int id, std::string_view name) -> ScriptValue {
-  auto                     shader{object_table().shader_slot_at(id)};
-  auto const*              value{shader ? shader->parameters().integer_array(name) : nullptr};
-  std::vector<ScriptValue> result;
-  if (value)
-    for (auto v: *value) result.push_back(ScriptValue::integer(v));
-  return create_value_array_value(result);
+  auto        shader{object_table().shader_slot_at(id)};
+  auto const* value{shader ? shader->parameters().integer_array(name) : nullptr};
+  return create_integer_array(value ? std::span<std::int32_t const>{*value} : std::span<std::int32_t const>{});
 }
 
 auto DxScript::ColorHexRGBtoHSV(std::int64_t color) -> ScriptValue {

@@ -5,16 +5,21 @@ import dnc.engine.core.callback;
 
 export namespace engine::runtime {
 struct SoundEvents {
-  std::optional<Callback<void(bool)>>                     order;
-  std::optional<Callback<void(std::string const&, int)>> failure;
+  Callback<void(bool)>                    order;
+  Callback<void(std::string const&, int)> failure;
 
   struct Trace {
     std::uint64_t frame{}, started{};
     bool          active{}, local{}, stop{};
   };
 
-  std::optional<Callback<void(std::string const&, Trace)>> trace;
-  bool                                                      lifetime{};
+  Callback<void(std::string const&, Trace)> trace;
+  bool                                      lifetime{};
+};
+
+struct SoundInfoError {
+  int         line{};
+  std::string message;
 };
 
 struct SoundInfo {
@@ -23,10 +28,10 @@ struct SoundInfo {
 };
 
 struct SoundBus {
-  audio::AudioSystem&               system;
-  SoundEvents                       events;
-  std::atomic_uint64_t              frame{1};
-  std::mutex                        gate;
+  audio::AudioSystem&                           system;
+  SoundEvents                                   events;
+  std::atomic_uint64_t                          frame{1};
+  std::mutex                                    gate;
   std::map<std::string, SoundInfo, std::less<>> info;
 
   // A script handle can outlive its catalog. Keep the device slots owned until the last bus operation exits.
@@ -42,12 +47,12 @@ struct SoundBus {
 
 class SoundPlayerState {
   friend class SoundCatalog;
-  std::weak_ptr<SoundBus> bus_;
-  VoiceHandle             handle_{};
-  std::string             path_;
+  std::weak_ptr<SoundBus>           bus_;
+  VoiceHandle                       handle_{};
+  std::string                       path_;
   std::shared_ptr<ByteSource const> source_;
   bool                              isolated_{};
-  std::atomic_bool        deleted_{}, reported_{};
+  std::atomic_bool                  deleted_{}, reported_{};
 
  public:
   class PlayStyle {
@@ -77,11 +82,11 @@ class SoundPlayerState {
     auto set_restart(bool b) -> void { b_restart_ = b; }
 
    private:
-    bool   b_loop_{};
-    double time_loop_start_{};
-    double time_loop_end_{};
+    bool                  b_loop_{};
+    double                time_loop_start_{};
+    double                time_loop_end_{};
     std::optional<double> time_start_;
-    bool   b_restart_{};
+    bool                  b_restart_{};
   };
 
   SoundPlayerState(
@@ -131,6 +136,9 @@ class SoundPlayerState {
 
 using Player = std::shared_ptr<SoundPlayerState>;
 
+// A script or decoder owns these immutable bytes. The index never extends their lifetime.
+using SoundSource = std::shared_ptr<ByteSource const>;
+
 struct StaticCacheStats {
   std::size_t   entries{}, bytes{};
   std::uint64_t hits{}, reuses{};
@@ -143,28 +151,31 @@ class SoundCatalog {
     std::uint64_t                     touched{};
   };
 
-  std::map<std::string, Cached, std::less<>> cache_;
-  StaticCacheStats                           stats_;
-  std::uint64_t                              clock_{};
-  auto                                       remember(std::string const& path, Cached entry) -> void;
+  std::map<std::string, Cached, std::less<>>                          cache_;
+  std::map<std::string, std::weak_ptr<ByteSource const>, std::less<>> sources_;
+  StaticCacheStats                                                    stats_;
+  std::uint64_t                                                       clock_{};
+  auto remember(std::string const& path, Cached entry) -> void;
 
-  std::shared_ptr<SoundBus>                   bus_;
+  std::shared_ptr<SoundBus>                               bus_;
   std::map<std::string, std::vector<Player>, std::less<>> players_;
-  std::vector<audio::VoiceActivity>           activity_;
+  std::vector<audio::VoiceActivity>                       activity_;
 
  public:
   explicit SoundCatalog(audio::AudioSystem& device, SoundEvents events = {}):
     bus_(std::make_unique<SoundBus>(device, std::move(events))) {}
 
+  [[nodiscard]] auto pin(std::string const& path, std::function_ref<result<ByteSource>()> open) -> result<SoundSource>;
+  [[nodiscard]] auto first_player(std::string_view path) const -> Player;
   [[nodiscard]] auto cache_stats() const -> StaticCacheStats;
-  [[nodiscard]] auto acquire(std::string_view path, bool unique, std::function_ref<result<ByteSource>()> open,
-                             bool isolated = false)
+  [[nodiscard]] auto
+  acquire(std::string_view path, bool unique, std::function_ref<result<ByteSource>()> open, bool isolated = false)
     -> result<Player>;
   [[nodiscard]] auto update(bool advance, double dt_sec = 1.0 / 60.0) -> status;
   [[nodiscard]] auto clear() -> bool;
   [[nodiscard]] auto fade_all() -> bool;
   [[nodiscard]] auto volume(audio::division group, double rate) -> status;
   [[nodiscard]] auto load_info(std::vector<char>& text, std::function_ref<void(SoundInfo const&)> notify)
-    -> std::expected<void, std::pair<int, std::string>>;
+    -> std::expected<void, SoundInfoError>;
 };
 }  // namespace engine::runtime

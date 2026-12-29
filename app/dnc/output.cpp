@@ -13,8 +13,7 @@ auto Application::start_audio() -> bool {
   events.order.emplace([](bool local) { telemetry::Order::mark(telemetry::Order::sound, local); });
   events.failure.emplace([](auto const& path, int code) {
     journal.write(
-      std::format("Audio play failed (error={}): {}", code, PathProperty::reduce_module_directory(path)),
-      Level::error
+      std::format("Audio play failed (error={}): {}", code, PathProperty::reduce_module_directory(path)), Level::error
     );
   });
   bool trace_audio = headless && telemetry::enabled("DNC_AUDIO_TRACE");
@@ -54,11 +53,6 @@ auto Application::update_audio() -> void {
       )
     );
   }
-}
-
-auto Application::voices() const -> std::pair<std::uint64_t, std::uint64_t> {
-  auto status = core.context.audio.output_status();
-  return {status.voices_created, status.voices_played};
 }
 
 auto Application::reset_input() -> void {

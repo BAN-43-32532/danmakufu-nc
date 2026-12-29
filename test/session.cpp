@@ -1,3 +1,4 @@
+#include <cstdio>
 import std;
 import dnc.engine.platform;
 import dnc.engine.asset.image;
@@ -14,8 +15,8 @@ unsigned fault{}, depth{};
 
 void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
-    std::println(std::cerr, "lifecycle failure at line={} fault={:d} depth={:d}", loc.line(), fault, depth);
-    std::abort();
+    std::println(stderr, "lifecycle failure at line={} fault={:d} depth={:d}", loc.line(), fault, depth);
+    std::terminate();
   }
 }
 
@@ -30,7 +31,7 @@ void start(unsigned failure) {
     "--pause-on-blur=1",
     "--socd-last-input=1",
     "--logic-fps=97",
-    "--game-speed=125",
+    "--game-fps=75",
     "--audio-rate=96000",
     "--high-refresh=1",
     "--audio-speed=follow"
@@ -67,10 +68,19 @@ auto main(int argc, char** argv) -> int {
     empty.visit([](auto&) { std::_Exit(43); });
     return 44;
   }
+  {
+    void*                                     state{};
+    constexpr std::array<std::string_view, 2> sample{"session.exe", "--frame-samples"};
+    check(executor::init(&state, sample) == SDL_APP_FAILURE);
+    check(!state && journal.suppress_dialog && !journal.dialog("sampling"));
+    constexpr std::array<std::string_view, 2> invalid{"session.exe", "--unknown-option"};
+    check(executor::init(&state, invalid) == SDL_APP_FAILURE);
+    check(!state && !journal.suppress_dialog);
+  }
   using namespace engine;
   runtime::FrameControl timing;
   timing.base_fps = 75;
-  timing.speed_percent = 125;
+  timing.target_fps = 75;
   timing.skip_rate = 7;
   check(timing.effective_logic_hz() == 93.75 && timing.fast_hz() == 656.25);
   runtime::FrameStats rates;
@@ -111,7 +121,7 @@ auto main(int argc, char** argv) -> int {
     check(!display.repeat_present());
   }
   platform::InputState input;
-  check(bool(core.pacer.configure({.display_hz = 240})));
+  check(static_cast<bool>(core.pacer.configure({.display_hz = 240})));
   for (int i = 0; i <= 8; ++i) {
     core.pacer.begin_at(1'000'000'000 + std::llround(i * 1e9 / 240));
     if (i == 1) input.on_key_down(4);

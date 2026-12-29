@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import playtest
+
 ROOT = Path(__file__).resolve().parents[1]
 REPLAY = "Main_replay01.dat"
 ROUTE = "330 DOWN\n380 OK\n450 OK\n520 OK\n"
@@ -24,9 +26,7 @@ def prepare(folder: Path, exe: Path) -> Path:
     if not (source / recording).is_file():
         raise FileNotFoundError(source / recording)
     folder.mkdir(parents=True, exist_ok=False)
-    for name in ("config.dat", "th_dnh.def"):
-        shutil.copyfile(source / name, folder / name)
-    shutil.copytree(source / scripts, folder / scripts, ignore=shutil.ignore_patterns("data"))
+    playtest.prepare(source, folder, clean=True, replay=True)
     (folder / "route.keys").write_text(ROUTE, encoding="ascii", newline="\n")
     return shutil.copyfile(exe, folder / "dnc.exe")
 
@@ -54,7 +54,7 @@ def run(folder: Path, game: Path, windowed: bool) -> Path:
     else:
         with output.open("wb") as log:
             subprocess.run(
-                [*args, "--headless"],
+                [*args, "--headless", "--mute=1"],
                 cwd=folder,
                 stdout=log,
                 stderr=subprocess.STDOUT,

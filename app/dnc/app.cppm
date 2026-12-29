@@ -33,8 +33,9 @@ using System = game::StgSystemController;
 auto release_step(engine::session::EngineCore&) -> Step;
 auto claim(engine::session::EngineCore&, Step) -> bool;
 using engine::platform::desktop::output;
+
 struct PrecompileOptions {
-  bool both{}, progress{};
+  bool             both{}, progress{};
   std::string_view codepage{}, game_mode{}, multiline{};
 };
 
@@ -44,11 +45,11 @@ using Level = engine::log::Level;
 export struct Journal {
   engine::log::FileLog* sink{};
   std::mutex            gate;
-  std::string          problem;
-  std::string          active_log_path;
+  std::string           problem;
+  std::string           active_log_path;
   [[nodiscard]] auto    dialog_log_path() const -> std::string;
-  bool                  headless{};
-  SDL_Window* window{};
+  bool                  suppress_dialog{};
+  SDL_Window*           window{};
   auto                  write(std::string const&, Level = Level::info, bool script = false) const -> void;
   auto                  report(std::string const&) -> void;
   auto                  take() -> std::string;
@@ -65,53 +66,52 @@ export rt::ClientServices client_services(rt::VfsHost&, engine::script::DialectP
 struct Menu;
 
 export struct Application {
-  auto                                                                dump_projected_layers(std::string const&) -> void;
-  auto                                                                task_count() const -> unsigned;
-  engine::session::EngineCore&                                        core;
-  Configuration&                                                      config;
-  engine::platform::SingleInstance                                    instance;
-  std::string                                                         instance_directory;
-  rt::VfsHost                                                         files{PathProperty::module_directory()};
-  rt::FrameControl                                                    timing;
-  rt::SlowObservers<std::weak_ptr<game::PseudoSlowInformation>>       clocks;
-  int                                                                 fast_key = 29;
-  bool                                                                automatic{}, running{};
-  rt::InputHost                                                       input;
-  std::map<int, engine::input::VirtualKey>                            bindings;
-  rt::GraphicsHost                                                    graphics;
-  rt::TextureCatalog                                                  textures;
-  engine::shader::ShaderRegistry                                      programs;
+  auto                                                               dump_projected_layers(std::string const&) -> void;
+  auto                                                               task_count() const -> unsigned;
+  engine::session::EngineCore&                                       core;
+  Configuration&                                                     config;
+  engine::platform::SingleInstance                                   instance;
+  std::string                                                        instance_directory;
+  rt::VfsHost                                                        files{PathProperty::module_directory()};
+  rt::FrameControl                                                   timing;
+  int                                                                fast_key = 29;
+  bool                                                               automatic{}, running{};
+  rt::InputHost                                                      input;
+  std::map<int, engine::input::VirtualKey>                           bindings;
+  rt::GraphicsHost                                                   graphics;
+  rt::TextureCatalog                                                 textures;
+  engine::shader::ShaderRegistry                                     programs;
   std::map<std::string, std::shared_ptr<engine::preload::GpuEffect>> effects;
-  std::mutex                                                          shader_gate;
-  std::thread::id const                                               render_thread{std::this_thread::get_id()};
-  std::atomic_bool                                                    shaders_pending{};
-  auto                                                                warm_shaders() -> void;
-  rt::MeshCatalog                                                     meshes;
-  rt::TextHost                                                        glyphs;
+  std::mutex                                                         shader_gate;
+  std::thread::id const                                              render_thread{std::this_thread::get_id()};
+  std::atomic_bool                                                   shaders_pending{};
+  auto                                                               warm_shaders() -> void;
+  rt::MeshCatalog                                                    meshes;
+  rt::TextHost                                                       glyphs;
 
   std::mutex                               font_gate;
   engine::platform::desktop::FontFaceCache layout_faces;
   auto                                     resolve_layout_font(engine::text::FontStyle& font) -> void;
 
   std::map<std::string, engine::platform::desktop::Font> fonts;
-  std::unique_ptr<rt::SoundCatalog>     sounds;
-  long                                  last_error{};
-  bool                                  lifetime = telemetry::enabled("DNC_AUDIO_LIFETIME");
-  game::Services                        api;
-  game::SessionScope                    scope{api};
-  game::Counters                        counters;
-  game::Trace                           trace;
-  std::optional<telemetry::Measure>     measure;
-  std::shared_ptr<System>               system;
+  std::unique_ptr<rt::SoundCatalog>                      sounds;
+  long                                                   last_error{};
+  bool                                                   lifetime = telemetry::enabled("DNC_AUDIO_LIFETIME");
+  game::Services                                         api;
+  game::SessionScope                                     scope{api};
+  game::Counters                                         counters;
+  game::Trace                                            trace;
+  std::optional<telemetry::Measure>                      measure;
+  std::unique_ptr<System>                                system;
+  bool                                                   package_only{};
 
   std::unique_ptr<Menu> menu;
   auto                  clear_menu() noexcept -> void;
-  bool                  package_only{};
   engine::session::Fade fade;
   auto                  launch(
-    std::shared_ptr<ScriptInformation> const&,
-    std::shared_ptr<ScriptInformation> const&,
-    std::shared_ptr<ReplayInformation> const&,
+    std::shared_ptr<ScriptInformation const> const&,
+    std::shared_ptr<ScriptInformation const> const&,
+    ReplayInformation*,
     bool
   ) -> void;
   bool scene_pending{};
@@ -119,33 +119,33 @@ export struct Application {
   auto transition() -> void;
   Application(engine::session::EngineCore&, Configuration&);
   ~Application();
-  Application(Application const&)            = delete;
-  Application(Application&&)                 = delete;
-  auto         operator=(Application const&) -> Application& = delete;
-  auto         operator=(Application&&) -> Application&      = delete;
-  auto         reset() -> void;
-  auto         work() -> void;
-  auto         paint_scene() -> void;
-  auto         render() -> void;
-  auto         start(SDL_Window*) -> bool;
-  auto         iterate() -> bool;
-  auto         logic_step(bool final_step, unsigned steps) -> bool;
-  auto         finish() -> void;
-  auto         reset_input() -> void;
-  auto         resume_timing() -> void;
-  bool         stage_paused{};
-  bool         invincible{};
-  auto         clear_keys() -> void;
-  auto         reset_keys() -> void;
-  auto         key(int) const -> int;
-  auto         update_input() -> void;
-  auto         skip() const -> bool;
-  auto         fps() const -> float;
-  auto         begin(bool clear = true) -> void;
-  auto         end(bool snapshot = false, bool display = true) -> void;
-  auto         resize(unsigned, unsigned, float, bool refresh = false) -> void;
-  auto         recover() -> void;
-  auto         capture(
+  Application(Application const&)                    = delete;
+  Application(Application&&)                         = delete;
+  auto operator=(Application const&) -> Application& = delete;
+  auto operator=(Application&&) -> Application&      = delete;
+  auto reset() -> void;
+  auto work() -> void;
+  auto paint_scene() -> void;
+  auto render() -> void;
+  auto start(SDL_Window*) -> bool;
+  auto iterate() -> bool;
+  auto logic_step(bool final_step, unsigned steps) -> bool;
+  auto finish() -> void;
+  auto reset_input() -> void;
+  auto resume_timing() -> void;
+  bool stage_paused{};
+  bool invincible{};
+  auto clear_keys() -> void;
+  auto reset_keys() -> void;
+  auto key(int) const -> int;
+  auto update_input() -> void;
+  auto skip() const -> bool;
+  auto fps() const -> float;
+  auto begin(bool clear = true) -> void;
+  auto end(bool snapshot = false, bool display = true) -> void;
+  auto resize(unsigned, unsigned, float, bool refresh = false) -> void;
+  auto recover() -> void;
+  auto capture(
     gfx::RenderTargetHandle,
     std::string const&,
     std::optional<gfx::Region> rect   = {},
@@ -154,7 +154,6 @@ export struct Application {
   ) -> bool;
   auto start_audio() -> bool;
   auto update_audio() -> void;
-  auto voices() const -> std::pair<std::uint64_t, std::uint64_t>;
   auto connect() -> void;
   auto connect_assets() -> void;
   auto read(std::string const&, bool dimensions = false) -> rt::ImageBytes;
@@ -163,36 +162,36 @@ export struct Application {
   auto layout(std::string const&, engine::text::LayoutOptions const&, unsigned depth = 0) -> engine::dx::TextGeometry;
   auto install(std::string const&) -> bool;
   SDL_Window* main_window{};
-  bool                     screenshot{}, initial_screen{true};
+  bool        screenshot{}, initial_screen{true};
 
-  bool                                 sampling{};
-  bool                                 pause_on_blur{true}, blur_paused{}, skip_key_enabled{true};
-  bool                                 socd_last_input{};
-  engine::input::SocdResolver          socd_resolver{};
-  int                                  pulse{};
-  std::int64_t                         last_sample{};
-  std::string                          default_window_title;
-  std::int64_t                         last_update_time{}, last_render_time{};
-  bool                                 headless = false, warp = false, dump_layers = false;
-  int                                  warp_from{}, warp_scale{1};
-  bool                                 sample_only{}, hold_shot{}, through_stages{};
-  std::map<int, int>                   captures, stage_captures;
-  double                               sync_display_hz{};
-  engine::presentation::BackendRequest backend_request;
-  float                                initial_dpi{1};
-  std::string                         dump;
-  gfx::PresentConfig                   present;
-  gfx::sprite_filter                   sprite_filter{gfx::sprite_filter::linear};
-  int                                  frames = 0, frame_limit = 300, exit_code = 1;
-  engine::script::DialectProfile       dialect{};
-  engine::presentation::GameMode       game_mode{engine::presentation::GameMode::automatic};
-  std::optional<bool>                  replay_rng_ph3{};
-  bool                                 live_stage{};
-  std::vector<int>                     checkpoints;
-  int                                  stage_seed{}, stage_limit = 0, max_shots = 0, sampled_frame = 0;
-  std::uint64_t                        input_hash = 14695981039346656037ULL;
-  std::uint32_t                        started    = 0;
-  std::map<int, int>                   keys, stage_keys;
+  bool                                   sampling{};
+  bool                                   pause_on_blur{true}, blur_paused{}, skip_key_enabled{true};
+  bool                                   socd_last_input{};
+  engine::input::SocdResolver            socd_resolver{};
+  int                                    pulse{};
+  std::int64_t                           last_sample{};
+  std::string                            default_window_title;
+  std::int64_t                           last_update_time{}, last_render_time{};
+  bool                                   headless = false, warp = false, dump_layers = false;
+  int                                    warp_from{}, warp_scale{1};
+  bool                                   sample_only{}, hold_shot{}, through_stages{}, stage_reported{};
+  std::map<int, int>                     captures, stage_captures;
+  double                                 sync_display_hz{};
+  engine::presentation::BackendRequest   backend_request;
+  float                                  initial_dpi{1};
+  std::string                            dump;
+  gfx::PresentConfig                     present;
+  gfx::sprite_filter                     sprite_filter{gfx::sprite_filter::linear};
+  int                                    frames = 0, frame_limit = 300, exit_code = 1;
+  engine::script::DialectProfile         dialect{};
+  engine::presentation::GameMode         game_mode{engine::presentation::GameMode::automatic};
+  std::optional<engine::script::RngMode> replay_rng{};
+  bool                                   live_stage{};
+  std::vector<int>                       checkpoints;
+  int                                    stage_seed{}, stage_limit = 0, max_shots = 0, sampled_frame = 0;
+  std::uint64_t                          input_hash = 14695981039346656037ULL;
+  std::uint32_t                          started    = 0;
+  std::map<int, int>                     keys, stage_keys;
 };
 
 export namespace executor {

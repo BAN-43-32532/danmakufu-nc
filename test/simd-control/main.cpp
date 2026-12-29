@@ -8,13 +8,13 @@ int main() {
   Block        b{};
   std::mt19937 rng(73);
   for (std::size_t i = 0; i < n; ++i) {
-    b.x[i]  = double(rng() % 384);
-    b.y[i]  = double(rng() % 448);
-    b.vx[i] = double(rng() % 100) * 1e-5;
+    b.x[i]  = static_cast<double>(rng() % 384);
+    b.y[i]  = static_cast<double>(rng() % 448);
+    b.vx[i] = static_cast<double>(rng() % 100) * 1e-5;
     b.vy[i] = -b.vx[i];
-    b.ax[i] = double(rng() % 11) * 1e-10;
+    b.ax[i] = static_cast<double>(rng() % 11) * 1e-10;
     b.ay[i] = -b.ax[i];
-    b.r[i]  = double(rng() % 100) + 4.;
+    b.r[i]  = static_cast<double>(rng() % 100) + 4.;
   }
   auto time = [&](auto op) {
     std::array<double, 101> times{};

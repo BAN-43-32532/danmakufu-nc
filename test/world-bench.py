@@ -3,11 +3,14 @@ from pathlib import Path
 import argparse
 import ctypes as ct
 import hashlib
+import os
 import re
 import shutil
 import statistics
 import subprocess
 import tempfile
+
+import playtest
 
 root = Path(__file__).resolve().parents[1]
 build = root/'build'
@@ -37,16 +40,10 @@ def pin():
 
 def prepare(folder, game):
     src = root/'playtest'/game
-    for name in ['config.dat', 'th_dnh.def']:
-        shutil.copyfile(src/name,folder/name)
-    if game=='dlw':
-        for name in ['script','data','languages','resource']:
-            shutil.copytree(src/name,folder/name)
-        shutil.copyfile(src/'DLW.dat',folder/'DLW.dat')
-        (folder/'replay').mkdir()
-        shutil.copyfile(src/'replay/DLW_replay1.dat',folder/'replay/DLW_replay1.dat')
-    else:
-        shutil.copytree(src/'script/th_hsob',folder/'script/th_hsob',ignore=shutil.ignore_patterns('data'))
+    playtest.prepare(src, folder, clean=game=="hsob")
+    if game=="dlw":
+        (folder/"replay").mkdir()
+        playtest.stage_file(src/"replay/DLW_replay1.dat",folder/"replay/DLW_replay1.dat")
 
 
 def execute(scene, version, folder, iteration, profile, log):
@@ -57,7 +54,7 @@ def execute(scene, version, folder, iteration, profile, log):
     shutil.copyfile(base/exe.name,exe)
     keys = scene+'.keys'
     shutil.copyfile(root/'tool'/keys,folder/keys)
-    args = [str(exe),'--headless','--simd=avx2','--keys',keys]
+    args = [str(exe),'--headless','--mute=1','--simd=avx2','--keys',keys]
     if scene.startswith('dlw'):
         args += ['--stage-frames','2000']
     else:
@@ -72,7 +69,7 @@ def execute(scene, version, folder, iteration, profile, log):
     private = folder/('cache-'+version)
     if private.exists():
         private.rename(cache)
-    result = subprocess.run(args,cwd=folder,capture_output=True,timeout=180,creationflags=subprocess.CREATE_NO_WINDOW)
+    result = subprocess.run(args,cwd=folder,env=dict(os.environ,DNC_NO_UPDATE="1",DNC_ORDER_SEED="12345"),capture_output=True,timeout=180,creationflags=subprocess.CREATE_NO_WINDOW)
     # The title persists menu choices even in headless mode. Preserve the same
     # canonical script path and give each process its own fresh save state.
     saved = folder/'script/th_hsob/data'

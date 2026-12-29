@@ -67,7 +67,7 @@ struct Socket {
   ~Socket() { if (fd != INVALID_SOCKET) closesocket(fd); }
   bool write(std::string_view data) const {
     while (!data.empty()) {
-      auto n = send(fd, data.data(), int(data.size()), 0);
+      auto n = send(fd, data.data(), static_cast<int>(data.size()), 0);
       if (n <= 0) return false;
       data.remove_prefix(static_cast<std::size_t>(n));
     }
@@ -82,7 +82,7 @@ struct Fixture {
   std::jthread worker;
 
   bool start() {
-    asset.assign(std::size_t(options.size) << 19, 'x');
+    asset.assign(static_cast<std::size_t>(options.size) << 19, 'x');
     auto hash = hex(digest(asset));
     manifest = R"({"version":"9.9.9","notes_en":"Local update test","notes_zh":"本地更新测试","notes_ja":"更新テスト")";
     if (!options.manual)
@@ -128,11 +128,11 @@ struct Fixture {
 
   void serve(Socket const& client, std::stop_token stop) const {
     std::string request;
+    std::string chunk(1024, '\0');
     while (!request.contains("\r\n") && request.size() < 4096) {
-      std::array<char, 1024> chunk{};
-      auto n = recv(client.fd, chunk.data(), int(chunk.size()), 0);
+      auto n = recv(client.fd, chunk.data(), static_cast<int>(chunk.size()), 0);
       if (n <= 0) return;
-      request.append(chunk.data(), std::size_t(n));
+      request.append(chunk.data(), static_cast<std::size_t>(n));
     }
     auto path = std::string_view{request}.substr(0, request.find("\r\n"));
     bool up = path.starts_with("GET /lenen.vip/") ? options.primary : options.secondary;
@@ -151,10 +151,10 @@ struct Fixture {
     auto limit = 2 * asset.size() * options.fail / 100;
     auto start = std::chrono::steady_clock::now();
     std::size_t sent{};
-    auto rate = std::size_t(options.rate) * 1024;
+    auto        rate = static_cast<std::size_t>(options.rate) * 1024;
     while (!data.empty() && !stop.stop_requested()) {
       if (offset + sent >= limit) return;
-      auto count = std::min({data.size(), 16384uz, rate / 20, limit - offset - sent});
+      auto count = std::ranges::min({data.size(), 16384uz, rate / 20, limit - offset - sent});
       if (!client.write(data.substr(0, count))) return;
       sent += count;
       data.remove_prefix(count);

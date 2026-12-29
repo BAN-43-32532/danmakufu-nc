@@ -28,11 +28,12 @@ class ReplayInformation: public ReplayHeader {
   class StageData;
 
  private:
-  std::shared_ptr<runtime::ScriptCommonData> user_data_;
-  std::map<int, std::shared_ptr<StageData>>  map_stage_data_;
+  runtime::ScriptCommonData                 user_data_;
+  std::map<int, std::shared_ptr<StageData>> map_stage_data_;
 
  public:
-  ReplayInformation();
+  ReplayInformation() = default;
+  [[nodiscard]] static auto from_data(ReplayData data) -> std::unique_ptr<ReplayInformation>;
 
   auto get_path() -> std::string { return path; }
 
@@ -81,8 +82,8 @@ class ReplayInformation: public ReplayHeader {
 
   auto        save_to_file(std::string const& script_path, int index) -> bool;
   static auto create_from_file(std::string const& script_path, std::string const& source_filename)
-    -> std::shared_ptr<ReplayInformation>;
-  static auto create_from_file(std::string const& path) -> std::shared_ptr<ReplayInformation>;
+    -> std::unique_ptr<ReplayInformation>;
+  static auto create_from_file(std::string const& path) -> std::unique_ptr<ReplayInformation>;
 };
 
 class ReplayInformation::StageData: public StageReplayData {
@@ -134,13 +135,11 @@ class ReplayInformation::StageData: public StageReplayData {
 
   auto get_frame_per_second_average() -> double;
 
-  auto get_replay_key_record() -> std::shared_ptr<record::RecordBuffer> { return record_key_; }
+  [[nodiscard]] auto get_replay_key_record() noexcept -> record::RecordBuffer* { return &record_key_; }
 
-  auto set_replay_key_record(std::shared_ptr<record::RecordBuffer> rec) -> void { record_key_ = std::move(rec); }
-
-  auto get_common_data_area_list() -> std::set<std::string>;
-  auto get_common_data(std::string const& area) -> std::shared_ptr<runtime::ScriptCommonData>;
-  auto set_common_data(std::string const& area, std::shared_ptr<runtime::ScriptCommonData> const& shared_area) -> void;
+  auto               get_common_data_area_list() -> std::set<std::string>;
+  [[nodiscard]] auto get_common_data(std::string const& area) -> std::unique_ptr<runtime::ScriptCommonData>;
+  auto               set_common_data(std::string const& area, runtime::ScriptCommonData const* data) -> void;
 
   auto get_player_script_id() -> std::string { return player_id; }
 
@@ -172,19 +171,20 @@ class ReplayInformation::StageData: public StageReplayData {
 
  private:
   std::map<std::string, runtime::ScriptCommonData> areas_;
-  std::shared_ptr<record::RecordBuffer> record_key_;
+  record::RecordBuffer                             record_key_;
 };
 
 class ReplayInformationManager {
  public:
   ReplayInformationManager() = default;
 
-  auto update_information_list(std::string const& path_script) -> void;
-  auto get_index_list() -> std::vector<int>;
-  auto get_information(int index) -> std::shared_ptr<ReplayInformation>;
+  auto               update_information_list(std::string const& path_script) -> void;
+  auto               get_index_list() -> std::vector<int>;
+  [[nodiscard]] auto get_information(int index) const -> ReplayInformation*;
+  [[nodiscard]] auto take_information(int index) -> std::unique_ptr<ReplayInformation>;
 
  protected:
-  std::map<int, std::shared_ptr<ReplayInformation>> map_info_;
+  std::map<int, std::unique_ptr<ReplayInformation>> map_info_;
 };
 }  // namespace engine::stg
 
@@ -210,25 +210,27 @@ class Paths: public utility::PathProperty {
 
 class ScriptInformation {
   ScriptMetadata data_;
-  using Info = std::shared_ptr<ScriptInformation>;
+  // Immutable scan results cross from the menu worker to the frame thread.
+  // The final menu list or active scene releases the metadata.
+  using Info = std::shared_ptr<ScriptInformation const>;
   using List = std::vector<Info>;
   static auto adapt(std::vector<ScriptMetadata> scripts) -> List;
 
  public:
-  static constexpr int     TYPE_UNKNOWN = std::to_underlying(ScriptType::unknown);
-  static constexpr int     TYPE_PLAYER  = std::to_underlying(ScriptType::player);
-  static constexpr int     TYPE_SINGLE  = std::to_underlying(ScriptType::single);
-  static constexpr int     TYPE_PLURAL  = std::to_underlying(ScriptType::plural);
-  static constexpr int     TYPE_STAGE   = std::to_underlying(ScriptType::stage);
-  static constexpr int     TYPE_PACKAGE = std::to_underlying(ScriptType::package);
-  static constexpr int     MAX_ID       = 8;
-  static constexpr std::string_view DEFAULT = "DEFAULT";
+  static constexpr int              TYPE_UNKNOWN = std::to_underlying(ScriptType::unknown);
+  static constexpr int              TYPE_PLAYER  = std::to_underlying(ScriptType::player);
+  static constexpr int              TYPE_SINGLE  = std::to_underlying(ScriptType::single);
+  static constexpr int              TYPE_PLURAL  = std::to_underlying(ScriptType::plural);
+  static constexpr int              TYPE_STAGE   = std::to_underlying(ScriptType::stage);
+  static constexpr int              TYPE_PACKAGE = std::to_underlying(ScriptType::package);
+  static constexpr int              MAX_ID       = 8;
+  static constexpr std::string_view DEFAULT      = "DEFAULT";
 
   explicit ScriptInformation(ScriptMetadata data): data_(std::move(data)) {}
 
   [[nodiscard]] auto type_code() const noexcept -> int { return std::to_underlying(data_.type); }
 
-  [[nodiscard]] auto get_script_path() const -> std::string { return data_.path; }
+  [[nodiscard]] auto get_script_path() const noexcept -> std::string const& { return data_.path; }
 
   [[nodiscard]] auto get_archive_path() const -> std::string { return data_.archive; }
 
@@ -248,28 +250,28 @@ class ScriptInformation {
 
   [[nodiscard]] auto get_replay_name() const -> std::string { return data_.replay_name; }
 
-  [[nodiscard]] auto get_player_list() const -> std::vector<std::string> {
-    return data_.players;
-  }
+  [[nodiscard]] auto get_player_list() const noexcept -> std::vector<std::string> const& { return data_.players; }
 
   [[nodiscard]] static auto create_script_information(
     runtime::ClientServices const& host,
-    std::string const&            path,
+    std::string const&             path,
     bool                           need  = true,
-    std::string*                  error = nullptr
+    std::string*                   error = nullptr
   ) -> Info;
   [[nodiscard]] static auto create_script_information(
     std::string const& path,
     std::string_view   archive,
-    std::string const&  bytes,
-    bool                need  = true,
-    std::string*       error = nullptr
+    std::string const& bytes,
+    bool               need     = true,
+    std::string*       error    = nullptr,
+    bool               extended = false
   ) -> Info;
-  [[nodiscard]] auto        create_player_script_information_list(runtime::ClientServices const& host) const -> List;
-  [[nodiscard]] static auto create_script_information_list(std::string const& path, bool need = true) -> List;
-  [[nodiscard]] static auto find_player_script_information_list(std::string const& root) -> List;
+  [[nodiscard]] auto create_player_script_information_list(runtime::ClientServices const& host) const -> List;
+  [[nodiscard]] static auto
+  create_script_information_list(std::string const& path, bool need = true, bool extended = false) -> List;
+  [[nodiscard]] static auto find_player_script_information_list(std::string const& root, bool extended = false) -> List;
   static auto               sort_player_list(List& list) -> void;
-  [[nodiscard]] static auto is_exclude_extension(std::string_view extension) -> bool;
+  [[nodiscard]] static auto is_exclude_extension(std::string_view extension, bool extended = false) -> bool;
 };
 }  // namespace engine::stg
 
@@ -281,12 +283,13 @@ template<class T>
 concept information_type = std::derived_from<T, Information>;
 
 class ControlScriptInformation: public Information {
-  std::vector<std::shared_ptr<ScriptInformation>> players_;
-  ReplayInformationManager                        replays_;
+  std::vector<std::shared_ptr<ScriptInformation const>> players_;
+  ReplayInformationManager                              replays_;
 
  public:
-  auto load_free_player_list() -> void {
-    players_ = ScriptInformation::find_player_script_information_list(Paths::get_player_script_root_directory());
+  auto load_free_player_list(bool extended) -> void {
+    players_ =
+      ScriptInformation::find_player_script_information_list(Paths::get_player_script_root_directory(), extended);
     ScriptInformation::sort_player_list(players_);
   }
 
@@ -369,17 +372,19 @@ class SystemInformation: public Information, public SystemState {
 
   auto set_replay_save_scene_script_path(std::string path) -> void { this->save_path = std::move(path); }
 
-  [[nodiscard]] auto get_main_script_information() const noexcept -> std::shared_ptr<ScriptInformation> const& {
+  [[nodiscard]] auto get_main_script_information() const noexcept -> std::shared_ptr<ScriptInformation const> const& {
     return info_main_;
   }
 
-  auto set_main_script_information(std::shared_ptr<ScriptInformation> info) -> void { info_main_ = std::move(info); }
-
-  [[nodiscard]] auto get_active_replay_information() const noexcept -> std::shared_ptr<ReplayInformation> const& {
-    return info_replay_active_;
+  auto set_main_script_information(std::shared_ptr<ScriptInformation const> info) -> void {
+    info_main_ = std::move(info);
   }
 
-  auto set_active_replay_information(std::shared_ptr<ReplayInformation> info) -> void {
+  [[nodiscard]] auto get_active_replay_information() const noexcept -> ReplayInformation* {
+    return info_replay_active_.get();
+  }
+
+  auto set_active_replay_information(std::unique_ptr<ReplayInformation> info) -> void {
     info_replay_active_ = std::move(info);
   }
 
@@ -394,13 +399,12 @@ class SystemInformation: public Information, public SystemState {
   [[nodiscard]] auto get_replay_target_key_list() const noexcept -> std::set<int> const& { return this->keys; }
 
  private:
-  std::shared_ptr<ScriptInformation> info_main_;
-  std::shared_ptr<ReplayInformation> info_replay_active_;
+  std::shared_ptr<ScriptInformation const> info_main_;
+  std::unique_ptr<ReplayInformation>       info_replay_active_;
 };
 
-inline auto stage_rng(script::RngMode mode, std::optional<bool> ph3) -> script::RngMode {
-  if (mode == script::RngMode::ph3sx_xoshiro256ss || !ph3) return mode;
-  return *ph3 ? script::RngMode::ph3_mt_u32 : script::RngMode::woo_std_uniform;
+inline auto stage_rng(script::RngMode mode, std::optional<script::RngMode> requested) -> script::RngMode {
+  return mode == script::RngMode::ph3sx_xoshiro256ss ? mode : requested.value_or(mode);
 }
 
 template<class Rectangle>
@@ -440,17 +444,19 @@ class StageInformation: public Information, public StageState {
 
   auto set_stage_index(int input) -> void { this->index = input; }
 
-  [[nodiscard]] auto get_main_script_information() -> std::shared_ptr<ScriptInformation> { return info_main_script_; }
+  [[nodiscard]] auto get_main_script_information() -> std::shared_ptr<ScriptInformation const> {
+    return info_main_script_;
+  }
 
-  auto set_main_script_information(std::shared_ptr<ScriptInformation> info) -> void {
+  auto set_main_script_information(std::shared_ptr<ScriptInformation const> info) -> void {
     info_main_script_ = std::move(info);
   }
 
-  [[nodiscard]] auto get_player_script_information() -> std::shared_ptr<ScriptInformation> {
+  [[nodiscard]] auto get_player_script_information() -> std::shared_ptr<ScriptInformation const> {
     return info_player_script_;
   }
 
-  auto set_player_script_information(std::shared_ptr<ScriptInformation> info) -> void {
+  auto set_player_script_information(std::shared_ptr<ScriptInformation const> info) -> void {
     info_player_script_ = std::move(info);
   }
 
@@ -540,8 +546,8 @@ class StageInformation: public Information, public StageState {
   auto set_stage_start_time(std::int64_t time) -> void { this->start_time = time; }
 
  protected:
-  std::shared_ptr<ScriptInformation>            info_main_script_;
-  std::shared_ptr<ScriptInformation>            info_player_script_;
+  std::shared_ptr<ScriptInformation const>      info_main_script_;
+  std::shared_ptr<ScriptInformation const>      info_player_script_;
   std::shared_ptr<PlayerInformation>            info_player_object_;
   std::shared_ptr<ReplayInformation::StageData> replay_stage_data_;
 
@@ -580,8 +586,8 @@ class PackageInformation:
   public Information,
   public PackageState<
     std::shared_ptr<StageStartData<Stage>>,
-    std::shared_ptr<ReplayInformation>,
-    std::shared_ptr<ScriptInformation>> {
+    std::unique_ptr<ReplayInformation>,
+    std::shared_ptr<ScriptInformation const>> {
  public:
   [[nodiscard]] auto is_end() -> bool { return this->ended; }
 
@@ -605,13 +611,15 @@ class PackageInformation:
 
   auto get_stage_data_list() -> std::vector<std::shared_ptr<StageStartData<Stage>>>& { return this->stages; }
 
-  [[nodiscard]] auto get_replay_information() -> std::shared_ptr<ReplayInformation> { return this->replay; }
+  [[nodiscard]] auto get_replay_information() const noexcept -> ReplayInformation* { return this->replay.get(); }
 
-  auto set_replay_information(std::shared_ptr<ReplayInformation> info) -> void { this->replay = std::move(info); }
+  auto set_replay_information(std::unique_ptr<ReplayInformation> info) -> void { this->replay = std::move(info); }
 
-  [[nodiscard]] auto get_main_script_information() -> std::shared_ptr<ScriptInformation> { return this->script; }
+  [[nodiscard]] auto get_main_script_information() -> std::shared_ptr<ScriptInformation const> { return this->script; }
 
-  auto set_main_script_information(std::shared_ptr<ScriptInformation> info) -> void { this->script = std::move(info); }
+  auto set_main_script_information(std::shared_ptr<ScriptInformation const> info) -> void {
+    this->script = std::move(info);
+  }
 
   [[nodiscard]] auto get_package_start_time() -> std::int64_t { return this->start_time; }
 
@@ -663,12 +671,11 @@ class ReplayKeys {
 template<class Host, class Stage, class Package, class End, class Save, class Info>
 class SystemController {
   using StartData = StageStartData<Info>;
-  using Record    = std::shared_ptr<ReplayInformation>;
 
   auto host() noexcept -> Host& { return static_cast<Host&>(*this); }
 
  protected:
-  std::shared_ptr<SystemInformation>                info_system_;
+  std::unique_ptr<SystemInformation>                info_system_;
   std::shared_ptr<runtime::ScriptEngineCache>       script_engine_cache_;
   std::shared_ptr<runtime::ScriptCommonDataManager> common_data_manager_;
   std::shared_ptr<End>                              end_scene_;
@@ -678,18 +685,18 @@ class SystemController {
   std::unique_ptr<ControlScriptInformation>         info_control_script_;
 
  public:
-  engine::presentation::GameMode game_mode{engine::presentation::GameMode::automatic};
-  std::optional<bool>            replay_rng_ph3{};
-  int                            live_stage_seed{};
+  engine::presentation::GameMode         game_mode{engine::presentation::GameMode::automatic};
+  std::optional<engine::script::RngMode> replay_rng{};
+  int                                    live_stage_seed{};
 
-  auto initialize_state(std::shared_ptr<SystemInformation> system) -> void {
+  auto initialize_state(std::unique_ptr<SystemInformation> system) -> void {
     info_system_         = std::move(system);
     common_data_manager_ = std::make_unique<runtime::ScriptCommonDataManager>(runtime::client_thread_id());
     script_engine_cache_ = std::make_unique<runtime::ScriptEngineCache>();
     info_control_script_ = std::make_unique<ControlScriptInformation>();
   }
 
-  [[nodiscard]] auto& get_system_information() noexcept { return info_system_; }
+  [[nodiscard]] auto get_system_information() const noexcept -> SystemInformation* { return info_system_.get(); }
 
   [[nodiscard]] auto stage_owner() const noexcept { return stage_controller_; }
 
@@ -705,8 +712,8 @@ class SystemController {
 
   [[nodiscard]] auto get_common_data_manager() const { return common_data_manager_; }
 
-  auto launch_scene(std::shared_ptr<ScriptInformation> player, Record const& replay, auto mount) -> void {
-    auto system = info_system_;
+  auto launch_scene(std::shared_ptr<ScriptInformation const> player, ReplayInformation* replay, auto mount) -> void {
+    auto* system = get_system_information();
     if (!system) return;
     auto main = system->get_main_script_information();
     if (!main) return system->record_error("missing main script");
@@ -783,7 +790,7 @@ class SystemController {
     info_system_->enter_end(stage && stage->is_replay(), [&] {
       auto replay = host().create_replay_information();
       if (!replay) return false;
-      info_system_->set_active_replay_information(replay);
+      info_system_->set_active_replay_information(std::move(replay));
       std::shared_ptr<End> next = std::make_unique<End>(&host());
       end_scene_                = next;
       next->start_scene();
@@ -800,9 +807,9 @@ class SystemController {
     });
   }
 
-  [[nodiscard]] auto record_replay(auto now) -> Record {
+  [[nodiscard]] auto record_replay(auto now) -> std::unique_ptr<ReplayInformation> {
     if (!info_system_) return {};
-    std::shared_ptr<ReplayInformation> res = std::make_unique<ReplayInformation>();
+    auto res = std::make_unique<ReplayInformation>();
 
     if (stage_controller_ == nullptr) {
       info_system_->record_error("no stage to record");
@@ -828,23 +835,20 @@ class SystemController {
         info_system_->record_error("missing replay package");
         return {};
       }
-      auto read =
-        [&](auto const& start) -> std::optional<std::pair<int, std::shared_ptr<ReplayInformation::StageData>>> {
-        if (start == nullptr) {
+      for (auto const& start: package->get_stage_data_list()) {
+        if (!start) {
           info_system_->record_error("missing replay stage");
           return {};
         }
-        auto stage = start->get_stage_information();
-        if (stage == nullptr || stage->get_replay_data() == nullptr) {
+        auto const stage = start->get_stage_information();
+        auto       data  = stage ? stage->get_replay_data() : nullptr;
+        if (!data) {
           info_system_->record_error("incomplete replay stage");
           return {};
         }
-        return std::pair{stage->get_stage_index(), stage->get_replay_data()};
-      };
-      if (!active.collect(package->get_stage_data_list(), read, [&](int id, auto data) {
-        res->set_stage_data(id, data);
-      }))
-        return {};
+        active.append(*data);
+        res->set_stage_data(stage->get_stage_index(), std::move(data));
+      }
     } else {
       res->set_stage_data(0, info_last_stage->get_replay_data());
       active.append(*info_last_stage->get_replay_data());
@@ -884,7 +888,7 @@ class SystemController {
 template<class System, class Manager, class Information>
 class PackageController {
   System*                      system_{};
-  std::shared_ptr<Information> info_;
+  std::unique_ptr<Information> info_;
   std::shared_ptr<Manager>     manager_;
 
  public:
@@ -892,7 +896,7 @@ class PackageController {
 
   [[nodiscard]] auto get_system_controller() const noexcept { return system_; }
 
-  [[nodiscard]] auto get_package_information() const noexcept { return info_; }
+  [[nodiscard]] auto get_package_information() const noexcept -> Information* { return info_.get(); }
 
   [[nodiscard]] auto get_script_manager() const noexcept { return manager_; }
 
@@ -910,12 +914,11 @@ class PackageController {
     info_        = std::make_unique<Information>();
     manager_     = std::make_unique<Manager>(system_);
     auto current = manager_;
-    auto state   = info_;
-    state->set_main_script_information(main);
+    info_->set_main_script_information(main);
     auto path = main->get_script_path();
     log(path);
     if (!launch(current, {path, role})) return system->record_error(script::from_script_text(current->load_error()));
-    state->set_package_start_time(clock());
+    if (current == manager_) info_->set_package_start_time(clock());
   }
 
   auto run_frame_step() -> void {
@@ -940,7 +943,8 @@ class ExtensionController {
   auto release(Step op, auto const& stage) -> void {
     if (op == Step::finalize) finish_extension(manager_);
     if (op == Step::leave && stage)
-      if (auto scripts = stage->get_script_manager_r(); scripts != nullptr) scripts->request_event_all(stage_event(pause_leave));
+      if (auto scripts = stage->get_script_manager_r(); scripts != nullptr)
+        scripts->request_event_all(stage_event(pause_leave));
   }
 
  public:
@@ -963,7 +967,8 @@ class ExtensionController {
       switch (op) {
       case Step::enter:
         if (stage)
-          if (auto scripts = stage->get_script_manager_r(); scripts != nullptr) scripts->request_event_all(stage_event(pause_enter));
+          if (auto scripts = stage->get_script_manager_r(); scripts != nullptr)
+            scripts->request_event_all(stage_event(pause_enter));
         break;
       case Step::manager: {
         manager_.reset();
@@ -1004,13 +1009,19 @@ class ExtensionController {
     if (!info) return;
     auto stage = system_->stage_owner();
     auto state = stage ? stage->get_stage_information() : nullptr;
-    info->resolve_extension(kind_, state.get(), info->is_package_mode(), value.is_integer() ? static_cast<double>(value.as_int()) : value.as_real(), [&](Step op) {
+    info->resolve_extension(
+      kind_,
+      state.get(),
+      info->is_package_mode(),
+      value.is_integer() ? static_cast<double>(value.as_int()) : value.as_real(),
+      [&](Step op) {
       if (token != epoch_) return;
       if (op == Step::go_end) system_->trans_stg_end_scene();
       else if (op == Step::go_save) system_->trans_replay_save_scene();
       else if (op == Step::reset_input) reset();
       else release(op, stage);
-    });
+    }
+    );
   }
 
   auto render_frame() -> void {

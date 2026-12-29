@@ -14,7 +14,13 @@ using View                       = std::span<std::byte const>;
 constexpr std::string_view magic = "REPLAY";
 constexpr auto             limit = std::numeric_limits<int>::max();
 static_assert(
-  sizeof(ReplayDate) == 16
+  std::is_standard_layout_v<ReplayDate>
+  && std::is_trivially_copyable_v<ReplayDate>
+  && std::is_standard_layout_v<ReplayKey>
+  && std::is_trivially_copyable_v<ReplayKey>
+  && alignof(ReplayDate) == 2
+  && alignof(ReplayKey) == 4
+  && sizeof(ReplayDate) == 16
   && sizeof(ReplayKey) == 12
   && sizeof(wchar_t) == 2
   && std::endian::native == std::endian::little
@@ -23,8 +29,8 @@ enum class Tag : std::int8_t { blob = -1, integer = 2, real = 4, narrow = 5, rec
 // Classic records use the same 32-bit integer tag for frame counters and seed bits.
 template<class T>
 constexpr auto tag = (std::same_as<T, int> || std::same_as<T, std::uint32_t>) ? Tag::integer
-                   : std::same_as<T, double> ? Tag::real
-                                             : Tag::blob;
+                   : std::same_as<T, double>                                  ? Tag::real
+                                                                              : Tag::blob;
 
 auto raw(auto const& item) noexcept -> View { return std::as_bytes(std::span(&item, 1)); }
 
@@ -45,7 +51,7 @@ struct Cursor {
 
   auto take(auto& value) noexcept -> bool {
     if (rest.size() < sizeof(value)) return false;
-    std::memcpy(&value, rest.data(), sizeof(value));
+    std::ranges::copy(rest.first(sizeof(value)), std::as_writable_bytes(std::span{&value, 1}).begin());
     rest = rest.subspan(sizeof(value));
     return true;
   }
@@ -72,14 +78,13 @@ struct ListKeys {
 constexpr std::string_view sx_magic{"DNHRPY\0\0", 8};
 
 struct Reader {
-  bool sx{};
+  bool                   sx{};
   record::UntypedEntries storage;
 
   auto adopt(record::UntypedEntries entries) -> bool {
-    sx = true;
+    sx      = true;
     storage = std::move(entries);
-    for (auto const& [name, value] : storage)
-      fields.emplace(name, Entry{Tag::blob, bytes(value)});
+    for (auto const& [name, value]: storage) fields.emplace(name, Entry{Tag::blob, bytes(value)});
     return true;
   }
 
@@ -92,7 +97,13 @@ struct Reader {
     }
     Cursor cursor{source};
     int    count{};
-    if (!cursor.take(count) || count < 0 || std::cmp_greater(count, cursor.rest.size() / 9)) return false;
+    if (
+      !cursor.take(count)
+      || count < 0
+      || std::cmp_greater(count, engine::limit::max_record_items)
+      || std::cmp_greater(count, cursor.rest.size() / 9)
+    )
+      return false;
     for (int i = 0; i < count; ++i) {
       Entry item;
       View  name;
@@ -119,7 +130,7 @@ struct Reader {
     auto data = get(key, tag<T>);
     if (!data) return optional && !fields.contains(key);
     if (data->size() != sizeof(T)) return false;
-    std::memcpy(&value, data->data(), sizeof(T));
+    std::ranges::copy(*data, std::as_writable_bytes(std::span{&value, 1}).begin());
     if constexpr (std::same_as<T, double>) return std::isfinite(value);
     return true;
   }
@@ -153,7 +164,7 @@ struct Reader {
 
   auto nested(std::string_view key, Reader& child) const -> bool {
     auto block = get(key, Tag::record);
-    child.sx = sx;
+    child.sx   = sx;
     return block && child.unpack(*block);
   }
 
@@ -170,20 +181,20 @@ struct Reader {
     )
       return false;
     target.resize(count);
-    if (count) std::memcpy(target.data(), data->data(), data->size());
+    std::ranges::copy(*data, std::as_writable_bytes(std::span{target}).begin());
     return true;
   }
 
   auto values(ReplayValues& dest, record::CommonEntryFormat format) const -> bool {
     if (sx) {
-      for (auto const& [key, item] : fields) {
+      for (auto const& [key, item]: fields) {
         auto payload = record::common_payload(replay_chars(item.data), format);
         if (!payload || (!payload->empty() && !record::valid_common(*payload))) return false;
         dest[key].assign_range(std::as_bytes(*payload));
       }
       return true;
     }
-    int type_token{};
+    int  type_token{};
     auto array = [&](script::Value const&) -> void* { return &type_token; };
     for (auto const& [key, item]: fields) {
       if (item.type == Tag::integer) continue;
@@ -203,13 +214,16 @@ struct Reader {
 
 struct Writer {
   bool sx{};
-  explicit Writer(bool typed) : sx{typed} {}
+
+  explicit Writer(bool typed): sx{typed} {}
 
   auto entries() const -> record::UntypedEntries {
     record::UntypedEntries out;
-    for (auto const& [name, item] : fields) {
+    for (auto const& [name, item]: fields) {
       auto view = replay_chars(item.data);
-      out.push_back({name, {view.begin(), view.end()}});
+      out.push_back({
+        name, {view.begin(), view.end()}
+      });
     }
     return out;
   }
@@ -226,7 +240,8 @@ struct Writer {
       auto encoded = record::encode_untyped_entries(entries());
       return encoded && append(dest, bytes(*encoded));
     }
-    if (fields.size() > limit || !append(dest, raw(static_cast<int>(fields.size())))) return false;
+    if (fields.size() > engine::limit::max_record_items || !append(dest, raw(static_cast<int>(fields.size()))))
+      return false;
     for (auto const& [key, item]: fields)
       if (!append(dest, raw(item.type)) || !put(dest, bytes(key)) || !put(dest, item.data)) return false;
     return true;
@@ -244,7 +259,7 @@ struct Writer {
   }
 
   auto field(std::string const& key, std::string const& value) -> bool {
-    if (sx) return text::from_utf8(value).has_value() && add(key, Tag::narrow, bytes(value));
+    if (sx) return !value.contains('\0') && text::from_utf8(value).has_value() && add(key, Tag::narrow, bytes(value));
     auto wide = text::from_utf8(value);
     return wide && add(key, Tag::wide, bytes(*wide));
   }
@@ -260,7 +275,7 @@ struct Writer {
 
   auto values(ReplayValues const& source, record::CommonEntryFormat format) -> bool {
     if (sx) {
-      for (auto const& [key, data] : source) {
+      for (auto const& [key, data]: source) {
         if (!data.empty() && !record::valid_common(replay_chars(data))) return false;
         auto& field = fields[key];
         if (
@@ -319,10 +334,10 @@ using PackedKey = std::array<std::byte, 8>;
 auto key_list(Writer& writer, std::vector<ReplayKey> const& keys) -> bool {
   if (!writer.sx) return writer.list({"count", "data"}, keys);
   std::vector<PackedKey> packed;
-  for (auto key : keys) {
+  for (auto key: keys) {
     if (!std::in_range<std::int16_t>(key.id)) return false;
     auto& row = packed.emplace_back();
-    auto id = static_cast<std::int16_t>(key.id);
+    auto  id  = static_cast<std::int16_t>(key.id);
     std::ranges::copy(raw(id), row.begin());
     std::ranges::copy(raw(key.frame), row.begin() + 2);
     row[6] = static_cast<std::byte>(key.state);
@@ -334,12 +349,12 @@ auto key_list(Reader& reader, std::vector<ReplayKey>& keys) -> bool {
   if (!reader.sx) return reader.list({"count", "data"}, keys);
   std::vector<PackedKey> packed;
   if (!reader.list({"count", "data"}, packed)) return false;
-  for (auto const& row : packed) {
+  for (auto const& row: packed) {
     std::int16_t id{};
-    Cursor cursor{row};
+    Cursor       cursor{row};
     if (!cursor.take(id)) return false;
     auto& key = keys.emplace_back();
-    key.id = id;
+    key.id    = id;
     if (!cursor.take(key.frame)) return false;
     key.state = std::to_integer<int>(row[6]);
   }
@@ -355,23 +370,24 @@ auto valid_keys(std::span<ReplayKey const> keys, bool sx) -> bool {
       && std::ranges::all_of(keys, [](ReplayKey k) { return k.frame >= 0 && k.state >= 0 && k.state <= 3; });
 }
 
-auto read_file(std::string const& path) -> std::optional<ReplayBytes> {
+auto read_file(std::string const& path) -> result<ReplayBytes> {
   auto file = io::File::reader(io::native_path(path));
-  if (!file) return {};
+  if (!file) return std::unexpected{error::read_failed};
   auto n = file->size();
-  if (!n || *n > limit) return {};
+  if (!n || *n > limit) return std::unexpected{error::read_failed};
   ReplayBytes data(*n);
-  if (!file->read_exact(0, data) || !file->close()) return {};
+  if (!file->read_exact(0, data) || !file->close()) return std::unexpected{error::read_failed};
   return data;
 }
 }  // namespace
 
-auto encode_replay(ReplayData const& data) -> std::optional<ReplayBytes> {
-  bool sx = data.format != ReplayFormat::classic;
+auto encode_replay(ReplayData const& data) -> result<ReplayBytes> {
+  bool       sx     = data.format != ReplayFormat::classic;
   auto const format = data.format == ReplayFormat::zlabel ? record::CommonEntryFormat::zlabel_sized
                                                           : record::CommonEntryFormat::ph3sx_plain;
-  Writer root{sx}, user{sx};
-  if (!header(root, data) || !user.values(data.user_data, format) || !root.nested("userData", user)) return {};
+  Writer     root{sx}, user{sx};
+  if (!header(root, data) || !user.values(data.user_data, format) || !root.nested("userData", user))
+    return std::unexpected{error::invalid_argument};
   std::vector<int> indices;
   for (auto const& [index, stage]: data.stages) {
     indices.emplace_back(index);
@@ -382,24 +398,24 @@ auto encode_replay(ReplayData const& data) -> std::optional<ReplayBytes> {
       || !key_list(keys, stage.key_record)
       || !rec.nested("recordKey", keys)
     )
-      return {};
+      return std::unexpected{error::invalid_argument};
     for (auto const& [name, values]: stage.common_data) {
       Writer area{sx};
-      if (!area.values(values, format) || !areas.nested(name, area)) return {};
+      if (!area.values(values, format) || !areas.nested(name, area)) return std::unexpected{error::invalid_argument};
     }
-    if (!rec.nested("mapCommonData", areas) || !root.nested("stage" + std::to_string(index), rec)) return {};
+    if (!rec.nested("mapCommonData", areas) || !root.nested("stage" + std::to_string(index), rec))
+      return std::unexpected{error::invalid_argument};
   }
   ReplayBytes result;
-  if (!root.list({"stageCount", "stageIndexList"}, indices)) return {};
+  if (!root.list({"stageCount", "stageIndexList"}, indices)) return std::unexpected{error::invalid_argument};
   if (sx) {
-    bool wide = data.format == ReplayFormat::zlabel;
+    bool wide    = data.format == ReplayFormat::zlabel;
     auto version = data.format_version ? data.format_version : (wide ? record::zlabel_version : record::ph3sx_version);
     auto encoded = record::encode_untyped_record({version, root.entries(), wide ? 8u : 4u}, sx_magic);
-    if (!encoded) return {};
+    if (!encoded) return std::unexpected{error::invalid_argument};
     return std::ranges::to<ReplayBytes>(bytes(*encoded));
   }
-  if (!append(result, bytes(magic)) || !root.pack(result))
-    return {};
+  if (!append(result, bytes(magic)) || !root.pack(result)) return std::unexpected{error::invalid_argument};
   return result;
 }
 
@@ -411,13 +427,12 @@ auto decode_replay(View source) -> std::optional<ReplayData> {
   if (std::ranges::starts_with(source, bytes(sx_magic))) {
     auto file = record::decode_untyped_record(replay_chars(source), sx_magic);
     if (!file) return {};
-    data.format = file->version_bytes == 8 ? ReplayFormat::zlabel : ReplayFormat::ph3sx;
+    data.format         = file->version_bytes == 8 ? ReplayFormat::zlabel : ReplayFormat::ph3sx;
     data.format_version = file->version;
     root.adopt(std::move(file->entries));
   } else if (!std::ranges::starts_with(source, bytes(magic)) || !root.unpack(source.subspan(magic.size()))) return {};
-  if (!header(root, data)
-    || !root.list({"stageCount", "stageIndexList"}, indices)
-    || indices.size() > root.fields.size()
+  if (
+    !header(root, data) || !root.list({"stageCount", "stageIndexList"}, indices) || indices.size() > root.fields.size()
   )
     return {};
   auto const format = data.format == ReplayFormat::zlabel ? record::CommonEntryFormat::zlabel_sized
@@ -463,16 +478,13 @@ auto save_replay(std::string const& path, ReplayData const& data, bool (*validat
     fs::create_directories(parent, ec);
     if (ec) return false;
   }
-  auto temp = path + "." + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tmp";
-  auto file = io::File::create(io::native_path(temp));
-  if (!file) return false;
-  bool const flushed = file->write(0, *encoded) && file->flush();
-  if (file->close() && flushed && (!validate || validate(temp))) {
-    auto actual = read_file(temp);
-    if (actual && *actual == *encoded && decode_replay(*actual) && io::replace(io::native_path(temp), io::native_path(path), true)) return true;
-  }
-  if (!fs::remove(io::native_path(temp), ec) && ec) io::diagnostic("Replay temporary file cleanup failed.");
-  return false;
+  auto verify = [&](io::Path const& native) {
+    auto const temp = io::utf8_path(native);
+    if (validate && !validate(temp)) return false;
+    auto const actual = read_file(temp);
+    return actual && *actual == *encoded && decode_replay(*actual).has_value();
+  };
+  return io::atomic_write(io::native_path(path), *encoded, true, {}, verify).has_value();
 }
 
 auto ReplayDate::format() const -> std::string {
@@ -510,8 +522,8 @@ auto ReplayCatalog::path(int slot) const -> std::string {
 
 auto ReplayCatalog::scan() const -> std::map<int, ReplayData> {
   std::map<int, ReplayData> entries;
-  std::vector<std::string> names, users;
-  auto listing = io::list_directory(directory);
+  std::vector<std::string>  names, users;
+  auto                      listing = io::list_directory(directory);
   if (!listing) return entries;
   for (auto const& item: *listing)
     if (item.is_regular_file && !item.is_reparse_point) names.push_back(item.name);

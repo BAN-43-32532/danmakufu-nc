@@ -17,6 +17,18 @@ struct StreamInfo {
   std::uint32_t channels{};
   std::uint64_t frames{};
   std::uint32_t bits_per_sample{16}, block_align{};
+  std::uint32_t wave_bytes{};
+  bool          wave_extensible{};
+
+  // ph3sx selects RIFF or Ogg by the container, before interpreting a WAV codec.
+  [[nodiscard]] constexpr auto supported_by_sx() const noexcept -> bool {
+    return !wave_extensible && (wave_bytes != 0 || codec == audio::codec::ogg);
+  }
+
+  [[nodiscard]] constexpr auto retrigger(std::uint64_t bytes, bool sx) const noexcept -> bool {
+    if (sx && wave_bytes) return wave_bytes < (1u << 20u);
+    return uses_static_buffer(bytes);
+  }
 
   [[nodiscard]] constexpr auto decoded_bytes_within(std::uint64_t limit) const noexcept -> bool {
     if (sample_rate == 0 || sample_rate > max_decoder_sample_rate) return false;
@@ -94,11 +106,11 @@ enum class division : std::uint8_t { bgm, se, voice };
 
 struct PlayParams {
   std::optional<double> start_time{};
-  bool   loop_enable{};
-  double loop_start{};
-  double loop_end{};  // Zero selects the end of the stream.
-  bool   resume_from_pause{};
-  bool   retrigger_if_playing{};
+  bool                  loop_enable{};
+  double                loop_start{};
+  double                loop_end{};  // Zero selects the end of the stream.
+  bool                  resume_from_pause{};
+  bool                  retrigger_if_playing{};
 };
 
 struct VoiceActivity {
@@ -129,20 +141,20 @@ auto woo_gain(double rate) -> double;
 class AudioSystem {
  public:
   explicit AudioSystem(
-    audio_output_mode mode = audio_output_mode::silent_virtual_clock,
-    simd::Plan        plan = {},
-    bool              mute = false,
+    audio_output_mode mode               = audio_output_mode::silent_virtual_clock,
+    simd::Plan        plan               = {},
+    bool              mute               = false,
     std::uint32_t     output_sample_rate = 0,
-    double            tempo = 1
+    double            tempo              = 1
   );
   AudioSystem(AudioSystem&&) noexcept;
   auto operator=(AudioSystem&&) noexcept -> AudioSystem&;
   ~AudioSystem();
   auto quiesce() -> void;
 
-  auto               output_status() const -> OutputStatus;
-  auto               output_mode() const -> audio_output_mode;
-  auto               create_voice(ByteSource source, StaticPcm* cache = nullptr) -> result<VoiceHandle>;
+  auto output_status() const -> OutputStatus;
+  auto output_mode() const -> audio_output_mode;
+  auto create_voice(ByteSource source, StaticPcm* cache = nullptr, bool classic = true) -> result<VoiceHandle>;
   [[nodiscard]] auto reset_idle_voice(VoiceHandle handle) -> bool;
   auto               destroy_voice(VoiceHandle handle) -> status;
   auto               play(VoiceHandle handle, PlayParams params = {}) -> status;

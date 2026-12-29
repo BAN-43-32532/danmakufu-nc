@@ -2,6 +2,7 @@ export module dnc.engine.platform;
 import std;
 import dnc.vendor.sdl;
 import dnc.engine.core.callback;
+import dnc.engine.core.pacing;
 export import dnc.engine.core.type;
 
 export namespace engine::platform {
@@ -16,7 +17,7 @@ auto               title_bar(SDL_Window* owner, bool dark) noexcept -> void;
 
 struct StartupArguments {
   std::vector<std::string_view> options;
-  bool allow_multiple{};
+  bool                          allow_multiple{};
 };
 
 [[nodiscard]] inline auto startup_arguments(std::span<std::string_view const> args) -> StartupArguments {
@@ -36,7 +37,7 @@ class SingleInstance {
   SingleInstance(SingleInstance&&) noexcept;
   auto operator=(SingleInstance&&) noexcept -> SingleInstance&;
   ~SingleInstance() noexcept;
-  SingleInstance(SingleInstance const&) = delete;
+  SingleInstance(SingleInstance const&)                    = delete;
   auto operator=(SingleInstance const&) -> SingleInstance& = delete;
 
   [[nodiscard]] auto acquire(std::string_view app_id, std::string_view directory_utf8) -> bool;
@@ -47,6 +48,7 @@ class SingleInstance {
   requires(!std::same_as<F, ReceivePaths>) [[nodiscard]] auto listen(SDL_Window* window, F receive) -> bool {
     return listen(window, ReceivePaths{std::move(receive)});
   }
+
   [[nodiscard]] auto forward(std::span<std::string const> paths) const -> bool;
   auto               publish_window(SDL_Window* window) noexcept -> void;
   [[nodiscard]] auto activate_existing() const noexcept -> bool;
@@ -58,6 +60,13 @@ class SingleInstance {
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };
+
+struct ScriptDialog {
+  std::string_view title{}, body{};
+  std::uint32_t    flags{};
+};
+
+[[nodiscard]] auto show_script_dialog(ScriptDialog request) -> int;
 
 enum class DialogAction : std::uint8_t { closed, suppressed };
 
@@ -124,6 +133,7 @@ class FramePacer {
   auto configure(Pacing config) -> status;
 
   [[nodiscard]] auto schedule() noexcept -> FrameSchedule;
+
   auto period_ns() const -> std::int64_t { return period_; }
 
   auto now_ns() const -> std::int64_t { return clock_.now_ns(); }
@@ -145,7 +155,7 @@ class FramePacer {
  private:
   auto reset_phase() -> void {
     last_slot_.reset();
-    phase_ = 0;
+    phase_    = 0;
     origin_   = 0;
     anchored_ = false;
     previous_ = {};
@@ -155,10 +165,10 @@ class FramePacer {
   }
 
  public:
-  auto               begin_frame() -> void;
-  auto               end_frame(std::int64_t present_ns = 0, bool sync = false, bool rendered = true) -> std::int64_t;
-  auto               finish_at(std::int64_t end, std::int64_t present_ns, VBlankSample sample, bool rendered = true) -> std::int64_t;
-  auto               begin_at(std::int64_t now) -> void;
+  auto begin_frame() -> void;
+  auto end_frame(std::int64_t present_ns = 0, bool sync = false, bool rendered = true) -> std::int64_t;
+  auto finish_at(std::int64_t end, std::int64_t present_ns, VBlankSample sample, bool rendered = true) -> std::int64_t;
+  auto begin_at(std::int64_t now) -> void;
   [[nodiscard]] auto correction(std::int64_t target, VBlankSample sample, std::int64_t now) -> std::int64_t;
 
   struct PresentQuery {
@@ -192,27 +202,27 @@ class FramePacer {
  private:
   auto target_delay_ns() const -> std::int64_t;
 
-  static constexpr unsigned warmup_frames{4};
-  unsigned warmup_{warmup_frames};
-  FrameClock                    clock_;
-  VBlankSample                  previous_{};
-  bool                          anchored_{};
-  bool                          due_{};
-  std::int64_t                  credit_{};
-  std::uint64_t                 generation_{};
-  Pacing                        config_;
-  std::optional<std::int64_t>    last_slot_;
-  double                        phase_{};
-  bool                          split_{};
-  std::int64_t                  period_{16'666'667};
-  std::int64_t                  origin_{};
-  std::int64_t                  start_{};
-  std::int64_t                  work_{};
-  std::int64_t                  p99_{};
-  std::int64_t                  delay_{};
-  std::array<std::int64_t, 120> samples_{};
-  std::size_t                   cursor_{};
-  std::size_t                   count_{};
+  static constexpr unsigned   warmup_frames{4};
+  unsigned                    warmup_{warmup_frames};
+  FrameClock                  clock_;
+  VBlankSample                previous_{};
+  bool                        anchored_{};
+  bool                        due_{};
+  std::int64_t                credit_{};
+  std::uint64_t               generation_{};
+  Pacing                      config_;
+  std::optional<std::int64_t> last_slot_;
+  double                      phase_{};
+  bool                        split_{};
+  std::int64_t                period_{16'666'667};
+  std::int64_t                origin_{};
+  std::int64_t                start_{};
+  std::int64_t                work_{};
+  std::int64_t                p99_{};
+  std::int64_t                delay_{};
+  pacing::FrameIntervals      samples_{};
+  std::size_t                 cursor_{};
+  std::size_t                 count_{};
 };
 
 struct DisplayRate {
@@ -261,7 +271,11 @@ struct MouseMotion {
   std::int64_t x{}, y{}, wheel{}, horizontal{};
 };
 
-[[nodiscard]] auto client_bounds(std::uint32_t display) noexcept -> std::pair<int, int>;
+struct ClientBounds {
+  int width{}, height{};
+};
+
+[[nodiscard]] auto client_bounds(std::uint32_t display) noexcept -> ClientBounds;
 
 struct WindowConfig {
   std::string   title;

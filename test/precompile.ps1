@@ -42,6 +42,10 @@ $env:LOCALAPPDATA = "$dir/profile"
 $key = "$dir/dnc_cache/script/native.key"
 $null = Invoke-Engine uncached '--headless --frames 6 --no-script-cache --jit=sync'
 if (Test-Path $key) { throw 'Cache disabled but a signing key was created' }
+foreach ($invalid in '--window-size=1x0','--sprite-filter=bad','--hdr-mode=bad','--bad-setting=1','--bad-flag') {
+    $null=Invoke-Engine invalid-option "--headless --frames 1 --no-script-cache $invalid" 1
+}
+$null=Invoke-Engine aliases '--headless --frames 2 --no-script-cache --sprite-filter=sharp --window-size=1280x960 --hdr-mode=off --no-update'
 $basic=Invoke-Engine portable '--precompile main.dnh'
 if($basic -notmatch 'compiled=1 loaded=0 failures=0'){throw $basic}
 if ((Get-Item -LiteralPath $key).Length -le 32) { throw 'Missing protected native key' }
@@ -264,6 +268,7 @@ if($sound -notmatch 'state=running' -or $sound -notmatch 'audio_voices_created=3
 Set-Content "$dir/th_dnh.def" "package.script.main=main.dnh`nstandard.fps=60" -Encoding ascii
 Set-Content "$dir/main.dnh" @'
 #TouhouDanmakufu[Package]
+#Title["Profile cache fixture"]
 int ticks = 0;
 let text = "one
 two";
@@ -281,4 +286,11 @@ $null=Invoke-Engine zlabel '--precompile main.dnh --game-mode=zlabel --legacy-mu
 $label=Invoke-Engine label-hit '--headless --frames 4 --profile --legacy-multiline-string-line-offset=on --game-mode=zlabel'
 if($label -notmatch 'cache_hits=1 programs=1' -or $label -notmatch 'state=running'){throw $label}
 'detected and explicit profiles share matching caches and isolate multiline overrides'
+$null = New-Item -ItemType Directory "$dir/script"
+Copy-Item -LiteralPath "$dir/main.dnh" -Destination "$dir/script/main.dnh"
+Set-Content "$dir/th_dnh.def" "standard.fps=60" -Encoding ascii
+Set-Content "$dir/menu.keys" @('4 OK','8 OK','12 OK') -Encoding ascii
+$menu=Invoke-Engine menu '--headless --game-mode=ph3sx --menu-only --keys menu.keys --frames 24 --profile'
+if($menu -notmatch 'headless frames=24 scene=[0-9]+ .*state=running' -or $menu -notmatch 'programs=1\b'){throw $menu}
+'package selected through the built-in script browser'
 & "$PSScriptRoot/finish-fixture.ps1" -Root (Get-Location).Path -Directory $dir

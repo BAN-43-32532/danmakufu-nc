@@ -10,7 +10,7 @@ namespace {
 using namespace engine::text;
 
 void check(bool ok) {
-  if (!ok) std::abort();
+  if (!ok) std::terminate();
 }
 
 auto decode(std::string_view bytes) { return decode_text(std::as_bytes(std::span(bytes))); }
@@ -77,7 +77,7 @@ void script_pairs() {
         return IncludeInput{
           IncludeExpander::normalize(included),
           fingerprint(std::as_bytes(std::span(included))),
-          unsigned(included.size())
+          static_cast<unsigned>(included.size())
         };
       };
       LineMap lines;

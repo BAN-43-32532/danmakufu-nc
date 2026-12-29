@@ -12,7 +12,7 @@ struct UntypedRecordEntry {
 };
 
 using UntypedEntries = std::vector<UntypedRecordEntry>;
-enum class Compression { automatic, plain, zlib, deflate };
+enum class Compression : std::uint8_t { automatic, plain, zlib, deflate };
 
 struct CommonValue {
   // The tag values are shared by DNHCDR and DNHRPY.
@@ -156,19 +156,23 @@ class CommonReader: public CommonCursor {
 [[nodiscard]] auto encode_untyped_entries(UntypedEntries const&) -> result<std::vector<char>>;
 [[nodiscard]] auto decode_untyped_entries(Bytes) -> result<UntypedEntries>;
 
-struct UntypedRecordFile {
-  std::uint64_t                  version{};
-  UntypedEntries entries;
-  unsigned version_bytes{8};
+struct FileHeader {
+  std::string_view magic{header};
 };
 
-[[nodiscard]] auto encode_untyped_record(UntypedRecordFile const&, std::string_view magic,
-                                         Compression = Compression::automatic) -> result<std::vector<char>>;
-[[nodiscard]] auto decode_untyped_record(Bytes bytes, std::string_view expected_magic,
-                                         Compression = Compression::automatic)
+struct UntypedRecordFile {
+  std::uint64_t  version{};
+  UntypedEntries entries;
+  unsigned       version_bytes{8};
+};
+
+[[nodiscard]] auto
+encode_untyped_record(UntypedRecordFile const&, std::string_view magic, Compression = Compression::automatic)
+  -> result<std::vector<char>>;
+[[nodiscard]] auto
+decode_untyped_record(Bytes bytes, std::string_view expected_magic, Compression = Compression::automatic)
   -> result<UntypedRecordFile>;
-[[nodiscard]] auto read_untyped_record(std::string_view path, std::string_view expected_magic)
-  -> result<UntypedRecordFile>;
+[[nodiscard]] auto read_untyped_record(std::string_view path, FileHeader expected) -> result<UntypedRecordFile>;
 
 class ByteBuffer {
   std::vector<char> owned_;
@@ -288,12 +292,12 @@ class RecordBuffer {
 
   [[nodiscard]] auto is_exists(std::string_view key) const -> bool { return entries_.contains(key); }
 
-  [[nodiscard]] auto               get_key_list() const -> std::vector<std::string>;
-  [[nodiscard]] auto               get_entry(std::string_view key) -> RecordEntry*;
-  [[nodiscard]] auto               get_entry(std::string_view key) const -> RecordEntry const*;
-  [[nodiscard]] auto               get_entry_type(std::string_view key) const -> int;
-  [[nodiscard]] auto               get_entry_size(std::string_view key) const -> int;
-  [[nodiscard]] auto               get_record(std::string_view key, void* output, std::size_t size) const -> bool;
+  [[nodiscard]] auto get_key_list() const -> std::vector<std::string>;
+  [[nodiscard]] auto get_entry(std::string_view key) -> RecordEntry*;
+  [[nodiscard]] auto get_entry(std::string_view key) const -> RecordEntry const*;
+  [[nodiscard]] auto get_entry_type(std::string_view key) const -> int;
+  [[nodiscard]] auto get_entry_size(std::string_view key) const -> int;
+  [[nodiscard]] auto get_record(std::string_view key, void* output, std::size_t size) const -> bool;
 
   template<class T>
   requires std::is_trivially_copyable_v<T> [[nodiscard]] auto get_record(std::string_view key, T& value) const -> bool {
@@ -336,7 +340,7 @@ class RecordBuffer {
   }
 
   [[nodiscard]] auto get_record_as_integer(std::string_view key) const -> int {
-    int value{};
+    int        value{};
     auto const type = get_entry_type(key);
     return (type == RecordEntry::type_integer || type == RecordEntry::type_unknown)
             && get_entry_size(key) == sizeof(value)
@@ -350,7 +354,7 @@ class RecordBuffer {
   }
 
   [[nodiscard]] auto get_record_as_float(std::string_view key) const -> float {
-    float value{};
+    float      value{};
     auto const type = get_entry_type(key);
     return (type == RecordEntry::type_float || type == RecordEntry::type_unknown)
             && get_entry_size(key) == sizeof(value)
@@ -364,7 +368,7 @@ class RecordBuffer {
   }
 
   [[nodiscard]] auto get_record_as_double(std::string_view key) const -> double {
-    double value{};
+    double     value{};
     auto const type = get_entry_type(key);
     return (type == RecordEntry::type_double || type == RecordEntry::type_unknown)
             && get_entry_size(key) == sizeof(value)
@@ -373,15 +377,18 @@ class RecordBuffer {
            : double{};
   }
 
-  [[nodiscard]] auto encode(std::string_view prefix = {}) const -> std::optional<std::vector<char>>;
+  [[nodiscard]] auto encode(std::string_view prefix = {}) const -> result<std::vector<char>>;
   [[nodiscard]] auto decode(Bytes bytes, std::string_view prefix = {}) -> bool;
-  [[nodiscard]] auto read_from_file(std::string_view path, std::string_view prefix = header) -> bool;
+  [[nodiscard]] auto read_from_file(std::string_view path, FileHeader expected = {}) -> bool;
   using Verify = std::function_ref<bool(RecordBuffer const&)>;
+
+  static auto accept_record(RecordBuffer const&) noexcept -> bool { return true; }
+
   [[nodiscard]] auto write_to_file(
-    std::string_view      path,
-    std::string_view      prefix  = header,
-    bool                  durable = true,
-    std::optional<Verify> verify  = {}
+    std::string_view path,
+    FileHeader       expected = {},
+    bool             durable  = true,
+    Verify           verify   = accept_record
   ) const -> bool;
 };
 }  // namespace engine::record

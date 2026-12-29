@@ -8,7 +8,7 @@ export namespace engine::io {
 
 struct DirEntry {
   std::string name;
-  bool is_directory{}, is_regular_file{}, is_reparse_point{};
+  bool        is_directory{}, is_regular_file{}, is_reparse_point{};
 };
 
 [[nodiscard]] auto list_directory(std::string_view path) -> result<std::vector<DirEntry>>;

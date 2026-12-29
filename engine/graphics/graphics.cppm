@@ -5,6 +5,13 @@ import dnc.engine.core.type;
 import dnc.engine.core.math;
 import dnc.engine.graphics.shader;
 
+namespace engine::graphics::detail {
+struct ReadbackSize {
+  std::uint32_t& width;
+  std::uint32_t& height;
+};
+}  // namespace engine::graphics::detail
+
 export namespace engine::graphics {
 struct TextureHandle {
   std::uint32_t index{}, generation{};
@@ -236,7 +243,7 @@ enum class sampler_mode : std::uint8_t {
   bicubic_wrap,
   // Explicit min, mag and mip modes use two bits each, evaluated per fragment.
   object_first = 64,
-  object_last = 127
+  object_last  = 127
 };
 enum class sprite_mode : std::uint8_t { solid, texture, glyph, gradient_glyph, transformed_quad };
 enum class cull_mode : std::uint8_t { none, front, back };
@@ -355,8 +362,10 @@ enum class sprite_filter : std::uint8_t { linear, sharp, point, bicubic };
 enum class present_filter : std::uint8_t { compat_bilinear, integer_nearest, sharp_bilinear, bicubic_lanczos, easu };
 
 [[nodiscard]] constexpr auto uses_logical_canvas(present_filter filter) noexcept -> bool {
-  return filter == present_filter::compat_bilinear || filter == present_filter::integer_nearest
-      || filter == present_filter::bicubic_lanczos || filter == present_filter::easu;
+  return filter == present_filter::compat_bilinear
+      || filter == present_filter::integer_nearest
+      || filter == present_filter::bicubic_lanczos
+      || filter == present_filter::easu;
 }
 
 [[nodiscard]] constexpr auto resolve_sprite_sampler(sprite_filter mode, bool linear_default) noexcept -> sampler_mode {
@@ -430,8 +439,8 @@ inline constexpr unsigned submission_capacity = 4096;
 // Pages never move while a recorded batch borrows its vertex ranges.
 class ScratchArena {
   struct Page {
-    std::unique_ptr<std::byte[]> data;
-    std::size_t                  bytes{}, used{};
+    ByteStorage<std::byte> data;
+    std::size_t            used{};
   };
 
   std::vector<Page> pages_;
@@ -456,7 +465,8 @@ class ScratchArena {
       || first.data() + first.size() != last.data()
     )
       return false;
-    first = {first.data(), first.size() + last.size()};
+    auto const count = first.size() + last.size();
+    first            = {std::start_lifetime_as_array<Vertex2d>(page.data.get() + (page.used - bytes), count), count};
     return true;
   }
 
@@ -470,13 +480,13 @@ class ScratchArena {
     for (;; ++page_) {
       if (page_ == pages_.size()) {
         auto const size = std::ranges::max(bytes, 65536uz);
-        pages_.push_back({std::make_unique_for_overwrite<std::byte[]>(size), size});
+        pages_.push_back({.data = ByteStorage<std::byte>{size}});
       }
       auto&      page  = pages_[page_];
       auto const start = (page.used + alignof(T) - 1) & ~(alignof(T) - 1);
-      if (start > page.bytes || bytes > page.bytes - start) continue;
+      if (start > page.data.size() || bytes > page.data.size() - start) continue;
       page.used = start + bytes;
-      return {reinterpret_cast<T*>(page.data.get() + start), n};
+      return {std::start_lifetime_as_array<T>(page.data.get() + start, n), n};
     }
   }
 };
@@ -514,11 +524,48 @@ struct Draw2d {
   alpha_scope                    scope{};
   // Retain the original general shader for reference draws and compatibility.
   bool                           generic_sampling{};
+  // A concatenated stream can no longer reveal the original quad boundaries.
+  std::array<float, 4>           merged_bounds{0, 0, 0, -1};
 
   auto stream() const noexcept -> std::span<Vertex2d const> {
     return scratch.empty() ? std::span<Vertex2d const>{vertices} : scratch;
   }
 };
+
+inline auto sampling_bounds(Draw2d const& draw) noexcept -> std::array<float, 4> {
+  if (draw.merged_bounds[3] >= 0) return draw.merged_bounds;
+  auto                 vertices = draw.stream();
+  std::array<float, 4> bounds{1, 1, 0, 0};
+  for (auto const& v: vertices) {
+    if (v.u < -.0001f || v.u > 1.0001f || v.v < -.0001f || v.v > 1.0001f) return {};
+    bounds[0] = std::ranges::min(bounds[0], v.u);
+    bounds[1] = std::ranges::min(bounds[1], v.v);
+    bounds[2] = std::ranges::max(bounds[2], v.u);
+    bounds[3] = std::ranges::max(bounds[3], v.v);
+  }
+  if (vertices.size() == 6 || (draw.primitive == topology::triangle_strip && vertices.size() == 4)) {
+    unsigned corners{};
+    for (auto const& v: vertices) {
+      if ((v.u != bounds[0] && v.u != bounds[2]) || (v.v != bounds[1] && v.v != bounds[3])) break;
+      corners |= 1u << (static_cast<unsigned>(v.u == bounds[2]) + 2u * static_cast<unsigned>(v.v == bounds[3]));
+    }
+    if (corners == 15) return bounds;
+  }
+  return {0, 0, 1, 1};
+}
+
+inline auto vertex_bounds(Draw2d const& draw) noexcept -> std::array<float, 4> {
+  if (
+    draw.projected
+    || draw.glyph
+    || !draw.texture.generation
+    || draw.shader.shader.generation
+    || draw.sampler < sampler_mode::linear_wrap
+    || !draw.instances.empty()
+  )
+    return {};
+  return sampling_bounds(draw);
+}
 
 // The caller also checks image identity and that both draws belong to the same pass.
 [[nodiscard]] inline auto merge_triangles(ScratchArena const& arena, Draw2d& a, Draw2d const& b) noexcept -> bool {
@@ -534,22 +581,29 @@ struct Draw2d {
         && d.skin.empty()
         && d.vertices.empty();
   };
-  return eligible(a)
-      && eligible(b)
-      && a.scissor == b.scissor
-      && a.blend == b.blend
-      && a.profile == b.profile
-      && a.sampler == b.sampler
-      && a.scope == b.scope
-      && a.generic_sampling == b.generic_sampling
-      && a.depth_test == b.depth_test
-      && a.depth_write == b.depth_write
-      && a.cull == b.cull
-      && a.alpha_threshold == b.alpha_threshold
-      && a.comparison == b.comparison
-      && a.glyph == b.glyph
-      && a.texture == b.texture
-      && arena.join(a.scratch, b.scratch);
+  if (!(eligible(a)
+        && eligible(b)
+        && a.scissor == b.scissor
+        && a.blend == b.blend
+        && a.profile == b.profile
+        && a.sampler == b.sampler
+        && a.scope == b.scope
+        && a.generic_sampling == b.generic_sampling
+        && a.depth_test == b.depth_test
+        && a.depth_write == b.depth_write
+        && a.cull == b.cull
+        && a.alpha_threshold == b.alpha_threshold
+        && a.comparison == b.comparison
+        && a.glyph == b.glyph
+        && a.texture == b.texture))
+    return false;
+  if (a.glyph || a.sampler < sampler_mode::linear_wrap) return arena.join(a.scratch, b.scratch);
+  // The texture handle can still be pending here. Compare the bounds the
+  // shader will see after resolution, including wrap outside [0, 1].
+  auto const bounds = sampling_bounds(a);
+  if (bounds != sampling_bounds(b) || !arena.join(a.scratch, b.scratch)) return false;
+  a.merged_bounds = bounds;
+  return true;
 }
 
 // A default target selects the current back buffer in windowed mode.
@@ -715,14 +769,14 @@ struct SceneEpoch {
 };
 
 struct DeviceConfig {
-  SDL_Window* window{};
-  std::uint32_t width{}, height{};
-  bool          prefer_warp{}, enable_debug_layer{}, enable_gbv{}, allow_tearing{true};
-  shader::Cache                                   shader_cache{};
-  gpu_preference                                  gpu{};
-  hdr_mode                                        hdr{};
-  bool                                            require_gpu{};  // One hardware class only, without software fallback.
-  bool prewarm{true};  // Precompile the game core PSOs during initialization and HDR resize.
+  SDL_Window*    window{};
+  std::uint32_t  width{}, height{};
+  bool           prefer_warp{}, enable_debug_layer{}, enable_gbv{}, allow_tearing{true};
+  shader::Cache  shader_cache{};
+  gpu_preference gpu{};
+  hdr_mode       hdr{};
+  bool           require_gpu{};  // One hardware class only, without software fallback.
+  bool           prewarm{true};  // Precompile the game core PSOs during initialization and HDR resize.
 
   [[nodiscard]] constexpr auto accepts(bool integrated) const noexcept -> bool {
     return !require_gpu || gpu == (integrated ? gpu_preference::integrated : gpu_preference::high_performance);
@@ -883,7 +937,7 @@ class D3d12Backend {
   static constexpr std::uint64_t    sdl_window_flags = 0;
   static auto                       probe(DeviceConfig const& config) -> bool;
   [[nodiscard]] static auto inspect_capabilities(DeviceConfig const& config, bool inspect_gpus) -> BackendStatus;
-  [[nodiscard]] static auto         supports_gpu(gpu_preference gpu) -> bool;
+  [[nodiscard]] static auto supports_gpu(gpu_preference gpu) -> bool;
   D3d12Backend();
   ~D3d12Backend();
   D3d12Backend(D3d12Backend&&) noexcept;
@@ -923,7 +977,7 @@ class D3d12Backend {
   auto telemetry() const -> FrameTelemetry;
 
  private:
-  auto read_pixels(RenderTargetHandle, unsigned&, unsigned&, std::vector<std::uint8_t>&) -> status;
+  auto read_pixels(RenderTargetHandle, detail::ReadbackSize, std::vector<std::uint8_t>&) -> status;
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };
@@ -936,7 +990,7 @@ class D3d11Backend {
   static constexpr std::uint64_t    sdl_window_flags = 0;
   static auto                       probe(DeviceConfig const& config) -> bool;
   [[nodiscard]] static auto inspect_capabilities(DeviceConfig const& config, bool inspect_gpus) -> BackendStatus;
-  [[nodiscard]] static auto         supports_gpu(gpu_preference gpu) -> bool;
+  [[nodiscard]] static auto supports_gpu(gpu_preference gpu) -> bool;
   D3d11Backend();
   ~D3d11Backend();
   D3d11Backend(D3d11Backend&&) noexcept;
@@ -980,7 +1034,7 @@ class D3d11Backend {
 
  private:
   friend auto simulate_d3d11_query_failure_for_test(D3d11Backend& backend) noexcept -> void;
-  auto        read_pixels(RenderTargetHandle, unsigned&, unsigned&, std::vector<std::uint8_t>&) -> status;
+  auto        read_pixels(RenderTargetHandle, detail::ReadbackSize, std::vector<std::uint8_t>&) -> status;
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };
@@ -1009,7 +1063,7 @@ class VulkanBackend {
   static constexpr std::uint64_t    sdl_window_flags = 0x10000000ULL;
   static auto                       probe(DeviceConfig const& config) -> bool;
   [[nodiscard]] static auto inspect_capabilities(DeviceConfig const& config, bool inspect_gpus) -> BackendStatus;
-  [[nodiscard]] static auto         supports_gpu(gpu_preference gpu) -> bool;
+  [[nodiscard]] static auto supports_gpu(gpu_preference gpu) -> bool;
   VulkanBackend();
   ~VulkanBackend();
   VulkanBackend(VulkanBackend&&) noexcept;
@@ -1029,8 +1083,10 @@ class VulkanBackend {
     TextureDesc                desc = {}
   ) -> result<TextureHandle>;
   auto create_mesh(std::span<Vertex3d const> vertices, std::span<std::uint32_t const> indices) -> result<MeshHandle>;
-  auto create_shader(shader::Program const& program, decltype(shader::translate_dxbc)& translate = shader::translate_dxbc)
-    -> result<ShaderHandle>;
+  auto create_shader(
+    shader::Program const&            program,
+    decltype(shader::translate_dxbc)& translate = shader::translate_dxbc
+  ) -> result<ShaderHandle>;
   auto destroy_shader(ShaderHandle handle) -> status;
   auto destroy_mesh(MeshHandle mesh) -> status;
   auto create_render_target(RenderTargetDesc desc) -> result<RenderTargetHandle>;
@@ -1054,7 +1110,7 @@ class VulkanBackend {
 
  private:
   friend auto disable_vulkan_depth_clamp_for_test(VulkanBackend& backend) noexcept -> void;
-  auto        read_pixels(RenderTargetHandle, unsigned&, unsigned&, std::vector<std::uint8_t>&) -> status;
+  auto        read_pixels(RenderTargetHandle, detail::ReadbackSize, std::vector<std::uint8_t>&) -> status;
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };
@@ -1140,43 +1196,13 @@ class Renderer {
  private:
   backend_type backend_;
 };
-inline auto vertex_bounds(Draw2d const& draw) noexcept -> std::array<float, 4> {
-  if (
-    draw.projected
-    || draw.glyph
-    || !draw.texture.generation
-    || draw.shader.shader.generation
-    || draw.sampler < sampler_mode::linear_wrap
-    || !draw.instances.empty()
-  )
-    return {};
-  auto                 vertices = draw.stream();
-  std::array<float, 4> bounds{1, 1, 0, 0};
-  for (auto const& v: vertices) {
-    if (v.u < -.0001f || v.u > 1.0001f || v.v < -.0001f || v.v > 1.0001f) return {};
-    bounds[0] = std::ranges::min(bounds[0], v.u);
-    bounds[1] = std::ranges::min(bounds[1], v.v);
-    bounds[2] = std::ranges::max(bounds[2], v.u);
-    bounds[3] = std::ranges::max(bounds[3], v.v);
-  }
-  if (vertices.size() == 6 || (draw.primitive == topology::triangle_strip && vertices.size() == 4)) {
-    unsigned corners{};
-    for (auto const& v: vertices) {
-      if ((v.u != bounds[0] && v.u != bounds[2]) || (v.v != bounds[1] && v.v != bounds[3])) break;
-      corners |= 1u << (static_cast<unsigned>(v.u == bounds[2]) + 2u * static_cast<unsigned>(v.v == bounds[3]));
-    }
-    if (corners == 15) return bounds;
-  }
-  return {0, 0, 1, 1};
-}
-
 }  // namespace engine::graphics
 
 // Internal draw contracts shared by the concrete backends.
 namespace engine::graphics::detail {
 enum class stream_kind : std::uint8_t { triangles, sprites, mesh, present };
 
-enum class sampling : unsigned { generic, solid_or_point_linear, filtered_bicubic, object_custom_or_aniso };
+enum class sampling : std::uint8_t { generic, solid_or_point_linear, filtered_bicubic, object_custom_or_aniso };
 
 [[nodiscard]] constexpr auto sampling_for(sampler_mode mode) noexcept -> sampling {
   if (mode == sampler_mode::bicubic_wrap) return sampling::filtered_bicubic;
@@ -1186,17 +1212,17 @@ enum class sampling : unsigned { generic, solid_or_point_linear, filtered_bicubi
 }
 
 struct PipelineKey {
-  stream_kind  kind{};
-  blend_mode   blend{};
-  unsigned     samples{1};
-  bool         test{}, write{};
-  cull_mode    cull{};
-  unsigned     technique{}, pass{};
-  topology     primitive{};
+  stream_kind   kind{};
+  blend_mode    blend{};
+  unsigned      samples{1};
+  bool          test{}, write{};
+  cull_mode     cull{};
+  unsigned      technique{}, pass{};
+  topology      primitive{};
   bool          skin{};
   blend_profile profile{};
   bool          projected{}, wireframe{};
-  pixel_format format{};
+  pixel_format  format{};
   sampling      path{};
   bool          fused{};
 
@@ -1233,7 +1259,7 @@ inline auto prewarm_core(pixel_format format, auto&& prepare) -> bool {
         for (int depth: {0, 1, 2}) {
           PipelineKey key{kind, blend, 1, depth > 0, depth == 2};
           key.profile = profile;
-          key.format = format;
+          key.format  = format;
           key.path    = sampling::solid_or_point_linear;
           if (!prepare(key)) return false;
           if (!depth && (blend == alpha || blend == add_argb || blend == premultiplied_alpha)) {
@@ -1347,9 +1373,7 @@ struct Extent {
   return {left, top, std::ranges::clamp(r.right, left, w), std::ranges::clamp(r.bottom, top, h)};
 }
 
-[[nodiscard]] constexpr auto nonempty(Region r) noexcept -> bool {
-  return r.right > r.left && r.bottom > r.top;
-}
+[[nodiscard]] constexpr auto nonempty(Region r) noexcept -> bool { return r.right > r.left && r.bottom > r.top; }
 
 [[nodiscard]] constexpr auto pass_scissor(Region viewport, Extent size) noexcept -> Region {
   return nonempty(viewport) ? clamp_region(viewport, size)
@@ -1369,10 +1393,14 @@ struct Extent {
 // Adjacent indexed commands may share the vertex binding, including its screen-space Z conversion.
 struct VertexBinding {
   Draw2d const* previous{};
+
   auto reuse(Draw2d const& draw) noexcept -> bool {
     auto const* last = std::exchange(previous, draw.indices.empty() ? nullptr : &draw);
-    return previous && last && last->projected == draw.projected
-        && last->stream().data() == draw.stream().data() && last->stream().size() == draw.stream().size();
+    return previous
+        && last
+        && last->projected == draw.projected
+        && last->stream().data() == draw.stream().data()
+        && last->stream().size() == draw.stream().size();
   }
 };
 
@@ -1445,7 +1473,8 @@ inline auto floor_count(RenderPass const& pass) -> unsigned {
   return count + static_cast<unsigned>(run.pending);
 }
 
-auto validate_frame(auto& backend, RenderFrame const& frame, std::size_t* index_bytes = nullptr) -> result<std::size_t> {
+auto validate_frame(auto& backend, RenderFrame const& frame, std::size_t* index_bytes = nullptr)
+  -> result<std::size_t> {
   std::size_t bytes{};
   unsigned    draws{};
   for (auto const& pass: frame.passes) {
@@ -1547,16 +1576,22 @@ auto validate_frame(auto& backend, RenderFrame const& frame, std::size_t* index_
         || ((draw.depth_test || draw.depth_write) && !surface->depth)
       )
         return std::unexpected(error::invalid_argument);
-      auto const group = draw.primitive == topology::triangles ? 3u
+      auto const group = draw.primitive == topology::triangles      ? 3u
                        : draw.primitive == topology::triangle_strip ? 1u
-                       : draw.primitive == topology::lines ? 2u
-                                                           : 1u;
+                       : draw.primitive == topology::lines          ? 2u
+                                                                    : 1u;
       bool const reuse = binding.reuse(draw);
       if (!draw.indices.empty()) {
         auto const vertices = draw.stream();
-        if (vertices.empty() || !draw.skin.empty() || !draw.instances.empty() || draw.instance_count
-            || draw.indices.size() % group || draw.indices.size() > std::numeric_limits<unsigned>::max() / 2
-            || (reuse ? ++draws > submission_capacity : !append(vertices)))
+        if (
+          vertices.empty()
+          || !draw.skin.empty()
+          || !draw.instances.empty()
+          || draw.instance_count
+          || draw.indices.size() % group
+          || draw.indices.size() > std::numeric_limits<unsigned>::max() / 2
+          || (reuse ? ++draws > submission_capacity : !append(vertices))
+        )
           return std::unexpected(error::invalid_argument);
         for (auto index: draw.indices) {
           auto const vertex = std::int64_t{draw.base_vertex} + index;
@@ -1658,7 +1693,7 @@ export struct alignas(16) Constants {
 };
 
 // control.w bits 1..4 store the comparison. Keep present and effect contracts unchanged.
-constexpr unsigned discard_zero_alpha{1u << 5}, unorm_coverage{1u << 6}, fused_coverage{1u << 7};
+constexpr unsigned discard_zero_alpha{1u << 5u}, unorm_coverage{1u << 6u}, fused_coverage{1u << 7u};
 
 inline auto bind_atlas(Constants& values, PipelineKey const& key, TextureHandle texture, auto const& surfaces) -> void {
   if (texture.generation) {

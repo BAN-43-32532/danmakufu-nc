@@ -83,6 +83,7 @@ class PathProperty {
   }
 
   [[nodiscard]] static auto module_directory() -> std::string { return get_file_directory(vfs::module_path()); }
+
   [[nodiscard]] static auto module_name() -> std::string { return get_file_name_without_extension(vfs::module_path()); }
 
   [[nodiscard]] static auto reduce_module_directory(std::string_view path) -> std::string {
@@ -91,7 +92,12 @@ class PathProperty {
 
   [[nodiscard]] static auto get_directory_without_module_directory(std::string_view path) -> std::string;
   [[nodiscard]] static auto get_path_without_module_directory(std::string_view path) -> std::string;
-  [[nodiscard]] static auto get_relative_directory(std::string_view from, std::string_view to) -> std::string;
+
+  struct RelativePath {
+    std::string_view from, to;
+  };
+
+  [[nodiscard]] static auto get_relative_directory(RelativePath paths) -> std::string;
   [[nodiscard]] static auto canonicalize(std::string_view path) -> std::string;
 
   [[nodiscard]] static auto replace_yen_to_slash(std::string_view path) -> std::string {
@@ -109,15 +115,19 @@ class PathProperty {
 
   // Adapters for script paths and native filesystem calls.
   [[nodiscard]] static auto get_module_directory() -> std::wstring { return io::native_path(module_directory()); }
+
   [[nodiscard]] static auto get_file_directory(std::wstring_view path) -> std::wstring {
     return io::native_path(get_file_directory(io::utf8_path(path)));
   }
+
   [[nodiscard]] static auto get_file_name(std::wstring_view path) -> std::wstring {
     return io::native_path(get_file_name(io::utf8_path(path)));
   }
+
   [[nodiscard]] static auto reduce_module_directory(std::wstring_view path) -> std::wstring {
     return io::native_path(reduce_module_directory(io::utf8_path(path)));
   }
+
   [[nodiscard]] static auto get_unique(std::wstring_view path) -> std::wstring {
     return io::native_path(get_unique(io::utf8_path(path)));
   }
@@ -252,8 +262,8 @@ class Scanner {
 
 class PropertyFile {
   std::map<std::string, std::string, std::less<>> values_;
-  int                                               line_{};
-  std::string                                      issue_;
+  int                                             line_{};
+  std::string                                     issue_;
 
  public:
   [[nodiscard]] auto parse(std::span<char const> data) -> bool;

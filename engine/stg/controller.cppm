@@ -74,11 +74,11 @@ enum class SystemStep : std::uint8_t {
 
 struct StageScript {
   std::string path;
-  bool         load_common{};
+  bool        load_common{};
 };
 
 struct ScriptPaths {
-  ScriptType        type{};
+  ScriptType       type{};
   std::string_view main, resources;
 };
 
@@ -97,7 +97,7 @@ struct Bounds {
 struct StageState {
   bool               ended{}, paused{}, replay{};
   int                frame{}, index{}, end_time{};
-  std::int64_t start_time{};
+  std::int64_t       start_time{};
   Bounds             rect{32, 16, 416, 464}, clip{-64, -64, 64, 64};
   int                lower{20}, upper{80}, shots{50}, items{60}, camera{69};
   std::int64_t       score{}, graze{}, point{};
@@ -121,7 +121,7 @@ struct StageStart {
 template<class Start, class Replay, class Script>
 struct PackageState {
   bool               ended{};
-  std::int64_t start_time{};
+  std::int64_t       start_time{};
   Start              next{};
   Replay             replay{};
   std::vector<Start> stages;
@@ -147,12 +147,14 @@ auto package_work(std::function_ref<void()> work, std::function_ref<bool()> clos
 enum class SlowOwner : std::uint8_t { player, enemy };
 
 class PseudoSlowInformation {
-  static constexpr int              standard = 60;
+  int                               standard_;
   std::array<std::map<int, int>, 2> sources_;
-  int                               current_{};
+  std::int64_t                      current_{};
   bool                              valid_{true};
 
  public:
+  explicit PseudoSlowInformation(int fps = 60) noexcept: standard_{fps} {}
+
   static constexpr int all = 2;
   auto                 add(int fps, SlowOwner owner, int target) -> void;
   auto                 remove(SlowOwner owner, int target) -> void;
@@ -170,7 +172,7 @@ enum class Layer : std::uint8_t { enter, stage, package, center, exit };
 auto render_layers(StageState const& stage, PriorityRange range, std::function_ref<void(Layer, int)> draw) -> void;
 
 class ErrorQueue {
-  mutable std::mutex        mutex_;
+  mutable std::mutex       mutex_;
   std::vector<std::string> messages_;
 
  public:
@@ -184,7 +186,7 @@ struct SystemState {
   Scene         scene{};
   bool          ended{}, retry{};
   ErrorQueue    errors;
-  std::string  pause_path, end_path, save_path;
+  std::string   pause_path, end_path, save_path;
   PriorityRange invalid{-1, -1};
   std::set<int> keys;
   explicit SystemState(std::string const& directory = {});
@@ -202,8 +204,12 @@ struct SystemState {
   auto finish_work(std::function_ref<void(SystemStep)> dispatch) -> void;
   auto render(std::function_ref<void(SystemStep)> dispatch) const -> void;
   auto enter_end(bool replay, std::function_ref<bool()> prepare) -> void;
-  auto start_extension(Extension kind, StageState* stage, std::function_ref<void(ExtensionStep)> dispatch, bool extended = false) const
-    -> void;
+  auto start_extension(
+    Extension                              kind,
+    StageState*                            stage,
+    std::function_ref<void(ExtensionStep)> dispatch,
+    bool                                   extended = false
+  ) const -> void;
   auto finish_extension(
     Extension                              kind,
     StageState*                            stage,
@@ -226,17 +232,6 @@ struct ActiveReplay {
   std::size_t        count{};
   auto               append(StageReplayData const& data) -> void;
   [[nodiscard]] auto finish(std::int64_t score, ReplayDate date) const -> ReplayHeader;
-
-  template<class Stages, class Read, class Add>
-  [[nodiscard]] auto collect(Stages const& stages, Read read, Add add) -> bool {
-    for (auto const& item: stages) {
-      auto state = read(item);
-      if (!state || state->second == nullptr) return false;
-      add(state->first, state->second);
-      append(*state->second);
-    }
-    return true;
-  }
 };
 }  // namespace engine::stg
 
@@ -327,7 +322,7 @@ auto configure_keys(Keys& keys, bool replay, auto const& extra) -> void {
 auto synchronize_areas(auto& common, auto& record, bool replay, auto const& areas) -> void {
   for (auto const& area: areas) {
     if (replay) common.set_data(area, record.get_common_data(area));
-    else record.set_common_data(area, common.get_data(area));
+    else record.set_common_data(area, common.get_data(area).get());
   }
 }
 
@@ -352,7 +347,7 @@ auto synchronize_areas(auto& common, auto& record, bool replay, auto const& area
 
 struct ScriptLaunch {
   std::string const& path;
-  int                 role{};
+  int                role{};
 };
 
 [[nodiscard]] auto launch(auto manager, ScriptLaunch launch_spec, auto prepare) -> bool {

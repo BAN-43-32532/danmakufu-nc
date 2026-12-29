@@ -19,7 +19,7 @@ struct InputHost {
   std::array<int, 256>               keys{};
   std::array<int, 4>                 mouse{};
   std::array<std::array<int, 32>, 4> pads_state{};
-  bool woo_reset{};
+  bool                               woo_reset{};
   [[nodiscard]] auto                 initialize(bool window) -> bool;
   auto                               update() -> void;
   auto                               reset_pads() -> void;

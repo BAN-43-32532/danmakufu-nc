@@ -4,7 +4,7 @@ import dnc.engine.core.vfs;
 
 namespace engine::session {
 namespace {
-using graphics_backends       = gfx::BackendList<gfx::D3d12Backend, gfx::D3d11Backend, gfx::VulkanBackend>;
+using graphics_backends = gfx::BackendList<gfx::D3d12Backend, gfx::D3d11Backend, gfx::VulkanBackend>;
 // Four additions/subtractions of rounded camera coordinates may accumulate four ULPs.
 constexpr float    affine_tolerance{4.f * std::numeric_limits<float>::epsilon()};
 constexpr unsigned fill_point = 1, fill_wireframe = 2, fill_solid = 3;
@@ -13,6 +13,7 @@ constexpr unsigned cull_none = 1, cull_cw = 2, cull_ccw = 3;
 
 auto RenderSession::start() -> bool {
   release_scratch();
+  pivot_source = {};
   slot = {};
   initial_clears_.clear();
   pending_.clear();
@@ -26,11 +27,11 @@ auto RenderSession::start() -> bool {
   stale_maps.clear();
   old_pages.clear();
   for (auto& i: images) {
-    i->cost   = 0;
-    i->handle = {};
+    i->cost           = 0;
+    i->handle         = {};
     i->premult_handle = {};
-    i->mip    = {};
-    i->rt     = {};
+    i->mip            = {};
+    i->rt             = {};
   }
   for (auto& e: effects) e->handle = {};
   effects.clear();
@@ -50,7 +51,7 @@ auto RenderSession::start() -> bool {
   output                      = {};
   current                     = {};
   device_owner_->reset();
-  auto const profiling = hooks_.profiling && (*hooks_.profiling)();
+  auto const profiling = hooks_.profiling && hooks_.profiling();
   auto       begin     = profiling ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   auto       record    = [&](char const* phase) {
     if (!profiling) return;
@@ -72,11 +73,11 @@ auto RenderSession::start() -> bool {
       io::diagnostic(
         std::format("{} (hr=0x{:08x})\n", message.c_str(), static_cast<unsigned>(candidate->telemetry().last_hresult))
       );
-      if (hooks_.message) (*hooks_.message)(message, true);
+      if (hooks_.message) hooks_.message(message, true);
       return ok;
     }
     if (hooks_.message)
-      (*hooks_.message)(
+      hooks_.message(
         std::format("backend_actual={} adapter=[{}]", backend_type::backend_name, candidate->telemetry().adapter_name),
         false
       );
@@ -89,13 +90,13 @@ auto RenderSession::start() -> bool {
   auto       result = graphics_backends::start(request.name, device, attempt, direct);
   if (!result && !request.strict && request.name != "auto" && !request.name.empty()) {
     io::diagnostic(std::format("Configured backend {} unavailable, falling back to auto\n", request.name.c_str()));
-    if (hooks_.message) (*hooks_.message)("Configured backend unavailable, falling back to auto", true);
+    if (hooks_.message) hooks_.message("Configured backend unavailable, falling back to auto", true);
     request.name = "auto";
     result       = graphics_backends::start(request.name, device, attempt, direct);
   }
   if (!result) {
     io::diagnostic(std::format("Unavailable backend: {}\n", request.name.c_str()));
-    if (hooks_.failure) (*hooks_.failure)("Unavailable graphics backend");
+    if (hooks_.failure) hooks_.failure("Unavailable graphics backend");
     return false;
   }
   auto const info = with_renderer([](auto& gpu) { return gpu.telemetry(); });
@@ -106,7 +107,7 @@ auto RenderSession::start() -> bool {
       auto const actual    = info.is_warp ? "CPU" : info.uma ? "integrated" : "high_performance";
       auto       message   = std::format("GPU {} unavailable, using {}", requested, actual);
       io::diagnostic(message + "\n");
-      if (hooks_.message) (*hooks_.message)(message, true);
+      if (hooks_.message) hooks_.message(message, true);
     }
   }
   if (profiling)
@@ -154,8 +155,8 @@ auto RenderSession::resize(unsigned w, unsigned h, bool refresh) -> void {
       output = {};
     }
   }
-  device.width  = w;
-  device.height = h;
+  device.width         = w;
+  device.height        = h;
   auto const old_scale = scale;
   scale                = std::ranges::min(
     static_cast<float>(w) / static_cast<float>(width), static_cast<float>(h) / static_cast<float>(height)
@@ -186,7 +187,7 @@ auto RenderSession::resize(unsigned w, unsigned h, bool refresh) -> void {
         continue;
       }
       if (!image->pending_clear && old_handle.generation) {
-        auto const quad{display_quad(math::identity(), logical_w, logical_h)};
+        auto const quad{display_quad(math::identity(), {logical_w, logical_h})};
         auto       copy_frame{gfx::RenderFrame{}};
         copy_frame.passes.push_back(
           gfx::RenderPass{
@@ -225,11 +226,11 @@ auto RenderSession::resize(unsigned w, unsigned h, bool refresh) -> void {
     }
   }
   canvas_antialias = antialias;
-  canvas = checked(with_renderer([&](auto& gpu) {
+  canvas           = checked(with_renderer([&](auto& gpu) {
     auto const active_hdr = gpu.telemetry().active_hdr;
     auto const output_hdr = device.window ? active_hdr : present.output_override.value_or(active_hdr);
-    canvas_format_ = output_hdr == gfx::hdr_output::sdr ? gfx::pixel_format::rgba8_unorm
-                                                         : gfx::pixel_format::rgba16_float;
+    canvas_format_ =
+      output_hdr == gfx::hdr_output::sdr ? gfx::pixel_format::rgba8_unorm : gfx::pixel_format::rgba16_float;
     return gpu.create_render_target(
       {static_cast<unsigned>(std::lround(static_cast<float>(width) * scale)),
        static_cast<unsigned>(std::lround(static_cast<float>(height) * scale)),
@@ -251,6 +252,7 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
   if (!image || !active()) return {};
   if (image->glyph) {
     // A text object can span more than one atlas page before its first draw.
+    if (!image->page) return {};
     if (image->page != atlas.page()) {
       auto& handle = old_pages[image->page];
       if (!handle.generation) {
@@ -269,7 +271,7 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
           atlas.side(), atlas.side(), gfx::pixel_format::r8_unorm, std::as_bytes(atlas.pixels())
         );
       }));
-      atlas.mark_uploaded();
+      if (glyph_map.generation) atlas.mark_uploaded();
     }
     return glyph_map;
   }
@@ -277,9 +279,9 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
   epoch_.touch(image->stamp);
   auto apply_clears = [&] {
     auto pixel = [&](int v) { return static_cast<int>(std::lround(static_cast<float>(v) * image->target_scale)); };
-    for (auto const& entry : image->clears) {
+    for (auto const& entry: image->clears) {
       auto& clear{initial_clears_.emplace_back()};
-      clear.target = image->rt;
+      clear.target      = image->rt;
       clear.clear.color = math::Color::from_argb_u32(entry.color);
       auto const& r{entry.rect};
       clear.clear_rect = {pixel(r.left), pixel(r.top), pixel(r.right), pixel(r.bottom)};
@@ -288,8 +290,8 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
     image->pending_clear = false;
   };
   if (image->target && image->pending_clear && h.generation) {
-    auto& clear = initial_clears_.emplace_back();
-    clear.target = image->rt;
+    auto& clear       = initial_clears_.emplace_back();
+    clear.target      = image->rt;
     clear.clear.color = {0, 0, 0, 0};
   }
   if (h.generation) {
@@ -299,6 +301,7 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
   auto& p = image->pixels;
   if (!image->target && !image->handle.generation && !image->mip.generation) {
     // Compare source bytes, not paths: scripts may replace a file between loads.
+    std::scoped_lock lock{published_mutex};
     for (auto& old: images) {
       if (
         image->encoded.empty()
@@ -311,16 +314,16 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
         || old->encoded != image->encoded
       )
         continue;
-      image->handle = old->handle;
+      image->handle         = old->handle;
       image->premult_handle = old->premult_handle;
       image->src_width      = old->src_width;
       image->src_height     = old->src_height;
       image->opaque_bounds  = old->opaque_bounds;
       image->has_semi_alpha = old->has_semi_alpha;
       image->all_opaque     = old->all_opaque;
-      image->mip    = old->mip;
-      image->cost   = old->cost;
-      old           = image;
+      image->mip            = old->mip;
+      image->cost           = old->cost;
+      old                   = image;
       ++hits_;
       if (h.generation) {
         std::vector<std::uint8_t>().swap(p.rgba);
@@ -334,16 +337,21 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
     // A later mip request or device restore must reproduce the first upload.
     auto decoded = engine::image::decode(image->encoded);
     if (!decoded) {
-      if (hooks_.failure) (*hooks_.failure)("Texture restore failed");
+      if (hooks_.failure) hooks_.failure("Texture restore failed");
       return {};
     }
     engine::image::apply_color_key(*decoded, image->keyed);
     p = std::move(*decoded);
   }
   // D3DX_DEFAULT stretches to power-of-two dimensions while preserving normalized UVs.
-  if (!image->target && image->pad_to_power && p.width && p.height
-      && (!std::has_single_bit(p.width) || !std::has_single_bit(p.height))) {
-    auto const w{std::bit_ceil(p.width)}, height_out{std::bit_ceil(p.height)};
+  if (
+    !image->target
+    && image->pad_to_power
+    && p.width
+    && p.height
+    && (!std::has_single_bit(p.width) || !std::has_single_bit(p.height))
+  ) {
+    auto const                w{std::bit_ceil(p.width)}, height_out{std::bit_ceil(p.height)};
     std::vector<std::uint8_t> scaled(static_cast<std::size_t>(w) * height_out * 4);
     for (unsigned y{}; y < height_out; ++y) {
       auto const row{static_cast<std::size_t>(y) * p.height / height_out * p.width};
@@ -356,8 +364,9 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
     p = {.width = w, .height = height_out, .rgba = std::move(scaled)};
   }
   // Invalidated targets keep their residency entry across resize.
-  if (!image->mip.generation && !image->handle.generation && (!image->auto_scale || !std::ranges::contains(images, image)))
-    images.push_back(image);
+  bool const add = !image->mip.generation
+                && !image->handle.generation
+                && (!image->auto_scale || !std::ranges::contains(images, image));
   if (image->target) {
     auto const s =
       image->auto_scale && scale > 1.f && !gfx::uses_logical_canvas(present.filter)
@@ -366,25 +375,31 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
           )
         : 1.f;
     image->target_scale = s;
-    image->rt_width     = static_cast<unsigned>(std::lround(static_cast<float>(p.width) * s));
-    image->rt_height    = static_cast<unsigned>(std::lround(static_cast<float>(p.height) * s));
-    image->rt_format = gfx::pixel_format::rgba8_unorm;
-    image->rt        = checked(with_renderer([&](auto& gpu) {
+    image->rt_width     = s == 1.f ? p.width : static_cast<unsigned>(std::lround(static_cast<float>(p.width) * s));
+    image->rt_height    = s == 1.f ? p.height : static_cast<unsigned>(std::lround(static_cast<float>(p.height) * s));
+    image->rt_format    = gfx::pixel_format::rgba8_unorm;
+    image->rt           = checked(with_renderer([&](auto& gpu) {
       return gpu.create_render_target({image->rt_width, image->rt_height, true, 1, image->rt_format});
     }));
     if (!image->rt.generation) return {};
-    h                 = checked(with_renderer([&](auto& gpu) { return gpu.render_target_texture(image->rt); }));
+    h = checked(with_renderer([&](auto& gpu) { return gpu.render_target_texture(image->rt); }));
+    if (!h.generation) {
+      release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(image->rt); }));
+      image->rt = {};
+      return {};
+    }
     // Linear filtering can reach outside the logical viewport into the power-of-two padding.
     auto& clear       = initial_clears_.emplace_back();
     clear.target      = image->rt;
     clear.clear.color = {0, 0, 0, 0};
     apply_clears();
   } else {
-    h                = checked(with_renderer([&](auto& gpu) {
+    h = checked(with_renderer([&](auto& gpu) {
       return gpu.create_texture(
         p.width, p.height, gfx::pixel_format::rgba8_unorm, std::as_bytes(std::span(p.rgba)), {mip}
       );
     }));
+    if (!h.generation) return {};
     auto const bytes = p.rgba.size();
     auto const cost  = bytes + (mip ? bytes / 3 : 0);
     resident_       += cost;
@@ -393,6 +408,7 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
     with_renderer([&](auto& gpu) { cache_alpha(gpu, *image); });
     std::vector<std::uint8_t>().swap(p.rgba);
   }
+  if (add) images.push_back(image);
   return h;
 }
 
@@ -400,7 +416,7 @@ auto RenderSession::resolve(std::shared_ptr<GpuEffect> const& effect) -> gfx::Sh
   if (!effect || !active()) return {};
   if (!effect->handle.generation) {
     effect->handle = checked(with_renderer([&](auto& gpu) { return gpu.create_shader(effect->program); }));
-    effects.push_back(effect);
+    if (effect->handle.generation) effects.push_back(effect);
   }
   return effect->handle;
 }
@@ -414,7 +430,7 @@ auto RenderSession::collect() -> void {
 }
 
 auto RenderSession::area(gfx::Region r) const -> gfx::Region {
-  auto const s = active_scale();
+  auto const s     = active_scale();
   auto       pixel = [s](long v) { return static_cast<int>(std::lround(static_cast<float>(v) * s)); };
   return {pixel(r.left), pixel(r.top), pixel(r.right), pixel(r.bottom)};
 }
@@ -467,7 +483,7 @@ auto RenderSession::scratch_for(gfx::RenderTargetHandle target) -> gfx::RenderTa
   } else if (target != output) {
     auto const it = std::ranges::find_if(images, [&](auto const& image) { return image->rt == target; });
     if (it == images.end()) {
-      if (hooks_.failure) (*hooks_.failure)("Unknown snapshot target");
+      if (hooks_.failure) hooks_.failure("Unknown snapshot target");
       return {};
     }
     format = (*it)->rt_format;
@@ -481,8 +497,9 @@ auto RenderSession::scratch_for(gfx::RenderTargetHandle target) -> gfx::RenderTa
   return rt;
 }
 
-auto RenderSession::display_quad(math::Mat4 const& matrix, float w, float h) -> std::array<gfx::Vertex2d, 4> {
-  auto vertex = [&](float u, float v) {
+auto RenderSession::display_quad(math::Mat4 const& matrix, math::Vec2 extent) -> std::array<gfx::Vertex2d, 4> {
+  auto const [w, h] = extent;
+  auto vertex       = [&](float u, float v) {
     auto const& m = matrix.m;
     float       x = w * u, y = h * v;
     auto        row = [&](unsigned i) { return x * m[0][i] + y * m[1][i] + m[3][i]; };
@@ -515,13 +532,13 @@ auto RenderSession::transform_canvas(math::Mat4 const& matrix, bool effect) -> v
     static_cast<int>(std::lround(static_cast<float>(width) * scale)),
     static_cast<int>(std::lround(static_cast<float>(height) * scale))
   };
-  auto& draw           = output_pass.draws.emplace_back();
-  draw.primitive       = gfx::topology::triangle_strip;
-  draw.cull            = gfx::cull_mode::none;
+  auto& draw     = output_pass.draws.emplace_back();
+  draw.primitive = gfx::topology::triangle_strip;
+  draw.cull      = gfx::cull_mode::none;
   if (effect) draw.shader = binding;
-  draw.texture         = texture;
-  draw.sampler         = gfx::sampler_mode::linear_clamp;
-  auto quad            = display_quad(matrix, static_cast<float>(width), static_cast<float>(height));
+  draw.texture = texture;
+  draw.sampler = gfx::sampler_mode::linear_clamp;
+  auto quad    = display_quad(matrix, {static_cast<float>(width), static_cast<float>(height)});
   draw.vertices.assign(quad.begin(), quad.end());
 }
 
@@ -549,19 +566,24 @@ auto RenderSession::prepare_frame() -> void {
     for (auto& pass: batch.passes)
       for (auto& run: pass.draws)
         if (run.instance_count) run.instances = std::span(instances_).subspan(run.instance_offset, run.instance_count);
+    gfx::RenderTargetHandle previous{};
+    gfx::TextureHandle      texture{};
     snapshots_ += gfx::snapshot_feedback(batch, [&](auto target) {
-      return checked(with_renderer([&](auto& gpu) { return gpu.render_target_texture(target); }));
+      if (previous == target && texture.generation) return texture;
+      previous = target;
+      texture  = checked(with_renderer([&](auto& gpu) { return gpu.render_target_texture(target); }));
+      return texture;
     }, [&](auto target) { return scratch_for(target); }, [&](auto target) {
       return canvas_format_ == gfx::pixel_format::rgba16_float && target == canvas;
     });
   };
   for (auto& batch: batches_) {
     snapshot_feedback(batch);
-    if (hooks_.submitted) (*hooks_.submitted)(batch.passes.size());
+    if (hooks_.submitted) hooks_.submitted(batch.passes.size());
     if (!with_renderer([&](auto& gpu) { return gpu.submit(batch); })) {
       failed = true;
       if (!with_renderer([&](auto& gpu) { return gpu.telemetry(); }).device_removed)
-        if (hooks_.failure) (*hooks_.failure)("Graphics batch submission failed");
+        if (hooks_.failure) hooks_.failure("Graphics batch submission failed");
       break;
     }
     passes += batch.passes.size();
@@ -576,12 +598,18 @@ auto RenderSession::prepare_frame() -> void {
 auto RenderSession::compose_text() -> void {
   auto const factor = text_scale();
   if (factor <= 1 || frame.presents.size() != 1 || frame.presents.front().source != canvas) return;
-  auto first = frame.passes.size();
+  auto        first = frame.passes.size();
   std::size_t offset{};
   for (auto i = frame.passes.size(); i > 0; --i) {
     auto const& pass = frame.passes[i - 1];
-    if (pass.target != canvas || pass.copy_source.generation || pass.backdrop.generation
-        || !pass.meshes.empty() || !pass.sprites.empty()) break;
+    if (
+      pass.target != canvas
+      || pass.copy_source.generation
+      || pass.backdrop.generation
+      || !pass.meshes.empty()
+      || !pass.sprites.empty()
+    )
+      break;
     bool barrier{};
     for (auto j = pass.draws.size(); j > 0; --j) {
       auto const& draw = pass.draws[j - 1];
@@ -590,7 +618,7 @@ auto RenderSession::compose_text() -> void {
         break;
       }
       if (draw.glyph) {
-        first = i - 1;
+        first  = i - 1;
         offset = j - 1;
       }
     }
@@ -605,7 +633,7 @@ auto RenderSession::compose_text() -> void {
   }
   auto const x        = (static_cast<float>(device.width) - static_cast<float>(width) * factor) * .5f;
   auto const y        = (static_cast<float>(device.height) - static_cast<float>(height) * factor) * .5f;
-  auto map_rect = [&](gfx::Region r) -> gfx::Region {
+  auto       map_rect = [&](gfx::Region r) -> gfx::Region {
     if (!(r.right > r.left && r.bottom > r.top)) r = {0, 0, width, height};
     auto pixel = [&](int v, float origin) {
       if (present.filter == gfx::present_filter::integer_nearest) origin = std::floor(origin);
@@ -616,32 +644,32 @@ auto RenderSession::compose_text() -> void {
   gfx::RenderFrame tail;
   tail.timings = frame.timings;
   for (auto i = first; i < frame.passes.size(); ++i) {
-    auto& src = frame.passes[i];
-    auto& dst = tail.passes.emplace_back();
-    dst.target = text_layer_;
+    auto& src         = frame.passes[i];
+    auto& dst         = tail.passes.emplace_back();
+    dst.target        = text_layer_;
     dst.clear.enabled = dst.clear_depth.enabled = false;
-    dst.viewport = map_rect(src.viewport);
+    dst.viewport                                = map_rect(src.viewport);
     dst.logical_width                           = src.logical_width > 0 ? src.logical_width : static_cast<float>(width);
     dst.logical_height = src.logical_height > 0 ? src.logical_height : static_cast<float>(height);
-    dst.emissive_gain = src.emissive_gain;
-    dst.ui_nits = src.ui_nits;
-    auto const begin = src.draws.begin() + static_cast<std::ptrdiff_t>(i == first ? offset : 0);
+    dst.emissive_gain  = src.emissive_gain;
+    dst.ui_nits        = src.ui_nits;
+    auto const begin   = src.draws.begin() + static_cast<std::ptrdiff_t>(i == first ? offset : 0);
     dst.draws.assign(std::make_move_iterator(begin), std::make_move_iterator(src.draws.end()));
     src.draws.erase(begin, src.draws.end());
     for (auto& draw: dst.draws)
       if (draw.scissor != gfx::Region{}) draw.scissor = map_rect(draw.scissor);
   }
   frame.passes.resize(first + 1);
-  auto& scene_pass = frame.presents.front();
-  auto final = scene_pass;
-  final.source = text_layer_;
-  final.config.filter = gfx::present_filter::integer_nearest;
+  auto& scene_pass        = frame.presents.front();
+  auto  final             = scene_pass;
+  final.source            = text_layer_;
+  final.config.filter     = gfx::present_filter::integer_nearest;
   final.config.enable_cas = false;
-  final.config.aa = gfx::present_aa::none;
+  final.config.aa         = gfx::present_aa::none;
   tail.presents.push_back(final);
-  scene_pass.destination = text_layer_;
+  scene_pass.destination             = text_layer_;
   // Keep the intermediate in canvas space. Apply HDR encoding only once, after text.
-  scene_pass.config.output_override = gfx::hdr_output::sdr;
+  scene_pass.config.output_override  = gfx::hdr_output::sdr;
   scene_pass.config.calibration_step = 0;
   if (!with_renderer([&](auto& gpu) { return gpu.submit(frame); })) failed = true;
   passes += frame.passes.size();
@@ -653,6 +681,7 @@ auto RenderSession::compose_text() -> void {
 auto RenderSession::repeat_present() -> bool {
   if (!last_present_ || failed) return false;
   wait_for_slot();
+  if (!last_present_ || failed) return false;
   gfx::RenderFrame repeat;
   repeat.presents.push_back(*last_present_);
   if (failed || !with_renderer([&](auto& gpu) { return gpu.submit(repeat); })) return false;
@@ -667,15 +696,20 @@ auto RenderSession::repeat_present() -> bool {
 
 auto RenderSession::flush() -> void {
   prepare_frame();
-  compose_text();
+  if (
+    present.separate_text
+    && device.width > static_cast<unsigned>(width)
+    && device.height > static_cast<unsigned>(height)
+  )
+    compose_text();
   if (frame.presents.size() == 1 && frame.presents.front().destination == output)
     last_present_ = frame.presents.front();
   if (!frame.passes.empty() || !frame.presents.empty()) {
-    if (hooks_.submitted) (*hooks_.submitted)(frame.passes.size());
+    if (hooks_.submitted) hooks_.submitted(frame.passes.size());
     if (!with_renderer([&](auto& gpu) { return gpu.submit(frame); })) {
       failed = true;
       if (!with_renderer([&](auto& gpu) { return gpu.telemetry(); }).device_removed)
-        if (hooks_.failure) (*hooks_.failure)("Graphics frame submission failed");
+        if (hooks_.failure) hooks_.failure("Graphics frame submission failed");
     }
     passes += frame.passes.size();
     recycle(frame);
@@ -696,13 +730,12 @@ auto RenderSession::readback(gfx::RenderTargetHandle handle, image::Image& image
   auto& data = image.rgba;
   if (!with_renderer([&](auto& gpu) { return gpu.readback_rgba(handle, w, h, data); })) return false;
   // Only script targets expose logical pixels. Keep raw canvas/output captures physical.
-  auto const it = std::ranges::find_if(images, [&](auto const& item) {
-    return item->rt == handle && item->target_scale > 1.f;
-  });
+  auto const it =
+    std::ranges::find_if(images, [&](auto const& item) { return item->rt == handle && item->target_scale > 1.f; });
   if (it != images.end()) {
     auto const& target = **it;
     int const   right = static_cast<int>(target.pixels.width), bottom = static_cast<int>(target.pixels.height);
-    auto const crop = rect.value_or(gfx::Region{0, 0, right, bottom});
+    auto const  crop = rect.value_or(gfx::Region{0, 0, right, bottom});
     int const   x0 = std::ranges::max(0, crop.left), y0 = std::ranges::max(0, crop.top);
     int const   x1 = std::ranges::min(right, crop.right), y1 = std::ranges::min(bottom, crop.bottom);
     if (x0 >= x1 || y0 >= y1 || w != target.rt_width || h != target.rt_height) return false;
@@ -714,8 +747,8 @@ auto RenderSession::readback(gfx::RenderTargetHandle handle, image::Image& image
     for (int y = y0; y < y1; ++y) {
       auto const top = edge(y), end = edge(y + 1);
       for (int x = x0; x < x1; ++x) {
-        auto const left = edge(x), limit = edge(x + 1);
-        auto const count = (limit - left) * (end - top);
+        auto const              left = edge(x), limit = edge(x + 1);
+        auto const              count = (limit - left) * (end - top);
         std::array<unsigned, 4> sum{};
         for (auto v = top; v < end; ++v)
           for (auto u = left; u < limit; ++u)
@@ -738,8 +771,11 @@ auto RenderSession::readback(gfx::RenderTargetHandle handle, image::Image& image
     auto stride = w;
     w           = r.right - r.left;
     h           = r.bottom - r.top;
-    for (unsigned y = 0; y < h; ++y)
-      std::memmove(data.data() + 4uz * y * w, data.data() + 4uz * ((r.top + y) * stride + r.left), 4uz * w);
+    for (unsigned y = 0; y < h; ++y) {
+      auto const dst = 4uz * y * w;
+      auto const src = 4uz * ((r.top + y) * stride + r.left);
+      if (src != dst) std::ranges::copy(std::span{data}.subspan(src, 4uz * w), data.data() + dst);
+    }
     data.resize(4uz * w * h);
   }
 
@@ -760,10 +796,15 @@ auto RenderSession::report_capture(image::Image const& pixels, std::string& repo
   auto const  w = pixels.width, h = pixels.height;
   if (!w || !h || data.size() % 4 || static_cast<std::uint64_t>(w) * h != data.size() / 4) return false;
   unsigned           nonblack = 0, colored = 0;
+  bool               grayscale{true};
+  int                darkest{255}, lightest{};
   unsigned long long sum = 0;
   for (std::size_t i = 0; i < data.size(); i += 4) {
     int r = data[i], g = data[i + 1], b = data[i + 2];
     nonblack += r + g + b != 0;
+    grayscale = grayscale && r == g && g == b;
+    darkest   = std::ranges::min(darkest, r);
+    lightest  = std::ranges::max(lightest, r);
     colored  += std::ranges::max({r, g, b}) - std::ranges::min({r, g, b}) > 8;
     sum      += 54 * r + 183 * g + 19 * b;
   }
@@ -828,7 +869,7 @@ auto RenderSession::report_capture(image::Image const& pixels, std::string& repo
 
   return frames
       && nonblack
-      && colored
+      && (colored || (grayscale && lightest - darkest > 8))
       && (!device.prefer_warp || t.is_warp || device_owner_->backend() == backend_kind::vulkan)
       && !t.debug_error_count
       && !t.pending_retirements
@@ -859,26 +900,46 @@ auto trim_quad(gfx::SpriteInstance& q, GpuImage const& image) noexcept -> bool {
     return std::abs((a - b) + (d - c)) <= scale * affine_tolerance;
   }};
   if (!affine(q.x, q.z, q.h, q.origin_y) || !affine(q.y, q.w, q.origin_x, q.angle_rad)) return true;
-  auto const clip{[](float& a, float& z, unsigned lo, unsigned hi, unsigned size) {
+
+  struct Axis {
+    float& first;
+    float& last;
+  };
+
+  struct Interval {
+    unsigned lo, hi;
+  };
+
+  auto const clip{[](Axis axis, Interval bounds, unsigned size) {
+    auto const [lo, hi] = bounds;
+    auto& [a, z]        = axis;
     auto const lower{static_cast<float>(lo - std::ranges::min(lo, trim_margin_texels)) / static_cast<float>(size)};
     auto const upper{static_cast<float>(std::ranges::min(size, hi + trim_margin_texels)) / static_cast<float>(size)};
     a = std::ranges::clamp(a, lower, upper);
     z = std::ranges::clamp(z, lower, upper);
   }};
   auto const src{q};
-  clip(q.u0, q.u1, box.min_x, box.max_x, image.src_width);
-  clip(q.v0, q.v1, box.min_y, box.max_y, image.src_height);
+  clip({q.u0, q.u1}, {box.min_x, box.max_x}, image.src_width);
+  clip({q.v0, q.v1}, {box.min_y, box.max_y}, image.src_height);
   if (q.u0 == q.u1 || q.v0 == q.v1) return false;
   if (q.u0 == src.u0 && q.u1 == src.u1 && q.v0 == src.v0 && q.v1 == src.v1) return true;
-  auto const corner{[&](float& x, float& y, float u, float v) {
-    auto const tx{(u - src.u0) / (src.u1 - src.u0)}, ty{(v - src.v0) / (src.v1 - src.v0)};
-    x = std::lerp(std::lerp(src.x, src.z, tx), std::lerp(src.h, src.origin_y, tx), ty);
-    y = std::lerp(std::lerp(src.y, src.w, tx), std::lerp(src.origin_x, src.angle_rad, tx), ty);
-  }};
-  corner(q.x, q.y, q.u0, q.v0);
-  corner(q.z, q.w, q.u1, q.v0);
-  corner(q.h, q.origin_x, q.u0, q.v1);
-  corner(q.origin_y, q.angle_rad, q.u1, q.v1);
+
+  struct Corner {
+    float& x;
+    float& y;
+  };
+
+  auto const corner = [&](math::Vec2 uv, Corner dest) {
+    auto const [u, v] = uv;
+    auto const tx     = (u - src.u0) / (src.u1 - src.u0);
+    auto const ty     = (v - src.v0) / (src.v1 - src.v0);
+    dest.x            = std::lerp(std::lerp(src.x, src.z, tx), std::lerp(src.h, src.origin_y, tx), ty);
+    dest.y            = std::lerp(std::lerp(src.y, src.w, tx), std::lerp(src.origin_x, src.angle_rad, tx), ty);
+  };
+  corner({q.u0, q.v0}, {q.x, q.y});
+  corner({q.u1, q.v0}, {q.z, q.w});
+  corner({q.u0, q.v1}, {q.h, q.origin_x});
+  corner({q.u1, q.v1}, {q.origin_y, q.angle_rad});
   return true;
 }
 
@@ -891,10 +952,15 @@ auto RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
     failed = true;
     return;
   }
-  auto*      image = owner.get();
+  auto*      image       = owner.get();
   // Preserve each textured 2D quad's UV bounds. Untextured strips can still batch as lists.
-  bool const atlas_strip = type == Primitive::triangle_strip && count == 2 && image && !format
-                        && fill == fill_solid && !image->glyph && !binding.shader.generation;
+  bool const atlas_strip = type == Primitive::triangle_strip
+                        && count == 2
+                        && image
+                        && !format
+                        && fill == fill_solid
+                        && !image->glyph
+                        && !binding.shader.generation;
   auto const size = atlas_strip ? 4uz
                     : static_cast<std::size_t>(count) * (type == Primitive::points ? 1 : type <= Primitive::line_strip ? 2 : 3);
   auto const bytes =
@@ -926,7 +992,12 @@ auto RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
     rows.swap(spare_.back());
     spare_.pop_back();
   }
-  auto mip     = image && !image->target && (object_filters[2] < 0 ? image->mipmap.value_or(format != 0) : object_filters[2] > 0);
+  auto mip     = image
+              && !image->target
+              && (object_filters[2] < 0
+                    ? (image->mipmap == preload::MipmapMode::inherit ? format != 0
+                                                                     : image->mipmap == preload::MipmapMode::on)
+                    : object_filters[2] > 0);
   auto publish = [&](gfx::Draw2d& d) {
     queued_draws += slots;
     ++draws;
@@ -935,14 +1006,17 @@ auto RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
     if (!image->glyph && d.texture.generation) epoch_.touch(image->stamp);
     else pending_.push_back({batches_.size(), frame.passes.size() - 1, rows.size() - 1, owner, mip});
   };
-  auto sampler     = format ? gfx::sampler_mode::anisotropic_wrap : gfx::resolve_sprite_sampler(sprite_filter, linear);
+  auto sampler = format ? gfx::sampler_mode::anisotropic_wrap : gfx::resolve_sprite_sampler(sprite_filter, linear);
   if (std::ranges::any_of(object_filters, [](int f) { return f >= 0; })) {
-    unsigned const fallback = format ? 3u : sampler == gfx::sampler_mode::point_wrap ? 1u : 2u;
-    auto filter_id = [&](unsigned i, unsigned default_mode) {
-      return object_filters[i] < 0 ? default_mode : static_cast<unsigned>(object_filters[i]);
+    unsigned const fallback  = format ? 3u : sampler == gfx::sampler_mode::point_wrap ? 1u : 2u;
+    auto           filter_id = [&](unsigned i, unsigned default_mode) {
+      auto const id = object_filters[i];
+      return id < 0 || id > 3 ? default_mode : static_cast<unsigned>(id);
     };
-    sampler = static_cast<gfx::sampler_mode>(64u | filter_id(0, fallback) | (filter_id(1, fallback) << 2) |
-                                              (filter_id(2, mip ? 2u : 0u) << 4));
+    constexpr auto first = std::to_underlying(gfx::sampler_mode::object_first);
+    static_assert(first + 63 == std::to_underlying(gfx::sampler_mode::object_last));
+    auto const filters = filter_id(0, fallback) | (filter_id(1, fallback) << 2u) | (filter_id(2, mip ? 2u : 0u) << 4u);
+    sampler            = std::bit_cast<gfx::sampler_mode>(static_cast<std::uint8_t>(first + filters));
   }
   bool strip = type == Primitive::triangle_strip && count == 2, list = type == Primitive::triangles && count % 2 == 0;
   if (
@@ -1002,14 +1076,21 @@ auto RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
             && back.comparison == comparison;
       };
       auto const start{instances_.size()};
-      auto const trim{
+      auto       trim{
         image
         && gfx::zero_alpha_identity(mode)
         && sampler < gfx::sampler_mode::object_first
         && sampler != gfx::sampler_mode::anisotropic_wrap
         && (!image->pad_to_power || image->handle.generation)
       };
-      if (trim && !image->src_width) image->remember_alpha();
+      if (trim) {
+        if (!image->src_width) image->remember_alpha();
+        auto const& bounds{image->opaque_bounds};
+        trim = !image->all_opaque && !image->target && !image->glyph
+            && (!bounds.valid || bounds.min_x > trim_margin_texels || bounds.min_y > trim_margin_texels
+                || bounds.max_x + trim_margin_texels < image->src_width
+                || bounds.max_y + trim_margin_texels < image->src_height);
+      }
       for (int j = 0; j < count; j += 2) {
         auto                v = corners(j);
         auto                x = [&](int i) { return gfx::pixel_edge(v[i].position.x, viewport.x); };
@@ -1045,7 +1126,7 @@ auto RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
         publish(run);
       }
       rows.back().instance_count += instances_.size() - start;
-      adjacent_sprite = true;
+      adjacent_sprite             = true;
       return;
     }
   }
@@ -1062,12 +1143,12 @@ auto RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
   draw.projected = format != 0;
   // Legacy samplers wrap scrolling UVs. Glyph atlas pages always clamp.
   draw.sampler =
-    draw.glyph && sampler < gfx::sampler_mode::object_first ? (!present.separate_text && gfx::uses_logical_canvas(present.filter) ? gfx::sampler_mode::point_clamp
-                                                                                     : gfx::sampler_mode::linear_clamp)
-               : sampler;
+    draw.glyph && sampler < gfx::sampler_mode::object_first
+      ? (!present.separate_text && gfx::uses_logical_canvas(present.filter) ? gfx::sampler_mode::point_clamp
+                                                                            : gfx::sampler_mode::linear_clamp)
+      : sampler;
   if (draw.projected) {
-    draw.fog =
-      fog.enabled && std::isfinite(fog.start) && std::isfinite(fog.end) ? fog : gfx::FogParams{};
+    draw.fog               = fog.enabled && std::isfinite(fog.start) && std::isfinite(fog.end) ? fog : gfx::FogParams{};
     draw.camera.view       = math::mul(world, view);
     draw.camera.projection = math::mul(draw.camera.view, projection);
     // D3D9 projected vertices have integer sample centers. The fixed-function
@@ -1082,10 +1163,10 @@ auto RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
       }
     }
   }
-  draw.primitive = type == Primitive::points ? gfx::topology::points
-                 : atlas_strip ? gfx::topology::triangle_strip
+  draw.primitive = type == Primitive::points     ? gfx::topology::points
+                 : atlas_strip                   ? gfx::topology::triangle_strip
                  : type <= Primitive::line_strip ? gfx::topology::lines
-                                                  : gfx::topology::triangles;
+                                                 : gfx::topology::triangles;
   if (draw.primitive == gfx::topology::triangles) {
     draw.wireframe = fill == fill_wireframe;
     if (fill == fill_point) draw.primitive = gfx::topology::points;
@@ -1151,32 +1232,33 @@ auto RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
   };
   if (atlas_strip) {
     for (int i{}; i < 4; ++i) emit(i);
-  } else for (int i = 0; i < count; ++i) switch (type) {
-    case Primitive::triangles:
-      emit(i * 3);
-      emit(i * 3 + 1);
-      emit(i * 3 + 2);
-      break;
-    case Primitive::triangle_strip:
-      emit(i + (i % 2));
-      emit(i + 1 - (i % 2));
-      emit(i + 2);
-      break;
-    case Primitive::triangle_fan:
-      emit(0);
-      emit(i + 1);
-      emit(i + 2);
-      break;
-    case Primitive::lines:
-      emit(i * 2);
-      emit(i * 2 + 1);
-      break;
-    case Primitive::line_strip:
-      emit(i);
-      emit(i + 1);
-      break;
-    case Primitive::points: emit(i); break;
-    }
+  } else
+    for (int i = 0; i < count; ++i) switch (type) {
+      case Primitive::triangles:
+        emit(i * 3);
+        emit(i * 3 + 1);
+        emit(i * 3 + 2);
+        break;
+      case Primitive::triangle_strip:
+        emit(i + (i % 2));
+        emit(i + 1 - (i % 2));
+        emit(i + 2);
+        break;
+      case Primitive::triangle_fan:
+        emit(0);
+        emit(i + 1);
+        emit(i + 2);
+        break;
+      case Primitive::lines:
+        emit(i * 2);
+        emit(i * 2 + 1);
+        break;
+      case Primitive::line_strip:
+        emit(i);
+        emit(i + 1);
+        break;
+      case Primitive::points: emit(i); break;
+      }
   if (image) image->bind_texture(draw, mip);
   if (previous && rows.size() > 1 && gfx::merge_triangles(arena_, rows[rows.size() - 2], draw)) {
     if (image && !image->glyph && draw.texture.generation) epoch_.touch(image->stamp);

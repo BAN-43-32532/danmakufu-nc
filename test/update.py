@@ -54,7 +54,7 @@ def fixtures(key):
     files = {}
     game, config = b"new game", b"new config"
     for mode in ("ok", "same", "slow", "bad", "short", "long", "corrupt", "cancel", "disconnect", "mirror", "backup", "fast", "alternate"):
-        payload = dict(version={"same": "0.1.3", "cancel": "0.3.0"}.get(mode, "0.2.0"),
+        payload = dict(version={"same": "0.2.0", "cancel": "0.4.0"}.get(mode, "0.3.0"),
                        dnc_file="dnc.exe", dnc_sha256=sha256(game).hex(), dnc_size=len(game),
                        config_file="dnc_config.exe", config_sha256=sha256(config).hex(), config_size=len(config),
                        notes_zh="新版本", notes_ja="更新", notes_en="New release")
@@ -89,10 +89,10 @@ def main(exe):
             paths = [p for p, _ in server.requests]
             fast, slow = ([t for p,t in server.requests if p == name + "/manifest.json"]
                           for name in ("fast", "slow"))
-            assert len(fast) == len(slow) == 10
+            assert len(fast) == len(slow) == 18
             gaps = [abs(x-y) for x,y in zip(fast, slow)]
             assert max(gaps) < 0.150, gaps
-            print(f"10 simultaneous requests per source, max arrival gap {max(gaps)*1000:.2f} ms")
+            print(f"{len(fast)} simultaneous requests per source, max arrival gap {max(gaps)*1000:.2f} ms")
             for name in ("dnc.exe", "dnc_config.exe"):
                 assert paths.index("disconnect/" + name) < paths.index("mirror/" + name)
                 assert "backup/" + name not in paths

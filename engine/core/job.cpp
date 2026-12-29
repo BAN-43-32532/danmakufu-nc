@@ -160,6 +160,17 @@ struct JobSystem::State {
     compute.ready.notify_all();
   }
 
+  auto close() noexcept -> void {
+    {
+      // Admission and the active count are one transaction on each lane.
+      std::scoped_lock const lock{loading.mutex, compute.mutex};
+      accepting.store(false, std::memory_order_release);
+      helper_count.store(0, std::memory_order_release);
+    }
+    loading.ready.notify_all();
+    compute.ready.notify_all();
+  }
+
   auto consume(Lane lane) -> void {
     tls_owner   = this;
     tls_loading = lane == Lane::loading;
@@ -231,11 +242,12 @@ auto JobSystem::start(JobConfig config) -> status {
   if (count > 256) return std::unexpected(error::invalid_argument);
   {
     std::lock_guard const lock{s.loading.mutex};
-    s.loading.tasks.buf.reserve(64);
+    if (s.loading.tasks.buf.size() < 64) s.loading.tasks.buf.resize(64);
   }
   {
     std::lock_guard const lock{s.compute.mutex};
-    s.compute.tasks.buf.reserve(std::ranges::max(std::size_t{64}, static_cast<std::size_t>(count) * 4));
+    auto const            slots = std::ranges::max(64uz, static_cast<std::size_t>(count) * 4);
+    if (s.compute.tasks.buf.size() < slots) s.compute.tasks.buf.resize(slots);
   }
   s.loading_completed.store(0, std::memory_order_relaxed);
   s.compute_completed.store(0, std::memory_order_relaxed);
@@ -259,16 +271,9 @@ auto JobSystem::start(JobConfig config) -> status {
 
 auto JobSystem::stop() noexcept -> void {
   auto& s = *state_;
-  if (tls_owner == &s) {
-    s.accepting.store(false, std::memory_order_release);
-    s.helper_count.store(0, std::memory_order_release);
-    s.wake_all();
-    return;
-  }
+  if (tls_owner == &s) return s.close();
   std::lock_guard const lifecycle{s.lifecycle};
-  s.accepting.store(false, std::memory_order_release);
-  s.helper_count.store(0, std::memory_order_release);
-  s.wake_all();
+  s.close();
   s.join();
 }
 

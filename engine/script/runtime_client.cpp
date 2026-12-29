@@ -18,15 +18,32 @@ using utility::PathProperty;
 auto ScriptEngineCache::clear_contents() -> void { clear(); }
 
 namespace {
+auto client_profile(ClientServices const& services, script::DialectProfile fallback) -> script::DialectProfile {
+  auto profile{services.dialect.value_or(fallback)};
+  // Explicit ph3sx v1.30 already sets integer_decimal_literals=false and early_ph3sx_delete_event=true.
+  // Keep runtime v1.30 archive refinement when an auto-detected ph3sx package mounts a v1.30 archive later.
+  if (
+    profile.active == script::Dialect::ph3sx
+    && !profile.semantics.early_ph3sx_delete_event
+    && services.files
+    && services.files->has_v130_archive()
+  )
+    profile.syntax.integer_decimal_literals = false;
+  return profile;
+}
+
 constexpr auto sx = std::to_underlying(script::Dialect::ph3sx);
 constexpr auto zl = std::to_underlying(script::Dialect::zlabel);
 
-enum class CoreConstant { null_value [[= script::ScriptConst{.name = "NULL"}]] };
+enum class CoreConstant { null_value[[= script::ScriptConst{.name = "NULL"}]] };
 
 constexpr auto common_function = script::collect_bindings<ScriptClientBase, script::DxAdapter>(
-  std::to_underlying(script::Dialect::core), "GetScriptArgument");
-constexpr auto common_constants = script::collect_constants<CoreConstant, function,
-  [](std::string_view name, auto) { return script::dx_constant<0>(name); }>();
+  std::to_underlying(script::Dialect::core),
+  "GetScriptArgument"
+);
+constexpr auto common_constants = script::collect_constants<CoreConstant, function, [](std::string_view name, auto) {
+  return script::dx_constant<0>(name);
+}>();
 static_assert(common_function.size() == 48);
 
 struct Timing {
@@ -34,7 +51,7 @@ struct Timing {
   std::uint8_t          previous{};
 
   explicit Timing(ClientServices const& source, bool compile = false):
-    ports(source), previous(source.enter ? (*source.enter)(compile) : 0) {}
+    ports(source), previous(source.enter ? source.enter(compile) : 0) {}
 
   Timing(Timing const&)                    = delete;
   Timing(Timing&&)                         = delete;
@@ -42,7 +59,7 @@ struct Timing {
   auto operator=(Timing&&) -> Timing&      = delete;
 
   ~Timing() {
-    if (ports.enter && ports.leave) (*ports.leave)(previous);
+    if (ports.enter && ports.leave) ports.leave(previous);
   }
 };
 
@@ -54,7 +71,7 @@ auto missing(std::wstring const& path) -> std::wstring {
 auto ScriptClientBase::bindings() -> std::span<function const> { return common_function; }
 
 ScriptClientBase::ScriptClientBase(ClientServices const& services, script::DialectProfile profile):
-  services_(services), profile_(services.dialect.value_or(profile)), registry_(profile_.fingerprint()) {
+  services_(services), profile_(client_profile(services, profile)), registry_(profile_.fingerprint()) {
   has_error_        = false;
   engine_           = std::make_unique<ScriptEngineData>();
   machine_          = nullptr;
@@ -106,14 +123,21 @@ auto ScriptClientBase::report_machine_error() -> void {
 auto ScriptClientBase::error_line_source(int line) -> std::wstring {
   if (line <= 0) return {};
   if (engine_->manifest) {
-    engine_->manifest       = false;
-    dependency_hash_        = engine_->root_digest;
-    compilation_.force_text = true;
-    auto const saved        = engine_->lines;
-    auto       full         = expand_source(engine_->get_source());
-    engine_->lines          = saved;
-    if (full.empty()) return {};
-    engine_->set_source(std::move(full));
+    // A manifest can be shared by multiple machines. Re-expand only for this
+    // diagnostic without replacing their source, cache state or line mappings.
+    script::SourceStamp stamp{};
+    stamp.converted_root = engine_->converted_root;
+    script::Compilation compilation{.digest = engine_->root_digest, .force_text = true};
+    script::LineMap     lines;
+    ScriptHost          host{services_.files};
+    script::Cache       cache{std::wstring(script::CompiledScript::directory()), engine_->root_digest ^ overlay_key_};
+    auto                source = host.expand(
+      stamp,
+      compilation,
+      lines,
+      {engine_->get_path(), engine_->get_source(), std::move(cache), profile_, false, include_scope_}
+    );
+    return source ? script::error_source(*source, line) : std::wstring{};
   }
   return engine::script::error_source(engine_->get_source(), line);
 }
@@ -129,7 +153,7 @@ auto ScriptClientBase::expand_source(std::vector<char>& source) -> std::vector<c
     *engine_.get(),
     compilation_,
     *engine_->lines.get(),
-    {engine_->get_path(), source, std::move(cache), profile_, cache_ != nullptr}
+    {engine_->get_path(), source, std::move(cache), profile_, cache_ != nullptr, include_scope_}
   );
   if (!result) {
     auto& error = result.error();
@@ -173,7 +197,8 @@ auto ScriptClientBase::set_source_from_file(std::wstring path) -> bool {
     auto                        cached = cache_->find(path, registry_);
     engine::runtime::ScriptHost bridge(&files);
     if (cached != nullptr && bridge.verify(compilation_, *cached.get(), path)) {
-      engine_ = std::move(cached);
+      dependency_hash_ = cached->dependencies.digest;
+      engine_          = std::move(cached);
       return true;
     }
   }
@@ -249,10 +274,10 @@ auto ScriptClientBase::compile_source_unit() -> bool {
 auto ScriptClientBase::reset() -> bool {
   has_error_ = false;
   client_error_.clear();
-  paused_ = false;
+  paused_    = false;
   value_res_ = {};
-  auto ok  = execution_.attach(engine_->compiled_engine(), this);
-  machine_ = execution_.get();
+  auto ok    = execution_.attach(engine_->compiled_engine(), this);
+  machine_   = execution_.get();
   if (!machine_) return fail(L"Cannot create virtual machine");
   if (event_context_) machine_->bind_events(*event_context_, value_res_);
   if (!ok) report_machine_error();
@@ -325,41 +350,41 @@ auto ScriptClientBase::create_string_value(std::wstring const& s) -> value {
 auto ScriptClientBase::create_real_array_value(std::span<double const> list) -> value {
   script_type_manager* script_types = get_default_script_type_manager();
   // The historical empty result carries the empty-string descriptor.
-  auto*                type =
-    list.empty() ? script_types->get_string_type() : script_types->get_array_type(script_types->get_real_type());
+  auto* type = list.empty() && !typed_script() ? script_types->get_string_type()
+                                               : script_types->get_array_type(script_types->get_real_type());
   if (machine_ && list.size() == 2) return machine_->coordinates.pair(type, list[0], list[1]);
   return value::numbers(type, list);
 }
 
 auto ScriptClientBase::create_string_array_value(std::vector<std::string>& list) -> value {
-  script_type_manager* script_types = get_default_script_type_manager();
-  value                res(script_types->get_string_type(), std::wstring());
-  for (auto const& element: list) {
-    value data = create_string_value(element);
-    res.append(script_types->get_array_type(script_types->get_string_type()), data);
-  }
-
+  auto* types = get_default_script_type_manager();
+  auto* type  = types->get_array_type(types->get_string_type());
+  if (list.empty() && !typed_script()) return value{types->get_string_type(), std::wstring{}};
+  auto res = value::from_cell(script::Value::sequence(type));
+  for (auto const& s: list) res.append(type, create_string_value(s));
   return res;
 }
 
 auto ScriptClientBase::create_string_array_value(std::vector<std::wstring>& list) -> value {
-  script_type_manager* script_types = get_default_script_type_manager();
-  value                res(script_types->get_string_type(), std::wstring());
-  for (auto const& element: list) {
-    res.append(
-      script_types->get_array_type(script_types->get_string_type()), value(script_types->get_string_type(), element)
-    );
-  }
-
+  auto* types = get_default_script_type_manager();
+  auto* type  = types->get_array_type(types->get_string_type());
+  if (list.empty() && !typed_script()) return value{types->get_string_type(), std::wstring{}};
+  auto res = value::from_cell(script::Value::sequence(type));
+  for (auto const& s: list) res.append(type, create_string_value(s));
   return res;
 }
 
 auto ScriptClientBase::create_value_array_value(std::vector<value>& list) -> value {
-  script_type_manager* script_types = get_default_script_type_manager();
-  value                res(script_types->get_string_type(), std::wstring());
-  auto*                type = script_types->get_array_type(script_types->get_real_type());
-  for (auto const& data: list) res.append(type, data);
-  return res;
+  auto* types = get_default_script_type_manager();
+  if (list.empty() && !typed_script()) return value{types->get_string_type(), std::wstring{}};
+  auto* element = typed_script() ? (list.empty() ? nullptr : list.front().get_type()) : types->get_real_type();
+  auto* type    = types->get_array_type(element);
+  auto  result  = value::from_cell(script::Value::sequence(type));
+  for (auto const& item: list) {
+    if (typed_script() && element && element != item.get_type()) report_script_error(L"Invalid value type for append");
+    result.append(type, item);
+  }
+  return result;
 }
 
 auto ScriptClientBase::is_real_value(value& v) -> bool {
@@ -481,8 +506,8 @@ auto ScriptClientBase::Func_RtoA(double number) -> std::wstring { return std::fo
 
 auto ScriptClientBase::Func_RtoS(std::wstring const& format, double num) -> std::wstring {
   auto const invalid = typed_script() ? L"[invalid format]" : L"error format";
-  int  space{}, zero{}, fraction{};
-  bool decimal{};
+  int        space{}, zero{}, fraction{};
+  bool       decimal{};
   if (format.size() > 65536) return invalid;
   for (auto ch: format) {
     if (ch > 127 || (typed_script() && !std::wstring_view{L"#.0"}.contains(ch))) return invalid;
@@ -509,7 +534,7 @@ auto ScriptClientBase::Func_RtoS(std::wstring const& format, double num) -> std:
 }
 
 auto ScriptClientBase::Func_VtoS(std::wstring const& format, value const& input) -> std::wstring {
-  auto const invalid = typed_script() ? L"[invalid format]" : L"error format";
+  auto const        invalid = typed_script() ? L"[invalid format]" : L"error format";
   std::wstring_view pattern = format;
   bool              left    = pattern.starts_with(L'-');
   if (left) pattern.remove_prefix(1);
@@ -582,7 +607,7 @@ auto ScriptClientBase::Func_SplitString(std::wstring const& text, std::wstring c
   -> std::vector<std::wstring> {
   if (!typed_script()) return utility::split(text, delimiter);
   std::vector<std::wstring> parts;
-  std::size_t start{};
+  std::size_t               start{};
   for (;;) {
     auto const end = text.find_first_of(delimiter, start);
     parts.emplace_back(text, start, end - start);
@@ -631,7 +656,7 @@ auto ScriptClientBase::Func_GetDirectoryList(std::wstring const& path) -> std::v
 auto ScriptClientBase::Func_GetCurrentDateTimeS() -> std::wstring { return local_datetime(); }
 
 auto ScriptClientBase::Func_WriteLog(std::wstring const& message) -> void {
-  if (services_.log) (*services_.log)(message);
+  if (services_.log) services_.log(message);
 }
 
 auto ScriptClientBase::Func_RaiseError(std::wstring const& message) -> void { report_script_error(message); }
@@ -729,7 +754,7 @@ auto ScriptCommonData::read_record(RecordBuffer& record, bool replay) -> bool {
   auto values = engine::runtime::read_common(record, *ScriptClientBase::get_default_script_type_manager(), replay);
   if (!values) return false;
   std::scoped_lock guard(*gate_);
-  tokens.clear();
+  tokens_.clear();
   fields_.replace(std::move(*values));
   gate_->invalidate();
   return true;
@@ -753,43 +778,66 @@ auto engine::runtime::ScriptCommonDataManager::copy_area(std::string const& dest
 }
 
 namespace engine::runtime {
+auto ScriptCommonDataManager::sweep_handles() -> void {
+  // Amortize reclamation over new registrations. Don't wait on another store while pruning.
+  std::erase_if(slots_, [&](auto const& entry) {
+    auto const& [id, slot] = entry;
+    auto area              = slot.area.lock();
+    if (!area || area != get(slot.name)) return true;
+    std::unique_lock lock{*area->gate_, std::try_to_lock};
+    if (!lock) return false;
+    auto const found = area->tokens_.find(slot.key);
+    return found == area->tokens_.end() || found->second != id;
+  });
+  next_sweep_ = 2 * (slots_.size() + 1);
+}
+
 auto ScriptCommonDataManager::load_handle(std::string const& name, std::string const& key, value const* initial)
   -> std::int64_t {
-  std::lock_guard lock(gate());
   auto area = get(name);
   if (!area) return 0;
+  std::unique_lock manager{gate(), std::defer_lock};
+  std::unique_lock owner{*area->gate_, std::defer_lock};
+  if (&gate() == area->gate_.get()) manager.lock();
+  else std::lock(manager, owner);
+  if (area != get(name)) return 0;
   if (!area->contains(key)) {
     if (!initial) return 0;
     area->set(key, *initial);
   }
-  if (auto it = area->tokens.find(key); it != area->tokens.end()) return it->second;
-  std::size_t index{};
-  for (; index < slots_.size(); ++index) {
-    auto& slot = slots_[index];
-    auto old = slot.area.lock();
-    if (!old || old != get(slot.name) || !old->tokens.contains(slot.key)) break;
+  auto& token = area->tokens_[key];
+  if (!token) {
+    // Reserve the entire 32-bit range for non-handle script values.
+    static std::atomic<std::uint64_t> generation{1ull << 32u};
+    auto const                        id = generation.fetch_add(1, std::memory_order_relaxed);
+    if (!std::in_range<std::int64_t>(id)) return 0;
+    token = id;
   }
-  if (index >= 0xffffffffu) return 0;
-  if (index == slots_.size()) slots_.emplace_back();
-  static std::atomic<std::uint64_t> generation{1};
-  auto gen = generation.fetch_add(1, std::memory_order_relaxed);
-  if (gen > 0x7fffffff) return 0;
-  auto token = (gen << 32) | (index + 1);
-  slots_[index] = {area, name, key, token};
-  area->tokens[key] = token;
+  if (slots_.size() >= next_sweep_) sweep_handles();
+  auto [it, added] = slots_.try_emplace(token, area, name, key);
+  if (!added && it->second.name != name) it->second.name = name;
   return static_cast<std::int64_t>(token);
 }
 
 auto ScriptCommonDataManager::access_handle(std::int64_t id, value* read, value const* write) -> bool {
-  std::lock_guard lock(gate());
-  auto index = static_cast<std::uint32_t>(id) - 1u;
-  if (index >= slots_.size()) return false;
-  auto const& slot = slots_[index];
-  if (slot.token != static_cast<std::uint64_t>(id)) return false;
-  auto area = slot.area.lock();
-  if (!area || area != get(slot.name)) return false;
-  auto it = area->tokens.find(slot.key);
-  if (it == area->tokens.end() || it->second != slot.token || !area->contains(slot.key)) return false;
+  auto const       token = static_cast<std::uint64_t>(id);
+  std::unique_lock manager{gate()};
+  auto const       pos = slots_.find(token);
+  if (pos == slots_.end()) return false;
+  auto area = pos->second.area.lock();
+  if (!area) return false;
+  std::unique_lock<ScriptCommonData::Gate> other;
+  if (&gate() != area->gate_.get()) {
+    other = std::unique_lock{*area->gate_, std::defer_lock};
+    manager.unlock();
+    std::lock(manager, other);
+  }
+  auto const current_slot = slots_.find(token);
+  if (current_slot == slots_.end()) return false;
+  auto const& slot = current_slot->second;
+  if (area != get(slot.name)) return false;
+  auto const it = area->tokens_.find(slot.key);
+  if (it == area->tokens_.end() || it->second != token) return false;
   if (read) *read = area->get(slot.key);
   if (write) area->set(slot.key, *write);
   return true;
@@ -909,16 +957,16 @@ auto ScriptCommonData::read_typed_value(std::string const& key, record::Bytes pa
 auto ScriptClientBase::common_file(std::string_view area, std::string_view path, bool save) -> bool {
   constexpr std::string_view magic{"DNHCDR\0\0", 8};
   if (path.empty() || path.contains('\0')) return false;
-  auto name = area_key(area);
+  auto  name    = area_key(area);
   auto& manager = *common_data_manager_;
   if (save) {
-    bool wide = profile_.active == script::Dialect::zlabel;
+    bool                      wide = profile_.active == script::Dialect::zlabel;
     record::UntypedRecordFile data{
       .version = wide ? record::zlabel_version : record::ph3sx_version, .entries = {}, .version_bytes = wide ? 8u : 4u
     };
     {
       std::lock_guard lock(manager.gate());
-      auto src = manager.get_data(name);
+      auto            src = manager.get_data(name);
       if (!src) return false;
       auto budget = limit::max_record_items;
       for (auto const& key: src->get_key_list()) {
@@ -936,12 +984,12 @@ auto ScriptClientBase::common_file(std::string_view area, std::string_view path,
     auto encoded = record::encode_untyped_record(data, magic);
     if (!encoded) return false;
     std::error_code ec;
-    auto native = io::native_path(path);
-    auto parent = std::filesystem::path(native).parent_path();
+    auto            native = io::native_path(path);
+    auto            parent = std::filesystem::path(native).parent_path();
     if (!parent.empty()) std::filesystem::create_directories(parent, ec);
-    return !ec && io::atomic_write(native, std::as_bytes(std::span(*encoded)), true, {}, {}).has_value();
+    return !ec && io::atomic_write(native, std::as_bytes(std::span(*encoded)), true).has_value();
   }
-  auto data = record::read_untyped_record(path, magic);
+  auto data = record::read_untyped_record(path, {.magic = magic});
   auto dest = manager.make_area();
   if (!data) {
     RecordBuffer classic;

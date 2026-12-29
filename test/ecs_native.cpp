@@ -64,7 +64,7 @@ using enum collision::Channel;
 void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
     std::print(stderr, "ecs failed at {:d}\n", loc.line());
-    std::exit(1);
+    std::terminate();
   }
 }
 
@@ -104,8 +104,8 @@ void storage() {
   std::mt19937     rng(567);
   std::vector<Box> boxes;
   auto             next = [&] {
-    double x = int(rng() % 2000) - 500, y = int(rng() % 2000) - 500;
-    return Box{x, y, x + double(rng() % 75), y + double(rng() % 90)};
+    double x = static_cast<int>(rng() % 2000) - 500, y = static_cast<int>(rng() % 2000) - 500;
+    return Box{x, y, x + static_cast<double>(rng() % 75), y + static_cast<double>(rng() % 90)};
   };
   for (int i = 0; i < 2000; ++i) {
     boxes.push_back(next());
@@ -140,14 +140,14 @@ struct Beam: StgIntersectionTarget_Line {};
 struct Observer: game::ContactObserver {
   Observer():
     game::ContactObserver(engine::Callback<void(Target, Target)>{[this](Target own, Target other) {
-      observe(std::move(own), std::move(other));
+      observe(own, other);
     }}) {}
 
   std::vector<int> seen;
   Ball*            change{};
 
   void observe(Target, Target other) {
-    seen.push_back(static_cast<Ball*>(other.get())->id);
+    seen.push_back(static_cast<Ball*>(other)->id);
     if (change) {
       change->place(10, 10, 1);
       change = nullptr;
@@ -220,11 +220,14 @@ struct ComparisonSpace {
     unsigned node = 0;
     for (int level = 0; level < 4; ++level) {
       size      *= .5;
-      bool east  = int(c.x_value() - c.get_r()) >= x + size;
-      bool south = int(c.y_value() - c.get_r()) >= y + size;
-      if (east != (int(c.x_value() + c.get_r()) >= x + size) || south != (int(c.y_value() + c.get_r()) >= y + size))
+      bool east  = static_cast<int>(c.x_value() - c.get_r()) >= x + size;
+      bool south = static_cast<int>(c.y_value() - c.get_r()) >= y + size;
+      if (
+        east != (static_cast<int>(c.x_value() + c.get_r()) >= x + size)
+        || south != (static_cast<int>(c.y_value() + c.get_r()) >= y + size)
+      )
         break;
-      node = node * 4 + 1 + unsigned(east) + 2 * unsigned(south);
+      node = node * 4 + 1 + static_cast<unsigned>(east) + 2 * static_cast<unsigned>(south);
       if (east) x += size;
       if (south) y += size;
     }
@@ -258,7 +261,7 @@ struct ComparisonSpace {
         for (auto& x: a) pair(x, y);
     }
     int first = cell * 4 + 1;
-    if (first >= int(cells.size())) return;
+    if (first >= static_cast<int>(cells.size())) return;
     auto na = pa.size(), nb = pb.size();
     for (auto& v: a) pa.push_back(v);
     for (auto& v: b) pb.push_back(v);
@@ -283,12 +286,12 @@ struct ComparisonSpace {
         continue;
       auto x = a->get_object(), y = b->get_object();
       if (x != NULL) {
-        x->dispatch_hit(a, b);
+        x->dispatch_hit(a.get(), b.get());
         x->set_intersected();
         if (y != NULL) x->add_intersected_id(y->get_dx_script_object_id());
       }
       if (y != NULL) {
-        y->dispatch_hit(b, a);
+        y->dispatch_hit(b.get(), a.get());
         y->set_intersected();
         if (x != NULL) y->add_intersected_id(x->get_dx_script_object_id());
       }
@@ -314,7 +317,12 @@ struct Scene {
   explicit Scene(Id n): state(n), priorities(n), draw(n) {
     std::mt19937 rng(737);
     for (Id i = 0; i < n; ++i) {
-      state[i]      = {32. + double(rng() % 320), 32. + double(rng() % 384), .025, double(rng() % 360)};
+      state[i] = {
+        32. + static_cast<double>(rng() % 320),
+        32. + static_cast<double>(rng() % 384),
+        .025,
+        static_cast<double>(rng() % 360)
+      };
       priorities[i] = static_cast<Id>(rng() % 101);
       auto& b       = state[i];
       handles.push_back(moves.append(
@@ -373,9 +381,9 @@ struct Scene {
     }
     if (old) space.original();
     else {
-      frame.run(player_enemy, plan, [&](auto, auto shot) { observer->seen.push_back(int(shot.id)); }, [](auto) {
-        return true;
-      }, [] { return 0; });
+      frame.run(player_enemy, plan, [&](auto, auto shot) {
+        observer->seen.push_back(static_cast<int>(shot.id));
+      }, [](auto) { return true; }, [] { return 0; });
       frame.clear();
     }
     auto t2 = Clock::now();
@@ -429,7 +437,7 @@ void density(Id n, engine::jobs::JobSystem& jobs, int rounds) {
       for (Id k = 0; k < n; ++k) {
         auto r = b.moves.result(*b.moves.slot(b.handles[k]));
         Body actual{r.x, r.y, r.a, k % 2 ? r.b : b.state[k].angle};
-        check(!std::memcmp(&a.state[k], &actual, sizeof(Body)));
+        check(std::ranges::equal(std::as_bytes(std::span{&a.state[k], 1}), std::as_bytes(std::span{&actual, 1})));
       }
       check(a.observer->seen == b.observer->seen && !a.observer->seen.empty());
       check(a.draw == b.draw);
@@ -467,7 +475,8 @@ void resident() {
     if (!plan.select(name)) continue;
     Motion              m;
     std::vector<Handle> h;
-    for (Id i = 0; i < 517; ++i) h.push_back(m.append(i, Kind::linear, {double(i), 0., 1., 0., 1., 0., 10., 1.}));
+    for (Id i = 0; i < 517; ++i)
+      h.push_back(m.append(i, Kind::linear, {static_cast<double>(i), 0., 1., 0., 1., 0., 10., 1.}));
     check(m.erase(h[1]) && !m.erase(h[1]) && m.slot(h.back())->location == 1);
     auto polar = m.append(1, Kind::polar, {0., 0., 2., 90., 0., 0., 10., 0.});
     check(!m.slot(h[1]) && m.slot(polar));
@@ -521,11 +530,11 @@ void directions() {
     std::vector<Handle> h;
     std::vector<Lane>   ref;
     for (Id i = 0; i < 2 * engine::simd::capacity + 1; ++i) {
-      Lane v{0., 0., double(i % 9), i % 3 ? -0. : 10., 0., i % 2 ? 0. : .125, 12., 0.};
+      Lane v{0., 0., static_cast<double>(i % 9), i % 3 ? -0. : 10., 0., i % 2 ? 0. : .125, 12., 0.};
       ref.push_back(v);
       h.push_back(pool.append(i, Kind::polar, v));
     }
-    auto equal = [](double a, double b) { return !std::memcmp(&a, &b, sizeof(a)); };
+    auto equal = [](double a, double b) { return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b); };
     for (unsigned frame = 0; frame < 36; ++frame) {
       if (frame == 6) pool.field(*pool.slot(h[1]), Field::angle) = ref[1].b = 20.;
       if (frame == 12) pool.field(*pool.slot(h[2]), Field::turn) = ref[2].d = -1.;
@@ -663,7 +672,7 @@ auto relative_targets() -> void {
   game::DxWidthLine segment{1, 2, 3, 4, 5};
   line->set_line(segment);
   for (int offset: {1, 17}) {
-    game::DxCircle shape{float(offset), 4, 3};
+    game::DxCircle shape{static_cast<float>(offset), 4, 3};
     circle->set_circle(shape);
     circle->set_object(boxes);
     line->set_object(boxes);
@@ -822,7 +831,10 @@ void retained_contact(engine::world::Beam form) {
     manager.world = &world;
     manager.add_target(
       collision::Circle{10, 20, 1},
-      {unsigned(id), ticket.generation, collision::OwnerKind::world_shot, collision::TargetType::enemy_shot}
+      {static_cast<unsigned>(id),
+       ticket.generation,
+       collision::OwnerKind::world_shot,
+       collision::TargetType::enemy_shot}
     );
     manager.run_frame_step();
     check(!world.shot_extras().contacts.find(id));
@@ -887,13 +899,13 @@ struct RegistryProbe: T {
         i,
         std::string_view(fn.name),
         fn.arguments,
-        int(fn.leaf),
-        unsigned(fn.numeric),
-        int(fn.direct != nullptr),
-        int(fn.literal),
+        static_cast<int>(fn.leaf),
+        static_cast<unsigned>(fn.numeric),
+        static_cast<int>(fn.direct != nullptr),
+        static_cast<int>(fn.literal),
         fn.number,
-        unsigned(fn.return_kind),
-        unsigned(fn.dialects)
+        static_cast<unsigned>(fn.return_kind),
+        static_cast<unsigned>(fn.dialects)
       );
     }
   }
@@ -996,22 +1008,22 @@ void stage_bindings() {
     engine::stg::EnemyCore core{};
     core.life             = 100.;
     core.rate_damage_shot = 100.;
-    core.apply_hit(engine::stg::EnemyCore::Hit::shot, 10., -1, 1.);
-    core.apply_hit(engine::stg::EnemyCore::Hit::shot, 10., -1, 1.);
-    core.apply_hit(engine::stg::EnemyCore::Hit::shot, 10., -1, 1.);
+    core.apply_hit(engine::stg::EnemyCore::Hit::shot, {.amount = 10., .shot_data_id = -1, .reduction_rate = 1.});
+    core.apply_hit(engine::stg::EnemyCore::Hit::shot, {.amount = 10., .shot_data_id = -1, .reduction_rate = 1.});
+    core.apply_hit(engine::stg::EnemyCore::Hit::shot, {.amount = 10., .shot_data_id = -1, .reduction_rate = 1.});
     check(core.intersected_player_shot_count == 3);
     check(std::abs(core.life - (100. - 10. - 5. - 10. / 3.)) < 1e-9);
     core.begin_frame();
     check(core.intersected_player_shot_count == 0);
-    core.apply_hit(engine::stg::EnemyCore::Hit::shot, 10., -1, 1.);
+    core.apply_hit(engine::stg::EnemyCore::Hit::shot, {.amount = 10., .shot_data_id = -1, .reduction_rate = 1.});
     check(std::abs(core.life - (100. - 10. - 5. - 10. / 3. - 10.)) < 1e-9);
 
     engine::stg::EnemyCore base{};
     base.life             = 100.;
     base.rate_damage_shot = 100.;
-    base.apply_hit(engine::stg::EnemyCore::Hit::shot, 10., -1, 0.);
-    base.apply_hit(engine::stg::EnemyCore::Hit::shot, 10., -1, 0.);
-    base.apply_hit(engine::stg::EnemyCore::Hit::shot, 10., -1, 0.);
+    base.apply_hit(engine::stg::EnemyCore::Hit::shot, {.amount = 10., .shot_data_id = -1, .reduction_rate = 0.});
+    base.apply_hit(engine::stg::EnemyCore::Hit::shot, {.amount = 10., .shot_data_id = -1, .reduction_rate = 0.});
+    base.apply_hit(engine::stg::EnemyCore::Hit::shot, {.amount = 10., .shot_data_id = -1, .reduction_rate = 0.});
     check(base.life == 70.);
   }
   {
@@ -1046,6 +1058,27 @@ void stage_bindings() {
     ));
     check(woo_stage.compile_source_unit() && !woo_stage.is_error());
     check(woo_stage.run_script("Initialize") && woo_stage.get_result_value().as_real() == 0.25);
+    device.client.dialect = saved_dialect;
+  }
+  {
+    auto const saved_dialect = device.client.dialect;
+    using engine::script::DialectProfile;
+    for (auto profile:
+         {DialectProfile::ph3_woo_default(), DialectProfile::ph3sx_default(), DialectProfile::zlabel_default()}) {
+      device.client.dialect = profile;
+      Stage shadow;
+      shadow.set_object_manager(world);
+      shadow.set_source(
+        std::string{"@Initialize { SetScriptResult(ObjShot_GetDamageReductionRate(3)); } "
+                    "function ObjShot_GetDamageReductionRate(x) { return x + 7; }"}
+      );
+      check(shadow.compile_source_unit() && shadow.run_script("Initialize"));
+      check(shadow.get_result_value().as_real() == 10);
+      Stage duplicate;
+      duplicate.set_object_manager(world);
+      duplicate.set_source(std::string{"function Obj_IsDeleted(x) { return false; }"});
+      check(!duplicate.compile_source_unit());
+    }
     device.client.dialect = saved_dialect;
   }
 }
@@ -1229,7 +1262,7 @@ void loading_contract() {
   auto temp = root / "replacement";
   write(temp, u'2');
   fs::last_write_time(temp, stamp);
-  auto                          length = unsigned(fs::file_size(inc));
+  auto                          length = static_cast<unsigned>(fs::file_size(inc));
   auto                          key    = engine::utility::PathProperty::get_unique(engine::io::utf8_path(inc.native()));
   engine::runtime::IncludeBatch inspect;
   check(files.cached(key, length, inspect).has_value());
@@ -1382,7 +1415,7 @@ void queries(engine::jobs::JobSystem& jobs, bool bench) {
         auto& seen = scene.observer->seen;
         seen.clear();
         auto t = Clock::now();
-        frame.run(player_enemy, plan, [&](auto, auto shot) { seen.push_back(int(shot.id)); }, [](auto) {
+        frame.run(player_enemy, plan, [&](auto, auto shot) { seen.push_back(static_cast<int>(shot.id)); }, [](auto) {
           return true;
         }, [] { return 0; });
         if (r) times.push_back(std::chrono::duration<double, std::micro>(Clock::now() - t).count());
@@ -1423,15 +1456,15 @@ void semantic(Id n, unsigned samples) {
       auto const k = i / capacity, j = i % capacity;
       auto&      l = t.xy[k];
       auto&      p = t.polar[k];
-      l.x[j] = p.x[j] = double(rng() % 384);
-      l.y[j] = p.y[j] = double(rng() % 448);
+      l.x[j] = p.x[j] = static_cast<double>(rng() % 384);
+      l.y[j] = p.y[j] = static_cast<double>(rng() % 448);
       l.vx[j] = p.speed[j] = .125;
       l.vy[j]              = -.125;
       l.ax[j] = p.accel[j] = i % 2 ? .125 : -.125;
       l.ay[j]              = -l.ax[j];
       l.limit_x[j] = p.limit[j] = i % 2 ? .25 : -.25;
       l.limit_y[j]              = -l.limit_x[j];
-      p.degrees[j]              = double(rng()) * 0x1p-32 * 360.;
+      p.degrees[j]              = static_cast<double>(rng()) * 0x1p-32 * 360.;
       p.turn[j]                 = i % 3 ? -.125 : .125;
     }
     trials.push_back(std::move(t));
@@ -1452,8 +1485,8 @@ void semantic(Id n, unsigned samples) {
     }
     auto const& ref = trials.front();
     for (auto const& t: trials) {
-      check(!std::memcmp(ref.xy.data(), t.xy.data(), blocks * sizeof(Linear)));
-      check(!std::memcmp(ref.polar.data(), t.polar.data(), blocks * sizeof(Polar)));
+      check(std::ranges::equal(std::as_bytes(std::span{ref.xy}), std::as_bytes(std::span{t.xy})));
+      check(std::ranges::equal(std::as_bytes(std::span{ref.polar}), std::as_bytes(std::span{t.polar})));
       check(ref.a == t.a && ref.b == t.b);
     }
   }
@@ -1463,7 +1496,7 @@ void semantic(Id n, unsigned samples) {
       std::ranges::sort(times);
       std::print(" {:.3f}", times[samples / 2]);
     }
-    std::puts("");
+    std::println();
   }
 }
 
@@ -1489,10 +1522,10 @@ void kernels(Id n, bool shared) {
     test->direct.resize(blocks);
     std::mt19937 rng(737);
     for (Id i = 0; i < n; ++i) {
-      auto const   x = 32. + double(rng() % 320), y = 32. + double(rng() % 384);
+      auto const   x = 32. + static_cast<double>(rng() % 320), y = 32. + static_cast<double>(rng() % 384);
       auto const   bits  = rng();
-      double const angle = shared ? double(bits % 360) : double(bits) * 0x1p-32 * 360.;
-      (void) rng();  // priority in density()
+      double const angle = shared ? static_cast<double>(bits % 360) : static_cast<double>(bits) * 0x1p-32 * 360.;
+      [[maybe_unused]] auto const priority = rng();  // priority in density()
       auto const k = i / 2 / capacity, j = i / 2 % capacity;
       if (i % 2) {
         auto& b      = test->direct[k];
@@ -1537,12 +1570,12 @@ void kernels(Id n, bool shared) {
       if (frame >= 4)
         for (std::size_t i = 0; i < t.samples.size(); ++i)
           t.samples[i].push_back(std::chrono::duration<double, std::micro>(stamps[i + 1] - stamps[i]).count());
-      check(!std::memcmp(t.direct.data(), t.constant.data(), blocks * sizeof(Polar)));
+      check(std::ranges::equal(std::as_bytes(std::span{t.direct}), std::as_bytes(std::span{t.constant})));
     }
     auto const& ref = *trials.front();
     for (auto& t: trials) {
-      check(!std::memcmp(ref.direct.data(), t->direct.data(), blocks * sizeof(Polar)));
-      check(!std::memcmp(ref.xy.data(), t->xy.data(), blocks * sizeof(Linear)));
+      check(std::ranges::equal(std::as_bytes(std::span{ref.direct}), std::as_bytes(std::span{t->direct})));
+      check(std::ranges::equal(std::as_bytes(std::span{ref.xy}), std::as_bytes(std::span{t->xy})));
       for (auto h: t->order) {
         auto const k = h.id / 2 / capacity, j = h.id / 2 % capacity;
         auto const lane = t->pool.result(*t->pool.slot(h));
@@ -1559,7 +1592,7 @@ void kernels(Id n, bool shared) {
       std::ranges::sort(series);
       std::print(" {:.3f}", series[series.size() / 2]);
     }
-    std::puts("");
+    std::println();
   }
 }
 }  // namespace
@@ -1568,7 +1601,7 @@ auto main(int argc, char** argv) -> int {
   auto const arguments = engine::platform::normalize_arguments(argc, argv);
   std::span<std::string_view const> const options{arguments};
   if (options.size() > 1 && options[1] == "--stg-registry") {
-    std::puts("surface,index,name,arity,leaf,numeric,direct,literal,value,kind,dialects");
+    std::println("surface,index,name,arity,leaf,numeric,direct,literal,value,kind,dialects");
     RegistryProbe<StgControlScript>{}.dump("Control", 103);
     RegistryProbe<StgPackageScript>{}.dump("Package", 16);
     RegistryProbe<StgStageScript>{}.dump("Stage", 269);
@@ -1579,11 +1612,11 @@ auto main(int argc, char** argv) -> int {
     return 0;
   }
   if (options.size() > 1 && options[1] == "--kernels") {
-    (void) engine::jobs::apply_performance_qos();
-    std::puts("kernels_us count angles tier coast polar constant_speed select run_selected");
+    [[maybe_unused]] auto const policy = engine::jobs::apply_performance_qos();
+    std::println("kernels_us count angles tier coast polar constant_speed select run_selected");
     for (Id n: {4096u, 16384u})
       for (bool shared: {true, false}) kernels(n, shared);
-    std::puts("semantic_us count_per_kind tier linear polar");
+    std::println("semantic_us count_per_kind tier linear polar");
     for (Id n: {4096u, 16384u}) semantic(n, 201);
     return 0;
   }
@@ -1603,7 +1636,7 @@ auto main(int argc, char** argv) -> int {
   for (auto form: {normal, loose, straight, curve}) retained_contact(form);
   for (auto form: {loose, straight, curve}) laser_motion(form);
   engine::jobs::JobSystem jobs;
-  check(bool(jobs.start()));
+  check(static_cast<bool>(jobs.start()));
   {
     game::Services api;
     api.plan = {};

@@ -6,30 +6,36 @@ $ErrorActionPreference = 'Stop'
 # its entry. Moving the allowance to a different call or path is not automatic.
 $legacy = [Collections.Generic.List[string]]::new()
 @'
+test/algorithm.cpp|if (auto* p = std::malloc(n ? n : 1)) return p;
+test/algorithm.cpp|[[gnu::noipa]] void operator delete(void* p) noexcept { std::free(p); }
+test/algorithm.cpp|[[gnu::noipa]] void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 engine/core/job.cppm|[[noreturn]] auto unhandled_exception() const noexcept -> void { std::abort(); }
 engine/core/job.cppm|[[noreturn]] auto unhandled_exception() const noexcept -> void { std::abort(); }
-engine/core/record.cpp|if (size) std::memcpy(target, rest.data(), size);
 engine/core/record.cpp|std::memmove(get_pointer() + cursor_, data, length);
 engine/core/record.cpp|if (n) std::memmove(data, get_pointer() + cursor_, n);
 engine/core/record.cpp|if (size) std::memmove(output, e->buffer.bytes().data(), size);
-engine/platform/input_map.cpp|std::memcpy(&e, bytes.data(), sizeof(e));
 engine/script/bind.cppm|std::abort();
-engine/script/client.cpp|if (!text.empty()) std::memcpy(text.data(), bytes.data() + 2, text.size() * sizeof(wchar_t));
-engine/script/file.cpp|std::memcpy(&unit, &input[i], sizeof unit);
-engine/script/host.cpp|if (!text.empty()) std::memcpy(bytes.data() + 2, text.data(), text.size() * 2);
-engine/script/host.cpp|if (!result.empty()) std::memcpy(result.data(), bytes.data() + 2, result.size() * 2);
-engine/script/host.cpp|std::memcpy(&value, bytes.data(), sizeof(T));
 engine/script/native.cppm|std::memcpy(&bits, bytes + (n - 1) * sizeof(bits), sizeof(bits));
 engine/script/value.cpp|if (address > payload) std::abort();
-engine/session/render_session.cpp|std::memmove(data.data() + 4uz * y * w, data.data() + 4uz * ((r.top + y) * stride + r.left), 4uz * w);
 engine/simd/simd.cppm|std::memcpy(tmp.data(), a.data() + i, count * sizeof(double));
 engine/simd/simd.cppm|std::memcpy(lanes.data(), src, sizeof lanes);
 engine/simd/simd.cppm|std::memcpy(dst, lanes.data(), sizeof lanes);
-engine/stg/replay.cpp|std::memcpy(&value, rest.data(), sizeof(value));
-engine/stg/replay.cpp|std::memcpy(&value, data->data(), sizeof(T));
-engine/stg/replay.cpp|if (count) std::memcpy(target.data(), data->data(), data->size());
 '@ -split '\r?\n' | ForEach-Object { $legacy.Add($_) }
 $count = $legacy.Count
+
+$cmakeFiles = @(
+    Get-Item -LiteralPath (Join-Path $Root 'CMakeLists.txt')
+    Get-ChildItem -LiteralPath (Join-Path $Root 'cmake') -Recurse -File -Filter '*.cmake'
+    Get-ChildItem -LiteralPath (Join-Path $Root 'test') -Recurse -File -Filter 'CMakeLists.txt'
+)
+foreach ($file in $cmakeFiles) {
+    $code = [IO.File]::ReadAllText($file.FullName) -replace '(?m)^\s*#[^\n]*', ''
+    foreach ($call in [regex]::Matches($code, '(?is)\b(?:execute_process|add_custom_(?:command|target)|add_test)\s*\((?:"[^"]*"|[^()"]|\([^()]*\))*\)')) {
+        if ($call.Value -match '(?i)(?<![a-z0-9])(?:python(?:[0-9.]+)?(?:_executable|::python)?|py)(?:\.exe)?(?![a-z0-9_])') {
+            throw "Python dependency in $($file.FullName) $($call.Value)"
+        }
+    }
+}
 $calls = [regex]'\b(memcpy|memmove|memset|memcmp|strlen|strcmp|strncmp|strcpy|strncpy|wcslen|wcscmp|wcsncmp|wcscpy|wcsncpy|sprintf|snprintf|swprintf|printf|fprintf|sscanf|malloc|calloc|realloc|free|atoi|atof|atol|strtol|strtod|wcstol|wcstod|qsort|bsearch|exit|abort|getenv|fopen|fclose|fread|fwrite|puts|fputs|vprintf|vfprintf|vsprintf|vsnprintf|strcat|strncat|strchr|strstr|strtoul|strtof|strtoll|strtoull|wcstoul|wcstof|wmemcpy|wmemmove|wmemset|wmemcmp)\s*\('
 $forbidden = '\b(?:offsetof|assert)\s*\(|#\s*include\s*[<"](?:c?assert(?:\.h)?|(?:[^>"]*/)?imgui\.h)[>"]'
 $headers = 'assert|complex|ctype|errno|fenv|float|inttypes|iso646|limits|locale|math|setjmp|signal|stdalign|stdarg|stdatomic|stdbit|stdbool|stdckdint|stddef|stdint|stdio|stdlib|stdnoreturn|string|tgmath|threads|time|uchar|wchar|wctype'
@@ -57,7 +63,31 @@ foreach ($tree in 'app','engine','test') {
         if ($arrayDeclaration.IsMatch($source)) {
             throw "$path C-style array declaration $($arrayDeclaration.Match($source).Value)"
         }
+        if ($source -cmatch '\b(?:virtual|union|const_cast|dynamic_cast|typeid|try|catch|throw)\b|\bstd\s*::\s*(?:tuple|tie|make_tuple|apply|function|move_only_function|make_shared|variant|any|regex|basic_regex)\b') {
+            throw "$path prohibited C++ construct $($Matches[0])"
+        }
+        # Embedded Danmakufu scripts exercise script functions such as atoi.
+        $checked = if ($tree -eq 'test') { $source } else { $code }
+        foreach ($match in $calls.Matches($checked)) {
+            $start = $checked.LastIndexOf("`n", $match.Index) + 1
+            $end = $checked.IndexOf("`n", $match.Index)
+            if ($end -lt 0) { $end = $checked.Length }
+            $line = $checked.Substring($start, $end - $start).Trim()
+            if (!$legacy.Remove("$path|$line")) { throw "$path forbidden C call $line" }
+        }
+        if ($source -cmatch '(?<!operator )(?<![:<\w])(?:bool|char|wchar_t|int|unsigned|long|float|double|std::(?:u?int\d+_t|size_t))\s*\((?!\s*\*)') {
+            throw "$path function-style scalar cast $($Matches[0])"
+        }
         if ($tree -eq 'test') { continue }
+        if ($source -cmatch '\busing\s+(?:namespace\s+)?(?:::\s*)?std\s*::\s*(?!\s*literals\b)\w+') {
+            throw "$path unrestricted std declaration $($Matches[0])"
+        }
+        if ($source -cmatch '\bstd\s*::\s*(?:stable_sort|sort|min_element|max_element|minmax_element|swap_ranges|copy_if|copy_n|copy|fill|fill_n|move_backward|partition|lower_bound|upper_bound|find_if|find|transform|rotate|reverse|mismatch|equal|iota|remove_if|remove|count_if|count|clamp|min|max|minmax|binary_search|all_of|any_of|none_of|for_each|generate|copy_backward|nth_element|search|is_sorted|equal_range|unique|unique_copy)\s*(?:<[^<>;]*>)?\s*\(') {
+            throw "$path use the ranges algorithm $($Matches[0])"
+        }
+        if ($source -cmatch '\bstd\s*::\s*optional\s*<\s*(?:(?:std\s*::\s*)?(?:string|wstring|u8string|u16string|u32string|vector|array|deque|span|list|set|map|unordered_set|unordered_map|function_ref|shared_ptr|unique_ptr|weak_ptr|bool)\b|[^<>;{}]+\*\s*>)') {
+            throw "$path unsupported optional type $($Matches[0])"
+        }
         if ($tree -eq 'app' -and $source -cmatch '(?m)^\s*#\s*(?:if|elif)\w*\b[^\r\n]*\b(?:_WIN32|_WIN64|__linux__|__APPLE__|__unix__)\b|\b(?:HWND|HANDLE|prop_window_win32_hwnd_pointer|native_window_handle|native_handle)\b') {
             throw "$path application platform dependency $($Matches[0])"
         }
@@ -77,13 +107,6 @@ foreach ($tree in 'app','engine','test') {
                 throw "$path unexpected C header $arg"
             }
         }
-        foreach ($match in $calls.Matches($code)) {
-            $start = $code.LastIndexOf("`n", $match.Index) + 1
-            $end = $code.IndexOf("`n", $match.Index)
-            if ($end -lt 0) { $end = $code.Length }
-            $line = $code.Substring($start, $end - $start).Trim()
-            if (!$legacy.Remove("$path|$line")) { throw "$path forbidden C call $line" }
-        }
     }
     Write-Host "Static policy $tree ($($sources.Count) files) passed"
 }
@@ -94,4 +117,4 @@ if ($wrapper -cnotmatch '\A#define SDL_MAIN_USE_CALLBACKS 1\r?\n#include <SDL3/S
 Write-Host "app/ OS headers=0, app/ native handles=0, app/ + engine/ + test/ C arrays=0"
 Write-Host "Business headers=0, interface includes=0, SDL_main.h=0, C arrays=0, SDL elsewhere=0"
 if ($legacy.Count) { throw "Remove obsolete C allowances: $legacy" }
-Write-Host "Static policy: 0 violations, $count exact legacy engine calls"
+Write-Host "Static policy: 0 violations, $count exact legacy calls (including test allocation probes)"

@@ -17,7 +17,7 @@ using namespace engine::script;
 void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
     std::print(stderr, "native test failed at line {:d}\n", loc.line());
-    std::exit(1);
+    std::terminate();
   }
 }
 
@@ -359,18 +359,18 @@ void slot_side_exit(Isa target) {
     }
     ++state.writes;
     state.table.erase(key);
-    return double(slot.row);
+    return static_cast<double>(slot.row);
   };
   Program p;
   p.literals = {
-    {Kind::real, double(id), {}}
+    {Kind::real, static_cast<double>(id), {}}
   };
   for (unsigned i = 0; i < 4; ++i) {
     p.code.push_back({.command = pc_push_value});
     p.code.push_back(
       {.command  = pc_call_and_push_result,
        .inferred = Kind::real,
-       .numeric  = leaf_first + unsigned(NumericBinding::get_x),
+       .numeric  = leaf_first + static_cast<unsigned>(NumericBinding::get_x),
        .operand  = 1,
        .arg      = 1}
     );
@@ -382,7 +382,7 @@ void slot_side_exit(Isa target) {
   };
   Native n;
   n.prepare(p, {}, {Jit::offline, target, nullptr, nullptr, {.numeric_bridge = bridge}});
-  Value local(0.), key{double(id)};
+  Value local(0.), key{static_cast<double>(id)};
   Batch batch{&local, nullptr, 1, 0, {}, nullptr, 0, 0, nullptr, &site};
   check(n.evaluate(0, batch, &key).resume == 3);
   check(!batch.failed && !batch.restart && site.writes == 1 && local.real() == 7.);
@@ -462,13 +462,11 @@ static_assert(LeafMeta::arguments(LeafMeta::encode(17, max_generic_args, false, 
 static_assert(LeafMeta::arguments(LeafMeta::encode(17, max_arithmetic_args, true, false)) == 2);
 
 unsigned native_hits{}, bytecode_calls{};
-constexpr VmObserver counters{
-  .profiling_active = []() noexcept { return true; },
-  .end_dispatch = [](unsigned op, std::int64_t) noexcept {
-    if (op == std::to_underlying(Op::pc_call_and_push_result)) ++bytecode_calls;
-  },
-  .native_hit = [](unsigned n) noexcept { native_hits += n; }
-};
+constexpr VmObserver counters{.profiling_active = []() noexcept {
+  return true;
+}, .end_dispatch = [](void*, unsigned op, std::int64_t) noexcept {
+  if (op == std::to_underlying(Op::pc_call_and_push_result)) ++bytecode_calls;
+}, .native_hit = [](void*, unsigned n) noexcept { native_hits += n; }};
 
 using Snapshot = std::vector<std::uint64_t>;
 Snapshot result_bits;
@@ -546,7 +544,7 @@ void typed_flow(Isa target, DialectProfile dialect) {
     if (pass >= 2) cache = Cache{path.wstring(), 2371};
     cache.manifest = pass == 3;
     if (!code.compile(types, cache.manifest ? std::string_view{} : source, functions, cache, dialect)) {
-      std::fwprintf(stderr, L"compile: %ls\n", code.error_message().c_str());
+      std::println(stderr, "compile: {}", engine::script::from_script_text(code.error_message()));
       check(false);
     }
     VirtualMachine vm(&code);
@@ -570,9 +568,20 @@ void typed_flow(Isa target, DialectProfile dialect) {
     if (!pass) reference = result_bits;
     else check(result_bits == reference);
     auto const stats = code.native_stats();
-    std::println("typed ISA={} dialect={} pass={} compiled={} loaded={} hits={} interpreted_calls={}",
-                 int(target), int(dialect.active), pass, stats.compiled, stats.loaded, native_hits, bytecode_calls);
-    check(stats.compiled == unsigned(pass == 1 || pass == 2) && stats.loaded == unsigned(pass == 3));
+    std::println(
+      "typed ISA={} dialect={} pass={} compiled={} loaded={} hits={} interpreted_calls={}",
+      static_cast<int>(target),
+      static_cast<int>(dialect.active),
+      pass,
+      stats.compiled,
+      stats.loaded,
+      native_hits,
+      bytecode_calls
+    );
+    check(
+      stats.compiled == static_cast<unsigned>(pass == 1 || pass == 2)
+      && stats.loaded == static_cast<unsigned>(pass == 3)
+    );
     if (mode == Jit::off) check(!native_hits && bytecode_calls > 0);
     else check(native_hits >= 120 && !bytecode_calls);
     vm.call("Wide");
@@ -629,7 +638,8 @@ void tier(Isa target) {
   shared.mark(indexed);
   check(shared.stats().traces == 0 && !indexed.counters.empty());
   auto enter = [&] {
-    for (int i = 0; i < 32; ++i) (void) shared.lookup({indexed.counters[0], 4096}, &indexed);
+    for (int i = 0; i < 32; ++i) [[maybe_unused]]
+      auto const trace = shared.lookup({indexed.counters[0], 4096}, &indexed);
   };
   std::thread child(enter);
   enter();
@@ -655,7 +665,7 @@ void tier(Isa target) {
   check(jobs.start().has_value());
   Native async;
   async.prepare(p, cache, {Jit::async, target, &jobs});
-  (void) async.lookup({0, 1024});
+  [[maybe_unused]] auto const queued = async.lookup({0, 1024});
   jobs.stop();
   run(async, 1024);
   check(async.stats().compiled == 1);
@@ -668,5 +678,5 @@ void tier(Isa target) {
 int main() {
   tier(Isa::sse2);
   if (engine::simd::capabilities().avx2) tier(Isa::avx2);
-  std::puts("native single tier, binary64, RX, cache verification, async publication passed");
+  std::println("native single tier, binary64, RX, cache verification, async publication passed");
 }

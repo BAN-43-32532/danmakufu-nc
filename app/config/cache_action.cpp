@@ -4,6 +4,7 @@ import dnc.engine.core.directory;
 import dnc.vendor.sdl;
 import dnc.engine.platform.process;
 import dnc.engine.core.diag;
+import dnc.engine.core.config;
 import dnc.engine.core.type;
 
 namespace {
@@ -25,14 +26,17 @@ auto recognized(std::string_view name, bool shader) -> bool {
 }
 }  // namespace
 
-static auto cache_action(bool compile, int page, ui::Report report, auto& job) -> CacheResult {
-  auto const error = CacheResult::message(report == ui::Report::cli ? ui::cli_cache_error : ui::cache_error);
-  auto const dir   = engine::platform::process::module_directory();
+static auto cache_action(auto& job) -> CacheResult {
+  auto const report = job.report;
+  auto const error  = CacheResult::message(report == ui::Report::cli ? ui::cli_cache_error : ui::cache_error);
+  auto const dir    = engine::platform::process::module_directory();
   if (dir.empty()) return error;
-  if (!compile) {
+  if (!job.compile) {
     engine::platform::process::Removal removed;
-    auto             clear = [&](std::string const& path, bool shader) {
-      engine::platform::process::remove_files(path, [&](std::string_view name) { return recognized(name, shader); }, removed);
+    auto                               clear = [&](std::string const& path, bool shader) {
+      engine::platform::process::remove_files(path, [&](std::string_view name) {
+        return recognized(name, shader);
+      }, removed);
     };
     engine::platform::process::with_cache_root(dir + "dnc_cache", [&] {
       clear(dir + engine::io::utf8_path(engine::io::script_cache), false);
@@ -42,44 +46,32 @@ static auto cache_action(bool compile, int page, ui::Report report, auto& job) -
     clear(dir + "dnc_shader_cache", true);
     return CacheResult::cleared(removed.files, removed.bytes, removed.failures, report);
   }
-  auto        exe    = engine::platform::process::game_executable(dir);
-  std::string args  = "\"" + exe + "\" --precompile . --simd=auto";
-  args              += std::array{" --codepage=auto", " --codepage=cp932", " --codepage=cp936"}[page];
-  args += " --progress";
-  auto const process = engine::platform::process::run(
-    dir,
-    exe,
-    std::move(args),
-    {.on_line = [&](std::string_view line) {
-       if (auto item = engine::diag::parse_progress_line(line)) {
-         {
-           std::scoped_lock guard{job.mutex};
-           job.progress = std::move(*item);
-         }
-         if (job.wake) job.wake();
-       }
-     },
-     .stop = job.stop.get_token()}
-  );
-  if (job.stop.stop_requested()) return CacheResult::message(ui::maintenance[7]);
-  if (!process) return error;
+  auto const exe  = engine::platform::process::game_executable(dir);
+  auto const args = std::format("\"{}\" --precompile . --simd=auto --progress {}", exe, job.arguments);
   using namespace engine::diag;
   std::optional<PrecompileSummary> summary;
   std::optional<Diagnostic>        first;
-  for (auto part: std::views::split(process->text, '\n')) {
-    auto const line = std::string_view(part);
-    if (auto parsed = parse_summary_line(line)) summary = *parsed;
+  auto const process = engine::platform::process::run(dir, exe, args, {.on_line = [&](std::string_view line) {
+    if (auto item = engine::diag::parse_progress_line(line)) {
+      {
+        std::scoped_lock guard{job.mutex};
+        job.progress = std::move(*item);
+      }
+      if (job.wake) job.wake();
+    } else if (auto parsed = parse_summary_line(line)) summary = *parsed;
     else if (!first) {
-      auto item = parse_diagnostic_line(line);
-      if (item && item->severity == Severity::error) first = std::move(item);
+      auto diagnostic = parse_diagnostic_line(line);
+      if (diagnostic && diagnostic->severity == Severity::error) first = std::move(diagnostic);
     }
-  }
-  if (!summary) return error;
+  }, .stop = job.stop.get_token()});
+  if (job.stop.stop_requested()) return CacheResult::message(ui::maintenance[7]);
+  if (!process || !summary) return error;
   auto const& s       = *summary;
   bool const  success = !process->code && !s.errors && !first && (s.scripts || s.shaders);
   std::string detail;
   if (first) {
-    if (report == ui::Report::cli && !engine::platform::process::emit_error(format_diagnostic_line(*first) + "\n")) return error;
+    if (report == ui::Report::cli && !engine::platform::process::emit_error(format_diagnostic_line(*first) + "\n"))
+      return error;
     auto name = first->path.substr(first->path.find_last_of("\\/") + 1);
     detail    = name + " (" + first->message + ")";
   }
@@ -91,19 +83,19 @@ struct CacheJob::State {
     auto operator()(SDL_Thread* thread) const noexcept -> void { SDL_WaitThread(thread, nullptr); }
   };
 
-  bool                              compile;
-  int                               page;
-  ui::Report                        report;
-  CacheResult                       result{};
-  std::mutex                        mutex{};
+  bool                                            compile;
+  std::string                                     arguments;
+  ui::Report                                      report;
+  CacheResult                                     result{};
+  std::mutex                                      mutex{};
   std::optional<engine::diag::PrecompileProgress> progress{};
-  std::stop_source                  stop{};
+  std::stop_source                                stop{};
   Wake                                            wake{};
-  std::unique_ptr<SDL_Thread, Join> worker{};
+  std::unique_ptr<SDL_Thread, Join>               worker{};
 
   static auto run(void* context) -> int {
     auto& job  = *static_cast<State*>(context);
-    job.result = cache_action(job.compile, job.page, job.report, job);
+    job.result = cache_action(job);
     return 0;
   }
 };
@@ -112,10 +104,24 @@ CacheJob::CacheJob() = default;
 
 CacheJob::~CacheJob() { cancel(); }
 
-auto CacheJob::start(bool compile, int page, ui::Report report, Wake wake) -> bool {
-  if (busy() || page < 0 || page >= std::ssize(ui::encodings)) return false;
-  auto job = std::make_unique<State>(compile, page, report);
-  job->wake = wake;
+auto CacheJob::start(bool compile, engine::config::Options const& options, ui::Report report, Wake wake) -> bool {
+  if (busy()) return false;
+  auto job     = std::make_unique<State>();
+  job->compile = compile;
+  job->report  = report;
+  job->wake    = wake;
+  if (compile) {
+    for (auto const* key: {"script_codepage", "game_mode", "legacy_multiline_string_line_offset"}) {
+      auto const it = options.find(key);
+      if (it == options.end() || !engine::config::valid(key, it->second)) return false;
+    }
+    job->arguments = std::format(
+      "--codepage={} --game-mode={} --legacy-multiline-string-line-offset={}",
+      options.at("script_codepage"),
+      options.at("game_mode"),
+      options.at("legacy_multiline_string_line_offset")
+    );
+  }
   job->worker.reset(sdl::create_thread(State::run, "dnc cache", job.get()));
   if (!job->worker) return false;
   state_ = std::move(job);

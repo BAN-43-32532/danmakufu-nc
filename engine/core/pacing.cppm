@@ -3,6 +3,24 @@ import std;
 import dnc.engine.core.type;
 
 export namespace engine::pacing {
+// ceil(.99 n) = n - floor(n / 100). A 120-frame window only needs the largest
+// two observations, retaining their multiplicity when the maximum is repeated.
+using FrameIntervals = std::array<std::int64_t, 120>;
+
+[[nodiscard]] constexpr auto p99(FrameIntervals const& samples, std::size_t count) noexcept -> std::int64_t {
+  static_assert(FrameIntervals{}.size() < 200);
+  auto const n      = std::ranges::min(count, samples.size());
+  auto const window = std::span{samples}.first(n);
+  if (n < 100) return n ? std::ranges::max(window) : 0;
+  auto high   = std::numeric_limits<std::int64_t>::lowest();
+  auto second = high;
+  for (auto const value: window) {
+    second = std::ranges::max(second, std::ranges::min(high, value));
+    high   = std::ranges::max(high, value);
+  }
+  return second;
+}
+
 struct PacingPolicy {
   double      ema_alpha{0.125}, catchup_gain{0.125};
   std::size_t soft_backlog{32}, hard_backlog{4096}, max_age_frames{60};

@@ -123,7 +123,7 @@ auto ShaderInstanceState::constants(Pass const& pass, bytecode& bytes, VertexCon
     auto inject = [&] {
       if (!vertex) return false;
       auto const& key{c.semantic};
-      auto color = [&](math::Color value) {
+      auto        color = [&](math::Color value) {
         put(0, value.r);
         put(4, value.g);
         put(8, value.b);

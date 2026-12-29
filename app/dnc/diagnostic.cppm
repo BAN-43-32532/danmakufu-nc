@@ -49,7 +49,7 @@ struct Order {
     return nullptr;
   }
 
-  std::string            path, ids;
+  std::string             path, ids;
   std::string             rows, detail;
   std::optional<unsigned> seed;
   bool                    scalar{};
@@ -124,8 +124,8 @@ struct Order {
     mark(boot);
   }
 
-  Order(Order const&)            = delete;
-  Order(Order&&)                 = delete;
+  Order(Order const&)                    = delete;
+  Order(Order&&)                         = delete;
   auto operator=(Order const&) -> Order& = delete;
   auto operator=(Order&&) -> Order&      = delete;
 
@@ -160,9 +160,8 @@ struct Profile {
   };
 
   using Clock                            = std::chrono::steady_clock;
-  // Raw QPC ticks avoid re-querying the frequency and converting to ns on
-  // every binding transition. A comparison run can use the old clock.
-  bool                            legacy = enabled("DNC_PROFILE_STEADY");
+  bool                            legacy{enabled("DNC_PROFILE_STEADY")};
+  bool                            tsc{};
   std::int64_t                    last{};
   std::array<std::int64_t, count> ticks{};
   double                          tick_ms{};
@@ -170,6 +169,7 @@ struct Profile {
   Phase                           active = other;
 
   auto sample() const -> std::int64_t {
+    if (tsc) return engine::platform::desktop::cycles();
     if (legacy) return Clock::now().time_since_epoch().count();
     return engine::platform::desktop::counter();
   }
@@ -191,19 +191,31 @@ struct Profile {
   bool                  detail = enabled("DNC_PROFILE_BINDINGS");
 
   struct Stat {
-    double             ms{};
-    unsigned long long calls{};
+    std::int64_t  ticks{};
+    std::uint64_t calls{};
   };
 
-  std::array<std::map<std::string, Stat>, 2> bindings{};
-  static inline std::atomic<bool> detail_enabled{};
-  std::array<double, 16>          cache_times{}, workers{};
+  std::array<std::vector<Stat>, 2>          bindings;
+  std::unordered_map<std::string, unsigned> binding_ids;
+  std::vector<std::string>                  names;
+
+  auto register_binding(std::string const& name) -> unsigned {
+    auto const [it, inserted]{binding_ids.try_emplace(name, static_cast<unsigned>(names.size()) + 1)};
+    if (inserted) {
+      names.push_back(name);
+      for (auto& group: bindings) group.emplace_back();
+    }
+    return it->second;
+  }
+
+  static inline std::atomic<bool>            detail_enabled{};
+  std::array<double, 16>                     cache_times{}, workers{};
 
   enum Component { device, shader, audio, submit, readback, write_bmp, component_count };
 
   std::array<double, component_count> parts{};
-  Component    part = component_count;
-  std::int64_t part_started{};
+  Component                           part = component_count;
+  std::int64_t                        part_started{};
 
   struct BindingSample {
     Phase        phase;
@@ -212,12 +224,14 @@ struct Profile {
 
   std::vector<BindingSample> nesting;
 
-  auto charge(std::string const& name) -> void {
-    enter(active);
-    auto const row = nesting.back();
+  auto end_binding(unsigned id, Phase previous) -> void {
+    enter(previous);
+    if (!detail) return;
+    auto const row{nesting.back()};
     nesting.pop_back();
-    auto& item = bindings[row.phase == binding_frame][name];
-    item.ms   += static_cast<double>(row.elapsed) * tick_ms;
+    if (!id || id > names.size()) return;
+    auto& item{bindings[row.phase == binding_frame][id - 1]};
+    item.ticks += row.elapsed;
     ++item.calls;
   }
 
@@ -239,24 +253,27 @@ struct Profile {
       auto const&                         rows = bindings[group];
       unsigned long long                  n    = 0;
       double                              all  = 0;
-      std::vector<decltype(rows.begin())> order;
-      for (auto it = rows.begin(); it != rows.end(); ++it) {
-        n   += it->second.calls;
-        all += it->second.ms;
-        order.push_back(it);
+      std::vector<std::size_t>            order;
+      for (auto i{0uz}; i < rows.size(); ++i) {
+        if (!rows[i].calls) continue;
+        n   += rows[i].calls;
+        all += static_cast<double>(rows[i].ticks) * tick_ms;
+        order.push_back(i);
       }
-      std::ranges::sort(order, [](auto a, auto b) { return a->second.ms > b->second.ms; });
-      unsigned rank = 0;
-      for (auto it: order) {
-        auto const& [name, x] = *it;
+      std::ranges::sort(order, {}, [&](auto i) { return -rows[i].ticks; });
+      unsigned rank{};
+      for (auto i: order) {
+        auto const& name{names[i]};
+        auto const& x{rows[i]};
+        auto const  ms{static_cast<double>(x.ticks) * tick_ms};
         engine::io::diagnostic(
           std::format(
             "binding_{} rank={} ms={:.5f} calls={} time_pct={:.3f} calls_pct={:.3f} {}\n",
             group ? "runtime" : "startup",
             ++rank,
-            x.ms,
+            ms,
             x.calls,
-            all ? 100 * x.ms / all : 0.,
+            all ? 100 * ms / all : 0.,
             n ? 100. * static_cast<double>(x.calls) / static_cast<double>(n) : 0.,
             name.c_str()
           )
@@ -333,18 +350,23 @@ struct Profile {
     auto const frequency = engine::platform::desktop::frequency();
     tick_ms              = legacy || frequency <= 0 ? 1000. * Clock::period::num / Clock::period::den
                                                     : 1000. / static_cast<double>(frequency);
-    last                 = sample();
+    if (!legacy) {
+      auto const scale{engine::platform::desktop::cycle_ms()};
+      tsc = scale > 0.;
+      if (tsc) tick_ms = scale;
+    }
+    last = sample();
     if (!current) observers.fetch_add(1, std::memory_order_relaxed);
-    detail_enabled.store(detail, std::memory_order_relaxed);
+    detail_enabled.store(detail || pulse_only, std::memory_order_relaxed);
     current = this;
   }
 
-  bool const                pulse_only = enabled("DNC_PULSE_DRILL");
-  bool                      op_detail  = enabled("DNC_PROFILE_OPS");
-  static constexpr unsigned kinds      = 32;
+  bool const                       pulse_only = enabled("DNC_PULSE_DRILL");
+  bool                             op_detail  = enabled("DNC_PROFILE_OPS");
+  static constexpr unsigned        kinds      = std::to_underlying(engine::script::Op::pc_continue) + 1u;
   std::array<std::uint64_t, kinds> visits{}, native_steps{};
-  std::array<std::int64_t, kinds> elapsed{};
-  std::int64_t accounted{};
+  std::array<std::int64_t, kinds>  elapsed{};
+  std::int64_t                     accounted{};
 
   // Only the diagnostic run pays for per-dispatch timestamps. Nested VM
   // calls already charged to their own opcode must not be charged twice.
@@ -452,8 +474,8 @@ struct StartupScope {
     if (p) ++p->startup_depth;
   }
 
-  StartupScope(StartupScope const&)            = delete;
-  StartupScope(StartupScope&&)                 = delete;
+  StartupScope(StartupScope const&)                    = delete;
+  StartupScope(StartupScope&&)                         = delete;
   auto operator=(StartupScope const&) -> StartupScope& = delete;
   auto operator=(StartupScope&&) -> StartupScope&      = delete;
 
@@ -473,8 +495,8 @@ struct Part {
     } else p = nullptr;
   }
 
-  Part(Part const&)            = delete;
-  Part(Part&&)                 = delete;
+  Part(Part const&)                    = delete;
+  Part(Part&&)                         = delete;
   auto operator=(Part const&) -> Part& = delete;
   auto operator=(Part&&) -> Part&      = delete;
 
@@ -494,8 +516,8 @@ struct Measure {
     }
   }
 
-  Measure(Measure const&)            = delete;
-  Measure(Measure&&)                 = delete;
+  Measure(Measure const&)                    = delete;
+  Measure(Measure&&)                         = delete;
   auto operator=(Measure const&) -> Measure& = delete;
   auto operator=(Measure&&) -> Measure&      = delete;
 
@@ -546,37 +568,29 @@ inline auto script_hooks() noexcept -> ::engine::script::VmRuntimeHooks {
       p->native_traces += info.traces;
       p->native_loaded += info.loaded;
     };
-    hooks.begin_binding = []() noexcept {
-      auto* p        = Profile::get();
-      auto  previous = static_cast<std::uint8_t>(p->active);
+    hooks.current_context = []() noexcept -> void* { return Profile::get(); };
+    hooks.op_enabled      = [](void* ptr) noexcept { return static_cast<Profile*>(ptr)->op_detail; };
+    hooks.binding_id      = [](std::string const& name) { return Profile::get()->register_binding(name); };
+    hooks.begin_binding   = [](void* ptr) noexcept {
+      auto*      p{static_cast<Profile*>(ptr)};
+      auto const previous{static_cast<std::uint8_t>(p->active)};
       p->begin_binding();
       return previous;
     };
-    hooks.end_binding = [](std::string const* name, std::uint8_t previous) noexcept {
-      auto* p = Profile::get();
-      if (p->detail) {
-        if (name) p->charge(*name);
-        else p->nesting.pop_back();
-      }
-      p->enter(static_cast<Profile::Phase>(previous));
+    hooks.end_binding = [](void* ptr, unsigned id, std::uint8_t previous) noexcept {
+      static_cast<Profile*>(ptr)->end_binding(id, static_cast<Profile::Phase>(previous));
     };
-    hooks.begin_dispatch = []() noexcept -> std::int64_t {
-      auto* p = Profile::get();
-      return p->op_detail ? p->vm_clock() : 0;
-    };
-    hooks.end_dispatch = [](unsigned op, std::int64_t start) noexcept {
-      auto* p = Profile::get();
-      if (!p->op_detail) return;
-      auto elapsed = p->vm_clock() - start;
+    hooks.begin_dispatch = [](void* ptr) noexcept { return static_cast<Profile*>(ptr)->vm_clock(); };
+    hooks.end_dispatch   = [](void* ptr, unsigned op, std::int64_t start) noexcept {
+      auto*      p{static_cast<Profile*>(ptr)};
+      auto const elapsed{p->vm_clock() - start};
       ++p->visits[op];
       p->elapsed[op] += elapsed;
       p->accounted   += elapsed;
     };
-    hooks.native_step = [](unsigned op) noexcept {
-      if (auto* p = Profile::get(); p->op_detail) ++p->native_steps[op];
-    };
-    hooks.native_hit = [](unsigned count) noexcept {
-      auto* p = Profile::get();
+    hooks.native_step = [](void* ptr, unsigned op) noexcept { ++static_cast<Profile*>(ptr)->native_steps[op]; };
+    hooks.native_hit  = [](void* ptr, unsigned count) noexcept {
+      auto* p{static_cast<Profile*>(ptr)};
       ++p->native_hits;
       p->native_turns += count;
     };

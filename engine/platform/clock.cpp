@@ -142,16 +142,17 @@ auto FramePacer::configure(Pacing config) -> status {
     return std::unexpected(error::invalid_argument);
   if (!std::isfinite(config.display_hz) || config.display_hz < 0 || config.display_hz > 1e9)
     return std::unexpected(error::invalid_argument);
-  bool const split = config.high_refresh && !config.fast_mode && !config.uncapped && config.display_hz > hz + 1.;
+  bool const split  = config.high_refresh && !config.fast_mode && !config.uncapped && config.display_hz > hz + 1.;
   auto const period = std::llround(1e9 / (split ? config.display_hz : hz));
-  bool const clear_history = split != split_ || (split && period != period_)
+  bool const clear_history = split != split_
+                          || (split && period != period_)
                           || config.tick_hz != config_.tick_hz
                           || config.uncapped != config_.uncapped
                           || config.frame_delay != config_.frame_delay;
   if (clear_history) reset_deadline();
   else if (period != period_ || config.fast_mode != config_.fast_mode || config.pseudo_slow != config_.pseudo_slow)
     reset_phase();  // Preserve normal-speed measurements across short speed changes.
-  split_ = split;
+  split_  = split;
   period_ = period;
   config_ = config;
   if (!clear_history && count_ && !config_.fast_mode && config_.pseudo_slow == 1) {
@@ -167,11 +168,11 @@ auto FramePacer::schedule() noexcept -> FrameSchedule {
     phase_ = 0;
     return {.logic_steps = 1, .alpha = 0};
   }
-  double const hz = config_.tick_hz * config_.pseudo_slow;
-  phase_ += static_cast<double>(start_ - *last) * (hz / 1e9);
+  double const hz  = config_.tick_hz * config_.pseudo_slow;
+  phase_          += static_cast<double>(start_ - *last) * (hz / 1e9);
   // A rounded nanosecond timestamp can land just below an exact tick boundary.
   auto const whole = std::floor(phase_ + hz / 1e9);
-  phase_ -= whole;
+  phase_          -= whole;
   return {
     .logic_steps = static_cast<unsigned>(std::ranges::min(whole, 8.)), .alpha = std::ranges::clamp(phase_, 0., 1.)
   };
@@ -202,11 +203,7 @@ auto FramePacer::record_work(std::int64_t work_and_render_ns) -> void {
   samples_[cursor_] = std::ranges::max(std::int64_t{0}, work_and_render_ns);
   cursor_           = (cursor_ + 1) % samples_.size();
   count_            = std::ranges::min(count_ + 1, samples_.size());
-  auto       sorted = samples_;
-  auto const rank   = static_cast<std::ptrdiff_t>((99 * count_ - 1) / 100);
-  auto const nth    = sorted.begin() + rank;
-  std::ranges::nth_element(sorted.begin(), nth, sorted.begin() + static_cast<std::ptrdiff_t>(count_));
-  p99_              = *nth;
+  p99_              = pacing::p99(samples_, count_);
   auto const target = target_delay_ns();
   if (warming) return;
   auto const max_rise = std::ranges::max(
@@ -262,8 +259,8 @@ auto FramePacer::correction(std::int64_t target, VBlankSample sample, std::int64
   previous_           = sample;
   if (!on_grid || unstable) return 0;
   auto const initial = !anchored_;
-  anchored_     = true;
-  auto error_ns = phase(sample.time_ns - target);
+  anchored_          = true;
+  auto error_ns      = phase(sample.time_ns - target);
   if (divided) {
     // Subdivide the whole refresh, retaining the fractional ns at odd periods.
     auto const offset  = ((target - sample.time_ns) % refresh + refresh) % refresh;
@@ -307,7 +304,8 @@ auto FramePacer::end_frame(std::int64_t present_ns, bool sync, bool rendered) ->
   return finish_at(end, present_ns, align ? clock_.vblank() : VBlankSample{}, rendered);
 }
 
-auto FramePacer::finish_at(std::int64_t end, std::int64_t present_ns, VBlankSample sample, bool rendered) -> std::int64_t {
+auto FramePacer::finish_at(std::int64_t end, std::int64_t present_ns, VBlankSample sample, bool rendered)
+  -> std::int64_t {
   auto const elapsed = std::ranges::max(std::int64_t{0}, end - start_);
   if (elapsed > 21 * period_) {
     // The clock stopped between begin and present. Never turn this gap into work or skipped ticks.
@@ -319,9 +317,9 @@ auto FramePacer::finish_at(std::int64_t end, std::int64_t present_ns, VBlankSamp
   if (rendered) record_work(work_);
   if (config_.uncapped) return end;
   // Apply the delay as a phase offset, never as an extra wait on every tick.
-  origin_ += period_;
+  origin_             += period_;
   bool const acquiring = !anchored_;
-  origin_ += correction(origin_, sample, end);
+  origin_             += correction(origin_, sample, end);
   if (acquiring && anchored_) {
     // A blocking Present may have crossed several edges. Keep the first usable
     // deadline, including an edge exactly at completion, without adding a tick.
@@ -330,9 +328,9 @@ auto FramePacer::finish_at(std::int64_t end, std::int64_t present_ns, VBlankSamp
     auto const divided = divisor >= 2 && std::abs(refresh - divisor * period_) <= divisor * period_ / cadence_precision;
     auto const multiple = std::ranges::max(std::int64_t{1}, (period_ + refresh / 2) / refresh);
     auto const step     = divided ? refresh / divisor : multiple * refresh;
-    auto const delay = dynamic_delay_ns();
-    auto const phase = (origin_ + delay - end) % step;
-    origin_ = end + (phase < 0 ? phase + step : phase) - delay;
+    auto const delay    = dynamic_delay_ns();
+    auto const phase    = (origin_ + delay - end) % step;
+    origin_             = end + (phase < 0 ? phase + step : phase) - delay;
   }
   origin_ = std::ranges::max(origin_, end - 2 * period_);
   return origin_ + dynamic_delay_ns();

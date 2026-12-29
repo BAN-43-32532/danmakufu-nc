@@ -24,14 +24,10 @@ set(io_headers
     "${outcome_SOURCE_DIR}/include/outcome/experimental/wg14_result/include/wg14_result/result.h"
     "${quickcpplib_SOURCE_DIR}/include/quickcpplib/config.hpp"
     "${quickcpplib_SOURCE_DIR}/include/quickcpplib/span-lite/include/nonstd/span.hpp")
-if(WIN32)
-    list(APPEND io_headers "${ntkernel}/include/ntkernel-error-category/ntkernel_category.hpp"
-        "${ntkernel}/src/ntkernel_category.cpp")
-endif()
+list(APPEND io_headers "${ntkernel}/include/ntkernel-error-category/ntkernel_category.hpp"
+    "${ntkernel}/src/ntkernel_category.cpp")
 foreach(file IN LISTS io_headers)
-    if(NOT EXISTS "${file}")
-        message(FATAL_ERROR "Incomplete LLFIO checkout, missing ${file}. Check the CPM submodule whitelist.")
-    endif()
+    file(SIZE "${file}" header_size)
 endforeach()
 add_library(llfio STATIC "${llfio_SOURCE_DIR}/src/llfio.cpp")
 target_include_directories(llfio SYSTEM PUBLIC "${llfio_SOURCE_DIR}/include"
@@ -39,9 +35,7 @@ target_include_directories(llfio SYSTEM PUBLIC "${llfio_SOURCE_DIR}/include"
 target_compile_definitions(llfio PRIVATE LLFIO_SOURCE=1 INTERFACE LLFIO_HEADERS_ONLY=0
     PUBLIC LLFIO_STATIC_LINK=1 LLFIO_EXCLUDE_MAPPED_FILE_HANDLE=1 LLFIO_LOGGING_LEVEL=0)
 set_property(TARGET llfio PROPERTY CXX_SCAN_FOR_MODULES OFF)
-if(WIN32)
-    target_sources(llfio PRIVATE "${ntkernel}/src/ntkernel_category.cpp")
-    target_include_directories(llfio SYSTEM PUBLIC "${ntkernel}/include")
-    target_compile_definitions(llfio PUBLIC NTKERNEL_ERROR_CATEGORY_STATIC=1 NTKERNEL_ERROR_CATEGORY_INLINE=0)
-    target_link_libraries(llfio PRIVATE dnc_platform_defs ${dnc_llfio_libraries})
-endif()
+target_sources(llfio PRIVATE "${ntkernel}/src/ntkernel_category.cpp")
+target_include_directories(llfio SYSTEM PUBLIC "${ntkernel}/include")
+target_compile_definitions(llfio PUBLIC NTKERNEL_ERROR_CATEGORY_STATIC=1 NTKERNEL_ERROR_CATEGORY_INLINE=0)
+target_link_libraries(llfio PRIVATE dnc_platform_defs ${dnc_llfio_libraries})

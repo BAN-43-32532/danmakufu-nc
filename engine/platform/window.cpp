@@ -24,8 +24,9 @@ auto normalize_arguments(int argc, char const* const* argv) -> std::vector<std::
 auto default_ui_language() noexcept -> std::string_view {
 #ifdef _WIN32
   switch (PRIMARYLANGID(GetUserDefaultUILanguage())) {
-  case LANG_CHINESE: return "zh-CN";
+  case LANG_CHINESE : return "zh-CN";
   case LANG_JAPANESE: return "ja";
+  default           : break;
   }
 #endif
   return "en";
@@ -46,9 +47,9 @@ auto set_window_icon(SDL_Window* target, WindowIcon kind) noexcept -> void {
 #ifdef _WIN32
   auto window = static_cast<HWND>(native_window_handle(target));
   if (!window) return;
-  int const icon_id = kind == WindowIcon::game ? 103 : 100;
-  auto          instance = GetModuleHandleW(nullptr);
-  auto          load     = [&](int cx, int cy) {
+  int const icon_id  = kind == WindowIcon::game ? 103 : 100;
+  auto      instance = GetModuleHandleW(nullptr);
+  auto      load     = [&](int cx, int cy) {
     return static_cast<HICON>(
       LoadImageW(instance, MAKEINTRESOURCEW(icon_id), IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR | LR_SHARED)
     );
@@ -125,6 +126,10 @@ struct Window::Impl {
 #endif
 
   auto sync_ime() noexcept -> void {
+    if (!window) return;
+#ifdef _WIN32
+    if (!hwnd) return;
+#endif
     if (!ime.start_text()) {
 #ifdef _WIN32
       // SDL may disassociate the current context on StopTextInput. Preserve
@@ -181,7 +186,7 @@ Window::~Window()                                    = default;
 Window::Window(Window&&) noexcept                    = default;
 auto Window::operator=(Window&&) noexcept -> Window& = default;
 
-auto client_bounds(std::uint32_t display) noexcept -> std::pair<int, int> {
+auto client_bounds(std::uint32_t display) noexcept -> ClientBounds {
   SDL_Rect bounds{};
   if (!display || !SDL_GetDisplayUsableBounds(display, &bounds))
     return {std::numeric_limits<int>::max(), std::numeric_limits<int>::max()};

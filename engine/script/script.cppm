@@ -2,7 +2,6 @@ export module dnc.engine.script;
 import std;
 
 export namespace engine::script {
-
 static_assert(
   std::numeric_limits<double>::is_iec559 && sizeof(double) == 8 && std::numeric_limits<double>::digits == 53
 );
@@ -11,16 +10,17 @@ static_assert(
 // frame keeps its high-water capacity, and each growth moves its live cells.
 template<class Cell>
 struct SlotPages {
-  static constexpr auto                capacity = std::size_t{16} * 1024 / sizeof(Cell);
-  std::vector<std::unique_ptr<Cell[]>> pages;
-  std::size_t                          used{capacity};
+  static constexpr auto          capacity = std::size_t{16} * 1024 / sizeof(Cell);
+  std::vector<std::vector<Cell>> pages;
+  std::size_t                    used{capacity};
 
   auto take(std::size_t count) -> Cell* {
+    if (!count) return nullptr;
     if (count > capacity - used) {
-      pages.push_back(std::make_unique<Cell[]>(std::ranges::max(capacity, count)));
+      pages.emplace_back(std::ranges::max(capacity, count));
       used = 0;
     }
-    auto* result = pages.back().get() + used;
+    auto* result = pages.back().data() + used;
     used         = std::ranges::min(capacity, used + count);
     return result;
   }
@@ -36,9 +36,9 @@ struct SlotPages {
 // Keeping the spill area on the free list amortizes repeated script calls.
 template<class Cell>
 class Slots {
-  static constexpr unsigned local_size = 64 / sizeof(Cell);
+  static constexpr unsigned    local_size = 64 / sizeof(Cell);
   std::array<Cell, local_size> local_{};
-  SlotPages<Cell>*          spill_{};
+  SlotPages<Cell>*             spill_{};
 
  public:
   unsigned length{}, capacity{local_size};
@@ -66,7 +66,11 @@ class Slots {
 
   auto pop_back() -> void {
     auto& cell = at[--length];
-    if constexpr (requires { cell.clear(); cell.is_heap(); }) cell.clear();
+    if constexpr (requires {
+                    cell.clear();
+                    cell.is_heap();
+                  })
+      cell.clear();
     else cell = Cell{};
   }
 
@@ -89,8 +93,13 @@ class TaskQueue {
 
   auto seek(std::size_t at) -> void {
     auto spare = rows_.size() - length_;
-    if (gap_ > at) std::move_backward(rows_.begin() + at, rows_.begin() + gap_, rows_.begin() + gap_ + spare);
-    else if (gap_ < at) std::move(rows_.begin() + gap_ + spare, rows_.begin() + at + spare, rows_.begin() + gap_);
+    if (!spare) {
+      gap_ = at;
+      return;
+    }
+    if (gap_ > at) std::ranges::move_backward(rows_.begin() + at, rows_.begin() + gap_, rows_.begin() + gap_ + spare);
+    else if (gap_ < at)
+      std::ranges::move(rows_.begin() + gap_ + spare, rows_.begin() + at + spare, rows_.begin() + gap_);
     gap_ = at;
   }
 
@@ -99,7 +108,9 @@ class TaskQueue {
 
   auto capacity() const noexcept -> std::size_t { return rows_.size(); }
 
-  auto operator[](std::size_t i) noexcept -> T*& { return rows_[i < gap_ ? i : i + rows_.size() - length_]; }
+  auto operator[](this auto& queue, std::size_t i) noexcept -> decltype(auto) {
+    return queue.rows_[i < queue.gap_ ? i : i + queue.rows_.size() - queue.length_];
+  }
 
   auto clear() noexcept -> void { gap_ = length_ = 0; }
 
@@ -141,9 +152,9 @@ struct FlatTask {
   // The prologue only consumes consecutive fresh parameters. A duplicate
   // name, nonlocal assignment or different prologue resumes at its own PC.
   auto take(Slots<Cell>& source, unsigned count, auto assign, bool function = false) -> void {
-    if (!count) return;
-    // Woo reserves slot zero for the function result.
+    // The result slot also exists in a zero-argument function with no return statement.
     if (function && !variables.length) variables.push_back(Cell{});
+    if (!count) return;
     auto     callee = sub->body;
     auto*    args   = source.at + source.length - count;
     unsigned k      = 0;
@@ -189,9 +200,10 @@ template<class Frame>
 class FramePool {
   static constexpr auto per_page = std::size_t{16} * 1024 / sizeof(Frame);
   static_assert(per_page > 0);
-  std::vector<std::unique_ptr<Frame[]>> pages_;
-  std::size_t                           next_{per_page};
-  Frame*                                free_{};
+  using Page = std::array<Frame, per_page>;
+  std::vector<std::unique_ptr<Page>> pages_;
+  std::size_t                        next_{per_page};
+  Frame*                             free_{};
   using Cells = SlotPages<typename decltype(Frame::variables)::Element>;
   Cells             cells_;
   SlotPages<Frame*> displays_;
@@ -199,9 +211,9 @@ class FramePool {
  public:
   class Retired {
     friend class FramePool;
-    Cells                                 cells_;
-    SlotPages<Frame*>                     displays_;
-    std::vector<std::unique_ptr<Frame[]>> pages_;
+    Cells                              cells_;
+    SlotPages<Frame*>                  displays_;
+    std::vector<std::unique_ptr<Page>> pages_;
 
    public:
     auto drain_one() noexcept -> bool {
@@ -229,10 +241,10 @@ class FramePool {
       return f;
     }
     if (next_ == per_page) {
-      pages_.push_back(std::make_unique<Frame[]>(per_page));
+      pages_.push_back(std::make_unique<Page>());
       next_ = 0;
     }
-    auto* f = &pages_.back()[next_++];
+    auto* f = &(*pages_.back())[next_++];
     f->variables.bind(cells_);
     f->stack.bind(cells_);
     f->display.bind(displays_);
@@ -250,17 +262,17 @@ class FramePool {
 };
 
 // Shared native leaf ABI: target [0,24), argument count [24,30), flags [30,32).
-inline constexpr unsigned max_direct_args = 9;
-inline constexpr unsigned max_generic_args = 8;
+inline constexpr unsigned max_direct_args     = 9;
+inline constexpr unsigned max_generic_args    = 8;
 inline constexpr unsigned max_arithmetic_args = 2;
 
 struct LeafMeta {
-  static constexpr unsigned target_bits = 24;
-  static constexpr unsigned argc_bits = 6;
-  static constexpr unsigned target_mask = (1u << target_bits) - 1;
-  static constexpr unsigned argc_mask = (1u << argc_bits) - 1;
+  static constexpr unsigned target_bits    = 24;
+  static constexpr unsigned argc_bits      = 6;
+  static constexpr unsigned target_mask    = (1u << target_bits) - 1;
+  static constexpr unsigned argc_mask      = (1u << argc_bits) - 1;
   static constexpr unsigned arithmetic_bit = 1u << (target_bits + argc_bits);
-  static constexpr unsigned discard_bit = arithmetic_bit << 1;
+  static constexpr unsigned discard_bit    = arithmetic_bit << 1u;
 
   static constexpr auto encode(unsigned target, unsigned argc, bool arithmetic, bool discard) noexcept -> unsigned {
     return target | (argc << target_bits) | (arithmetic ? arithmetic_bit : 0u) | (discard ? discard_bit : 0u);
@@ -321,8 +333,8 @@ class Value {
 
  private:
   // Numeric NaNs overlapping tags are normalised only on ingress.
-  static constexpr std::uint64_t payload   = (1ULL << 48u) - 1ULL;
-  std::uint64_t                  bits_     = empty_tag;
+  static constexpr std::uint64_t payload = (1ULL << 48u) - 1ULL;
+  std::uint64_t                  bits_   = empty_tag;
 
   [[nodiscard]] auto storage() const noexcept -> ArrayStorage* {
     return std::bit_cast<ArrayStorage*>(static_cast<std::uintptr_t>(bits_ & payload));
@@ -331,7 +343,7 @@ class Value {
   [[nodiscard]] auto inline_empty() const noexcept -> bool { return is_array() && !is_heap(); }
 
   struct WideInteger {
-    std::int64_t value;
+    std::int64_t         value;
     std::atomic_uint32_t references{1};
   };
 
@@ -363,7 +375,8 @@ class Value {
   }
 
   explicit Value(std::int64_t x) {
-    if (x >= -(1LL << 47) && x < (1LL << 47)) {
+    constexpr std::int64_t bound{1ULL << 47u};
+    if (x >= -bound && x < bound) {
       bits_ = integer_tag | (static_cast<std::uint64_t>(x) & payload);
     } else {
       auto const address = std::bit_cast<std::uintptr_t>(new WideInteger{x});
@@ -423,7 +436,10 @@ class Value {
   [[nodiscard]] auto is_heap() const noexcept -> bool { return bits_ >= heap_array_tag || boxed_integer(); }
 
   [[nodiscard]] auto integer() const noexcept -> std::int64_t {
-    return boxed_integer() ? wide()->value : std::bit_cast<std::int64_t>(bits_ << 16) >> 16;
+    if (boxed_integer()) return wide()->value;
+    // Sign-extend the 48-bit payload without shifting a signed value.
+    constexpr auto sign = 1ULL << 47u;
+    return static_cast<std::int64_t>((bits_ & payload) ^ sign) - static_cast<std::int64_t>(sign);
   }
 
   [[nodiscard]] auto is_real() const noexcept -> bool { return bits_ < integer_tag; }
@@ -515,6 +531,8 @@ enum class Primitive : std::uint8_t {
   predecessor,
   array_append
 };
+
+inline constexpr unsigned expression_head{128};
 
 struct Instruction {
   Op            command{};
@@ -632,12 +650,12 @@ struct Region {
 
 struct Literal {
   enum class Form : std::uint8_t { scalar, string, real_array, bool_array, char_array, null_array, integer_array };
-  Kind                kind{};
-  Form                form{Form::scalar};
-  double              number{};
-  std::int64_t        integer{};
-  std::wstring        text;
-  std::vector<double> numbers;
+  Kind                      kind{};
+  Form                      form{Form::scalar};
+  double                    number{};
+  std::int64_t              integer{};
+  std::wstring              text;
+  std::vector<double>       numbers;
   std::vector<std::int64_t> integers;
 
   Literal() = default;

@@ -13,10 +13,11 @@ auto automatic_brightness(gfx::HdrConfig const& h) -> bool {
   return h.black_nits < 0 && h.peak_nits == 0 && h.paper_white_nits == 0 && h.ui_nits == 0;
 }
 
-constexpr std::array       languages{"English", "简体中文", "日本語"};
-constexpr auto gpus = std::to_array<std::string_view>({"auto", "high_performance", "integrated"});
-constexpr auto sampling = std::to_array<std::string_view>({"linear", "sharp", "point", "bicubic"});
-constexpr auto filters = std::to_array<std::string_view>({"sharp_bilinear", "integer_nearest", "easu", "bicubic_lanczos", "compat_bilinear"});
+constexpr std::array languages{"English", "简体中文", "日本語"};
+constexpr auto       gpus     = std::to_array<std::string_view>({"auto", "high_performance", "integrated"});
+constexpr auto       sampling = std::to_array<std::string_view>({"linear", "sharp", "point", "bicubic"});
+constexpr auto       filters =
+  std::to_array<std::string_view>({"sharp_bilinear", "integer_nearest", "easu", "bicubic_lanczos", "compat_bilinear"});
 static_assert(std::size(labels::actions) == engine::input::defaults.size());
 
 using engine::imgui::color;
@@ -25,6 +26,19 @@ auto rect() -> View::Rect {
   auto const min = gui::GetItemRectMin();
   auto const max = gui::GetItemRectMax();
   return {min.x, min.y, max.x, max.y};
+}
+
+auto help_marker(char const* text) -> void {
+  if (!text || !*text) return;
+  auto const wrap = std::ranges::min(gui::GetFontSize() * 26.f, gui::GetIO().DisplaySize.x * .6f);
+  gui::SameLine(0, gui::GetStyle().ItemInnerSpacing.x);
+  gui::TextDisabled("(?)");
+  if (gui::BeginItemTooltip()) {
+    gui::PushTextWrapPos(wrap);
+    gui::TextUnformatted(text);
+    gui::PopTextWrapPos();
+    gui::EndTooltip();
+  }
 }
 
 template<class Enabled = std::span<bool const>>
@@ -100,18 +114,21 @@ auto View::group(labels::Text const& heading) const -> void {
 
 auto View::end_group() const -> void { gui::EndChild(); }
 
-auto View::field(char const* text, char const* preview) const -> void {
-  auto const width  = gui::GetContentRegionAvail().x;
-  auto       column = width * .43f;
+auto View::field(char const* text, char const* preview, char const* help) const -> void {
+  auto const  width  = gui::GetContentRegionAvail().x;
+  auto const& style  = gui::GetStyle();
+  auto        column = width * .43f;
   if (preview) {
-    auto const& style  = gui::GetStyle();
-    auto const  needed = gui::CalcTextSize(preview).x + 2 * style.FramePadding.x + gui::GetFrameHeight() + 1;
-    column =
-      std::ranges::max(gui::CalcTextSize(text).x + style.ItemSpacing.x, std::ranges::min(column, width - needed));
+    auto const help_w = help && *help ? style.ItemInnerSpacing.x + gui::CalcTextSize("(?)").x : 0.f;
+    auto const needed = gui::CalcTextSize(preview).x + 2 * style.FramePadding.x + gui::GetFrameHeight() + 1;
+    column            = std::ranges::max(
+      gui::CalcTextSize(text).x + help_w + style.ItemSpacing.x, std::ranges::min(column, width - needed)
+    );
   }
   auto const offset = gui::GetCursorPosX() + column;
   gui::AlignTextToFramePadding();
   gui::TextUnformatted(text);
+  help_marker(help);
   gui::SameLine(offset);
   gui::SetNextItemWidth(-1);
 }
@@ -131,14 +148,14 @@ auto View::device() -> void {
   auto  saved = visual::parse_window_size(value).value_or(
     visual::resolve_window_extent({logical.width, logical.height, draft.size_window})
   );
-  auto sizes     = visual::window_size_presets(logical.width, logical.height);
+  auto sizes = visual::window_size_presets(logical.width, logical.height);
   sizes.append_range(custom_sizes);
   sizes.push_back(saved);
   std::ranges::sort(sizes, {}, [](auto size) { return std::pair{size.width, size.height}; });
   sizes.erase(std::ranges::unique(sizes).begin(), sizes.end());
   window_enabled.resize(sizes.size());
   auto effective = visual::fit_window(saved, display_bounds, sizes);
-  auto                     current   = static_cast<std::size_t>(std::ranges::find(sizes, saved) - sizes.begin());
+  auto current   = static_cast<std::size_t>(std::ranges::find(sizes, saved) - sizes.begin());
   auto size_name = [](visual::WindowExtent extent) { return std::format("{} x {}", extent.width, extent.height); };
   std::vector<std::string> names;
   for (auto size: sizes) {
@@ -156,44 +173,76 @@ auto View::device() -> void {
   }, window_enabled, window_preview.c_str());
   if (next != current) visual::choose_window(logical, sizes[next], draft.size_window, value);
   gui::EndDisabled();
-  bool auto_skip = draft.fps_type == 3;
-  auto const column = gui::GetCursorPosX() + gui::GetContentRegionAvail().x * .43f;
+  bool       auto_skip = draft.fps_type == 3;
+  auto const column    = gui::GetCursorPosX() + gui::GetContentRegionAvail().x * .43f;
   if (gui::Checkbox(label(labels::device[5]), &auto_skip)) draft.fps_type = auto_skip ? 3 : 0;
   auto_skip_rect = rect();
+  help_marker(label(labels::auto_skip_tip));
   gui::SameLine(column);
   flag(labels::high_refresh, "high_refresh");
   high_refresh_rect = rect();
+  help_marker(label(labels::high_refresh_tip));
+  end_group();
+  group(labels::game_section);
+  auto& game_mode = draft.graphics.at("game_mode");
+  if (game_mode == "auto") {
+    using enum engine::script::DetectedEngine;
+    auto const detected_mode = detected_engine == zlabel    ? visual::GameMode::zlabel
+                             : detected_engine == ph3sx_130 ? visual::GameMode::ph3sx_130
+                             : detected_engine == ph3sx     ? visual::GameMode::ph3sx
+                                                            : visual::GameMode::woo;
+    auto const detected_name = std::string_view{label(labels::game_modes[std::to_underlying(detected_mode)])};
+    game_mode_preview        = std::vformat(label(labels::auto_detected_format), std::make_format_args(detected_name));
+  } else {
+    game_mode_preview = label(labels::game_modes[std::to_underlying(visual::parse_game_mode(game_mode))]);
+  }
+  field(label(labels::game_mode_label), game_mode_preview.c_str());
+  {
+    auto const cur =
+      static_cast<std::size_t>(std::ranges::find(visual::game_modes, game_mode) - visual::game_modes.begin());
+    gui::PushID("game_mode");
+    auto const pick = select("##choice", cur, std::size(labels::game_modes), [&](auto i) {
+      return label(labels::game_modes[i]);
+    }, {}, game_mode_preview.c_str());
+    if (pick != cur) game_mode = visual::game_modes[pick];
+    gui::PopID();
+  }
+  game_mode_rect = rect();
+  field(label(labels::game_speed));
+  {
+    auto& speed_value = draft.graphics.at("game_fps");
+    auto  current_fps = std::ranges::max(visual::min_game_fps, visual::parse_game_fps(speed_value));
+    gui::BeginDisabled(current_fps == visual::default_game_fps);
+    if (gui::Button("60")) {
+      speed_value = "60";
+      current_fps = visual::default_game_fps;
+    }
+    gui::EndDisabled();
+    game_fps_reset_rect = rect();
+    gui::SameLine();
+    number("game_fps", current_fps, visual::min_game_fps, visual::max_game_fps, "fps");
+  }
+  field(label(labels::maintenance[0]));
+  choice("script_codepage", labels::pages, labels::encodings);
+  flag(labels::socd_last_input, "socd_last_input");
+  socd_last_input_rect = rect();
+  help_marker(label(labels::socd_tip));
   end_group();
   group(labels::device[6]);
   flag(labels::device[7], "mute");
   mute_rect = rect();
   field(label(labels::sample_rate));
-  auto& rate = draft.graphics.at("audio_sample_rate");
+  auto&      rate       = draft.graphics.at("audio_sample_rate");
   auto const rate_index = std::ranges::find(visual::audio_rates, rate) - visual::audio_rates.begin();
-  auto const selected = select("##audio_rate", static_cast<std::size_t>(rate_index), visual::audio_rates.size(),
-                               [&](auto i) { return i ? visual::audio_rates[i].data() : label(labels::automatic); });
+  auto const selected =
+    select("##audio_rate", static_cast<std::size_t>(rate_index), visual::audio_rates.size(), [&](auto i) {
+    return i ? visual::audio_rates[i].data() : label(labels::automatic);
+  });
   if (selected < visual::audio_rates.size() && selected != static_cast<std::size_t>(rate_index))
     rate = visual::audio_rates[selected];
-  field(label(labels::audio_speed));
+  field(label(labels::audio_speed), nullptr, label(labels::audio_speed_tip));
   choice("audio_speed", labels::speed_modes, visual::audio_speeds);
-  end_group();
-  group(labels::game_section);
-  field(label(labels::game_mode_label));
-  choice("game_mode", labels::game_modes, visual::game_modes);
-  game_mode_rect = rect();
-  field(label(labels::logic_fps));
-  auto& logic = draft.graphics.at("logic_fps");
-  bool automatic = logic == "auto";
-  if (gui::Checkbox(label(labels::automatic), &automatic)) logic = automatic ? "auto" : "60";
-  logic_auto_rect = rect();
-  if (!automatic) {
-    gui::SameLine();
-    number("logic_fps", visual::parse_logic_fps(logic), 15, 480, "FPS");
-  }
-  field(label(labels::game_speed));
-  number("game_speed", visual::parse_game_speed(draft.graphics.at("game_speed")), 25, 400, "%");
-  flag(labels::socd_last_input, "socd_last_input");
-  socd_last_input_rect = rect();
+  audio_speed_rect = rect();
   end_group();
   style.WindowPadding.y = padding;
   style.ItemSpacing.y   = spacing;
@@ -218,7 +267,9 @@ auto View::flag(labels::Text const& text, char const* key) -> void {
 auto View::number(char const* key, int n, int low, int high, char const* unit) -> void {
   auto& value       = draft.graphics.at(key);
   float input_width = std::ceil(gui::CalcTextSize("00000").x + 2 * gui::GetStyle().FramePadding.x);
-  float reserved    = input_width + gui::CalcTextSize("nit").x + 2 * gui::GetStyle().ItemSpacing.x + 2;
+  float reserved    =
+    input_width + std::ranges::max(gui::CalcTextSize("nit").x, gui::CalcTextSize(unit).x)
+    + 2 * gui::GetStyle().ItemSpacing.x + 2;
   gui::PushID(key);
   gui::SetNextItemWidth(-reserved);
   if (gui::SliderInt("##slider", &n, low, high, "", ImGuiSliderFlags_AlwaysClamp)) value = std::to_string(n);
@@ -238,9 +289,10 @@ auto View::number(char const* key, int n, int low, int high, char const* unit) -
   gui::PopID();
 }
 
-auto View::effect(labels::Text const& text, char const* key, char const* strength) -> void {
+auto View::effect(labels::Text const& text, char const* key, char const* strength, char const* help) -> void {
   auto offset = gui::GetCursorPosX() + gui::GetContentRegionAvail().x * .43f;
   flag(text, key);
+  help_marker(help);
   gui::SameLine(offset);
   gui::BeginDisabled(draft.graphics.at(key) != "1");
   number(strength, visual::parse_percent(draft.graphics.at(strength)).value_or(0), 0, 100, "%");
@@ -250,8 +302,8 @@ auto View::effect(labels::Text const& text, char const* key, char const* strengt
 auto View::graphics() -> Action {
   group(labels::graphics[0]);
   constexpr auto ids = std::to_array<std::string_view>({"auto", "d3d12", "d3d11", "vulkan"});
-  std::array                 names{label(labels::automatic), "D3D12", "D3D11", "Vulkan"};
-  auto                       fallback = [&](char const* saved, char const* target) {
+  std::array     names{label(labels::automatic), "D3D12", "D3D11", "Vulkan"};
+  auto           fallback = [&](char const* saved, char const* target) {
     return std::vformat(label(labels::unavailable_fallback), std::make_format_args(saved, target));
   };
   std::array<bool, 4>                          enabled{true};
@@ -314,8 +366,9 @@ auto View::graphics() -> Action {
   subpixel_rect = rect();
   flag(labels::separate_text, "separate_text");
   separate_text_rect = rect();
-  effect(labels::fxaa, "fxaa", "fxaa_strength");
-  effect(labels::graphics[7], "cas", "cas_sharpness");
+  help_marker(label(labels::separate_text_tip));
+  effect(labels::fxaa, "fxaa", "fxaa_strength", label(labels::fxaa_tip));
+  effect(labels::graphics[7], "cas", "cas_sharpness", label(labels::cas_tip));
   end_group();
   group(labels::hdr_title);
   auto& opts  = draft.graphics;
@@ -728,8 +781,6 @@ auto View::options() -> Action {
   pause_on_blur_rect = rect();
   flag(labels::options[6], "skip_key");
   skip_key_rect = rect();
-  field(label(labels::maintenance[0]));
-  choice("script_codepage", labels::pages, labels::encodings);
   end_group();
   group(labels::maintenance[1]);
   gui::BeginDisabled(busy);
@@ -741,7 +792,7 @@ auto View::options() -> Action {
     if (cache_progress->total == 0) gui::TextUnformatted(label(labels::maintenance[5]));
     else {
       auto const ratio = static_cast<float>(cache_progress->done) / static_cast<float>(cache_progress->total);
-      auto const text = std::format("{} / {} ({:.0f}%)", cache_progress->done, cache_progress->total, ratio * 100);
+      auto const text  = std::format("{} / {} ({:.0f}%)", cache_progress->done, cache_progress->total, ratio * 100);
       gui::ProgressBar(ratio, {-1, 0}, text.c_str());
       if (!cache_progress->current_file.empty()) gui::TextWrapped("%s", cache_progress->current_file.c_str());
     }

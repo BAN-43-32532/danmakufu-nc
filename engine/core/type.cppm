@@ -5,8 +5,8 @@ import dnc.vendor.llfio;
 export namespace engine::limit {
 // Bound recursion, total value count and decoded storage independently for untrusted records.
 inline constexpr std::uint32_t max_record_depth               = 64;
-inline constexpr std::uint32_t max_record_items               = 1u << 20;
-inline constexpr std::size_t   max_record_payload_bytes       = 64u << 20;
+inline constexpr std::uint32_t max_record_items               = 1u << 20u;
+inline constexpr std::size_t   max_record_payload_bytes       = 64u << 20u;
 // Start with one page and double only when the inflater reports insufficient space.
 inline constexpr std::size_t   initial_inflate_bytes          = 4096;
 // Allocation budgets for exact render targets and decoded image surfaces.
@@ -15,15 +15,22 @@ inline constexpr std::size_t   max_image_pixels               = 16384ull * 16384
 // Limit recursive ruby layout in script-supplied text.
 inline constexpr std::uint32_t max_ruby_depth                 = 32;
 // Limit resident samples and metadata separately, including libraries of tiny effects.
-inline constexpr std::size_t   max_static_audio_cache_bytes   = 64u << 20;
+inline constexpr std::size_t   max_static_audio_cache_bytes   = 64u << 20u;
 inline constexpr std::uint32_t max_static_audio_cache_entries = 512;
 // Cap premultiplied alpha copies to one 4096-square RGBA8 page.
 inline constexpr std::uint64_t max_premult_cache_bytes        = 4096ull * 4096ull * 4ull;
+// Limit symmetry scans to sprite-sized regions and remember up to 2048 rectangles per atlas.
+// Retain at most one 2048-square RGBA8 page including its encoded key until frame collection.
+inline constexpr std::size_t   max_pivot_cache_entries{2048};
+inline constexpr int           max_pivot_extent{512};
+inline constexpr std::size_t   max_pivot_bytes{2048uz * 2048 * 4};
 // Catmull-Rom touches two texels on each side of the sample center.
 inline constexpr std::uint32_t sprite_trim_margin_texels      = 2;
 // Budget for 16 families x 16 size/style combinations shared across atlases, and 8 x 8 per atlas.
 inline constexpr std::size_t   max_font_resolve_cache_entries = 256;
 inline constexpr std::size_t   max_layout_font_cache_entries  = 64;
+// A script-generated polygon may use up to 512 KiB for its 2D vertices.
+inline constexpr int           max_polygon_sides              = 65536;
 }  // namespace engine::limit
 
 // --- merged from engine/core/file.cppm ---
@@ -113,25 +120,57 @@ auto               diagnostic(std::string_view text) noexcept -> void;
 [[nodiscard]] auto file_size(Path const& path) noexcept -> std::expected<std::uint64_t, Error>;
 [[nodiscard]] auto directories(Path const& path) -> bool;
 [[nodiscard]] auto replace(Path const& from, Path const& to, bool durable = false) noexcept -> Status;
+
+inline auto accept_write(Path const&) noexcept -> bool { return true; }
+
 [[nodiscard]] auto atomic_write(
-  Path const&                                         path,
-  Bytes                                               data,
-  bool                                                durable = false,
-  Bytes                                               prefix  = {},
-  std::optional<std::function_ref<bool(Path const&)>> verify  = {}
+  Path const&                          path,
+  Bytes                                data,
+  bool                                 durable = false,
+  Bytes                                prefix  = {},
+  std::function_ref<bool(Path const&)> verify  = accept_write
 ) -> Status;
 }  // namespace engine::io
 
 // --- merged from engine/core/type.cppm ---
 
 export namespace engine {
+// Byte buffers are filled by I/O or a decoder before the first read.
+// Keep the allocation extent with its owner, including after a move.
+template<class T>
+requires(std::same_as<T, std::byte> || std::same_as<T, std::uint8_t>) class ByteStorage {
+  struct Release {
+    std::size_t size{};
+
+    auto operator()(T* p) const noexcept -> void { std::allocator<T>{}.deallocate(p, size); }
+  };
+
+  std::unique_ptr<T, Release> data_{nullptr, Release{}};
+
+ public:
+  ByteStorage() = default;
+
+  explicit ByteStorage(std::size_t size) {
+    if (!size) return;
+    auto* p = std::allocator<T>{}.allocate(size);
+    std::uninitialized_default_construct_n(p, size);
+    data_ = std::unique_ptr<T, Release>{p, Release{size}};
+  }
+
+  [[nodiscard]] auto get() const noexcept -> T* { return data_.get(); }
+
+  [[nodiscard]] auto size() const noexcept -> std::size_t { return data_ ? data_.get_deleter().size : 0; }
+};
+
 struct VoiceHandle {
   std::uint32_t index{};
   std::uint32_t generation{};
   auto          operator==(VoiceHandle const&) const -> bool = default;
 };
 
-static_assert(sizeof(VoiceHandle) == 8);
+static_assert(
+  std::is_standard_layout_v<VoiceHandle> && sizeof(VoiceHandle) == 8 && alignof(VoiceHandle) == alignof(std::uint32_t)
+);
 
 enum class error : std::uint8_t {
   invalid_argument,
@@ -160,14 +199,14 @@ class ByteSource {
   auto operator=(ByteSource&& other) noexcept -> ByteSource& {
     if (this != &other) {
       backing_ = std::move(other.backing_);
-      view_   = std::exchange(other.view_, {});
-      bytes_  = std::move(other.bytes_);
-      file_   = std::move(other.file_);
-      start_  = std::exchange(other.start_, 0);
-      length_ = std::exchange(other.length_, 0);
-      cursor_ = std::exchange(other.cursor_, 0);
-      limit_  = std::exchange(other.limit_, std::numeric_limits<std::size_t>::max());
-      valid_  = std::exchange(other.valid_, false);
+      view_    = std::exchange(other.view_, {});
+      bytes_   = std::move(other.bytes_);
+      file_    = std::move(other.file_);
+      start_   = std::exchange(other.start_, 0);
+      length_  = std::exchange(other.length_, 0);
+      cursor_  = std::exchange(other.cursor_, 0);
+      limit_   = std::exchange(other.limit_, std::numeric_limits<std::size_t>::max());
+      valid_   = std::exchange(other.valid_, false);
     }
     return *this;
   }
@@ -235,14 +274,14 @@ class ByteSource {
 
   [[nodiscard]] auto read(std::span<std::byte> out) noexcept -> std::size_t {
     auto const done = read_at(cursor_, out);
-    cursor_ += done;
+    cursor_        += done;
     return done;
   }
 
  private:
   auto read_at(std::uint64_t offset, std::span<std::byte> out) const noexcept -> std::size_t {
     if (!valid_) return 0;
-    auto const count = std::ranges::min(std::uint64_t{out.size()}, length_ - offset);
+    auto const  count = std::ranges::min(std::uint64_t{out.size()}, length_ - offset);
     std::size_t done{};
     while (done < count) {
       auto const chunk = std::ranges::min(count - done, limit_);
@@ -256,18 +295,18 @@ class ByteSource {
         std::ranges::copy(bytes.subspan(offset, chunk), part.begin());
       }
       if (!n) break;
-      done    += n;
-      offset  += n;
+      done   += n;
+      offset += n;
     }
     return done;
   }
 
   std::shared_ptr<ByteSource const> backing_;
-  std::span<std::byte const> view_;
-  std::vector<std::byte>     bytes_;
-  io::File                   file_;
-  std::uint64_t              start_{}, length_{}, cursor_{};
-  std::size_t                limit_{std::numeric_limits<std::size_t>::max()};
-  bool                       valid_{};
+  std::span<std::byte const>        view_;
+  std::vector<std::byte>            bytes_;
+  io::File                          file_;
+  std::uint64_t                     start_{}, length_{}, cursor_{};
+  std::size_t                       limit_{std::numeric_limits<std::size_t>::max()};
+  bool                              valid_{};
 };
 }  // namespace engine

@@ -203,7 +203,7 @@ enum class StageEvent : int {
   EV_REQUEST_REPLAY_TARGET_COMMON_AREA[[= script::ScriptConst{.dialects = sx_mask}]] = extended_event(7),
   EV_TIMEOUT[[= script::ScriptConst{.dialects = sx_mask}]]                           = extended_event(8),
   EV_START_BOSS_SPELL[[= script::ScriptConst{.dialects = sx_mask}]]                  = extended_event(9),
-  EV_END_BOSS_SPELL[[= script::ScriptConst{.dialects = sx_mask}]] = extended_event(9) + 1,
+  EV_END_BOSS_SPELL[[= script::ScriptConst{.dialects = sx_mask}]]                    = extended_event(9) + 1,
   EV_GAIN_SPELL[[= script::ScriptConst{.dialects = sx_mask}]]                        = extended_event(10),
   EV_START_BOSS_STEP[[= script::ScriptConst{.dialects = sx_mask}]]                   = extended_event(11),
   EV_END_BOSS_STEP[[= script::ScriptConst{.dialects = sx_mask}]]                     = extended_event(12),
@@ -241,11 +241,12 @@ constexpr std::array save_marker{dx_constant<0>("__stgReplaySaveFunction__")};
 
 constexpr auto extended_constants = [] consteval {
   std::array<script::NativeFunction, stage_consts.size() - 2> table{};
-  std::size_t index{};
+  std::size_t                                                 index{};
   for (auto entry: stage_consts) {
     if (entry.name == "SCREEN_WIDTH" || entry.name == "SCREEN_HEIGHT") continue;
     if ((entry.name.starts_with("INFO_") && entry.number >= 111) || entry.name.starts_with("TARGET_"))
       entry.number = stage_selector(entry.number);
+    else if (entry.name.starts_with("OBJ_")) entry.number = dx::extended_stage_type(entry.number);
     table[index++] = entry;
   }
   return table;
@@ -257,10 +258,10 @@ static_assert(pkg_fns.size() == 12 && pkg_consts.size() == 4);
 constexpr auto classic = [](auto const& entry) { return entry.dialects == std::to_underlying(script::Dialect::core); };
 static_assert(std::ranges::count_if(stage_fns, classic) == 185);
 static_assert(std::ranges::count_if(stage_consts, classic) == 82);
-static_assert(stage_fns.size() == 372 && stage_consts.size() == 154);
-static_assert(sys_consts.size() == 1 && item_consts.size() == 3);
+static_assert(stage_fns.size() == 372 && stage_consts.size() == 151);
+static_assert(sys_consts.size() == 1 && item_consts.size() == 5);
 static_assert(shot_fns.size() == 1 && shot_consts.size() == 3);
-static_assert(player_fns.size() == 12 && player_consts.size() == 4);
+static_assert(player_fns.size() == 12 && player_consts.size() == 5);
 }  // namespace
 
 auto register_stg_control_bindings(StgControlScript& s) -> void {

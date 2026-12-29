@@ -250,16 +250,18 @@ auto set_script_codepage(std::string_view name) noexcept -> void {
 auto script_codepage() noexcept -> CodepagePreference { return selected.load(std::memory_order_relaxed); }
 
 auto decode_script_text(std::span<std::byte const> bytes) -> result<DecodedText> {
-  auto const pref = script_codepage();
-  auto decoded = decode_text(bytes, pref);
+  auto const pref    = script_codepage();
+  auto       decoded = decode_text(bytes, pref);
   if (decoded || bytes.empty()) return decoded;
   std::string_view raw{reinterpret_cast<char const*>(bytes.data()), bytes.size()};
-  if (raw.contains('\0') || raw.starts_with("\xff\xfe") || raw.starts_with("\xfe\xff") ||
-      raw.starts_with("\xef\xbb\xbf")) return decoded;
+  if (
+    raw.contains('\0') || raw.starts_with("\xff\xfe") || raw.starts_with("\xfe\xff") || raw.starts_with("\xef\xbb\xbf")
+  )
+    return decoded;
   bool const chinese = pref == CodepagePreference::cp936;
-  auto wide = from_codepage(raw, chinese ? 936 : 932);
-  if (!wide.empty()) decoded = DecodedText{.text = std::move(wide),
-    .encoding = chinese ? Encoding::cp936 : Encoding::cp932};
+  auto       wide    = from_codepage(raw, chinese ? 936 : 932);
+  if (!wide.empty())
+    decoded = DecodedText{.text = std::move(wide), .encoding = chinese ? Encoding::cp936 : Encoding::cp932};
   return decoded;
 }
 
@@ -303,7 +305,7 @@ auto decode_text(std::span<std::byte const> bytes, CodepagePreference pref) -> r
   return invalid;
 }
 
-auto split_command_line(std::wstring_view cmd) -> std::optional<std::vector<std::wstring>> {
+auto split_command_line(std::wstring_view cmd) -> result<std::vector<std::wstring>> {
   std::vector<std::wstring> tokens;
   auto const space = [](wchar_t ch) noexcept { return ch == L' ' || ch == L'\t' || ch == L'\r' || ch == L'\n'; };
   for (std::size_t i = 0; i < cmd.size();) {
@@ -319,7 +321,7 @@ auto split_command_line(std::wstring_view cmd) -> std::optional<std::vector<std:
         tok.push_back(cmd[i++]);
       }
     }
-    if (quoted) return std::nullopt;
+    if (quoted) return std::unexpected{error::invalid_argument};
     tokens.push_back(std::move(tok));
   }
   return tokens;
@@ -384,10 +386,10 @@ auto win32_error_message(std::uint32_t code) -> std::wstring {
   return std::to_wstring(code);
 }
 
-auto parse_bool_flag(std::string_view value) noexcept -> std::optional<bool> {
+auto parse_bool_flag(std::string_view value) noexcept -> result<bool> {
   if (value == "1" || value == "true") return true;
   if (value == "0" || value == "false") return false;
-  return std::nullopt;
+  return std::unexpected(error::invalid_argument);
 }
 
 auto replace_all(ReplaceSpec const& spec) -> std::wstring {
@@ -427,7 +429,7 @@ auto trim_legacy_wide(std::wstring_view text) -> std::wstring {
   return std::wstring(text);
 }
 
-auto parse_timed_tokens(std::string_view text) -> std::optional<std::vector<TimedToken>> {
+auto parse_timed_tokens(std::string_view text) -> result<std::vector<TimedToken>> {
   auto is_space = [](char ch) noexcept {
     return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\v' || ch == '\f';
   };
@@ -444,9 +446,10 @@ auto parse_timed_tokens(std::string_view text) -> std::optional<std::vector<Time
     if (frame_word.empty()) break;
     int frame{};
     auto const [ptr, ec] = std::from_chars(frame_word.data(), frame_word.data() + frame_word.size(), frame);
-    if (ec != std::errc{} || ptr != frame_word.data() + frame_word.size()) return std::nullopt;
+    if (ec != std::errc{} || ptr != frame_word.data() + frame_word.size())
+      return std::unexpected{error::invalid_argument};
     auto const token_word = next_word(cursor);
-    if (token_word.empty()) return std::nullopt;
+    if (token_word.empty()) return std::unexpected{error::invalid_argument};
     out.push_back({frame, std::string(token_word)});
   }
   return out;

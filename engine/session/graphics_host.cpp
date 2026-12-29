@@ -12,13 +12,13 @@ auto GraphicsHost::current_monitor() const -> session::Extent {
 auto GraphicsHost::open(SDL_Window* window, session::Extent logical, session::Extent client) -> bool {
   if (logical.width <= 0 || logical.height <= 0 || client.width < 0 || client.height < 0) return false;
   monitor = logical;
-  if (window) if (auto* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window)))
-    monitor = {mode->w, mode->h};
-  width                = logical.width;
-  height               = logical.height;
+  if (window)
+    if (auto* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window))) monitor = {mode->w, mode->h};
+  width         = logical.width;
+  height        = logical.height;
   device.window = window;
-  device.width         = static_cast<unsigned>(client.width);
-  device.height        = static_cast<unsigned>(client.height);
+  device.width  = static_cast<unsigned>(client.width);
+  device.height = static_cast<unsigned>(client.height);
   return (!window && !request.offscreen && !device.prefer_warp) || start();
 }
 
@@ -52,12 +52,12 @@ auto GraphicsHost::finish(bool display) -> bool {
   auto const slot_begin = std::chrono::steady_clock::now();
   if (display) {
     session.wait_for_slot();
-    auto const full{fullscreen() || (!device.window && !windowed_transform && !windowed_shader)};
+    auto const  full{fullscreen() || (!device.window && !windowed_transform && !windowed_shader)};
     auto const& matrix{full ? display_transform : windowed_transform};
     auto const& shader{full ? display_shader : windowed_shader};
     auto const& effect{full ? display_effect : windowed_effect};
-    auto previous{std::move(binding)};
-    bool const bound{shader && shader->bind(*this, effect, 0)};
+    auto        previous{std::move(binding)};
+    bool const  bound{shader && shader->bind(*this, effect, 0)};
     if (matrix || bound) transform_canvas(matrix.value_or(math::identity()), bound);
     binding = std::move(previous);
     session.frame.presents.push_back({session.canvas, session.output, session.present});
@@ -73,14 +73,13 @@ auto GraphicsHost::finish(bool display) -> bool {
   if (session.drill) session.times.present = std::chrono::duration<double, std::milli>(cleanup - begin).count();
   if (display && ok && session.device.window) session.slot.submitted();
   if (ok && antialias != canvas_antialias) resize(device.width, device.height, true);
-  if (!ok) return false;
-  else {
-    session.collect();
-    // Headless replay has no pacing callback. Only retire already completed work.
-    if (!session.device.window)
-      while (session.drain_retired_step()) {}
-    ++session.frames;
-  }
+  if (!ok || session.failed) return false;
+  session.collect();
+  // Headless replay has no pacing callback. Only retire already completed work.
+  if (!session.device.window)
+    while (session.drain_retired_step()) {}
+  if (session.failed) return false;
+  ++session.frames;
   if (session.drill)
     session.times.cleanup =
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - cleanup).count();
@@ -89,11 +88,8 @@ auto GraphicsHost::finish(bool display) -> bool {
 
 auto GraphicsHost::clear_area(graphics::Region rect, std::optional<math::Color> color) -> void {
   if (rect.left >= rect.right || rect.top >= rect.bottom) return;
-  auto& p = pass();
-  p.clear = {
-    color.value_or(math::Color{0, 0, 0, target ? 0.f : 1.f}),
-    true
-  };
+  auto& p               = pass();
+  p.clear               = {color.value_or(math::Color{0, 0, 0, target ? 0.f : 1.f}), true};
   p.clear_depth.enabled = true;
   p.clear_rect          = area(rect);
 }
@@ -101,7 +97,7 @@ auto GraphicsHost::clear_area(graphics::Region rect, std::optional<math::Color> 
 auto GraphicsHost::reset_targets() -> void {
   stack.clear();
   target.reset();
-  current = canvas;
+  current         = canvas;
   offscreen_scale = 1.f;
 }
 
@@ -114,7 +110,7 @@ auto GraphicsHost::select_target(std::shared_ptr<preload::GpuImage> const& image
     ++targets;
   } else current = canvas;
   offscreen_scale = image ? image->target_scale : 1.f;
-  target = image;
+  target          = image;
   return true;
 }
 

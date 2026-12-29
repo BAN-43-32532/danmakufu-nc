@@ -83,7 +83,7 @@ auto ascii_case(std::string_view value, bool upper) -> std::string {
 }
 
 auto PathProperty::canonicalize(std::string_view path) -> std::string {
-  auto native = io::native_path(path);
+  auto         native = io::native_path(path);
   std::wstring result(MAX_PATH, L'\0');
   if (native.size() < MAX_PATH && PathCanonicalizeW(result.data(), native.c_str())) return io::utf8_path(result.data());
   return vfs::canonicalize_path(path);
@@ -92,13 +92,15 @@ auto PathProperty::canonicalize(std::string_view path) -> std::string {
 namespace {
 auto equal_path(std::string_view a, std::string_view b) -> bool {
   if (a == b) return true;
-  auto left = io::native_path(a);
+  auto left  = io::native_path(a);
   auto right = io::native_path(b);
-  return !left.empty() && !right.empty() && CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_EQUAL;
+  return !left.empty()
+      && !right.empty()
+      && CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_EQUAL;
 }
 
 auto strip_module(std::string path) -> std::string {
-  auto dir = PathProperty::replace_yen_to_slash(PathProperty::module_directory());
+  auto dir        = PathProperty::replace_yen_to_slash(PathProperty::module_directory());
   auto normalized = PathProperty::replace_yen_to_slash(path);
   if (!dir.empty() && equal_path(std::string_view{normalized}.substr(0, dir.size()), dir)) path.erase(0, dir.size());
   return path;
@@ -113,23 +115,29 @@ auto PathProperty::get_path_without_module_directory(std::string_view path) -> s
   return strip_module(replace_yen_to_slash(canonicalize(path)));
 }
 
-auto PathProperty::get_relative_directory(std::string_view from, std::string_view to) -> std::string {
-  auto start = io::native_path(from);
-  auto end_path = io::native_path(to);
+auto PathProperty::get_relative_directory(RelativePath paths) -> std::string {
+  auto const [from, to] = paths;
+  auto         start    = io::native_path(from);
+  auto         end_path = io::native_path(to);
   std::wstring result(MAX_PATH, L'\0');
-  if (start.size() < MAX_PATH && end_path.size() < MAX_PATH &&
-      PathRelativePathToW(result.data(), start.c_str(), FILE_ATTRIBUTE_DIRECTORY, end_path.c_str(), FILE_ATTRIBUTE_DIRECTORY))
+  if (
+    start.size() < MAX_PATH
+    && end_path.size() < MAX_PATH
+    && PathRelativePathToW(
+      result.data(), start.c_str(), FILE_ATTRIBUTE_DIRECTORY, end_path.c_str(), FILE_ATTRIBUTE_DIRECTORY
+    )
+  )
     return get_file_directory(io::utf8_path(result.data()));
 
   auto const canon_from = vfs::canonicalize_path(from);
-  auto const canon_to = vfs::canonicalize_path(to);
+  auto const canon_to   = vfs::canonicalize_path(to);
   auto const from_parts = vfs::split_path(canon_from);
-  auto const to_parts = vfs::split_path(canon_to);
+  auto const to_parts   = vfs::split_path(canon_to);
   if (!equal_path(from_parts.drive, to_parts.drive)) return {};
 
   auto const split_segments = [](std::string_view value) {
     std::vector<std::string_view> segs;
-    std::size_t                    pos{};
+    std::size_t                   pos{};
     while (pos < value.size()) {
       auto const next = value.find_first_of("\\/", pos);
       auto const end  = next == value.npos ? value.size() : next;
@@ -217,9 +225,13 @@ auto Scanner::skip_comment_text() -> void {
         while (true) {
           ch = next_unit();
           if (has_error()) return;
-          if (ch == L'*') {
-            ch = next_unit();
-            if (ch == L'/') break;
+          if (
+            ch == L'*'
+            && static_cast<std::size_t>(pointer_ / 2) < source_.size()
+            && source_[static_cast<std::size_t>(pointer_ / 2)] == L'/'
+          ) {
+            next_unit();
+            break;
           }
         }
         next_unit();
@@ -504,6 +516,8 @@ auto Scanner::get_string(int start, int end) -> std::wstring {
 
 auto PropertyFile::load(std::string_view path) -> bool {
   values_.clear();
+  issue_.clear();
+  line_  = 1;
   auto f = io::File::reader(io::native_path(path));
   if (!f) return false;
   auto n = f->size();

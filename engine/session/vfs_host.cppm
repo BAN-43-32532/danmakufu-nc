@@ -16,7 +16,7 @@ struct FileIdentity {
 
 struct IncludeBatch {
   std::map<std::string, FileIdentity> archives;
-  [[nodiscard]] auto                   inspect(std::string const& path, bool archived) -> FileIdentity;
+  [[nodiscard]] auto                  inspect(std::string const& path, bool archived) -> FileIdentity;
 };
 
 class ResourceReader {
@@ -66,7 +66,6 @@ class VfsHost {
 
   mutable std::mutex                                   gate_;
   std::map<void const*, std::shared_ptr<Registration>> listeners_;
-  std::shared_ptr<jobs::JobSystem>                     fallback_;
   jobs::JobSystem*                                     jobs_{};
   bool                                                 closed_{};
   std::atomic<bool>                                    switching_{};
@@ -76,7 +75,10 @@ class VfsHost {
   content::Catalog                                     local_;
   content::Catalog*                                    catalog_{&local_};
   std::atomic<std::uint64_t>                           epoch_{};
-  std::string                                         root_;
+  std::string                                          root_;
+  // A waiter may still borrow the pool across a bind. Keep its storage stable
+  // and drain its jobs before destroying any of the host services they use.
+  std::unique_ptr<jobs::JobSystem>                     fallback_;
 
   struct Mounts {
     vfs::FileSystem&  files;
@@ -99,6 +101,7 @@ class VfsHost {
 
   [[nodiscard]] auto epoch() const noexcept -> std::uint64_t { return epoch_.load(); }
 
+  [[nodiscard]] auto has_v130_archive() const -> bool { return mounts().files.has_v130_archive(); }
   [[nodiscard]] auto narrow_archives_only() const -> bool { return mounts().files.narrow_archives_only(); }
 
   [[nodiscard]] auto mounted(std::string_view path) const -> bool { return mounts().files.is_mounted(path); }

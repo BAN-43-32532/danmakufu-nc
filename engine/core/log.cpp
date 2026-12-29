@@ -141,39 +141,25 @@ struct FileLog::Impl {
     FlushState* flush{};
   };
 
-  FileLog&                   owner;
-  io::Path                   path, backup;
-  std::atomic<std::uint64_t> limit{};
-  std::mutex                 mutex;
-  bridge::Queue*             queue{};
-  bool                       failed{};
-  io::File                   file;
-  std::uint64_t              size{}, rotation_base{};
-  std::optional<Record>      previous;
-  unsigned                   repeats{};
+  FileLog&              owner;
+  io::Path              path, backup;
+  bridge::Queue*        queue{};
+  bool                  failed{};
+  io::File              file;
+  std::uint64_t         size{}, rotation_base{};
+  std::optional<Record> previous;
+  unsigned              repeats{};
 
   explicit Impl(FileLog& parent): owner(parent) {}
 
-  ~Impl() { shutdown(); }
-
-  auto post(std::unique_ptr<Event> event) -> bool {
-    std::scoped_lock lock{mutex};
-    if (!queue) return false;
-    // A closed queue leaves ownership here. A live queue drains every opaque
-    // event exactly once in receive(), including during shutdown.
-    bridge::post(queue, event.release());
-    return true;
-  }
-
-  auto shutdown() noexcept -> void {
-    bridge::Queue* pending;
-    {
-      std::scoped_lock lock{mutex};
-      pending = std::exchange(queue, nullptr);
-    }
-    bridge::close(pending);
+  ~Impl() {
+    bridge::close(queue);
     if (!file.close()) failed = true;
   }
+
+  // FileLog serializes admission. Once detached, the worker owns the
+  // remaining events and drains them before close returns.
+  auto post(std::unique_ptr<Event> event) -> void { bridge::post(queue, event.release()); }
 
   [[nodiscard]] auto reopen_append() -> bool {
     auto opened = io::File::append(path);
@@ -232,7 +218,7 @@ struct FileLog::Impl {
       if (!file.write(size, std::as_bytes(std::span(line)))) failed = true;
       else {
         size += line.size();
-        if (size - rotation_base > limit.load(std::memory_order_relaxed) && !rotate()) failed = true;
+        if (size - rotation_base > owner.limit_.load(std::memory_order_relaxed) && !rotate()) failed = true;
       }
     }
     owner.dispatch(record);
@@ -291,11 +277,6 @@ FileLog::FileLog() = default;
 
 FileLog::~FileLog() { close(); }
 
-auto FileLog::current() -> std::shared_ptr<Impl> {
-  std::scoped_lock lock{mutex_};
-  return impl_;
-}
-
 auto FileLog::open(std::string_view path, std::uint64_t limit) -> status {
 #ifdef _WIN32
   auto wide = text::from_utf8(path);
@@ -309,44 +290,42 @@ auto FileLog::open(std::string_view path, std::uint64_t limit) -> status {
 auto FileLog::open(io::Path path, std::uint64_t limit) -> status {
   if (dispatching(this)) return std::unexpected(error::invalid_handle);
   std::scoped_lock      lifecycle{lifecycle_};
-  std::shared_ptr<Impl> old;
+  std::unique_ptr<Impl> old;
   {
     std::scoped_lock lock{mutex_};
     old = std::move(impl_);
   }
-  if (old) old->shutdown();
-  std::shared_ptr<Impl> next = std::make_unique<Impl>(*this);
-  next->path                 = std::move(path);
-  next->backup               = next->path;
-  next->backup              += std::filesystem::path::value_type{'_'};
-  next->limit                = limit;
+  old.reset();
+  auto next     = std::make_unique<Impl>(*this);
+  next->path    = std::move(path);
+  next->backup  = next->path;
+  next->backup += std::filesystem::path::value_type{'_'};
+  limit_        = limit;
   if (!next->start()) return std::unexpected(error::platform_unavailable);
   std::scoped_lock lock{mutex_};
   impl_ = std::move(next);
   return {};
 }
 
-auto FileLog::set_limit(std::uint64_t bytes) noexcept -> void {
-  if (auto impl = current()) impl->limit.store(bytes, std::memory_order_relaxed);
-}
+auto FileLog::set_limit(std::uint64_t bytes) noexcept -> void { limit_.store(bytes, std::memory_order_relaxed); }
 
 auto FileLog::set_min_level(Level level) noexcept -> void { minimum_.store(level, std::memory_order_relaxed); }
 
 auto FileLog::write(std::string_view message, Level level, std::string_view channel) -> void {
   auto const disk = level >= minimum_.load(std::memory_order_relaxed);
   if (dispatching(this) || (!disk && level < sink_floor_.load()) || level > Level::error) return;
-  if (auto impl = current())
-    impl->post(
-      std::make_unique<Impl::Event>(
-        Record{std::chrono::system_clock::now(), level, clean(channel), clean(message), disk}
-      )
-    );
-  else {
-    Dispatch const frame{this, consumer};
-    consumer = &frame;
-    dispatch({std::chrono::system_clock::now(), level, clean(channel), clean(message), disk});
-    consumer = frame.caller;
+  Record record{std::chrono::system_clock::now(), level, clean(channel), clean(message), disk};
+  {
+    std::scoped_lock lock{mutex_};
+    if (impl_) {
+      impl_->post(std::make_unique<Impl::Event>(std::move(record)));
+      return;
+    }
   }
+  Dispatch const frame{this, consumer};
+  consumer = &frame;
+  dispatch(record);
+  consumer = frame.caller;
 }
 
 auto FileLog::write_wide(std::wstring_view message, Level level, std::string_view channel) -> void {
@@ -392,21 +371,24 @@ auto FileLog::dispatch(Record const& record) -> void {
 }
 
 auto FileLog::flush() -> status {
-  auto impl = current();
-  if (!impl || dispatching(this)) return std::unexpected(error::invalid_handle);
+  if (dispatching(this)) return std::unexpected{error::invalid_handle};
   Impl::FlushState request;
-  if (!impl->post(std::make_unique<Impl::Event>(Record{}, &request))) return std::unexpected(error::invalid_handle);
+  {
+    std::scoped_lock lock{mutex_};
+    if (!impl_) return std::unexpected{error::invalid_handle};
+    impl_->post(std::make_unique<Impl::Event>(Record{}, &request));
+  }
   return request.wait();
 }
 
 auto FileLog::close() -> void {
   if (dispatching(this)) return;
   std::scoped_lock      lifecycle{lifecycle_};
-  std::shared_ptr<Impl> old;
+  std::unique_ptr<Impl> old;
   {
     std::scoped_lock lock{mutex_};
     old = std::move(impl_);
   }
-  if (old) old->shutdown();
+  old.reset();
 }
 }  // namespace engine::log

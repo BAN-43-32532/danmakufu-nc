@@ -2,7 +2,7 @@ export module dnc.engine.platform.config_text;
 import std;
 
 export namespace engine::config_text {
-using Text = std::array<std::string_view, 3>;
+using Text                      = std::array<std::string_view, 3>;
 inline constexpr auto languages = std::to_array<std::string_view>({"en", "zh-CN", "ja"});
 inline constexpr auto encodings = std::to_array<std::string_view>({"auto", "cp932", "cp936"});
 
@@ -11,14 +11,14 @@ constexpr auto index(auto const& keys, std::string_view value) noexcept -> int {
   return it == std::end(keys) ? 0 : static_cast<int>(it - std::begin(keys));
 }
 
-inline constexpr Text title{"Danmakufu: New Classic Config", "弹幕风：新典 设置", "Danmakufu: New Classic 設定"};
-inline constexpr auto tabs = std::to_array<Text>({
-  {  "Device", "设备",       "デバイス"},
+inline constexpr Text title{"dnc Config", "dnc 设置", "dnc 設定"};
+inline constexpr auto tabs   = std::to_array<Text>({
+  {   "Basic", "基本",           "基本"},
   {"Graphics", "图形", "グラフィックス"},
   {     "Key", "按键",       "キー設定"},
   {  "Option", "其他",     "オプション"}
 });
-inline constexpr auto main = std::to_array<Text>({
+inline constexpr auto main   = std::to_array<Text>({
   {"Start Game", "开始游戏", "ゲーム開始"},
   {        "OK",     "确定",       "決定"},
   {    "Cancel",     "取消", "キャンセル"},
@@ -37,27 +37,64 @@ inline constexpr auto device = std::to_array<Text>({
 inline constexpr Text automatic{"Auto", "自动", "自動"};
 inline constexpr Text game_section{"Game", "游戏", "ゲーム"};
 inline constexpr Text game_mode_label{"Game Mode", "游戏模式", "ゲームモード"};
-inline constexpr Text socd_last_input{
-  "SOCD Last-Input Priority (Off: Cancel)",
-  "SOCD 后按优先（关闭：抵消）",
-  "SOCD 後押し優先（オフ：相殺）"
+inline constexpr Text socd_last_input{"SOCD", "SOCD", "SOCD"};
+inline constexpr Text auto_detected_format{"Auto ({})", "自动（{}）", "自動（{}）"};
+inline constexpr Text auto_skip_tip{
+  "Skips some rendered frames when performance drops to keep game speed steady.",
+  "性能不足时跳过部分画面渲染，优先保持游戏运行速度。",
+  "処理が追いつかないときに一部フレームの描画を省き、ゲーム速度を保ちます。"
 };
-inline constexpr Text skip_key{"Enable Skip Key (Fast-Forward)", "启用快进键（Skip）", "スキップキー（早送り）を有効化"};
+inline constexpr Text high_refresh_tip{
+  "Interpolates output frames on high-refresh displays without changing game speed.",
+  "在高刷新率屏幕上插值输出平滑画面，不改变游戏逻辑速度。",
+  "高リフレッシュレート画面で描画を補間し、ゲーム速度を変えずに滑らかにします。"
+};
+inline constexpr Text socd_tip{
+  "When opposite directions are pressed simultaneously, prioritizes the latest input (cancels out when off).",
+  "开启后，同时按下相反方向键时优先响应最后按下的输入；关闭则相互抵消。",
+  "有効時、相反する方向キーが同時押しされた場合に最後の入力を優先します（無効時は相殺）。"
+};
+inline constexpr Text audio_speed_tip{
+  "Only applies when Game Speed is not 60 fps.",
+  "仅在游戏速度不为 60 fps 时生效。",
+  "ゲーム速度が 60 fps 以外のときのみ有効です。"
+};
+inline constexpr Text separate_text_tip{
+  "Renders text at native window resolution so it stays sharp when the game scales up.",
+  "按窗口实际分辨率单独绘制文字，避免随游戏画面一起放大变糊。",
+  "ウィンドウ解像度で文字を個別に描画し、拡大時のぼやけを防ぎます。"
+};
+inline constexpr Text fxaa_tip{
+  "Smooths jagged edges. Higher values soften edges more and slightly blur fine detail.",
+  "平滑画面边缘锯齿。强度越高边缘越柔和，同时细节略微变糊。",
+  "輪郭のギザつきを滑らかにします。値を上げるほど柔らかくなり、細部もわずかにぼやけます。"
+};
+inline constexpr Text cas_tip{
+  "Sharpens edges after scaling. High values can introduce halos or grain.",
+  "增强缩放后画面的边缘清晰度。强度过高容易出现白边或噪点。",
+  "拡大後の輪郭をくっきりさせます。値を上げすぎると縁取りやノイズが出やすくなります。"
+};
+inline constexpr Text skip_key{
+  "Enable Skip Key (Fast-Forward)",
+  "启用快进键（Skip）",
+  "スキップキー（早送り）を有効化"
+};
 inline constexpr auto game_modes = std::to_array<Text>({
   automatic,
-  {"Woo", "Woo", "Woo"},
-  {"ph3", "ph3", "ph3"},
-  {"ph3sx", "ph3sx", "ph3sx"},
-  {"zlabel", "zlabel", "zlabel"}
+  {         "ph3",          "ph3",          "ph3"},
+  {     "ph3 woo",      "ph3 woo",      "ph3 woo"},
+  { "ph3sx v1.30",  "ph3sx v1.30",  "ph3sx v1.30"},
+  {"ph3sx v1.33a", "ph3sx v1.33a", "ph3sx v1.33a"},
+  {"ph3sx-zlabel", "ph3sx-zlabel", "ph3sx-zlabel"}
 });
 inline constexpr Text theme{"Theme", "主题", "テーマ"};
-inline constexpr auto themes = std::to_array<Text>({
+inline constexpr auto themes       = std::to_array<Text>({
   automatic,
   {"Light", "浅色", "ライト"},
   { "Dark", "深色", "ダーク"}
 });
 inline constexpr auto theme_values = std::to_array<std::string_view>({"auto", "light", "dark"});
-inline constexpr auto graphics = std::to_array<Text>({
+inline constexpr auto graphics     = std::to_array<Text>({
   {        "Backend & Device", "渲染后端与设备", "描画方式とデバイス"},
   {                "Renderer",       "渲染后端",         "レンダラー"},
   {                   "VSync",       "垂直同步",           "垂直同期"},
@@ -77,7 +114,7 @@ inline constexpr Text unavailable_fallback{
   "{}（不可用，回退为{}）",
   "{}（利用不可、{}にフォールバック）"
 };
-inline constexpr auto gpu = std::to_array<Text>({
+inline constexpr auto gpu     = std::to_array<Text>({
   automatic,
   {"High Performance",   "高性能",   "高性能"},
   {      "Integrated", "集成显卡", "内蔵 GPU"}
@@ -99,12 +136,12 @@ inline constexpr auto hdr_modes = std::to_array<Text>({
 });
 inline constexpr Text hdr_style{"HDR Style", "HDR 风格", "HDR スタイル"};
 inline constexpr auto hdr_styles = std::to_array<Text>({
-  {    "Standard", "标准还原",       "標準"},
-  {"Danmaku Glow", "弹幕辉光", "弾幕グロー"},
-  {"Vivid Arcade", "绚丽街机",   "ビビッド"},
-  { "Soft Cinema", "柔和护眼",     "ソフト"}
+  {       "Standard",     "标准",           "標準"},
+  {"Highlight Boost", "高光增强", "ハイライト強調"},
+  {          "Vivid",     "鲜明",         "鮮やか"},
+  {           "Soft",     "柔和",         "ソフト"}
 });
-inline constexpr Text hdr_boost_label{"Bullet Glow", "弹幕发光强度", "弾幕の発光強度"};
+inline constexpr Text hdr_boost_label{"Highlight Intensity", "高光增强强度", "ハイライト強調強度"};
 inline constexpr Text hdr_saturation_label{"Color Vibrance", "色彩鲜艳度", "色の鮮やかさ"};
 inline constexpr Text hdr_calibration_label{"Brightness Calibration", "屏幕亮度校准", "輝度キャリブレーション"};
 inline constexpr Text hdr_calibrate_btn{"Calibration Wizard…", "校准亮度向导…", "輝度調整ウィザード…"};
@@ -209,19 +246,19 @@ inline constexpr auto sampling = std::to_array<Text>({
   {  "Point", "最近邻",           "最近傍"},
   {"Bicubic", "双三次", "バイキュービック"}
 });
-inline constexpr auto filters = std::to_array<Text>({
+inline constexpr auto filters  = std::to_array<Text>({
   {      "Sharp Bilinear",         "锐利双线性",       "シャープバイリニア"},
   {     "Integer Nearest",       "整数倍最近邻",             "整数倍最近傍"},
   {"Edge-Adaptive (EASU)", "边缘自适应（EASU）",     "エッジ適応型（EASU）"},
   {     "Bicubic Lanczos",     "双三次 Lanczos", "バイキュービック Lanczos"},
   {     "Compat Bilinear",         "兼容双线性",           "互換バイリニア"}
 });
-inline constexpr auto columns = std::to_array<Text>({
+inline constexpr auto columns  = std::to_array<Text>({
   {  "Action", "操作",       "操作"},
   {"Keyboard", "键盘", "キーボード"},
   { "Gamepad", "手柄",     "パッド"}
 });
-inline constexpr auto actions = std::to_array<Text>({
+inline constexpr auto actions  = std::to_array<Text>({
   {     "Left",       "左",         "左"},
   {    "Right",       "右",         "右"},
   {       "Up",       "上",         "上"},
@@ -243,22 +280,22 @@ inline constexpr auto options = std::to_array<Text>({
   {     "Check for Updates on Startup",           "启动时检查更新",                     "起動時に更新を確認"},
   {       "Disable IME in Game Window",       "屏蔽游戏窗口输入法",        "ゲームウィンドウで IME を無効化"},
   {"Pause Game & Audio When Unfocused",     "失焦时暂停游戏与音频", "非フォーカス時にゲームと音声を一時停止"},
-  {"Enable Skip Key (Fast-Forward)", "启用快进键（Skip）", "スキップキー（早送り）を有効化"}
+  {   "Enable Skip Key (Fast-Forward)",       "启用快进键（Skip）",         "スキップキー（早送り）を有効化"}
 });
 inline constexpr Text gpu_label{"GPU", "图形设备", "GPU"};
-inline constexpr Text separate_text{"Separate Text Rendering", "独立文字渲染", "テキストを個別に描画"};
-inline constexpr Text subpixel{"Subpixel Positioning", "亚像素定位优化", "サブピクセル描画"};
+inline constexpr Text separate_text{"High-Res Text Rendering", "高清文字渲染", "高解像度テキスト描画"};
+inline constexpr Text subpixel{"Subpixel Positioning", "亚像素优化", "サブピクセル描画"};
 inline constexpr Text fxaa{"FXAA Anti-Aliasing", "FXAA 抗锯齿", "FXAA アンチエイリアス"};
-inline constexpr Text high_refresh{"High Refresh Rate Rendering", "高刷新率平滑渲染", "高リフレッシュレート描画"};
+inline constexpr Text high_refresh{"High Refresh Rate Rendering", "高刷屏平滑渲染", "高リフレッシュレート描画"};
 inline constexpr Text logic_fps{"Logic Frame Rate", "逻辑帧率", "ロジックフレームレート"};
 inline constexpr Text game_speed{"Game Speed", "游戏速度", "ゲーム速度"};
 inline constexpr Text sample_rate{"Output Sample Rate", "输出采样率", "出力サンプルレート"};
 inline constexpr Text audio_speed{"Audio Speed", "音频速度", "音声速度"};
 inline constexpr auto speed_modes = std::to_array<Text>({
-  {"Original Speed and Pitch", "保持原速原调", "元の速度と音程を維持"},
+  {      "Original Speed and Pitch",           "保持原速原调",             "元の速度と音程を維持"},
   {"Follow Game Speed (Keep Pitch)", "跟随游戏速度，保持音调", "ゲーム速度に合わせる（音程維持）"}
 });
-inline constexpr auto pages = std::to_array<Text>({
+inline constexpr auto pages       = std::to_array<Text>({
   automatic,
   {"Shift-JIS (CP932)", "Shift-JIS（CP932）", "Shift-JIS（CP932）"},
   {      "GBK (CP936)",       "GBK（CP936）",       "GBK（CP936）"}
@@ -275,19 +312,23 @@ inline constexpr Text reset{"Defaults", "恢复默认", "初期設定"};
 inline constexpr Text reset_tab{"Reset This Tab", "恢复本页默认", "このタブを初期化"};
 inline constexpr Text reset_all{"Reset All", "恢复全部默认", "すべて初期化"};
 inline constexpr auto maintenance = std::to_array<Text>({
-  { "Script Encoding",   "脚本编码", "スクリプト文字コード"},
-  {"Cache Management",   "缓存管理",       "キャッシュ管理"},
-  {"Precompile Cache", "预编译缓存",       "事前コンパイル"},
-  {     "Clear Cache",   "清除缓存",       "キャッシュ削除"},
-  {        "Working…",    "处理中…",              "処理中…"},
-  {"Scanning scripts and archives…", "正在扫描脚本与归档…", "スクリプトとアーカイブをスキャン中…"},
-  {"Cancel", "取消", "キャンセル"},
-  {"Precompile cancelled.", "已取消预编译。", "事前コンパイルをキャンセルしました。"}
+  {               "Script Encoding",            "脚本编码",                 "スクリプト文字コード"},
+  {              "Cache Management",            "缓存管理",                       "キャッシュ管理"},
+  {              "Precompile Cache",          "预编译缓存",                       "事前コンパイル"},
+  {                   "Clear Cache",            "清除缓存",                       "キャッシュ削除"},
+  {                      "Working…",             "处理中…",                              "処理中…"},
+  {"Scanning scripts and archives…", "正在扫描脚本与归档…",  "スクリプトとアーカイブをスキャン中…"},
+  {                        "Cancel",                "取消",                           "キャンセル"},
+  {         "Precompile cancelled.",      "已取消预编译。", "事前コンパイルをキャンセルしました。"}
 });
 inline constexpr Text update_section{"Update", "更新", "アップデート"};
 inline constexpr Text check_updates{"Check for Updates", "检查更新", "更新を確認"};
 inline constexpr Text checking_updates{"Checking for updates…", "正在检查更新…", "更新を確認中…"};
-inline constexpr Text up_to_date{"You are up to date (v{}).", "当前已是最新版本（v{}）。", "最新バージョンです（v{}）。"};
+inline constexpr Text up_to_date{
+  "You are up to date (v{}).",
+  "当前已是最新版本（v{}）。",
+  "最新バージョンです（v{}）。"
+};
 inline constexpr Text update_check_failed{
   "Could not check for updates. Retry later or use the download links below.",
   "检查更新失败，请稍后重试或前往下方下载页面。",

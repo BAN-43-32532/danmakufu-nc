@@ -19,12 +19,12 @@ struct Config {
   bool                         headless{}, mute{};
   simd::Plan                   plan;
   script::Jit                  jit{};
-  std::string                 scripts, shaders;
+  std::string                  scripts, shaders;
   platform::WindowConfig       window;
   presentation::BackendRequest backend;
   graphics::PresentConfig      present{};
   graphics::sprite_filter      sprite_filter{graphics::sprite_filter::linear};
-  int                          logic_fps{}, game_speed{100};
+  int                          logic_fps{}, game_fps{60};
   std::uint32_t                output_sample_rate{};
   bool                         follow_speed{};
 };
@@ -78,7 +78,7 @@ class EngineCore {
       config.plan,
       config.mute,
       config.output_sample_rate,
-      config.follow_speed ? config.game_speed / 100. : 1.
+      config.follow_speed ? static_cast<double>(config.game_fps) / 60. : 1.
     ),
     runtime{std::move(initial), io::native_path(config.scripts)} {
     auto& options  = runtime.options;

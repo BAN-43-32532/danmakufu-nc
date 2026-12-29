@@ -36,25 +36,25 @@ auto Random::initialize_xoshiro(std::uint32_t seed) noexcept -> void {
   constexpr std::array<std::uint64_t, 4> jump{
     0x180ec6d33cfd0abaULL, 0xd5a61266f0c9392cULL, 0xa9582618e03fc9aaULL, 0x39abdc4529b1661cULL
   };
-  seed_ = std::bit_cast<int>(seed);
+  seed_      = std::bit_cast<int>(seed);
   states_[0] = seed ^ jump[0];
   for (std::size_t i{1}; i < states_.size(); ++i) {
     auto const previous = states_[i - 1];
     // RandProvider::Initialize adds i to the shift before XOR.
-    states_[i] = (0x76e15d3efefdcbbfULL * previous) ^ ((previous >> 37) + i) ^ jump[i];
+    states_[i]          = (0x76e15d3efefdcbbfULL * previous) ^ ((previous >> 37u) + i) ^ jump[i];
   }
 }
 
 auto Random::next_u64() noexcept -> std::uint64_t {
   auto& [a, b, c, d] = states_;
-  auto const result = std::rotl(b * 5ULL, 7) * 9ULL;
-  auto const shift = b << 17;
-  c ^= a;
-  d ^= b;
-  b ^= c;
-  a ^= d;
-  c ^= shift;
-  d = std::rotl(d, 45);
+  auto const result  = std::rotl(b * 5ULL, 7) * 9ULL;
+  auto const shift   = b << 17u;
+  c                 ^= a;
+  d                 ^= b;
+  b                 ^= c;
+  a                 ^= d;
+  c                 ^= shift;
+  d                  = std::rotl(d, 45);
   return result;
 }
 
@@ -67,7 +67,7 @@ auto Random::xoshiro_real(double low, double high, Observe trace) noexcept -> do
   auto const word = next_u64();
   if (trace) {
     trace(static_cast<std::uint32_t>(word));
-    trace(static_cast<std::uint32_t>(word >> 32));
+    trace(static_cast<std::uint32_t>(word >> 32u));
   }
   double const unit = static_cast<double>(word) * (1. / static_cast<double>(std::numeric_limits<std::uint64_t>::max()));
   return low + unit * (high - low);
@@ -89,9 +89,13 @@ auto Random::integer64(std::int64_t low, std::int64_t high, Observe trace) -> st
   return sample(std::uniform_int_distribution<std::int64_t>(low, high), generator_, trace);
 }
 
-auto Random::ph3_int(int low, int high, Observe trace) -> int {
-  return static_cast<int>(ph3_real(low, high, trace));
+auto Random::ph3_word(Observe trace) -> int {
+  auto const word = generator_();
+  if (trace) trace(word);
+  return static_cast<int>(word >> 1u);
 }
+
+auto Random::ph3_int(int low, int high, Observe trace) -> int { return static_cast<int>(ph3_real(low, high, trace)); }
 
 auto Random::ph3_int64(std::int64_t low, std::int64_t high, Observe trace) -> std::int64_t {
   if (low == high) return low;
@@ -108,7 +112,7 @@ auto Random::ph3_real(double low, double high, Observe trace) -> double {
   auto const word{generator_()};
   if (trace) trace(word);
   constexpr double scale{1.0 / 4294967295.0};
-  auto const unit{word * scale};
+  auto const       unit{word * scale};
   if (!std::isfinite(high - low)) return std::lerp(low, high, unit);
   return unit * (high - low) + low;
 }
@@ -151,17 +155,18 @@ auto FrameControl::bind(platform::FramePacer* clock) -> void {
   stats.epoch = pacer().now_ns();
 }
 
-auto FrameControl::begin(int limit, double display_hz) -> bool {
-  queried_ = false;
-  due_     = true;
+auto FrameControl::begin(Rate requested) -> bool {
+  auto const [limit, display_hz] = requested;
+  queried_                       = false;
+  due_                           = true;
   platform::Pacing config;
-  config.tick_hz     = effective_logic_hz();
+  config.tick_hz      = effective_logic_hz();
   config.pseudo_slow  = static_cast<double>(std::ranges::max(1, limit)) / std::ranges::max(1, fps);
-  config.fast_hz     = fast_hz();
+  config.fast_hz      = fast_hz();
   config.high_refresh = high_refresh;
   config.display_hz   = display_hz;
-  config.fast_mode   = fast;
-  config.uncapped    = !timer && rate == 0;
+  config.fast_mode    = fast;
+  config.uncapped     = !timer && rate == 0;
   if (!pacer().configure(config)) {
     platform::Pacing fallback;
     fallback.fast_mode = fast;
@@ -186,10 +191,10 @@ auto FrameControl::reset() -> void {
 auto FrameControl::resume() -> void {
   reset();
   reset_skip();
-  automatic = 0;
-  critical = true;
+  automatic    = 0;
+  critical     = true;
   resume_guard = 4;
-  stats = {.epoch = pacer().now_ns()};
+  stats        = {.epoch = pacer().now_ns()};
 }
 
 auto FrameControl::wait(std::function_ref<bool(std::uint64_t)> step) -> void {
@@ -234,8 +239,7 @@ auto FrameControl::advance_auto(std::int64_t work, std::int64_t period) noexcept
   if (resume_guard || critical) {
     if (resume_guard) --resume_guard;
     automatic = 0;
-  }
-  else if (automatic > 0) --automatic;
+  } else if (automatic > 0) --automatic;
   else
     automatic = period > 0 ? static_cast<int>(std::ranges::clamp(work / period, std::int64_t{0}, std::int64_t{20})) : 0;
 }

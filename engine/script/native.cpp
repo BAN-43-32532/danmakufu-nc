@@ -19,7 +19,7 @@ using enum Op;
 using enum Primitive;
 // A direct store must also guard an owning wide integer destination.
 constexpr auto numeric_limit_high = static_cast<std::uint8_t>(Value::integer_tag >> 56U);
-constexpr auto numeric_limit = static_cast<std::uint8_t>(Value::integer_tag >> 48U);
+constexpr auto numeric_limit      = static_cast<std::uint8_t>(Value::integer_tag >> 48U);
 
 constexpr auto native_build = DNC_NATIVE_BUILD;
 constexpr auto literal      = Trace::registers;
@@ -353,21 +353,20 @@ static_assert(max_arithmetic_args <= LeafMeta::argc_mask);
 // Only the typed dialects install the $ operators. Keep the portable IR and
 // its primitive ordinals unchanged, including when lowering a cached program.
 constexpr auto typed_arithmetic(std::string_view name) -> bool {
-  constexpr auto names = std::to_array<std::string_view>({
-    "$add", "$subtract", "$multiply", "$divide", "$quotient", "$remainder", "$power", "$negative",
-    "$left", "$right", "$and", "$or", "$xor", "$invert",
-    "add", "subtract", "multiply", "divide", "negative", "remainder", "power",
-    "modc", "compare", "as_int", "as_float", "successor", "predecessor", "bit_and", "bit_or", "bit_xor", "bit_not", "bit_left", "bit_right"
-  });
+  constexpr auto names = std::to_array<std::string_view>(
+    {"$add",     "$subtract", "$multiply", "$divide", "$quotient", "$remainder", "$power",   "$negative", "$left",
+     "$right",   "$and",      "$or",       "$xor",    "$invert",   "add",        "subtract", "multiply",  "divide",
+     "negative", "remainder", "power",     "modc",    "compare",   "as_int",     "as_float", "successor", "predecessor",
+     "bit_and",  "bit_or",    "bit_xor",   "bit_not", "bit_left",  "bit_right"}
+  );
   return std::ranges::contains(names, name);
 }
 
 auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSymbols const& runtime) -> void {
-  auto const     expressions_end = result.size();
-  bool const typed = std::ranges::any_of(p.blocks, [](auto const& r) {
-    return r.kind == Routine::builtin && r.name == "$add";
-  });
-  constexpr auto max_depth       = (4096u - 64u) / 8u;
+  auto const expressions_end = result.size();
+  bool const typed =
+    std::ranges::any_of(p.blocks, [](auto const& r) { return r.kind == Routine::builtin && r.name == "$add"; });
+  constexpr auto max_depth = (4096u - 64u) / 8u;
   using enum SlotRepr;
   std::vector<unsigned> stack;
   for (auto const& b: p.blocks) {
@@ -413,10 +412,10 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
         auto& src = ops[producer];
         if (src.repr == f64) return true;
         if (src.command == pc_push_value) {
-          auto const& lit = p.literals[src.operand];
+          auto const&    lit   = p.literals[src.operand];
           constexpr auto exact = std::int64_t{1} << 53;
           if (lit.kind != Kind::integer || lit.integer < -exact || lit.integer > exact) return false;
-          src.promoted = true;
+          src.promoted  = true;
           src.immediate = static_cast<double>(lit.integer);
         } else if (src.command == pc_push_variable || src.primitive == Primitive::index || src.arithmetic) {
           // After a write only preflight guards may fail. Never replay the write.
@@ -523,14 +522,21 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
           if (op == pc_call_and_push_result && callee.kind == Routine::builtin)
             i.scalar = scalar_op(callee.name, i.arg);
           if (typed && callee.kind == Routine::builtin && typed_arithmetic(callee.name)) {
-            if (effect || !runtime.generic_leaf || i.operand > LeafMeta::target_mask || !i.arg || i.arg > max_arithmetic_args) break;
+            if (
+              effect
+              || !runtime.generic_leaf
+              || i.operand > LeafMeta::target_mask
+              || !i.arg
+              || i.arg > max_arithmetic_args
+            )
+              break;
             // Pass tagged operands to the same integer operations as the VM.
             // The bridge accepts only doubles and inline integers and returns
             // an empty sentinel before any owning temporary can escape.
             for (unsigned k = start; k < depth; ++k) ops[stack[k]].box = true;
-            i.scalar = Scalar::none;
+            i.scalar  = Scalar::none;
             i.generic = i.arithmetic = true;
-            i.repr = raw64;
+            i.repr                   = raw64;
           } else if (i.scalar != Scalar::none) {
             if (!std::ranges::all_of(std::span(stack).subspan(start), number)) break;
           } else if (
@@ -560,7 +566,8 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
             && i.operand <= LeafMeta::target_mask
             && i.operand < p.blocks.size()
             && p.blocks[i.operand].kind == Routine::binding
-            && callee.direct_numeric && callee.return_kind != Kind::integer
+            && callee.direct_numeric
+            && callee.return_kind != Kind::integer
             && i.arg <= max_direct_args
             && i.arg == p.blocks[i.operand].arguments
             && (op == pc_call || callee.scalar_overload || i.inferred == Kind::real || i.inferred == Kind::boolean)
@@ -576,7 +583,8 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
             && p.blocks[i.operand].leaf
             && runtime.generic_leaf
           ) {
-            if (i.arg > max_generic_args || i.operand > LeafMeta::target_mask || i.arg != p.blocks[i.operand].arguments) break;
+            if (i.arg > max_generic_args || i.operand > LeafMeta::target_mask || i.arg != p.blocks[i.operand].arguments)
+              break;
             for (unsigned k = start; k < depth; ++k) ops[stack[k]].box = true;
             i.generic = effect = true;
             if (op != pc_call) {
@@ -715,9 +723,9 @@ struct Image {
       return false;
     if (GetFileAttributesW(io::extended_path(directory).c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) return false;
 
-    auto context = std::to_array("Danmakufu: New Classic/AOT/native.key/v1");
-    DATA_BLOB                                     entropy{static_cast<DWORD>(context.size() - 1), reinterpret_cast<BYTE*>(context.data())};
-    constexpr DWORD                               silent = CRYPTPROTECT_UI_FORBIDDEN;
+    auto            context = std::to_array("Danmakufu: New Classic/AOT/native.key/v1");
+    DATA_BLOB       entropy{static_cast<DWORD>(context.size() - 1), reinterpret_cast<BYTE*>(context.data())};
+    constexpr DWORD silent = CRYPTPROTECT_UI_FORBIDDEN;
     std::unique_ptr<void, decltype(&CloseHandle)> file(
       CreateFileW(
         physical.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr
@@ -770,7 +778,7 @@ struct Image {
   }
 
   std::wstring const* cache_directory{};
-  SigningKey* signing{};
+  SigningKey*         signing{};
 
   auto seal(std::span<std::byte> content, Bytes& token, bool reading) const -> bool {
     if (content.size() > std::numeric_limits<std::int32_t>::max() || (reading && token.size() != sizeof(Digest)))
@@ -787,7 +795,7 @@ struct Image {
           return false;
         }
         signing->directory = *cache_directory;
-        signing->ready = true;
+        signing->ready     = true;
       }
       key = signing->bytes;
     }
@@ -1242,8 +1250,8 @@ auto Image::flow(Flow const& plan) -> void {
   };
   auto normalize = [&] {
     // Preserve every binary64 bit except a collision with a boxed tag.
-    emit({0x66, 0x48, 0x0f, 0x7e, 0xc2, 0x48, 0x89, 0xd0, 0x48, 0xc1, 0xe8,
-          48,   0x3d, numeric_limit, numeric_limit_high, 0,    0,    0x72, 10,   0x48, 0xba});
+    emit({0x66, 0x48, 0x0f, 0x7e, 0xc2, 0x48, 0x89, 0xd0, 0x48, 0xc1, 0xe8, 48, 0x3d, numeric_limit, numeric_limit_high,
+          0,    0,    0x72, 10,   0x48, 0xba});
     word(0);
     word(0x7ff80000);
     emit({0x66, 0x48, 0x0f, 0x6e, 0xc2});
@@ -1285,8 +1293,12 @@ auto Image::flow(Flow const& plan) -> void {
           emit({numeric_limit, numeric_limit_high, 0x72, 16});
           emit({0x66, 0x41, 0x81, 0xbb});
           word(i.arg * 8 + 6);
-          emit({static_cast<std::uint8_t>(Value::empty_tag >> 48U),
-                static_cast<std::uint8_t>(Value::empty_tag >> 56U), 0x0f, 0x85});
+          emit(
+            {static_cast<std::uint8_t>(Value::empty_tag >> 48U),
+             static_cast<std::uint8_t>(Value::empty_tag >> 56U),
+             0x0f,
+             0x85}
+          );
         } else emit({numeric_limit, numeric_limit_high, 0x0f, 0x83});
       }
       exits.push_back(pos());
@@ -1575,6 +1587,25 @@ struct Page {
     std::span<Expression const> plans,
     Options const&              options
   ) -> bool {
+    if (address) return false;
+    Page next;
+    if (!next.prepare(image, code, plans, options)) return false;
+    address = std::exchange(next.address, nullptr);
+    entries.swap(next.entries);
+    offsets.swap(next.offsets);
+    meta.swap(next.meta);
+    unwind.swap(next.unwind);
+    registered = std::exchange(next.registered, false);
+    return true;
+  }
+
+ private:
+  auto prepare(
+    Image const&                image,
+    std::span<std::byte const>  code,
+    std::span<Expression const> plans,
+    Options const&              options
+  ) -> bool {
     auto const data   = std::as_bytes(std::span(image.pool));
     auto const symbol = (code.size() + data.size() + 7u) & ~std::size_t{7};
     auto const info =
@@ -1582,7 +1613,7 @@ struct Page {
       return r.pool >= first_symbol;
     }));
     auto const size = info + plans.size() * 8;
-    if (plans.size() != image.offsets.size() || address) return false;
+    if (plans.size() != image.offsets.size()) return false;
     if (!size || size > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max())) return false;
     address = static_cast<std::byte*>(VirtualAlloc(nullptr, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
     if (!address) return false;
@@ -1820,8 +1851,8 @@ auto ReadAhead::missed() -> void {
 }
 
 auto ReadAhead::prime(Cache const& cache, Options const& mode) -> void {
-  Program unused;
-  Native  none;
+  Program                     unused;
+  Native                      none;
   [[maybe_unused]] auto const ignored{take(cache, mode, unused, none, nullptr)};
 }
 

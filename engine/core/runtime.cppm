@@ -4,8 +4,8 @@ import dnc.engine.platform;
 
 export namespace engine::runtime {
 class Random {
-  std::mt19937 generator_;
-  int          seed_{};
+  std::mt19937                 generator_;
+  int                          seed_{};
   std::array<std::uint64_t, 4> states_{};
 
  public:
@@ -26,6 +26,7 @@ class Random {
   [[nodiscard]] auto
   integer64(std::int64_t low = 0, std::int64_t high = std::numeric_limits<std::int64_t>::max(), Observe trace = nullptr)
     -> std::int64_t;
+  [[nodiscard]] auto ph3_word(Observe trace) -> int;
   [[nodiscard]] auto ph3_int(int low, int high, Observe trace = nullptr) -> int;
   [[nodiscard]] auto ph3_int64(std::int64_t low, std::int64_t high, Observe trace = nullptr) -> std::int64_t;
   [[nodiscard]] auto ph3_real(double low, double high, Observe trace = nullptr) -> double;
@@ -48,21 +49,29 @@ class FrameControl {
   auto                                  pacer() -> platform::FramePacer&;
 
  public:
-  FrameStats         stats;
-  unsigned           resume_guard{};
-  int                base_fps{60}, speed_percent{100}, skip_rate{20};
-  bool               high_refresh{true}, sx_skip{};
+  FrameStats stats;
+  unsigned   resume_guard{};
+  int        base_fps{60}, target_fps{60}, skip_rate{20};
+  bool       high_refresh{true}, sx_skip{};
+
   [[nodiscard]] auto effective_logic_hz() const noexcept -> double {
-    return static_cast<double>(base_fps) * speed_percent / 100.;
+    return static_cast<double>(base_fps) * target_fps / 60.;
   }
 
   [[nodiscard]] auto fast_hz() const noexcept -> double {
     return effective_logic_hz() * std::ranges::max(1, skip_rate);
   }
-  int                fps{60}, rate{}, automatic{};
-  bool               critical{true}, fast{}, timer{true};
-  auto               bind(platform::FramePacer* clock) -> void;
-  [[nodiscard]] auto begin(int limit, double display_hz = 0) -> bool;
+
+  int  fps{60}, rate{}, automatic{};
+  bool critical{true}, fast{}, timer{true};
+  auto bind(platform::FramePacer* clock) -> void;
+
+  struct Rate {
+    int    limit;
+    double display_hz{};
+  };
+
+  [[nodiscard]] auto begin(Rate requested) -> bool;
   [[nodiscard]] auto present_due(double hz, bool rendered) -> bool;
   auto
   end(std::int64_t stamp, bool sync, bool presented, bool skip, std::function_ref<void()> advance, unsigned steps = 1)

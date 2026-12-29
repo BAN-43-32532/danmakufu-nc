@@ -15,7 +15,7 @@ void filter_batch(Block& b) {
     unsigned mask = 0;
     for (unsigned j = 0; j < 4; ++j) {
       auto x = b.x[i + j] - 192., y = b.y[i + j] - 224., r = b.r[i + j] + 4.;
-      mask |= unsigned(x * x + y * y <= r * r) << j;
+      mask |= static_cast<unsigned>(x * x + y * y <= r * r) << j;
     }
     b.mask[i / 4] = static_cast<unsigned char>(mask);
   }

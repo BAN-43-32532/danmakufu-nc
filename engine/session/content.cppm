@@ -7,7 +7,7 @@ struct Fingerprint {
   std::uint64_t     index{}, change{}, write{}, hash{};
   unsigned          volume{}, length{};
   std::vector<char> normalized;
-  std::string      backing;
+  std::string       backing;
   bool              archived{};
   bool              utf16_source{};
 };
@@ -15,10 +15,10 @@ struct Fingerprint {
 // Keep a resolver ticket with the open file. A late read cannot populate a
 // newer mount's dependency table. File contents are never shared across runs.
 class Catalog {
-  std::mutex                                                 mutex_;
-  std::atomic<std::uint64_t>                                 generation_{1};
+  std::mutex                                                mutex_;
+  std::atomic<std::uint64_t>                                generation_{1};
   std::map<std::string, std::shared_ptr<Fingerprint const>> stamps_;
-  bool                                                       closed_{};
+  bool                                                      closed_{};
 
  public:
   [[nodiscard]] auto ticket() const noexcept -> std::uint64_t { return generation_.load(); }

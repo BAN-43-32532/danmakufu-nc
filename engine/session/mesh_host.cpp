@@ -15,8 +15,8 @@ auto skin_parameters(
   session::PackedColor     color
 ) -> void {
   shader.set("mViewProj", math::mul(device.view, device.projection));
-  auto                 vector = [](session::ColorValue c) { return math::Vec4{c.r, c.g, c.b, c.a}; };
-  auto const           dir    = math::normalize(device.light.direction);
+  auto       vector = [](session::ColorValue c) { return math::Vec4{c.r, c.g, c.b, c.a}; };
+  auto const dir    = math::normalize(device.light.direction);
   shader.set("lightDirection", math::Vec4{-dir.x, -dir.y, -dir.z, 0});
   shader.set("lightDiffuse", vector(device.light.diffuse));
   auto const diffuse = session::lit_color(device.material.diffuse, device.light.diffuse, color);
@@ -104,7 +104,8 @@ auto MeshCatalog::acquire(std::string const& path, std::function_ref<MeshResult(
 
 auto MeshInstance::bone(mesh::Pose pose, std::string_view name) const -> math::Mat4 {
   if (asset && asset->model)
-    return asset->model->bone_matrix(pose, io::native_path(name), {scale_, angle_, position_}).value_or(math::identity());
+    return asset->model->bone_matrix(pose, io::native_path(name), {scale_, angle_, position_})
+      .value_or(math::identity());
   return math::identity();
 }
 

@@ -1,7 +1,5 @@
 module dnc.engine.session.dx;
 import std;
-import dnc.vendor.deflate;
-import dnc.engine.core.vfs;
 import dnc.engine.core.directory;
 import dnc.engine.core.type;
 import dnc.engine.core.utility;
@@ -42,11 +40,14 @@ auto property(
   DxScript::PropertyOp op,
   ScriptValue const*   data = nullptr
 ) -> ScriptValue {
-  if (!objects.is_existing_object(id)) return op == DxScript::PropertyOp::fallback && data ? *data : ScriptValue{};
+  if (!objects.is_existing_object(id)) {
+    if (op == DxScript::PropertyOp::exists && vm.get_engine()->dialect_profile().semantics.typed_int64)
+      return ScriptValue(vm.get_engine()->get_boolean_type(), false);
+    return op == DxScript::PropertyOp::fallback && data ? *data : ScriptValue{};
+  }
   auto& head  = objects.property_set_index(id);
   auto& store = objects.properties_;
   auto  key   = property_key(vm, objects, name);
-  objects.last_property_key = std::ranges::max(objects.last_property_key, key);
   if (op == DxScript::PropertyOp::erase) {
     store.erase({head, key});
     return {};
@@ -121,6 +122,7 @@ auto DxScript::clear_resources() -> void {
     if (!player->mark_for_deletion()) ++sound_failures_;
   }
   map_sound_player_.clear();
+  sound_sources_.clear();
 }
 
 auto DxScript::find_texture(std::string const& name) -> Image {
@@ -137,6 +139,16 @@ auto DxScript::Func_InstallFont(std::string const& path) -> bool {
 auto DxScript::Func_LoadSound(std::string path) -> bool {
   if (path.empty()) return false;
   path = PathProperty::get_unique(std::move(path));
+  if (typed_script()) {
+    if (sound_sources_.contains(path)) return true;
+    auto* catalog = ports_.services.sounds;
+    auto* files   = client_ports().files;
+    if (!catalog || !files) return false;
+    auto source = catalog->pin(path, [&] { return files->open(path); });
+    if (!source) return false;
+    sound_sources_.emplace(std::move(path), std::move(*source));
+    return true;
+  }
   if (map_sound_player_.contains(path)) return true;
   if (!ports_.sounds) return false;
   auto player = ports_.sounds->get_player(path, true);
@@ -146,19 +158,38 @@ auto DxScript::Func_LoadSound(std::string path) -> bool {
 
 auto DxScript::Func_RemoveSound(std::string path) -> void {
   if (path.empty()) return;
-  auto it = map_sound_player_.find(PathProperty::get_unique(std::move(path)));
+  path = PathProperty::get_unique(std::move(path));
+  if (typed_script()) {
+    sound_sources_.erase(path);
+    return;
+  }
+  auto it = map_sound_player_.find(path);
   if (it == map_sound_player_.end()) return;
   if (get_object_manager() != nullptr) object_table().delete_reserved_sound(it->second);
   if (!it->second->mark_for_deletion()) ++sound_failures_;
   map_sound_player_.erase(it);
 }
 
+auto DxScript::sound_player(std::string const& path, bool play) -> runtime::Player {
+  if (!typed_script()) {
+    auto const it = map_sound_player_.find(path);
+    return it == map_sound_player_.end() ? nullptr : it->second;
+  }
+  if (!play) return ports_.services.sounds ? ports_.services.sounds->first_player(path) : nullptr;
+  if (!ports_.sounds) return {};
+  auto player = ports_.sounds->get_player(path);
+  if (player && !player->set_automatic_deletion()) {
+    ++sound_failures_;
+    return {};
+  }
+  return player;
+}
+
 auto DxScript::Func_PlayBGM(PlayBGMArgs params) -> void {
   auto& [path, loop_begin_frame, loop_end_frame] = params;
   if (path.empty()) return;
-  auto it = map_sound_player_.find(PathProperty::get_unique(std::move(path)));
-  if (it == map_sound_player_.end()) return;
-  auto player = it->second;
+  auto player = sound_player(PathProperty::get_unique(std::move(path)), true);
+  if (!player) return;
   if (!player->set_sound_division(0)) ++sound_failures_;
 
   SoundPlayer::PlayStyle style;
@@ -170,9 +201,8 @@ auto DxScript::Func_PlayBGM(PlayBGMArgs params) -> void {
 
 auto DxScript::Func_PlaySE(std::string path) -> void {
   if (path.empty()) return;
-  auto it = map_sound_player_.find(PathProperty::get_unique(std::move(path)));
-  if (it == map_sound_player_.end()) return;
-  auto player = it->second;
+  auto player = sound_player(PathProperty::get_unique(std::move(path)), true);
+  if (!player) return;
   if (!player->set_sound_division(1)) ++sound_failures_;
 
   SoundPlayer::PlayStyle style;
@@ -182,16 +212,15 @@ auto DxScript::Func_PlaySE(std::string path) -> void {
 
 auto DxScript::Func_StopSound(std::string path) -> void {
   if (path.empty()) return;
-  auto it = map_sound_player_.find(PathProperty::get_unique(std::move(path)));
-  if (it == map_sound_player_.end()) return;
-  auto player = it->second;
+  auto player = sound_player(PathProperty::get_unique(std::move(path)), false);
+  if (!player) return;
   if (typed_script()) object_table().cancel_path(player);
   else object_table().delete_reserved_sound(player);
   if (!player->stop_voice_playback()) ++sound_failures_;
 }
 
-auto DxScript::Func_GetKeyState(int key) -> double {
-  return ports_.services.input ? ports_.services.input->key(key) : 0;
+auto DxScript::Func_GetKeyState(int key) -> int {
+  return ports_.services.input ? ports_.services.input->key(typed_script() ? static_cast<std::int16_t>(key) : key) : 0;
 }
 
 auto DxScript::Func_GetMouseX() -> double {
@@ -213,18 +242,13 @@ auto DxScript::Func_GetMouseMoveZ() -> double {
   return input && input->state ? input->motion(static_cast<double>(input->state->mouse_motion().wheel)) : 0;
 }
 
-auto DxScript::Func_GetMouseState(double button) -> double {
+auto DxScript::Func_GetMouseState(double button) -> int {
   return ports_.services.input ? ports_.services.input->button(number<int>(button)) : 0;
 }
 
-auto DxScript::Func_GetVirtualKeyState(double key) -> double {
-  double res   = 0;
-  auto*  input = ports_.keys;
-  if (input != nullptr) {
-    int id = number<int>(key);
-    res    = input->get_virtual_key_state(id);
-  }
-  return res;
+auto DxScript::Func_GetVirtualKeyState(int key) -> int {
+  if (!ports_.keys) return 0;
+  return ports_.keys->get_virtual_key_state(typed_script() ? static_cast<std::int16_t>(key) : key);
 }
 
 auto DxScript::Func_SetVirtualKeyState(double key, double input_state) -> void {
@@ -266,7 +290,7 @@ auto DxScript::Func_LoadTextureInLoadThread(std::string path) -> bool {
   if (path.empty()) return false;
   path = PathProperty::get_unique(std::move(path));
   if (map_texture_.contains(path)) return true;
-  Image texture = dx_texture(ports_, {});
+  Image      texture = dx_texture(ports_, {});
   bool const loaded{texture->create_from_file_in_load_thread(path)};
   if (loaded) {
     map_texture_[path] = texture;
@@ -299,28 +323,20 @@ auto DxScript::Func_GetTextureHeight(std::string path) -> double {
   return data != nullptr ? data->get_image_info().height : 0;
 }
 
-auto DxScript::Func_SetFogEnable(bool b_enable) -> void {
-  if (typed_script()) object_table().set_fog_enable(b_enable);
-  else object_table().set_fog_param(b_enable, 0, 0, 0);
-}
+auto DxScript::Func_SetFogEnable(bool b_enable) -> void { object_table().set_fog_param(b_enable, 0, 0, 0); }
 
 auto DxScript::Func_SetFogParam(double start, double end, int r, int g, int b) -> void {
-  std::uint32_t color = argb(255, r, g, b);
+  auto const color = typed_script() ? argb(0, r, g, b) : argb(255, r & 255, g & 255, b & 255);
   object_table().set_fog_param(true, color, number<float>(start), number<float>(end));
 }
 
 auto DxScript::Func_CreateRenderTarget(std::string const& name) -> bool {
-  bool res = true;
-
-  if (map_texture_.find(name) == map_texture_.end()) {
-    Image texture = dx_texture(ports_, {});
-    res           = texture->create_target_texture(name);
-    if (res) {
-      map_texture_[name] = texture;
-      ++map_texture_version_;
-    }
-  }
-  return res;
+  if (map_texture_.contains(name)) return !typed_script();
+  auto texture = dx_texture(ports_, {});
+  if (!texture->create_target_texture(name)) return !typed_script();
+  map_texture_.emplace(name, std::move(texture));
+  ++map_texture_version_;
+  return true;
 }
 
 auto DxScript::Func_SetRenderTarget(std::string const& name) -> void {
@@ -341,56 +357,27 @@ auto DxScript::Func_GetTransitionRenderTargetName() -> std::string {
   return res;
 }
 
-auto DxScript::Func_SaveRenderedTextureA1(SaveRenderedTextureA1Args params) -> void {
-  auto& [name_texture, path] = params;
-  if (path.empty()) return;
-  path = PathProperty::get_unique(path);
-
-  if (!ports_.graphics || !ports_.textures) return;
-  auto* texture_manager = ports_.textures;
-  auto* graphics        = ports_.graphics;
-
-  Image texture = find_texture(name_texture);
-  if (texture == nullptr) texture = texture_manager->get_texture(name_texture);
-
-  if (texture != nullptr) {
-    std::string dir = PathProperty::get_file_directory(path);
-    if (!dx_directory(ports_, dir)) return;
-
-    RECT rect = {0, 0, graphics->get_screen_width(), graphics->get_screen_height()};
-    ports_.graphics->save_surface(dx_pointer(ports_, texture), path, &rect);
-  }
+auto DxScript::Func_SaveRenderedTextureA1(SaveRenderedTextureA1Args params) -> ScriptValue {
+  auto*      device = ports_.graphics;
+  auto const written =
+    device
+    && save_rendered_texture(
+      params.name_texture, params.path, 0, 0, device->get_screen_width(), device->get_screen_height(), IFF_BMP
+    );
+  return typed_script() ? create_boolean_value(written) : ScriptValue{};
 }
 
-auto DxScript::Func_SaveRenderedTextureA2(SaveRenderedTextureA2Args params) -> void {
-  auto& [name_texture, path, rc_left, rc_top, rc_right, rc_bottom] = params;
-  if (path.empty()) return;
-  path = PathProperty::get_unique(path);
-
-  if (!ports_.graphics || !ports_.textures) return;
-  auto* texture_manager = ports_.textures;
-  auto* graphics        = ports_.graphics;
-
-  Image texture = find_texture(name_texture);
-  if (texture == nullptr) texture = texture_manager->get_texture(name_texture);
-  if (texture != nullptr) {
-    std::string dir = PathProperty::get_file_directory(path);
-    if (!dx_directory(ports_, dir)) return;
-
-    RECT rect = {rc_left, rc_top, rc_right, rc_bottom};
-    graphics->save_surface(dx_pointer(ports_, texture), path, &rect);
-  }
+auto DxScript::Func_SaveRenderedTextureA2(SaveRenderedTextureA2Args params) -> ScriptValue {
+  auto& [name, path, l, t, r, b] = params;
+  auto const written             = save_rendered_texture(name, path, l, t, r, b, IFF_BMP);
+  return typed_script() ? create_boolean_value(written) : ScriptValue{};
 }
 
 auto DxScript::Func_IsPixelShaderSupported(IsPixelShaderSupportedArgs params) -> bool {
-  auto& [major_version, minor_version] = params;
-  int major                            = number<int>(major_version + 0.5);
-  int minor                            = number<int>(minor_version + 0.5);
-
-  auto* graphics = ports_.graphics;
-  if (!graphics) return false;
-  bool res = graphics->is_pixel_shader_supported(major, minor);
-  return res;
+  auto const bias  = typed_script() ? 0. : .5;
+  auto const major = number<int>(params.major_version + bias);
+  auto const minor = number<int>(params.minor_version + bias);
+  return major >= 0 && minor >= 0 && ports_.graphics && ports_.graphics->is_pixel_shader_supported(major, minor);
 }
 
 auto DxScript::Func_SetShader(SetShaderArgs params) -> void {
@@ -681,23 +668,29 @@ auto DxScript::Func_Get2DCameraRatioY() -> double {
   return res;
 }
 
+namespace {
+[[nodiscard]] auto spatial(Object const* obj) noexcept -> bool {
+  return obj
+      && (obj->kind == Class::space
+          || obj->kind == Class::billboard
+          || obj->kind == Class::trail
+          || obj->kind == Class::mesh);
+}
+}  // namespace
+
 auto DxScript::GetObjectDistanceSq(int first, int second) -> double {
   math::Vec3 a{}, b{};
-  if (!object_table().object_position(first, a) || !object_table().object_position(second, b)) return -1;
-  auto spatial = [&](int id) {
-    auto* obj{get_object_pointer(id)};
-    return obj && (obj->kind == Class::space || obj->kind == Class::billboard ||
-                   obj->kind == Class::trail || obj->kind == Class::mesh);
-  };
-  auto const dx{static_cast<double>(a.x) - b.x}, dy{static_cast<double>(a.y) - b.y};
-  auto const dz{spatial(first) || spatial(second) ? static_cast<double>(a.z) - b.z : 0.};
+  if (!object_table().object_position(first, a) || !object_table().object_position(second, b)) return -1.;
+  auto const dx = a.x - b.x;
+  auto const dy = a.y - b.y;
+  auto const dz = spatial(get_object_pointer(first)) || spatial(get_object_pointer(second)) ? a.z - b.z : 0.f;
   return dx * dx + dy * dy + dz * dz;
 }
 
 auto DxScript::Func_GetObjectDistance(int id1, int id2) -> double {
   if (typed_script()) {
     auto const distance{GetObjectDistanceSq(id1, id2)};
-    return distance < 0 ? -1. : std::sqrt(distance);
+    return distance < 0 ? -1. : std::sqrt(static_cast<float>(distance));
   }
   math::Vec3 p1{};
   if (!object_table().object_position(id1, p1)) return -1.0;
@@ -781,7 +774,7 @@ auto DxScript::Func_Obj_IsVisible(int id) -> bool {
 auto DxScript::Func_Obj_SetRenderPriority(Obj_SetRenderPriorityArgs params) -> void {
   auto& [id, priority] = params;
   auto& manager        = object_table();
-  auto pri{std::isnan(priority) ? 0. : std::ranges::clamp(priority, 0., 1.)};
+  auto  pri{std::isnan(priority) ? 0. : std::ranges::clamp(priority, 0., 1.)};
   if (typed_script()) {
     auto const last{std::ranges::max(1, manager.get_render_bucket_capacity() - 1)};
     pri = std::trunc(pri * last) / last;
@@ -793,7 +786,7 @@ auto DxScript::Func_Obj_SetRenderPriority(Obj_SetRenderPriorityArgs params) -> v
 
 auto DxScript::Func_Obj_SetRenderPriorityI(Obj_SetRenderPriorityIArgs params) -> void {
   auto& [id, priority] = params;
-  auto& manager        = object_table();
+  auto&      manager   = object_table();
   auto const last{std::ranges::max(1, manager.get_render_bucket_capacity() - 1)};
   auto const value{std::isnan(priority) ? 0. : std::ranges::clamp(priority, 0., static_cast<double>(last))};
   auto const pri{std::trunc(value + (typed_script() ? 0. : .5)) / last};
@@ -841,23 +834,26 @@ auto DxScript::Func_Obj_IsValueExists(VirtualMachine& vm, int id, ScriptValue co
   return property(vm, object_table(), id, key, PropertyOp::exists);
 }
 
-auto DxScript::Func_Obj_GetType(int id) -> double {
+auto DxScript::Func_Obj_GetType(int id) -> int {
   auto&      manager{object_table()};
   bool const zlabel{script::matches(profile_.enabled, script::Dialect::zlabel)};
-  if (manager.is_sprite_slot(id)) return static_cast<double>(zlabel ? ZL_OBJ_SPRITE_2D : OBJ_SPRITE_2D);
-  if (manager.is_shot_slot(id)) return static_cast<double>(manager.shot_type(id));
-  if (manager.is_body_slot(id)) return static_cast<double>(manager.item_code);
+  if (manager.is_sprite_slot(id)) return static_cast<int>(zlabel ? ZL_OBJ_SPRITE_2D : OBJ_SPRITE_2D);
+  auto const script_type = [&](int code) { return typed_script() ? extended_stage_type(code) : code; };
+  if (manager.is_shot_slot(id)) return script_type(manager.shot_type(id));
+  if (manager.is_body_slot(id)) return script_type(manager.item_code);
   auto* obj{get_object_pointer(id)};
-  if (!obj) return static_cast<double>(OBJ_INVALID);
-  int const raw{obj->get_object_type()};
-  if (obj->kind == Class::spline || obj->kind == Class::spring_mass_system) return static_cast<double>(raw);
+  if (!obj) return typed_script() ? 0xff : OBJ_INVALID;
+  int const raw{script_type(obj->get_object_type())};
+  // A live object without a specialized tag inherits TypeObject::Base.
+  if (typed_script() && raw == OBJ_INVALID) return 0;
+  if (obj->kind == Class::spline || obj->kind == Class::spring_mass_system) return raw;
   if (zlabel) {
-    if (obj->prim_part() && obj->prim_part()->particles) return static_cast<double>(raw);
+    if (obj->prim_part() && obj->prim_part()->particles) return raw;
     if (obj->kind >= Class::plane && obj->kind <= Class::trail && raw >= OBJ_PRIMITIVE_2D && raw <= OBJ_TRAJECTORY_3D)
-      return static_cast<double>(raw + 2);
+      return raw + 2;
     if (obj->kind >= Class::effect && obj->kind <= Class::binary && raw >= OBJ_SHADER && raw <= OBJ_FILE_BINARY)
-      return static_cast<double>(raw + 4);
-    return static_cast<double>(raw);
+      return raw + 4;
+    return raw;
   }
   if (
     typed_script()
@@ -866,8 +862,8 @@ auto DxScript::Func_Obj_GetType(int id) -> double {
     && raw >= OBJ_SHADER
     && raw <= OBJ_FILE_BINARY
   )
-    return static_cast<double>(raw + 2);
-  return static_cast<double>(raw);
+    return raw + 2;
+  return raw;
 }
 
 auto DxScript::Func_ObjRender_SetX(int id, double setting) -> void {
@@ -1058,10 +1054,10 @@ auto DxScript::Func_ObjRender_SetPermitCamera(int id, bool b_enable) -> void {
   else if (obj_text != nullptr) obj_text->set_permit_camera(b_enable);
 }
 
-auto DxScript::Func_ObjRender_GetBlendType(int id) -> double {
+auto DxScript::Func_ObjRender_GetBlendType(int id) -> int {
   auto& manager = object_table();
   auto* obj     = manager.is_sprite_slot(id) ? nullptr : manager.get_object_pointer(id);
-  return static_cast<double>(
+  return static_cast<int>(
     manager.is_sprite_slot(id)  ? manager.sprites_.blend[manager.row_index(id)]
     : manager.is_body_slot(id)  ? manager.body_columns(id).blend[manager.row_index(id)]
     : obj && obj->render_part() ? obj->render_part()->get_blend_type()
@@ -1096,7 +1092,7 @@ auto DxScript::Func_ObjShader_SetShaderF(int id, std::string path) -> bool {
     if (cached != ports_.shaders->shaders.end()) {
       if (!cached->second) return false;
       *shader = *cached->second;
-      res = true;
+      res     = true;
     } else res = shader->create_from_file(path);
     if (res) object_table().set_object_shader(id, shader);
 
@@ -1219,8 +1215,7 @@ auto DxScript::ObjShader_SetIntArray(int id, std::string const& parameter, Scrip
 
 auto DxScript::ObjRender_SetLightingEnable(int id, bool enable, bool specular) -> void {
   if (auto* obj = dx_cast<DxScriptMeshObject>(ports_, get_object_pointer(id))) {
-    obj->lighting.enabled  = enable;
-    obj->lighting.specular = specular;
+    obj->lighting.settings.emplace(enable, specular);
   }
 }
 
@@ -1376,7 +1371,7 @@ auto DxScript::Func_ObjPrimitive_SetTexture(int id, ScriptValue const& path) -> 
     if (sprite) manager.sprite_row(manager.resolve_slot(id)).set_texture_data(std::move(data));
     else prim->set_texture(dx_texture(ports_, std::move(data)));
   };
-  auto const   text = path.points();
+  auto const  text = path.points();
   std::string raw;
   if (text.empty()) {
     raw = io::utf8_path(path.as_string());
@@ -1407,7 +1402,8 @@ auto DxScript::Func_ObjPrimitive_SetTexture(int id, ScriptValue const& path) -> 
     }
     it = paths
            .insert_or_assign(
-             std::u32string(text), TexturePathEntry{text.empty() ? std::move(raw) : io::utf8_path(path.as_string()), {}, {}, {}, {}}
+             std::u32string(text),
+             TexturePathEntry{text.empty() ? std::move(raw) : io::utf8_path(path.as_string()), {}, {}, {}, {}}
            )
            .first;
   }
@@ -1500,7 +1496,10 @@ auto DxScript::Func_ObjSprite2D_SetDestRect(ObjSprite2D_SetDestRectArgs params) 
 }
 
 auto DxScript::Func_ObjSprite2D_SetDestCenter(int id) -> void {
-  edit_sprite(ports_, object_table(), id, [](auto& sprite) { sprite.set_destination_center(); });
+  auto* host = ports_.graphics ? ports_.graphics->services.graphics : nullptr;
+  edit_sprite(ports_, object_table(), id, [host](auto& sprite) {
+    sprite.set_destination_center(host ? &host->pivot_source : nullptr);
+  });
 }
 
 auto DxScript::Func_ObjSpriteList2D_SetSourceRect(ObjSpriteList2D_SetSourceRectArgs params) -> void {
@@ -1529,7 +1528,8 @@ auto DxScript::Func_ObjSpriteList2D_SetDestCenter(int id) -> void {
   auto* obj = dx_cast<DxScriptSpriteListObject2D>(ports_, get_object_pointer(id));
   if (obj == nullptr) return;
 
-  obj->get_sprite_pointer()->set_destination_center();
+  auto* host = ports_.graphics ? ports_.graphics->services.graphics : nullptr;
+  obj->get_sprite_pointer()->set_destination_center(host ? &host->pivot_source : nullptr);
 }
 
 auto DxScript::Func_ObjSpriteList2D_AddVertex(int id) -> void {
@@ -1632,16 +1632,16 @@ auto DxScript::Func_ObjMesh_Create() -> int {
 auto DxScript::Func_ObjMesh_Load(VirtualMachine& vm, int id, std::string path) -> ScriptValue {
   if (path.empty()) return ScriptValue(vm.get_engine()->get_boolean_type(), false);
   auto* obj = dx_cast<DxScriptMeshObject>(ports_, get_object_pointer(id));
-  if (obj == nullptr) return ScriptValue();
+  if (!obj) return typed_script() ? create_boolean_value(false) : ScriptValue{};
 
   std::shared_ptr<Mesh> mesh;
-  path             = PathProperty::get_unique(path);
+  path = PathProperty::get_unique(path);
   auto const ext{utility::ascii_case(PathProperty::get_file_extension(path), false)};
 
   bool res = false;
   if (auto found{map_mesh_.find(path)}; found != map_mesh_.end()) {
     mesh = std::make_unique<Mesh>(*found->second);
-    res = true;
+    res  = true;
   } else if (ext == ".mqo") {
     mesh = dx_mesh(ports_, false);
     res  = mesh->create_from_file(path);
@@ -1833,41 +1833,31 @@ auto DxScript::Func_ObjText_SetSyntacticAnalysis(int id, bool b_enable) -> void 
 
 auto DxScript::Func_ObjText_GetTextLength(VirtualMachine& vm, int id) -> ScriptValue {
   auto* obj = dx_cast<DxScriptTextObject>(ports_, get_object_pointer(id));
-  if (obj == nullptr) return ScriptValue();
-  std::string text = obj->get_text();
-  int          res  = dx_text_width(ports_, text);
-  return ScriptValue(vm.get_engine()->get_real_type(), static_cast<double>(res));
+  if (!obj && !typed_script()) return {};
+  auto const count = obj ? dx_text_width(ports_, obj->text_.get_text()) : 0;
+  return typed_script() ? ScriptValue::integer(count)
+                        : ScriptValue(vm.get_engine()->get_real_type(), static_cast<double>(count));
 }
 
 auto DxScript::Func_ObjText_GetTextLengthCU(VirtualMachine& vm, int id) -> ScriptValue {
   auto* obj = dx_cast<DxScriptTextObject>(ports_, get_object_pointer(id));
-  if (obj == nullptr) return ScriptValue();
-  std::vector<int> list_count = obj->get_text_count_cu();
-  std::int64_t     res{};
-  for (std::size_t i_line = 0; i_line < list_count.size(); i_line++) {
-    int count = list_count[i_line];
-    res      += count;
-  }
-  return ScriptValue(vm.get_engine()->get_real_type(), static_cast<double>(res));
+  if (!obj && !typed_script()) return {};
+  std::int64_t count{};
+  if (obj)
+    for (auto size: obj->get_text_count_cu()) count += size;
+  return typed_script() ? ScriptValue::integer(count)
+                        : ScriptValue(vm.get_engine()->get_real_type(), static_cast<double>(count));
 }
 
 auto DxScript::Func_ObjText_GetTextLengthCUL(int id) -> ScriptValue {
   auto* obj = dx_cast<DxScriptTextObject>(ports_, get_object_pointer(id));
-  if (obj == nullptr) return ScriptValue();
-  std::vector<int>    list_count = obj->get_text_count_cu();
-  std::vector<double> list_count_d;
-  for (std::size_t i_line = 0; i_line < list_count.size(); i_line++) {
-    int count = list_count[i_line];
-    list_count_d.push_back(count);
-  }
-
-  ScriptValue res = create_real_array_value(list_count_d);
-  return res;
+  if (!obj && !typed_script()) return {};
+  return create_integer_array(obj ? obj->get_text_count_cu() : std::vector<int>{});
 }
 
 auto DxScript::Func_ObjText_GetTotalWidth(VirtualMachine& vm, int id) -> ScriptValue {
   auto* obj = dx_cast<DxScriptTextObject>(ports_, get_object_pointer(id));
-  if (obj == nullptr) return ScriptValue();
+  if (!obj) return typed_script() ? create_real_value(0.) : ScriptValue{};
 
   int res = obj->get_total_width();
   return ScriptValue(vm.get_engine()->get_real_type(), static_cast<double>(res));
@@ -1875,7 +1865,7 @@ auto DxScript::Func_ObjText_GetTotalWidth(VirtualMachine& vm, int id) -> ScriptV
 
 auto DxScript::Func_ObjText_GetTotalHeight(VirtualMachine& vm, int id) -> ScriptValue {
   auto* obj = dx_cast<DxScriptTextObject>(ports_, get_object_pointer(id));
-  if (obj == nullptr) return ScriptValue();
+  if (!obj) return typed_script() ? create_real_value(0.) : ScriptValue{};
 
   int res = obj->get_total_height();
   return ScriptValue(vm.get_engine()->get_real_type(), static_cast<double>(res));
@@ -1885,7 +1875,7 @@ auto DxScript::Func_ObjSound_Create() -> int { return add_object(dx_create<DxSou
 
 auto DxScript::Func_ObjSound_Load(VirtualMachine& vm, int id, std::string path) -> ScriptValue {
   auto* obj = dx_cast<DxSoundObject>(ports_, get_object_pointer(id));
-  if (obj == nullptr) return ScriptValue();
+  if (!obj) return typed_script() ? create_boolean_value(false) : ScriptValue{};
 
   bool b_load = obj->load(std::move(path));
 
@@ -2001,7 +1991,7 @@ auto DxScript::Func_ObjSound_SetSoundDivision(ObjSound_SetSoundDivisionArgs para
 
 auto DxScript::Func_ObjSound_IsPlaying(VirtualMachine& vm, int id) -> ScriptValue {
   auto* obj = dx_cast<DxSoundObject>(ports_, get_object_pointer(id));
-  if (obj == nullptr) return ScriptValue();
+  if (!obj) return typed_script() ? create_boolean_value(false) : ScriptValue{};
   runtime::Player player = obj->get_player();
   if (player == nullptr) return ScriptValue(vm.get_engine()->get_boolean_type(), false);
 
@@ -2012,7 +2002,7 @@ auto DxScript::Func_ObjSound_IsPlaying(VirtualMachine& vm, int id) -> ScriptValu
 
 auto DxScript::Func_ObjSound_GetVolumeRate(VirtualMachine& vm, int id) -> ScriptValue {
   auto* obj = dx_cast<DxSoundObject>(ports_, get_object_pointer(id));
-  if (obj == nullptr) return ScriptValue();
+  if (!obj) return typed_script() ? create_real_value(0.) : ScriptValue{};
   runtime::Player player = obj->get_player();
   if (player == nullptr) return ScriptValue(vm.get_engine()->get_real_type(), 0.0);
 
@@ -2046,15 +2036,16 @@ auto DxScript::Func_ObjFile_Open(int id, std::string path) -> bool {
   auto* obj = dx_cast<DxFileObject>(ports_, get_object_pointer(id));
   if (obj == nullptr) return false;
 
-  path = PathProperty::get_unique(std::move(path));
-  if (obj->open_r(path)) return true;
+  path               = PathProperty::get_unique(std::move(path));
   auto const& client = client_ports();
-  if (!client.files || !client.dialect || !client.dialect->semantics.typed_int64) return false;
+  if (!typed_script() || !client.files) return obj->open_r(path, typed_script());
   auto reader = client.files->resolve(path);
-  if (!reader || !reader->open() || reader->size() < 0) return false;
+  if (!reader) return obj->open_r(path, true);
+  if (!reader->open() || reader->size() < 0) return false;
   std::vector<std::byte> bytes(static_cast<std::size_t>(reader->size()));
   if (!bytes.empty() && reader->read(bytes) != bytes.size()) return false;
-  if (obj->kind == Class::lines) return static_cast<Lines&>(*obj).file_.open_bytes(bytes);
+  if (obj->kind == Class::lines)
+    return static_cast<Lines&>(*obj).file_.open_bytes(bytes, script::line_format::extended);
   if (obj->kind != Class::binary) return false;
   static_cast<Binary&>(*obj).file.open_bytes(std::move(bytes));
   return true;
@@ -2066,7 +2057,12 @@ auto DxScript::Func_ObjFile_OpenNW(int id, std::string path) -> bool {
   if (obj == nullptr) return false;
 
   if (!typed_script() && obj->kind == Class::binary) return false;
-  return obj->open_w(PathProperty::get_unique(std::move(path)));
+  path = PathProperty::get_unique(std::move(path));
+  if (auto* files = client_ports().files; typed_script() && files) {
+    auto const entry = files->resolve(path);
+    if (entry && entry->archived()) return Func_ObjFile_Open(id, std::move(path));
+  }
+  return obj->open_w(path, typed_script());
 }
 
 auto DxScript::Func_ObjFile_Store(VirtualMachine& vm, int id) -> ScriptValue {
@@ -2078,19 +2074,20 @@ auto DxScript::Func_ObjFile_Store(VirtualMachine& vm, int id) -> ScriptValue {
   return ScriptValue(vm.get_engine()->get_real_type(), static_cast<double>(res));
 }
 
-auto DxScript::Func_ObjFile_GetSize(int id) -> double {
+auto DxScript::Func_ObjFile_GetSize(int id) -> std::int64_t {
   auto* obj = dx_cast<DxFileObject>(ports_, get_object_pointer(id));
-  if (obj == nullptr) return 0.0;
-
-  return static_cast<double>(obj->size());
+  if (!obj) return 0;
+  if (typed_script()) {
+    bool const writable = obj->kind == Class::lines ? static_cast<Lines&>(*obj).file_.writable()
+                                                    : static_cast<Binary&>(*obj).file.writable();
+    if (!writable) return 0;
+  }
+  return static_cast<std::int64_t>(obj->size());
 }
 
-auto DxScript::Func_ObjFileT_GetLineCount(int id) -> double {
+auto DxScript::Func_ObjFileT_GetLineCount(int id) -> int {
   auto* obj = dx_cast<DxTextFileObject>(ports_, get_object_pointer(id));
-  if (obj == nullptr) return 0.0;
-
-  int res = obj->get_line_count();
-  return static_cast<double>(res);
+  return obj ? obj->get_line_count() : 0;
 }
 
 auto DxScript::Func_ObjFileT_GetLineText(ObjFileT_GetLineTextArgs params) -> std::wstring {
@@ -2108,7 +2105,10 @@ auto DxScript::ObjFileT_SetLineText(int id, int pos, std::wstring const& line) -
 auto DxScript::Func_ObjFileT_SplitLineText(ObjFileT_SplitLineTextArgs params) -> ScriptValue {
   auto& [vm, id, pos, delimiter] = params;
   auto* obj                      = dx_cast<DxTextFileObject>(ports_, get_object_pointer(id));
-  if (obj == nullptr) return ScriptValue(vm.get_engine()->get_string_type(), std::wstring());
+  if (!obj) {
+    std::vector<std::wstring> empty;
+    return create_string_array_value(empty);
+  }
 
   auto const& semantics = vm.get_engine()->dialect_profile().semantics;
   auto        list      = semantics.typed_int64 ? utility::split_pattern(obj->file_.line(pos), delimiter)
@@ -2122,8 +2122,7 @@ auto DxScript::Func_ObjFileT_SplitLineText(ObjFileT_SplitLineTextArgs params) ->
     }
   }
 
-  ScriptValue res = create_string_array_value(list);
-  return res;
+  return create_string_array_value(list);
 }
 
 auto DxScript::Func_ObjFileT_AddLine(int id, std::wstring const& line) -> void {
@@ -2157,11 +2156,11 @@ auto DxScript::Func_ObjFileB_SetCharacterCode(ObjFileB_SetCharacterCodeArgs para
   obj->code         = code;
 }
 
-auto DxScript::Func_ObjFileB_GetPointer(int id) -> double {
+auto DxScript::Func_ObjFileB_GetPointer(int id) -> int {
   auto* obj = dx_cast<DxBinaryFileObject>(ports_, get_object_pointer(id));
-  if (obj == nullptr) return -1.0;
+  if (obj == nullptr) return typed_script() ? 0 : -1;
 
-  return static_cast<double>(obj->file.position());
+  return static_cast<int>(obj->file.position());
 }
 
 auto DxScript::Func_ObjFileB_Seek(ObjFileB_SeekArgs params) -> void {
@@ -2174,7 +2173,7 @@ auto DxScript::Func_ObjFileB_Seek(ObjFileB_SeekArgs params) -> void {
 
 auto DxScript::Func_ObjFileB_ReadBoolean(VirtualMachine& vm, int id) -> ScriptValue {
   auto* obj = dx_cast<DxBinaryFileObject>(ports_, get_object_pointer(id));
-  if (obj == nullptr) return ScriptValue(vm.get_engine()->get_real_type(), -1.0);
+  if (!obj) return typed_script() ? create_boolean_value(false) : create_real_value(-1.);
   if (!typed_script() && !obj->is_readable_size(1)) {
     report_script_error(L"End of file error");
     return {};
@@ -2183,70 +2182,70 @@ auto DxScript::Func_ObjFileB_ReadBoolean(VirtualMachine& vm, int id) -> ScriptVa
   return ScriptValue(vm.get_engine()->get_boolean_type(), obj->file.read_bool());
 }
 
-auto DxScript::Func_ObjFileB_ReadByte(int id) -> double {
+auto DxScript::Func_ObjFileB_ReadByte(int id) -> int {
   auto* obj = dx_cast<DxBinaryFileObject>(ports_, get_object_pointer(id));
-  if (obj == nullptr) return -1.0;
+  if (obj == nullptr) return typed_script() ? 0 : -1;
   if (!typed_script() && !obj->is_readable_size(1)) {
     report_script_error(L"End of file error");
     return {};
   }
 
-  return static_cast<double>(obj->file.read_i8());
+  return obj->file.read_i8();
 }
 
-auto DxScript::Func_ObjFileB_ReadShort(int id) -> double {
+auto DxScript::Func_ObjFileB_ReadShort(int id) -> int {
   auto* obj = dx_cast<DxBinaryFileObject>(ports_, get_object_pointer(id));
-  if (obj == nullptr) return 0.0;
+  if (obj == nullptr) return 0;
   if (!typed_script() && !obj->is_readable_size(2)) {
     report_script_error(L"End of file error");
     return {};
   }
 
-  return static_cast<double>(obj->file.read_i16());
+  return obj->file.read_i16();
 }
 
-auto DxScript::Func_ObjFileB_ReadInteger(int id) -> double {
+auto DxScript::Func_ObjFileB_ReadInteger(int id) -> int {
   auto* obj = dx_cast<DxBinaryFileObject>(ports_, get_object_pointer(id));
-  if (obj == nullptr) return -1.0;
+  if (obj == nullptr) return typed_script() ? 0 : -1;
   if (!typed_script() && !obj->is_readable_size(4)) {
     report_script_error(L"End of file error");
     return {};
   }
 
-  return static_cast<double>(obj->file.read_i32());
+  return obj->file.read_i32();
 }
 
-auto DxScript::Func_ObjFileB_ReadLong(int id) -> double {
+auto DxScript::Func_ObjFileB_ReadLong(int id) -> std::int64_t {
   auto* obj = dx_cast<DxBinaryFileObject>(ports_, get_object_pointer(id));
-  if (obj == nullptr) return -1.0;
+  if (obj == nullptr) return typed_script() ? 0 : -1;
   if (!typed_script() && !obj->is_readable_size(8)) {
     report_script_error(L"End of file error");
     return {};
   }
 
-  return static_cast<double>(obj->file.read_i64());
+  return obj->file.read_i64();
 }
 
 auto DxScript::Func_ObjFileB_ReadFloat(int id) -> double {
   auto* obj = dx_cast<DxBinaryFileObject>(ports_, get_object_pointer(id));
-  if (obj == nullptr) return -1.0;
+  if (obj == nullptr) return typed_script() ? 0 : -1;
   if (!typed_script() && !obj->is_readable_size(4)) {
     report_script_error(L"End of file error");
     return {};
   }
 
-  return static_cast<double>(obj->file.read_f32());
+  return obj->file.read_f32();
 }
 
 auto DxScript::Func_ObjFileB_ReadDouble(int id) -> double {
   auto* obj = dx_cast<DxBinaryFileObject>(ports_, get_object_pointer(id));
-  if (obj == nullptr) return -1.0;
+  if (obj == nullptr) return typed_script() ? 0 : -1;
   if (!typed_script() && !obj->is_readable_size(8)) {
     report_script_error(L"End of file error");
     return {};
   }
 
-  return static_cast<double>(obj->file.read_f64());
+  return obj->file.read_f64();
 }
 
 auto DxScript::Func_ObjFileB_ReadString(ObjFileB_ReadStringArgs params) -> std::wstring {
@@ -2321,7 +2320,7 @@ auto DxScript::render_color(int id) -> std::uint32_t {
 
 auto DxScript::set_filter(int id, unsigned slot, int filter) -> void {
   if (!obj_manager_) return;
-  filter = std::ranges::clamp(filter, 0, 3);
+  filter        = std::ranges::clamp(filter, 0, 3);
   auto& objects = object_table();
   if (objects.is_sprite_slot(id) || objects.is_body_slot(id))
     objects.sprite_filters.try_emplace(id, std::array{-1, -1, -1}).first->second[slot] = filter;
@@ -2389,7 +2388,16 @@ auto DxScript::ColorARGBToHex(int a, int r, int g, int b) -> std::int64_t {
 auto DxScript::CreateRenderTargetEx(std::string_view name, int width, int height) -> bool {
   auto*       catalog = ports_.services.textures;
   std::string key{name};
-  if (!catalog || width <= 0 || height <= 0 || width > 4096 || height > 4096 || map_texture_.contains(key) || catalog->named(key)) return false;
+  if (
+    !catalog
+    || width <= 0
+    || height <= 0
+    || width > 4096
+    || height > 4096
+    || map_texture_.contains(key)
+    || catalog->named(key)
+  )
+    return false;
   auto ticket = catalog->target(key, {width, height}, true);
   if (!ticket.entry || !ticket.entry->loaded() || !ticket.entry->explicit_target) return false;
   // The upstream resource cache outlives its creating script. Retain the target until
@@ -2398,9 +2406,7 @@ auto DxScript::CreateRenderTargetEx(std::string_view name, int width, int height
   return true;
 }
 
-auto DxScript::ClearRenderTargetA1(std::string_view name) -> bool {
-  return ClearRenderTargetA2(name, 0, 0, 0, 0);
-}
+auto DxScript::ClearRenderTargetA1(std::string_view name) -> bool { return ClearRenderTargetA2(name, 0, 0, 0, 0); }
 
 auto DxScript::SetInvalidPositionReturn(double x, double y) -> void {
   if (ports_.graphics) ports_.graphics->invalid_position = {x, y};
@@ -2419,10 +2425,7 @@ auto DxScript::LoadShader(std::string_view path) -> bool {
   if (auto* files = client_ports().files) {
     if (auto reader = files->resolve(key); reader && reader->open() && reader->size() > 0) {
       std::string source(static_cast<std::size_t>(reader->size()), '\0');
-      if (
-        reader->read(std::as_writable_bytes(std::span{source})) == source.size()
-        && !source.empty()
-      ) {
+      if (reader->read(std::as_writable_bytes(std::span{source})) == source.size() && !source.empty()) {
         source += R"fx(
           float4 dnc_validate_library() : COLOR0 {return float4(0,0,0,1);}
           technique validate {pass validation {PixelShader = compile ps_3_0 dnc_validate_library();}}
@@ -2443,9 +2446,11 @@ auto DxScript::LoadShader(std::string_view path) -> bool {
   return true;
 }
 
-auto DxScript::ObjRender_GetAlpha(int id) -> int { return session::get_color_a(render_color(id)); }
+auto DxScript::ObjRender_GetAlpha(int id) -> double { return session::get_color_a(render_color(id)); }
 
-auto DxScript::ObjRender_GetColorHex(int id) -> std::int64_t { return render_color(id) & 0xffffffu; }
+auto DxScript::ObjRender_GetColorHex(int id) -> std::int64_t {
+  return object_table().renderable(id) ? render_color(id) & 0xffffffu : 0xffffffu;
+}
 
 auto DxScript::ObjRender_GetPosition(int id) -> std::vector<double> {
   return {Func_ObjRender_GetX(id), Func_ObjRender_GetY(id), Func_ObjRender_GetZ(id)};
@@ -2511,7 +2516,7 @@ auto DxScript::ObjText_SetFontCharacterSet(int id, int charset) -> void {
 auto DxScript::ObjText_SetFontWeight(int id, int weight) -> void {
   if (auto* obj = dx_cast<Text>(ports_, get_object_pointer(id))) {
     obj->text_.options.font.weight = std::ranges::clamp(weight, 1, 999);
-    obj->b_change_ = true;
+    obj->b_change_                 = true;
   }
 }
 
@@ -2526,7 +2531,7 @@ auto DxScript::ObjSound_GetInfo(int id, int info) -> ScriptValue {
   if (!voice) return info >= 0 && info <= 9 ? ScriptValue::integer(0) : ScriptValue{};
   auto const& stream = voice->stream;
   auto        rate   = stream.sample_rate;
-  auto const block = stream.block_align ? stream.block_align : stream.channels * (stream.bits_per_sample / 8u);
+  auto const  block  = stream.block_align ? stream.block_align : stream.channels * (stream.bits_per_sample / 8u);
   switch (info) {
   case 0:
     return ScriptValue::integer(stream.codec == audio::codec::wav ? 1 : stream.codec == audio::codec::ogg ? 2 : 0);
@@ -2576,8 +2581,8 @@ auto DxScript::ObjParticleList_Create(int type) -> int {
   if (!check_run_in_main_thread() || (type != list_2d && type != list_3d)) return ID_INVALID;
   std::shared_ptr<Primitive> obj;
   if (type == list_2d) {
-    obj = std::make_unique<Plane>(Plane::Shape::sprite);
-    obj->device = ports_.graphics;
+    obj                 = std::make_unique<Plane>(Plane::Shape::sprite);
+    obj->device         = ports_.graphics;
     obj->requires_tick_ = false;
   } else obj = dx_create<Billboard>(ports_);
   obj->type_object_ = type;
@@ -2621,18 +2626,24 @@ auto DxScript::ObjParticleList_SetExtraData(int id, double x, double y, double z
 }
 
 auto DxScript::IsIntersected_Point_Circle(double x, double y, double cx, double cy, double r) -> bool {
-  return std::hypot(x - cx, y - cy) <= r;
+  return IsIntersected_Circle_Circle(x, y, 0, cx, cy, r);
 }
 
 auto DxScript::IsIntersected_Point_Ellipse(double x, double y, double cx, double cy, double rx, double ry) -> bool {
-  return rx > 0 && ry > 0 && std::hypot((x - cx) / rx, (y - cy) / ry) <= 1;
+  auto const dx = static_cast<float>(x) - static_cast<float>(cx), dy = static_cast<float>(y) - static_cast<float>(cy);
+  auto const a = static_cast<float>(rx), b = static_cast<float>(ry);
+  return dx * dx / (a * a) + dy * dy / (b * b) <= 1;
 }
 
 auto DxScript::GetObjectDeltaAngle(int a, int b) -> double {
-  if (!obj_manager_ || !object_table().is_existing_object(a) || !object_table().is_existing_object(b)) return 0;
-  return std::atan2(Func_ObjRender_GetY(b) - Func_ObjRender_GetY(a), Func_ObjRender_GetX(b) - Func_ObjRender_GetX(a))
-       * 180.
-       / std::numbers::pi;
+  math::Vec3 x{}, y{};
+  if (!obj_manager_ || !object_table().object_position(a, x) || !object_table().object_position(b, y)) return 0.;
+  if (spatial(get_object_pointer(a)) && spatial(get_object_pointer(b)) && std::abs(x.z - y.z) < .01f) {
+    double const first  = std::sqrt(math::dot(x, x));
+    double const second = std::sqrt(math::dot(y, y));
+    return std::acos(math::dot(x, y) / (first * second)) * 180. / std::numbers::pi;
+  }
+  return std::atan2(y.y - x.y, y.x - x.x) * 180. / std::numbers::pi;
 }
 
 auto DxScript::Obj_GetValueI(int id, std::int64_t key) -> ScriptValue { return Obj_GetValueI(id, key, {}); }
@@ -2652,7 +2663,7 @@ auto DxScript::Obj_GetValueDI(int id, std::int64_t key, ScriptValue const& fallb
 
 auto DxScript::Obj_DeleteValueI(int id, std::int64_t key) -> void {
   auto& table = object_table();
-  auto it = table.integer_properties.find(id);
+  auto  it    = table.integer_properties.find(id);
   if (it == table.integer_properties.end()) return;
   it->second.erase(key);
   if (it->second.empty()) table.integer_properties.erase(it);
@@ -2694,54 +2705,15 @@ auto DxScript::ObjShader_GetFloatArray(int id, std::string_view name) -> std::ve
   return {};
 }
 
-namespace {
-auto save_png(std::string const& path, image::Image const& pixels) -> bool {
-  auto width = pixels.width, height = pixels.height;
-  auto stride = static_cast<std::size_t>(width) * 4;
-  if (!width || !height || pixels.rgba.size() / height != stride || pixels.rgba.size() % height) return false;
-  std::vector<std::uint8_t> scan(pixels.rgba.size() + height);
-  for (std::size_t i{}; i < height; ++i)
-    std::ranges::copy_n(pixels.rgba.data() + i * stride, stride, scan.data() + i * (stride + 1) + 1);
-  std::unique_ptr<libdeflate_compressor, decltype(&libdeflate_free_compressor)> codec{
-    libdeflate_alloc_compressor(6), libdeflate_free_compressor
-  };
-  if (!codec) return false;
-  std::vector<std::uint8_t> packed(libdeflate_zlib_compress_bound(codec.get(), scan.size()));
-  auto size = libdeflate_zlib_compress(codec.get(), scan.data(), scan.size(), packed.data(), packed.size());
-  if (!size || size > 0x7fff'ffffu) return false;
-  packed.resize(size);
-  std::vector<std::byte> data;
-  auto                   byte = [&](auto b) { data.push_back(static_cast<std::byte>(b)); };
-  for (auto c: std::string_view{"\x89PNG\r\n\x1a\n"}) byte(c);
-  auto word = [&](std::uint32_t v) {
-    for (int shift = 24; shift >= 0; shift -= 8) byte((v >> shift) & 255);
-  };
-  auto chunk = [&](std::string_view name, std::uint32_t length, auto emit) {
-    word(length);
-    auto pos = data.size();
-    for (auto c: name) byte(c);
-    emit();
-    word(libdeflate_crc32(0, data.data() + pos, data.size() - pos));
-  };
-  chunk("IHDR", 13, [&] {
-    word(width);
-    word(height);
-    byte(8);
-    byte(6);
-    byte(0);
-    byte(0);
-    byte(0);
-  });
-  chunk("IDAT", static_cast<std::uint32_t>(size), [&] {
-    for (auto b: packed) byte(b);
-  });
-  chunk("IEND", 0, [] {});
-  return static_cast<bool>(vfs::write_file_atomic(path, data, false));
-}
-}  // namespace
-
 auto
 DxScript::SaveRenderedTextureA3(std::string_view name, std::string_view path, int l, int t, int r, int b, int format)
+  -> bool {
+  auto const index = std::ranges::min(format & 255, static_cast<int>(IFF_PPM));
+  return save_rendered_texture(name, path, l, t, r, b, index);
+}
+
+auto
+DxScript::save_rendered_texture(std::string_view name, std::string_view path, int l, int t, int r, int b, int format)
   -> bool {
   auto* host = ports_.services.graphics;
   if (
@@ -2751,8 +2723,8 @@ DxScript::SaveRenderedTextureA3(std::string_view name, std::string_view path, in
     || path.empty()
     || l >= r
     || t >= b
-    // Only BMP and PNG encoders are available. Reject other IFF values before writing.
-    || (format != IFF_BMP && format != IFF_PNG)
+    || format < IFF_BMP
+    || format > IFF_PPM
   )
     return false;
   std::string key{name};
@@ -2769,14 +2741,12 @@ DxScript::SaveRenderedTextureA3(std::string_view name, std::string_view path, in
   b = std::ranges::clamp(b, 0, height);
   if (l >= r || t >= b) return false;
   auto dest = PathProperty::get_unique(std::string{path});
-  if (!dx_directory(ports_, PathProperty::get_file_directory(dest))) return false;
+  if (!dx_directory(ports_, dest)) return false;
   host->resolve(asset);
   host->flush();
   image::Image pixels;
   if (!host->readback(asset->rt, pixels, graphics::Region{l, t, r, b})) return false;
-  if (format == IFF_PNG) return save_png(dest, pixels);
-  auto encoded = image::encode_bmp(pixels);
-  return encoded && vfs::write_file_atomic(dest, *encoded, false);
+  return session::RenderSession::save_image(dest, pixels, format);
 }
 
 auto DxScript::ObjParticleList_SetAngleX(int id, double value) -> void {
@@ -2835,8 +2805,7 @@ auto DxScript::ObjText_SetFontBorderColor(int id, std::int64_t color) -> void {
 }
 
 auto DxScript::SetFogParam(double start, double end, std::int64_t color) -> void {
-  auto c = static_cast<std::uint32_t>(color);
-  Func_SetFogParam(start, end, session::get_color_r(c), session::get_color_g(c), session::get_color_b(c));
+  object_table().set_fog_param(true, static_cast<std::uint32_t>(color), number<float>(start), number<float>(end));
 }
 
 auto DxScript::ObjSprite2D_SetSourceRect(int id, ScriptValue const& rect) -> void {

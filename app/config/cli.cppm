@@ -14,7 +14,8 @@ using engine::config::Configuration;
 export auto cli(Configuration& config, std::span<std::string_view const> tokens, std::string* captured_output = nullptr)
   -> int {
   auto emit = [&](std::string_view text, bool bytes = false) {
-    if (!captured_output) return bytes ? engine::platform::process::emit_bytes(text) : engine::platform::process::emit_line(text);
+    if (!captured_output)
+      return bytes ? engine::platform::process::emit_bytes(text) : engine::platform::process::emit_line(text);
     captured_output->append(text);
     return true;
   };
@@ -24,13 +25,10 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens,
     if (token == "--precompile-cache" || token == "--clear-cache") {
       CacheJob        job;
       ui::CacheResult result{};
-      if (!job.start(
-            token == "--precompile-cache", ui::index(ui::encodings, options.at("script_codepage")), ui::Report::cli
-          ))
-        return 1;
+      if (!job.start(token == "--precompile-cache", options, ui::Report::cli)) return 1;
       while (!job.poll(result)) std::this_thread::sleep_for(std::chrono::milliseconds(10));
       auto const& detail = result.status[static_cast<std::size_t>(ui::index(ui::languages, options.at("ui_language")))];
-      auto message = std::string(result.success ? "cache ok=1\n" : "cache ok=0\n") + detail + "\n";
+      auto        message = std::string(result.success ? "cache ok=1\n" : "cache ok=0\n") + detail + "\n";
       return emit(message) && result.success ? 0 : 1;
     }
     if (token == "--list-backends") {
@@ -61,11 +59,13 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens,
     if (token == "--get-options") return print({"ui_language", "script_codepage"});
     if (token == "--get-ui-theme") return print({"ui_theme"});
     if (token == "--get-detected-engine") {
-      constexpr std::array names{"classic", "ph3sx", "zlabel"};
+      constexpr std::array names{"classic", "ph3sx_130", "ph3sx", "zlabel"};
+      static_assert(names.size() == std::to_underlying(engine::script::DetectedEngine::zlabel) + 1);
       return emit(std::format("{}\n", names[std::to_underlying(config.detected_engine())]), true) ? 0 : 1;
     }
     if (token == "--get-game-mode") return print({"game_mode"});
-    if (token == "--get-timing") return print({"high_refresh", "logic_fps", "game_speed", "audio_sample_rate", "audio_speed"});
+    if (token == "--get-timing")
+      return print({"high_refresh", "logic_fps", "game_fps", "audio_sample_rate", "audio_speed"});
     if (token == "--get-skip-key") return print({"skip_key"});
     if (token == "--get-socd-last-input") return print({"socd_last_input"});
     if (token == "--get-ime") return print({"disable_ime"});
@@ -84,9 +84,13 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens,
          "hdr_ui_nits"}
       );
     if (token == "--get-graphics")
-      return print({"sprite_filter", "filter", "subpixel", "separate_text", "cas", "cas_sharpness", "fxaa", "fxaa_strength"});
+      return print(
+        {"sprite_filter", "filter", "subpixel", "separate_text", "cas", "cas_sharpness", "fxaa", "fxaa_strength"}
+      );
     if (token == "--get-backend") return print({"backend"});
   }
+  auto draft        = options;
+  int  window_index = config.get_window_size();
   bool window_changed{};
   for (std::string_view arg: tokens) {
     auto pos = arg.find('=');
@@ -98,39 +102,26 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens,
     )
       return 2;
     std::string key(std::from_range, arg.substr(2, pos - 2)), setting(std::from_range, arg.substr(pos + 1));
-    if (key.starts_with("hdr-") || key == "sprite-filter") std::ranges::replace(key, '-', '_');
-    if (key == "game-mode") key = "game_mode";
-    if (key == "legacy-multiline-string-line-offset") key = "legacy_multiline_string_line_offset";
-    if (key == "high-refresh") key = "high_refresh";
-    if (key == "game-speed") key = "game_speed";
-    if (key == "logic-fps") key = "logic_fps";
-    if (key == "audio-rate") key = "audio_sample_rate";
-    if (key == "audio-speed") key = "audio_speed";
-    if (key == "separate-text") key = "separate_text";
-    if (key == "skip-key") key = "skip_key";
-    if (key == "socd-last-input") key = "socd_last_input";
-    if (key == "window-size") key = "window_size";
-    if (key == "ui-theme") key = "ui_theme";
-    if (key == "pause-on-blur") key = "pause_on_blur";
-    if (key == "disable-ime") key = "disable_ime";
-    if (!options.contains(key) || !engine::config::valid(key, setting)) return 2;
+    std::ranges::replace(key, '-', '_');
+    if (key == "audio_rate") key = "audio_sample_rate";
+    if (!draft.contains(key) || !engine::config::valid(key, setting)) return 2;
     if (key == "backend" && !std::ranges::any_of(engine::config::choices(), [&](auto const& choice) {
       return choice.available && choice.name == setting;
     }))
       return 2;
     if (key == "window_size" && !setting.empty()) {
-      int index{};
       engine::presentation::choose_window(
         {config.get_screen_width(), config.get_screen_height()},
         *engine::presentation::parse_window_size(setting),
-        index,
+        window_index,
         setting
       );
-      config.set_window_size(index);
       window_changed = true;
     }
-    options.at(key) = setting;
+    draft.at(key) = std::move(setting);
   }
+  options.swap(draft);
+  if (window_changed) config.set_window_size(window_index);
   return (window_changed ? config.save_editor() : config.save_config_file(true)) ? 0 : 1;
 }
 }  // namespace desktop

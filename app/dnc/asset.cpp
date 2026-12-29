@@ -9,13 +9,15 @@ import dnc.engine.core.utility;
 
 namespace {
 using Request = engine::dx::ImageRequest;
+
 // UTF-8 batch 2: layout and script callbacks still exchange UTF-16.
-auto legacy_units(std::wstring_view text) -> int { return engine::platform::desktop::units(engine::text::to_utf8(text).value_or("")); }
+auto legacy_units(std::wstring_view text) -> int {
+  return engine::platform::desktop::units(engine::text::to_utf8(text).value_or(""));
+}
 }  // namespace
 
 auto Application::resolve_layout_font(engine::text::FontStyle& font) -> void {
   // Empty cached substitution means no available replacement family.
-  std::scoped_lock lock{font_gate};
   if (auto const it = layout_faces.find(font); it != layout_faces.end()) {
     if (!it->second.empty()) font.family = it->second;
     return;
@@ -35,6 +37,9 @@ auto Application::resolve_layout_font(engine::text::FontStyle& font) -> void {
 
 auto Application::layout(std::string const& text, engine::text::LayoutOptions const& spec, unsigned depth)
   -> engine::dx::TextGeometry {
+  // Ruby recursively builds glyphs in the same atlas under the outer layout lock.
+  std::unique_lock lock{font_gate, std::defer_lock};
+  if (!depth) lock.lock();
   auto effective = spec;
   resolve_layout_font(effective.font);
   engine::dx::TextGeometry result;
@@ -87,7 +92,7 @@ auto Application::read(std::string const& path, bool dimensions) -> rt::ImageByt
 
 auto Application::install(std::string const& name) -> bool {
   if (name.empty()) return false;
-  auto path = PathProperty::get_unique(name);
+  auto             path = PathProperty::get_unique(name);
   std::scoped_lock lock{font_gate};
   if (fonts.contains(path)) return true;
   auto source = files.resolve(path);
@@ -124,7 +129,7 @@ auto Application::image(std::string const& path, Request request) -> rt::Texture
   auto [data, fresh] = request == Request::canonical ? textures.reserve(path) : textures.request(path);
   if (!fresh || !data) return data;
   auto load = [this, data](bool async) {
-    auto result = textures.complete(data, graphics.active() ? &graphics : nullptr, [&](bool probe) {
+    auto result = textures.complete(data, !headless || warp ? &graphics : nullptr, [&](bool probe) {
       return read(data->name, probe);
     });
     auto name   = PathProperty::reduce_module_directory(data->name);
@@ -132,9 +137,7 @@ auto Application::image(std::string const& path, Request request) -> rt::Texture
       warn("TextureManager: Failed to load texture [" + name + "]\n\t" + std::string(result.error()));
       return false;
     }
-    journal.write(
-      (async ? "TextureManager(LT): Texture loaded. [" : "TextureManager: Texture loaded. [") + name + "]"
-    );
+    journal.write((async ? "TextureManager(LT): Texture loaded. [" : "TextureManager: Texture loaded. [") + name + "]");
     return true;
   };
   if (request != Request::background) return load(false) ? data : nullptr;
@@ -149,24 +152,30 @@ auto Application::image(std::string const& path, Request request) -> rt::Texture
 
 auto Application::shader(std::string const& name, std::string const* text)
   -> std::shared_ptr<engine::preload::GpuEffect> {
-  auto id = text ? name : PathProperty::get_unique(name);
-  {
+  auto id      = text ? name : PathProperty::get_unique(name);
+  auto prepare = [&](decltype(effects)::mapped_type item) -> decltype(effects)::mapped_type {
+    if (std::this_thread::get_id() != render_thread) return item;
+    if (!graphics.active() || graphics.resolve(item).generation) return item;
     std::scoped_lock lock{shader_gate};
-    if (auto it = effects.find(id); it != effects.end()) return it->second;
+    if (auto it = effects.find(id); it != effects.end() && it->second == item) effects.erase(it);
+    return {};
+  };
+  {
+    std::unique_lock lock{shader_gate};
+    if (auto it = effects.find(id); it != effects.end()) {
+      auto item = it->second;
+      lock.unlock();
+      return prepare(std::move(item));
+    }
   }
   auto result = programs.load(id, [&] {
     auto label = text ? text->substr(0, 128) : PathProperty::reduce_module_directory(id);
     if (text && text->size() > label.size()) {
       while (!label.empty() && (static_cast<unsigned char>((*text)[label.size()]) & 0xc0) == 0x80) label.pop_back();
     }
-    auto compiled = rt::compile_shader(
-      graphics, &files,
-      {.key = id, .label = label, .text = text}
-    );
+    auto compiled = rt::compile_shader(graphics, &files, {.key = id, .label = label, .text = text});
     if (compiled)
-      journal.write(
-        text ? "ShaderManager: Shader loaded. " + label : "ShaderManager: Shader loaded [" + label + "]"
-      );
+      journal.write(text ? "ShaderManager: Shader loaded. " + label : "ShaderManager: Shader loaded [" + label + "]");
     return compiled;
   });
   if (!result) {
@@ -180,8 +189,7 @@ auto Application::shader(std::string const& name, std::string const* text)
     return effects.try_emplace(id, std::move(fresh)).first->second;
   }();
   if (std::this_thread::get_id() != render_thread) shaders_pending = true;
-  else if (graphics.active() && !graphics.resolve(effect).generation) return {};
-  return effect;
+  return prepare(std::move(effect));
 }
 
 // Loader threads only publish programs. Create pipelines on the render thread outside the cache lock.
@@ -193,7 +201,11 @@ auto Application::warm_shaders() -> void {
     for (auto const& effect: effects | std::views::values)
       if (!effect->handle.generation) pending.push_back(effect);
   }
-  for (auto const& effect: pending) graphics.resolve(effect);
+  for (auto const& effect: pending)
+    if (!graphics.resolve(effect).generation) {
+      std::scoped_lock lock{shader_gate};
+      std::erase_if(effects, [&](auto const& entry) { return entry.second == effect; });
+    }
 }
 
 auto Application::connect_assets() -> void {
@@ -202,7 +214,11 @@ auto Application::connect_assets() -> void {
   api.sound.emplace([this](auto const& name, bool create) -> rt::Player {
     if (name.empty()) return {};
     auto path   = PathProperty::get_unique(name);
-    auto result = sounds->acquire(path, create, [&] { return files.open(path); }, dialect.semantics.typed_int64);
+    auto result = sounds->acquire(path, create, [&]() -> engine::result<engine::ByteSource> {
+      auto source = files.open(path);
+      if (source && source->size() <= 64) return std::unexpected{engine::error::invalid_stream};
+      return source;
+    }, dialect.semantics.typed_int64);
     if (result) return *result;
     if (result.error() == engine::error::read_failed) warn(game::ErrorUtility::get_file_not_found_error_message(path));
     else journal.write("Audio decode failed: " + PathProperty::reduce_module_directory(path), Level::error);

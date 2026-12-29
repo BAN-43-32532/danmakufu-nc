@@ -18,7 +18,7 @@ using Device         = Renderer<D3d12Backend>;
 auto check(bool ok, std::source_location here = std::source_location::current()) -> void {
   if (!ok) {
     std::print(stderr, "latency test failed at {:d}\n", here.line());
-    std::abort();
+    std::terminate();
   }
 }
 
@@ -55,7 +55,9 @@ auto measure(Device& renderer, RenderFrame& frame, bool delayed, bool fixed) -> 
   auto const retired_before = renderer.telemetry().retired_resources;
   FramePacer pacer;
   check(
-    bool(pacer.configure({.tick_hz = 60, .frame_delay = delayed, .safety_margin_ns = fixed ? 1'500'000 : 500'000}))
+    static_cast<bool>(
+      pacer.configure({.tick_hz = 60, .frame_delay = delayed, .safety_margin_ns = fixed ? 1'500'000 : 500'000})
+    )
   );
   if (fixed) {
     // This benchmark measures steady-state latency. The pulse train is shorter
@@ -96,7 +98,11 @@ auto measure(Device& renderer, RenderFrame& frame, bool delayed, bool fixed) -> 
       if (key == key_state::push) pushed = true;
     }
     frame.passes.front().clear.color = pushed ? engine::math::Color{1, 0, 0, 1} : engine::math::Color{0, 0, 0, 1};
-    check(bool(renderer.submit(frame)) && bool(renderer.present()) && bool(renderer.wait_for_frame()));
+    check(
+      static_cast<bool>(renderer.submit(frame))
+      && static_cast<bool>(renderer.present())
+      && static_cast<bool>(renderer.wait_for_frame())
+    );
     auto const completed = pacer.now_ns();
     // Quantize measured GPU completion to the next display edge, including missed deadlines.
     auto const end       = fixed ? origin + ((completed - origin) / period + 1) * period : completed;
@@ -112,7 +118,7 @@ auto measure(Device& renderer, RenderFrame& frame, bool delayed, bool fixed) -> 
         }
       std::uint32_t             w{}, h{};
       std::vector<std::uint8_t> pixels;
-      check(bool(renderer.readback_rgba(frame.presents.front().destination, w, h, pixels)));
+      check(static_cast<bool>(renderer.readback_rgba(frame.presents.front().destination, w, h, pixels)));
       check(w == 64 && h == 64 && pixels[0] == 255 && pixels[1] == 0 && pixels[2] == 0);
     }
 
@@ -131,8 +137,8 @@ auto measure(Device& renderer, RenderFrame& frame, bool delayed, bool fixed) -> 
   auto const retired = static_cast<unsigned>(renderer.telemetry().retired_resources - retired_before);
   check(latencies.size() == pulses && releases == pulses);
   std::ranges::sort(latencies);
-  auto const mean  = std::accumulate(latencies.begin(), latencies.end(), 0.) / pulses;
-  auto const width = std::minmax_element(widths.begin(), widths.end());
+  auto const mean  = std::ranges::fold_left(latencies, 0., std::plus{}) / pulses;
+  auto const width = std::ranges::minmax(widths);
   std::print(
     "frame_delay={:d} 60Hz {} ms min={:.3f} median={:.3f} mean={:.3f} p90={:.3f} max={:.3f} pulses={:d}/12 "
     "releases={:d} "
@@ -146,12 +152,12 @@ auto measure(Device& renderer, RenderFrame& frame, bool delayed, bool fixed) -> 
     latencies.back(),
     latencies.size(),
     releases,
-    *width.first,
-    *width.second,
+    width.min,
+    width.max,
     retired
   );
   for (auto n: steps) std::print("{:d},", n);
-  std::puts("");
+  std::println();
   return {(latencies[5] + latencies[6]) * .5, mean};
 }
 }  // namespace
@@ -162,7 +168,7 @@ auto main() -> int {
   DeviceConfig config{.width = 64, .height = 64, .prewarm = false};
   if (!renderer.initialize(config)) {
     config.prefer_warp = true;
-    check(bool(renderer.initialize(config)));
+    check(static_cast<bool>(renderer.initialize(config)));
   }
   std::print("offscreen D3D12 {}\n", renderer.telemetry().adapter_name.c_str());
   auto const target = renderer.create_render_target(64, 64), out = renderer.create_render_target(64, 64);
@@ -173,7 +179,11 @@ auto main() -> int {
   for (bool fixed: {false, true}) {
     Sample early{};
     for (bool delayed: {false, true}) {
-      check(bool(renderer.submit(frame)) && bool(renderer.present()) && bool(renderer.wait_for_frame()));
+      check(
+        static_cast<bool>(renderer.submit(frame))
+        && static_cast<bool>(renderer.present())
+        && static_cast<bool>(renderer.wait_for_frame())
+      );
       for (int i = 0; i < 16; ++i) {
         auto const scratch = renderer.create_render_target(8, 8);
         check(scratch && renderer.destroy_render_target(*scratch));
@@ -190,8 +200,11 @@ auto main() -> int {
       }
     }
   }
-  check(bool(renderer.destroy_render_target(*out)) && bool(renderer.destroy_render_target(*target)));
-  check(bool(renderer.wait_for_frame()));
+  check(
+    static_cast<bool>(renderer.destroy_render_target(*out))
+    && static_cast<bool>(renderer.destroy_render_target(*target))
+  );
+  check(static_cast<bool>(renderer.wait_for_frame()));
   while (renderer.drain_retired_step()) {}
   check(!renderer.telemetry().pending_retirements);
   SDL_Quit();

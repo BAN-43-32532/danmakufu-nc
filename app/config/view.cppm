@@ -5,12 +5,25 @@ import dnc.engine.platform.config_ui;
 import dnc.engine.platform.config_text;
 import dnc.engine.core.config;
 import dnc.engine.core.diag;
+import dnc.engine.script.dialect;
 
 export namespace desktop {
 namespace model  = engine::config_ui;
 namespace labels = engine::config_text;
 using model::ConfigTab;
-enum class Action { none, save, cancel, start, compile, clear, cancel_cache, check_update, calibrate, download, releases };
+enum class Action {
+  none,
+  save,
+  cancel,
+  start,
+  compile,
+  clear,
+  cancel_cache,
+  check_update,
+  calibrate,
+  download,
+  releases
+};
 
 struct View {
   struct Rect {
@@ -22,29 +35,39 @@ struct View {
     int                 rows{};
   };
 
-  model::ConfigModel                   draft;
-  std::vector<engine::config::Choice>  backends;
-  std::vector<std::string>             pads;
-  engine::presentation::WindowExtent   logical{640, 480}, display_bounds{3840, 2160};
-  std::string                          window_preview{};
+  model::ConfigModel                              draft;
+  std::vector<engine::config::Choice>             backends;
+  std::vector<std::string>                        pads;
+  engine::presentation::WindowExtent              logical{640, 480}, display_bounds{3840, 2160};
+  std::string                                     window_preview{};
+  std::string                                     game_mode_preview{};
+  engine::script::DetectedEngine                  detected_engine{engine::script::DetectedEngine::classic};
   std::vector<std::uint8_t>                       window_enabled{};
   std::vector<engine::presentation::WindowExtent> custom_sizes{};
-  std::vector<Rect>                    number_rects{};
-  Rect                                 game_mode_rect{}, auto_skip_rect{}, high_refresh_rect{}, logic_auto_rect{};
-  Rect                                 skip_key_rect{};
-  Rect                                 socd_last_input_rect{};
-  Rect                                 subpixel_rect{}, separate_text_rect{};
-  Rect                                 mute_rect{};
-  Rect                                 auto_update_rect{}, disable_ime_rect{}, pause_on_blur_rect{}, check_update_rect{}, update_status_rect{}, cancel_cache_rect{};
+  std::vector<Rect>                               number_rects{};
+  Rect game_mode_rect{}, auto_skip_rect{}, high_refresh_rect{}, game_fps_reset_rect{}, audio_speed_rect{};
+  Rect skip_key_rect{};
+  Rect socd_last_input_rect{};
+  Rect subpixel_rect{}, separate_text_rect{};
+  Rect mute_rect{};
+  Rect auto_update_rect{}, disable_ime_rect{}, pause_on_blur_rect{}, check_update_rect{}, update_status_rect{},
+    cancel_cache_rect{};
   std::optional<engine::diag::PrecompileProgress> cache_progress{};
 
   auto set_cache_progress(std::optional<engine::diag::PrecompileProgress> next) -> bool {
     if (!next && !cache_progress) return false;
-    if (next && cache_progress && next->done == cache_progress->done && next->total == cache_progress->total
-        && next->current_file == cache_progress->current_file) return false;
+    if (
+      next
+      && cache_progress
+      && next->done == cache_progress->done
+      && next->total == cache_progress->total
+      && next->current_file == cache_progress->current_file
+    )
+      return false;
     cache_progress = std::move(next);
     return true;
   }
+
   bool                                 checking_update{};
   std::string                          update_status{};
   std::array<Rect, 2>                  download_links{};
@@ -79,10 +102,10 @@ struct View {
   auto label(labels::Text const& text) const -> char const*;
   auto group(labels::Text const& heading) const -> void;
   auto end_group() const -> void;
-  auto field(char const* text, char const* preview = nullptr) const -> void;
+  auto field(char const* text, char const* preview = nullptr, char const* help = nullptr) const -> void;
   auto choice(char const* id, std::span<labels::Text const> items, std::span<std::string_view const> values) -> void;
   auto flag(labels::Text const& text, char const* key) -> void;
-  auto effect(labels::Text const& text, char const* key, char const* strength) -> void;
+  auto effect(labels::Text const& text, char const* key, char const* strength, char const* help = nullptr) -> void;
   auto device() -> void;
   auto graphics() -> Action;
   auto number(char const* key, int n, int low, int high, char const* unit) -> void;

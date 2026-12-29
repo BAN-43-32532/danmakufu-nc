@@ -8,12 +8,23 @@ namespace {
 void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
     std::print(stderr, "pacing failure line {:d}\n", loc.line());
-    std::abort();
+    std::terminate();
   }
 }
 }  // namespace
 
-int main() {
+auto main() -> int {
+  engine::pacing::FrameIntervals samples{};
+  check(engine::pacing::p99(samples, 0) == 0);
+  for (auto const factor: {0, 1, 7, 37, 113}) {
+    for (std::size_t n{1}; n <= 3 * samples.size(); ++n) {
+      samples[(n - 1) % samples.size()] = (static_cast<std::int64_t>(n) * factor) % 113 - 20;
+      auto       reference              = samples;
+      auto const size                   = std::ranges::min(n, samples.size());
+      std::ranges::sort(std::span{reference}.first(size));
+      check(engine::pacing::p99(samples, n) == reference[(99 * size - 1) / 100]);
+    }
+  }
   // Synthetic nanoseconds keep the debt check independent of scheduler and vblank jitter.
   engine::platform::FramePacer frame;
   check(frame.configure({.frame_delay = false}).has_value());
@@ -26,7 +37,7 @@ int main() {
   auto deadline  = frame.finish_at(end, 0, {});
   check(deadline == end - 2 * period);
   for (int i = 1; i <= 6; ++i) {
-    auto const now = std::max(end, deadline);
+    auto const now = std::ranges::max(end, deadline);
     frame.begin_at(now);
     deadline = frame.finish_at(now, 0, {});
     check(deadline == end + (i - 2) * period);
@@ -39,7 +50,7 @@ int main() {
     auto const gap = seconds * 1'000'000'000LL;
     for (int scenario: {0, 1, 2}) {
       engine::platform::FramePacer resumed;
-      check(bool(resumed.configure({})));
+      check(static_cast<bool>(resumed.configure({})));
       for (int i = 0; i < 4; ++i) resumed.record_work(12'000'000);
       resumed.begin_at(start);
       resumed.finish_at(start + 12'000'000, 0, {});
@@ -62,7 +73,7 @@ int main() {
         auto const blank = epoch + (now + 3'000'000 - epoch) / period * period;
         auto next = resumed.finish_at(now + 3'000'000, 1'000'000, {blank, period});
         auto const error = std::abs(next - epoch - (i + 1) * period - resumed.dynamic_delay_ns());
-        peak = std::max<std::int64_t>(peak, error);
+        peak             = std::ranges::max(peak, static_cast<std::int64_t>(error));
         check(error <= 250'000 && resumed.last_work_ns() == 2'000'000);
         check(error == 0 && resumed.work_p99_ns() == (i < 2 ? 0 : 2'000'000));
         if (i >= 50) check(resumed.dynamic_delay_ns() == period - 2'500'000);
@@ -100,7 +111,7 @@ int main() {
     for (auto spike: {500'000, 25'000'000}) {
       for (int trial = 0; trial < 64; ++trial) {
         engine::platform::FramePacer clock;
-        check(bool(clock.configure({.high_refresh = true, .display_hz = hz})));
+        check(static_cast<bool>(clock.configure({.high_refresh = true, .display_hz = hz})));
         clock.reset_deadline();
         auto const refresh = clock.period_ns();
         auto now = start + std::uniform_int_distribution<int>{1'000'000, 8'000'000}(random);
@@ -120,7 +131,7 @@ int main() {
           if (draw) ++rendered;
           else check(delay == before && clock.last_work_ns() == previous_work);
           check(clock.work_p99_ns() == (rendered <= 2 ? 0 : 3'000'000));
-          check(delay >= before && delay - before <= std::llround(double(refresh) * .02));
+          check(delay >= before && delay - before <= std::llround(static_cast<double>(refresh) * .02));
           if (rendered <= 4) check(!delay);
           now = next;
         }
@@ -132,7 +143,7 @@ int main() {
   control.automatic = 9;
   control.resume();
   for (unsigned i = 0; i < 4; ++i) {
-    check(control.begin(60));
+    check(control.begin({.limit = 60}));
     control.end(0, false, true, false, [&] { control.advance_auto(80'000'000, period); });
     check(!control.automatic && control.resume_guard == 3 - i);
     bool drained{};
@@ -141,7 +152,7 @@ int main() {
       return false;
     });
     check(drained);
-    check(control.begin(60, 144));
+    check(control.begin({.limit = 60, .display_hz = 144}));
     control.end(0, false, true, false, [] { check(false); }, 0);
     check(control.resume_guard == 3 - i);
   }
@@ -150,7 +161,7 @@ int main() {
 
   for (int display: {120, 144, 165, 240, 360}) {
     engine::platform::FramePacer timer;
-    check(bool(timer.configure({.display_hz = static_cast<double>(display)})));
+    check(static_cast<bool>(timer.configure({.display_hz = static_cast<double>(display)})));
     unsigned logic{}, repeats{};
     double peak_phase{};
     for (int i = 0; i < display * 10; ++i) {
@@ -160,7 +171,7 @@ int main() {
       check(slot.logic_steps <= 1 && slot.alpha >= 0 && slot.alpha <= 1);
       logic += slot.logic_steps;
       repeats += slot.logic_steps == 0;
-      peak_phase = std::max(peak_phase, slot.alpha);
+      peak_phase = std::ranges::max(peak_phase, slot.alpha);
       check(logic == 1u + static_cast<unsigned>(i * 60 / display));
       check(std::abs(slot.alpha - static_cast<double>((i * 60) % display) / display) < 1e-6);
       timer.finish_at(now + 500'000, 0, {});
@@ -175,7 +186,7 @@ int main() {
                      engine::platform::Pacing{.uncapped = true, .display_hz = 120},
                      engine::platform::Pacing{.display_hz = 61}}) {
     engine::platform::FramePacer timer;
-    check(bool(timer.configure(policy)));
+    check(static_cast<bool>(timer.configure(policy)));
     for (int i = 0; i < 4; ++i) {
       timer.begin_at(start + i);
       auto const slot = timer.schedule();
@@ -183,7 +194,7 @@ int main() {
     }
   }
   engine::platform::FramePacer variable;
-  check(bool(variable.configure({.tick_hz = 120, .display_hz = 60})));
+  check(static_cast<bool>(variable.configure({.tick_hz = 120, .display_hz = 60})));
   int shown{};
   for (int i = 0; i < 120; ++i) {
     variable.begin_at(start + variable.period_ns() * i);
@@ -193,7 +204,7 @@ int main() {
   }
   check(shown == 60);
   for (int ticks: {61, 121}) {
-    check(bool(variable.configure({.tick_hz = static_cast<double>(ticks), .display_hz = 60})));
+    check(static_cast<bool>(variable.configure({.tick_hz = static_cast<double>(ticks), .display_hz = 60})));
     shown = 0;
     for (int i = 0; i < ticks * 10; ++i) {
       variable.begin_at(start + variable.period_ns() * i);
@@ -205,7 +216,7 @@ int main() {
     check(std::abs(shown - 600) <= 1);
     std::println("{} -> 60 Hz steps={} presented={}", ticks, ticks * 10, shown);
   }
-  check(bool(variable.configure({.tick_hz = 75, .display_hz = 120})));
+  check(static_cast<bool>(variable.configure({.tick_hz = 75, .display_hz = 120})));
   variable.begin_at(start);
   check(variable.schedule().logic_steps == 1);
   variable.begin_at(start + 40'000'000);
@@ -222,7 +233,7 @@ int main() {
     && !pacer.configure({.max_age_frames = 0})
   );
   check(
-    bool(pacer.configure(
+    static_cast<bool>(pacer.configure(
       {.ema_alpha = .25, .catchup_gain = .25, .soft_backlog = 8, .hard_backlog = 128, .max_age_frames = 30}
     ))
   );
@@ -238,7 +249,7 @@ int main() {
       check(pending && (plan.hard_drain || budget >= 100));
       --pending;
       ++done;
-      budget -= std::min<std::uint64_t>(100, budget);
+      budget -= std::ranges::min(std::uint64_t{100}, static_cast<std::uint64_t>(budget));
       pacer.on_step_done(100);
     }
     auto after = pacer.telemetry();

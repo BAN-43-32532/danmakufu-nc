@@ -1,10 +1,14 @@
 module;
 #include <version>
 #include <windows.h>
+#if defined(__x86_64__) || defined(__i386__)
+#  include <cpuid.h>
+#  include <x86intrin.h>
+#endif
 
 // WinMM declarations require the Win32 types above.
-#include <shellapi.h>
 #include <mmsystem.h>
+#include <shellapi.h>
 module dnc.engine.platform.desktop;
 import std;
 import dnc.engine.platform.console;
@@ -23,20 +27,24 @@ static_assert(bold == FW_BOLD && default_charset == DEFAULT_CHARSET);
 
 auto open_folder(std::string_view path) -> bool {
   std::error_code ec;
-  auto folder = std::filesystem::absolute(io::native_path(path), ec);
+  auto            folder = std::filesystem::absolute(io::native_path(path), ec);
   if (ec || !std::filesystem::is_directory(folder, ec)) return false;
-  return reinterpret_cast<std::intptr_t>(ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
+  return reinterpret_cast<std::intptr_t>(
+           ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL)
+         )
+       > 32;
 }
 
 auto output(std::string_view text) -> void { console::emit(text); }
 
 auto exists(std::string_view path) -> bool {
-  return GetFileAttributesW(engine::io::extended_path(engine::io::native_path(path)).c_str()) != INVALID_FILE_ATTRIBUTES;
+  return GetFileAttributesW(engine::io::extended_path(engine::io::native_path(path)).c_str())
+      != INVALID_FILE_ATTRIBUTES;
 }
 
 auto environment(std::string_view name) -> std::string {
   auto const key = engine::io::native_path(name);
-  auto n = GetEnvironmentVariableW(key.c_str(), nullptr, 0);
+  auto       n   = GetEnvironmentVariableW(key.c_str(), nullptr, 0);
   if (!n) return {};
   std::wstring value(n, L'\0');
   auto         size = GetEnvironmentVariableW(key.c_str(), value.data(), n);
@@ -46,6 +54,31 @@ auto environment(std::string_view name) -> std::string {
 }
 
 auto ticks() noexcept -> std::uint32_t { return timeGetTime(); }
+
+auto cycles() noexcept -> std::int64_t {
+#if defined(__x86_64__) || defined(__i386__)
+  return static_cast<std::int64_t>(__rdtsc());
+#else
+  return 0;
+#endif
+}
+
+auto cycle_ms() noexcept -> double {
+#if defined(__x86_64__) || defined(__i386__)
+  unsigned a{}, b{}, c{}, d{};
+  if (!__get_cpuid(0x80000007u, &a, &b, &c, &d) || !(d & (1u << 8u))) return 0.;
+  auto const hz{frequency()};
+  if (hz <= 0) return 0.;
+  auto const first{counter()};
+  auto const start{cycles()};
+  std::this_thread::sleep_for(std::chrono::milliseconds{4});
+  auto const ticks{cycles() - start};
+  auto const delta{counter() - first};
+  if (ticks > 0 && delta > 0)
+    return 1000. * static_cast<double>(delta) / static_cast<double>(hz) / static_cast<double>(ticks);
+#endif
+  return 0.;
+}
 
 auto counter() noexcept -> std::int64_t {
   LARGE_INTEGER value{};
@@ -67,7 +100,9 @@ auto local_time() noexcept -> engine::stg::ReplayDate {
   };
 }
 
-auto foreground(SDL_Window* window) noexcept -> bool { return window && GetForegroundWindow() == native_window_handle(window); }
+auto foreground(SDL_Window* window) noexcept -> bool {
+  return window && GetForegroundWindow() == native_window_handle(window);
+}
 
 auto hide(SDL_Window* window) noexcept -> void { ShowWindow(static_cast<HWND>(native_window_handle(window)), SW_HIDE); }
 
@@ -85,9 +120,7 @@ auto cursor(SDL_Window* window) noexcept -> engine::math::Vec2 {
   return engine::math::Vec2{};
 }
 
-auto path_less(std::string_view left, std::string_view right) -> bool {
-  return path_before(left, right);
-}
+auto path_less(std::string_view left, std::string_view right) -> bool { return path_before(left, right); }
 
 namespace {
 std::mutex    font_resolve_mutex;
@@ -100,7 +133,7 @@ auto RemoveFont::operator()(void* handle) const noexcept -> void {
 }
 
 auto install_font(std::span<std::byte> bytes) noexcept -> Font {
-  DWORD count{};
+  DWORD            count{};
   std::scoped_lock lock{font_resolve_mutex};
   Font             handle{AddFontMemResourceEx(bytes.data(), static_cast<DWORD>(bytes.size()), nullptr, &count)};
   if (handle) resolved_faces.clear();

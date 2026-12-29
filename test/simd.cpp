@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <quadmath.h>
 import std;
+import dnc.test.fixture;
 import dnc.engine.platform;
 import dnc.engine.simd;
 import dnc.engine.core.job;
@@ -21,7 +22,7 @@ using Word  = std::uint64_t;
 void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
     std::print(stderr, "failed at {:d}\n", loc.line());
-    std::exit(1);
+    std::terminate();
   }
 }
 
@@ -117,11 +118,9 @@ auto accuracy(std::vector<Plan> const& paths, bool full, std::string_view fixtur
     input.push_back(x);
   for (int i = 0; i < 128; ++i) input.push_back(std::bit_cast<double>(rng()));
   auto const hard_start = input.size();
-  auto       file       = std::fopen(std::string{fixture}.c_str(), "r");
-  check(file != nullptr);
-  std::array<char, 256> line{};
-  while (std::fgets(line.data(), static_cast<int>(line.size()), file)) {
-    std::string_view text(line.data());
+  auto const cases      = test_files::read(std::filesystem::path{fixture});
+  for (auto line: cases | std::views::split('\n')) {
+    std::string_view text{line};
     auto const       first = text.find_first_not_of(" \t\r\n");
     if (first == text.npos || text[first] == '#') continue;
     text.remove_prefix(first);
@@ -137,14 +136,12 @@ auto accuracy(std::vector<Plan> const& paths, bool full, std::string_view fixtur
     check(rest == text.npos || parsed.ptr[rest] == '#');
     input.push_back(negative ? -value : value);
   }
-  check(!std::ferror(file));
-  check(std::fclose(file) == 0);
   check(input.size() == hard_start + 853);  // Every numeric row of the pinned CORE-MATH cases.wc.
   auto const special = input.size();
   unsigned   steps   = full ? 262144 : 16384;
   for (unsigned i = 0; i < steps; ++i) {
     input.push_back((2. * std::numbers::pi * i) / steps);
-    double u = double(rng() >> 11) * 0x1p-53;
+    double u = static_cast<double>(rng() >> 11) * 0x1p-53;
     input.push_back((u - .5) * 20.);
     input.push_back((i & 1 ? -1 : 1) * (1000. + u * 9999000.));
   }
@@ -181,7 +178,7 @@ auto accuracy(std::vector<Plan> const& paths, bool full, std::string_view fixtur
     auto test = [&](std::size_t first, std::size_t last) {
       std::size_t fallback = 0;
       while (first < last) {
-        auto n = std::min(last - first, capacity);
+        auto n = std::ranges::min(last - first, capacity);
         std::ranges::copy_n(input.data() + first, n, a.data());
         fallback += plan.sincos(a, w, n).fallback;
         for (std::size_t j = 0; j < n; ++j) {
@@ -218,17 +215,17 @@ void logic(Plan p, Plan scalar) {
   Circles         circles{};
   std::mt19937_64 rng(11);
   for (unsigned i = 0; i < capacity; ++i) {
-    init.x[i] = polar.x[i] = circles.x[i] = double(rng() % 420) - 10;
-    init.y[i] = polar.y[i] = circles.y[i] = double(rng() % 480) - 10;
-    init.vx[i] = polar.speed[i] = double(i % 8);
+    init.x[i] = polar.x[i] = circles.x[i] = static_cast<double>(rng() % 420) - 10;
+    init.y[i] = polar.y[i] = circles.y[i] = static_cast<double>(rng() % 480) - 10;
+    init.vx[i] = polar.speed[i] = static_cast<double>(i % 8);
     init.vy[i]                  = -init.vx[i];
     init.ax[i] = polar.accel[i] = i % 3 == 0 ? 0. : i % 2 ? .6 : -.6;
     init.ay[i]                  = -init.ax[i];
     init.limit_x[i] = polar.limit[i] = 4.;
     init.limit_y[i]                  = -4.;
-    polar.degrees[i]                 = double(i) * 3.7;
+    polar.degrees[i]                 = static_cast<double>(i) * 3.7;
     polar.turn[i]                    = i % 2 ? .2 : 0.;
-    circles.r[i]                     = double(i % 7);
+    circles.r[i]                     = static_cast<double>(i % 7);
   }
   init.vx[0] = -0.;
   init.x[0]  = 0.;
@@ -324,15 +321,15 @@ struct Errors {
 
   void add(float value, double ref) {
     check(std::isfinite(value) && std::isfinite(ref));
-    auto diff    = std::abs(double(value) - ref);
-    absolute     = std::max(absolute, diff);
-    relative     = std::max(relative, diff / std::max(std::abs(ref), 1e-4));
+    auto diff    = std::abs(static_cast<double>(value) - ref);
+    absolute     = std::ranges::max(absolute, diff);
+    relative     = std::ranges::max(relative, diff / std::ranges::max(std::abs(ref), 1e-4));
     auto ordered = [](float x) {
       auto b = std::bit_cast<unsigned>(x);
       return b >> 31 ? 0x80000000u - (b & 0x7fffffffu) : 0x80000000u + b;
     };
     auto a = ordered(value), b = ordered(static_cast<float>(ref));
-    ulp = std::max(ulp, std::max(a, b) - std::min(a, b));
+    ulp = std::ranges::max(ulp, std::ranges::max(a, b) - std::ranges::min(a, b));
   }
 };
 
@@ -345,23 +342,27 @@ void media(Plan p) {
   check(output.front() == 0.F && output.back() == 0.F);
   check(std::ranges::all_of(std::span(output).subspan(1, 32), [](float x) { return x == .5F; }));
   Errors       audio, visual;
+  std::vector<float> invalid_rates(33, std::numeric_limits<float>::quiet_NaN());
+  p.gain(invalid_rates);
+  check(std::ranges::all_of(invalid_rates, [](float rate) { return rate == 0; }));
   std::mt19937 rng(13);
   for (unsigned n = 1; n <= 259; ++n) {
     std::vector<float>  x(n), y(n), z(n), u(n), v(n), w(n), gain(n), out(n);
     std::vector<double> expected(n);
-    auto                unit = [&] { return float(rng() % 65536) / 65536.F; };
+    auto                unit = [&] { return static_cast<float>(rng() % 65536) / 65536.F; };
     for (unsigned i = 0; i < n; ++i) {
       x[i]    = unit();
       y[i]    = unit();
       z[i]    = unit();
-      gain[i] = float(i) / float(n);
+      gain[i] = static_cast<float>(i) / static_cast<float>(n);
     }
     p.gain(gain);
-    for (unsigned i = 0; i < n; ++i) audio.add(gain[i], std::pow(double(float(i) / float(n)), 1.66));
+    for (unsigned i = 0; i < n; ++i)
+      audio.add(gain[i], std::pow(static_cast<double>(static_cast<float>(i) / static_cast<float>(n)), 1.66));
     for (int j = 0; j < 8; ++j) {
       for (unsigned i = 0; i < n; ++i) x[i] = (unit() - .5F) * .125F;
       check(p.mix({x, gain, out}));
-      for (unsigned i = 0; i < n; ++i) expected[i] += double(x[i]) * gain[i];
+      for (unsigned i = 0; i < n; ++i) expected[i] += static_cast<double>(x[i]) * gain[i];
     }
     for (unsigned i = 0; i < n; ++i) audio.add(out[i], expected[i]);
     Visual points{
@@ -370,12 +371,13 @@ void media(Plan p) {
     check(p.transform(points));
     for (unsigned i = 0; i < n; ++i) {
       double a = x[i], b = y[i], c = z[i];
-      visual.add(u[i], a + double(.23F) * b + double(.57F) * c + .125);
-      visual.add(v[i], double(.71F) * a + b + .5 * c + .25);
+      visual.add(u[i], a + static_cast<double>(.23F) * b + static_cast<double>(.57F) * c + .125);
+      visual.add(v[i], static_cast<double>(.71F) * a + b + .5 * c + .25);
       visual.add(w[i], .5 * a + .25 * b + c + .5);
     }
     check(p.interpolate(x, y, .375F, u));
-    for (unsigned i = 0; i < n; ++i) visual.add(u[i], double(x[i]) * .625 + double(y[i]) * .375);
+    for (unsigned i = 0; i < n; ++i)
+      visual.add(u[i], static_cast<double>(x[i]) * .625 + static_cast<double>(y[i]) * .375);
   }
   for (auto const& e: {&audio, &visual}) {
     std::print(
@@ -394,7 +396,7 @@ auto throughput(std::vector<Plan> const& paths) -> void {
   std::mt19937_64     rng(11);
   std::vector<Column> inputs(32);
   for (auto& a: inputs)
-    for (auto& x: a) x = double(rng() >> 11) * 0x1p-53 * 6.28;
+    for (auto& x: a) x = static_cast<double>(rng() >> 11) * 0x1p-53 * 6.28;
   std::vector<Waves> outputs(inputs.size());
   auto               measure = [&](char const* label, auto fn) {
     std::vector<double> times;
@@ -433,5 +435,5 @@ auto main(int argc, char** argv) -> int {
     media(p);
   }
   if (full) throughput(paths);
-  std::puts("verified");
+  std::println("verified");
 }

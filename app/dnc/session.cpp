@@ -46,8 +46,8 @@ struct Session {
     if (!core.config.headless) engine::script::VirtualMachine::retirement = &retired;
   }
 
-  Session(Session const&)            = delete;
-  Session(Session&&)                 = delete;
+  Session(Session const&)                    = delete;
+  Session(Session&&)                         = delete;
   auto operator=(Session const&) -> Session& = delete;
   auto operator=(Session&&) -> Session&      = delete;
 
@@ -60,12 +60,11 @@ struct Session {
   ~Session() { engine::script::VirtualMachine::retirement = nullptr; }
 };
 
-auto configure(Configuration& config) -> engine::platform::WindowConfig {
+auto configure(Configuration const& config, engine::config::Options const& options) -> engine::platform::WindowConfig {
   auto title = config.get_window_title();
-  if (title.empty())
-    title = std::string{"東方弾幕風 ph3 "} + DNC_ENGINE_VERSION;
+  if (title.empty()) title = std::string{"dnc "} + DNC_ENGINE_VERSION;
   auto w = config.get_screen_width(), h = config.get_screen_height();
-  auto extent = engine::presentation::parse_window_size(config.graphics.at("window_size"))
+  auto extent = engine::presentation::parse_window_size(options.at("window_size"))
                   .value_or(engine::presentation::resolve_window_extent({w, h, config.get_window_size()}));
   return {
     .title          = title,
@@ -82,17 +81,22 @@ std::unique_ptr<Session> active_session;
 auto initialize(void** state, std::span<std::string_view const> arguments) -> SDL_AppResult {
   std::vector<std::string_view> args;
   if (!arguments.empty()) args.push_back(arguments.front());
-  auto const startup = engine::platform::startup_arguments(arguments);
+  auto const startup        = engine::platform::startup_arguments(arguments);
   bool const allow_multiple = startup.allow_multiple;
-  codepage = {};
+  codepage                  = {};
   for (auto arg: startup.options) {
-    if (arg == "--codepage") return SDL_APP_FAILURE;
-    if (!arg.starts_with("--codepage=")) args.push_back(arg);
-    else if (engine::config::valid("script_codepage", arg.substr(11))) codepage = arg.substr(11);
-    else return SDL_APP_FAILURE;
+    auto const split = arg.find('=');
+    auto const key   = arg.substr(0, split);
+    if (key != "--codepage" && key != "--script-codepage" && key != "--script_codepage") {
+      args.push_back(arg);
+      continue;
+    }
+    if (split == arg.npos || !engine::config::valid("script_codepage", arg.substr(split + 1))) return SDL_APP_FAILURE;
+    codepage = arg.substr(split + 1);
   }
-  journal.headless = (args.size() > 1 && args[1] == "--precompile")
-                  || std::ranges::contains(args, std::string_view("--headless"));
+  journal.suppress_dialog = (args.size() > 1 && args[1] == "--precompile")
+                         || std::ranges::contains(args, std::string_view{"--headless"})
+                         || std::ranges::contains(args, std::string_view{"--frame-samples"});
   bool profile = false, sampling = false;
   int  pulse      = 0;
   auto jit        = engine::script::Jit::async;
@@ -100,7 +104,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   if (args.size() > 1 && args[1] == "--precompile") {
     if (args.size() < 3) return SDL_APP_FAILURE;
     PrecompileOptions compile{.codepage = codepage};
-    bool simd_seen{};
+    bool              simd_seen{};
     for (auto const option: std::span(args).subspan(3)) {
       if (option == "--progress" && !compile.progress) compile.progress = true;
       else if (option.starts_with("--game-mode=") && compile.game_mode.empty()) {
@@ -111,7 +115,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
         if (!engine::config::valid("legacy_multiline_string_line_offset", compile.multiline)) return SDL_APP_FAILURE;
       } else if ((option == "--simd=avx2" || option == "--simd=auto") && !simd_seen) {
         compile.both = option == "--simd=avx2" || engine::simd::capabilities().avx2;
-        simd_seen = true;
+        simd_seen    = true;
       } else return SDL_APP_FAILURE;
     }
     auto const ok = precompile(args[2], compile);
@@ -121,7 +125,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   int                     warp_from{}, warp_scale{1}, stage_seed{};
   bool                    sample_only{}, hold_shot{}, through_stages{};
   std::map<int, int>      captures, stage_captures;
-  std::string            dump;
+  std::string             dump;
   engine::simd::Plan      plan;
   engine::config::Options options;
   bool                    strict = false;
@@ -129,12 +133,12 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
     options["backend"] = env;
     strict             = true;
   }
-  std::optional<bool> replay_rng_ph3;
-  bool               live_stage = false, menu_only = false, invincible = false;
-  std::vector<int>   checkpoints;
-  int                limit = 0, stage_limit = 0;
-  std::map<int, int> keys, stage_keys;
-  auto               parse_pos_int = [](std::string_view text, long& out) -> bool {
+  std::optional<engine::script::RngMode> replay_rng;
+  bool                                   live_stage = false, menu_only = false, invincible = false;
+  std::vector<int>                       checkpoints;
+  int                                    limit = 0, stage_limit = 0;
+  std::map<int, int>                     keys, stage_keys;
+  auto                                   parse_pos_int = [](std::string_view text, long& out) -> bool {
     while (!text.empty() && (text.front() == ' ' || (text.front() >= 9 && text.front() <= 13))) text.remove_prefix(1);
     if (text.starts_with('+')) text.remove_prefix(1);
     if (text.empty()) return false;
@@ -159,7 +163,8 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
       }
     } else if (arg.starts_with("--replay-rng=")) {
       if (arg != "--replay-rng=ph3" && arg != "--replay-rng=default") return SDL_APP_FAILURE;
-      replay_rng_ph3 = arg == "--replay-rng=ph3";
+      replay_rng =
+        arg == "--replay-rng=ph3" ? engine::script::RngMode::ph3_mt_u32 : engine::script::RngMode::woo_std_uniform;
     } else if (arg == "--live-stage") live_stage = true;
     else if (arg == "--invincible") invincible = true;
     else if (arg == "--menu-only") menu_only = true;
@@ -189,40 +194,18 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
       if (!parsed) return SDL_APP_FAILURE;
       dump = args[i];
     } else if (arg.starts_with("--") && arg.contains('=')) {
-      auto split = arg.find('=');
-      auto key   = arg.substr(2, split - 2);
-      auto val   = arg.substr(split + 1);
-      if (key == "pause-on-blur") key = "pause_on_blur";
-      if (key == "high-refresh") key = "high_refresh";
-      if (key == "game-speed") key = "game_speed";
-      if (key == "logic-fps") key = "logic_fps";
-      if (key == "audio-rate") key = "audio_sample_rate";
-      if (key == "audio-speed") key = "audio_speed";
-      if (key == "separate-text") key = "separate_text";
-      if (key == "skip-key") key = "skip_key";
-      if (key == "socd-last-input") key = "socd_last_input";
-      if (key == "game-mode") key = "game_mode";
-      if (key == "legacy-multiline-string-line-offset") key = "legacy_multiline_string_line_offset";
-      if (key == "disable-ime") key = "disable_ime";
-      if (key == "stage-clear" && val != "priority" && val != "enter") return SDL_APP_FAILURE;
-      if (key == "backend") strict = true;
-      else if (engine::config::is_flag(key)) {
-        if (key == "high_refresh" && !engine::config::valid(key, val)) return SDL_APP_FAILURE;
+      auto       split = arg.find('=');
+      auto       key   = std::string{arg.substr(2, split - 2)};
+      auto const val   = arg.substr(split + 1);
+      std::ranges::replace(key, '-', '_');
+      if (key == "audio_rate") key = "audio_sample_rate";
+      if (key == "stage_clear") {
+        if (val != "priority" && val != "enter") return SDL_APP_FAILURE;
+      } else if (key == "backend") strict = true;
+      else if (engine::config::is_flag(key) && key != "high_refresh") {
         if (!engine::text::parse_bool_flag(val)) return SDL_APP_FAILURE;
-      } else if (
-        (key.starts_with("hdr_")
-         || key == "logic_fps" || key == "game_speed" || key == "audio_sample_rate" || key == "audio_speed"
-         || key == "game_mode" || key == "legacy_multiline_string_line_offset"
-         || key == "gpu"
-         || key == "filter"
-         || key == "sprite_filter"
-         || key == "cas_sharpness"
-         || key == "fxaa_strength")
-        && !engine::config::valid(key, val)
-      ) {
-        return SDL_APP_FAILURE;
-      }
-      options[std::string(key)] = val;
+      } else if (!engine::config::valid(key, val)) return SDL_APP_FAILURE;
+      options[std::move(key)] = val;
     } else if (arg == "--frames" || arg == "--stage-frames" || arg == "--checkpoint" || arg == "--warp-from") {
       long n = 0;
       if (++i >= args.size() || !parse_pos_int(args[i], n)) return SDL_APP_FAILURE;
@@ -253,7 +236,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
       for (auto const& [frame, key]: *tokens) {
         if (frame <= 0 || !ids.contains(key) || !route.emplace(frame, ids.at(key)).second) return SDL_APP_FAILURE;
       }
-    }
+    } else if (arg.starts_with("--") && arg != "--no-update") return SDL_APP_FAILURE;
   }
   if ((!warp && !dump.empty()) || (!headless && (warp || (!sampling && (!keys.empty() || stage_limit)))))
     return SDL_APP_FAILURE;
@@ -274,7 +257,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   )
     return SDL_APP_FAILURE;
   engine::platform::SingleInstance instance;
-  auto const root = PathProperty::module_directory();
+  auto const                       root = PathProperty::module_directory();
   if (!headless && !allow_multiple && !instance.acquire("dnc", root)) {
     [[maybe_unused]] auto const ignored = instance.activate_existing();
     return SDL_APP_SUCCESS;
@@ -284,8 +267,10 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   auto* config   = settings.get();
   for (auto const& [key, setting]: config->graphics) options.try_emplace(key, setting);
 
+  auto const requested = engine::presentation::parse_game_mode(options.at("game_mode"));
+  config->apply_screen_mode(requested);
   auto request     = engine::presentation::make_backend_request(options, {strict, warp});
-  auto wc          = configure(*config);
+  auto wc          = configure(*config, options);
   wc.disable_ime   = engine::presentation::option_flag(options, "disable_ime", true);
   auto const flags = graphics_backends::window_flags(request.name);
   bool const known = flags.has_value();
@@ -297,11 +282,12 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   engine::session::Config snapshot{
     headless, sampling || engine::presentation::option_flag(options, "mute"), plan, jit, {}, {}, {}, {}
   };
-  snapshot.window = wc;
-  snapshot.logic_fps = engine::presentation::parse_logic_fps(options.at("logic_fps"));
-  snapshot.game_speed = engine::presentation::parse_game_speed(options.at("game_speed"));
+  snapshot.window             = wc;
+  snapshot.logic_fps          = engine::presentation::parse_logic_fps(options.at("logic_fps"));
+  auto const fps              = engine::presentation::parse_game_fps(options.at("game_fps"));
+  snapshot.game_fps           = fps ? fps : engine::presentation::default_game_fps;
   snapshot.output_sample_rate = engine::presentation::parse_audio_sample_rate(options.at("audio_sample_rate"));
-  snapshot.follow_speed = options.at("audio_speed") == "follow";
+  snapshot.follow_speed       = options.at("audio_speed") == "follow";
 
   if (disk_cache) snapshot.scripts = root + engine::io::utf8_path(engine::io::script_cache);
   if (auto dir = telemetry::environment("DNC_SHADER_CACHE"); !dir.empty()) {
@@ -333,14 +319,13 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   }
   auto version = engine::log::fingerprint(DNC_ENGINE_VERSION, DNC_GIT_COMMIT, DNC_BUILD_CONFIG);
   if (!headless) {
-    session->theme_preference = config->graphics.at("ui_theme");
+    session->theme_preference = options.at("ui_theme");
     apply_window_theme(core, session->theme_preference);
   }
   if (!headless)
     core.overlay.attach(
       core.context.log, version, config->is_log_window(), !config->is_mouse_visible(), core.window.sdl_window()
     );
-  auto const requested = engine::presentation::parse_game_mode(engine::presentation::option_value(options, "game_mode"));
   auto const effective_mode = engine::script::effective_game_mode(requested, config->detected_engine());
   engine::overlay::startup(
     core.context.log,
@@ -364,12 +349,12 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
      effective_mode},
     options
   );
-  session->app = std::make_unique<Application>(core, *config);
-  auto* app    = session->app.get();
+  session->app              = std::make_unique<Application>(core, *config);
+  auto* app                 = session->app.get();
   app->default_window_title = wc.title;
   if (instance.locked()) {
     app->instance_directory = root;
-    app->instance = std::move(instance);
+    app->instance           = std::move(instance);
   }
 
   if (!claim(core, Step::application)) return SDL_APP_FAILURE;
@@ -387,43 +372,44 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
     effective.name = "auto";
   }
 
-  if (auto clear = options.find("stage-clear"); clear != options.end() && clear->second == "enter") {
+  if (auto clear = options.find("stage_clear"); clear != options.end() && clear->second == "enter") {
     app->api.stage_clear = game::StageClear::enter;
     journal.write("Stage clear on entry enabled.");
   }
-  app->backend_request = std::move(effective);
-  app->headless        = headless;
-  app->sampling        = sampling;
-  app->pause_on_blur   = engine::presentation::option_flag(options, "pause_on_blur", true);
+  app->backend_request  = std::move(effective);
+  app->headless         = headless;
+  app->sampling         = sampling;
+  app->pause_on_blur    = engine::presentation::option_flag(options, "pause_on_blur", true);
   app->skip_key_enabled = engine::presentation::option_flag(options, "skip_key", true);
   app->socd_last_input  = engine::presentation::option_flag(options, "socd_last_input", false);
-  app->pulse           = pulse;
-  app->warp            = warp;
-  app->dump            = std::move(dump);
-  app->warp_from       = warp_from;
-  app->warp_scale      = warp_scale;
-  app->sample_only     = sample_only;
-  app->hold_shot       = hold_shot;
-  app->through_stages  = through_stages;
-  app->stage_seed      = stage_seed;
-  app->game_mode       = effective_mode;
-  app->dialect = engine::script::resolve_dialect(requested, config->detected_engine(),
-                                                options.at("legacy_multiline_string_line_offset"));
-  app->replay_rng_ph3  = replay_rng_ph3;
-  app->captures        = std::move(captures);
-  app->stage_captures  = std::move(stage_captures);
-  app->dump_layers     = dump_layers;
-  app->sprite_filter   = core.config.sprite_filter;
-  app->present         = core.config.present;
-  app->live_stage      = live_stage;
-  app->invincible      = invincible;
-  app->checkpoints     = std::move(checkpoints);
-  app->stage_limit     = stage_limit;
-  app->frame_limit     = limit ? limit : stage_limit ? 3000 : 300;
-  app->keys            = std::move(keys);
-  app->stage_keys      = std::move(stage_keys);
-  app->started         = engine::platform::desktop::ticks();
-  auto window          = session->core.window.sdl_window();
+  app->pulse            = pulse;
+  app->warp             = warp;
+  app->dump             = std::move(dump);
+  app->warp_from        = warp_from;
+  app->warp_scale       = warp_scale;
+  app->sample_only      = sample_only;
+  app->hold_shot        = hold_shot;
+  app->through_stages   = through_stages;
+  app->stage_seed       = stage_seed;
+  app->game_mode        = effective_mode;
+  app->dialect          = engine::script::resolve_dialect(
+    requested, config->detected_engine(), options.at("legacy_multiline_string_line_offset")
+  );
+  app->replay_rng     = replay_rng;
+  app->captures       = std::move(captures);
+  app->stage_captures = std::move(stage_captures);
+  app->dump_layers    = dump_layers;
+  app->sprite_filter  = core.config.sprite_filter;
+  app->present        = core.config.present;
+  app->live_stage     = live_stage;
+  app->invincible     = invincible;
+  app->checkpoints    = std::move(checkpoints);
+  app->stage_limit    = stage_limit;
+  app->frame_limit    = limit ? limit : stage_limit ? 3000 : 300;
+  app->keys           = std::move(keys);
+  app->stage_keys     = std::move(stage_keys);
+  app->started        = engine::platform::desktop::ticks();
+  auto window         = session->core.window.sdl_window();
   if (window) {
     if (!config->is_mouse_visible() && !core.overlay.visible()) SDL_HideCursor();
     session->core.metrics = session->core.window.metrics();
@@ -452,10 +438,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
     return SDL_APP_FAILURE;
   }
   if (window && app->instance.locked()) app->instance.publish_window(window);
-  if (window)
-    session->updates.begin(args, config->graphics, [config] {
-      return config->save_config_file(true);
-    });
+  if (window) session->updates.begin(args, config->graphics, [config] { return config->save_config_file(true); });
   return SDL_APP_CONTINUE;
 }
 
@@ -464,7 +447,10 @@ auto report_failure(std::string_view message) -> SDL_AppResult {
   journal.write(std::string{message}, Level::error);
   auto const path = journal.dialog_log_path();
   engine::platform::show_error_dialog(
-    {.heading = "The game stopped unexpectedly", .summary = message, .log_path = path, .headless = journal.headless}
+    {.heading  = "The game stopped unexpectedly",
+     .summary  = message,
+     .log_path = path,
+     .headless = journal.suppress_dialog}
   );
   return SDL_APP_FAILURE;
 }
@@ -485,8 +471,8 @@ auto executor::init(void** state, std::span<std::string_view const> arguments) -
 auto executor::event(void* state, SDL_Event* event) -> SDL_AppResult {
   return guarded([&] {
     if (!state || !event) return SDL_APP_CONTINUE;
-    auto& session = *static_cast<Session*>(state);
-    auto* app     = session.app.get();
+    auto&      session = *static_cast<Session*>(state);
+    auto*      app     = session.app.get();
     bool const focus_change =
       event->type == SDL_EVENT_WINDOW_FOCUS_LOST || event->type == SDL_EVENT_WINDOW_FOCUS_GAINED;
     if (focus_change) {
@@ -507,6 +493,7 @@ auto executor::event(void* state, SDL_Event* event) -> SDL_AppResult {
       auto const key = event->key.scancode;
       if (
         key == SDL_SCANCODE_F12
+        && app->game_mode != engine::presentation::GameMode::ph3sx_130
         && app->game_mode != engine::presentation::GameMode::ph3sx
         && app->game_mode != engine::presentation::GameMode::zlabel
       )
@@ -567,7 +554,7 @@ auto executor::iterate(void* state) -> SDL_AppResult {
   auto* app  = host.app.get();
   return guarded([&] {
     if (!app->headless) {
-      auto* fps     = &app->timing;
+      auto* fps            = &app->timing;
       auto  pause_for_blur = [&] {
         if (app->sampling) return false;
         bool const pause = app->pause_on_blur && !engine::platform::desktop::foreground(app->main_window);
@@ -580,17 +567,16 @@ auto executor::iterate(void* state) -> SDL_AppResult {
         return pause;
       };
       if (pause_for_blur()) return SDL_APP_CONTINUE;
-      if (host.updates.poll(
-            app->main_window,
-            app->initial_screen,
-            {.context = app,
-             .before_restart = [](void* context) { static_cast<Application*>(context)->instance.release(); },
-             .after_restart_failure = [](void* context) {
-               auto& application = *static_cast<Application*>(context);
-               if (!application.instance_directory.empty() && application.instance.acquire("dnc", application.instance_directory))
-                 application.instance.publish_window(application.main_window);
-             }}
-          ))
+      auto release = [&] { app->instance.release(); };
+      auto recover = [&] {
+        if (!app->instance_directory.empty() && app->instance.acquire("dnc", app->instance_directory))
+          app->instance.publish_window(app->main_window);
+      };
+      if (
+        host.updates.poll(
+          app->main_window, app->initial_screen, {.before_restart = release, .after_restart_failure = recover}
+        )
+      )
         return SDL_APP_SUCCESS;
       SDL_AppResult result = SDL_APP_CONTINUE;
       SDL_Event     event{};
@@ -652,7 +638,6 @@ auto executor::quit(void* state) -> void {
   if (!state) return;
   auto session = std::move(active_session);
   if (!session) return;
-  session->profile.report();
   if (auto* app = session->app.get()) {
     if (app->headless && !app->frames)
       output("headless frames=0 scene=-1 package_objects=0 script_threads=0 state=startup_failed\n");
@@ -663,6 +648,7 @@ auto executor::quit(void* state) -> void {
   }
   auto& core = session->core;
   core.quiesce();
+  session->profile.report();
   while (core.step() != Step::empty) {
     switch (release_step(core)) {
     case Step::application: session->app.reset(); break;
@@ -670,8 +656,8 @@ auto executor::quit(void* state) -> void {
       journal.active_log_path.clear();
       journal.sink = nullptr;
       break;
-    case Step::window     : break;  // RAII, after all consumers and before context.log
-    default               : std::terminate();
+    case Step::window: break;  // RAII, after all consumers and before context.log
+    default          : std::terminate();
     }
   }
   journal.sink = nullptr;

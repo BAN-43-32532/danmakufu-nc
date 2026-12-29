@@ -23,6 +23,7 @@ auto script_listing(std::wstring const& dir, bool directories) -> std::vector<st
   WIN32_FIND_DATAW          data{};
   auto                      handle = FindFirstFileW(io::extended_path(dir + L"*.*").c_str(), &data);
   if (handle == INVALID_HANDLE_VALUE) return result;
+  std::unique_ptr<void, decltype(&FindClose)> search{handle, FindClose};
   do {
     std::wstring_view name = data.cFileName;
     if (
@@ -33,8 +34,8 @@ auto script_listing(std::wstring const& dir, bool directories) -> std::vector<st
       continue;
     result.emplace_back(dir + data.cFileName);
     if (directories) result.back() += L'\\';
-  } while (FindNextFileW(handle, &data));
-  if (!FindClose(handle)) return {};
+  } while (FindNextFileW(search.get(), &data));
+  if (GetLastError() != ERROR_NO_MORE_FILES || !FindClose(search.release())) return {};
   return result;
 }
 
@@ -83,8 +84,9 @@ auto ScriptHost::operator()(std::wstring const& path, std::optional<unsigned> si
   auto file = files_->include(io::utf8_path(path), size ? ReadMode::digest : ReadMode::normalized, batch_);
   if (!file) return std::unexpected(file.error() == error::invalid_stream ? ReadError::encoding : ReadError::missing);
   if (size && file->size != *size) return std::unexpected(ReadError::missing);
-  return script::IncludeInput{.normalized = std::move(file->bytes), .digest = file->hash,
-                              .size = file->size, .utf16_source = file->utf16_source};
+  return script::IncludeInput{
+    .normalized = std::move(file->bytes), .digest = file->hash, .size = file->size, .utf16_source = file->utf16_source
+  };
 }
 
 auto ScriptHost::callbacks() & -> script::IncludeCallbacks {
@@ -110,12 +112,20 @@ auto ScriptHost::expand(
   ExpansionRequest const& request
 ) -> std::expected<std::vector<char>, script::IncludeError> {
   auto result = script::IncludeExpander::expand(
-    callbacks(), request.path, request.source, lines, request.cache, request.profile, compilation.force_text, stamp.converted_root
+    callbacks(),
+    request.path,
+    request.source,
+    lines,
+    request.cache,
+    request.profile,
+    compilation.force_text,
+    stamp.converted_root,
+    request.scope
   );
   if (!result) return std::unexpected(std::move(result.error()));
   stamp.used_fallback = result->used_fallback;
-  compilation.hit    = result->manifest_hit;
-  compilation.digest = result->dependencies.digest;
+  compilation.hit     = result->manifest_hit;
+  compilation.digest  = result->dependencies.digest;
   if (request.retain) {
     stamp.root_lines   = result->root_lines;
     stamp.seed         = result->seed;
@@ -139,22 +149,23 @@ auto source_error(script::LineMap const& lines, int line, std::wstring_view mess
 }
 
 auto read_common(record::RecordBuffer const& record, script::TypeRegistry& types, bool replay, bool typed)
-  -> std::optional<CommonFields> {
+  -> result<CommonFields> {
   CommonFields values;
   using Entry = record::RecordEntry;
   for (auto const& key: record.get_key_list()) {
     auto size_key = key + "_size";
     if (!typed && !record.is_exists(size_key)) {
-      if (replay && (!key.ends_with("_size") || !record.is_exists(key.substr(0, key.size() - 5)))) return {};
+      if (replay && (!key.ends_with("_size") || !record.is_exists(key.substr(0, key.size() - 5))))
+        return std::unexpected{error::invalid_stream};
       continue;
     }
     auto* entry = record.get_entry(key);
-    if (!entry || entry->type != Entry::TYPE_UNKNOWN) return {};
+    if (!entry || entry->type != Entry::TYPE_UNKNOWN) return std::unexpected{error::invalid_stream};
     if (!typed) {
       if (record.get_entry_size(size_key) != sizeof(int) || record.get_entry_type(size_key) != Entry::TYPE_INTEGER)
-        return {};
+        return std::unexpected{error::invalid_stream};
       auto const size = record.get_record_as_integer(size_key);
-      if (size < 0 || size != entry->buffer.get_size()) return {};
+      if (size < 0 || size != entry->buffer.get_size()) return std::unexpected{error::invalid_stream};
     }
     auto array_type = [&](script::Value const& cell) -> void* {
       return types.get_array_type(script::ScriptValue::from_cell(cell).get_type());
@@ -162,7 +173,7 @@ auto read_common(record::RecordBuffer const& record, script::TypeRegistry& types
     auto item = script::ScriptValue::from_cell(
       script::decode_record(std::as_bytes(entry->buffer.bytes()), {types.get_string_type(), array_type}, typed)
     );
-    if (!item.has_data()) return {};
+    if (!item.has_data()) return std::unexpected{error::invalid_stream};
     item.publish();
     values[key] = std::move(item);
   }

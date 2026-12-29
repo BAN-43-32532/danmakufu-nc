@@ -17,7 +17,7 @@ ENTRY = re.compile(r'\b(\w+)::(CreateInstance|GetInstance|GetBase|DeleteInstance
 
 def scan(db):
     inventory = Counter()
-    build_files = [ROOT / 'CMakeLists.txt', *(ROOT / 'cmake').rglob('*.cmake')]
+    build_files = [ROOT / 'CMakeLists.txt', ROOT / 'test/CMakeLists.txt', *(ROOT / 'cmake').rglob('*.cmake')]
     cmake = '\n'.join(p.read_text(encoding='utf-8') for p in build_files if p.name != 'CPM.cmake')
     for section in re.findall(r'target_(?:link_libraries|sources|include_directories)\s*\(\s*dnc_engine\b[^)]*\)',cmake,re.S):
         if re.search(r'woo_(?:common|base)|(?:GcLib|TouhouDanmakufu)/|\$\{(?:common|executor|gstd|config)\}',section):
@@ -25,18 +25,18 @@ def scan(db):
     known = set()
     for prefix in OLD:
         for file in (ROOT/prefix).rglob('*'):
-            if file.suffix.lower() in SUFFIXES:
+            if file.is_file() and file.suffix.lower() in SUFFIXES:
                 known.add(file.name.lower())
-    for folder in ('app', 'engine', 'test', 'tool'):
+    for folder in ('app', 'engine', 'test', 'tool', *OLD):
         for file in (ROOT/folder).rglob('*'):
-            if file.suffix.lower() not in SUFFIXES:
+            if not file.is_file() or file.suffix.lower() not in SUFFIXES:
                 continue
             rel = file.relative_to(ROOT).as_posix()
             code = file.read_text(encoding='utf-8-sig',errors='replace')
-            legacy = rel.startswith(OLD)
+            legacy = folder in OLD
             if legacy:
                 inventory['file',rel,'-'] += 1
-                tree = next(prefix for prefix in OLD if rel.startswith(prefix))
+                tree = folder
                 inventory['loc',tree,'-'] += sum(bool(line.strip()) for line in code.splitlines())
                 for name in SYMBOL.findall(code):
                     inventory['symbol',rel,name]+=1
@@ -59,13 +59,16 @@ def scan(db):
                 raise SystemExit(f'Legacy namespace dependency in {rel}')
     units=set()
     for item in json.loads(db.read_text(encoding='utf-8')):
-        p=Path(item['directory'])/item['file']
+        p = (Path(item['directory']) / item['file']).resolve()
         if p.is_relative_to(ROOT):
-            rel=p.relative_to(ROOT).as_posix()
-            if rel.startswith(OLD):
+            for prefix in OLD:
+                if not p.is_relative_to(ROOT / prefix):
+                    continue
+                rel = prefix + p.relative_to(ROOT / prefix).as_posix()
                 units.add(rel)
-            if 'dnc_engine.dir/' in item.get('output','').replace('\\','/') and rel.startswith(OLD):
-                raise SystemExit(f'Legacy source compiled into engine: {rel}')
+                fields = [item.get('output', ''), item.get('command', ''), *item.get('arguments', [])]
+                if any('dnc_engine.dir/' in arg.replace('\\', '/').lower() for arg in fields):
+                    raise SystemExit(f'Legacy source compiled into engine: {rel}')
     if not units and known:
         raise SystemExit('No legacy translation units in compile database')
     inventory.update(('compiled',file,'-') for file in units)
@@ -153,7 +156,7 @@ def main():
         if any(key[0]=='file' for key in removed) and not args.progress:
             raise SystemExit('Use --progress BASE to classify removed files')
         INVENTORY.write_text(''.join(f'{kind}\t{file}\t{key}\t{n}\n' for (kind,file,key),n
-                                     in sorted(current.items()) if n),encoding='utf-8')
+                                     in sorted(current.items()) if n),encoding='utf-8',newline='\n')
 
 
 if __name__=='__main__':

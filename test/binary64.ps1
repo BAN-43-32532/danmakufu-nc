@@ -2,10 +2,19 @@
 # Read existing headless outputs. The HSoB hashes are device-specific
 # (D3D WARP and the captured NVIDIA Vulkan driver), so this is opt-in.
 [CmdletBinding()]
-param([string[]]$HSoB = @(), [string[]]$Dlw = @())
+param([string[]]$HSoB = @(), [string[]]$Dlw = @(), [string]$DlwRoot, [string]$HSoBRoot)
 $ErrorActionPreference = 'Stop'
 if (!$HSoB.Count -and !$Dlw.Count) { throw 'Supply HSoB capture directories or DLW stdout files.' }
 $gold = Get-Content -LiteralPath "$PSScriptRoot/binary64.json" -Raw | ConvertFrom-Json -AsHashtable
+. "$PSScriptRoot/reference.ps1"
+if ($DlwRoot) {
+    $reference = Get-PlaytestReference dlw $DlwRoot -Second
+    if ($reference) { $gold.dlw = $reference.dlw }
+}
+if ($HSoBRoot) {
+    $reference = Get-PlaytestReference hsob $HSoBRoot
+    if ($reference) { $gold.hsob = $reference.hsob }
+}
 $images = 0
 foreach ($folder in $HSoB) {
     foreach ($backend in $gold.hsob.Keys) {

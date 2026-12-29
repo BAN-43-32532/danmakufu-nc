@@ -53,7 +53,7 @@ auto TextureCatalog::release(std::string const& name) -> void {
   ++index_->version;
 }
 
-auto TextureCatalog::request(std::string path) -> Ticket {
+auto TextureCatalog::request(std::string_view path) -> Ticket {
   if (path.empty()) return {};
   return reserve(utility::PathProperty::get_unique(path));
 }
@@ -80,7 +80,7 @@ auto TextureCatalog::reserve(std::string const& key) -> Ticket {
           state->entries.erase(it);
           ++state->version;
         }
-        if (state->released) (*state->released)(name);
+        if (state->released) state->released(name);
       }
     }
   };
@@ -108,8 +108,8 @@ auto TextureCatalog::publish(TextureRef const& entry, std::shared_ptr<preload::G
     )
       return false;
     if (entry->loaded()) return false;
-    if (image && entry->mipmap) {
-      image->mipmap = entry->mipmap;
+    if (image && entry->mipmap != preload::MipmapMode::inherit) {
+      image->mipmap       = entry->mipmap;
       image->pad_to_power = entry->pad_to_power;
     }
     entry->image.swap(image);
@@ -160,7 +160,7 @@ auto TextureCatalog::complete(
       gpu        = std::make_unique<preload::GpuImage>();
       gpu->keyed = preload::bmp_color_key(entry->name);
       image::apply_color_key(*decoded, gpu->keyed);
-      gpu->pixels  = std::move(*decoded);
+      gpu->pixels = std::move(*decoded);
       gpu->remember_alpha();
       gpu->encoded = std::move(*bytes);
     }
@@ -182,13 +182,18 @@ auto TextureCatalog::target(std::string const& name, session::Extent screen, boo
   auto w = extent(screen.width), h = extent(screen.height);
   if (!w || !h) return {};
   auto ticket = reserve(name);
-  if (exact && ticket.entry && !ticket.fresh && ticket.entry->loaded() &&
-      (ticket.entry->get_width() != screen.width || ticket.entry->get_height() != screen.height)) {
+  if (
+    exact
+    && ticket.entry
+    && !ticket.fresh
+    && ticket.entry->loaded()
+    && (ticket.entry->get_width() != screen.width || ticket.entry->get_height() != screen.height)
+  ) {
     {
       std::scoped_lock lock(index_->gate);
       if (index_->named.contains(name)) return {};
       auto it = index_->entries.find(name);
-      if (it != index_->entries.end() && it->second.lock() == ticket.entry) index_->entries.erase(it);
+      if (it != index_->entries.end() && it->second.owner_equal(ticket.entry)) index_->entries.erase(it);
     }
     ticket = reserve(name);
   }
@@ -203,10 +208,11 @@ auto TextureCatalog::target(std::string const& name, session::Extent screen, boo
   return ticket;
 }
 
-auto TextureCatalog::snapshot(bool clear) -> std::vector<TextureRef> {
+auto TextureCatalog::snapshot(bool clear) const -> std::vector<TextureRef> {
   std::vector<TextureRef> live;
   decltype(index_->named) old;
   std::scoped_lock        lock(index_->gate);
+  live.reserve(index_->entries.size());
   for (auto const& weak: index_->entries | std::views::values)
     if (auto data = weak.lock()) live.emplace_back(std::move(data));
   if (clear) {
@@ -224,11 +230,11 @@ auto TextureCatalog::clear() -> void {
 auto TextureCatalog::invalidate() -> void {
   for (auto const& entry: snapshot(false))
     if (entry->loaded() && entry->image) {
-      auto& gpu  = *entry->image;
-      gpu.rt     = {};
-      gpu.handle = {};
+      auto& gpu          = *entry->image;
+      gpu.rt             = {};
+      gpu.handle         = {};
       gpu.premult_handle = {};
-      gpu.mip    = {};
+      gpu.mip            = {};
     }
 }
 

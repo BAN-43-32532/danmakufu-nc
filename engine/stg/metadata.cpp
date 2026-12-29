@@ -7,7 +7,7 @@ import dnc.engine.core.type;
 
 namespace engine::stg {
 namespace {
-using Word   = std::string_view;
+using Word = std::string_view;
 
 constexpr auto digit(char ch) -> bool { return ch >= '0' && ch <= '9'; }
 
@@ -18,8 +18,8 @@ constexpr auto letter(char ch) -> bool {
 constexpr auto newline(char ch) -> bool { return ch == '\r' || ch == '\n'; }
 
 struct Scanner {
-  Word         input;
-  std::size_t  pos{};
+  Word        input;
+  std::size_t pos{};
   std::string error{};
   enum class Kind : std::uint8_t { other, string, integral, real, identifier, line };
   Kind kind{};
@@ -139,7 +139,7 @@ auto directory(Word path) -> std::string {
 constexpr std::array<Word, 6> types{"", "Player", "Single", "Plural", "Stage", "Package"};
 
 struct Directive {
-  Word         name;
+  Word        name;
   std::string ScriptMetadata::* field;
 };
 
@@ -160,7 +160,7 @@ auto parse_metadata(MetadataSource source) -> std::expected<ScriptMetadata, Meta
   if (!decoded) return std::unexpected(MetadataError{1, "Invalid text encoding"});
   auto utf8 = text::to_utf8(decoded->text);
   if (!utf8) return std::unexpected(MetadataError{1, "Invalid script text"});
-  Scanner scanner{.input = *utf8};
+  Scanner        scanner{.input = *utf8};
   ScriptMetadata data;
   bool           found = !source.require_header;
   if (!found) data.type = ScriptType::single;
@@ -182,6 +182,7 @@ auto parse_metadata(MetadataSource source) -> std::expected<ScriptMetadata, Meta
         break;
       }
     } else if (key == "Player") data.players = scanner.player_list();
+    else if (key == "BGM" && source.extended) continue;
     else if (auto it = std::ranges::find(directives, key, &Directive::name); it != std::ranges::end(directives))
       data.*(it->field) = scanner.parse_field();
   }
@@ -189,15 +190,24 @@ auto parse_metadata(MetadataSource source) -> std::expected<ScriptMetadata, Meta
     auto lines = std::ranges::count(scanner.input.substr(0, scanner.pos), '\n');
     return std::unexpected(MetadataError{static_cast<std::size_t>(lines) + 1, std::move(scanner.error)});
   }
-  if (!found) return std::unexpected(MetadataError{});
+  if (!found || (source.extended && data.title.empty())) return std::unexpected(MetadataError{});
   data.path    = source.path;
   data.archive = source.archive;
   if (data.id.empty()) data.id = vfs::split_path(source.path).name;
-  if (data.replay_name.empty()) {
-    // The legacy limit counts Unicode scalar values, not UTF-8 bytes.
-    unsigned count{};
+  if (!source.extended && data.replay_name.empty()) {
+    // The classic limit is eight UTF-16 code units. A split surrogate at
+    // the UTF-8 boundary is represented by the replacement character.
+    unsigned units{};
     for (char c: data.id) {
-      if ((static_cast<unsigned char>(c) & 0xc0u) != 0x80u && ++count > 8) break;
+      auto const lead = static_cast<unsigned char>(c);
+      if ((lead & 0xc0u) != 0x80u) {
+        if (units == 8) break;
+        units += lead >= 0xf0u ? 2u : 1u;
+        if (units > 8) {
+          data.replay_name += "\xef\xbf\xbd";
+          break;
+        }
+      }
       data.replay_name += c;
     }
   }
@@ -206,19 +216,45 @@ auto parse_metadata(MetadataSource source) -> std::expected<ScriptMetadata, Meta
   return data;
 }
 
-auto excluded_extension(Word extension) noexcept -> bool {
+auto excluded_extension(Word extension, bool extended) noexcept -> bool {
+  if (extended) {
+    constexpr auto extensions = std::to_array<Word>(
+      {".dat",
+       ".ttf",
+       ".otf",
+       ".mid",
+       ".wav",
+       ".mp3",
+       ".ogg",
+       ".dxt",
+       ".bmp",
+       ".jpg",
+       ".jpeg",
+       ".tga",
+       ".png",
+       ".ppm",
+       ".dib",
+       ".hdr",
+       ".pfm",
+       ".mqo",
+       ".elem"}
+    );
+    return std::ranges::contains(extensions, extension);
+  }
   // The original extension table contains "jpg" without a leading dot.
-  constexpr auto excluded = std::to_array<Word>({".dat", ".mid", ".wav", ".mp3", ".ogg", ".bmp", ".png", "jpg", ".mqo", ".elem"});
+  constexpr auto excluded =
+    std::to_array<Word>({".dat", ".mid", ".wav", ".mp3", ".ogg", ".bmp", ".png", "jpg", ".mqo", ".elem"});
   return std::ranges::contains(excluded, extension);
 }
 
-auto scan_metadata(std::string const& path, bool require_header) -> std::vector<ScriptMetadata> {
+auto scan_metadata(std::string const& path, bool require_header, bool extended) -> std::vector<ScriptMetadata> {
   std::vector<ScriptMetadata>         result;
   constexpr std::string_view          magic = "ArchiveFile";
   std::array<std::byte, magic.size()> header{};
   auto                                file = io::File::reader(io::native_path(path));
   if (!file || !file->read_exact(0, header) || !file->close()) return result;
   auto collect = [&](MetadataSource src) {
+    src.extended = extended;
     if (auto data = parse_metadata(src)) result.emplace_back(std::move(*data));
   };
   if (std::ranges::equal(header, std::as_bytes(std::span(magic)))) {
@@ -228,28 +264,32 @@ auto scan_metadata(std::string const& path, bool require_header) -> std::vector<
     auto base = directory(path);
     for (auto const& entry: *entries) {
       auto name = base + entry.directory + entry.name;
-      if (excluded_extension(vfs::split_path(name).ext) || entry.size > std::numeric_limits<int>::max()) continue;
+      if (excluded_extension(vfs::split_path(name).ext, extended) || entry.size > std::numeric_limits<int>::max())
+        continue;
       std::vector<std::byte> source(entry.size);
       if (entry.read(source)) collect({name, path, source, require_header});
     }
-  } else if (!excluded_extension(vfs::split_path(path).ext)) {
+  } else if (!excluded_extension(vfs::split_path(path).ext, extended)) {
     if (auto source = vfs::read_file_bytes(path)) collect({path, {}, *source, require_header});
   }
   return result;
 }
 
-auto find_players(std::string const& root) -> std::vector<ScriptMetadata> {
+auto find_players(std::string const& root, bool extended) -> std::vector<ScriptMetadata> {
   std::vector<ScriptMetadata> result;
-  auto visit = [&](this auto&& self, std::string prefix, unsigned depth) -> void {
+  auto                        visit = [&](this auto&& self, std::string prefix, unsigned depth) -> void {
     auto entries = io::list_directory(prefix);
     if (!entries) return;
     if (!prefix.ends_with('/') && !prefix.ends_with('\\')) prefix += '/';
     for (auto const& entry: *entries) {
       if (entry.is_reparse_point) continue;
       auto path = prefix + entry.name;
-      if (entry.is_directory && depth < 128) self(std::move(path), depth + 1);
+      if (entry.is_directory) {
+        if (depth < 128) self(std::move(path), depth + 1);
+        continue;
+      }
       if (!entry.is_regular_file) continue;
-      for (auto& meta: scan_metadata(path, true))
+      for (auto& meta: scan_metadata(path, true, extended))
         if (meta.type == ScriptType::player) result.emplace_back(std::move(meta));
     }
   };
@@ -259,7 +299,7 @@ auto find_players(std::string const& root) -> std::vector<ScriptMetadata> {
 
 auto player_paths(PlayerPaths source) -> std::vector<std::string> {
   std::vector<std::string> paths;
-  auto                      base = directory(source.script);
+  auto                     base = directory(source.script);
   for (auto name: source.names) {
     std::ranges::replace(name, '\\', '/');
     if (name.starts_with("./")) name.replace(0, 2, base);

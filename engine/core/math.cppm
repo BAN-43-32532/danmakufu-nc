@@ -84,33 +84,19 @@ template<vector_type vector>
 constexpr auto normalize(vector v) noexcept -> vector {
   auto const squared = length_squared(v);
   if (!(squared > 0 && squared <= std::numeric_limits<float>::max())) return {};
-  if consteval {
-    double root = squared;
-    for (int i = 0; i < 85; ++i) {
-      auto const next = (root + squared / root) * 0.5;
-      if (next == root) break;
-      root = next;
-    }
-    return v / static_cast<float>(root);
-  } else {
-    return v / std::sqrt(squared);
-  }
+  return v / std::sqrt(squared);
 }
 
 // Row-major storage. Row vectors multiply on the left, as in HLSL mul(position, projection).
 struct Mat4 {
   std::array<std::array<float, 4>, 4> m{};
-  constexpr auto operator==(Mat4 const&) const -> bool = default;
+  constexpr auto                      operator==(Mat4 const&) const -> bool = default;
 };
 
 static_assert(std::is_standard_layout_v<Mat4>);
-static_assert(sizeof(Mat4) == 16 * sizeof(float));
+static_assert(sizeof(Mat4) == 16 * sizeof(float) && alignof(Mat4) == alignof(float));
 
-constexpr auto identity() noexcept -> Mat4 {
-  return {
-    {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}}
-  };
-}
+constexpr auto identity() noexcept -> Mat4 { return {{{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}}}; }
 
 constexpr auto transpose(Mat4 const& a) noexcept -> Mat4 {
   Mat4 out;
@@ -133,55 +119,32 @@ constexpr auto mul(Vec4 v, Mat4 const& a) noexcept -> Vec4 {
 }
 
 constexpr auto translation(float x, float y, float z) noexcept -> Mat4 {
-  return {
-    {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {x, y, z, 1}}}
-  };
+  return {{{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {x, y, z, 1}}}};
 }
 
 constexpr auto scale(float x, float y, float z) noexcept -> Mat4 {
-  return {
-    {{{x, 0, 0, 0}, {0, y, 0, 0}, {0, 0, z, 0}, {0, 0, 0, 1}}}
-  };
+  return {{{{x, 0, 0, 0}, {0, y, 0, 0}, {0, 0, z, 0}, {0, 0, 0, 1}}}};
 }
 
 namespace detail {
 constexpr auto sine_cosine(double angle) noexcept -> Vec2 {
-  if consteval {
-    constexpr double turn = 2 * std::numbers::pi;
-    if (!(angle > -1e18 && angle < 1e18)) return {};
-    angle      -= static_cast<double>(static_cast<std::int64_t>(angle / turn)) * turn;
-    double sine = angle, cosine = 1, term = 1;
-    for (int i = 2; i <= 40; i += 2) {
-      term   *= -angle * angle / (i * (i - 1));
-      cosine += term;
-      sine   += term * angle / (i + 1);
-    }
-    return {static_cast<float>(sine), static_cast<float>(cosine)};
-  } else {
-    return {static_cast<float>(std::sin(angle)), static_cast<float>(std::cos(angle))};
-  }
+  return {static_cast<float>(std::sin(angle)), static_cast<float>(std::cos(angle))};
 }
 }  // namespace detail
 
 constexpr auto rotation_x(double angle) noexcept -> Mat4 {
   auto const [s, c] = detail::sine_cosine(angle);
-  return {
-    {{{1, 0, 0, 0}, {0, c, s, 0}, {0, -s, c, 0}, {0, 0, 0, 1}}}
-  };
+  return {{{{1, 0, 0, 0}, {0, c, s, 0}, {0, -s, c, 0}, {0, 0, 0, 1}}}};
 }
 
 constexpr auto rotation_y(double angle) noexcept -> Mat4 {
   auto const [s, c] = detail::sine_cosine(angle);
-  return {
-    {{{c, 0, -s, 0}, {0, 1, 0, 0}, {s, 0, c, 0}, {0, 0, 0, 1}}}
-  };
+  return {{{{c, 0, -s, 0}, {0, 1, 0, 0}, {s, 0, c, 0}, {0, 0, 0, 1}}}};
 }
 
 constexpr auto rotation_z(double angle) noexcept -> Mat4 {
   auto const [s, c] = detail::sine_cosine(angle);
-  return {
-    {{{c, s, 0, 0}, {-s, c, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}}
-  };
+  return {{{{c, s, 0, 0}, {-s, c, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}}};
 }
 
 constexpr auto ortho_off_center_lh(float left, float right, float bottom, float top, float near_z, float far_z) noexcept
@@ -195,9 +158,7 @@ constexpr auto ortho_off_center_lh(float left, float right, float bottom, float 
 // Raw projection coefficients also cover the legacy zero near plane.
 constexpr auto perspective_from_scale_lh(float y, float aspect, float near_z, float far_z) noexcept -> Mat4 {
   auto const z = far_z / (far_z - near_z);
-  return {
-    {{{y / aspect, 0, 0, 0}, {0, y, 0, 0}, {0, 0, z, 1}, {0, 0, -near_z * z, 0}}}
-  };
+  return {{{{y / aspect, 0, 0, 0}, {0, y, 0, 0}, {0, 0, z, 1}, {0, 0, -near_z * z, 0}}}};
 }
 
 constexpr auto perspective_fov_lh(double fov, float aspect, float near_z, float far_z) noexcept -> Mat4 {

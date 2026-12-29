@@ -14,6 +14,7 @@
 import std;
 import dnc.engine.platform;
 import dnc.engine.audio.sound;
+import dnc.engine.audio.spectrum;
 import dnc.engine.session.entity;
 import dnc.test.fixture;
 import dnc.engine.core;
@@ -40,7 +41,7 @@ using byte_buffer = std::vector<std::byte>;
 auto check(bool condition, std::source_location loc = std::source_location::current()) -> void {
   if (!condition) {
     std::print(stderr, "Failed at audio.cpp:{:d}\n", loc.line());
-    std::exit(1);
+    std::terminate();
   }
 }
 
@@ -86,16 +87,73 @@ auto wave(unsigned format, unsigned bits, byte_buffer const& data, unsigned rate
   return bytes;
 }
 
+// Direct DFT oracle, independent of the runtime FFT and its convolution padding.
+auto spectrum_cases() -> void {
+  struct Length {
+    unsigned requested, transformed;
+  };
+
+  for (auto [frames, length]: std::to_array<Length>({
+         {32, 32},
+         {47, 32},
+         {48, 32},
+         {49, 49},
+         {53, 53},
+         {64, 64},
+         {97, 97}
+  }))
+    for (auto channels: {1u, 2u}) {
+      std::vector<float> input(frames * channels);
+      for (unsigned i{}; i < frames; ++i) {
+        input[i * channels] = static_cast<float>(static_cast<int>(i * 19 % 31) - 15) / 16.F;
+        if (channels == 2) input[i * channels + 1] = .25F;
+      }
+      for (bool label: {false, true})
+        for (auto available: {frames, frames / 3}) {
+          auto const          used = std::ranges::min({length, available, label ? frames : frames / channels});
+          std::vector<double> reference;
+          for (unsigned k{1}; k < length / 2; ++k) {
+            std::complex<double> bin{};
+            for (unsigned j{}; j < used; ++j) {
+              double const x      = 2. * std::numbers::pi * j;
+              auto const   window = .54 * (1. - std::cos(x / (length - 1)));
+              bin                += window * input[j * channels] * std::polar(1., x * k / length);
+            }
+            reference.push_back(std::log(1. + std::norm(bin)));
+            if (k == length / 2 - 1) reference.push_back(bin.real());
+          }
+          for (bool logarithmic: {false, true}) {
+            std::vector<double> actual(139);
+            Spectrum const      settings{
+              .frames = frames, .channels = channels, .bits = 16, .zlabel = label, .logarithmic = logarithmic
+            };
+            settings.analyze(std::span{input}.first(available * channels), actual);
+            for (unsigned i{}; i < actual.size(); ++i) {
+              auto const p = static_cast<double>(i) / static_cast<double>(actual.size());
+              auto const t = (logarithmic ? (std::pow(10., 1.69460519893 * p) - 1.) / 49.5 : p) * (length / 2 - 1);
+              auto const a = static_cast<unsigned>(t);
+              auto const f = t - a;
+              auto const expected = std::lerp(reference[a], reference[a + 1], f * f * (3 - 2 * f));
+              check(std::abs(actual[i] - expected) < 1e-9);
+            }
+          }
+        }
+    }
+}
+
 auto decode(byte_buffer const& bytes, codec codec) -> void {
   auto d = Decoder::open(ByteSource::memory(bytes));
   check(d && d->info().codec == codec);
-  auto const [kind, rate, channels, frames, bits, align] = d->info();
+  auto const info = d->info();
+  auto const rate = info.sample_rate, channels = info.channels;
+  auto const frames = info.frames;
+  auto const bits = info.bits_per_sample, align = info.block_align;
   check(bits > 0 && (codec != codec::wav || align == channels * ((bits + 7) / 8)));
   check(frames > 500 && (codec == codec::wav ? rate == 8000 && channels == 1 : rate == 44100 && channels == 2));
   std::vector<float> reference(frames * channels), block(127 * channels);
   for (std::size_t n = 0; n < frames;) {
     auto const count = d->read(block);
-    check(count && *count == std::min<std::size_t>(127, frames - n));
+    check(count && *count == std::ranges::min(127uz, static_cast<std::size_t>(frames - n)));
     std::ranges::copy_n(block.begin(), *count * channels, reference.begin() + n * channels);
     n += *count;
   }
@@ -187,7 +245,7 @@ auto clock_test(byte_buffer const& bytes) -> void {
   check(a.seek(h, 0.75) && a.voice_snapshot(h)->position == 0.25);
   check(a.set_pan(h, -120) && a.voice_snapshot(h)->pan == -100 && a.set_volume(h, 150) && a.volume(h) == 100);
   check(a.set_volume(h, 50) && a.set_division(h, division::bgm) && a.set_division_volume(division::bgm, 50));
-  check(std::abs(a.voice_snapshot(h)->gain - std::pow(0.25, 1.66)) < 1e-10);
+  check(std::abs(a.voice_snapshot(h)->gain - std::pow(10., -1998. / 2000.)) < 1e-10);
   check(std::abs(a.voice_snapshot(h, false)->gain - 0.25) < 1e-12);
   check(a.set_division(h, division::voice) && a.voice_snapshot(h)->division_volume == 100);
   check(a.set_fade(h, 20) && a.fade_rate(h) == 20 && a.advance(0.5) && a.volume(h) == 60);
@@ -216,7 +274,9 @@ auto clock_test(byte_buffer const& bytes) -> void {
 auto probe_wave(bool large) -> byte_buffer {
   std::vector<float> pcm(large ? ((1u << 20u) - 44) / sizeof(float) : 12000);
   for (std::size_t i = 0; i < pcm.size(); ++i)
-    pcm[i] = float(std::sin(double(i) * 2 * std::numbers::pi / 48) * (i >= 48 && i < 192 ? 0.85 : 0.1));
+    pcm[i] = static_cast<float>(
+      std::sin(static_cast<double>(i) * 2 * std::numbers::pi / 48) * (i >= 48 && i < 192 ? 0.85 : 0.1)
+    );
   auto const data = std::as_bytes(std::span(pcm));
   return wave(3, 32, {data.begin(), data.end()}, 48000);
 }
@@ -254,7 +314,7 @@ auto tempo_probe() -> void {
     float peak_delta{};
     for (std::size_t i = 1; i < count; ++i) {
       crossings += samples[i] > 0 && samples[i - 1] <= 0;
-      peak_delta = std::max(peak_delta, std::abs(samples[i] - samples[i - 1]));
+      peak_delta = std::ranges::max(peak_delta, std::abs(samples[i] - samples[i - 1]));
     }
     double const hz = crossings * speed;
     std::println("tempo={} frames={} pitch={} Hz max_delta={:.5f}", speed, count, hz, peak_delta);
@@ -262,7 +322,7 @@ auto tempo_probe() -> void {
     check(offline.play(h).has_value());
     std::array<float, 317> block{};
     for (std::size_t i = 0; i < count; i += block.size()) {
-      auto n = std::min(block.size(), count - i);
+      auto n = std::ranges::min(block.size(), count - i);
       check(offline.render_offline(h, block) == n);
       check(std::ranges::equal(std::span(block).first(n), std::span(samples).subspan(i, n)));
     }
@@ -327,7 +387,7 @@ auto shared_se(byte_buffer const& bytes) -> void {
   check(fresh->start_voice_playback() && fresh->stop_voice_playback() && survivor->is_voice_playing());
 
   auto const before = audio.output_status().voices_played;
-  auto const rest   = 4.0 / 60.0 - double(onset.size()) / survivor->sample_rate();
+  auto const rest   = 4.0 / 60.0 - static_cast<double>(onset.size()) / survivor->sample_rate();
   for (int i = 0; i < 10; ++i) {
     check(audio.advance(rest).has_value());
     play();
@@ -335,7 +395,7 @@ auto shared_se(byte_buffer const& bytes) -> void {
   check(audio.output_status().voices_played == before + 10);
   survivor.reset();
   check(!audio.voice_snapshot(voice) && fresh->start_voice_playback());
-  std::puts("Shared SE: retired voice replayed, 10/10 four-frame PCM onsets, independent replacement passed");
+  std::println("Shared SE: retired voice replayed, 10/10 four-frame PCM onsets, independent replacement passed");
 }
 
 auto onsets(byte_buffer const& bytes, bool resident) -> void {
@@ -360,7 +420,7 @@ auto onsets(byte_buffer const& bytes, bool resident) -> void {
       auto const level = std::abs(pcm[i]);
       check(std::isfinite(level));
       quiet   = level < 0.01F ? quiet + 1 : 0;
-      longest = std::max(longest, quiet);
+      longest = std::ranges::max(longest, quiet);
       if (level > 0.5F && (peaks.empty() || i - peaks.back() > 240)) peaks.push_back(i);
     }
     std::print(
@@ -382,7 +442,7 @@ auto sound_info(byte_buffer const& bytes, bool local) -> void {
   AudioSystem audio(audio_output_mode::offline_pcm);
   auto const  h      = audio.create_voice(ByteSource::memory(bytes)).value();
   auto const  stream = audio.voice_snapshot(h)->stream;
-  auto const  rate   = double(stream.sample_rate);
+  auto const  rate   = static_cast<double>(stream.sample_rate);
   auto        p      = style(bytes, stream);
   check(p.retrigger_if_playing == local);
   p.loop_enable    = true;
@@ -416,6 +476,21 @@ auto controls(byte_buffer const& wav) -> void {
   check(woo_gain(0) == 0 && woo_gain(2) == 1);
   AudioSystem a;
   auto const  h = a.create_voice(ByteSource::memory(wav)).value();
+  // DirectSound SetVolume accepts a LONG. Check the four observed effect
+  // levels and a pair where rounding each factor separately gives -642.
+  auto        check_level = [&](double volume, double group, int hundredths) {
+    check(a.set_volume(h, volume) && a.set_division_volume(division::se, group));
+    auto const gain = a.voice_snapshot(h)->gain;
+    check(std::abs(gain - std::pow(10., static_cast<double>(hundredths) / 2000.)) < 1e-10);
+  };
+  check_level(25, 100, -1998);
+  check_level(35, 100, -1513);
+  check_level(40, 100, -1321);
+  check_level(50, 100, -999);
+  check_level(80, 80, -643);
+  check_level(100, 100, 0);
+  check(a.set_division_volume(division::se, 0) && a.voice_snapshot(h)->gain == 0);
+  check(a.set_division_volume(division::se, 100).has_value());
   check(
     a.set_pan(h, 110)
     && a.voice_snapshot(h)->right == 1
@@ -494,13 +569,20 @@ auto stress(byte_buffer const& bytes) -> void {
     check(playback_progressed(audio, next));
     check(audio.destroy_voice(next).has_value());
   }
+  std::barrier closing{2};
+  std::jthread stop{[&] {
+    closing.arrive_and_wait();
+    audio.quiesce();
+  }};
+  closing.arrive_and_wait();
   audio.quiesce();
+  stop.join();
   auto const s = audio.output_status();
   std::print(
     "stress rounds=32 sources={:d} released={:d} HRESULT=0x{:08X}\n",
     s.source_voices_created,
     s.source_voices_destroyed,
-    unsigned(s.hresult)
+    static_cast<unsigned>(s.hresult)
   );
   check(
     s.source_voices_created == s.source_voices_destroyed
@@ -564,15 +646,16 @@ void peak_limiter() {
     check(out.ValidFrameCount == n && out.BufferFlags == XAPO_BUFFER_VALID);
   };
   alignas(16) std::array<float, count * 2> block;
-  auto const                               phase = [](unsigned i) { return double(i) * 2 * std::numbers::pi / 48000; };
+  auto const phase = [](unsigned i) { return static_cast<double>(i) * 2 * std::numbers::pi / 48000; };
   for (float amplitude: {.001f, .1f, .5f, .95f}) {
     float max_error{};
     for (unsigned j = 0; j < 60; ++j) {
       for (unsigned i = 0; i < count; ++i)
-        block[i * 2] = block[i * 2 + 1] = amplitude * float(std::sin(500 * phase(j * count + i)));
+        block[i * 2] = block[i * 2 + 1] = amplitude * static_cast<float>(std::sin(500 * phase(j * count + i)));
       auto const original = block;
       process(block);
-      for (std::size_t i = 0; i < block.size(); ++i) max_error = std::max(max_error, std::abs(block[i] - original[i]));
+      for (std::size_t i = 0; i < block.size(); ++i)
+        max_error = std::ranges::max(max_error, std::abs(block[i] - original[i]));
       check(block == original);
     }
     std::print("peak_test,tone,{:.6f},{:.6f},{:.9g},0\n", amplitude, amplitude, max_error);
@@ -582,19 +665,20 @@ void peak_limiter() {
   auto const exact = impulse;
   process(impulse);
   check(impulse == exact);
-  std::puts("peak_test,impulse,0.5,0.5,0,0");
+  std::println("peak_test,impulse,0.5,0.5,0,0");
   float before{}, after{};
   for (unsigned j = 0; j < 60; ++j) {
     for (unsigned i = 0; i < count; ++i) {
       auto const x = phase(j * count + i);
-      auto const v = .5f * float(std::sin(500 * x)) + float(std::sin(1000 * x) + std::sin(1500 * x));
-      before       = std::max(before, std::abs(v));
+      auto const v =
+        .5f * static_cast<float>(std::sin(500 * x)) + static_cast<float>(std::sin(1000 * x) + std::sin(1500 * x));
+      before       = std::ranges::max(before, std::abs(v));
       block[i * 2] = block[i * 2 + 1] = v;
     }
     process(block);
     for (auto v: block) {
       check(std::isfinite(v) && std::abs(v) <= 1);
-      after = std::max(after, std::abs(v));
+      after = std::ranges::max(after, std::abs(v));
     }
   }
   check(before > 2.19f && after > .99999f);
@@ -610,20 +694,20 @@ void peak_limiter() {
   unsigned crossing{};
   for (unsigned j = 0; j < 40; ++j) {
     for (unsigned i = 0; i < count; ++i) {
-      block[2 * i]     = .5f * float(std::sin(500 * phase(j * count + i)));
+      block[2 * i]     = .5f * static_cast<float>(std::sin(500 * phase(j * count + i)));
       block[2 * i + 1] = .25f;
     }
     process(block);
     for (unsigned i = 0; i < count; ++i) {
       auto const gain = block[i * 2 + 1] * 4;
       check(gain >= previous && gain <= 1);
-      largest  = std::max(largest, gain - previous);
+      largest  = std::ranges::max(largest, gain - previous);
       previous = gain;
       if (!crossing && gain >= .99f) crossing = j * count + i + 1;
     }
   }
   check(crossing > 0 && crossing <= 14400 && previous >= .99f && largest < .0002f);
-  std::print("peak_test,recover,0.5,{:.9g},{:.9g},{:.6f}\n", previous, largest, double(crossing) / 48);
+  std::print("peak_test,recover,0.5,{:.9g},{:.9g},{:.6f}\n", previous, largest, static_cast<double>(crossing) / 48);
   stereo = {2, .5f};
   process(stereo);
   for (unsigned i = 0; i < 30; ++i) {
@@ -649,7 +733,7 @@ void peak_limiter() {
   };
   process(dirty);
   check(dirty == std::array{0.f, 0.f, 0.f, .125f, .5f, .25f});
-  std::puts("peak_test,nonfinite,3,0,0,0");
+  std::println("peak_test,nonfinite,3,0,0,0");
   IXAPO_UnlockForProcess(limiter);
   check(IXAPO_Release(limiter) == 0);
 }
@@ -705,7 +789,7 @@ auto hardware(byte_buffer const& bytes) -> void {
     auto const expected = static_cast<float>(woo_gain(.5));
     for (unsigned i = 0; i < 500 && !a.output_status().reroutes; ++i) std::this_thread::sleep_for(2ms);
     check(a.output_status().reroutes && a.output_status().division_gains[0] == expected);
-    check(a.set_volume(*h, 50) && std::abs(a.voice_snapshot(*h)->gain - woo_gain(.25)) < 1e-7);
+    check(a.set_volume(*h, 50) && std::abs(a.voice_snapshot(*h)->gain - std::pow(10., -1998. / 2000.)) < 1e-7);
     check(a.set_division(*h, division::voice).has_value());
     check(a.set_volume(*h, 0).has_value());
     auto p = style(bytes, a.voice_snapshot(*h)->stream);
@@ -768,7 +852,7 @@ auto hardware(byte_buffer const& bytes) -> void {
       "shutdown created={:d} released={:d} HRESULT=0x{:08X}\n",
       done.source_voices_created,
       done.source_voices_destroyed,
-      unsigned(done.hresult)
+      static_cast<unsigned>(done.hresult)
     );
     check(
       done.source_voices_created == 2 && done.source_voices_created == done.source_voices_destroyed && !done.hresult
@@ -1244,7 +1328,7 @@ auto main(int argc, char** argv) -> int {
     for (bool small: {true, false}) {
       PlayParams p{.loop_enable = true, .loop_start = 1, .loop_end = 2};
       StreamInfo stream{format, 48000, 2, small ? 96000u : 96001u};
-      p.retrigger_if_playing = stream.uses_static_buffer((1u << 20u) - unsigned(small));
+      p.retrigger_if_playing = stream.uses_static_buffer((1u << 20u) - static_cast<unsigned>(small));
       if (format != codec::wav) check(stream.uses_static_buffer(1u << 22u) == small);
       else check(stream.uses_static_buffer(42u));
       apply_sound_info(p, 3, 4);
@@ -1253,7 +1337,7 @@ auto main(int argc, char** argv) -> int {
     }
   check(keep_player(true, false, false) && keep_player(true, true, true));
   check(!keep_player(false, false, true) && !keep_player(true, true, false));
-  std::puts("Woo retrigger, SoundInfo and cached-player lifetime passed");
+  std::println("Woo retrigger, SoundInfo and cached-player lifetime passed");
   check(StreamInfo{}.duration() == 0.0);
   byte_buffer pcm(16000);
   for (std::size_t i = 1; i < pcm.size(); i += 2) pcm[i] = static_cast<std::byte>(i);
@@ -1339,6 +1423,23 @@ auto main(int argc, char** argv) -> int {
   decode(mp3, codec::mp3);
   auto const packed = tone("packed.wav");
   decode(packed, codec::mp3);
+  spectrum_cases();
+  {
+    AudioSystem audio{audio_output_mode::offline_pcm};
+    StaticPcm   resident;
+    check(!audio.create_voice(ByteSource::memory(mp3), nullptr, false));
+    check(!audio.create_voice(ByteSource::memory(extended), nullptr, false));
+    check(audio.create_voice(ByteSource::memory(packed), &resident, false).has_value() && resident);
+    check(audio.create_voice(ByteSource{}, &resident, false).has_value());
+    StreamInfo info{
+      .codec = codec::wav, .sample_rate = 48000, .channels = 2, .frames = 200000, .wave_bytes = (1u << 20u) - 4u
+    };
+    check(info.supported_by_sx() && info.retrigger(1u << 20u, true) && !info.retrigger(1u << 20u, false));
+    info.wave_bytes += 4;
+    check(!info.retrigger(1u << 20u, true));
+    info.wave_extensible = true;
+    check(!info.supported_by_sx());
+  }
   auto const marker  = std::as_bytes(std::span("data", 4));
   auto const payload = std::ranges::search(packed, marker);
   check(!payload.empty() && packed.end() - payload.end() > 4);
@@ -1349,7 +1450,7 @@ auto main(int argc, char** argv) -> int {
   sound_info(short_mp3, true);
   for (auto const* sample: {&long_wav, &long_ogg, &mp3}) sound_info(*sample, false);
   sound_info(wave(85, 16, mp3), false);
-  std::puts("SoundInfo loops and restart policy passed: static + stream WAV, Ogg, MP3 and RIFF 85");
+  std::println("SoundInfo loops and restart policy passed: static + stream WAV, Ogg, MP3 and RIFF 85");
   ogg_playback.join();
   wav_playback.join();
   transport_stress.join();
@@ -1361,5 +1462,5 @@ auto main(int argc, char** argv) -> int {
   subsample_loop_and_resume(wav);
   midi_rejection();
   odd_sized_final_wav_chunk();
-  std::puts("PASS: clock, short reads, PCM8/16/24/32, float/extensible, Vorbis, VBR MP3, RIFF 85, seek and loop");
+  std::println("PASS: clock, short reads, PCM8/16/24/32, float/extensible, Vorbis, VBR MP3, RIFF 85, seek and loop");
 }

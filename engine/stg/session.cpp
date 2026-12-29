@@ -80,7 +80,7 @@ auto package_work(std::function_ref<void()> work, std::function_ref<bool()> clos
 
 auto PseudoSlowInformation::add(int rate, SlowOwner owner, int target) -> void {
   auto index = std::to_underlying(owner);
-  if (index < sources_.size()) sources_[index][target] = std::ranges::clamp(rate, 1, standard);
+  if (index < sources_.size()) sources_[index][target] = std::ranges::clamp(rate, 1, standard_);
 }
 
 auto PseudoSlowInformation::remove(SlowOwner owner, int target) -> void {
@@ -89,7 +89,7 @@ auto PseudoSlowInformation::remove(SlowOwner owner, int target) -> void {
 }
 
 auto PseudoSlowInformation::fps() const noexcept -> int {
-  int rate = standard;
+  int rate = standard_;
   for (auto const& source: sources_)
     if (auto pos = source.find(all); pos != source.end()) rate = std::ranges::min(rate, pos->second);
   return rate;
@@ -98,10 +98,10 @@ auto PseudoSlowInformation::fps() const noexcept -> int {
 auto PseudoSlowInformation::next() noexcept -> void {
   auto rate = fps();
   valid_    = true;
-  if (rate == standard) return;
+  if (rate == standard_) return;
   current_ += rate;
-  valid_    = current_ >= standard;
-  if (valid_) current_ -= standard;
+  valid_    = current_ >= standard_;
+  if (valid_) current_ -= standard_;
 }
 
 auto ErrorQueue::push(std::string message) -> void {
@@ -121,7 +121,7 @@ auto ErrorQueue::pending() const -> bool {
 
 auto ErrorQueue::text() const -> std::string {
   std::scoped_lock lock(mutex_);
-  std::string     result;
+  std::string      result;
   for (auto const& message: messages_)
     if (message != "Retry") {
       result += message;
@@ -260,9 +260,12 @@ auto SystemState::enter_end(bool replay, std::function_ref<bool()> prepare) -> v
   else if (prepare()) scene = Scene::end;
 }
 
-auto
-SystemState::start_extension(Extension kind, StageState* stage, std::function_ref<void(ExtensionStep)> dispatch, bool extended) const
-  -> void {
+auto SystemState::start_extension(
+  Extension                              kind,
+  StageState*                            stage,
+  std::function_ref<void(ExtensionStep)> dispatch,
+  bool                                   extended
+) const -> void {
   if (!extended && kind == Extension::pause) dispatch(ExtensionStep::enter);
   dispatch(ExtensionStep::manager);
   if (kind != Extension::save) dispatch(ExtensionStep::transition);

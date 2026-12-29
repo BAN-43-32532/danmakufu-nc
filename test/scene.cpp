@@ -14,7 +14,7 @@ namespace fs = std::filesystem;
 void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
     std::println("scene check failed at line {}", loc.line());
-    std::exit(1);
+    std::terminate();
   }
 }
 
@@ -22,7 +22,7 @@ void text_files(fs::path const& root) {
   ScriptTextFile   text;
   auto             in   = root / "input";
   std::string_view data = "first\r\nsecond\nthird\rlast\r";
-  check(bool(engine::io::atomic_write(in.native(), std::as_bytes(std::span(data)))));
+  check(static_cast<bool>(engine::io::atomic_write(in.native(), std::as_bytes(std::span(data)))));
   check(text.open_read(in.wstring()) && text.size() == data.size());
   check(
     text.line_count() == 5
@@ -88,7 +88,7 @@ void binary_files(fs::path const& root) {
     put(1.25);
   }
   for (unsigned char c: std::string_view("\x95\x5c\xe8\xa1\xa8\x68\x88\x88\x68")) data.push_back(std::byte{c});
-  check(bool(engine::io::atomic_write(path.native(), data)));
+  check(static_cast<bool>(engine::io::atomic_write(path.native(), data)));
   ScriptBinaryFile file;
   check(file.open_read(path.wstring()));
   for (auto order: {ByteOrder::little, ByteOrder::big}) {
@@ -257,7 +257,7 @@ void geometry_boundaries() {
     session.viewport = {0, 0, size.width, size.height};
     Transform3D::coordinate_matrices(session);
     check(screen() == fallback && session.projection == m::identity());
-    projection.set_projection(float(size.width), float(size.height), 1, 2000);
+    projection.set_projection(static_cast<float>(size.width), static_cast<float>(size.height), 1, 2000);
     check(projection.mat_projection_ == expected);
     quad.set_source_rect({1, 2, 3, 4}, size);
     check(quad.vertex(0)->texcoord == m::Vec2{1, 2});
@@ -362,19 +362,12 @@ void geometry() {
       engine::preload::GpuImage img;
       img.pixels.width  = static_cast<unsigned>(tw);
       img.pixels.height = static_cast<unsigned>(th);
-      img.pixels.rgba.assign(std::size_t(tw) * th * 4uz, 0);
+      img.pixels.rgba.assign(static_cast<std::size_t>(tw) * th * 4uz, 0);
       return img;
     };
-    auto set_px = [](
-      engine::preload::GpuImage& img,
-      int                        x,
-      int                        y,
-      std::uint8_t               r,
-      std::uint8_t               g,
-      std::uint8_t               b,
-      std::uint8_t               a
-    ) {
-      auto const i = (std::size_t(y) * img.pixels.width + std::size_t(x)) * 4uz;
+    auto set_px =
+      [](engine::preload::GpuImage& img, int x, int y, std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a) {
+      auto const i           = (static_cast<std::size_t>(y) * img.pixels.width + static_cast<std::size_t>(x)) * 4uz;
       img.pixels.rgba[i + 0] = r;
       img.pixels.rgba[i + 1] = g;
       img.pixels.rgba[i + 2] = b;
@@ -404,7 +397,7 @@ void geometry() {
       for (int x = 200; x <= 200 + (y - 200) / 2; ++x) set_px(atlas, x, y, 255, 100, 0, 255);
     // Single-axis symmetric arrow centered at x=16.0 inside [0, 31) (w=31, symmetric at dx=+0.5).
     for (int y = 200; y < 220; ++y) {
-      int const half = std::max(0, (y - 200) / 3);
+      int const half = std::ranges::max(0, (y - 200) / 3);
       for (int x = 16 - half; x <= 16 + half; ++x) set_px(atlas, x, y, 255, 255, 255, 255);
     }
 
@@ -415,6 +408,43 @@ void geometry() {
     check(pivot_offset(&atlas, {200, 0, 215, 15}) == std::array{0.f, 0.f});
     check(pivot_offset(&atlas, {200, 200, 231, 231}) == std::array{0.f, 0.f});
     check(pivot_offset(&atlas, {0, 200, 31, 231}) == std::array{.5f, 0.f});
+
+    {
+      auto source = make_atlas(600, 64);
+      paint_circle(source, 31.5, 31.5, 8.0, 0, 0, 64, 64);
+      source.remember_alpha();
+      auto png = engine::image::encode_image(source.pixels, 2);
+      check(png.has_value());
+      source.encoded = std::move(*png);
+      source.pixels.rgba.clear();
+      RenderSession context{{}};
+      auto&         scratch = context.pivot_source;
+      check(pivot_offset(&source, {600, 64, 0, 0}, &scratch) == std::array{0.f, 0.f});
+      check(pivot_offset(&source, {599, 64, 900, 0}, &scratch) == std::array{0.f, 0.f});
+      check(scratch.decodes == 0);
+      check(pivot_offset(&source, {-600, 0, 63, 63}, &scratch) == std::array{.5f, .5f});
+      check(scratch.decodes == 1 && scratch.slots.front().image_id == source.image_id);
+      auto const* storage = scratch.slots.front().pixels.rgba.data();
+      check(pivot_offset(&source, {64, 64, 1, 1}, &scratch) == std::array{-.5f, -.5f});
+      check(scratch.slots.front().pixels.rgba.data() == storage);
+      source.keyed = true;
+      check(pivot_offset(&source, {0, 0, 63, 63}, &scratch) == std::array{.5f, .5f});
+      check(scratch.decodes == 2 && scratch.slots[1].keyed);
+      auto blank = make_atlas(600, 64);
+      auto other = engine::image::encode_image(blank.pixels, 2);
+      check(other.has_value());
+      blank.encoded = std::move(*other);
+      blank.keyed   = true;
+      blank.pixels.rgba.clear();
+      check(pivot_offset(&blank, {0, 0, 63, 63}, &scratch) == std::array{0.f, 0.f});
+      check(scratch.slots[2].image_id == blank.image_id);
+      source.keyed = false;
+      static_cast<void>(pivot_offset(&source, {0, 0, 62, 62}, &scratch));
+      check(scratch.decodes == 3 && scratch.slots.front().pixels.rgba.data() == storage);
+      context.collect();
+      static_cast<void>(pivot_offset(&source, {1, 1, 62, 62}, &scratch));
+      check(scratch.decodes == 3 && scratch.slots.front().pixels.rgba.data() == storage);
+    }
 
     // After GPU upload clears pixels, cache hits remain valid and encoded fallback decodes lazily.
     atlas.pixels.rgba.clear();
@@ -612,6 +642,20 @@ auto texture_lifetime() -> void {
   session.request.name           = "d3d11";
   session.request.strict         = true;
   check(session.start());
+  {
+    std::string          report;
+    engine::image::Image sample{
+      2, 1, {0, 0, 0, 255, 0, 0, 0, 255}
+    };
+    ++session.frames;
+    check(!session.report_capture(sample, report));
+    sample.rgba = {120, 120, 120, 255, 120, 120, 120, 255};
+    check(!session.report_capture(sample, report));
+    sample.rgba = {0, 0, 0, 255, 120, 120, 120, 255};
+    report.clear();
+    check(session.report_capture(sample, report) && report.contains("nonblack=1 colored=0"));
+    --session.frames;
+  }
   engine::runtime::TextureCatalog catalog;
   auto                            ticket{catalog.reserve("coverage")};
   auto                            data{

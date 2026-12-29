@@ -20,7 +20,7 @@ import dnc.engine.core.vfs;
 namespace {
 std::string contents(engine::runtime::ResourceReader& reader) {
   std::string s(static_cast<std::size_t>(reader.size()), '\0');
-  if (reader.read(std::as_writable_bytes(std::span{s})) != s.size()) std::abort();
+  if (reader.read(std::as_writable_bytes(std::span{s})) != s.size()) std::terminate();
   return s;
 }
 namespace fs = std::filesystem;
@@ -29,7 +29,7 @@ using namespace engine;
 auto check(bool ok, std::source_location loc = std::source_location::current()) -> void {
   if (!ok) {
     std::print(stderr, "resources check failed at {:d}\n", loc.line());
-    std::abort();
+    std::terminate();
   }
 }
 
@@ -80,7 +80,7 @@ auto archive(
   if (compressed) table = block(table);
   return "ArchiveFile"
        + word(2)
-       + char(compressed)
+       + static_cast<char>(compressed)
        + word(compressed ? static_cast<unsigned>(table.size()) : 0)
        + table
        + "raw"
@@ -224,7 +224,7 @@ auto archives(fs::path const& root) -> void {
     put(pack, archive(compressed, true, true));
     check(!vfs::index_archive(engine::io::utf8_path(pack.wstring())));
     auto damaged = archive(compressed, true);
-    damaged[20]  = char(127);
+    damaged[20]  = static_cast<char>(127);
     put(pack, damaged);
     check(!vfs::index_archive(engine::io::utf8_path(pack.wstring())));
     auto data = archive(compressed);
@@ -395,10 +395,10 @@ auto archives(fs::path const& root) -> void {
   }
   {
     // Loose relative file lookup must still fall back to CWD when absent under module root.
-    auto const rel_dir = fs::path("vfs_cwd_fallback_test");
-    fs::create_directories(rel_dir);
-    put(rel_dir / "probe.txt", "cwd");
-    verify(vfs.open("vfs_cwd_fallback_test/probe.txt", "C:/nonexistent_module_root/"), "cwd");
+    auto const rel_dir = std::format("vfs-cwd-{}", test_files::process_id());
+    check(fs::create_directory(rel_dir));
+    put(fs::path{rel_dir} / "probe.txt", "cwd");
+    verify(vfs.open(rel_dir + "/probe.txt", "C:/nonexistent_module_root/"), "cwd");
     fs::remove_all(rel_dir);
   }
   auto const file = root / "woo.txt", pack = root / "writer.dat";
@@ -612,7 +612,7 @@ auto png_stream(unsigned width, unsigned height, unsigned stride, ImageBytes con
   // Emit stored DEFLATE blocks with zlib checksums.
   ImageBytes encoded{0x78, 1};
   for (std::size_t pos = 0; pos < rows.size();) {
-    auto const n = std::min(65535uz, rows.size() - pos);
+    auto const n = std::ranges::min(65535uz, rows.size() - pos);
     encoded.push_back(pos + n == rows.size());
     for (auto len: {n, ~n}) {
       encoded.push_back(static_cast<std::uint8_t>(len));
@@ -695,8 +695,10 @@ auto png_filters() -> void {
 
 auto dds_bc3() -> void {
   std::vector<std::uint8_t> data(128 + 32);
-  auto set = [&](unsigned offset, std::uint32_t value) { std::memcpy(data.data() + offset, &value, 4); };
-  std::memcpy(data.data(), "DDS ", 4);
+  auto                      set = [&](unsigned offset, std::uint32_t value) {
+    std::ranges::copy(std::bit_cast<std::array<std::uint8_t, 4>>(value), data.begin() + offset);
+  };
+  std::ranges::copy(std::string_view{"DDS "}, data.begin());
   set(4, 124);
   set(8, 0x81007);
   set(12, 4);
@@ -704,7 +706,7 @@ auto dds_bc3() -> void {
   set(20, 32);
   set(76, 32);
   set(80, 4);
-  std::memcpy(data.data() + 84, "DXT5", 4);
+  std::ranges::copy(std::string_view{"DXT5"}, data.begin() + 84);
   set(108, 0x1000);
   // Blue to red, indices 0..3. Six interpolated alpha levels, including the last texel.
   data[128] = 255;
@@ -980,5 +982,5 @@ auto main() -> int {
   images();
   png_filters();
   fs::remove_all(root);
-  std::puts("VFS slices, compressed table, Woo writer, image decoders and MQO compatibility passed");
+  std::println("VFS slices, compressed table, Woo writer, image decoders and MQO compatibility passed");
 }

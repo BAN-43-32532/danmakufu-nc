@@ -5,10 +5,10 @@ import dnc.engine.graphics.shader;
 
 export namespace engine::shader {
 struct VertexConstants {
-  math::Mat4 world, view, projection, view_projection, world_view_projection;
+  math::Mat4  world, view, projection, view_projection, world_view_projection;
   math::Color tint, fog_color;
-  math::Vec2 fog_distance;
-  bool fog_enabled{};
+  math::Vec2  fog_distance;
+  bool        fog_enabled{};
 };
 
 struct TextureSlot {
@@ -19,15 +19,15 @@ struct TextureSlot {
 // Numeric constants and texture slots are stored in separate typed tables so
 // small scalars never carry matrix or vector-array storage overhead.
 class ShaderInstanceState {
-  std::string                                                 technique_;
+  std::string                                                   technique_;
   std::map<std::string, std::int32_t, std::less<>>              integers_;
   std::map<std::string, std::vector<std::int32_t>, std::less<>> integer_arrays_;
-  std::map<std::string, float, std::less<>>                   scalars_;
-  std::map<std::string, math::Vec4, std::less<>>              vectors_;
-  std::map<std::string, math::Mat4, std::less<>>              matrices_;
-  std::map<std::string, std::vector<float>, std::less<>>      scalar_arrays_;
-  std::map<std::string, std::vector<math::Mat4>, std::less<>> matrix_arrays_;
-  std::map<std::string, TextureSlot, std::less<>>             textures_;
+  std::map<std::string, float, std::less<>>                     scalars_;
+  std::map<std::string, math::Vec4, std::less<>>                vectors_;
+  std::map<std::string, math::Mat4, std::less<>>                matrices_;
+  std::map<std::string, std::vector<float>, std::less<>>        scalar_arrays_;
+  std::map<std::string, std::vector<math::Mat4>, std::less<>>   matrix_arrays_;
+  std::map<std::string, TextureSlot, std::less<>>               textures_;
 
   auto erase_parameter(std::string_view name) -> void;
 
@@ -51,14 +51,14 @@ class ShaderInstanceState {
   [[nodiscard]] auto matrix_array(std::string_view name) const -> std::vector<math::Mat4> const*;
   [[nodiscard]] auto texture(std::string_view name) const -> TextureSlot const*;
   [[nodiscard]] auto select(Program const& program) const -> std::optional<unsigned>;
-  auto               constants(Pass const& pass, bytecode& bytes, VertexConstants const* vertex = nullptr) const -> void;
+  auto constants(Pass const& pass, bytecode& bytes, VertexConstants const* vertex = nullptr) const -> void;
 };
 
 template<class id_type>
 class PassStack {
   struct Frame {
     id_type id{};
-    int pass{};
+    int     pass{};
   };
 
   std::vector<Frame> stack_;
@@ -94,7 +94,7 @@ class PassStack {
 // Release removed handles after unlocking. Their destructors may re-enter the registry.
 template<class handle_type>
 class NamedShaders {
-  mutable std::mutex                          mutex_;
+  mutable std::mutex                              mutex_;
   std::map<std::string, handle_type, std::less<>> named_;
 
  public:
@@ -133,11 +133,11 @@ using Compiled    = std::shared_ptr<Program const>;
 using BuildResult = std::expected<Program, std::string>;
 
 class ShaderRegistry {
-  static constexpr std::size_t                  capacity = 128;
-  mutable std::mutex                            mutex_;
+  static constexpr std::size_t                 capacity = 128;
+  mutable std::mutex                           mutex_;
   std::map<std::string, Compiled, std::less<>> programs_;
   std::string                                  error_;
-  std::uint64_t                                 generation_{};
+  std::uint64_t                                generation_{};
 
  public:
   [[nodiscard]] static auto text_key(std::string_view source) -> std::string;

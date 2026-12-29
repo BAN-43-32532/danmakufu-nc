@@ -51,7 +51,8 @@ auto InputHost::update() -> void {
     bool down = value == platform::key_state::push || value == platform::key_state::hold;
     previous  = down ? (previous == 0 ? 1 : 3) : (previous == 1 || previous == 3 ? 2 : 0);
   };
-  for (unsigned i = 0; i < keys.size(); ++i) next(keys[i], state->key(platform::dik_to_scancode(static_cast<std::uint8_t>(i))));
+  for (unsigned i = 0; i < keys.size(); ++i)
+    next(keys[i], state->key(platform::dik_to_scancode(static_cast<std::uint8_t>(i))));
   for (unsigned i = 0; i < 3; ++i) next(mouse[i], state->mouse_button(i));
   for (unsigned slot = 0; slot < pads_state.size(); ++slot)
     for (unsigned i = 0; i < pads_state[slot].size(); ++i) next(pads_state[slot][i], state->pad_button(slot, i));

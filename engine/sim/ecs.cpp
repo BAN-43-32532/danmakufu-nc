@@ -424,8 +424,8 @@ auto Grid::configure(double pitch, Box domain, std::size_t max_cells) noexcept -
   boxes_.clear();
   width_ = height_ = 0;
   if (!(pitch > 0) || !std::isfinite(pitch)) return false;
-  auto const w     = std::ceil((domain.right - domain.left) / pitch);
-  auto const h     = std::ceil((domain.bottom - domain.top) / pitch);
+  auto const w = std::ceil((domain.right - domain.left) / pitch);
+  auto const h = std::ceil((domain.bottom - domain.top) / pitch);
   // Cell IDs and link heads must fit their index types, independent of pixel resolution.
   auto const bound =
     static_cast<double>(std::ranges::min(max_cells, static_cast<std::size_t>(std::numeric_limits<Id>::max())));

@@ -13,7 +13,7 @@ import dnc.engine.core.type;
 namespace engine::shader {
 namespace {
 using Bytes                   = std::span<std::byte const>;
-constexpr std::uint64_t magic = 0x3145484341434e44ull, version = 6, dxbc_sm5 = 1, spirv_13 = 2;
+constexpr std::uint64_t magic = 0x3145484341434e44ull, version = 6, dxbc_sm5 = 1, spirv_13 = 2, builtin_sm5 = 3;
 constexpr auto          limit = 64uz << 20u;
 
 auto fnv1a(Bytes data, std::uint64_t seed = 14695981039346656037ull) noexcept -> std::uint64_t {
@@ -75,9 +75,9 @@ constexpr auto compiler_fingerprint(std::uint64_t kind) noexcept -> std::uint64_
                                      ^ sizeof(ShaderInterface);
   std::uint64_t h = 0x9e3779b97f4a7c15ull ^ (version * 0xbf58476d1ce4e5b9ull) ^ (kind * 0x94d049bb133111ebull);
   if (kind == dxbc_sm5) h ^= detail::effect_wrapper_revision;
-  h              ^= compiler_tag ^ (schema_tag * 0x9e3779b97f4a7c15ull) ^ DNC_SHADER_BUILD;
-  h               = (h ^ (h >> 30u)) * 0xbf58476d1ce4e5b9ull;
-  h               = (h ^ (h >> 27u)) * 0x94d049bb133111ebull;
+  h ^= compiler_tag ^ (schema_tag * 0x9e3779b97f4a7c15ull) ^ DNC_SHADER_BUILD;
+  h  = (h ^ (h >> 30u)) * 0xbf58476d1ce4e5b9ull;
+  h  = (h ^ (h >> 27u)) * 0x94d049bb133111ebull;
   return h ^ (h >> 31u);
 }
 
@@ -107,7 +107,7 @@ Cache::CleanupHistory Cache::cleanup_{};
 auto Cache::CleanupHistory::clean_stale(std::string const& directory) -> void {
   if (directory.empty()) return;
   std::error_code ec;
-  auto const path = std::filesystem::path(io::native_path(directory));
+  auto const      path = std::filesystem::path(io::native_path(directory));
   if (!std::filesystem::is_directory(path, ec) || ec) return;
   {
     std::scoped_lock lock(gate);
@@ -124,7 +124,7 @@ auto Cache::CleanupHistory::clean_stale(std::string const& directory) -> void {
     if (!stale_name(name)) continue;
     auto file = io::File::reader(it->path().native());
     if (!file) continue;
-    Header header{};
+    Header     header{};
     auto const valid = file->read_exact(0, std::as_writable_bytes(std::span(&header, 1))).has_value();
     if (!file->close()) continue;
     if (!valid || header.signature != magic || (header.target != dxbc_sm5 && header.target != spirv_13)) continue;
@@ -289,7 +289,7 @@ auto validate_cached(SpirvModule const& m) -> bool {
   std::set<std::uint32_t>                bindings;
   std::map<std::uint32_t, std::uint32_t> locations, builtins;
   std::set<std::uint32_t>                incoming;
-  for (std::size_t pos{5}; pos < m.words.size(); pos += m.words[pos] >> 16) {
+  for (std::size_t pos{5}; pos < m.words.size(); pos += m.words[pos] >> 16u) {
     auto const  op   = static_cast<spv::Op>(m.words[pos] & 65535u);
     auto const* args = m.words.data() + pos + 1;
     if (op == spv::Op::entry_point && args[0] != (m.stage == ShaderStage::vertex ? 0u : 4u)) return false;
@@ -352,8 +352,19 @@ auto deserialize_value(Bytes data, value_type& value) -> bool {
   return decoder.valid && decoder.rest.empty() && validate_cached(value);
 }
 
+auto deserialize_value(Bytes data, bytecode& value) -> bool {
+  if (data.size() < 32 || std::string_view{reinterpret_cast<char const*>(data.data()), 4} != "DXBC") return false;
+  std::uint32_t length{};
+  std::ranges::copy(data.subspan(24, sizeof length), std::as_writable_bytes(std::span{&length, 1}).begin());
+  if (length != data.size()) return false;
+  value.assign(data.begin(), data.end());
+  return true;
+}
+
+auto serialize_value(bytecode& data) noexcept -> Bytes { return data; }
+
 struct Record {
-  std::string  path;
+  std::string   path;
   std::uint64_t target, fingerprint, input_length, key, input_check;
 
   Record(std::string const& dir, std::uint64_t kind, Bytes data):
@@ -363,7 +374,7 @@ struct Record {
     input_length(data.size()),
     key(compute_key(kind, fingerprint, data)),
     input_check(murmur64(data, fingerprint ^ (input_length * 0x9e3779b97f4a7c15ull) ^ kind)) {
-    path += kind == dxbc_sm5 ? "/dxbc-" : "/spv-";
+    path += kind == builtin_sm5 ? "/builtin-" : kind == dxbc_sm5 ? "/dxbc-" : "/spv-";
     for (unsigned i = 0; i < 16; ++i) path += "0123456789abcdef"[(key >> (60u - 4u * i)) & 15u];
     path += ".bin";
   }
@@ -421,6 +432,15 @@ auto cached(std::string const& directory, std::uint64_t target, Bytes input, boo
   return result;
 }
 }  // namespace
+
+auto Cache::builtin(Bytes key, bytecode& code, std::function_ref<long()> build) const -> long {
+  if (directory.empty() || key.empty()) return build();
+  Record const record{directory, builtin_sm5, key};
+  if (record.load(code)) return 0;
+  auto const result{build()};
+  if (result >= 0 && io::directories(io::native_path(directory))) record.save(code);
+  return result;
+}
 
 auto Cache::compile(std::string_view source, bool* hit) const -> std::expected<Program, std::string> {
   cleanup_.clean_stale(directory);

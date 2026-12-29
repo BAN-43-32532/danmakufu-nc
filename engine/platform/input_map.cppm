@@ -34,7 +34,7 @@ class VirtualKey {
 };
 
 inline constexpr auto defaults = [] {
-  constexpr auto bindings = std::to_array<Binding>({
+  constexpr auto                              bindings = std::to_array<Binding>({
     {203, 0,  0},
     {205, 0,  1},
     {200, 0,  2},

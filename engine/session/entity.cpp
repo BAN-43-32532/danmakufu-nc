@@ -54,12 +54,12 @@ auto Object::get_render_priority_i() const -> int {
 auto Object::prim_part() noexcept -> Primitive* { return primitive_part_ ? static_cast<Primitive*>(this) : nullptr; }
 
 auto Object::set_x_value(double v) -> void {
-  if (axis) (*axis)(false, v);
+  if (axis) axis(false, v);
   position_.x = coordinate(v);
 }
 
 auto Object::set_y_value(double v) -> void {
-  if (axis) (*axis)(true, v);
+  if (axis) axis(true, v);
   position_.y = coordinate(v);
 }
 
@@ -126,20 +126,20 @@ Lines::Lines(): FileObject(Class::lines) {}
 
 Binary::Binary(): FileObject(Class::binary) {}
 
-auto FileObject::open_r(std::string const& path) -> bool {
-  return kind == Class::lines ? static_cast<Lines&>(*this).file_.open_read(io::native_path(path))
-                              : static_cast<Binary&>(*this).file.open_read(io::native_path(path));
+auto FileObject::open_r(std::string const& path, bool extended) -> bool {
+  auto const native = io::native_path(path);
+  auto const format = extended ? script::line_format::extended : script::line_format::classic;
+  return kind == Class::lines ? static_cast<Lines&>(*this).file_.open_read(native, format)
+                              : static_cast<Binary&>(*this).file.open_read(native);
 }
 
-auto FileObject::open_w(std::string const& path) -> bool {
-  if (kind == Class::binary)
-    return static_cast<Binary&>(*this).file.open_rw(
-      {.path = io::native_path(path), .allowed_root = utility::PathProperty::get_module_directory()}
-    );
-  return kind == Class::lines
-      && static_cast<Lines&>(*this).file_.open_write(
-        {.path = io::native_path(path), .allowed_root = utility::PathProperty::get_module_directory()}
-      );
+auto FileObject::open_w(std::string const& path, bool extended) -> bool {
+  auto const                native = io::native_path(path);
+  auto const                root   = utility::PathProperty::get_module_directory();
+  script::WriteTarget const target{.path = native, .allowed_root = root};
+  if (kind == Class::binary) return static_cast<Binary&>(*this).file.open_rw(target);
+  auto& text = static_cast<Lines&>(*this).file_;
+  return extended ? text.open_rw(target) : text.open_write(target);
 }
 
 auto FileObject::store() -> bool {
@@ -219,7 +219,7 @@ auto Object::set_rgb_components(int r, int g, int b) -> void {
 
 auto Object::set_opacity(int a) -> void {
   render_tint = session::set_color_a(render_tint, a);
-  auto alpha = [&](auto& color) { color = session::set_color_a(color, a); };
+  auto alpha  = [&](auto& color) { color = session::set_color_a(color, a); };
   if (kind == Class::list) alpha(static_cast<List&>(*this).buffer.color);
   else if (kind == Class::mesh) alpha(static_cast<Model&>(*this).color_);
   else if (kind == Class::label) {
@@ -241,11 +241,11 @@ auto Primitive::set_destination_rect(session::Rect rect) -> void {
   else static_cast<Space&>(*this).buffer.set_dest_rect(rect);
 }
 
-auto Plane::set_destination_center() -> void {
+auto Plane::set_destination_center(session::PivotSource* scratch) -> void {
   if (!image) return;
-  auto const* gpu = image->data ? image->data->asset().get() : nullptr;
-  if (kind == Class::list) buffer.center_list(gpu);
-  else buffer.set_dest_center(extent(), gpu);
+  auto const gpu = image->data ? image->data->asset() : nullptr;
+  if (kind == Class::list) buffer.center_list(gpu.get(), scratch);
+  else buffer.set_dest_center(extent(), gpu.get(), scratch);
 }
 
 auto List::append_vertex() -> void {
@@ -272,7 +272,7 @@ auto Text::measure() -> void {
   if (!device || !device->layout || !device->services.graphics) return;
   auto& graphics = *device->services.graphics;
   if (!b_change_ && atlas_epoch == graphics.atlas.epoch() && raster_scale == graphics.raster_scale()) return;
-  auto out     = (*device->layout)(text_.text, text_.options);
+  auto out     = device->layout(text_.text, text_.options);
   text_info_   = std::move(out.info);
   obj_render_  = std::move(out.batch);
   atlas_epoch  = graphics.atlas.epoch();
@@ -315,7 +315,7 @@ auto Object::run_frame_step() -> void {
   if (auto* sprite{prim_part()}; sprite && sprite->animation && sprite->animation->play.active)
     sprite->set_source_rectangle(sprite->animation->advance());
   if (tick) {
-    auto invoke = *tick;
+    auto invoke = tick;
     invoke();
     return;
   }
@@ -354,10 +354,10 @@ auto Object::render_frame() -> void {
 }
 
 auto Object::draw_object() -> void {
-  auto&      graphics = *device->services.graphics;
+  auto&      graphics      = *device->services.graphics;
   auto const saved_filters = std::exchange(graphics.object_filters, filters);
-  auto const fog      = graphics.fog.enabled;
-  auto modulate = [](auto dst, auto src, std::uint32_t tint) {
+  auto const fog           = graphics.fog.enabled;
+  auto       modulate      = [](auto dst, auto src, std::uint32_t tint) {
     for (std::size_t i = 0; i < dst.size(); ++i) {
       std::uint32_t color{};
       for (unsigned shift = 0; shift < 32; shift += 8)
@@ -368,30 +368,34 @@ auto Object::draw_object() -> void {
   auto bind_instance = [&](ParticleInstance const& instance) {
     if (!shader || !shader->effect) return false;
     auto const& techniques = shader->effect->program.techniques;
-    bool const instanced = std::ranges::any_of(techniques, [](auto const& technique) {
+    bool const  instanced  = std::ranges::any_of(techniques, [](auto const& technique) {
       return std::ranges::any_of(technique.passes, [](auto const& pass) {
         return std::ranges::any_of(pass.constants, [](auto const& field) { return field.name == "i_xyz_pos_x_scale"; });
       });
     });
-    auto const& pose = instance.pose;
-    auto radians = [](float angle) { return static_cast<float>(math::to_radians(angle)); };
-    shader->set("i_z_ang_extra", math::Vec4{-radians(pose.angle_.z), instance.extra.x, instance.extra.y, instance.extra.z});
+    auto const& pose       = instance.pose;
+    auto        radians    = [](float angle) { return static_cast<float>(math::to_radians(angle)); };
+    shader->set(
+      "i_z_ang_extra", math::Vec4{-radians(pose.angle_.z), instance.extra.x, instance.extra.y, instance.extra.z}
+    );
     if (!instanced) return false;
     auto channel = [&](unsigned shift) { return static_cast<float>((instance.color >> shift) & 255u) / 255.f; };
     shader->set("i_color", math::Vec4{channel(16), channel(8), channel(0), channel(24)});
     shader->set("i_xyz_pos_x_scale", math::Vec4{pose.position_.x, pose.position_.y, pose.position_.z, pose.scale_.x});
-    shader->set("i_yz_scale_xy_ang", math::Vec4{pose.scale_.y, pose.scale_.z, -radians(pose.angle_.x), -radians(pose.angle_.y)});
+    shader->set(
+      "i_yz_scale_xy_ang", math::Vec4{pose.scale_.y, pose.scale_.z, -radians(pose.angle_.x), -radians(pose.angle_.y)}
+    );
     return true;
   };
   if (kind == Class::plane || kind == Class::list || kind == Class::label) graphics.fog.enabled = false;
   set_render_state();
-  auto* camera = device->services.camera2d;
+  auto*      camera   = device->services.camera2d;
   auto const subpixel = graphics.subpixel_rendering();
-  auto  view   = camera && camera->b_enable_ ? camera->matrix(subpixel) : math::identity();
-  auto* matrix = default_transform && camera && camera->b_enable_ ? &view : nullptr;
+  auto       view     = camera && camera->b_enable_ ? camera->matrix(subpixel) : math::identity();
+  auto*      matrix   = default_transform && camera && camera->b_enable_ ? &view : nullptr;
   if (auto* prim = prim_part()) {
     auto* texture = prim->image ? prim->image->data.get() : nullptr;
-    auto draw = [&](session::VertexStream stream, runtime::VertexContext context = {}) {
+    auto  draw    = [&](session::VertexStream stream, runtime::VertexContext context = {}) {
       if (!prim->indices.empty()) {
         if (std::ranges::any_of(prim->indices, [&](std::uint16_t i) {
           return std::cmp_greater_equal(i, prim->get_vertex_count());
@@ -406,13 +410,15 @@ auto Object::draw_object() -> void {
     if (prim->flat()) {
       auto&               plane = static_cast<Plane&>(*this);
       runtime::RenderHost host{graphics, plane.camera ? matrix : nullptr};
-      auto& active = kind == Class::list && !plane.buffer.count && graphics.target
-        ? static_cast<List&>(*this).previous : plane.buffer;
-      auto emit = [&](auto& buffer, session::Transform3D const& pose) {
+      auto& active = kind == Class::list && !plane.buffer.count && graphics.target ? static_cast<List&>(*this).previous
+                                                                                   : plane.buffer;
+      auto  emit   = [&](auto& buffer, session::Transform3D const& pose) {
         if (vertex_shader && shader) {
           auto world{kind == Class::list && !buffer.closed ? math::identity() : pose.calculate_world_matrix()};
           if (host.camera) world = math::mul(world, *host.camera);
-          draw(buffer.stream(prim->topology, buffer.vertices(), plane.item_quads), {.world = &world, .camera = host.camera});
+          draw(
+            buffer.stream(prim->topology, buffer.vertices(), plane.item_quads), {.world = &world, .camera = host.camera}
+          );
         } else draw(host.expand(buffer, pose, {prim->topology, kind == Class::list, plane.item_quads}));
       };
       if (auto* list = prim->particles.get()) {
@@ -444,11 +450,11 @@ auto Object::draw_object() -> void {
       )
         pose.mat_relative_ = static_cast<Model&>(*target).bone(name_relative_bone_);
       auto const* facing{space.billboard ? &graphics.view : nullptr};
-      auto emit = [&](auto& buffer) {
+      auto        emit = [&](auto& buffer) {
         draw(buffer.stream(prim->topology, buffer.vertices()), {.world = &graphics.world, .spatial = true});
       };
       if (auto* list = prim->particles.get()) {
-        auto buffer{space.buffer};
+        auto       buffer{space.buffer};
         auto const previous{graphics.world};
         auto const rotation{space.buffer.world({}, facing)};
         for (auto const& instance: list->instances.empty() && graphics.target ? list->previous : list->instances) {
@@ -481,8 +487,8 @@ auto Object::draw_object() -> void {
        label.text_.color,
        label.b_auto_center_},
       [&](session::VertexStream stream, runtime::TextureEntry const* texture) {
-        device->draw(stream, texture, shader, {.tint = render_tint});
-      }
+      device->draw(stream, texture, shader, {.tint = render_tint});
+    }
     );
   } else if (kind == Class::mesh) {
     auto& model = static_cast<Model&>(*this);
@@ -491,22 +497,24 @@ auto Object::draw_object() -> void {
       if (!shader && effect) effect->technique("BasicTec");
       auto const  previous = graphics.light;
       auto const  enabled = graphics.lighting, specular_enabled = graphics.specular;
-      auto const& lighting     = model.lighting;
-      graphics.lighting        = lighting.enabled.value_or(enabled);
-      graphics.specular        = lighting.specular.value_or(specular_enabled);
+      auto const& lighting = model.lighting;
+      if (lighting.settings) {
+        graphics.lighting = lighting.settings->enabled;
+        graphics.specular = lighting.settings->specular;
+      }
       graphics.light.diffuse   = lighting.diffuse.value_or(previous.diffuse);
       graphics.light.ambient   = lighting.ambient.value_or(previous.ambient);
       graphics.light.specular  = lighting.highlight.value_or(previous.specular);
       graphics.light.direction = lighting.direction.value_or(previous.direction);
       mesh->draw(
         {
-          {    graphics,                           matrix},
+          {                     graphics,                           matrix},
           {io::native_path(model.anime_), static_cast<double>(model.time_)},
           effect.get()
       },
         [&](session::VertexStream stream, runtime::TextureEntry const* texture) {
-          device->draw(stream, texture, effect, {.world = &graphics.world, .tint = render_tint, .spatial = true});
-        }
+        device->draw(stream, texture, effect, {.world = &graphics.world, .tint = render_tint, .spatial = true});
+      }
       );
       graphics.light    = previous;
       graphics.lighting = enabled;
@@ -540,7 +548,7 @@ auto Objects::insert_sprite(std::int64_t owner) -> int {
 
 auto Objects::add_object(Entry const& obj, bool active) -> int {
   auto id = insert(this, obj, active);
-  if (id >= 0 && attached) (*attached)(obj);
+  if (id >= 0 && attached) attached(obj);
   return id;
 }
 
@@ -557,7 +565,7 @@ auto Objects::delete_object(int id) -> void {
   auto index = static_cast<unsigned>(id);
   if (!is_existing_object(index)) return;
   auto handle = world_.current(index);
-  if (deleted) (*deleted)(id);
+  if (deleted) deleted(id);
   if (!world_.valid(index, handle)) return;
   erase_object(index, [&](Slot slot, Entry const& obj) {
     if (is_shot_slot(index)) release_shot(index);
@@ -579,31 +587,31 @@ auto Objects::clear_object() -> void {
 }
 
 auto Objects::advance_active() -> void {
-  work_active(worked.has_value(), [this](unsigned id, world::Handle ticket, world::Kind type, Entry const& object) {
-    if (worked) (*worked)(static_cast<int>(id), type == world::Kind::sprite ? 2 : object ? object->type_object_ : -1);
+  bool const extended = device && device->client.dialect && device->client.dialect->semantics.typed_int64;
+  work_active(
+    extended || worked, [this, extended](unsigned id, world::Handle ticket, world::Kind type, Entry const& object) {
+    if (worked) worked(static_cast<int>(id), type == world::Kind::sprite ? 2 : object ? object->type_object_ : -1);
     if (object && world_.valid(id, ticket)) object->run_frame_step();
-  });
-}
-
-auto Objects::advance_frames() -> void {
-  if (exist_frames.size() < world_.capacity()) exist_frames.resize(world_.capacity());
-  work_active(true, [this](unsigned id, world::Handle, world::Kind, Entry const&) { ++exist_frames[id]; });
+    if (extended) advance_frame(id, ticket);
+  }
+  );
 }
 
 auto Objects::work_object() -> void {
-  if (device && device->client.dialect && device->client.dialect->semantics.typed_int64) advance_frames();
+  bool const extended = device && device->client.dialect && device->client.dialect->semantics.typed_int64;
   if (
     !update(
       *this,
       [this] {
-    if (active_step) (*active_step)();
+    if (active_step) active_step();
     else advance_active();
-  }
+  },
+      extended
     )
     && device
     && device->client.warn
   )
-    (*device->client.warn)(L"Sound reservation could not be started.");
+    device->client.warn(L"Sound reservation could not be started.");
   if (device && !device->rendering()) drain_transient();
 }
 
@@ -629,12 +637,12 @@ auto Objects::drain_transient() -> void {
 
 auto Objects::prepare_render_object() -> void {
   if (auto invalid = prepare_render(); invalid && device && device->failure)
-    (*device->failure)("Render priority out of range [0,1]");
+    device->failure("Render priority out of range [0,1]");
 }
 
 auto Objects::draw_slot(int id, std::function_ref<void()> draw) -> void {
   if (!device || !device->services.graphics) return;
-  auto& filters{device->services.graphics->object_filters};
+  auto&      filters{device->services.graphics->object_filters};
   auto const saved{filters};
   if (auto it{sprite_filters.find(id)}; it != sprite_filters.end()) filters = it->second;
   if (auto it{slot_targets.find(id)}; it != slot_targets.end()) device->with_render_target(it->second, draw);
@@ -654,21 +662,24 @@ auto Objects::draw_sprite(unsigned id) -> void {
   graphics.lighting = graphics.write_depth = graphics.depth = false;
   graphics.set_blend(static_cast<unsigned>(sprites_.blend[row]));
   graphics.cull = static_cast<unsigned>(std::ranges::max(1, sprites_.flags[row].cull));
-  auto*                                              camera = device->services.camera2d;
-  bool                                               permit = camera && camera->b_enable_ && sprites_.camera[row];
+  auto* camera  = device->services.camera2d;
+  bool  permit  = camera && camera->b_enable_ && sprites_.camera[row];
   if (untransformed.contains(static_cast<int>(id))) permit = false;
   auto const                                         subpixel = graphics.subpixel_rendering();
-  auto                                               matrix = permit ? camera->matrix(subpixel) : math::identity();
+  auto                                               matrix   = permit ? camera->matrix(subpixel) : math::identity();
   session::VertexStorage<session::TransformedVertex> scratch;
-  session::Transform3D pose{graphics.display_position(sprites_.position[row]), sprites_.angle[row], sprites_.scale[row]};
+  session::Transform3D                               pose{
+    graphics.display_position(sprites_.position[row]), sprites_.angle[row], sprites_.scale[row]
+  };
   if (untransformed.contains(static_cast<int>(id))) pose = {};
-  auto                 src = session::Primitive2DBuffer::expand(
+  auto src = session::Primitive2DBuffer::expand(
     sprite.vertices(), scratch, pose, permit ? &matrix : nullptr, true, subpixel, sprites_.flags[row].pivot_offset
   );
-  auto effect   = sprites_.shader[row];
-  auto topology = static_cast<session::Primitive>(type);
+  auto effect        = sprites_.shader[row];
+  auto topology      = static_cast<session::Primitive>(type);
   auto saved_filters = graphics.object_filters;
-  if (auto it = sprite_filters.find(static_cast<int>(id)); it != sprite_filters.end()) graphics.object_filters = it->second;
+  if (auto it = sprite_filters.find(static_cast<int>(id)); it != sprite_filters.end())
+    graphics.object_filters = it->second;
   device->draw(
     {topology, session::primitive_count(topology, sprite.get_vertex_count()), src.data(), {}, 0, !effect, false},
     sprites_.texture[row].get(),

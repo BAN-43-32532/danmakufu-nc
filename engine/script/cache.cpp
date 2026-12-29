@@ -26,14 +26,14 @@ auto fingerprint(std::span<std::byte const> bytes, std::uint64_t seed) noexcept 
 }
 
 namespace {
-constexpr std::uint64_t magic    = 0x3152495449524353ULL;
+constexpr std::uint64_t magic            = 0x3152495449524353ULL;
 // Classic IR retains its original enum ordinals and wire version. Only
 // the two new IR encodings require a newer reader. Native images are
 // independently invalidated by DNC_NATIVE_BUILD when tag guards change.
 constexpr std::uint64_t classic_revision = 25;
-constexpr std::uint64_t revision = 26;
+constexpr std::uint64_t revision         = 26;
 // Only IR containing nested function owners or multiline offsets needs the extension.
-constexpr std::uint64_t scope_revision = 27;
+constexpr std::uint64_t scope_revision   = 27;
 
 auto supported(std::wstring_view suffix, std::uint64_t version) -> bool {
   return version == classic_revision || (suffix == L".ir" && (version == revision || version == scope_revision));
@@ -72,7 +72,7 @@ Cache::CleanupHistory Cache::cleanup_{};
 auto Cache::CleanupHistory::clean_stale(std::wstring const& directory) -> void {
   if (directory.empty()) return;
   std::error_code ec;
-  auto const path = std::filesystem::path(directory);
+  auto const      path = std::filesystem::path(directory);
   if (!std::filesystem::is_directory(path, ec) || ec) return;
   {
     std::scoped_lock lock(gate);
@@ -86,7 +86,7 @@ auto Cache::CleanupHistory::clean_stale(std::wstring const& directory) -> void {
     }
     if (!std::filesystem::is_regular_file(status)) continue;
     auto const name = it->path().filename().native();
-    auto const dot = name.rfind(L'.');
+    auto const dot  = name.rfind(L'.');
     if (dot == name.npos) continue;
     auto const suffix = std::wstring_view(name).substr(dot);
     if (suffix != L".src" && suffix != L".ir" && suffix != L".sse2" && suffix != L".avx2") continue;
@@ -95,9 +95,9 @@ auto Cache::CleanupHistory::clean_stale(std::wstring const& directory) -> void {
     auto file = io::File::reader(it->path().native());
     if (!file) continue;
     LegacyHeader old{};
-    auto const legacy = file->read_exact(0, std::as_writable_bytes(std::span(&old, 1))).has_value();
-    Header current{};
-    auto const modern = file->read_exact(0, std::as_writable_bytes(std::span(&current, 1))).has_value();
+    auto const   legacy = file->read_exact(0, std::as_writable_bytes(std::span(&old, 1))).has_value();
+    Header       current{};
+    auto const   modern = file->read_exact(0, std::as_writable_bytes(std::span(&current, 1))).has_value();
     if (!file->close()) continue;
     if (legacy && old.signature == magic && !supported(suffix, old.version)) {
       std::filesystem::remove(it->path(), ec);
@@ -190,11 +190,14 @@ auto decode(std::span<std::byte const> bytes, Program& p, bool scoped) -> bool {
   if (
     !d.valid
     || indexed > 1
+    || !std::ranges::is_sorted(p.counters)
     || std::ranges::any_of(p.heads, invalid)
     || std::ranges::any_of(p.counters, invalid)
     || std::ranges::any_of(p.leaves, invalid)
   )
     return false;
+  // Native appends regions after individual expression sites. Heads are marked by
+  // direct indexing in that order. Only the loop counters are binary-searched.
   for (auto pc: p.heads)
     if (
       p.code[pc].command != Op::pc_push_variable
@@ -231,8 +234,9 @@ auto decode(std::span<std::byte const> bytes, Program& p, bool scoped) -> bool {
     r.event       = (static_cast<unsigned>(flags) & 8u) != 0;
     d.sequence(r.name);
     if (scoped) d.scalar(r.lexical_parent);
-    if (r.lexical_parent && (r.kind != Routine::function || r.lexical_parent >= static_cast<std::size_t>(&r - p.blocks.data())
-                             || r.level <= 1 || p.blocks[r.lexical_parent].level != r.level - 1)) return false;
+    if (r.lexical_parent && ((r.kind != Routine::function && r.kind != Routine::sub && r.kind != Routine::task) || r.lexical_parent >= static_cast<std::size_t>(&r - p.blocks.data())
+                             || r.level <= 1 || p.blocks[r.lexical_parent].level != r.level - 1))
+      return false;
     if (
       !d.valid
       || r.begin != pc
@@ -259,7 +263,8 @@ auto decode(std::span<std::byte const> bytes, Program& p, bool scoped) -> bool {
     else d.sequence(x.numbers);
     if (
       !d.valid
-      || x.kind == Kind::empty || x.kind > Kind::integer
+      || x.kind == Kind::empty
+      || x.kind > Kind::integer
       || x.form > Form::integer_array
       || (x.kind == Kind::array) != (x.form != Form::scalar)
       || (x.form != Form::string && !x.text.empty())
@@ -295,11 +300,20 @@ auto decode(std::span<std::byte const> bytes, Program& p, bool scoped) -> bool {
       switch (op.command) {
       case Op::pc_call:
       case Op::pc_call_and_push_result:
-        if (op.operand >= p.blocks.size()) return false;
+        if (op.operand >= p.blocks.size() || op.arg > p.code.size()) return false;
+        if (
+          auto const& target = p.blocks[op.operand];
+          target.kind != Routine::binding
+          && target.kind != Routine::builtin
+          && (target.arguments != op.arg || (op.command == Op::pc_call_and_push_result && target.kind != Routine::function))
+        )
+          return false;
         break;
-      case Op::pc_assign       :
-      case Op::pc_push_variable:
+      case Op::pc_assign         :
+      case Op::pc_push_variable  :
+      case Op::pc_assign_writable:
       case Op::pc_push_variable_writable:
+        if (op.operand > r.level || op.arg >= 65535u) return false;
         if (op.operand == r.level) locals = std::ranges::max(locals, std::ranges::min(op.arg, 65534u) + 1);
         break;
       case Op::pc_dup: {
@@ -374,9 +388,9 @@ auto decode(std::span<std::byte const> bytes, Program& p, bool scoped) -> bool {
 }
 
 struct Input {
-  std::uint64_t version{};
-  std::unique_ptr<std::byte[]> storage;
-  std::span<std::byte const>   payload;
+  std::uint64_t              version{};
+  ByteStorage<std::byte>     storage;
+  std::span<std::byte const> payload;
 };
 
 auto read_file(Cache const& cache, auto& cleanup, wchar_t const* suffix, Input& input) -> bool {
@@ -401,7 +415,7 @@ auto read_file(Cache const& cache, auto& cleanup, wchar_t const* suffix, Input& 
     && h.length + sizeof h == *size;
   if (ok) {
     input.version = h.version;
-    input.storage = std::make_unique_for_overwrite<std::byte[]>(h.length);
+    input.storage = ByteStorage<std::byte>{h.length};
     ok            = file->read_exact(sizeof h, {input.storage.get(), static_cast<std::size_t>(h.length)}).has_value();
     if (ok) input.payload = {input.storage.get(), h.length};
   }
@@ -488,14 +502,21 @@ auto Cache::read(Program& program) const -> bool {
 
 auto Cache::write(Program const& p) const -> void {
   if (directory.empty()) return;
-  Writer e;
+  Writer     e;
   auto const version = ir_revision(p);
   e.scalar(p.inferred);
   e.scalar(p.expressions);
   e.scalar(p.folded);
   e.scalar(p.invariants);
   e.sequence(p.code);
+  for (auto pc: p.heads) {
+    if (pc >= p.code.size()) return;
+    auto const offset =
+      e.data.size() - (p.code.size() - pc) * sizeof(Instruction) + std::meta::offset_of(^^Instruction::numeric).bytes;
+    e.data[offset] &= static_cast<std::byte>(expression_head - 1);
+  }
   for (auto pc: p.leaves) {
+    if (pc >= p.code.size()) return;
     auto const offset =
       e.data.size() - (p.code.size() - pc) * sizeof(Instruction) + std::meta::offset_of(^^Instruction::numeric).bytes;
     e.data[offset] = std::byte{};

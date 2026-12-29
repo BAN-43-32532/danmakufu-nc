@@ -35,8 +35,14 @@ struct Hitboxes: HitShapes {
 };
 
 struct IntersectionState {
-  int              count{};
-  std::vector<int> ids;
+  int count{};
+
+  struct Contact {
+    int      id;
+    unsigned generation;
+  };
+
+  std::vector<Contact> ids;
 
   auto clear_intersected() -> void {
     count = 0;
@@ -51,13 +57,14 @@ struct IntersectionState {
 
   auto clear_intersected_id_list() -> void { ids.clear(); }
 
-  auto add_intersected_id(int id) -> void { ids.push_back(id); }
+  auto add_intersected_id(int id, unsigned generation = 0) -> void { ids.push_back({id, generation}); }
 
   auto& get_intersected_id_list() { return ids; }
 };
 
 struct IntersectionPoint {
-  int id, x, y;
+  int      id, x, y;
+  unsigned generation{};
 
   [[nodiscard]] auto get_point() const noexcept -> IntersectionPoint const& { return *this; }
 
@@ -84,15 +91,18 @@ class IntersectionSpace {
 
  public:
   explicit IntersectionSpace(collision::Extent extent, collision::Geometry mode = collision::Geometry::classic_capsule):
-    width_(extent.width), height_(mode == collision::Geometry::ph3sx_obb ? extent.height : extent.width),
+    width_(extent.width),
+    height_(mode == collision::Geometry::ph3sx_obb ? extent.height : extent.width),
     frame_(extent, 32., mode) {}
 
   [[nodiscard]] auto points() const noexcept -> std::vector<IntersectionPoint> const& { return points_; }
 
   [[nodiscard]] auto target_count() const noexcept -> std::size_t { return frame_.registrations(); }
 
-  [[nodiscard]] auto        visible(HitCircle c) const -> bool;
-  [[nodiscard]] static auto is_intersected(HitShapes const&, HitShapes const&, collision::Geometry = collision::Geometry::classic_capsule) -> bool;
+  [[nodiscard]] auto visible(HitCircle c) const -> bool;
+  [[nodiscard]] static auto
+  is_intersected(HitShapes const&, HitShapes const&, collision::Geometry = collision::Geometry::classic_capsule)
+    -> bool;
 
   [[nodiscard]] auto update(collision::TargetIndex index, auto const& shape) { return frame_.update(index, shape); }
 
@@ -170,8 +180,16 @@ struct MotionContext {
   std::function_ref<Point()>        player_position{+[]() -> Point { return {}; }};
   std::function_ref<bool()>         player_alive{+[] { return true; }};
   std::function_ref<bool(unsigned)> attracted{+[](unsigned) { return false; }};
-  bool extended{};
+  bool                              extended{};
+
+  static auto skip_image(int) -> void {}
+
+  static auto any_generation(int, unsigned) -> bool { return true; }
+
+  std::function_ref<void(int)>           image{skip_image};
+  std::function_ref<bool(int, unsigned)> matches{any_generation};
 };
+
 struct MotionWorld;
 class MotionBody;
 
@@ -180,7 +198,7 @@ class MovePattern {
 
  public:
   // Integer names are part of the existing script binding ABI.
-  static constexpr int TYPE_NONE = -1;
+  static constexpr int TYPE_NONE  = -1;
   static constexpr int TYPE_OTHER = static_cast<int>(MoveKind::other), TYPE_ANGLE = static_cast<int>(MoveKind::angle),
                        TYPE_XY = static_cast<int>(MoveKind::xy), TYPE_LINE = static_cast<int>(MoveKind::line),
                        NO_CHANGE         = no_change;
@@ -189,7 +207,7 @@ class MovePattern {
                        MOVE_DOWN         = static_cast<int>(ItemMoveKind::down),
                        MOVE_TOPLAYER     = static_cast<int>(ItemMoveKind::to_player),
                        MOVE_SCORE        = static_cast<int>(ItemMoveKind::score);
-  using Column                    = MoveColumn;
+  using Column                           = MoveColumn;
 
   MovePattern(MotionBody* target, MoveKind kind): MovePattern(target, static_cast<int>(kind)) {}
 
@@ -201,13 +219,7 @@ class MovePattern {
 
   MovePattern() = default;
 
-  MovePattern(MotionBody* target, int kind): type_move_(kind), target_(target) {
-    if (kind == TYPE_XY) max_speed_ = max_speed_y_ = std::numeric_limits<int>::max();
-    if (kind == TYPE_OTHER) {
-      speed_         = 3;
-      ang_direction_ = 270;
-    }
-  }
+  MovePattern(MotionBody* target, int kind);
 
   auto extended(bool value = true) -> void { extended_ = value; }
 
@@ -224,7 +236,12 @@ class MovePattern {
 
   auto set_speed_value(double n) -> void { parameter(Column::speed, speed_) = n; }
 
-  auto set_direction_angle(double n) -> void { parameter(Column::angle, ang_direction_) = n; }
+  auto set_direction_angle(double n) -> void;
+  auto velocity() const -> Position;
+
+  auto set_relative_limit() noexcept -> void { relative_limit_ = true; }
+
+  auto set_relative_generation(unsigned generation) noexcept -> void { relative_generation_ = generation; }
 
   auto set_acceleration(double n) -> void { parameter(Column::accel, acceleration_) = n; }
 
@@ -234,15 +251,33 @@ class MovePattern {
 
   auto set_relative_object_id(int id) -> void { relative_id_ = id; }
 
-  auto set_rotation(double angle, double velocity = 0) -> void {
-    rotated_ = true;
-    rotation_ = angle;
-    rotation_rate_ = velocity;
+  struct Rotation {
+    double angle{}, velocity{};
+  };
+
+  struct Ramp {
+    double acceleration{}, limit{};
+  };
+
+  struct Timing {
+    double frames{};
+    int    easing{};
+  };
+
+  struct Approach {
+    double weight{}, max_speed{};
+  };
+
+  auto set_rotation(Rotation rotation) -> void {
+    auto const [angle, velocity] = rotation;
+    rotated_                     = true;
+    rotation_                    = angle;
+    rotation_rate_               = velocity;
   }
 
   auto set_speed_x(double n) -> void { set_speed_value(n); }
 
-  auto set_speed_y(double n) -> void { set_direction_angle(n); }
+  auto set_speed_y(double n) -> void { parameter(Column::angle, ang_direction_) = n; }
 
   auto set_acceleration_x(double n) -> void { set_acceleration(n); }
 
@@ -252,51 +287,59 @@ class MovePattern {
 
   auto set_max_speed_y(double n) -> void { parameter(Column::limit_y, max_speed_y_) = n; }
 
-  auto reserve_line(Position destination, double frames, int easing) -> void {
-    pos_to_         = destination;
-    pending_frames_ = frames;
-    easing_         = easing;
-    reserved_line_  = true;
+  auto reserve_line(Position destination, Timing timing) -> void {
+    auto const [frames, easing] = timing;
+    pos_to_                     = destination;
+    pending_frames_             = frames;
+    easing_                     = easing;
+    reserved_line_              = true;
   }
 
-  auto set_angular_ramp(double accel, double limit) -> void {
-    angular_accel_  = accel;
-    angular_limit_  = limit;
-    extended_angle_ = true;
+  auto set_angular_ramp(Ramp ramp) -> void {
+    auto const [accel, limit] = ramp;
+    angular_accel_            = accel;
+    angular_limit_            = limit;
+    extended_angle_           = true;
   }
 
   auto reserve_speed(Position target, double speed) -> void {
-    reserve_line(target, speed, 0);
+    reserve_line(target, {.frames = speed});
     type_line_ = LineKind::speed;
   }
-  auto reserve_weight(Position target, double weight, double limit) -> void {
-    reserve_line(target, weight, 0);
+
+  auto reserve_weight(Position target, Approach approach) -> void {
+    auto const [weight, limit] = approach;
+    reserve_line(target, {.frames = weight});
     type_line_ = LineKind::weight;
     max_speed_ = limit;
   }
-  auto set_rotation_ramp(double accel, double limit) -> void {
-    angular_accel_ = accel;
-    angular_limit_ = limit;
+
+  auto set_rotation_ramp(Ramp ramp) -> void {
+    auto const [accel, limit] = ramp;
+    angular_accel_            = accel;
+    angular_limit_            = limit;
   }
-  auto set_turn_acceleration(double value) -> void { set_angular_ramp(value, extended_angle_ ? angular_limit_ : -NO_CHANGE); }
-  auto set_turn_limit(double value) -> void { set_angular_ramp(angular_accel_, value); }
+
+  auto set_turn_acceleration(double value) -> void {
+    set_angular_ramp({.acceleration = value, .limit = extended_angle_ ? angular_limit_ : -NO_CHANGE});
+  }
+
+  auto set_turn_limit(double value) -> void { set_angular_ramp({.acceleration = angular_accel_, .limit = value}); }
+
   auto item_mode() const -> int { return type_move_ == TYPE_OTHER ? item_mode_ : MOVE_NONE; }
+
   auto movement_type() const -> int {
     switch (type_move_) {
     case TYPE_OTHER: return -1;
     case TYPE_ANGLE: return 1;
-    case TYPE_XY: return rotated_ ? 3 : 2;
-    case TYPE_LINE: return 4;
-    default: return 0;
+    case TYPE_XY   : return rotated_ ? 3 : 2;
+    case TYPE_LINE : return 4;
+    default        : return 0;
     }
   }
 
   auto set_at_speed(Position destination, double speed) -> void;
-  auto set_at_frame(Position destination, double frame, int easing = 0) -> void;
-
-  struct Approach {
-    double weight{}, max_speed{};
-  };
+  auto set_at_frame(Position destination, Timing timing) -> void;
 
   auto set_at_wait(Position destination, Approach approach) -> void;
 
@@ -306,33 +349,42 @@ class MovePattern {
   auto move_item(bool integrate, MotionContext const& context = {}) -> void;
 
  private:
-  int         type_move_{}, frame_work_{}, id_shot_data_{NO_CHANGE}, relative_id_{-1};
-  LineKind    type_line_{LineKind::none};
-  int         frame_stop_{}, item_mode_{MOVE_DOWN}, frame_{};
-  MotionBody* target_{};
-  bool        resident_{};
+  int            type_move_{}, frame_work_{}, id_shot_data_{NO_CHANGE}, relative_id_{-1};
+  LineKind       type_line_{LineKind::none};
+  int            frame_stop_{}, item_mode_{MOVE_DOWN}, frame_{};
+  MotionBody*    target_{};
+  bool           resident_{};
   // XY reuses the speed/angle and acceleration/turn pair as X/Y.
-  double      speed_{}, ang_direction_{}, acceleration_{}, angular_velocity_{}, max_speed_{}, max_speed_y_{};
-  double      rotation_{}, rotation_rate_{}, speed_rate_{};
-  int         easing_{}, duration_{};
-  double      pending_frames_{}, angular_accel_{}, angular_limit_{};
-  bool        rotated_{}, reserved_line_{}, extended_angle_{}, extended_{}, homing_{};
-  double      remaining_{}, unit_x_{}, unit_y_{};
-  double      weight_{}, to_x_{}, to_y_{};
-  Position    pos_to_{};
-  auto        parameter(Column column, double& fallback) -> double&;
-  auto        move_angle(MotionContext const& context) -> void;
-  auto        move_xy() -> void;
-  auto        move_line() -> void;
-  auto        activate(MotionContext const& context) -> void;
+  double         speed_{}, ang_direction_{}, acceleration_{}, angular_velocity_{}, max_speed_{}, max_speed_y_{};
+  double         rotation_{}, rotation_rate_{}, speed_rate_{};
+  int            easing_{}, duration_{};
+  double         pending_frames_{}, angular_accel_{}, angular_limit_{};
+  bool           rotated_{}, reserved_line_{}, extended_angle_{}, extended_{}, homing_{};
+  double         remaining_{}, unit_x_{}, unit_y_{};
+  double         weight_{}, to_x_{}, to_y_{};
+  Position       pos_to_{};
+  auto           parameter(Column column, double& fallback) -> double&;
+  unsigned       relative_generation_{};
+  bool           relative_limit_{};
+  mutable double last_angle_{};
+  double         radians_{};
+  auto           set_heading(double value) -> void;
+  auto           move_angle(MotionContext const& context) -> void;
+  auto           move_xy() -> void;
+  auto           line_derivative(double t) const -> double;
+  auto           move_line() -> void;
+  auto           activate(MotionContext const& context) -> void;
 };
 
 class MotionBody {
   friend class MovePattern;
 
  public:
-  MotionBody()                             = default;
-  MotionBody(MotionBody const&)            = delete;
+  MotionBody() = default;
+
+  explicit MotionBody(bool extended): extended_{extended} {}
+
+  MotionBody(MotionBody const&)                    = delete;
   auto operator=(MotionBody const&) -> MotionBody& = delete;
   ~MotionBody();
   MotionBody(MotionBody&& other) noexcept;
@@ -356,15 +408,19 @@ class MotionBody {
     return pattern_;
   }
 
-  auto set_speed_value(double speed) -> void { angle_pattern()->set_speed_value(speed); }
+  auto set_speed_value(double speed) -> void;
+  auto set_acceleration(double value) -> void;
+  auto set_max_speed(double value) -> void;
+  auto set_turn(double value) -> void;
 
-  auto set_direction_angle(double angle) -> void { angle_pattern()->set_direction_angle(angle); }
+  auto set_direction_angle(double angle) -> void;
 
   auto get_pattern() -> MovePattern* { return pattern_; }
 
-  auto cancel_movement() -> void { set_pattern({this, MovePattern::TYPE_NONE}); }
+  auto cancel_movement() -> void;
 
   auto set_pattern(MovePattern pattern) -> void;
+  auto copy_motion(MotionBody const& source) -> void;
   auto bind(MotionWorld& store, unsigned id, bool integrate) -> void;
   auto refresh() -> void;
   auto detach(bool dying = false) -> void;
@@ -380,14 +436,18 @@ class MotionBody {
   };
 
   static_assert(sizeof(Address) == 8);
-  auto add_pattern(int frame_delay, MovePattern pattern) -> void;
+  auto add_pattern(int frame_delay, MovePattern pattern, bool force = false) -> void;
   auto step(MotionContext const& context = {}) -> void;
 
   auto address() const noexcept -> Address { return slot_; }
 
   auto batchable() const -> bool { return is_bound_to_slot() && !plan_due() && pattern_ && pattern_->target_ == this; }
 
-  auto move_frame() const -> int { return frame_pattern_; }
+  auto move_frame() const -> int { return static_cast<int>(extended_ ? frame_move_ : frame_pattern_); }
+
+  auto uses_extended_motion() const -> bool { return extended_; }
+
+  auto motion_id() const noexcept -> unsigned { return motion_id_; }
 
   auto advance_shot() -> void {
     ++pattern_->frame_work_;
@@ -414,13 +474,15 @@ class MotionBody {
   Address      slot_;
   double       pos_x_{}, pos_y_{};
   MovePattern* pattern_{};
-  int          frame_pattern_{};
+  unsigned     frame_pattern_{};
 
  private:
   MovePattern  current_;
   MotionWorld* domain_{};
   unsigned     motion_id_{};
-  bool         resident_allowed_{}, pending_{};
+  bool         resident_allowed_{}, pending_{}, extended_{};
+  unsigned     frame_move_{};
+  auto         resize_xy(Column, double) -> bool;
   auto         plan_due() const -> bool;
 };
 
@@ -471,13 +533,20 @@ struct EnemyCore {
   auto add_life(double amount) -> void { life = std::ranges::max(life + amount, 0.); }
 
   auto begin_frame() -> void;
-  auto apply_hit(Hit, double damage, int shot_data_id = -1, double damage_reduction_rate = 0.) -> void;
+
+  struct Damage {
+    double amount;
+    int    shot_data_id{-1};
+    double reduction_rate{};
+  };
+
+  auto apply_hit(Hit, Damage hit) -> void;
 
   [[nodiscard]] auto dead() const -> bool { return life <= 0; }
 };
 
 struct BossStepData {
-  std::string        path;
+  std::string         path;
   std::int64_t        script_id{}, score{};
   std::vector<double> max_life;
   int                 timer{-1}, original_timer{-1}, misses{}, spells{};
@@ -502,14 +571,16 @@ struct BossSceneCallbacks {
 
 auto settle(BossStepData& step, BossSceneCallbacks callbacks) -> void;
 
-template<class Ref = std::shared_ptr<BossStepData>>
+template<class Step = BossStepData>
 struct BossSceneState {
-  std::vector<std::vector<Ref>> steps;
-  Ref                           active{};
-  int                           step{}, index{-1};
-  bool                          loaded{};
+  // Scripts can append groups during activation. Each step keeps a stable
+  // address until the scene is destroyed, independent of vector reallocation.
+  std::vector<std::vector<std::unique_ptr<Step>>> steps;
+  Step*                                           active{};
+  int                                             step{}, index{-1};
+  bool                                            loaded{};
 
-  auto add(std::size_t group, Ref ref) -> void {
+  auto add(std::size_t group, std::unique_ptr<Step> ref) -> void {
     if (steps.size() <= group) steps.resize(group + 1);
     steps[group].push_back(std::move(ref));
   }
@@ -538,7 +609,7 @@ struct BossSceneState {
       } while (!count());
     }
     auto old = active;
-    active   = steps[step][index];
+    active   = steps[step][index].get();
     for (std::size_t i = 0; i < active->max_life.size(); ++i) activate(old, i, active->max_life[i]);
     start(active->script_id);
     event(BossEvent::start);

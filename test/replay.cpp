@@ -36,7 +36,7 @@ using Stage  = ReplayInformation::StageData;
 void check(bool ok, std::source_location here = std::source_location::current()) {
   if (!ok) {
     std::print(stderr, "replay failed at line {:d}\n", here.line());
-    std::exit(1);
+    std::terminate();
   }
 }
 
@@ -193,8 +193,21 @@ void extended_record(fs::path const& root) {
       stage.fps = {59.f, 60.f};
       stage.common_data["area"] = values;
     }
+    data.comment = std::string{"A\0BC", 4};
+    check(!encode_replay(data));
+    data.comment.clear();
     auto packed = encode_replay(data);
-    check(packed && !std::memcmp(packed->data(), "DNHRPY\0\0", 8));
+    check(
+      packed
+      && std::ranges::starts_with(
+        *packed,
+        std::as_bytes(
+          std::span{
+            std::string_view{"DNHRPY\0\0", 8}
+    }
+        )
+      )
+    );
     auto raw = decode_untyped_record(
       {reinterpret_cast<char const*>(packed->data()), packed->size()}, std::string_view{"DNHRPY\0\0", 8}
     );
@@ -242,6 +255,13 @@ void extended_record(fs::path const& root) {
     auto cell = value::integer(huge);
     auto token = store.load_handle("A", "score", &cell);
     check(token > 0xffffffffLL && store.access_handle(token, nullptr, nullptr));
+    engine::runtime::ScriptCommonDataManager second;
+    second.set_data("B", store.get_data("A"));
+    check(!second.access_handle(token, nullptr, nullptr));
+    auto const imported = second.load_handle("B", "score", nullptr);
+    value      shared;
+    check(imported && second.access_handle(imported, &shared, nullptr) && shared.as_int() == huge);
+    check(store.load_handle("A", "score", nullptr) == token);
     auto* types = ScriptClientBase::get_default_script_type_manager();
     constexpr std::string_view sample_text{"A\xf0\x9f\x98\x80" "B"};
     store.get_data("A")->set_value("text", value(types->get_string_type(), sample_text));
@@ -256,13 +276,16 @@ void extended_record(fs::path const& root) {
     store.get_data("A")->delete_value("score");
     auto next = store.load_handle("A", "score", &cell);
     check(next != token && !store.access_handle(token, nullptr, &cell));
+    check(!second.access_handle(imported, nullptr, nullptr));
+    auto const renewed = second.load_handle("B", "score", nullptr);
+    check(renewed != imported && second.access_handle(renewed, &shared, nullptr) && shared.as_int() == huge);
     check(host.common_file("A", path, false) && !store.access_handle(next, nullptr, nullptr));
     check(store.get_data("A")->get_value("score").as_int() == huge);
     auto restored_text = store.get_data("A")->get_value("text");
     check(restored_text.utf8() == sample_text && restored_text.length_as_array() == 3);
     check(restored_text.points() == U"A\U0001f600B");
     check(store.get_data("A")->get_value("flag").as_boolean());
-    auto saved = read_untyped_record(path, magic);
+    auto saved = read_untyped_record(path, {.magic = magic});
     check(saved && saved->version == version && saved->version_bytes == file.version_bytes);
     auto entry = std::ranges::find(saved->entries, std::string{"text"}, &UntypedRecordEntry::key);
     check(entry != saved->entries.end());
@@ -295,8 +318,9 @@ void extended_record(fs::path const& root) {
       bytes.erase(bytes.begin(), bytes.begin() + 4);
     }
     auto old = encode_untyped_record(legacy, magic);
-    check(old && engine::io::atomic_write(engine::io::native_path(path),
-                std::as_bytes(std::span(*old)), true, {}, {}).has_value());
+    check(
+      old && engine::io::atomic_write(engine::io::native_path(path), std::as_bytes(std::span(*old)), true).has_value()
+    );
     check(host.common_file("A", path, false));
     check_values(store.get_data("A"));
 
@@ -305,9 +329,9 @@ void extended_record(fs::path const& root) {
     fs::create_directories(root / "replay");
     info->set_user_data("minus", value::integer(-1));
     info->set_user_data("title", restored_text);
-    info->get_stage_data(4)->set_common_data("extra", store.get_data("A"));
+    info->get_stage_data(4)->set_common_data("extra", store.get_data("A").get());
     for (int pass: {0, 1}) {
-      if (pass) info->get_stage_data(4)->set_common_data("area", store.get_data("A"));
+      if (pass) info->get_stage_data(4)->set_common_data("area", store.get_data("A").get());
       check(info->save_to_file(script, 1));
       info = ReplayInformation::create_from_file(output);
       check(info && info->format == format && info->get_user_data("0").as_int() == huge);
@@ -325,8 +349,11 @@ void extended_record(fs::path const& root) {
       auto const offset   = corrupt - (wide ? 0u : 4u);
       entry->data[offset] = 0;
       auto malformed = encode_untyped_record(*saved, magic);
-      check(malformed && engine::io::atomic_write(engine::io::native_path(path),
-            std::as_bytes(std::span(*malformed)), true, {}, {}).has_value());
+      check(
+        malformed
+        && engine::io::atomic_write(engine::io::native_path(path), std::as_bytes(std::span(*malformed)), true)
+             .has_value()
+      );
       check(!host.common_file("A", path, false) && store.access_handle(id, nullptr, nullptr));
       entry->data[offset] = wire[corrupt];
     }
@@ -366,7 +393,7 @@ void malformed(fs::path const& valid, fs::path const& bad) {
   auto damage = [&](size_t i, int value) {
     auto copy = data;
     check(i + sizeof(value) <= copy.size());
-    memcpy(copy.data() + i, &value, sizeof(value));
+    std::ranges::copy(std::bit_cast<std::array<char, sizeof(value)>>(value), copy.begin() + i);
     reject(bad, copy);
   };
   auto after = [&](std::string_view key) {
@@ -395,17 +422,17 @@ void malformed(fs::path const& valid, fs::path const& bad) {
 
 void nonfinite_floats(fs::path const& valid, fs::path const& bad) {
   auto data = bytes(valid);
-  for (char const* key: {"fpsAvarage", "playerLife", "playerBombCount", "playerPower"}) {
+  for (std::string_view key: {"fpsAvarage", "playerLife", "playerBombCount", "playerPower"}) {
     auto pos = data.find(key);
     check(pos != std::string::npos);
-    size_t offset = pos + std::strlen(key) + 4;
+    auto const offset = pos + key.size() + 4;
     for (double val:
          {std::numeric_limits<double>::quiet_NaN(),
           std::numeric_limits<double>::infinity(),
           -std::numeric_limits<double>::infinity()}) {
       auto copy = data;
       check(offset + sizeof(val) <= copy.size());
-      memcpy(copy.data() + offset, &val, sizeof(val));
+      std::ranges::copy(std::bit_cast<std::array<char, sizeof(val)>>(val), copy.begin() + offset);
       reject(bad, copy);
     }
   }
@@ -420,38 +447,30 @@ void replay_name_truncation() {
     true
   );
   check(info1 != NULL && info1->id_value() == "1234567\U0001f31f9");
-  check(info1->get_replay_name() == "1234567\U0001f31f");
+  // Woo slices std::wstring at eight UTF-16 code units. Keep the valid
+  // UTF-8 prefix and represent the last unpaired code unit at the boundary.
+  check(info1->get_replay_name() == "1234567\ufffd");
+  auto exact = ScriptInformation::create_script_information(
+    "test.dnh", "", "#TouhouDanmakufu[Single]\n#ID[\"123456\U0001f31f9\"]\n", true
+  );
+  check(exact && exact->get_replay_name() == "123456\U0001f31f");
   auto info2 = ScriptInformation::create_script_information(
     "test.dnh", "", "#TouhouDanmakufu[Single]\n#ID[\"12345678\xf0\x9f\x8c\x9f\"]\n", true
   );
   check(info2 != NULL && info2->get_replay_name() == "12345678");
 }
 
-void config_recovery() {
-  auto const dir      = fs::path(PathProperty::get_module_directory());
+void config_recovery(fs::path const& dir) {
+  check(fs::create_directory(dir));
   auto const cfg_path = dir / "dnc_config.dat", native = dir / "config.dat";
-
-  struct Guard {
-    fs::path path, backup;
-
-    explicit Guard(fs::path p): path(p), backup(p.native() + L".test_backup") {
-      check(!fs::exists(backup));
-      if (fs::exists(path)) fs::rename(path, backup);
-    }
-
-    ~Guard() {
-      fs::remove(path);
-      if (fs::exists(backup)) fs::rename(backup, path);
-    }
-  } main_guard(cfg_path), native_guard(native);
-
-  engine::config::Configuration cfg(engine::io::utf8_path(PathProperty::get_module_directory()));
+  auto const                    folder = engine::io::utf8_path(dir.native());
+  engine::config::Configuration cfg(folder);
   check(!cfg.load_config_file() && !fs::exists(cfg_path) && !fs::exists(native));
   cfg.set_window_size(2);
   for (auto mode: engine::presentation::game_modes) {
     cfg.graphics["game_mode"] = mode;
     check(cfg.save_editor());
-    engine::config::Configuration saved(engine::io::utf8_path(PathProperty::get_module_directory()));
+    engine::config::Configuration saved(folder);
     check(saved.graphics.at("game_mode") == mode);
   }
   cfg.graphics["game_mode"]     = "ph3";
@@ -497,7 +516,7 @@ void config_recovery() {
   fs::remove(native);
   fs::rename(cfg_path, native);
   auto const       prior = bytes(native);
-  engine::config::Configuration migrated(engine::io::utf8_path(PathProperty::get_module_directory()));
+  engine::config::Configuration migrated(folder);
   check(migrated.load_config_file() && migrated.get_window_size() == 2 && migrated.graphics == graphics);
   check(!fs::exists(cfg_path) && migrated.save_config_file(true) && bytes(native) == prior);
   auto newer = [&] { fs::last_write_time(native, fs::last_write_time(cfg_path) + std::chrono::seconds(5)); };
@@ -526,7 +545,7 @@ void config_recovery() {
   check(migrated.load_config_file() && migrated.get_window_size() == 4 && migrated.graphics == graphics);
   check(migrated.save_config_file(false));
   write_bytes(cfg_path, "corrupt-config");
-  engine::config::Configuration damaged(engine::io::utf8_path(PathProperty::get_module_directory()));
+  engine::config::Configuration damaged(folder);
   check(!damaged.load_config_file() && !damaged.save_config_file(true) && bytes(cfg_path) == "corrupt-config");
   check(damaged.save_config_file(false) && damaged.load_config_file() && damaged.save_config_file(true));
   // A failed first replacement must leave the primary untouched. A failed
@@ -552,7 +571,7 @@ void config_recovery() {
     check(rec.read_from_file(engine::io::utf8_path(cfg_path.wstring())));
     rec.set_record_as_integer(key, bad_val);
     check(rec.write_to_file(engine::io::utf8_path(cfg_path.wstring())));
-    engine::config::Configuration probe(engine::io::utf8_path(PathProperty::get_module_directory()));
+    engine::config::Configuration probe(folder);
     check(!probe.load_config_file());
     check(probe.save_config_file(false));
   }
@@ -653,19 +672,19 @@ void roundtrip(fs::path const& root) {
   stage->set_player_life(3.5);
   stage->set_graze(112);
   auto*                             types       = ScriptClientBase::get_default_script_type_manager();
-  std::shared_ptr<ScriptCommonData> area        = std::make_unique<ScriptCommonData>();
+  ScriptCommonData                  area;
   auto                              string_type = types->get_array_type(types->get_char_type());
-  area->set_value("note", value(string_type, std::wstring(L"保存\U0001f31f")));
-  area->set_value("empty", value(string_type, std::wstring{}));
-  area->set_value("flag", value(types->get_boolean_type(), true));
-  stage->set_common_data("level", area);
+  area.set_value("note", value(string_type, std::wstring(L"保存\U0001f31f")));
+  area.set_value("empty", value(string_type, std::wstring{}));
+  area.set_value("flag", value(types->get_boolean_type(), true));
+  stage->set_common_data("level", &area);
   using engine::script::common_key;
   auto const chinese = common_key(L"汉");
   auto const other   = common_key(L"龙");
-  area->set_value(chinese, value(types->get_real_type(), 73.));
-  area->set_value(other, value(types->get_real_type(), 81.));
-  stage->set_common_data(chinese, area);
-  stage->set_common_data(other, std::make_unique<ScriptCommonData>());
+  area.set_value(chinese, value(types->get_real_type(), 73.));
+  area.set_value(other, value(types->get_real_type(), 81.));
+  stage->set_common_data(chinese, &area);
+  stage->set_common_data(other, nullptr);
   source.set_user_data(chinese, value(types->get_real_type(), 47.));
   source.set_user_data("total", value(types->get_real_type(), 123.5));
   source.set_user_name("canonical");
@@ -685,11 +704,15 @@ void roundtrip(fs::path const& root) {
   auto snapshot = out->get_common_data("level");
   check(snapshot->get_value("note").as_string() == L"保存\U0001f31f" && snapshot->get_value("flag").as_boolean());
   check(snapshot->get_value("empty").length_as_array() == 0);
+  snapshot->clear_contents();
+  check(out->get_common_data("level")->get_value("flag").as_boolean());
+  check(out->get_common_data("missing")->get_key_list().empty());
+  check(!out->get_common_data_area_list().contains("missing"));
   check(r->save_to_file(script, 2) && bytes(dir / "Game_replay02.dat") == bytes(path));
   malformed(path, root / "broken.dat");
   nonfinite_floats(path, root / "broken.dat");
   replay_name_truncation();
-  config_recovery();
+  config_recovery(root / "config");
   auto original = bytes(path);
   auto lock     = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
   check(lock != INVALID_HANDLE_VALUE);
@@ -718,7 +741,13 @@ void roundtrip(fs::path const& root) {
   check(list.get_index_list() == std::vector<int>({1, 2, 100, 101, 102}));
   check(list.get_information(1)->get_user_name() == "canonical");
   check(list.get_information(100)->get_user_name() == "alias");
-  std::puts("replay: empty, single, multi, keys, CommonData, malformed, slots and failed replacement passed");
+  auto const* original_slot = list.get_information(1);
+  auto        menu_slot     = list.take_information(1);
+  check(menu_slot && menu_slot.get() == original_slot && !list.get_information(1) && !list.take_information(1));
+  check(list.get_information(100)->get_user_name() == "alias");
+  list.update_information_list(script);
+  check(menu_slot->get_user_name() == "canonical" && list.get_information(1) != menu_slot.get());
+  std::println("replay: empty, single, multi, keys, CommonData, malformed, slots and failed replacement passed");
 }
 }  // namespace
 

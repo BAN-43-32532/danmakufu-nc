@@ -7,16 +7,16 @@
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build-${presetName}",
       "environment": {
-        "PATH": "$env{DNC_WINLIBS_BIN};$penv{PATH}",
+        "PATH": "$penv{PATH};$env{DNC_WINLIBS_BIN}",
         "INCLUDE": null,
         "CPATH": null,
         "CPLUS_INCLUDE_PATH": null,
         "C_INCLUDE_PATH": null
       },
       "cacheVariables": {
-        "CMAKE_C_COMPILER": "gcc.exe",
-        "CMAKE_CXX_COMPILER": "g++.exe",
-        "CMAKE_RC_COMPILER": "windres.exe"
+        "CMAKE_C_COMPILER": { "type": "FILEPATH", "value": "$env{DNC_WINLIBS_BIN}/gcc.exe" },
+        "CMAKE_CXX_COMPILER": { "type": "FILEPATH", "value": "$env{DNC_WINLIBS_BIN}/g++.exe" },
+        "CMAKE_RC_COMPILER": { "type": "FILEPATH", "value": "$env{DNC_WINLIBS_BIN}/windres.exe" }
       }
     },
     {

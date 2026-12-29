@@ -97,7 +97,10 @@ auto sx_mounts(fs::path const& root) -> void {
   model.browsing               = true;
   check(!model.drop(std::array{directory}, "wrong"));
   check(model.browsing && model.archive_path == directory && model.last_error == engine::error::invalid_stream);
+  check(!model.can_process() && model.retry_folder() && model.retry_target() == directory);
+  check(!model.retry("wrong") && !model.can_process() && model.retry_folder());
   check(model.retry("test") && model.batch());
+  check(model.can_process() && model.retry_folder() && model.pending_archive_path.empty());
 }
 
 auto round_trip(fs::path const& root, arc::Format format, bool compressed) -> void {
@@ -125,7 +128,12 @@ auto round_trip(fs::path const& root, arc::Format format, bool compressed) -> vo
   options.threads = 4;
   check(arc::pack(path, items, options).has_value() && read(path) == single);
   auto info = arc::inspect(path, format);
-  check(info && info->format == format && info->compressed_table == (compressed || format == arc::Format::ph3sx) && info->entries.size() == 3);
+  check(
+    info
+    && info->format == format
+    && info->compressed_table == (compressed || format == arc::Format::ph3sx || format == arc::Format::ph3sx_sp)
+    && info->entries.size() == 3
+  );
   check(info->total_raw_bytes == 14336 && info->total_stored_bytes < 5000);
   auto automatic = arc::inspect(path);
   check(automatic && automatic->entries.size() == 3);
@@ -133,7 +141,10 @@ auto round_trip(fs::path const& root, arc::Format format, bool compressed) -> vo
   auto report = arc::verify(path, format);
   check(report && report->checked_entries == items.size() && report->checked_bytes == 14336);
   auto target = root / "out";
-  check(arc::unpack(path, engine::io::utf8_path(target.native()), {}, {.format = format}).has_value());
+  check(
+    arc::unpack({.archive = path, .directory = engine::io::utf8_path(target.native())}, {}, {.format = format})
+      .has_value()
+  );
   auto                    vfs = engine::vfs::index_archive(path);
   engine::vfs::FileSystem mounted;
   auto                    result = mounted.mount(path);
@@ -164,10 +175,15 @@ auto round_trip(fs::path const& root, arc::Format format, bool compressed) -> vo
     std::vector<std::byte> opened_data(original.size());
     check(opened->read(opened_data) == original.size() && opened_data == original);
   }
-  check(!arc::unpack(path, engine::io::utf8_path(target.native()), {}, {.format = format, .overwrite = false}));
+  check(!arc::unpack(
+    {.archive = path, .directory = engine::io::utf8_path(target.native())}, {}, {.format = format, .overwrite = false}
+  ));
   std::array<std::size_t, 1> selected{1};
   auto                       subset = dir.parent_path() / "selection";
-  check(arc::unpack(path, engine::io::utf8_path(subset.native()), selected, {.format = format}).has_value());
+  check(
+    arc::unpack({.archive = path, .directory = engine::io::utf8_path(subset.native())}, selected, {.format = format})
+      .has_value()
+  );
   for (std::size_t i = 0; i < items.size(); ++i) {
     auto file = subset / engine::io::native_path(items[i].directory + items[i].name);
     check(fs::exists(engine::io::extended_path(file.native())) == (i == 1));
@@ -194,20 +210,25 @@ auto word(std::uint32_t n) -> std::string {
   return {bytes.begin(), bytes.end()};
 }
 
-auto fixture(std::string const& dir, std::string const& name, bool duplicate = false) -> std::string {
+auto fixture(std::string const& dir, std::string const& name, bool duplicate = false, std::string payload = "abc")
+  -> std::string {
   auto field  = [](std::string const& text) { return word(static_cast<std::uint32_t>(text.size())) + text; };
-  auto body   = field(dir) + field(name) + word(1) + word(3) + word(3);
+  auto const length = word(static_cast<std::uint32_t>(payload.size()));
+  auto       body   = field(dir) + field(name) + word(1) + length + length;
   auto count  = duplicate ? 2u : 1u;
   auto size   = static_cast<std::uint32_t>(body.size() + 4);
   auto record = word(size) + body + word(20 + count * (4 + size));
-  return "ArchiveFile" + word(count) + std::string(5, '\0') + record + (duplicate ? record : "") + "abc";
+  return "ArchiveFile" + word(count) + std::string(5, '\0') + record + (duplicate ? record : "") + payload;
 }
 
 auto failures(fs::path const& root) -> void {
   auto path = engine::io::utf8_path((root / "bad.dat").native());
   for (auto const& dir: {"../", "/", "C:/", "a\\b/", "a/../", "a//b/", "LPT1/", "bad./"}) {
     write(path, fixture(dir, "escape.txt"));
-    check(!arc::inspect(path) && !arc::unpack(path, engine::io::utf8_path((root / "unsafe").native()), {}, {}));
+    check(
+      !arc::inspect(path)
+      && !arc::unpack({.archive = path, .directory = engine::io::utf8_path((root / "unsafe").native())}, {}, {})
+    );
   }
   for (std::string const& name: std::vector<std::string>{
          ".", "..", "../escape.txt", "/x", "x:y", "a\\b", "NUL.txt", "COM1", "", std::string("a\0b", 3)
@@ -217,8 +238,19 @@ auto failures(fs::path const& root) -> void {
   }
   write(path, fixture("", "same", true));
   check(!arc::inspect(path));
+  // Eleven bytes of compressed data decode to eleven 'a' characters.
+  std::string block{"\x78\x9c\x4b\x4c\x84\x03\x00\x19\x0d\x04\x2c", 11};
+  write(path, fixture("", "same.txt", false, block));
+  check(arc::verify(path).has_value());
+  block.back() ^= 1;
+  write(path, fixture("", "same.txt", false, block));
+  auto const broken = engine::vfs::inspect_index(path, engine::vfs::IndexEncoding::automatic);
+  check(broken && !broken->entries.front().open() && !arc::verify(path));
   write(path, fixture("", "woo.txt"));
-  check(arc::verify(path).has_value() && arc::unpack(path, engine::io::utf8_path((root / "woo").native()), {}, {}).has_value());
+  check(
+    arc::verify(path).has_value()
+    && arc::unpack({.archive = path, .directory = engine::io::utf8_path((root / "woo").native())}, {}, {}).has_value()
+  );
   check(read(root / "woo" / "woo.txt") == std::vector{std::byte{'a'}, std::byte{'b'}, std::byte{'c'}});
   auto source = root / "stage..01.dnh";
   write(source, std::string(20000, 'Z'));
@@ -234,10 +266,13 @@ auto failures(fs::path const& root) -> void {
   auto info = arc::inspect(path);
   check(info && info->entries[0].compression == arc::Compression::zlib);
   std::string entry = "stale";
-  check(arc::verify(path, {}, 2, {}, {}, &entry).has_value() && entry.empty());
-  check(arc::unpack(path, engine::io::utf8_path((root / "valid").native()), {}, {}).has_value());
+  check(arc::verify(path, {}, 2, {}, arc::ignore_progress, &entry).has_value() && entry.empty());
+  check(
+    arc::unpack({.archive = path, .directory = engine::io::utf8_path((root / "valid").native())}, {}, {}).has_value()
+  );
   check(read(root / "valid" / source.filename()) == read(source));
-  auto blocked = arc::unpack(path, engine::io::utf8_path((source / "blocked").native()), {}, {});
+  auto blocked =
+    arc::unpack({.archive = path, .directory = engine::io::utf8_path((source / "blocked").native())}, {}, {});
   check(!blocked && blocked.error() == engine::error::write_failed);
   auto saved = read(path);
   for (bool truncate: {false, true}) {
@@ -245,10 +280,10 @@ auto failures(fs::path const& root) -> void {
     if (truncate) data.pop_back();
     else data.back() ^= std::byte{1};
     check(engine::io::atomic_write(engine::io::native_path(path), data).has_value());
-    auto damaged = arc::verify(path, {}, 2, {}, {}, &entry);
+    auto damaged = arc::verify(path, {}, 2, {}, arc::ignore_progress, &entry);
     check(!damaged && damaged.error() == engine::error::invalid_stream);
     check(truncate ? entry.empty() : entry == engine::io::utf8_path(source.filename().native()));
-    check(!arc::unpack(path, engine::io::utf8_path((root / "broken").native()), {}, {}));
+    check(!arc::unpack({.archive = path, .directory = engine::io::utf8_path((root / "broken").native())}, {}, {}));
   }
   check(arc::pack(path, items, {.compress_table = true}).has_value());
   auto bad_index = read(path);
@@ -258,9 +293,11 @@ auto failures(fs::path const& root) -> void {
   std::stop_source cancelled;
   cancelled.request_stop();
   entry        = "stale";
-  auto stopped = arc::verify(path, {}, 1, cancelled.get_token(), {}, &entry);
+  auto stopped = arc::verify(path, {}, 1, cancelled.get_token(), arc::ignore_progress, &entry);
   check(!stopped && stopped.error() == engine::error::cancelled && entry.empty());
-  check(!arc::unpack(path, engine::io::utf8_path((root / "stopped").native()), {}, {}, cancelled.get_token()));
+  check(!arc::unpack(
+    {.archive = path, .directory = engine::io::utf8_path((root / "stopped").native())}, {}, {}, cancelled.get_token()
+  ));
   check(!fs::exists(root / "stopped"));
   auto batch = std::vector<arc::PackInput>(8, items.front());
   for (std::size_t i = 0; i < batch.size(); ++i) {
@@ -273,7 +310,7 @@ auto failures(fs::path const& root) -> void {
   auto damaged                         = read(path);
   damaged[indexed->entries[4].offset] ^= std::byte{1};
   check(engine::io::atomic_write(engine::io::native_path(path), damaged).has_value());
-  auto result = arc::verify(path, {}, 4, {}, {}, &entry);
+  auto result = arc::verify(path, {}, 4, {}, arc::ignore_progress, &entry);
   check(!result && result.error() == engine::error::invalid_stream && entry == "script/stage..4.dnh");
   write(path, "keep");
   auto             previous = read(path);
@@ -305,7 +342,7 @@ auto command_line(fs::path const& root, fs::path const& exe) -> void {
     std::unique_ptr<SDL_Process, decltype(&SDL_DestroyProcess)> child(
       SDL_CreateProcess(argv.data(), true), SDL_DestroyProcess
     );
-    check(bool(child));
+    check(static_cast<bool>(child));
     int                                        code = -1;
     std::size_t                                length{};
     std::unique_ptr<void, decltype(&SDL_free)> data(SDL_ReadProcess(child.get(), &length, &code), SDL_free);
@@ -345,6 +382,20 @@ auto command_line(fs::path const& root, fs::path const& exe) -> void {
   run({"verify", ph3sx}, 0);
   run({"unpack", ph3sx, ph3auto.string()}, 0);
   check(read(ph3auto / "cli" / "sample.png") == read(src / "sample.png"));
+  auto const embedded{(root / "embedded.dat").string()};
+  run({"pack", embedded, src.string(), "--format=ph3sx-sp", "--offset=12288"}, 0);
+  check(!arc::inspect(embedded));
+  engine::vfs::FileSystem mounts;
+  check(mounts.mount(embedded, nullptr, {}, 12288).value_or(false) && mounts.has_v130_archive());
+  check(mounts.unmount(embedded) && !mounts.has_v130_archive());
+  auto const index{arc::inspect(embedded, arc::Format::auto_detect, {}, 12288)};
+  check(index && index->format == arc::Format::ph3sx_sp && index->entries.size() == 2);
+  check(run({"list", embedded, "--offset=12288"}, 0).contains("cli/sample.png"));
+  run({"verify", embedded, "--offset=12288"}, 0);
+  run({"verify", embedded, "--offset=12287"}, 1);
+  run({"list", embedded, "--offset=-1"}, 2);
+  run({"unpack", embedded, (root / "sp-out").string(), "--offset=12288"}, 0);
+  check(read(root / "sp-out/cli/sample.png") == read(src / "sample.png"));
   auto automatic = (root / "cli-ph3sx-auto.dat").string();
   run({"pack", automatic, src.string(), "--format=ph3sx"}, 0);
   run({"list", automatic}, 0);
@@ -364,14 +415,14 @@ auto capture_archive() -> void {
   presentation::Output output;
   auto                 renderer = std::make_unique<graphics::Renderer<graphics::D3d11Backend>>();
   auto&                gpu      = *renderer;
-  check(bool(gpu.initialize({.prefer_warp = true, .enable_debug_layer = true, .prewarm = false})));
+  check(static_cast<bool>(gpu.initialize({.prefer_warp = true, .enable_debug_layer = true, .prewarm = false})));
   check(gpu.telemetry().is_warp && gpu.telemetry().debug_layer_active);
   output.install(std::move(renderer));
   imgui::Host   host;
   imgui::Stats  stats;
   constexpr int width = 820, height = 548;
   auto          target = gpu.create_render_target(width, height);
-  check(bool(target));
+  check(static_cast<bool>(target));
   for (auto theme: {config_ui::ThemeMode::light, config_ui::ThemeMode::dark}) {
     imgui::apply_theme(theme, 1);
     for (int state = 0; state < 5; ++state) {
@@ -435,12 +486,12 @@ auto capture_archive() -> void {
       for (int i = 0; i < 3; ++i) {
         host.begin({width, height, 1});
         check(view.draw() == labels::ready);
-        check(bool(host.submit(output, stats, *target)) && stats.draws);
+        check(static_cast<bool>(host.submit(output, stats, *target)) && stats.draws);
       }
       // Read back before sending pointer input to keep captures free of hover colors.
       unsigned                  w{}, h{};
       std::vector<std::uint8_t> pixels;
-      check(bool(gpu.readback_rgba(*target, w, h, pixels)) && w == width && h == height);
+      check(static_cast<bool>(gpu.readback_rgba(*target, w, h, pixels)) && w == width && h == height);
       auto file = std::format("build/ux/archive-{}-{}.rgba", std::to_underlying(theme), state);
       check(io::atomic_write(io::native_path(file), std::as_bytes(std::span(pixels))).has_value());
       if (state == 1) {
@@ -477,8 +528,8 @@ auto capture_archive() -> void {
       }
     }
   }
-  check(bool(gpu.destroy_render_target(*target)));
-  check(bool(gpu.wait_idle()) && !gpu.telemetry().debug_error_count);
+  check(static_cast<bool>(gpu.destroy_render_target(*target)));
+  check(static_cast<bool>(gpu.wait_idle()) && !gpu.telemetry().debug_error_count);
   std::println(
     "archive WARP={} debug={} errors={}",
     gpu.telemetry().is_warp,
@@ -514,17 +565,17 @@ auto folder_unpack(fs::path const& root) -> void {
   std::string   destination, failed;
   arc::Progress latest;
   auto          report = [&](arc::Progress const& current) { latest = current; };
-  check(bool(process_folder(source, all, destination, {}, {}, report, failed)));
+  check(static_cast<bool>(process_folder(source, all, destination, {}, {}, report, failed)));
   check(latest.completed_items == 4 && latest.completed_bytes == 12 && failed.empty());
   destination = path_text(target);
-  check(bool(process_folder(source, subset, destination, {}, {}, report, failed)));
+  check(static_cast<bool>(process_folder(source, subset, destination, {}, {}, report, failed)));
   check(destination == path_text(target / "tree") && !fs::exists(target / "tree" / character));
   auto sample = read(root / "cli" / "sample.png");
   check(read(target / "tree" / "other" / "a (2)" / "cli" / "sample.png") == sample);
   check(read(target / "tree" / "other" / "a" / "nested" / "cli" / "sample.png") == sample);
   write(target / "tree" / "marker", "keep");
   destination = path_text(target);
-  check(bool(process_folder(source, all, destination, {}, {}, report, failed)));
+  check(static_cast<bool>(process_folder(source, all, destination, {}, {}, report, failed)));
   check(destination == path_text(target / "tree (2)") && fs::file_size(target / "tree" / "marker") == 4);
   check(read(target / "tree (2)" / character / "a" / "cli" / "sample.png") == sample);
   check(read(target / "tree (2)" / "extra" / "cli" / "sample.png") == sample);
@@ -609,6 +660,7 @@ auto model_and_view(fs::path const& root) -> void {
     && !view.query.front()
   );
   check(!model.drop(std::array{folder}) && model.browsing && model.archive_path == folder && model.sources.empty());
+  check(!model.can_process() && model.retry_folder() && !model.folder.first_skipped.empty());
   fs::rename(dir / "a.dat", dir / "a.txt");
   check(model.drop(std::array{folder}) && !model.browsing && model.sources.size() == 2);
   check(model.suggested_path() == path_text(root / "inputs.dat"));
@@ -659,6 +711,7 @@ auto model_and_view(fs::path const& root) -> void {
   check(model.drop(std::array{keyed}, view.archive_key.data()));
   view.loaded(model.drop(std::array{keyed}, "wrong"));
   check(model.pending_archive_path == keyed && model.last_error && view.expand_key && !view.error_detail.empty());
+  check(!model.can_process() && !model.retry_folder() && model.retry_target() == keyed);
   std::ranges::copy(std::string_view{"fixture secret"}, view.archive_key.begin());
   view.loaded(model.retry(view.archive_key.data()));
   check(
@@ -668,9 +721,11 @@ auto model_and_view(fs::path const& root) -> void {
   model.options.format = arc::Format::ph3sx;
   auto snapshot = view.job_options(true);
   check(snapshot.key == "fixture secret" && view.job_options(false).key == snapshot.key);
-  view.archive_key.fill(0);
+  view.show_key = true;
+  view.close_archive();
+  check(!model.can_process() && model.retry_target().empty() && !view.show_key && !model.retry("test"));
   check(view.job_options(true).key.empty() && view.job_options(false).key.empty());
-  check(arc::verify(keyed, arc::Format::auto_detect, 0, {}, {}, nullptr, snapshot.key).has_value());
+  check(arc::verify(keyed, arc::Format::auto_detect, 0, {}, arc::ignore_progress, nullptr, snapshot.key).has_value());
   check(model.drop(std::array{path}) && model.visible.size() == 2);
   check(archiver_app::display_size(1023) == "1023 B");
   check(archiver_app::display_size(1536) == "1.5 KiB");
@@ -698,7 +753,7 @@ auto model_and_view(fs::path const& root) -> void {
     matches(ImGuiCol_HeaderHovered, view.palette.control_active);
     matches(ImGuiCol_CheckboxSelectedBg, view.palette.control_active);
     auto        fg = luminance(colors[ImGuiCol_Text]), bar = luminance(colors[ImGuiCol_PlotHistogram]);
-    check((std::max(fg, bar) + .05) / (std::min(fg, bar) + .05) >= 4.5);
+    check((std::ranges::max(fg, bar) + .05) / (std::ranges::min(fg, bar) + .05) >= 4.5);
     if (theme == engine::config_ui::ThemeMode::dark) {
       check(luminance(colors[ImGuiCol_HeaderHovered]) > luminance(colors[ImGuiCol_Header]));
       check(luminance(colors[ImGuiCol_HeaderActive]) > luminance(colors[ImGuiCol_HeaderHovered]));
@@ -732,6 +787,25 @@ auto main(int argc, char** argv) -> int {
     check(cli.allow_multiple && cli.options.size() == 1 && cli.options.front() == cli_args[1]);
   }
   static_assert(engine::vfs::fnv1a("Mima for Touhou 18") == 0x733f7b7bu);
+  static_assert(engine::vfs::v130_keys({}).base == 0x1bu && engine::vfs::v130_keys({}).step == 0xfeu);
+  {
+    constexpr std::string_view custom{"custom-sp-key"};
+    constexpr auto             h  = engine::vfs::fnv1a(custom);
+    constexpr auto             b0 = h & 0xffu, b1 = (h >> 8u) & 0xffu, b2 = (h >> 16u) & 0xffu, b3 = (h >> 24u) & 0xffu;
+    constexpr auto             expected_base = static_cast<std::uint8_t>(
+      b0
+      ^ b1
+      ^ (b3 & 0x66u)
+      ^ (b2 | 0x3cu)
+      ^ ((h >> 20u) & 0xffu)
+      ^ (((h >> 12u) & 0xffu) | 0x7bu)
+      ^ (((h >> 4u) & 0xffu) & 0xe4u)
+      ^ 0xcau
+    );
+    constexpr auto expected_step = static_cast<std::uint8_t>(b0 ^ b3 ^ (b2 | 0x68u) ^ (b1 & 0xaau) ^ 0x37u);
+    static_assert(engine::vfs::v130_keys(custom).base == expected_base);
+    static_assert(engine::vfs::v130_keys(custom).step == expected_step);
+  }
   auto [base, step] = engine::vfs::ph3sx_keys({});
   check(base == 46 && step == 179);
   std::array<std::byte, 28> header{};
@@ -742,8 +816,13 @@ auto main(int argc, char** argv) -> int {
   check(table == std::array{std::byte{194}, std::byte{117}, std::byte{40}});
   auto root = fs::absolute(std::format("archive-test-{}", std::chrono::steady_clock::now().time_since_epoch().count()));
   check(fs::create_directory(root));
-  for (auto format: {arc::Format::classic_utf16, arc::Format::classic_cp932, arc::Format::classic_cp936,
-                     arc::Format::utf8, arc::Format::ph3sx})
+  for (auto format:
+       {arc::Format::classic_utf16,
+        arc::Format::classic_cp932,
+        arc::Format::classic_cp936,
+        arc::Format::utf8,
+        arc::Format::ph3sx,
+        arc::Format::ph3sx_sp})
     for (bool compressed: {false, true}) round_trip(root, format, compressed);
   auto nested = root;
   while (nested.native().size() < 275) nested /= "directory_123456789";

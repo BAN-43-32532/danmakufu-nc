@@ -73,7 +73,7 @@ let item;
 '@
 
 function Test-WooBackend([string]$label, [string]$choice, [string]$expected) {
-    $arguments = "--headless --jit=$Jit --simd=$Simd --warp-render --frames 5 --dump-frame $label.bmp $choice"
+    $arguments = "--headless --mute=1 --jit=$Jit --simd=$Simd --warp-render --frames 5 --dump-frame $label.bmp $choice"
     $run = Start-Process -FilePath "$work/dnc.exe" -ArgumentList $arguments -WorkingDirectory $work -NoNewWindow -Wait -PassThru -RedirectStandardOutput "$work/$label.out" -RedirectStandardError "$work/$label.err"
     $stdout = Get-Content -LiteralPath "$work/$label.out" -Raw
     $stderr = Get-Content -LiteralPath "$work/$label.err" -Raw
@@ -168,7 +168,7 @@ function Test-BackendSettings {
     if ($fields.Count -ne 10 -or (Compare-Object $legacy @($fields.Keys))) {
         throw 'Native configuration must contain exactly the ten original keys'
     }
-    if ($first.Count -ne 47 -or $first.separate_text.value -ne 1 -or $first.subpixel.value -ne 1 -or $first.game_mode.value -cne 'auto' -or $first.window_size.value -cne '' -or $first.hdr_mode.value -cne 'off' -or $first.hdr_black_nits.value -cne 'auto' -or $first.hdr_display_id.value -cne '' -or $first.ui_theme.value -cne 'auto' -or
+    if ($first.Count -ne 48 -or $first.legacy_multiline_string_line_offset.value -cne 'auto' -or $first.separate_text.value -ne 1 -or $first.subpixel.value -ne 1 -or $first.game_mode.value -cne 'auto' -or $first.window_size.value -cne '' -or $first.hdr_mode.value -cne 'off' -or $first.hdr_black_nits.value -cne 'auto' -or $first.hdr_display_id.value -cne '' -or $first.ui_theme.value -cne 'auto' -or
         $first.disable_ime.value -ne 1 -or $first.skip_key.value -ne 1 -or
         $first.auto_update.value -ne 1 -or $first.ignored_update_version.value -ne '' -or
         $first.ui_language.value -cne $defaultLanguage -or $first.script_codepage.value -cne 'auto' -or
@@ -351,7 +351,7 @@ function Test-TextTransform {
 '@
     foreach ($mode in 'off','async') {
         $tag="glyph-$mode"
-        $flags="--headless --jit=$mode --warp-render --backend=d3d11 --frames 5 --dump-frame $tag.bmp"
+        $flags="--headless --mute=1 --jit=$mode --warp-render --backend=d3d11 --frames 5 --dump-frame $tag.bmp"
         $run=Start-Process "$work/dnc.exe" -WorkingDirectory $work -ArgumentList $flags -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput "$work/$tag.out" -RedirectStandardError "$work/$tag.err"
         if($run.ExitCode){throw "$tag failed"}
     }
@@ -379,12 +379,11 @@ function Test-TextTransform {
 }
 
 function Copy-MatrixGame([string]$game) {
-        if (!(Test-Path "$game/script")) {
-        Copy-Item -LiteralPath "$base/dnc.exe", "$HSoBRoot/th_dnh.def", "$HSoBRoot/config.dat", "$PSScriptRoot/../tool/hsob-scene.keys" -Destination $game
-            # Saves change the selection and a local replay enables the replay menu entry.
-            $package = (New-Item -ItemType Directory -Path "$game/script/th_hsob" -Force).FullName
-            Get-ChildItem -LiteralPath "$HSoBRoot/script/th_hsob" | Where-Object Name -NotIn 'data','replay' | Copy-Item -Recurse -Destination $package
-        }
+    if (!(Test-Path "$game/script")) {
+        Copy-Item -LiteralPath "$base/dnc.exe", "$PSScriptRoot/../tool/hsob-scene.keys" -Destination $game
+        python -B "$PSScriptRoot/playtest.py" $HSoBRoot $game --clean
+        if ($LASTEXITCODE) { throw 'Cannot stage HSoB resources' }
+    }
 }
 
 function Start-Capture([string]$game, [string]$arguments) {
@@ -444,7 +443,7 @@ function Test-HSoB([string]$backend,[switch]$LaunchReference) {
             $Jit='async'
         }
         try {
-            $arguments = "--headless --profile --jit=$Jit --simd=$Simd --warp-render --backend=$backend $gpuArg --keys hsob-scene.keys --live-stage --hold-shot --stage-seed 12345 --stage-frames 180 --frames 1800 --warp-scale $scale --dump-frame stage1.bmp $shots"
+            $arguments = "--headless --mute=1 --profile --jit=$Jit --simd=$Simd --warp-render --backend=$backend $gpuArg --keys hsob-scene.keys --live-stage --hold-shot --stage-seed 12345 --stage-frames 180 --frames 1800 --warp-scale $scale --dump-frame stage1.bmp $shots"
             if ($scale -eq 2) { $arguments += ' --sample-only' }
             if ($LaunchReference) {
                 $script:software=Start-Capture $game $arguments
@@ -585,7 +584,12 @@ try {
             $Precompile=$false
             Test-HSoB d3d12 -LaunchReference
             $script:referenceState=$null
-            $gold=(Get-Content "$PSScriptRoot/binary64.json" -Raw | ConvertFrom-Json -AsHashtable).hsob
+            . "$PSScriptRoot/reference.ps1"
+            Copy-MatrixGame $shared
+            $reference = Get-PlaytestReference hsob $shared
+            $gold = if ($reference) { $reference.hsob } else {
+                (Get-Content "$PSScriptRoot/binary64.json" -Raw | ConvertFrom-Json -AsHashtable).hsob
+            }
             $tiers='scalar','sse2','avx2'
             $modes='off','sync','async','prepared'
         }

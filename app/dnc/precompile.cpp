@@ -35,16 +35,18 @@ auto failure(fs::path const& path, std::string code, std::string message) {
 }
 
 struct Compiler {
-  Runtime                                      runtime{{}, PathProperty::get_module_directory() + engine::io::script_cache};
+  Runtime runtime{{}, PathProperty::get_module_directory() + engine::io::script_cache};
   engine::script::CompiledScript::Installation install{runtime};
   rt::VfsHost                                  files;
-  engine::script::DialectProfile              dialect{};
+  engine::script::DialectProfile               dialect{};
   engine::stg::game::Services                  api;
   engine::stg::game::SessionScope              scope{api};
-  engine::shader::Cache                        cache{.directory = PathProperty::module_directory() + engine::io::utf8_path(engine::io::shader_cache)};
-  std::set<fs::path>                           paths;
-  PrecompileSummary                            summary;
-  bool                                         both{};
+  engine::shader::Cache                        cache{
+    .directory = PathProperty::module_directory() + engine::io::utf8_path(engine::io::shader_cache)
+  };
+  std::set<fs::path> paths;
+  PrecompileSummary  summary;
+  bool               both{};
 
   explicit Compiler(std::string root): files(std::move(root)) {}
 
@@ -57,9 +59,10 @@ struct Compiler {
         return;
       }
       for (auto const& entry: *archive) {
-        auto relative = (fs::path(engine::io::native_path(entry.directory)) / engine::io::native_path(entry.name)).lexically_normal();
+        auto relative =
+          (fs::path(engine::io::native_path(entry.directory)) / engine::io::native_path(entry.name)).lexically_normal();
         if (!relative.empty() && !relative.has_root_path() && *relative.begin() != L"..")
-          paths.emplace((entry.encrypted ? path.parent_path() : root) / relative);
+          paths.emplace((entry.cipher != engine::vfs::Cipher::none ? path.parent_path() : root) / relative);
       }
     } else paths.insert(path);
   }
@@ -149,7 +152,9 @@ struct Compiler {
       ++summary.fragments;
       return {};
     }
-    auto       info = ScriptInformation::create_script_information(engine::io::utf8_path(path.native()), "", std::move(*bytes), true);
+    auto info = ScriptInformation::create_script_information(
+      engine::io::utf8_path(path.native()), "", *bytes, true, nullptr, dialect.semantics.typed_int64
+    );
     auto const type = info != nullptr ? info->type_code() : ScriptInformation::TYPE_UNKNOWN;
     for (auto target: {Isa::sse2, Isa::avx2}) {
       if (target == Isa::avx2 && !both) break;
@@ -198,12 +203,12 @@ auto precompile(std::string_view input, PrecompileOptions options) -> bool {
     }
   }
   Configuration config(root, options.codepage);
-  auto const mode = options.game_mode.empty() ? config.graphics.at("game_mode") : options.game_mode;
-  auto const line_mode = options.multiline.empty() ? config.graphics.at("legacy_multiline_string_line_offset") : options.multiline;
+  auto const    mode = options.game_mode.empty() ? config.graphics.at("game_mode") : options.game_mode;
+  auto const    line_mode =
+    options.multiline.empty() ? config.graphics.at("legacy_multiline_string_line_offset") : options.multiline;
   Compiler batch(std::move(root));
-  batch.dialect = engine::script::resolve_dialect(
-    engine::presentation::parse_game_mode(mode), config.detected_engine(), line_mode
-  );
+  batch.dialect =
+    engine::script::resolve_dialect(engine::presentation::parse_game_mode(mode), config.detected_engine(), line_mode);
   batch.both = options.both;
   if (target.empty() || ec)
     batch.report({Severity::error, input.empty() ? "?" : std::string(input), 0, "input", "cannot open input"});
@@ -228,10 +233,10 @@ auto precompile(std::string_view input, PrecompileOptions options) -> bool {
   for (auto const& file: work) {
     if (auto result = batch.process(file, single_source); !result) batch.report(std::move(result.error()));
     ++current.done;
-    current.scripts = batch.summary.scripts;
-    current.shaders = batch.summary.shaders;
+    current.scripts   = batch.summary.scripts;
+    current.shaders   = batch.summary.shaders;
     current.fragments = batch.summary.fragments;
-    current.errors = batch.summary.errors;
+    current.errors    = batch.summary.errors;
     if (!progress) continue;
     auto relative = file.lexically_relative(target_root);
     if (relative.empty() || relative.has_root_path() || *relative.begin() == L"..") relative = file.filename();

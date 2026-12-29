@@ -1,6 +1,8 @@
 module dnc.engine.session.dx;
 import std;
 import dnc.engine.core.math;
+import dnc.engine.core.type;
+import dnc.engine.sim.ecs;
 import dnc.engine.script.vm;
 import dnc.engine.session.render_session;
 
@@ -70,57 +72,92 @@ auto reduce(math::Mat4 matrix) -> Reduction {
   return out;
 }
 
-struct Point {
-  double x{}, y{};
+using collision::Point;
+using polygon_points = std::vector<Point>;
+
+constexpr auto coord(double x) -> float { return static_cast<float>(x); }
+
+constexpr auto xy(double x, double y) -> Point { return {coord(x), coord(y)}; }
+
+constexpr auto norm_sq(float x, float y) -> float { return x * x + y * y; }
+
+auto polygon(DxScript& host, ScriptValue const& points) -> polygon_points {
+  polygon_points result;
+  auto const     invalid = [&] {
+    host.report_script_error(L"Expected an array of two-coordinate points");
+    return polygon_points{};
+  };
+  auto const* type = points.get_type();
+  if (!type || !type->get_element()) return invalid();
+  auto const count{points.length_as_array()};
+  result.reserve(count);
+  for (unsigned i{}; i < count; ++i) {
+    auto p{points.index_as_array(i)};
+    if (!type->get_element()->get_element() || p.length_as_array() != 2) return invalid();
+    result.push_back(xy(p.index_as_array(0).as_real(), p.index_as_array(1).as_real()));
+  }
+  return result;
+}
+
+struct Regular {
+  Point center;
+  float radius;
+  int   sides;
+  float angle;
+
+  auto valid() const -> bool { return sides >= 3 && sides <= limit::max_polygon_sides; }
+
+  auto contains(Point p) const -> bool {
+    if (!valid()) return false;
+    auto const c = std::cos(static_cast<double>(angle)), s = std::sin(static_cast<double>(angle));
+    auto const x = static_cast<double>(p.x) - center.x, y = static_cast<double>(p.y) - center.y;
+    auto const dx = coord(x * c + y * s), dy = coord(y * c - x * s), dist = std::hypot(dy, dx);
+    if (dist > radius) return false;
+    auto const half    = coord(std::numbers::pi / sides);
+    auto const apothem = static_cast<double>(radius * std::cos(half));
+    if (dist <= apothem) return true;
+    auto theta = static_cast<double>(std::atan2(dy, dx));
+    if (theta < 0) theta += 2 * std::numbers::pi;
+    return dist <= apothem / std::cos(std::fmod(theta, 2 * half) - half);
+  }
+
+  auto each(auto&& test) const -> bool {
+    if (!valid()) return false;
+    auto       theta = angle;
+    auto const step  = coord(2 * std::numbers::pi / sides);
+    for (int i{}; i < sides; ++i, theta += step)
+      if (test(Point{center.x + radius * std::cos(theta), center.y + radius * std::sin(theta)})) return true;
+    return false;
+  }
+
+  auto vertices() const -> polygon_points {
+    polygon_points result;
+    if (valid()) result.reserve(sides);
+    each([&](Point p) {
+      result.push_back(p);
+      return false;
+    });
+    return result;
+  }
 };
 
-using Polygon = std::vector<Point>;
-
-auto polygon(ScriptValue const& points) -> Polygon {
-  Polygon    result;
-  auto const count{points.length_as_array()};
-  for (unsigned i{}; i < count; ++i) {
-    auto point{points.index_as_array(i)};
-    if (point.length_as_array() != 2) return {};
-    result.push_back({point.index_as_array(0).as_real(), point.index_as_array(1).as_real()});
-  }
-  return result;
+auto regular(double x, double y, double r, int sides, double degrees) -> Regular {
+  return {xy(x, y), coord(r), sides, coord(degrees * std::numbers::pi / 180.)};
 }
 
-auto regular(double x, double y, double radius, int sides, double angle) -> Polygon {
-  if (sides < 3 || sides > 65536) return {};
-  Polygon result;
-  result.reserve(sides);
-  for (int i{}; i < sides; ++i) {
-    auto const theta{math::to_radians(angle + 360. * i / sides)};
-    result.push_back({x + radius * std::cos(theta), y + radius * std::sin(theta)});
-  }
-  return result;
+auto line_polygon(collision::Segment const& line, collision::polygon_view other) -> bool {
+  if (std::abs(coord(line.width)) > 1) return collision::intersect(collision::corners(line), other);
+  return collision::intersect(std::array{xy(line.x, line.y), xy(line.u, line.v)}, other);
 }
 
-auto line(Point a, Point b, double width) -> Polygon {
-  auto const dx{b.x - a.x}, dy{b.y - a.y}, length{std::hypot(dx, dy)};
-  if (!length || std::abs(width) <= 1) return {a, b};
-  auto const x{dy * width / (2 * length)}, y{-dx * width / (2 * length)};
-  return {
-    {a.x + x, a.y + y},
-    {b.x + x, b.y + y},
-    {b.x - x, b.y - y},
-    {a.x - x, a.y - y}
-  };
+auto crosses(Point a, Point b, Point p, float r) -> bool {
+  auto const x = b.x - a.x, y = b.y - a.y, len = norm_sq(x, y);
+  if (len == 0) return false;
+  auto const t = std::ranges::clamp((x * (p.x - a.x) + y * (p.y - a.y)) / len, 0.f, 1.f);
+  return norm_sq(a.x + x * t - p.x, a.y + y * t - p.y) <= r * r;
 }
 
-auto side(Point a, Point b, Point p) -> double { return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x); }
-
-auto distance_sq(Point a, Point b, Point p) -> double {
-  auto const dx{b.x - a.x}, dy{b.y - a.y};
-  auto const length{dx * dx + dy * dy};
-  auto const t{length ? std::ranges::clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / length, 0., 1.) : 0.};
-  auto const x{p.x - a.x - t * dx}, y{p.y - a.y - t * dy};
-  return x * x + y * y;
-}
-
-auto edges(Polygon const& vertices, auto test) -> bool {
+auto edges(collision::polygon_view vertices, auto test) -> bool {
   if (vertices.size() < 2) return false;
   auto a{vertices.back()};
   for (auto b: vertices) {
@@ -130,36 +167,16 @@ auto edges(Polygon const& vertices, auto test) -> bool {
   return false;
 }
 
-auto contains_point(Polygon const& vertices, Point p) -> bool {
-  bool       inside{};
-  auto const boundary{edges(vertices, [&](Point a, Point b) {
-    if (distance_sq(a, b, p) <= 1e-18) return true;
-    if ((a.y > p.y) != (b.y > p.y) && (side(a, b, p) > 0) == (b.y > a.y)) inside = !inside;
-    return false;
-  })};
-  return boundary || inside;
-}
-
-auto intersects(Polygon const& first, Polygon const& second) -> bool {
-  if (first.empty() || second.empty()) return false;
-  if (contains_point(first, second.front()) || contains_point(second, first.front())) return true;
-  return edges(first, [&](Point a, Point b) {
-    return edges(second, [&](Point c, Point d) {
-      if (side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0) return true;
-      return distance_sq(a, b, c) <= 1e-18 || distance_sq(c, d, a) <= 1e-18;
-    });
-  });
-}
-
-auto disk(Polygon const& vertices, Point p, double radius) -> bool {
-  return contains_point(vertices, p)
-      || edges(vertices, [&](Point a, Point b) { return distance_sq(a, b, p) <= radius * radius; });
-}
-
-auto ellipse(Polygon vertices, Point center, double rx, double ry) -> bool {
-  if (!rx || !ry) return false;
-  for (auto& p: vertices) p = {(p.x - center.x) / rx, (p.y - center.y) / ry};
-  return disk(vertices, {}, 1);
+auto ellipse(Point a, Point b, Point center, float rx, float ry) -> bool {
+  auto const x = a.x - center.x, y = a.y - center.y, dx = (b.x - center.x) - x, dy = (b.y - center.y) - y;
+  auto const ix = 1.f / (rx * rx), iy = 1.f / (ry * ry);
+  auto const u = dx * dx * ix + dy * dy * iy, v = 2 * x * dx * ix + 2 * y * dy * iy, w = x * x * ix + y * y * iy - 1;
+  auto const det   = v * v - 4 * u * w;
+  auto const valid = [](float t) { return t >= 0 && t <= 1; };
+  if (det == 0) return valid(-v / (2 * u));
+  if (!(det > 0)) return false;
+  auto const inv = 1.f / (2 * u), root = std::sqrt(det);
+  return valid((-v + root) * inv) || valid((-v - root) * inv);
 }
 }  // namespace
 
@@ -303,7 +320,9 @@ auto DxScript::GetCameraViewProjectionMatrix() -> std::vector<double> {
 
 auto DxScript::IsIntersected_Circle_Circle(double a_x, double a_y, double a_r, double b_x, double b_y, double b_r)
   -> bool {
-  return std::hypot(a_x - b_x, a_y - b_y) <= a_r + b_r;
+  return collision::intersect(
+    collision::Circle{a_x, a_y, a_r}, collision::Circle{b_x, b_y, b_r}, collision::Geometry::ph3sx_obb
+  );
 }
 
 auto DxScript::IsIntersected_Circle_Ellipse(
@@ -315,22 +334,22 @@ auto DxScript::IsIntersected_Circle_Ellipse(
   double b_rx,
   double b_ry
 ) -> bool {
-  if (!b_rx || !b_ry) return false;
-  auto const x{std::abs(a_x - b_x)}, y{std::abs(a_y - b_y)};
-  auto const u{b_rx * b_rx}, v{b_ry * b_ry};
-  if (x * x / u + y * y / v <= 1) return true;
-  // The closest point on the ellipse satisfies a monotone scalar equation.
-  double lo{}, hi{std::hypot(x * b_rx, y * b_ry)};
-  for (int i{}; i < 56; ++i) {
-    auto const t{std::midpoint(lo, hi)};
-    if (std::hypot(x * b_rx / (u + t), y * b_ry / (v + t)) > 1) lo = t;
-    else hi = t;
-  }
-  return std::hypot(x * hi / (u + hi), y * hi / (v + hi)) <= a_r + 1e-12;
+  auto const a = xy(a_x, a_y), b = xy(b_x, b_y);
+  auto const r = coord(a_r), rx = coord(b_rx), ry = coord(b_ry), ix = 1.f / (rx * rx), iy = 1.f / (ry * ry);
+  auto const dx = b.x - a.x, dy = b.y - a.y, dd = norm_sq(dx, dy);
+  auto const inside = [&](float x, float y) { return x * x * ix + y * y * iy <= 1; };
+  if (dd <= r * r || inside(dx, dy)) return true;
+  auto const d = std::sqrt(dd);
+  if (std::abs(rx - ry) < .1) return d <= r + rx;
+  auto const u = dx / d, v = dy / d;
+  return norm_sq(b.x - rx * u - a.x, b.y - ry * v - a.y) <= r * r || inside(a.x + r * u - b.x, a.y + r * v - b.y);
 }
 
 auto DxScript::IsIntersected_Circle_Polygon(double a_x, double a_y, double a_r, ScriptValue const& b_points) -> bool {
-  return disk(polygon(b_points), {a_x, a_y}, a_r);
+  auto const vertices = polygon(*this, b_points);
+  auto const p        = xy(a_x, a_y);
+  return collision::contains(vertices, p)
+      || edges(vertices, [&](Point a, Point b) { return crosses(a, b, p, coord(a_r)); });
 }
 
 auto DxScript::IsIntersected_Circle_RegularPolygon(
@@ -343,7 +362,14 @@ auto DxScript::IsIntersected_Circle_RegularPolygon(
   int    b_sides,
   double b_angle
 ) -> bool {
-  return disk(regular(b_x, b_y, b_r, b_sides, b_angle), {a_x, a_y}, a_r);
+  auto const shape  = regular(b_x, b_y, b_r, b_sides, b_angle);
+  auto const center = xy(a_x, a_y);
+  auto const r      = coord(a_r);
+  if (r <= 1) return shape.contains(center);
+  return shape.each([&](Point p) {
+    auto const dx = p.x - center.x, dy = p.y - center.y, d = std::hypot(dx, dy);
+    return d <= r || shape.contains({center.x + r * (dx / d), center.y + r * (dy / d)});
+  });
 }
 
 auto DxScript::IsIntersected_Line_Circle(
@@ -356,8 +382,7 @@ auto DxScript::IsIntersected_Line_Circle(
   double b_y,
   double b_r
 ) -> bool {
-  // This overload uses the center line, as in DxIntersect::Line_Circle.
-  return distance_sq({a_x1, a_y1}, {a_x2, a_y2}, {b_x, b_y}) <= b_r * b_r;
+  return crosses(xy(a_x1, a_y1), xy(a_x2, a_y2), xy(b_x, b_y), coord(b_r));
 }
 
 auto DxScript::IsIntersected_Line_Ellipse(
@@ -371,15 +396,7 @@ auto DxScript::IsIntersected_Line_Ellipse(
   double b_rx,
   double b_ry
 ) -> bool {
-  return ellipse(
-    Polygon{
-      {a_x1, a_y1},
-      {a_x2, a_y2}
-  },
-    {b_x, b_y},
-    b_rx,
-    b_ry
-  );
+  return ellipse(xy(a_x1, a_y1), xy(a_x2, a_y2), xy(b_x, b_y), coord(b_rx), coord(b_ry));
 }
 
 auto DxScript::IsIntersected_Line_Line(
@@ -394,7 +411,15 @@ auto DxScript::IsIntersected_Line_Line(
   double b_y2,
   double b_w
 ) -> bool {
-  return intersects(line({a_x1, a_y1}, {a_x2, a_y2}, a_w), line({b_x1, b_y1}, {b_x2, b_y2}, b_w));
+  return collision::intersect(
+    collision::Segment{
+      {a_x1, a_y1},
+      {a_x2, a_y2},
+      a_w
+  },
+    collision::Segment{{b_x1, b_y1}, {b_x2, b_y2}, b_w},
+    collision::Geometry::ph3sx_obb
+  );
 }
 
 auto DxScript::IsIntersected_Line_Polygon(
@@ -405,7 +430,14 @@ auto DxScript::IsIntersected_Line_Polygon(
   double             a_w,
   ScriptValue const& b_points
 ) -> bool {
-  return intersects(line({a_x1, a_y1}, {a_x2, a_y2}, a_w), polygon(b_points));
+  return line_polygon(
+    collision::Segment{
+      {a_x1, a_y1},
+      {a_x2, a_y2},
+      a_w
+  },
+    polygon(*this, b_points)
+  );
 }
 
 auto DxScript::IsIntersected_Line_RegularPolygon(
@@ -420,7 +452,14 @@ auto DxScript::IsIntersected_Line_RegularPolygon(
   int    b_sides,
   double b_angle
 ) -> bool {
-  return intersects(line({a_x1, a_y1}, {a_x2, a_y2}, a_w), regular(b_x, b_y, b_r, b_sides, b_angle));
+  return line_polygon(
+    collision::Segment{
+      {a_x1, a_y1},
+      {a_x2, a_y2},
+      a_w
+  },
+    regular(b_x, b_y, b_r, b_sides, b_angle).vertices()
+  );
 }
 
 auto DxScript::IsIntersected_Point_Line(
@@ -432,11 +471,26 @@ auto DxScript::IsIntersected_Point_Line(
   double b_y2,
   double b_w
 ) -> bool {
-  return contains_point(line({b_x1, b_y1}, {b_x2, b_y2}, b_w), {a_x, a_y});
+  auto const p = xy(a_x, a_y);
+  if (std::abs(coord(b_w)) > 1)
+    return collision::contains(
+      collision::corners(
+        collision::Segment{
+          {b_x1, b_y1},
+          {b_x2, b_y2},
+          b_w
+    }
+      ),
+      p
+    );
+  auto const start = xy(b_x1, b_y1), end = xy(b_x2, b_y2);
+  auto const x = end.x - start.x, y = end.y - start.y, u = p.x - start.x, v = p.y - start.y;
+  auto const len = std::hypot(x, y), inv = 1.f / len, along = (x * u + y * v) * inv;
+  return along >= 0 && along <= len && std::abs((x * v - y * u) * inv) <= 2;
 }
 
 auto DxScript::IsIntersected_Point_Polygon(double a_x, double a_y, ScriptValue const& b_points) -> bool {
-  return contains_point(polygon(b_points), {a_x, a_y});
+  return collision::contains(polygon(*this, b_points), xy(a_x, a_y));
 }
 
 auto DxScript::IsIntersected_Point_RegularPolygon(
@@ -448,17 +502,21 @@ auto DxScript::IsIntersected_Point_RegularPolygon(
   int    b_sides,
   double b_angle
 ) -> bool {
-  return contains_point(regular(b_x, b_y, b_r, b_sides, b_angle), {a_x, a_y});
+  return regular(b_x, b_y, b_r, b_sides, b_angle).contains(xy(a_x, a_y));
 }
 
 auto
 DxScript::IsIntersected_Polygon_Ellipse(ScriptValue const& a_points, double b_x, double b_y, double b_rx, double b_ry)
   -> bool {
-  return ellipse(polygon(a_points), {b_x, b_y}, b_rx, b_ry);
+  auto const vertices = polygon(*this, a_points);
+  auto const p        = xy(b_x, b_y);
+  return collision::contains(vertices, p)
+      || edges(vertices, [&](Point a, Point b) { return ellipse(a, b, p, coord(b_rx), coord(b_ry)); });
 }
 
 auto DxScript::IsIntersected_Polygon_Polygon(ScriptValue const& a_points, ScriptValue const& b_points) -> bool {
-  return intersects(polygon(a_points), polygon(b_points));
+  auto const first = polygon(*this, a_points);
+  return collision::intersect(first, polygon(*this, b_points));
 }
 
 auto DxScript::IsIntersected_Polygon_RegularPolygon(
@@ -469,6 +527,6 @@ auto DxScript::IsIntersected_Polygon_RegularPolygon(
   int                b_sides,
   double             b_angle
 ) -> bool {
-  return intersects(polygon(a_points), regular(b_x, b_y, b_r, b_sides, b_angle));
+  return collision::intersect(polygon(*this, a_points), regular(b_x, b_y, b_r, b_sides, b_angle).vertices());
 }
 }  // namespace engine::dx

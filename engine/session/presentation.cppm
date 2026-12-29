@@ -6,12 +6,14 @@ import dnc.engine.platform.update;
 export import dnc.engine.graphics;
 
 export namespace engine::presentation {
-enum class GameMode : std::uint8_t { automatic, woo, ph3, ph3sx, zlabel };
-inline constexpr auto game_modes = std::to_array<std::string_view>({"auto", "woo", "ph3", "ph3sx", "zlabel"});
+enum class GameMode : std::uint8_t { automatic, ph3, woo, ph3sx_130, ph3sx, zlabel };
+inline constexpr auto game_modes =
+  std::to_array<std::string_view>({"auto", "ph3", "woo", "ph3sx_130", "ph3sx", "zlabel"});
 
 [[nodiscard]] constexpr auto parse_game_mode(std::string_view value) noexcept -> GameMode {
   if (value == "woo") return GameMode::woo;
   if (value == "ph3") return GameMode::ph3;
+  if (value == "ph3sx_130") return GameMode::ph3sx_130;
   if (value == "ph3sx") return GameMode::ph3sx;
   if (value == "zlabel") return GameMode::zlabel;
   return GameMode::automatic;
@@ -35,6 +37,7 @@ class Output {
 
  public:
   [[nodiscard]] auto lifetime() const noexcept -> std::weak_ptr<int> { return lifetime_; }
+
   [[nodiscard]] auto generation() const noexcept -> std::uint64_t { return generation_; }
 
   auto reset() noexcept -> void {
@@ -218,8 +221,9 @@ inline constexpr auto light_settings = std::to_array<LightSetting>({
   { "hdr_saturation",  50,   150,  "100"},
   {    "hdr_ui_nits",  80,   500, "auto"}
 });
-inline constexpr auto hdr_modes = std::to_array<std::string_view>({"off", "auto", "on"});
-inline constexpr auto hdr_styles = std::to_array<std::string_view>({"accurate", "danmaku_glow", "vivid_arcade", "cinema_soft"});
+inline constexpr auto hdr_modes      = std::to_array<std::string_view>({"off", "auto", "on"});
+inline constexpr auto hdr_styles =
+  std::to_array<std::string_view>({"accurate", "danmaku_glow", "vivid_arcade", "cinema_soft"});
 
 [[nodiscard]] inline auto parse_black_nits(std::string_view value) noexcept -> std::optional<float> {
   if (value == "auto") return -1.f;
@@ -286,7 +290,7 @@ inline auto reset_hdr(Options& options) -> void {
     {                           "subpixel",              "1"},
     {                       "high_refresh",              "1"},
     {                          "logic_fps",           "auto"},
-    {                         "game_speed",            "100"},
+    {                           "game_fps",             "60"},
     {                  "audio_sample_rate",           "auto"},
     {                        "audio_speed",       "original"},
     {                      "separate_text",              "1"},
@@ -304,7 +308,8 @@ inline auto reset_hdr(Options& options) -> void {
   return options;
 }
 
-inline constexpr auto audio_rates = std::to_array<std::string_view>({"auto", "44100", "48000", "88200", "96000", "192000"});
+inline constexpr auto audio_rates =
+  std::to_array<std::string_view>({"auto", "44100", "48000", "88200", "96000", "192000"});
 inline constexpr auto audio_speeds = std::to_array<std::string_view>({"original", "follow"});
 
 [[nodiscard]] inline auto bounded_number(std::string_view value, int low, int high) noexcept -> int {
@@ -314,15 +319,24 @@ inline constexpr auto audio_speeds = std::to_array<std::string_view>({"original"
   return ec == std::errc{} && end == value.data() + value.size() && result >= low && result <= high ? result : 0;
 }
 
+inline constexpr int min_game_fps     = 60;
+inline constexpr int max_game_fps     = 300;
+inline constexpr int default_game_fps = 60;
+
 inline auto parse_logic_fps(std::string_view value) noexcept -> int { return bounded_number(value, 15, 480); }
-inline auto parse_game_speed(std::string_view value) noexcept -> int { return bounded_number(value, 25, 400); }
+
+inline auto parse_game_fps(std::string_view value) noexcept -> int {
+  return bounded_number(value, min_game_fps, max_game_fps);
+}
+
 inline auto parse_audio_sample_rate(std::string_view value) noexcept -> std::uint32_t {
-  return std::ranges::contains(audio_rates, value) ? static_cast<std::uint32_t>(bounded_number(value, 44100, 192000)) : 0;
+  return std::ranges::contains(audio_rates, value) ? static_cast<std::uint32_t>(bounded_number(value, 44100, 192000))
+                                                   : 0;
 }
 
 [[nodiscard]] inline auto valid_option(std::string_view key, std::string_view value) noexcept -> bool {
   if (key == "logic_fps") return value == "auto" || parse_logic_fps(value) != 0;
-  if (key == "game_speed") return parse_game_speed(value) != 0;
+  if (key == "game_fps") return parse_game_fps(value) != 0;
   if (key == "audio_sample_rate") return std::ranges::contains(audio_rates, value);
   if (key == "audio_speed") return std::ranges::contains(audio_speeds, value);
   if (key == "cas_sharpness" || key == "fxaa_strength") return parse_percent(value).has_value();
@@ -404,10 +418,10 @@ struct LaunchMode {
   else if (filter == "easu") cfg.filter = graphics::present_filter::easu;
   else if (filter == "compat_bilinear") cfg.filter = graphics::present_filter::compat_bilinear;
   else if (filter == "bicubic_lanczos") cfg.filter = graphics::present_filter::bicubic_lanczos;
-  cfg.high_refresh = option_flag(options, "high_refresh", true);
+  cfg.high_refresh  = option_flag(options, "high_refresh", true);
   cfg.separate_text = option_flag(options, "separate_text", true);
-  cfg.subpixel   = option_flag(options, "subpixel", true);
-  cfg.enable_cas = option_flag(options, "cas", false);
+  cfg.subpixel      = option_flag(options, "subpixel", true);
+  cfg.enable_cas    = option_flag(options, "cas", false);
   if (option_flag(options, "fxaa", false)) cfg.aa = graphics::present_aa::fxaa;
   if (auto p = parse_percent(option_value(options, "cas_sharpness")))
     cfg.cas_sharpness = static_cast<float>(*p) / 100.f;
@@ -435,11 +449,11 @@ struct Quality {
 };
 
 inline constexpr auto presets = std::to_array<Quality>({
-  {"bicubic",  "sharp_bilinear", {}, {}},
-  {  "sharp",  "sharp_bilinear", {}, 45},
-  {"bicubic",  "sharp_bilinear", {}, 35},
-  {  "point", "integer_nearest", {}, {}, false, false},
-  { "linear", "compat_bilinear", {}, {}, false, false}
+  {"bicubic", "sharp_bilinear", {}, {}},
+  {"sharp", "sharp_bilinear", {}, 45},
+  {"bicubic", "sharp_bilinear", {}, 35},
+  {"point", "integer_nearest", {}, {}, false, false},
+  {"linear", "compat_bilinear", {}, {}, false, false}
 });
 static_assert(std::size(presets) == std::to_underlying(VisualPreset::custom));
 }  // namespace detail

@@ -23,27 +23,17 @@ $reference=@{}
 # Link immutable input files only within this run's isolated copy.
 # Game saves, binaries, mutable data and caches remain private to each run.
 function Copy-HSoBFixture([string]$source,[string]$target){
-    foreach($name in 'th_dnh.def','config.dat','hsob-scene.keys','dnc.exe'){
-        Copy-Item -LiteralPath "$source/$name" -Destination $target
-    }
-    $scripts=New-Item -ItemType Directory -Path "$target/script"
-    $base=(Get-Item -LiteralPath "$source/script").FullName
-    foreach($item in Get-ChildItem -LiteralPath $base -Recurse){
-        $dest=Join-Path $scripts.FullName ([IO.Path]::GetRelativePath($base,$item.FullName))
-        if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw "Unexpected link in $base"}
-        if($item.PSIsContainer){[IO.Directory]::CreateDirectory($dest) | Out-Null}
-        elseif($item.Extension -in '.png','.jpg','.bmp','.ogg','.wav','.mp3','.ttf','.otf','.dnh','.fx','.dat'){
-            try {New-Item -ItemType HardLink -Path $dest -Target $item.FullName -ErrorAction Stop|Out-Null}
-            catch {Copy-Item -LiteralPath $item.FullName -Destination $dest}
-        } else {Copy-Item -LiteralPath $item.FullName -Destination $dest}
-    }
+    Copy-Item -LiteralPath "$source/hsob-scene.keys","$source/dnc.exe" -Destination $target
+    python -B "$PSScriptRoot/playtest.py" $source $target --clean
+    if ($LASTEXITCODE) { throw 'Cannot stage HSoB resources' }
 }
+
 $capturesByHash=@{}
 function Measure-GameRun([string]$scene,[string]$version,[int]$trial,[string]$tier,[bool]$profile){
     if (Get-Process -Name ninja,lto1,lto-wrapper,cc1plus -ErrorAction SilentlyContinue){throw 'Build in progress'}
     $label="$scene-$version-$trial-$tier"
     $stem="$out/$label"
-    $flags="--headless --simd=$tier"
+    $flags="--headless --mute=1 --simd=$tier"
     if($version -in 'fresh','cold'){$flags+=' --no-script-cache'}
     if($Native -and $version -in 'fresh','cold','prepared','new'){$flags+=' --jit=async'}
     if($profile){$flags+=' --profile'}
@@ -167,18 +157,17 @@ function Measure-GameRun([string]$scene,[string]$version,[int]$trial,[string]$ti
 $scenes=@()
 if($Game -ne 'hsob'){
     $dlw=(New-Item -ItemType Directory "$out/dlw").FullName
-    foreach($file in 'th_dnh.def','config.dat','script','data','resource','languages','replay','DLW.dat'){
-        Copy-Item -LiteralPath "$root/playtest/dlw/$file" -Destination $dlw -Recurse
-    }
+    python -B "$PSScriptRoot/playtest.py" "$root/playtest/dlw" $dlw --replay
+    if ($LASTEXITCODE) { throw 'Cannot stage DLW resources' }
     $scenes+='dlw-replay1','dlw-stage4'
     foreach($scene in $scenes){Copy-Item -LiteralPath "$root/tool/$scene.keys" -Destination $dlw}
 }
 if($Game -ne 'dlw'){
     $fixture=(New-Item -ItemType Directory "$out/hsob").FullName
     $src="$root/playtest/hsob"
-    Copy-Item -LiteralPath "$src/th_dnh.def","$src/config.dat","$root/tool/hsob-scene.keys" -Destination $fixture
-    $package=(New-Item -ItemType Directory "$fixture/script/th_hsob" -Force).FullName
-    Get-ChildItem -LiteralPath "$src/script/th_hsob" | Where-Object Name -ne 'data' | Copy-Item -Recurse -Destination $package
+    Copy-Item -LiteralPath "$root/tool/hsob-scene.keys" -Destination $fixture
+    python -B "$PSScriptRoot/playtest.py" $src $fixture --clean
+    if ($LASTEXITCODE) { throw 'Cannot stage HSoB resources' }
     $scenes+='hsob'
 }
 foreach($scene in $scenes){

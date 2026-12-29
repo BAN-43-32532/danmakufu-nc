@@ -40,7 +40,8 @@ struct View {
 
   [[nodiscard]] auto job_options(bool packing) const -> arc::PackOptions {
     auto options = model.options;
-    if (!packing || options.format == arc::Format::ph3sx) options.key = archive_key.data();
+    options.key  = !packing || options.format >= arc::Format::ph3sx ? archive_key.data() : "";
+    if (packing && options.format < arc::Format::ph3sx) options.read_offset = 0;
     return options;
   }
 

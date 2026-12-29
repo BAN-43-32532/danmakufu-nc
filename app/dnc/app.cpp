@@ -6,6 +6,7 @@ import dnc.app.diagnostic;
 import dnc.engine.stg.game;
 import dnc.engine.script.vm;
 import dnc.engine.session;
+import dnc.engine.session.dx;
 import dnc.engine.session.render_session;
 import dnc.engine.core.utility;
 import dnc.engine.core.type;
@@ -36,7 +37,7 @@ auto Journal::dialog_log_path() const -> std::string {
 }
 
 auto Journal::dialog(std::string const& msg) -> bool {
-  if (headless) return false;
+  if (suppress_dialog) return false;
   auto const       path = dialog_log_path();
   std::string_view body(msg);
   auto             take_line = [&] {
@@ -49,11 +50,11 @@ auto Journal::dialog(std::string const& msg) -> bool {
   bool const split   = !body.empty() && first.size() <= 120;
   auto const summary = split ? take_line() : first;
   return engine::platform::show_error_dialog(
-           {.heading    = split ? first : "Application error",
-            .summary    = summary,
-            .details    = body,
-            .log_path   = path,
-            .owner = window}
+           {.heading  = split ? first : "Application error",
+            .summary  = summary,
+            .details  = body,
+            .log_path = path,
+            .owner    = window}
          )
       == engine::platform::DialogAction::closed;
 }
@@ -78,8 +79,7 @@ auto mount(rt::VfsHost& files, std::string const& path, std::uint64_t* confirmed
     warn("Archive mount failed [" + PathProperty::reduce_module_directory(path) + "] " + reason);
     return false;
   }
-  auto log =
-    std::format("archive file entry already exists[{}]", PathProperty::reduce_module_directory(conflict));
+  auto log = std::format("archive file entry already exists[{}]", PathProperty::reduce_module_directory(conflict));
   warn(log);
   return false;
 }
@@ -87,15 +87,21 @@ auto mount(rt::VfsHost& files, std::string const& path, std::uint64_t* confirmed
 rt::ClientServices client_services(rt::VfsHost& files, engine::script::DialectProfile profile) {
   using Profile = telemetry::Profile;
   rt::ClientServices ports{
-    .files = &files, .hooks = telemetry::script_hooks(), .seed = telemetry::Order::clock_seed(engine::platform::desktop::ticks())
+    .files = &files,
+    .hooks = telemetry::script_hooks(),
+    .seed  = telemetry::Order::clock_seed(engine::platform::desktop::ticks())
   };
   ports.dialect = profile;
   ports.event.emplace([](int type, std::size_t count) {
     telemetry::Order::mark(telemetry::Order::event, type, count);
   });
-  ports.error.emplace([](std::wstring const& message) { journal.write(engine::text::to_utf8(message).value_or(""), Level::error); });
+  ports.error.emplace([](std::wstring const& message) {
+    journal.write(engine::text::to_utf8(message).value_or(""), Level::error);
+  });
   ports.observe = [](std::uint32_t word) { telemetry::Order::mark(telemetry::Order::random, word); };
-  ports.log.emplace([](std::wstring const& text) { journal.write(engine::text::to_utf8(text).value_or(""), Level::info, true); });
+  ports.log.emplace([](std::wstring const& text) {
+    journal.write(engine::text::to_utf8(text).value_or(""), Level::info, true);
+  });
   ports.enter.emplace([](bool compile) -> std::uint8_t {
     auto* p = Profile::get();
     if (!p) return 0;
@@ -121,20 +127,19 @@ auto Application::start(SDL_Window* window) -> bool {
   if (!claim(core, Step::timing)) return false;
   timing.bind(&core.pacer);
   automatic            = config.get_fps_type() == Configuration::fps_auto;
-  timing.base_fps = core.config.logic_fps ? core.config.logic_fps : config.get_standard_fps();
-  timing.speed_percent = core.config.game_speed;
-  timing.skip_rate = config.get_skip_rate();
-  timing.sx_skip =
-    game_mode == engine::presentation::GameMode::ph3sx || game_mode == engine::presentation::GameMode::zlabel;
-  timing.rate         = automatic ? 0 : config.get_fps_type();
-  timing.high_refresh = present.high_refresh && !sampling && !headless;
+  timing.base_fps      = core.config.logic_fps ? core.config.logic_fps : config.get_standard_fps();
+  timing.target_fps    = core.config.game_fps;
+  timing.skip_rate     = config.get_skip_rate();
+  timing.sx_skip       = game_mode == engine::presentation::GameMode::ph3sx_130
+                      || game_mode == engine::presentation::GameMode::ph3sx
+                      || game_mode == engine::presentation::GameMode::zlabel;
+  timing.rate          = automatic ? 0 : config.get_fps_type();
+  timing.high_refresh  = present.high_refresh && !sampling && !headless;
   if (!claim(core, Step::graphics)) return false;
   graphics.bind(core.output);
   if (!headless) graphics.overlay = &core.overlay;
   if (!headless || warp)
-    graphics.warmup.configure(
-      core.context.jobs, core.content, core.context.files, PathProperty::module_directory()
-    );
+    graphics.warmup.configure(core.context.jobs, core.content, core.context.files, PathProperty::module_directory());
   graphics.request                   = backend_request;
   graphics.dpi                       = initial_dpi;
   graphics.shader_cache.directory    = core.config.shaders;
@@ -166,7 +171,7 @@ auto Application::start(SDL_Window* window) -> bool {
   files.subscribe(&textures);
   for (int i = -1; i < 3; ++i) {
     auto name = i < 0 ? game::Services::TARGET_TRANSITION : api.get_reserved_render_target_name(i);
-    auto         tex  = image(name, engine::dx::ImageRequest::target);
+    auto tex  = image(name, engine::dx::ImageRequest::target);
     if (!tex) return false;
     textures.add(name, tex);
   }
@@ -200,12 +205,15 @@ auto Application::start(SDL_Window* window) -> bool {
 auto Application::connect() -> void {
   api.services = {&textures, sounds.get(), &graphics, &input, &api.backup3, &api.backup2};
   api.client   = client_services(files, dialect);
-  api.backup2.sx = dialect.semantics.typed_int64;
-  using enum engine::graphics::blend_profile;
-  graphics.profile = api.backup2.sx ? ph3sx_separate : ph3_legacy;
-  api.jobs     = &core.context.jobs;
-  api.plan     = core.config.plan;
-  api.pad      = config.get_pad_index();
+  if (main_window && !headless && !sampling)
+    api.client.message.emplace([](auto title, auto body, std::uint32_t flags) {
+      return engine::platform::show_script_dialog({.title = title, .body = body, .flags = flags});
+    });
+  api.standard_fps = config.get_standard_fps();
+  engine::dx::configure_device(api);
+  api.jobs = &core.context.jobs;
+  api.plan = core.config.plan;
+  api.pad  = config.get_pad_index();
   if (auto* observer = telemetry::Order::active()) {
     api.trace         = &trace;
     api.trace->scalar = observer->scalar;
@@ -238,7 +246,7 @@ auto Application::connect() -> void {
   api.info.emplace([](auto const& message) { journal.write(message); });
   api.failure.emplace([](auto const& message) { journal.report(message); });
   api.error.emplace([] { return journal.take(); });
-  if (main_window) api.dialog.emplace([](auto const& message) { journal.dialog(message); });
+  if (main_window && !sampling) api.dialog.emplace([](auto const& message) { journal.dialog(message); });
   api.action.emplace([this](game::Action op) {
     using enum game::Action;
     switch (op) {
@@ -273,7 +281,7 @@ auto Application::connect() -> void {
   api.control.size_index.emplace([this] { return config.get_window_size(); });
   api.control.window_sizes.emplace([this] {
     std::vector<game::WindowSize> sizes;
-    auto const& configured = config.window_size_list();
+    auto const&                   configured = config.window_size_list();
     if (!configured.empty()) {
       sizes.reserve(configured.size());
       for (auto const& extent: configured) sizes.push_back({extent.width, extent.height});
@@ -292,19 +300,16 @@ auto Application::connect() -> void {
   });
   api.control.default_title.emplace([this] { return default_window_title; });
   api.control.set_title.emplace([this](std::string const& title) { core.window.set_title(title); });
-  api.control.focused.emplace([this] {
-    return !main_window || engine::platform::desktop::foreground(main_window);
-  });
+  api.control.focused.emplace([this] { return !main_window || engine::platform::desktop::foreground(main_window); });
   api.control.fast_mode.emplace([this] { return timing.fast; });
-  api.control.process_unfocused = config.unfocused_processing() || !pause_on_blur;
+  api.control.process_unfocused = !pause_on_blur;
   api.control.set_unfocused.emplace([this](bool enable) { pause_on_blur = !enable; });
   api.control.update_time.emplace([this] { return last_update_time; });
   api.control.render_time.emplace([this] { return last_render_time; });
   api.control.milliseconds.emplace([] {
-    return static_cast<std::int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
-                                       std::chrono::steady_clock::now().time_since_epoch()
-                                     )
-                                       .count());
+    return static_cast<std::int64_t>(
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()
+    );
   });
   api.control.snapshot.emplace([this](std::string const& path, engine::dx::Rectangle rect, int format) {
     if (!graphics.active() || path.empty()) return false;
@@ -331,13 +336,11 @@ auto Application::connect() -> void {
   api.mouse.emplace([this] { return engine::platform::desktop::cursor(main_window); });
   api.fps.emplace([this](bool work_fps) { return work_fps ? timing.stats.work_fps : fps(); });
   api.fast.emplace([this](int code) { fast_key = code; });
-  api.clock.emplace([](bool seed) { return seed ? telemetry::Order::clock_seed(engine::platform::desktop::ticks()) : engine::platform::desktop::ticks(); });
+  api.clock.emplace([](bool seed) {
+    return seed ? telemetry::Order::clock_seed(engine::platform::desktop::ticks()) : engine::platform::desktop::ticks();
+  });
   api.date.emplace([] { return engine::platform::desktop::local_time(); });
 
-  api.slow.emplace([this](bool add, auto slow) {
-    if (add) clocks.add(slow);
-    else clocks.remove([&](auto& s) { return s.lock() == slow; });
-  });
   api.list.emplace([](std::string const& path) {
     std::vector<std::string> names;
     if (auto entries = engine::io::list_directory(path)) {

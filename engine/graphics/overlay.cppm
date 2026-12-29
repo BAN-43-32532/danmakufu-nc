@@ -9,13 +9,13 @@ import dnc.engine.session.presentation;
 
 export namespace engine::overlay {
 struct Startup {
-  bool              fullscreen{};
-  int               width{}, height{}, window_width{}, window_height{}, fps{};
-  bool              log_window{}, log_file{}, mouse{};
-  int               pad{};
-  std::string_view package, root;
-  bool              mute{}, headless{}, offscreen{};
-  std::string_view  codepage;
+  bool                   fullscreen{};
+  int                    width{}, height{}, window_width{}, window_height{}, fps{};
+  bool                   log_window{}, log_file{}, mouse{};
+  int                    pad{};
+  std::string_view       package, root;
+  bool                   mute{}, headless{}, offscreen{};
+  std::string_view       codepage;
   presentation::GameMode effective_game_mode{};
 };
 

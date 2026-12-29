@@ -61,7 +61,8 @@ class script_engine: public ::engine::script::CompiledScript {
     ::engine::script::DialectProfile profile = {}
   ):
     CompiledScript(script_hooks()) {
-    (void) compile(*types, source, {functions, static_cast<std::size_t>(count)}, {}, profile);
+    [[maybe_unused]] auto const compiled =
+      compile(*types, source, {functions, static_cast<std::size_t>(count)}, {}, profile);
   }
 
   script_engine(
@@ -73,7 +74,8 @@ class script_engine: public ::engine::script::CompiledScript {
     ::engine::script::DialectProfile profile = {}
   ):
     CompiledScript(script_hooks()) {
-    (void) compile(*types, source, {functions, static_cast<std::size_t>(count)}, std::move(cache), profile);
+    [[maybe_unused]] auto const compiled =
+      compile(*types, source, {functions, static_cast<std::size_t>(count)}, std::move(cache), profile);
     need_source = CompiledScript::need_source();
   }
 
@@ -135,7 +137,7 @@ struct BindingAdapter {
   struct Thunk {
     template<class T>
     static constexpr bool     context  = std::is_same_v<T, Host&> || std::is_same_v<T, script_machine&>;
-    static constexpr unsigned contexts = (0u + ... + unsigned(context<Args>));
+    static constexpr unsigned contexts = (0u + ... + static_cast<unsigned>(context<Args>));
     static constexpr unsigned arity    = sizeof...(Args) - contexts;
 
     template<class T, std::size_t I, class Input>
@@ -213,7 +215,7 @@ using namespace engine::script;
 void check(bool ok, std::source_location where = std::source_location::current()) {
   if (!ok) {
     std::print(stderr, "script test line {:d}\n", where.line());
-    std::exit(1);
+    std::terminate();
   }
 }
 
@@ -231,7 +233,9 @@ struct ProbeHost {
 
   [[= ScriptFn{.name = "Add", .leaf = true}]] auto add(int a, double b) const -> double { return base + a + b; }
 
-  [[= ScriptFn{.leaf = true}]] static auto test(ProbeHost& host, unsigned n) -> bool { return n == unsigned(host.base); }
+  [[= ScriptFn{.leaf = true}]] static auto test(ProbeHost& host, unsigned n) -> bool {
+    return n == static_cast<unsigned>(host.base);
+  }
 
   [[= ScriptFn{}]] static auto text(fixture::script_machine&, std::wstring s) -> std::wstring { return s; }
 
@@ -344,6 +348,30 @@ void check_streams() {
     && client.compile_source_unit()
     && client.run_script("Test")
   );
+  for (auto n: {2u, 17u, 64u, 257u}) {
+    auto const                        typed = DialectProfile::zlabel_default();
+    engine::runtime::ScriptClientBase shuffled{
+      {.files = &fixture::files, .hooks = fixture::script_hooks(), .dialect = typed}
+    };
+    std::vector<unsigned> indices;
+    std::string           code{"@Test { psrand(314159); reset_count_prand(); let result = pshuffle(["};
+    for (unsigned i{}; i < n; ++i) {
+      indices.push_back(i);
+      if (i) code += ',';
+      code += std::to_string(i);
+    }
+    code += "]); assert(count_prand()==" + std::to_string(n - 1) + ",\"draw count\"); SetScriptResult(result); }";
+    check(shuffled.set_source(code) && shuffled.compile_source_unit() && shuffled.run_script("Test"));
+    auto result = shuffled.get_result_value();
+    check(result.length_as_array() == n);
+    engine::runtime::ScriptRandom reference{314159u};
+    reference.set_mode(typed.semantics.rng);
+    for (unsigned i{}; i < n; ++i) {
+      auto const pos = i + 1 == n ? 0u : static_cast<unsigned>(reference.get_real(0, n - .0000001 - i));
+      check(pos < indices.size() && result.index_as_array(i).as_int() == indices[pos]);
+      indices.erase(indices.begin() + pos);
+    }
+  }
 }
 
 auto control_host(engine::stg::game::Services& device, engine::stg::game::StgStageScript& stage) -> void {
@@ -691,7 +719,12 @@ void standard_library() {
     auto const path = engine::io::utf8_path((folder / "common.bin").native());
     store.get_data("wire")->set_value("n", engine::runtime::value::integer(42));
     check(host.common_file("wire", path, true));
-    auto saved = read_untyped_record(path, std::string_view{"DNHCDR\0\0", 8});
+    auto saved = read_untyped_record(
+      path,
+      {
+        .magic = std::string_view{"DNHCDR\0\0", 8}
+    }
+    );
     check(
       saved
       && saved->version_bytes == (wide ? 8u : 4u)
@@ -717,6 +750,29 @@ void standard_library() {
   check(library_files.mount(archive, conflict).value_or(false));
   Runtime runtime;
   fixture::script_engine::Installation install(runtime);
+  {
+    auto const embedded{engine::io::utf8_path((folder / "early.dat").native())};
+    check(engine::archive::pack(embedded, items, {.format = engine::archive::Format::ph3sx_sp}).has_value());
+    engine::runtime::VfsHost mounted{engine::io::utf8_path(folder.native())};
+    check(mounted.mount(embedded, conflict).value_or(false));
+    engine::runtime::ScriptClientBase client{
+      {.files = &mounted, .hooks = fixture::script_hooks(), .dialect = DialectProfile::ph3sx_default()}
+    };
+    check(
+      client.set_source(R"(
+      @Test {
+        let delay = 5;
+        loop(80) { delay = max(0.3, delay - 0.08); }
+        SetScriptResult(delay);
+      }
+    )")
+      && client.compile_source_unit()
+      && client.run_script("Test")
+    );
+    check(client.get_result_value().as_real() == 0.3);
+    mounted.clear();
+    check(fs::remove(engine::io::native_path(embedded)));
+  }
   constexpr auto shared = std::to_array<std::string_view>({
     "GetScriptArgument", "GetScriptArgumentCount", "SetScriptResult", "Float_Classify", "Float_IsNan", "Float_IsInf",
     "Float_GetSign", "Float_CopySign", "min", "max", "clamp", "log",
@@ -765,9 +821,16 @@ void standard_library() {
   });
   for (auto profile : {DialectProfile::ph3_woo_default(), DialectProfile::dnh_012m_default(),
                        DialectProfile::ph3sx_default(), DialectProfile::zlabel_default()}) {
-    engine::runtime::ScriptClientBase host(
-      {.files = &library_files, .hooks = fixture::script_hooks(), .dialect = profile, .parent_directory = "親/😀/"}
-    );
+    engine::runtime::ClientServices library_ports{
+      .files = &library_files, .hooks = fixture::script_hooks(), .dialect = profile, .parent_directory = "親/😀/"
+    };
+    unsigned dialogs{};
+    library_ports.message.emplace([&](auto title, auto body, std::uint32_t flags) {
+      check(title == "親" && body == "試験😀");
+      check(flags == (dialogs++ ? 4u : 0u));
+      return flags ? 7 : 1;
+    });
+    engine::runtime::ScriptClientBase host{library_ports};
     auto registered = [&](std::string_view name) {
       return std::ranges::any_of(host.registered_functions(), [&](auto const& f) { return f.name == name; });
     };
@@ -813,9 +876,16 @@ void standard_library() {
           Obj_SetValue(a,"one",1);
           Obj_SetValue(b,"one",8);
           assert(Obj_CopyValueTable(b,a,2)==1 && Obj_GetValue(b,"one")==8,"preserve");
-          Obj_CopyValueTable(b,a,1);
-          assert(Obj_GetValue(b,"one")==1,"overwrite");
+          assert(Obj_CopyValueTable(b,a,1)==1 && Obj_GetValue(b,"one")==8,"mode 1 source lookup");
           Obj_SetValueI(a,9,72);
+          assert(Obj_CopyValueTableI(b,a,2)==1 && !Obj_IsValueExistsI(b,9),"mode 2 source lookup");
+          Obj_SetValueI(b,9,17);
+          assert(Obj_CopyValueTableI(b,a,1)==1 && Obj_GetValueI(b,9)==17,"mode 1 integer key");
+          assert(Obj_CopyValueTable(b,a,0)==1 && Obj_GetValue(b,"one")==1,"replace");
+          assert(Obj_CopyValueTableI(b,a,0)==1 && Obj_GetValueI(b,9)==72,"replace integer");
+          assert(Obj_CopyValueTable(b,b,0)==1 && !Obj_IsValueExists(b,"one"),"clear self");
+          assert(Obj_CopyValueTableI(b,b,0)==1 && !Obj_IsValueExistsI(b,9),"clear self integer");
+          assert(!Obj_IsValueExists(-1,"one"),"absent object");
           let c=Obj_Clone(a);
           assert(Obj_GetValue(c,"one")==1 && Obj_GetValueI(c,9)==72,"copy");
           Obj_SetValueI(c,9,0);
@@ -1280,13 +1350,10 @@ void standard_library() {
            {           "OBJ_PARTICLE_LIST_2D",  label ? 9 : 7, false},
            {           "OBJ_PARTICLE_LIST_3D", label ? 10 : 8, false},
            {                     "DELAY_LERP",              1, false},
-           {                 "EV_CANCEL_ITEM",           1102, false},
-           {                "EV_COLLECT_ITEM",           1101, false},
            {    "EV_REQUEST_REQUIRE_ALL_DOWN",              6, false},
            {            "INFO_MAXIMUM_DAMAGE",             13, false},
            {     "INFO_DAMAGE_PREVIOUS_FRAME",             14, false},
            {                  "DELAY_DEFAULT",              0, false},
-           {          "EV_DELETE_SHOT_PLAYER",           1003, false},
            {                    "INFO_EXISTS",             36, false},
            {            "INFO_IS_FIXED_ANGLE",             43, false},
            {       "INFO_IS_REQUIRE_ALL_DOWN",             21, false},
@@ -1337,6 +1404,11 @@ void standard_library() {
                : R"(assert(abs(-9007199254740993i) == 9007199254740993i && typeof(abs(-7i)) == VAR_INT && typeof(abs(-7)) == VAR_FLOAT, "integer abs");)";
       probe += R"(
         assert(abs(-2.25) == 2.25, "float abs");
+        assert(typeof(GetKeyState(0))==VAR_INT && typeof(GetMouseState(0))==VAR_INT, "input type");
+        assert(typeof(GetScore())==VAR_INT && typeof(GetPlayerState())==VAR_INT, "gameplay type");
+        assert(typeof(Obj_GetType(-1))==VAR_INT && Obj_GetType(-1)==255, "invalid type");
+        assert(typeof(ObjFileB_ReadLong(-1))==VAR_INT && typeof(ObjFileB_WriteFloat(-1,1))==VAR_FLOAT, "binary type");
+        assert(typeof(ObjRender_GetAlpha(-1))==VAR_FLOAT && ObjRender_GetAlpha(-1)==0, "alpha type");
         let source = [1,2,3,4,5];
         assert(length(source[1 .. 4])==3 && length(slice(source,1,4))==3, "three-argument slice");
         let forward = slice(source,0,5,2);
@@ -1375,7 +1447,7 @@ void standard_library() {
       stage.ObjShot_SetDelayMode(shot, 1, 3, 4);
       stage.ObjShot_SetDelayScaleParameter(shot, 1, 5, 10);
       auto& style = world->shot_extras().styles.get(shot);
-      check(style.size.evaluate(5, style.mode) == 2.);
+      check(style.size.evaluate({.remaining = 5, .mode = style.mode}) == 2.);
       stage.ObjShot_SetIntersectionScaleXY(shot, 1.25);
       check(style.scale_x == 1.25 && style.scale_y == 1.25);
       auto group = stage.ObjMoveParent_Create();
@@ -1401,6 +1473,8 @@ void standard_library() {
       auto other_group = stage.ObjMoveParent_Create();
       stage.ObjMoveParent_TransferChildren(group, other_group);
       check(stage.ObjMove_GetParent(child) == other_group);
+      check(stage.ObjMoveParent_GetChildren(group).length_as_array() == 0);
+      check(stage.ObjMoveParent_GetChildren(other_group).length_as_array() == 1);
       stage.ObjMoveParent_SetTransformScaleX(other_group, 3.);
       stage.ObjMoveParent_SetTransformScaleY(other_group, 4.);
       check(stage.ObjMoveParent_GetTransformScaleX(other_group) == 3.);
@@ -1417,7 +1491,7 @@ void standard_library() {
       stage.ObjMoveParent_ResetTransformation(other_group);
       check(other->scale_x == 1. && other->scale_y == 1. && other->angle == 0.);
       stage.ObjMove_RemoveParent(child);
-      check(stage.ObjMoveParent_GetChildren(group).length_as_array() == 0);
+      check(stage.ObjMoveParent_GetChildren(other_group).length_as_array() == 0);
       auto const empty_pattern = stage.ObjPatternShot_FireReturn(-1);
       auto*      stage_types   = stage.get_default_script_type_manager();
       control_host(device, stage);
@@ -1484,16 +1558,22 @@ void standard_library() {
       check(beam.history().size() == 4 && trail.nodes.size() == 4);
       stage.ObjLaser_SetMaxLength(curve, 1);
       stage.ObjLaser_SetExtendRate(curve, -2.);
+      auto const delayed_head = trail.nodes.front().handle;
+      beam.run_frame_step();
+      // zlabel StgCurveLaserObject::_Move pushes a node even when movement
+      // and length extension are suspended by the launch delay.
+      check(beam.data.lasers.length[beam.slot()] == 4 && trail.nodes.front().handle != delayed_head);
+      stage.ObjShot_SetDelayMotionEnable(curve, true);
       beam.run_frame_step();
       check(beam.data.lasers.length[beam.slot()] == 2 && trail.length == 2);
       check(beam.history().size() == 2 && trail.nodes.size() == 2);
       stage.ObjShot_SetDelayMotionEnable(curve, false);
       auto const head = trail.nodes.front().handle;
       beam.run_frame_step();
-      check(beam.data.lasers.length[beam.slot()] == 2 && trail.nodes.front().handle == head);
+      check(beam.data.lasers.length[beam.slot()] == 2 && trail.nodes.front().handle != head);
       stage.Func_ObjLaser_SetLength({curve, 1});
       beam.run_frame_step();
-      check(beam.history().size() == 2 && trail.nodes.size() == 2 && trail.nodes.front().handle == head);
+      check(beam.history().size() == 1 && trail.nodes.size() == 1 && trail.nodes.front().handle != head);
       stage.ObjShot_SetDelayMotionEnable(curve, true);
       beam.run_frame_step();
       check(beam.history().size() == 1 && trail.nodes.size() == 1 && trail.nodes.front().handle != head);
@@ -1528,7 +1608,7 @@ void standard_library() {
       check(
         stage.ObjParticleList_Create(label ? engine::dx::DxScript::ZL_OBJ_TEXT : engine::dx::DxScript::OBJ_TEXT) == -1
       );
-      check(!stage.IsIntersected_Point_Ellipse(0, 0, 0, 0, -2, 4));
+      check(stage.IsIntersected_Point_Ellipse(0, 0, 0, 0, -2, 4));
       stage.ObjParticleList_SetScaleZ(particle, 7);
       check(stage.get_object_pointer(particle)->prim_part()->particles->next.pose.scale_.z == 7);
       stage.SetInvalidPositionReturn(-42, -84);
@@ -1616,7 +1696,10 @@ void standard_library() {
       if (!label && (name == "Kinematic_V_UAT" || name == "CountDigits")) continue;
       auto entry = binding(name, n);
       check(entry.leaf && !entry.effects.bits());
-      check(bool(entry.direct) == (name != "CountDigits") && bool(entry.direct_values) == bool(entry.direct));
+      check(
+        static_cast<bool>(entry.direct) == (name != "CountDigits")
+        && static_cast<bool>(entry.direct_values) == static_cast<bool>(entry.direct)
+      );
     }
     for (auto const& [name, n]: std::to_array<std::pair<std::string_view, unsigned>>({
            {"Rotate2D", 3}, {"Rotate2D", 5}, {"Rotate3D", 6}, {"Rotate3D", 9}, {"atoi", 1}, {"atoi", 2},
@@ -1668,6 +1751,7 @@ void standard_library() {
       }));
     }
     std::string source = R"dnc(@Test {
+      assert(RaiseMessageWindow("親","試験😀") == 1 && RaiseMessageWindow("親","試験😀",4) == 7, "message");
       WriteLog("single");
       WriteLog("many", 1, "more");
       assert(typeof(GetSystemTimeNanoS()) == VAR_INT && typeof(Float_Classify(0.0)) == VAR_INT, "typed results");
@@ -1677,7 +1761,14 @@ void standard_library() {
       assert(IsDirectoryExists("archive-dir") && !IsDirectoryExists("missing-child-dir"), "directory");
       assert(GetParentScriptDirectory() == "親/😀/" && GetFileName("親/😀.txt") == "😀.txt", "UTF-8 path");
       assert(GetFileNameWithoutExtension("親/😀.txt") == "😀" && GetFileExtension("親/😀.txt") == ".txt", "file parts");
-      assert(RegexReplace("a1b2c", "[0-9]", "[$`]") == "a[a]b[a1b]c", "whole prefix");
+      assert(RegexReplace("a1b2c", "[0-9]", "[$`]") == "a[a]b[b]c", "prefix per match");
+      assert(RegexReplace("ab","^|a","X")=="XXb","empty alternative before nonempty");
+      assert(RegexReplace("ab","a*?","X")=="XXXbX","lazy iterator progress");
+      assert(RegexMatchRepeated("ab","^|a")==[[""],["a"]],"empty match retry");
+      assert(RegexMatch("ab","(a?){2}b")[1]=="","empty required repetition");
+      assert(RegexMatch("ab","(?:(a)|b)+")[1]=="","reset nested capture");
+      assert(RegexMatch("ab","(?:(?=(a))z|a)b")[1]=="","failed lookahead rollback");
+      assert(StringFormat("%#.4g %#.4G %#.3g %#.0g","ffff",1.5,120000.0,0.001,0.0)=="1.500 1.200E+05 0.00100 0.","alternate general");
       assert(StringFormat("%08.2f|%08.2f","ff",1.0/0.0,-1.0/0.0) == "     inf|    -inf", "nonfinite padding");
       assert(StringFormat("%.2s","s","A😀B") == "A😀", "scalar precision");
       assert(StringFormat("%*.*f","ddf",-6,2,1.5) == "1.50  ", "dynamic width");
@@ -1693,6 +1784,9 @@ void standard_library() {
       assert(RegexMatch("A😀B","^A(.)B$")[1] == "😀" && RegexReplace("A😀B","😀","字") == "A字B", "scalar regex");
       assert(M_PI > 3.14 && M_PI_X2 == M_PI * 2 && VAR_STRING == 64 && VAR_INT == 1, "constants");
       assert(Float_IsInf(INF) && Float_IsNan(NAN) && Float_Classify(0) == FLOAT_TYPE_ZERO, "floats");
+      assert(FLOAT_TYPE_ZERO==0 && FLOAT_TYPE_NORMAL==-1 && FLOAT_TYPE_SUBNORMAL==-2,"UCRT finite categories");
+      assert(Float_Classify(1.0)==-1 && Float_Classify(INF)==1 && Float_Classify(NAN)==2,"UCRT classification");
+      assert(FLOAT_TYPE_NAN==2 && FLOAT_TYPE_INFINITY==1,"UCRT special categories");
       assert(sqrt(9) == 3 && clamp(5,1,2) == 2 && hypot(3,4) == 5 && nroot(16,2) == 4, "math");
       assert(Float_CopySign(4,-1) == -4 && Float_GetSign(-9) == -1 && log2(8) == 3 && logn(4,2) == 2, "sign log");
       assert(exp(0) == 1 && erf(0) == 0 && gamma(3) == 2 && cbrt(1) == 1, "special");
@@ -1739,8 +1833,9 @@ void standard_library() {
       DeleteWholeAreaCommonData("named");
       assert(!IsValidCommonDataValuePointer(named),"removed");
     )dnc";
-    if (label) source += R"(
-      assert(CountDigits(0) == 1 && DigitToArray(-23,3) == [0,2,3] && triangular(4) == 10, "digit");
+    if (label)
+      source += R"(
+      assert(CountDigits(9999999999999999) == 17 && CountDigits(0) == 1 && DigitToArray(-23,3) == [0,2,3] && triangular(4) == 10, "digit");
       assert(IsUpper("ABC") && ToLower("ABC") == "abc" && IsAscii("a") && IsAlpha('x'), "case");
       assert(ToUpper("a😀ß") == "A😀ß" && ToLower("ÉZ") == "Éz", "stable case");
       assert(!IsAscii("😀") && !IsAlpha("É") && IsAlnum("A2") && IsLower("z"), "stable classification");
@@ -1782,7 +1877,7 @@ void standard_library() {
       std::println("library error {}", engine::text::to_utf8(host.error_message_text()).value_or(""));
       check(false);
     }
-    check(host.get_result_value().as_int() == 42);
+    check(dialogs == 2 && host.get_result_value().as_int() == 42);
     for (auto bad: {R"(StringFormat("hello","");)", "WriteLog();"}) {
       fixture::ScriptClientBase invalid(profile);
       check(invalid.set_source(bad) && !invalid.compile_source_unit());
@@ -1878,7 +1973,7 @@ void reflected_bindings() {
     // Numeric calls must not enter the boxed callbacks.
     for (auto& fn: bindings)
       if (fn.direct)
-        fn.func = [](fixture::script_machine*, int, fixture::value const*) -> fixture::value { std::abort(); };
+        fn.func = [](fixture::script_machine*, int, fixture::value const*) -> fixture::value { std::terminate(); };
     fixture::script_engine code(
       &types,
       R"(
@@ -1890,7 +1985,7 @@ void reflected_bindings() {
         assert(result == 123456789 && a == 21.5 && b && Add(1, 2) == 3, "direct");
       }
     )",
-      int(bindings.size()),
+      static_cast<int>(bindings.size()),
       bindings.data()
     );
     check(!code.get_error());
@@ -1903,8 +1998,11 @@ void reflected_bindings() {
     vm.run();
     vm.notify();
     check(!vm.get_error() && host.base == 0);
-    check(profile.bindings[1]["Add"].calls == 2 && profile.bindings[1]["Set"].calls == 1);
-    check(profile.bindings[1]["test"].calls == 1 && profile.nesting.empty());
+    check(
+      profile.bindings[1][profile.binding_ids.at("Add") - 1].calls == 2
+      && profile.bindings[1][profile.binding_ids.at("Set") - 1].calls == 1
+    );
+    check(profile.bindings[1][profile.binding_ids.at("test") - 1].calls == 1 && profile.nesting.empty());
     check((profile.native_hits != 0) == (mode != Jit::off));
     profile.report();
   }
@@ -1925,7 +2023,7 @@ void first_turn() {
   arena.recycle(child);
   for (unsigned i = 0; i < 4096; ++i) {
     auto* task = arena.acquire();
-    task->variables.push_back(Value(double(i)));
+    task->variables.push_back(Value(static_cast<double>(i)));
     queue.insert(1, task);
     check(queue[0] == main && queue[1] == child && queue.size() == 2);
     check(task->variables.at == address);
@@ -1969,7 +2067,7 @@ void pages() {
     for (unsigned i = 0; i < 4096; ++i) {
       auto* f = pool.acquire();
       check(f->variables.length == 0 && f->stack.length == 0);
-      for (unsigned n = 0; n < 32; ++n) f->variables.push_back(Value(double(n)));
+      for (unsigned n = 0; n < 32; ++n) f->variables.push_back(Value(static_cast<double>(n)));
       burst.push_back(f);
     }
     if (cycle) check(pool.pages() == before);
@@ -2085,8 +2183,8 @@ void cells() {
       for (unsigned i = 0; i < 2000; ++i) {
         auto take = tree.at(0);
         check(take.published() && take.at(1).real() == 9.);
-        take.replace(1, Value(double(i)));
-        check(take.writable() && !take.published() && take.at(1).real() == double(i));
+        take.replace(1, Value(static_cast<double>(i)));
+        check(take.writable() && !take.published() && take.at(1).real() == static_cast<double>(i));
       }
     };
     std::jthread consumer(copy);
@@ -2121,7 +2219,7 @@ void utf8_values() {
   std::string const sample = "ASCII 中文 日本語 😀";
   auto value = Value::string_utf8(&descriptor, sample);
   check(value.utf8() == sample && value.points() == U"ASCII 中文 日本語 😀");
-  std::array<char, 256> buffer{};
+  std::string buffer(256, '\0');
   std::string overflow;
   for (auto size: {256u, 257u}) {
     auto text = std::string(size - sample.size(), 'x') + sample;
@@ -2603,6 +2701,18 @@ void portable_literals_and_switches() {
     Program out;
     check(!cache.read(out));
   };
+  {
+    auto indexed = p;
+    indexed.heads.clear();
+    for (std::uint32_t pc{}; pc < indexed.code.size(); ++pc)
+      if (indexed.code[pc].command == Op::pc_push_value) indexed.heads.push_back(pc);
+    check(indexed.heads.size() > 1);
+    std::ranges::reverse(indexed.heads);
+    cache.write(indexed);
+    Program restored;
+    check(cache.read(restored) && restored.heads == indexed.heads);
+  }
+  reject([](Program& bad) { bad.counters = {1, 0}; });
   reject([](Program& bad) { bad.blocks.front().return_kind = static_cast<Kind>(255); });
   reject([](Program& bad) { bad.blocks.front().local_slots ^= 1; });
   reject([](Program& bad) { bad.switches.front().default_pc = ~0u; });
@@ -2652,7 +2762,7 @@ void local_frames() {
   check(frame->parent == caller && frame->display.length == 1 && frame->owner(0) == root);
   for (unsigned i = 1; i <= 12; ++i) {
     routine.body.push_back({.command = Op::pc_assign, .operand = 1, .arg = i});
-    caller->stack.push_back(Value(double(i)));
+    caller->stack.push_back(Value(static_cast<double>(i)));
   }
   frame->reserve_locals(13);
   frame->take(caller->stack, 12, Op::pc_assign, true);
@@ -2790,7 +2900,7 @@ void native_bindings() {
  client.record(*vm, 2);
  check(a[0].number() == client.id && a[1].points() == U"key" && a[2].as_boolean());
  check(n == 3);
- client.Func_Obj_SetValue(*vm, int(a[0].number()), a[1], a[2]);
+ client.Func_Obj_SetValue(*vm, static_cast<int>(a[0].number()), a[1], a[2]);
  return value{};
  }, 3,
      Leaf{}                                                         },
@@ -2823,9 +2933,8 @@ void native_bindings() {
     auto* type   = types.get_array_type(types.get_real_type());
     client.held  = value::numbers(type, std::array{5., 6.});
     auto address = [&] {
-      std::uint64_t bits{};
-      std::memcpy(&bits, &client.held, sizeof bits);
-      return bits;
+      static_assert(sizeof(client.held) == sizeof(std::uint64_t));
+      return std::vector<std::byte>{std::from_range, std::as_bytes(std::span{&client.held, 1})};
     };
     auto const  before = address();
     std::string source = "let id=" + std::to_string(client.id) + R"(;
@@ -2844,7 +2953,7 @@ void native_bindings() {
       }
     )";
     auto        make   = [&](std::string const& text) {
-      auto code = std::make_unique<script_engine>(&types, text, int(std::size(bindings)), bindings.data());
+      auto code = std::make_unique<script_engine>(&types, text, static_cast<int>(std::size(bindings)), bindings.data());
       if (code->get_error())
         std::print(stderr, "{}\n", engine::text::to_utf8(code->get_error_message()).value_or("<invalid UTF-16>"));
       check(!code->get_error());
@@ -2862,7 +2971,7 @@ void native_bindings() {
       check(!vm.get_error() && client.calls == 9 && client.pcs.size() == 9);
       check(client.sites[0] != client.sites[1] && client.sites[1] != client.sites[2]);
       check((profile.native_hits != 0) == (mode != Jit::off));
-      check(profile.bindings[1]["Packet"].calls == 9 && profile.nesting.empty());
+      check(profile.bindings[1][profile.binding_ids.at("Packet") - 1].calls == 9 && profile.nesting.empty());
       if (mode == Jit::off) expected = client.pcs;
       else check(expected == client.pcs);
     }
@@ -2918,7 +3027,7 @@ void native_bindings() {
     runtime.options.mode = Jit::sync;
     for (bool cached: {false, true}) {
       cache.manifest = cached;
-      script_engine restored(&types, bytes, int(std::size(bindings)), bindings.data(), cache);
+      script_engine restored(&types, bytes, static_cast<int>(std::size(bindings)), bindings.data(), cache);
       check(!restored.need_source && !restored.get_error());
       if (!cached) continue;
       script_machine machine(&restored);
@@ -2997,7 +3106,10 @@ void guarded_paths() {
     if (!pass) reference = log;
     else check(reference == log);
     auto const stats = code.native_stats();
-    check(stats.compiled == unsigned(pass == 1 || pass == 2) && stats.loaded == unsigned(pass == 3));
+    check(
+      stats.compiled == static_cast<unsigned>(pass == 1 || pass == 2)
+      && stats.loaded == static_cast<unsigned>(pass == 3)
+    );
     ++pass;
   }
   std::error_code ec;
@@ -3128,8 +3240,7 @@ void nested_events() {
   namespace fs = std::filesystem;
   auto const path = fs::current_path() / std::format("event-{}.dnh", std::chrono::steady_clock::now().time_since_epoch().count());
   {
-    std::ofstream file{path, std::ios::binary};
-    file << R"dnh(
+    test_files::write(path, R"dnh(
       let completed = false;
       let posted = false;
       let frames = 0;
@@ -3173,8 +3284,7 @@ void nested_events() {
         assert(completed && posted, "caller lost");
         SetScriptResult(frames);
       }
-    )dnh";
-    check(bool(file));
+    )dnh");
   }
   for (auto mode: {Jit::off, Jit::sync, Jit::async}) {
     engine::jobs::JobSystem jobs;
@@ -3194,7 +3304,7 @@ void nested_events() {
     std::shared_ptr<game::ManagedScript> script = std::make_unique<game::ManagedScript>(device.client);
     script->set_script_manager(&manager);
     auto id = manager.load_script_file(path.wstring(), script);
-    if (id < 0) std::fwprintf(stderr, L"%ls\n", manager.load_error().c_str());
+    if (id < 0) std::println(stderr, "{}", engine::script::from_script_text(manager.load_error()));
     check(id >= 0);
     manager.start_loaded_script(id);
     check(!manager.is_error());
@@ -3210,7 +3320,7 @@ void nested_events() {
     for (int frame = 1; frame <= 32; ++frame) {
       if (frame == 8 && mode == Jit::async) jobs.stop();
       if (!script->run_script("MainLoop")) {
-        std::fwprintf(stderr, L"%ls\n", script->error_message_text().c_str());
+        std::println(stderr, "{}", engine::script::from_script_text(script->error_message_text()));
         check(false);
       }
       check(script->get_result_value().as_int() == frame);
@@ -3233,14 +3343,14 @@ auto stage_extensions(std::filesystem::path const& path) -> void {
   ports.milliseconds.emplace([&] { return clock; });
   System system;
   system.initialize_state(std::make_unique<game::StgSystemInformation>());
-  std::ofstream{path} << R"(
+  test_files::write(path, R"(
     @Initialize { SetEnableUnfocusedProcessing(true); }
     @Event {
       alternative(GetEventType())
       case(EV_APP_LOSE_FOCUS) { SetWindowTitle("lost"); }
       case(EV_APP_RESTORE_FOCUS) { SetWindowTitle("restored"); }
     }
-  )";
+  )");
   engine::stg::ScriptMetadata main{};
   main.type = engine::stg::ScriptType::package;
   main.path = engine::io::utf8_path(path.wstring());
@@ -3252,10 +3362,10 @@ auto stage_extensions(std::filesystem::path const& path) -> void {
   std::string title;
   ports.focused.emplace([&] { return focused; });
   ports.set_title.emplace([&](auto const& text) { title = text; });
-  system.run_frame_step();
+  check(system.run_frame_step() == System::FrameAction::proceed);
   check(title == "lost");
   focused = true;
-  system.run_frame_step();
+  check(system.run_frame_step() == System::FrameAction::proceed);
   check(title == "restored");
   system.install_stage();
   auto* stage{system.get_stage_controller()};
@@ -3270,6 +3380,10 @@ auto stage_extensions(std::filesystem::path const& path) -> void {
   check(host.Func_GetStageTime().as_int() == 9007199254741007ll);
   check(host.Func_GetPackageTime().as_int() == 9007199254741013ll);
   host.SetScore(9007199254740993ll);
+  check(host.Func_GetScore() == 9007199254740993ll);
+  host.Func_AddScore(9007199254740993ll);
+  check(host.Func_GetScore() == 18014398509481986ll);
+  host.Func_AddScore(-9007199254740993ll);
   host.SetGraze(123);
   host.SetPoint(456);
   check(info->get_score() == 9007199254740993ll && info->get_graze() == 123 && info->get_point() == 456);
@@ -3290,7 +3404,7 @@ auto stage_extensions(std::filesystem::path const& path) -> void {
   host.SetIntersectionVisualizationRenderPriority(43);
   auto* hits{stage->get_intersection_manager()};
   check(hits->visualize && hits->visualization_priority == 43);
-  auto const enemy{static_cast<int>(host.Func_ObjEnemy_Create(game::StgStageScript::OBJ_ENEMY))};
+  auto const enemy{static_cast<int>(host.Func_ObjEnemy_Create(131))};
   host.Func_ObjEnemy_SetIntersectionCircleToShot({enemy, 80, 90, 5.});
   host.Func_ObjEnemy_SetIntersectionCircleToPlayer({enemy, 72, 91, 2.});
   auto const shot_boxes{host.ObjEnemy_GetIntersectionCircleListToShot(enemy)};
@@ -3301,7 +3415,7 @@ auto stage_extensions(std::filesystem::path const& path) -> void {
   check(!stage->get_shot_manager()->is_delete_event_enable(1));
   host.SetShotDeleteEventEnable(20, true);
   check(stage->get_shot_manager()->is_delete_event_enable(1));
-  auto const id{host.ObjShot_Create(game::StgStageScript::OBJ_SHOT, game::ShotView::OWNER_PLAYER)};
+  auto const id{host.ObjShot_Create(134, game::ShotView::OWNER_PLAYER)};
   check(id >= 0 && game::ShotView{*world, id}.get_owner_type() == game::ShotView::OWNER_PLAYER);
   host.ObjShot_SetOwnerType(id, game::ShotView::OWNER_ENEMY);
   host.Func_ObjShot_Regist(id);
@@ -3320,7 +3434,7 @@ auto stage_extensions(std::filesystem::path const& path) -> void {
   check(host.GetShotIdInRegularPolygonA2(0, 0, 20, 4, 0., 24).length_as_array() == 1);
   check(host.DeleteShotInRegularPolygon(game::StgStageScript::TYPE_ALL, game::StgStageScript::TYPE_IMMEDIATE,
                                         0, 0, 20, 4, 0.) == 1);
-  auto const curve{host.ObjShot_Create(game::StgStageScript::OBJ_CURVE_LASER, game::ShotView::OWNER_ENEMY)};
+  auto const curve{host.ObjShot_Create(137, game::ShotView::OWNER_ENEMY)};
   host.Func_ObjLaser_SetLength({curve, 3});
   host.ObjCrLaser_AddNode(curve, 1., 2., 90., 0xff112233, 2.);
   auto const handle{host.ObjCrLaser_GetNodePointer(curve, 0)};
@@ -3328,6 +3442,60 @@ auto stage_extensions(std::filesystem::path const& path) -> void {
   host.ObjCrLaser_SetNode(curve, handle, 4., 5., 30., 0xff102030);
   check(host.ObjCrLaser_GetNodePosition(curve, handle) == std::vector<double>{4., 5.});
   check(host.ObjCrLaser_GetNodeColorHex(curve, handle) == 0xff102030 && host.ObjCrLaser_GetNodeWidthScale(curve, handle) == 1.);
+  auto const laser = host.Obj_Clone(curve);
+  check(laser >= 0 && laser != curve && host.Func_ObjLaser_GetLength(laser) == 3);
+  host.Func_ObjLaser_SetLength({curve, 9});
+  host.ObjCrLaser_SetNode(curve, handle, 16., 18., 10., 0xff010203);
+  check(host.Func_ObjLaser_GetLength(laser) == 3);
+  check(host.ObjCrLaser_GetNodePosition(laser, handle) == std::vector<double>{4., 5.});
+
+  auto const original = host.Func_ObjShot_Create(134);
+  host.Func_ObjMove_SetPosition({original, 7., 12.});
+  host.Func_ObjMove_AddPatternA1({original, 0, 1., 0.});
+  host.Func_ObjMove_AddPatternA1({original, 1, 3., 0.});
+  host.Func_ObjMove_AddPatternA1({original, 1, 4., 0.});
+  host.Func_ObjMove_AddPatternA1({original, 2, 8., 0.});
+  game::ShotView{*world, original}.set_damage(5.);
+  host.Func_ObjShot_Regist(original);
+  auto const bullet = host.Obj_Clone(original);
+  check(bullet >= 0 && bullet != original && game::ShotView{*world, bullet}.get_damage() == 5.);
+  check(game::ShotView{*world, bullet}.is_active());
+  host.Func_ObjMove_SetX({original, 96.});
+  host.delete_object(original);
+  auto* copy = world->movement_at(bullet);
+  check(copy && copy->get_position_x() == 7.);
+  copy->step();
+  copy->step();
+  copy->step();
+  check(copy->speed_value() == 8. && copy->get_position_x() == 20.);
+
+  host.Func_ObjEnemy_AddIntersectionCircleA({enemy, 1, 2, 5.});
+  host.Func_ObjEnemy_SetLife({enemy, 71.});
+  auto const other = host.Obj_Clone(enemy);
+  check(other >= 0 && other != enemy);
+  auto* enemy_copy = game::as_stg<game::StgEnemyObject>(world->get_object_pointer(other));
+  check(enemy_copy && enemy_copy->get_life() == 71.);
+  host.delete_object(enemy);
+  auto box = enemy_copy->get_intersection_relative_target(0);
+  check(box && box->get_object().get() == static_cast<game::StgIntersectionObject*>(enemy_copy));
+
+  auto const item = host.Func_ObjItem_Create(game::StgItemManager::ITEM_USER);
+  host.Func_ObjMove_SetPosition({item, 42., 84.});
+  auto const second = host.Obj_Clone(item);
+  check(second >= 0 && second != item && host.Func_ObjMove_GetX(second) == 42.);
+  auto const pattern = host.ObjPatternShot_Create();
+  host.ObjPatternShot_SetDelay(pattern, 44);
+  auto const duplicate = host.Obj_Clone(pattern);
+  host.ObjPatternShot_SetDelay(pattern, 8);
+  check(duplicate >= 0 && world->patterns.at(duplicate).pattern.delay == 44);
+  auto const parent = host.ObjMoveParent_Create();
+  host.ObjMoveParent_SetTransformScaleX(parent, 3.);
+  host.ObjMoveParent_AddChild(parent, item);
+  auto const group = host.Obj_Clone(parent);
+  check(group >= 0 && host.ObjMoveParent_GetTransformScaleX(group) == 3.);
+  check(world->parents.at(parent).children.size() == 1 && world->parents.at(group).children.empty());
+  check(host.Obj_Clone(world->get_player_object_id()) == -1 && host.is_error());
+  check(host.error_message_text().contains(L"ObjPlayer"));
   ports = {};
 }
 
@@ -3347,9 +3515,13 @@ auto combat_events(std::filesystem::path const& path) -> void {
   world->set_max_object(32);
   world->create_player_object();
   auto player{stage.get_player_object()};
-  std::ofstream{path} << R"(
+  test_files::write(path, R"(
     let sequence = 0;
     @Initialize {
+      assert(OBJ_PLAYER == 128 && OBJ_SPELL_MANAGE == 129 && OBJ_SPELL == 130, "player object tags");
+      assert(OBJ_ENEMY == 131 && OBJ_ENEMY_BOSS == 132 && OBJ_ENEMY_BOSS_SCENE == 133, "enemy object tags");
+      assert(OBJ_SHOT == 134 && OBJ_LOOSE_LASER == 135 && OBJ_STRAIGHT_LASER == 136, "projectile object tags");
+      assert(OBJ_CURVE_LASER == 137 && OBJ_SHOT_PATTERN == 138 && OBJ_ITEM == 139, "item object tags");
       SetPlayerLife(0);
       SetPlayerRebirthFrame(0);
       SetPlayerDownStateFrame(2);
@@ -3385,14 +3557,14 @@ auto combat_events(std::filesystem::path const& path) -> void {
       }
       case(993) { SetScriptResult(ObjEnemy_GetInfo(GetEventArgument(0), INFO_DAMAGE_PREVIOUS_FRAME)); }
     }
-  )";
+  )");
   auto*      scripts{stage.get_script_manager_p()};
   auto const id{scripts->load_script_file(path.wstring(), game::StgStageScript::TYPE_PLAYER)};
   if (id < 0) std::println(stderr, "{}", engine::text::to_utf8(scripts->load_error()).value_or("load failed"));
   check(id >= 0);
   auto script{std::static_pointer_cast<game::StgStagePlayerScript>(scripts->get_script(id))};
   scripts->set_player_script_id(id);
-  player->set_script(script.get());
+  player->set_script(script);
   scripts->start_loaded_script(id);
   auto sequence{[&] { return script->request_event(991).as_int(); }};
   check(!script->is_error() && player->get_rebirth_frame() == 0);
@@ -3419,12 +3591,13 @@ auto combat_events(std::filesystem::path const& path) -> void {
   player->simulate();
   check(player->get_state() == Player::STATE_DOWN);
   player->simulate();
-  check(player->get_state() == Player::STATE_NORMAL && sequence() == 123 && player->get_invincibility_frame() == 3);
+  check(player->get_state() == Player::STATE_NORMAL && sequence() == 123 && player->get_invincibility_frame() == 2);
   player->simulate();
   contact(false);
   contact(true);
+  check(info->get_graze() == 0);
   player->send_graze_event();
-  check(sequence() == 1234 && info->get_graze() == 1 && player->get_invincibility_frame() == 2);
+  check(sequence() == 1234 && info->get_graze() == 1 && player->get_invincibility_frame() == 1);
   script->SetPlayerInvincibleGraze(false);
   contact(true);
   player->send_graze_event();
@@ -3434,7 +3607,7 @@ auto combat_events(std::filesystem::path const& path) -> void {
   contact(false);
   check(sequence() == 12341 && player->get_state() == Player::STATE_HIT);
 
-  int const enemy_id{static_cast<int>(script->Func_ObjEnemy_Create(game::StgStageScript::OBJ_ENEMY))};
+  int const enemy_id{static_cast<int>(script->Func_ObjEnemy_Create(131))};
   auto*     enemy{game::as_stg<game::StgEnemyObject>(world->get_object_pointer(enemy_id))};
   auto      args{std::array{ScriptValue::integer(enemy_id)}};
   check(enemy && script->request_event(992, args).as_real() == 15.);
@@ -3444,21 +3617,155 @@ auto combat_events(std::filesystem::path const& path) -> void {
   shot.set_owner_type(game::ShotView::OWNER_PLAYER);
   shot.set_shot_data_id(73);
   shot.set_damage(10.);
-  std::shared_ptr<game::StgIntersectionTarget_Circle> target{std::make_unique<game::StgIntersectionTarget_Circle>()};
-  target->set_target_type(game::StgIntersectionTarget::TYPE_PLAYER_SHOT);
-  target->set_object(world->hit_target(shot.object_id, true));
-  enemy->handle_intersection({}, target);
+  game::StgIntersectionTarget_Circle target;
+  target.set_target_type(game::StgIntersectionTarget::TYPE_PLAYER_SHOT);
+  target.set_object(world->hit_target(shot.object_id, true));
+  enemy->handle_intersection(nullptr, &target);
   check(enemy->get_life() == 85.);
   enemy->simulate();
   check(script->request_event(993, args).as_real() == 15.);
   enemy->simulate();
-  target->world      = world.get();
-  target->normal     = shot.object_id;
-  target->generation = world->slot_ticket(shot.object_id);
+  target.world      = world.get();
+  target.normal     = shot.object_id;
+  target.generation = world->slot_ticket(shot.object_id);
   shot.set_spell_factor(true);
-  enemy->handle_intersection({}, target);
+  enemy->handle_intersection(nullptr, &target);
   check(enemy->get_life() == 75. && script->request_event(993, args).as_real() == 0.);
   check(!script->is_error());
+}
+
+auto shot_metadata(std::filesystem::path const& path, DialectProfile profile) -> void {
+  namespace game                         = engine::stg::game;
+  auto&                           device = game::context();
+  engine::runtime::TextureCatalog textures;
+  auto                            sheet = textures.target("sheet", {32, 32}, true).entry;
+  device.image.emplace([sheet](std::string const&, engine::dx::ImageRequest) { return sheet; });
+  test_files::write(path, R"(shot_image="sheet.png"
+ShotData { id=21 rect=(2,3,9,10) collision=(3,-1,2) fixed_angle=false delay_color=(4,25,81) render=ADD_RGB }
+)");
+  game::StgStageController stage{nullptr};
+  stage.initialize_combat(std::make_unique<game::StgStageInformation>());
+  auto* manager = stage.get_shot_manager();
+  check(manager && manager->load_enemy_shot_data(engine::io::utf8_path(path.native())));
+  game::StgStageScript api{&stage};
+  auto                 world = stage.get_main_object_manager();
+  world->set_max_object(16);
+  api.set_object_manager(world);
+  auto*                   types = api.get_default_script_type_manager();
+  fixture::script_engine  code(types, "let i = 1;", 0, nullptr, profile);
+  fixture::script_machine vm(&code);
+  bool const              typed = profile.semantics.typed_int64;
+  auto       get       = [&](int index, int selector) { return api.Func_GetShotDataInfoA1({vm, index, -1, selector}); };
+  auto const rectangle = get(21, typed ? 38 : 133);
+  auto const channels  = get(21, typed ? 39 : 134);
+  auto const blend     = get(21, typed ? 40 : 135);
+  auto*      numeric   = typed ? types->get_int_type() : types->get_real_type();
+  check(rectangle.length_as_array() == 4 && rectangle.get_type()->get_element() == numeric);
+  check(rectangle.index_as_array(0).as_int() == 2 && rectangle.index_as_array(3).as_int() == 10);
+  check(channels.length_as_array() == 3 && channels.get_type()->get_element() == numeric);
+  check(channels.index_as_array(0).as_int() == 4 && channels.index_as_array(2).as_int() == 81);
+  check(blend.get_type() == numeric && blend.as_int() == 2);
+  constexpr std::int64_t exact = 9'007'199'254'740'993LL;
+  auto const             item  = api.Func_CreateItemA1({game::StgItemManager::ITEM_POINT, 1., 2., typed ? exact : 123});
+  check(item >= 0);
+  check(api.Func_Obj_GetType(item) == (typed ? 139 : 110));
+  auto const enemy = api.Func_ObjEnemy_Create(typed ? 131 : 103);
+  check(enemy >= 0 && api.Func_Obj_GetType(enemy) == (typed ? 131 : 103));
+  check(api.Func_ObjEnemy_Create(typed ? 103 : 131) == -1);
+  auto* const empty_type = typed ? types->get_array_type(nullptr) : types->get_string_type();
+  for (auto const& empty:
+       {api.Func_GetAllEnemyIntersectionPosition(),
+        api.Func_GetEnemyIntersectionPosition({0., 0., 1}),
+        api.Func_GetEnemyIntersectionPositionByIdA1(enemy),
+        api.Func_GetEnemyIntersectionPositionByIdA2({enemy, 0, 0})})
+    check(empty.get_type() == empty_type && empty.length_as_array() == 0);
+  if (typed) {
+    check(api.ObjEnemy_GetIntersectionCircleListToShot(enemy).get_type() == empty_type);
+    check(api.ObjEnemy_GetIntersectionCircleListToPlayer(enemy).get_type() == empty_type);
+  }
+  api.Func_ObjEnemy_SetIntersectionCircleToShot({enemy, 3, 4, 2.});
+  api.Func_ObjEnemy_SetIntersectionCircleToShot({enemy, 4, 3, 2.});
+  stage.get_intersection_manager()->run_frame_step();
+  auto const positions = api.Func_GetAllEnemyIntersectionPosition();
+  check(positions.length_as_array() == 2);
+  check(positions.index_as_array(0).index_as_array(0).as_real() == 3.);
+  check(api.Func_GetEnemyIntersectionPosition({0., 0., 0}).get_type() == empty_type);
+  for (int count: {1, 2}) {
+    auto const nearest = api.Func_GetEnemyIntersectionPosition({0., 0., count});
+    check(nearest.length_as_array() == static_cast<unsigned>(typed ? 1 : count));
+    check(nearest.index_as_array(0).index_as_array(0).as_real() == (typed ? 4. : 3.));
+  }
+  stage.get_intersection_manager()->run_frame_step();
+  check(api.Func_GetAllEnemyIntersectionPosition().get_type() == empty_type);
+  check(api.Func_ObjShot_Create(typed ? 106 : 134) == -1);
+  for (int form: std::views::iota(0, 4)) {
+    int const  tag    = (typed ? 134 : 106) + form;
+    auto const object = api.Func_ObjShot_Create(tag);
+    check(object >= 0 && api.Func_Obj_GetType(object) == tag);
+  }
+  if (typed) {
+    auto const wrapped = api.Func_ObjShot_Create(390);
+    check(wrapped >= 0 && api.Func_Obj_GetType(wrapped) == 134);
+  }
+  auto const score = api.Func_ObjItem_GetInfo({vm, item, typed ? 33 : 132});
+  check(score.get_type() == numeric && score.as_int() == (typed ? exact : 123));
+  auto const zero = api.Func_ObjItem_GetInfo({vm, -1, typed ? 33 : 132});
+  check(zero.get_type() == numeric && zero.as_int() == 0);
+  if (typed) {
+    check(api.Func_ObjItem_GetInfo({vm, -1, 34}).as_int() == 0);
+    check(api.Func_ObjItem_GetInfo({vm, -1, 35}).as_int() == std::numeric_limits<int>::min());
+  }
+  check(get(21, typed ? 41 : 136).as_real() == 3.);
+  auto const circle = get(21, typed ? 42 : 137).index_as_array(0);
+  check(circle.length_as_array() == 3 && circle.get_type()->get_element() == types->get_real_type());
+  check(circle.index_as_array(1).as_real() == -1.);
+  if (typed) {
+    check(get(21, 36).as_boolean() && !get(-1, 36).as_boolean());
+    check(get(21, 37).utf8() == "sheet" && get(-1, 37).utf8().empty());
+    check(!get(21, 43).as_boolean() && get(-1, 43).as_boolean());
+    check(get(-1, 38).index_as_array(3).as_int() == 0 && get(-1, 39).index_as_array(2).as_int() == 255);
+    check(get(-1, 40).is_integer() && get(-1, 40).as_int() == 0);
+    auto const missing = get(-1, 42).index_as_array(0);
+    check(missing.length_as_array() == 3 && missing.get_type()->get_element() == types->get_real_type());
+    check(missing.index_as_array(0).as_real() == 0. && !get(-1, 2000).has_data());
+  }
+  device.image.reset();
+
+  using Beam = engine::world::Beam;
+  auto add   = [&](double x, double y, Beam form) {
+    auto const id = world->insert_shot(0, true, .5, form);
+    check(id >= 0);
+    game::ShotView view{*world, id};
+    view.set_owner_type(game::ShotView::OWNER_ENEMY);
+    view.set_x_value(x);
+    view.set_y_value(y);
+    if (form != Beam::normal) {
+      api.Func_ObjLaser_SetLength({id, 77});
+      api.Func_ObjLaser_SetItemDistance({id, 24.});
+    }
+    manager->add_shot(view);
+    return id;
+  };
+  auto       gone    = [&](int id) { return game::ShotView{*world, id}.is_deleted(); };
+  auto const distant = add(70000., 0., Beam::normal);
+  auto const inside  = add(3., 4., Beam::normal);
+  auto const edge    = add(5., 1., Beam::normal);
+  auto const ray     = add(0., 3., Beam::straight);
+  bool const label   = profile.active == Dialect::zlabel;
+  auto const removed = api.Func_DeleteShotInCircle({4, 7, 0, 0, 5.5});
+  if (label) check(removed.is_integer() && removed.as_int() == 4);
+  else check(!removed.has_data());
+  check(gone(inside) && gone(ray) && !gone(distant) && gone(edge) == !typed);
+  auto const all = api.Func_DeleteShotAll({4, 7});
+  if (label) check(all.is_integer() && all.as_int() == 2);
+  else check(!all.has_data());
+  check(gone(edge) && gone(distant) == typed);
+  if (label) {
+    auto const beam    = add(1., 1., Beam::straight);
+    auto const rotated = add(9., 0., Beam::normal);
+    check(api.DeleteShotInRegularPolygon(4, 7, 0, 0, 10, 4, 15.) == 4);
+    check(gone(beam) && gone(rotated));
+  }
 }
 
 void routed_events() {
@@ -3473,29 +3780,32 @@ void routed_events() {
     device.client.hooks = fixture::script_hooks();
     device.client.dialect = profile;
     game::SessionScope scope(device);
+    {
+      engine::runtime::GraphicsHost screen{{}};
+      screen.width             = 640;
+      screen.height            = 480;
+      device.services.graphics = &screen;
+      shot_metadata(path, profile);
+      device.services.graphics = nullptr;
+    }
     game::ScriptManager manager;
-    auto load = [&](std::string_view source) {
-      std::ofstream file{path, std::ios::binary};
-      file << source;
-      file.close();
-      check(bool(file));
+    auto                load = [&](std::string_view source) {
+      test_files::write(path, source);
       std::shared_ptr<game::ManagedScript> script = std::make_unique<game::ManagedScript>(device.client);
       script->set_script_manager(&manager);
       auto id = manager.load_script_file(path.wstring(), script);
-      if (id < 0) std::fwprintf(stderr, L"%ls\\n", manager.load_error().c_str());
+      if (id < 0) std::println(stderr, "{}", engine::script::from_script_text(manager.load_error()));
       check(id >= 0);
       manager.start_loaded_script(id);
       check(!manager.is_error());
       return script;
     };
     if (profile.semantics.typed_int64) {
-      std::ofstream file{path, std::ios::binary};
-      file << R"(
+      test_files::write(path, R"(
         let runs = 41;
         @Initialize { runs++; SetScriptResult(runs); }
         @MainLoop { runs++; SetScriptResult(runs); }
-      )";
-      file.close();
+      )");
       std::shared_ptr<game::ManagedScript> script = std::make_unique<game::ManagedScript>(device.client);
       script->set_script_manager(&manager);
       auto const id = manager.load_script_file(path.wstring(), script);
@@ -3513,6 +3823,24 @@ void routed_events() {
         check(!manager.running_script(id));
       }
       manager.unload_script(id);
+    }
+    if (profile.active == Dialect::ph3_woo) {
+      auto sender = load(R"(
+        let seq = 0;
+        let captured = -1;
+        task First() { NotifyEventAll(315, [98,99]); seq = seq * 10 + 1; yield; }
+        @Event { alternative(GetEventType()) case(328) { seq = 8; } }
+        @Initialize { First(); captured = seq; }
+        @MainLoop { SetScriptResult([captured, seq]); }
+      )");
+      check(sender->subscribed_events().enabled && !sender->subscribed_events().find(315));
+      check(sender->run_script("MainLoop"));
+      auto const result = sender->get_result_value();
+      check(
+        result.length_as_array() == 2
+        && result.index_as_array(0).as_int() == 0
+        && result.index_as_array(1).as_int() == 1
+      );
     }
     auto target = load(R"(
       @Event {
@@ -3572,7 +3900,7 @@ void routed_events() {
         }
       )");
       auto id = ScriptValue::integer(peer->get_script_id());
-      (void)caller->request_event(40, {&id, 1});
+      [[maybe_unused]] auto const event  = caller->request_event(40, {&id, 1});
       check(caller->paused() && !manager.is_error());
       caller->pause_script(false);
       check(caller->request_event(41).as_int() == 10);
@@ -3584,7 +3912,7 @@ void routed_events() {
       auto world = stage.get_main_object_manager();
       world->set_max_object(16);
       auto* items = stage.get_item_manager();
-      items->clip = std::array{8., 8., 8., 8.};
+      items->clip    = game::StgItemManager::Clip{.left = 8., .top = 8., .right = 8., .bottom = 8.};
       auto item = items->spawn_item(game::StgItemManager::ITEM_POINT);
       auto* movement = world->movement_at(item);
       check(movement != nullptr);
@@ -3601,20 +3929,25 @@ void routed_events() {
       items->apply_clip(item);
       check(!world->is_existing_object(item));
 
-      std::ofstream{path} << R"(
+      test_files::write(path, R"(
         let last = 0;
         let count = 0;
         @Event {
           if (GetEventType() == 999) { SetScriptResult(last); }
           else if (GetEventType() == 998) { SetScriptResult(count); count = 0; }
           else {
+            if (GetEventArgumentCount() == 4) {
+              assert(GetEventArgument(3) == 73, "early sx image");
+              last = GetEventArgument(2);
+              return;
+            }
             assert(GetEventArgumentCount() == 3 && GetEventArgument(2) == 73, "delete arguments");
             assert(length(GetEventArgument(1)) == 2, "delete coordinates");
             last = GetEventType();
             count += 1;
           }
         }
-      )";
+      )");
       auto* scripts = stage.get_script_manager_p();
       auto receiver_id = scripts->load_script_file(path.wstring(), game::StgStageScript::TYPE_ITEM);
       check(receiver_id >= 0);
@@ -3651,6 +3984,14 @@ void routed_events() {
         muted.set_item_change_enable(true);
         muted.convert_to_item();
         check(scripts->get_script(receiver_id)->request_event(998).as_int() == 0);
+        stage.get_shot_manager()->early_sx = true;
+        for (bool contact: {true, false}) {
+          game::ShotView bullet{*world, world->insert_shot(0, true, .5)};
+          bullet.set_owner_type(game::ShotView::OWNER_ENEMY);
+          bullet.set_shot_data_id(73);
+          bullet.delete_immediate(contact);
+          check(scripts->get_script(receiver_id)->request_event(999).as_boolean() == contact);
+        }
       }
     }
   }
@@ -3892,7 +4233,7 @@ void host_expansion() {
     if (it == files.end()) return std::unexpected(ReadError::missing);
     auto const&  data = it->second;
     IncludeInput file;
-    file.size   = unsigned(data.size());
+    file.size   = static_cast<unsigned>(data.size());
     file.digest = fingerprint(std::as_bytes(std::span(data)));
     if (!size) {
       ++reads;
@@ -3975,13 +4316,21 @@ struct RegistryHooks {
     std::int64_t id{};
     bool         loaded{}, starting{}, closed{};
     EventRouter routes{};
-    bool ordered{};
-    std::function<void(int)> receive;
+    bool         ordered{};
+
+    static auto ignore(std::int64_t, int) -> void {}
+
+    std::function_ref<void(std::int64_t, int)> receive{ignore};
+
     auto subscribed_events() const -> EventRouter const& { return routes; }
+
     bool accepts_wildcard_events() const { return routes.dynamic_fallback; }
+
     bool event_ordered() const { return ordered; }
+
     bool is_error() const { return false; }
-    void request_event(int type, std::span<Value const>) { receive(type); }
+
+    void request_event(int type, std::span<Value const>) { receive(id, type); }
   };
 
   using Ref = std::shared_ptr<State>;
@@ -4004,7 +4353,7 @@ struct RegistryHooks {
 
   static bool initializing(Ref const& s) { return s->starting; }
 
-  static Value result(Ref const& s) { return Value(double(s->id)); }
+  static Value result(Ref const& s) { return Value(static_cast<double>(s->id)); }
 
   static bool needs_cleanup(Ref const&) { return false; }
 
@@ -4016,11 +4365,12 @@ void indexed_events() {
   Group group;
   std::vector<int> seen;
   auto& registry = group.table();
+  auto             record   = [&](std::int64_t id, int type) { seen.push_back(static_cast<int>(id) * 100 + type); };
   auto add = [&](int code) {
     RegistryHooks::Ref item = std::make_unique<RegistryHooks::State>(registry.issue());
     if (code == -1) item->routes.dynamic_fallback = true;
     else item->routes.arms.push_back({.code = code});
-    item->receive = [&, id = static_cast<int>(item->id)](int type) { seen.push_back(id * 100 + type); };
+    item->receive = decltype(item->receive){record};
     registry.publish(item, true);
     registry.start(item->id, false, [](auto&&...) { check(false); }, [](auto const&) { return true; });
     return item;
@@ -4029,8 +4379,9 @@ void indexed_events() {
   auto second = add(-1);
   auto third = add(7);
   auto fourth = add(8);
+  fourth->routes.arms.push_back({.code = 8});
   add(-1);
-  first->receive = [&](int type) {
+  auto nested = [&](std::int64_t, int type) {
     seen.push_back(100 + type);
     registry.close(first->id, true);
     registry.close(third->id, true);
@@ -4038,8 +4389,9 @@ void indexed_events() {
     add(7);
     group.notify(7);
   };
+  first->receive = decltype(first->receive){nested};
   group.notify(7);
-  check(seen == std::vector<int>{107, 207, 507, 607, 207, 507});
+  check(seen == std::vector<int>{107, 207, 507, 607, 207, 507, 607});
   seen.clear();
   group.notify(8);
   check(seen == std::vector<int>{208, 408, 508});
@@ -4082,6 +4434,17 @@ void host_registry() {
     check(!registry.find(i) && registry.result(i).real() == i);
   }
   check(registry.result(2).kind() == Kind::empty && registry.result(3).real() == 3);
+  RegistryHooks::Ref queued = std::make_unique<RegistryHooks::State>(registry.issue());
+  registry.enqueue(queued, L"queued");
+  registry.unload(queued->id);
+  check(queued->loaded && !registry.find(queued->id) && registry.claim(queued->id).empty());
+  RegistryHooks::Ref loading = std::make_unique<RegistryHooks::State>(registry.issue());
+  registry.enqueue(loading, L"loading");
+  check(registry.claim(loading->id) == L"loading");
+  registry.unload(loading->id);
+  check(!loading->loaded && !registry.find(loading->id));
+  registry.publish(loading, true);
+  check(loading->loaded && !registry.find(loading->id));
   registry.set_error(L"error");
   check(registry.failed() && registry.error() == L"error");
 }
@@ -4139,6 +4502,11 @@ void split_line_text(std::filesystem::path const& root) {
     check(paths.length_as_array() == 2);
     check(paths.index_as_array(0).as_string() == L"IMG/a.png");
     check(paths.index_as_array(1).as_string() == L"IMG/b.png");
+    if (!mode.semantics.typed_int64)
+      check(
+        client.Func_ObjFileT_SplitLineText({vm, -1, 2, L"|"}).get_type()
+        == Client::get_default_script_type_manager()->get_string_type()
+      );
     auto const single = client.Func_ObjFileT_SplitLineText({vm, id, 2, L"|"});
     check(single.length_as_array() == (mode.semantics.typed_int64 ? 2 : 1));
     check(single.index_as_array(0).as_string() == (truncate ? L"" : L"x"));
@@ -4153,7 +4521,7 @@ void split_line_text(std::filesystem::path const& root) {
   auto const archive = engine::io::utf8_path((root / "unicode.dat").native());
   constexpr std::wstring_view title = L"00|2|Super-Ancient Lifeblood|超古代の生き血";
   constexpr std::wstring_view note = L"この曲を含め[r]全ての曲を";
-  auto const music = std::wstring(title) + L"\r\n" + std::wstring(note) + L"\n終\r曲";
+  auto const                  music   = std::wstring(title) + L"\r\n" + std::wstring(note) + L"\n終\r曲";
   auto utf16 = [](std::wstring text, bool big) {
     if (big) for (auto& unit: text) unit = static_cast<wchar_t>(std::byteswap(static_cast<std::uint16_t>(unit)));
     return std::string(reinterpret_cast<char const*>(text.data()), text.size() * sizeof(wchar_t));
@@ -4177,6 +4545,10 @@ void split_line_text(std::filesystem::path const& root) {
   fixture::script_machine vm(&code);
   {
     engine::dx::Device device;
+    engine::audio::AudioSystem    audio{engine::audio::audio_output_mode::silent_virtual_clock};
+    engine::runtime::SoundCatalog sounds{audio};
+    device.services.sounds = &sounds;
+    device.client.files    = &files;
     device.client.dialect = sx;
     device.model.emplace([](engine::dx::Mesh& mesh, std::string const& file_name) {
       return mesh.skinned ? file_name.ends_with(".ELEM") : file_name.ends_with(".MQO");
@@ -4184,10 +4556,26 @@ void split_line_text(std::filesystem::path const& root) {
     Dx api{device};
     api.set_max_object(8);
     auto const mesh{api.Func_ObjMesh_Create()};
+    auto*      types   = api.get_default_script_type_manager();
+    auto const missing = api.Func_ObjFileT_SplitLineText({vm, -1, 2, L"|"});
+    check(missing.get_type() == types->get_array_type(types->get_string_type()));
+    auto const ints = api.ObjShader_GetIntArray(-1, "test");
+    check(ints.length_as_array() == 0 && ints.get_type()->get_element() == types->get_int_type());
+    check(api.Func_ObjText_GetTextLength(vm, -1).is_integer());
+    check(api.Func_ObjText_GetTextLengthCU(vm, -1).is_integer());
+    auto const lines = api.Func_ObjText_GetTextLengthCUL(-1);
+    check(lines.length_as_array() == 0 && lines.get_type()->get_element() == types->get_int_type());
+    check(api.Func_ObjText_GetTotalHeight(vm, -1).get_type() == types->get_real_type());
+    check(api.Func_ObjText_GetTotalWidth(vm, -1).get_type() == types->get_real_type());
+    check(api.Func_ObjSound_GetVolumeRate(vm, -1).get_type() == types->get_real_type());
+    for (auto const& failure:
+         {api.Func_ObjMesh_Load(vm, -1, "missing"),
+          api.Func_ObjSound_Load(vm, -1, "missing"),
+          api.Func_ObjSound_IsPlaying(vm, -1)}) {
+      check(failure.get_type() == types->get_boolean_type() && !failure.as_boolean());
+    }
     check(api.Func_ObjMesh_Load(vm, mesh, "sample.MQO").as_boolean());
     check(api.Func_ObjMesh_Load(vm, mesh, "sample.ELEM").as_boolean());
-    engine::audio::AudioSystem    audio{engine::audio::audio_output_mode::silent_virtual_clock};
-    engine::runtime::SoundCatalog sounds{audio};
     auto const                    sound{api.Func_ObjSound_Create()};
     auto&                         obj{static_cast<engine::dx::Sound&>(*api.get_object_pointer(sound))};
     auto const                    wav{fs::path(__FILE__).parent_path() / "packed.wav"};
@@ -4205,6 +4593,31 @@ void split_line_text(std::filesystem::path const& root) {
         .acquire(name, unique, [&] { return engine::ByteSource::file(wav.c_str(), {0, fs::file_size(wav)}); }, true)
         .value();
     });
+    auto const direct = engine::io::utf8_path(wav.native());
+    auto const before = audio.output_status();
+    check(api.Func_LoadSound(direct) && api.Func_LoadSound(direct));
+    check(audio.output_status().voices_created == before.voices_created);
+    api.Func_PlayBGM({.path = direct});
+    api.Func_PlaySE(direct);
+    api.Func_RemoveSound(direct);
+    check(sounds.update(false).has_value());
+    api.work_object();
+    auto const key    = engine::utility::PathProperty::get_unique(direct);
+    auto       oldest = sounds.first_player(key);
+    check(oldest && oldest->is_voice_playing() && oldest->snapshot()->auto_delete);
+    check(oldest->snapshot()->division == engine::audio::division::se);
+    check(audio.output_status().voices_played == before.voices_played + 1);
+    api.Func_PlayBGM({.path = direct});
+    api.work_object();
+    check(audio.output_status().voices_played == before.voices_played + 2);
+    api.Func_PlaySE(direct);
+    api.Func_StopSound(direct);
+    api.work_object();
+    check(!oldest->is_voice_playing() && audio.output_status().voices_played == before.voices_played + 2);
+    auto newest = sounds.first_player(key);
+    check(newest && newest->is_voice_playing() && newest->snapshot()->division == engine::audio::division::bgm);
+    api.Func_StopSound(direct);
+    check(!newest->is_voice_playing());
     check(api.Func_ObjSound_Load(vm, sound, "first").as_boolean());
     auto first_sound = obj.get_player();
     api.Func_ObjSound_Play(sound);
@@ -4220,7 +4633,18 @@ void split_line_text(std::filesystem::path const& root) {
     auto name = std::format("music{}.txt", i);
     for (auto const& input: {root / name, root / "packed" / name}) {
       check(reader.Func_ObjFile_Open(id, engine::io::utf8_path(input.native())));
-      check(reader.Func_ObjFileT_GetLineCount(id) == 4);
+      check(reader.Func_ObjFileT_GetLineCount(id) == 3);
+      check(reader.Func_ObjFileT_GetLineText({id, 3}) == L"終\r曲");
+      check(reader.Func_ObjFile_GetSize(id) == 0);
+      auto const filename = engine::io::utf8_path(input.native());
+      check(reader.Func_ObjFile_OpenNW(id, filename));
+      check(reader.Func_ObjFileT_GetLineText({id, 2}) == note);
+      if (input.parent_path() == root) {
+        check(reader.Func_ObjFile_GetSize(id) == static_cast<std::int64_t>(samples[i].size()));
+        check(test_files::read(input) == samples[i]);
+      } else {
+        check(!reader.Func_ObjFile_Store(vm, id).as_boolean() && !fs::exists(input));
+      }
       check(reader.Func_ObjFileT_GetLineText({id, 1}) == title);
       check(reader.Func_ObjFileT_GetLineText({id, 2}) == note);
       auto parts = reader.Func_ObjFileT_SplitLineText({vm, id, 1, L"|"});
@@ -4234,7 +4658,7 @@ void split_line_text(std::filesystem::path const& root) {
       reader.ObjFileT_SetLineText(id, 1, L"音楽☆简体");
       reader.Func_ObjFileT_AddLine(id, L"尾声");
       check(reader.Func_ObjFileT_GetLineText({id, 1}) == L"音楽☆简体");
-      check(reader.Func_ObjFileT_GetLineText({id, 5}) == L"尾声");
+      check(reader.Func_ObjFileT_GetLineText({id, 4}) == L"尾声");
     }
     check(fs::remove(root / name));
   }
@@ -4248,7 +4672,7 @@ void split_line_text(std::filesystem::path const& root) {
   check(reader.ObjFileB_WriteByte(binary, -7) == 1);
   check(reader.ObjFileB_WriteShort(binary, 1234) == 2);
   check(reader.ObjFileB_WriteInteger(binary, -4321) == 4);
-  check(reader.ObjFileB_WriteLong(binary, 9876543210LL) == 8);
+  check(reader.ObjFileB_WriteLong(binary, 9007199254740993ll) == 8);
   check(reader.ObjFileB_WriteFloat(binary, 1.25) == 4);
   check(reader.ObjFileB_WriteDouble(binary, -7.75) == 8);
   auto stored{reader.Func_ObjFile_Store(vm, binary)};
@@ -4256,7 +4680,7 @@ void split_line_text(std::filesystem::path const& root) {
   check(reader.Func_ObjFile_Open(binary, label));
   check(reader.Func_ObjFileB_ReadBoolean(vm, binary).as_boolean() && reader.Func_ObjFileB_ReadByte(binary) == -7);
   check(reader.Func_ObjFileB_ReadShort(binary) == 1234 && reader.Func_ObjFileB_ReadInteger(binary) == -4321);
-  check(reader.Func_ObjFileB_ReadLong(binary) == 9876543210. && reader.Func_ObjFileB_ReadFloat(binary) == 1.25);
+  check(reader.Func_ObjFileB_ReadLong(binary) == 9007199254740993ll && reader.Func_ObjFileB_ReadFloat(binary) == 1.25);
   check(reader.Func_ObjFileB_ReadDouble(binary) == -7.75 && reader.ObjFileB_GetLastRead(binary) == 8);
   check(reader.Func_ObjFileB_ReadDouble(binary) == 0 && reader.ObjFileB_GetLastRead(binary) == 0);
   check(fs::remove(output));
@@ -4380,7 +4804,7 @@ void script_directories() {
   fixture::ScriptClientBase damaged_comment;
   check(damaged_comment.set_source(std::string("@First {} // broken comment: \x81")));
   check(damaged_comment.compile_source_unit() && damaged_comment.run_script("First"));
-  std::vector<char> invalid{char(0xff), char(0xfe), 'a'};
+  std::vector<char> invalid{static_cast<char>(0xff), static_cast<char>(0xfe), 'a'};
   check(
     !bad.set_source(invalid)
     && !bad.compile_source_unit()
@@ -4493,5 +4917,5 @@ int main(int argc, char** argv) {
   multiline_literals();
   script_directories();
 
-  std::puts("script passed");
+  std::println("script passed");
 }

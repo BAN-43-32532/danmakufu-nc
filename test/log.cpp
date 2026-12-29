@@ -14,7 +14,7 @@ namespace {
 void check(bool ok, std::source_location location = std::source_location::current()) {
   if (!ok) {
     std::print(stderr, "log check failed on line {:d}\n", location.line());
-    std::abort();
+    std::terminate();
   }
 }
 
@@ -244,9 +244,11 @@ void test_diagnostics() {
 }
 }  // namespace
 
-int main() {
-  auto path   = std::filesystem::current_path()
-              / ("async-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".log");
+auto main() -> int {
+  auto const temp_dir =
+    std::filesystem::current_path() / std::format("log-{}-{}", GetCurrentProcessId(), GetTickCount64());
+  check(std::filesystem::create_directory(temp_dir));
+  auto const    path   = temp_dir / "async.log";
   auto backup = path.wstring() + L"_";
   constexpr int total = 20000;
   {
@@ -301,8 +303,6 @@ int main() {
   std::filesystem::remove(path);
   std::filesystem::remove(backup);
 
-  auto const temp_dir = std::filesystem::current_path() / ("log_reg_" + std::to_string(GetCurrentProcessId()));
-  std::filesystem::create_directories(temp_dir);
   {
     using namespace engine::log;
     constexpr auto root = R"(C:\Games\Dnc\)";
@@ -324,11 +324,11 @@ int main() {
     check(sanitize_message("路径 C:/Games/Dnc/脚本.dnh", "C:/Games/Dnc") == "路径 脚本.dnh");
     FileLog file;
     auto    startup_path = temp_dir / "startup.log";
-    check(bool(file.open(startup_path)));
+    check(static_cast<bool>(file.open(startup_path)));
     auto utf8_path = engine::text::to_utf8((temp_dir / "日志.log").native());
-    check(bool(utf8_path));
+    check(static_cast<bool>(utf8_path));
     FileLog utf8_file;
-    check(bool(utf8_file.open(*utf8_path)));
+    check(static_cast<bool>(utf8_file.open(*utf8_path)));
     utf8_file.close();
     std::filesystem::remove(temp_dir / L"日志.log");
     for (auto mode: engine::presentation::game_modes) {
@@ -336,7 +336,7 @@ int main() {
       engine::overlay::startup(file, "test", {.package = {}, .root = {}, .codepage = {}, .effective_game_mode = effective},
                                {{"game_mode", std::string(mode)}});
     }
-    check(bool(file.flush()));
+    check(static_cast<bool>(file.flush()));
     std::shared_ptr<Ring> ring = std::make_unique<Ring>();
     file.add_sink([ring](Record const& r) { ring->push(r); });
     engine::overlay::startup(
@@ -353,9 +353,9 @@ int main() {
       {{"game_mode", "ph3"}}
     );
     file.write("原文 C:/Users/x/sample", Level::info, "script");
-    check(bool(file.flush()));
+    check(static_cast<bool>(file.flush()));
     auto lines = read(startup_path);
-    check(lines.contains("[INFO][app] Danmakufu: New Classic 1.2.3 (abcdef0-dirty, Release)"));
+    check(lines.contains("[INFO][app] dnc 1.2.3 (abcdef0-dirty, Release)"));
     check(lines.contains("[INFO][config] screen_mode=window logical_size=640x480 window_size=960x720 fps_mode=normal"));
     check(lines.contains("package_script=[package.dnh]") && lines.contains("[INFO][config] backend=auto gpu=auto"));
     for (auto mode: engine::presentation::game_modes)
@@ -369,7 +369,7 @@ int main() {
       for (int i = 0; i < 500; ++i)
         cursor = ring->read(cursor, [&](auto seq, auto const& r) { check(seq >= cursor && !r.message.empty()); });
     }
-    check(bool(file.flush()));
+    check(static_cast<bool>(file.flush()));
     unsigned seen{};
     auto     last = ring->read(0, [&](auto seq, auto const& r) {
       check(seq == 5 + Ring::capacity + seen && r.message == std::to_string(Ring::capacity + seen));

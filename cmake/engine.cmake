@@ -7,7 +7,6 @@ file(GLOB bridges CONFIGURE_DEPENDS "third_party/wrapper/*.cpp")
 list(FILTER bridges EXCLUDE REGEX "/(spdlog_bridge|sdl_main|config_file)[.]cpp$")
 
 add_library(dnc_engine STATIC ${engine_sources} ${bridges} ${dnc_platform_sources})
-add_dependencies(dnc_engine dnc_space_check)
 target_sources(dnc_engine PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine third_party/wrapper
     FILES ${engine_modules} ${vendor_modules})
 target_compile_definitions(dnc_engine PRIVATE OV_EXCLUDE_STATIC_CALLBACKS)
@@ -24,7 +23,7 @@ target_sources(dnc_log PUBLIC FILE_SET CXX_MODULES FILES third_party/wrapper/spd
 target_link_libraries(dnc_log PRIVATE dnc_engine spdlog)
 
 # GCC 16.2 hits Bad file data on dnc.engine.runtime.client.gcm without -fno-module-lazy.
-set_property(SOURCE test/replay.cpp test/component.cpp engine/stg/system.cppm engine/script/client.cppm engine/stg/record.cpp engine/stg/library.cpp
+set_property(SOURCE engine/stg/system.cppm engine/script/client.cppm engine/stg/record.cpp engine/stg/library.cpp
  APPEND PROPERTY COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU>:-fno-module-lazy>")
 
 file(GLOB signature_sources CONFIGURE_DEPENDS "engine/script/*.cpp" "engine/script/*.cppm"
@@ -55,9 +54,7 @@ string(SUBSTRING "${shader_signature}" 0 16 shader_signature)
 set_property(SOURCE engine/graphics/shader_cache.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     DNC_SHADER_BUILD=0x${shader_signature}ULL)
 
-if(DNC_X86_64)
-    dnc_configure_x86(dnc_engine)
-endif()
+dnc_configure_simd(dnc_engine)
 foreach(target IN ITEMS SDL3-static ogg vorbis dr_mp3 deflate core_math spdlog llfio imgui dnc_engine dnc_log)
     dnc_enable_fat_lto(${target})
 endforeach()
