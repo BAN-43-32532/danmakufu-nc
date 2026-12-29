@@ -392,6 +392,7 @@ auto Application::image(std::string const& path, Request request) -> rt::Texture
       warn("TextureManager: Failed to load texture [" + name + "]\n\t" + std::string(result.error()));
       return false;
     }
+    if (!result->empty()) journal.write("TextureManager: Recovered [" + name + "] " + *result);
     journal.write((async ? "TextureManager(LT): Texture loaded. [" : "TextureManager: Texture loaded. [") + name + "]");
     return true;
   };

@@ -412,16 +412,23 @@ struct Png {
   bytes_view        palette{}, alpha{};
   bytes_view        compressed{};
   std::vector<byte> joined{};
+  DecodeDiagnostic* diagnostic{};
+
+  auto fail(std::string_view stage, int rc = 0) const noexcept -> bool {
+    if (diagnostic) *diagnostic = {stage, rc};
+    return false;
+  }
 
   auto chunks(bytes_view data) -> bool {
     bool started = false, ended = false;
     for (std::size_t pos = 8; data.size() - pos >= 12;) {
       auto const* p = data.data() + pos;
       auto const  n = be32(p);
-      if (n > 0x7fffffff || n > data.size() - pos - 12) return false;
+      if (n > 0x7fffffff || n > data.size() - pos - 12) return fail("chunk_length");
       auto const tag = std::string_view(reinterpret_cast<char const*>(p + 4), 4);
       // Ignore damaged metadata only. Transparency and critical chunks still require a valid CRC.
-      if ((!(p[4] & 32u) || tag == "tRNS") && libdeflate_crc32(0, p + 4, n + 4ull) != be32(p + 8 + n)) return false;
+      if ((!(p[4] & 32u) || tag == "tRNS") && libdeflate_crc32(0, p + 4, n + 4ull) != be32(p + 8 + n))
+        return fail("chunk_crc_mismatch");
       auto const payload = data.subspan(pos + 8, n);
       pos               += 12ull + n;
       if (started && tag != "IDAT") ended = true;
@@ -501,7 +508,9 @@ struct Png {
   }
 
   auto decode(bytes_view data, Image& image) -> bool {
+    if (diagnostic) diagnostic->stage = "chunk_invalid";
     if (!chunks(data)) return false;
+    if (diagnostic) diagnostic->stage = "size_mismatch";
     auto const layout = data[28] ? std::span(passes).first(7) : std::span(passes).last(1);
     auto const bits   = channels * depth;
     auto const pitch  = [&](Pass pass) {
@@ -530,15 +539,21 @@ struct Png {
     thread_local std::unique_ptr<libdeflate_decompressor, DeflateDeleter> decoder{libdeflate_alloc_decompressor()};
     if (!decoder) {
       decoder.reset(libdeflate_alloc_decompressor());
-      if (!decoder) return false;
+      if (!decoder) return fail("decoder_allocation");
     }
     std::size_t consumed{};
     auto const  rc = libdeflate_zlib_decompress_ex(
       decoder.get(), compressed.data(), compressed.size(), raw.data(), total, &consumed, nullptr
     );
-    if (rc != LIBDEFLATE_SUCCESS || consumed > compressed.size()) return false;
+    if (rc != LIBDEFLATE_SUCCESS)
+      return fail(
+        rc == LIBDEFLATE_SHORT_OUTPUT || rc == LIBDEFLATE_INSUFFICIENT_SPACE ? "size_mismatch" : "zlib_error",
+        static_cast<int>(rc)
+      );
+    if (consumed > compressed.size()) return fail("size_mismatch");
     // Some legacy encoders pad the IDAT payload after the Adler trailer.
-    if (!std::ranges::all_of(compressed.subspan(consumed), [](byte v) { return v == 0; })) return false;
+    if (!std::ranges::all_of(compressed.subspan(consumed), [](byte v) { return v == 0; }))
+      return fail("trailing_nonzero");
     image.rgba.resize(4ull * image.width * image.height);
     for (auto pass: layout) {
       if (pass.x >= image.width) continue;
@@ -548,7 +563,7 @@ struct Png {
       for (auto y = pass.y; y < image.height; y += pass.dy) {
         auto const row    = raw.subspan(1, pitch(pass));
         auto*      output = direct ? image.rgba.data() + 4uz * y * image.width : row.data();
-        if (!unfilter(raw.front(), output, row, previous, (bits + 7) / 8)) return false;
+        if (!unfilter(raw.front(), output, row, previous, (bits + 7) / 8)) return fail("unfilter_invalid");
         previous = output;
         raw      = raw.subspan(1 + row.size());
         if (direct) continue;
@@ -563,7 +578,7 @@ struct Png {
         } else
           for (auto x = pass.x; x < image.width; x += pass.dx) {
             pixel color{};
-            if (!unpack(row, (x - pass.x) / pass.dx, color)) return false;
+            if (!unpack(row, (x - pass.x) / pass.dx, color)) return fail("palette_index");
             put(image, x, y, color);
           }
       }
@@ -790,7 +805,8 @@ auto premultiply_rgba(Image const& src) -> result<Image> {
   return out;
 }
 
-auto decode(std::span<std::byte const> bytes) -> result<Image> {
+auto decode(std::span<std::byte const> bytes, DecodeDiagnostic* diagnostic) -> result<Image> {
+  if (diagnostic) *diagnostic = {.stage = "header_invalid"};
   bytes_view data{reinterpret_cast<byte const*>(bytes.data()), bytes.size()};
   Image      image{};
   auto       info = inspect(data, &image);
@@ -799,8 +815,11 @@ auto decode(std::span<std::byte const> bytes) -> result<Image> {
   image.width                         = w;
   image.height                        = h;
   bool ok{true};
+  if (diagnostic) diagnostic->stage = "pixel_data_invalid";
   switch (format) {
-  case image_format::png    : ok = Png{data[24], data[25], channels, {}, {}, {}}.decode(data, image); break;
+  case image_format::png:
+    ok = Png{.depth = data[24], .type = data[25], .channels = channels, .diagnostic = diagnostic}.decode(data, image);
+    break;
   case image_format::bmp    : ok = bmp(data, image, channels); break;
   case image_format::tga    : ok = tga(data, image, channels); break;
   case image_format::dds_bc1:
@@ -811,6 +830,7 @@ auto decode(std::span<std::byte const> bytes) -> result<Image> {
   case image_format::jpeg   : break;
   }
   if (!ok) return invalid;
+  if (diagnostic) *diagnostic = {};
   analyze_alpha(image);
   return image;
 }

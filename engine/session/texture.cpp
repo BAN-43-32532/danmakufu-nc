@@ -88,7 +88,10 @@ auto TextureCatalog::reserve(std::string const& key) -> Ticket {
   std::scoped_lock lock(index_->gate);
   if (auto it = index_->named.find(key); it != index_->named.end()) return {it->second, false};
   auto& slot = index_->entries[key];
-  if (auto existing = slot.lock()) return {std::move(existing), false};
+  if (auto existing = slot.lock()) {
+    if (!existing->loaded() || existing->image) return {std::move(existing), false};
+    ++index_->version;
+  }
   TextureRef item = std::make_unique<Resident>(index_);
   item->name      = key;
   item->published.store(false);
@@ -124,7 +127,7 @@ auto TextureCatalog::publish(TextureRef const& entry, std::shared_ptr<preload::G
 auto TextureCatalog::cancel(TextureRef const& entry) -> void { publish(entry, {}, {}); }
 
 auto TextureCatalog::probe(TextureRef const& entry, ImageBytes bytes) -> LoadResult {
-  if (!entry || !bytes) return std::unexpected(bytes ? "Missing texture" : bytes.error());
+  if (!entry || !bytes) return std::unexpected(std::string{bytes ? "Missing texture" : bytes.error()});
   auto info = image::probe(*bytes);
   if (!info) return std::unexpected("Invalid image header");
   std::scoped_lock lock(entry->mutex);
@@ -139,35 +142,67 @@ auto TextureCatalog::complete(
   std::function_ref<ImageBytes(bool)> read
 ) -> LoadResult {
   if (!entry || entry->loaded()) return std::unexpected("Texture not pending");
-  auto fail = [&](std::string_view reason) -> LoadResult {
-    cancel(entry);
-    return std::unexpected(reason);
+  auto describe = [](ImageBytes const& bytes, std::string_view stage, int rc) {
+    auto const data = bytes ? std::span<std::byte const>{*bytes} : std::span<std::byte const>{};
+    auto       hash = std::uint64_t{14695981039346656037ull};
+    for (auto v: data) hash = (hash ^ std::to_integer<unsigned>(v)) * 1099511628211ull;
+    std::string prefix;
+    for (auto v: data.first(std::ranges::min(data.size(), 8uz)))
+      std::format_to(std::back_inserter(prefix), "{:02x}", std::to_integer<unsigned>(v));
+    return std::pair{
+      hash, std::format("{} zlib_rc={} bytes={} first8={} fingerprint={:016x}", stage, rc, data.size(), prefix, hash)
+    };
   };
-  auto bytes = read(!renderer);
-  if (!bytes) return fail(bytes.error());
-  std::shared_ptr<preload::GpuImage> gpu;
-  TextureEntry::Size                 size;
-  if (!renderer) {
-    auto info = image::probe(*bytes);
-    if (!info) return fail("Invalid image header");
-    size = {info->width, info->height};
-    gpu  = std::make_unique<preload::GpuImage>();
-  } else {
-    gpu = renderer->find_preloaded(entry->name, *bytes);
-    if (!gpu) {
-      auto decoded = image::decode(*bytes);
-      if (!decoded) return fail("Image decoding failed");
-      gpu        = std::make_unique<preload::GpuImage>();
-      gpu->keyed = preload::bmp_color_key(entry->name);
-      image::apply_color_key(*decoded, gpu->keyed);
-      gpu->pixels = std::move(*decoded);
-      gpu->remember_alpha();
-      gpu->encoded = std::move(*bytes);
+  std::string   report;
+  std::uint64_t first_hash{};
+  for (auto attempt{0}; attempt < 2; ++attempt) {
+    if (entry->loaded()) return std::unexpected("Texture canceled");
+    auto                               bytes = read(!renderer);
+    std::shared_ptr<preload::GpuImage> gpu;
+    bool                               decoded_here{};
+    TextureEntry::Size                 size;
+    image::DecodeDiagnostic            info{};
+    if (!bytes) info.stage = bytes.error();
+    else if (!renderer) {
+      if (auto header = image::probe(*bytes)) {
+        size = {header->width, header->height};
+        gpu  = std::make_unique<preload::GpuImage>();
+      } else info.stage = "header_invalid";
+    } else {
+      gpu = renderer->find_preloaded(entry->name, *bytes);
+      if (!gpu) {
+        if (auto decoded = image::decode(*bytes, &info)) {
+          gpu        = std::make_unique<preload::GpuImage>();
+          gpu->keyed = preload::bmp_color_key(entry->name);
+          image::apply_color_key(*decoded, gpu->keyed);
+          gpu->pixels  = std::move(*decoded);
+          decoded_here = true;
+          gpu->remember_alpha();
+        }
+      }
+      if (gpu) size = {gpu->pixels.width, gpu->pixels.height};
     }
-    size = {gpu->pixels.width, gpu->pixels.height};
+    if (!gpu || attempt) {
+      auto const [hash, summary] = describe(bytes, gpu ? "ok" : info.stage, info.zlib_rc);
+      if (!attempt) {
+        first_hash = hash;
+        report     = "first=" + summary;
+        continue;
+      }
+      report += std::format(" retry={} same_fingerprint={}", summary, hash == first_hash);
+      if (!gpu) {
+        cancel(entry);
+        return std::unexpected(std::move(report));
+      }
+    }
+    if (decoded_here) gpu->encoded = std::move(*bytes);
+    if (!publish(entry, std::move(gpu), size)) {
+      cancel(entry);
+      return std::unexpected("Texture canceled");
+    }
+    return report;
   }
-  if (!publish(entry, std::move(gpu), size)) return fail("Texture canceled");
-  return {};
+  std::unreachable();
 }
 
 auto TextureCatalog::target(std::string const& name, session::Extent screen, bool exact, bool strict_gt) -> Ticket {

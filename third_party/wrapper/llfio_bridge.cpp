@@ -53,10 +53,31 @@ auto extent(Handle& handle, Size& value) noexcept -> bool {
 }
 
 auto read(Handle& handle, Size offset, void* dest, Size length, Size& actual) noexcept -> bool {
+#ifdef _WIN32
+  // Use the completed byte count, including short transfers. File slices can
+  // share a handle, so supply the offset on the read rather than seeking.
+  auto const file = handle.file.native_handle().h;
+  OVERLAPPED request{};
+  request.Offset = static_cast<DWORD>(offset);
+  request.OffsetHigh = static_cast<DWORD>(offset >> 32u);
+  auto const count = static_cast<DWORD>(length > MAXDWORD ? MAXDWORD : length);
+  DWORD transferred{};
+  if (!ReadFile(file, dest, count, &transferred, &request)) {
+    auto const error = GetLastError();
+    if (error == ERROR_HANDLE_EOF) {
+      actual = 0;
+      return true;
+    }
+    if (error != ERROR_IO_PENDING || !GetOverlappedResult(file, &request, &transferred, TRUE)) return false;
+  }
+  actual = transferred;
+  return actual <= count;
+#else
   auto result = handle.file.read(offset, {{static_cast<std::byte*>(dest), length}});
   if (!result) return false;
   actual = result.assume_value();
   return true;
+#endif
 }
 
 auto write(Handle& handle, Size offset, void const* src, Size length) noexcept -> bool {

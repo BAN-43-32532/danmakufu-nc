@@ -53,7 +53,8 @@ void text_files(fs::path const& root) {
   check(text.open_write({.path = out.wstring(), .allowed_root = root.wstring()}));
   text.close();
   check(text.open_read(out.wstring()) && !text.line_count() && !text.size());
-  constexpr std::string_view bom = "\xef\xbb\xbf" "longer";
+  constexpr std::string_view bom = "\xef\xbb\xbf"
+                                   "longer";
   check(text.open_bytes(std::as_bytes(std::span{bom})));
   check(text.open_write({.path = out.wstring(), .allowed_root = root.wstring()}));
   check(text.store());
@@ -216,7 +217,7 @@ void geometry_boundaries() {
   auto const& clip = session.frame.passes.back().draws.back().camera.projection;
   check(clip.m[3][0] == 1.f / 384 && clip.m[3][1] == -1.f / 448);
   check(clip.m[2][0] == 2.f / 384 && clip.m[2][1] == -2.f / 448 && clip.m[2][3] == 2.f);
-  session.projection = m::identity();
+  session.projection       = m::identity();
   session.lighting         = true;
   session.light.direction  = {0, 0, -2};
   session.light.diffuse    = {1, 0, 0, 1};
@@ -275,8 +276,8 @@ void geometry_boundaries() {
 
 void transformed_text() {
   engine::runtime::GraphicsHost graphics{{}};
-  graphics.present.filter = engine::graphics::present_filter::sharp_bilinear;
-  auto const position = engine::math::Vec3{12.75f, -8.25f, .3f};
+  graphics.present.filter   = engine::graphics::present_filter::sharp_bilinear;
+  auto const position       = engine::math::Vec3{12.75f, -8.25f, .3f};
   graphics.present.subpixel = false;
   check(graphics.display_position(position) == position);
   graphics.scale = 2.f;
@@ -286,7 +287,7 @@ void transformed_text() {
   engine::runtime::TextBatch batch;
   batch.sprites.push_back({
     .destination = {0, 0, 9.5, 11.5},
-    .source      = {0, 0, 10, 12},
+    .source      = {0, 0,  10,   12},
     .page        = std::make_unique<engine::runtime::TextureEntry>(),
     .side        = 16
   });
@@ -295,16 +296,22 @@ void transformed_text() {
     check(graphics.subpixel_rendering() == subpixel);
     for (float angle: {90.f, 180.f}) {
       int draws{};
-      batch.draw({graphics}, {.angle = {0, 0, angle}, .scale = {2, 2, 1}}, [&](VertexStream stream, auto*) {
+      batch.draw(
+        {
+          graphics
+      },
+        {.angle = {0, 0, angle}, .scale = {2, 2, 1}},
+        [&](VertexStream stream, auto*) {
         ++draws;
         check(stream.count == 2);
         auto const* vertices = static_cast<TransformedVertex const*>(stream.vertices);
         // Stored coordinates precede the final half-pixel correction in pixel_edge.
-        auto const x = (vertices[0].position.x + vertices[3].position.x) * .5f;
-        auto const y = (vertices[0].position.y + vertices[3].position.y) * .5f;
-        auto const expected = subpixel ? m::Vec2{4.25f, 5.25f} : m::Vec2{3.5f, angle == 90.f ? 5.5f : 4.5f};
+        auto const  x        = (vertices[0].position.x + vertices[3].position.x) * .5f;
+        auto const  y        = (vertices[0].position.y + vertices[3].position.y) * .5f;
+        auto const  expected = subpixel ? m::Vec2{4.25f, 5.25f} : m::Vec2{3.5f, angle == 90.f ? 5.5f : 4.5f};
         check(std::abs(x - expected.x) < 1e-5f && std::abs(y - expected.y) < 1e-5f);
-      });
+      }
+      );
       check(draws == 1);
     }
   }
@@ -348,10 +355,10 @@ void geometry() {
   buffer.set_dest_center({8, 16});
   Transform3D subpixel_pose;
   subpixel_pose.position_ = {100.3f, 100.7f, 0};
-  subpixel_pose.scale_ = {2, 3, 1};
-  subpixel_pose.angle_.z = 90;
-  auto subpixel_out = buffer.expand(subpixel_pose, nullptr, true);
-  auto center = m::Vec2{};
+  subpixel_pose.scale_    = {2, 3, 1};
+  subpixel_pose.angle_.z  = 90;
+  auto subpixel_out       = buffer.expand(subpixel_pose, nullptr, true);
+  auto center             = m::Vec2{};
   for (auto const& vertex: subpixel_out) {
     center.x += vertex.position.x / static_cast<float>(subpixel_out.size());
     center.y += vertex.position.y / static_cast<float>(subpixel_out.size());
@@ -373,9 +380,8 @@ void geometry() {
       img.pixels.rgba[i + 2] = b;
       img.pixels.rgba[i + 3] = a;
     };
-    auto paint_circle = [&](
-      engine::preload::GpuImage& img, double cx, double cy, double rad, int x0, int y0, int x1, int y1
-    ) {
+    auto paint_circle =
+      [&](engine::preload::GpuImage& img, double cx, double cy, double rad, int x0, int y0, int x1, int y1) {
       for (int y = y0; y < y1; ++y)
         for (int x = x0; x < x1; ++x)
           if (std::hypot(x - cx, y - cy) <= rad) set_px(img, x, y, 255, 255, 255, 255);
@@ -453,7 +459,7 @@ void geometry() {
 
     Primitive2DBuffer sprite;
     sprite.set_vertex_count(4);
-    constexpr Rect source{0, 128, 63, 191};
+    constexpr Rect   source{0, 128, 63, 191};
     constexpr Extent size{256, 256};
     sprite.set_source_rect(source, size);
     sprite.set_dest_center(size, &atlas);
@@ -462,11 +468,11 @@ void geometry() {
     for (float angle: {0.f, 45.f, 90.f, 180.f, 270.f}) {
       Transform3D pose;
       pose.position_ = {100.25f, 150.75f, 0};
-      pose.angle_.z = angle;
-      auto verify = [&](auto const& a, auto const& b, auto const& c, bool subpixel) {
-        auto const u = (32. / 256 - a.texcoord.x) / (b.texcoord.x - a.texcoord.x);
-        auto const v = (160. / 256 - a.texcoord.y) / (c.texcoord.y - a.texcoord.y);
-        auto project = [&](double origin, double right, double bottom) {
+      pose.angle_.z  = angle;
+      auto verify    = [&](auto const& a, auto const& b, auto const& c, bool subpixel) {
+        auto const u       = (32. / 256 - a.texcoord.x) / (b.texcoord.x - a.texcoord.x);
+        auto const v       = (160. / 256 - a.texcoord.y) / (c.texcoord.y - a.texcoord.y);
+        auto       project = [&](double origin, double right, double bottom) {
           return origin + u * (right - origin) + v * (bottom - origin) + (subpixel ? .5 : 0.);
         };
         check(std::abs(project(a.position.x, b.position.x, c.position.x) - pose.position_.x) < 1e-4);
@@ -489,7 +495,11 @@ void geometry() {
     sprite.set_dest_center(size, &atlas);
     sprite.set_vertex_position(0, {1, 1, 1, 1});
     check(sprite.pivot_offset == std::array{0.f, 0.f});
-    for (auto rect: {Rect{0, 0, 64, 64}, Rect{64, 64, 127, 127}, Rect{200, 0, 215, 15}}) {
+    for (auto rect: {
+           Rect{  0,  0,  64,  64},
+           Rect{ 64, 64, 127, 127},
+           Rect{200,  0, 215,  15}
+    }) {
       sprite.set_source_rect(rect, size);
       sprite.set_dest_center(size, &atlas);
       check(sprite.pivot_offset == std::array{0.f, 0.f});
@@ -497,7 +507,7 @@ void geometry() {
     }
     using Row = SpriteRowView<int, int>;
     Row::Columns columns;
-    Row row{columns, columns.append({1, 1, 0, 0, white_vertex()})};
+    Row          row{columns, columns.append({1, 1, 0, 0, white_vertex()})};
     row.set_source_rect(0, 128, 63, 191, 256, 256);
     row.set_dest_center(256, 256, &atlas);
     check(columns.flags[row.row].pivot_offset == std::array{.5f, .5f});
@@ -665,6 +675,23 @@ auto texture_lifetime() -> void {
   check(data.has_value() && ticket.fresh);
   auto bytes{[&](bool) -> engine::runtime::ImageBytes { return *data; }};
   check(catalog.complete(ticket.entry, &session, bytes).has_value());
+  auto transient = catalog.reserve("transient");
+  auto attempts  = 0;
+  auto recovered = catalog.complete(transient.entry, &session, [&](bool) -> engine::runtime::ImageBytes {
+    if (!attempts++) return std::vector<std::byte>(data->size());
+    return *data;
+  });
+  check(recovered && recovered->contains("header_invalid") && recovered->contains("same_fingerprint=false"));
+  check(attempts == 2 && transient.entry->asset());
+  auto broken  = catalog.reserve("broken");
+  attempts     = 0;
+  auto failure = catalog.complete(broken.entry, &session, [&](bool) -> engine::runtime::ImageBytes {
+    ++attempts;
+    return std::vector<std::byte>(8);
+  });
+  check(!failure && failure.error().contains("same_fingerprint=true") && attempts == 2);
+  auto replacement = catalog.reserve("broken");
+  check(replacement.fresh && replacement.entry != broken.entry && catalog.complete(replacement.entry, &session, bytes));
   auto item{ticket.entry->asset()};
   check(item && item->src_width == 2 && item->src_height == 1);
   session.cache_limit = 0;

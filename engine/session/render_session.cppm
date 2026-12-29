@@ -1158,7 +1158,7 @@ struct Trajectory3DBuffer {
 
 export namespace engine::runtime {
 using ImageBytes = std::expected<std::vector<std::byte>, std::string_view>;
-using LoadResult = std::expected<void, std::string_view>;
+using LoadResult = std::expected<std::string, std::string>;
 
 struct TextureEntry {
   struct Size {

@@ -1,7 +1,7 @@
+#include <version>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <version>
 #include <libdeflate.h>
 #include <windows.h>
 import std;
@@ -102,7 +102,7 @@ auto extended_paths(fs::path const& root) -> void {
   check(extended_path({}).empty());
   for (auto const* name: {LR"(\\?\C:\a/../b)", LR"(\\.\NUL)", L"NUL", L"short/../file.txt"})
     check(extended_path(name) == name);
-  auto const part = std::wstring(118, L'x');
+  auto const part       = std::wstring(118, L'x');
   auto const short_name = L"C:/" + part + L"/" + part.substr(1);
   check(short_name.size() == 239 && extended_path(short_name) == short_name);
   auto const tail = part + L"\\" + part;
@@ -113,9 +113,9 @@ auto extended_paths(fs::path const& root) -> void {
   auto dir = root;
   while (dir.native().size() <= 270) dir /= L"deep-folder-0123456789";
   check(io::directories(dir.native()));
-  auto const loose = (dir / "test.dnh").wstring();
-  auto const pack = (dir / "test.dat").wstring();
-  auto const entry = (dir / "alt/A.txt").wstring();
+  auto const loose   = (dir / "test.dnh").wstring();
+  auto const pack    = (dir / "test.dat").wstring();
+  auto const entry   = (dir / "alt/A.txt").wstring();
   auto const logical = [](std::wstring_view name) { return !name.contains(LR"(\\?\)"); };
   check(io::atomic_write(loose, bytes(std::string_view("abc"))).has_value());
   check(!io::atomic_write(loose, {}, false, {}, [&](io::Path const& temp) {
@@ -126,14 +126,14 @@ auto extended_paths(fs::path const& root) -> void {
     auto out = io::File::append(loose);
     check(out && out->write(3, bytes(std::string_view("def"))) && out->close());
     check(io::file_size(loose) == 6);
-    auto in = io::File::reader(loose);
+    auto                in = io::File::reader(loose);
     std::array<char, 6> buffer{};
     check(in && in->read_exact(0, std::as_writable_bytes(std::span(buffer))) && in->close());
     check(std::string_view(buffer) == "abcdef");
   }
   check(io::atomic_write(pack, bytes(archive(true))).has_value());
   {
-    EngineContext core;
+    EngineContext    core;
     runtime::VfsHost files(io::utf8_path(dir.wstring()) + "\\");
     files.bind(core.jobs, core.files, nullptr);
     std::string conflict;
@@ -191,7 +191,7 @@ auto archives(fs::path const& root) -> void {
   runtime::VfsHost files;
   files.bind(core.jobs, vfs, nullptr);
   std::string conflict;
-  auto         mount = [&](std::string const& path, std::uint64_t* ticket = nullptr) {
+  auto        mount = [&](std::string const& path, std::uint64_t* ticket = nullptr) {
     return files.mount(path, conflict, ticket).has_value();
   };
   auto const  target = (root / "atomic.dat").wstring();
@@ -262,7 +262,10 @@ auto archives(fs::path const& root) -> void {
     check(files.epoch() > version && !files.mounted(alias) && !vfs.open(engine::io::utf8_path(raw.wstring())));
     data.back() ^= 1;
     put(pack, data);
-    check(vfs.mount(engine::io::utf8_path(pack.wstring())).value_or(false) && !vfs.open(engine::io::utf8_path(packed.wstring())));
+    check(
+      vfs.mount(engine::io::utf8_path(pack.wstring())).value_or(false)
+      && !vfs.open(engine::io::utf8_path(packed.wstring()))
+    );
     check(!vfs.mount(engine::io::utf8_path((pack.parent_path() / L"." / pack.filename()).wstring())).value_or(true));
     vfs.clear();
     put(pack, data.substr(0, 26));
@@ -277,12 +280,14 @@ auto archives(fs::path const& root) -> void {
     auto const gbk_pack  = root / "gbk_pack.dat";
     auto const gbk_entry = word(3) + "\xd6\xd0/" + word(6) + "\xce\xc4.txt";
     auto const gbk_off   = static_cast<unsigned>(40 + gbk_entry.size());
-    auto const gbk_tbl   = word(static_cast<unsigned>(gbk_entry.size()) + 16) + gbk_entry + word(0) + word(3) + word(0)
-                         + word(gbk_off);
+    auto const gbk_tbl =
+      word(static_cast<unsigned>(gbk_entry.size()) + 16) + gbk_entry + word(0) + word(3) + word(0) + word(gbk_off);
     put(gbk_pack, "ArchiveFile" + word(1) + '\0' + word(0) + gbk_tbl + "ok!");
     auto const gbk_entries = vfs::inspect_index(io::utf8_path(gbk_pack.native()), vfs::IndexEncoding::cp936);
     check(
-      gbk_entries && gbk_entries->entries.size() == 1 && gbk_entries->entries[0].directory == "中/"
+      gbk_entries
+      && gbk_entries->entries.size() == 1
+      && gbk_entries->entries[0].directory == "中/"
       && gbk_entries->entries[0].name == "文.txt"
     );
     text::set_script_codepage("auto");
@@ -302,7 +307,9 @@ auto archives(fs::path const& root) -> void {
       check(!vfs::index_archive(engine::io::utf8_path(gbk_pack.wstring())));
     }
     text::set_script_codepage(
-      prev == text::CodepagePreference::cp936 ? "cp936" : prev == text::CodepagePreference::cp932 ? "cp932" : "auto"
+      prev == text::CodepagePreference::cp936   ? "cp936"
+      : prev == text::CodepagePreference::cp932 ? "cp932"
+                                                : "auto"
     );
   }
   {
@@ -315,29 +322,38 @@ auto archives(fs::path const& root) -> void {
   }
   {
     auto const path = root / "collision.dat";
-    struct Asset { std::wstring_view dir, name; std::string payload; };
+
+    struct Asset {
+      std::wstring_view dir, name;
+      std::string       payload;
+    };
+
     std::array const assets{
-      Asset{L"media/sound/bgm/", L"bgm_title.ogg", "new"},
-      Asset{L"media/sound/bgm_old/", L"bgm_title.ogg", "old"},
-      Asset{L"media/sound/old_bgm/", L"bgm_title.ogg", "alternate"},
-      Asset{L"media/img/face/sanae/", L"face_0.png", "sanae"},
-      Asset{L"media/img/face/reimu/", L"face_0.png", "reimu"},
-      Asset{L"bgm/", L"bgm_title.ogg", "short"}
+      Asset{     L"media/sound/bgm/", L"bgm_title.ogg",       "new"},
+      Asset{ L"media/sound/bgm_old/", L"bgm_title.ogg",       "old"},
+      Asset{ L"media/sound/old_bgm/", L"bgm_title.ogg", "alternate"},
+      Asset{L"media/img/face/sanae/",    L"face_0.png",     "sanae"},
+      Asset{L"media/img/face/reimu/",    L"face_0.png",     "reimu"},
+      Asset{                 L"bgm/", L"bgm_title.ogg",     "short"}
     };
     auto field = [](std::wstring_view name) {
       auto data = word(static_cast<unsigned>(name.size()));
       for (auto b: std::as_bytes(std::span(name))) data.push_back(static_cast<char>(b));
       return data;
     };
-    std::string table = "ArchiveFile" + word(assets.size()) + '\0' + word(0), payload;
-    auto offset = table.size();
+    std::string table  = "ArchiveFile" + word(assets.size()) + '\0' + word(0), payload;
+    auto        offset = table.size();
     for (auto const& a: assets) offset += 20 + field(a.dir).size() + field(a.name).size();
     for (auto const& a: assets) {
       auto meta = field(a.dir) + field(a.name);
-      table += word(static_cast<unsigned>(meta.size() + 16)) + meta + word(0)
-             + word(static_cast<unsigned>(a.payload.size())) + word(0) + word(static_cast<unsigned>(offset));
-      payload += a.payload;
-      offset += a.payload.size();
+      table    += word(static_cast<unsigned>(meta.size() + 16))
+                + meta
+                + word(0)
+                + word(static_cast<unsigned>(a.payload.size()))
+                + word(0)
+                + word(static_cast<unsigned>(offset));
+      payload  += a.payload;
+      offset   += a.payload.size();
     }
     put(path, table + payload);
     check(mount(io::utf8_path(path.native())));
@@ -371,10 +387,19 @@ auto archives(fs::path const& root) -> void {
         for (auto b: std::as_bytes(std::span(s))) data.push_back(static_cast<char>(b));
         return data;
       };
-      auto meta = field(dir) + field(name);
-      auto const off = static_cast<unsigned>(40 + meta.size());
-      return "ArchiveFile" + word(1) + '\0' + word(0) + word(static_cast<unsigned>(meta.size() + 16))
-           + meta + word(0) + word(static_cast<unsigned>(payload.size())) + word(0) + word(off) + payload;
+      auto       meta = field(dir) + field(name);
+      auto const off  = static_cast<unsigned>(40 + meta.size());
+      return "ArchiveFile"
+           + word(1)
+           + '\0'
+           + word(0)
+           + word(static_cast<unsigned>(meta.size() + 16))
+           + meta
+           + word(0)
+           + word(static_cast<unsigned>(payload.size()))
+           + word(0)
+           + word(off)
+           + payload;
     };
     auto const pack_a = root / "split_a.dat", pack_b = root / "split_b.dat", pack_dup = root / "split_dup.dat";
     put(pack_a, make_one(L"bgm/a/", L"bgm_title.ogg", "alpha"));
@@ -552,7 +577,9 @@ Object "hidden" {
     copy.replace(copy.find("a.png"), 5, "\xd6\xd0\xce\xc4.png");
     auto const decoded = mesh::parse_mqo(bytes(copy));
     text::set_script_codepage(
-      prev == text::CodepagePreference::cp936 ? "cp936" : prev == text::CodepagePreference::cp932 ? "cp932" : "auto"
+      prev == text::CodepagePreference::cp936   ? "cp936"
+      : prev == text::CodepagePreference::cp932 ? "cp932"
+                                                : "auto"
     );
     check(decoded && decoded->materials[0].texture == L"中文.png");
   }
@@ -629,9 +656,9 @@ auto png_stream(unsigned width, unsigned height, unsigned stride, ImageBytes con
 
 auto check_png(unsigned width, unsigned height, unsigned stride, int filter) -> void {
   constexpr std::array<std::uint8_t, 6> edges{0, 1, 127, 128, 254, 255};
-  auto const             pitch = width * stride;
+  auto const                            pitch = width * stride;
   ImageBytes                            pixels(pitch * height);
-  std::uint32_t          seed = 0x81462573;
+  std::uint32_t                         seed = 0x81462573;
   for (std::size_t i = 0; i < pixels.size(); ++i) {
     seed      = seed * 1664525u + 1013904223u;
     pixels[i] = i % 13 < 6 ? edges[i % 13] : static_cast<std::uint8_t>(seed >> 24);
@@ -965,7 +992,79 @@ auto images() -> void {
 }
 }  // namespace
 
-auto main() -> int {
+auto archive_stress(std::string const& path, unsigned jobs) -> void {
+  auto const entries = vfs::index_archive(path);
+  check(entries && !entries->empty());
+  vfs::FileSystem files;
+  check(files.mount(path).has_value());
+
+  struct Input {
+    std::string   name;
+    std::uint64_t offset{};
+    std::uint32_t crc{};
+    bool          image{};
+  };
+
+  std::vector<Input> work;
+  std::vector<Input> hot;
+  for (auto const& entry: *entries) {
+    auto const key =
+      io::utf8_path((fs::path{io::native_path(entry.directory)} / io::native_path(entry.name)).wstring());
+    auto source = entry.open();
+    check(source.has_value());
+    std::vector<std::byte> raw(entry.size);
+    check(source->read(raw) == raw.size());
+    auto const info = image::probe(raw);
+    work.push_back({key, entry.offset, libdeflate_crc32(0, raw.data(), raw.size()), info.has_value()});
+    for (auto name: {"stgimg01f.png", "stgimg01g.png", "BG01a_c.png", "dot_st03.png"})
+      if (entry.name == name) hot.push_back(work.back());
+  }
+  check(hot.size() == 4 && std::ranges::all_of(hot, &Input::image));
+  auto const full = work.size();
+  for (auto i{0}; i < 64; ++i) work.insert(work.end(), hot.begin(), hot.end());
+  std::atomic_size_t        decoded{};
+  std::barrier              start{static_cast<std::ptrdiff_t>(jobs)};
+  std::vector<std::jthread> threads;
+  for (unsigned worker{}; worker < jobs; ++worker)
+    threads.emplace_back([&, worker] {
+      start.arrive_and_wait();
+      for (std::size_t k{}; k < work.size(); ++k) {
+        auto const& input = work[(k + worker) % work.size()];
+        auto        entry = files.resolve(input.name);
+        check(entry && entry->offset == input.offset);
+        auto file = entry->open();
+        check(file.has_value());
+        std::vector<std::byte> raw(entry->size);
+        check(file->read(raw) == raw.size());
+        check(libdeflate_crc32(0, raw.data(), raw.size()) == input.crc);
+        if (!input.image) continue;
+        image::DecodeDiagnostic why;
+        auto                    output = image::decode(raw, &why);
+        if (!output) std::println(stderr, "{} {} zlib_rc={}", input.name, why.stage, why.zlib_rc);
+        check(output && !output->rgba.empty());
+        ++decoded;
+      }
+    });
+  threads.clear();
+  std::println(
+    "archive={} workers={} reads={} decoded={} repeated_hot={} errors=0",
+    full,
+    jobs,
+    work.size() * jobs,
+    decoded.load(),
+    hot.size() * 64 * jobs
+  );
+}
+
+auto main(int argc, char** argv) -> int {
+  if (argc == 3) {
+    unsigned   jobs{};
+    auto const count  = std::string_view{argv[2]};
+    auto const parsed = std::from_chars(count.data(), count.data() + count.size(), jobs);
+    check(parsed.ec == std::errc{} && jobs > 0 && jobs <= 32);
+    archive_stress(argv[1], jobs);
+    return 0;
+  }
   auto const root = fs::current_path() / ("resources-" + std::to_string(GetCurrentProcessId()));
   check(fs::create_directory(root));
   auto const nested = root / "created" / "nested";

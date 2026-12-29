@@ -1385,7 +1385,7 @@ auto DxScript::Func_ObjPrimitive_SetTexture(int id, ScriptValue const& path) -> 
   auto       cached  = [&](TexturePathEntry const& entry) -> bool {
     if (entry.script_version != map_texture_version_ || entry.manager_version != version) return false;
     auto data = entry.cached.lock();
-    if (!data) return false;
+    if (!data || (data->loaded() && !data->image)) return false;
     assign(std::move(data));
     return true;
   };
@@ -1418,8 +1418,12 @@ auto DxScript::Func_ObjPrimitive_SetTexture(int id, ScriptValue const& path) -> 
     if (entry.canonical.empty()) entry.canonical = PathProperty::get_unique(entry.raw);
     found = textures.find(entry.canonical);
   }
-  auto data    = found != textures.end() ? found->second->shared_data() : mgr.acquire_canonical(entry.canonical);
-  entry.cached = data;
+  auto data = found != textures.end() ? found->second->shared_data() : mgr.acquire_canonical(entry.canonical);
+  if (data && data->loaded() && !data->image) {
+    if (entry.canonical.empty()) entry.canonical = PathProperty::get_unique(entry.raw);
+    data = mgr.acquire_canonical(entry.canonical);
+  }
+  entry.cached         = data;
   entry.script_version = map_texture_version_;
 
   entry.manager_version = version;

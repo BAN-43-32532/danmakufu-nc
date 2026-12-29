@@ -98,15 +98,27 @@ auto ime_settings() -> void {
   settings.graphics.at("ui_theme")    = "dark";
   check(settings.save_config_file());
   record::RecordBuffer legacy, dnc;
-  check(legacy.read_from_file(engine::io::utf8_path(native)) && !legacy.is_exists("disable_ime") && !legacy.is_exists("ui_theme"));
-  check(dnc.read_from_file(engine::io::utf8_path(custom)) && dnc.is_exists("disable_ime") && !dnc.get_record_as_boolean("disable_ime"));
+  check(
+    legacy.read_from_file(engine::io::utf8_path(native))
+    && !legacy.is_exists("disable_ime")
+    && !legacy.is_exists("ui_theme")
+  );
+  check(
+    dnc.read_from_file(engine::io::utf8_path(custom))
+    && dnc.is_exists("disable_ime")
+    && !dnc.get_record_as_boolean("disable_ime")
+  );
   config::Configuration restored(engine::io::utf8_path(dir.wstring()));
   check(restored.graphics.at("ui_language") == settings.graphics.at("ui_language"));
   check(restored.graphics.at("disable_ime") == "0" && restored.graphics.at("ui_theme") == "dark");
   restored.graphics.at("disable_ime") = "1";
   check(restored.save_config_file(true));
   check(settings.load_config_file() && settings.graphics.at("disable_ime") == "1");
-  check(legacy.read_from_file(engine::io::utf8_path(native)) && !legacy.is_exists("disable_ime") && !legacy.is_exists("ui_theme"));
+  check(
+    legacy.read_from_file(engine::io::utf8_path(native))
+    && !legacy.is_exists("disable_ime")
+    && !legacy.is_exists("ui_theme")
+  );
   check(fs::remove(custom));
   check(settings.load_config_file() && settings.graphics.at("ui_language") == language);
   check(fs::remove(native) && fs::remove(dir));
@@ -132,7 +144,9 @@ auto visual_presets() -> void {
   auto options = default_options();
   check(match_visual_preset(options) == hd_smooth && options.size() == 38);
   check(options.at("separate_text") == "1" && is_flag("separate_text") && make_present_config({}).separate_text);
-  check(valid_option("separate_text", "0") && valid_option("separate_text", "1") && !valid_option("separate_text", "2"));
+  check(
+    valid_option("separate_text", "0") && valid_option("separate_text", "1") && !valid_option("separate_text", "2")
+  );
   check(options.at("subpixel") == "1" && is_flag("subpixel") && make_present_config({}).subpixel);
   check(valid_option("subpixel", "0") && valid_option("subpixel", "1") && !valid_option("subpixel", "bogus"));
   check(options.at("vsync") == "1" && is_flag("skip_key") && options.at("skip_key") == "1");
@@ -188,10 +202,10 @@ auto visual_presets() -> void {
     auto changed             = options;
     changed["separate_text"] = cfg.separate_text ? "0" : "1";
     check(match_visual_preset(changed) == custom);
-    changed = options;
+    changed             = options;
     changed["subpixel"] = cfg.subpixel ? "0" : "1";
     check(match_visual_preset(changed) == custom);
-    changed = options;
+    changed                  = options;
     changed["fxaa_strength"] = "7";
     check(match_visual_preset(changed) == (expected.fxaa ? custom : expected.preset));
     changed                  = options;
@@ -409,13 +423,13 @@ auto instancing(auto& r, PixelComparison& comparison_log) -> void {
   for (auto mode: {blend_mode::alpha, blend_mode::add_argb, blend_mode::subtract}) {
     constexpr auto tint = 0x69c65732u;
     RenderPass     plain{*target, {Color::from_argb_u32(0x7f8294a6u)}, {rectangle(0, 0, 64, 32, tint, {}, mode)}};
-    plain.draws.front().profile      = engine::graphics::blend_profile::ph3_legacy;
-    auto expected                    = render(r, comparison_log, plain);
+    plain.draws.front().profile = engine::graphics::blend_profile::ph3_legacy;
+    auto expected               = render(r, comparison_log, plain);
     plain.draws.clear();
-    auto& inst        = plain.sprites.emplace_back();
-    inst.profile      = engine::graphics::blend_profile::ph3_legacy;
-    inst.blend        = mode;
-    inst.instances    = {
+    auto& inst     = plain.sprites.emplace_back();
+    inst.profile   = engine::graphics::blend_profile::ph3_legacy;
+    inst.blend     = mode;
+    inst.instances = {
       {.w = 32, .h = 32, .color = tint},
       {.x = 32, .w = 32, .h = 32, .color = tint}
     };
@@ -593,28 +607,41 @@ auto geometry(auto& r, PixelComparison& comparison_log) -> void {
   auto const fog = render(r, comparison_log, pass).at(16, 16);
   check(std::abs(fog[0] - 128) <= 1 && fog[1] == 0 && std::abs(fog[2] - 128) <= 1);
   for (auto start: {0.f, 1.f}) {
-    pass.fog = {true, start, 0, {0, 0, 1, 1}};
+    pass.fog = {
+      true, start, 0, {0, 0, 1, 1}
+    };
     check(render(r, comparison_log, pass).at(16, 16) == rgba8{0, 0, 255, 255});
   }
   {
     // A single tilted quad spanning eye.z across fog start must stay unfogged in front of start.
-    std::array<Vertex3d, 4> quad{{
-      {-40.f, -10.f, 10.f, 0, 0, -1, 0, 0, 0xff0000ff},
-      {40.f, -10.f, 10.f, 0, 0, -1, 1, 0, 0xff0000ff},
-      {-40.f, 30.f, 30.f, 0, 0, -1, 0, 1, 0xff0000ff},
-      {40.f, 30.f, 30.f, 0, 0, -1, 1, 1, 0xff0000ff},
-    }};
+    std::array<Vertex3d, 4> quad{
+      {
+       {-40.f, -10.f, 10.f, 0, 0, -1, 0, 0, 0xff0000ff},
+       {40.f, -10.f, 10.f, 0, 0, -1, 1, 0, 0xff0000ff},
+       {-40.f, 30.f, 30.f, 0, 0, -1, 0, 1, 0xff0000ff},
+       {40.f, 30.f, 30.f, 0, 0, -1, 1, 1, 0xff0000ff},
+       }
+    };
     constexpr std::array<unsigned, 6> quad_indices{0u, 2u, 1u, 1u, 2u, 3u};
     auto                              span_mesh = r.create_mesh(quad, quad_indices);
     check(span_mesh.has_value());
     RenderPass span_pass{*target};
     span_pass.camera.projection = perspective_fov_lh(to_radians(90), 1, 1, 50);
-    span_pass.fog               = {true, 18.f, 28.f, {1, 0, 0, 1}};
+    span_pass.fog               = {
+      true, 18.f, 28.f, {1, 0, 0, 1}
+    };
     span_pass.meshes.push_back({.mesh = *span_mesh, .depth_test = false, .depth_write = false, .fog_enable = true});
     auto const span_image = render(r, comparison_log, span_pass);
     auto const near_px    = span_image.at(16, 16);
     auto const far_px     = span_image.at(16, 4);
-    check(near_px[0] == 0 && near_px[2] == 255 && far_px[0] >= 130 && far_px[0] <= 145 && far_px[2] >= 110 && far_px[2] <= 125);
+    check(
+      near_px[0] == 0
+      && near_px[2] == 255
+      && far_px[0] >= 130
+      && far_px[0] <= 145
+      && far_px[2] >= 110
+      && far_px[2] <= 125
+    );
     check(r.destroy_mesh(*span_mesh).has_value());
   }
   draw.fog_enable = false;
@@ -751,18 +778,18 @@ void named_weight(std::filesystem::path const& directory) {
     auto run = atlas.layout("H", {.family = name, .font_size_px = 56, .weight = 400});
     check(run && run->instances.size() == 1);
     auto const& q = run->instances.front();
-    auto px = [&](float uv) { return static_cast<unsigned>(std::lround(uv * static_cast<float>(atlas.side()))); };
+    auto     px   = [&](float uv) { return static_cast<unsigned>(std::lround(uv * static_cast<float>(atlas.side()))); };
     unsigned sum{};
     for (auto y = px(q.v0); y < px(q.v1); ++y)
       for (auto x = px(q.u0); x < px(q.u1); ++x) sum += atlas.pixels()[y * atlas.side() + x];
     return sum;
   };
-  auto const light = ink("Segoe UI Light");
+  auto const light    = ink("Segoe UI Light");
   auto const semibold = ink("Segoe UI Semibold");
   check(light > 0 && semibold * 10 > light * 11);
   auto const regular = ink("Segoe UI");
-  auto const before = atlas.rasterizations();
-  auto const bold = ink("Segoe UI Bold");
+  auto const before  = atlas.rasterizations();
+  auto const bold    = ink("Segoe UI Bold");
   check(regular > 0 && bold * 10 > regular * 11 && atlas.rasterizations() == before + 1);
   check(ink("Segoe UI Bold") == bold && ink("Segoe UI") == regular && atlas.rasterizations() == before + 1);
 }
@@ -788,8 +815,8 @@ auto japanese_weight_and_outline() -> void {
     auto run = atlas.layout(directory.empty() ? "H" : "堂", style);
     check(run && run->instances.size() == 2);
     auto const& stroke = run->instances.front();
-    auto const& body = run->instances.back();
-    auto at = [&](auto const& q, unsigned x, unsigned y) {
+    auto const& body   = run->instances.back();
+    auto        at     = [&](auto const& q, unsigned x, unsigned y) {
       auto px = [&](float v) { return static_cast<unsigned>(std::lround(v * static_cast<float>(atlas.side()))); };
       return atlas.pixels()[(px(q.v0) + y) * atlas.side() + px(q.u0) + x];
     };
@@ -803,9 +830,9 @@ auto japanese_weight_and_outline() -> void {
       }
     return sum;
   };
-  auto medium = ink();
+  auto medium  = ink();
   style.weight = 700;
-  auto bold = ink();
+  auto bold    = ink();
   check(medium && bold > medium);
   if (!directory.empty()) {
     style.weight = 400;
@@ -815,20 +842,20 @@ auto japanese_weight_and_outline() -> void {
     check(ink() == bold);
   }
   style.underline = true;
-  auto rule = atlas.layout(" ", style);
+  auto rule       = atlas.layout(" ", style);
   check(rule && rule->instances.size() == 1 && rule->instances[0].w > 0 && rule->instances[0].h >= 1);
 }
 
 void shadow_border() {
   text::GlyphAtlas atlas;
-  auto verify = [&](auto const& run, int scale) {
+  auto             verify = [&](auto const& run, int scale) {
     check(run && run->instances.size() == 2);
     auto const& stroke = run->instances.front();
     auto const& body   = run->instances.back();
     check(stroke.x == body.x - 1 && stroke.y == body.y - 1);
     check(stroke.w == body.w + 3 && stroke.h == body.h + 3);
     auto extent = [scale](float logical) { return static_cast<int>(std::lround(logical * static_cast<float>(scale))); };
-    auto alpha = [&](SpriteInstance const& q, int x, int y) -> std::uint8_t {
+    auto alpha  = [&](SpriteInstance const& q, int x, int y) -> std::uint8_t {
       if (x < 0 || y < 0 || x >= extent(q.w) || y >= extent(q.h)) return 0;
       auto px = [&](float uv) { return static_cast<int>(std::lround(uv * static_cast<float>(atlas.side()))); };
       return atlas.pixels()[static_cast<unsigned>(px(q.v0) + y) * atlas.side() + static_cast<unsigned>(px(q.u0) + x)];
@@ -840,7 +867,7 @@ void shadow_border() {
         for (int dy = -scale; dy <= 2 * scale; ++dy)
           for (int dx = -scale; dx <= 2 * scale; ++dx) {
             auto const distance = std::abs(dx) + std::abs(dy);
-            auto const a = alpha(body, x - scale - dx, y - scale - dy);
+            auto const a        = alpha(body, x - scale - dx, y - scale - dy);
             if (!a || distance > 2 * scale) continue;
             if (distance < 2 * scale) expected = 255;
             else expected += (2 * a / distance) / (dx <= 0 || dy <= 0 ? 2 : 1);
@@ -854,17 +881,19 @@ void shadow_border() {
     };
     auto full = atlas.layout("H", style);
     check(full && full->instances.size() == 2 && full->instances[0].w == full->instances[1].w + 4);
-    auto const before = atlas.rasterizations();
+    auto const before   = atlas.rasterizations();
     style.shadow_border = true;
     verify(atlas.layout("H", style), scale);
     check(atlas.rasterizations() == before + 1);
-    text::GlyphCacheKey key{.code = U'H', .font = {.family = L"Segoe UI", .border = text::Border::shadow, .thickness = 2}};
+    text::GlyphCacheKey key{
+      .code = U'H', .font = {.family = L"Segoe UI", .border = text::Border::shadow, .thickness = 2}
+    };
     text::RasterMetrics metrics{.pixels = 40, .scale = static_cast<float>(scale)};
     verify(text::rasterize(atlas, key, metrics), scale);
     check(atlas.rasterizations() == before + 1);
     for (int thickness: {0, -1}) {
       key.font.thickness = thickness;
-      auto plain = text::rasterize(atlas, key, metrics);
+      auto plain         = text::rasterize(atlas, key, metrics);
       check(plain && plain->instances.size() == 1);
     }
   }
@@ -1466,7 +1495,7 @@ auto transformed_edges(auto& r, PixelComparison& diff) -> void {
     std::array packed{
       SpriteInstance{0, 0, 56, 0, 0, 56, 56, 56, 0, 0, .875f, 1, 0xffffffff, sprite_mode::transformed_quad}
     };
-    draw.vertices = {draw.vertices[0], draw.vertices[1], draw.vertices[2], draw.vertices[5]};
+    draw.vertices  = {draw.vertices[0], draw.vertices[1], draw.vertices[2], draw.vertices[5]};
     draw.primitive = topology::triangle_strip;
     check(vertex_bounds(draw) == std::array{0.f, 0.f, .875f, 1.f});
     check(render(r, diff, quad).pixels == pixels.pixels);
@@ -1609,10 +1638,10 @@ auto hdr_layers(auto& r) -> void {
   check(source && dest);
   RenderFrame frame;
   hdr_composite(r, *source, *dest);
-  auto&       pass    = frame.passes.emplace_back(*source);
-  auto&       cfg     = frame.presents.emplace_back(*source, *dest).config;
-  auto const  display = r.telemetry().display_hdr;
-  auto const  monitor = display.max_nits > 0;
+  auto&      pass    = frame.passes.emplace_back(*source);
+  auto&      cfg     = frame.presents.emplace_back(*source, *dest).config;
+  auto const display = r.telemetry().display_hdr;
+  auto const monitor = display.max_nits > 0;
   if (!monitor) cfg.hdr = resolve_hdr({}, {.max_nits = 410, .sdr_white_nits = 240});
   auto               resolved = resolve_hdr(cfg.hdr, display);
   float              paper = resolved.paper_white_nits, cap = std::ranges::max(paper, resolved.peak_nits);
@@ -1827,7 +1856,7 @@ auto sprite_sampling(auto& r, PixelComparison& log) -> void {
   check(texture.has_value());
   // v0.1.1 used linear sprites with sharp_bilinear presentation at native scale.
   for (unsigned scale: {2u, 3u}) {
-    auto side = 2 * scale;
+    auto side   = 2 * scale;
     auto target = r.create_render_target(side, side);
     check(target.has_value());
     RenderPass pass{*target};
@@ -1836,12 +1865,12 @@ auto sprite_sampling(auto& r, PixelComparison& log) -> void {
     );
     auto contrast = [&](sampler_mode mode) {
       draw.sampler = mode;
-      auto pixels = render(r, log, pass);
+      auto pixels  = render(r, log, pass);
       return static_cast<int>(pixels.at(scale, 0)[0]) - static_cast<int>(pixels.at(scale - 1, 0)[0]);
     };
     auto defaults = engine::presentation::default_options();
     auto baseline = contrast(sampler_mode::linear_wrap);
-    auto current = contrast(resolve_sprite_sampler(engine::presentation::make_sprite_filter(defaults), true));
+    auto current  = contrast(resolve_sprite_sampler(engine::presentation::make_sprite_filter(defaults), true));
     std::println("{}x edge contrast linear={} default={}", scale, baseline, current);
     check(current >= baseline && baseline > 0);
     check(r.destroy_render_target(*target).has_value());
@@ -2297,7 +2326,7 @@ auto script_target() -> void {
   auto& gpu = *renderer;
   if constexpr (std::same_as<Backend, D3d11Backend>) {
     // A vertical edge between two midtones exercises the CAS contrast limiter.
-    auto edge = gpu.create_render_target(48, 24);
+    auto edge   = gpu.create_render_target(48, 24);
     auto output = gpu.create_render_target(48, 24);
     check(edge && output);
     RenderPass edge_pass{*edge};
@@ -2306,16 +2335,26 @@ auto script_target() -> void {
     check(static_cast<bool>(gpu.submit({{edge_pass}})));
     for (float factor: {1.f, 2.f, 3.f}) {
       PresentConfig config;
-      config.filter = present_filter::sharp_bilinear;
-      config.enable_cas = true;
+      config.filter       = present_filter::sharp_bilinear;
+      config.enable_cas   = true;
       config.canvas_scale = factor;
       RenderFrame frame;
       frame.presents.push_back({*edge, *output, config});
       Readback pixels;
       check(gpu.submit(frame) && gpu.readback_rgba(*output, pixels.width, pixels.height, pixels.pixels));
       auto channel = [&](unsigned x) { return static_cast<int>(pixels.at(x, 12)[0]); };
-      std::println("CAS scale={} edge={},{},{},{},{},{},{},{}", factor, channel(20), channel(21), channel(22),
-                   channel(23), channel(24), channel(25), channel(26), channel(27));
+      std::println(
+        "CAS scale={} edge={},{},{},{},{},{},{},{}",
+        factor,
+        channel(20),
+        channel(21),
+        channel(22),
+        channel(23),
+        channel(24),
+        channel(25),
+        channel(26),
+        channel(27)
+      );
       check(channel(23) < channel(20) && channel(24) > channel(27));
       check(channel(22) == channel(20) && channel(25) == channel(27));
     }
@@ -2330,9 +2369,9 @@ auto script_target() -> void {
       for (unsigned y = 0; y < image.height; ++y)
         for (unsigned x = 0; x < image.width; ++x) {
           auto const weight = static_cast<double>(image.at(x, y)[3]);
-          sum += weight;
-          xsum += weight * (static_cast<double>(x) + 0.5);
-          ysum += weight * (static_cast<double>(y) + 0.5);
+          sum              += weight;
+          xsum             += weight * (static_cast<double>(x) + 0.5);
+          ysum             += weight * (static_cast<double>(y) + 0.5);
         }
       check(sum > 0);
       return std::array{xsum / sum, ysum / sum};
@@ -2356,9 +2395,11 @@ auto script_target() -> void {
       paint(143.0, 15.0, 6., 128, 0, 159, 31);
       auto marker = gpu.create_texture(256, 256, pixel_format::rgba8_unorm, std::as_bytes(std::span(meta.pixels.rgba)));
       check(static_cast<bool>(marker));
-      for (auto const rect: std::array{engine::session::Rect{0, 128, 63, 191},
-                                       engine::session::Rect{1, 1, 64, 64},
-                                       engine::session::Rect{128, 0, 158, 30}}) {
+      for (auto const rect: std::array{
+             engine::session::Rect{  0, 128,  63, 191},
+             engine::session::Rect{  1,   1,  64,  64},
+             engine::session::Rect{128,   0, 158,  30}
+      }) {
         engine::session::Primitive2DBuffer sprite;
         sprite.set_vertex_count(4);
         sprite.set_source_rect(rect, {256, 256});
@@ -2372,16 +2413,17 @@ auto script_target() -> void {
             pose.position_ = {45.f + static_cast<float>(i) * .2f, 48.f, 0};
             for (float sign: {-1.f, 1.f}) {
               pose.angle_.z       = sign * static_cast<float>(i) * 22.5f;
-              auto vertices = sprite.expand(pose, nullptr, true);
+              auto       vertices = sprite.expand(pose, nullptr, true);
               RenderPass layer{*rt};
               layer.logical_width = layer.logical_height = 96;
-              auto& draw = layer.draws.emplace_back();
-              draw.texture = *marker;
-              draw.sampler = sampler_mode::linear_clamp;
+              auto& draw                                 = layer.draws.emplace_back();
+              draw.texture                               = *marker;
+              draw.sampler                               = sampler_mode::linear_clamp;
               for (unsigned j: {0u, 1u, 2u, 2u, 1u, 3u}) {
                 auto const& v = vertices[j];
-                draw.vertices.push_back({pixel_edge(v.position.x), pixel_edge(v.position.y), 0,
-                                         v.texcoord.x, v.texcoord.y, 0xffffffff});
+                draw.vertices.push_back(
+                  {pixel_edge(v.position.x), pixel_edge(v.position.y), 0, v.texcoord.x, v.texcoord.y, 0xffffffff}
+                );
               }
               Readback pixels;
               check(gpu.submit({{layer}}) && gpu.readback_rgba(*rt, pixels.width, pixels.height, pixels.pixels));
@@ -2391,32 +2433,39 @@ auto script_target() -> void {
               peak = std::ranges::max(peak, std::hypot(dx, dy));
             }
           }
-          std::println("WARP symmetry pivot {}x rect=({},{},{},{}) peak centroid error={:.6f}",
-                       factor, rect.left, rect.top, rect.right, rect.bottom, peak);
+          std::println(
+            "WARP symmetry pivot {}x rect=({},{},{},{}) peak centroid error={:.6f}",
+            factor,
+            rect.left,
+            rect.top,
+            rect.right,
+            rect.bottom,
+            peak
+          );
           check(peak < .05 && gpu.destroy_render_target(*rt));
         }
       }
       check(static_cast<bool>(gpu.destroy_texture(*marker)));
     }
     for (float scale: {2.f, 2.25f}) {
-      unsigned const width = scale == 2.f ? 1280u : 1440u;
+      unsigned const width  = scale == 2.f ? 1280u : 1440u;
       unsigned const height = scale == 2.f ? 960u : 1080u;
-      auto target = gpu.create_render_target(width, height);
+      auto           target = gpu.create_render_target(width, height);
       check(static_cast<bool>(target));
       for (auto sampler: {sampler_mode::bicubic_wrap, sampler_mode::sharp_wrap}) {
         std::array<std::array<double, 2>, 10> centers{};
         for (std::size_t frame = 0; frame < centers.size(); ++frame) {
           RenderPass pass{*target};
-          auto& draw = pass.sprites.emplace_back();
-          draw.texture = *texture;
-          draw.sampler = sampler;
-          draw.blend = blend_mode::alpha;
-          auto& item = draw.instances.emplace_back();
-          item.x = (100.3f + static_cast<float>(frame) * 0.2f) * scale;
-          item.y = 100.7f * scale;
+          auto&      draw = pass.sprites.emplace_back();
+          draw.texture    = *texture;
+          draw.sampler    = sampler;
+          draw.blend      = blend_mode::alpha;
+          auto& item      = draw.instances.emplace_back();
+          item.x          = (100.3f + static_cast<float>(frame) * 0.2f) * scale;
+          item.y          = 100.7f * scale;
           item.w = item.h = 15.f * scale;
           item.u1 = item.v1 = 1.f;
-          item.mode = sprite_mode::texture;
+          item.mode         = sprite_mode::texture;
           Readback image;
           check(gpu.submit({{pass}}) && gpu.readback_rgba(*target, image.width, image.height, image.pixels));
           centers[frame] = centroid(image);
@@ -2426,15 +2475,17 @@ auto script_target() -> void {
           auto const step = centers[frame][0] - centers[frame - 1][0];
           check(step > 0 && std::abs(step - expected_step) < 0.2);
         }
-        std::println("WARP subpixel scale={} sampler={} centroid_step={:.4f}", scale, static_cast<int>(sampler), expected_step);
+        std::println(
+          "WARP subpixel scale={} sampler={} centroid_step={:.4f}", scale, static_cast<int>(sampler), expected_step
+        );
         double max_rotation_offset{};
         for (float sprite_scale: {.5f, 2.f})
           for (float degrees: {0.f, 45.f, 90.f, 135.f, 180.f, 225.f, 270.f, 315.f}) {
-            auto const angle = degrees * (std::numbers::pi_v<float> / 180.f);
+            auto const angle  = degrees * (std::numbers::pi_v<float> / 180.f);
             auto const cosine = std::cos(angle), sine = std::sin(angle);
             auto const center_x = 100.3f * scale, center_y = 100.7f * scale;
-            auto draw = rectangle(-7.5f, -7.5f, 7.5f, 7.5f, 0xffffffff, *texture);
-            draw.sampler = sampler;
+            auto       draw = rectangle(-7.5f, -7.5f, 7.5f, 7.5f, 0xffffffff, *texture);
+            draw.sampler    = sampler;
             for (auto& vertex: draw.vertices) {
               auto const x = vertex.x, y = vertex.y;
               vertex.x = center_x + (x * cosine - y * sine) * sprite_scale * scale;
@@ -2445,11 +2496,17 @@ auto script_target() -> void {
             Readback image;
             check(gpu.submit({{pass}}) && gpu.readback_rgba(*target, image.width, image.height, image.pixels));
             auto const actual = centroid(image);
-            auto const offset = std::hypot(actual[0] - static_cast<double>(center_x), actual[1] - static_cast<double>(center_y));
+            auto const offset =
+              std::hypot(actual[0] - static_cast<double>(center_x), actual[1] - static_cast<double>(center_y));
             check(offset < 0.25);
             max_rotation_offset = std::ranges::max(max_rotation_offset, offset);
           }
-        std::println("WARP rotation scale={} sampler={} max_center_offset={:.4f}px", scale, static_cast<int>(sampler), max_rotation_offset);
+        std::println(
+          "WARP rotation scale={} sampler={} max_center_offset={:.4f}px",
+          scale,
+          static_cast<int>(sampler),
+          max_rotation_offset
+        );
       }
       check(static_cast<bool>(gpu.destroy_render_target(*target)));
     }
@@ -2459,11 +2516,11 @@ auto script_target() -> void {
   owner.install(std::move(renderer));
   engine::runtime::GraphicsHost session{{}};
   session.bind(owner);
-  session.width = session.height = 8;
-  session.present.filter = present_filter::sharp_bilinear;
+  session.width = session.height  = 8;
+  session.present.filter          = present_filter::sharp_bilinear;
   session.present.output_override = hdr_output::scrgb;
-  session.width = 640;
-  session.height = 480;
+  session.width                   = 640;
+  session.height                  = 480;
   session.resize(1280, 960);
   check(session.subpixel_rendering() && session.scale == 2.f && !session.snap_centers());
   if constexpr (std::same_as<Backend, D3d11Backend>) {
@@ -2473,7 +2530,7 @@ auto script_target() -> void {
     check(static_cast<bool>(target));
     for (bool enabled: {false, true}) {
       session.present.subpixel = enabled;
-      auto const y = 8.f + session.scale * flat.origin(session.subpixel_rendering()).y;
+      auto const y             = 8.f + session.scale * flat.origin(session.subpixel_rendering()).y;
       RenderPass pass{*target};
       pass.draws.push_back(rectangle(8, y, 24, 24, 0xffffffff));
       Readback pixels;
@@ -2495,9 +2552,9 @@ auto script_target() -> void {
   session.resize(1280, 960, true);
   check(session.snap_centers());
   std::shared_ptr<engine::session::GpuImage> image = std::make_unique<engine::session::GpuImage>();
-  image->target = true;
+  image->target                                    = true;
   image->pixels.width = image->pixels.height = 8;
-  auto tex = session.resolve(image);
+  auto tex                                   = session.resolve(image);
   check(session.push_target(image));
   check(!session.subpixel_rendering() && !session.snap_centers());
   session.present.subpixel = true;
@@ -2506,18 +2563,18 @@ auto script_target() -> void {
   check(session.subpixel_rendering());
   {
     engine::runtime::TextureCatalog catalog;
-    auto const entry = catalog.target("screen", {640, 480}).entry;
-    auto const exact = catalog.target("explicit", {8, 8}, true).entry->asset();
-    auto const screen = entry->asset();
+    auto const                      entry  = catalog.target("screen", {640, 480}).entry;
+    auto const                      exact  = catalog.target("explicit", {8, 8}, true).entry->asset();
+    auto const                      screen = entry->asset();
     check(screen->auto_scale && !exact->auto_scale);
     check(entry->get_width() == 1024 && entry->get_height() == 512);
     check(session.resolve(exact).generation && exact->rt_width == 8 && exact->rt_height == 8);
     check(session.push_target(screen) && session.subpixel_rendering());
     check(screen->target_scale == 2 && screen->rt_width == 2048 && screen->rt_height == 1024);
     auto const original = screen->rt;
-    auto const saved = session.viewport;
-    session.viewport = {0, 0, 640, 480};
-    auto& pass = session.pass();
+    auto const saved    = session.viewport;
+    session.viewport    = {0, 0, 640, 480};
+    auto& pass          = session.pass();
     check(pass.viewport == Region{0, 0, 1280, 960} && pass.logical_width == 640 && pass.logical_height == 480);
     check(session.area({10, 12, 13, 14}) == Region{20, 24, 26, 28});
     pass.draws.push_back(rectangle(10, 12, 10.5f, 14, 0xffff0000));
@@ -2539,8 +2596,12 @@ auto script_target() -> void {
     session.flush();
     engine::image::Image before_crop;
     check(session.readback(original, before_crop, Region{22, 22, 26, 26}));
-    check(before_crop.width == 4 && before_crop.height == 4 && before_crop.rgba[3] == 255
-          && (before_crop.rgba[0] || before_crop.rgba[2]));
+    check(
+      before_crop.width == 4
+      && before_crop.height == 4
+      && before_crop.rgba[3] == 255
+      && (before_crop.rgba[0] || before_crop.rgba[2])
+    );
     check(!session.failed && session.pop_target());
     session.resize(1920, 1440);
     // Persistent auto_scale target must survive resize with its rendered content intact.
@@ -2557,12 +2618,12 @@ auto script_target() -> void {
     check(session.readback(screen->rt, crop, Region{639, 479, 640, 480}));
     check(crop.width == 1 && crop.height == 1 && crop.rgba[1] == 255);
     check(session.pop_target());
-    session.viewport = saved;
+    session.viewport       = saved;
     session.present.filter = present_filter::integer_nearest;
     session.resize(1280, 960, true);
     check(session.push_target(screen) && !session.subpixel_rendering() && screen->target_scale == 1);
     check(session.pop_target() && entry->get_width() == 1024 && entry->get_height() == 512);
-    auto const capped = catalog.target("wide", {1500, 64}).entry->asset();
+    auto const capped      = catalog.target("wide", {1500, 64}).entry->asset();
     session.present.filter = present_filter::sharp_bilinear;
     session.resize(1920, 1440, true);
     check(session.push_target(capped) && capped->target_scale == 2 && capped->rt_width == 4096);
@@ -2570,17 +2631,16 @@ auto script_target() -> void {
   }
   session.resize(1440, 1080, true);
   check(session.subpixel_rendering() && session.scale == 2.25f);
-  session.width = 8;
-  session.height = 8;
+  session.width                   = 8;
+  session.height                  = 8;
   // One physical pixel per stroke at 2x. The last green quad must still cover the glyph.
   session.present.output_override = hdr_output::sdr;
-  session.present.filter = present_filter::integer_nearest;
-  session.present.subpixel = false;
-  session.sprite_filter = sprite_filter::point;
-  session.dpi = 1.5f;
+  session.present.filter          = present_filter::integer_nearest;
+  session.present.subpixel        = false;
+  session.sprite_filter           = sprite_filter::point;
+  session.dpi                     = 1.5f;
   std::array<rgba8, 8> bars{};
-  for (unsigned i = 0; i < bars.size(); ++i)
-    bars[i] = i % 2 ? rgba8{0, 0, 0, 255} : rgba8{255, 255, 255, 255};
+  for (unsigned i = 0; i < bars.size(); ++i) bars[i] = i % 2 ? rgba8{0, 0, 0, 255} : rgba8{255, 255, 255, 255};
   auto strokes = gpu.create_texture(8, 1, pixel_format::rgba8_unorm, std::as_bytes(std::span(bars)));
   check(static_cast<bool>(strokes));
   auto display = [&] {
@@ -2594,11 +2654,11 @@ auto script_target() -> void {
     session.present.separate_text = separate;
     session.resize(16, 16, true);
     check(session.scale == 1.f && session.raster_scale() == (separate ? 2.f : 1.f));
-    auto& layer = session.frame.passes.emplace_back();
+    auto& layer  = session.frame.passes.emplace_back();
     layer.target = session.canvas;
     layer.draws.push_back(rectangle(0, 0, 8, 8, 0xff000000));
-    auto& glyph = layer.draws.emplace_back(rectangle(0, 0, 4, 4, 0xffffffff, *strokes, blend_mode::alpha));
-    glyph.glyph = true;
+    auto& glyph   = layer.draws.emplace_back(rectangle(0, 0, 4, 4, 0xffffffff, *strokes, blend_mode::alpha));
+    glyph.glyph   = true;
     glyph.sampler = separate ? sampler_mode::linear_clamp : sampler_mode::point_clamp;
     layer.draws.push_back(rectangle(3, 0, 4, 4, 0xff00ff00));
     auto pixels = display();
@@ -2612,33 +2672,34 @@ auto script_target() -> void {
   for (unsigned side: {16u, 18u}) {
     session.present.filter = side == 16 ? present_filter::integer_nearest : present_filter::sharp_bilinear;
     session.resize(side, side, true);
-    auto& layer = session.frame.passes.emplace_back();
-    layer.target = session.canvas;
+    auto& layer         = session.frame.passes.emplace_back();
+    layer.target        = session.canvas;
     layer.logical_width = layer.logical_height = 8;
-    auto& stripe = layer.draws.emplace_back(rectangle(0, 0, 8, 8, 0xffffffff, *strokes));
-    stripe.sampler = resolve_sprite_sampler(session.sprite_filter, true);
-    auto pixels = display();
+    auto& stripe                               = layer.draws.emplace_back(rectangle(0, 0, 8, 8, 0xffffffff, *strokes));
+    stripe.sampler                             = resolve_sprite_sampler(session.sprite_filter, true);
+    auto pixels                                = display();
     for (unsigned i = 0; i < side; ++i) {
       auto const expected = ((2 * i + 1) * 4 / side) % 2 ? 0 : 255;
       if (pixels.at(i, 7)[0] != expected)
-        std::println(stderr, "{} size={} x={} expected={} actual={}", Backend::backend_name, side, i, expected, pixels.at(i, 7)[0]);
+        std::println(
+          stderr, "{} size={} x={} expected={} actual={}", Backend::backend_name, side, i, expected, pixels.at(i, 7)[0]
+        );
       check(pixels.at(i, 7)[0] == expected);
     }
   }
   std::println("{} separate text order, 2x nearest and 2.25x point edges passed", Backend::backend_name);
   check(static_cast<bool>(gpu.destroy_texture(*strokes)));
-  session.dpi = 1.f;
+  session.dpi                     = 1.f;
   session.present.output_override = hdr_output::scrgb;
-  session.present.separate_text = true;
-  session.present.subpixel = true;
-  session.present.filter = present_filter::easu;
+  session.present.separate_text   = true;
+  session.present.subpixel        = true;
+  session.present.filter          = present_filter::easu;
   session.resize(16, 16, true);
   check(!session.subpixel_rendering());
   check(tex.generation && image->rt_format == pixel_format::rgba8_unorm);
-  auto& mask = session.frame.passes.emplace_back();
+  auto& mask  = session.frame.passes.emplace_back();
   mask.target = image->rt;
-  for (int i = 0; i < 4; ++i)
-    mask.draws.push_back(rectangle(0, 0, 8, 8, 0xffffffff, {}, blend_mode::add_argb));
+  for (int i = 0; i < 4; ++i) mask.draws.push_back(rectangle(0, 0, 8, 8, 0xffffffff, {}, blend_mode::add_argb));
   session.flush();
   engine::image::Image raw;
   check(!session.failed && session.readback(image->rt, raw, {}) && raw.rgba.size() == 256);
@@ -2648,11 +2709,11 @@ auto script_target() -> void {
     session.resize(24, 24, true);
     check(!session.failed && session.resolve(image) == tex);
   }
-  auto& composite = session.frame.passes.emplace_back();
+  auto& composite  = session.frame.passes.emplace_back();
   composite.target = session.canvas;
   composite.draws.push_back(rectangle(0, 0, 8, 8, 0xffffffff, tex, blend_mode::alpha));
   session.flush();
-  unsigned w{}, h{};
+  unsigned           w{}, h{};
   std::vector<float> pixels;
   check(gpu.readback_rgba16f(session.canvas, w, h, pixels) && w == 8 && h == 8);
   check(std::ranges::all_of(pixels, [](float v) { return v == 1.f; }));
@@ -2791,7 +2852,7 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
   )fx");
   check(program.has_value());
   auto const before_effect = r.telemetry().pipelines_created;
-  auto const effect = r.create_shader(*program);
+  auto const effect        = r.create_shader(*program);
   check(effect.has_value());
   auto const after_effect = r.telemetry().pipelines_created;
   if constexpr (!std::same_as<backend_type, D3d11Backend>) check(after_effect > before_effect);
@@ -2891,7 +2952,8 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
   );
   check(
     info.pending_retirements == 0
-    && info.retired_resources == 39  // Includes the fog-span mesh, checker, three sampling targets and two contrast targets.
+    && info.retired_resources
+         == 39  // Includes the fog-span mesh, checker, three sampling targets and two contrast targets.
     && !info.device_removed
     && info.debug_error_count == 0
     && info.frames_presented == 4
@@ -2911,11 +2973,11 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
           blend_mode::shadow,
           blend_mode::premultiplied_alpha,
           blend_mode::lighten}) {
-      auto& d        = warm.draws.emplace_back(rectangle(0, 0, 16, 16, 0xffffffff, {}, blend));
-      d.profile      = engine::graphics::blend_profile::ph3_legacy;
-      d.depth_test   = true;
-      auto& sprite   = warm.sprites.emplace_back();
-      sprite.blend   = blend;
+      auto& d      = warm.draws.emplace_back(rectangle(0, 0, 16, 16, 0xffffffff, {}, blend));
+      d.profile    = engine::graphics::blend_profile::ph3_legacy;
+      d.depth_test = true;
+      auto& sprite = warm.sprites.emplace_back();
+      sprite.blend = blend;
       sprite.instances.push_back({.w = 16, .h = 16});
     }
     auto before = r.telemetry().pipelines_created;
@@ -2949,9 +3011,9 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
   auto       bad    = packet;
   bad.width         = 0;
   check(!r.create_textures(std::array{packet, bad}));
-  auto const before   = r.telemetry().copy_batches;
+  auto const before          = r.telemetry().copy_batches;
   auto const uploaded_before = r.telemetry().texture_uploads;
-  auto       uploaded = r.create_textures(std::array{packet, packet, packet});
+  auto       uploaded        = r.create_textures(std::array{packet, packet, packet});
   check(uploaded && uploaded->size() == 3);
   check(r.telemetry().texture_uploads == uploaded_before + 3);
   if constexpr (std::same_as<backend_type, D3d12Backend>) check(r.telemetry().copy_batches == before + 1);
@@ -3152,7 +3214,18 @@ auto images() -> void {
   check(!decode(bytes(data)));
   auto invalid_filter    = raw;
   invalid_filter.front() = 5;
-  check(!decode(bytes(png(header, invalid_filter))));
+  auto diagnostic        = [&](byte_buffer const& input, std::string_view reason) {
+    engine::image::DecodeDiagnostic info;
+    check(!decode(bytes(input), &info) && info.stage == reason);
+  };
+  diagnostic({}, "header_invalid");
+  diagnostic(data, "chunk_crc_mismatch");
+  auto truncated = png(header, raw);
+  truncated.resize(46);
+  diagnostic(truncated, "chunk_length");
+  diagnostic(png(header, invalid_filter), "unfilter_invalid");
+  diagnostic(png(header, raw, {}, {}, true, true, 1), "trailing_nonzero");
+  diagnostic(png(header, {0, 1, 2, 3}), "size_mismatch");
   check(!decode(bytes(png(header, {0, 1, 2, 3}))));
   check(!decode(bytes(png({0, 0, 0, 1, 0, 0, 0, 1, 8, 3, 0, 0, 0}, {0, 1}, {1, 2, 3}))));
   check(!decode(bytes(png({255, 255, 255, 255, 0, 0, 0, 1, 8, 6, 0, 0, 0}, {0, 1, 2, 3, 4}))));
@@ -3323,7 +3396,7 @@ auto compare_pixels(std::string_view first, std::string_view second) -> int {
       different += delta != 0;
       beyond    += delta > 1;
     }
-  auto const pixels = a->rgba.size() / 4;
+  auto const pixels   = a->rgba.size() / 4;
   auto const mae      = static_cast<double>(sum) / (static_cast<double>(pixels) * 3),
              edge_mae = static_cast<double>(edge) / static_cast<double>(border);
   std::print(
@@ -3340,7 +3413,8 @@ auto compare_pixels(std::string_view first, std::string_view second) -> int {
   return mae < 3 && edge_mae < 3 ? 0 : 1;
 }
 
-auto compare_scene(std::string_view first, std::string_view second, std::string_view label, bool same_scale = false) -> int {
+auto compare_scene(std::string_view first, std::string_view second, std::string_view label, bool same_scale = false)
+  -> int {
   auto const    a = scene_image(first, 1), b = scene_image(second, same_scale ? 1 : 2);
   std::uint64_t sum{}, edge{};
   for (unsigned y = 0; y < 480; ++y)
@@ -3421,7 +3495,7 @@ auto check_present(hdr_mode mode = hdr_mode::off, gpu_preference adapter = gpu_p
 }
 
 auto main(int argc, char** argv) -> int {
-  auto const arguments = engine::platform::normalize_arguments(argc, argv);
+  auto const                              arguments = engine::platform::normalize_arguments(argc, argv);
   std::span<std::string_view const> const options{arguments};
   if (options.size() == 4 && options[1] == "--compare-pixels") return compare_pixels(options[2], options[3]);
   if (options.size() == 5 && options[1] == "--compare-scene") return compare_scene(options[2], options[3], options[4]);
