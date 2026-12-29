@@ -24,6 +24,29 @@ void check(bool ok, std::source_location where = std::source_location::current()
 auto near(double a, double b) -> bool { return std::abs(a - b) < 1.e-10; }
 
 void movement() {
+  // Woo and sx StgMovePattern_Angle::Move both clamp signed acceleration
+  // before rotation and translation. Local double math and upstream FMA can differ by ulps.
+  for (auto sx: {false, true})
+    for (auto acceleration: {-1., 0., 1.}) {
+      MotionBody mover;
+      auto*      pattern = mover.angle_pattern();
+      if (sx) pattern->extended();
+      pattern->set_speed_value(1.);
+      pattern->set_acceleration(acceleration);
+      auto const limit = acceleration < 0. ? -3. : 3.;
+      pattern->set_max_speed(limit);
+      pattern->set_direction_angle(-90.);
+      pattern->set_angular_velocity(17.);
+      double speed = 1., x{}, y{};
+      for (auto tick = 1; tick <= 20; ++tick) {
+        speed            = std::ranges::clamp(speed + acceleration, -3., 3.);
+        auto const theta = (-90. + 17. * tick) * std::numbers::pi / 180.;
+        x               += speed * std::cos(theta);
+        y               += speed * std::sin(theta);
+        mover.step();
+        check(mover.speed_value() == speed && near(mover.get_position_x(), x) && near(mover.get_position_y(), y));
+      }
+    }
   MotionWorld world;
   MotionBody  body;
   auto*       angle = body.angle_pattern();
@@ -709,6 +732,18 @@ void projectiles() {
   check(shots.delay[line] == 0 && beams.growth[i] == .05f);
   advance_laser();
   check(beams.growth[i] == .05f + .1f);
+  // StgStraightLaserObject::Work, including the first active tick and both saturation limits.
+  for (int wait: {0, 1, 15}) {
+    shots.age[line]   = 0;
+    shots.delay[line] = wait;
+    beams.growth[i]   = .05f;
+    auto growth       = wait ? .05f : 1.f;
+    for (int frame{}; frame < 30; ++frame) {
+      growth = frame < wait ? std::ranges::max(.05f, growth - .1f) : std::ranges::min(1.f, growth + .1f);
+      advance_laser();
+      check(beams.growth[i] == growth && shots.delay[line] == std::ranges::max(0, wait - frame - 1));
+    }
+  }
   shapes.clear();
   settings.scale_x = 2;
   settings.scale_y = .5;
@@ -979,6 +1014,41 @@ void projectiles() {
     point.y          += .5f;
     auto const corner = engine::math::mul(point, params.world);
     check(std::abs(corner.x - 388.3f) < .001f && std::abs(corner.y - 168.2f) < .001f);
+  }
+  {
+    // StgCurveLaserObject::Render. Four strips, five vertices per edge, including
+    // the repeated closing position whose alpha belongs to the trailing edge.
+    auto ribbon     = emitter;
+    ribbon.form     = Beam::curve;
+    ribbon.extended = ribbon.subpixel = true;
+    ShotStyle style;
+    style.smooth       = 1;
+    ribbon.style       = &style;
+    ribbon.scale       = {-2, 1, 1};
+    beams.width[index] = 8;
+    beams.tip[index]   = .5;
+    ShotDataEntry strip;
+    strip.rect  = {0, 0, 16, 16};
+    strip.alpha = 255;
+    for (bool closed: {false, true}) {
+      engine::world::CurveHistory nodes;
+      for (auto x = closed ? 3 : 4; x >= 0; --x) nodes.push({10. * x, 0.}, 5);
+      ribbon.curve      = &nodes;
+      style.tip_connect = closed;
+      style.nodes.resize(nodes.size());
+      style.nodes[1].width = .125f;
+      QuadBatchBuilder output;
+      ribbon.render(strip, {16, 16}, engine::math::identity(), [&](int) { return &output; });
+      check(output.vertices.size() == 24);
+      constexpr std::array opacities{127u, 255u, 255u, 127u, 63u};
+      for (auto n = 0u; n < 5; ++n) {
+        auto const& left    = output.vertices[n ? (n - 1) * 6 + 1 : 0];
+        auto const  reverse = closed && n != 1 && n != 2;
+        auto const  offset  = (n == 1 ? 2.f : 8.f) * (reverse ? 1.f : -1.f);
+        check(left.position.y == offset - .5f && left.texcoord.x == 0 && left.texcoord.y == n * .25f);
+        check((left.diffuse_color >> 24u) == opacities[n]);
+      }
+    }
   }
   engine::world::CurveHistory segment;
   segment.push({0, 0}, 2);

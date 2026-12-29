@@ -275,16 +275,17 @@ auto ShotDraw::render(
         auto const signed_width = static_cast<double>(beams.width[slot]) * (j % 2 ? 1. : -1.);
         auto const half         = signed_width * .5;
         double     half_width   = subpixel ? half : std::trunc(half);
-        auto const node{(i + static_cast<unsigned>(j >= 2)) % curve->size()};
+        auto const ordinal{i + static_cast<unsigned>(j >= 2)};
+        auto const node{ordinal % curve->size()};
         auto       color_at_node{segment};
         if (extended) {
           // sx interpolates alpha per node. Short strips have no interior ramp.
           auto const middle      = count / 2;
           auto const ratio       = !middle ? 0.
-                                 : node < middle
-                                   ? (middle == 1 ? 1. : 1. - static_cast<double>(node) / static_cast<double>(middle - 1))
-                                 : node > middle ? static_cast<double>(node - middle + 1) / static_cast<double>(middle)
-                                                 : 0.;
+                                 : ordinal < middle
+                                   ? (middle == 1 ? 1. : 1. - static_cast<double>(ordinal) / static_cast<double>(middle - 1))
+                                 : ordinal > middle ? static_cast<double>(ordinal - middle + 1) / static_cast<double>(middle)
+                                                    : 0.;
           auto const fade_factor = std::ranges::max(0., 1. - ratio * beams.tip[slot]);
           color_at_node =
             scale_alpha(dest->parameters ? 0xffffffffu : color, static_cast<float>(fade_factor) * alpha_rate);
@@ -316,8 +317,10 @@ auto ShotDraw::render(
           auto const after{point(connected ? node + span : std::ranges::min(node + span, curve->size() - 1))};
           auto const norm{std::hypot(after.x - before.x, after.y - before.y)};
           if (norm > 0.) {
-            cosine = (after.x - before.x) / norm;
-            sine   = (after.y - before.y) / norm;
+            // sx assigns the positive perpendicular to the left UV at smoothed nodes.
+            auto const orientation = extended ? -1. : 1.;
+            cosine                 = orientation * (after.x - before.x) / norm;
+            sine                   = orientation * (after.y - before.y) / norm;
           }
         }
         auto vt = vertex(
