@@ -876,9 +876,9 @@ auto corpus(std::filesystem::path const& root) -> int {
   config.prefer_warp = false;
   require(vk.initialize(config).has_value());
   int        total{}, passed{};
-  // Exercise pixel-only game effects with identical constants and nonuniform
-  // textures. The vertex-input fixtures above cover paired vertex/pixel passes.
-  auto const read_effect = [&](fx::Program const& effect) -> std::vector<std::uint8_t> {
+  // Pixel-only effects use canvas coordinates. For paired shaders supply clip
+  // coordinates and identity matrices, preserving the same texture pattern.
+  auto const read_effect = [&](fx::Program const& effect, float scalar) -> std::vector<std::uint8_t> {
     std::vector<std::uint8_t> out;
     auto                      handle = dx11.create_shader(effect);
     auto                      target = dx11.create_render_target(8, 8);
@@ -896,17 +896,22 @@ auto corpus(std::filesystem::path const& root) -> int {
       unsigned pi{};
       for (auto const& pass: technique.passes) {
         auto const index = pi++;
-        if (!pass.vertex.empty() || pass.pixel.empty()) continue;
+        if (pass.skin) continue;
         gfx::RenderFrame frame;
         auto&            layer = frame.passes.emplace_back();
         layer.target           = *target;
+        layer.clear            = {engine::math::Color::from_rgba8({17, 23, 29, 37}), true};
         auto& draw             = layer.draws.emplace_back();
         draw.shader            = {
           .shader = *handle, .technique = ti, .pass = index, .cbuffer_bytes = pass.defaults, .textures = textures
         };
+        draw.shader.vertex = !pass.vertex.empty();
         for (auto const& param: pass.constants)
-          for (unsigned offset{}; offset + 4 <= param.size; offset += 4)
-            param.set_float(offset, draw.shader.cbuffer_bytes, 1.f);
+          for (unsigned offset{}; offset + 4 <= param.size; offset += 4) {
+            auto const diagonal = offset / 16 % 4 == offset / 4 % 4;
+            auto const matrix   = param.rows > 1 && param.columns > 1;
+            param.set_float(offset, draw.shader.cbuffer_bytes, matrix ? (diagonal ? 1.f : 0.f) : scalar);
+          }
         draw.blend     = gfx::blend_mode::opaque;
         draw.primitive = gfx::topology::triangle_strip;
         draw.vertices  = {
@@ -915,6 +920,11 @@ auto corpus(std::filesystem::path const& root) -> int {
           {0, 8, 0, 0, 1, 0xffffffff},
           {8, 8, 0, 1, 1, 0xffffffff}
         };
+        if (draw.shader.vertex)
+          for (auto& v: draw.vertices) {
+            v.x = v.x / 4.f - 1.f;
+            v.y = 1.f - v.y / 4.f;
+          }
         std::vector<std::uint8_t> image;
         unsigned                  w{}, h{};
         require(dx11.submit(frame) && dx11.readback_rgba(*target, w, h, image) && w == 8 && h == 8);
@@ -987,12 +997,21 @@ auto corpus(std::filesystem::path const& root) -> int {
       std::println("{} portable compilation failed: {}", name, portable.error());
       return;
     }
-    auto const reference = read_effect(*program), candidate = read_effect(*portable);
-    require(reference.size() == candidate.size());
-    int peak{};
-    for (auto [x, y]: std::views::zip(reference, candidate)) peak = std::ranges::max(peak, std::abs(x - y));
-    std::println("{} pixels={} max_diff={}", name, reference.size() / 4, peak);
-    if (a && b && c && peak <= 1) ++passed;
+    int         peak{};
+    std::size_t pixels{}, covered{};
+    // A threshold of one can discard the full quad. Retain the discard check,
+    // then exercise the color path with a second, smaller uniform value.
+    for (float scalar: {1.f, 0.0625f}) {
+      auto const reference = read_effect(*program, scalar), candidate = read_effect(*portable, scalar);
+      require(reference.size() == candidate.size());
+      pixels += reference.size() / 4;
+      for (auto [x, y]: std::views::zip(reference, candidate)) peak = std::ranges::max(peak, std::abs(x - y));
+      for (auto pixel: reference | std::views::chunk(4))
+        covered += !std::ranges::equal(pixel, std::array{17, 23, 29, 37});
+      if (covered) break;
+    }
+    std::println("{} pixels={} covered={} max_diff={}", name, pixels, covered, peak);
+    if (a && b && c && covered && peak <= 1) ++passed;
     std::println("{} D3D11={} D3D12={} Vulkan={}", name, a, b, c);
   };
   if (std::filesystem::is_regular_file(root)) {
