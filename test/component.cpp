@@ -963,7 +963,7 @@ void configs(fs::path const& root) {
     check(Configuration{io::utf8_path(d.native())}.detected_engine() == script::DetectedEngine::ph3);
   }
   {
-    auto d = reset_dir("linker14");
+    auto       d      = reset_dir("linker14");
     auto const detect = [&](std::string const& bytes) {
       write_bytes(d / "game.exe", bytes);
       return Configuration{io::utf8_path(d.native())}.detected_engine();
@@ -3339,7 +3339,7 @@ void concrete_objects() {
       sounds.acquire("probe", true, [&] {
       return engine::ByteSource::file(wav.c_str(), {0, fs::file_size(wav)});
     }).value();
-    auto const rate                   = obj.player_->sample_rate();
+    auto const rate = obj.player_->sample_rate();
     check(rate > 0 && client.ObjSound_GetInfo(sound, 2).as_int() == rate);
     client.ObjSound_SetFrequency(sound, rate * 1.5);
     check(obj.player_->snapshot()->frequency_ratio == 1.5f);
@@ -3421,6 +3421,24 @@ void concrete_scene() {
       int   child     = static_cast<int>(host.Func_ObjEnemy_Create(game::StgStageScript::OBJ_ENEMY));
       auto* enemy     = game::as_stg<game::StgEnemyObject>(world->get_object_pointer(child));
       check(player && enemy);
+      {
+        // Riverbed Soul Saver, replay 03 at F385. The script selects homing
+        // below 96 pixels, using the position visible to GetObjectDistance.
+        auto const item   = world->add_item(game::StgItemManager::ITEM_USER, 0);
+        auto*      motion = world->movement_at(item);
+        check(motion && !motion->uses_extended_motion());
+        motion->set_position_x(38);
+        motion->set_position_y(232);
+        motion->get_pattern()->set_to_position({38, 200});
+        motion->get_pattern()->set_item_move_type(engine::stg::MovePattern::MOVE_TOPOSITION_A);
+        host.move_write<true, true>(player_id, {107, 297});
+        check(host.ObjMove_GetPosition(item) == std::vector<double>{38., 232.});
+        check(host.Func_GetObjectDistance(player_id, item) == std::sqrt(107. * 107 + 297. * 297));
+        world->advance_item_slot(item);
+        check(host.ObjMove_GetPosition(item) == std::vector<double>{38., 230.});
+        check(host.Func_GetObjectDistance(player_id, item) == std::sqrt(69. * 69 + 67. * 67));
+        world->delete_object(item);
+      }
       auto group = host.ObjMoveParent_Create();
       check(group >= 0);
       host.move_write<true, true>(player_id, {100, 150});

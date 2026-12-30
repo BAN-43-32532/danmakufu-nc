@@ -264,9 +264,15 @@ auto MotionState::update_dependents() -> void {
 }
 
 struct StgStageScriptObjectManager::Batch {
-  ShotExtras                            extras;
-  MotionDomain                          plans, items;
-  engine::world::PagedRows<MotionState> item_motion;
+  ShotExtras   extras;
+  MotionDomain plans, items;
+
+  struct ItemMotion: MotionState {
+    using MotionState::MotionState;
+    bool render_x{}, render_y{};
+  };
+
+  engine::world::PagedRows<ItemMotion>  item_motion;
   engine::world::PagedRows<MotionState> shot_motion;
   bool                                  active{};
 };
@@ -356,6 +362,20 @@ auto StgStageScriptObjectManager::stage_body_axis(int id, bool y, std::optional<
   if (!movement) return 0.;
   auto& mover = *movement;
   if (set) set_axis(mover, slot, y, *set);
+  // Classic CreateItemU2 initializes only the mover. StgItemObject::Work
+  // publishes X/Y after moving. Both scalar and batched Work increment user
+  // item age, even when the script changes the movement pattern on each frame.
+  if (
+    slot.kind() == engine::world::Kind::item
+    && !mover.uses_extended_motion()
+    && items_.flags[slot.row].user
+    && !items_.age[slot.row]
+  ) {
+    auto& item      = batch->item_motion[slot.row];
+    auto& published = y ? item.render_y : item.render_x;
+    if (set) published = true;
+    if (!published) return 0.;
+  }
   return y ? mover.get_position_y() : mover.get_position_x();
 }
 
