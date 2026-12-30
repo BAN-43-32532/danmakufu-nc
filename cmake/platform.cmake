@@ -1,3 +1,13 @@
+function(dnc_embed_program name source)
+    set(path "${PROJECT_SOURCE_DIR}/${source}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
+    file(SIZE "${path}" count)
+    file(READ "${path}" hex HEX)
+    string(REGEX REPLACE "(..)" "0x\\1," packed "${hex}")
+    configure_file("${PROJECT_SOURCE_DIR}/engine/graphics/program.cppm.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/wrapper/${name}.cppm" @ONLY)
+endfunction()
+
 set(dnc_log_bridge third_party/wrapper/spdlog_bridge.cpp)
 string(TOLOWER "${CMAKE_SYSTEM_NAME}" platform)
 string(REPLACE "darwin" "macos" platform "${platform}")

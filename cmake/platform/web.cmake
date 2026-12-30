@@ -1,4 +1,6 @@
 add_library(dnc_platform_defs INTERFACE)
+dnc_embed_program(skin engine/graphics/skin.dxbc)
+set(dnc_program_modules "${CMAKE_CURRENT_BINARY_DIR}/wrapper/skin.cppm")
 set(dnc_sdl_on OPENGLES AUDIO)
 set(dnc_sdl_off HIDAPI XINPUT VULKAN OPENGL DIALOG OFFSCREEN)
 # WebAssembly has no observable floating-point exception flags.

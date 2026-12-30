@@ -1,6 +1,8 @@
 import std;
 import dnc.engine.core.type;
 import dnc.engine.graphics;
+import dnc.engine.graphics.skin;
+import dnc.engine.graphics.shader;
 import dnc.vendor.sdl;
 
 namespace {
@@ -61,6 +63,39 @@ auto verify() -> int {
     !api.submit(frame) || !api.readback_rgba(*a, w, h, pixels) || channel(10, 10, 1) != 255 || channel(25, 10, 1) != 0
   )
     return 8;
+  auto const program = engine::shader::skin_program();
+  if (!program) return 12;
+  auto const skin = api.create_shader(*program);
+  if (!skin) return 13;
+  draw               = {};
+  draw.blend         = blend_mode::opaque;
+  draw.shader.shader = *skin;
+  draw.shader.vertex = true;
+  // SM5 column-major float4x3 palette and float4x4 view projection.
+  std::array<float, 992> uniforms{};
+  uniforms[4] = uniforms[7] = uniforms[11] = 1;
+  for (unsigned i = 0; i < 3; ++i) uniforms[16 + 5 * i] = 1;
+  for (unsigned i = 0; i < 4; ++i) uniforms[976 + 5 * i] = 1;
+  draw.shader.cbuffer_bytes.assign_range(std::as_bytes(std::span{uniforms}));
+  for (auto p: std::array{
+         std::pair{-1.f, -1.f},
+         std::pair{ 1.f, -1.f},
+         std::pair{ 0.f,  1.f}
+  })
+    draw.skin.push_back({
+      .position = {p.first, p.second, 0.5f},
+        .weights = {1, 0, 0, 0},
+        .indices = {},
+        .normal = {0, 0, 1},
+        .uv = {}
+    });
+  if (
+    !api.submit(frame) || !api.readback_rgba(*a, w, h, pixels) || channel(32, 24, 0) != 255 || channel(32, 24, 1) != 0
+  )
+    return 14;
+  if (!api.destroy_shader(*skin) || api.submit(frame)) return 15;
+  draw = {};
+  pass.draws.clear();
   if (!api.destroy_render_target(*a) || api.submit(frame)) return 9;
   auto const fresh = api.create_render_target(64, 48);
   if (

@@ -5,6 +5,7 @@ import dnc.vendor.gl;
 import dnc.engine.core.type;
 import dnc.engine.core.math;
 import dnc.engine.graphics.shader;
+import dnc.engine.graphics.skin;
 
 namespace engine::graphics {
 namespace {
@@ -20,6 +21,11 @@ layout(std140) uniform Scene {
 };
 )glsl";
 constexpr std::string_view vertex   = R"glsl(
+layout(std140) uniform Skin {
+ vec4 lightDirection, materialAmbient, materialDiffuse, fogRange;
+ mat3x4 bones[80];
+ mat4 viewProj;
+};
 layout(location=0) in vec3 position;
 layout(location=1) in vec2 uv;
 layout(location=2) in vec4 tint;
@@ -61,6 +67,19 @@ void main(){
  vec4 eye=model_view*vec4(p,1.0);
  fog=eye.z;
  vec4 clip=projection*(stream==2?eye:vec4(p,1.0));
+ if(stream==4){
+   vec4 weights=vec4(tint.xyz,1.0-dot(tint.xyz,vec3(1.0)));
+   vec3 world=vec3(0.0),normal=vec3(0.0);
+   for(int i=0;i<4;++i){
+     mat3x4 bone=bones[clamp(int(rect[i]),0,79)];
+     world+=weights[i]*(vec4(p,1.0)*bone);
+     normal+=weights[i]*(vec4(anchor,0.0)*bone);
+   }
+   clip=vec4(world,1.0)*viewProj;
+   float diffuse=max(0.0,dot(normalize(normal),lightDirection.xyz));
+   color=vec4(materialAmbient.rgb+diffuse*materialDiffuse.rgb,materialAmbient.a*materialDiffuse.a);
+   fog=fogRange.y<=fogRange.x?step(fogRange.y,clip.z):(clip.z-fogRange.x)/(fogRange.y-fogRange.x);
+ }
  if(stream==3){
    coord=t;
    clip=vec4(t.x*2.0-1.0,1.0-2.0*t.y,0.0,1.0);
@@ -310,7 +329,7 @@ void main(){
  }
  if(options.w>0.0&&(control.z!=1u||c.a>0.0)){
    float f=options.y==0.0?step(options.x,fog):clamp((fog-options.x)*options.y,0.0,1.0);
-   c.rgb=mix(c.rgb,fog_color.rgb,f);
+   c.rgb=mix(c.rgb,fog_color.rgb,stream==4?clamp(fog,0.0,1.0)*options.w:f);
  }
  if((control.w&1u)!=0u)c.rgb*=c.a;
  if(!passes(c.a))discard;
@@ -444,7 +463,14 @@ attr(unsigned slot, int count, int stride, std::uintptr_t offset, unsigned divis
 auto bind_vertex(int stream) -> void {
   for (unsigned i = 0; i < 7; ++i) glDisableVertexAttribArray(i);
   if (stream == 3) return;
-  if (stream == 1) {
+  if (stream == 4) {
+    constexpr int stride = sizeof(SkinVertex);
+    attr(0, 3, stride, 0);
+    attr(1, 2, stride, 56);
+    attr(2, 4, stride, 12);
+    attr(3, 3, stride, 44);
+    attr(4, 4, stride, 28);
+  } else if (stream == 1) {
     constexpr int stride = sizeof(SpriteInstance);
     static_assert(sizeof(SpriteInstance) == 60);
     attr(0, 3, stride, 0, 1);
@@ -472,7 +498,7 @@ struct GlBackend::Impl {
   SDL_Window*          window{};
   SDL_GLContext        context{};
   bool                 owns{};
-  unsigned             program{}, vao{}, vbo{}, ibo{}, ubo{}, serial{};
+  unsigned             program{}, vao{}, vbo{}, ibo{}, ubo{}, palette{}, serial{};
   int                  stream{}, flip{};
   Surface              screen;
   std::vector<Surface> surfaces;
@@ -480,9 +506,10 @@ struct GlBackend::Impl {
 
   struct Effect {
     shader::Program program;
+    unsigned        generation{};
   };
 
-  std::span<Effect const>    effects{};
+  std::vector<Effect>        effects{};
   FrameTelemetry             stats{};
   std::vector<std::uint32_t> indices;
 
@@ -493,6 +520,7 @@ struct GlBackend::Impl {
         for (auto& m: meshes) m.release();
         glDeleteBuffers(1, &vbo);
         glDeleteBuffers(1, &ibo);
+        glDeleteBuffers(1, &palette);
         glDeleteBuffers(1, &ubo);
         glDeleteVertexArrays(1, &vao);
         glDeleteProgram(program);
@@ -536,10 +564,12 @@ struct GlBackend::Impl {
     return h.generation && h.index < meshes.size() && meshes[h.index].generation == h.generation;
   }
 
-  static auto valid_shader(ShaderHandle) -> bool { return false; }
+  auto valid_shader(ShaderHandle h) const -> bool {
+    return h.generation && h.index < effects.size() && effects[h.index].generation == h.generation;
+  }
 
-  static auto prepare(PipelineKey const&, ShaderBinding const& binding = {}) -> bool {
-    return !binding.shader.generation;
+  static auto prepare(PipelineKey const& key, ShaderBinding const& binding = {}) -> bool {
+    return key.skin == (binding.shader.generation != 0);
   }
 
   auto select(Surface const& s) -> void {
@@ -677,10 +707,17 @@ struct GlBackend::Impl {
         sprites(values, d, d.instances);
         continue;
       }
-      upload(gl::k_array_buffer, vbo, d.stream());
-      bind(0, values, d.texture, d.sampler);
       constexpr std::array primitive{gl::k_triangles, gl::k_triangle_strip, gl::k_lines, gl::k_points};
       auto const           mode = primitive[std::to_underlying(d.primitive)];
+      if (!d.skin.empty()) {
+        upload(gl::k_uniform_buffer, palette, d.shader.cbuffer_bytes);
+        upload(gl::k_array_buffer, vbo, d.skin);
+        bind(4, values, sampled_texture(d.shader, d.texture, 0), d.sampler);
+        glDrawArrays(mode, 0, static_cast<int>(d.skin.size()));
+        continue;
+      }
+      upload(gl::k_array_buffer, vbo, d.stream());
+      bind(0, values, d.texture, d.sampler);
       if (!d.indices.empty()) {
         indices.resize(d.indices.size());
         std::ranges::transform(d.indices, indices.begin(), [&](auto i) {
@@ -774,6 +811,11 @@ auto GlBackend::initialize(DeviceConfig const& cfg) -> status {
   glBindVertexArray(g->vao);
   glGenBuffers(1, &g->vbo);
   glGenBuffers(1, &g->ibo);
+  glGenBuffers(1, &g->palette);
+  glBindBuffer(gl::k_uniform_buffer, g->palette);
+  glBufferData(gl::k_uniform_buffer, 3968, nullptr, gl::k_stream_draw);
+  glUniformBlockBinding(g->program, glGetUniformBlockIndex(g->program, "Skin"), 1);
+  glBindBufferBase(gl::k_uniform_buffer, 1, g->palette);
   glGenBuffers(1, &g->ubo);
   glUniformBlockBinding(g->program, glGetUniformBlockIndex(g->program, "Scene"), 0);
   glBindBufferBase(gl::k_uniform_buffer, 0, g->ubo);
@@ -937,12 +979,21 @@ auto GlBackend::destroy_mesh(MeshHandle h) -> status {
   return {};
 }
 
-auto GlBackend::create_shader(shader::Program const&) -> result<ShaderHandle> {
+auto GlBackend::create_shader(shader::Program const& input) -> result<ShaderHandle> {
+  if (!impl_) return std::unexpected(error::platform_unavailable);
+  if (auto skin = shader::skin_program(); skin && *skin == input) {
+    auto const generation = impl_->next();
+    return ShaderHandle{impl_->insert(impl_->effects, Impl::Effect{std::move(*skin), generation}), generation};
+  }
   SDL_Log("dnc OpenGL: custom HLSL effects are unavailable");
   return std::unexpected(error::platform_unavailable);
 }
 
-auto GlBackend::destroy_shader(ShaderHandle) -> status { return std::unexpected(error::invalid_handle); }
+auto GlBackend::destroy_shader(ShaderHandle h) -> status {
+  if (!impl_ || !impl_->valid_shader(h)) return std::unexpected(error::invalid_handle);
+  impl_->effects[h.index] = {};
+  return {};
+}
 
 auto GlBackend::submit(RenderFrame const& frame) -> status {
   if (!impl_ || !impl_->activate()) return std::unexpected(error::platform_unavailable);

@@ -1,4 +1,6 @@
 add_library(dnc_platform_defs INTERFACE)
+dnc_embed_program(skin engine/graphics/skin.dxbc)
+set(dnc_program_modules "${CMAKE_CURRENT_BINARY_DIR}/wrapper/skin.cppm")
 set(dnc_tool_apps config archiver)
 set(dnc_test_directories test)
 set(dnc_sdl_on HIDAPI VULKAN OPENGL OPENGLES OFFSCREEN DIALOG AUDIO)

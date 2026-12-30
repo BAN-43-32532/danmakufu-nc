@@ -1,0 +1,10 @@
+export module dnc.engine.graphics.@name@;
+import std;
+import dnc.engine.graphics.shader;
+
+export namespace engine::shader {
+[[nodiscard]] auto @name@_program() -> std::optional<Program> {
+  static constexpr std::array<unsigned char, @count@> bytes{@packed@};
+  return detail::decode_program(std::as_bytes(std::span{bytes}));
+}
+}  // namespace engine::shader

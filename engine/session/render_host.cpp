@@ -1,4 +1,7 @@
 module dnc.engine.session.render_session;
+#ifndef _WIN32
+import dnc.engine.graphics.skin;
+#endif
 import std;
 import dnc.engine.asset.unicode;
 import dnc.engine.core.utility;
@@ -100,6 +103,14 @@ auto shader_text(VfsHost& files, std::string const& key) -> std::expected<std::s
 }  // namespace
 
 auto compile_shader(GraphicsHost& host, VfsHost* files, ShaderSource input) -> shader::BuildResult {
+#ifndef _WIN32
+  // Match both the reserved name and the source. User shaders never acquire the built-in layout.
+  if (input.key == "__NAME_DEFAULT_SKINNED_MESH__" && input.text && *input.text == skin_source()) {
+    auto skin = engine::shader::skin_program();
+    if (!skin) return std::unexpected("Invalid embedded skin program");
+    return std::move(*skin);
+  }
+#endif
   auto const& label = input.label;
   std::string source, expanded;
   if (!input.text) {

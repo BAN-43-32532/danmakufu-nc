@@ -16,7 +16,7 @@ target_sources(dnc_engine PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine third_par
 list(JOIN dnc_backends ", " backend_types)
 configure_file(engine/graphics/backend.cppm.in wrapper/backend.cppm @ONLY)
 target_sources(dnc_engine PUBLIC FILE_SET selection TYPE CXX_MODULES
-    BASE_DIRS "${CMAKE_CURRENT_BINARY_DIR}/wrapper" FILES "${CMAKE_CURRENT_BINARY_DIR}/wrapper/backend.cppm")
+    BASE_DIRS "${CMAKE_CURRENT_BINARY_DIR}/wrapper" FILES "${CMAKE_CURRENT_BINARY_DIR}/wrapper/backend.cppm" ${dnc_program_modules})
 target_compile_definitions(dnc_engine PRIVATE OV_EXCLUDE_STATIC_CALLBACKS)
 # Only runtime consumers need the audio archives. The vendor module still needs their headers.
 target_link_libraries(dnc_engine PUBLIC dnc_platform_defs dnc_checks
