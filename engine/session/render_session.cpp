@@ -478,7 +478,13 @@ auto RenderSession::release_scratch() noexcept -> void {
   for (auto target: {preview.canvas, preview.layer})
     if (target.generation)
       release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(target); }));
-  preview = {};
+  for (auto const& entry: replicas_)
+    for (auto value: {entry.private_target, entry.history})
+      if (value.generation)
+        release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(value); }));
+  replicas_.clear();
+  active_replicas_ = 0;
+  preview          = {};
   for (auto const& entry: scratch_)
     if (!with_renderer([&](auto& gpu) { return gpu.destroy_render_target(entry.target); })) failed = true;
   scratch_.clear();
@@ -728,7 +734,7 @@ auto DrawSnapshot::project(double u) noexcept -> bool {
   return true;
 }
 
-auto RenderSession::capture_draws(gfx::RenderFrame const& src, bool tail) -> void {
+auto RenderSession::capture_draws(gfx::RenderFrame& src, bool tail) -> void {
   auto& snapshot = preview;
   if (!snapshot.capture || !snapshot.valid || snapshot.tracks.empty()) return;
   auto reject = [&] { snapshot.reject(DrawSnapshot::Reason::resource); };
@@ -738,7 +744,6 @@ auto RenderSession::capture_draws(gfx::RenderFrame const& src, bool tail) -> voi
   auto const  source       = tail ? text_layer_ : canvas;
   if (present_pass.source != source || (!split && present_pass.destination != output)) return reject();
   if (!tail) {
-    if (!src.passes.front().clear.enabled || src.passes.front().clear_rect != gfx::Region{}) return reject();
     snapshot.original  = instances_;
     snapshot.projected = snapshot.original;
     snapshot.with_text = split;
@@ -766,13 +771,83 @@ auto RenderSession::capture_draws(gfx::RenderFrame const& src, bool tail) -> voi
   auto const target            = tail ? snapshot.layer : snapshot.canvas;
   copy.presents.front().source = target;
   if (split) copy.presents.front().destination = snapshot.layer;
-  // Restrict replay to one write domain. Persistent RTTs are never destinations.
-  // Resource handles include their generation. No borrowed geometry survives recycle.
+  // Replay the original pass order. A render target handle includes its generation.
+  // Establish all aliases first, so a read before the first write can see H[k-1].
+  if (!tail) active_replicas_ = 0;
+  auto find = [&](gfx::RenderTargetHandle logical) -> Replica* {
+    for (auto& entry: std::span{replicas_}.first(active_replicas_))
+      if (entry.logical == logical) return &entry;
+    return nullptr;
+  };
+  auto texture = [&](gfx::RenderTargetHandle value) {
+    return with_renderer([&](auto& gpu) { return gpu.render_target_texture(value); }).value_or(gfx::TextureHandle{});
+  };
+  auto seen_canvas = tail;
+  for (auto const& pass: src.passes) {
+    if (pass.target == source) {
+      if (!seen_canvas && (!pass.clear.enabled || pass.clear_rect != gfx::Region{})) return reject();
+      seen_canvas = true;
+      continue;
+    }
+    if (tail || !pass.target.generation || pass.target == output) return reject();
+    if (find(pass.target)) continue;
+    gfx::RenderTargetDesc desc{};
+    auto const persistent = std::ranges::find_if(images, [&](auto const& image) { return image->rt == pass.target; });
+    if (persistent != images.end()) {
+      auto const& image = **persistent;
+      desc              = {image.rt_width, image.rt_height, true, 1, image.rt_format};
+    } else {
+      auto const scratch = std::ranges::find(scratch_, pass.target, &Snapshot::target);
+      if (scratch == scratch_.end() || !pass.copy_source.generation) return reject();
+      desc = {scratch->width, scratch->height, false, 1, scratch->format};
+    }
+    if (active_replicas_ >= gfx::submission_capacity) return reject();
+    if (active_replicas_ == replicas_.size()) replicas_.emplace_back();
+    auto& entry = replicas_[active_replicas_++];
+    if (entry.logical != pass.target) {
+      for (auto old: {entry.private_target, entry.history})
+        if (old.generation) release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(old); }));
+      entry = {.logical = pass.target, .desc = desc};
+    }
+    if (!allocate(entry.private_target, desc)) return reject();
+    entry.original    = texture(pass.target);
+    entry.replacement = texture(entry.private_target);
+    if (!entry.original.generation || !entry.replacement.generation) return reject();
+    entry.version = 0;
+    entry.seed    = !pass.copy_source.generation && (!pass.clear.enabled || pass.clear_rect != gfx::Region{});
+  }
+  if (!seen_canvas) return reject();
+  auto const canvas_texture = texture(canvas);
+  auto const local_canvas   = texture(snapshot.canvas);
+  auto       remap          = [&](gfx::TextureHandle& handle) {
+    if (!handle.generation) return;
+    if (handle == canvas_texture) {
+      handle = local_canvas;
+      return;
+    }
+    for (auto& entry: std::span{replicas_}.first(active_replicas_)) {
+      if (entry.original != handle) continue;
+      if (!entry.version) entry.seed = true;
+      handle = entry.replacement;
+      return;
+    }
+  };
   for (auto& pass: copy.passes) {
-    if (pass.target != source || pass.copy_source.generation || pass.backdrop.generation || !pass.meshes.empty())
-      return reject();
-    pass.target = target;
+    if (!pass.meshes.empty()) return reject();
+    if (pass.copy_source == canvas) pass.copy_source = snapshot.canvas;
+    else if (auto* entry = find(pass.copy_source)) {
+      if (!entry->version) entry->seed = true;
+      pass.copy_source = entry->private_target;
+    }
+    auto* writer = find(pass.target);
+    pass.target  = writer ? writer->private_target : target;
+    remap(pass.backdrop);
+    for (auto& group: pass.sprites) {
+      if (group.shader.shader.generation || group.blend == gfx::blend_mode::inv_destrgb) return reject();
+      remap(group.texture);
+    }
     for (auto& draw: pass.draws) {
+      remap(draw.texture);
       if (
         draw.shader.shader.generation
         || !draw.indices.empty()
@@ -794,6 +869,28 @@ auto RenderSession::capture_draws(gfx::RenderFrame const& src, bool tail) -> voi
         draw.instances = std::span{snapshot.projected}.subspan(draw.instance_offset, draw.instances.size());
       }
     }
+    if (writer) ++writer->version;
+  }
+  if (tail) return;
+  // Seed a private history exactly once per logic anchor, before its first overwrite.
+  // Every display slice starts from the same immutable surface, including after a failed present.
+  std::vector<gfx::RenderPass> preserve, restore;
+  for (auto& entry: std::span{replicas_}.first(active_replicas_)) {
+    if (!entry.seed) continue;
+    auto desc       = entry.desc;
+    desc.with_depth = false;
+    if (!allocate(entry.history, desc)) return reject();
+    auto blit = [](auto from, auto to) {
+      return gfx::RenderPass{
+        .target = to, .clear = {.enabled = false}, .clear_depth = {.enabled = false}, .copy_source = from
+      };
+    };
+    preserve.push_back(blit(entry.logical, entry.history));
+    restore.push_back(blit(entry.history, entry.private_target));
+  }
+  if (!preserve.empty()) {
+    src.passes.insert_range(src.passes.begin(), preserve);
+    copy.passes.insert_range(copy.passes.begin(), restore);
   }
 }
 

@@ -90,7 +90,8 @@ struct DrawSnapshot {
       auto       sorted               = window;
       auto const n                    = std::ranges::min(count, window.size());
       auto const rank                 = (99 * n - 1) / 100;
-      std::ranges::nth_element(std::span{sorted}.first(n), sorted.begin() + static_cast<std::ptrdiff_t>(rank));
+      auto       values               = std::span{sorted}.first(n);
+      std::ranges::nth_element(values, values.begin() + static_cast<std::ptrdiff_t>(rank));
       p99 = sorted[rank];
     }
   };
@@ -252,12 +253,23 @@ struct RenderSession: engine::preload::Residency {
   gfx::pixel_format               canvas_format_{};
   gfx::RenderTargetHandle         text_layer_{};
   std::optional<gfx::PresentPass> last_present_;
-  auto                            capture_draws(gfx::RenderFrame const& src, bool tail) -> void;
+  auto                            capture_draws(gfx::RenderFrame& src, bool tail) -> void;
   auto                            compose_text() -> void;
-  std::vector<Snapshot>           scratch_;
-  unsigned long long              snapshots_{};
-  auto                            scratch_for(gfx::RenderTargetHandle target) -> gfx::RenderTargetHandle;
-  auto                            release_scratch() noexcept -> void;
+
+  struct Replica {
+    gfx::RenderTargetHandle logical{}, private_target{}, history{};
+    gfx::RenderTargetDesc   desc{};
+    gfx::TextureHandle      original{}, replacement{};
+    std::size_t             version{};
+    bool                    seed{};
+  };
+
+  std::vector<Replica>  replicas_;
+  std::size_t           active_replicas_{};
+  std::vector<Snapshot> scratch_;
+  unsigned long long    snapshots_{};
+  auto                  scratch_for(gfx::RenderTargetHandle target) -> gfx::RenderTargetHandle;
+  auto                  release_scratch() noexcept -> void;
 
   auto with_renderer(auto&& fn) -> decltype(auto) { return device_owner_->visit(std::forward<decltype(fn)>(fn)); }
 

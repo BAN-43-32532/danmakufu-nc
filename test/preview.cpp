@@ -80,9 +80,49 @@ auto verify(std::string_view backend) -> void {
   check(!extra(.25) && !extra(1.) && snap.submitted == 2 && display.frames == 1);
   draw(4);
   check(pixels(display.output) == half);
+  // Start with a persistent green history, composite one translucent moving subject,
+  // then sample the result through a translated fullscreen display matrix.
+  auto history           = std::make_shared<session::GpuImage>();
+  history->target        = true;
+  history->pixels.width  = 32;
+  history->pixels.height = 24;
+  check(display.select_target(history));
+  display.pass().clear = {
+    {0, 1, 0, 1},
+    true
+  };
+  display.reset_targets();
+  check(display.finish(false));
+  auto const prior = pixels(history->rt);
+  snap.begin(2, 2);
+  check(display.select_target(history));
+  quad(2, 0x80ff0000, true);
+  display.reset_targets();
+  display.pass().clear = {
+    {0, 0, 0, 1},
+    true
+  };
+  auto& plane     = display.pass(false).draws.emplace_back();
+  plane.texture   = history->handle;
+  plane.primitive = graphics::topology::triangle_strip;
+  plane.vertices.assign_range(session::RenderSession::display_quad(math::identity(), {32, 24}));
+  display.display_transform          = math::identity();
+  display.display_transform->m[3][0] = 2;
+  check(display.finish(true) && snap.valid && snap.tracks.size() == 1);
+  auto const saved = pixels(history->rt), original = pixels(display.output);
+  check(saved != prior);
+  auto const replay = [&](double phase) {
+    check(display.try_present_extra(2, 2, phase, chrono::seconds{1}, {}));
+    auto out = pixels(display.output);
+    check(pixels(history->rt) == saved);
+    return out;
+  };
+  check(replay(0.) == original);
+  auto const slice = replay(.5);
+  check(slice != original && replay(.5) == slice);
   auto const stats = owner.visit([](auto& gpu) { return gpu.telemetry(); });
   std::println(
-    "{} adapter={} debug={} errors={} zero=identical half=identical skipped={}",
+    "{} adapter={} debug={} errors={} zero=identical half=identical history=isolated skipped={}",
     backend,
     stats.adapter_name,
     stats.debug_layer_active,
