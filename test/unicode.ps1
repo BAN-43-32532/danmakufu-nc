@@ -14,7 +14,7 @@ Copy-Item -LiteralPath $Exe -Destination "$work/dnc.exe"
 
 function Test-Package([string]$Expected, [bool]$Failure = $false, [string]$Page = '') {
     Remove-Item -LiteralPath "$work/dnc.log" -ErrorAction SilentlyContinue
-    $process = Start-Process -FilePath "$work/dnc.exe" -WorkingDirectory $work -ArgumentList "--headless --frames 3 $Page" -NoNewWindow -PassThru -Wait -RedirectStandardOutput "$work/out" -RedirectStandardError "$work/err"
+    $process = Start-Process -FilePath "$work/dnc.exe" -WorkingDirectory $work -ArgumentList "--headless --mute=1 --frames 3 $Page" -NoNewWindow -PassThru -Wait -RedirectStandardOutput "$work/out" -RedirectStandardError "$work/err"
     $bytes = [IO.File]::ReadAllBytes("$work/dnc.log")
     $log = [Text.UTF8Encoding]::new($false,$true).GetString($bytes)
     if (($process.ExitCode -ne 0) -ne $Failure -or $log -notmatch $Expected) {
@@ -91,7 +91,7 @@ Write-Output "6 end-to-end encoding pairs, Unicode operations, save/load, nested
 # A dependency-only change must invalidate the entry even when the file
 # size and timestamp do not change. The line map must survive a cache hit.
 function Test-CacheRun([string]$Text, [bool]$Hit, [switch]$Bypass) {
-    $arguments='--headless --frames 3 --profile'
+    $arguments='--headless --mute=1 --frames 3 --profile'
     if ($Bypass) { $arguments+=' --no-script-cache' }
     $run=Start-Process -FilePath "$work/dnc.exe" -WorkingDirectory $work -ArgumentList $arguments -NoNewWindow -PassThru -Wait -RedirectStandardOutput "$work/out" -RedirectStandardError "$work/err"
     $profile=Get-Content "$work/err" -Raw
@@ -128,7 +128,15 @@ $gbk = [Text.Encoding]::GetEncoding(936)
 Test-Package '(?s)中.*国' $false '--codepage=cp936'
 [IO.File]::WriteAllText("$work/th_dnh.def", "package.script.main=test.dnh", $gbk)
 [IO.File]::WriteAllText("$work/test.dnh", "#TouhouDanmakufu[Package]`n#include `"./part.txt`"`n@Initialize { CheckPart(); }`n@MainLoop {}", $gbk)
-Test-Package 'ﾖﾐ' $false '--codepage=auto'
+# A GBK-only sibling fixes the ANSI page even when both active files are ambiguous.
+Test-CacheRun '中' $false
+Test-CacheRun '中' $true
+Move-Item -LiteralPath "$work/国.dnh" -Destination "$work/国.fixture"
+Test-CacheRun 'ﾖﾐ' $false
+Test-CacheRun 'ﾖﾐ' $true
+[IO.File]::WriteAllText("$work/notice.dnh", '// 汉化', $gbk)
+Test-CacheRun '中' $true
+Move-Item -LiteralPath "$work/notice.dnh" -Destination "$work/notice.fixture"
 Test-Package '中' $false '--codepage=cp936'
 Test-Package 'ﾖﾐ' $false '--codepage=cp932'
 Copy-Item (Join-Path (Split-Path $Exe) 'dnc_config.exe') -Destination $work
@@ -137,9 +145,10 @@ if ($p.ExitCode -or (Test-Path "$work/config.dat")) { throw 'Codepage persistenc
 Test-Package '中'
 Test-Package 'ﾖﾐ' $false '--codepage=auto'
 Test-Package '中'
-$p = Start-Process "$work/dnc.exe" -WorkingDirectory $work -ArgumentList '--headless --frames 1 --codepage=bad' -NoNewWindow -PassThru -Wait
+$p = Start-Process "$work/dnc.exe" -WorkingDirectory $work -ArgumentList '--headless --mute=1 --frames 1 --codepage=bad' -NoNewWindow -PassThru -Wait
 if ($p.ExitCode -ne 1) { throw 'Accepted invalid codepage' }
 
+Move-Item -LiteralPath "$work/国.fixture" -Destination "$work/国.dnh"
 foreach ($case in @(@('--precompile 国.dnh',0), @('--precompile 国.dnh --codepage=cp932',1), @('--codepage=auto --precompile 国.dnh',0))) {
     $p = Start-Process "$work/dnc.exe" -WorkingDirectory $work -ArgumentList $case[0] -NoNewWindow -PassThru -Wait -RedirectStandardOutput "$work/out" -RedirectStandardError "$work/err"
     if ($p.ExitCode -ne $case[1] -or (Get-Content "$work/out" -Raw) -notmatch "failures=$($case[1])\s*$") {
@@ -155,4 +164,14 @@ foreach ($page in 'auto','cp936','cp932') {
     } elseif ($p.ExitCode -or (Get-Content "$work/out" -Raw) -notmatch 'shaders=1') { throw 'GBK shader compile failed' }
 }
 'CP936 definition path, package, include, warm cache, CLI precedence and offline script and shader compile passed'
+# The same Shift-JIS bytes must address one key, even across a GBK comment.
+$entry = '#TouhouDanmakufu[Package]' + "`n" + '#include "./part.txt"' + "`n" +
+    '@Initialize { CreateCommonDataArea("System"); SetAreaCommonData("System","難易度",42); CheckPart(); } @MainLoop {}'
+[IO.File]::WriteAllText("$work/test.dnh", $entry, $encodings[0])
+$helper = 'function CheckPart(){ assert(GetAreaCommonData("System","難易度",0)==42,"key split"); WriteLog("難易度"); }'
+[IO.File]::WriteAllBytes("$work/part.txt", $encodings[0].GetBytes($helper) + $gbk.GetBytes('// 国'))
+$gbkKey = $gbk.GetString($encodings[0].GetBytes('難易度'))
+Test-Package $gbkKey $false '--codepage=auto'
+Test-Package '難易度' $false '--codepage=cp932'
+Test-Package $gbkKey $false '--codepage=auto'
 & "$PSScriptRoot/finish-fixture.ps1" -Root (Get-Location).Path -Directory $work

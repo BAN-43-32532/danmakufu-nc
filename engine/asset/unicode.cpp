@@ -51,21 +51,6 @@ constexpr auto invalid = std::unexpected(error::invalid_stream);
   }
   return (high >= 2 && (high > low_zero * 2 || (cjk > 0 && high > low_ascii))) || (newlines >= 1 && low_zero == 0);
 }
-
-[[nodiscard]] auto prefer_cp932(std::wstring_view utf8_wide, CodepagePreference pref) noexcept -> bool {
-  bool non_ascii     = false;
-  bool has_wide_utf8 = false;
-  while (!utf8_wide.empty()) {
-    auto const cp = take_point(utf8_wide);
-    if (!scalar(cp)) return true;
-    if (cp >= 0x80u) {
-      non_ascii = true;
-      if (cp <= 0x9fu) return true;
-      if (cp >= 0x800u) has_wide_utf8 = true;
-    }
-  }
-  return pref == CodepagePreference::cp932 && non_ascii && !has_wide_utf8;
-}
 }  // namespace
 
 auto from_utf8(std::string_view text) -> result<std::wstring> {
@@ -297,12 +282,7 @@ auto decode_text(std::span<std::byte const> bytes, CodepagePreference pref) -> r
     return DecodedText{std::move(out), be ? utf16_be_bom : le ? utf16_le_bom : utf16_le};
   }
   auto wide = from_utf8(data.substr(bom ? 3 : 0));
-  if (wide) {
-    if (!bom && pref != CodepagePreference::cp936 && prefer_cp932(*wide, pref)) {
-      if (auto sj = decode_ansi(data, 932)) return DecodedText{std::move(*sj), cp932};
-    }
-    return DecodedText{std::move(*wide), bom ? utf8_bom : utf8};
-  }
+  if (wide) { return DecodedText{std::move(*wide), bom ? utf8_bom : utf8}; }
   if (bom) return invalid;
   if (pref != CodepagePreference::cp936) {
     if (auto sj = decode_ansi(data, 932)) return DecodedText{std::move(*sj), cp932};

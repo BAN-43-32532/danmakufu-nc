@@ -252,11 +252,13 @@ auto IncludeExpander::expand(
   bool                  converted_root,
   IncludeScope          scope
 ) -> std::expected<Expanded, IncludeError> {
-  Expanded   out;
-  auto const key = cache.directory.empty() || path.empty() ? path : callbacks.disk_name(path);
-  out.seed       = fingerprint(
-    std::as_bytes(std::span(key)), profile.fingerprint(cache.key) ^ std::to_underlying(text::script_codepage())
-  );
+  Expanded       out;
+  auto const     key            = cache.directory.empty() || path.empty() ? path : callbacks.disk_name(path);
+  // Version the decoder policy as well as the resolved ANSI page. Even an
+  // explicit CP932 session now reads valid UTF-8 verbatim.
+  constexpr auto decoder_policy = std::string_view{"utf8-first/session-ansi-v1"};
+  auto const     policy         = fingerprint(std::as_bytes(std::span{decoder_policy}), profile.fingerprint(cache.key));
+  out.seed = fingerprint(std::as_bytes(std::span{key}), policy ^ std::to_underlying(text::script_codepage()));
   if (scope != IncludeScope::global && matches(profile.enabled, Dialect::ph3sx))
     out.seed = fingerprint(std::as_bytes(std::span{&scope, 1}), out.seed);
   cache.key                       = out.seed;

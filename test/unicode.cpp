@@ -43,7 +43,12 @@ auto bomless_utf8() -> void {
   expect("\xc2\xb0", utf8, L"°");
   expect("\xca\xb0", utf8, L"\u02b0");
   expect("éüñ ©×± ΩЯ", utf8, L"éüñ ©×± ΩЯ");
-  expect("\xc2\x81\x41", cp932, L"ﾂ、");
+  expect(
+    "\xc2\x81\x41",
+    utf8,
+    L"\x81"
+    L"A"
+  );
 }
 
 auto replacement_cases() -> void {
@@ -122,9 +127,9 @@ int main() {
   expect("\xb6\x93\xfa\x96\x7b", cp932, L"ｶ日本");
   expect("\xc0\xaf", cp932, L"ﾀｯ");
   bomless_utf8();
-  check(preferred("\xc3\xbd", forced932)->text == L"ﾃｽ");
-  check(preferred("\xc2\xb0", forced932)->text == L"ﾂｰ");
-  check(preferred("\xca\xb0", forced932)->text == L"ﾊｰ");
+  check(preferred("\xc3\xbd", forced932)->text == L"ý");
+  check(preferred("\xc2\xb0", forced932)->text == L"°");
+  check(preferred("\xca\xb0", forced932)->text == L"\u02b0");
   expect("\x83\x65\x83\x58\x83\x67", cp932, L"テスト");
   expect("A𠀋🌟日", utf8, L"A𠀋🌟日");
   expect("日本語UTF8", utf8, L"日本語UTF8");

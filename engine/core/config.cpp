@@ -42,8 +42,58 @@ auto valid(std::string_view key, std::string_view value) -> bool {
   return engine::presentation::valid_option(key, value);
 }
 
+namespace {
+// Decide before launching any loaders. A file that only decodes as GBK is
+// evidence for all ANSI siblings, including ambiguous shared data keys.
+auto script_page(std::string const& root, std::string_view requested) -> std::string_view {
+  if (requested != "auto") return requested;
+  if (root.empty()) return "cp932";
+  std::vector<std::string> pending{root};
+  while (!pending.empty()) {
+    auto const directory = std::move(pending.back());
+    pending.pop_back();
+    auto entries = io::list_directory(directory);
+    if (!entries) continue;
+    for (auto const& entry: *entries) {
+      if (entry.is_reparse_point || entry.name == "." || entry.name == "..") continue;
+      if (entry.is_directory) {
+        if (entry.name != "dnc_cache" && !entry.name.starts_with('.')) pending.push_back(directory + entry.name + "/");
+        continue;
+      }
+      if (!entry.is_regular_file) continue;
+      auto const suffix = entry.name.rfind('.');
+      if (suffix == entry.name.npos) continue;
+      auto extension = entry.name.substr(suffix);
+      for (auto& c: extension)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+      if (extension != ".dnh" && extension != ".txt" && extension != ".fx") continue;
+      auto const bytes = vfs::read_file_bytes(directory + entry.name);
+      if (!bytes || bytes->empty()) continue;
+      auto const raw = std::string_view{reinterpret_cast<char const*>(bytes->data()), bytes->size()};
+      if (extension == ".txt" && !raw.contains("#") && !raw.contains("{") && !raw.contains(";")) continue;
+      if (ranges::all_of(raw, [](unsigned char c) { return c > 0 && c < 0x80; })) continue;
+      auto const decoded = text::decode_text(*bytes);
+      if (!decoded) continue;
+      if (decoded->encoding == text::Encoding::cp936) return "cp936";
+      // GBK "汉化" and "简体中文" can also form valid Shift-JIS byte pairs.
+      // Confirm the decoded phrase so a substring straddling two characters cannot select GBK.
+      if (
+        decoded->encoding == text::Encoding::cp932
+        && (raw.contains("\xba\xba\xbb\xaf") || raw.contains("\xbc\xf2\xcc\xe5\xd6\xd0\xce\xc4"))
+      ) {
+        auto const chinese = text::decode_ansi(raw, 936);
+        if (chinese && (chinese->contains(L"汉化") || chinese->contains(L"简体中文"))) return "cp936";
+      }
+    }
+  }
+  return "cp932";
+}
+}  // namespace
+
 Configuration::Configuration(std::string root, std::string_view override_page): root_(std::move(root)) {
   if (!root_.empty() && !root_.ends_with('/') && !root_.ends_with('\\')) root_ += '/';
+  auto const initial = script_page(root_, override_page.empty() ? "auto" : override_page);
+  text::set_script_codepage(initial);
   utility::PropertyFile prop;
   if (prop.load(io::resolved_utf8(root_ + "th_dnh.def"))) {
     path_package_script_ = prop.get_string("package.script.main");
@@ -61,8 +111,19 @@ Configuration::Configuration(std::string root, std::string_view override_page): 
                              || prop.has_property("skip.rate")
                              || has_standard_fps_def_key_;
   }
+
   if (!load_config_file()) { graphics["ui_language"] = platform::default_ui_language(); }
-  text::set_script_codepage(override_page.empty() ? graphics.at("script_codepage") : override_page);
+  auto const requested = override_page.empty() ? std::string_view{graphics.at("script_codepage")} : override_page;
+  if (requested == "auto" || requested == initial) return;
+  text::set_script_codepage(requested);
+  // The saved preference becomes available after definition-based engine detection.
+  // Reload the two text fields with the same decoder the package will use.
+  utility::PropertyFile resolved;
+  if (resolved.load(io::resolved_utf8(root_ + "th_dnh.def"))) {
+    path_package_script_ = resolved.get_string("package.script.main");
+    if (!path_package_script_.empty()) path_package_script_ = root_ + path_package_script_;
+    window_title_ = resolved.get_string("window.title");
+  }
 }
 
 namespace {
