@@ -52,6 +52,41 @@ struct MotionSnapshot {
   }
 };
 
+// A history sample is reusable only across consecutive logical frames with the same draw owner.
+struct MotionHistory {
+  PoseKey              key{};
+  std::uint64_t        tick{};
+  std::array<Point, 4> points{};
+  std::size_t          count{};
+
+  [[nodiscard]] auto push(MotionSnapshot const& pose, std::uint64_t anchor) noexcept -> std::optional<Point> {
+    if (key != pose.key || tick + 1 != anchor) count = 0;
+    key  = pose.key;
+    tick = anchor;
+    std::ranges::move(std::span{points}.subspan(1), points.begin());
+    points.back() = pose.from;
+    count         = std::ranges::min(count + 1, points.size());
+    if (count != points.size() || !(pose.radius > 0)) return {};
+    auto const v0 = points[1] - points[0], v1 = points[2] - points[1], v2 = points[3] - points[2];
+    auto const a = v2 - v1, jerk = a - (v1 - v0);
+    auto const speed     = std::hypot(v2.x, v2.y);
+    // Reserve half the collision radius for a curve's sagitta and one quarter of a step
+    // for variation in acceleration. Never bridge a stop, reversal or topology change.
+    auto const tolerance = std::ranges::min(.5 * pose.radius, .25 * speed);
+    if (!speed) return pose.from;
+    if (
+      v1.dot(v2) <= 0
+      || v0.dot(v1) <= 0
+      || std::hypot(jerk.x, jerk.y) > tolerance
+      || std::abs(v1.cross(v2)) > speed * tolerance
+      || std::hypot(a.x, a.y) > pose.radius
+    )
+      return {};
+    auto const next = pose.from + v2 + a;
+    return next.finite() ? std::optional{next} : std::nullopt;
+  }
+};
+
 struct Pose {
   Point  center{};
   double angle{}, scale{1};

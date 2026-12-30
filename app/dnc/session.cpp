@@ -141,6 +141,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
     return ok ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
   }
   bool                    headless = false, warp = false, dump_layers = false;
+  auto                    motion_probe = Application::MotionProbe::off;
   int                     warp_from{}, warp_scale{1}, stage_seed{};
   bool                    sample_only{}, hold_shot{}, through_stages{};
   std::map<int, int>      captures, stage_captures;
@@ -189,6 +190,8 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
     } else if (arg == "--live-stage") live_stage = true;
     else if (arg == "--invincible") invincible = true;
     else if (arg == "--menu-only") menu_only = true;
+    else if (arg == "--motion-probe=repeat") motion_probe = Application::MotionProbe::repeat;
+    else if (arg == "--motion-probe=smooth") motion_probe = Application::MotionProbe::smooth;
     else if (arg == "--warp-render") warp = true;
     else if (arg == "--sample-only") sample_only = true;
     else if (arg == "--through-stages") through_stages = true;
@@ -259,6 +262,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
       }
     } else if (arg.starts_with("--") && arg != "--no-update") return SDL_APP_FAILURE;
   }
+  if (motion_probe != Application::MotionProbe::off && (!warp || !headless)) return SDL_APP_FAILURE;
   if ((!warp && !dump.empty()) || (!headless && (warp || (!sampling && (!keys.empty() || stage_limit)))))
     return SDL_APP_FAILURE;
   if (loading_bench && (headless || ranges::contains(args, std::string_view{"--frame-samples"})))
@@ -414,6 +418,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   );
   app->socd_last_input = engine::presentation::option_flag(options, "socd_last_input", false);
   app->pulse           = pulse;
+  app->motion_probe    = motion_probe;
   app->warp            = warp;
   app->dump            = std::move(dump);
   app->warp_from       = warp_from;

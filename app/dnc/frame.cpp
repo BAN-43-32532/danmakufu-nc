@@ -81,6 +81,112 @@ auto Application::resume_timing() -> void {
 // Script update and draw durations use 100 ns units, matching the desktop timer ABI.
 using ScriptTime = chrono::duration<std::int64_t, std::ratio<1, 10'000'000>>;
 
+auto Application::show_extra(engine::platform::DisplaySlot const& schedule) -> bool {
+  auto& snapshot = graphics.preview;
+  auto* stage    = system ? system->get_stage_controller() : nullptr;
+  auto  ready    = true;
+  if (stage && snapshot.valid && !snapshot.tracks.empty()) {
+    auto const& data = stage->get_stage_information();
+    if (!data || data->is_pause() || data->is_end()) snapshot.valid = false;
+    if (auto* player = stage->borrow_player(); player && snapshot.valid) {
+      auto const predict = experience && !input_frozen && !data->is_replay();
+      auto const peek    = [&](int id, bool resolve) {
+        auto it = bindings.find(id);
+        if (it == bindings.end()) return 0;
+        auto const& binding = it->second;
+        return input.peek(binding.get_key_code(), {binding.get_pad_index(), binding.get_pad_button()}, resolve);
+      };
+      engine::input::SocdResolver::Directions predicted{};
+      if (predict) {
+        auto resolver = socd_resolver;
+        for (auto i = 0uz; i < predicted.size(); ++i) predicted[i] = peek(static_cast<int>(i), socd_last_input);
+        predicted = resolver.step(socd_last_input, predicted);
+      }
+      auto const read = [&](int id) -> std::optional<int> {
+        if (data->is_replay()) {
+          auto* replay = stage->get_key_replay_manager();
+          return replay ? replay->peek(id) : std::nullopt;
+        }
+        if (motion_probe != MotionProbe::off) {
+          auto state = KEY_FREE;
+          auto step  = [&](auto const& timeline, int tick) {
+            if (auto it = timeline.find(tick); it != timeline.end() && it->second == id) state = KEY_PULL;
+            if (auto it = timeline.find(tick + 1); it != timeline.end() && it->second == id) state = KEY_PUSH;
+          };
+          step(keys, frames + 1);
+          if (sampled_frame >= 0) step(stage_keys, sampled_frame);
+          return state;
+        }
+        if (input_frozen) return key(id);
+        if (predict) return id == game::Services::KEY_SLOWMOVE ? peek(id, false) : predicted[static_cast<unsigned>(id)];
+        return {};
+      };
+      bool       known = true;
+      auto const down  = [&](int id) {
+        auto const state = read(id);
+        known           &= state.has_value();
+        return state == KEY_HOLD || state == KEY_PUSH;
+      };
+      engine::stg::PlayerInput keys_next{
+        down(game::Services::KEY_LEFT),
+        down(game::Services::KEY_RIGHT),
+        down(game::Services::KEY_UP),
+        down(game::Services::KEY_DOWN),
+        down(game::Services::KEY_SLOWMOVE)
+      };
+      auto const next = player->preview_player(keys_next);
+      if (!known) {
+        ready           = false;
+        snapshot.reason = engine::session::DrawSnapshot::Reason::input;
+      }
+        else if(!next || (snapshot.has_items && !snapshot.resolved &&
+          (!stage->get_item_manager() || !stage->get_item_manager()->resolve_preview({next->x,next->y}))) ||
+          !snapshot.resolve_player({next->x,next->y}))
+        snapshot.reject(engine::session::DrawSnapshot::Reason::contact);
+    }
+  }
+  // Initial estimates are the 10k preview CPU and GPU targets from the motion study.
+  constexpr auto cpu = chrono::microseconds{500}, gpu = chrono::microseconds{2000};
+  auto const     remaining =
+    headless ? schedule.remaining : schedule.remaining - (chrono::nanoseconds{core.pacer.now_ns()} - schedule.time);
+  return ready
+      && graphics.try_present_extra(
+        schedule.tick,
+        schedule.epoch,
+        schedule.alpha,
+        remaining,
+        {.cpu = cpu, .gpu = gpu, .present = cpu, .safety = cpu}
+      );
+}
+
+auto Application::probe_motion() -> void {
+  using Reason        = engine::session::DrawSnapshot::Reason;
+  auto&      snapshot = graphics.preview;
+  auto const before   = snapshot.submitted;
+  auto const shown    = show_extra(
+    {.kind        = engine::platform::SlotKind::extra,
+     .tier        = engine::platform::PhaseTier::fixed,
+     .tick        = snapshot.tick,
+     .epoch       = snapshot.epoch,
+     .remaining   = chrono::seconds{1},
+     .logic_steps = 0,
+     .alpha       = .5}
+  );
+  ++coverage.anchors;
+  auto const moved = snapshot.submitted != before;
+  if (moved) ++coverage.accepted;
+  auto reason = snapshot.reason;
+  if (!moved && reason == Reason::none) reason = shown ? Reason::geometry : Reason::budget;
+  ++coverage.reasons[static_cast<std::size_t>(reason)];
+  for (auto const& track: snapshot.tracks) {
+    auto const d      = track.pose.to - track.pose.from;
+    auto const length = std::hypot(d.x, d.y);
+    ++coverage.tracks;
+    coverage.distance += length;
+    if (moved) coverage.projected += length;
+  }
+}
+
 auto Application::iterate() -> bool {
   if (!running) return false;
   engine::platform::DisplaySlot schedule;
@@ -97,68 +203,7 @@ auto Application::iterate() -> bool {
   graphics.extra_slot          = schedule.kind == engine::platform::SlotKind::extra;
   graphics.interpolation_alpha = graphics.extra_slot ? schedule.alpha : 0.;
   if (graphics.extra_slot) {
-    auto& snapshot = graphics.preview;
-    auto* stage    = system ? system->get_stage_controller() : nullptr;
-    auto  ready    = true;
-    if (stage && snapshot.valid && !snapshot.tracks.empty()) {
-      auto const& data = stage->get_stage_information();
-      if (!data || data->is_pause() || data->is_end()) snapshot.valid = false;
-      if (auto* player = stage->borrow_player(); player && snapshot.valid) {
-        auto const predict = experience && !input_frozen && !data->is_replay();
-        auto const peek    = [&](int id, bool resolve) {
-          auto it = bindings.find(id);
-          if (it == bindings.end()) return 0;
-          auto const& binding = it->second;
-          return input.peek(binding.get_key_code(), {binding.get_pad_index(), binding.get_pad_button()}, resolve);
-        };
-        engine::input::SocdResolver::Directions predicted{};
-        if (predict) {
-          auto resolver = socd_resolver;
-          for (auto i = 0uz; i < predicted.size(); ++i) predicted[i] = peek(static_cast<int>(i), socd_last_input);
-          predicted = resolver.step(socd_last_input, predicted);
-        }
-        auto const read = [&](int id) -> std::optional<int> {
-          if (data->is_replay()) {
-            auto* replay = stage->get_key_replay_manager();
-            return replay ? replay->peek(id) : std::nullopt;
-          }
-          if (input_frozen) return key(id);
-          if (predict)
-            return id == game::Services::KEY_SLOWMOVE ? peek(id, false) : predicted[static_cast<unsigned>(id)];
-          return {};
-        };
-        bool       known = true;
-        auto const down  = [&](int id) {
-          auto const state = read(id);
-          known           &= state.has_value();
-          return state == KEY_HOLD || state == KEY_PUSH;
-        };
-        engine::stg::PlayerInput keys_next{
-          down(game::Services::KEY_LEFT),
-          down(game::Services::KEY_RIGHT),
-          down(game::Services::KEY_UP),
-          down(game::Services::KEY_DOWN),
-          down(game::Services::KEY_SLOWMOVE)
-        };
-        auto const next = player->preview_player(keys_next);
-        if (!known) ready = false;
-        else if(!next || (snapshot.has_items && !snapshot.resolved &&
-          (!stage->get_item_manager() || !stage->get_item_manager()->resolve_preview({next->x,next->y}))) ||
-          !snapshot.resolve_player({next->x,next->y}))
-          snapshot.valid = false;
-      }
-    }
-    // Initial estimates are the 10k preview CPU and GPU targets from the motion study.
-    constexpr auto cpu = chrono::microseconds{500}, gpu = chrono::microseconds{2000};
-    auto const     remaining = schedule.remaining - (chrono::nanoseconds{core.pacer.now_ns()} - schedule.time);
-    bool const     shown     = ready
-                            && graphics.try_present_extra(
-                          schedule.tick,
-                          schedule.epoch,
-                          schedule.alpha,
-                          remaining,
-                          {.cpu = cpu, .gpu = gpu, .present = cpu, .safety = cpu}
-                        );
+    auto const shown = show_extra(schedule);
     if (graphics.failed) {
       recover();
       resume_timing();
@@ -319,6 +364,11 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
     auto&              meter      = graphics.times;
     auto const         start_draw = graphics.drill ? chrono::steady_clock::now() : chrono::steady_clock::time_point{};
     meter                         = {};
+    if (motion_probe != MotionProbe::off) {
+      graphics.preview.begin(static_cast<std::uint64_t>(frames + 1), core.pacer.epoch());
+      graphics.preview.experience = experience;
+      graphics.preview.valid      = motion_probe == MotionProbe::smooth;
+    }
     begin();
     auto const render_start = chrono::steady_clock::now();
     this->render();
@@ -327,6 +377,7 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
       meter.build = chrono::duration<double, std::milli>(chrono::steady_clock::now() - start_draw).count();
     if (dump_layers && sampled_frame + 1 == stage_limit) dump_projected_layers(dump);
     end(screenshot, display);
+    if (motion_probe != MotionProbe::off) probe_motion();
     auto save = [&](char const* suffix, int n) {
       return capture(graphics.output, dump + suffix + std::to_string(n) + ".bmp", {});
     };
@@ -591,6 +642,20 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
       auto rng = data->get_mersenne_twister();
       summary +=
         std::format(" seed={} input_hash={:016x} paused={:d}", rng ? rng->get_seed() : 0, input_hash, data->is_pause());
+    }
+    if (motion_probe != MotionProbe::off) {
+      auto const& c = coverage;
+      output(
+        std::format(
+          "motion anchors={} accepted={} tracks={} distance={} projected={} reasons={}\n",
+          c.anchors,
+          c.accepted,
+          c.tracks,
+          c.distance,
+          c.projected,
+          c.reasons
+        )
+      );
     }
     journal.write(summary);
     output(summary + "\n");

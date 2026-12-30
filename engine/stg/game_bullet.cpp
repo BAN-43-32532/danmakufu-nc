@@ -1118,12 +1118,12 @@ auto ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
       || selected->motion.size() >= session::DrawSnapshot::capacity
       || camera.m != math::identity().m
     ) {
-      snapshot.valid = false;
+      snapshot.reject(session::DrawSnapshot::Reason::shot);
       return;
     }
     auto const next = mover->preview();
     if (!next) {
-      snapshot.valid = false;
+      snapshot.reject(session::DrawSnapshot::Reason::shot);
       return;
     }
     auto const          id = static_cast<unsigned>(object_id);
@@ -1141,7 +1141,7 @@ auto ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
       pose.to.y = queue ? std::round(static_cast<float>(pose.to.y)) : std::trunc(pose.to.y);
     }
     if (data.rules[row].custom || image->entry().collisions.empty()) {
-      snapshot.valid = false;
+      snapshot.reject(session::DrawSnapshot::Reason::shot);
       return;
     }
     for (auto const& circle: image->entry().collisions) {
@@ -1844,7 +1844,7 @@ auto StgItemManager::draw_user(int id, engine::math::Mat4 mat, bool subpixel, bo
     || mat.m != math::identity().m
     || batch->motion.size() >= session::DrawSnapshot::capacity
   ) {
-    snapshot.valid = false;
+    snapshot.reject(session::DrawSnapshot::Reason::item);
     return;
   }
   auto const index = static_cast<unsigned>(id);

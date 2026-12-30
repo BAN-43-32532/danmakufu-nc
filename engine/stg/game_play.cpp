@@ -364,7 +364,7 @@ auto StgStageController::render_frame() -> void {
               .object  = {id, object_manager_main_->slot_ticket(id).generation}
             });
             if (!pose || preview.enemies.size() >= session::DrawSnapshot::capacity) {
-              preview.valid = false;
+              preview.reject(session::DrawSnapshot::Reason::enemy);
               break;
             }
             preview.enemies.push_back(*pose);
@@ -374,7 +374,7 @@ auto StgStageController::render_frame() -> void {
         if (auto* player = borrow_player()) {
           auto const id     = static_cast<unsigned>(object_manager_main_->get_player_object_id());
           auto const radius = player->preview_radius();
-          if (!radius) preview.valid = false;
+          if (!radius) preview.reject(session::DrawSnapshot::Reason::player);
           else
             preview.player = ecs::MotionSnapshot{
               .key =
@@ -419,7 +419,7 @@ auto StgStageController::render_frame() -> void {
             }
             return mapped;
           };
-          if (!project()) snapshot.valid = false;
+          if (!project()) snapshot.reject(session::DrawSnapshot::Reason::script);
         }
       }
     } else pause_manager_->render_frame();

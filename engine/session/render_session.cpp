@@ -731,7 +731,7 @@ auto DrawSnapshot::project(double u) noexcept -> bool {
 auto RenderSession::capture_draws(gfx::RenderFrame const& src, bool tail) -> void {
   auto& snapshot = preview;
   if (!snapshot.capture || !snapshot.valid || snapshot.tracks.empty()) return;
-  auto reject = [&] { snapshot.valid = false; };
+  auto reject = [&] { snapshot.reject(DrawSnapshot::Reason::resource); };
   if (src.presents.size() != 1 || src.passes.empty() || instances_.size() > DrawSnapshot::capacity) return reject();
   auto const& present_pass = src.presents.front();
   auto const  split        = !tail && text_layer_.generation && present_pass.destination == text_layer_;

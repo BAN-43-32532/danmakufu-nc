@@ -98,6 +98,19 @@ auto poses() -> void {
   check(fit.has_value());
   auto const middle = fit->at(a.front(), b.front(), .5);
   check(std::abs(middle.dot(middle) - 1.) < 1e-12);
+  MotionHistory  history;
+  MotionSnapshot sample{.key = key, .radius = 4};
+  for (auto i = 1u; i <= 3; ++i) {
+    sample.from.x = i;
+    check(!history.push(sample, i));
+  }
+  sample.from.x     = 4;
+  auto const linear = history.push(sample, 4);
+  check(linear && linear->x == 5);
+  sample.from.x = 3;
+  check(!history.push(sample, 5));
+  ++sample.key.object.generation;
+  check(!history.push(sample, 6));
   MotionSnapshot player{},shot{.from={-6,0},.to={6,0}};
   check(!safe(player, shot, 2));
   shot.from.y = shot.to.y = 3;

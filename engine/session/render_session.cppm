@@ -104,6 +104,28 @@ struct DrawSnapshot {
     frame.tag     = {samples.issued, extra, first, last};
   }
 
+  enum class Reason : std::uint8_t {
+    none,
+    geometry,
+    enemy,
+    shot,
+    player,
+    item,
+    script,
+    input,
+    contact,
+    resource,
+    budget,
+    count
+  };
+  Reason reason{};
+
+  auto reject(Reason why) noexcept -> void {
+    if (valid) reason = why;
+    valid = false;
+  }
+
+  std::vector<ecs::MotionHistory>      history;
   std::vector<Track>                   tracks;
   std::vector<gfx::SpriteInstance>     original, projected;
   gfx::RenderFrame                     scene, text, repeat;
@@ -138,6 +160,7 @@ struct DrawSnapshot {
     tick  = anchor;
     epoch = generation;
     tracks.clear();
+    reason = Reason::none;
     player.reset();
     enemies.clear();
     drawing.reset();
@@ -154,7 +177,13 @@ struct DrawSnapshot {
       valid = false;
       return;
     }
-    tracks.push_back({pose, instance});
+    auto value = pose;
+    if (experience && !pose.player && !pose.item) {
+      if (history.size() <= tracks.size()) history.resize(tracks.size() + 1);
+      auto const estimate = history[tracks.size()].push(pose, tick);
+      if (estimate && pose.from.x == pose.to.x && pose.from.y == pose.to.y) value.to = *estimate;
+    }
+    tracks.push_back({value, instance});
   }
 
   [[nodiscard]] auto project(double u) noexcept -> bool;

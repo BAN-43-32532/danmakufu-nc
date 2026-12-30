@@ -127,16 +127,27 @@ export struct Application {
   auto transition() -> void;
   Application(engine::session::EngineCore&, Configuration&);
   ~Application();
-  Application(Application const&)                                   = delete;
-  Application(Application&&)                                        = delete;
-  auto                operator=(Application const&) -> Application& = delete;
-  auto                operator=(Application&&) -> Application&      = delete;
-  auto                reset() -> void;
-  auto                work() -> void;
-  auto                paint_scene() -> void;
-  auto                render() -> void;
-  auto                start(SDL_Window*) -> bool;
-  auto                start_system() -> bool;
+  Application(Application const&)                    = delete;
+  Application(Application&&)                         = delete;
+  auto operator=(Application const&) -> Application& = delete;
+  auto operator=(Application&&) -> Application&      = delete;
+  auto reset() -> void;
+  auto work() -> void;
+  auto paint_scene() -> void;
+  auto render() -> void;
+  auto start(SDL_Window*) -> bool;
+  auto start_system() -> bool;
+  enum class MotionProbe : std::uint8_t { off, repeat, smooth };
+  MotionProbe motion_probe{};
+
+  struct Coverage {
+    std::uint64_t anchors{}, tracks{}, accepted{};
+    double        distance{}, projected{};
+    std::array<std::uint64_t, static_cast<std::size_t>(engine::session::DrawSnapshot::Reason::count)> reasons{};
+  } coverage;
+
+  auto                show_extra(engine::platform::DisplaySlot const& schedule) -> bool;
+  auto                probe_motion() -> void;
   auto                iterate() -> bool;
   auto                logic_step(bool final_step, unsigned steps) -> bool;
   auto                finish() -> void;
