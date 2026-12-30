@@ -598,8 +598,8 @@ class ScriptRegistry {
         ++it;
         continue;
       }
-      bool const  ending = Hooks::ended(owner);
-      std::size_t position{};
+      bool const                           ending = Hooks::ended(owner);
+      std::ranges::range_difference_t<Run> position{};
       if constexpr (std::ranges::random_access_range<Run>) position = it - running_.begin();
       if (!dispatch(owner, ending)) return;
       if constexpr (std::ranges::random_access_range<Run>) it = running_.begin() + position;

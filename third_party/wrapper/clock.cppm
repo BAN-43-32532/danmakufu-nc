@@ -2,6 +2,7 @@ module;
 #ifdef __EMSCRIPTEN__
 #include <SDL3/SDL_timer.h>
 #else
+#include <cerrno>
 #include <pthread.h>
 #include <signal.h>
 #include <time.h>
