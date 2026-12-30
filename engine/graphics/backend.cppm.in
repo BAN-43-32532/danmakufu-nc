@@ -14,5 +14,7 @@ struct Selection: BackendList<First, Other...> {
   }
 };
 
-using Backends = Selection<@backend_types @>;
+// clang-format off
+using Backends = Selection<@backend_types@>;
+// clang-format on
 }  // namespace engine::graphics
