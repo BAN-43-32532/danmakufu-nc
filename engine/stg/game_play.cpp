@@ -349,79 +349,89 @@ auto StgStageController::run_frame_step() -> void {
   });
 }
 
+namespace {
+auto render_anchor(StgStageController& stage, auto&& submit) -> void {
+  auto* host = context().services.graphics;
+  if (!host || !host->preview.capture || !host->preview.valid) return submit();
+  {
+    auto& preview = host->preview;
+    auto* enemies = stage.get_enemy_manager();
+    auto  manager = stage.get_main_object_manager();
+    if (enemies) {
+      for (auto const& enemy: enemies->get_enemy_list()) {
+        if (!enemy || !enemy->is_visible()) continue;
+        auto const id   = static_cast<unsigned>(enemy->get_object_id());
+        auto       pose = enemy->preview_enemy({
+          .manager = reinterpret_cast<std::uintptr_t>(manager.get()),
+          .epoch   = preview.epoch,
+          .object  = {id, manager->slot_ticket(id).generation}
+        });
+        if (!pose || preview.enemies.size() >= session::DrawSnapshot::capacity) {
+          preview.reject(session::DrawSnapshot::Reason::enemy);
+          break;
+        }
+        preview.enemies.push_back(*pose);
+      }
+      ranges::sort(preview.enemies, {}, [](auto const& pose) { return pose.key.object.id; });
+    }
+    if (auto* player = stage.borrow_player()) {
+      auto const id     = static_cast<unsigned>(manager->get_player_object_id());
+      auto const radius = player->preview_radius();
+      if (!radius) preview.reject(session::DrawSnapshot::Reason::player);
+      else
+        preview.player = ecs::MotionSnapshot{
+          .key =
+            {.manager = reinterpret_cast<std::uintptr_t>(manager.get()),
+                  .epoch   = preview.epoch,
+                  .object  = {id, manager->slot_ticket(id).generation}},
+          .from   = {player->x_value(), player->y_value()},
+          .radius = *radius,
+          .player = true
+        };
+    }
+  }
+  submit();
+  if (!host->preview.valid) return;
+  auto& snapshot = host->preview;
+  auto* scripts  = stage.get_script_manager_p();
+  if (!scripts) return;
+  auto manager = stage.get_main_object_manager();
+  if (snapshot.has_items && !snapshot.player) snapshot.reject(session::DrawSnapshot::Reason::item);
+  if (!snapshot.experience && scripts->get_all_script_thread_count()) {
+    auto const program = scripts->preview_program();
+    auto const project = [&] {
+      if (!program) return false;
+      auto const first = program->evaluate(0.), last = program->evaluate(1.);
+      if (!first || !last || first->id != last->id) return false;
+      auto mapped = false;
+      for (auto& track: snapshot.tracks) {
+        auto& pose = track.pose;
+        if (pose.key.object.id != first->id) continue;
+        if (
+          pose.player
+          || pose.key.primitive
+          || pose.key.manager != reinterpret_cast<std::uintptr_t>(manager.get())
+          || pose.key.object.generation != manager->slot_ticket(first->id).generation
+          || pose.from.x != first->x
+          || pose.from.y != first->y
+          || pose.from.x != pose.to.x
+          || pose.from.y != pose.to.y
+        )
+          return false;
+        pose.to = {last->x, last->y};
+        mapped  = true;
+      }
+      return mapped;
+    };
+    if (!project()) snapshot.reject(session::DrawSnapshot::Reason::script);
+  }
+}
+}  // namespace
+
 auto StgStageController::render_frame() -> void {
   info_stage_->render([&](engine::stg::Phase op) {
     if (op == engine::stg::Phase::render) {
-      if (auto* host = context().services.graphics; host && host->preview.capture && host->preview.valid) {
-        auto& preview = host->preview;
-        if (enemy_manager_) {
-          for (auto const& enemy: enemy_manager_->get_enemy_list()) {
-            if (!enemy || !enemy->is_visible()) continue;
-            auto const id   = static_cast<unsigned>(enemy->get_object_id());
-            auto       pose = enemy->preview_enemy({
-              .manager = reinterpret_cast<std::uintptr_t>(object_manager_main_.get()),
-              .epoch   = preview.epoch,
-              .object  = {id, object_manager_main_->slot_ticket(id).generation}
-            });
-            if (!pose || preview.enemies.size() >= session::DrawSnapshot::capacity) {
-              preview.reject(session::DrawSnapshot::Reason::enemy);
-              break;
-            }
-            preview.enemies.push_back(*pose);
-          }
-          ranges::sort(preview.enemies, {}, [](auto const& pose) { return pose.key.object.id; });
-        }
-        if (auto* player = borrow_player()) {
-          auto const id     = static_cast<unsigned>(object_manager_main_->get_player_object_id());
-          auto const radius = player->preview_radius();
-          if (!radius) preview.reject(session::DrawSnapshot::Reason::player);
-          else
-            preview.player = ecs::MotionSnapshot{
-              .key =
-                {.manager = reinterpret_cast<std::uintptr_t>(object_manager_main_.get()),
-                      .epoch   = preview.epoch,
-                      .object  = {id, object_manager_main_->slot_ticket(id).generation}},
-              .from   = {player->x_value(), player->y_value()},
-              .radius = *radius,
-              .player = true
-            };
-        }
-      }
-      object_manager_main_->render_object();
-      if (
-        auto* host = context().services.graphics;
-        host && host->preview.capture && host->preview.valid && script_manager_
-      ) {
-        auto& snapshot = host->preview;
-        if (snapshot.has_items && !snapshot.player) snapshot.valid = false;
-        if (!snapshot.experience && script_manager_->get_all_script_thread_count()) {
-          auto const program = script_manager_->preview_program();
-          auto const project = [&] {
-            if (!program) return false;
-            auto const first = program->evaluate(0.), last = program->evaluate(1.);
-            if (!first || !last || first->id != last->id) return false;
-            auto mapped = false;
-            for (auto& track: snapshot.tracks) {
-              auto& pose = track.pose;
-              if (pose.key.object.id != first->id) continue;
-              if (
-                pose.player
-                || pose.key.manager != reinterpret_cast<std::uintptr_t>(object_manager_main_.get())
-                || pose.key.object.generation != object_manager_main_->slot_ticket(first->id).generation
-                || pose.from.x != first->x
-                || pose.from.y != first->y
-                || pose.from.x != pose.to.x
-                || pose.from.y != pose.to.y
-              )
-                return false;
-              pose.to = {last->x, last->y};
-              mapped  = true;
-            }
-            return mapped;
-          };
-          if (!project()) snapshot.reject(session::DrawSnapshot::Reason::script);
-        }
-      }
+      render_anchor(*this, [&] { object_manager_main_->render_object(); });
     } else pause_manager_->render_frame();
   });
 }
@@ -702,7 +712,12 @@ auto StgSystemController::render_script_object() -> void {
     capacity = ranges::max(
       capacity, static_cast<int>(package_controller_->get_main_object_manager()->get_render_bucket_capacity()) - 1
     );
-  info_system_->ranges(capacity, [&](flow::PriorityRange r) { render_script_object(r.first, r.last, true); });
+  auto draw = [&] {
+    info_system_->ranges(capacity, [&](flow::PriorityRange r) { render_script_object(r.first, r.last, true); });
+  };
+  // Package playback interleaves priorities. Bind the whole group before the first bucket.
+  if (stage) render_anchor(*stage_controller_, draw);
+  else draw();
 }
 
 auto StgSystemController::render_script_object(int pri_min, int pri_max, bool main_pass) -> void {

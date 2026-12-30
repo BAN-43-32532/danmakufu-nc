@@ -177,6 +177,39 @@ auto Application::probe_motion() -> void {
   );
   ++coverage.anchors;
   auto const moved = snapshot.submitted != before;
+  // Offscreen audit only. The denominator must include shots whose group was
+  // rejected before any draw was recorded. Keep sampling outside the Extra timer.
+  if (auto* stage = system ? system->get_stage_controller() : nullptr) {
+    auto  manager = stage->get_main_object_manager();
+    auto* shots   = stage->get_shot_manager();
+    if (manager && shots) {
+      std::string row =
+        std::format("shot_sample {} {} {}", snapshot.tick, moved, static_cast<unsigned>(snapshot.reason));
+      for (auto id: shots->shot_ids(game::ShotView::OWNER_NULL)) {
+        auto* body = manager->movement_at(id);
+        if (!body) continue;
+        auto const index      = static_cast<unsigned>(id);
+        auto const generation = manager->slot_ticket(index).generation;
+        auto const mapped     = ranges::any_of(snapshot.tracks, [&](auto const& track) {
+          auto const& key = track.pose.key;
+          return key.manager == reinterpret_cast<std::uintptr_t>(manager.get())
+              && key.object.id == index
+              && key.object.generation == generation;
+        });
+        std::format_to(
+          std::back_inserter(row),
+          " {},{},{},{},{}",
+          id,
+          generation,
+          body->get_position_x(),
+          body->get_position_y(),
+          mapped
+        );
+      }
+      row += '\n';
+      output(row);
+    }
+  }
   if (moved) ++coverage.accepted;
   auto reason = snapshot.reason;
   if (!moved && reason == Reason::none) reason = shown ? Reason::geometry : Reason::budget;

@@ -9,6 +9,14 @@ struct BlendMapping {
   int mode, render;
 };
 
+// Clip-origin translation cancels in screen-space deltas. Rotation or zoom
+// needs the same proof for every member of the contact group.
+auto translation_only(math::Mat4 transform) -> bool {
+  if (!std::isfinite(transform.m[3][0]) || !std::isfinite(transform.m[3][1])) return false;
+  transform.m[3][0] = transform.m[3][1] = 0;
+  return transform.m == math::identity().m;
+}
+
 auto extended_shots() -> bool {
   auto const& dialect = context().client.dialect;
   return dialect && dialect->semantics.typed_int64;
@@ -1129,7 +1137,7 @@ auto ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
       || (!straight && !uniform && parts!=1)
       || (uniform && parts+1!=draw.curve->size())
       || !parts || selected->motion.size()+parts > session::DrawSnapshot::capacity
-      || camera.m != math::identity().m
+      || !translation_only(camera)
     ) {
       snapshot.reject(session::DrawSnapshot::Reason::shot);
       return;
@@ -1826,7 +1834,8 @@ auto StgItemManager::draw_item(int id, engine::math::Mat4 mat, bool subpixel, bo
     return;
   }
   // The built-in digit list bakes a shared transform. Hold it with the group.
-  if (auto* host = context().services.graphics; host && host->preview.capture) host->preview.valid = false;
+  if (auto* host = context().services.graphics; host && host->preview.capture)
+    host->preview.reject(session::DrawSnapshot::Reason::item);
   auto*                 m = objects.movement_at(id);
   engine::stg::Position pos{m->get_position_x(), m->get_position_y()};
   if (snap) pos = {std::trunc(pos.x), std::trunc(pos.y)};
@@ -1903,7 +1912,7 @@ auto StgItemManager::draw_user(int id, engine::math::Mat4 mat, bool subpixel, bo
     || begin != batch->motion.size() * 6
     || items.shader[r]
     || object_table().slot_targets.contains(id)
-    || mat.m != math::identity().m
+    || !translation_only(mat)
     || batch->motion.size() >= session::DrawSnapshot::capacity
   ) {
     snapshot.reject(session::DrawSnapshot::Reason::item);
