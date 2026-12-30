@@ -6,7 +6,7 @@ foreach(exclusion IN LISTS dnc_source_exclusions)
     list(FILTER engine_modules EXCLUDE REGEX "${exclusion}")
 endforeach()
 file(GLOB vendor_modules CONFIGURE_DEPENDS "third_party/wrapper/*.cppm")
-list(FILTER vendor_modules EXCLUDE REGEX "/(gl|stb|spdlog)[.]cppm$")
+list(FILTER vendor_modules EXCLUDE REGEX "/(audio|gl|stb|spdlog)[.]cppm$")
 file(GLOB bridges CONFIGURE_DEPENDS "third_party/wrapper/*.cpp")
 list(FILTER bridges EXCLUDE REGEX "/(dxbc|spdlog_bridge|sdl_main|config_file|llfio_bridge)[.]cpp$|_(windows|linux|macos|web|posix)[.]cpp$")
 

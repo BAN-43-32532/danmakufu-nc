@@ -44,3 +44,5 @@ endforeach()
 configure_file(engine/graphics/builtin_spirv_linux.cpp.in wrapper/builtin_spirv_linux.cpp @ONLY)
 list(APPEND dnc_platform_sources "${CMAKE_CURRENT_BINARY_DIR}/wrapper/builtin_spirv_linux.cpp"
     engine/graphics/probe_linux.cpp)
+list(APPEND dnc_vendor_modules third_party/wrapper/audio.cppm)
+list(APPEND dnc_platform_sources engine/audio/system_sdl.cpp)
