@@ -22,6 +22,7 @@ import dnc.engine.core.math;
 using engine::config::Configuration;
 using engine::platform::desktop::output;
 using engine::utility::PathProperty;
+namespace chrono    = std::chrono;
 namespace rt        = engine::runtime;
 namespace gfx       = engine::graphics;
 namespace game      = engine::stg::game;
@@ -306,7 +307,7 @@ void check_texture_bindings(Application& app) {
     check(static_cast<bool>(queue.start({std::move(paths), {}}, ctx.jobs, core.content, ctx.files, "")));
   };
   auto wait = [&] {
-    for (int i = 0; i < 5000 && queue.pending(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    for (int i = 0; i < 5000 && queue.pending(); ++i) std::this_thread::sleep_for(chrono::milliseconds{1});
     check(!queue.pending());
   };
   start(std::vector<std::string>(16, engine::io::utf8_path(name)));
@@ -698,7 +699,7 @@ void session_test_script_and_fps() {
   fps.rate = -1;
   fps.fps  = 0;
   check(fps.begin({.limit = 0}));
-  fps.end(0, false, false, false, [] {});
+  fps.end(chrono::nanoseconds{}, false, false, false, [] {});
 }
 }  // namespace
 
