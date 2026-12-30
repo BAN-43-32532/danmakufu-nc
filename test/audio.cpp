@@ -1448,14 +1448,14 @@ auto main(int argc, char** argv) -> int {
   std::vector<float> out(f.size());
   check(d && d->read(out) == f.size() && out == f);
   for (auto name: {"media/short.opus", "media/short.flac"}) {
-    auto file   = tone(name);
-    auto cached = Decoder::open(ByteSource::memory(file));
-    auto stream = Decoder::open(ByteSource::memory(file), false);
-    check(cached && stream && cached->resident() && !stream->resident());
+    auto file             = tone(name);
+    auto resident_decoder = Decoder::open(ByteSource::memory(file));
+    auto stream           = Decoder::open(ByteSource::memory(file), false);
+    check(resident_decoder && stream && resident_decoder->resident() && !stream->resident());
     check(stream->info().frames == 4800 && stream->info().sample_rate == 48000);
     std::array<float, 480> expected{}, actual{};
-    check(cached->seek(400) && stream->seek(400));
-    check(cached->read(expected, {300, 500}) == 480 && stream->read(actual, {300, 500}) == 480);
+    check(resident_decoder->seek(400) && stream->seek(400));
+    check(resident_decoder->read(expected, {300, 500}) == 480 && stream->read(actual, {300, 500}) == 480);
     for (auto i = 0uz; i < actual.size(); ++i) check(std::abs(expected[i] - actual[i]) < 0.001f);
     file.resize(16);
     check(!Decoder::open(ByteSource::memory(file)));
