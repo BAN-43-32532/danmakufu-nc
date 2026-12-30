@@ -137,7 +137,7 @@ auto Random::ph3_real(double low, double high, Observe trace) -> double {
   auto const word{generator_()};
   if (trace) trace(static_cast<std::uint32_t>(word));
   constexpr double scale{1.0 / 4294967295.0};
-  auto const       unit{word * scale};
+  auto const       unit{static_cast<double>(word) * scale};
   if (!std::isfinite(high - low)) return std::lerp(low, high, unit);
   return unit * (high - low) + low;
 }
