@@ -60,19 +60,34 @@ auto hash_include(std::uint64_t seed, std::wstring const& path, IncludeInput con
 }
 
 auto encode(std::wstring_view text, bool terminated = false) -> std::vector<char> {
-  static_assert(sizeof(wchar_t) == 2);
-  std::vector<char> bytes(2 + text.size() * 2 + (terminated ? 2 : 0));
+  std::vector<char> bytes(2 + engine::text::utf16_unit_count(text) * 2 + (terminated ? 2 : 0));
   bytes[0] = static_cast<char>(0xff);
   bytes[1] = static_cast<char>(0xfe);
-  std::ranges::copy(std::as_bytes(std::span{text}), std::as_writable_bytes(std::span{bytes}).subspan(2).begin());
+  if constexpr (sizeof(wchar_t) == 2) {
+    std::ranges::copy(std::as_bytes(std::span{text}), std::as_writable_bytes(std::span{bytes}).subspan(2).begin());
+  } else {
+    std::size_t cursor{2};
+    auto const  emit = [&](char32_t unit) {
+      bytes[cursor++] = static_cast<char>(unit & 255u);
+      bytes[cursor++] = static_cast<char>(unit >> 8u);
+    };
+    for (auto ch: text) {
+      auto cp = static_cast<char32_t>(ch);
+      if (cp <= 0xffff) {
+        emit(cp);
+        continue;
+      }
+      cp -= 0x10000;
+      emit(0xd800 + (cp >> 10));
+      emit(0xdc00 + (cp & 1023));
+    }
+  }
   return bytes;
 }
 
 auto unpack(std::span<char const> bytes) -> std::wstring {
-  std::wstring result(bytes.size() / 2 - 1, L'\0');
-  auto         target = std::as_writable_bytes(std::span{result});
-  std::ranges::copy(std::as_bytes(bytes.subspan(2, target.size())), target.begin());
-  return result;
+  auto decoded = text::decode_text(std::as_bytes(bytes));
+  return decoded ? std::move(decoded->text) : std::wstring{};
 }
 
 auto count_lines(std::span<char const> bytes) -> int {

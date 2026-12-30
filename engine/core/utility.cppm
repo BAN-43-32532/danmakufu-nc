@@ -114,22 +114,22 @@ class PathProperty {
   }
 
   // Adapters for script paths and native filesystem calls.
-  [[nodiscard]] static auto get_module_directory() -> std::wstring { return io::native_path(module_directory()); }
+  [[nodiscard]] static auto get_module_directory() -> std::wstring { return io::wide_path(module_directory()); }
 
   [[nodiscard]] static auto get_file_directory(std::wstring_view path) -> std::wstring {
-    return io::native_path(get_file_directory(io::utf8_path(path)));
+    return io::wide_path(get_file_directory(io::utf8_path(path)));
   }
 
   [[nodiscard]] static auto get_file_name(std::wstring_view path) -> std::wstring {
-    return io::native_path(get_file_name(io::utf8_path(path)));
+    return io::wide_path(get_file_name(io::utf8_path(path)));
   }
 
   [[nodiscard]] static auto reduce_module_directory(std::wstring_view path) -> std::wstring {
-    return io::native_path(reduce_module_directory(io::utf8_path(path)));
+    return io::wide_path(reduce_module_directory(io::utf8_path(path)));
   }
 
   [[nodiscard]] static auto get_unique(std::wstring_view path) -> std::wstring {
-    return io::native_path(get_unique(io::utf8_path(path)));
+    return io::wide_path(get_unique(io::utf8_path(path)));
   }
 };
 class Scanner;

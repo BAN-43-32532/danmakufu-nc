@@ -36,7 +36,7 @@ namespace {
   out.tm_min  = local.wMinute;
   out.tm_sec  = local.wSecond;
 #else
-  auto                        local = std::chrono::current_zone()->to_local(time);
+  auto                        local = time;  // Use UTC without a system timezone database.
   auto                        date  = std::chrono::floor<std::chrono::days>(local);
   std::chrono::year_month_day day{date};
   std::chrono::hh_mm_ss       clock{local - date};

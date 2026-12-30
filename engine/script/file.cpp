@@ -1,5 +1,6 @@
 module dnc.engine.script.file;
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.core.type;
 import dnc.engine.asset.unicode;
 
@@ -9,11 +10,11 @@ namespace fs = std::filesystem;
 
 auto load(std::wstring_view path, auto& data) -> bool {
   data.clear();
-  auto file = io::File::reader(fs::path(path).native());
+  auto file = io::File::reader(io::native_path(path));
   if (!file) return false;
   auto size = file->size();
   if (!size || *size > std::numeric_limits<int>::max()) return false;
-  data.resize(*size);
+  data.resize(static_cast<std::size_t>(*size));
   if (file->read_exact(0, std::as_writable_bytes(std::span(data)))) return true;
   data.clear();
   return false;
@@ -81,9 +82,9 @@ auto writable_path(WriteTarget target) -> io::Path {
   auto const [path, allowed_root] = target;
   if (path.empty() || allowed_root.empty() || path.contains(L'\0') || allowed_root.contains(L'\0')) return {};
   std::error_code ec;
-  auto            root = fs::canonical(fs::path(allowed_root), ec);
+  auto            root = fs::canonical(fs::path(io::native_path(allowed_root)), ec);
   if (ec || !fs::is_directory(root, ec)) return {};
-  fs::path file(path);
+  fs::path file(io::native_path(path));
   if (file.is_relative()) file = root / file;
   file = fs::weakly_canonical(file, ec);
   if (ec || !file.has_filename() || file.filename().native().find(':') != fs::path::string_type::npos) return {};
@@ -102,7 +103,7 @@ auto ScriptTextFile::open_write(WriteTarget target) -> bool {
   size_     = 0;
   auto path = writable_path(target);
   if (path.empty() || !io::atomic_write(path, {})) return false;
-  root_   = target.allowed_root;
+  root_   = io::native_path(target.allowed_root);
   output_ = std::move(path);
   return true;
 }
@@ -113,7 +114,7 @@ auto ScriptTextFile::open_rw(WriteTarget target) -> bool {
   if (path.empty()) return false;
   std::error_code ec;
   if (fs::exists(path, ec)) {
-    if (!open_read(path, line_format::extended)) return false;
+    if (!open_read(io::wide_path(path), line_format::extended)) return false;
   } else {
     if (ec || !io::atomic_write(path, {})) return false;
     size_ = 0;
@@ -123,13 +124,13 @@ auto ScriptTextFile::open_rw(WriteTarget target) -> bool {
     encoding_ = text::Encoding::utf16_le_bom;
     crlf_     = false;
   }
-  root_   = target.allowed_root;
+  root_   = io::native_path(target.allowed_root);
   output_ = std::move(path);
   return true;
 }
 
 auto ScriptTextFile::store() -> bool {
-  if (!writable() || writable_path({output_, root_}) != output_) return false;
+  if (!writable() || writable_path({io::wide_path(output_), io::wide_path(root_)}) != output_) return false;
   std::wstring joined{};
   for (std::size_t i{}; i < lines_.size(); ++i) {
     if (i) joined += crlf_ ? L"\r\n" : L"\n";
@@ -174,15 +175,17 @@ auto ScriptBinaryFile::open_rw(WriteTarget target) -> bool {
   if (path.empty()) return false;
   std::error_code ec{};
   if (fs::exists(path, ec)) {
-    if (!load(path, bytes_)) return false;
+    if (!load(io::wide_path(path), bytes_)) return false;
   } else if (ec || !io::atomic_write(path, {})) return false;
-  root_   = target.allowed_root;
+  root_   = io::native_path(target.allowed_root);
   output_ = std::move(path);
   return true;
 }
 
 auto ScriptBinaryFile::store() -> bool {
-  return writable() && writable_path({output_, root_}) == output_ && io::atomic_write(output_, bytes_).has_value();
+  return writable()
+      && writable_path({io::wide_path(output_), io::wide_path(root_)}) == output_
+      && io::atomic_write(output_, bytes_).has_value();
 }
 
 auto ScriptBinaryFile::write_bytes(std::span<std::byte const> data) -> bool {
@@ -219,7 +222,7 @@ auto ScriptBinaryFile::write_string(std::wstring_view value, text::CodePage page
 
 auto ScriptBinaryFile::open_read(std::wstring_view path) -> bool {
   close();
-  return load(path, bytes_);
+  return load(io::wide_path(path), bytes_);
 }
 
 auto ScriptBinaryFile::read_string(std::size_t bytes, text::CodePage page) -> std::wstring {

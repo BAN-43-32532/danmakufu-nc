@@ -1,5 +1,6 @@
 module dnc.engine.script;
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.core.type;
 
 namespace engine::script {
@@ -69,14 +70,14 @@ struct Cache::CleanupHistory {
 
 Cache::CleanupHistory Cache::cleanup_{};
 
-auto Cache::CleanupHistory::clean_stale(std::wstring const& directory) -> void {
-  if (directory.empty()) return;
+auto Cache::CleanupHistory::clean_stale(std::wstring const& folder) -> void {
+  if (folder.empty()) return;
   std::error_code ec;
-  auto const      path = std::filesystem::path(directory);
+  auto const      path = std::filesystem::path(io::native_path(folder));
   if (!std::filesystem::is_directory(path, ec) || ec) return;
   {
     std::scoped_lock lock(gate);
-    if (!visited.insert(directory).second) return;
+    if (!visited.insert(folder).second) return;
   }
   for (std::filesystem::directory_iterator it(path, ec), end; !ec && it != end; it.increment(ec)) {
     auto const status = it->symlink_status(ec);
@@ -85,7 +86,7 @@ auto Cache::CleanupHistory::clean_stale(std::wstring const& directory) -> void {
       continue;
     }
     if (!std::filesystem::is_regular_file(status)) continue;
-    auto const name = it->path().filename().native();
+    auto const name = io::wide_path(it->path().filename().native());
     auto const dot  = name.rfind(L'.');
     if (dot == name.npos) continue;
     auto const suffix = std::wstring_view(name).substr(dot);
@@ -356,7 +357,8 @@ auto decode(std::span<std::byte const> bytes, Program& p, bool scoped) -> bool {
               return false;
           }
         }
-        if (!slots.empty() && std::ranges::count(slots, ~0u) + slice.size() != slots.size()) return false;
+        if (!slots.empty() && static_cast<std::size_t>(std::ranges::count(slots, ~0u)) + slice.size() != slots.size())
+          return false;
         arms  += sw.arms_count;
         dense += sw.dense_count;
         break;
@@ -397,7 +399,7 @@ auto read_file(Cache const& cache, auto& cleanup, wchar_t const* suffix, Input& 
   if (cache.directory.empty()) return false;
   cleanup.clean_stale(cache.directory);
   CacheTimer io(cache.times, 0);
-  auto const path = filename(cache, suffix);
+  auto const path = io::native_path(filename(cache, suffix));
   auto       file = io::File::reader(path);
   if (!file) return false;
   auto const size = file->size();
@@ -415,9 +417,9 @@ auto read_file(Cache const& cache, auto& cleanup, wchar_t const* suffix, Input& 
     && h.length + sizeof h == *size;
   if (ok) {
     input.version = h.version;
-    input.storage = ByteStorage<std::byte>{h.length};
+    input.storage = ByteStorage<std::byte>{static_cast<std::size_t>(h.length)};
     ok            = file->read_exact(sizeof h, {input.storage.get(), static_cast<std::size_t>(h.length)}).has_value();
-    if (ok) input.payload = {input.storage.get(), h.length};
+    if (ok) input.payload = {input.storage.get(), static_cast<std::size_t>(h.length)};
   }
   if (!file->close()) return false;
   if (!ok) return false;
@@ -437,7 +439,7 @@ auto write_file(
 ) -> void {
   constexpr auto max_i32 = static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());
   if (bytes.size() > max_i32) return;
-  if (!io::directories(cache.directory)) return;
+  if (!io::directories(io::native_path(cache.directory))) return;
   Header const h{
     magic,
     version,
@@ -446,7 +448,8 @@ auto write_file(
     bytes.size(),
     fingerprint(bytes)
   };
-  if (!io::atomic_write(filename(cache, suffix), bytes, false, std::as_bytes(std::span(&h, 1)))) return;
+  if (!io::atomic_write(io::native_path(filename(cache, suffix)), bytes, false, std::as_bytes(std::span(&h, 1))))
+    return;
 }
 }  // namespace
 

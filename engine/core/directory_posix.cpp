@@ -3,6 +3,10 @@ import std;
 import dnc.engine.asset.unicode;
 
 namespace engine::io {
+auto native_path(std::wstring_view path) -> Path { return native_path(utf8_path(path)); }
+
+auto wide_path(std::string_view path) -> std::wstring { return text::from_utf8(path).value_or(L""); }
+
 auto utf8_path(std::wstring_view path) -> std::string {
   if (path.contains(L'\0')) return {};
   return text::to_utf8(path).value_or("");

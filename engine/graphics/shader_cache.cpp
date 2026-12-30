@@ -106,14 +106,14 @@ struct Cache::CleanupHistory {
 
 Cache::CleanupHistory Cache::cleanup_{};
 
-auto Cache::CleanupHistory::clean_stale(std::string const& directory) -> void {
-  if (directory.empty()) return;
+auto Cache::CleanupHistory::clean_stale(std::string const& folder) -> void {
+  if (folder.empty()) return;
   std::error_code ec;
-  auto const      path = std::filesystem::path(io::native_path(directory));
+  auto const      path = std::filesystem::path(io::native_path(folder));
   if (!std::filesystem::is_directory(path, ec) || ec) return;
   {
     std::scoped_lock lock(gate);
-    if (!visited.insert(directory).second) return;
+    if (!visited.insert(folder).second) return;
   }
   for (std::filesystem::directory_iterator it(path, ec), end; !ec && it != end; it.increment(ec)) {
     auto const status = it->symlink_status(ec);
@@ -401,7 +401,7 @@ struct Record {
                && h.length + sizeof h == *size;
     bytecode data;
     if (ok) {
-      data.resize(h.length);
+      data.resize(static_cast<std::size_t>(h.length));
       ok = file->read_exact(sizeof h, data).has_value();
     }
     if (!file->close()) return false;
