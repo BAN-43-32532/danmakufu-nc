@@ -1,5 +1,6 @@
 import std;
 import dnc.engine.core.type;
+import dnc.engine.core.math;
 import dnc.engine.graphics;
 import dnc.engine.graphics.skin;
 import dnc.engine.graphics.shader;
@@ -7,6 +8,38 @@ import dnc.vendor.sdl;
 
 namespace {
 using namespace engine::graphics;
+
+// Independent channel equations in blend_mode order. Inputs match the Windows pixel fixture.
+constexpr auto channels(unsigned i) {
+  constexpr std::array src{66., 198., 132., 99.};
+  constexpr std::array dst{135., 39., 202., 173.};
+  auto const           s = src[i] / 255., d = dst[i] / 255., a = src[3] / 255., b = dst[3] / 255.;
+  auto const           weighted = i == 3 ? a : s * a;
+  auto const           over     = weighted + d * (1 - a);
+  return std::array{
+    s,
+    over,
+    s + d,
+    weighted + d,
+    s * d,
+    d - weighted,
+    d * (1 - s),
+    s * (1 - d) + d * (1 - s),
+    over,
+    over,
+    s + d * (1 - s),
+    std::ranges::min(s, d),
+    std::ranges::max(s, d),
+    d - s,
+    s - d,
+    d + s * (1 - b),
+    s * b,
+    d * a,
+    s * (1 - b) + d * (1 - a)
+  };
+}
+
+static_assert(channels(0).size() == blend_count);
 
 template<class Backend>
 auto verify() -> int {
@@ -53,11 +86,22 @@ auto verify() -> int {
     {64,  0, 0, 0, 0, 0xff00ff00},
     { 0, 48, 0, 0, 0, 0xff00ff00}
   };
-  draw.scissor = {0, 0, 20, 40};
+  draw.scissor     = {0, 0, 20, 40};
+  pass.clear.color = engine::math::Color::from_rgba8({135, 39, 202, 173});
+  for (auto& v: draw.vertices) v.color = 0x6342c684;
   for (unsigned index = 0; index < blend_count; ++index) {
     draw.blend = static_cast<blend_mode>(index);
-    if (!api.submit(frame)) return 7;
+    if (!api.submit(frame) || !api.readback_rgba(*a, w, h, pixels)) return 7;
+    for (unsigned i{}; i < 4; ++i) {
+      auto const value = std::lround(std::ranges::clamp(channels(i)[index], 0., 1.) * 255.);
+      if (std::abs(value - channel(10, 10, i)) > 1) {
+        std::println(std::cerr, "blend {} channel {} expected {} got {}", index, i, value, channel(10, 10, i));
+        return 16;
+      }
+    }
   }
+  pass.clear = {};
+  for (auto& v: draw.vertices) v.color = 0xff00ff00;
   draw.blend = blend_mode::opaque;
   if (
     !api.submit(frame) || !api.readback_rgba(*a, w, h, pixels) || channel(10, 10, 1) != 255 || channel(25, 10, 1) != 0
@@ -111,6 +155,9 @@ auto verify() -> int {
 }  // namespace
 
 auto main() -> int {
+  engine::shader::Diagnostics diagnostics;
+  auto const                  source = engine::shader::compile("float4 main(): COLOR {return 1;}", &diagnostics);
+  if (source || !source.error().contains("HLSL") || diagnostics.warnings.empty()) return 17;
 #if defined(DNC_TEST_VULKAN)
   if (auto rc = verify<VulkanBackend>()) {
     SDL_Log("vulkan test result %d (%s)", rc, SDL_GetError());
