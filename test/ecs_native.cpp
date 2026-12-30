@@ -28,6 +28,7 @@ import dnc.engine.script;
 import dnc.engine.script.vm;
 
 namespace chrono = std::chrono;
+namespace fs     = std::filesystem;
 namespace ranges = std::ranges;
 
 namespace game      = engine::stg::game;
@@ -971,7 +972,7 @@ void stage_bindings() {
       check(fn.direct);
   }
   check(numeric == 11 && patterns == 7);
-  auto const path = std::filesystem::absolute("stage_bindings.dat");
+  auto const path = fs::absolute("stage_bindings.dat");
   test_files::write(path, "ArchiveFile" + std::string(9, '\0'));
   stage.set_source(std::string("let a = 0;"));
   stage.compile_source_unit();
@@ -984,7 +985,7 @@ void stage_bindings() {
   check(!files.mounted(engine::io::utf8_path(path.wstring())));
   check(stage.Func_AddArchiveFile(key) && files.mounted(engine::io::utf8_path(path.wstring())));
   files.unmount(engine::io::utf8_path(path.wstring()));
-  check(!files.mounted(engine::io::utf8_path(path.wstring())) && std::filesystem::remove(path));
+  check(!files.mounted(engine::io::utf8_path(path.wstring())) && fs::remove(path));
   check(!stage.Func_AddArchiveFile(key));
   std::shared_ptr<StgStageScriptObjectManager> world = std::make_unique<StgStageScriptObjectManager>(nullptr);
   world->set_max_object(4);
@@ -1160,7 +1161,6 @@ struct LoadManager final: game::ScriptManager {
 };
 
 void loading_contract() {
-  namespace fs = std::filesystem;
   auto root    = fs::path(engine::utility::PathProperty::get_module_directory())
                / ("load-contract-" + std::to_string(Clock::now().time_since_epoch().count()));
   check(fs::create_directory(root));

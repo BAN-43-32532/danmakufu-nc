@@ -23,6 +23,7 @@ import dnc.engine.graphics.shader;
 import dnc.engine.asset.text;
 
 namespace chrono = std::chrono;
+namespace fs     = std::filesystem;
 namespace ranges = std::ranges;
 namespace meta   = std::meta;
 
@@ -86,7 +87,6 @@ static_assert(sizeof(MeshHandle) == 8 && sizeof(Vertex3d) == 36 && sizeof(Sprite
 static_assert(D3d12Backend::sdl_window_flags == 0 && D3d11Backend::sdl_window_flags == 0);
 
 auto ime_settings() -> void {
-  namespace fs   = std::filesystem;
   auto const id  = chrono::steady_clock::now().time_since_epoch().count();
   auto const dir = fs::current_path() / std::format("ime-{}", id);
   check(fs::create_directory(dir));
@@ -740,7 +740,7 @@ auto memory_cff() -> void {
   if (directory.empty()) return;
   text::GlyphAtlas atlas;
   for (auto name: {"AdobeClean-Regular.otf", "AdobeClean-Bold.otf"}) {
-    auto const bytes = test_files::read(std::filesystem::path{directory} / name);
+    auto const bytes = test_files::read(fs::path{directory} / name);
     check(!bytes.empty() && atlas.install_font(std::as_bytes(std::span{bytes})));
   }
   auto ink = [&](std::string const& name, int weight, float size, float scale) {
@@ -767,7 +767,7 @@ auto memory_cff() -> void {
   check(ink("Adobe Clean", 400, 24.5f, 1) > 0);
 }
 
-void named_weight(std::filesystem::path const& directory) {
+void named_weight(fs::path const& directory) {
   text::GlyphAtlas atlas;
   check(atlas.has_family("Segoe UI Bold"));
   // Light and Semibold have different Win32 names within the same typographic family.
@@ -802,7 +802,7 @@ auto japanese_weight_and_outline() -> void {
   auto const       directory = io::native_path(platform::desktop::environment("DNC_TEST_FONT_DIR"));
   if (!directory.empty()) {
     for (auto file: {"GenShinGothic-P-Medium.ttf", "GenShinGothic-P-Bold.ttf"}) {
-      auto font = test_files::read(std::filesystem::path{directory} / file);
+      auto font = test_files::read(fs::path{directory} / file);
       check(!font.empty() && atlas.install_font(std::as_bytes(std::span{font})));
     }
     check(atlas.has_family("Gen Shin Gothic P Medium") && atlas.has_family("Gen Shin Gothic P Bold"));
@@ -958,7 +958,7 @@ auto lettering(auto& r, PixelComparison& comparison_log) -> void {
   japanese_weight_and_outline();
   scaled_borders();
   shadow_border();
-  auto const font = test_files::read(std::filesystem::path(directory) / "Fonts/segoeui.ttf");
+  auto const font = test_files::read(fs::path(directory) / "Fonts/segoeui.ttf");
   check(!font.empty() && atlas.install_font(std::as_bytes(std::span(font))) && atlas.has_family("Segoe UI"));
   check(!atlas.install_font({}));
   text::TextStyle style;
@@ -3510,7 +3510,7 @@ auto main(int argc, char** argv) -> int {
     auto write = [&](std::string_view name, std::span<std::byte const> bytes) {
       auto module = engine::shader::detail::translate_builtin(bytes);
       check(module.has_value());
-      auto const path = std::filesystem::path{options[2]} / std::format("{}.spv", name);
+      auto const path = fs::path{options[2]} / std::format("{}.spv", name);
       check(engine::io::atomic_write(path, std::as_bytes(std::span{module->words})).has_value());
     };
     write("ps_main", code.pixel);

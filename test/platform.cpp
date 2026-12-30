@@ -21,6 +21,7 @@ import dnc.engine.platform.desktop;
 import dnc.engine.platform.input_map;
 
 namespace chrono = std::chrono;
+namespace fs     = std::filesystem;
 namespace ranges = std::ranges;
 namespace views  = std::views;
 
@@ -94,7 +95,6 @@ auto font_resolution() -> void {
 
 auto configuration() -> void {
   using namespace engine::config_ui;
-  namespace fs = std::filesystem;
   static_assert(resolve_theme(2, true, "light") == ThemeMode::high_contrast);
   static_assert(resolve_theme(1, false, "dark") == ThemeMode::dark);
   static_assert(resolve_theme(2, false, "light") == ThemeMode::light);
@@ -710,7 +710,7 @@ auto main(int argc, char** argv) -> int {
   auto normalized = engine::platform::normalize_arguments(static_cast<int>(raw_arguments.size()), raw_arguments.data());
   check(normalized.size() == 4 && normalized[0] == "dnc.exe" && normalized[1].empty());
   check(normalized[2] == "--headless" && normalized[3] == "stage.dnh");
-  auto directory = std::format("{}\\single-instance", std::filesystem::current_path().string());
+  auto directory = std::format("{}\\single-instance", fs::current_path().string());
   auto variant   = directory;
   ranges::replace(variant, '\\', '/');
   for (auto& ch: variant)

@@ -86,6 +86,7 @@ struct FontContext {
 };
 
 auto layout_fonts() -> Fonts { return std::make_unique<FontContext>(); }
+
 namespace {
 auto style_of(text::FontStyle const& style) -> font::Style {
   auto const name = text::to_utf8(style.family).value_or("");

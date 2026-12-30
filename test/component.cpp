@@ -41,6 +41,7 @@ import dnc.engine.graphics.shader;
 import dnc.engine.graphics.shader_state;
 
 namespace chrono = std::chrono;
+namespace fs     = std::filesystem;
 namespace ranges = std::ranges;
 namespace views  = std::views;
 
@@ -240,7 +241,7 @@ void objects() {
   check(shader_table.buckets_.shader_at(50) == effect && !shader_table.buckets_.shader_at(49));
 }
 
-void files(std::filesystem::path const& root) {
+void files(fs::path const& root) {
   DxTextFileState text;
   auto            path = (root / "dx.txt").wstring();
   check(text.file_.open_write({.path = path, .allowed_root = root.wstring()}));
@@ -258,7 +259,7 @@ void files(std::filesystem::path const& root) {
   binary.file.seek(4);
   check(binary.file.read_u16() == 0x4443 && binary.file.read_u8() == 0);
   binary.file.close();
-  check(std::filesystem::remove(path));
+  check(fs::remove(path));
   text.clear_line();
   check(text.file_.open_write({.path = path, .allowed_root = root.wstring()}));
   text.append_text_line(L"簡体字");
@@ -266,7 +267,7 @@ void files(std::filesystem::path const& root) {
   check(text.file_.store());
   text.file_.close();
   check(text.file_.open_read(path) && text.get_line(1) == L"简体字と音楽🌟");
-  check(std::filesystem::remove(path));
+  check(fs::remove(path));
   auto const previous = engine::text::script_codepage();
   engine::text::set_script_codepage("cp936");
   auto gbk = engine::text::to_codepage(L"简体中文[r]第二行", 936);
@@ -306,7 +307,7 @@ void files(std::filesystem::path const& root) {
     check(text.file_.store());
     text.file_.close();
     check(text.file_.open_read(path) && text.get_line(1) == L"简体字🌟" && text.get_line(2) == L"テスト");
-    check(std::filesystem::remove(path));
+    check(fs::remove(path));
   }
 }
 
@@ -343,10 +344,8 @@ void catalogs() {
   check(graphics.pop_target() && !graphics.target && !graphics.pop_target());
   audio::AudioSystem audio;
   Player             escaped;
-  auto               wav  = std::filesystem::path(__FILE__).parent_path() / "packed.wav";
-  auto               open = [&]() -> result<ByteSource> {
-    return ByteSource::file(wav.c_str(), {0, std::filesystem::file_size(wav)});
-  };
+  auto               wav = fs::path(__FILE__).parent_path() / "packed.wav";
+  auto open = [&]() -> result<ByteSource> { return ByteSource::file(wav.c_str(), {0, fs::file_size(wav)}); };
   {
     SoundCatalog sounds(audio);
     InputHost    input;
@@ -380,7 +379,7 @@ void catalogs() {
 }
 }  // namespace fixture_dx
 
-void records(std::filesystem::path const& root) {
+void records(fs::path const& root) {
   using namespace engine::record;
   ByteBuffer          buffer;
   std::array<char, 4> storage{};
@@ -457,7 +456,7 @@ void records(std::filesystem::path const& root) {
   auto deny = [](RecordBuffer const& candidate) { return !candidate.is_exists("nested"); };
   check(!copy.write_to_file(engine::io::utf8_path(name), {}, true, RecordBuffer::Verify(deny)));
   check(inner.read_from_file(engine::io::utf8_path(name)) && inner.encode() == data.encode());
-  check(ranges::distance(std::filesystem::directory_iterator(root)) == 1);
+  check(ranges::distance(fs::directory_iterator(root)) == 1);
 }
 
 void utility_cases() {
@@ -598,8 +597,7 @@ void utility_cases() {
   check(!engine::record::decode_untyped_record(std::span<char const>(duplicate), "DNHCNFG"));
 }
 
-void configs(std::filesystem::path const& root) {
-  namespace fs = std::filesystem;
+void configs(fs::path const& root) {
   using namespace engine;
   using config::Configuration;
   using record::RecordBuffer;
@@ -1382,7 +1380,7 @@ AnimationList { AnimationCount=1 AnimationData {
  } } } })";
 }
 
-void native_hosts(std::filesystem::path const& root) {
+void native_hosts(fs::path const& root) {
   using namespace engine;
   using namespace engine::runtime;
 
@@ -1503,7 +1501,7 @@ void native_hosts(std::filesystem::path const& root) {
     return true;
   });
   check(catalog.ticket() == 0);
-  check(std::filesystem::remove(path) && std::filesystem::remove(pack) && std::filesystem::remove(member));
+  check(fs::remove(path) && fs::remove(pack) && fs::remove(member));
 
   script::TypeRegistry types;
   CommonFields         values;
@@ -2378,9 +2376,9 @@ void runtimes() {
     control.advance_fixed();
     check(control.skip() == (i < 10));
   }
-  control.advance_auto(100, 0);
+  control.advance_auto(chrono::nanoseconds{100}, chrono::nanoseconds{0});
   check(control.automatic == 0);
-  control.advance_auto(100, 30);
+  control.advance_auto(chrono::nanoseconds{100}, chrono::nanoseconds{30});
   check(control.automatic == 3);
   SlowObservers<int> obs;
   obs.add(20);
@@ -2393,9 +2391,8 @@ void runtimes() {
   obs.remove([](int v) { return v == 20; });
   check(obs.limit(60, fps) == 60);
   // Frozen 9178663 MinGW sequence, first and last 1000 steps of 10000.
-  auto bytes = engine::vfs::read_file_bytes(
-    engine::io::utf8_path((std::filesystem::path(__FILE__).parent_path() / "mt19937.bin").native())
-  );
+  auto bytes =
+    engine::vfs::read_file_bytes(engine::io::utf8_path((fs::path(__FILE__).parent_path() / "mt19937.bin").native()));
   using Row = std::array<std::uint64_t, 7>;
   check(bytes && bytes->size() == 2000 * sizeof(Row));
   {
@@ -3075,25 +3072,24 @@ auto render_semantics() -> void {
   check(!device.target && !host.target);
   preserved();
   auto const output{
-    std::filesystem::temp_directory_path()
-    / std::format("dx_crop_{}.bmp", chrono::steady_clock::now().time_since_epoch().count())
+    fs::temp_directory_path() / std::format("dx_crop_{}.bmp", chrono::steady_clock::now().time_since_epoch().count())
   };
   auto const path{engine::io::utf8_path(output.native())};
   check(!api.save_rendered_texture("outer", path, -8, -8, -1, -1, api.IFF_BMP));
-  check(!std::filesystem::exists(output));
+  check(!fs::exists(output));
   check(api.Func_SaveRenderedTextureA1({"outer", path}).as_boolean());
-  check(std::filesystem::file_size(output) > 640 * 480 && std::filesystem::remove(output));
+  check(fs::file_size(output) > 640 * 480 && fs::remove(output));
   auto const crop = api.Func_SaveRenderedTextureA2({"outer", path, 0, 0, 8, 8});
   check(crop.get_type() == api.get_default_script_type_manager()->get_boolean_type() && crop.as_boolean());
-  check(std::filesystem::file_size(output) > 8 * 8 && std::filesystem::remove(output));
+  check(fs::file_size(output) > 8 * 8 && fs::remove(output));
   for (int format = api.IFF_BMP; format <= api.IFF_PPM; ++format) {
     check(api.save_rendered_texture("outer", path, -8, -8, 8, 8, format));
-    check(std::filesystem::file_size(output) > 8 && std::filesystem::remove(output));
+    check(fs::file_size(output) > 8 && fs::remove(output));
   }
   check(!api.Func_SaveRenderedTextureA2({"outer", path, -8, -8, -1, -1}).as_boolean());
   check(!api.SaveRenderedTextureA3("outer", path, -8, -8, -1, -1, api.IFF_BMP));
   check(api.SaveRenderedTextureA3("outer", path, -8, -8, 8, 8, api.IFF_BMP));
-  check(std::filesystem::file_size(output) > 8 * 8 && std::filesystem::remove(output));
+  check(fs::file_size(output) > 8 * 8 && fs::remove(output));
   auto const sprites{api.Func_ObjPrimitive_Create(api.ZL_OBJ_SPRITE_LIST_2D)};
   auto&      batch{static_cast<dx::List&>(*api.get_object_pointer(sprites))};
   batch.image = outer;
@@ -3337,11 +3333,11 @@ void concrete_objects() {
   {
     engine::audio::AudioSystem    audio{engine::audio::audio_output_mode::silent_virtual_clock};
     engine::runtime::SoundCatalog sounds{audio};
-    auto                          wav = std::filesystem::path(__FILE__).parent_path() / "packed.wav";
+    auto                          wav = fs::path(__FILE__).parent_path() / "packed.wav";
     auto&                         obj = static_cast<model::Sound&>(*pool.get_object(sound));
-    obj.player_                       = sounds
-                                          .acquire("probe", true, [&] {
-      return engine::ByteSource::file(wav.c_str(), {0, std::filesystem::file_size(wav)});
+    obj.player_ =
+      sounds.acquire("probe", true, [&] {
+      return engine::ByteSource::file(wav.c_str(), {0, fs::file_size(wav)});
     }).value();
     auto const rate                   = obj.player_->sample_rate();
     check(rate > 0 && client.ObjSound_GetInfo(sound, 2).as_int() == rate);
@@ -3516,7 +3512,7 @@ void concrete_scene() {
 }
 
 namespace {
-void common_data(std::filesystem::path const& root) {
+void common_data(fs::path const& root) {
   using Manager = engine::runtime::ScriptCommonDataManager;
   using Field   = engine::world::FieldSlotCache<engine::script::ScriptValue>;
 
@@ -3572,10 +3568,10 @@ void common_data(std::filesystem::path const& root) {
   auto main_path = engine::io::utf8_path((root / "Package.dnh").native());
   auto save_path = engine::stg::Paths::get_common_data_path(main_path, "汉");
   check(save_path != engine::stg::Paths::get_common_data_path(main_path, "龙"));
-  check(std::filesystem::create_directory(root / "data") && saved.write_to_file(save_path));
+  check(fs::create_directory(root / "data") && saved.write_to_file(save_path));
   engine::record::RecordBuffer disk;
   check(disk.read_from_file(save_path) && disk.encode() == saved.encode());
-  check(std::filesystem::remove(save_path) && std::filesystem::remove(root / "data"));
+  check(fs::remove(save_path) && fs::remove(root / "data"));
   chinese->clear_contents();
   check(
     chinese->read_record(disk)
@@ -3672,7 +3668,6 @@ void common_data(std::filesystem::path const& root) {
 }  // namespace
 
 auto batch4_wiring_cases() -> void {
-  namespace fs = std::filesystem;
   engine::dx::Label label;
   label.set_fixed_width(24);
   check(label.options.fixed_width == 24 && label.get_fixed_width() == 24);
@@ -3767,7 +3762,6 @@ int main() {
   native::scenes();
   coordination::run();
   std::println("Native STG bindings, replay boundaries and reentrant scene coordination passed");
-  namespace fs = std::filesystem;
   auto root    = fs::temp_directory_path()
                / ("dnc-components-" + std::to_string(chrono::steady_clock::now().time_since_epoch().count()));
   check(fs::create_directory(root));

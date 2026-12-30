@@ -76,6 +76,9 @@ auto Application::resume_timing() -> void {
   graphics.present_ns = 0;
 }
 
+// Script update and draw durations use 100 ns units, matching the desktop timer ABI.
+using ScriptTime = chrono::duration<std::int64_t, std::ratio<1, 10'000'000>>;
+
 auto Application::iterate() -> bool {
   if (!running) return false;
   engine::platform::FrameSchedule schedule;
@@ -179,9 +182,7 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
   if (!core.advance(Phase::work)) return false;
   auto const work_start = chrono::steady_clock::now();
   work();
-  last_update_time = static_cast<std::int64_t>(
-    chrono::duration_cast<chrono::nanoseconds>(chrono::steady_clock::now() - work_start).count() / 100
-  );
+  last_update_time = chrono::duration_cast<ScriptTime>(chrono::steady_clock::now() - work_start).count();
   if (!core.advance(Phase::draw)) return false;
 
   if (graphics.active()) {
@@ -241,9 +242,7 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
     begin();
     auto const render_start = chrono::steady_clock::now();
     this->render();
-    last_render_time = static_cast<std::int64_t>(
-      chrono::duration_cast<chrono::nanoseconds>(chrono::steady_clock::now() - render_start).count() / 100
-    );
+    last_render_time = chrono::duration_cast<ScriptTime>(chrono::steady_clock::now() - render_start).count();
     if (graphics.drill)
       meter.build = chrono::duration<double, std::milli>(chrono::steady_clock::now() - start_draw).count();
     if (dump_layers && sampled_frame + 1 == stage_limit) dump_projected_layers(dump);
@@ -267,7 +266,7 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
     stage_paused = false;
     resume_timing();
   } else if (!final_step) {
-    if (automatic && !timing.fast) timing.advance_auto(0, 0);
+    if (automatic && !timing.fast) timing.advance_auto({}, {});
     else timing.advance_fixed();
   } else if (!headless)
     timing.end(
@@ -305,7 +304,7 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
             "loading {} interval={} work={} stage={}\n",
             frames,
             chrono::duration<double, std::milli>{now - last_loading}.count(),
-            static_cast<double>(last_update_time) / 10000.,
+            chrono::duration<double, std::milli>{ScriptTime{last_update_time}}.count(),
             data != nullptr
           )
         );

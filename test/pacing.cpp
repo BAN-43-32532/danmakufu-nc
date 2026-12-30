@@ -239,7 +239,9 @@ auto main() -> int {
   control.resume();
   for (unsigned i = 0; i < 4; ++i) {
     check(control.begin({.limit = 60}));
-    control.end({}, false, true, true, [&] { control.advance_auto(80'000'000, period); });
+    control.end({}, false, true, true, [&] {
+      control.advance_auto(chrono::nanoseconds{80'000'000}, chrono::nanoseconds{period});
+    });
     check(!control.automatic && control.resume_guard == 3 - i);
     bool drained{};
     control.wait([&](std::uint64_t) {
@@ -251,7 +253,7 @@ auto main() -> int {
     control.end({}, false, true, false, [] { check(false); }, 0);
     check(control.resume_guard == 3 - i);
   }
-  control.advance_auto(80'000'000, period);
+  control.advance_auto(chrono::nanoseconds{80'000'000}, chrono::nanoseconds{period});
   check(control.automatic == 4);
 
   for (int display: {120, 144, 165, 240, 360}) {

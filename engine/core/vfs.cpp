@@ -652,7 +652,7 @@ FileSystem::mount(std::string const& path, std::string* conflict, std::string_vi
     ranges::replace(rel, '\\', '/');
     group_info.entry_paths.push_back(std::move(rel));
     if (!e.directory.empty()) {
-      auto dir = std::filesystem::path(io::native_path(e.directory)).lexically_normal().relative_path();
+      auto dir = fs::path(io::native_path(e.directory)).lexically_normal().relative_path();
       if (!dir.has_filename()) dir = dir.parent_path();
       if (!dir.empty()) group_info.directories.insert(fold_path(dir.native()) + '\\');
     }

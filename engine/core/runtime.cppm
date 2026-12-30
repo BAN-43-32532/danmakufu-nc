@@ -51,7 +51,7 @@ struct FrameStats {
 class FrameControl {
   std::unique_ptr<platform::FramePacer> local_;
   platform::FramePacer*                 clock_{};
-  std::int64_t                          deadline_{};
+  chrono::nanoseconds                   deadline_{};
   std::uint32_t                         skipped_{};
   bool                                  due_{true}, queried_{};
   auto                                  pacer() -> platform::FramePacer&;
@@ -96,7 +96,7 @@ class FrameControl {
   }
 
   auto advance_fixed() noexcept -> void;
-  auto advance_auto(std::int64_t work, std::int64_t period) noexcept -> void;
+  auto advance_auto(chrono::nanoseconds work, chrono::nanoseconds period) noexcept -> void;
   auto advance_auto() -> void;
 
   auto reset_skip() noexcept -> void { skipped_ = 0; }

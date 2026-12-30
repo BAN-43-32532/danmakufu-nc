@@ -225,7 +225,7 @@ auto FrameControl::present_due(double hz, bool rendered) -> bool {
 }
 
 auto FrameControl::reset() -> void {
-  deadline_ = 0;
+  deadline_ = {};
   pacer().reset_deadline();
 }
 
@@ -243,12 +243,15 @@ auto FrameControl::wait(engine::FunctionRef<bool(std::uint64_t)> step) -> void {
   // SDL main callbacks are driven by requestAnimationFrame on the browser thread.
   return;
 #endif
-  constexpr std::int64_t reserve = 2'000'000;
+  // Leave the last two milliseconds to the pacer's final wait and wake-up correction.
+  constexpr auto reserve = chrono::milliseconds{2};
   if (automatic > 0 || deadline_ <= reserve) return;
   auto& clock = pacer();
-  clock.run_slack_maintenance(deadline_, reserve, [&] {
-    auto now = ranges::max(std::int64_t{0}, clock.now_ns());
-    return step(static_cast<std::uint64_t>(ranges::max(std::int64_t{0}, deadline_ - reserve - now)));
+  clock.run_slack_maintenance(deadline_.count(), chrono::nanoseconds{reserve}.count(), [&] {
+    auto const now = ranges::max(chrono::nanoseconds::zero(), chrono::nanoseconds{clock.now_ns()});
+    return step(
+      static_cast<std::uint64_t>(ranges::max(chrono::nanoseconds::zero(), deadline_ - reserve - now).count())
+    );
   });
 }
 
@@ -261,7 +264,7 @@ auto FrameControl::end(
   unsigned                    steps
 ) -> void {
   bool shown = presented && (!queried_ || due_);
-  deadline_  = pacer().end_frame(stamp.count(), sync, steps && shown);
+  deadline_  = chrono::nanoseconds{pacer().end_frame(stamp.count(), sync, steps && shown)};
   if (steps) {
     advance();
     critical = false;
@@ -280,16 +283,25 @@ auto FrameControl::advance_fixed() noexcept -> void {
   skipped_      = (skipped_ + 1) % (interval + 1);
 }
 
-auto FrameControl::advance_auto(std::int64_t work, std::int64_t period) noexcept -> void {
+auto FrameControl::advance_auto(chrono::nanoseconds work, chrono::nanoseconds period) noexcept -> void {
   if (resume_guard || critical) {
     if (resume_guard) --resume_guard;
     automatic = 0;
   } else if (automatic > 0) --automatic;
-  else automatic = period > 0 ? static_cast<int>(ranges::clamp(work / period, std::int64_t{0}, std::int64_t{20})) : 0;
+  else {
+    // Bound skip debt to the pacer's 20-step catch-up window.
+    constexpr chrono::nanoseconds::rep max_skip = 20;
+    automatic = period > chrono::nanoseconds::zero()
+                ? static_cast<int>(ranges::clamp(work / period, decltype(work / period){0}, max_skip))
+                : 0;
+  }
 }
 
 auto FrameControl::advance_auto() -> void {
-  auto const logic_period = std::llround(1e9 / (fast ? fast_hz() : effective_logic_hz()));
-  advance_auto(pacer().last_work_ns(), ranges::max(static_cast<std::int64_t>(logic_period), pacer().period_ns()));
+  auto const hz           = fast ? fast_hz() : effective_logic_hz();
+  auto const logic_period = chrono::round<chrono::nanoseconds>(chrono::duration<double>{1. / hz});
+  advance_auto(
+    chrono::nanoseconds{pacer().last_work_ns()}, ranges::max(logic_period, chrono::nanoseconds{pacer().period_ns()})
+  );
 }
 }  // namespace engine::runtime

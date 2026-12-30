@@ -18,6 +18,7 @@ import dnc.engine.graphics;
 import dnc.engine.core.type;
 
 namespace chrono = std::chrono;
+namespace fs     = std::filesystem;
 namespace ranges = std::ranges;
 namespace views  = std::views;
 
@@ -524,7 +525,6 @@ auto translation() -> void {
   auto const& pass = custom->techniques.front().passes.front();
   require(pass.pixel == fixtures::compile("dnc_pixel", compiled.translated, "ps_5_0", true));
   {
-    namespace fs   = std::filesystem;
     auto const dir =
       fs::current_path() / ("shader-check-" + std::to_string(chrono::steady_clock::now().time_since_epoch().count()));
     require(fs::create_directory(dir));
@@ -892,7 +892,7 @@ auto effect_compatibility() -> void {
   corrupt(bad);
 }
 
-auto corpus(std::filesystem::path const& root) -> int {
+auto corpus(fs::path const& root) -> int {
   namespace gfx = engine::graphics;
   gfx::Renderer<gfx::D3d11Backend>  dx11;
   gfx::Renderer<gfx::D3d12Backend>  dx12;
@@ -1039,7 +1039,7 @@ auto corpus(std::filesystem::path const& root) -> int {
     if (a && b && c && covered && peak <= 1) ++passed;
     std::println("{} D3D11={} D3D12={} Vulkan={}", name, a, b, c);
   };
-  if (std::filesystem::is_regular_file(root)) {
+  if (fs::is_regular_file(root)) {
     auto entries = engine::vfs::index_archive(engine::io::utf8_path(root.native()));
     if (!entries) {
       std::println(std::cerr, "Expected an effect archive or directory");
@@ -1057,7 +1057,7 @@ auto corpus(std::filesystem::path const& root) -> int {
       check_source(entry.directory + entry.name, *utf);
     }
   } else {
-    for (auto const& item: std::filesystem::recursive_directory_iterator(root)) {
+    for (auto const& item: fs::recursive_directory_iterator(root)) {
       if (
         !item.is_regular_file()
         || (item.path().extension() != ".fx" && item.path().extension() != ".hlsl" && !item.path().string().ends_with("_HLSL.txt"))
@@ -1079,18 +1079,16 @@ auto main(int argc, char** argv) -> int {
     };
 
     namespace gfx = engine::graphics;
-    auto const root{
-      std::filesystem::temp_directory_path() / std::format("pso-{}", Clock::now().time_since_epoch().count())
-    };
-    require(std::filesystem::create_directory(root));
+    auto const root{fs::temp_directory_path() / std::format("pso-{}", Clock::now().time_since_epoch().count())};
+    require(fs::create_directory(root));
     auto const run = [&]<class Backend>() {
       for (int i{}; i < 3; ++i) {
         if (i == 2) {
           bool found{};
-          for (auto const& entry: std::filesystem::directory_iterator{root}) {
+          for (auto const& entry: fs::directory_iterator{root}) {
             if (!entry.path().filename().string().starts_with("pso-")) continue;
             found = true;
-            std::filesystem::resize_file(entry.path(), 3);
+            fs::resize_file(entry.path(), 3);
           }
           require(found);
         }
@@ -1148,7 +1146,7 @@ auto main(int argc, char** argv) -> int {
     };
     run.operator()<gfx::D3d12Backend>();
     run.operator()<gfx::VulkanBackend>();
-    std::filesystem::remove_all(root);
+    fs::remove_all(root);
     return 0;
   }
   auto const                              arguments = engine::platform::normalize_arguments(argc, argv);

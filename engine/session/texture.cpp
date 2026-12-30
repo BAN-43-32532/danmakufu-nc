@@ -178,42 +178,42 @@ auto TextureCatalog::complete(
       hash
     );
   };
-    auto                               bytes = read(!renderer);
-    std::shared_ptr<preload::GpuImage> gpu;
-    bool                               decoded_here{};
-    TextureEntry::Size                 size;
-    image::DecodeDiagnostic            info{};
-    if (!bytes) info.stage = bytes.error();
-    else if (!renderer) {
-      if (auto header = image::probe(*bytes)) {
-        size = {header->width, header->height};
-        gpu  = std::make_unique<preload::GpuImage>();
-      } else info.stage = "header_invalid";
-    } else {
-      gpu = renderer->find_preloaded(entry->name, *bytes);
-      if (!gpu) {
-        if (auto decoded = image::decode(*bytes, &info)) {
-          gpu        = std::make_unique<preload::GpuImage>();
-          gpu->keyed = preload::bmp_color_key(entry->name);
-          image::apply_color_key(*decoded, gpu->keyed);
-          gpu->pixels  = std::move(*decoded);
-          decoded_here = true;
-          gpu->remember_alpha();
-        }
-      }
-      if (gpu) size = {gpu->pixels.width, gpu->pixels.height};
-    }
+  auto                               bytes = read(!renderer);
+  std::shared_ptr<preload::GpuImage> gpu;
+  bool                               decoded_here{};
+  TextureEntry::Size                 size;
+  image::DecodeDiagnostic            info{};
+  if (!bytes) info.stage = bytes.error();
+  else if (!renderer) {
+    if (auto header = image::probe(*bytes)) {
+      size = {header->width, header->height};
+      gpu  = std::make_unique<preload::GpuImage>();
+    } else info.stage = "header_invalid";
+  } else {
+    gpu = renderer->find_preloaded(entry->name, *bytes);
     if (!gpu) {
-      auto report = describe(bytes, info.stage, info.zlib_rc);
-      cancel(entry);
-      return std::unexpected(std::move(report));
+      if (auto decoded = image::decode(*bytes, &info)) {
+        gpu        = std::make_unique<preload::GpuImage>();
+        gpu->keyed = preload::bmp_color_key(entry->name);
+        image::apply_color_key(*decoded, gpu->keyed);
+        gpu->pixels  = std::move(*decoded);
+        decoded_here = true;
+        gpu->remember_alpha();
+      }
     }
-    if (decoded_here) gpu->encoded = std::move(*bytes);
-    if (!publish(entry, std::move(gpu), size)) {
-      cancel(entry);
-      return std::unexpected("Texture canceled");
-    }
-    return {};
+    if (gpu) size = {gpu->pixels.width, gpu->pixels.height};
+  }
+  if (!gpu) {
+    auto report = describe(bytes, info.stage, info.zlib_rc);
+    cancel(entry);
+    return std::unexpected(std::move(report));
+  }
+  if (decoded_here) gpu->encoded = std::move(*bytes);
+  if (!publish(entry, std::move(gpu), size)) {
+    cancel(entry);
+    return std::unexpected("Texture canceled");
+  }
+  return {};
 }
 
 auto TextureCatalog::target(std::string const& name, session::Extent screen, bool exact, bool strict_gt) -> Ticket {

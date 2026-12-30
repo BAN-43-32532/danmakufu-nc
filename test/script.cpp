@@ -40,6 +40,7 @@ import dnc.engine.script.native;
 import dnc.engine.script.client;
 
 namespace chrono = std::chrono;
+namespace fs     = std::filesystem;
 namespace ranges = std::ranges;
 namespace views  = std::views;
 
@@ -744,7 +745,6 @@ auto zlabel_simulation(engine::dx::Device& device) -> void {
 }
 
 void standard_library() {
-  namespace fs = std::filesystem;
   auto const folder{
     fs::temp_directory_path() / std::format("dnc-library-{}", chrono::steady_clock::now().time_since_epoch().count())
   };
@@ -793,21 +793,27 @@ void standard_library() {
     check(engine::archive::pack(embedded, items, {.format = engine::archive::Format::ph3sx_sp}).has_value());
     engine::runtime::VfsHost mounted{engine::io::utf8_path(folder.native())};
     check(mounted.mount(embedded, conflict).value_or(false));
-    engine::runtime::ScriptClientBase client{
-      {.files = &mounted, .hooks = fixture::script_hooks(), .dialect = DialectProfile::ph3sx_default()}
-    };
-    check(
-      client.set_source(R"(
+    // Mounting an older archive must not override a profile chosen by configuration.
+    for (auto early: {false, true}) {
+      auto const profile = early ? DialectProfile::ph3sx_130_default() : DialectProfile::ph3sx_default();
+      engine::runtime::ScriptClientBase client{
+        {.files = &mounted, .hooks = fixture::script_hooks(), .dialect = profile}
+      };
+      check(
+        client.set_source(R"(
       @Test {
         let delay = 5;
         loop(80) { delay = max(0.3, delay - 0.08); }
         SetScriptResult(delay);
       }
     )")
-      && client.compile_source_unit()
-      && client.run_script("Test")
-    );
-    check(client.get_result_value().as_real() == 0.3);
+        && client.compile_source_unit()
+        && client.run_script("Test")
+      );
+      auto const result = client.get_result_value();
+      check(result.is_integer() != early);
+      if (early) check(result.as_real() == 0.3);
+    }
     mounted.clear();
     check(fs::remove(engine::io::native_path(embedded)));
   }
@@ -2505,7 +2511,6 @@ void utf8_values() {
 }
 
 auto cache_cleanup_history() -> void {
-  namespace fs = std::filesystem;
   auto const root{
     fs::current_path() / std::format("cache-history-{}", chrono::steady_clock::now().time_since_epoch().count())
   };
@@ -2551,7 +2556,7 @@ void analysis() {
   };
   check(analyze(p).has_value() && p.folded == 1 && p.invariants == 1 && p.literals.back().number == 3.);
   check(p.inferred == 3 && !p.blocks[0].effect);
-  auto      path = std::filesystem::current_path() / "script-test-cache";
+  auto      path = fs::current_path() / "script-test-cache";
   Cache     cache{path.wstring(), 42};
   Expansion source{
     {{L"nested.dnh", 2, 3, 4}},
@@ -2563,9 +2568,9 @@ void analysis() {
   check(cache.read(saved) && saved.digest == 19 && saved.source == source.source && saved.inputs.size() == 1);
   check(saved.inputs.front().line == 2 && saved.inputs.front().path == L"nested.dnh");
   auto expansion = path / "42.src";
-  std::filesystem::resize_file(expansion, 2);
+  fs::resize_file(expansion, 2);
   check(!cache.read(saved));
-  std::filesystem::remove(expansion);
+  fs::remove(expansion);
   cache.write(p);
   Program out;
   check(
@@ -2578,7 +2583,7 @@ void analysis() {
   auto          file = path / "42.ir";
   std::uint64_t revision{};
   check(test_files::read_at(file, sizeof revision, std::as_writable_bytes(std::span{&revision, 1})) && revision == 25);
-  std::filesystem::resize_file(file, 7);
+  fs::resize_file(file, 7);
   check(!cache.read(out));
   cache.write(p);
   check(cache.read(out));
@@ -2587,8 +2592,8 @@ void analysis() {
   corrupted.back() ^= 1;
   test_files::write(file, corrupted);
   check(!cache.read(out));
-  std::filesystem::remove(file);
-  std::filesystem::remove(path);
+  fs::remove(file);
+  fs::remove(path);
   Program counted;
   counted.blocks = {
     {.length = 9, .name = "counted"},
@@ -2792,7 +2797,7 @@ void flow_graphs() {
 
 void global_constants() {
   using enum Op;
-  auto                         dir = std::filesystem::current_path() / "script_global_test";
+  auto                         dir = fs::current_path() / "script_global_test";
   Cache                        cache{dir.wstring(), 91};
   fixture::script_type_manager types;
   std::string const            source = R"(
@@ -2837,8 +2842,8 @@ void global_constants() {
     }
   }
   check(global_reads == 3);
-  std::filesystem::remove(dir / (std::to_string(cache.key) + ".ir"));
-  std::filesystem::remove(dir);
+  fs::remove(dir / (std::to_string(cache.key) + ".ir"));
+  fs::remove(dir);
 }
 
 void portable_literals_and_switches() {
@@ -2865,7 +2870,7 @@ void portable_literals_and_switches() {
     && !std::signbit(zeros.literals[1].numbers[0])
   );
 
-  auto                         dir = std::filesystem::current_path() / "script_ir_test";
+  auto                         dir = fs::current_path() / "script_ir_test";
   Cache                        cache{dir.wstring(), 21};
   fixture::script_type_manager types;
   std::string const            source = R"(
@@ -2998,8 +3003,8 @@ void portable_literals_and_switches() {
   reject([](Program& bad) {
     bad.literals.emplace_back(Kind::real, Form::scalar, 1., std::wstring{}, std::vector<double>{1.});
   });
-  std::filesystem::remove(file);
-  std::filesystem::remove(dir);
+  fs::remove(file);
+  fs::remove(dir);
 
   fixture::script_engine invalid(&types, "let bad = [1,2][5];", 0, nullptr);
   check(!invalid.get_error());
@@ -3315,7 +3320,7 @@ void native_bindings() {
 
     // Force deferred lowering from IR without a native image. The only
     // possible region entry is a zero-argument generic call.
-    auto              directory = std::filesystem::current_path() / "script_leaf_test";
+    auto              directory = fs::current_path() / "script_leaf_test";
     Cache             cache{directory.wstring(), 347};
     std::string const body = "@Event {Packet();Packet();}";
     std::vector<char> bytes(body.begin(), body.end());
@@ -3337,10 +3342,10 @@ void native_bindings() {
         && restored.native_stats().compiled == static_cast<unsigned>(test_files::native_jit)
       );
     }
-    for (auto const& entry: std::filesystem::directory_iterator(directory))
-      if (entry.path().extension() == ".ir" || entry.path().extension() == ".sse2") std::filesystem::remove(entry);
-    check(std::filesystem::remove(directory / engine::io::native_key) == test_files::native_jit);
-    check(std::filesystem::remove(directory));
+    for (auto const& entry: fs::directory_iterator(directory))
+      if (entry.path().extension() == ".ir" || entry.path().extension() == ".sse2") fs::remove(entry);
+    check(fs::remove(directory / engine::io::native_key) == test_files::native_jit);
+    check(fs::remove(directory));
   }
 }
 
@@ -3373,8 +3378,8 @@ void guarded_paths() {
   });
   for (auto& callback: callbacks) callback.effects = {Domain::state, Domain::state};
   auto const path =
-    std::filesystem::current_path() / std::format("guard_{}", chrono::steady_clock::now().time_since_epoch().count());
-  check(std::filesystem::create_directory(path));
+    fs::current_path() / std::format("guard_{}", chrono::steady_clock::now().time_since_epoch().count());
+  check(fs::create_directory(path));
   Log      reference;
   unsigned pass{};
   for (auto mode: {Jit::off, Jit::sync, Jit::async, Jit::sync}) {
@@ -3412,7 +3417,7 @@ void guarded_paths() {
     ++pass;
   }
   std::error_code ec;
-  std::filesystem::remove_all(path, ec);
+  fs::remove_all(path, ec);
   check(!ec);
 }
 
@@ -3536,7 +3541,6 @@ void failed_start() {
 
 void nested_events() {
   namespace game = engine::stg::game;
-  namespace fs   = std::filesystem;
   auto const path =
     fs::current_path() / std::format("event-{}.dnh", chrono::steady_clock::now().time_since_epoch().count());
   {
@@ -3632,11 +3636,11 @@ void nested_events() {
   check(fs::remove(path));
 }
 
-auto stage_preparation(std::filesystem::path const& path) -> void {
+auto stage_preparation(fs::path const& path) -> void {
   namespace game       = engine::stg::game;
   auto&      api       = game::context();
   auto const directory = path.parent_path() / (path.stem().string() + "-asset");
-  check(std::filesystem::create_directory(directory));
+  check(fs::create_directory(directory));
   Runtime                              runtime{{}, engine::io::wide_path(directory.native())};
   fixture::script_engine::Installation install{runtime};
   auto const                           nested = directory / "nested.txt";
@@ -3745,10 +3749,10 @@ auto stage_preparation(std::filesystem::path const& path) -> void {
   jobs.stop();
   api.jobs        = nullptr;
   api.async_stage = false;
-  std::filesystem::remove_all(directory);
+  fs::remove_all(directory);
 }
 
-auto stage_extensions(std::filesystem::path const& path) -> void {
+auto stage_extensions(fs::path const& path) -> void {
   namespace game = engine::stg::game;
 
   struct System: game::StgSystemController {
@@ -3927,7 +3931,7 @@ auto stage_extensions(std::filesystem::path const& path) -> void {
   ports = {};
 }
 
-auto combat_events(std::filesystem::path const& path) -> void {
+auto combat_events(fs::path const& path) -> void {
   namespace game = engine::stg::game;
   using Player   = game::StgPlayerObject;
   game::StgSystemController system;
@@ -4064,7 +4068,7 @@ auto combat_events(std::filesystem::path const& path) -> void {
   check(!script->is_error());
 }
 
-auto shot_metadata(std::filesystem::path const& path, DialectProfile profile) -> void {
+auto shot_metadata(fs::path const& path, DialectProfile profile) -> void {
   namespace game                         = engine::stg::game;
   auto&                           device = game::context();
   engine::runtime::TextureCatalog textures;
@@ -4235,11 +4239,8 @@ ShotData { id=21 rect=(2,3,9,10) collision=(3,-1,2) fixed_angle=false delay_colo
   }
 }
 
-auto shot_pixels(
-  engine::stg::game::Services&   device,
-  engine::runtime::GraphicsHost& screen,
-  std::filesystem::path const&   path
-) -> void {
+auto shot_pixels(engine::stg::game::Services& device, engine::runtime::GraphicsHost& screen, fs::path const& path)
+  -> void {
   namespace game = engine::stg::game;
   screen.width = screen.height = 32;
   screen.device                = {.width = 32, .height = 32, .prefer_warp = true, .prewarm = false};
@@ -4440,7 +4441,6 @@ ShotData { id=21 rect=(0,0,1,1) fixed_angle=true render=ALPHA }
 }
 
 void routed_events() {
-  namespace fs   = std::filesystem;
   namespace game = engine::stg::game;
   auto const path =
     fs::current_path() / std::format("route-{}.dnh", chrono::steady_clock::now().time_since_epoch().count());
@@ -4936,8 +4936,7 @@ struct MaskProbe {
   [[= ScriptFn{.dialects = std::to_underlying(Dialect::overlay), .name = "Extra"}]] static int extra() { return 2; }
 };
 
-void host_profiles(std::filesystem::path const& root, std::filesystem::path const& main) {
-  namespace fs          = std::filesystem;
+void host_profiles(fs::path const& root, fs::path const& main) {
   constexpr auto masked = collect_bindings<MaskProbe, fixture::BindingAdapter>(Dialect::core | Dialect::ph3_woo);
   static_assert(masked.size() == 1 && masked[0].name == "Shared");
   constexpr auto all         = collect_bindings<MaskProbe, fixture::BindingAdapter>();
@@ -5306,7 +5305,7 @@ void host_registry() {
   check(registry.failed() && registry.error() == L"error");
 }
 
-void split_line_text(std::filesystem::path const& root) {
+void split_line_text(fs::path const& root) {
   constexpr auto woo = DialectProfile::ph3_woo_default();
   constexpr auto old = DialectProfile::dnh_012m_default();
   constexpr auto sx  = DialectProfile::ph3sx_default();
@@ -5370,9 +5369,8 @@ void split_line_text(std::filesystem::path const& root) {
     auto const empty_sep = client.Func_ObjFileT_SplitLineText({vm, id, 3, L"|"});
     check(empty_sep.length_as_array() == (mode.semantics.typed_int64 ? 3 : 0));
   }
-  check(std::filesystem::remove(path));
+  check(fs::remove(path));
 
-  namespace fs = std::filesystem;
   using Dx     = engine::dx::DxScript;
   using engine::text::to_codepage;
   auto const                  archive = engine::io::utf8_path((root / "unicode.dat").native());
@@ -5594,7 +5592,6 @@ void multiline_literals() {
 }
 
 void script_directories() {
-  namespace fs = std::filesystem;
 
   auto const root = fs::path(fixture::PathProperty::get_module_directory()) / "script_directory_test";
   auto const main = root / "main.txt", included = root / "sub" / "child.txt";
@@ -5730,9 +5727,9 @@ int main(int argc, char** argv) {
         StgControlScript host{&controller};
         auto&            store{*host.get_common_data_manager()};
         store.create_area("wire");
-        auto const path{engine::io::utf8_path((std::filesystem::temp_directory_path()
-                                               / std::format("m3-{}.bin", Clock::now().time_since_epoch().count()))
-                                                .native())};
+        auto const             path{engine::io::utf8_path(
+          (fs::temp_directory_path() / std::format("m3-{}.bin", Clock::now().time_since_epoch().count())).native()
+        )};
         std::array<double, 50> times{};
         auto const             start{Clock::now()};
         int                    index{};
@@ -5760,7 +5757,7 @@ int main(int argc, char** argv) {
           total,
           queued ? saves.writes() : 50
         );
-        check(std::filesystem::remove(engine::io::native_path(path)));
+        check(fs::remove(engine::io::native_path(path)));
       }
     return 0;
   }
@@ -5778,7 +5775,7 @@ int main(int argc, char** argv) {
     int          failed{};
     for (int i = 3; i < argc; i += 2) {
       std::string_view kind{argv[i]};
-      auto             path    = std::filesystem::absolute(std::filesystem::path{argv[i + 1]});
+      auto             path    = fs::absolute(fs::path{argv[i + 1]});
       auto             compile = [&]<class Host>() {
         Host host{nullptr};
         if (host.set_source_from_file(engine::io::wide_path(path.native())) && host.compile_source_unit())
