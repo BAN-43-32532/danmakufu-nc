@@ -792,9 +792,11 @@ auto DxScript::Func_Obj_SetRenderPriority(Obj_SetRenderPriorityArgs params) -> v
     auto const last{std::ranges::max(1, manager.get_render_bucket_capacity() - 1)};
     pri = std::trunc(pri * last) / last;
   }
-  if (manager.is_sprite_slot(static_cast<unsigned>(id))) manager.sprites_.priority[manager.row_index(id)] = pri;
-  else if (manager.is_body_slot(id)) manager.body_columns(id).priority[manager.row_index(id)] = pri;
-  else if (auto* obj = manager.get_object_pointer(id)) obj->set_render_priority(pri);
+  if (manager.is_sprite_slot(static_cast<unsigned>(id)))
+    manager.sprites_.priority[manager.row_index(static_cast<unsigned>(id))] = pri;
+  else if (manager.is_body_slot(static_cast<unsigned>(id)))
+    manager.body_columns(static_cast<unsigned>(id)).priority[manager.row_index(static_cast<unsigned>(id))] = pri;
+  else if (auto* obj = manager.get_object_pointer(static_cast<unsigned>(id))) obj->set_render_priority(pri);
 }
 
 auto DxScript::Func_Obj_SetRenderPriorityI(Obj_SetRenderPriorityIArgs params) -> void {
@@ -803,23 +805,28 @@ auto DxScript::Func_Obj_SetRenderPriorityI(Obj_SetRenderPriorityIArgs params) ->
   auto const last{std::ranges::max(1, manager.get_render_bucket_capacity() - 1)};
   auto const value{std::isnan(priority) ? 0. : std::ranges::clamp(priority, 0., static_cast<double>(last))};
   auto const pri{std::trunc(value + (typed_script() ? 0. : .5)) / last};
-  if (manager.is_sprite_slot(id)) manager.sprites_.priority[manager.row_index(id)] = pri;
-  else if (manager.is_body_slot(id)) manager.body_columns(id).priority[manager.row_index(id)] = pri;
-  else if (auto* obj = manager.get_object_pointer(id)) obj->set_render_priority(pri);
+  if (manager.is_sprite_slot(static_cast<unsigned>(id)))
+    manager.sprites_.priority[manager.row_index(static_cast<unsigned>(id))] = pri;
+  else if (manager.is_body_slot(static_cast<unsigned>(id)))
+    manager.body_columns(static_cast<unsigned>(id)).priority[manager.row_index(static_cast<unsigned>(id))] = pri;
+  else if (auto* obj = manager.get_object_pointer(static_cast<unsigned>(id))) obj->set_render_priority(pri);
 }
 
 auto DxScript::Func_Obj_GetRenderPriority(int id) -> double {
   auto& manager = object_table();
-  auto  pri     = manager.is_sprite_slot(id)     ? manager.sprites_.priority[manager.row_index(id)]
-                : manager.is_body_slot(id)       ? manager.body_columns(id).priority[manager.row_index(id)]
-                : manager.is_existing_object(id) ? manager.get_object_pointer(id)->get_render_priority()
-                                                 : 0.;
+  auto  pri     = manager.is_sprite_slot(static_cast<unsigned>(id))
+                  ? manager.sprites_.priority[manager.row_index(static_cast<unsigned>(id))]
+                : manager.is_body_slot(static_cast<unsigned>(id))
+                  ? manager.body_columns(static_cast<unsigned>(id)).priority[manager.row_index(static_cast<unsigned>(id))]
+                : manager.is_existing_object(static_cast<unsigned>(id))
+                  ? manager.get_object_pointer(static_cast<unsigned>(id))->get_render_priority()
+                  : 0.;
   return static_cast<double>(pri);
 }
 
 auto DxScript::Func_Obj_GetRenderPriorityI(int id) -> double {
   auto& manager = object_table();
-  auto  pri     = manager.is_sprite_slot(id)     ? manager.sprites_.priority[manager.row_index(id)]
+  auto  pri     = manager.is_sprite_slot(static_cast<unsigned>(id)) ? manager.sprites_.priority[manager.row_index(id)]
                 : manager.is_body_slot(id)       ? manager.body_columns(id).priority[manager.row_index(id)]
                 : manager.is_existing_object(id) ? manager.get_object_pointer(id)->get_render_priority()
                                                  : 0.;

@@ -140,8 +140,8 @@ consteval auto capture_bindings() {
 template<class Host, class Attribute>
 consteval auto function_attribute(std::meta::info fn) -> Attribute {
   if constexpr (std::same_as<Attribute, ScriptFn> && requires(Host* p) { binding_metadata(p); }) {
-    constexpr auto members = annotated_functions<Host>();
-    using Data             = decltype(binding_metadata(static_cast<Host*>(nullptr)));
+    static constexpr auto members = annotated_functions<Host>();
+    using Data                    = decltype(binding_metadata(static_cast<Host*>(nullptr)));
     for (std::size_t i{}; i < members.size(); ++i)
       if (members[i] == fn) return Data::get(i);
     binding_trait_error();
@@ -235,8 +235,8 @@ consteval auto capture_constants() {
 template<class Enum>
 consteval auto enum_attribute(std::meta::info item) -> ScriptConst {
   if constexpr (requires(Enum* p) { binding_metadata(p); }) {
-    using Data           = decltype(binding_metadata(static_cast<Enum*>(nullptr)));
-    constexpr auto items = std::define_static_array(std::meta::enumerators_of(^^Enum));
+    using Data                  = decltype(binding_metadata(static_cast<Enum*>(nullptr)));
+    static constexpr auto items = std::define_static_array(std::meta::enumerators_of(^^Enum));
     for (std::size_t i{}; i < items.size(); ++i)
       if (items[i] == item) return Data::get(i);
     binding_trait_error();
@@ -351,6 +351,9 @@ consteval auto collect_prefixed_bindings() {
   std::array<typename Adapter::Entry, functions.size()> result{};
   std::size_t                                           matched_traits{};
   std::size_t                                           index{};
+#if defined(__clang__)
+  static constexpr auto annotated = annotated_functions<Host>();
+#endif
   template for (constexpr auto fn: functions) {
     constexpr auto member_sv = std::meta::identifier_of(fn);
     constexpr auto trait     = [] consteval {
@@ -361,7 +364,7 @@ consteval auto collect_prefixed_bindings() {
     if constexpr (!trait.member.empty()) ++matched_traits;
     // Annotated extensions share the host registry, including those named Func_*.
 #if defined(__clang__)
-    if constexpr (std::ranges::contains(annotated_functions<Host>(), fn)) {
+    if constexpr (std::ranges::contains(annotated, fn)) {
 #else
     if constexpr (!annotations_of_type<ScriptFn>(fn).empty()) {
 #endif

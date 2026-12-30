@@ -46,7 +46,7 @@ auto read_at(std::vector<T> const& values, int index) -> T {
 
 template<class T>
 auto set_at(std::vector<T>& values, int index, T value) -> void {
-  if (index >= 0 && std::cmp_less(index, values.size())) values[index] = value;
+  if (index >= 0 && std::cmp_less(index, values.size())) values[static_cast<std::size_t>(index)] = value;
   else values.push_back(value);
 }
 
@@ -736,21 +736,23 @@ auto DxScript::Obj_CopyValueTableI(int dest, int source, int mode) -> std::int64
   auto const size = it == maps.end() ? 0 : static_cast<std::int64_t>(it->second.size());
   if (!mode) {
     if (dest == source || it == maps.end()) maps.erase(static_cast<unsigned>(dest));
-    else maps.insert_or_assign(dest, it->second);
+    else maps.insert_or_assign(static_cast<unsigned>(dest), it->second);
   }
   return size;
 }
 
 auto DxScript::Obj_GetExistFrame(int id) -> std::int64_t {
   auto& table{object_table()};
-  return table.is_existing_object(id) && std::cmp_less(id, table.exist_frames.size()) ? table.exist_frames[id] : 0;
+  return table.is_existing_object(static_cast<unsigned>(id)) && std::cmp_less(id, table.exist_frames.size())
+         ? table.exist_frames[static_cast<std::size_t>(id)]
+         : 0;
 }
 
 auto DxScript::Obj_SetParentScriptID(int id) -> void { Obj_SetParentScriptID(id, get_script_id()); }
 
 auto DxScript::Obj_SetParentScriptID(int id, std::int64_t owner) -> void {
   auto&      table{object_table()};
-  auto const slot{table.resolve_slot(id)};
+  auto const slot{table.resolve_slot(static_cast<unsigned>(id))};
   if (slot.body()) table.body_columns(slot).owner[slot.row] = owner;
   else if (slot.kind() == world::Kind::sprite) table.sprites_.owner[slot.row] = owner;
   else if (auto* obj{get_object_pointer(id)}) obj->id_script_ = owner;
@@ -758,7 +760,7 @@ auto DxScript::Obj_SetParentScriptID(int id, std::int64_t owner) -> void {
 
 auto DxScript::Obj_GetParentScriptID(int id) -> std::int64_t {
   auto&      table{object_table()};
-  auto const slot{table.resolve_slot(id)};
+  auto const slot{table.resolve_slot(static_cast<unsigned>(id))};
   if (slot.body()) return table.body_columns(slot).owner[slot.row];
   if (slot.kind() == world::Kind::sprite) return table.sprites_.owner[slot.row];
   auto* obj{get_object_pointer(id)};
@@ -778,7 +780,8 @@ auto DxScript::ObjParticleList_SetAutoClearInstance(int id, bool enable) -> void
 
 auto DxScript::ObjPrim_GetPrimitiveType(int id) -> int {
   auto& table{object_table()};
-  if (table.is_sprite_slot(id)) return table.sprites_.primitive[table.row_index(id)];
+  if (table.is_sprite_slot(static_cast<unsigned>(id)))
+    return table.sprites_.primitive[table.row_index(static_cast<unsigned>(id))];
   auto* obj{get_object_pointer(id)};
   auto* prim{obj ? obj->prim_part() : nullptr};
   return prim ? static_cast<int>(prim->topology) : 0;
@@ -787,7 +790,8 @@ auto DxScript::ObjPrim_GetPrimitiveType(int id) -> int {
 auto DxScript::ObjPrim_GetTexture(int id) -> std::string {
   auto&               table{object_table()};
   runtime::TextureRef texture;
-  if (table.is_sprite_slot(id)) texture = table.sprites_.texture[table.row_index(id)];
+  if (table.is_sprite_slot(static_cast<unsigned>(id)))
+    texture = table.sprites_.texture[table.row_index(static_cast<unsigned>(id))];
   else if (auto* obj{get_object_pointer(id)}) {
     if (auto* prim{obj->prim_part()}; prim && prim->image) texture = prim->image->data;
   }
@@ -816,7 +820,8 @@ auto DxScript::ObjRender_GetColor(int id) -> ScriptValue {
 auto DxScript::ObjRender_Render(int id) -> void {
   auto& table{object_table()};
   if (!check_run_in_main_thread()) return;
-  if (table.is_sprite_slot(id)) return table.draw_slot(id, [&] { table.draw_sprite(id); });
+  if (table.is_sprite_slot(static_cast<unsigned>(id)))
+    return table.draw_slot(id, [&] { table.draw_sprite(static_cast<unsigned>(id)); });
   if (auto* obj{table.render_at(id)}) obj->render_frame();
 }
 

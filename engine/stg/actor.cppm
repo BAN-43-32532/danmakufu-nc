@@ -653,7 +653,7 @@ struct BossSceneState {
     if (!(sum > 0) || !std::isfinite(sum)) return std::vector<double>(static_cast<std::size_t>(count()));
     for (int i = 0; i < count(); ++i) {
       double hp{};
-      for (double v: steps[step][i]->max_life) hp += v;
+      for (double v: steps[static_cast<std::size_t>(step)][static_cast<std::size_t>(i)]->max_life) hp += v;
       rate += hp / sum;
       result.push_back(rate);
     }
