@@ -221,8 +221,21 @@ auto decode_script_text(std::span<std::byte const> bytes) -> result<DecodedText>
     raw.contains('\0') || raw.starts_with("\xff\xfe") || raw.starts_with("\xfe\xff") || raw.starts_with("\xef\xbb\xbf")
   )
     return decoded;
-  bool const chinese = pref == CodepagePreference::cp936;
-  auto       wide    = from_codepage(raw, chinese ? 936 : 932);
+  bool const  chinese = pref == CodepagePreference::cp936;
+  // Win32's permissive DBCS decoder can consume an ASCII delimiter after an
+  // orphan lead byte. Neither Shift-JIS nor GBK permits trails below 0x40 or
+  // at 0x7f. Preserve quotes and line breaks even inside legacy comments.
+  std::string repaired{raw};
+  for (std::size_t i{}; i < raw.size(); ++i) {
+    auto const first = static_cast<unsigned char>(raw[i]);
+    auto const lead =
+      chinese ? first >= 0x81 && first <= 0xfe : (first >= 0x81 && first <= 0x9f) || (first >= 0xe0 && first <= 0xfc);
+    if (!lead) continue;
+    auto const next = i + 1 < raw.size() ? static_cast<unsigned char>(raw[i + 1]) : 0;
+    if (next < 0x40 || next == 0x7f || next > (chinese ? 0xfe : 0xfc)) repaired[i] = '?';
+    else ++i;
+  }
+  auto wide = from_codepage(repaired, chinese ? 936 : 932);
   if (!wide.empty())
     decoded = DecodedText{.text = std::move(wide), .encoding = chinese ? Encoding::cp936 : Encoding::cp932};
   return decoded;
