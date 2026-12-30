@@ -54,9 +54,7 @@ auto Execution::pause(bool paused) -> void {
 
 auto error_source(std::span<char const> bytes, int line) -> std::wstring {
   if (line <= 0 || bytes.size() < 2) return {};
-  std::wstring text((bytes.size() - 2) / sizeof(wchar_t), L'\0');
-  auto         target = std::as_writable_bytes(std::span{text});
-  std::ranges::copy(std::as_bytes(bytes.subspan(2, target.size())), target.begin());
+  auto const        text = engine::text::read_utf16(std::as_bytes(bytes.subspan(2)));
   std::wstring_view rest(text);
   while (--line) {
     auto next = rest.find(L'\n');

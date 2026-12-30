@@ -331,11 +331,7 @@ auto Scanner::skip() -> void {
 auto Scanner::nested_token() -> void {
   if (encoding) {
     while (end_point - current >= 2) {
-      wchar_t ch;
-      std::ranges::copy(
-        std::as_bytes(std::span(current, sizeof ch)), std::as_writable_bytes(std::span(&ch, 1)).begin()
-      );
-      switch (ch) {
+      switch (current_char()) {
       case 0    :
       case L'{' :
       case L'}' :
@@ -789,16 +785,13 @@ auto Scanner::advance() -> void {
           ascii &= ch < 128;
           ch     = next_char();
         } while (identifier_part(ch));
-        auto const count = static_cast<std::size_t>(current - start) / sizeof(wchar_t);
+        auto const count = static_cast<std::size_t>(current - start) / sizeof(char16_t);
         if (ascii) {
           word.resize(count);
-          for (std::size_t i{}; i < count; ++i) word[i] = start[i * sizeof(wchar_t)];
+          for (std::size_t i{}; i < count; ++i) word[i] = start[i * sizeof(char16_t)];
         } else {
-          std::wstring wide(count, wchar_t{});
-          std::ranges::copy(
-            std::as_bytes(std::span{start, count * sizeof(wchar_t)}), std::as_writable_bytes(std::span{wide}).begin()
-          );
-          auto utf8 = text::to_utf8(wide);
+          auto const wide = text::read_utf16(std::as_bytes(std::span{start, count * sizeof(char16_t)}));
+          auto       utf8 = text::to_utf8(wide);
           if (!utf8) return fail(L"Invalid identifier");
           word = std::move(*utf8);
         }

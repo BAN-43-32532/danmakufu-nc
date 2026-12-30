@@ -363,11 +363,8 @@ auto detect_package_engine(std::string const& root, std::string const& path) -> 
 auto detect_untyped_engine(record::UntypedRecordFile const& file) -> script::DetectedEngine {
   auto        launch = find_untyped(file, "pathLaunch");
   std::string text(launch.begin(), launch.end());
-  if (text.contains('\0') && launch.size() % sizeof(wchar_t) == 0) {
-    std::wstring wide(launch.size() / sizeof(wchar_t), L'\0');
-    std::ranges::copy(std::as_bytes(launch), std::as_writable_bytes(std::span{wide}).begin());
-    text = io::utf8_path(wide);
-  }
+  if (text.contains('\0') && launch.size() % sizeof(char16_t) == 0)
+    text = io::utf8_path(engine::text::read_utf16(std::as_bytes(launch)));
   for (auto& c: text)
     if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
   return text.contains("zlabel") ? script::DetectedEngine::zlabel : script::DetectedEngine::ph3sx;
