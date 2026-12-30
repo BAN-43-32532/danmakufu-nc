@@ -179,7 +179,7 @@ auto accuracy(std::vector<Plan> const& paths, bool full, std::string_view fixtur
       std::size_t fallback = 0;
       while (first < last) {
         auto n = std::ranges::min(last - first, capacity);
-        std::ranges::copy_n(input.data() + first, n, a.data());
+        std::ranges::copy(std::span{input}.subspan(first, n), a.data());
         fallback += plan.sincos(a, w, n).fallback;
         for (std::size_t j = 0; j < n; ++j) {
           auto g = expected[first + j];
@@ -341,7 +341,7 @@ void media(Plan p) {
   check(p.mix({std::span(source).subspan(1, 32), std::span(gains).subspan(1, 32), std::span(output).subspan(1, 32)}));
   check(output.front() == 0.F && output.back() == 0.F);
   check(std::ranges::all_of(std::span(output).subspan(1, 32), [](float x) { return x == .5F; }));
-  Errors       audio, visual;
+  Errors             audio, visual;
   std::vector<float> invalid_rates(33, std::numeric_limits<float>::quiet_NaN());
   p.gain(invalid_rates);
   check(std::ranges::all_of(invalid_rates, [](float rate) { return rate == 0; }));
@@ -423,7 +423,7 @@ auto throughput(std::vector<Plan> const& paths) -> void {
 }  // namespace
 
 auto main(int argc, char** argv) -> int {
-  auto const arguments = engine::platform::normalize_arguments(argc, argv);
+  auto const                              arguments = engine::platform::normalize_arguments(argc, argv);
   std::span<std::string_view const> const options{arguments};
   power_bits();
   bool full  = options.size() >= 2 && options[1] == "--bench";

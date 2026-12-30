@@ -1509,7 +1509,7 @@ void replay_codec() {
   auto damage = [&](std::size_t pos, int value) {
     auto copy = *raw;
     check(pos + 4 <= copy.size());
-    std::ranges::copy(std::bit_cast<std::array<std::byte, 4>>(value), copy.begin() + pos);
+    std::ranges::copy(std::bit_cast<std::array<std::byte, 4>>(value), std::span{copy}.subspan(pos).begin());
     check(!decode_replay(copy));
   };
   damage(6, std::numeric_limits<int>::max());
@@ -1554,11 +1554,11 @@ void metadata() {
   auto root    = fs::temp_directory_path()
                / ("dnc-players-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
   check(fs::create_directories(root / "nested"));
-  auto             file    = engine::io::File::create((root / "nested" / "player.dnh").wstring());
+  auto             file    = engine::io::File::create((root / "nested" / "player.dnh").native());
   std::string_view fixture = "#TouhouDanmakufu[Player]";
   check(file && file->write(0, std::as_bytes(std::span(fixture))) && file->close());
   for (auto suffix: {"", "/", "\\"}) {
-    auto players = find_players(engine::io::utf8_path(root.wstring()) + suffix);
+    auto players = find_players(engine::io::utf8_path(root.native()) + suffix);
     check(players.size() == 1 && players.front().id == "player");
     check(fs::equivalent(engine::io::native_path(players.front().path), root / "nested" / "player.dnh"));
   }
@@ -1613,7 +1613,8 @@ void metadata() {
   auto         sjis   = parse(engine::text::to_codepage(script, 932));
   check(sjis && sjis->title == "日本語" && sjis->type == ScriptType::stage);
   script.insert(0, 1, L'\ufeff');
-  auto wide = parse_metadata({"name.txt", {}, std::as_bytes(std::span(script))});
+  auto const units = engine::text::utf16_units(script);
+  auto       wide  = parse_metadata({"name.txt", {}, std::as_bytes(std::span{units})});
   check(wide && wide->title == "日本語");
   check(
     excluded_extension(".dat")

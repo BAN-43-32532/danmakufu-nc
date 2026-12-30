@@ -1,8 +1,9 @@
 #include <version>
-#include <cstdio>
-#include <cstring>
-#include <windows.h>
-#undef get_user_name
+#ifdef _WIN32
+#  include <windows.h>
+#  undef get_user_name
+#endif
+import std;
 import dnc.engine.core.type;
 import dnc.engine.core.record;
 import dnc.engine.core.utility;
@@ -25,7 +26,6 @@ using engine::stg::ScriptInformation;
 using engine::utility::PathProperty;
 constexpr int KEY_FREE = 0, KEY_PUSH = 1, KEY_HOLD = 3, fullscreen = 0;
 
-import std;
 import dnc.engine.core.directory;
 import dnc.engine.platform;
 
@@ -35,7 +35,7 @@ using Stage  = ReplayInformation::StageData;
 
 void check(bool ok, std::source_location here = std::source_location::current()) {
   if (!ok) {
-    std::print(stderr, "replay failed at line {:d}\n", here.line());
+    std::println(std::cerr, "replay failed at line {:d}", here.line());
     std::terminate();
   }
 }
@@ -397,19 +397,19 @@ void write_bytes(fs::path const& path, std::string_view raw) {
 
 void reject(fs::path const& path, std::string_view raw) {
   write_bytes(path, raw);
-  check(ReplayInformation::create_from_file(engine::io::utf8_path(path.wstring())) == NULL);
+  check(ReplayInformation::create_from_file(engine::io::utf8_path(path.native())) == nullptr);
 }
 
 void malformed(fs::path const& valid, fs::path const& bad) {
   auto data = bytes(valid);
-  for (size_t i = 0; i < 10; ++i) reject(bad, std::string_view(data).substr(0, i));
-  for (size_t i = 11; i < data.size(); i += 53) reject(bad, std::string_view(data).substr(0, i));
+  for (std::size_t i = 0; i < 10; ++i) reject(bad, std::string_view(data).substr(0, i));
+  for (std::size_t i = 11; i < data.size(); i += 53) reject(bad, std::string_view(data).substr(0, i));
   reject(bad, std::string_view(data).substr(0, data.size() - 1));
   reject(bad, data + "!");
-  auto damage = [&](size_t i, int value) {
+  auto damage = [&](std::size_t i, int value) {
     auto copy = data;
     check(i + sizeof(value) <= copy.size());
-    std::ranges::copy(std::bit_cast<std::array<char, sizeof(value)>>(value), copy.begin() + i);
+    std::ranges::copy(std::bit_cast<std::array<char, sizeof(value)>>(value), std::span{copy}.subspan(i).begin());
     reject(bad, copy);
   };
   auto after = [&](std::string_view key) {
@@ -417,7 +417,7 @@ void malformed(fs::path const& valid, fs::path const& bad) {
     check(pos != std::string::npos);
     return pos + key.size();
   };
-  for (int n: {-1, INT_MAX}) {
+  for (int n: {-1, std::numeric_limits<int>::max()}) {
     damage(6, n);   // top-level entry count
     damage(11, n);  // first key length
     damage(after("comment"), n);
@@ -448,7 +448,7 @@ void nonfinite_floats(fs::path const& valid, fs::path const& bad) {
           -std::numeric_limits<double>::infinity()}) {
       auto copy = data;
       check(offset + sizeof(val) <= copy.size());
-      std::ranges::copy(std::bit_cast<std::array<char, sizeof(val)>>(val), copy.begin() + offset);
+      std::ranges::copy(std::bit_cast<std::array<char, sizeof(val)>>(val), std::span{copy}.subspan(offset).begin());
       reject(bad, copy);
     }
   }
@@ -462,7 +462,7 @@ void replay_name_truncation() {
     "9\"]\n",
     true
   );
-  check(info1 != NULL && info1->id_value() == "1234567\U0001f31f9");
+  check(info1 != nullptr && info1->id_value() == "1234567\U0001f31f9");
   // Woo slices std::wstring at eight UTF-16 code units. Keep the valid
   // UTF-8 prefix and represent the last unpaired code unit at the boundary.
   check(info1->get_replay_name() == "1234567\ufffd");
@@ -473,7 +473,7 @@ void replay_name_truncation() {
   auto info2 = ScriptInformation::create_script_information(
     "test.dnh", "", "#TouhouDanmakufu[Single]\n#ID[\"12345678\xf0\x9f\x8c\x9f\"]\n", true
   );
-  check(info2 != NULL && info2->get_replay_name() == "12345678");
+  check(info2 != nullptr && info2->get_replay_name() == "12345678");
 }
 
 void config_recovery(fs::path const& dir) {
@@ -497,7 +497,7 @@ void config_recovery(fs::path const& dir) {
   check(cfg.save_config_file(false));
   auto const   graphics = cfg.graphics;
   RecordBuffer legacy;
-  check(legacy.read_from_file(engine::io::utf8_path(native.wstring())) && legacy.get_entry_count() == 10);
+  check(legacy.read_from_file(engine::io::utf8_path(native.native())) && legacy.get_entry_count() == 10);
   for (auto name:
        {"version",
         "modeScreen",
@@ -512,8 +512,7 @@ void config_recovery(fs::path const& dir) {
     check(legacy.is_exists(name));
   RecordBuffer full;
   check(
-    full.read_from_file(engine::io::utf8_path(cfg_path.wstring()))
-    && full.get_entry_count() == 10 + std::ssize(graphics)
+    full.read_from_file(engine::io::utf8_path(cfg_path.native())) && full.get_entry_count() == 10 + std::ssize(graphics)
   );
   check(!legacy.is_exists("ui_theme") && full.get_record_as_string_a("ui_theme") == graphics.at("ui_theme"));
   check(!legacy.is_exists("disable_ime") && full.get_record_as_boolean("disable_ime"));
@@ -550,7 +549,7 @@ void config_recovery(fs::path const& dir) {
   auto& keys = legacy.get_entry("mapKey")->get_buffer_ref();
   keys.seek_position(2 * sizeof(int));
   keys.write_integer(33);
-  check(legacy.write_to_file(engine::io::utf8_path(native.wstring())));
+  check(legacy.write_to_file(engine::io::utf8_path(native.native())));
   fs::last_write_time(native, fs::last_write_time(cfg_path));
   check(migrated.load_config_file() && migrated.get_window_size() == 2);
   newer();
@@ -561,11 +560,11 @@ void config_recovery(fs::path const& dir) {
   migrated.graphics["window_size"] = "1440x1080";
   check(migrated.save_config_file(true));
   legacy.set_record_as_integer("sizeWindow", 3);
-  check(legacy.write_to_file(engine::io::utf8_path(native.wstring())));
+  check(legacy.write_to_file(engine::io::utf8_path(native.native())));
   newer();
   check(migrated.load_config_file() && migrated.get_window_size() == 3 && migrated.graphics.at("window_size").empty());
   legacy.set_record_as_integer("sizeWindow", 4);
-  check(legacy.write_to_file(engine::io::utf8_path(native.wstring())));
+  check(legacy.write_to_file(engine::io::utf8_path(native.native())));
   newer();
   check(migrated.load_config_file() && migrated.get_window_size() == 4);
   migrated.graphics = graphics;
@@ -581,14 +580,16 @@ void config_recovery(fs::path const& dir) {
   // A failed first replacement must leave the primary untouched. A failed
   // second replacement must report failure even if the native file was saved.
   damaged.set_window_size(3);
+#ifdef _WIN32
   for (auto const& target: {native, cfg_path}) {
     auto const before = bytes(cfg_path);
     auto       lock   = CreateFileW(target.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     check(lock != INVALID_HANDLE_VALUE && !damaged.save_config_file(false));
     check(CloseHandle(lock) && bytes(cfg_path) == before);
-    check(legacy.read_from_file(engine::io::utf8_path(native.wstring())) && legacy.get_entry_count() == 10);
+    check(legacy.read_from_file(engine::io::utf8_path(native.native())) && legacy.get_entry_count() == 10);
     check(legacy.get_record_as_integer("sizeWindow") == (target == native ? 0 : 3));
   }
+#endif
   check(damaged.save_config_file(false));
   for (auto [key, bad_val]: {
          std::pair{   "version",  2},
@@ -598,9 +599,9 @@ void config_recovery(fs::path const& dir) {
          std::pair{  "padIndex",  4}
   }) {
     RecordBuffer rec;
-    check(rec.read_from_file(engine::io::utf8_path(cfg_path.wstring())));
+    check(rec.read_from_file(engine::io::utf8_path(cfg_path.native())));
     rec.set_record_as_integer(key, bad_val);
-    check(rec.write_to_file(engine::io::utf8_path(cfg_path.wstring())));
+    check(rec.write_to_file(engine::io::utf8_path(cfg_path.native())));
     engine::config::Configuration probe(folder);
     check(!probe.load_config_file());
     check(probe.save_config_file(false));
@@ -653,7 +654,7 @@ void keys(RecordBuffer& rec) {
   RecordBuffer       bad;
   std::array<int, 6> raw{7, 0, KEY_PUSH, 7, 0, KEY_HOLD};
   bad.set_record("data", raw.data(), sizeof(raw));
-  for (int count: {-1, INT_MAX, 0, 1, 3}) {
+  for (int count: {-1, std::numeric_limits<int>::max(), 0, 1, 3}) {
     bad.set_record_as_integer("count", count);
     check(!player.read(bad));
   }
@@ -673,18 +674,18 @@ void keys(RecordBuffer& rec) {
 }
 
 void roundtrip(fs::path const& root) {
-  auto                     script = engine::io::utf8_path((root / "Game.txt").wstring());
+  auto                     script = engine::io::utf8_path((root / "Game.txt").native());
   auto                     dir    = root / "replay";
   auto                     path   = dir / "Game_replay01.dat";
   ReplayInformationManager list;
   list.update_information_list(script);
   check(list.get_index_list().empty());
   ReplayInformation source;
-  check(source.get_stage_data(42) == NULL && source.get_stage_index_list().empty());
+  check(source.get_stage_data(42) == nullptr && source.get_stage_index_list().empty());
   check(source.save_to_file(script, 1));
   auto read = [&] {
-    auto r = ReplayInformation::create_from_file(engine::io::utf8_path(path.wstring()));
-    check(r != NULL);
+    auto r = ReplayInformation::create_from_file(engine::io::utf8_path(path.native()));
+    check(r != nullptr);
     return r;
   };
   check(read()->get_stage_index_list().empty());
@@ -692,7 +693,7 @@ void roundtrip(fs::path const& root) {
   source.set_stage_data(4, stage);
   check(source.save_to_file(script, 1));
   auto zero = read()->get_stage_data(4);
-  check(zero != NULL && zero->get_end_frame() == 0 && zero->get_frame_per_second(0) == 0);
+  check(zero != nullptr && zero->get_end_frame() == 0 && zero->get_frame_per_second(0) == 0);
   keys(*stage->get_replay_key_record());
   stage->set_rand_seed(0xffffffefu);
   stage->set_end_frame(3);
@@ -744,11 +745,13 @@ void roundtrip(fs::path const& root) {
   replay_name_truncation();
   config_recovery(root / "config");
   auto original = bytes(path);
-  auto lock     = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-  check(lock != INVALID_HANDLE_VALUE);
   source.set_user_name("alias");
+#ifdef _WIN32
+  auto lock = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+  check(lock != INVALID_HANDLE_VALUE);
   check(!source.save_to_file(script, 1));
   check(CloseHandle(lock) && bytes(path) == original);
+#endif
   ReplayInformation invalid;
   invalid.set_user_data("absent", value());
   check(!invalid.save_to_file(script, 1) && bytes(path) == original);
@@ -835,16 +838,16 @@ auto main(int argc, char** argv) -> int {
            ? 0
            : 1;
   }
-  auto root = fs::current_path()
-            / ("replay-test-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()));
+  auto root =
+    fs::current_path() / std::format("replay-test-{}", std::chrono::steady_clock::now().time_since_epoch().count());
   check(fs::create_directory(root));
   extended_record(root);
   roundtrip(root);
   auto dlw = fs::path(__FILE__).parent_path().parent_path() / "playtest/dlw/replay/DLW_replay1.dat";
   if (fs::exists(dlw)) {
-    auto r = ReplayInformation::create_from_file(engine::io::utf8_path(dlw.wstring()));
-    check(r != NULL && r->get_stage_index_list() == std::vector<int>({4, 9, 14, 19, 24, 29}));
-    check(r->save_to_file(engine::io::utf8_path((root / "DLW.txt").wstring()), 1));
+    auto r = ReplayInformation::create_from_file(engine::io::utf8_path(dlw.native()));
+    check(r != nullptr && r->get_stage_index_list() == std::vector<int>({4, 9, 14, 19, 24, 29}));
+    check(r->save_to_file(engine::io::utf8_path((root / "DLW.txt").native()), 1));
     check(bytes(dlw) == bytes(root / "replay/DLW_replay01.dat"));
     std::print("DLW: 6 stages, {:d} bytes identical\n", static_cast<unsigned long long>(fs::file_size(dlw)));
   }
