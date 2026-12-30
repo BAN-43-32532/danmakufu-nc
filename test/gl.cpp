@@ -111,13 +111,18 @@ auto verify() -> int {
     return 8;
   auto const fx = engine::shader::compile(R"(
 float gain;
-float4 paint(float4 color:COLOR0):COLOR0{return float4(color.g*gain,0,1,1);}
+float4 paint(float4 color:COLOR0):COLOR0{
+return float4(pow(-color.g*gain,2),0,-pow(-color.g*gain,5),1);
+}
 technique Main {pass P { PixelShader=compile ps_3_0 paint(); }}
 )");
   if (!fx) {
     std::println(std::cerr, "{}", fx.error());
     return 17;
   }
+  auto invalid_program = *fx;
+  invalid_program.techniques[0].passes[0].pixel.clear();
+  if (api.create_shader(invalid_program)) return 32;
   auto const effect = api.create_shader(*fx);
   if (!effect) return 19;
   draw.shader.shader        = *effect;

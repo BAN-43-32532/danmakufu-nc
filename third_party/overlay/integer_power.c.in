@@ -1,0 +1,39 @@
+/* vkd3d-shader 1.19 hlsl.y, intrinsic_pow. Keep ordinary promotion and
+ * evaluate the base once. log2(x) is undefined for a negative x. */
+    unsigned int power = 0;
+    struct hlsl_ir_node *exponent = params->args[1];
+    if (exponent->type == HLSL_IR_CONSTANT && exponent->data_type->class == HLSL_CLASS_SCALAR)
+    {
+        union hlsl_constant_value_component value = hlsl_ir_constant(exponent)->value.u[0];
+        switch (exponent->data_type->e.numeric.type)
+        {
+            case HLSL_TYPE_UINT: power = value.u; break;
+            case HLSL_TYPE_INT: if (value.i > 0) power = value.i; break;
+            case HLSL_TYPE_FLOAT:
+                if (value.f >= 2 && value.f <= 128 && value.f == (unsigned int)value.f)
+                    power = value.f;
+                break;
+            default: break;
+        }
+    }
+    if (!elementwise_intrinsic_float_convert_args(ctx, params, loc))
+        return false;
+
+    if (power >= 2 && power <= 128)
+    {
+        struct hlsl_ir_node *base = params->args[0], *product = NULL;
+        for (;;)
+        {
+            if (power & 1)
+            {
+                if (!product)
+                    product = base;
+                else if (!(product = add_binary_arithmetic_expr(ctx, params->instrs, HLSL_OP2_MUL, product, base, loc)))
+                    return false;
+            }
+            if (!(power >>= 1))
+                return true;
+            if (!(base = add_binary_arithmetic_expr(ctx, params->instrs, HLSL_OP2_MUL, base, base, loc)))
+                return false;
+        }
+    }

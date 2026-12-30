@@ -4,6 +4,19 @@
 - [SPIRV-Headers](https://github.com/KhronosGroup/SPIRV-Headers/tree/fb1379425b16e58dcbdda7be0f8604a7f5cdce78) supplies the unified grammar declarations. See LICENSE in the checkout.
 - [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross/tree/9386697ee5848b5244ebd39009568822a9d915bb) is Apache-2.0 OR MIT. Only its libraries enable C++ exceptions. The runtime uses the C ABI.
 
+## Local integration
+
+The archive is an unmodified generator output. CMake applies `integer_power.c.in` to the generated version of
+`intrinsic_pow` in the build tree. Upstream computes `exp2(exponent * log2(base))`, which loses signed bases for
+integer powers. The overlay uses multiplication by squaring for positive scalar literal powers from 2 to 128
+after normal argument conversion. Other exponents retain the upstream implementation. The shader cache includes
+the overlay hash. Recheck the insertion point and the signed even and odd power pixel test on a version change.
+
+The GL adapter uses the SPIRV-Cross C API. The build adds one checked setter to the library translation unit so
+allocation errors from the original void setter stay inside its exception boundary. A GL-only copy of a validated
+module uses per-texture mip count uniforms for `OpImageQueryLevels` on GLSL 330 and ES 300.
+The Vulkan input retains its native query instruction.
+
 ## Rebuilding the generated files
 
 Use a clean vkd3d checkout at the pinned revision with Bison 3.8.2, Flex 2.6.4, mingw-w64-tools 13.0.0, Perl with JSON, GNU tar and xz. Run from the checkout root. The archive contains generated text only, shared by all hosts.
