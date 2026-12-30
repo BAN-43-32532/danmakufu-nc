@@ -1,5 +1,6 @@
 module;
 #ifdef _WIN32
+#  include <version>
 #  include <dwmapi.h>
 #  include <windows.h>
 #endif
