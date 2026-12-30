@@ -1,4 +1,5 @@
 import std;
+import dnc.engine.script;
 import dnc.engine.stg.actor;
 import dnc.engine.platform.input_map;
 import dnc.engine.core.record;
@@ -108,6 +109,63 @@ auto poses() -> void {
   check(!safe_beam(player, beam, ids, 2));
 }
 
+auto scripts() -> void {
+  using namespace engine::script;
+  using enum Op;
+  Program p;
+  p.blocks.resize(3);
+  p.blocks[0] = {.length = 8, .level = 2, .arguments = 1, .kind = Routine::loop};
+  p.blocks[1] = {.kind = Routine::binding, .name = "ObjMove_SetPosition"};
+  p.blocks[2] = {.kind = Routine::builtin, .primitive = Primitive::mul};
+  p.literals.resize(3);
+  for (auto i = 0uz; i < 3; ++i) {
+    p.literals[i].kind   = Kind::real;
+    p.literals[i].number = static_cast<double>(i + 1);
+  }
+  p.code = {
+    {.command = pc_assign, .operand = 2},
+    {.command = pc_push_value},
+    {.command = pc_push_variable, .operand = 2},
+    {.command = pc_push_value, .operand = 1},
+    {.command = pc_call_and_push_result, .primitive = Primitive::mul, .operand = 2, .arg = 2},
+    {.command = pc_push_value, .operand = 2},
+    {.command = pc_call, .operand = 1, .arg = 3},
+    {.command = pc_yield, .operand = 8}
+  };
+  auto caller = std::array{
+    Instruction{.command = pc_dup2},
+    Instruction{.command = pc_call_and_push_result, .primitive = Primitive::compare, .arg = 2},
+    Instruction{.command = pc_loop_ascent},
+    Instruction{.command = pc_dup},
+    Instruction{.command = pc_call, .arg = 1},
+    Instruction{.command = pc_call_and_push_result, .primitive = Primitive::successor, .arg = 1},
+    Instruction{.command = pc_loop_back}
+  };
+  auto const next = PreviewProgram::induction(p, 0, 8, caller, 5, 48, 50);
+  check(next && next->evaluate(0.) == PreviewProgram::Write{1, 96, 3});
+  check(next->evaluate(.5) == PreviewProgram::Write{1, 97, 3} && next->evaluate(1.) == PreviewProgram::Write{1, 98, 3});
+  check(!PreviewProgram::induction(p, 0, 8, caller, 5, 49, 50));
+  p.code[2].operand = 1;
+  check(!next->evaluate(.5));
+  p.code[2].operand       = 2;
+  p.blocks[2].return_kind = Kind::integer;
+  check(!next->evaluate(.5));
+  p.blocks[2].return_kind = Kind::real;
+  p.blocks[2].kind        = Routine::binding;
+  p.blocks[2].name        = "rand";
+  check(!next->evaluate(.5));
+  p.blocks[2].kind  = Routine::builtin;
+  caller[2].command = pc_loop_descent;
+  caller[3]         = {.command = pc_call_and_push_result, .primitive = Primitive::predecessor, .arg = 1};
+  caller[4]         = {.command = pc_dup};
+  caller[5]         = {.command = pc_call, .arg = 1};
+  auto const down   = PreviewProgram::induction(p, 0, 8, caller, 6, 1, 0);
+  check(down && down->evaluate(.5) == PreviewProgram::Write{1, 1, 3});
+  check(!PreviewProgram::induction(p, 0, 8, caller, 6, 0, 0));
+  p.code.back().command = pc_call;
+  check(!PreviewProgram::induction(p, 0, 8, caller, 6, 1, 0));
+}
+
 auto inputs() -> void {
   engine::input::KeyReplayManager source, tape;
   source.add(1);
@@ -137,4 +195,5 @@ auto motion_smooth() -> void {
   native();
   poses();
   inputs();
+  scripts();
 }

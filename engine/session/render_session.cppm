@@ -84,7 +84,7 @@ struct DrawSnapshot {
   gfx::RenderTargetHandle              canvas{}, layer{};
   std::span<ecs::MotionSnapshot const> pending{};
   std::uint64_t                        tick{}, epoch{}, submitted{}, held{}, skipped{};
-  bool                                 capture{}, valid{}, with_text{}, committed{};
+  bool                                 experience{}, capture{}, valid{}, with_text{}, committed{};
   double                               last_phase{};
   std::optional<ecs::MotionSnapshot>   player;
   bool                                 drawing_player{}, resolved{};

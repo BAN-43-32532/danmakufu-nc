@@ -697,6 +697,35 @@ struct Program {
   std::uint64_t              inferred{}, expressions{}, folded{}, invariants{};
 };
 
+// Derived from the final immutable IR. Never serialize VM addresses, task pointers or locals.
+struct PreviewProgram {
+  // One yield interval, with the loop prologue and the terminal position write stripped.
+  // The analysis budget is per anchor and shared by all display slots.
+  static constexpr auto instruction_limit = 64uz, slot_limit = 16uz;
+
+  struct Write {
+    unsigned id{};
+    double   x{}, y{};
+    auto     operator==(Write const&) const noexcept -> bool = default;
+  };
+
+  Program const*               ir{};
+  std::span<Instruction const> body{};
+  unsigned                     level{};
+  double                       current{}, step{};
+
+  [[nodiscard]] auto        evaluate(double u) const noexcept -> std::optional<Write>;
+  [[nodiscard]] static auto induction(
+    Program const&               program,
+    unsigned                     block,
+    unsigned                     resume,
+    std::span<Instruction const> caller,
+    unsigned                     return_pc,
+    double                       i,
+    double                       bound
+  ) noexcept -> std::optional<PreviewProgram>;
+};
+
 enum class AssetRole : std::uint8_t { file, script, item, shot, candidate };
 
 struct AssetPath {

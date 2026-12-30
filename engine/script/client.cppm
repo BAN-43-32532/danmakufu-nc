@@ -979,6 +979,10 @@ class ScriptClientBase {
 
   auto thread_count_now() -> int;
 
+  [[nodiscard]] auto preview_program() const noexcept -> std::optional<script::PreviewProgram> {
+    return machine_ ? machine_->preview_program() : std::nullopt;
+  }
+
   auto add_argument_value(value v) -> void {
     std::scoped_lock guard(argument_lock_);
     if (argument_count_ < std::numeric_limits<int>::max()) {
@@ -1488,6 +1492,16 @@ class ScriptManagerCore {
   [[nodiscard]] auto has_closing_scripts() -> bool { return registry_.has_closing(); }
 
   [[nodiscard]] auto load_error() { return registry_.error(); }
+
+  [[nodiscard]] auto preview_program() -> std::optional<script::PreviewProgram> {
+    std::optional<script::PreviewProgram> result;
+    auto const                            count = group_.threads([&](Owner const& item) {
+      auto const n = item->thread_count_now();
+      if (n == 1) result = item->preview_program();
+      return n;
+    });
+    return count == 1 ? result : std::nullopt;
+  }
 
   [[nodiscard]] auto get_all_script_thread_count() {
     return group_.threads([](Owner const& item) { return item->thread_count_now(); });

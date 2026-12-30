@@ -104,12 +104,27 @@ auto Application::iterate() -> bool {
       auto const& data = stage->get_stage_information();
       if (!data || data->is_pause() || data->is_end()) snapshot.valid = false;
       if (auto* player = stage->borrow_player(); player && snapshot.valid) {
+        auto const predict = experience && !input_frozen && !data->is_replay();
+        auto const peek    = [&](int id, bool resolve) {
+          auto it = bindings.find(id);
+          if (it == bindings.end()) return 0;
+          auto const& binding = it->second;
+          return input.peek(binding.get_key_code(), {binding.get_pad_index(), binding.get_pad_button()}, resolve);
+        };
+        engine::input::SocdResolver::Directions predicted{};
+        if (predict) {
+          auto resolver = socd_resolver;
+          for (auto i = 0uz; i < predicted.size(); ++i) predicted[i] = peek(static_cast<int>(i), socd_last_input);
+          predicted = resolver.step(socd_last_input, predicted);
+        }
         auto const read = [&](int id) -> std::optional<int> {
           if (data->is_replay()) {
             auto* replay = stage->get_key_replay_manager();
             return replay ? replay->peek(id) : std::nullopt;
           }
-          if (input_frozen || experience) return key(id);
+          if (input_frozen) return key(id);
+          if (predict)
+            return id == game::Services::KEY_SLOWMOVE ? peek(id, false) : predicted[static_cast<unsigned>(id)];
           return {};
         };
         bool       known = true;
@@ -153,15 +168,10 @@ auto Application::iterate() -> bool {
     graphics.preview.begin(schedule.tick, schedule.epoch);
     if (auto* stage = system ? system->get_stage_controller() : nullptr) {
       // Unknown script writers and untracked collision domains veto the entire group.
-      auto* scripts = stage->get_script_manager_p();
-      auto* enemies = stage->get_enemy_manager();
-      auto* items   = stage->get_item_manager();
-      if (
-        (scripts && !experience && scripts->get_all_script_thread_count())
-        || (enemies && enemies->get_enemy_count())
-        || (items && items->get_item_count())
-      )
-        graphics.preview.valid = false;
+      graphics.preview.experience = experience;
+      auto* enemies               = stage->get_enemy_manager();
+      auto* items                 = stage->get_item_manager();
+      if ((enemies && enemies->get_enemy_count()) || (items && items->get_item_count())) graphics.preview.valid = false;
     }
   } else graphics.preview.capture = graphics.preview.committed = false;
   sample_time = chrono::nanoseconds::max();

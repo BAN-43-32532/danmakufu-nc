@@ -2421,6 +2421,32 @@ auto VirtualMachine::get_directory_line() -> int {
   return line - static_cast<int>(std::ranges::upper_bound(breaks, line) - breaks.begin());
 }
 
+auto VirtualMachine::preview_program() const noexcept -> std::optional<PreviewProgram> {
+  // Only read a quiescent VM. Native calls, NotifyEvent and synchronous frames are barriers.
+  if (
+    error
+    || stopped
+    || termination_requested
+    || resuming
+    || synchronous_
+    || native_pc_ != ~0u
+    || !call_frames_.empty()
+    || threads.size() != 1
+  )
+    return {};
+  auto const* frame = threads[0];
+  if (!frame || !frame->parent || frame->awaiting_result || frame->stack.length || !frame->variables.length) return {};
+  auto const& caller = *frame->parent;
+  if (caller.stack.length < 2) return {};
+  auto const& counter  = frame->variables.at[0];
+  auto const& limit    = caller.stack.at[caller.stack.length - 2];
+  auto const& previous = caller.stack.at[caller.stack.length - 1];
+  if (!counter.numeric() || !limit.numeric() || !previous.numeric() || counter.number() != previous.number()) return {};
+  return PreviewProgram::induction(
+    engine->bytecode(), frame->sub->id, frame->ip, caller.sub->body, caller.ip, counter.number(), limit.number()
+  );
+}
+
 auto VirtualMachine::get_current_line() -> int {
   environment* current = active_frame();
   if (native_pc_ != ~0u) {

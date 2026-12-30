@@ -670,6 +670,8 @@ class VirtualMachine {
   auto get_current_line() -> int;
   auto get_directory_line() -> int;
 
+  [[nodiscard]] auto preview_program() const noexcept -> std::optional<PreviewProgram>;
+
   auto get_thread_count() -> int { return static_cast<int>(threads.size()); }
 
  private:

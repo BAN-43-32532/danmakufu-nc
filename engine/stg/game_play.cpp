@@ -373,6 +373,39 @@ auto StgStageController::render_frame() -> void {
         }
       }
       object_manager_main_->render_object();
+      if (
+        auto* host = context().services.graphics;
+        host && host->preview.capture && host->preview.valid && script_manager_
+      ) {
+        auto& snapshot = host->preview;
+        if (!snapshot.experience && script_manager_->get_all_script_thread_count()) {
+          auto const program = script_manager_->preview_program();
+          auto const project = [&] {
+            if (!program) return false;
+            auto const first = program->evaluate(0.), last = program->evaluate(1.);
+            if (!first || !last || first->id != last->id) return false;
+            auto mapped = false;
+            for (auto& track: snapshot.tracks) {
+              auto& pose = track.pose;
+              if (pose.key.object.id != first->id) continue;
+              if (
+                pose.player
+                || pose.key.manager != reinterpret_cast<std::uintptr_t>(object_manager_main_.get())
+                || pose.key.object.generation != object_manager_main_->slot_ticket(first->id).generation
+                || pose.from.x != first->x
+                || pose.from.y != first->y
+                || pose.from.x != pose.to.x
+                || pose.from.y != pose.to.y
+              )
+                return false;
+              pose.to = {last->x, last->y};
+              mapped  = true;
+            }
+            return mapped;
+          };
+          if (!project()) snapshot.valid = false;
+        }
+      }
     } else pause_manager_->render_frame();
   });
 }

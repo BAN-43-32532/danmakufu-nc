@@ -375,6 +375,13 @@ class InputState {
   auto reset_mouse() -> void;
   auto reset_pads() -> void;
   auto key(std::size_t scan) const -> key_state;
+
+  [[nodiscard]] auto peek_key(std::size_t scan) const noexcept -> bool { return keys_.peek(scan); }
+
+  [[nodiscard]] auto peek_pad(std::size_t slot, std::size_t button) const noexcept -> bool {
+    return slot < pads_.size() && pads_[slot].peek(button);
+  }
+
   auto held_frames(std::size_t scan) const -> std::uint32_t;
   auto released_frames(std::size_t scan) const -> std::uint32_t;
   auto mouse_button(std::size_t button) const -> key_state;
@@ -399,6 +406,10 @@ class InputState {
       if (index >= capacity) return;
       live.reset(index);
       tapped.reset(index);
+    }
+
+    [[nodiscard]] auto peek(std::size_t index) const noexcept -> bool {
+      return index < capacity && (live[index] || tapped[index]);
     }
 
     auto commit() -> void {

@@ -1324,4 +1324,124 @@ auto analyze(Program& program, bool diagnostics, bool early_int_division) -> std
   }
   return {};
 }
+
+// The interpreter and both native execution paths materialize the same suspended loop frame.
+// Decode its actual continuation. A reset after the last yield is never part of this interval.
+auto PreviewProgram::induction(
+  Program const&               program,
+  unsigned                     block,
+  unsigned                     resume,
+  std::span<Instruction const> caller,
+  unsigned                     return_pc,
+  double                       i,
+  double                       bound
+) noexcept -> std::optional<PreviewProgram> {
+  using enum Op;
+  if (
+    block >= program.blocks.size()
+    || return_pc >= caller.size()
+    || return_pc < 5
+    || !std::isfinite(i)
+    || !std::isfinite(bound)
+  )
+    return {};
+  auto const& loop = program.blocks[block];
+  if (
+    loop.kind != Routine::loop
+    || loop.length > instruction_limit
+    || loop.length < 6
+    || resume != loop.length
+    || loop.begin > program.code.size()
+    || loop.length > program.code.size() - loop.begin
+  )
+    return {};
+  auto const code = std::span{program.code}.subspan(loop.begin, loop.length);
+  if (
+    code.front().command != pc_assign
+    || code.front().operand != loop.level
+    || code.front().arg
+    || code.back().command != pc_yield
+    || code.back().operand != resume
+  )
+    return {};
+  auto const& enter = caller[return_pc - 1];
+  if (enter.command != pc_call || enter.operand != block || enter.arg != 1 || caller[return_pc - 2].command != pc_dup)
+    return {};
+  auto const up = caller[return_pc - 3].command == pc_loop_ascent;
+  if (!up && (return_pc < 6 || caller[return_pc - 4].command != pc_loop_descent)) return {};
+  auto const head = return_pc - (up ? 5u : 6u);
+  auto const back = return_pc + static_cast<unsigned>(up);
+  if (
+    back >= caller.size()
+    || caller[back].command != pc_loop_back
+    || caller[back].operand != head
+    || caller[head].command != pc_dup2
+    || caller[head + 1].primitive != Primitive::compare
+  )
+    return {};
+  auto const& increment = caller[up ? return_pc : return_pc - 3];
+  if (
+    increment.command != pc_call_and_push_result
+    || increment.arg != 1
+    || increment.primitive != (up ? Primitive::successor : Primitive::predecessor)
+  )
+    return {};
+  auto const step = up ? 1. : -1.;
+  // Descent decrements before entering the loop. The lower bound is inclusive.
+  if (i + step == i || (up ? !(i + step < bound) : !(i > bound))) return {};
+  auto const& write = code[code.size() - 2];
+  if (write.command != pc_call || write.arg != 3 || write.operand >= program.blocks.size()) return {};
+  auto const& binding = program.blocks[write.operand];
+  if (binding.kind != Routine::binding || binding.name != "ObjMove_SetPosition") return {};
+  return PreviewProgram{&program, code.subspan(1, code.size() - 3), loop.level, i, step};
+}
+
+auto PreviewProgram::evaluate(double u) const noexcept -> std::optional<Write> {
+  using enum Op;
+  if (!ir || body.size() > instruction_limit || !(u >= 0 && u <= 1)) return {};
+  std::array<double, slot_limit> stack{}, locals{};
+  std::bitset<slot_limit>        initialized{};
+  locals[0] = current + step * u;
+  initialized.set(0);
+  auto top = 0uz;
+  for (auto const& op: body) {
+    switch (op.command) {
+    case pc_push_value: {
+      if (top == stack.size() || op.operand >= ir->literals.size()) return {};
+      auto const& literal = ir->literals[op.operand];
+      if (literal.kind != Kind::real || literal.form != Literal::Form::scalar) return {};
+      stack[top++] = literal.number;
+      break;
+    }
+    case pc_push_variable:
+      if (top == stack.size() || op.operand != level || op.arg >= locals.size() || !initialized[op.arg]) return {};
+      stack[top++] = locals[op.arg];
+      break;
+    case pc_assign:
+      if (!top || op.operand != level || !op.arg || op.arg >= locals.size()) return {};
+      locals[op.arg] = stack[--top];
+      initialized.set(op.arg);
+      break;
+    case pc_call_and_push_result: {
+      if (op.operand >= ir->blocks.size() || top < op.arg) return {};
+      auto const& callee = ir->blocks[op.operand];
+      if (callee.kind != Routine::builtin || callee.return_kind == Kind::integer || callee.primitive != op.primitive)
+        return {};
+      if (op.primitive == Primitive::negate && op.arg == 1) stack[top - 1] = -stack[top - 1];
+      else {
+        if (op.arg != 2 || op.primitive < Primitive::add || op.primitive > Primitive::div) return {};
+        auto const rhs = stack[--top];
+        if (op.primitive == Primitive::div && rhs == 0.) return {};
+        stack[top - 1] = fold(op.primitive, stack[top - 1], rhs);
+      }
+      break;
+    }
+    default: return {};
+    }
+    if (top && !std::isfinite(stack[top - 1])) return {};
+  }
+  if (top != 3 || stack[0] < 0. || stack[0] > std::numeric_limits<int>::max() || stack[0] != std::trunc(stack[0]))
+    return {};
+  return Write{static_cast<unsigned>(stack[0]), stack[1], stack[2]};
+}
 }  // namespace engine::script
