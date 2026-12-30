@@ -1,5 +1,6 @@
 module dnc.app;
 import std;
+import dnc.engine.platform.target;
 import dnc.engine.graphics.backend;
 import dnc.engine.core.directory;
 import dnc.engine.platform.desktop;
@@ -93,11 +94,7 @@ auto configure(Configuration const& config, engine::config::Options const& optio
 std::unique_ptr<Session> active_session;
 
 auto stopped_result(Application const& app) noexcept -> SDL_AppResult {
-#ifdef __EMSCRIPTEN__
-  return app.exit_code ? SDL_APP_FAILURE : SDL_APP_SUCCESS;
-#else
-  return (app.headless || app.sampling) && app.exit_code ? SDL_APP_FAILURE : SDL_APP_SUCCESS;
-#endif
+  return (engine::target::browser || app.headless || app.sampling) && app.exit_code ? SDL_APP_FAILURE : SDL_APP_SUCCESS;
 }
 
 auto initialize(void** state, std::span<std::string_view const> arguments) -> SDL_AppResult {

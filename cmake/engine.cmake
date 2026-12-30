@@ -13,10 +13,14 @@ list(FILTER bridges EXCLUDE REGEX "/(dxbc|spirv_cross_bridge|spdlog_bridge|sdl_m
 add_library(dnc_engine STATIC ${engine_sources} ${bridges} ${dnc_platform_sources})
 target_sources(dnc_engine PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine third_party/wrapper
     FILES ${engine_modules} ${vendor_modules} ${dnc_vendor_modules})
+string(COMPARE EQUAL "${platform}" "web" browser)
+string(COMPARE EQUAL "${platform}" "windows" windows)
+string(COMPARE EQUAL "${architecture}" "x86" x86)
+configure_file(engine/platform/target.cppm.in wrapper/target.cppm @ONLY)
 list(JOIN dnc_backends ", " backend_types)
 configure_file(engine/graphics/backend.cppm.in wrapper/backend.cppm @ONLY)
 target_sources(dnc_engine PUBLIC FILE_SET selection TYPE CXX_MODULES
-    BASE_DIRS "${CMAKE_CURRENT_BINARY_DIR}/wrapper" FILES "${CMAKE_CURRENT_BINARY_DIR}/wrapper/backend.cppm" ${dnc_program_modules})
+    BASE_DIRS "${CMAKE_CURRENT_BINARY_DIR}/wrapper" FILES "${CMAKE_CURRENT_BINARY_DIR}/wrapper/backend.cppm" "${CMAKE_CURRENT_BINARY_DIR}/wrapper/target.cppm" ${dnc_program_modules})
 target_compile_definitions(dnc_engine PRIVATE OV_EXCLUDE_STATIC_CALLBACKS)
 # Only runtime consumers need the audio archives. The vendor module still needs their headers.
 target_link_libraries(dnc_engine PUBLIC dnc_platform_defs dnc_checks
@@ -28,13 +32,13 @@ set_property(SOURCE engine/platform/update_windows.cpp engine/platform/update_po
     "DNC_ENGINE_REVISION=${DNC_VERSION_REVISION}"
     "DNC_UPDATE_PUBLIC_KEY=\"${DNC_UPDATE_PUBLIC_KEY}\"")
 
-add_library(dnc_log STATIC engine/core/log.cpp ${dnc_log_bridge})
+add_library(dnc_log STATIC engine/core/log.cpp ${dnc_log_adapter} ${dnc_log_bridge})
 target_sources(dnc_log PUBLIC FILE_SET CXX_MODULES FILES third_party/wrapper/spdlog.cppm)
 target_link_libraries(dnc_log PRIVATE dnc_engine spdlog)
 
 # GCC 16.2 hits Bad file data on dnc.engine.runtime.client.gcm without -fno-module-lazy.
 set_property(SOURCE engine/stg/system.cppm engine/script/client.cppm engine/stg/record.cpp engine/stg/library.cpp
- APPEND PROPERTY COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU>:-fno-module-lazy>")
+ APPEND PROPERTY COMPILE_OPTIONS "$<$<AND:$<PLATFORM_ID:Windows>,$<CXX_COMPILER_ID:GNU>>:-fno-module-lazy>")
 
 file(GLOB signature_sources CONFIGURE_DEPENDS "engine/script/*.cpp" "engine/script/*.cppm"
     "engine/session/dx*.cpp" "engine/session/dx*.cppm")

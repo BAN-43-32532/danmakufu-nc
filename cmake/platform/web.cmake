@@ -57,3 +57,7 @@ set_property(SOURCE engine/session/dx_binding.cpp engine/stg/stg_stage_binding.c
     APPEND PROPERTY COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:Clang>:-ferror-limit=0>")
 set(dnc_shader_dependencies spirv_cross)
 set(dnc_cross_eh -fwasm-exceptions)
+
+list(APPEND dnc_platform_sources engine/core/job_web.cpp engine/platform/instance_web.cpp
+    engine/platform/clock_web.cpp engine/platform/window_posix.cpp)
+set(dnc_log_adapter engine/core/log_posix.cpp)

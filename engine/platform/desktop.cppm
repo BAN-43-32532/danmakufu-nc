@@ -1,5 +1,6 @@
 export module dnc.engine.platform.desktop;
 import std;
+import dnc.engine.platform.target;
 import dnc.engine.core.callback;
 import dnc.vendor.sdl;
 import dnc.engine.platform;
@@ -8,19 +9,12 @@ import dnc.engine.session.render_session;
 
 export namespace engine::platform::desktop {
 [[nodiscard]] inline auto log_file(std::string_view root, std::string_view module_name) -> std::string {
-#ifdef __EMSCRIPTEN__
-  static_cast<void>(root);
-  static_cast<void>(module_name);
-  return "/dnc.log";
-#else
+  if constexpr (target::browser) return "/dnc.log";
   return std::format("{}{}.log", root, module_name);
-#endif
 }
 
 inline auto reset_fpu() noexcept -> void {
-#if defined(__x86_64__) || defined(__i386__)
-  __asm__ volatile("finit");
-#endif
+  if constexpr (target::x86) __asm__ volatile("finit");
 }
 
 auto output(std::string_view text) -> void;
@@ -44,9 +38,10 @@ auto path_less(std::string_view a, std::string_view b) -> bool;
 struct FontContext;
 using Fonts = std::shared_ptr<FontContext>;
 [[nodiscard]] auto layout_fonts() -> Fonts;
+
 struct RemoveFont {
   Fonts owner{};
-  auto operator()(void* handle) const noexcept -> void;
+  auto  operator()(void* handle) const noexcept -> void;
 };
 
 using Font = std::unique_ptr<void, RemoveFont>;

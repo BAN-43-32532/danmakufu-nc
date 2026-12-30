@@ -1,3 +1,5 @@
+dnc_embed_program(skin engine/graphics/skin.dxbc)
+set(dnc_program_modules "${CMAKE_CURRENT_BINARY_DIR}/wrapper/skin.cppm")
 enable_language(RC)
 set(dnc_tool_apps config archiver)
 set(dnc_test_directories test)
@@ -71,3 +73,7 @@ list(APPEND dnc_platform_sources
     engine/graphics/d3d11.cpp engine/graphics/d3d12.cpp)
 list(APPEND dnc_platform_sources third_party/wrapper/dxbc.cpp)
 set(dnc_network_dependencies mbedtls curl)
+
+list(APPEND dnc_platform_sources engine/core/job_windows.cpp engine/platform/instance_windows.cpp
+    engine/platform/clock_windows.cpp engine/platform/window_windows.cpp)
+set(dnc_log_adapter engine/core/log_windows.cpp)

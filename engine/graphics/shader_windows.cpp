@@ -121,3 +121,7 @@ auto compile(std::string_view source, Diagnostics* diagnostics) -> std::expected
   return effect::build(*expanded, diagnostics, native);
 }
 }  // namespace engine::shader
+
+namespace engine::shader {
+auto shader_compiler_version() noexcept -> std::uint64_t { return D3D_COMPILER_VERSION; }
+}  // namespace engine::shader

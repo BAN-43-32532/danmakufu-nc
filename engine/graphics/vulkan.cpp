@@ -5,6 +5,7 @@ module;
 
 module dnc.engine.graphics;
 import std;
+import dnc.engine.platform.target;
 import dnc.engine.core.callback;
 import dnc.engine.core.pacing;
 import dnc.engine.platform;
@@ -17,9 +18,7 @@ import dnc.engine.graphics.shader;
 namespace engine::graphics {
 using namespace detail;
 
-#ifndef _WIN32
 auto builtin_stage(unsigned index, std::vector<shader::ShaderInterface>& fields) -> std::span<std::uint32_t const>;
-#endif
 
 auto select_vulkan_hdr_surface_format(
   std::span<VulkanSurfaceFormat const>     formats,
@@ -1091,29 +1090,29 @@ struct VulkanBackend::Impl: Device {
   }
 
   [[nodiscard]] auto builtins() -> bool {
-#ifdef _WIN32
-    auto const& code = builtin::optimized(disk_cache.directory);
-    if (code.status < 0) return false;
-    auto stage = [&](unsigned i, std::span<std::byte const> bytes) {
-      return make_stage(builtin_stages[i], bytes, shader::detail::translate_builtin);
-    };
-    for (unsigned i = 0; i < code.vertices.size(); ++i)
-      if (!stage(i, code.vertices[i])) return false;
-    for (unsigned i{}; i < code.specialized.size(); ++i)
-      if (!stage(7 + i, code.select(i + 1))) return false;
-    return stage(4, code.pixel) && stage(5, code.skin) && stage(6, code.present);
-#else
-    for (unsigned i{}; i < builtin_stages.size(); ++i) {
-      auto&      stage = builtin_stages[i];
-      auto const words = builtin_stage(i, stage.fields);
-      if (words.empty()) return false;
-      auto ci     = info<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
-      ci.codeSize = words.size_bytes();
-      ci.pCode    = words.data();
-      if (!check(create_shader_module(device, &ci, nullptr, &stage.handle))) return false;
+    if constexpr (target::windows) {
+      auto const& code = builtin::optimized(disk_cache.directory);
+      if (code.status < 0) return false;
+      auto stage = [&](unsigned i, std::span<std::byte const> bytes) {
+        return make_stage(builtin_stages[i], bytes, shader::detail::translate_builtin);
+      };
+      for (unsigned i = 0; i < code.vertices.size(); ++i)
+        if (!stage(i, code.vertices[i])) return false;
+      for (unsigned i{}; i < code.specialized.size(); ++i)
+        if (!stage(7 + i, code.select(i + 1))) return false;
+      return stage(4, code.pixel) && stage(5, code.skin) && stage(6, code.present);
+    } else {
+      for (unsigned i{}; i < builtin_stages.size(); ++i) {
+        auto&      stage = builtin_stages[i];
+        auto const words = builtin_stage(i, stage.fields);
+        if (words.empty()) return false;
+        auto ci     = info<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
+        ci.codeSize = words.size_bytes();
+        ci.pCode    = words.data();
+        if (!check(create_shader_module(device, &ci, nullptr, &stage.handle))) return false;
+      }
+      return true;
     }
-    return true;
-#endif
   }
 
   [[nodiscard]] auto sampler(VkSampler& out, shader::Sampler const& s, bool anisotropic = false) -> bool {

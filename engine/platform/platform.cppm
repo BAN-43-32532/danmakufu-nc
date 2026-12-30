@@ -1,5 +1,6 @@
 export module dnc.engine.platform;
 import std;
+import dnc.engine.platform.target;
 import dnc.vendor.sdl;
 import dnc.engine.core.callback;
 import dnc.engine.core.pacing;
@@ -127,11 +128,7 @@ struct Pacing {
   DelayPolicy  policy{};
   bool         high_refresh{true};
   double       display_hz{};
-#ifdef __EMSCRIPTEN__
-  bool external_clock{true};
-#else
-  bool external_clock{};
-#endif
+  bool         external_clock{target::browser};
 };
 
 class FramePacer {
@@ -446,5 +443,19 @@ class GamepadHub {
  private:
   struct Impl;
   std::unique_ptr<Impl> impl_;
+};
+}  // namespace engine::platform
+
+namespace engine::platform {
+struct Window::Impl {
+  SDL_Window* window{};
+  bool        video{};
+  ImePolicy   ime;
+  bool        text_started{};
+  struct Native;
+  std::unique_ptr<Native> native;
+  Impl();
+  ~Impl();
+  auto sync_ime() noexcept -> void;
 };
 }  // namespace engine::platform

@@ -1,5 +1,6 @@
 module dnc.engine.core.runtime;
 import std;
+import dnc.engine.platform.target;
 import dnc.engine.core.callback;
 import dnc.engine.platform;
 
@@ -185,15 +186,15 @@ auto FrameStats::sample(Time now, bool rendered, bool presented, unsigned steps)
 
 auto FrameControl::pacer() -> platform::FramePacer& {
   if (!clock_) {
-    local_      = std::make_unique<platform::FramePacer>();
-    clock_      = local_.get();
+    local_ = std::make_unique<platform::FramePacer>();
+    clock_ = local_.get();
   }
   return *clock_;
 }
 
 auto FrameControl::bind(platform::FramePacer* clock) -> void {
-  clock_      = clock;
-  stats       = {};
+  clock_ = clock;
+  stats  = {};
 }
 
 auto FrameControl::begin(Rate requested) -> bool {
@@ -239,10 +240,8 @@ auto FrameControl::resume() -> void {
 }
 
 auto FrameControl::wait(engine::FunctionRef<bool(std::uint64_t)> step) -> void {
-#if defined(__EMSCRIPTEN__)
-  // SDL main callbacks are driven by requestAnimationFrame on the browser thread.
-  return;
-#endif
+  // The browser schedules the next frame through requestAnimationFrame.
+  if constexpr (target::browser) return;
   // Leave the last two milliseconds to the pacer's final wait and wake-up correction.
   constexpr auto reserve = chrono::milliseconds{2};
   if (automatic > 0 || deadline_ <= reserve) return;

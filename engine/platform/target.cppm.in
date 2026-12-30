@@ -1,0 +1,7 @@
+export module dnc.engine.platform.target;
+
+export namespace engine::target {
+inline constexpr bool browser = @browser@;
+inline constexpr bool windows = @windows@;
+inline constexpr bool x86 = @x86@;
+}  // namespace engine::target

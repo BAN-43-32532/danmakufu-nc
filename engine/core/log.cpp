@@ -1,9 +1,3 @@
-module;
-#ifdef _WIN32
-#  include <version>
-#  include <windows.h>
-#endif
-
 module dnc.engine.core.log;
 import std;
 import dnc.vendor.spdlog;
@@ -11,45 +5,10 @@ import dnc.engine.core.type;
 import dnc.engine.asset.unicode;
 
 namespace engine::log {
-namespace {
-[[nodiscard]] auto to_local_time(std::chrono::sys_seconds time, std::tm& out) noexcept -> bool {
-#ifdef _WIN32
-  auto const                  date = std::chrono::floor<std::chrono::days>(time);
-  std::chrono::year_month_day day{date};
-  std::chrono::hh_mm_ss       clock{time - date};
-  SYSTEMTIME                  utc{
-    static_cast<WORD>(static_cast<int>(day.year())),
-    static_cast<WORD>(static_cast<unsigned>(day.month())),
-    0,
-    static_cast<WORD>(static_cast<unsigned>(day.day())),
-    static_cast<WORD>(clock.hours().count()),
-    static_cast<WORD>(clock.minutes().count()),
-    static_cast<WORD>(clock.seconds().count()),
-    0
-  };
-  SYSTEMTIME local{};
-  if (!SystemTimeToTzSpecificLocalTimeEx(nullptr, &utc, &local)) return false;
-  out.tm_year = local.wYear - 1900;
-  out.tm_mon  = local.wMonth - 1;
-  out.tm_mday = local.wDay;
-  out.tm_hour = local.wHour;
-  out.tm_min  = local.wMinute;
-  out.tm_sec  = local.wSecond;
-#else
-  auto                        local = time;  // Use UTC without a system timezone database.
-  auto                        date  = std::chrono::floor<std::chrono::days>(local);
-  std::chrono::year_month_day day{date};
-  std::chrono::hh_mm_ss       clock{local - date};
-  out.tm_year = static_cast<int>(day.year()) - 1900;
-  out.tm_mon  = static_cast<int>(static_cast<unsigned>(day.month())) - 1;
-  out.tm_mday = static_cast<int>(static_cast<unsigned>(day.day()));
-  out.tm_hour = static_cast<int>(clock.hours().count());
-  out.tm_min  = static_cast<int>(clock.minutes().count());
-  out.tm_sec  = static_cast<int>(clock.seconds().count());
-#endif
-  return true;
-}
+namespace chrono = std::chrono;
+auto to_local_time(chrono::sys_seconds time, std::tm& out) noexcept -> bool;
 
+namespace {
 // Keep well-formed subsequences byte-for-byte. Reject overlong sequences,
 // encoded surrogates and code points outside the Unicode range.
 auto clean(std::string_view input) -> std::string {
@@ -82,7 +41,7 @@ auto append_field(std::string& line, auto value, std::string_view separator, std
   line.append(digits).append(separator);
 }
 
-auto append_clock(std::string& line, std::tm const& local, std::chrono::milliseconds millis) -> void {
+auto append_clock(std::string& line, std::tm const& local, chrono::milliseconds millis) -> void {
   append_field(line, local.tm_hour, ":");
   append_field(line, local.tm_min, ":");
   append_field(line, local.tm_sec, ".");
@@ -107,12 +66,12 @@ thread_local Dispatch const* consumer{};
 }
 }  // namespace
 
-auto local_timestamp(std::chrono::system_clock::time_point timestamp) -> std::string {
-  auto const secs = std::chrono::floor<std::chrono::seconds>(timestamp);
+auto local_timestamp(chrono::system_clock::time_point timestamp) -> std::string {
+  auto const secs = chrono::floor<chrono::seconds>(timestamp);
   std::tm    local{};
   if (!to_local_time(secs, local)) return "--:--:--.---";
   std::string result;
-  append_clock(result, local, std::chrono::duration_cast<std::chrono::milliseconds>(timestamp - secs));
+  append_clock(result, local, chrono::duration_cast<chrono::milliseconds>(timestamp - secs));
   return result;
 }
 
@@ -200,8 +159,8 @@ struct FileLog::Impl {
 
   auto emit(Record const& record) -> void {
     if (!file && !reopen_append()) failed = true;
-    auto const seconds = std::chrono::floor<std::chrono::seconds>(record.timestamp);
-    auto const millis  = std::chrono::duration_cast<std::chrono::milliseconds>(record.timestamp - seconds);
+    auto const seconds = chrono::floor<chrono::seconds>(record.timestamp);
+    auto const millis  = chrono::duration_cast<chrono::milliseconds>(record.timestamp - seconds);
     std::tm    local{};
     if (!file || !to_local_time(seconds, local)) failed = true;
     else {
@@ -277,16 +236,6 @@ FileLog::FileLog() = default;
 
 FileLog::~FileLog() { close(); }
 
-auto FileLog::open(std::string_view path, std::uint64_t limit) -> status {
-#ifdef _WIN32
-  auto wide = text::from_utf8(path);
-  if (!wide) return std::unexpected(error::invalid_argument);
-  return open(io::Path(*wide), limit);
-#else
-  return open(io::Path(path), limit);
-#endif
-}
-
 auto FileLog::open(io::Path path, std::uint64_t limit) -> status {
   if (dispatching(this)) return std::unexpected(error::invalid_handle);
   std::scoped_lock      lifecycle{lifecycle_};
@@ -314,7 +263,7 @@ auto FileLog::set_min_level(Level level) noexcept -> void { minimum_.store(level
 auto FileLog::write(std::string_view message, Level level, std::string_view channel) -> void {
   auto const disk = level >= minimum_.load(std::memory_order_relaxed);
   if (dispatching(this) || (!disk && level < sink_floor_.load()) || level > Level::error) return;
-  Record record{std::chrono::system_clock::now(), level, clean(channel), clean(message), disk};
+  Record record{chrono::system_clock::now(), level, clean(channel), clean(message), disk};
   {
     std::scoped_lock lock{mutex_};
     if (impl_) {

@@ -1,5 +1,6 @@
 module dnc.engine.core.record;
 import std;
+import dnc.engine.platform.target;
 import dnc.engine.core.callback;
 import dnc.vendor.deflate;
 import dnc.engine.core.directory;
@@ -70,10 +71,10 @@ auto WriteQueue::submit(std::string_view path, Bytes data, bool durable) -> bool
   if (name.empty()) return false;
   auto&      state = *impl_;
   auto const bytes = std::as_bytes(data);
-#ifdef __EMSCRIPTEN__
-  ++state.count;
-  return io::atomic_write(name, bytes, durable).has_value();
-#else
+  if constexpr (target::browser) {
+    ++state.count;
+    return io::atomic_write(name, bytes, durable).has_value();
+  }
   Impl::Write next{
     .path = std::move(name), .data = {bytes.begin(), bytes.end()},
          .durable = durable
@@ -86,7 +87,6 @@ auto WriteQueue::submit(std::string_view path, Bytes data, bool durable) -> bool
   else state.pending.push_back(std::move(next));
   state.wake.notify_all();
   return true;
-#endif
 }
 
 auto WriteQueue::wait(std::string_view path) -> void {

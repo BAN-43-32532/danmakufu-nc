@@ -13,3 +13,7 @@ auto compile(std::string_view source, Diagnostics* diagnostics) -> std::expected
   return effect::compile_portable(source, diagnostics);
 }
 }  // namespace engine::shader
+
+namespace engine::shader {
+auto shader_compiler_version() noexcept -> std::uint64_t { return 0; }
+}  // namespace engine::shader

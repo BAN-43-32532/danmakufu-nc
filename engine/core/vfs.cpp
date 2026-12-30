@@ -1,5 +1,6 @@
 module dnc.engine.core.vfs;
 import std;
+import dnc.engine.platform.target;
 import dnc.vendor.deflate;
 import dnc.engine.core.type;
 import dnc.engine.asset.unicode;
@@ -745,11 +746,11 @@ auto FileSystem::resolve(std::string const& path, std::string_view module) -> re
   auto const try_loose = [&](fs::path const& candidate) -> std::optional<Entry> {
     if (auto const size{io::file_size(candidate.native())})
       return Entry{.path = io::utf8_path(candidate.native()), .size = *size};
-#ifndef _WIN32
-    auto const actual = io::resolved(candidate.native());
-    if (actual != candidate.native())
-      if (auto const size = io::file_size(actual)) return Entry{.path = io::utf8_path(actual), .size = *size};
-#endif
+    if constexpr (!target::windows) {
+      auto const actual = io::resolved(candidate.native());
+      if (actual != candidate.native())
+        if (auto const size = io::file_size(actual)) return Entry{.path = io::utf8_path(actual), .size = *size};
+    }
     return std::nullopt;
   };
   if (input.is_relative() && !module.empty()) {
@@ -884,12 +885,12 @@ auto read_file_bytes(std::string_view path, std::size_t min_size) -> result<std:
   if (path.empty()) return std::unexpected(error::invalid_argument);
   auto const native = io::native_path(path);
   auto       file   = io::File::reader(native);
-#ifndef _WIN32
-  if (!file) {
-    auto const actual = io::resolved(native);
-    if (actual != native) file = io::File::reader(actual);
+  if constexpr (!target::windows) {
+    if (!file) {
+      auto const actual = io::resolved(native);
+      if (actual != native) file = io::File::reader(actual);
+    }
   }
-#endif
   if (!file) return std::unexpected(error::read_failed);
   auto const size = file->size();
   if (!size || *size > std::numeric_limits<std::int32_t>::max() || *size < min_size)

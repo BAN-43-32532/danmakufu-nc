@@ -1,9 +1,3 @@
-module;
-#ifdef _WIN32
-#  include <version>
-#  include <d3dcompiler.h>
-#endif
-
 module dnc.engine.graphics.shader;
 import std;
 import dnc.engine.core.callback;
@@ -12,6 +6,8 @@ import dnc.engine.graphics.spirv;
 import dnc.engine.core.type;
 
 namespace engine::shader {
+auto shader_compiler_version() noexcept -> std::uint64_t;
+
 namespace {
 using Bytes                   = std::span<std::byte const>;
 constexpr std::uint64_t magic = 0x3145484341434e44ull, version = 7, dxbc_sm5 = 1, spirv_13 = 2, builtin_sm5 = 3,
@@ -63,14 +59,9 @@ auto murmur64(Bytes data, std::uint64_t seed) noexcept -> std::uint64_t {
   return h ^ (h >> 47u);
 }
 
-constexpr auto compiler_fingerprint(std::uint64_t kind) noexcept -> std::uint64_t {
-#ifdef D3D_COMPILER_VERSION
-  constexpr std::uint64_t d3d_compiler_version = D3D_COMPILER_VERSION;
-#else
-  constexpr std::uint64_t d3d_compiler_version = 0;
-#endif
-  constexpr std::uint64_t compiler_tag =
-    (d3d_compiler_version << 32u) ^ (std::uint64_t{spv::magic} << 16u) ^ spv::version;
+auto compiler_fingerprint(std::uint64_t kind) noexcept -> std::uint64_t {
+  auto const d3d_compiler_version = shader_compiler_version();
+  auto const compiler_tag         = (d3d_compiler_version << 32u) ^ (std::uint64_t{spv::magic} << 16u) ^ spv::version;
   constexpr std::uint64_t schema_tag = (std::uint64_t{sizeof(Constant)} << 40u)
                                      ^ (std::uint64_t{sizeof(Sampler)} << 32u)
                                      ^ (std::uint64_t{sizeof(ResourceBinding)} << 16u)

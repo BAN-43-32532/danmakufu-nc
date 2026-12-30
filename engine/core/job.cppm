@@ -209,6 +209,17 @@ struct ThreadPolicy {
   bool qos_applied{}, pcore_bias_applied{};
 };
 
+namespace detail {
+struct Topology {
+  std::uint32_t              logical{}, performance{}, classes{};
+  std::vector<std::uint32_t> preferred;
+};
+
+[[nodiscard]] auto topology() -> Topology;
+[[nodiscard]] auto apply(Topology const& cpu) noexcept -> ThreadPolicy;
+auto               name_worker(bool loading) noexcept -> void;
+}  // namespace detail
+
 [[nodiscard]] auto apply_performance_qos() -> ThreadPolicy;
 
 class JobSystem {
