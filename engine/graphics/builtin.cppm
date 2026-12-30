@@ -228,8 +228,6 @@ float4 bicubic(float2 uv,float2 size,bool tile,float2 lo,float2 hi,uint mode){
  return sum;
 }
 float4 sample_atlas(float2 uv,float4 bounds,uint mode) {
- // Coverage masks use linear filtering even in the specialized bicubic path.
- if(mode>=2 && (control.y==5 || control.y==6))return atlas.Sample(linear_clamp,uv);
 #ifdef DNC_PATH
  float2 size=inv_tex_size.zw,inv_size=inv_tex_size.xy;
  [branch] if(inv_tex_size.z<=0){
@@ -243,7 +241,11 @@ float4 sample_atlas(float2 uv,float4 bounds,uint mode) {
 #else
  float2 size=float2(w,h),inv_size=1/size;
 #endif
+ // Keep a single initialized result across FXC's derivative-sensitive branches.
+ // Coverage masks bypass both sharp and bicubic filtering.
  float4 color=0;
+ if(mode>=2 && (control.y==5 || control.y==6))color=atlas.Sample(linear_clamp,uv);
+ else
 #if !defined(DNC_PATH) || DNC_PATH == 1
  if(control.y==0)color=atlas.Sample(point_clamp,uv);
  else if(control.y==1 && (mode>=2 || (control.z!=0 && control.z!=4)))color=atlas.Sample(linear_clamp,uv);
