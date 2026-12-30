@@ -34,4 +34,13 @@ list(APPEND dnc_platform_sources engine/platform/config_time_portable.cpp
     engine/platform/console_portable.cpp engine/platform/dialog_portable.cpp
     engine/platform/identity_posix.cpp engine/platform/update_portable.cpp)
 list(APPEND dnc_platform_sources engine/graphics/probe_portable.cpp engine/graphics/shader_portable.cpp)
-list(APPEND dnc_platform_sources engine/graphics/builtin_spirv_linux.cpp engine/graphics/probe_linux.cpp)
+# Read little-endian SPIR-V words without requiring a host shader compiler.
+foreach(stage IN ITEMS vs_main vs_sprite vs_mesh vs_present ps_main ps_skin ps_present ps_simple ps_filtered ps_object)
+    set(path "${PROJECT_SOURCE_DIR}/engine/graphics/spirv/${stage}.spv")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
+    file(READ "${path}" hex HEX)
+    string(REGEX REPLACE "(..)(..)(..)(..)" "0x\\4\\3\\2\\1u," ${stage}_words "${hex}")
+endforeach()
+configure_file(engine/graphics/builtin_spirv_linux.cpp.in wrapper/builtin_spirv_linux.cpp @ONLY)
+list(APPEND dnc_platform_sources "${CMAKE_CURRENT_BINARY_DIR}/wrapper/builtin_spirv_linux.cpp"
+    engine/graphics/probe_linux.cpp)

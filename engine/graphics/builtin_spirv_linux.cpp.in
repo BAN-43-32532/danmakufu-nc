@@ -15,56 +15,16 @@ consteval auto source_id() -> std::uint64_t {
 
 static_assert(source_id() == 0x62d2c95d17b9f07dULL);
 
-// clang-format off
-constexpr auto vs_main=std::bit_cast<std::array<std::uint32_t,1277>>(std::array<unsigned char,5108>{
-#embed "spirv/vs_main.spv"
-});
-// clang-format on
-// clang-format off
-constexpr auto vs_sprite=std::bit_cast<std::array<std::uint32_t,3769>>(std::array<unsigned char,15076>{
-#embed "spirv/vs_sprite.spv"
-});
-// clang-format on
-// clang-format off
-constexpr auto vs_mesh=std::bit_cast<std::array<std::uint32_t,1102>>(std::array<unsigned char,4408>{
-#embed "spirv/vs_mesh.spv"
-});
-// clang-format on
-// clang-format off
-constexpr auto vs_present=std::bit_cast<std::array<std::uint32_t,610>>(std::array<unsigned char,2440>{
-#embed "spirv/vs_present.spv"
-});
-// clang-format on
-// clang-format off
-constexpr auto ps_main=std::bit_cast<std::array<std::uint32_t,34897>>(std::array<unsigned char,139588>{
-#embed "spirv/ps_main.spv"
-});
-// clang-format on
-// clang-format off
-constexpr auto ps_skin=std::bit_cast<std::array<std::uint32_t,27197>>(std::array<unsigned char,108788>{
-#embed "spirv/ps_skin.spv"
-});
-// clang-format on
-// clang-format off
-constexpr auto ps_present=std::bit_cast<std::array<std::uint32_t,38355>>(std::array<unsigned char,153420>{
-#embed "spirv/ps_present.spv"
-});
-// clang-format on
-// clang-format off
-constexpr auto ps_simple=std::bit_cast<std::array<std::uint32_t,16791>>(std::array<unsigned char,67164>{
-#embed "spirv/ps_simple.spv"
-});
-// clang-format on
-// clang-format off
-constexpr auto ps_filtered=std::bit_cast<std::array<std::uint32_t,36490>>(std::array<unsigned char,145960>{
-#embed "spirv/ps_filtered.spv"
-});
-// clang-format on
-// clang-format off
-constexpr auto ps_object=std::bit_cast<std::array<std::uint32_t,13440>>(std::array<unsigned char,53760>{
-#embed "spirv/ps_object.spv"
-});
-// clang-format on
+constexpr std::array<std::uint32_t, 1277> vs_main{@vs_main_words@};
+constexpr std::array<std::uint32_t, 3769> vs_sprite{@vs_sprite_words@};
+constexpr std::array<std::uint32_t, 1102> vs_mesh{@vs_mesh_words@};
+constexpr std::array<std::uint32_t, 610> vs_present{@vs_present_words@};
+constexpr std::array<std::uint32_t, 34897> ps_main{@ps_main_words@};
+constexpr std::array<std::uint32_t, 27197> ps_skin{@ps_skin_words@};
+constexpr std::array<std::uint32_t, 38355> ps_present{@ps_present_words@};
+constexpr std::array<std::uint32_t, 16791> ps_simple{@ps_simple_words@};
+constexpr std::array<std::uint32_t, 36490> ps_filtered{@ps_filtered_words@};
+constexpr std::array<std::uint32_t, 13440> ps_object{@ps_object_words@};
 }  // namespace
 
 auto builtin_stage(unsigned index, std::vector<shader::ShaderInterface>& fields) -> std::span<std::uint32_t const> {
