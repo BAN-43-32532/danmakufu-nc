@@ -172,7 +172,7 @@ auto MeshInstance::draw(
         device.threshold   = surface.alpha == mesh::AlphaMode::mask ? surface.cutoff : -1.f;
         device.comparison  = graphics::alpha_compare::greater_equal;
         // The legacy GPU skin declaration has no COLOR_0. Evaluate its four
-        // influences into the frame arena so vertex tints survive the lit stream.
+        // influences into reusable storage so vertex tints survive the lit stream.
         auto        output = device.mesh_vertices(part.skin.vertices.size());
         auto const  tint   = math::Color::from_argb_u32(color);
         auto const& m      = surface.material;

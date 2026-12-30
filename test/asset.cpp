@@ -110,9 +110,9 @@ auto elapsed(Clock::time_point begin) -> size_t {
 }
 
 auto digest(void const* data, size_t size) -> std::string {
-  BCRYPT_ALG_HANDLE  alg{};
+  BCRYPT_ALG_HANDLE             alg{};
   std::array<unsigned char, 32> hash{};
-  BCRYPT_HASH_HANDLE h{};
+  BCRYPT_HASH_HANDLE            h{};
   if (
     BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0)
     || BCryptCreateHash(alg, &h, nullptr, 0, nullptr, 0, 0)
@@ -239,12 +239,18 @@ struct Audit {
       || ext == L".jpeg"
       || ext == L".tga"
       || ext == L".dds"
+      || ext == L".webp"
       || ext == L".gif"
       || text.starts_with("\x89PNG")
       || text.starts_with("\xff\xd8\xff")
       || text.starts_with("BM")
     ) {
-      auto const begin    = Clock::now();
+      auto const begin = Clock::now();
+      if (auto surface = engine::image::dds_surface(bytes)) {
+        counts["dds_levels"] += surface->levels;
+        ++counts["image.dds"];
+        return;
+      }
       auto       image    = engine::image::decode(bytes);
       auto const ns       = elapsed(begin);
       counts["image_ns"] += ns;
@@ -255,6 +261,8 @@ struct Audit {
     } else if (
       ext == L".ogg"
       || ext == L".mp3"
+      || ext == L".opus"
+      || ext == L".flac"
       || ext == L".wav"
       || text.starts_with("OggS")
       || text.starts_with("RIFF")
@@ -265,7 +273,7 @@ struct Audit {
       if (!decoder) return fail(name, "audio open");
       if (!traces.empty()) {
         auto const filename = name.filename().string();
-        auto       run  = [&](char const* log, unsigned count) {
+        auto       run      = [&](char const* log, unsigned count) {
           if (!replay_shots(traces / log, filename, bytes, count)) fail(name, log);
           ++experiments;
         };
@@ -349,8 +357,10 @@ struct Audit {
       auto                        program = engine::shader::compile(text, &diag);
       translated.append(std::format("// {:?}\n{}\n", name.string(), diag.translated));
       if (!program) return fail(name, program.error());
-      engine::shader::Cache cache{.directory = engine::io::utf8_path((cache_root / std::to_string(shader_id++)).native())};
-      auto                  verify_cache = [&](auto const& reference, auto load) {
+      engine::shader::Cache cache{
+        .directory = engine::io::utf8_path((cache_root / std::to_string(shader_id++)).native())
+      };
+      auto verify_cache = [&](auto const& reference, auto load) {
         for (bool hot: {false, true}) {
           bool       hit                      = false;
           auto const begin                    = Clock::now();
@@ -441,9 +451,9 @@ auto jpeg_layout() -> bool {
   Image stripes{49, 17, std::vector<std::uint8_t>(49 * 17 * 4, 0)};
   for (unsigned y{}; y < stripes.height; ++y)
     for (unsigned x{}; x < stripes.width; ++x) {
-      auto const offset                                   = 4 * (y * stripes.width + x);
-      stripes.rgba[offset + ranges::min(x / 16, 2u)]      = 255;
-      stripes.rgba[offset + 3]                            = 255;
+      auto const offset                              = 4 * (y * stripes.width + x);
+      stripes.rgba[offset + ranges::min(x / 16, 2u)] = 255;
+      stripes.rgba[offset + 3]                       = 255;
     }
   for (int format: {1, 3}) {
     auto data = encode_image(stripes, format);
@@ -505,7 +515,7 @@ auto alpha_metadata() -> bool {
 }  // namespace
 
 auto main(int argc, char** argv) -> int {
-  auto const arguments = engine::platform::normalize_arguments(argc, argv);
+  auto const                              arguments = engine::platform::normalize_arguments(argc, argv);
   std::span<std::string_view const> const options{arguments};
   if (!alpha_metadata() || !jpeg_layout()) return 1;
   if (options.size() == 2 && options[1] == "--alpha") {

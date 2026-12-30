@@ -282,8 +282,12 @@ struct RenderSession: engine::preload::Residency {
   unsigned                queued_draws{};
   unsigned long long      passes{};
 
+  // The draw callback consumes its span synchronously before the next part.
+  std::vector<LitVertex> lit_scratch;
+
   [[nodiscard]] auto mesh_vertices(std::size_t count) -> std::span<LitVertex> {
-    return arena_.allocate<LitVertex>(count);
+    lit_scratch.resize(count);
+    return lit_scratch;
   }
 
   auto text_scale() const noexcept -> float {
