@@ -41,8 +41,8 @@ function(dnc_configure_simd target)
         foreach(kind IN ITEMS logic media)
             set(unit engine/simd/${isa}_${kind}.cpp)
             target_sources(${target} PRIVATE ${unit})
-            set_source_files_properties(${unit} PROPERTIES
-                COMPILE_OPTIONS "-fno-lto;-ffp-contract=off;${isa_${isa}};${${kind}_${isa}}")
+            set_property(SOURCE ${unit} APPEND PROPERTY COMPILE_OPTIONS
+                "-fno-lto;-ffp-contract=off;${isa_${isa}};${${kind}_${isa}}")
         endforeach()
     endforeach()
 endfunction()
