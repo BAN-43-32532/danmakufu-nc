@@ -101,26 +101,196 @@ vec4 filtered(vec2 at,vec2 scale,uint filterMode,vec4 edges){
  }
  return sum;
 }
+vec3 linear_light(vec3 c){
+ c=max(c,0.0);
+ return pow(min(c,1.0),vec3(2.2))+max(c-1.0,0.0)*2.2;
+}
+vec3 encode_light(vec3 light,uint output_mode){
+ if(output_mode==1u)return light;
+ mat3 wide=mat3(0.627404,0.069097,0.016391,0.329283,0.919540,0.088013,0.043313,0.011363,0.895596);
+ vec3 p=pow(clamp((wide*light)*(80.0/10000.0),0.0,1.0),vec3(2610.0/16384.0));
+ return clamp(pow((3424.0/4096.0+2413.0/128.0*p)/(1.0+2392.0/128.0*p),vec3(2523.0/32.0)),0.0,1.0);
+}
+vec3 balance(vec3 c){
+ float paper=hdr_params.x,headroom=hdr_params.y/paper;
+ float style=hdr_balance.x,sat=hdr_params.w;
+ vec3 light=linear_light(c);
+ float mx=max(light.r,max(light.g,light.b));
+ float knee=1.0,limit=headroom;
+ if(style==2.0){
+   float lift=smoothstep(0.75,1.5,mx);
+   float room=(headroom-1.0)/headroom;
+   light*=mix(0.97,1.0,smoothstep(0.0,0.12,mx))*(1.0+0.35*lift*room);
+   sat*=1.0+0.08*lift*room;
+ }else if(style==3.0){
+   knee=0.75;
+   limit=min(headroom,1.0+0.45*(headroom-1.0));
+ }
+ if(sat!=1.0){
+   float neutral=dot(light,vec3(1.0/3.0));
+   float minimum=min(light.r,min(light.g,light.b));
+   float safe=min(sat,neutral/max(neutral-minimum,1e-6));
+   light=max(vec3(0),neutral+(light-neutral)*safe);
+ }
+ float peak=max(light.r,max(light.g,light.b));
+ if(peak>knee){
+   float over=peak-knee,room=limit-knee;
+   light*=(knee+room*over/max(room+over,1e-6))/peak;
+ }
+ vec3 nits=max(light*paper,0.0);
+ float floor_light=hdr_params.z,cap=hdr_params.y;
+ if(floor_light>0.0)nits=floor_light+nits*max(cap-floor_light,0.0)/max(cap,1e-4);
+ return min(nits,cap);
+}
+vec4 linear_sample(vec2 uv){return textureLod(atlas,uv,0.0);}
+vec4 point_sample(vec2 uv,vec2 size){
+ return texelFetch(atlas,ivec2(clamp(floor(uv*size),vec2(0),size-1.0)),0);
+}
+// Each cross contributes a gradient and its consistency along both axes.
+vec3 easu_cross(float top,float left,float center,float right,float bottom){
+ vec2 a=vec2(left,top),b=vec2(right,bottom);
+ vec2 gradient=b-a;
+ vec2 ratio=clamp(abs(gradient)/max(max(abs(b-center),abs(center-a)),1e-6),0.0,1.0);
+ return vec3(gradient,0.5*dot(ratio,ratio));
+}
+vec4 easu_tap(vec3 color,vec2 offset,vec2 dir,vec2 axes,float lobe){
+ vec2 v=vec2(dot(offset,dir),dot(offset,vec2(-dir.y,dir.x)))*axes;
+ float d2=min(dot(v,v),1.0/lobe);
+ // Polynomial Lanczos2 approximation, truncated at the second zero.
+ float window=1.0-lobe*d2;
+ float kernel=0.4*d2-1.0;
+ float weight=(1.5625*kernel*kernel-0.5625)*window*window;
+ return vec4(color,1)*weight;
+}
+vec3 easu_fetch(vec2 center,vec2 offset,vec2 size){
+ return point_sample((center+offset)/size,size).rgb;
+}
+float easu_luma(vec3 rgb){return dot(rgb,vec3(0.5,1,0.5));}
+vec4 easu(vec2 uv,vec2 size){
+ vec2 p=uv*size-0.5,base=floor(p),subpixel=p-base,center=base+0.5;
+ //      b c
+ //    e f g h
+ //    i j k l
+ //      n o
+ vec3 b=easu_fetch(center,vec2(0,-1),size);
+ vec3 c=easu_fetch(center,vec2(1,-1),size);
+ vec3 e=easu_fetch(center,vec2(-1,0),size);
+ vec3 f=easu_fetch(center,vec2(0,0),size);
+ vec3 g=easu_fetch(center,vec2(1,0),size);
+ vec3 h=easu_fetch(center,vec2(2,0),size);
+ vec3 i=easu_fetch(center,vec2(-1,1),size);
+ vec3 j=easu_fetch(center,vec2(0,1),size);
+ vec3 k=easu_fetch(center,vec2(1,1),size);
+ vec3 l=easu_fetch(center,vec2(2,1),size);
+ vec3 n=easu_fetch(center,vec2(0,2),size);
+ vec3 o=easu_fetch(center,vec2(1,2),size);
+ float lf=easu_luma(f),lg=easu_luma(g),lj=easu_luma(j),lk=easu_luma(k);
+ vec3 grad=mix(
+   mix(easu_cross(easu_luma(b),easu_luma(e),lf,lg,lj),easu_cross(easu_luma(c),lf,lg,easu_luma(h),lk),subpixel.x),
+   mix(easu_cross(lf,easu_luma(i),lj,lk,easu_luma(n)),easu_cross(lg,lj,lk,easu_luma(l),easu_luma(o)),subpixel.x),
+   subpixel.y);
+ float norm2=dot(grad.xy,grad.xy);
+ vec2 dir=norm2<1.0/32768.0?vec2(1,0):grad.xy*inversesqrt(max(norm2,1e-8));
+ float len=norm2<1.0/32768.0?0.0:grad.z*grad.z;
+ float stretch=1.0/max(abs(dir.x),abs(dir.y));
+ vec2 axes=mix(vec2(1,1),vec2(stretch,0.5),len);
+ float lobe=mix(0.5,0.21,len);
+ vec4 sum=vec4(0);
+ sum+=easu_tap(b,vec2(0,-1)-subpixel,dir,axes,lobe);
+ sum+=easu_tap(c,vec2(1,-1)-subpixel,dir,axes,lobe);
+ sum+=easu_tap(e,vec2(-1,0)-subpixel,dir,axes,lobe);
+ sum+=easu_tap(f,vec2(0,0)-subpixel,dir,axes,lobe);
+ sum+=easu_tap(g,vec2(1,0)-subpixel,dir,axes,lobe);
+ sum+=easu_tap(h,vec2(2,0)-subpixel,dir,axes,lobe);
+ sum+=easu_tap(i,vec2(-1,1)-subpixel,dir,axes,lobe);
+ sum+=easu_tap(j,vec2(0,1)-subpixel,dir,axes,lobe);
+ sum+=easu_tap(k,vec2(1,1)-subpixel,dir,axes,lobe);
+ sum+=easu_tap(l,vec2(2,1)-subpixel,dir,axes,lobe);
+ sum+=easu_tap(n,vec2(0,2)-subpixel,dir,axes,lobe);
+ sum+=easu_tap(o,vec2(1,2)-subpixel,dir,axes,lobe);
+ vec3 lo=min(min(f,g),min(j,k)),hi=max(max(f,g),max(j,k));
+ return vec4(clamp(sum.rgb/max(sum.w,1e-6),lo,hi),linear_sample(uv).a);
+}
+
+vec4 resample(vec2 uv,vec2 size){
+ if(all(lessThan(abs(options.xy-1.0),vec2(1e-4)))||control.x==1u)return point_sample(uv,size);
+ if(control.x==0u)return linear_sample(uv);
+ vec2 p=uv*size;
+ if(control.x==2u){
+   vec2 delta=fract(p)-0.5;
+   vec2 scale=max(vec2(1),options.xy);
+   vec2 edge=0.5-0.5/scale;
+   return linear_sample((floor(p)+0.5+(delta-clamp(delta,-edge,edge))*scale)/size);
+ }
+ if(control.x==4u)return easu(uv,size);
+ p-=0.5;
+ vec4 wx=cubic(fract(p.x)),wy=cubic(fract(p.y)),sum=vec4(0);
+ vec3 lo=vec3(65504.0),hi=vec3(0);
+ for(int y=0;y<4;++y)for(int x=0;x<4;++x){
+   vec4 tap=linear_sample((floor(p)+vec2(x,y)-0.5)/size);
+   sum+=wx[x]*wy[y]*tap;
+   if(x>=1&&x<=2&&y>=1&&y<=2){lo=min(lo,tap.rgb);hi=max(hi,tap.rgb);}
+ }
+ return control.w!=0u?vec4(clamp(sum.rgb,max(lo,0.0),hi),max(sum.a,0.0)):clamp(sum,0.0,1.0);
+}
 float luma(vec3 c){return dot(c,vec3(0.299,0.587,0.114));}
+vec3 perceptual(vec3 c){
+ if(control.w==0u)return c;
+ return clamp(c,0.0,1.0);
+}
+vec3 antialias(vec2 uv,vec2 step_uv,vec3 center){
+ float nw=luma(perceptual(linear_sample(uv-step_uv).rgb));
+ float ne=luma(perceptual(linear_sample(uv+step_uv*vec2(1,-1)).rgb));
+ float sw=luma(perceptual(linear_sample(uv+step_uv*vec2(-1,1)).rgb));
+ float se=luma(perceptual(linear_sample(uv+step_uv).rgb));
+ float lo=min(luma(center),min(min(nw,ne),min(sw,se)));
+ float hi=max(luma(center),max(max(nw,ne),max(sw,se)));
+ if(hi-lo<max(0.0312,hi*0.125))return center;
+ vec2 dir=vec2(sw+se-nw-ne,nw+sw-ne-se);
+ float norm=min(abs(dir.x),abs(dir.y))+max((nw+ne+sw+se)/32.0,1.0/128.0);
+ dir=clamp(dir/norm,-8.0,8.0)*step_uv;
+ vec3 a=(perceptual(linear_sample(uv-dir/6.0).rgb)+perceptual(linear_sample(uv+dir/6.0).rgb))*0.5;
+ vec3 b=a*0.5+(perceptual(linear_sample(uv-dir*0.5).rgb)+perceptual(linear_sample(uv+dir*0.5).rgb))*0.25;
+ return luma(b)<lo || luma(b)>hi?a:b;
+}
+// FidelityFX CAS cross kernel, with a per-channel contrast limit.
+vec3 sharpen(vec2 uv,vec2 step_uv,vec3 center){
+ vec3 n=perceptual(linear_sample(uv-vec2(0,step_uv.y)).rgb);
+ vec3 s=perceptual(linear_sample(uv+vec2(0,step_uv.y)).rgb);
+ vec3 e=perceptual(linear_sample(uv+vec2(step_uv.x,0)).rgb);
+ vec3 w=perceptual(linear_sample(uv-vec2(step_uv.x,0)).rgb);
+ vec3 lo=min(center,min(min(n,s),min(e,w)));
+ vec3 hi=max(center,max(max(n,s),max(e,w)));
+ vec3 amp=sqrt(clamp(min(lo,1.0-hi)/max(hi,0.00001),0.0,1.0));
+ vec3 weight=-amp/mix(8.0,5.0,options.z);
+ return clamp((center+weight*(n+s+e+w))/(1.0+4.0*weight),0.0,1.0);
+}
+
 vec4 present(){
- vec2 dx=1.0/vec2(textureSize(atlas,0));
- vec4 c=filtered(coord,options.xy,control.x,vec4(0,0,1,1));
- if(control.y!=0u||control.z!=0u){
-   vec3 a=texture(atlas,coord-dx*vec2(1,0)).rgb;
-   vec3 b=texture(atlas,coord+dx*vec2(1,0)).rgb;
-   vec3 d=texture(atlas,coord-dx*vec2(0,1)).rgb;
-   vec3 e=texture(atlas,coord+dx*vec2(0,1)).rgb;
-   vec3 lo=min(min(a,b),min(d,e)), hi=max(max(a,b),max(d,e));
-   if(control.y!=0u){
-     vec2 dir=vec2(luma(d-e),luma(b-a));
-     dir/=max(length(dir),0.0001);
-     vec3 mid=0.5*(texture(atlas,coord-dir*dx*0.5).rgb+texture(atlas,coord+dir*dx*0.5).rgb);
-     c.rgb=mix(c.rgb,mid,options.w*smoothstep(0.03,0.15,luma(hi-lo)));
+ if(pixel_scale.w<0.0)return vec4(0);
+ vec2 size=vec2(textureSize(atlas,0));
+ vec4 c=resample(coord,size);
+ vec3 excess=control.w!=0u?max(c.rgb-1.0,0.0):vec3(0);
+ if(control.w!=0u)c.rgb=clamp(c.rgb,0.0,1.0);
+ if(control.y!=0u)c.rgb=mix(c.rgb,antialias(coord,1.0/size,c.rgb),clamp(options.w,0.0,1.0));
+ if(control.z!=0u)c.rgb=sharpen(coord,1.0/size,c.rgb);
+ c.rgb+=excess;
+ if(pixel_scale.w>0.0){
+   float bg=0.0,white=12.0/80.0,black=hdr_params.z;
+   if(pixel_scale.w==2.0){
+     if(any(greaterThan(abs(coord-0.5),vec2(0.38))))return vec4(encode_light(vec3(0.5/80.0),control.w),1);
+     bg=10000.0/80.0;white=hdr_balance.z;black=18.0/80.0;
+   }else if(pixel_scale.w==3.0){
+     bg=coord.x<0.5?hdr_balance.w:hdr_params.x;
+     if(floor(coord.x*size.x)==floor(size.x*0.5))bg=0.0;
+     white=hdr_balance.y;black=0.08*hdr_params.x;
    }
-   if(control.z!=0u){
-     vec3 weight=-sqrt(clamp(min(lo,1.0-hi)/max(hi,vec3(0.0001)),0.0,1.0))/(8.0-3.0*options.z);
-     c.rgb=max(vec3(0),(c.rgb+weight*(a+b+d+e))/(1.0+4.0*weight));
-   }
+   float level=bg+c.r*(white-bg)+c.g*(black-bg);
+   return vec4(encode_light(vec3(max(level,0.0)),control.w),1);
+ }
+ if(control.w!=0u){
+   if(all(lessThan(c.rgb,vec3(1e-4))))c.rgb=vec3(0);
+   return vec4(encode_light(balance(c.rgb),control.w),1);
  }
  return c;
 }
@@ -138,12 +308,19 @@ void main(){
      c*=texel;
    }
  }
- if(options.w>0.0){
+ if(options.w>0.0&&(control.z!=1u||c.a>0.0)){
    float f=options.y==0.0?step(options.x,fog):clamp((fog-options.x)*options.y,0.0,1.0);
    c.rgb=mix(c.rgb,fog_color.rgb,f);
  }
  if((control.w&1u)!=0u)c.rgb*=c.a;
  if(!passes(c.a))discard;
+ float gain=abs(hdr_balance.x);
+ if(gain>1.0){
+   vec3 eff=hdr_balance.x<0.0?c.rgb*clamp(c.a,0.0,1.0):c.rgb;
+   c.rgb*=mix(1.0,gain,smoothstep(0.35,0.9,max(eff.r,max(eff.g,eff.b))));
+ }
+ c.rgb=max(c.rgb,0.0);
+ if(hdr_balance.z>0.0)c.rgb=encode_light(linear_light(c.rgb)*hdr_balance.y,uint(hdr_balance.z));
  outputColor=c;
 }
 )glsl";
