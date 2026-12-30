@@ -785,6 +785,40 @@ auto expect_pixels(
   );
 }
 
+auto dds_dx10() -> void {
+  for (auto const format: {71, 72, 74, 75, 77, 78, 80, 83, 95, 96, 98, 99, 10, 28, 87}) {
+    auto const block = format == 71 || format == 72 || format == 80 ? 8uz : 16uz;
+    auto const pixel = format == 10 ? 8uz : format == 28 || format == 87 ? 4uz : 0uz;
+    // 8x4, 4x2, 2x1, 1x1, including one whole block for each tail level.
+    ImageBytes data(148 + (pixel ? 43 * pixel : 5 * block));
+    ranges::copy(std::string_view{"DDS "}, data.begin());
+    data[4]  = 124;
+    data[12] = 4;
+    data[16] = 8;
+    data[28] = 4;
+    data[76] = 32;
+    data[80] = 4;
+    ranges::copy(std::string_view{"DX10"}, data.begin() + 84);
+    data[128]          = static_cast<std::uint8_t>(format);
+    data[132]          = 3;
+    data[140]          = 1;
+    auto const surface = image::dds_surface(bytes(data));
+    check(surface && surface->levels == 4 && surface->mip[0].row_pitch == (pixel ? 8 * pixel : 2 * block));
+    check(surface->mip[3].slice_offset + surface->mip[3].slice_size == data.size());
+    auto const prepared = image::prepare_texture(bytes(data), false);
+    check(prepared && prepared->rgba.empty() && prepared->native_levels == 4 && image::probe(bytes(data)));
+    check(!image::probe(bytes(data).first(data.size() - 1)));
+    for (auto at: {4, 12, 16, 28, 76, 128, 132, 136, 140}) {
+      auto const saved = data[at];
+      data[at]         = static_cast<std::uint8_t>(at == 28 ? 5 : at == 136 ? 4 : 0);
+      check(!image::probe(bytes(data)));
+      data[at] = saved;
+    }
+    data.push_back(0);
+    check(!image::probe(bytes(data)));
+  }
+}
+
 auto dds_formats() -> void {
   using enum image::image_format;
   ImageBytes data(128);
@@ -938,6 +972,7 @@ auto gif_frame() -> void {
 
 auto images() -> void {
   dds_formats();
+  dds_dx10();
   bitmap_formats();
   tga_formats();
   gif_frame();

@@ -33,6 +33,65 @@ auto dds_pitch(byte const* p) -> std::size_t {
   return le32(p + 8) & 8u ? le32(p + 20) : std::size_t{le32(p + 16)} * (le32(p + 88) / 8);
 }
 
+// DDS_HEADER follows the four byte signature. DDS_HEADER_DXT10 adds five DWORDs.
+constexpr auto legacy_size = 128uz, extended_size = 148uz;
+constexpr auto four_cc = 4u, texture_2d = 3u, cube = 4u;
+using Format = graphics::pixel_format;
+
+auto surface(bytes_view data) -> result<Surface> {
+  if (data.size() < legacy_size || !std::ranges::starts_with(data, std::string_view{"DDS "})) return invalid;
+  auto const* p = data.data();
+  if (le32(p + 4) != 124 || le32(p + 76) != 32) return invalid;
+  if (le32(p + 112) || le32(p + 24) > 1 || !(le32(p + 80) & four_cc)) return std::unexpected(error::unsupported_format);
+  auto w = le32(p + 16), h = le32(p + 12);
+  if (!w || !h || std::uint64_t{w} * h > max_pixels) return invalid;
+  auto const code   = data.subspan(84, 4);
+  auto const is     = [&](std::string_view tag) { return std::ranges::equal(code, tag); };
+  auto       offset = legacy_size;
+  Surface    out{};
+  auto&      f = out.format;
+  if (is("DX10")) {
+    if (data.size() < extended_size) return invalid;
+    if (le32(p + 132) != texture_2d || (le32(p + 136) & cube) || le32(p + 140) != 1)
+      return std::unexpected(error::unsupported_format);
+    offset = extended_size;
+    // Numeric values from DXGI_FORMAT, also used on non-Windows platforms.
+    switch (le32(p + 128)) {
+    case 10: f = Format::rgba16_float; break;
+    case 28: f = Format::rgba8_unorm; break;
+    case 87: f = Format::bgra8_unorm; break;
+    case 71: f = Format::bc1; break;
+    case 72: f = Format::bc1_srgb; break;
+    case 74: f = Format::bc2; break;
+    case 75: f = Format::bc2_srgb; break;
+    case 77: f = Format::bc3; break;
+    case 78: f = Format::bc3_srgb; break;
+    case 80: f = Format::bc4; break;
+    case 83: f = Format::bc5; break;
+    case 95: f = Format::bc6h_unsigned; break;
+    case 96: f = Format::bc6h_signed; break;
+    case 98: f = Format::bc7; break;
+    case 99: f = Format::bc7_srgb; break;
+    default: return std::unexpected(error::unsupported_format);
+    }
+  } else if (is("DXT1")) f = Format::bc1;
+  else if (is("DXT3")) f = Format::bc2;
+  else if (is("DXT5")) f = Format::bc3;
+  else if (is("ATI1") || is("BC4U")) f = Format::bc4;
+  else if (is("ATI2") || is("BC5U")) f = Format::bc5;
+  else return std::unexpected(error::unsupported_format);
+  out.levels = std::ranges::max(1u, le32(p + 28));
+  if (!graphics::valid_chain(f, w, h, out.levels, data.size() - offset)) return invalid;
+  for (unsigned i{}; i < out.levels; ++i) {
+    auto& level = out.mip[i];
+    level       = graphics::mip_layout(f, w, h, offset);
+    offset     += level.slice_size;
+    w           = std::ranges::max(1u, w / 2);
+    h           = std::ranges::max(1u, h / 2);
+  }
+  return out;
+}
+
 auto dds_header(bytes_view data) -> result<ImageInfo> {
   auto const* p = data.data();
   if (data.size() < 128 || le32(p + 4) != 124 || le32(p + 76) != 32) return invalid;
@@ -40,15 +99,14 @@ auto dds_header(bytes_view data) -> result<ImageInfo> {
   auto const w = le32(p + 16), h = le32(p + 12), flags = le32(p + 80);
   if (!w || !h || std::uint64_t{w} * h > max_pixels) return invalid;
   if (flags & 4u) {
-    auto const   code = data.subspan(84, 4);
-    image_format format{};
-    if (std::ranges::equal(code, std::string_view{"DXT1"})) format = image_format::dds_bc1;
-    else if (std::ranges::equal(code, std::string_view{"DXT3"})) format = image_format::dds_bc2;
-    else if (std::ranges::equal(code, std::string_view{"DXT5"})) format = image_format::dds_bc3;
-    else return std::unexpected(error::unsupported_format);
-    auto const blocks = ((w + 3uz) / 4) * ((h + 3uz) / 4);
-    if (blocks > (data.size() - 128) / (format == image_format::dds_bc1 ? 8 : 16)) return invalid;
-    return ImageInfo{format, w, h, 4};
+    auto const parsed = surface(data);
+    if (!parsed) return std::unexpected(parsed.error());
+    auto const f    = parsed->format;
+    auto const kind = f == Format::bc1 || f == Format::bc1_srgb ? image_format::dds_bc1
+                    : f == Format::bc2 || f == Format::bc2_srgb ? image_format::dds_bc2
+                    : f == Format::bc3 || f == Format::bc3_srgb ? image_format::dds_bc3
+                                                                : image_format::dds_native;
+    return ImageInfo{kind, w, h, static_cast<byte>(f == Format::bc4 ? 1 : f == Format::bc5 ? 2 : 4)};
   }
   auto const depth = le32(p + 88), alpha = le32(p + 104);
   if (
@@ -722,6 +780,37 @@ auto inspect(bytes_view data, Image* output) -> result<ImageInfo> {
 }
 }  // namespace
 
+auto dds_surface(std::span<std::byte const> bytes) -> result<Surface> {
+  return surface({reinterpret_cast<byte const*>(bytes.data()), bytes.size()});
+}
+
+auto prepare_texture(std::span<std::byte const> bytes, bool keyed, DecodeDiagnostic* diagnostic) -> result<Image> {
+  if (
+    !keyed
+    && bytes.size() >= legacy_size
+    && std::ranges::equal(bytes.first(4), std::as_bytes(std::span{"DDS ", 4}))
+    && (std::to_integer<unsigned>(bytes[80]) & four_cc)
+  ) {
+    auto const parsed = dds_surface(bytes);
+    if (!parsed) {
+      if (diagnostic) diagnostic->stage = "dds_invalid";
+      return std::unexpected(parsed.error());
+    }
+    auto const& base = parsed->mip.front();
+    return Image{
+      .width          = base.width,
+      .height         = base.height,
+      .rgba           = {},
+      .native_format  = parsed->format,
+      .native_levels  = parsed->levels,
+      .payload_offset = static_cast<unsigned>(base.slice_offset)
+    };
+  }
+  auto result = decode(bytes, diagnostic);
+  if (result) apply_color_key(*result, keyed);
+  return result;
+}
+
 auto probe(std::span<std::byte const> bytes) -> result<ImageInfo> {
   return inspect({reinterpret_cast<byte const*>(bytes.data()), bytes.size()}, nullptr);
 }
@@ -783,7 +872,39 @@ auto decode(std::span<std::byte const> bytes, DecodeDiagnostic* diagnostic) -> r
   case image_format::tga    : ok = tga(data, image, channels); break;
   case image_format::dds_bc1:
   case image_format::dds_bc2:
-  case image_format::dds_bc3: decode_blocks(data.subspan(128), image, format); break;
+  case image_format::dds_bc3:
+    decode_blocks(data.subspan(surface(data)->mip.front().slice_offset), image, format);
+    break;
+  case image_format::dds_native: {
+    auto const parsed  = surface(data);
+    auto const f       = parsed->format;
+    auto const payload = data.subspan(parsed->mip.front().slice_offset, parsed->mip.front().slice_size);
+    if (f == Format::rgba8_unorm || f == Format::bgra8_unorm) {
+      image.rgba.assign_range(payload);
+      if (f == Format::bgra8_unorm)
+        for (auto i = 0uz; i < payload.size(); i += 4) std::ranges::swap(image.rgba[i], image.rgba[i + 2]);
+    } else if (f == Format::bc4 || f == Format::bc5) {
+      // Each BC4 channel uses the BC3 alpha palette and 16 three-bit indices.
+      auto const channel = [](byte const* p, unsigned n) -> byte {
+        auto const a = unsigned{p[0]}, b = unsigned{p[1]};
+        auto const index = (le16(p + 2 + n * 3 / 8 - (n >= 14 ? 1 : 0)) >> (n * 3 % 8 + (n >= 14 ? 8 : 0))) & 7u;
+        if (index < 2) return p[index];
+        if (a > b) return static_cast<byte>(((8 - index) * a + (index - 1) * b) / 7);
+        if (index < 6) return static_cast<byte>(((6 - index) * a + (index - 1) * b) / 5);
+        return index == 7 ? 255 : 0;
+      };
+      image.rgba.resize(4uz * w * h);
+      for (unsigned y{}; y < h; ++y)
+        for (unsigned x{}; x < w; ++x) {
+          auto const* block = payload.data() + ((y / 4) * ((w + 3) / 4) + x / 4) * (f == Format::bc4 ? 8 : 16);
+          auto const  n     = y % 4 * 4 + x % 4;
+          put(
+            image, x, y, {channel(block, n), static_cast<byte>(f == Format::bc5 ? channel(block + 8, n) : 0), 0, 255}
+          );
+        }
+    } else return std::unexpected(error::unsupported_format);
+    break;
+  }
   case image_format::dds_rgb: dds_rgb(data, image, channels); break;
   case image_format::gif    :
   case image_format::jpeg   : break;

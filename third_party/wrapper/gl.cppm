@@ -113,6 +113,9 @@ using ::glRenderbufferStorageMultisample;
 using ::glScissor;
 using ::glShaderSource;
 using ::glTexImage2D;
+using ::glCompressedTexImage2D;
+inline constexpr unsigned k_texture_max_level=GL_TEXTURE_MAX_LEVEL;
+inline auto extension(char const* name)->bool {return SDL_GL_ExtensionSupported(name);}
 using ::glTexParameteri;
 using ::glUniform1f;
 using ::glUniform1i;

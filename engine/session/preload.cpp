@@ -55,10 +55,10 @@ auto Queue::enqueue_locked(std::string path) -> bool {
     if (!entry->read(item.encoded) || state->cancelled) return;
     auto const header = image::probe(item.encoded);
     if (!header || std::uint64_t{header->width} * header->height > (limit - item.encoded.size()) / 4) return;
-    auto decoded = image::decode(item.encoded);
+    auto decoded = image::prepare_texture(item.encoded, bmp_color_key(path));
     if (!decoded) return;
     item.keyed = bmp_color_key(path);
-    image::apply_color_key(*decoded, item.keyed);
+
     item.path             = path;
     item.pixels           = std::move(*decoded);
     auto const      bytes = item.encoded.size() + item.pixels.rgba.size();

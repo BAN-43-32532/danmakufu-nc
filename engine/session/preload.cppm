@@ -62,7 +62,21 @@ struct GpuImage {
   std::uint32_t               src_width{}, src_height{};
   bool                        has_semi_alpha{}, all_opaque{};
 
+  [[nodiscard]] auto upload_view(bool generate = false) const noexcept -> graphics::TextureUpload {
+    auto const& p = pixels;
+    if (p.native_levels && p.payload_offset <= encoded.size())
+      return {
+        p.width, p.height, p.native_format, std::span{encoded}.subspan(p.payload_offset), {.levels = p.native_levels}
+      };
+    return {p.width, p.height, graphics::pixel_format::rgba8_unorm, std::as_bytes(std::span{p.rgba}), {generate}};
+  }
+
   auto remember_alpha() noexcept -> void {
+    if (pixels.native_levels) {
+      src_width  = pixels.width;
+      src_height = pixels.height;
+      return;
+    }
     if (!pixels.analyzed) image::analyze_alpha(pixels);
     if (!pixels.analyzed) return;
     opaque_bounds  = pixels.opaque_bounds;
@@ -87,7 +101,7 @@ struct GpuImage {
       && draw.sampler != graphics::sampler_mode::anisotropic_wrap
       && draw.sampler < graphics::sampler_mode::object_first
     };
-    draw.texture = use_copy ? premult_handle : use_mip ? mip : handle;
+    draw.texture = use_copy ? premult_handle : use_mip && !pixels.native_levels ? mip : handle;
     draw.scope   = use_copy ? graphics::alpha_scope::premultiplied : graphics::alpha_scope::straight;
   }
 
@@ -302,8 +316,7 @@ struct Residency {
     for (auto const& item: batch) {
       if (!item || item->glyph || item->target || item->handle.generation || item->mip.generation)
         return std::unexpected(error::invalid_argument);
-      auto const& p = item->pixels;
-      uploads.push_back({p.width, p.height, graphics::pixel_format::rgba8_unorm, std::as_bytes(std::span(p.rgba))});
+      uploads.push_back(item->upload_view());
     }
     auto handles = gpu.create_textures(uploads);
     if (!handles) return std::unexpected(handles.error());
@@ -311,7 +324,7 @@ struct Residency {
     for (auto const& item: batch) {
       item->handle = (*handles)[i++];
       epoch_.touch(item->stamp);
-      item->cost = item->pixels.rgba.size();
+      item->cost = item->upload_view().data.size();
       resident_ += item->cost;
       uploaded_ += item->cost;
       cache_alpha(gpu, *item);
