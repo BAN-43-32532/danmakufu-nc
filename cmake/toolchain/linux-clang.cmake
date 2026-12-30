@@ -4,4 +4,4 @@ set(CMAKE_CXX_STDLIB_MODULES_JSON /opt/clang-p2996/lib/x86_64-unknown-linux-gnu/
 set(runtime /opt/clang-p2996-linux)
 set(CMAKE_CXX_FLAGS_INIT "-stdlib=libc++ -isystem ${runtime}/include/c++/v1 -freflection-latest")
 set(CMAKE_EXE_LINKER_FLAGS_INIT "-L${runtime}/lib -Wl,-rpath,${runtime}/lib")
-set(CMAKE_CXX_STANDARD_LIBRARIES_INIT "-lc++abi -lunwind")
+set(CMAKE_CXX_STANDARD_LIBRARIES_INIT "-lc++abi -lgcc_s")

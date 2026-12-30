@@ -304,7 +304,7 @@ auto player_paths(PlayerPaths source) -> std::vector<std::string> {
   for (auto name: source.names) {
     std::ranges::replace(name, '\\', '/');
     if (name.starts_with("./")) name.replace(0, 2, base);
-    if (vfs::split_path(name).drive.empty()) name.insert(0, source.module);
+    if (vfs::split_path(name).drive.empty() && !name.starts_with('/')) name.insert(0, source.module);
     paths.emplace_back(std::move(name));
   }
   return paths;

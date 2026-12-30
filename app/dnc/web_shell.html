@@ -74,8 +74,18 @@ output { overflow-wrap: anywhere }
   async function run(input) {
     pick.disabled = true;
     status.textContent = tr("Opening local files", "正在读取本地文件");
+    let lastError = "";
     try {
-      const host = await Dnc.create({canvas, onError: message => { status.textContent = String(message); }});
+      const host = await Dnc.create({
+        canvas,
+        onLog: message => console.log(message),
+        onError: message => {
+          const text = String(message);
+          lastError = text;
+          status.textContent = text;
+          console.error(text);
+        }
+      });
       if (input.kind === "directory") await host.mountDirectory(input);
       else await host.mountFiles(input);
       el("section").hidden = true;
@@ -84,7 +94,8 @@ output { overflow-wrap: anywhere }
       status.textContent = tr("Running", "运行中");
       await host.start();
       const result = await host.done;
-      if (result === 0) status.textContent = tr("Saved", "已保存");
+      if (result === 0 && !lastError) status.textContent = tr("Saved", "已保存");
+      else if (result !== 0 && !lastError) status.textContent = tr("Exited with code ", "退出码 ") + result;
     } catch (error) {
       status.textContent = String(error);
     } finally {

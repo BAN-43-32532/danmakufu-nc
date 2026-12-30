@@ -35,7 +35,7 @@ auto Paths::get_common_data_path(std::string const& script_path, std::string_vie
 auto Paths::extend_relative_to_full(std::string_view dir, std::string path) -> std::string {
   std::ranges::replace(path, '\\', '/');
   if (path.starts_with("./")) path = std::string(dir) + path.substr(2);
-  if (get_drive_name(path).empty()) path = module_directory() + path;
+  if (get_drive_name(path).empty() && !path.starts_with('/')) path = module_directory() + path;
   return path;
 }
 

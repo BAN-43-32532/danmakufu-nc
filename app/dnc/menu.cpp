@@ -506,7 +506,8 @@ auto Application::reset() -> void {
   auto        info = ScriptInformation::create_script_information(api.client, path, false, &error);
   if (!info) {
     journal.report(error.empty() ? game::ErrorUtility::get_file_not_found_error_message(path) : error);
-    running = false;
+    exit_code = 1;
+    running   = false;
     return;
   }
   launch(info, {}, {}, true);
@@ -529,10 +530,14 @@ auto Application::launch(Info const& main, Info const& player, ReplayInformation
     journal.write(error, Level::error);
     if (headless || sampling) journal.report(error);
     else {
+      engine::io::diagnostic(error + "\n");
       journal.dialog(error);
       if (!only && menu) menu->change(*this, Screen::files, true);
     }
-    if (only) running = false;
+    if (only) {
+      exit_code = 1;
+      running   = false;
+    }
     return;
   }
   transition();
