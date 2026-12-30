@@ -4,6 +4,7 @@ import dnc.engine.graphics.builtin;
 import dnc.engine.graphics.shader;
 
 export namespace fixtures {
+auto verified(engine::shader::bytecode const&, bool vertex) -> bool;
 inline constexpr std::array<std::string_view, 7>
   entries{"vs_main", "vs_sprite", "vs_mesh", "ps_main", "ps_skin", "vs_present", "ps_present"};
 

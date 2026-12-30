@@ -4,6 +4,7 @@
 #include <cstdlib>
 
 import std;
+import dnc.engine.graphics.effect;
 import dnc.engine.platform;
 import dnc.engine.core.directory;
 import dnc.engine.core.vfs;
@@ -27,6 +28,24 @@ auto require(bool value, std::source_location loc = std::source_location::curren
   }
 }
 
+auto checked_compile(std::string_view source, fx::Diagnostics* diagnostics = nullptr)
+  -> std::expected<fx::Program, std::string> {
+  auto result = fx::compile(source, diagnostics);
+  if (!result) return result;
+  auto const verify = [](fx::Program const& program) {
+    for (auto const& tech: program.techniques)
+      for (auto const& pass: tech.passes) {
+        if (!pass.vertex.empty()) require(fixtures::verified(pass.vertex, true));
+        if (!pass.pixel.empty()) require(fixtures::verified(pass.pixel, false));
+      }
+  };
+  verify(*result);
+  auto candidate = fx::effect::compile_portable(source);
+  if (candidate) verify(*candidate);
+  else std::println(stderr, "vkd3d comparison: {}", candidate.error());
+  return result;
+}
+
 template<class T>
 auto read_field(std::span<std::byte const> bytes, std::size_t offset) -> T {
   static_assert(std::is_trivially_copyable_v<T>);
@@ -44,10 +63,13 @@ auto write_field(std::span<std::byte> bytes, std::size_t offset, T const& value)
 }
 
 template<engine::graphics::render_backend backend_type>
-auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated) -> void {
+auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated, bool portable = false) -> void {
+  auto const compile_fx = [&](std::string_view source) {
+    return portable ? fx::effect::compile_portable(source) : checked_compile(source);
+  };
   using namespace engine::graphics;
   static_assert(render_backend<D3d12Backend> && sizeof(ShaderHandle) == 8);
-  auto program = fx::compile(R"fx(
+  auto program = compile_fx(R"fx(
  /* technique bogus { */ float gain = 0.5;float4 tint = float4(0.5,1,1,1);
  texture first;texture second;
  sampler2D left_sample=sampler_state{Texture=<first>;MinFilter=Point;MagFilter=Point;};
@@ -199,7 +221,7 @@ auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated) -> vo
   verify({192, 0, 0, 128});
   require(r.telemetry().pipelines_created == warmed);
   require(r.destroy_shader(*handle) && !r.destroy_shader(*handle) && !r.submit({{pass}}));
-  auto invert = fx::compile(R"fx(
+  auto invert = compile_fx(R"fx(
     texture source;
     sampler2D image:register(s1)=sampler_state{Texture=<source>;};
     float4 sample_image(float2 uv:TEXCOORD0):COLOR0 {return tex2D(image,uv);}
@@ -253,7 +275,7 @@ auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated) -> vo
   require(
     right.u == fx::address_mode::wrap && right.v == fx::address_mode::clamp && right.min_linear && right.mag_linear
   );
-  auto logical = fx::compile(R"fx(
+  auto logical = compile_fx(R"fx(
 struct Output {float4 color:COLOR0;};
 Output check_pixel(float2 pos:VPOS,float4 color:COLOR0){
  float4 pix;
@@ -291,7 +313,7 @@ technique main {pass p {PixelShader=compile ps_3_0 check_pixel();}}
     }
   require(r.destroy_shader(*test).has_value());
   diff.label = "typed FX";
-  auto typed = fx::compile(R"fx(
+  auto typed = compile_fx(R"fx(
 int toggle;
 bool live;
 uint level;
@@ -324,7 +346,7 @@ technique main {pass p0 {PixelShader=compile ps_3_0 shade();}}
   require(r.destroy_shader(*typed_handle).has_value());
   std::print("typed FX int/bool/uint/int2[] pixels=2x64 exact, RTV feedback rejected\n");
   {
-    auto const clamp_fx = fx::compile(R"fx(
+    auto const clamp_fx = compile_fx(R"fx(
 texture src;
 sampler2D s0 = sampler_state { Texture=<src>; MinFilter=Linear; MagFilter=Linear; AddressU=Wrap; AddressV=Wrap; };
 float4 shade(float2 uv:TEXCOORD0):COLOR0{
@@ -470,7 +492,7 @@ auto translation() -> void {
   }
   static_assert(fx::detail::effect_wrapper_revision == 5);
   fx::Diagnostics compiled;
-  auto const      custom = fx::compile(fixtures::effect, &compiled);
+  auto const      custom = checked_compile(fixtures::effect, &compiled);
   if (!custom) std::print(stderr, "{}", custom.error());
   require(custom.has_value());
   auto const& pass = custom->techniques.front().passes.front();
@@ -570,7 +592,7 @@ auto translation() -> void {
   }
   {
     fx::Diagnostics diag;
-    auto const      ext = fx::compile(
+    auto const      ext = checked_compile(
       R"fx(
       float4 tint : COLOR0 = float4(0.25, 0.5, 0.75, 1.0);
       float gain : register(c2) = 2.0;
@@ -762,7 +784,7 @@ auto translation() -> void {
 auto effect_compatibility() -> void {
   auto verify = [](std::string_view source) {
     fx::Diagnostics diag;
-    auto            program = fx::compile(source, &diag);
+    auto            program = checked_compile(source, &diag);
     if (!program) std::println(stderr, "{}", program.error());
     require(program.has_value());
     for (auto const& pass: program->techniques.front().passes)
@@ -853,9 +875,59 @@ auto corpus(std::filesystem::path const& root) -> int {
   require(dx11.initialize(config).has_value() && dx12.initialize(config).has_value());
   config.prefer_warp = false;
   require(vk.initialize(config).has_value());
-  int  total{}, passed{};
+  int        total{}, passed{};
+  // Exercise pixel-only game effects with identical constants and nonuniform
+  // textures. The vertex-input fixtures above cover paired vertex/pixel passes.
+  auto const read_effect = [&](fx::Program const& effect) -> std::vector<std::uint8_t> {
+    std::vector<std::uint8_t> out;
+    auto                      handle = dx11.create_shader(effect);
+    auto                      target = dx11.create_render_target(8, 8);
+    require(handle && target);
+    std::array<gfx::TextureHandle, 8> textures{};
+    for (unsigned i = 0; i < textures.size(); ++i) {
+      std::array<unsigned, 4> colors{0xc03a8abd, 0xa0ff0080, 0xff9123ca, 0xe0aaaaff};
+      for (auto& color: colors) color ^= i * 0x00112317u;
+      auto tex = dx11.create_texture(2, 2, gfx::pixel_format::rgba8_unorm, std::as_bytes(std::span{colors}));
+      require(tex.has_value());
+      textures[i] = *tex;
+    }
+    unsigned ti{};
+    for (auto const& technique: effect.techniques) {
+      unsigned pi{};
+      for (auto const& pass: technique.passes) {
+        auto const index = pi++;
+        if (!pass.vertex.empty() || pass.pixel.empty()) continue;
+        gfx::RenderFrame frame;
+        auto&            layer = frame.passes.emplace_back();
+        layer.target           = *target;
+        auto& draw             = layer.draws.emplace_back();
+        draw.shader            = {
+          .shader = *handle, .technique = ti, .pass = index, .cbuffer_bytes = pass.defaults, .textures = textures
+        };
+        for (auto const& param: pass.constants)
+          for (unsigned offset{}; offset + 4 <= param.size; offset += 4)
+            param.set_float(offset, draw.shader.cbuffer_bytes, 1.f);
+        draw.blend     = gfx::blend_mode::opaque;
+        draw.primitive = gfx::topology::triangle_strip;
+        draw.vertices  = {
+          {0, 0, 0, 0, 0, 0xffffffff},
+          {8, 0, 0, 1, 0, 0xffffffff},
+          {0, 8, 0, 0, 1, 0xffffffff},
+          {8, 8, 0, 1, 1, 0xffffffff}
+        };
+        std::vector<std::uint8_t> image;
+        unsigned                  w{}, h{};
+        require(dx11.submit(frame) && dx11.readback_rgba(*target, w, h, image) && w == 8 && h == 8);
+        out.append_range(image);
+      }
+      ++ti;
+    }
+    for (auto texture: textures) require(dx11.destroy_texture(texture).has_value());
+    require(dx11.destroy_render_target(*target) && dx11.destroy_shader(*handle));
+    return out;
+  };
   auto check_source = [&](std::string const& name, std::string_view source) {
-    auto program = fx::compile(source);
+    auto program = checked_compile(source);
     if (!program && program.error() == "No techniques" && !source.empty() && name.ends_with(".hlsl")) {
       std::println("{} HLSL library (no technique)", name);
       return;
@@ -910,12 +982,25 @@ auto corpus(std::filesystem::path const& root) -> int {
       return submitted;
     };
     bool const a = load(dx11), b = load(dx12), c = load(vk);
-    if (a && b && c) ++passed;
+    auto       portable = fx::effect::compile_portable(source);
+    if (!portable) {
+      std::println("{} portable compilation failed: {}", name, portable.error());
+      return;
+    }
+    auto const reference = read_effect(*program), candidate = read_effect(*portable);
+    require(reference.size() == candidate.size());
+    int peak{};
+    for (auto [x, y]: std::views::zip(reference, candidate)) peak = std::ranges::max(peak, std::abs(x - y));
+    std::println("{} pixels={} max_diff={}", name, reference.size() / 4, peak);
+    if (a && b && c && peak <= 1) ++passed;
     std::println("{} D3D11={} D3D12={} Vulkan={}", name, a, b, c);
   };
   if (std::filesystem::is_regular_file(root)) {
     auto entries = engine::vfs::index_archive(engine::io::utf8_path(root.native()));
-    require(entries.has_value());
+    if (!entries) {
+      std::println(std::cerr, "Expected an effect archive or directory");
+      return 1;
+    }
     for (auto const& entry: *entries) {
       if (!entry.name.ends_with(".hlsl") && !entry.name.ends_with(".fx")) continue;
       require(entry.size <= 16 * 1024 * 1024);
@@ -929,7 +1014,11 @@ auto corpus(std::filesystem::path const& root) -> int {
     }
   } else {
     for (auto const& item: std::filesystem::recursive_directory_iterator(root)) {
-      if (!item.is_regular_file() || (item.path().extension() != ".fx" && item.path().extension() != ".hlsl")) continue;
+      if (
+        !item.is_regular_file()
+        || (item.path().extension() != ".fx" && item.path().extension() != ".hlsl" && !item.path().string().ends_with("_HLSL.txt"))
+      )
+        continue;
       check_source(engine::io::utf8_path(item.path().lexically_relative(root).native()), test_files::read(item.path()));
     }
   }
@@ -1032,10 +1121,10 @@ auto main(int argc, char** argv) -> int {
         "technique t {pass{",
         "technique t {pass{PixelShader=compile ps_3_0 absent();}}",
         "sampler x:register(s8);technique t{pass{PixelShader=compile ps_2_0 P();}}"})
-    if (fx::compile(malformed)) return 1;
+    if (checked_compile(malformed)) return 1;
   effect_compatibility();
   translation();
-  auto skin = fx::compile(engine::runtime::skin_source());
+  auto skin = checked_compile(engine::runtime::skin_source());
   if (!skin) {
     std::print(stderr, "{}", skin.error());
     return 1;
@@ -1049,6 +1138,10 @@ auto main(int argc, char** argv) -> int {
   diff.comparing = true;
   warp<engine::graphics::D3d11Backend>(*skin, diff, integrated);
   require(diff.exact());
+  diff.index = diff.channels = 0;
+  warp<engine::graphics::D3d11Backend>(*skin, diff, integrated, true);
+  std::println("vkd3d vs D3DCompile readbacks={} max_diff={}", diff.index, diff.maximum);
+  require(diff.index == diff.frames.size() && diff.maximum <= 1);
   if (engine::graphics::VulkanBackend::probe({})) {
     diff.start_vulkan();
     warp<engine::graphics::VulkanBackend>(*skin, diff, integrated);
