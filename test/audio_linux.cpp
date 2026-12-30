@@ -23,11 +23,16 @@ auto main() -> int {
   auto        silent = clock.create_voice(ByteSource::memory(data));
   if (!silent || !clock.play(*silent) || !clock.advance(.01) || clock.voice_snapshot(*silent)->position <= 0) return 4;
   AudioSystem device{audio_output_mode::auto_xaudio2, {}, true, 48000};
-  auto        stream = device.create_voice(ByteSource::memory(data));
+  // The device can submit silence while the decoder is being opened. Exercise that ordering explicitly.
+  for (unsigned n{}; n < 200 && !device.output_status().frames_played; ++n)
+    std::this_thread::sleep_for(std::chrono::milliseconds{5});
+  auto const before = device.output_status();
+  if (!before.frames_played || before.source_starts) return 7;
+  auto stream = device.create_voice(ByteSource::memory(data));
   if (!stream || !device.play(*stream) || !device.output_status().limiter_active) return 5;
-  for (unsigned n{}; n < 200 && device.output_status().frames_played == 0; ++n)
+  for (unsigned n{}; n < 200 && !device.output_status().source_starts; ++n)
     std::this_thread::sleep_for(std::chrono::milliseconds{5});
   auto result = device.output_status();
   device.quiesce();
-  return !result.frames_played || !result.source_starts ? 6 : 0;
+  return result.frames_played <= before.frames_played || result.source_starts != 1 ? 6 : 0;
 }

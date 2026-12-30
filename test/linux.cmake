@@ -21,6 +21,7 @@ dnc_embed_program(pair test/pair.dxbc)
 target_sources(dnc_script_test PRIVATE FILE_SET CXX_MODULES BASE_DIRS "${CMAKE_CURRENT_BINARY_DIR}/wrapper"
     FILES "${CMAKE_CURRENT_BINARY_DIR}/wrapper/shot.cppm" "${CMAKE_CURRENT_BINARY_DIR}/wrapper/pair.cppm")
 target_link_libraries(dnc_script_test PRIVATE dnc_app)
+dnc_configure_compiler(dnc_script_test)
 set_property(SOURCE replay.cpp APPEND PROPERTY COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU>:-fno-module-lazy>")
 find_path(dnc_quadmath_dir quadmath.h PATHS /usr/lib/gcc/x86_64-linux-gnu/16/include REQUIRED)
 foreach(target IN ITEMS dnc_script_test dnc_simd_test)
