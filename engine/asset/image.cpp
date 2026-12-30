@@ -1,6 +1,6 @@
 module;
 // clang-format off
-#ifdef __SSE2__
+#if defined(__SSE2__) && !(defined(__linux__) && defined(__GNUC__) && !defined(__clang__))
 #include <emmintrin.h>
 #endif
 // clang-format on
@@ -8,6 +8,9 @@ module;
 module dnc.engine.asset.image;
 import std;
 import dnc.vendor.deflate;
+#if defined(__linux__) && defined(__GNUC__) && !defined(__clang__)
+import dnc.vendor.intrinsic;
+#endif
 import dnc.engine.core.type;
 
 namespace engine::image {
@@ -195,6 +198,17 @@ auto paeth(int a, int b, int c) -> int {
 }
 
 #ifdef __SSE2__
+#  if !(defined(__linux__) && defined(__GNUC__) && !defined(__clang__))
+template<int Mask>
+inline auto shuffle_epi32(__m128i value) -> __m128i {
+  return _mm_shuffle_epi32(value, Mask);
+}
+
+template<int Bytes>
+inline auto shift_si128(__m128i value) -> __m128i {
+  return _mm_slli_si128(value, Bytes);
+}
+#  endif
 template<unsigned Count = 4>
 auto load_pixel(byte const* src) -> __m128i {
   int bits{};
@@ -234,14 +248,14 @@ auto unfilter_sub_sse2(byte* dst, byte const* src, std::size_t n) -> void {
   std::size_t i = Stride;
   if constexpr (Stride == 4) {
     // Compute four independent channel prefix sums, carrying the last pixel.
-    a = _mm_shuffle_epi32(a, 0);
+    a = shuffle_epi32<0>(a);
     for (; i + 16 <= n; i += 16) {
       auto pixels = _mm_loadu_si128(reinterpret_cast<__m128i_u const*>(src + i));
-      pixels      = _mm_add_epi8(pixels, _mm_slli_si128(pixels, 4));
-      pixels      = _mm_add_epi8(pixels, _mm_slli_si128(pixels, 8));
+      pixels      = _mm_add_epi8(pixels, shift_si128<4>(pixels));
+      pixels      = _mm_add_epi8(pixels, shift_si128<8>(pixels));
       pixels      = _mm_add_epi8(pixels, a);
       _mm_storeu_si128(reinterpret_cast<__m128i_u*>(dst + i), pixels);
-      a = _mm_shuffle_epi32(pixels, 0xff);
+      a = shuffle_epi32<0xff>(pixels);
     }
   }
   for (; i + 4 <= n; i += Stride) {

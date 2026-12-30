@@ -1,13 +1,19 @@
 module;
-#include <llfio/llfio.hpp>
 #ifdef _WIN32
+#include <llfio/llfio.hpp>
 #include <windows.h>
 #endif
 
 module dnc.vendor.llfio;
+#ifndef _WIN32
+import std;
+import dnc.vendor.native_file;
+#endif
 
 namespace engine::io::bridge {
+#ifdef _WIN32
 using Native = LLFIO_V2_NAMESPACE::file_handle;
+#endif
 struct Handle {
   Native file;
 };
