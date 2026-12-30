@@ -841,6 +841,80 @@ void motion(engine::jobs::JobSystem& jobs, unsigned n, int rounds, engine::simd:
 auto main(int argc, char** argv) -> int {
   auto const                              arguments = engine::platform::normalize_arguments(argc, argv);
   std::span<std::string_view const> const options{arguments};
+  if (options.size() == 2 && options[1].starts_with("--preview-backend=")) {
+    using namespace engine;
+    auto const            name = options[1].substr(std::string_view{"--preview-backend="}.size());
+    presentation::Output  owner;
+    runtime::GraphicsHost display{{}};
+    display.bind(owner);
+    display.request.name   = name;
+    display.request.strict = display.request.offscreen = true;
+    display.device.prefer_warp                         = name.starts_with("d3d");
+    display.device.prewarm                             = false;
+    display.present.filter                             = graphics::present_filter::compat_bilinear;
+    check(display.open(nullptr, {640, 480}, {640, 480}));
+    display.reset_state(math::identity());
+    auto& snapshot = display.preview;
+    snapshot.begin(1, 2);
+    display.pass().clear = {
+      {0, 0, 0, 1},
+      true
+    };
+    // 100 by 100 non-overlapping four-pixel quads in a logical 640 by 480 canvas.
+    constexpr auto count = 10'000u;
+    for (auto i = 0u; i < count; ++i) {
+      auto const x = static_cast<float>(i % 100) * 6, y = static_cast<float>(i / 100) * 4;
+      auto const vertices = std::array{
+        session::TransformedVertex{        {x, y, 0, 1}, 0xffffffff, {0, 0}},
+        session::TransformedVertex{    {x + 4, y, 0, 1}, 0xffffffff, {1, 0}},
+        session::TransformedVertex{    {x, y + 4, 0, 1}, 0xffffffff, {0, 1}},
+        session::TransformedVertex{{x + 4, y + 4, 0, 1}, 0xffffffff, {1, 1}}
+      };
+      ecs::MotionSnapshot const pose{
+        .key = {.epoch = 2, .object = {i, 1}},
+          .from = {         x,                y},
+          .to = {     x + 6,            y + 3}
+      };
+      snapshot.pending = std::span{&pose, 1};
+      display.submit_vertices({session::Primitive::triangle_strip, 2, vertices.data(), {}, 0, true, false}, {});
+    }
+    snapshot.pending = {};
+    check(display.finish(true) && snapshot.valid && snapshot.tracks.size() == count);
+    auto drain = [&] { check(owner.visit([](auto& gpu) { return static_cast<bool>(gpu.wait_idle()); })); };
+    drain();
+    auto submit = [&] { return display.try_present_extra(1, 2, .5, chrono::seconds{5}, {}); };
+    // Two rotations of the largest timer ring before measuring application allocations.
+    for (auto i = 0; i < 12; ++i) {
+      check(submit());
+      drain();
+    }
+    Word                    total{};
+    std::array<double, 100> samples{};
+    for (auto& sample: samples) {
+      auto const before = allocations;
+      auto const start  = Clock::now();
+      auto const ok     = submit();
+      sample            = chrono::duration<double, std::micro>(Clock::now() - start).count();
+      total            += allocations - before;
+      check(ok);
+      drain();
+    }
+    ranges::sort(samples);
+    std::println(
+      "extra backend={} quads={} samples={} allocations={} cpu_us p50={} p95={} p99={} gpu_p99_ns={} frames={}",
+      name,
+      count,
+      samples.size(),
+      total,
+      samples[49],
+      samples[94],
+      samples[98],
+      snapshot.gpu.p99.count(),
+      display.frames
+    );
+    check(total == 0 && display.frames == 1);
+    return 0;
+  }
   if (options.size() == 2 && options[1] == "--preview") {
     engine::session::DrawSnapshot snapshot;
     constexpr auto                count = 10'000uz;
