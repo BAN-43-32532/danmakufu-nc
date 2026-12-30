@@ -156,7 +156,7 @@ constexpr auto directives = std::to_array<Directive>({
 }  // namespace
 
 auto parse_metadata(MetadataSource source) -> std::expected<ScriptMetadata, MetadataError> {
-  auto decoded = text::decode_text(source.bytes, text::script_codepage());
+  auto decoded = text::decode_script_text(source.bytes);
   if (!decoded) return std::unexpected(MetadataError{1, "Invalid text encoding"});
   auto utf8 = text::to_utf8(decoded->text);
   if (!utf8) return std::unexpected(MetadataError{1, "Invalid script text"});
@@ -166,8 +166,11 @@ auto parse_metadata(MetadataSource source) -> std::expected<ScriptMetadata, Meta
   if (!found) data.type = ScriptType::single;
   while (scanner.more()) {
     if (scanner.next() != "#") continue;
-    auto key = scanner.next();
-    if (key == "東方弾幕風" || key == "TouhouDanmakufu") {
+    auto       key           = scanner.next();
+    // GBK translations can retain the original CP932 bytes of the directive.
+    // Recognize that spelling only for ANSI input, never reinterpret string values.
+    auto const legacy_header = decoded->encoding == text::Encoding::cp936 && key == "搶曽抏枊晽";
+    if (key == "東方弾幕風" || key == "TouhouDanmakufu" || legacy_header) {
       found = true;
       if (scanner.next() != "[") continue;
       auto name = scanner.next();

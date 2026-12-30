@@ -1580,6 +1580,11 @@ void metadata() {
   auto parse = [](std::string_view source, bool need = true) {
     return parse_metadata({"script/0123456789.dnh", {}, std::as_bytes(std::span(source)), need});
   };
+  // A translated game can keep both its Shift-JIS header and half-width kana comments.
+  engine::text::set_script_codepage("cp936");
+  auto mixed = parse("#\x93\x8c\x95\xfb\x92\x65\x96\x8b\x95\x97[Package]\n// \xb1\n#Title[\"Game\"]");
+  engine::text::set_script_codepage("auto");
+  check(mixed && mixed->type == ScriptType::package && mixed->title == "Game");
   auto info = parse(R"(#ScriptVersion[2]
 #東方弾幕風[Package]
 // #Image["wrong"]
