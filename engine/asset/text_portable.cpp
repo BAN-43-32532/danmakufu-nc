@@ -75,7 +75,7 @@ GlyphAtlas::GlyphAtlas(std::uint32_t side): impl_{std::make_unique<Impl>(side)} 
 
 GlyphAtlas::~GlyphAtlas()                                        = default;
 GlyphAtlas::GlyphAtlas(GlyphAtlas&&) noexcept                    = default;
-auto GlyphAtlas::operator=(GlyphAtlas&&) noexcept -> GlyphAtlas &= default;
+auto GlyphAtlas::operator=(GlyphAtlas&&) noexcept -> GlyphAtlas& = default;
 
 auto GlyphAtlas::install_font(std::span<std::byte const> bytes) -> status {
   if (!impl_->fonts.install(bytes)) return std::unexpected(error::invalid_argument);

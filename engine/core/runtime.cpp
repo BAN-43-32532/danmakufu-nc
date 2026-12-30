@@ -222,6 +222,10 @@ auto FrameControl::resume() -> void {
 }
 
 auto FrameControl::wait(engine::FunctionRef<bool(std::uint64_t)> step) -> void {
+#if defined(__EMSCRIPTEN__)
+  // SDL main callbacks are driven by requestAnimationFrame on the browser thread.
+  return;
+#endif
   constexpr std::int64_t reserve = 2'000'000;
   if (automatic > 0 || deadline_ <= reserve) return;
   auto& clock = pacer();

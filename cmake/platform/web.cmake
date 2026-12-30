@@ -42,8 +42,10 @@ list(APPEND dnc_platform_sources engine/graphics/probe_portable.cpp engine/graph
 list(APPEND dnc_vendor_modules third_party/wrapper/audio.cppm)
 list(APPEND dnc_platform_sources engine/audio/system_sdl.cpp)
 list(APPEND dnc_vendor_modules third_party/wrapper/font.cppm)
-list(APPEND dnc_platform_sources engine/asset/text_portable.cpp engine/platform/desktop_portable.cpp)
-set_source_files_properties(third_party/wrapper/font.cppm PROPERTIES COMPILE_OPTIONS "-sUSE_FREETYPE=1")
+list(APPEND dnc_platform_sources engine/asset/text_portable.cpp engine/platform/desktop_portable.cpp
+    third_party/wrapper/font_web.cpp)
+find_path(dnc_ft2include ft2build.h PATH_SUFFIXES freetype2 REQUIRED)
+set_source_files_properties(third_party/wrapper/font.cppm PROPERTIES COMPILE_OPTIONS "-isystem${dnc_ft2include}")
 set_property(SOURCE engine/session/dx_binding.cpp engine/stg/stg_stage_binding.cpp
     engine/stg/game_bullet.cpp engine/stg/game_play.cpp engine/stg/game_combat.cpp engine/stg/game.cpp
     APPEND PROPERTY COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:Clang>:-ferror-limit=0>")

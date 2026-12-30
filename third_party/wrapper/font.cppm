@@ -22,6 +22,10 @@ struct Style {
   auto operator<=>(Style const&)const=default;
 };
 
+#ifdef __EMSCRIPTEN__
+auto fallback(Style const& style,char32_t code,bool render)->std::optional<Bitmap>;
+#endif
+
 class Collection {
  struct Close {
    auto operator()(FT_Face value)const noexcept ->void {FT_Done_Face(value);}
@@ -81,12 +85,16 @@ class Collection {
    auto* f=it->second.get();
    if(f&&(!code||FT_Get_Char_Index(f,code)))return f;
    for(auto const& font:installed_)if(FT_Get_Char_Index(font.face.get(),code))return font.face.get();
+#ifdef __EMSCRIPTEN__
+   return nullptr;
+#else
    if(auto next=open(style,code); next&&FT_Get_Char_Index(next.get(),code)){
      auto key=style;
      key.family=next->family_name?next->family_name:style.family;
      return faces_.try_emplace(key,std::move(next)).first->second.get();
    }
    return f;
+#endif
  }
  public:
  Collection(){if(FT_Init_FreeType(&library_))library_=nullptr;}
@@ -112,6 +120,9 @@ class Collection {
  }
  auto glyph(Style const& style,char32_t code,bool render)->std::optional<Bitmap>{
    auto* f=select(style,code);
+#ifdef __EMSCRIPTEN__
+   if(!f)return fallback(style,code,render);
+#endif
    if(!f||FT_Set_Pixel_Sizes(f,0,static_cast<unsigned>(style.pixels))||FT_Load_Char(f,code,FT_LOAD_DEFAULT))return {};
    auto* slot=f->glyph;
    if(style.weight>=600&&!(f->style_flags&FT_STYLE_FLAG_BOLD))FT_GlyphSlot_Embolden(slot);
