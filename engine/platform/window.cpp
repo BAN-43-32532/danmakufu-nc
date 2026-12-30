@@ -28,6 +28,15 @@ auto default_ui_language() noexcept -> std::string_view {
   case LANG_JAPANESE: return "ja";
   default           : break;
   }
+#else
+  int                                        count{};
+  auto**                                     locales = SDL_GetPreferredLocales(&count);
+  std::unique_ptr<void, decltype(&SDL_free)> owner{locales, SDL_free};
+  if (locales && count > 0 && locales[0]->language) {
+    std::string_view const language{locales[0]->language};
+    if (language == "zh") return "zh-CN";
+    if (language == "ja") return "ja";
+  }
 #endif
   return "en";
 }

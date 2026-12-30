@@ -1,10 +1,7 @@
 module;
 #include <version>
-#include <guiddef.h>
-#include <windows.h>
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
-#include <vulkan/vulkan_win32.h>
 
 module dnc.engine.graphics;
 import std;
@@ -180,8 +177,7 @@ struct Device: vk::Instance {
                           : config.gpu == gpu_preference::integrated       ? vk::Preference::integrated
                           : config.gpu == gpu_preference::high_performance ? vk::Preference::high_performance
                                                                            : vk::Preference::automatic;
-    if (!start(static_cast<HWND>(platform::native_window_handle(config.window)), config.enable_debug_layer, preference))
-      return false;
+    if (!start(config.window, config.enable_debug_layer, preference)) return false;
     if (
       config.require_gpu
       && properties.deviceType

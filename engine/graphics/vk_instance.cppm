@@ -1,12 +1,14 @@
 export module dnc.engine.graphics.vk_instance;
 import std;
+import dnc.vendor.sdl;
 import dnc.vendor.vulkan;
 
 export namespace engine::graphics::vk {
 enum class Preference : std::uint8_t { automatic, high_performance, integrated, software };
 
 struct Instance {
-  void*                      library{};
+  SDL_SharedObject*          library{};
+  bool                       loaded{};
   VkInstance                 instance{};
   VkSurfaceKHR               surface{};
   VkPhysicalDevice           physical{};
@@ -34,7 +36,7 @@ struct Instance {
     return fn != nullptr;
   }
 
-  [[nodiscard]] auto start(void* window, bool debug, Preference preference = Preference::automatic) -> bool;
+  [[nodiscard]] auto start(SDL_Window* window, bool debug, Preference preference = Preference::automatic) -> bool;
 
  private:
   [[nodiscard]] auto layers() const -> bool;
@@ -43,3 +45,5 @@ struct Instance {
   [[nodiscard]] auto select_device(Preference preference) -> bool;
 };
 }  // namespace engine::graphics::vk
+
+namespace engine::graphics::vk { auto loader_path() -> std::string; }  // namespace engine::graphics::vk

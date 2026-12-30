@@ -1,12 +1,10 @@
 module;
 #include <version>
-#include <guiddef.h>
-#include <windows.h>
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
-#include <vulkan/vulkan_win32.h>
 module dnc.engine.graphics.vk_instance;
 import std;
+import dnc.vendor.sdl;
 import dnc.engine.core.type;
 
 namespace engine::graphics::vk {
@@ -14,7 +12,8 @@ Instance::~Instance() {
   if (surface) destroy_surface(instance, surface, nullptr);
   if (messenger) destroy_messenger(instance, messenger, nullptr);
   if (instance && destroy) destroy(instance, nullptr);
-  if (library) FreeLibrary(static_cast<HMODULE>(library));
+  if (library) SDL_UnloadObject(library);
+  if (loaded) SDL_Vulkan_UnloadLibrary();
 }
 
 auto Instance::layers() const -> bool {
@@ -63,12 +62,20 @@ auto Instance::listen() -> bool {
   return make(instance, &ci, nullptr, &messenger) == VK_SUCCESS;
 }
 
-auto Instance::start(void* window, bool debug, Preference preference) -> bool {
-  library = LoadLibraryExW(L"vulkan-1.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-  if (!library) return false;
-  auto const entry =
-    reinterpret_cast<PFN_vkVoidFunction>(GetProcAddress(static_cast<HMODULE>(library), "vkGetInstanceProcAddr"));
-  address = reinterpret_cast<PFN_vkGetInstanceProcAddr>(entry);
+auto Instance::start(SDL_Window* window, bool debug, Preference preference) -> bool {
+  // SDL's Vulkan loader needs a video driver. Offscreen tests must also run
+  // before SDL video initialization and without an X11 or Wayland connection.
+  auto const path = loader_path();
+  if (path.empty()) return false;
+  if (window) {
+    loaded = SDL_Vulkan_LoadLibrary(nullptr);
+    if (!loaded) return false;
+    address = reinterpret_cast<PFN_vkGetInstanceProcAddr>(SDL_Vulkan_GetVkGetInstanceProcAddr());
+  } else {
+    library = SDL_LoadObject(path.c_str());
+    if (!library) return false;
+    address = reinterpret_cast<PFN_vkGetInstanceProcAddr>(SDL_LoadFunction(library, "vkGetInstanceProcAddr"));
+  }
   PFN_vkEnumerateInstanceVersion version{};
   PFN_vkCreateInstance           create{};
   std::uint32_t                  api{};
@@ -86,7 +93,10 @@ auto Instance::start(void* window, bool debug, Preference preference) -> bool {
   app.apiVersion       = VK_API_VERSION_1_1;
   std::vector<char const*> extensions;
   if (window) {
-    extensions = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
+    std::uint32_t count{};
+    auto const    names = SDL_Vulkan_GetInstanceExtensions(&count);
+    if (!names || !count) return false;
+    extensions.assign(names, names + count);
     if (supports_extension(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME))
       extensions.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
   }
@@ -104,13 +114,8 @@ auto Instance::start(void* window, bool debug, Preference preference) -> bool {
   if (create(&ci, nullptr, &instance) != VK_SUCCESS || !load(destroy, "vkDestroyInstance")) return false;
   if (messages && !listen()) return false;
   if (window) {
-    PFN_vkCreateWin32SurfaceKHR make{};
-    if (!load(make, "vkCreateWin32SurfaceKHR") || !load(destroy_surface, "vkDestroySurfaceKHR")) return false;
-    VkWin32SurfaceCreateInfoKHR info{};
-    info.sType     = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR;
-    info.hwnd      = static_cast<HWND>(window);
-    info.hinstance = GetModuleHandleW(nullptr);
-    if (make(instance, &info, nullptr, &surface) != VK_SUCCESS) return false;
+    if (!load(destroy_surface, "vkDestroySurfaceKHR") || !SDL_Vulkan_CreateSurface(window, instance, nullptr, &surface))
+      return false;
   }
   return select_device(preference);
 }
