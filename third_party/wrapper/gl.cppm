@@ -34,7 +34,26 @@ inline constexpr auto version = "#version 330 core\n";
 
 inline auto clear_depth(float value) -> void { glClearDepth(value); }
 #endif
+inline constexpr unsigned k_linear_mipmap_linear   = GL_LINEAR_MIPMAP_LINEAR;
+inline constexpr unsigned k_linear_mipmap_nearest  = GL_LINEAR_MIPMAP_NEAREST;
+inline constexpr unsigned k_nearest_mipmap_linear  = GL_NEAREST_MIPMAP_LINEAR;
+inline constexpr unsigned k_nearest_mipmap_nearest = GL_NEAREST_MIPMAP_NEAREST;
+inline constexpr unsigned k_anisotropy             = 0x84fe;
+
+inline auto anisotropy() -> int {
+  if (!SDL_GL_ExtensionSupported("GL_EXT_texture_filter_anisotropic")) return 0;
+  int limit{};
+  glGetIntegerv(0x84ff, &limit);
+  return limit > 16 ? 16 : limit;
+}
+
 using ::glActiveTexture;
+using ::glBindSampler;
+using ::glDeleteSamplers;
+using ::glGenSamplers;
+using ::glSamplerParameteri;
+using ::glUniform1ui;
+inline constexpr unsigned k_mirrored_repeat = GL_MIRRORED_REPEAT;
 using ::glAttachShader;
 using ::glBindBuffer;
 using ::glBindBufferBase;

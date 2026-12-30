@@ -1,5 +1,6 @@
 module dnc.engine.graphics;
 import std;
+import dnc.vendor.spirv_cross;
 import dnc.vendor.sdl;
 import dnc.vendor.gl;
 import dnc.engine.core.type;
@@ -344,11 +345,12 @@ void main(){
 }
 )glsl";
 
-auto build_program() -> unsigned {
+auto build_program(std::string_view vert = {}, std::string_view frag = {}) -> unsigned {
   auto const compile = [](unsigned type, std::string_view source) {
     auto const stage = glCreateShader(type);
     std::array parts{gl::version, scene.data(), source.data()};
-    glShaderSource(stage, 3, parts.data(), nullptr);
+    if (source.starts_with("#version")) glShaderSource(stage, 1, parts.data() + 2, nullptr);
+    else glShaderSource(stage, 3, parts.data(), nullptr);
     glCompileShader(stage);
     int ok{};
     glGetShaderiv(stage, gl::k_compile_status, &ok);
@@ -359,7 +361,8 @@ auto build_program() -> unsigned {
     glDeleteShader(stage);
     return 0u;
   };
-  auto vs = compile(gl::k_vertex_shader, vertex), fs = compile(gl::k_fragment_shader, fragment);
+  auto vs      = compile(gl::k_vertex_shader, vert.empty() ? vertex : vert),
+       fs      = compile(gl::k_fragment_shader, frag.empty() ? fragment : frag);
   auto program = glCreateProgram();
   if (vs) glAttachShader(program, vs);
   if (fs) glAttachShader(program, fs);
@@ -374,6 +377,217 @@ auto build_program() -> unsigned {
   SDL_Log("dnc GL link: %s", log.data());
   glDeleteProgram(program);
   return 0u;
+}
+
+constexpr auto graphics_api = gl::es ? "WebGL 2" : "OpenGL 3.3";
+
+struct EffectPass {
+  unsigned program{};
+  int      flip{}, stream{}, height{};
+
+  struct Unit {
+    unsigned texture{}, state{};
+  };
+
+  std::array<unsigned, 18> sampler{};
+  std::vector<Unit>        units;
+
+  std::array<int, 9> levels{};
+
+  auto release() -> void {
+    glDeleteProgram(program);
+    glDeleteSamplers(18, sampler.data());
+  }
+};
+
+auto replace_token(std::string& text, std::string_view from, std::string_view to) -> void {
+  for (auto pos = text.find(from); pos != text.npos; pos = text.find(from, pos + to.size())) {
+    text.replace(pos, from.size(), to);
+  }
+}
+
+auto source_for(shader::bytecode const& bytes, bool vs) -> std::expected<std::string, std::string> {
+  if (bytes.empty()) {
+    auto text = std::string{gl::version} + scene.data() + (vs ? vertex.data() : fragment.data());
+    if (vs) {
+      replace_token(text, "out vec2 coord;", "out vec2 coord;\nout vec2 dncV0;\nout vec4 dncV8;");
+      text.insert(text.rfind('}'), "dncV0=coord;dncV8=color;\n");
+    } else {
+      replace_token(text, "in vec2 coord;", "in vec2 dncV0;\n#define coord dncV0");
+      replace_token(text, "in vec4 color;", "in vec4 dncV8;\n#define color dncV8");
+      replace_token(text, "in float fog;", "const float fog=0.;");
+      replace_token(text, "flat in uint mode;", "#define mode control.x");
+      replace_token(text, "flat in vec4 bounds;", "#define bounds hdr_params");
+    }
+    return text;
+  }
+  auto module = shader::translate_dxbc(bytes);
+  if (!module)
+    return std::unexpected(
+      std::format("DXBC opcode {} at {}: {}", module.error().opcode, module.error().word_offset, module.error().message)
+    );
+  if (auto valid = shader::validate_spirv(module->words); !valid) return std::unexpected(valid.error().message);
+  if (vs != (module->stage == shader::ShaderStage::vertex)) return std::unexpected("Incorrect effect stage");
+  auto code = cross::spirv_to_glsl(module->words, gl::es ? cross::GlslTarget::es_300 : cross::GlslTarget::desktop_330);
+  if (!code) return code;
+  auto& text = *code;
+  auto  main = text.find("void main(");
+  if (main == text.npos) return std::unexpected("Missing GLSL entry point");
+  if (vs) {
+    text.insert(main, "uniform float flip;\n");
+    text.insert(text.rfind('}'), "gl_Position.y *= flip;\n");
+    for (auto const& field: module->interfaces) {
+      if (!field.input || field.builtin != std::numeric_limits<unsigned>::max()) continue;
+      auto const name    = std::format("dncIn{}", field.location);
+      auto const name_at = text.find(name + ";");
+      if (name_at == text.npos) continue;
+      auto const at = text.rfind("layout(location = ", name_at);
+      if (at == text.npos) return std::unexpected("Missing vertex location: " + name);
+      auto const color_input = field.semantic == "COLOR";
+      auto const loc         = field.semantic == "POSITION" ? 0
+                             : field.semantic == "TEXCOORD" ? 1
+                             : color_input                  ? 2
+                             : field.semantic == "NORMAL"   ? 3
+                                                            : -1;
+      if (loc < 0 || field.index) return std::unexpected("Unsupported vertex input: " + field.semantic);
+      text.replace(at, text.find(')', at) - at, std::format("layout(location = {}", loc));
+      if (color_input) {
+        auto const start = text.find("void main(");
+        auto       body  = text.substr(start);
+        replace_token(body, name, name + (field.mask == 15 ? ".bgra" : ".bgr"));
+        text.resize(start);
+        text += body;
+      }
+    }
+  } else {
+    replace_token(text, "gl_FragCoord", "dncFragCoord");
+    text.insert(main, "uniform float dncScreenHeight;\nvec4 dncFragCoord;\n");
+    text.insert(
+      text.find('{', text.find("void main(")) + 1,
+      "\ndncFragCoord=gl_FragCoord;if(dncScreenHeight>0.)dncFragCoord.y=dncScreenHeight-gl_FragCoord.y;\n"
+    );
+  }
+  return code;
+}
+
+// Sampler objects handle repeat, mirror and clamp. GLES lacks mirror-once and
+// transparent border, so lower those axes at the sampling instruction.
+auto address_edges(std::string& source, shader::Program const& input, bool vs) -> void {
+  std::string functions;
+  for (unsigned i{}; i < 8; ++i) {
+    auto const& state = input.samplers[i];
+    if (state.u < shader::address_mode::border && state.v < shader::address_mode::border) continue;
+    for (unsigned t{}; t < 8; ++t) {
+      auto const texture = std::format("dncT{}S{}", t, i);
+      if (!source.contains(texture)) continue;
+      for (auto op: {"texture", "textureLod", "textureGrad"}) {
+        auto const call = std::format("{}({},", op, texture);
+        if (!source.contains(call)) continue;
+        auto const name = "dncFetch" + texture + op;
+        replace_token(source, call, name + "(");
+        auto const implicit = std::string_view{op} == "texture";
+        auto const grad     = std::string_view{op} == "textureGrad";
+        for (int bias = 0; bias <= (implicit && !vs ? 1 : 0); ++bias) {
+          auto params = grad ? ",vec2 dx,vec2 dy" : implicit && !bias ? "" : ",float lod";
+          auto args   = grad ? ",dx,dy" : implicit && !bias ? "" : ",lod";
+          functions  += std::format("vec4 {}(vec2 p{}){{\n", name, params);
+          for (auto axis: {"x", "y"}) {
+            auto mode = axis[0] == 'x' ? state.u : state.v;
+            if (mode == shader::address_mode::mirror_once) functions += std::format("p.{0}=abs(p.{0});\n", axis);
+          }
+          functions += std::format("vec4 value={}({},p{});\n", op, texture, args);
+          if (state.u == shader::address_mode::border || state.v == shader::address_mode::border) {
+            functions += std::format("vec2 dims=vec2(textureSize({},0));\n", texture);
+            if (grad || (!vs && implicit)) {
+              functions += grad ? "vec2 gx=dx*dims,gy=dy*dims;\n" : "vec2 gx=dFdx(p)*dims,gy=dFdy(p)*dims;\n";
+              functions += "float level=0.5*log2(max(1e-16,max(dot(gx,gx),dot(gy,gy))))";
+              functions += bias ? "+lod;\n" : ";\n";
+            } else functions += implicit ? "float level=0.0;\n" : "float level=lod;\n";
+            functions += std::format("bool linearFilter=level>0.0?{}:{};\n", state.min_linear, state.mag_linear);
+            if (state.mip_enabled) functions += "dims=max(vec2(1.),floor(dims*exp2(-floor(max(0.,level)+0.5))));\n";
+            for (auto axis: {"x", "y"}) {
+              auto mode = axis[0] == 'x' ? state.u : state.v;
+              if (mode == shader::address_mode::border)
+                functions += std::format(
+                  "value*=linearFilter?clamp(0.5+min(p.{0},1.0-p.{0})*dims.{0},0.0,1.0):float(p.{0}>=0.0&&p.{0}<1.0);"
+                  "\n",
+                  axis
+                );
+            }
+          }
+          functions += "return value;}\n";
+        }
+      }
+    }
+  }
+  if (!functions.empty()) source.insert(source.find("void main("), functions);
+}
+
+auto link_effect(EffectPass& out, shader::Pass const& pass, shader::Program const& input) -> bool {
+  auto vs = source_for(pass.vertex, true), ps = source_for(pass.pixel, false);
+  if (!vs || !ps) {
+    SDL_Log("dnc %s: %s", graphics_api, (!vs ? vs.error() : ps.error()).c_str());
+    return false;
+  }
+  address_edges(*vs, input, true);
+  address_edges(*ps, input, false);
+  auto const id = build_program(*vs, *ps);
+  if (!id) return false;
+  out.program = id;
+  glUseProgram(id);
+  out.flip   = glGetUniformLocation(id, "flip");
+  out.stream = glGetUniformLocation(id, "stream");
+  out.height = glGetUniformLocation(id, "dncScreenHeight");
+  for (auto name: {"Skin", "Scene", "DncSceneVS", "DncScenePS", "UserParamsVS", "UserParamsPS"}) {
+    auto const block = glGetUniformBlockIndex(id, name);
+    if (block != std::numeric_limits<unsigned>::max())
+      glUniformBlockBinding(id, block, std::string_view{name} == "Skin" ? 2u : name[0] == 'U' ? 1u : 0u);
+  }
+  glGenSamplers(18, out.sampler.data());
+  for (unsigned i{}; i < 9; ++i) {
+    out.levels[i] = glGetUniformLocation(id, std::format("dncLevels{}", i).c_str());
+    bool needed{};
+    for (unsigned t{}; t < 9; ++t) {
+      auto const base     = std::format("dncT{}S{}", t, i);
+      auto const loc      = glGetUniformLocation(id, base.c_str());
+      auto const size_loc = glGetUniformLocation(id, (base + "Size").c_str());
+      auto const builtin  = pass.pixel.empty() && !i && !t;
+      if (loc < 0 && size_loc < 0 && !builtin) continue;
+      auto const unit = static_cast<int>(out.units.size());
+      if (loc >= 0) glUniform1i(loc, unit);
+      if (size_loc >= 0) glUniform1i(size_loc, unit);
+      out.units.push_back({t, i});
+      needed = true;
+    }
+    if (!needed) continue;
+    auto const s = i < 8 ? input.samplers[i]
+                         : shader::Sampler{shader::address_mode::clamp, shader::address_mode::clamp, false, false};
+    auto const address = [](shader::address_mode mode) {
+      using enum shader::address_mode;
+      return static_cast<int>(
+        mode == mirror ? gl::k_mirrored_repeat
+        : mode == wrap ? gl::k_repeat
+                       : gl::k_clamp_to_edge
+      );
+    };
+    for (auto mip: {false, true}) {
+      auto const sampler = out.sampler[i + (mip ? 9u : 0u)];
+      glSamplerParameteri(sampler, gl::k_texture_wrap_s, address(s.u));
+      glSamplerParameteri(sampler, gl::k_texture_wrap_t, address(s.v));
+      auto const filter     = s.min_linear ? gl::k_linear : gl::k_nearest;
+      auto const mip_filter = s.mip_linear
+                              ? (s.min_linear ? gl::k_linear_mipmap_linear : gl::k_nearest_mipmap_linear)
+                              : (s.min_linear ? gl::k_linear_mipmap_nearest : gl::k_nearest_mipmap_nearest);
+      glSamplerParameteri(
+        sampler, gl::k_texture_min_filter, static_cast<int>(mip && s.mip_enabled ? mip_filter : filter)
+      );
+      glSamplerParameteri(
+        sampler, gl::k_texture_mag_filter, static_cast<int>(s.mag_linear ? gl::k_linear : gl::k_nearest)
+      );
+      if (s.anisotropic && gl::anisotropy()) glSamplerParameteri(sampler, gl::k_anisotropy, gl::anisotropy());
+    }
+  }
+  return glGetError() == 0;
 }
 
 auto blend(blend_mode mode, blend_profile profile) -> void {
@@ -403,7 +617,7 @@ struct Surface {
   unsigned     name{}, generation{}, fbo{}, resolve{}, color{}, depth{};
   int          width{}, height{};
   pixel_format format{};
-  unsigned     samples{1};
+  unsigned     samples{1}, levels{1};
 
   auto output() const noexcept -> Surface const& { return *this; }
 
@@ -498,15 +712,21 @@ struct GlBackend::Impl {
   SDL_Window*          window{};
   SDL_GLContext        context{};
   bool                 owns{};
-  unsigned             program{}, vao{}, vbo{}, ibo{}, ubo{}, palette{}, serial{};
+  unsigned             program{}, vao{}, vbo{}, ibo{}, ubo{}, palette{}, user_buffer{}, serial{}, empty_texture{};
   int                  stream{}, flip{};
   Surface              screen;
   std::vector<Surface> surfaces;
   std::vector<Mesh>    meshes;
 
   struct Effect {
-    shader::Program program;
-    unsigned        generation{};
+    shader::Program                      program;
+    unsigned                             generation{};
+    std::vector<std::vector<EffectPass>> passes{};
+
+    auto release() -> void {
+      for (auto& tech: passes)
+        for (auto& p: tech) p.release();
+    }
   };
 
   std::vector<Effect>        effects{};
@@ -516,13 +736,16 @@ struct GlBackend::Impl {
   ~Impl() {
     if (context) {
       if (SDL_GL_MakeCurrent(window, context)) {
+        for (auto& e: effects) e.release();
         for (auto& s: surfaces) s.release();
         for (auto& m: meshes) m.release();
         glDeleteBuffers(1, &vbo);
         glDeleteBuffers(1, &ibo);
+        glDeleteBuffers(1, &user_buffer);
         glDeleteBuffers(1, &palette);
         glDeleteBuffers(1, &ubo);
         glDeleteVertexArrays(1, &vao);
+        glDeleteTextures(1, &empty_texture);
         glDeleteProgram(program);
       }
       SDL_GL_DestroyContext(context);
@@ -568,12 +791,32 @@ struct GlBackend::Impl {
     return h.generation && h.index < effects.size() && effects[h.index].generation == h.generation;
   }
 
-  static auto prepare(PipelineKey const& key, ShaderBinding const& binding = {}) -> bool {
-    return key.skin == (binding.shader.generation != 0);
+  auto prepare(PipelineKey const& key, ShaderBinding const& binding = {}) const -> bool {
+    if (!binding.shader.generation) return !key.skin;
+    auto const& effect = effects[binding.shader.index];
+    if (effect.passes.empty()) return key.skin;
+    return !key.skin || effect.program.techniques[binding.technique].passes[binding.pass].skin;
+  }
+
+  Surface const*    current{};
+  TextureHandle     backdrop{};
+  EffectPass const* custom{};
+
+  auto restore() -> void {
+    if (!custom) return;
+    for (unsigned i{}; i < custom->units.size(); ++i) {
+      glActiveTexture(gl::k_texture0 + i);
+      glBindTexture(gl::k_texture_2d, 0);
+      glBindSampler(i, 0);
+    }
+    glActiveTexture(gl::k_texture0);
+    glUseProgram(program);
+    custom = nullptr;
   }
 
   auto select(Surface const& s) -> void {
     glBindFramebuffer(gl::k_framebuffer, s.fbo);
+    current = &s;
     glUniform1f(flip, s.fbo ? -1.f : 1.f);
     glFrontFace(s.fbo ? gl::k_ccw : gl::k_cw);
     glDisable(gl::k_scissor_test);
@@ -584,7 +827,44 @@ struct GlBackend::Impl {
     glScissor(r.left, s.fbo ? r.top : s.height - r.bottom, r.right - r.left, r.bottom - r.top);
   }
 
-  auto bind(int kind, Constants const& values, TextureHandle handle, sampler_mode sampler) -> void {
+  auto bind(
+    int                  kind,
+    Constants const&     values,
+    TextureHandle        handle,
+    sampler_mode         sampler,
+    ShaderBinding const* binding = nullptr
+  ) -> void {
+    if (binding && binding->shader.generation) {
+      auto const& effect = effects[binding->shader.index];
+      if (!effect.passes.empty()) {
+        custom = &effect.passes[binding->technique][binding->pass];
+        glUseProgram(custom->program);
+        if (custom->stream >= 0) glUniform1i(custom->stream, kind);
+        if (custom->flip >= 0) glUniform1f(custom->flip, current->fbo ? -1.f : 1.f);
+        if (custom->height >= 0) glUniform1f(custom->height, current->fbo ? 0.f : static_cast<float>(current->height));
+        auto scene_values = values;
+        bind_atlas(scene_values, PipelineKey{}, sampled_texture(*binding, handle, 0), surfaces);
+        upload(gl::k_uniform_buffer, ubo, std::span{&scene_values, 1});
+        if (!binding->cbuffer_bytes.empty()) upload(gl::k_uniform_buffer, user_buffer, binding->cbuffer_bytes);
+        auto const image = [&](unsigned slot) {
+          return find(slot == 8 ? backdrop : sampled_texture(*binding, handle, slot));
+        };
+        for (unsigned i{}; i < 9; ++i)
+          if (custom->levels[i] >= 0) {
+            auto const* surface = image(i);
+            glUniform1ui(custom->levels[i], surface ? surface->levels : 0u);
+          }
+        for (unsigned i{}; i < custom->units.size(); ++i) {
+          auto const  unit    = custom->units[i];
+          auto const* surface = image(unit.texture);
+          glActiveTexture(gl::k_texture0 + i);
+          glBindTexture(gl::k_texture_2d, surface ? surface->name : empty_texture);
+          glBindSampler(i, custom->sampler[unit.state + (surface && surface->levels > 1 ? 9u : 0u)]);
+        }
+        bind_vertex(kind);
+        return;
+      }
+    }
     glUniform1i(stream, kind);
     upload(gl::k_uniform_buffer, ubo, std::span{&values, 1});
     if (auto* texture = find(handle)) {
@@ -614,8 +894,9 @@ struct GlBackend::Impl {
 
   auto sprites(Constants const& values, auto const& draw, std::span<SpriteInstance const> instances) -> void {
     upload(gl::k_array_buffer, vbo, instances);
-    bind(1, values, draw.texture, draw.sampler);
+    bind(1, values, draw.texture, draw.sampler, &draw.shader);
     glDrawArraysInstanced(gl::k_triangles, 0, 6, static_cast<int>(instances.size()));
+    restore();
     ++stats.sprite_draws;
     stats.sprite_instances += instances.size();
   }
@@ -623,6 +904,7 @@ struct GlBackend::Impl {
   auto record(RenderPass const& pass) -> void {
     auto& s = *destination(pass.target);
     select(s);
+    backdrop = pass.backdrop;
     if (auto* source = find(pass.copy_source)) {
       glBindFramebuffer(gl::k_read_framebuffer, source->resolve ? source->resolve : source->fbo);
       glBlitFramebuffer(0, 0, s.width, s.height, 0, 0, s.width, s.height, gl::k_color_buffer_bit, gl::k_nearest);
@@ -712,12 +994,13 @@ struct GlBackend::Impl {
       if (!d.skin.empty()) {
         upload(gl::k_uniform_buffer, palette, d.shader.cbuffer_bytes);
         upload(gl::k_array_buffer, vbo, d.skin);
-        bind(4, values, sampled_texture(d.shader, d.texture, 0), d.sampler);
+        bind(4, values, sampled_texture(d.shader, d.texture, 0), d.sampler, &d.shader);
         glDrawArrays(mode, 0, static_cast<int>(d.skin.size()));
+        restore();
         continue;
       }
       upload(gl::k_array_buffer, vbo, d.stream());
-      bind(0, values, d.texture, d.sampler);
+      bind(0, values, d.texture, d.sampler, &d.shader);
       if (!d.indices.empty()) {
         indices.resize(d.indices.size());
         std::ranges::transform(d.indices, indices.begin(), [&](auto i) {
@@ -726,6 +1009,7 @@ struct GlBackend::Impl {
         upload(gl::k_element_array_buffer, ibo, indices);
         glDrawElements(mode, static_cast<int>(indices.size()), gl::k_unsigned_int, nullptr);
       } else glDrawArrays(mode, 0, static_cast<int>(d.stream().size()));
+      restore();
     }
     clip(view, s);
     states(false, false, cull_mode::none);
@@ -807,6 +1091,12 @@ auto GlBackend::initialize(DeviceConfig const& cfg) -> status {
   SDL_GL_SetSwapInterval(cfg.allow_tearing ? 0 : 1);
   g->program = build_program();
   if (!g->program) return std::unexpected(error::platform_unavailable);
+  glGenTextures(1, &g->empty_texture);
+  glBindTexture(gl::k_texture_2d, g->empty_texture);
+  constexpr std::array<unsigned, 1> zero{};
+  glTexImage2D(
+    gl::k_texture_2d, 0, static_cast<int>(gl::k_rgba8), 1, 1, 0, gl::k_rgba, gl::k_unsigned_byte, zero.data()
+  );
   glGenVertexArrays(1, &g->vao);
   glBindVertexArray(g->vao);
   glGenBuffers(1, &g->vbo);
@@ -814,8 +1104,10 @@ auto GlBackend::initialize(DeviceConfig const& cfg) -> status {
   glGenBuffers(1, &g->palette);
   glBindBuffer(gl::k_uniform_buffer, g->palette);
   glBufferData(gl::k_uniform_buffer, 3968, nullptr, gl::k_stream_draw);
-  glUniformBlockBinding(g->program, glGetUniformBlockIndex(g->program, "Skin"), 1);
-  glBindBufferBase(gl::k_uniform_buffer, 1, g->palette);
+  glUniformBlockBinding(g->program, glGetUniformBlockIndex(g->program, "Skin"), 2);
+  glBindBufferBase(gl::k_uniform_buffer, 2, g->palette);
+  glGenBuffers(1, &g->user_buffer);
+  glBindBufferBase(gl::k_uniform_buffer, 1, g->user_buffer);
   glGenBuffers(1, &g->ubo);
   glUniformBlockBinding(g->program, glGetUniformBlockIndex(g->program, "Scene"), 0);
   glBindBufferBase(gl::k_uniform_buffer, 0, g->ubo);
@@ -881,7 +1173,10 @@ GlBackend::create_texture(unsigned w, unsigned h, pixel_format fmt, std::span<st
     type,
     bytes.empty() ? nullptr : bytes.data()
   );
-  if (desc.generate_mipmaps) glGenerateMipmap(gl::k_texture_2d);
+  if (desc.generate_mipmaps) {
+    glGenerateMipmap(gl::k_texture_2d);
+    s.levels = static_cast<unsigned>(std::bit_width(static_cast<unsigned>(std::ranges::max(s.width, s.height))));
+  }
   if (glGetError()) {
     s.release();
     return std::unexpected(error::unsupported_format);
@@ -986,12 +1281,27 @@ auto GlBackend::create_shader(shader::Program const& input) -> result<ShaderHand
     auto const generation = impl_->next();
     return ShaderHandle{impl_->insert(impl_->effects, Impl::Effect{std::move(*skin), generation}), generation};
   }
-  SDL_Log("dnc OpenGL: custom HLSL effects are unavailable");
-  return std::unexpected(error::platform_unavailable);
+  if (!impl_->activate() || input.techniques.empty()) return std::unexpected(error::invalid_argument);
+  Impl::Effect effect{input, impl_->next()};
+  for (auto const& tech: input.techniques) {
+    auto& out = effect.passes.emplace_back();
+    for (auto const& pass: tech.passes)
+      if (!link_effect(out.emplace_back(), pass, input)) {
+        effect.release();
+        glUseProgram(impl_->program);
+        SDL_Log("dnc %s failed to create %s/%s", graphics_api, tech.name.c_str(), pass.name.c_str());
+        return std::unexpected(error::platform_unavailable);
+      }
+  }
+  glUseProgram(impl_->program);
+  auto const serial = effect.generation;
+  return ShaderHandle{impl_->insert(impl_->effects, std::move(effect)), serial};
 }
 
 auto GlBackend::destroy_shader(ShaderHandle h) -> status {
   if (!impl_ || !impl_->valid_shader(h)) return std::unexpected(error::invalid_handle);
+  if (!impl_->activate()) return std::unexpected(error::platform_unavailable);
+  impl_->effects[h.index].release();
   impl_->effects[h.index] = {};
   return {};
 }

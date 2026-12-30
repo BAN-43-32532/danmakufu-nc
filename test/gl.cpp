@@ -109,6 +109,107 @@ auto verify() -> int {
     !api.submit(frame) || !api.readback_rgba(*a, w, h, pixels) || channel(10, 10, 1) != 255 || channel(25, 10, 1) != 0
   )
     return 8;
+  auto const fx = engine::shader::compile(R"(
+float gain;
+float4 paint(float4 color:COLOR0):COLOR0{return float4(color.g*gain,0,1,1);}
+technique Main {pass P { PixelShader=compile ps_3_0 paint(); }}
+)");
+  if (!fx) {
+    std::println(std::cerr, "{}", fx.error());
+    return 17;
+  }
+  auto const effect = api.create_shader(*fx);
+  if (!effect) return 19;
+  draw.shader.shader        = *effect;
+  draw.shader.cbuffer_bytes = fx->techniques[0].passes[0].defaults;
+  fx->techniques[0].passes[0].constants.front().set_float(0, draw.shader.cbuffer_bytes, 1.f);
+  if (!api.submit(frame) || !api.readback_rgba(*a, w, h, pixels)) return 20;
+  if (channel(10, 10, 0) != 255 || channel(10, 10, 1) != 0 || channel(10, 10, 2) != 255 || channel(10, 10, 3) != 255) {
+    std::println(
+      std::cerr,
+      "custom color {} {} {} {}",
+      channel(10, 10, 0),
+      channel(10, 10, 1),
+      channel(10, 10, 2),
+      channel(10, 10, 3)
+    );
+    return 21;
+  }
+  if (!api.destroy_shader(*effect) || api.submit(frame)) return 22;
+  draw.shader = {};
+  if (!api.submit(frame) || !api.readback_rgba(*a, w, h, pixels) || channel(10, 10, 1) != 255) return 23;
+  {
+    auto const clamp_fx = engine::shader::compile(R"fx(
+texture src;
+sampler2D s0 = sampler_state { Texture=<src>; MinFilter=Linear; MagFilter=Linear; AddressU=Wrap; AddressV=Wrap; };
+float4 shade(float2 uv:TEXCOORD0):COLOR0{
+  float4 c = tex2D(s0, uv);
+  c.a = 1.0;
+  return c;
+}
+technique main { pass p0 { PixelShader = compile ps_3_0 shade(); } }
+)fx");
+    if (!clamp_fx) std::print(std::cerr, "{}", clamp_fx.error());
+    if (!clamp_fx) return 24;
+    auto const                         clamp_handle = api.create_shader(*clamp_fx);
+    auto const                         clamp_rt     = api.create_render_target(4, 4);
+    std::array<std::uint8_t, 16> const texel_bytes{0, 0, 0, 255, 255, 255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 0};
+    auto const clamp_tex = api.create_texture(2, 2, pixel_format::rgba8_unorm, std::as_bytes(std::span{texel_bytes}));
+    if (!clamp_handle || !clamp_rt || !clamp_tex) return 25;
+    RenderPass clamp_pass{};
+    clamp_pass.target         = *clamp_rt;
+    clamp_pass.logical_width  = 4.f;
+    clamp_pass.logical_height = 4.f;
+    clamp_pass.clear          = {
+      {0, 0, 0, 0},
+      true
+    };
+    auto& clamp_draw                 = clamp_pass.draws.emplace_back();
+    clamp_draw.primitive             = topology::triangle_strip;
+    clamp_draw.blend                 = blend_mode::opaque;
+    clamp_draw.cull                  = cull_mode::none;
+    clamp_draw.shader                = {*clamp_handle};
+    clamp_draw.shader.textures.at(0) = *clamp_tex;
+    clamp_draw.vertices              = {
+      {0.f, 0.f, 0.f,  0.f,  0.f, 0xffffffffu},
+      {4.f, 0.f, 0.f, 0.5f,  0.f, 0xffffffffu},
+      {0.f, 4.f, 0.f,  0.f, 0.5f, 0xffffffffu},
+      {4.f, 4.f, 0.f, 0.5f, 0.5f, 0xffffffffu},
+    };
+    std::vector<std::uint8_t> out_pixels;
+    unsigned                  ow{}, oh{};
+    if (!(api.submit({{clamp_pass}}) && api.readback_rgba(*clamp_rt, ow, oh, out_pixels) && ow == 4 && oh == 4))
+      return 26;
+    for (std::size_t i = 0; i < out_pixels.size(); i += 4)
+      if (!(out_pixels[i] == 0 && out_pixels[i + 1] == 0 && out_pixels[i + 2] == 0 && out_pixels[i + 3] == 255))
+        return 26;
+    if (!(api.destroy_texture(*clamp_tex) && api.destroy_render_target(*clamp_rt) && api.destroy_shader(*clamp_handle)))
+      return 26;
+  }
+  {
+    auto const paired = engine::shader::compile(R"fx(
+struct Payload {float4 position:POSITION; float4 tint:COLOR0;};
+Payload transform(float3 p:POSITION,float4 tint:COLOR0){
+ Payload value;value.position=float4(p.x/32-1,1-p.y/24,0,1);value.tint=tint;return value;
+}
+float4 shade(Payload p):COLOR0 { return p.tint; }
+technique pair {pass main {VertexShader=compile vs_3_0 transform(); PixelShader=compile ps_3_0 shade();}}
+)fx");
+    if (!paired) {
+      std::println(std::cerr, "{}", paired.error());
+      return 27;
+    }
+    auto const pair_handle = api.create_shader(*paired);
+    if (!pair_handle) return 28;
+    draw.shader.shader = *pair_handle;
+    draw.shader.vertex = true;
+    for (auto& v: draw.vertices) v.color = 0xffc43117;
+    if (!api.submit(frame) || !api.readback_rgba(*a, w, h, pixels)) return 29;
+    if (channel(10, 10, 0) != 196 || channel(10, 10, 1) != 49 || channel(10, 10, 2) != 23 || channel(10, 10, 3) != 255)
+      return 30;
+    if (!api.destroy_shader(*pair_handle)) return 31;
+    draw.shader = {};
+  }
   auto const program = engine::shader::skin_program();
   if (!program) return 12;
   auto const skin = api.create_shader(*program);
@@ -157,9 +258,6 @@ auto verify() -> int {
 }  // namespace
 
 auto main() -> int {
-  engine::shader::Diagnostics diagnostics;
-  auto const                  source = engine::shader::compile("float4 main(): COLOR {return 1;}", &diagnostics);
-  if (source || !source.error().contains("HLSL") || diagnostics.warnings.empty()) return 17;
 #if defined(DNC_TEST_VULKAN)
   if (auto rc = verify<VulkanBackend>()) {
     SDL_Log("vulkan test result %d (%s)", rc, SDL_GetError());
