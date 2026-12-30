@@ -1149,12 +1149,17 @@ auto text_advances() -> void {
     auto const batch  = host.build(graphics, info, options, glyph, [](auto, auto&) { check(false); });
     auto const layers = options.font.inset() > 0 ? 2uz : 1uz;
     check(batch.sprites.size() == 3 * layers);
-    auto const& first  = batch.sprites[0].destination;
-    auto const& second = batch.sprites[layers].destination;
-    auto const& third  = batch.sprites[2 * layers].destination;
-    check(second.left - first.left == step);
-    if (lines == 1) check(third.left - second.left == step && third.top == first.top);
-    else check(third.left == first.left && third.top - first.top == 24 + options.leading);
+    for (std::size_t layer{}; layer < layers; ++layer) {
+      auto const  row    = std::span{batch.sprites}.subspan(3 * layer, 3);
+      auto const& first  = row[0].destination;
+      auto const& second = row[1].destination;
+      auto const& third  = row[2].destination;
+      check(second.left - first.left == step);
+      if (lines == 1) check(third.left - second.left == step && third.top == first.top);
+      else check(third.left == first.left && third.top - first.top == 24 + options.leading);
+    }
+    if (layers == 2)
+      check(batch.sprites[0].destination.left + options.font.inset() == batch.sprites[3].destination.left);
   };
   verify(13, 1);
   options.fixed_width = 10;

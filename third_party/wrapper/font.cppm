@@ -1,6 +1,7 @@
 module;
 #if defined(__GNUC__) && !defined(__clang__)
 #  include <algorithm>
+#  include <cmath>
 #  include <cstddef>
 #  include <cstdint>
 #  include <map>
@@ -8,12 +9,14 @@ module;
 #  include <optional>
 #  include <span>
 #  include <string>
+#  include <string_view>
 #  include <utility>
 #  include <vector>
 #endif
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_SYNTHESIS_H
+#include FT_TRUETYPE_TABLES_H
 #ifndef __EMSCRIPTEN__
 #  include <fontconfig/fontconfig.h>
 #endif
@@ -24,6 +27,31 @@ import std;
 #endif
 
 export namespace font {
+[[nodiscard]] inline auto canonical(std::string_view name) noexcept -> std::string_view {
+  if (name == "ＭＳ ゴシック") return "MS Gothic";
+  if (name == "ＭＳ Ｐゴシック") return "MS PGothic";
+  if (name == "メイリオ") return "Meiryo";
+  if (name == "ＭＳ 明朝") return "MS Mincho";
+  if (name == "ＭＳ Ｐ明朝") return "MS PMincho";
+  if (name == "游ゴシック") return "Yu Gothic";
+  if (name == "游明朝") return "Yu Mincho";
+  return name;
+}
+
+[[nodiscard]] inline auto generic(std::string_view name) noexcept -> char const* {
+  if (name == "MS Gothic" || name == "MS Mincho" || name == "Consolas" || name == "Courier New") return "monospace";
+  if (name.contains("Mincho") || name == "Times New Roman") return "serif";
+  return "sans-serif";
+}
+
+struct Metrics {
+  int em_pixels{}, cell_height{}, ascent{}, descent{};
+};
+
+struct Ratios {
+  double ascent{.8}, descent{.2};
+};
+
 struct Bitmap {
   int                       width{}, height{}, left{}, top{}, advance{};
   std::vector<std::uint8_t> data;
@@ -37,6 +65,7 @@ struct Style {
 };
 
 #ifdef __EMSCRIPTEN__
+auto canvas_ratios(Style const& style) -> Ratios;
 auto fallback(Style const& style, char32_t code, bool render) -> std::optional<Bitmap>;
 #endif
 
@@ -52,9 +81,20 @@ class Collection {
     Face                   face;
   };
 
-  FT_Library            library_{};
-  std::vector<Custom>   installed_;
-  std::map<Style, Face> faces_;
+  FT_Library          library_{};
+  std::vector<Custom> installed_;
+
+  struct FaceOrder {
+    auto operator()(Style const& a, Style const& b) const noexcept -> bool {
+      if (a.family != b.family) return a.family < b.family;
+      if (a.weight != b.weight) return a.weight < b.weight;
+      return a.italic < b.italic;
+    }
+  };
+
+  std::map<Style, Face, FaceOrder>   faces_;
+  std::map<Style, Ratios, FaceOrder> ratios_;
+  static constexpr std::size_t       face_limit = 256;
 
   auto open(Style const& style, char32_t code) -> Face {
     if (!library_) return {};
@@ -62,6 +102,7 @@ class Collection {
     auto pattern = std::unique_ptr<FcPattern, decltype(&FcPatternDestroy)>{FcPatternCreate(), FcPatternDestroy};
     if (!pattern) return {};
     FcPatternAddString(pattern.get(), FC_FAMILY, reinterpret_cast<FcChar8 const*>(style.family.c_str()));
+    FcPatternAddString(pattern.get(), FC_FAMILY, reinterpret_cast<FcChar8 const*>(generic(style.family)));
     FcPatternAddInteger(pattern.get(), FC_WEIGHT, style.weight >= 600 ? FC_WEIGHT_BOLD : FC_WEIGHT_REGULAR);
     FcPatternAddInteger(pattern.get(), FC_SLANT, style.italic ? FC_SLANT_ITALIC : FC_SLANT_ROMAN);
     if (code) {
@@ -100,6 +141,7 @@ class Collection {
       auto* f = font.face.get();
       if (f->family_name && style.family == f->family_name && (!code || FT_Get_Char_Index(f, code))) return f;
     }
+    if (faces_.size() >= face_limit && !faces_.contains(style)) faces_.clear();
     auto [it, fresh] = faces_.try_emplace(style);
     if (fresh) it->second = open(style, 0);
     auto* f = it->second.get();
@@ -112,6 +154,7 @@ class Collection {
     if (auto next = open(style, code); next && FT_Get_Char_Index(next.get(), code)) {
       auto key   = style;
       key.family = next->family_name ? next->family_name : style.family;
+      if (faces_.size() >= face_limit) faces_.clear();
       return faces_.try_emplace(key, std::move(next)).first->second.get();
     }
     return f;
@@ -132,8 +175,8 @@ class Collection {
     if (library_) FT_Done_FreeType(library_);
   }
 
-  auto install(std::span<std::byte const> bytes) -> bool {
-    if (!library_ || bytes.empty() || !std::in_range<FT_Long>(bytes.size())) return false;
+  auto install(std::span<std::byte const> bytes) -> void* {
+    if (!library_ || bytes.empty() || !std::in_range<FT_Long>(bytes.size())) return nullptr;
     Custom font{
       {bytes.begin(), bytes.end()},
       {}
@@ -144,10 +187,46 @@ class Collection {
         library_, reinterpret_cast<FT_Byte const*>(font.bytes.data()), static_cast<FT_Long>(bytes.size()), 0, &face
       )
     )
-      return false;
+      return nullptr;
     font.face.reset(face);
     installed_.push_back(std::move(font));
-    return true;
+    ratios_.clear();
+    return face;
+  }
+
+  auto remove(void* handle) noexcept -> void {
+    std::erase_if(installed_, [handle](Custom const& f) { return f.face.get() == handle; });
+    ratios_.clear();
+  }
+
+  [[nodiscard]] auto metrics(Style const& style, int requested_height) -> Metrics {
+    if (ratios_.size() >= face_limit && !ratios_.contains(style)) ratios_.clear();
+    auto [it, fresh] = ratios_.try_emplace(style);
+    auto& r          = it->second;
+    if (fresh) {
+      auto* face = select(style, 0);
+      if (face && face->units_per_EM) {
+        auto const* os    = static_cast<TT_OS2 const*>(FT_Get_Sfnt_Table(face, FT_SFNT_OS2));
+        auto const  win   = os && os->version != 0xffff && (os->usWinAscent || os->usWinDescent);
+        auto const  up    = win ? os->usWinAscent : face->ascender;
+        auto const  down  = win ? os->usWinDescent : -face->descender;
+        auto const  units = static_cast<double>(face->units_per_EM);
+        if (up > 0 && down >= 0) r = {up / units, down / units};
+      }
+#ifdef __EMSCRIPTEN__
+      else if (!face)
+        r = canvas_ratios(style);
+#endif
+    }
+    auto const cell   = r.ascent + r.descent;
+    auto const pixels = [](double value) {
+      return static_cast<int>(std::lround(std::ranges::clamp(value, 1., 65535.)));
+    };
+    auto const em =
+      requested_height > 0 ? pixels(requested_height / cell) : pixels(-static_cast<double>(requested_height));
+    auto const height = requested_height > 0 ? requested_height : pixels(em * cell);
+    auto const ascent = static_cast<int>(std::lround(height * (r.ascent / cell)));
+    return {em, height, ascent, height - ascent};
   }
 
   auto family(Style const& style) -> std::string {
@@ -156,7 +235,8 @@ class Collection {
   }
 
   auto glyph(Style const& style, char32_t code, bool render) -> std::optional<Bitmap> {
-    auto* f = select(style, code);
+    auto const baseline = render ? metrics(style, -style.pixels).ascent : 0;
+    auto*      f        = select(style, code);
 #ifdef __EMSCRIPTEN__
     if (!f) return fallback(style, code, render);
 #endif
@@ -173,7 +253,7 @@ class Collection {
     result.width  = static_cast<int>(map.width);
     result.height = static_cast<int>(map.rows);
     result.left   = slot->bitmap_left;
-    result.top    = static_cast<int>(f->size->metrics.ascender / 64) - slot->bitmap_top;
+    result.top    = baseline - slot->bitmap_top;
     result.data.resize(static_cast<std::size_t>(map.width) * map.rows);
     for (unsigned y{}; y < map.rows; ++y) {
       auto const* row = map.buffer + static_cast<std::ptrdiff_t>(y) * map.pitch;

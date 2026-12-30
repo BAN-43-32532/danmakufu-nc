@@ -149,15 +149,17 @@ auto TextHost::build(
   engine::FunctionRef<std::optional<GlyphMetrics>(text::GlyphCacheKey const&)> measure,
   engine::FunctionRef<void(text::Placement, TextBatch&)>                       ruby
 ) -> TextBatch {
-  TextBatch  batch;
+  TextBatch  batch, strokes;
   auto const fixed =
     options.fixed_width > 0 ? text::clamp_pixel(std::int64_t{options.fixed_width} + options.spacing) : 0;
   for (int attempt = 0; attempt < 2; ++attempt) {
     batch.sprites.clear();
+    strokes.sprites.clear();
     sync(graphics);
-    auto start = epoch_;
-    auto page  = graphics.atlas.page();
-    auto style = options.font;
+    auto       start = epoch_;
+    auto       page  = graphics.atlas.page();
+    TextureRef active_page;
+    auto       style = options.font;
     text::place_text(info, options, [&](text::Placement placement) -> std::optional<int> {
       if (!placement.ruby.empty()) {
         ruby(placement, batch);
@@ -178,16 +180,23 @@ auto TextHost::build(
       std::size_t index{};
       auto const  subpixel = graphics.subpixel_rendering();
       for (auto const& q: entry->quads.instances) {
-        double x = subpixel
-                   ? static_cast<double>(placement.x) + border + q.x
-                   : static_cast<float>(text::clamp_pixel(static_cast<std::int64_t>(placement.x) + border)) + q.x;
-        double y = subpixel
-                   ? static_cast<double>(placement.y) + border + q.y
-                   : static_cast<float>(text::clamp_pixel(static_cast<std::int64_t>(placement.y) + border)) + q.y;
-        batch.sprites.push_back({
+        double      x = subpixel
+                        ? static_cast<double>(placement.x) + border + q.x
+                        : static_cast<float>(text::clamp_pixel(static_cast<std::int64_t>(placement.x) + border)) + q.x;
+        double      y = subpixel
+                        ? static_cast<double>(placement.y) + border + q.y
+                        : static_cast<float>(text::clamp_pixel(static_cast<std::int64_t>(placement.y) + border)) + q.y;
+        // Script layout rasterizes one character at a time. Keep all strokes
+        // behind the run, excluding the single-texel underline.
+        auto&       layer   = q.mode == graphics::sprite_mode::glyph && q.u0 != q.u1 ? strokes : batch;
+        // Adjacent characters on the same atlas have identical texture state.
+        // Preserve a single image identity so merge_triangles can join them.
+        auto const& texture = entry->pages[index++];
+        if (!active_page || active_page->image->page != texture->image->page) active_page = texture;
+        layer.sprites.push_back({
           {          x,           y,     x + q.w,     y + q.h},
           {q.u0 * size, q.v0 * size, q.u1 * size, q.v1 * size},
-          entry->pages[index++],
+          active_page,
           q.color,
           q.mode == graphics::sprite_mode::gradient_glyph ? q.bottom_color : q.color,
           static_cast<int>(side)
@@ -198,6 +207,8 @@ auto TextHost::build(
     });
     if (graphics.atlas.epoch() == start && graphics.atlas.page() == page) break;
   }
-  return batch;
+  if (strokes.sprites.empty()) return batch;
+  strokes.sprites.append_range(batch.sprites | std::views::as_rvalue);
+  return strokes;
 }
 }  // namespace engine::runtime
