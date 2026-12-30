@@ -414,10 +414,10 @@ technique main { pass p0 { PixelShader = compile ps_3_0 shade(); } }
     Draw2d scrolling;
     scrolling.primitive = topology::triangle_strip;
     scrolling.vertices  = {
-      {0, 0, 0, -.5f, 0},
-      {1, 0, 0,  .5f, 0},
-      {0, 1, 0, -.5f, 1},
-      {1, 1, 0,  .5f, 1}
+      {0, 0, 0, -.5f, 0, 0xffffffffu},
+      {1, 0, 0,  .5f, 0, 0xffffffffu},
+      {0, 1, 0, -.5f, 1, 0xffffffffu},
+      {1, 1, 0,  .5f, 1, 0xffffffffu}
     };
     require(sampling_bounds(scrolling, true) == std::array<float, 4>{});
   }
@@ -517,7 +517,7 @@ auto translation() -> void {
       }));
     }
   }
-  static_assert(fx::detail::effect_wrapper_revision == 5);
+  static_assert(fx::detail::effect_wrapper_revision == 6);
   fx::Diagnostics compiled;
   auto const      custom = checked_compile(fixtures::effect, &compiled);
   if (!custom) std::print(std::cerr, "{}", custom.error());
