@@ -472,6 +472,59 @@ struct Parser {
   }
 };
 
+auto compose(Vec3 p, Vec3 scale, Vec4 orientation) -> Mat4 {
+  auto const [x, y, z, w] = orientation;
+  Mat4 rotation{
+    {{{1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w), 0},
+      {2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w), 0},
+      {2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y), 0},
+      {0, 0, 0, 1}}}
+  };
+  return math::mul(math::mul(math::scale(scale.x, scale.y, scale.z), rotation), math::translation(p.x, p.y, p.z));
+}
+
+auto unit(Vec4 q) noexcept -> Vec4 {
+  auto const length = math::dot(q, q);
+  return length > 0 && std::isfinite(length) ? q * (1.f / std::sqrt(length)) : Vec4{0, 0, 0, 1};
+}
+
+auto evaluate(Curve const& curve, float time, Vec4 fallback, bool rotate = false) -> Vec4 {
+  auto const& times = curve.times;
+  if (times.empty()) return fallback;
+  auto const  cubic = curve.interpolation == Interpolation::cubic;
+  auto const& v     = curve.values;
+  auto const  key   = [&](std::size_t i) { return v[cubic ? 3 * i + 1 : i]; };
+  if (time <= times.front()) return key(0);
+  if (time >= times.back()) return key(times.size() - 1);
+  auto const b = static_cast<std::size_t>(std::ranges::upper_bound(times, time) - times.begin());
+  auto const a = b - 1;
+  auto const x = key(a), y = key(b);
+  if (curve.interpolation == Interpolation::step) return x;
+  auto const span = times[b] - times[a], t = (time - times[a]) / span;
+  if (cubic) {
+    // glTF Appendix C stores in-tangent, value, out-tangent per key in seconds.
+    auto const t2 = t * t, t3 = t2 * t;
+    return x * (2 * t3 - 3 * t2 + 1)
+         + v[3 * a + 2] * (span * (t3 - 2 * t2 + t))
+         + y * (3 * t2 - 2 * t3)
+         + v[3 * b] * (span * (t3 - t2));
+  }
+  if (!rotate) return x * (1 - t) + y * t;
+  auto const cosine = math::dot(x, y);
+  auto const end    = cosine < 0 ? y * -1.f : y;
+  auto const angle  = std::acos(std::ranges::min(1.f, std::abs(cosine)));
+  // As for ELEM, use normalized lerp within one milliradian.
+  if (angle < 0.001f) return x * (1 - t) + end * t;
+  return (x * std::sin((1 - t) * angle) + end * std::sin(t * angle)) * (1.f / std::sin(angle));
+}
+
+auto local_matrix(NodeTrack const& track, double frame, int fps) -> Mat4 {
+  auto const seconds = std::isfinite(frame) && fps > 0 ? static_cast<float>(frame / fps) : 0.f;
+  auto const p       = evaluate(track.translation, seconds, track.position);
+  auto const s       = evaluate(track.scale, seconds, track.size);
+  return compose({p.x, p.y, p.z}, {s.x, s.y, s.z}, unit(evaluate(track.rotation, seconds, track.orientation, true)));
+}
+
 struct SampleTime {
   int    duration{};
   double value{};
@@ -504,13 +557,7 @@ auto sample(Track const& track, SampleTime tick) -> Mat4 {
     u = std::sin(t * angle) / std::sin(angle);
   }
   auto [x, y, z, w] = safe(a * s + b * (d < 0 ? -u : u));
-  Mat4 rotation{
-    {{{1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w), 0},
-      {2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w), 0},
-      {2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y), 0},
-      {0, 0, 0, 1}}}
-  };
-  return math::mul(math::mul(math::scale(scale.x, scale.y, scale.z), rotation), math::translation(p.x, p.y, p.z));
+  return compose(p, scale, {x, y, z, w});
 }
 }  // namespace
 
@@ -551,8 +598,9 @@ auto Animation::time(double frame) const noexcept -> int {
 auto Elfreina::matrices(Pose pose) const -> result<std::vector<Mat4>> {
   auto it = animations.find(pose.animation);
   if (it == animations.end() || bones.size() > bone_limit) return std::unexpected{error::invalid_argument};
-  auto const& a = it->second;
-  if (a.tracks.size() != bones.size()) return std::unexpected{error::invalid_argument};
+  auto const& a      = it->second;
+  auto const  modern = !a.nodes.empty();
+  if ((modern ? a.nodes.size() : a.tracks.size()) != bones.size()) return std::unexpected{error::invalid_argument};
   auto                       time = a.time(pose.frame);
   std::vector<Mat4>          world(bones.size()), result(bones.size());
   std::vector<unsigned char> state(bones.size());
@@ -561,8 +609,12 @@ auto Elfreina::matrices(Pose pose) const -> result<std::vector<Mat4>> {
     if (state[i] == 2) return true;
     state[i]         = 1;
     auto const& bone = bones[i];
-    if (bone.parent < -1 || !a.tracks[i].valid()) return false;
-    auto m = math::mul(sample(a.tracks[i], {a.duration, static_cast<double>(time)}), bone.rest);
+    if (bone.parent < -1 || (!modern && !a.tracks[i].valid())) return false;
+    auto m = math::mul(
+      modern ? local_matrix(a.nodes[i], pose.frame, a.fps)
+             : sample(a.tracks[i], {a.duration, static_cast<double>(time)}),
+      bone.rest
+    );
     if (bone.parent >= 0) {
       if (!self(static_cast<std::size_t>(bone.parent))) return false;
       m = math::mul(m, world[static_cast<std::size_t>(bone.parent)]);
