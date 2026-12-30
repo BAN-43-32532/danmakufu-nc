@@ -14,8 +14,7 @@ import dnc.engine.asset.unicode;
 
 namespace engine::platform {
 namespace {
-constexpr std::string_view default_title = "dnc";
-constexpr int              copy_error = 100, open_log = 101;
+constexpr int copy_error = 100, open_log = 101;
 
 auto copy_report(HWND owner, std::string const& report) -> bool {
   if (SDL_SetClipboardText(report.c_str())) return true;
@@ -114,14 +113,6 @@ auto native_dialog(ErrorDialogSpec const& spec, std::string const& report) -> bo
 }
 }  // namespace
 
-auto format_error_clipboard(ErrorDialogSpec const& spec) -> std::string {
-  std::string result(spec.title.empty() ? default_title : spec.title);
-  for (auto part: {spec.heading, spec.summary, spec.details})
-    if (!part.empty()) result.append("\r\n\r\n").append(part);
-  if (!spec.log_path.empty()) result.append("\r\n\r\nLog: ").append(spec.log_path);
-  return result;
-}
-
 auto show_script_dialog(ScriptDialog request) -> int {
   auto const title = engine::text::from_utf8(request.title);
   auto const body  = engine::text::from_utf8(request.body);
@@ -136,7 +127,7 @@ auto show_script_dialog(ScriptDialog request) -> int {
 auto show_error_dialog(ErrorDialogSpec const& spec) -> DialogAction {
   if (spec.headless) return DialogAction::suppressed;
   auto content = spec;
-  if (content.title.empty()) content.title = default_title;
+  if (content.title.empty()) content.title = default_error_title();
   auto const report = format_error_clipboard(content);
   if (!native_dialog(content, report)) {
     std::string const        copy(spec.copy_label.empty() ? "Copy Error" : spec.copy_label);

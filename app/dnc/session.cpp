@@ -67,7 +67,7 @@ struct Session {
 
 auto configure(Configuration const& config, engine::config::Options const& options) -> engine::platform::WindowConfig {
   auto title = config.get_window_title();
-  if (title.empty()) title = std::string{"dnc "} + DNC_ENGINE_VERSION;
+  if (title.empty()) title = engine::platform::default_error_title();
   auto        w            = config.get_screen_width();
   auto        h            = config.get_screen_height();
   auto const& custom_sizes = config.window_size_list();

@@ -11,7 +11,7 @@ constexpr auto index(auto const& keys, std::string_view value) noexcept -> int {
   return it == std::end(keys) ? 0 : static_cast<int>(it - std::begin(keys));
 }
 
-inline constexpr Text title{"dnc Config", "dnc 设置", "dnc 設定"};
+inline constexpr Text title{"dnc config", "dnc 设置", "dnc 設定"};
 inline constexpr auto tabs   = std::to_array<Text>({
   {   "Basic", "基本",           "基本"},
   {"Graphics", "图形", "グラフィックス"},

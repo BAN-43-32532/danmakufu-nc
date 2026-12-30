@@ -93,7 +93,7 @@ enum Id {
 };
 
 inline constexpr auto strings = std::to_array<Text>({
-  {                                                              "dnc Archiver","dnc 归档工具",                                                     "dnc アーカイバー"                                                                                },
+  {                                                              "dnc archiver","dnc archiver",                                                         "dnc archiver"                                                                                },
   {                                                            "Create Archive",             "打包归档",                                                       "アーカイブ作成"},
   {                                                          "Inspect & Unpack",           "浏览与解包",                                                           "閲覧と展開"},
   {                                                                "Add Files…",            "添加文件…",                                                        "ファイル追加…"},

@@ -12,12 +12,13 @@ set(fingerprint "${PROJECT_BINARY_DIR}/dnc_version.h")
 add_custom_target(dnc_version COMMAND "${CMAKE_COMMAND}" "-Dgit=${GIT_EXECUTABLE}"
     "-Droot=${PROJECT_SOURCE_DIR}" "-Dout=${fingerprint}" -P "${PROJECT_SOURCE_DIR}/cmake/version.cmake"
     BYPRODUCTS "${fingerprint}" VERBATIM)
-set_property(SOURCE app/dnc/session.cpp APPEND PROPERTY COMPILE_OPTIONS "-include${fingerprint}")
-set_property(SOURCE app/dnc/session.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+set_property(SOURCE app/dnc/session.cpp engine/platform/dialog.cpp APPEND PROPERTY COMPILE_OPTIONS "-include${fingerprint}")
+set_property(SOURCE app/dnc/session.cpp engine/platform/dialog.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     "DNC_ENGINE_VERSION=\"${DNC_VERSION_TAG}\""
-    "DNC_BUILD_CONFIG=\"$<IF:$<BOOL:${DNC_ENABLE_UBSAN}>,UBSan,$<CONFIG>> LTO=$<IF:${dnc_lto},ON,OFF> UBSan=${DNC_ENABLE_UBSAN}\"")
+    "DNC_BUILD_CONFIG=\"revision=${DNC_VERSION_REVISION} $<IF:$<BOOL:${DNC_ENABLE_UBSAN}>,UBSan,$<CONFIG>> LTO=$<IF:${dnc_lto},ON,OFF> UBSan=${DNC_ENABLE_UBSAN}\"")
 add_library(dnc_app STATIC ${dnc_sources})
 add_dependencies(dnc_app dnc_version)
+add_dependencies(dnc_engine dnc_version)
 target_sources(dnc_app PUBLIC FILE_SET CXX_MODULES BASE_DIRS app/dnc FILES ${dnc_modules})
 target_link_libraries(dnc_app PUBLIC dnc_engine PRIVATE dnc_log ${dnc_app_libraries})
 dnc_enable_fat_lto(dnc_app)
@@ -36,8 +37,8 @@ foreach(target IN LISTS dnc_apps)
     dnc_configure_executable_lto(${target} dnc_link_lto "${dnc_lto}")
 endforeach()
 dnc_configure_gui_app(dnc "dnc" cmake/platform/dnc.rc dnc.ico)
-set(config_title "dnc Config")
-set(archiver_title "dnc Archiver")
+set(config_title "dnc config")
+set(archiver_title "dnc archiver")
 foreach(tool IN LISTS dnc_tool_apps)
     dnc_configure_gui_app(dnc_${tool} "${${tool}_title}" app/${tool}/dnc_${tool}.rc dnc_${tool}.ico)
 endforeach()

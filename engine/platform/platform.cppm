@@ -77,6 +77,7 @@ struct ErrorDialogSpec {
   std::string_view copy_label{}, close_label{};
 };
 
+[[nodiscard]] auto default_error_title() noexcept -> std::string_view;
 [[nodiscard]] auto format_error_clipboard(ErrorDialogSpec const& spec) -> std::string;
 auto               show_error_dialog(ErrorDialogSpec const& spec) -> DialogAction;
 

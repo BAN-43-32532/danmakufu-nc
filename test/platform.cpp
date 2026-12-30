@@ -750,11 +750,14 @@ auto main(int argc, char** argv) -> int {
     .headless = true
   };
   check(show_error_dialog(spec) == DialogAction::suppressed);
-  check(
-    format_error_clipboard(spec)
-    == "dnc\r\n\r\nLoad failed\r\n\r\nMissing file\r\n\r\n路径\r\n\r\nLog: C:\\日志\\game.log"
-  );
-  check(format_error_clipboard({.title = "Config", .summary = "Busy"}) == "Config\r\n\r\nBusy");
+  auto const report = format_error_clipboard(spec);
+  check(default_error_title().starts_with("dnc v") && std::ranges::count(default_error_title(), '.') == 2);
+  check(report.starts_with(
+    std::string{default_error_title()}
+    + "\r\n\r\nLoad failed\r\n\r\nMissing file\r\n\r\n路径\r\n\r\nLog: C:\\日志\\game.log"
+  ));
+  check(report.contains("revision="));
+  check(format_error_clipboard({.title = "Config", .summary = "Busy"}).starts_with("Config\r\n\r\nBusy\r\n"));
   if (arguments.size() == 2 && arguments[1] == "--window") {
     Window window;
     window.set_ime_enabled(false);

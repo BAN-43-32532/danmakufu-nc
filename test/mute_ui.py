@@ -38,7 +38,7 @@ def cpu_seconds(process: int) -> float:
     return sum((t.dwHighDateTime << 32) + t.dwLowDateTime for t in times[2:]) / 1e7
 
 
-titles = {"en": "dnc Config", "zh-CN": "dnc 设置", "ja": "dnc 設定"}
+titles = {"en": "dnc config", "zh-CN": "dnc 设置", "ja": "dnc 設定"}
 native_keys = {"bLogFile", "bLogWindow", "bMouseVisible", "fpsType", "mapKey", "mapKey_size",
                "modeScreen", "padIndex", "sizeWindow", "version"}
 

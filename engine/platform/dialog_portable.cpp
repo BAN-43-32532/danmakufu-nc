@@ -3,18 +3,8 @@ import std;
 import dnc.vendor.sdl;
 
 namespace engine::platform {
-namespace { constexpr std::string_view default_title{"dnc"}; }  // namespace
-
-auto format_error_clipboard(ErrorDialogSpec const& spec) -> std::string {
-  std::string result(spec.title.empty() ? default_title : spec.title);
-  for (auto part: {spec.heading, spec.summary, spec.details})
-    if (!part.empty()) result.append("\r\n\r\n").append(part);
-  if (!spec.log_path.empty()) result.append("\r\n\r\nLog: ").append(spec.log_path);
-  return result;
-}
-
 auto show_script_dialog(ScriptDialog request) -> int {
-  auto const title = std::string{request.title.empty() ? default_title : request.title};
+  auto const title = std::string{request.title.empty() ? "dnc" : request.title};
   auto const body  = std::string{request.body};
 #ifdef __EMSCRIPTEN__
   SDL_Log("%s: %s", title.c_str(), body.c_str());
@@ -50,7 +40,7 @@ auto show_error_dialog(ErrorDialogSpec const& spec) -> DialogAction {
 #ifdef __EMSCRIPTEN__
   SDL_Log("%s", report.c_str());
 #else
-  auto const               title   = std::string{spec.title.empty() ? default_title : spec.title};
+  auto const               title   = std::string{spec.title.empty() ? default_error_title() : spec.title};
   auto const               copy    = std::string{spec.copy_label.empty() ? "Copy Error" : spec.copy_label};
   auto const               close   = std::string{spec.close_label.empty() ? "Close" : spec.close_label};
   auto const               buttons = std::to_array<SDL_MessageBoxButtonData>({
