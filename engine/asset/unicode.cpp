@@ -243,6 +243,46 @@ auto decode_script_text(std::span<std::byte const> bytes) -> result<DecodedText>
   return decoded;
 }
 
+auto utf16_units(std::wstring_view value) -> std::u16string {
+  std::u16string out;
+  out.reserve(utf16_unit_count(value));
+  for (auto ch: value) {
+    auto cp = static_cast<char32_t>(ch);
+    if (cp <= 0xffff) out.push_back(static_cast<char16_t>(cp));
+    else if (scalar(cp)) {
+      cp -= 0x10000;
+      out.push_back(static_cast<char16_t>(0xd800 + (cp >> 10u)));
+      out.push_back(static_cast<char16_t>(0xdc00 + (cp & 1023u)));
+    } else out.push_back(u'\ufffd');
+  }
+  return out;
+}
+
+auto read_utf16(std::span<std::byte const> bytes, bool big) -> std::wstring {
+  if (bytes.size() % 2) return {};
+  std::wstring out;
+  out.reserve(bytes.size() / 2);
+  auto const unit = [&](std::size_t pos) {
+    auto const lo = std::to_integer<unsigned>(bytes[pos + static_cast<unsigned>(big)]);
+    auto const hi = std::to_integer<unsigned>(bytes[pos + static_cast<unsigned>(!big)]);
+    return static_cast<char32_t>(lo | (hi << 8u));
+  };
+  for (std::size_t i{}; i < bytes.size(); i += 2) {
+    auto cp = unit(i);
+    if constexpr (sizeof(wchar_t) > 2) {
+      if (cp >= 0xd800 && cp < 0xdc00 && bytes.size() - i >= 4) {
+        auto low = unit(i + 2);
+        if (low >= 0xdc00 && low < 0xe000) {
+          cp = 0x10000 + ((cp - 0xd800) << 10u) + (low - 0xdc00);
+          i += 2;
+        }
+      }
+    }
+    out.push_back(static_cast<wchar_t>(cp));
+  }
+  return out;
+}
+
 auto decode_text(std::span<std::byte const> bytes, CodepagePreference pref) -> result<DecodedText> {
   if (bytes.empty()) return DecodedText{};
   std::string_view const data(reinterpret_cast<char const*>(bytes.data()), bytes.size());
@@ -251,14 +291,8 @@ auto decode_text(std::span<std::byte const> bytes, CodepagePreference pref) -> r
   auto const le = data.starts_with("\xff\xfe"), be = data.starts_with("\xfe\xff");
   if (!bom && (le || be || likely_le(data))) {
     if (data.size() % 2) return invalid;
-    auto const   start = le || be ? 2u : 0u;
-    std::wstring out;
-    out.reserve((bytes.size() - start) / 2);
-    for (std::size_t i = start; i < bytes.size(); i += 2) {
-      auto const low  = std::to_integer<unsigned>(bytes[i + static_cast<unsigned>(be)]);
-      auto const high = std::to_integer<unsigned>(bytes[i + static_cast<unsigned>(!be)]);
-      out.push_back(static_cast<wchar_t>(low | (high << 8u)));
-    }
+    auto const start = le || be ? 2u : 0u;
+    auto       out   = read_utf16(bytes.subspan(start), be);
     if (!valid(out)) return invalid;
     return DecodedText{std::move(out), be ? utf16_be_bom : le ? utf16_le_bom : utf16_le};
   }

@@ -32,6 +32,13 @@ void expect(std::string_view bytes, Encoding encoding, std::wstring_view expecte
 }
 
 auto bomless_utf8() -> void {
+  constexpr std::wstring_view mixed{L"A\U0001f680日"};
+  auto const                  encoded = utf16_units(mixed);
+  check(encoded == u"A\U0001f680日" && encoded.size() == 4 && utf16_unit_count(mixed) == 4);
+  check(read_utf16(std::as_bytes(std::span{encoded})) == mixed);
+  auto swapped = encoded;
+  for (auto& unit: swapped) unit = std::byteswap(unit);
+  check(read_utf16(std::as_bytes(std::span{swapped}), true) == mixed);
   using enum Encoding;
   expect("\xc3\xbd", utf8, L"ý");
   expect("\xc2\xb0", utf8, L"°");
@@ -97,7 +104,7 @@ int main() {
   auto preferred = [](std::string_view bytes, CodepagePreference page) {
     return decode_text(std::as_bytes(std::span(bytes)), page);
   };
-  constexpr auto gbk = CodepagePreference::cp936;
+  constexpr auto gbk       = CodepagePreference::cp936;
   constexpr auto forced932 = CodepagePreference::cp932;
   expect("\xb9\xfa", cp936, L"国");
   check(!preferred("\xb9\xfa", forced932));
@@ -106,7 +113,7 @@ int main() {
   expect("\xd6\xd0", cp932, L"ﾖﾐ");
   auto middle = preferred("\xd6\xd0", gbk);
   check(middle && middle->encoding == cp936 && middle->text == L"中");
-  for (auto page : {gbk, forced932, CodepagePreference::automatic}) {
+  for (auto page: {gbk, forced932, CodepagePreference::automatic}) {
     check(preferred("日本語UTF8", page)->text == L"日本語UTF8");
     check(preferred("\xef\xbb\xbf\xc3\xbd", page)->encoding == utf8_bom);
     check(preferred("\xfe\xff\xd8\x3c\xdf\x1f", page)->text == L"🌟");
@@ -148,7 +155,13 @@ int main() {
   check(truncate_points(L"12345678🌟", 8) == L"12345678");
   check(truncate_points(L"1234567\xd800", 8) == L"1234567\xfffd");
   auto parsed = split_command_line(L"  --gpu=auto  \"--title=a b\" \t --mute=1 ");
-  check(parsed && parsed->size() == 3 && (*parsed)[0] == L"--gpu=auto" && (*parsed)[1] == L"--title=a b" && (*parsed)[2] == L"--mute=1");
+  check(
+    parsed
+    && parsed->size() == 3
+    && (*parsed)[0] == L"--gpu=auto"
+    && (*parsed)[1] == L"--title=a b"
+    && (*parsed)[2] == L"--mute=1"
+  );
   check(split_command_line(L"   ")->empty());
   check(!split_command_line(L"\"unterminated"));
   check(parse_bool_flag("1").value_or(false) && parse_bool_flag("true").value_or(false));

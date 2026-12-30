@@ -66,21 +66,8 @@ auto encode(std::wstring_view text, bool terminated = false) -> std::vector<char
   if constexpr (sizeof(wchar_t) == 2) {
     std::ranges::copy(std::as_bytes(std::span{text}), std::as_writable_bytes(std::span{bytes}).subspan(2).begin());
   } else {
-    std::size_t cursor{2};
-    auto const  emit = [&](char32_t unit) {
-      bytes[cursor++] = static_cast<char>(unit & 255u);
-      bytes[cursor++] = static_cast<char>(unit >> 8u);
-    };
-    for (auto ch: text) {
-      auto cp = static_cast<char32_t>(ch);
-      if (cp <= 0xffff) {
-        emit(cp);
-        continue;
-      }
-      cp -= 0x10000;
-      emit(0xd800 + (cp >> 10));
-      emit(0xdc00 + (cp & 1023));
-    }
+    auto const units = engine::text::utf16_units(text);
+    std::ranges::copy(std::as_bytes(std::span{units}), std::as_writable_bytes(std::span{bytes}).subspan(2).begin());
   }
   return bytes;
 }

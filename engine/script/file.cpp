@@ -144,10 +144,11 @@ auto ScriptTextFile::store() -> bool {
     || encoding_ == text::Encoding::utf16_be_bom
   ) {
     if (encoding_ != text::Encoding::utf16_le) joined.insert(0, 1, L'\ufeff');
-    bool const big = encoding_ == text::Encoding::utf16_be_bom;
+    auto       units = text::utf16_units(joined);
+    bool const big   = encoding_ == text::Encoding::utf16_be_bom;
     if (big != (std::endian::native == std::endian::big))
-      for (auto& unit: joined) unit = std::byteswap(unit);
-    auto const bytes = std::as_bytes(std::span{joined});
+      for (auto& unit: units) unit = std::byteswap(unit);
+    auto const bytes = std::as_bytes(std::span{units});
     if (!io::atomic_write(output_, bytes)) return false;
     size_ = bytes.size();
     return true;
@@ -211,7 +212,7 @@ auto ScriptBinaryFile::write_bytes(std::span<std::byte const> data) -> bool {
 
 auto ScriptBinaryFile::write_string(std::wstring_view value, text::CodePage page) -> bool {
   if (page == text::CodePage::utf16_le || page == text::CodePage::utf16_be) {
-    std::wstring units{value};
+    auto units = text::utf16_units(value);
     if ((page == text::CodePage::utf16_be) != (std::endian::native == std::endian::big))
       for (auto& unit: units) unit = std::byteswap(unit);
     return write_bytes(std::as_bytes(std::span{units}));
@@ -232,13 +233,6 @@ auto ScriptBinaryFile::read_string(std::size_t bytes, text::CodePage page) -> st
     auto const chars = input | std::views::transform([](std::byte value) { return std::bit_cast<char>(value); });
     return text::from_codepage(std::string(std::from_range, chars), std::to_underlying(page));
   }
-  std::wstring result;
-  result.reserve(input.size() / 2);
-  for (std::size_t i = 0; i + 1 < input.size(); i += 2) {
-    auto unit = std::bit_cast<std::uint16_t>(std::array{input[i], input[i + 1]});
-    if ((page == text::CodePage::utf16_be) != (std::endian::native == std::endian::big)) unit = std::byteswap(unit);
-    result.push_back(static_cast<wchar_t>(unit));
-  }
-  return result;
+  return text::read_utf16(input.first(input.size() / 2 * 2), page == text::CodePage::utf16_be);
 }
 }  // namespace engine::script

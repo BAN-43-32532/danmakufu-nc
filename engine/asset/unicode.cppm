@@ -74,6 +74,8 @@ struct TimedToken {
 }
 
 auto               append_point(std::wstring& output, char32_t cp) -> void;
+[[nodiscard]] auto read_utf16(std::span<std::byte const> bytes, bool big = false) -> std::wstring;
+[[nodiscard]] auto utf16_units(std::wstring_view value) -> std::u16string;
 [[nodiscard]] auto truncate_points(std::wstring_view text, std::size_t max_points) -> std::wstring;
 [[nodiscard]] auto split_command_line(std::wstring_view cmd) -> result<std::vector<std::wstring>>;
 [[nodiscard]] auto parse_bool_flag(std::string_view value) noexcept -> result<bool>;

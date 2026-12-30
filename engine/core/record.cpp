@@ -9,7 +9,7 @@ import dnc.engine.asset.unicode;
 namespace engine::record {
 struct WriteQueue::Impl {
   struct Write {
-    std::wstring           path;
+    io::Path               path;
     std::vector<std::byte> data;
     bool                   durable{};
   };
@@ -17,12 +17,12 @@ struct WriteQueue::Impl {
   std::mutex               gate;
   std::condition_variable  wake;
   std::deque<Write>        pending;
-  std::wstring             active;
+  io::Path                 active;
   std::atomic<std::size_t> count{};
   bool                     closing{};
   std::jthread             worker;
 
-  static auto normalize(std::string_view name) -> std::wstring {
+  static auto normalize(std::string_view name) -> io::Path {
     std::error_code ec;
     auto const      path = std::filesystem::absolute(io::native_path(name), ec);
     if (ec) return {};
@@ -64,8 +64,12 @@ auto WriteQueue::submit(std::string_view path, Bytes data, bool durable) -> bool
   if (path.empty() || path.contains('\0')) return false;
   auto name = Impl::normalize(path);
   if (name.empty()) return false;
-  auto&       state = *impl_;
-  auto const  bytes = std::as_bytes(data);
+  auto&      state = *impl_;
+  auto const bytes = std::as_bytes(data);
+#ifdef __EMSCRIPTEN__
+  ++state.count;
+  return io::atomic_write(name, bytes, durable).has_value();
+#else
   Impl::Write next{
     .path = std::move(name), .data = {bytes.begin(), bytes.end()},
          .durable = durable
@@ -78,6 +82,7 @@ auto WriteQueue::submit(std::string_view path, Bytes data, bool durable) -> bool
   else state.pending.push_back(std::move(next));
   state.wake.notify_all();
   return true;
+#endif
 }
 
 auto WriteQueue::wait(std::string_view path) -> void {
@@ -99,7 +104,7 @@ auto WriteQueue::writes() const noexcept -> std::size_t { return impl_->count.lo
 namespace {
 constexpr std::size_t bound = std::numeric_limits<int>::max();
 static_assert(
-  sizeof(int) == 4 && sizeof(bool) == 1 && sizeof(wchar_t) == 2 && std::endian::native == std::endian::little
+  sizeof(int) == 4 && sizeof(bool) == 1 && sizeof(char16_t) == 2 && std::endian::native == std::endian::little
 );
 using E = RecordEntry;
 
@@ -118,8 +123,8 @@ struct Reader {
   auto block(Bytes& value) -> bool {
     int n{};
     if (!take(n) || n < 0 || std::cmp_greater(n, rest.size())) return false;
-    value = rest.first(n);
-    rest  = rest.subspan(n);
+    value = rest.first(static_cast<std::size_t>(n));
+    rest  = rest.subspan(static_cast<std::size_t>(n));
     return true;
   }
 };
@@ -162,12 +167,12 @@ auto valid(int type, Bytes bytes, unsigned depth) -> bool {
   return input.rest.empty();
 }
 
-auto read_file(std::wstring const& path) -> result<std::vector<char>> {
+auto read_file(io::Path const& path) -> result<std::vector<char>> {
   auto file = io::File::reader(path);
   if (!file) return std::unexpected(error::read_failed);
   auto length = file->size();
   if (!length || *length > bound) return std::unexpected(error::read_failed);
-  std::vector<char> raw(*length);
+  std::vector<char> raw(static_cast<std::size_t>(*length));
   if (!file->read_exact(0, std::as_writable_bytes(std::span(raw))) || !file->close())
     return std::unexpected(error::read_failed);
   return raw;
@@ -649,11 +654,7 @@ auto RecordBuffer::set_record(int type, std::string key, void const* data, std::
 
 namespace {
 auto wide_payload(RecordEntry const& entry) -> std::wstring {
-  auto bytes = entry.buffer.bytes();
-  if (bytes.size() % sizeof(wchar_t)) return {};
-  std::wstring value(bytes.size() / sizeof(wchar_t), L'\0');
-  std::ranges::copy(std::as_bytes(bytes), std::as_writable_bytes(std::span{value}).begin());
-  return value;
+  return text::read_utf16(std::as_bytes(entry.buffer.bytes()));
 }
 }  // namespace
 
@@ -685,7 +686,11 @@ auto RecordBuffer::get_record_as_string(std::string_view key) const -> std::stri
 
 auto RecordBuffer::set_record_as_string(std::string key, std::string_view value) -> bool {
   auto wide = text::from_utf8(value);
-  return wide && set_record(E::type_string_w, std::move(key), wide->data(), wide->size() * sizeof(wchar_t));
+  if (!wide) return false;
+  if constexpr (sizeof(wchar_t) == 2)
+    return set_record(E::type_string_w, std::move(key), wide->data(), wide->size() * 2);
+  auto units = text::utf16_units(*wide);
+  return set_record(E::type_string_w, std::move(key), units.data(), units.size() * 2);
 }
 
 auto RecordBuffer::set_record_as_record_buffer(std::string key, RecordBuffer const& value) -> bool {
@@ -750,7 +755,7 @@ auto RecordBuffer::write_to_file(std::string_view path, FileHeader expected, boo
   -> bool {
   auto bytes = encode(expected.magic);
   if (!bytes) return false;
-  auto check = [&](std::wstring const& temp) {
+  auto check = [&](io::Path const& temp) {
     auto         actual = read_file(temp);
     RecordBuffer restored;
     return actual && *actual == *bytes && restored.decode(*actual, expected.magic) && verify(restored);
@@ -760,7 +765,7 @@ auto RecordBuffer::write_to_file(std::string_view path, FileHeader expected, boo
            std::as_bytes(std::span(*bytes)),
            durable,
            {},
-           engine::FunctionRef<bool(std::wstring const&)>(check)
+           engine::FunctionRef<bool(io::Path const&)>(check)
   )
     .has_value();
 }

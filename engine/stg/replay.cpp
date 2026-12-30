@@ -22,7 +22,7 @@ static_assert(
   && alignof(ReplayKey) == 4
   && sizeof(ReplayDate) == 16
   && sizeof(ReplayKey) == 12
-  && sizeof(wchar_t) == 2
+  && sizeof(char16_t) == 2
   && std::endian::native == std::endian::little
 );
 enum class Tag : std::int8_t { blob = -1, integer = 2, real = 4, narrow = 5, record = 6, wide = 7 };
@@ -59,8 +59,8 @@ struct Cursor {
   auto block(View& result) noexcept -> bool {
     int size{};
     if (!take(size) || size < 0 || std::cmp_greater(size, rest.size())) return false;
-    result = rest.first(size);
-    rest   = rest.subspan(size);
+    result = rest.first(static_cast<std::size_t>(size));
+    rest   = rest.subspan(static_cast<std::size_t>(size));
     return true;
   }
 };
@@ -149,9 +149,8 @@ struct Reader {
       }
       if (data->size() % 2) return false;
       // The legacy record stores UTF-16LE code units, even for UTF-8 metadata.
-      std::wstring wide(data->size() / sizeof(wchar_t), L'\0');
-      std::ranges::copy(*data, std::as_writable_bytes(std::span(wide)).begin());
-      auto decoded = text::to_utf8(wide);
+      auto const wide    = text::read_utf16(*data);
+      auto       decoded = text::to_utf8(wide);
       if (!decoded) return false;
       value = std::move(*decoded);
       return true;
@@ -261,7 +260,9 @@ struct Writer {
   auto field(std::string const& key, std::string const& value) -> bool {
     if (sx) return !value.contains('\0') && text::from_utf8(value).has_value() && add(key, Tag::narrow, bytes(value));
     auto wide = text::from_utf8(value);
-    return wide && add(key, Tag::wide, bytes(*wide));
+    if (!wide) return false;
+    if constexpr (sizeof(wchar_t) == 2) return add(key, Tag::wide, bytes(*wide));
+    return add(key, Tag::wide, bytes(text::utf16_units(*wide)));
   }
 
   auto nested(std::string const& key, Writer const& child) -> bool {
