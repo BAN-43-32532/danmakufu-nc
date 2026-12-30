@@ -22,12 +22,13 @@ endfunction()
 # FetchContent's fully disconnected mode prohibits all downloads. Verify HEAD
 # even when a cached or user-supplied checkout bypasses the fetch step.
 macro(dnc_dependency name repo revision)
-    CPMAddPackage(NAME ${name} GITHUB_REPOSITORY ${repo} GIT_TAG ${revision}
+    string(REGEX REPLACE "^([^/:]+)/([^/]+)$" "https://github.com/\\1/\\2.git" repository "${repo}")
+    CPMAddPackage(NAME ${name} GIT_REPOSITORY "${repository}" GIT_TAG ${revision}
         CUSTOM_CACHE_KEY ${revision} GIT_SHALLOW FALSE ${ARGN})
     dnc_checkout("${${name}_SOURCE_DIR}" "${revision}")
 endmacro()
 
-foreach(dep IN ITEMS sdl3 ${dnc_vector_dependency} libdeflate ogg vorbis dr_libs spdlog imgui ${dnc_image_library} ${dnc_io_libraries} core_math)
+foreach(dep IN ITEMS sdl3 ${dnc_vector_dependency} libdeflate ogg vorbis dr_libs spdlog imgui ${dnc_image_library} ${dnc_io_libraries} core_math vkd3d_shader ${dnc_shader_dependencies})
     include(${CMAKE_CURRENT_LIST_DIR}/dep/${dep}.cmake)
 endforeach()
 

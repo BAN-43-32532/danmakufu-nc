@@ -6,9 +6,9 @@ foreach(exclusion IN LISTS dnc_source_exclusions)
     list(FILTER engine_modules EXCLUDE REGEX "${exclusion}")
 endforeach()
 file(GLOB vendor_modules CONFIGURE_DEPENDS "third_party/wrapper/*.cppm")
-list(FILTER vendor_modules EXCLUDE REGEX "/(audio|clock|font|gl|intrinsic|ipc|native_file|quadmath|stb|spdlog)[.]cppm$")
+list(FILTER vendor_modules EXCLUDE REGEX "/(audio|clock|font|gl|intrinsic|ipc|native_file|quadmath|spirv_cross|stb|spdlog)[.]cppm$")
 file(GLOB bridges CONFIGURE_DEPENDS "third_party/wrapper/*.cpp")
-list(FILTER bridges EXCLUDE REGEX "/(dxbc|spdlog_bridge|sdl_main|config_file|llfio_bridge)[.]cpp$|_(windows|linux|macos|web|posix)[.]cpp$")
+list(FILTER bridges EXCLUDE REGEX "/(dxbc|spirv_cross_bridge|spdlog_bridge|sdl_main|config_file|llfio_bridge)[.]cpp$|_(windows|linux|macos|web|posix)[.]cpp$")
 
 add_library(dnc_engine STATIC ${engine_sources} ${bridges} ${dnc_platform_sources})
 target_sources(dnc_engine PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine third_party/wrapper
@@ -20,7 +20,7 @@ target_sources(dnc_engine PUBLIC FILE_SET selection TYPE CXX_MODULES
 target_compile_definitions(dnc_engine PRIVATE OV_EXCLUDE_STATIC_CALLBACKS)
 # Only runtime consumers need the audio archives. The vendor module still needs their headers.
 target_link_libraries(dnc_engine PUBLIC dnc_platform_defs dnc_checks
-    PRIVATE core_math deflate imgui ${dnc_io_libraries} ${dnc_vector_library} dnc::sdl3_headers dnc::vulkan_headers
+    PRIVATE dnc_vkd3d_shader core_math deflate imgui ${dnc_io_libraries} ${dnc_vector_library} dnc::sdl3_headers dnc::vulkan_headers
     "$<$<NOT:$<IN_LIST:$<TARGET_PROPERTY:NAME>,dnc_config;dnc_config_ui_test;dnc_archiver;dnc_archiver_test>>:vorbis;dr_mp3>"
     ${dnc_engine_libraries} "$<LINK_ONLY:SDL3::SDL3-static>" ${dnc_runtime})
 set_property(SOURCE engine/platform/update_windows.cpp engine/platform/update_portable.cpp APPEND PROPERTY COMPILE_DEFINITIONS
@@ -53,7 +53,7 @@ set_property(SOURCE engine/script/cache.cpp APPEND PROPERTY COMPILE_DEFINITIONS
 
 file(GLOB shader_signature_sources CONFIGURE_DEPENDS "engine/graphics/shader*.cpp" "engine/graphics/shader*.cppm"
     "engine/graphics/spirv*.cpp" "engine/graphics/spirv*.cppm")
-set(shader_signature "${platform}:${architecture}:${compiler}:${CMAKE_CXX_COMPILER_VERSION}:${CMAKE_BUILD_TYPE}:${DNC_ENABLE_UBSAN}")
+set(shader_signature "${dnc_vkd3d_revision}:${platform}:${architecture}:${compiler}:${CMAKE_CXX_COMPILER_VERSION}:${CMAKE_BUILD_TYPE}:${DNC_ENABLE_UBSAN}")
 foreach(unit IN LISTS shader_signature_sources)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${unit}")
     file(SHA256 "${unit}" unit_hash)
