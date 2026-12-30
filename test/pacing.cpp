@@ -1,4 +1,3 @@
-#include <cstdio>
 import std;
 import dnc.engine.core.pacing;
 import dnc.engine.platform;
@@ -7,7 +6,7 @@ import dnc.engine.core.runtime;
 namespace {
 void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
-    std::print(stderr, "pacing failure line {:d}\n", loc.line());
+    std::println(std::cerr, "pacing failure line {:d}", loc.line());
     std::terminate();
   }
 }
