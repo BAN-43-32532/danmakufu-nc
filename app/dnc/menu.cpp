@@ -613,4 +613,4 @@ auto Application::render() -> void {
 
 auto Application::clear_menu() noexcept -> void { menu.reset(); }
 
-Application::~Application() = default;
+Application::~Application() {}

@@ -167,9 +167,10 @@ void extended_record(fs::path const& root) {
       check(
         !decode_untyped_record(packed_file, rpy, codec == Compression::zlib ? Compression::deflate : Compression::zlib)
       );
+      check(packed_file.size() >= 16);
       auto damaged = packed_file;
       if (wide) damaged.erase(damaged.begin() + 12, damaged.begin() + 16);
-      else damaged.insert(damaged.begin() + 12, 4, 0);
+      else damaged.insert(damaged.begin() + 12, {0, 0, 0, 0});
       check(!decode_untyped_record(damaged, rpy));
       damaged                              = packed_file;
       damaged[8 + file.version_bytes - 1] ^= 1;
