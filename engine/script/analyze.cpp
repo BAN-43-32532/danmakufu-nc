@@ -1191,6 +1191,8 @@ auto analyze_assets(Program const& program, engine::FunctionRef<std::string(int)
           else if (
             folded->ends_with(".wav")
             || folded->ends_with(".ogg")
+            || folded->ends_with(".flac")
+            || folded->ends_with(".opus")
             || folded->ends_with(".mqo")
             || folded->ends_with(".fx")
           )
