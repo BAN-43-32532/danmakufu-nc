@@ -151,11 +151,10 @@ struct RenderSession: engine::preload::Residency {
     return !gfx::uses_logical_canvas(present.filter) && active_scale() > 1.f;
   }
 
-  float interpolation_alpha{1.f};
+  bool   extra_slot{};
+  double interpolation_alpha{};
 
-  [[nodiscard]] auto interpolation_active() const noexcept -> bool {
-    return present.high_refresh && interpolation_alpha < 1.f;
-  }
+  [[nodiscard]] auto interpolation_active() const noexcept -> bool { return present.high_refresh && extra_slot; }
 
   [[nodiscard]] auto repeat_present() -> bool;
 

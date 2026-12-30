@@ -73,6 +73,8 @@ auto Application::dump_projected_layers(std::string const& path) -> void {
 
 auto Application::resume_timing() -> void {
   timing.resume();
+  sample_time         = chrono::nanoseconds::max();
+  input_frozen        = false;
   graphics.present_ns = 0;
 }
 
@@ -81,7 +83,7 @@ using ScriptTime = chrono::duration<std::int64_t, std::ratio<1, 10'000'000>>;
 
 auto Application::iterate() -> bool {
   if (!running) return false;
-  engine::platform::FrameSchedule schedule;
+  engine::platform::DisplaySlot schedule;
   if (!headless) {
     auto*      stage  = system ? system->get_stage_controller() : nullptr;
     auto const data   = stage ? stage->get_stage_information() : nullptr;
@@ -92,8 +94,9 @@ auto Application::iterate() -> bool {
     if (!timing.begin({.limit = limit, .display_hz = core.metrics.rate.hz})) return false;
     schedule = core.pacer.schedule();
   }
-  graphics.interpolation_alpha = static_cast<float>(schedule.alpha);
-  if (!schedule.logic_steps) {
+  graphics.extra_slot          = schedule.kind == engine::platform::SlotKind::extra;
+  graphics.interpolation_alpha = graphics.extra_slot ? schedule.alpha : 0.;
+  if (graphics.extra_slot) {
     bool const shown = graphics.repeat_present();
     if (!shown) {
       recover();
@@ -104,6 +107,7 @@ auto Application::iterate() -> bool {
     }, 0);
     return running;
   }
+  sample_time = chrono::nanoseconds::max();
   for (unsigned i = 0; i < schedule.logic_steps; ++i) {
     bool const paused = stage_paused;
     auto const start  = chrono::nanoseconds{headless ? 0 : core.pacer.now_ns()};
@@ -114,6 +118,15 @@ auto Application::iterate() -> bool {
       break;
     }
     if (paused && !stage_paused) break;  // Discard catch-up steps from the paused clock.
+  }
+  if (
+    schedule.tier != engine::platform::PhaseTier::direct
+    && timing.dynamic_frame_delay
+    && schedule.epoch == core.pacer.epoch()
+    && !stage_paused
+  ) {
+    auto const quota = chrono::nanoseconds{core.pacer.work_p99_ns() + core.pacer.gpu_p99_ns()};
+    sample_time      = schedule.time + schedule.remaining - quota;
   }
   return running;
 }
@@ -130,7 +143,8 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
     start  = probe->last;
     before = probe->ticks;
   }
-  if (!headless && !sampling) update_input();
+  freeze_input();
+  input_frozen = false;
   if (headless || sampling) {
     clear_keys();
     auto inject = [this](int id, int state) {
@@ -195,9 +209,9 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
     auto* collisions = stage ? stage->get_intersection_manager() : nullptr;
     if (collisions) collisions->observing = core.overlay.wants_info();
     if (core.overlay.wants_info()) {
-      auto& view     = core.overlay.snapshot;
-      view           = {timing.stats.render_fps, session.atlas.rasterizations(), task_count()};
-      view.logic_fps = timing.stats.work_fps;
+      auto& view       = core.overlay.snapshot;
+      view             = {timing.stats.render_fps, session.atlas.rasterizations(), task_count()};
+      view.logic_fps   = timing.stats.work_fps;
       view.present_fps = timing.stats.present_fps;
       view.retirements(session.retirement.pending, session.pacer.telemetry());
       if (auto* package = system ? system->get_package_controller() : nullptr)
@@ -236,9 +250,9 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
   if (draw) {
     telemetry::Measure timer(telemetry::Profile::rendering);
     telemetry::Part    submit(telemetry::Profile::submit);
-    auto&              meter = graphics.times;
+    auto&              meter      = graphics.times;
     auto const         start_draw = graphics.drill ? chrono::steady_clock::now() : chrono::steady_clock::time_point{};
-    meter                 = {};
+    meter                         = {};
     begin();
     auto const render_start = chrono::steady_clock::now();
     this->render();

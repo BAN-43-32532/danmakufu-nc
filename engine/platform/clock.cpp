@@ -78,23 +78,76 @@ auto FramePacer::recover_heavy_step(std::int64_t elapsed_ns) noexcept -> bool {
   return true;
 }
 
-auto FramePacer::schedule() noexcept -> FrameSchedule {
-  if (!split_ && (!config_.external_clock || config_.uncapped)) return {};
-  auto last = std::exchange(last_slot_, start_);
-  if (!last || start_ < *last) {
-    phase_ = 0;
-    return {.logic_steps = 1, .alpha = 0};
-  }
+auto FramePacer::schedule() noexcept -> DisplaySlot {
+  namespace chrono = std::chrono;
+  auto const now   = chrono::nanoseconds{start_};
+  if (!split_ && (!config_.external_clock || config_.uncapped))
+    return {.tick = ++tick_, .epoch = generation_, .time = now};
+  auto const last   = std::exchange(last_slot_, start_);
   auto const hz     = config_.fast_mode ? config_.fast_hz : config_.tick_hz * config_.pseudo_slow;
-  phase_           += static_cast<double>(start_ - *last) * (hz / 1e9);
-  // A rounded nanosecond timestamp can land just below an exact tick boundary.
-  auto const whole  = std::ranges::max(0., std::floor(phase_ + hz / 1e9));
-  phase_           -= whole;
-  // Fast forward can request 1200 Hz even on a 30 Hz browser. Drop excess debt.
-  auto const budget = config_.fast_mode ? 64. : 8.;
+  auto const scale  = hz / 1e9;
+  auto       steps  = 1u;
+  auto       jitter = false;
+  if (!last || start_ < *last) {
+    if (last) ++generation_;
+    phase_ = 0;
+  } else {
+    auto const     elapsed        = start_ - *last;
+    // Use the same 2% jitter envelope as vblank phase correction.
+    constexpr auto jitter_divisor = 50;
+    jitter                        = std::abs(elapsed - period_) > period_ / jitter_divisor;
+    phase_                       += static_cast<double>(elapsed) * scale;
+    auto const whole              = std::ranges::max(0., std::floor(phase_ + scale));
+    phase_                       -= whole;
+    // Retain the scheduler's original browser fast-forward and desktop debt caps.
+    constexpr auto browser_cap = 64., desktop_cap = 8.;
+    steps = static_cast<unsigned>(std::ranges::min(whole, config_.fast_mode ? browser_cap : desktop_cap));
+    if (whole > steps) ++generation_;
+  }
+  if (jitter || previous_.variable) last_jitter_ = start_;
+  // Require one uninterrupted logic period on the display grid before relocking.
+  if (last_jitter_ && static_cast<double>(start_ - *last_jitter_) * scale >= 1.) last_jitter_.reset();
+  auto const residual = std::ranges::max(0., phase_);
+  extra_              = steps == 0;
+  if (steps) {
+    tick_             += steps;
+    anchor_phase_      = residual;
+    ordinal_           = 0;
+    last_alpha_        = 0;
+    variable_          = config_.external_clock || last_jitter_.has_value();
+    // Subtract one timestamp quantum, matching the logical boundary above.
+    auto const ratio   = config_.display_hz / hz;
+    intervals_         = static_cast<std::uint64_t>(std::ranges::max(1., std::ceil((1. - residual - scale) * ratio)));
+    auto const nearest = std::round(ratio);
+    if (nearest >= 2 && std::abs(nearest - ratio) <= ratio / cadence_precision)
+      intervals_ = static_cast<std::uint64_t>(nearest);
+  } else {
+    ++ordinal_;
+    variable_   |= jitter;
+    auto const u = variable_             ? (residual - anchor_phase_) / (1. - anchor_phase_)
+                 : ordinal_ < intervals_ ? static_cast<double>(ordinal_) / static_cast<double>(intervals_)
+                                         : last_alpha_;
+    if (u < 1) last_alpha_ = std::ranges::max(last_alpha_, u);
+  }
   return {
-    .logic_steps = static_cast<unsigned>(std::ranges::min(whole, budget)), .alpha = std::ranges::clamp(phase_, 0., 1.)
+    .kind        = extra_ ? SlotKind::extra : SlotKind::base,
+    .tier        = variable_ ? PhaseTier::continuous : PhaseTier::fixed,
+    .tick        = tick_,
+    .epoch       = generation_,
+    .time        = now,
+    .remaining   = chrono::nanoseconds{static_cast<std::int64_t>((1. - residual) / scale)},
+    .residual    = residual,
+    .logic_steps = steps,
+    .alpha       = last_alpha_
   };
+}
+
+auto FramePacer::record_base_gpu(std::chrono::nanoseconds cost) noexcept -> void {
+  if (cost.count() < 0 || config_.fast_mode || config_.pseudo_slow != 1) return;
+  gpu_samples_[gpu_cursor_] = cost.count();
+  gpu_cursor_               = (gpu_cursor_ + 1) % gpu_samples_.size();
+  gpu_count_                = std::ranges::min(gpu_count_ + 1, gpu_samples_.size());
+  gpu_p99_                  = pacing::p99(gpu_samples_, gpu_count_);
 }
 
 auto FramePacer::target_delay_ns() const -> std::int64_t {
@@ -105,11 +158,12 @@ auto FramePacer::target_delay_ns() const -> std::int64_t {
     || config_.pseudo_slow != 1
     || !count_
     || p99_ >= period_
+    || gpu_p99_ >= period_ - p99_
   )
     return 0;
   auto const max_delay =
     static_cast<std::int64_t>(std::llround(static_cast<double>(period_) * config_.policy.delay_cap_ratio));
-  return std::ranges::clamp(period_ - p99_ - config_.safety_margin_ns, std::int64_t{0}, max_delay);
+  return std::ranges::clamp(period_ - p99_ - gpu_p99_ - config_.safety_margin_ns, std::int64_t{0}, max_delay);
 }
 
 auto FramePacer::record_work(std::int64_t work_and_render_ns) -> void {
@@ -154,6 +208,7 @@ auto FramePacer::begin_at(std::int64_t now) -> void {
 }
 
 auto FramePacer::correction(std::int64_t target, VBlankSample sample, std::int64_t now) -> std::int64_t {
+  if (sample.variable) previous_ = sample;
   auto const refresh = sample.refresh_ns;
   if (
     config_.uncapped
@@ -243,6 +298,7 @@ auto FramePacer::finish_at(std::int64_t end, std::int64_t present_ns, VBlankSamp
     origin_ = end + period_;
     return config_.uncapped || config_.external_clock ? end : origin_;
   }
+  if (extra_) rendered = false;
   if (rendered || (!split_ && !config_.external_clock))
     work_ = elapsed - std::ranges::clamp(present_ns, std::int64_t{0}, elapsed);
   if (rendered) record_work(work_);

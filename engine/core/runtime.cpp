@@ -206,6 +206,7 @@ auto FrameControl::begin(Rate requested) -> bool {
   config.pseudo_slow  = static_cast<double>(ranges::max(1, limit)) / ranges::max(1, fps);
   config.fast_hz      = fast_hz();
   config.high_refresh = high_refresh;
+  config.frame_delay  = dynamic_frame_delay;
   config.display_hz   = display_hz;
   config.fast_mode    = fast;
   config.uncapped     = !timer && rate == 0;

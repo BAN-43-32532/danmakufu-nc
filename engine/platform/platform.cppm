@@ -112,9 +112,17 @@ struct DelayPolicy {
   double fall_ratio{1.0};
 };
 
-struct FrameSchedule {
-  unsigned logic_steps{1};
-  double   alpha{1};
+enum class SlotKind : std::uint8_t { base, extra };
+enum class PhaseTier : std::uint8_t { direct, fixed, continuous };
+
+struct DisplaySlot {
+  SlotKind                 kind{SlotKind::base};
+  PhaseTier                tier{PhaseTier::direct};
+  std::uint64_t            tick{}, epoch{};
+  std::chrono::nanoseconds time{}, remaining{};
+  double                   residual{};
+  unsigned                 logic_steps{1};
+  double                   alpha{1};
 };
 
 struct Pacing {
@@ -135,7 +143,7 @@ class FramePacer {
  public:
   auto configure(Pacing config) -> status;
 
-  [[nodiscard]] auto schedule() noexcept -> FrameSchedule;
+  [[nodiscard]] auto schedule() noexcept -> DisplaySlot;
 
   auto period_ns() const -> std::int64_t { return period_; }
 
@@ -145,12 +153,18 @@ class FramePacer {
 
   auto work_p99_ns() const -> std::int64_t { return p99_; }
 
+  [[nodiscard]] auto epoch() const noexcept -> std::uint64_t { return generation_; }
+
+  [[nodiscard]] auto gpu_p99_ns() const noexcept -> std::int64_t { return gpu_p99_; }
+
+  auto record_base_gpu(std::chrono::nanoseconds cost) noexcept -> void;
   auto dynamic_delay_ns() const -> std::int64_t;
 
   auto reset_deadline() -> void {
     reset_phase();
     warmup_ = warmup_frames;
-    count_ = cursor_ = 0;
+    count_ = cursor_ = gpu_count_ = gpu_cursor_ = 0;
+    gpu_p99_                                    = 0;
     start_ = work_ = p99_ = delay_ = 0;
     // record_work only examines the populated prefix, so old samples are unreachable.
   }
@@ -159,6 +173,9 @@ class FramePacer {
   auto reset_phase() -> void {
     last_slot_.reset();
     phase_    = 0;
+    variable_ = false;
+    last_jitter_.reset();
+    extra_    = false;
     origin_   = 0;
     anchored_ = false;
     previous_ = {};
@@ -216,7 +233,13 @@ class FramePacer {
   std::uint64_t               generation_{};
   Pacing                      config_;
   std::optional<std::int64_t> last_slot_;
-  double                      phase_{};
+  std::optional<std::int64_t> last_jitter_;
+  double                      phase_{}, anchor_phase_{}, last_alpha_{};
+  std::uint64_t               tick_{}, ordinal_{}, intervals_{};
+  bool                        variable_{}, extra_{};
+  pacing::FrameIntervals      gpu_samples_{};
+  std::size_t                 gpu_count_{}, gpu_cursor_{};
+  std::int64_t                gpu_p99_{};
   bool                        split_{};
   std::int64_t                period_{16'666'667};
   std::int64_t                origin_{};

@@ -55,7 +55,14 @@ auto Application::update_audio() -> void {
   }
 }
 
+auto Application::freeze_input() -> void {
+  if (input_frozen || headless || sampling) return;
+  update_input();
+  input_frozen = true;
+}
+
 auto Application::reset_input() -> void {
+  input_frozen = false;
   core.input.reset_mouse();
   core.input.reset_keyboard();
   input.mouse = {};

@@ -102,6 +102,63 @@ auto main() -> int {
   heavy.sample(Stats::Time{chrono::seconds{1}}, true, true, 1);
   check(heavy.work_fps == 3 && heavy.render_fps == 1 && heavy.present_fps == 1);
   external_clock();
+  for (auto hz: {60, 120, 144, 240}) {
+    engine::platform::FramePacer pacer;
+    check(pacer.configure({.display_hz = static_cast<double>(hz)}).has_value());
+    auto previous = 0.;
+    auto sum      = 0.;
+    for (auto i = 0; i <= hz; ++i) {
+      pacer.begin_at(1'000'000'000 + std::llround(i * 1e9 / hz));
+      auto const slot = pacer.schedule();
+      check(slot.tick == static_cast<unsigned>(1 + i * 60 / hz));
+      check((slot.kind == engine::platform::SlotKind::extra) == !slot.logic_steps);
+      if (hz == 60) check(slot.tier == engine::platform::PhaseTier::direct && slot.logic_steps == 1);
+      else {
+        check(slot.tier == engine::platform::PhaseTier::fixed);
+        if (slot.logic_steps) check(slot.alpha == 0.);
+        if (hz % 60 == 0) check(slot.alpha == static_cast<double>(i % (hz / 60)) / (hz / 60));
+      }
+      auto const x = 6. * (static_cast<double>(slot.tick - 1) + (slot.logic_steps ? 0. : slot.alpha));
+      auto const e = x - previous - 360. / hz;
+      if (i) sum += e * e;
+      previous = x;
+      pacer.finish_at(slot.time.count(), 0, {}, false);
+    }
+    auto const rms = std::sqrt(sum / hz);
+    std::println("display={} rms={:.3f}", hz, rms);
+    check(std::abs(rms - (hz == 144 ? .5 : 0.)) < 1e-10);
+  }
+  {
+    engine::platform::FramePacer clock;
+    check(clock.configure({.display_hz = 144}).has_value());
+    auto now = chrono::nanoseconds{1'000'000'000};
+    clock.begin_at(now.count());
+    auto       anchor = clock.schedule();
+    auto const epoch  = anchor.epoch;
+    auto       last   = 0.;
+    for (int pass = 0; pass < 30; ++pass)
+      for (auto ms: {6, 9, 5, 8, 7, 6, 9}) {
+        now += chrono::milliseconds{ms};
+        clock.begin_at(now.count());
+        auto const slot = clock.schedule();
+        check(slot.tier == engine::platform::PhaseTier::continuous);
+        clock.finish_at(now.count(), 0, {}, false);
+        if (slot.logic_steps) {
+          anchor = slot;
+          last   = 0.;
+          continue;
+        }
+        auto const elapsed = chrono::duration<double>{slot.time - anchor.time}.count();
+        check(
+          slot.alpha >= last && slot.alpha < 1 && std::abs(slot.alpha - elapsed * 60 / (1. - anchor.residual)) < 1e-10
+        );
+        last = slot.alpha;
+      }
+    clock.reset_deadline();
+    check(clock.epoch() != epoch);
+    clock.record_base_gpu(chrono::milliseconds{2});
+    check(clock.gpu_p99_ns() == 2'000'000 && !clock.work_p99_ns());
+  }
   engine::pacing::FrameIntervals samples{};
   check(engine::pacing::p99(samples, 0) == 0);
   for (auto const factor: {0, 1, 7, 37, 113}) {
@@ -270,7 +327,7 @@ auto main() -> int {
       repeats   += slot.logic_steps == 0;
       peak_phase = ranges::max(peak_phase, slot.alpha);
       check(logic == 1u + static_cast<unsigned>(i * 60 / display));
-      check(std::abs(slot.alpha - static_cast<double>((i * 60) % display) / display) < 1e-6);
+      check(std::abs(slot.residual - static_cast<double>((i * 60) % display) / display) < 1e-6);
       timer.finish_at(now + 500'000, 0, {});
     }
     check(logic == 600 && repeats == static_cast<unsigned>(display * 10) - logic);

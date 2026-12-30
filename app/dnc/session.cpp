@@ -223,7 +223,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
       if (key == "stage_clear") {
         if (val != "priority" && val != "enter") return SDL_APP_FAILURE;
       } else if (key == "backend") strict = true;
-      else if (engine::config::is_flag(key) && key != "high_refresh") {
+      else if (engine::config::is_flag(key) && key != "high_refresh" && key != "dynamic_frame_delay") {
         if (!engine::text::parse_bool_flag(val)) return SDL_APP_FAILURE;
       } else if (!engine::config::valid(key, val)) return SDL_APP_FAILURE;
       options[std::move(key)] = val;
@@ -399,24 +399,31 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
     app->api.stage_clear = game::StageClear::enter;
     journal.write("Stage clear on entry enabled.");
   }
-  app->backend_request  = std::move(effective);
-  app->headless         = headless;
-  app->sampling         = sampling;
-  app->loading_bench    = loading_bench;
-  app->pause_on_blur    = engine::presentation::option_flag(options, "pause_on_blur", true);
-  app->skip_key_enabled = engine::presentation::option_flag(options, "skip_key", true);
-  app->socd_last_input  = engine::presentation::option_flag(options, "socd_last_input", false);
-  app->pulse            = pulse;
-  app->warp             = warp;
-  app->dump             = std::move(dump);
-  app->warp_from        = warp_from;
-  app->warp_scale       = warp_scale;
-  app->sample_only      = sample_only;
-  app->hold_shot        = hold_shot;
-  app->through_stages   = through_stages;
-  app->stage_seed       = stage_seed;
-  app->game_mode        = effective_mode;
-  app->dialect          = engine::script::resolve_dialect(
+  app->backend_request            = std::move(effective);
+  app->headless                   = headless;
+  app->sampling                   = sampling;
+  app->loading_bench              = loading_bench;
+  app->pause_on_blur              = engine::presentation::option_flag(options, "pause_on_blur", true);
+  app->skip_key_enabled           = engine::presentation::option_flag(options, "skip_key", true);
+  app->timing.dynamic_frame_delay = engine::presentation::option_flag(options, "dynamic_frame_delay", true);
+  app->experience                 = options.at("high_refresh_mode") == "experience";
+  journal.write(
+    std::format(
+      "dynamic_frame_delay={:d} high_refresh_mode={}", app->timing.dynamic_frame_delay, options.at("high_refresh_mode")
+    )
+  );
+  app->socd_last_input = engine::presentation::option_flag(options, "socd_last_input", false);
+  app->pulse           = pulse;
+  app->warp            = warp;
+  app->dump            = std::move(dump);
+  app->warp_from       = warp_from;
+  app->warp_scale      = warp_scale;
+  app->sample_only     = sample_only;
+  app->hold_shot       = hold_shot;
+  app->through_stages  = through_stages;
+  app->stage_seed      = stage_seed;
+  app->game_mode       = effective_mode;
+  app->dialect         = engine::script::resolve_dialect(
     requested, config->detected_engine(), options.at("legacy_multiline_string_line_offset")
   );
   app->replay_rng     = replay_rng;
@@ -597,6 +604,7 @@ auto executor::iterate(void* state) -> SDL_AppResult {
         return pause;
       };
       if (pause_for_blur()) return SDL_APP_CONTINUE;
+      if (!fps->dynamic_frame_delay) app->freeze_input();
       auto release = [&] { app->instance.release(); };
       auto recover = [&] {
         if (!app->instance_directory.empty() && app->instance.acquire("dnc", app->instance_directory))
@@ -631,6 +639,12 @@ auto executor::iterate(void* state) -> SDL_AppResult {
           app->resume_timing();
         else
           fps->wait([&](std::uint64_t remaining) {
+            if (
+              fps->dynamic_frame_delay
+              && !app->input_frozen
+              && std::chrono::nanoseconds{core.pacer.now_ns()} >= app->sample_time
+            )
+              app->freeze_input();
             auto start    = stamp();
             bool progress = session.slack_step(remaining) || frames.drain_one();
             maintenance  += stamp() - start;

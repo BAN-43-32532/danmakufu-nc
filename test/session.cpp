@@ -214,6 +214,7 @@ auto main(int argc, char** argv) -> int {
     check(first.rgba.front() > 200);
     auto const passes = display.passes;
     for (float alpha: {.25f, .5f, .75f}) {
+      display.extra_slot          = true;
       display.interpolation_alpha = alpha;
       check(display.interpolation_active() && display.repeat_present());
       check(display.readback(display.output, repeated, {}) && repeated.rgba == first.rgba);
@@ -261,6 +262,8 @@ auto main(int argc, char** argv) -> int {
     check(!app->layout_faces.contains(spec.font));
 
     app->graphics.interpolation_alpha = .25f;
+    check(!app->graphics.interpolation_active());
+    app->graphics.extra_slot = true;
     check(app->graphics.interpolation_active());
     app->graphics.present.high_refresh = false;
     check(!app->graphics.interpolation_active());

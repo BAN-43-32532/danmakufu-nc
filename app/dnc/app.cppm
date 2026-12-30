@@ -127,34 +127,37 @@ export struct Application {
   auto transition() -> void;
   Application(engine::session::EngineCore&, Configuration&);
   ~Application();
-  Application(Application const&)                    = delete;
-  Application(Application&&)                         = delete;
-  auto operator=(Application const&) -> Application& = delete;
-  auto operator=(Application&&) -> Application&      = delete;
-  auto reset() -> void;
-  auto work() -> void;
-  auto paint_scene() -> void;
-  auto render() -> void;
-  auto start(SDL_Window*) -> bool;
-  auto start_system() -> bool;
-  auto iterate() -> bool;
-  auto logic_step(bool final_step, unsigned steps) -> bool;
-  auto finish() -> void;
-  auto reset_input() -> void;
-  auto resume_timing() -> void;
-  bool stage_paused{};
-  bool invincible{};
-  auto clear_keys() -> void;
-  auto reset_keys() -> void;
-  auto key(int) const -> int;
-  auto update_input() -> void;
-  auto skip() const -> bool;
-  auto fps() const -> float;
-  auto begin(bool clear = true) -> void;
-  auto end(bool snapshot = false, bool display = true) -> void;
-  auto resize(unsigned, unsigned, float, bool refresh = false) -> void;
-  auto recover() -> void;
-  auto capture(
+  Application(Application const&)                                   = delete;
+  Application(Application&&)                                        = delete;
+  auto                operator=(Application const&) -> Application& = delete;
+  auto                operator=(Application&&) -> Application&      = delete;
+  auto                reset() -> void;
+  auto                work() -> void;
+  auto                paint_scene() -> void;
+  auto                render() -> void;
+  auto                start(SDL_Window*) -> bool;
+  auto                start_system() -> bool;
+  auto                iterate() -> bool;
+  auto                logic_step(bool final_step, unsigned steps) -> bool;
+  auto                finish() -> void;
+  auto                reset_input() -> void;
+  auto                resume_timing() -> void;
+  bool                stage_paused{};
+  bool                invincible{};
+  auto                clear_keys() -> void;
+  auto                reset_keys() -> void;
+  auto                key(int) const -> int;
+  auto                update_input() -> void;
+  bool                experience{}, input_frozen{};
+  chrono::nanoseconds sample_time{chrono::nanoseconds::max()};
+  auto                freeze_input() -> void;
+  auto                skip() const -> bool;
+  auto                fps() const -> float;
+  auto                begin(bool clear = true) -> void;
+  auto                end(bool snapshot = false, bool display = true) -> void;
+  auto                resize(unsigned, unsigned, float, bool refresh = false) -> void;
+  auto                recover() -> void;
+  auto                capture(
     gfx::RenderTargetHandle,
     std::string const&,
     std::optional<gfx::Region> rect   = {},
