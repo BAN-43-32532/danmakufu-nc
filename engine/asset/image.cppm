@@ -41,3 +41,8 @@ auto               encode_image(Image const& image, int format) -> result<std::v
 auto               apply_color_key(Image& image, bool enabled) -> void;
 auto               dilate_alpha_edges(Image& image) -> void;
 }  // namespace engine::image
+
+namespace engine::image {
+auto decode_media(std::span<std::uint8_t const> data, image_format format, Image* output) -> result<ImageInfo>;
+auto encode_media(Image const& image, image_format format) -> result<std::vector<std::byte>>;
+}  // namespace engine::image

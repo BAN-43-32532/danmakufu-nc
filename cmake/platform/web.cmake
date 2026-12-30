@@ -24,3 +24,7 @@ set(dnc_platform_sources engine/core/archive_posix.cpp engine/core/directory_pos
     engine/core/vfs_posix.cpp engine/core/module_web.cpp)
 list(APPEND dnc_platform_sources third_party/wrapper/file_web.cpp engine/asset/unicode_portable.cpp
     third_party/wrapper/codepage_web.cpp)
+set(dnc_image_library stb)
+list(APPEND dnc_engine_libraries stb)
+list(APPEND dnc_vendor_modules third_party/wrapper/stb.cppm)
+list(APPEND dnc_platform_sources engine/asset/image_portable.cpp)

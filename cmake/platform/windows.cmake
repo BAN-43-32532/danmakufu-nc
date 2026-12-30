@@ -24,7 +24,7 @@ set(dnc_engine_libraries d3d12 d3d11 dxgi d3dcompiler_47 dwrite ole32 windowscod
 set(dnc_app_libraries winmm gdi32 shlwapi psapi)
 set(dnc_platform_sources engine/core/archive_windows.cpp engine/core/directory_windows.cpp engine/core/vfs_windows.cpp)
 set(dnc_config_bridge third_party/wrapper/config_file.cpp)
-set_source_files_properties(engine/asset/image.cpp engine/graphics/probe.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/asset/text.cpp engine/graphics/shader.cpp
+set_source_files_properties(engine/asset/image_windows.cpp engine/graphics/probe.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/asset/text.cpp engine/graphics/shader.cpp
     PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS;WIDL_C_INLINE_WRAPPERS")
 set_source_files_properties(engine/audio/system.cpp PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS")
 
@@ -65,3 +65,4 @@ function(dnc_add_deployment)
         VERBATIM)
 endfunction()
 list(APPEND dnc_platform_sources third_party/wrapper/llfio_bridge.cpp engine/asset/unicode_windows.cpp)
+list(APPEND dnc_platform_sources engine/asset/image_windows.cpp)

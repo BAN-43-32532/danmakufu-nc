@@ -3,17 +3,11 @@ module;
 #ifdef __SSE2__
 #include <emmintrin.h>
 #endif
-#include <windows.h>
-#include <objbase.h>
-#include <shlwapi.h>
-#include <unknwn.h>
-#include <wincodec.h>
 // clang-format on
 
 module dnc.engine.asset.image;
 import std;
 import dnc.vendor.deflate;
-import dnc.engine.graphics.com;
 import dnc.engine.core.type;
 
 namespace engine::image {
@@ -32,56 +26,6 @@ auto be16(byte const* p) -> unsigned { return (unsigned{p[0]} << 8u) | p[1]; }
 
 auto be32(byte const* p) -> unsigned { return (be16(p) << 16u) | be16(p + 2); }
 
-// Select a specific system decoder after identifying the signature.
-[[nodiscard]] auto wic(bytes_view data, image_format format, Image* output) -> result<ImageInfo> {
-  using graphics::detail::Com;
-  if (data.size() > std::numeric_limits<unsigned int>::max()) return invalid;
-
-  struct Apartment {
-    HRESULT status{CoInitializeEx(nullptr, COINIT_MULTITHREADED)};
-
-    ~Apartment() {
-      if (SUCCEEDED(status)) CoUninitialize();
-    }
-  } apartment;
-
-  if (FAILED(apartment.status) && apartment.status != RPC_E_CHANGED_MODE) return invalid;
-  Com<IStream> stream;
-  *stream.put() = SHCreateMemStream(data.data(), static_cast<UINT>(data.size()));
-  Com<IWICBitmapDecoder>     decoder;
-  Com<IWICBitmapFrameDecode> frame;
-  bool const                 gif        = format == image_format::gif;
-  auto const&                decoder_id = gif ? CLSID_WICGifDecoder : CLSID_WICJpegDecoder;
-  ImageInfo                  info{format, 0, 0, static_cast<byte>(gif ? 4 : 3)};
-  if (
-    !stream
-    || FAILED(CoCreateInstance(decoder_id, nullptr, CLSCTX_INPROC_SERVER, IID_IWICBitmapDecoder, decoder.address()))
-    || FAILED(IWICBitmapDecoder_Initialize(decoder.get(), stream.get(), WICDecodeMetadataCacheOnDemand))
-    || FAILED(IWICBitmapDecoder_GetFrame(decoder.get(), 0, frame.put()))
-    || FAILED(IWICBitmapFrameDecode_GetSize(frame.get(), &info.width, &info.height))
-    || !info.width
-    || !info.height
-    || std::size_t{info.width} * info.height > max_pixels
-  )
-    return invalid;
-  if (output) {
-    Com<IWICBitmapSource> rgba;
-    if (
-      FAILED(WICConvertBitmapSource(
-        GUID_WICPixelFormat32bppRGBA, reinterpret_cast<IWICBitmapSource*>(frame.get()), rgba.put()
-      ))
-    )
-      return invalid;
-    output->width   = info.width;
-    output->height  = info.height;
-    auto const size = info.width * info.height * 4;
-    output->rgba.resize(size);
-    if (FAILED(IWICBitmapSource_CopyPixels(rgba.get(), nullptr, info.width * 4, size, output->rgba.data())))
-      return invalid;
-  }
-  return info;
-}
-
 auto dds_pitch(byte const* p) -> std::size_t {
   return le32(p + 8) & 8u ? le32(p + 20) : std::size_t{le32(p + 16)} * (le32(p + 88) / 8);
 }
@@ -91,7 +35,7 @@ auto dds_header(bytes_view data) -> result<ImageInfo> {
   if (data.size() < 128 || le32(p + 4) != 124 || le32(p + 76) != 32) return invalid;
   if (le32(p + 112) || le32(p + 24) > 1) return std::unexpected(error::unsupported_format);
   auto const w = le32(p + 16), h = le32(p + 12), flags = le32(p + 80);
-  if (!w || !h || std::size_t{w} * h > max_pixels) return invalid;
+  if (!w || !h || std::uint64_t{w} * h > max_pixels) return invalid;
   if (flags & 4u) {
     auto const   code = data.subspan(84, 4);
     image_format format{};
@@ -126,7 +70,7 @@ auto header(bytes_view data, Image* output) -> result<ImageInfo> {
     std::ranges::starts_with(data, std::string_view{"GIF87a"})
     || std::ranges::starts_with(data, std::string_view{"GIF89a"})
   )
-    return wic(data, image_format::gif, output);
+    return decode_media(data, image_format::gif, output);
   constexpr auto signature = std::to_array<byte>({137, 80, 78, 71, 13, 10, 26, 10});
   if (std::ranges::starts_with(data, signature)) {
     if (data.size() < 33 || be32(p + 8) != 13 || be32(p + 12) != 0x49484452 || p[26] || p[27] || p[28] > 1)
@@ -145,7 +89,8 @@ auto header(bytes_view data, Image* output) -> result<ImageInfo> {
       return invalid;
     return ImageInfo{image_format::png, be32(p + 16), be32(p + 20), channels[type]};
   }
-  if (data.size() >= 3 && p[0] == 255 && p[1] == 216 && p[2] == 255) return wic(data, image_format::jpeg, output);
+  if (data.size() >= 3 && p[0] == 255 && p[1] == 216 && p[2] == 255)
+    return decode_media(data, image_format::jpeg, output);
   if (data.size() >= 2 && p[0] == 'B' && p[1] == 'M') {
     if (data.size() < 54 || le32(p + 14) < 40 || le32(p + 14) > data.size() - 14 || le16(p + 26) != 1) return invalid;
     auto const depth = le16(p + 28), kind = le32(p + 30), h = le32(p + 22);
@@ -714,7 +659,7 @@ auto tga_color(byte const* src, unsigned depth, bool alpha) -> pixel {
 
 auto tga(bytes_view data, Image& image, unsigned stride) -> bool {
   auto const flags      = data[17];
-  auto const count      = std::size_t{image.width} * image.height;
+  auto const count      = std::uint64_t{image.width} * image.height;
   bool const rle        = data[2] & 8u;
   bool const indexed    = data[1] == 1;
   bool const grayscale  = (data[2] & ~8u) == 3;
@@ -726,7 +671,7 @@ auto tga(bytes_view data, Image& image, unsigned stride) -> bool {
   auto const minimum    = rle ? ((count + 127) / 128) * (stride + 1) : count * stride;
   if (pos > data.size() || minimum > data.size() - pos) return false;
   bool any_alpha{};
-  image.rgba.resize(4uz * count);
+  image.rgba.resize(static_cast<std::size_t>(4u * count));
   for (unsigned i{}; i < count;) {
     if (pos >= data.size()) return false;
     unsigned const packet = rle ? data[pos++] : 0;
@@ -758,7 +703,7 @@ auto tga(bytes_view data, Image& image, unsigned stride) -> bool {
 
 auto inspect(bytes_view data, Image* output) -> result<ImageInfo> {
   auto info = header(data, output);
-  if (info && (!info->width || !info->height || std::size_t{info->width} * info->height > max_pixels)) return invalid;
+  if (info && (!info->width || !info->height || std::uint64_t{info->width} * info->height > max_pixels)) return invalid;
   return info;
 }
 }  // namespace
@@ -771,7 +716,7 @@ auto analyze_alpha(Image& image) noexcept -> void {
   auto& box{image.opaque_bounds};
   box                  = {};
   image.has_semi_alpha = image.opaque = image.analyzed = false;
-  auto const count{std::size_t{image.width} * image.height};
+  auto const count{std::uint64_t{image.width} * image.height};
   if (!count || count > max_pixels || image.rgba.size() != count * 4) return;
   image.analyzed = image.opaque = true;
   auto const* p{image.rgba.data()};
@@ -796,7 +741,7 @@ auto analyze_alpha(Image& image) noexcept -> void {
 }
 
 auto premultiply_rgba(Image const& src) -> result<Image> {
-  auto const count{std::size_t{src.width} * src.height};
+  auto const count{std::uint64_t{src.width} * src.height};
   if (!count || count > max_pixels || src.rgba.size() != count * 4) return invalid;
   auto out{src};
   if (!out.analyzed) analyze_alpha(out);
@@ -845,7 +790,7 @@ auto apply_color_key(Image& image, bool enabled) -> void {
 
 auto encode_bmp(Image const& image) -> result<std::vector<std::byte>> {
   auto const w = image.width, h = image.height;
-  if (!w || !h || std::size_t{w} * h > max_pixels || image.rgba.size() != std::size_t{w} * h * 4) return invalid;
+  if (!w || !h || std::uint64_t{w} * h > max_pixels || image.rgba.size() != std::uint64_t{w} * h * 4) return invalid;
   auto const             pitch = (w * 3 + 3) & ~3u;
   std::vector<std::byte> out(54 + std::size_t{pitch} * h);
   auto                   put = [&](unsigned offset, std::uint32_t value) {
@@ -867,71 +812,6 @@ auto encode_bmp(Image const& image) -> result<std::vector<std::byte>> {
 }
 
 namespace {
-auto encode_wic(Image const& image, CLSID const& encoder_id) -> result<std::vector<std::byte>> {
-  using graphics::detail::Com;
-  auto const w = image.width, h = image.height;
-  if (!w || !h || std::size_t{w} * h > max_pixels || image.rgba.size() != std::size_t{w} * h * 4) return invalid;
-  if (
-    std::size_t{w} * 4 > std::numeric_limits<UINT>::max() || std::size_t{h} * w * 4 > std::numeric_limits<UINT>::max()
-  )
-    return invalid;
-
-  struct Apartment {
-    HRESULT status{CoInitializeEx(nullptr, COINIT_MULTITHREADED)};
-
-    ~Apartment() {
-      if (SUCCEEDED(status)) CoUninitialize();
-    }
-  } apartment;
-
-  if (FAILED(apartment.status) && apartment.status != RPC_E_CHANGED_MODE) return invalid;
-  Com<IStream> stream;
-  *stream.put() = SHCreateMemStream(nullptr, 0);
-  Com<IWICBitmapEncoder>     encoder;
-  Com<IWICBitmapFrameEncode> frame;
-  WICPixelFormatGUID         pixel_format =
-    IsEqualGUID(encoder_id, CLSID_WICJpegEncoder) ? GUID_WICPixelFormat24bppBGR : GUID_WICPixelFormat32bppBGRA;
-  if (
-    !stream
-    || FAILED(CoCreateInstance(encoder_id, nullptr, CLSCTX_INPROC_SERVER, IID_IWICBitmapEncoder, encoder.address()))
-    || FAILED(IWICBitmapEncoder_Initialize(encoder.get(), stream.get(), WICBitmapEncoderNoCache))
-    || FAILED(IWICBitmapEncoder_CreateNewFrame(encoder.get(), frame.put(), nullptr))
-    || FAILED(IWICBitmapFrameEncode_Initialize(frame.get(), nullptr))
-    || FAILED(IWICBitmapFrameEncode_SetSize(frame.get(), w, h))
-    || FAILED(IWICBitmapFrameEncode_SetPixelFormat(frame.get(), &pixel_format))
-  )
-    return invalid;
-  // SetPixelFormat negotiates the layout. JPEG normally selects packed BGR.
-  bool const alpha = IsEqualGUID(pixel_format, GUID_WICPixelFormat32bppBGRA);
-  if (!alpha && !IsEqualGUID(pixel_format, GUID_WICPixelFormat24bppBGR)) return invalid;
-  auto const        channels = alpha ? 4u : 3u;
-  auto const        stride   = w * channels;
-  auto const        total    = stride * h;
-  std::vector<BYTE> pixels(total);
-  for (std::size_t i = 0, dst = 0; i < image.rgba.size(); i += 4, dst += channels) {
-    pixels[dst]     = image.rgba[i + 2];
-    pixels[dst + 1] = image.rgba[i + 1];
-    pixels[dst + 2] = image.rgba[i];
-    if (alpha) pixels[dst + 3] = image.rgba[i + 3];
-  }
-  if (
-    FAILED(IWICBitmapFrameEncode_WritePixels(frame.get(), h, stride, total, pixels.data()))
-    || FAILED(IWICBitmapFrameEncode_Commit(frame.get()))
-    || FAILED(IWICBitmapEncoder_Commit(encoder.get()))
-  )
-    return invalid;
-  STATSTG       stat{};
-  LARGE_INTEGER zero{};
-  if (FAILED(IStream_Stat(stream.get(), &stat, STATFLAG_NONAME)) || stat.cbSize.QuadPart <= 0) return invalid;
-  if (stat.cbSize.QuadPart > std::numeric_limits<std::int32_t>::max()) return invalid;
-  if (FAILED(IStream_Seek(stream.get(), zero, STREAM_SEEK_SET, nullptr))) return invalid;
-  std::vector<std::byte> out(static_cast<std::size_t>(stat.cbSize.QuadPart));
-  ULONG                  read{};
-  if (FAILED(IStream_Read(stream.get(), out.data(), static_cast<ULONG>(out.size()), &read)) || read != out.size())
-    return invalid;
-  return out;
-}
-
 auto encode_tga(Image const& image) -> result<std::vector<std::byte>> {
   auto const w = image.width, h = image.height;
   if (
@@ -939,8 +819,8 @@ auto encode_tga(Image const& image) -> result<std::vector<std::byte>> {
     || !h
     || w > 65535u
     || h > 65535u
-    || std::size_t{w} * h > max_pixels
-    || image.rgba.size() != std::size_t{w} * h * 4
+    || std::uint64_t{w} * h > max_pixels
+    || image.rgba.size() != std::uint64_t{w} * h * 4
   )
     return invalid;
   std::vector<std::byte> out(18 + image.rgba.size());
@@ -962,7 +842,7 @@ auto encode_tga(Image const& image) -> result<std::vector<std::byte>> {
 
 auto encode_dds(Image const& image) -> result<std::vector<std::byte>> {
   auto const w = image.width, h = image.height;
-  if (!w || !h || std::size_t{w} * h > max_pixels || image.rgba.size() != std::size_t{w} * h * 4) return invalid;
+  if (!w || !h || std::uint64_t{w} * h > max_pixels || image.rgba.size() != std::uint64_t{w} * h * 4) return invalid;
   std::vector<std::byte> out(128 + image.rgba.size());
   auto                   put = [&](std::size_t offset, std::uint32_t value) {
     for (unsigned n = 0; n < 4; ++n) out[offset + n] = static_cast<std::byte>((value >> (8u * n)) & 0xffu);
@@ -992,7 +872,7 @@ auto encode_dds(Image const& image) -> result<std::vector<std::byte>> {
 
 auto encode_ppm(Image const& image) -> result<std::vector<std::byte>> {
   auto const w = image.width, h = image.height;
-  if (!w || !h || std::size_t{w} * h > max_pixels || image.rgba.size() != std::size_t{w} * h * 4) return invalid;
+  if (!w || !h || std::uint64_t{w} * h > max_pixels || image.rgba.size() != std::uint64_t{w} * h * 4) return invalid;
   auto const             header = std::format("P6\n{} {}\n255\n", w, h);
   std::vector<std::byte> out(header.size() + std::size_t{w} * h * 3);
   std::ranges::copy(std::as_bytes(std::span(header)), out.begin());
@@ -1009,9 +889,9 @@ auto encode_ppm(Image const& image) -> result<std::vector<std::byte>> {
 auto encode_image(Image const& image, int format) -> result<std::vector<std::byte>> {
   switch (format) {
   case 0 : return encode_bmp(image);
-  case 1 : return encode_wic(image, CLSID_WICJpegEncoder);
+  case 1 : return encode_media(image, image_format::jpeg);
   case 2 : return encode_tga(image);
-  case 3 : return encode_wic(image, CLSID_WICPngEncoder);
+  case 3 : return encode_media(image, image_format::png);
   case 4 : return encode_dds(image);
   case 5 : return encode_ppm(image);
   default: return invalid;
@@ -1024,7 +904,7 @@ auto dilate_alpha_edges(Image& image) -> void {
   if (
     !image.width
     || !image.height
-    || std::size_t{image.width} * image.height > max_pixels
+    || std::uint64_t{image.width} * image.height > max_pixels
     || image.rgba.size() != 4ull * image.width * image.height
   )
     return;

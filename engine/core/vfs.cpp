@@ -130,7 +130,7 @@ auto parse_ph3sx(std::string const& path, Bytes file, ArchiveIndex* index, std::
   auto const table_size   = fields.number();
   if (table_offset < 28 || table_offset > file.size() || table_size != file.size() - table_offset) return invalid;
   if (table_size > (256uz << 20u)) return invalid;
-  std::vector<std::byte> table(file.begin() + table_offset, file.end());
+  std::vector<std::byte> table(file.subspan(table_offset).begin(), file.end());
   shift_block(table, base, step);
   auto decoded = decode_table(table, true);
   if (!decoded) return invalid;

@@ -2,13 +2,13 @@ file(GLOB_RECURSE engine_modules CONFIGURE_DEPENDS "engine/*.cppm")
 file(GLOB_RECURSE engine_sources CONFIGURE_DEPENDS "engine/*.cpp")
 list(FILTER engine_sources EXCLUDE REGEX "/core/log[.]cpp$|/simd/(scalar|sse2|sse41|avx2|avx512)_(logic|media)[.]cpp$|_(windows|linux|macos|web|posix|portable|sdl)[.]cpp$")
 file(GLOB vendor_modules CONFIGURE_DEPENDS "third_party/wrapper/*.cppm")
-list(FILTER vendor_modules EXCLUDE REGEX "/spdlog[.]cppm$")
+list(FILTER vendor_modules EXCLUDE REGEX "/(stb|spdlog)[.]cppm$")
 file(GLOB bridges CONFIGURE_DEPENDS "third_party/wrapper/*.cpp")
 list(FILTER bridges EXCLUDE REGEX "/(spdlog_bridge|sdl_main|config_file|llfio_bridge)[.]cpp$|_(windows|linux|macos|web|posix)[.]cpp$")
 
 add_library(dnc_engine STATIC ${engine_sources} ${bridges} ${dnc_platform_sources})
 target_sources(dnc_engine PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine third_party/wrapper
-    FILES ${engine_modules} ${vendor_modules})
+    FILES ${engine_modules} ${vendor_modules} ${dnc_vendor_modules})
 target_compile_definitions(dnc_engine PRIVATE OV_EXCLUDE_STATIC_CALLBACKS)
 # Only runtime consumers need the audio archives. The vendor module still needs their headers.
 target_link_libraries(dnc_engine PUBLIC dnc_platform_defs dnc_checks
