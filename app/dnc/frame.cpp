@@ -185,17 +185,21 @@ auto Application::probe_motion() -> void {
     if (manager && shots) {
       std::string row =
         std::format("shot_sample {} {} {}", snapshot.tick, moved, static_cast<unsigned>(snapshot.reason));
+      using Identity = std::pair<unsigned, unsigned>;
+      std::vector<Identity> identities;
+      identities.reserve(snapshot.tracks.size());
+      for (auto const& track: snapshot.tracks) {
+        auto const& key = track.pose.key;
+        if (key.manager == reinterpret_cast<std::uintptr_t>(manager.get()))
+          identities.emplace_back(key.object.id, key.object.generation);
+      }
+      ranges::sort(identities);
       for (auto id: shots->shot_ids(game::ShotView::OWNER_NULL)) {
         auto* body = manager->movement_at(id);
         if (!body) continue;
         auto const index      = static_cast<unsigned>(id);
         auto const generation = manager->slot_ticket(index).generation;
-        auto const mapped     = ranges::any_of(snapshot.tracks, [&](auto const& track) {
-          auto const& key = track.pose.key;
-          return key.manager == reinterpret_cast<std::uintptr_t>(manager.get())
-              && key.object.id == index
-              && key.object.generation == generation;
-        });
+        auto const mapped     = ranges::binary_search(identities, Identity{index, generation});
         std::format_to(
           std::back_inserter(row),
           " {},{},{},{},{}",
@@ -215,9 +219,11 @@ auto Application::probe_motion() -> void {
   if (!moved && reason == Reason::none) reason = shown ? Reason::geometry : Reason::budget;
   ++coverage.reasons[static_cast<std::size_t>(reason)];
   for (auto const& track: snapshot.tracks) {
-    auto const d      = track.pose.to - track.pose.from;
-    auto const length = std::hypot(d.x, d.y);
     ++coverage.tracks;
+    // An unresolved player/item has no authoritative endpoint yet.
+    if ((track.pose.player || track.pose.item) && !snapshot.resolved) continue;
+    auto const d       = track.pose.to - track.pose.from;
+    auto const length  = std::hypot(d.x, d.y);
     coverage.distance += length;
     if (moved) coverage.projected += length;
   }
