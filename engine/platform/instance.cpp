@@ -16,6 +16,7 @@ import std;
 import dnc.vendor.sdl;
 #ifdef __linux__
 import dnc.vendor.ipc;
+import dnc.engine.core.callback;
 #endif
 
 import dnc.engine.asset.unicode;
@@ -155,7 +156,7 @@ struct SingleInstance::Impl {
     if (!listener) listener = std::make_unique<ipc::Listener>();
     return listener->start(key, SDL_GetWindowID(window), receive, [](void* context, std::vector<std::string> paths) {
       auto& callback = *static_cast<ReceivePaths*>(context);
-      return callback && callback(std::move(paths));
+      return callback && callback.operator()(std::move(paths));
     });
   }
 #  endif
