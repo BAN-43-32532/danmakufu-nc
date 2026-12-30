@@ -100,21 +100,23 @@ constexpr auto identity() noexcept -> Mat4 { return {{{{1, 0, 0, 0}, {0, 1, 0, 0
 
 constexpr auto transpose(Mat4 const& a) noexcept -> Mat4 {
   Mat4 out;
-  for (int i = 0; i < 4; ++i)
-    for (int j = 0; j < 4; ++j) out.m[i][j] = a.m[j][i];
+  for (std::size_t i = 0; i < 4; ++i)
+    for (std::size_t j = 0; j < 4; ++j) out.m[i][j] = a.m[j][i];
   return out;
 }
 
 constexpr auto mul(Mat4 const& a, Mat4 const& b) noexcept -> Mat4 {
   Mat4 out;
-  for (int i = 0; i < 4; ++i)
-    for (int j = 0; j < 4; ++j)
-      for (int k = 0; k < 4; ++k) out.m[i][j] += a.m[i][k] * b.m[k][j];
+  for (std::size_t i = 0; i < 4; ++i)
+    for (std::size_t j = 0; j < 4; ++j)
+      for (std::size_t k = 0; k < 4; ++k) out.m[i][j] += a.m[i][k] * b.m[k][j];
   return out;
 }
 
 constexpr auto mul(Vec4 v, Mat4 const& a) noexcept -> Vec4 {
-  auto const column = [&](int j) { return v.x * a.m[0][j] + v.y * a.m[1][j] + v.z * a.m[2][j] + v.w * a.m[3][j]; };
+  auto const column = [&](std::size_t j) {
+    return v.x * a.m[0][j] + v.y * a.m[1][j] + v.z * a.m[2][j] + v.w * a.m[3][j];
+  };
   return {column(0), column(1), column(2), column(3)};
 }
 

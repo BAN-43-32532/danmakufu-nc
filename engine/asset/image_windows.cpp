@@ -1,5 +1,6 @@
 module;
 // clang-format off
+#include <version>
 #include <windows.h>
 #include <objbase.h>
 #include <shlwapi.h>

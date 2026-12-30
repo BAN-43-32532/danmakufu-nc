@@ -300,7 +300,9 @@ class RecordBuffer {
  public:
   auto clear_contents() -> void { entries_.clear(); }
 
-  auto erase(std::string_view key) -> void { entries_.erase(key); }
+  auto erase(std::string_view key) -> void {
+    if (auto it = entries_.find(key); it != entries_.end()) entries_.erase(it);
+  }
 
   [[nodiscard]] auto get_entry_count() const noexcept -> int { return static_cast<int>(entries_.size()); }
 

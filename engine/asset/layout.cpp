@@ -354,7 +354,7 @@ place_text(TextInfo const& info, LayoutOptions const& options, engine::FunctionR
   if (options.height > 0 && options.vertical == Align::bottom) y += std::int64_t{options.height} - info.height;
   int height{};
   for (int i = std::ranges::max(1, info.first) - 1; i < info.last && std::cmp_less(i, info.lines.size()); ++i) {
-    auto const&  line = info.lines[i];
+    auto const&  line = info.lines[static_cast<std::size_t>(i)];
     std::int64_t x    = i ? 0 : options.left;
     if (options.horizontal == Align::left && i && info.indent) x = options.font.height;
     if (options.width > 0 && options.horizontal == Align::center) x += std::int64_t{options.width / 2} - line.width / 2;

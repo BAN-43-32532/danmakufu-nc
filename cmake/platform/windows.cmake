@@ -83,3 +83,4 @@ list(APPEND dnc_platform_sources
     engine/graphics/probe_windows.cpp
     engine/script/native_windows.cpp
     engine/graphics/d3d11.cpp engine/graphics/d3d12.cpp)
+list(APPEND dnc_platform_sources third_party/wrapper/dxbc.cpp)

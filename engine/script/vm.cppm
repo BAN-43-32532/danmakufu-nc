@@ -490,7 +490,7 @@ class CompiledScript {
     BlockKind                    kind;
 
     Block(int the_level, BlockKind the_kind):
-      level(the_level), arguments(0), name(), func(nullptr), codes(), kind(the_kind) {}
+      level(static_cast<unsigned>(the_level)), arguments(0), name(), func(nullptr), codes(), kind(the_kind) {}
   };
 
  private:

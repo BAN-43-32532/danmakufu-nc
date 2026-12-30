@@ -96,7 +96,7 @@ auto Random::xoshiro_real(double low, double high, Observe trace) noexcept -> do
 
 auto Random::reseed(Observe trace) -> int {
   auto value = integer(0, std::numeric_limits<int>::max(), trace);
-  initialize(value);
+  initialize(static_cast<std::uint32_t>(value));
   return value;
 }
 

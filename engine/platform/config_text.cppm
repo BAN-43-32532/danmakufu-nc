@@ -428,8 +428,8 @@ struct CacheResult {
         zh += std::format("{}首项：{}", line, first);
         ja += std::format("{}最初のエラー：{}", line, first);
       } else if (!s.scripts && !s.shaders) {
-        for (auto [i, msg]: result.status | std::views::enumerate)
-          msg.append(line).append((cli ? cli_empty_cache : empty_cache)[static_cast<std::size_t>(i)]);
+        for (std::size_t i{}; i < result.status.size(); ++i)
+          result.status[i].append(line).append((cli ? cli_empty_cache : empty_cache)[i]);
       }
     }
     return result;

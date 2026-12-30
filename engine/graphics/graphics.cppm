@@ -441,8 +441,8 @@ inline constexpr unsigned submission_capacity = 4096;
 // Pages never move while a recorded batch borrows its vertex ranges.
 class ScratchArena {
   struct Page {
-    ByteStorage<std::byte> data;
-    std::size_t            used{};
+    std::unique_ptr<Vertex2d[]> data;
+    std::size_t                 capacity{}, used{};
   };
 
   std::vector<Page> pages_;
@@ -459,36 +459,28 @@ class ScratchArena {
   // Only join allocations ending at the cursor of the same backing array.
   [[nodiscard]] auto join(std::span<Vertex2d const>& first, std::span<Vertex2d const> last) const noexcept -> bool {
     if (first.empty() || last.empty() || page_ >= pages_.size()) return false;
-    auto const& page  = pages_[page_];
-    auto const  bytes = first.size_bytes() + last.size_bytes();
-    if (
-      bytes > page.used
-      || page.data.get() + (page.used - bytes) != reinterpret_cast<std::byte const*>(first.data())
-      || first.data() + first.size() != last.data()
-    )
-      return false;
+    auto const& page = pages_[page_];
+    if (last.size() > page.used || first.size() > page.used - last.size()) return false;
     auto const count = first.size() + last.size();
-    first            = {std::start_lifetime_as_array<Vertex2d>(page.data.get() + (page.used - bytes), count), count};
+    if (page.data.get() + (page.used - count) != first.data() || first.data() + first.size() != last.data())
+      return false;
+    first = {first.data(), count};
     return true;
   }
 
-  template<class T>
-  requires(
-    std::is_trivially_copyable_v<T> && std::is_trivially_destructible_v<T> && alignof(T) <= alignof(std::max_align_t)
-  )
+  template<std::same_as<Vertex2d> T>
   [[nodiscard]] auto allocate(std::size_t n) -> std::span<T> {
     if (!n || n > std::numeric_limits<std::size_t>::max() / sizeof(T)) return {};
-    auto const bytes = n * sizeof(T);
     for (;; ++page_) {
       if (page_ == pages_.size()) {
-        auto const size = std::ranges::max(bytes, 65536uz);
-        pages_.push_back({.data = ByteStorage<std::byte>{size}});
+        auto const capacity = std::ranges::max(n, 65536uz / sizeof(T));
+        pages_.push_back({.data = std::make_unique_for_overwrite<T[]>(capacity), .capacity = capacity});
       }
-      auto&      page  = pages_[page_];
-      auto const start = (page.used + alignof(T) - 1) & ~(alignof(T) - 1);
-      if (start > page.data.size() || bytes > page.data.size() - start) continue;
-      page.used = start + bytes;
-      return {std::start_lifetime_as_array<T>(page.data.get() + start, n), n};
+      auto& page = pages_[page_];
+      if (n > page.capacity - page.used) continue;
+      auto* start = page.data.get() + page.used;
+      page.used  += n;
+      return {start, n};
     }
   }
 };

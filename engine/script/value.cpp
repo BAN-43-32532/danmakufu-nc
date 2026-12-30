@@ -145,7 +145,7 @@ struct ArrayStorage {
     }
     auto const total = small_numbers().size + data.size();
     if (total <= small_numbers().values.size()) {
-      std::ranges::copy(data, small_numbers().values.begin() + small_numbers().size);
+      std::ranges::copy(data, std::span{small_numbers().values}.subspan(small_numbers().size).begin());
       small_numbers().size = total;
       return;
     }
@@ -173,13 +173,13 @@ static_assert(sizeof(ArrayStorage) <= 64 && alignof(ArrayStorage) >= 2);
 
 Value::Value(std::unique_ptr<ArrayStorage> data) noexcept {
   // Ownership passes into the tagged word. Further copies use the intrusive count.
-  auto const address = std::bit_cast<std::uintptr_t>(data.release());
+  auto const address = std::uint64_t{std::bit_cast<std::uintptr_t>(data.release())};
   if (address > payload) std::abort();
   bits_ = heap_array_tag | address;
 }
 
 auto Value::sequence(void* descriptor) -> Value {
-  auto const addr = std::bit_cast<std::uintptr_t>(descriptor);
+  auto const addr = std::uint64_t{std::bit_cast<std::uintptr_t>(descriptor)};
   if (addr > payload) return Value(std::make_unique<ArrayStorage>(descriptor));
   Value result;
   result.bits_ = inline_array_tag | addr;
@@ -330,7 +330,7 @@ auto Value::utf8(std::span<char> buffer, std::string& overflow) const -> std::st
 
 auto Value::descriptor() const noexcept -> void* {
   if (!is_array()) return nullptr;
-  return inline_empty() ? std::bit_cast<void*>(bits_ & payload) : storage()->descriptor;
+  return inline_empty() ? std::bit_cast<void*>(static_cast<std::uintptr_t>(bits_ & payload)) : storage()->descriptor;
 }
 
 auto Value::published() const noexcept -> bool { return bits_ >= heap_array_tag && storage()->shared; }

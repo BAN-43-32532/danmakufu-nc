@@ -1614,21 +1614,17 @@ struct NativeCalls {
   // Start real C++ object lifetimes for the callback. The source VM slots
   // and constant pool retain ownership throughout the non-reentrant call.
   struct Arguments {
-    alignas(ScriptValue) std::array<std::byte, max_generic_args * sizeof(ScriptValue)> raw_slots{};
-    ScriptValue* slots;
-    unsigned     size;
+    std::array<ScriptValue, max_generic_args> storage{};
+    ScriptValue*                              slots;
+    unsigned                                  size;
 
-    Arguments(void const* raw, unsigned count) noexcept:
-      slots(count ? std::start_lifetime_as_array<ScriptValue>(raw_slots.data(), count) : nullptr), size(count) {
+    Arguments(void const* raw, unsigned count) noexcept: slots(count ? storage.data() : nullptr), size(count) {
       auto const* words = static_cast<std::uint64_t const*>(raw);
-      for (unsigned i = 0; i < size; ++i) std::construct_at(slots + i, ScriptValue(Cell::from_raw(words[i])));
+      for (unsigned i = 0; i < size; ++i) slots[i].cell_ = Cell::from_raw(words[i]);
     }
 
     ~Arguments() {
-      for (unsigned i = 0; i < size; ++i) {
-        slots[i].cell_.into_raw();
-        std::destroy_at(slots + i);
-      }
+      for (unsigned i = 0; i < size; ++i) { slots[i].cell_.into_raw(); }
     }
   };
 

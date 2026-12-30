@@ -52,7 +52,7 @@ auto high_contrast() noexcept -> bool {
 #endif
 }
 
-auto set_window_icon(SDL_Window* target, WindowIcon kind) noexcept -> void {
+auto set_window_icon([[maybe_unused]] SDL_Window* target, [[maybe_unused]] WindowIcon kind) noexcept -> void {
 #ifdef _WIN32
   auto window = static_cast<HWND>(native_window_handle(target));
   if (!window) return;
@@ -70,7 +70,7 @@ auto set_window_icon(SDL_Window* target, WindowIcon kind) noexcept -> void {
 #endif
 }
 
-auto title_bar(SDL_Window* owner, bool dark) noexcept -> void {
+auto title_bar([[maybe_unused]] SDL_Window* owner, [[maybe_unused]] bool dark) noexcept -> void {
 #ifdef _WIN32
   if (!owner) return;
   auto module = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);

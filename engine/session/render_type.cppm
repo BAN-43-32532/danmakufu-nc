@@ -45,9 +45,9 @@ struct NormalVertex {
 
 inline auto inverse(math::Mat4* out, std::nullptr_t, math::Mat4 const* matrix) -> math::Mat4* {
   auto a = *matrix, inv = math::identity();
-  for (int i = 0; i < 4; ++i) {
-    int k = i;
-    for (int j = i + 1; j < 4; ++j)
+  for (std::size_t i = 0; i < 4; ++i) {
+    auto k = i;
+    for (std::size_t j = i + 1; j < 4; ++j)
       if (std::abs(a.m[j][i]) > std::abs(a.m[k][i])) k = j;
     if (a.m[k][i] == 0) return nullptr;
     if (i != k) {
@@ -55,14 +55,14 @@ inline auto inverse(math::Mat4* out, std::nullptr_t, math::Mat4 const* matrix) -
       std::ranges::swap(inv.m[i], inv.m[k]);
     }
     float divisor = a.m[i][i];
-    for (int j = 0; j < 4; ++j) {
+    for (std::size_t j = 0; j < 4; ++j) {
       a.m[i][j]   /= divisor;
       inv.m[i][j] /= divisor;
     }
-    for (int r = 0; r < 4; ++r)
+    for (std::size_t r = 0; r < 4; ++r)
       if (r != i) {
         float f = a.m[r][i];
-        for (int j = 0; j < 4; ++j) {
+        for (std::size_t j = 0; j < 4; ++j) {
           a.m[r][j]   -= a.m[i][j] * f;
           inv.m[r][j] -= inv.m[i][j] * f;
         }

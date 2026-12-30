@@ -380,7 +380,7 @@ class Value {
     if (x >= -bound && x < bound) {
       bits_ = integer_tag | (static_cast<std::uint64_t>(x) & payload);
     } else {
-      auto const address = std::bit_cast<std::uintptr_t>(new WideInteger{x});
+      auto const address = std::uint64_t{std::bit_cast<std::uintptr_t>(new WideInteger{x})};
       if (address > payload) std::terminate();
       bits_ = wide_integer_tag | address;
     }

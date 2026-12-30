@@ -385,7 +385,7 @@ auto build_switches(Program& p) -> void {
           break;
         auto const& fallback = p.literals[body[cursor].operand];
         if (fallback.kind != Kind::boolean || fallback.number != 0. || body[test].operand <= test + 1) break;
-        if (std::ranges::any_of(jumps.begin() + pc + 1, jumps.begin() + test, [](auto count) { return count != 0; }))
+        if (std::ranges::any_of(std::span{jumps}.subspan(pc + 1, test - pc - 1), [](auto count) { return count != 0; }))
           break;
         for (auto key: keys) arms.try_emplace(key, test + 1);
         labels += static_cast<unsigned>(keys.size());

@@ -51,7 +51,7 @@ struct TimedToken {
 [[nodiscard]] constexpr auto utf16_unit_count(std::wstring_view text) noexcept -> std::size_t {
   if constexpr (sizeof(wchar_t) == 2) return text.size();
   return text.size() + static_cast<std::size_t>(std::ranges::count_if(text, [](wchar_t ch) {
-    return static_cast<char32_t>(ch) > 0xffffu;
+    return (static_cast<char32_t>(ch) >> 16u) != 0;
   }));
 }
 

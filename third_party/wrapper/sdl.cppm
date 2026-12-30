@@ -140,8 +140,6 @@ using ::SDL_GLContext;
 using ::SDL_GL_CONTEXT_MAJOR_VERSION;
 using ::SDL_GL_CONTEXT_MINOR_VERSION;
 using ::SDL_GL_CONTEXT_PROFILE_MASK;
-using ::SDL_GL_CONTEXT_PROFILE_CORE;
-using ::SDL_GL_CONTEXT_PROFILE_ES;
 using ::SDL_GL_DEPTH_SIZE;
 using ::SDL_GL_STENCIL_SIZE;
 using ::SDL_InitSubSystem;
@@ -247,6 +245,9 @@ using ::Uint32;
 
 // Capture SDL macros while the platform definitions are visible.
 export namespace sdl {
+inline constexpr int gl_core = SDL_GL_CONTEXT_PROFILE_CORE;
+inline constexpr int gl_es = SDL_GL_CONTEXT_PROFILE_ES;
+inline constexpr auto window_opengl = SDL_WINDOW_OPENGL;
 inline constexpr auto button_left = SDL_BUTTON_LEFT;
 inline constexpr auto button_middle = SDL_BUTTON_MIDDLE;
 inline constexpr auto button_right = SDL_BUTTON_RIGHT;

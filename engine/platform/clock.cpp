@@ -13,13 +13,13 @@ import dnc.vendor.sdl;
 
 namespace engine::platform {
 namespace {
-constexpr std::int64_t high_res_spin_margin_ns = 700'000;
-constexpr std::int64_t low_res_spin_margin_ns  = 2'000'000;
-constexpr std::int64_t low_res_yield_margin_ns = 500'000;
-constexpr std::int64_t timer_wait_slack_ms     = 20;
-constexpr std::int64_t vblank_clamp_ns         = 250'000;
-constexpr std::int64_t min_refresh_ns          = 500'000;
-constexpr std::int64_t max_refresh_ns          = 100'000'000;
+constexpr std::int64_t                  high_res_spin_margin_ns = 700'000;
+constexpr std::int64_t                  low_res_spin_margin_ns  = 2'000'000;
+constexpr std::int64_t                  low_res_yield_margin_ns = 500'000;
+[[maybe_unused]] constexpr std::int64_t timer_wait_slack_ms     = 20;
+constexpr std::int64_t                  vblank_clamp_ns         = 250'000;
+constexpr std::int64_t                  min_refresh_ns          = 500'000;
+constexpr std::int64_t                  max_refresh_ns          = 100'000'000;
 
 // Match fractional video standards (e.g. 59.94/60) without locking a requested
 // 61 or 121 Hz logic clock to a 60 Hz display.

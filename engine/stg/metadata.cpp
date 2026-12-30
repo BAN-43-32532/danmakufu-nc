@@ -266,7 +266,8 @@ auto scan_metadata(std::string const& path, bool require_header, bool extended) 
       auto name = base + entry.directory + entry.name;
       if (excluded_extension(vfs::split_path(name).ext, extended) || entry.size > std::numeric_limits<int>::max())
         continue;
-      std::vector<std::byte> source(entry.size);
+      if (entry.size > std::numeric_limits<std::size_t>::max()) return {};
+      std::vector<std::byte> source(static_cast<std::size_t>(entry.size));
       if (entry.read(source)) collect({name, path, source, require_header});
     }
   } else if (!excluded_extension(vfs::split_path(path).ext, extended)) {
