@@ -6,9 +6,9 @@ module;
 // Certificate declarations use Win32 types.
 #  include <wincrypt.h>
 #endif
-#include <curl/curl.h>
 module dnc.engine.platform.http;
 import std;
+import dnc.vendor.curl;
 import dnc.engine.core.callback;
 
 namespace engine::http {
@@ -74,7 +74,7 @@ struct Transfer {
 };
 
 struct Runtime {
-  bool ready = curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK;
+  bool ready = curl_global_init(curl_global_default) == CURLE_OK;
 
   ~Runtime() {
     if (ready) curl_global_cleanup();
@@ -117,7 +117,7 @@ auto fetch(Request request, std::stop_token stop, FunctionRef<bool(std::span<cha
     || !option(CURLOPT_NOPROXY, "127.0.0.1")
     || !option(CURLOPT_SSL_VERIFYPEER, 1L)
     || !option(CURLOPT_SSL_VERIFYHOST, 2L)
-    || !option(CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2))
+    || !option(CURLOPT_SSLVERSION, static_cast<long>(curl_tls_12))
     || !option(CURLOPT_CONNECTTIMEOUT, static_cast<long>(connect_timeout.count()))
     || !option(CURLOPT_TIMEOUT, static_cast<long>(timeout.count()))
     || !option(CURLOPT_NOBODY, request.head ? 1L : 0L)
@@ -133,7 +133,7 @@ auto fetch(Request request, std::stop_token stop, FunctionRef<bool(std::span<cha
 #ifdef _WIN32
   if (secure) {
     auto      pem = roots();
-    curl_blob bundle{pem.data(), pem.size() + 1, CURL_BLOB_COPY};
+    curl_blob bundle{pem.data(), pem.size(), curl_blob_copy};
     if (pem.empty() || !option(CURLOPT_CAINFO_BLOB, &bundle)) return std::unexpected(Error::setup);
   }
 #endif

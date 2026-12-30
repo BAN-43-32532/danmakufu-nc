@@ -16,6 +16,7 @@ dnc_dependency(curl curl/curl e84766b621302deca6061aa5687a24e73bfaabbe
     "CURL_USE_MBEDTLS ON" "CURL_USE_OPENSSL OFF" "CURL_USE_SCHANNEL OFF"
     "CURL_USE_LIBPSL OFF" "CURL_USE_LIBSSH2 OFF" "USE_LIBIDN2 OFF" "USE_NGHTTP2 OFF"
     "CURL_ZLIB OFF" "CURL_BROTLI OFF" "CURL_ZSTD OFF")
-set_property(SOURCE engine/platform/http.cpp APPEND PROPERTY COMPILE_DEFINITIONS CURL_STATICLIB)
-set_property(SOURCE engine/platform/http.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${curl_SOURCE_DIR}/include")
+list(APPEND dnc_vendor_modules third_party/wrapper/curl.cppm)
+set_property(SOURCE third_party/wrapper/curl.cppm APPEND PROPERTY COMPILE_DEFINITIONS CURL_STATICLIB)
+set_property(SOURCE third_party/wrapper/curl.cppm APPEND PROPERTY INCLUDE_DIRECTORIES "${curl_SOURCE_DIR}/include")
 list(APPEND dnc_engine_libraries "$<LINK_ONLY:CURL::libcurl>")

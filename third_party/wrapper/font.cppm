@@ -24,9 +24,8 @@ module;
 export module dnc.vendor.font;
 #if !defined(__GNUC__) || defined(__clang__)
 import std;
-namespace ranges = std::ranges;
-
 #endif
+namespace ranges = std::ranges;
 
 export namespace font {
 [[nodiscard]] inline auto canonical(std::string_view name) noexcept -> std::string_view {
