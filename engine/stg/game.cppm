@@ -4047,7 +4047,7 @@ class StgShotDataList {
   };
 
  public:
-  StgShotDataList() { list_renderer_.resize(RENDER_TYPE_COUNT); }
+  StgShotDataList();
 
   auto get_texture_count() -> int { return static_cast<int>(list_texture_.size()); }
 
@@ -4136,6 +4136,8 @@ class StgShotRenderer: public RenderBatch {
 
   auto render_frame() -> void;
 };
+
+inline StgShotDataList::StgShotDataList() { list_renderer_.resize(RENDER_TYPE_COUNT); }
 
 struct ShotView {
   using Beam = engine::world::Beam;
@@ -4371,7 +4373,7 @@ class StgItemDataList {
   };
 
  public:
-  StgItemDataList() { list_renderer_.resize(RENDER_TYPE_COUNT); }
+  StgItemDataList();
 
   auto get_texture_count() -> int { return static_cast<int>(list_texture_.size()); }
 
@@ -4449,6 +4451,8 @@ class StgItemRenderer: public RenderBatch {
 
   auto render_frame() -> void;
 };
+
+inline StgItemDataList::StgItemDataList() { list_renderer_.resize(RENDER_TYPE_COUNT); }
 struct ShotContact;
 class StgPlayerObject;
 class StgPlayerSpellManageObject;
