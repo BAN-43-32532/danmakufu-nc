@@ -1,25 +1,20 @@
 module dnc.engine.asset.mesh;
 import std;
+import dnc.engine.core.parse;
 import dnc.engine.asset.unicode;
 
 namespace engine::mesh {
 namespace {
 using View = std::string_view;
 
-struct Tokens {
-  View rest;
-  bool valid{true};
+struct Tokens: parse::Cursor {
+  explicit Tokens(View input) noexcept: Cursor{input} {}
 
-  auto trim() -> void {
-    auto const i = rest.find_first_not_of(" \t\r");
-    rest         = i == View::npos ? View{} : rest.substr(i);
-  }
+  auto trim() noexcept -> void { Cursor::trim(" \t\r"); }
 
-  auto take(char c) -> bool {
+  auto take(char c) noexcept -> bool {
     trim();
-    if (!rest.starts_with(c)) return false;
-    rest.remove_prefix(1);
-    return true;
+    return Cursor::take(c);
   }
 
   auto word() -> View {
@@ -34,9 +29,9 @@ struct Tokens {
     if (!take('"')) return false;
     auto const n = rest.find('"');
     if (n == View::npos) return false;
-    auto const name = text::decode_text(std::as_bytes(std::span(rest).first(n)), text::script_codepage());
+    auto name = text::decode_text(std::as_bytes(std::span(rest).first(n)), text::script_codepage());
     if (!name) return false;
-    dest = name->text;
+    dest = std::move(name->text);
     rest.remove_prefix(n + 1);
     return true;
   }
@@ -46,13 +41,8 @@ struct Tokens {
     trim();
     take('+');
     T v{};
-    if (rest.empty()) {
-      valid = false;
-      return v;
-    }
-    auto const r = std::from_chars(rest.data(), rest.data() + rest.size(), v);
-    if (r.ec != std::errc{}) valid = false;
-    else rest.remove_prefix(static_cast<std::size_t>(r.ptr - rest.data()));
+
+    if (!Cursor::number(v)) return {};
     return v;
   }
 
@@ -73,18 +63,33 @@ struct Tokens {
 
   // Return a view into the original line, including quoted paths containing parentheses.
   auto argument() -> Tokens {
-    if (!take('(')) return {{}, false};
-    bool quoted = false;
-    for (std::size_t i = 0; i < rest.size(); ++i) {
-      if (rest[i] == '"') quoted = !quoted;
-      if (!quoted && rest[i] == ')') {
-        auto const part = rest.substr(0, i);
-        rest.remove_prefix(i + 1);
-        return {part};
-      }
+    auto invalid = [] {
+      Tokens result{View{}};
+      result.reject(parse::Error::delimiter);
+      return result;
+    };
+    auto selected = branch();
+    selected.trim(" \t\r");
+    if (!selected.take('(')) return invalid();
+
+    bool       quoted{};
+    auto const input = selected.rest;
+    while (!selected.rest.empty()) {
+      if (selected.take('"')) quoted = !quoted;
+      else if (!quoted && selected.take(')')) {
+        if (!commit(selected)) return invalid();
+        return Tokens{input.substr(0, input.size() - rest.size() - 1)};
+      } else selected.rest.remove_prefix(1);
     }
-    return {{}, false};
+    return invalid();
   }
+};
+
+enum class Property : std::uint8_t { other, color, texture, power, diffuse, ambient, specular, emissive };
+
+struct MaterialSchema {
+  Property col{Property::color}, tex{Property::texture}, power{Property::power};
+  Property dif{Property::diffuse}, amb{Property::ambient}, spc{Property::specular}, emi{Property::emissive};
 };
 
 auto material(Tokens line, Material& m) -> bool {
@@ -94,24 +99,30 @@ auto material(Tokens line, Material& m) -> bool {
     auto const key = line.word();
     if (key.empty()) return true;
     auto args = line.argument();
-    if (!args.valid) return false;
+    if (!args.valid()) return false;
     auto& s = m.surface;
-    if (key == "col") base = {args.real(), args.real(), args.real(), args.real()};
-    else if (key == "tex") {
-      if (!args.quoted(m.texture)) return false;
-    } else if (key == "power") s.power = args.real();
-    else if (key == "dif" || key == "amb" || key == "spc" || key == "emi") {
-      auto const f     = args.real();
-      auto&      color = key == "dif" ? s.diffuse : key == "amb" ? s.ambient : key == "spc" ? s.specular : s.emissive;
-      color            = {base.r * f, base.g * f, base.b * f, base.a};
-    }
-    // Woo consumes tex itself, but other quoted attributes (notably
-    // bump and aplane) pass through its generic material-name branch.
-    else {
+
+    MaterialSchema schema{};
+    auto           property = Property::other;
+    if (!parse::field(schema, key, [&](Property value, std::size_t) { property = value; })) {
+      // Unknown quoted attributes still replace the material name in Woo.
       args.trim();
       if (args.rest.starts_with('"') && !args.quoted(m.name)) return false;
+      continue;
     }
-    if (!args.valid) return false;
+    if (property == Property::color) base = {args.real(), args.real(), args.real(), args.real()};
+    else if (property == Property::texture) {
+      if (!args.quoted(m.texture)) return false;
+    } else if (property == Property::power) s.power = args.real();
+    else {
+      auto const f     = args.real();
+      auto&      color = property == Property::diffuse  ? s.diffuse
+                       : property == Property::ambient  ? s.ambient
+                       : property == Property::specular ? s.specular
+                                                        : s.emissive;
+      color            = {base.r * f, base.g * f, base.b * f, base.a};
+    }
+    if (!args.valid()) return false;
   }
 }
 
@@ -128,7 +139,7 @@ auto face(
   MqoMode                        mode
 ) -> bool {
   auto const count = line.number<std::size_t>();
-  if (!line.valid || !count || count > line.rest.size() / 2) return false;
+  if (!line.valid() || !count || count > line.rest.size() / 2) return false;
   auto                  id       = std::int32_t{-1};
   bool const            extended = mode == MqoMode::extended;
   std::array<Vertex, 4> corners{};
@@ -144,7 +155,7 @@ auto face(
     auto const key = line.word();
     if (key.empty()) break;
     auto args = line.argument();
-    if (!args.valid) return false;
+    if (!args.valid()) return false;
     if (key == "V") {
       for (std::size_t i = 0; i < count; ++i) {
         auto const j = args.number<std::size_t>();
@@ -160,7 +171,7 @@ auto face(
         auto const uv = math::Vec2{args.real(), args.real()};
         if (!v.empty()) v[i].uv = uv;
       }
-    if (!args.valid) return false;
+    if (!args.valid()) return false;
   }
   if (!indexed) return false;
   // Woo reserves six zero vertices at the end of this material for each unsupported polygon.
@@ -232,22 +243,22 @@ auto object(Tokens& input, Model& model, MqoMode mode, std::vector<Tint>& tints)
     auto const key = line.word();
     if (key == "visible") {
       visible = line.integer() == 15;
-      if (!line.valid) return false;
+      if (!line.valid()) return false;
     } else if (mode == MqoMode::extended && key == "color") {
       tint = {line.real(), line.real(), line.real(), 1};
-      if (!line.valid) return false;
+      if (!line.valid()) return false;
     } else if (mode == MqoMode::extended && key == "color_type") {
       tinted = line.integer() == 1;
-      if (!line.valid) return false;
+      if (!line.valid()) return false;
     } else if (key == "vertex" || key == "face") {
       auto const n = line.number<std::size_t>();
-      if (!line.valid || !line.take('{') || n > input.rest.size()) return false;
+      if (!line.valid() || !line.take('{') || n > input.rest.size()) return false;
       if (key == "vertex") points.reserve(n);
       for (std::size_t i = 0; i < n; ++i) {
         Tokens row{input.next()};
         if (key == "vertex") {
           points.push_back({row.real(), row.real(), -row.real()});
-          if (!row.valid) return false;
+          if (!row.valid()) return false;
         } else if (!face(row, points, groups, model.materials.size(), mode)) return false;
       }
       if (!input.next().starts_with('}')) return false;
@@ -288,9 +299,9 @@ auto parse_mqo(std::span<std::byte const> bytes, MqoMode mode) -> result<Model> 
     auto const key = line.word();
     if (key == "Material") {
       auto const n = line.number<std::size_t>();
-      if (!line.valid || !line.take('{') || n > input.rest.size()) return invalid;
+      if (!line.valid() || !line.take('{') || n > input.rest.size()) return invalid;
       for (std::size_t i = 0; i < n; ++i)
-        if (!material({input.next()}, model.materials.emplace_back())) return invalid;
+        if (!material(Tokens{input.next()}, model.materials.emplace_back())) return invalid;
       if (!input.next().starts_with('}')) return invalid;
     } else if (key == "Object") {
       if (!line.rest.contains('{') || !object(input, model, mode, tints)) return invalid;
