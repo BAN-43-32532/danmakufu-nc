@@ -31,7 +31,7 @@ struct QuadBatchBuilder {
     Color      tint{0xffffffffu};
   };
 
-  std::vector<ecs::MotionSnapshot> motion;
+  std::vector<ecs::MotionSnapshot> motion{};
   std::vector<TransformedVertex>   vertices;
   static constexpr std::size_t     limit = 65536;
   bool                             extended{};

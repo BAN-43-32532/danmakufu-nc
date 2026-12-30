@@ -82,7 +82,7 @@ auto verify(std::string_view backend) -> void {
   check(pixels(display.output) == half);
   // Start with a persistent green history, composite one translucent moving subject,
   // then sample the result through a translated fullscreen display matrix.
-  auto history           = std::make_shared<session::GpuImage>();
+  std::shared_ptr<session::GpuImage> history{std::make_unique<session::GpuImage>()};
   history->target        = true;
   history->pixels.width  = 32;
   history->pixels.height = 24;
