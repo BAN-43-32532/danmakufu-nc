@@ -1,7 +1,6 @@
 export module dnc.engine.core.type;
 import std;
 import dnc.engine.core.callback;
-import dnc.vendor.llfio;
 
 export namespace engine::limit {
 // Bound recursion, total value count and decoded storage independently for untrusted records.
@@ -42,55 +41,66 @@ using Bytes = std::span<std::byte const>;
 enum class Error : std::uint8_t { open, read, write, size, close, flush, replace };
 using Status = std::expected<void, Error>;
 
-inline constexpr auto script_cache = L"dnc_cache\\script";
-inline constexpr auto shader_cache = L"dnc_cache\\shader";
-inline constexpr auto native_key   = L"native.key";
+inline constexpr std::string_view script_cache{"dnc_cache/script"};
+inline constexpr std::string_view shader_cache{"dnc_cache/shader"};
+inline constexpr std::string_view native_key{"native.key"};
 
 [[nodiscard]] auto extended_path(Path const& path) -> Path;
+[[nodiscard]] auto native_path(std::string_view path) -> Path;
+
+[[nodiscard]] inline auto as_native(std::filesystem::path const& path) noexcept -> Path const& { return path.native(); }
+
+[[nodiscard]] inline auto as_native(Path const& path) noexcept -> Path const& { return path; }
+
+[[nodiscard]] inline auto as_native(Path::value_type const* path) -> Path { return Path{path}; }
+
+template<class T>
+requires std::convertible_to<T const&, std::string_view> && (!std::same_as<T, Path>)
+[[nodiscard]] auto as_native(T const& path) -> Path {
+  return native_path(path);
+}
+template<class T>
+concept PathInput = requires(T const& path) { as_native(path); };
 
 class File {
-  struct Close {
-    auto operator()(bridge::Handle* handle) const noexcept -> void { bridge::destroy(handle); }
-  };
-
-  std::unique_ptr<bridge::Handle, Close> handle_;
-
-  [[nodiscard]] static auto open(Path const& path, bridge::Access mode) noexcept -> std::expected<File, Error> {
-    File file;
-    file.handle_.reset(bridge::open(extended_path(path).c_str(), mode));
-    if (!file) return std::unexpected(Error::open);
-    return file;
-  }
+  enum class Access { read, append, exclusive };
+  std::intptr_t             handle_{-1};
+  bool                      append_{};
+  [[nodiscard]] static auto open(Path const& path, Access mode) noexcept -> std::expected<File, Error>;
 
  public:
-  [[nodiscard]] static auto reader(Path const& path) noexcept -> std::expected<File, Error> {
-    return open(path, bridge::Access::read);
+  File() = default;
+
+  File(File&& other) noexcept: handle_{std::exchange(other.handle_, -1)}, append_{other.append_} {}
+
+  auto operator=(File&& other) noexcept -> File& {
+    if (this != &other) {
+      static_cast<void>(close());
+      handle_ = std::exchange(other.handle_, -1);
+      append_ = other.append_;
+    }
+    return *this;
   }
 
-  [[nodiscard]] static auto append(Path const& path) noexcept -> std::expected<File, Error> {
-    return open(path, bridge::Access::append);
+  ~File() { static_cast<void>(close()); }
+
+  [[nodiscard]] static auto reader(PathInput auto const& path) noexcept -> std::expected<File, Error> {
+    return open(as_native(path), Access::read);
   }
 
-  [[nodiscard]] static auto create(Path const& path) noexcept -> std::expected<File, Error> {
-    return open(path, bridge::Access::exclusive);
+  [[nodiscard]] static auto append(PathInput auto const& path) noexcept -> std::expected<File, Error> {
+    return open(as_native(path), Access::append);
   }
 
-  [[nodiscard]] explicit operator bool() const noexcept { return handle_ != nullptr; }
-
-  [[nodiscard]] auto size() const noexcept -> std::expected<std::uint64_t, Error> {
-    bridge::Size value{};
-    if (!handle_ || !bridge::extent(*handle_, value)) return std::unexpected(Error::size);
-    return value;
+  [[nodiscard]] static auto create(PathInput auto const& path) noexcept -> std::expected<File, Error> {
+    return open(as_native(path), Access::exclusive);
   }
 
+  [[nodiscard]] explicit operator bool() const noexcept { return handle_ != -1; }
+
+  [[nodiscard]] auto size() const noexcept -> std::expected<std::uint64_t, Error>;
   [[nodiscard]] auto read(std::uint64_t offset, std::span<std::byte> data) const noexcept
-    -> std::expected<std::size_t, Error> {
-    bridge::Size actual{};
-    if (!handle_ || (!data.empty() && !bridge::read(*handle_, offset, data.data(), data.size(), actual)))
-      return std::unexpected(Error::read);
-    if (actual > data.size()) return std::unexpected(Error::read);
-    return static_cast<std::size_t>(actual);
-  }
+    -> std::expected<std::size_t, Error>;
 
   [[nodiscard]] auto read_exact(std::uint64_t offset, std::span<std::byte> data) const noexcept -> Status {
     while (!data.empty()) {
@@ -102,20 +112,9 @@ class File {
     return {};
   }
 
-  [[nodiscard]] auto write(std::uint64_t offset, Bytes data) noexcept -> Status {
-    if (!handle_ || !bridge::write(*handle_, offset, data.data(), data.size())) return std::unexpected(Error::write);
-    return {};
-  }
-
-  [[nodiscard]] auto flush() noexcept -> Status {
-    if (!handle_ || !bridge::flush(*handle_)) return std::unexpected(Error::flush);
-    return {};
-  }
-
-  [[nodiscard]] auto close() noexcept -> Status {
-    if (!bridge::close(handle_.release())) return std::unexpected(Error::close);
-    return {};
-  }
+  [[nodiscard]] auto write(std::uint64_t offset, Bytes data) noexcept -> Status;
+  [[nodiscard]] auto flush() noexcept -> Status;
+  [[nodiscard]] auto close() noexcept -> Status;
 };
 
 auto               diagnostic(std::string_view text) noexcept -> void;
@@ -132,6 +131,27 @@ inline auto accept_write(Path const&) noexcept -> bool { return true; }
   Bytes                                  prefix  = {},
   engine::FunctionRef<bool(Path const&)> verify  = accept_write
 ) -> Status;
+
+[[nodiscard]] auto file_size(PathInput auto const& path) noexcept -> std::expected<std::uint64_t, Error> {
+  return file_size(as_native(path));
+}
+
+[[nodiscard]] auto directories(PathInput auto const& path) -> bool { return directories(as_native(path)); }
+
+[[nodiscard]] auto replace(PathInput auto const& from, PathInput auto const& to, bool durable = false) noexcept
+  -> Status {
+  return replace(as_native(from), as_native(to), durable);
+}
+
+[[nodiscard]] auto atomic_write(
+  PathInput auto const&                  path,
+  Bytes                                  data,
+  bool                                   durable = false,
+  Bytes                                  prefix  = {},
+  engine::FunctionRef<bool(Path const&)> verify  = accept_write
+) -> Status {
+  return atomic_write(as_native(path), data, durable, prefix, verify);
+}
 }  // namespace engine::io
 
 // --- merged from engine/core/type.cppm ---

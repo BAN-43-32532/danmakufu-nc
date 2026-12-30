@@ -9,7 +9,6 @@ export namespace engine::io {
   return path.contains('\0') ? std::string{} : std::string{path};
 }
 
-[[nodiscard]] auto native_path(std::string_view path) -> Path;
 
 [[nodiscard]] auto native_path(std::wstring_view path) -> Path;
 [[nodiscard]] auto wide_path(std::string_view path) -> std::wstring;

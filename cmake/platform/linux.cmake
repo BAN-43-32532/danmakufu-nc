@@ -5,10 +5,6 @@ set(dnc_tool_apps config archiver)
 set(dnc_test_directories test)
 set(dnc_sdl_on HIDAPI VULKAN OPENGL OPENGLES OFFSCREEN DIALOG AUDIO)
 set(dnc_sdl_off XINPUT)
-set(dnc_io_libraries llfio)
-set(dnc_llfio_libraries pthread dl)
-function(dnc_configure_io target)
-endfunction()
 find_package(Freetype REQUIRED)
 find_package(Fontconfig REQUIRED)
 set(dnc_engine_libraries Freetype::Freetype Fontconfig::Fontconfig dl pthread)
@@ -19,7 +15,7 @@ function(dnc_add_deployment)
 endfunction()
 set(dnc_platform_sources engine/core/archive_posix.cpp engine/core/directory_posix.cpp
     engine/core/vfs_posix.cpp engine/core/module_linux.cpp)
-list(APPEND dnc_platform_sources third_party/wrapper/llfio_bridge.cpp engine/asset/unicode_portable.cpp
+list(APPEND dnc_platform_sources engine/core/file_posix.cpp engine/asset/unicode_portable.cpp
     third_party/wrapper/codepage_linux.cpp)
 set(dnc_image_library stb)
 list(APPEND dnc_engine_libraries stb)
@@ -58,7 +54,7 @@ set_property(SOURCE engine/session/dx_binding.cpp engine/stg/stg_stage_binding.c
 # GCC 16 misreads nonnull metadata on the fortified glibc wrappers imported
 # from std. Limit the workaround to affected translation units and builtins.
 set_property(SOURCE engine/simd/sse2_logic.cpp engine/simd/sse41_logic.cpp
-    engine/simd/avx2_logic.cpp engine/simd/avx512_logic.cpp engine/core/record.cpp third_party/wrapper/llfio_bridge.cpp
+    engine/simd/avx2_logic.cpp engine/simd/avx512_logic.cpp engine/core/record.cpp
     APPEND PROPERTY COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU>:-fno-builtin-memcpy;-fno-builtin-memmove>")
-list(APPEND dnc_vendor_modules third_party/wrapper/intrinsic.cppm third_party/wrapper/native_file.cppm)
+list(APPEND dnc_vendor_modules third_party/wrapper/intrinsic.cppm)
 set(dnc_shader_dependencies spirv_cross)

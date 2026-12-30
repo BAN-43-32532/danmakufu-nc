@@ -35,7 +35,12 @@ auto failure(fs::path const& path, std::string code, std::string message) {
 }
 
 struct Compiler {
-  Runtime runtime{{}, PathProperty::get_module_directory() + engine::io::script_cache};
+  Runtime runtime{
+    {},
+    engine::io::wide_path(
+      (fs::path{engine::io::native_path(PathProperty::module_directory())} / engine::io::script_cache).native()
+    )
+  };
   engine::script::CompiledScript::Installation install{runtime};
   rt::VfsHost                                  files;
   engine::script::DialectProfile               dialect{};

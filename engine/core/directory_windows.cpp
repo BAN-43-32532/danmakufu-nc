@@ -15,11 +15,6 @@ auto utf8_path(std::wstring_view path) -> std::string {
   return text::to_utf8(path).value_or("");
 }
 
-auto native_path(std::string_view path) -> Path {
-  if (path.contains('\0')) return {};
-  return text::from_utf8(path).value_or(Path{});
-}
-
 auto list_directory(std::string_view path) -> result<std::vector<DirEntry>> {
   auto wide = text::from_utf8(path);
   if (!wide || path.empty() || path.contains('\0')) return std::unexpected(error::invalid_argument);

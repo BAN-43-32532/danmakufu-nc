@@ -24,7 +24,6 @@ dnc_enable_fat_lto(dnc_app)
 
 add_executable(dnc app/dnc/main.cpp app/dnc/lifecycle.cpp)
 target_link_libraries(dnc PRIVATE dnc_app)
-list(APPEND config_sources ${dnc_config_bridge})
 set(dnc_apps dnc)
 foreach(tool IN LISTS dnc_tool_apps)
     list(APPEND dnc_apps dnc_${tool})

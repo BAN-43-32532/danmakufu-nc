@@ -12,13 +12,6 @@ auto utf8_path(std::wstring_view path) -> std::string {
   return text::to_utf8(path).value_or("");
 }
 
-auto native_path(std::string_view path) -> Path {
-  if (path.contains('\0')) return {};
-  auto result = std::string{path};
-  std::ranges::replace(result, '\\', '/');
-  return result;
-}
-
 namespace {
 namespace fs = std::filesystem;
 

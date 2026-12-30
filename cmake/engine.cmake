@@ -6,9 +6,9 @@ foreach(exclusion IN LISTS dnc_source_exclusions)
     list(FILTER engine_modules EXCLUDE REGEX "${exclusion}")
 endforeach()
 file(GLOB vendor_modules CONFIGURE_DEPENDS "third_party/wrapper/*.cppm")
-list(FILTER vendor_modules EXCLUDE REGEX "/(audio|clock|font|gl|intrinsic|ipc|native_file|quadmath|spirv_cross|stb|spdlog)[.]cppm$")
+list(FILTER vendor_modules EXCLUDE REGEX "/(audio|clock|font|gl|intrinsic|ipc|quadmath|spirv_cross|stb|spdlog)[.]cppm$")
 file(GLOB bridges CONFIGURE_DEPENDS "third_party/wrapper/*.cpp")
-list(FILTER bridges EXCLUDE REGEX "/(dxbc|spirv_cross_bridge|spdlog_bridge|sdl_main|config_file|llfio_bridge)[.]cpp$|_(windows|linux|macos|web|posix)[.]cpp$")
+list(FILTER bridges EXCLUDE REGEX "/(dxbc|spirv_cross_bridge|spdlog_bridge|sdl_main)[.]cpp$|_(windows|linux|macos|web|posix)[.]cpp$")
 
 add_library(dnc_engine STATIC ${engine_sources} ${bridges} ${dnc_platform_sources})
 target_sources(dnc_engine PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine third_party/wrapper
@@ -20,7 +20,7 @@ target_sources(dnc_engine PUBLIC FILE_SET selection TYPE CXX_MODULES
 target_compile_definitions(dnc_engine PRIVATE OV_EXCLUDE_STATIC_CALLBACKS)
 # Only runtime consumers need the audio archives. The vendor module still needs their headers.
 target_link_libraries(dnc_engine PUBLIC dnc_platform_defs dnc_checks
-    PRIVATE dnc_vkd3d_shader core_math deflate imgui ${dnc_io_libraries} ${dnc_vector_library} dnc::sdl3_headers dnc::vulkan_headers
+    PRIVATE dnc_vkd3d_shader core_math deflate imgui ${dnc_vector_library} dnc::sdl3_headers dnc::vulkan_headers
     "$<$<NOT:$<IN_LIST:$<TARGET_PROPERTY:NAME>,dnc_config;dnc_config_ui_test;dnc_archiver;dnc_archiver_test>>:vorbis;dr_mp3>"
     ${dnc_engine_libraries} "$<LINK_ONLY:SDL3::SDL3-static>" ${dnc_runtime})
 set_property(SOURCE engine/platform/update_windows.cpp engine/platform/update_portable.cpp APPEND PROPERTY COMPILE_DEFINITIONS
@@ -66,6 +66,6 @@ set_property(SOURCE engine/graphics/shader_cache.cpp APPEND PROPERTY COMPILE_DEF
     DNC_SHADER_BUILD=0x${shader_signature}ULL)
 
 dnc_configure_simd(dnc_engine)
-foreach(target IN ITEMS SDL3-static ogg vorbis dr_mp3 deflate core_math spdlog ${dnc_io_libraries} imgui dnc_engine dnc_log)
+foreach(target IN ITEMS SDL3-static ogg vorbis dr_mp3 deflate core_math spdlog imgui dnc_engine dnc_log)
     dnc_enable_fat_lto(${target})
 endforeach()

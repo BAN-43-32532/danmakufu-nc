@@ -7,7 +7,6 @@ set(dnc_sdl_off HIDAPI XINPUT VULKAN OPENGL DIALOG OFFSCREEN)
 set(dnc_math_definitions FE_INVALID=0 FE_INEXACT=0 FE_OVERFLOW=0 FE_UNDERFLOW=0 FE_DIVBYZERO=0)
 set(dnc_tool_apps)
 set(dnc_log_bridge third_party/wrapper/spdlog_web.cpp)
-set(dnc_io_libraries)
 function(dnc_configure_gui_app target description rc_file ico_file)
     set_target_properties(${target} PROPERTIES SUFFIX ".html")
     target_sources(${target} PRIVATE third_party/wrapper/session_web.cpp)
@@ -27,7 +26,7 @@ function(dnc_add_deployment)
 endfunction()
 set(dnc_platform_sources engine/core/archive_posix.cpp engine/core/directory_posix.cpp
     engine/core/vfs_posix.cpp engine/core/module_web.cpp)
-list(APPEND dnc_platform_sources third_party/wrapper/file_web.cpp engine/asset/unicode_portable.cpp
+list(APPEND dnc_platform_sources engine/core/file_posix.cpp engine/asset/unicode_portable.cpp
     third_party/wrapper/codepage_web.cpp)
 set(dnc_image_library stb)
 list(APPEND dnc_engine_libraries stb)
