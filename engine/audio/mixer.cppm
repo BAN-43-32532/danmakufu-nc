@@ -312,4 +312,9 @@ struct Mixer {
     return slot.occupied() && slot.generation == handle.generation ? &slot : nullptr;
   }
 };
+
+// Slot relocation must not throw. Instantiate the special members in the owning
+// module before the device implementation imports them (GCC 16).
+static_assert(std::is_nothrow_move_constructible_v<Mixer::Slot>);
+static_assert(std::is_nothrow_destructible_v<Mixer::Slot>);
 }  // namespace engine::audio
