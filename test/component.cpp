@@ -3424,7 +3424,11 @@ void concrete_scene() {
       {
         // Riverbed Soul Saver, replay 03 at F385. The script selects homing
         // below 96 pixels, using the position visible to GetObjectDistance.
-        auto const item   = world->add_item(game::StgItemManager::ITEM_USER, 0);
+        // The fixture has no graphics host. Give clipping the stage extent
+        // instead of the zero-height screen returned by the empty service.
+        auto* items       = stage.get_item_manager();
+        items->clip       = game::StgItemManager::Clip{.right = 384, .bottom = 448};
+        auto const item   = items->spawn_item(game::StgItemManager::ITEM_USER, 0);
         auto*      motion = world->movement_at(item);
         check(motion && !motion->uses_extended_motion());
         motion->set_position_x(38);
@@ -3437,6 +3441,7 @@ void concrete_scene() {
         world->advance_item_slot(item);
         check(host.ObjMove_GetPosition(item) == std::vector<double>{38., 230.});
         check(host.Func_GetObjectDistance(player_id, item) == std::sqrt(69. * 69 + 67. * 67));
+        items->clip.reset();
         world->delete_object(item);
       }
       auto group = host.ObjMoveParent_Create();
