@@ -97,6 +97,10 @@ auto FrameClock::vblank() -> VBlankSample {
 }
 
 auto FrameClock::sleep_until(std::int64_t deadline_ns) const -> void {
+#ifdef __EMSCRIPTEN__
+  // The browser schedules the next SDL callback. Never spin through a paint slot.
+  return;
+#endif
   if (deadline_ns <= 0) return;
   auto const spin_margin = high_resolution_ ? high_res_spin_margin_ns : low_res_spin_margin_ns;
   auto const remaining   = deadline_ns - now_ns();

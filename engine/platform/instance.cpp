@@ -191,6 +191,8 @@ auto SingleInstance::acquire(std::string_view app_id, std::string_view directory
   );
   if (!state->shared) return false;
   *state->shared = {};
+#elif defined(__EMSCRIPTEN__)
+  static_cast<void>(suffix);
 #else
   auto const* runtime = SDL_getenv("XDG_RUNTIME_DIR");
   auto const  file = std::format("{}/dnc.{}.{}.lock", runtime && *runtime == '/' ? runtime : "/tmp", getuid(), suffix);
@@ -297,6 +299,8 @@ auto SingleInstance::release() noexcept -> void { impl_.reset(); }
 auto SingleInstance::locked() const noexcept -> bool {
 #ifdef _WIN32
   return impl_ && impl_->mutex;
+#elif defined(__EMSCRIPTEN__)
+  return impl_ != nullptr;
 #else
   return impl_ && impl_->fd >= 0;
 #endif

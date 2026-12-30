@@ -1,6 +1,7 @@
 module dnc.app;
 import std;
 import dnc.engine.core.directory;
+import dnc.engine.core.job;
 import dnc.engine.platform.desktop;
 import dnc.app.diagnostic;
 import dnc.engine.stg.game;
@@ -149,7 +150,7 @@ struct Menu {
     done    = false;
     loading = true;
     change(app, Screen::files, mode != Screen::files);
-    scan = std::jthread([this](std::stop_token stop) {
+    auto enumerate = [this](std::stop_token stop) {
       std::error_code ec;
       auto            add = [this](Entry item) {
         std::scoped_lock lock{gate};
@@ -182,8 +183,9 @@ struct Menu {
       }
       std::scoped_lock lock{gate};
       done = true;
-    });
-    if (app.headless || app.sampling) scan.join();
+    };
+    if (!app.core.context.jobs.compute_workers() || app.headless || app.sampling) enumerate({});
+    else scan = std::jthread{std::move(enumerate)};
   }
 
   auto refresh() -> void {

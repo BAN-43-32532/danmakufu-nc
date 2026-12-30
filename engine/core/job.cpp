@@ -257,6 +257,11 @@ auto JobSystem::start(JobConfig config) -> status {
     s.started = 0;
   }
   s.accepting.store(true, std::memory_order_release);
+#ifdef __EMSCRIPTEN__
+  // Browser builds run a continuation to completion before yielding to the host.
+  s.stats.compute_workers = 0;
+  return {};
+#endif
   s.helper_count.store(count, std::memory_order_release);
   std::size_t const total = static_cast<std::size_t>(count) + 1;
   s.workers.reserve(total);
@@ -279,6 +284,17 @@ auto JobSystem::stop() noexcept -> void {
 
 auto JobSystem::enqueue(Lane lane, detail::Resume h) -> bool {
   auto& s = *state_;
+#ifdef __EMSCRIPTEN__
+  if (!s.accepting.load(std::memory_order_acquire)) return false;
+  auto*      previous    = std::exchange(tls_owner, &s);
+  auto const was_loading = std::exchange(tls_loading, lane == Lane::loading);
+  h.run();
+  tls_owner   = previous;
+  tls_loading = was_loading;
+  if (lane == Lane::loading) ++s.loading_completed;
+  else ++s.compute_completed;
+  return true;
+#endif
   auto& q = s.queue(lane);
   {
     std::lock_guard const lock{q.mutex};
