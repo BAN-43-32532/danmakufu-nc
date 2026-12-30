@@ -707,8 +707,10 @@ auto model_and_view(fs::path const& root) -> void {
   auto nested_file = path_text(dir / "c.txt");
   check(model.add(std::array{folder, nested_file}) && model.sources.size() == 3);
   model.choose(0, false, false);
-  model.filter_sources("inputs/c.txt");
-  check(!model.has_selection());
+  // A loose c.txt and the nested c.txt share one physical path. On POSIX both
+  // use forward slashes, so select a different archive member for this filter.
+  model.filter_sources("inputs/a.txt");
+  check(model.source_visible.size() == 1 && !model.has_selection());
   model.remove();
   check(model.sources.size() == 3);
   model.clear();
