@@ -893,7 +893,8 @@ GlBackend::create_texture(unsigned w, unsigned h, pixel_format fmt, std::span<st
 auto GlBackend::create_render_target(RenderTargetDesc desc) -> result<RenderTargetHandle> {
   if (!std::has_single_bit(desc.sample_count)) return std::unexpected(error::invalid_argument);
   auto texture = create_texture(desc.width, desc.height, desc.format, {});
-  if (!texture) return std::unexpected(texture.error());
+  auto target  = texture.transform([](TextureHandle h) { return RenderTargetHandle{h.index, h.generation}; });
+  if (!target) return target;
   auto& s   = *impl_->find(*texture);
   s.samples = desc.sample_count;
   glGenFramebuffers(1, &s.fbo);
@@ -918,7 +919,7 @@ auto GlBackend::create_render_target(RenderTargetDesc desc) -> result<RenderTarg
     s.release();
     return std::unexpected(error::unsupported_format);
   }
-  return RenderTargetHandle{texture->index, texture->generation};
+  return target;
 }
 
 auto GlBackend::create_render_target(unsigned w, unsigned h) -> result<RenderTargetHandle> {

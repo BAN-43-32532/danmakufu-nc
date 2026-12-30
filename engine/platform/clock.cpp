@@ -1,7 +1,4 @@
 module;
-#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
-#  include <immintrin.h>
-#endif
 #ifdef _WIN32
 #  include <dwmapi.h>
 #  include <windows.h>
@@ -30,7 +27,7 @@ constexpr std::int64_t cadence_precision = 500;
 
 inline auto cpu_relax() noexcept -> void {
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
-  _mm_pause();
+  __builtin_ia32_pause();
 #elif defined(__aarch64__) || defined(_M_ARM64)
   asm volatile("yield" ::: "memory");
 #else

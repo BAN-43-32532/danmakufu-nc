@@ -45,6 +45,8 @@ template<class Backend>
 auto verify() -> int {
   Backend api;
   if (!api.initialize({.width = 64, .height = 48})) return 1;
+  auto const invalid = api.create_render_target(0, 48);
+  if (invalid || invalid.error() != engine::error::invalid_argument) return 18;
   auto const a = api.create_render_target({64, 48, true, 4});
   auto const b = api.create_render_target(128, 80);
   if (!a || !b) return 2;
