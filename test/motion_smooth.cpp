@@ -3,6 +3,7 @@ import dnc.engine.platform;
 import dnc.engine.core.runtime;
 import dnc.engine.session.render_session;
 import dnc.engine.script;
+import dnc.engine.script.vm;
 import dnc.engine.stg.actor;
 import dnc.engine.stg.replay;
 import dnc.engine.platform.input_map;
@@ -189,6 +190,70 @@ auto scripts() -> void {
   check(!PreviewProgram::induction(p, 0, 8, caller, 6, 1, 0));
 }
 
+auto suspended_loop() -> void {
+  using namespace engine::script;
+
+  struct Cursor {
+    double   x{};
+    unsigned writes{}, events{};
+  };
+
+  NativeFunction const set_position{
+    "ObjMove_SetPosition", [](VirtualMachine* machine, int, ScriptValue const* args) -> ScriptValue {
+    auto& cursor = *static_cast<Cursor*>(machine->data);
+    cursor.x     = args[1].as_real();
+    ++cursor.writes;
+    check(!machine->preview_program());
+    ScriptValue out;
+    check(machine->notify_event(4, out));
+    return {};
+  }, 3
+  };
+  NativeFunction const nested{"Nested", [](VirtualMachine* machine, int, ScriptValue const*) -> ScriptValue {
+    check(!machine->preview_program());
+    ++static_cast<Cursor*>(machine->data)->events;
+    return {};
+  }, 0};
+  auto                 bindings = std::array{set_position, nested};
+  for (auto mode: {Jit::off, Jit::sync, Jit::eager}) {
+    Runtime runtime;
+    runtime.options.mode = mode;
+    CompiledScript::Installation install(runtime);
+    TypeRegistry                 types;
+    CompiledScript               code;
+    constexpr std::string_view   source = R"(
+    task Motion(){
+      ascent(i in 47..50){ObjMove_SetPosition(1,i*2,3);yield;}
+      ObjMove_SetPosition(1,0,3);
+    }
+    @Event{Nested();}
+    @Initialize{Motion();}
+    @MainLoop{yield;}
+    )";
+    check(code.compile(types, source, bindings, {}));
+    Cursor         cursor;
+    VirtualMachine vm{&code};
+    vm.data = &cursor;
+    vm.run();
+    vm.call("Initialize");
+    check(!vm.get_error());
+    for (auto i = 47u; i < 50; ++i) {
+      check(cursor.x == 2. * i && cursor.writes == i - 46 && cursor.events == cursor.writes);
+      auto const p = vm.preview_program();
+      check(p.has_value() == (i < 49));
+      if (p) {
+        check(p->evaluate(0.) == PreviewProgram::Write{1, cursor.x, 3});
+        check(p->evaluate(.5) == PreviewProgram::Write{1, cursor.x + 1., 3});
+        check(p->evaluate(1.) == PreviewProgram::Write{1, cursor.x + 2., 3});
+        check(cursor.writes == i - 46 && cursor.events == cursor.writes);
+      }
+      vm.call("MainLoop");
+    }
+    check(!vm.get_error() && cursor.x == 0. && cursor.writes == 4 && cursor.events == 4);
+    std::println("suspended VM mode={} writes={} reentries={}", std::to_underlying(mode), cursor.writes, cursor.events);
+  }
+}
+
 auto frozen_edges() -> void {
   using namespace engine;
   platform::InputState physical;
@@ -342,6 +407,7 @@ auto motion_smooth() -> void {
   poses();
   inputs();
   scripts();
+  suspended_loop();
   frozen_edges();
   determinism();
 }

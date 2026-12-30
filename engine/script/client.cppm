@@ -1497,10 +1497,10 @@ class ScriptManagerCore {
     std::optional<script::PreviewProgram> result;
     auto const                            count = group_.threads([&](Owner const& item) {
       auto const n = item->thread_count_now();
-      if (n == 1) result = item->preview_program();
+      if (n == 2) result = item->preview_program();
       return n;
     });
-    return count == 1 ? result : std::nullopt;
+    return count == 2 ? result : std::nullopt;
   }
 
   [[nodiscard]] auto get_all_script_thread_count() {

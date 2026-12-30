@@ -2431,10 +2431,21 @@ auto VirtualMachine::preview_program() const noexcept -> std::optional<PreviewPr
     || synchronous_
     || native_pc_ != ~0u
     || !call_frames_.empty()
-    || threads.size() != 1
+    || threads.size() != 2
+    || threads[0] != first_using_environment
   )
     return {};
-  auto const* frame = threads[0];
+  // Only a single scheduler yield may drive the isolated task. A write or
+  // another callback in MainLoop can invalidate even a pure task's endpoint.
+  auto const main_loop = engine->events.find("MainLoop");
+  if (
+    main_loop == engine->events.end()
+    || main_loop->second->body.size() != 1
+    || main_loop->second->body.front().command != CompiledScript::pc_yield
+  )
+    return {};
+  // Slot zero owns the persistent root. A single suspended task lives beside it.
+  auto const* frame = threads[1];
   if (!frame || !frame->parent || frame->awaiting_result || frame->stack.length || !frame->variables.length) return {};
   auto const& caller = *frame->parent;
   if (caller.stack.length < 2) return {};
