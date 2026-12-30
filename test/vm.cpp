@@ -1253,8 +1253,15 @@ void zlabel_literal_execution(TypeRegistry& types) {
       int strict_i = 0;
       strict_i = 3.75;
       assert(strict_i == 3i && typeof(strict_i) == 1, "explicit int still truncates");
+      // TCL's power drain reaches level zero before its option task exits.
+      let level = trunc(93 / 100);
+      let offsets = [[11], [22], [33], [44]];
+      ascent (i in 0 .. 4) {
+        assert(offsets[level - 1][i % level] == 44, "zero power option");
+      }
       let wide = 0x4000_0000_0000_0000;
       assert(wide + 3i - wide == 3i && typeof(wide + 3i) == 1, "64-bit base literal");
+      assert(offsets[wide + 1i][0] == 22 && offsets[wide - 1i][0] == 44, "signed index width");
       let flags = 0b101f + 0o10f;
       assert(flags == 13.0 && typeof(flags) == 2, "base float suffix");
     }

@@ -519,7 +519,9 @@ auto subscript(VirtualMachine* vm, Subscript op) -> std::optional<unsigned> {
   }
   auto const size = base.length_as_array();
   if (vm->get_engine()->dialect_profile().semantics.typed_int64) {
-    auto i = key.as_int();
+    // ph3sx and zlabel BaseFunction::index narrow as_int() to a Win32 int
+    // before resolving negative offsets. Widen again for safe length arithmetic.
+    auto i = static_cast<std::int64_t>(static_cast<std::int32_t>(key.as_int()));
     if (i < 0) i += size;
     if (i >= 0 && std::cmp_less(i, size)) return static_cast<unsigned>(i);
   } else {
