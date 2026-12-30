@@ -25,6 +25,17 @@ namespace views  = std::views;
 namespace {
 namespace fx = engine::shader;
 
+constexpr std::string_view clamp_effect{R"fx(
+texture src;
+sampler2D s0 = sampler_state { Texture=<src>; MinFilter=Linear; MagFilter=Linear; AddressU=Wrap; AddressV=Wrap; };
+float4 shade(float2 uv:TEXCOORD0):COLOR0{
+  float4 c = tex2D(s0, uv);
+  c.a = 1.0;
+  return c;
+}
+technique main { pass p0 { PixelShader = compile ps_3_0 shade(); } }
+)fx"};
+
 auto require(bool value, std::source_location loc = std::source_location::current()) -> void {
   if (!value) {
     std::println(std::cerr, "Shader test failed at line {}", loc.line());
@@ -350,16 +361,7 @@ technique main {pass p0 {PixelShader=compile ps_3_0 shade();}}
   require(r.destroy_shader(*typed_handle).has_value());
   std::print("typed FX int/bool/uint/int2[] pixels=2x64 exact, RTV feedback rejected\n");
   {
-    auto const clamp_fx = compile_fx(R"fx(
-texture src;
-sampler2D s0 = sampler_state { Texture=<src>; MinFilter=Linear; MagFilter=Linear; AddressU=Wrap; AddressV=Wrap; };
-float4 shade(float2 uv:TEXCOORD0):COLOR0{
-  float4 c = tex2D(s0, uv);
-  c.a = 1.0;
-  return c;
-}
-technique main { pass p0 { PixelShader = compile ps_3_0 shade(); } }
-)fx");
+    auto const clamp_fx = compile_fx(clamp_effect);
     if (!clamp_fx) std::print(std::cerr, "{}", clamp_fx.error());
     require(clamp_fx.has_value());
     auto const                         clamp_handle = r.create_shader(*clamp_fx);
@@ -484,11 +486,30 @@ technique main { pass p0 { PixelShader = compile ps_3_0 shade(); } }
 
 auto translation() -> void {
   using enum fx::DescriptorKind;
-  auto const binding =
+  // SM5 packs each scene register into 16 bytes. The general shader ends at
+  // c13 (balance). Only the standalone clamped sampler reads c14 (inverse size).
+  constexpr unsigned scene_bytes   = 14 * 16;
+  constexpr unsigned clamped_bytes = 15 * 16;
+  auto const         binding =
     [](fx::SpirvModule const& module, fx::DescriptorKind kind, unsigned slot, unsigned index, unsigned bytes = 0) {
-    require(ranges::any_of(module.bindings, [&](auto const& b) {
-      return b.kind == kind && b.slot == slot && !b.set && b.binding == index && b.bytes == bytes;
-    }));
+    auto const found =
+      ranges::find_if(module.bindings, [&](auto const& b) { return b.kind == kind && b.slot == slot; });
+    if (found == module.bindings.end() || found->set || found->binding != index || found->bytes != bytes) {
+      std::println(
+        std::cerr, "Expected kind={} slot={} set=0 binding={} bytes={}", std::to_underlying(kind), slot, index, bytes
+      );
+      for (auto const& b: module.bindings)
+        std::println(
+          std::cerr,
+          "Actual kind={} slot={} set={} binding={} bytes={}",
+          std::to_underlying(b.kind),
+          b.slot,
+          b.set,
+          b.binding,
+          b.bytes
+        );
+      require(false);
+    }
   };
   for (auto const name: fixtures::entries) {
     auto const module = fixtures::translate(fixtures::compile(name));
@@ -505,7 +526,7 @@ auto translation() -> void {
     if (entry == "vs_present" || entry == "vs_sprite")
       require(ranges::any_of(module.interfaces, [](auto const& field) { return field.input && field.builtin == 42; }));
     if (entry == "ps_main") {
-      binding(module, uniform_buffer, 0, 0, 224);
+      binding(module, uniform_buffer, 0, 0, scene_bytes);
       require(ranges::any_of(module.interfaces, [](auto const& field) {
         return field.input && field.location == 3 && field.mask == 15;
       }));
@@ -656,7 +677,13 @@ auto translation() -> void {
     require(!fixtures::translate(ext_pass.pixel).words.empty());
   }
   auto const shader = fixtures::translate(pass.pixel);
-  binding(shader, uniform_buffer, 0, 0, 240);
+  binding(shader, uniform_buffer, 0, 0, scene_bytes);
+  auto const clamped = checked_compile(clamp_effect);
+  require(clamped.has_value());
+  auto const single = fixtures::translate(clamped->techniques.front().passes.front().pixel);
+  binding(single, uniform_buffer, 0, 0, clamped_bytes);
+  binding(single, sampled_image, 0, 2);
+  binding(single, sampler, 0, 10);
   binding(shader, sampled_image, 8, 24);
   binding(shader, sampler, 8, 18);
   binding(shader, uniform_buffer, 1, 1, 80);
