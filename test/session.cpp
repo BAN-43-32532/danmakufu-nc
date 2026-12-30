@@ -28,7 +28,7 @@ void check(bool ok, std::source_location loc = std::source_location::current()) 
 void start(unsigned failure) {
   fault = failure;
   void*                            state{};
-  std::array<std::string_view, 12> args{
+  std::array<std::string_view, 14> args{
     "session.exe",
     "--headless",
     "--mute=1",
@@ -40,6 +40,8 @@ void start(unsigned failure) {
     "--game-fps=75",
     "--audio-rate=96000",
     "--high-refresh=1",
+    "--dynamic-frame-delay=0",
+    "--high-refresh-mode=experience",
     "--audio-speed=follow"
   };
   auto result = executor::init(&state, args);
@@ -47,6 +49,11 @@ void start(unsigned failure) {
   if (fault) check(result == SDL_APP_FAILURE);
   else {
     check(!journal.dialog_log_path().empty());
+    check(starting && !starting->timing.dynamic_frame_delay && starting->experience);
+    starting->input_frozen = true;
+    starting->sample_time  = {};
+    starting->resume_timing();
+    check(!starting->input_frozen && starting->sample_time == std::chrono::nanoseconds::max());
     for (int i = 0; i != 4; ++i) {
       check(result == SDL_APP_CONTINUE);
       result = executor::iterate(state);
@@ -116,6 +123,7 @@ auto stopped_session(bool startup) -> void {
   constexpr std::array<std::string_view, 4> args{"session.exe", "--headless", "--mute=1", "--pause-on-blur=1"};
   auto const                                result = executor::init(&state, args);
   check(state && starting && starting->instance.locked());
+  check(starting->timing.dynamic_frame_delay && !starting->experience);
   if (startup) {
     check(result == SDL_APP_SUCCESS && !starting->running && !starting->system);
   } else {
@@ -171,6 +179,10 @@ auto main(int argc, char** argv) -> int {
     constexpr std::array<std::string_view, 2> invalid{"session.exe", "--unknown-option"};
     check(executor::init(&state, invalid) == SDL_APP_FAILURE);
     check(!state && !journal.suppress_dialog);
+    for (auto option: {"--high-refresh-mode=guess", "--dynamic-frame-delay=2"}) {
+      std::array<std::string_view, 4> const flags{"session.exe", "--headless", "--mute=1", option};
+      check(executor::init(&state, flags) == SDL_APP_FAILURE && !state);
+    }
   }
   using namespace engine;
   runtime::FrameControl timing;
