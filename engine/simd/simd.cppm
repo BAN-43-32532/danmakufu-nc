@@ -4,6 +4,10 @@ import std;
 export namespace engine::simd {
 enum class tier : std::uint8_t { scalar, sse2, sse41, avx2, avx512 };
 
+// Stop before delimiters, line accounting or non-ASCII decoding is required.
+enum class TextRun : std::uint8_t { space, identifier, quoted, line, block };
+[[nodiscard]] auto ascii_run(tier level, TextRun run, std::span<char const> bytes, bool wide) noexcept -> std::size_t;
+
 struct Capabilities {
   bool sse2{}, sse41{}, avx2{}, avx512{}, fma{};
 };
@@ -124,6 +128,42 @@ class Plan {
 }  // namespace engine::simd
 
 namespace engine::simd::detail {
+// The vector type never crosses a module or ISA boundary. A full load is
+// made only when every byte belongs to the input, including a wide tail.
+template<class Unit, std::size_t Width>
+auto text_blocks(TextRun run, std::span<char const> bytes) noexcept -> std::size_t {
+  using Pack [[gnu::vector_size(Width)]] = Unit;
+  constexpr auto words                   = Width / sizeof(std::uint64_t);
+  std::size_t    offset{};
+  while (bytes.size() - offset >= Width) {
+    std::array<char, Width> raw;
+    std::ranges::copy(bytes.subspan(offset, Width), raw.begin());
+    auto const v    = std::bit_cast<Pack>(raw);
+    auto       stop = v > 127;
+    switch (run) {
+    case TextRun::space     : stop = (v != ' ') & (v != '\t') & (v != '\r') & (v != '\v') & (v != '\f'); break;
+    case TextRun::identifier: {
+      auto const lower = v | 32;
+      stop             = ((lower < 'a') | (lower > 'z')) & ((v < '0') | (v > '9')) & (v != '_');
+      break;
+    }
+    case TextRun::quoted: stop |= (v == '"') | (v == '\\') | (v == '\n') | (v == 0); break;
+    case TextRun::line  : stop |= (v == '\r') | (v == '\n') | (v == 0); break;
+    case TextRun::block : stop |= (v == '*') | (v == '\n') | (v == 0); break;
+    }
+    auto const mask = std::bit_cast<std::array<std::uint64_t, words>>(stop);
+    for (auto const bits: mask) {
+      if (bits)
+        return offset + static_cast<std::size_t>(std::countr_zero(bits)) / std::numeric_limits<unsigned char>::digits;
+      offset += sizeof(bits);
+    }
+  }
+  return offset;
+}
+
+auto text_sse2(TextRun, std::span<char const>, bool) noexcept -> std::size_t;
+auto text_avx2(TextRun, std::span<char const>, bool) noexcept -> std::size_t;
+
 template<tier Level>
 struct Implementation;
 
