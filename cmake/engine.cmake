@@ -20,7 +20,7 @@ target_sources(dnc_engine PUBLIC FILE_SET selection TYPE CXX_MODULES
 target_compile_definitions(dnc_engine PRIVATE OV_EXCLUDE_STATIC_CALLBACKS)
 # Only runtime consumers need the audio archives. The vendor module still needs their headers.
 target_link_libraries(dnc_engine PUBLIC dnc_platform_defs dnc_checks
-    PRIVATE dnc_vkd3d_shader core_math deflate webpdecoder imgui ${dnc_vector_library} dnc::sdl3_headers dnc::vulkan_headers
+    PRIVATE dnc_vkd3d_shader core_math deflate webpdecoder cgltf imgui ${dnc_vector_library} dnc::sdl3_headers dnc::vulkan_headers
     "$<$<NOT:$<IN_LIST:$<TARGET_PROPERTY:NAME>,dnc_config;dnc_config_ui_test;dnc_archiver;dnc_archiver_test>>:vorbis;dr_mp3;dr_flac;opusfile>"
     ${dnc_engine_libraries} "$<LINK_ONLY:SDL3::SDL3-static>" ${dnc_runtime})
 set_property(SOURCE engine/platform/update_windows.cpp engine/platform/update_portable.cpp APPEND PROPERTY COMPILE_DEFINITIONS
