@@ -5,7 +5,9 @@ const createModule = require(process.argv[2]);
 async function run() {
   const messages = [];
   const log = line => messages.push(line);
-  const game = await createModule({print: log, printErr: log});
+  let onExit;
+  const done = new Promise(resolve => { onExit = resolve; });
+  const game = await createModule({print: log, printErr: log, onExit});
   // SDL reads URL hints before the first application callback, including headless startup.
   globalThis.window = {location: {search: "?SDL_AUDIO_DRIVER=dummy&SDL_VIDEO_DRIVER=offscreen"}};
   globalThis.requestAnimationFrame = callback => setImmediate(() => callback(performance.now()));
@@ -13,7 +15,21 @@ async function run() {
   fs.mkdirTree("/game/script");
   fs.chdir("/game");
   fs.writeFile("th_dnh.def", "package.script.main=script/test.dnh\n");
-  fs.writeFile("script/test.dnh", `#TouhouDanmakufu[Package]
+  const typed = process.argv[3] === "zlabel";
+  const script = typed ? `#TouhouDanmakufu[Package]
+#Title["Session"]
+@Initialize {
+  let level = trunc(93 / 100);
+  let offsets = [[11], [22], [33], [44]];
+  ascent (i in 0 .. 4) {
+    if (offsets[level - 1][i % level] != 44) { RaiseError("option"); }
+  }
+  if (GetOwnScriptID() < 0) { RaiseError("managed binding"); }
+  WriteLog("WASM_SESSION_OK");
+}
+@MainLoop {}
+` : `#TouhouDanmakufu[Package]
+#Title["Session"]
 @Initialize {
   function add(a,b) { return 22; }
   function GetPlayerX() { return 19; }
@@ -36,14 +52,25 @@ async function run() {
   WriteLog("WASM_SESSION_OK");
 }
 @MainLoop {}
-`);
-  const code = game.callMain(["--headless", "--mute=1", "--no-update", "--frames", "3"]);
+`;
+  fs.writeFile("script/test.dnh", script);
+  const mode = typed ? "zlabel" : "ph3";
+  const code = game.callMain(["--headless", "--mute=1", "--no-update", "--game-mode=" + mode, "--frames", "3"]);
   assert.equal(code, 0, messages.join("\n"));
+  // SDL schedules frames after callMain returns. Only onExit signals that the log is complete.
+  assert.equal(await done, 0, messages.join("\n"));
   assert.match(messages.join("\n"), /headless frames=3 .*audio_voices_played=0/);
   assert.match(fs.readFile("/dnc.log", {encoding: "utf8"}), /WASM_SESSION_OK/);
 }
 
-run().catch(error => {
+process.on("beforeExit", () => {
+  if (!finished) {
+    console.error("Missing SDL shutdown");
+    process.exitCode = 1;
+  }
+});
+let finished = false;
+run().then(() => { finished = true; }).catch(error => {
   console.error(error);
-  process.exitCode = 1;
+  process.exit(1);
 });

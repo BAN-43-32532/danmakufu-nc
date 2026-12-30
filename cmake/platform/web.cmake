@@ -3,6 +3,8 @@ enable_testing()
 find_program(dnc_node NAMES node nodejs REQUIRED NO_CMAKE_FIND_ROOT_PATH)
 add_test(NAME web_session COMMAND "${dnc_node}" "${PROJECT_SOURCE_DIR}/test/web.cjs"
     "$<TARGET_FILE_DIR:dnc>/dnc.js")
+add_test(NAME web_zlabel COMMAND "${dnc_node}" "${PROJECT_SOURCE_DIR}/test/web.cjs"
+    "$<TARGET_FILE_DIR:dnc>/dnc.js" zlabel)
 dnc_embed_program(skin engine/graphics/skin.dxbc)
 set(dnc_program_modules "${CMAKE_CURRENT_BINARY_DIR}/wrapper/skin.cppm")
 set(dnc_sdl_on OPENGLES AUDIO)
