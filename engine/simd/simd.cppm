@@ -239,7 +239,7 @@ struct Logic {
       else {
         alignas(64) std::array<double, width> tmp{};
         x.write(tmp.data());
-        std::ranges::copy_n(tmp.data(), count, a.data() + i);
+        std::ranges::copy_n(tmp.data(), static_cast<std::ptrdiff_t>(count), a.data() + i);
       }
     }
 

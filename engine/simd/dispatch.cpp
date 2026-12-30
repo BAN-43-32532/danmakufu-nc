@@ -1,5 +1,5 @@
 module;
-#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+#if !defined(DNC_SCALAR_ONLY) && (defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86))
 #  include <cpuid.h>
 #endif
 module dnc.engine.simd;
@@ -20,7 +20,7 @@ Segment::Segment(Point start, Point end, double thickness) noexcept:
   unit_y(length == 0 ? 0 : dy / length) {}
 
 auto capabilities() noexcept -> Capabilities {
-#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+#if !defined(DNC_SCALAR_ONLY) && (defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86))
   unsigned a{}, b{}, c{}, d{};
   if (!__get_cpuid(1, &a, &b, &c, &d)) return {};
   Capabilities       caps{static_cast<bool>(d & bit_SSE2), static_cast<bool>(c & bit_SSE4_1)};
@@ -70,7 +70,7 @@ auto Plan::select(std::string_view requested) noexcept -> bool {
 namespace {
 template<template<tier> class Batch = detail::Kernel>
 auto dispatch(tier level, auto fn) noexcept -> void {
-#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+#if !defined(DNC_SCALAR_ONLY) && (defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86))
   switch (level) {
   case tier::avx512: fn(Batch<tier::avx512>{}); break;
   case tier::avx2  : fn(Batch<tier::avx2>{}); break;

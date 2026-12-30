@@ -106,11 +106,11 @@ consteval auto static_binding_name() -> std::string_view {
 // lookup of either compiler's typed overload can fail before substitution.
 template<class Attribute>
 consteval auto annotations_of_type(std::meta::info entity) -> std::vector<std::meta::info> {
-  std::vector<std::meta::info> result;
-  for (auto annotation: std::meta::annotations_of(entity))
-    if (std::meta::remove_const(std::meta::type_of(annotation)) == std::meta::remove_const(^^Attribute))
-      result.push_back(annotation);
-  return result;
+#if defined(__clang__)
+  return std::meta::annotations_of(entity, ^^Attribute);
+#else
+  return std::meta::annotations_of_with_type(entity, ^^Attribute);
+#endif
 }
 
 template<class Host, class Attribute = ScriptFn>
@@ -231,7 +231,7 @@ struct BindingSet {
 
   constexpr auto begin() const noexcept { return storage.begin(); }
 
-  constexpr auto end() const noexcept { return begin() + count; }
+  constexpr auto end() const noexcept { return begin() + static_cast<std::ptrdiff_t>(count); }
 
   constexpr auto size() const noexcept -> std::size_t { return count; }
 

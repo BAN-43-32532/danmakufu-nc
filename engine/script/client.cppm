@@ -164,7 +164,11 @@ struct DxAdapter {
         static_assert(I + 1 == sizeof...(Args), "Only the final argument can be variadic");
         return std::span<ScriptValue const>{args, count}.subspan(arity);
       } else if constexpr (std::is_same_v<T, std::string_view>) {
-        constexpr auto slot = std::ranges::count(std::span(views).first(I), true);
+        constexpr auto slot = [] {
+          std::size_t n{};
+          for (std::size_t k{}; k < I; ++k) n += static_cast<std::size_t>(views[k]);
+          return n;
+        }();
         return args[I - contexts].utf8({}, scratch[slot]);
       } else if constexpr (api_view && (std::same_as<T, double> || std::same_as<T, std::int64_t>) ) {
         // Script conversions preserve nonfinite doubles and the VM's integer rounding rules.
