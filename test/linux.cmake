@@ -25,7 +25,7 @@ set_property(SOURCE replay.cpp APPEND PROPERTY COMPILE_OPTIONS "$<$<CXX_COMPILER
 find_path(dnc_quadmath_dir quadmath.h PATHS /usr/lib/gcc/x86_64-linux-gnu/16/include REQUIRED)
 foreach(target IN ITEMS dnc_script_test dnc_simd_test)
     target_link_libraries(${target} PRIVATE dnc_test_files quadmath)
-    target_compile_options(${target} PRIVATE "$<$<CXX_COMPILER_ID:Clang>:-ferror-limit=0>" -idirafter "${dnc_quadmath_dir}")
+    target_compile_options(${target} PRIVATE "$<$<CXX_COMPILER_ID:Clang>:-ferror-limit=0>")
 endforeach()
 set_tests_properties(simd PROPERTIES WORKING_DIRECTORY "${PROJECT_BINARY_DIR}")
 add_executable(dnc_archiver_test archive.cpp ${PROJECT_SOURCE_DIR}/app/archiver/view.cpp)

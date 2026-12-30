@@ -1,8 +1,5 @@
-#include <cstdint>
-#include <cstdio>
-#include <cstdlib>
-#include <quadmath.h>
 import std;
+import dnc.vendor.quadmath;
 import dnc.test.fixture;
 import dnc.engine.platform;
 import dnc.engine.simd;
@@ -21,7 +18,7 @@ using Word  = std::uint64_t;
 
 void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
-    std::print(stderr, "failed at {:d}\n", loc.line());
+    std::print(std::cerr, "failed at {:d}\n", loc.line());
     std::terminate();
   }
 }
@@ -42,7 +39,7 @@ void power_bits() {
       auto expected = bits(cr_pow(x, y));
       if (actual != expected && ++mismatches <= 12)
         std::print(
-          stderr,
+          std::cerr,
           "pow(0x{:a}, 0x{:a}) got {:016x} expected {:016x}\n",
           x,
           y,
@@ -158,7 +155,7 @@ auto accuracy(std::vector<Plan> const& paths, bool full, std::string_view fixtur
     if (std::isfinite(x) && (expected.size() <= hard_start || expected.size() > special)) {
       auto r = golden(x);
       if (!same(r, g))
-        std::print(stderr, "ref x=0x{:a} s=0x{:a}/0x{:a} c=0x{:a}/0x{:a}\n", x, r.sine, g.sine, r.cosine, g.cosine);
+        std::print(std::cerr, "ref x=0x{:a} s=0x{:a}/0x{:a} c=0x{:a}/0x{:a}\n", x, r.sine, g.sine, r.cosine, g.cosine);
       check(same(r, g));
     }
   }
@@ -186,7 +183,7 @@ auto accuracy(std::vector<Plan> const& paths, bool full, std::string_view fixtur
           Pair got{w.sine[j], w.cosine[j]};
           if (!same(got, g))
             std::print(
-              stderr, "x=0x{:a} s=0x{:a}/0x{:a} c=0x{:a}/0x{:a}\n", a[j], got.sine, g.sine, got.cosine, g.cosine
+              std::cerr, "x=0x{:a} s=0x{:a}/0x{:a} c=0x{:a}/0x{:a}\n", a[j], got.sine, g.sine, got.cosine, g.cosine
             );
           check(same(got, g));
         }

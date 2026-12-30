@@ -1,14 +1,12 @@
-#include <version>
-#include <cstdio>
-#include <quadmath.h>
 #ifdef _WIN32
+#  include <version>
 #  include <windows.h>
-#endif
-#ifndef _WIN32
+#else
 import dnc.engine.graphics.shot;
 import dnc.engine.graphics.pair;
 #endif
 import std;
+import dnc.vendor.quadmath;
 import dnc.engine.core.callback;
 import dnc.engine.core.archive;
 import dnc.engine.core.record;
@@ -226,7 +224,7 @@ using namespace engine::script;
 
 void check(bool ok, std::source_location where = std::source_location::current()) {
   if (!ok) {
-    std::print(stderr, "script test line {:d}\n", where.line());
+    std::print(std::cerr, "script test line {:d}\n", where.line());
     std::terminate();
   }
 }
@@ -341,7 +339,8 @@ void check_streams() {
       }
       code         += "]; SetScriptResult(results); }";
       auto const ok = script.set_source(code) && script.compile_source_unit() && script.run_script("Test");
-      if (!ok) std::println(stderr, "RNG {} {}", fn, engine::text::to_utf8(script.error_message_text()).value_or(""));
+      if (!ok)
+        std::println(std::cerr, "RNG {} {}", fn, engine::text::to_utf8(script.error_message_text()).value_or(""));
       check(ok);
       auto result = script.get_result_value();
       check(result.length_as_array() == 16);
@@ -544,7 +543,7 @@ auto zlabel_sprite_animation(engine::dx::Device& device) -> void {
   auto run = [&](int id, std::string event) -> void {
     check(client.set_argument_value(engine::script::ScriptValue::integer(id)));
     if (!client.run_script(event)) {
-      std::println(stderr, "{}: {}", event, engine::text::to_utf8(client.error_message_text()).value_or(""));
+      std::println(std::cerr, "{}: {}", event, engine::text::to_utf8(client.error_message_text()).value_or(""));
       check(false);
     }
   };
@@ -730,7 +729,7 @@ auto zlabel_simulation(engine::dx::Device& device) -> void {
   )"));
   auto verify = [&](bool ok) -> void {
     if (!ok)
-      std::println(stderr, "simulation error {}", engine::text::to_utf8(client.error_message_text()).value_or(""));
+      std::println(std::cerr, "simulation error {}", engine::text::to_utf8(client.error_message_text()).value_or(""));
     check(ok);
   };
   verify(client.compile_source_unit());
@@ -2920,7 +2919,7 @@ void portable_literals_and_switches() {
     cache.manifest = cached;
     fixture::script_engine code(&types, bytes, 0, nullptr, cache);
     if (code.get_error())
-      std::print(stderr, "{}\n", engine::text::to_utf8(code.get_error_message()).value_or("<invalid UTF-16>"));
+      std::print(std::cerr, "{}\n", engine::text::to_utf8(code.get_error_message()).value_or("<invalid UTF-16>"));
     check(!code.need_source && !code.get_error());
     fixture::script_machine vm(&code);
     vm.run();
@@ -2930,7 +2929,7 @@ void portable_literals_and_switches() {
     }
     vm.call("Verify");
     if (vm.get_error())
-      std::print(stderr, "{}\n", engine::text::to_utf8(vm.get_error_message()).value_or("<invalid UTF-16>"));
+      std::print(std::cerr, "{}\n", engine::text::to_utf8(vm.get_error_message()).value_or("<invalid UTF-16>"));
     check(!vm.get_error());
     vm.call("Mismatch");
     check(vm.get_error() && vm.get_error_message().find(L"different types") != std::wstring::npos);
@@ -3102,7 +3101,7 @@ void syntax() {
     "{assert(x==1,\"task\");yield;}"
   );
   if (script->get_error())
-    std::print(stderr, "{}\n", engine::text::to_utf8(script->get_error_message()).value_or("<invalid UTF-16>"));
+    std::print(std::cerr, "{}\n", engine::text::to_utf8(script->get_error_message()).value_or("<invalid UTF-16>"));
   check(!script->get_error());
   fixture::script_machine m(script.get());
   m.run();
@@ -3248,7 +3247,7 @@ void native_bindings() {
     auto        make   = [&](std::string const& text) {
       auto code = std::make_unique<script_engine>(&types, text, static_cast<int>(std::size(bindings)), bindings.data());
       if (code->get_error())
-        std::print(stderr, "{}\n", engine::text::to_utf8(code->get_error_message()).value_or("<invalid UTF-16>"));
+        std::print(std::cerr, "{}\n", engine::text::to_utf8(code->get_error_message()).value_or("<invalid UTF-16>"));
       check(!code->get_error());
       check(code->native_stats().compiled == static_cast<unsigned>(test_files::native_jit && mode != Jit::off));
       return code;
@@ -3260,7 +3259,7 @@ void native_bindings() {
       vm.run();
       for (int i = 0; i < 3; ++i) vm.notify();
       if (vm.get_error())
-        std::print(stderr, "{}\n", engine::text::to_utf8(vm.get_error_message()).value_or("<invalid UTF-16>"));
+        std::print(std::cerr, "{}\n", engine::text::to_utf8(vm.get_error_message()).value_or("<invalid UTF-16>"));
       check(!vm.get_error() && client.calls == 9 && client.pcs.size() == 9);
       check(client.sites[0] != client.sites[1] && client.sites[1] != client.sites[2]);
       check((profile.native_hits != 0) == (test_files::native_jit && mode != Jit::off));
@@ -3276,7 +3275,7 @@ void native_bindings() {
       vm.notify();
       if (!vm.get_error() || vm.get_error_line() != 3 || !vm.get_error_message().starts_with(message))
         std::print(
-          stderr,
+          std::cerr,
           "error line {:d} {}\n",
           vm.get_error_line(),
           engine::text::to_utf8(vm.get_error_message()).value_or("<invalid UTF-16>")
@@ -3602,7 +3601,7 @@ void nested_events() {
     std::shared_ptr<game::ManagedScript> script = std::make_unique<game::ManagedScript>(device.client);
     script->set_script_manager(&manager);
     auto id = manager.load_script_file(path.wstring(), script);
-    if (id < 0) std::println(stderr, "{}", engine::script::from_script_text(manager.load_error()));
+    if (id < 0) std::println(std::cerr, "{}", engine::script::from_script_text(manager.load_error()));
     check(id >= 0);
     manager.start_loaded_script(id);
     check(!manager.is_error());
@@ -3621,7 +3620,7 @@ void nested_events() {
     for (int frame = 1; frame <= 32; ++frame) {
       if (frame == 8 && mode == Jit::async) jobs.stop();
       if (!script->run_script("MainLoop")) {
-        std::println(stderr, "{}", engine::script::from_script_text(script->error_message_text()));
+        std::println(std::cerr, "{}", engine::script::from_script_text(script->error_message_text()));
         check(false);
       }
       check(script->get_result_value().as_int() == frame);
@@ -3986,7 +3985,7 @@ auto combat_events(std::filesystem::path const& path) -> void {
   )");
   auto*      scripts{stage.get_script_manager_p()};
   auto const id{scripts->load_script_file(path.wstring(), game::StgStageScript::TYPE_PLAYER)};
-  if (id < 0) std::println(stderr, "{}", engine::text::to_utf8(scripts->load_error()).value_or("load failed"));
+  if (id < 0) std::println(std::cerr, "{}", engine::text::to_utf8(scripts->load_error()).value_or("load failed"));
   check(id >= 0);
   auto script{std::static_pointer_cast<game::StgStagePlayerScript>(scripts->get_script(id))};
   scripts->set_player_script_id(id);
@@ -4429,7 +4428,7 @@ ShotData { id=21 rect=(0,0,1,1) fixed_angle=true render=ALPHA }
       auto const r = pixels.rgba[pixel], g = pixels.rgba[pixel + 1], b = pixels.rgba[pixel + 2];
       auto const match =
         r == (i == 0 || i == 3 ? 128 : 0) && g == (i == 1 || i == 3 ? 128 : 0) && b == (i == 2 ? 128 : 0);
-      if (!match) std::println(stderr, "form={} rgb=({},{},{})", i, r, g, b);
+      if (!match) std::println(std::cerr, "form={} rgb=({},{},{})", i, r, g, b);
       check(match);
     }
   }
@@ -4466,7 +4465,7 @@ void routed_events() {
       std::shared_ptr<game::ManagedScript> script = std::make_unique<game::ManagedScript>(device.client);
       script->set_script_manager(&manager);
       auto id = manager.load_script_file(path.wstring(), script);
-      if (id < 0) std::println(stderr, "{}", engine::script::from_script_text(manager.load_error()));
+      if (id < 0) std::println(std::cerr, "{}", engine::script::from_script_text(manager.load_error()));
       check(id >= 0);
       manager.start_loaded_script(id);
       check(!manager.is_error());
