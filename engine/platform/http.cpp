@@ -92,9 +92,12 @@ struct Active {
 auto fetch(Request request, std::stop_token stop, FunctionRef<bool(std::span<char>)> consume)
   -> std::expected<Response, Error> {
   if (stop.stop_requested()) return std::unexpected(Error::cancelled);
-  // curl 8.x global init/cleanup are thread safe and reference counted.
-  Runtime runtime;
+  // C++ initializes this immutable guard once, before either racing request can
+  // create a handle. Keep Winsock and TLS alive until all request owners exit.
+  static Runtime const runtime{};
   if (!runtime.ready) return std::unexpected(Error::setup);
+  // Cleanup may still invoke callbacks. Their state must outlive the easy handle.
+  Transfer transfer{nullptr, stop, consume, request.limit, !request.range.empty()};
   std::unique_ptr<CURL, decltype(&curl_easy_cleanup)>   easy{curl_easy_init(), curl_easy_cleanup};
   std::unique_ptr<CURLM, decltype(&curl_multi_cleanup)> multi{curl_multi_init(), curl_multi_cleanup};
   if (!easy || !multi) return std::unexpected(Error::setup);
@@ -104,7 +107,7 @@ auto fetch(Request request, std::stop_token stop, FunctionRef<bool(std::span<cha
   auto const range   = std::string{request.range};
   auto const secure  = address.starts_with("https://");
   if (!secure && !address.starts_with("http://127.0.0.1:")) return std::unexpected(Error::setup);
-  Transfer   transfer{handle, stop, consume, request.limit, !range.empty()};
+  transfer.handle    = handle;
   auto const timeout = request.binary ? download_timeout : probe_timeout;
   if (
     !option(CURLOPT_URL, address.c_str())
@@ -153,7 +156,8 @@ auto fetch(Request request, std::stop_token stop, FunctionRef<bool(std::span<cha
   } while (running);
   int         queued{};
   auto const* message = curl_multi_info_read(multi.get(), &queued);
-  if (!message || message->msg != CURLMSG_DONE || message->data.result != CURLE_OK || stop.stop_requested())
+  if (stop.stop_requested()) return std::unexpected(Error::cancelled);
+  if (!message || message->msg != CURLMSG_DONE || message->data.result != CURLE_OK)
     return std::unexpected(Error::transport);
   Response   result;
   char*      final_url{};
