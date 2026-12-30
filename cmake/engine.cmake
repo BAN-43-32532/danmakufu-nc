@@ -28,7 +28,7 @@ set_property(SOURCE engine/platform/update_windows.cpp engine/platform/update_po
     "DNC_ENGINE_REVISION=${DNC_VERSION_REVISION}"
     "DNC_UPDATE_PUBLIC_KEY=\"${DNC_UPDATE_PUBLIC_KEY}\"")
 
-add_library(dnc_log STATIC engine/core/log.cpp third_party/wrapper/spdlog_bridge.cpp)
+add_library(dnc_log STATIC engine/core/log.cpp ${dnc_log_bridge})
 target_sources(dnc_log PUBLIC FILE_SET CXX_MODULES FILES third_party/wrapper/spdlog.cppm)
 target_link_libraries(dnc_log PRIVATE dnc_engine spdlog)
 

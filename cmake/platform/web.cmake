@@ -4,6 +4,7 @@ set(dnc_sdl_off HIDAPI XINPUT VULKAN OPENGL DIALOG OFFSCREEN)
 # WebAssembly has no observable floating-point exception flags.
 set(dnc_math_definitions FE_INVALID=0 FE_INEXACT=0 FE_OVERFLOW=0 FE_UNDERFLOW=0 FE_DIVBYZERO=0)
 set(dnc_tool_apps)
+set(dnc_log_bridge third_party/wrapper/spdlog_web.cpp)
 set(dnc_io_libraries)
 function(dnc_configure_gui_app target description rc_file ico_file)
     set_target_properties(${target} PROPERTIES SUFFIX ".html")
@@ -13,7 +14,7 @@ function(dnc_configure_gui_app target description rc_file ico_file)
         "${PROJECT_SOURCE_DIR}/app/dnc/web_shell.html" "${PROJECT_SOURCE_DIR}/app/dnc/host.js")
     target_link_options(${target} PRIVATE
         -sUSE_FREETYPE=1 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3=1
-        -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456
+        -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sSTACK_SIZE=4194304
         -sMODULARIZE=1 -sEXPORT_NAME=DncModule -sINVOKE_RUN=0
         -sEXIT_RUNTIME=1 -sEXPORTED_FUNCTIONS=_main,_dnc_web_stop
         --extern-post-js "${PROJECT_SOURCE_DIR}/app/dnc/host.js"

@@ -1,3 +1,4 @@
+set(dnc_log_bridge third_party/wrapper/spdlog_bridge.cpp)
 string(TOLOWER "${CMAKE_SYSTEM_NAME}" platform)
 string(REPLACE "darwin" "macos" platform "${platform}")
 string(REPLACE "emscripten" "web" platform "${platform}")
