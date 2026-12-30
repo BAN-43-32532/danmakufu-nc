@@ -5,6 +5,8 @@ add_test(NAME web_session COMMAND "${dnc_node}" "${PROJECT_SOURCE_DIR}/test/web.
     "$<TARGET_FILE_DIR:dnc>/dnc.js")
 add_test(NAME web_zlabel COMMAND "${dnc_node}" "${PROJECT_SOURCE_DIR}/test/web.cjs"
     "$<TARGET_FILE_DIR:dnc>/dnc.js" zlabel)
+add_test(NAME web_mixed_codepage COMMAND "${dnc_node}" "${PROJECT_SOURCE_DIR}/test/web.cjs"
+    "$<TARGET_FILE_DIR:dnc>/dnc.js" mixed)
 dnc_embed_program(skin engine/graphics/skin.dxbc)
 set(dnc_program_modules "${CMAKE_CURRENT_BINARY_DIR}/wrapper/skin.cppm")
 set(dnc_sdl_on OPENGLES AUDIO)

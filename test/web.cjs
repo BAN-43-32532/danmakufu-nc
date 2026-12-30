@@ -53,7 +53,21 @@ async function run() {
 }
 @MainLoop {}
 `;
-  fs.writeFile("script/test.dnh", script);
+  if (process.argv[3] === "mixed") {
+    // CP932 directive and shared key, a single kana, then a GBK-only sibling.
+    const key = Buffer.from("93ef88d59378", "hex");
+    fs.writeFile("script/test.dnh", Buffer.concat([
+      Buffer.from("23938c95fb9265968b9597", "hex"),
+      Buffer.from('[Package]\n// \xb1\n#include "./part.txt"\n@Initialize { CreateCommonDataArea("System"); SetAreaCommonData("System","', "latin1"),
+      key, Buffer.from('",42); Verify(); }\n@MainLoop {}\n')
+    ]));
+    fs.writeFile("script/part.txt", Buffer.concat([
+      Buffer.from('function Verify(){ if (GetAreaCommonData("System","'), key,
+      Buffer.from('",0)!=42){ RaiseError("split key"); } WriteLog("WASM_SESSION_OK"); }\n// \xb9\xfa\n', "latin1")
+    ]));
+  } else {
+    fs.writeFile("script/test.dnh", script);
+  }
   const mode = typed ? "zlabel" : "ph3";
   const code = game.callMain(["--headless", "--mute=1", "--no-update", "--game-mode=" + mode, "--frames", "3"]);
   assert.equal(code, 0, messages.join("\n"));
