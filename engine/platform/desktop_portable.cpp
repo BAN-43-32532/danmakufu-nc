@@ -1,5 +1,6 @@
 module dnc.engine.platform.desktop;
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.core.callback;
 import dnc.engine.platform.console;
 import dnc.engine.platform.order;
@@ -23,7 +24,7 @@ auto output(std::string_view text) -> void { console::emit(text); }
 
 auto exists(std::string_view path) -> bool {
   std::error_code ec;
-  return std::filesystem::exists(path, ec);
+  return std::filesystem::exists(io::resolved(io::native_path(path)), ec);
 }
 
 auto environment(std::string_view key) -> std::string {
@@ -76,59 +77,61 @@ auto cursor(SDL_Window* window) noexcept -> math::Vec2 {
 
 auto path_less(std::string_view a, std::string_view b) -> bool { return path_before(a, b); }
 
-namespace {
-// Share the installed faces across layout calls. Ruby recursively invokes layout,
-// so hold the lock only for font queries, never across the caller's callback.
-std::mutex       font_mutex;
-font::Collection layout_fonts;
+struct FontContext {
+  std::mutex       gate;
+  font::Collection faces;
+};
 
+auto layout_fonts() -> Fonts { return std::make_unique<FontContext>(); }
+namespace {
 auto style_of(text::FontStyle const& style) -> font::Style {
   auto const name = text::to_utf8(style.family).value_or("");
   return {.family = std::string{font::canonical(name)}, .weight = style.weight, .italic = style.italic != 0};
 }
 
-auto size_face(font::Style& face, int height) -> int {
-  auto const size = layout_fonts.metrics(face, std::ranges::clamp(height, -4096, 4096));
+auto size_face(Fonts const& fonts, font::Style& face, int height) -> int {
+  auto const size = fonts->faces.metrics(face, std::ranges::clamp(height, -4096, 4096));
   face.pixels     = size.em_pixels;
   return size.cell_height;
 }
 }  // namespace
 
 auto RemoveFont::operator()(void* handle) const noexcept -> void {
-  std::scoped_lock lock{font_mutex};
-  layout_fonts.remove(handle);
+  std::scoped_lock lock{owner->gate};
+  owner->faces.remove(handle);
 }
 
-auto install_font(std::span<std::byte> bytes) noexcept -> Font {
-  std::scoped_lock lock{font_mutex};
-  return Font{layout_fonts.install(bytes)};
+auto install_font(std::span<std::byte> bytes, Fonts const& fonts) noexcept -> Font {
+  std::scoped_lock lock{fonts->gate};
+  return Font{fonts->faces.install(bytes), RemoveFont{fonts}};
 }
 
-auto resolve_font_face(text::FontStyle const& style) -> std::wstring {
+auto resolve_font_face(text::FontStyle const& style, Fonts const& fonts) -> std::wstring {
   auto const       face = style_of(style);
-  std::scoped_lock lock{font_mutex};
-  auto             name = layout_fonts.family(face);
+  std::scoped_lock lock{fonts->gate};
+  auto             name = fonts->faces.family(face);
   return text::from_utf8(name.empty() ? face.family : name).value_or(style.family);
 }
 
-auto with_metrics(text::FontStyle const&, FunctionRef<void(text::Measure, MeasureGlyph)> layout) -> void {
-  auto advance = [](font::Style const& face, char32_t c) {
-    if (auto g = layout_fonts.glyph(face, c, false)) return g->advance;
+auto with_metrics(text::FontStyle const&, FunctionRef<void(text::Measure, MeasureGlyph)> layout, Fonts const& fonts)
+  -> void {
+  auto advance = [&](font::Style const& face, char32_t c) {
+    if (auto g = fonts->faces.glyph(face, c, false)) return g->advance;
     return c < 128 ? (face.pixels + 1) / 2 : face.pixels;
   };
   auto measure = [&](std::wstring_view value, text::FontStyle const& style) {
-    std::scoped_lock lock{font_mutex};
+    std::scoped_lock lock{fonts->gate};
     auto             face = style_of(style);
-    auto const       cell = size_face(face, style.height);
+    auto const       cell = size_face(fonts, face, style.height);
     std::int64_t     width{};
     if (auto run = text::to_utf32(value))
       for (auto c: *run) width += advance(face, c);
     return text::Extent{text::clamp_pixel(width), cell};
   };
   auto glyph = [&](text::GlyphCacheKey const& key) -> std::optional<runtime::GlyphMetrics> {
-    std::scoped_lock lock{font_mutex};
+    std::scoped_lock lock{fonts->gate};
     auto             face = style_of(key.font);
-    size_face(face, key.font.height);
+    size_face(fonts, face, key.font.height);
     return runtime::GlyphMetrics{face.pixels, advance(face, key.code)};
   };
   layout(measure, glyph);

@@ -528,7 +528,7 @@ auto decode_untyped_record(Bytes bytes, std::string_view magic, Compression mode
 }
 
 auto read_untyped_record(std::string_view path, FileHeader expected) -> result<UntypedRecordFile> {
-  auto bytes = read_file(io::native_path(path));
+  auto bytes = read_file(io::resolved(io::native_path(path)));
   if (!bytes) return std::unexpected(error::read_failed);
   return decode_untyped_record(*bytes, expected.magic);
 }
@@ -745,7 +745,7 @@ auto RecordBuffer::decode(Bytes bytes, std::string_view prefix) -> bool {
 }
 
 auto RecordBuffer::read_from_file(std::string_view path, FileHeader expected) -> bool {
-  auto bytes = read_file(io::native_path(path));
+  auto bytes = read_file(io::resolved(io::native_path(path)));
   if (bytes && decode(*bytes, expected.magic)) return true;
   clear_contents();
   return false;

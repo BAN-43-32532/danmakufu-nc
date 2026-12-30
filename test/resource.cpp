@@ -1,7 +1,6 @@
 #include <version>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <libdeflate.h>
 #include <windows.h>
 import std;
@@ -28,7 +27,7 @@ using namespace engine;
 
 auto check(bool ok, std::source_location loc = std::source_location::current()) -> void {
   if (!ok) {
-    std::print(stderr, "resources check failed at {:d}\n", loc.line());
+    std::print(std::cerr, "resources check failed at {:d}\n", loc.line());
     std::terminate();
   }
 }
@@ -701,7 +700,7 @@ auto check_png(unsigned width, unsigned height, unsigned stride, int filter) -> 
   auto const decoded = image::decode(bytes(png));
   auto const elapsed = std::chrono::steady_clock::now() - start;
   if (!decoded || decoded->width != width || decoded->height != height || decoded->rgba != expected) {
-    std::print(stderr, "PNG {:d}x{:d} stride={:d} filter={:d} failed\n", width, height, stride, filter);
+    std::print(std::cerr, "PNG {:d}x{:d} stride={:d} filter={:d} failed\n", width, height, stride, filter);
     check(false);
   }
   if (filter < 0)
@@ -1040,7 +1039,7 @@ auto archive_stress(std::string const& path, unsigned jobs) -> void {
         if (!input.image) continue;
         image::DecodeDiagnostic why;
         auto                    output = image::decode(raw, &why);
-        if (!output) std::println(stderr, "{} {} zlib_rc={}", input.name, why.stage, why.zlib_rc);
+        if (!output) std::println(std::cerr, "{} {} zlib_rc={}", input.name, why.stage, why.zlib_rc);
         check(output && !output->rgba.empty());
         ++decoded;
       }

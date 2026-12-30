@@ -1,6 +1,5 @@
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <cstdlib>
 #include <libdeflate.h>
 
@@ -54,7 +53,7 @@ using byte_buffer = std::vector<std::uint8_t>;
 
 auto check(bool ok, std::source_location loc = std::source_location::current()) -> void {
   if (!ok) {
-    std::print(stderr, "FAILED line {:d}\n", loc.line());
+    std::print(std::cerr, "FAILED line {:d}\n", loc.line());
     std::terminate();
   }
 }
@@ -392,7 +391,7 @@ auto blending(auto& r, PixelComparison& comparison_log) -> void {
             mode == blend_mode::premultiplied_alpha && c < 3 ? (src[c] / 255.) * (src[3] / 255.) : src[c] / 255.;
           auto const expected = reference(mode, channel, dst[c] / 255., src[3] / 255., dst[3] / 255., c == 3);
           auto const error    = std::abs(std::lround(std::ranges::clamp(expected, 0., 1.) * 255) - out.at(x, y)[c]);
-          if (error > 1) std::print(stderr, "blend {:d} channel {:d} delta={:d}\n", i, c, error);
+          if (error > 1) std::print(std::cerr, "blend {:d} channel {:d} delta={:d}\n", i, c, error);
           check(error <= 1);
           worst = std::ranges::max(worst, static_cast<unsigned>(error));
         }
@@ -2682,7 +2681,13 @@ auto script_target() -> void {
       auto const expected = ((2 * i + 1) * 4 / side) % 2 ? 0 : 255;
       if (pixels.at(i, 7)[0] != expected)
         std::println(
-          stderr, "{} size={} x={} expected={} actual={}", Backend::backend_name, side, i, expected, pixels.at(i, 7)[0]
+          std::cerr,
+          "{} size={} x={} expected={} actual={}",
+          Backend::backend_name,
+          side,
+          i,
+          expected,
+          pixels.at(i, 7)[0]
         );
       check(pixels.at(i, 7)[0] == expected);
     }
@@ -2761,7 +2766,7 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
         auto const* v = out.data() + 4 * (y * w + x);
         if (!std::ranges::equal(p, std::span(v, p.size()))) {
           std::print(
-            stderr,
+            std::cerr,
             "({:d},{:d}) got {:d} {:d} {:d} {:d} expected {:d} {:d} {:d} {:d}\n",
             x,
             y,
@@ -3497,6 +3502,23 @@ auto check_present(hdr_mode mode = hdr_mode::off, gpu_preference adapter = gpu_p
 auto main(int argc, char** argv) -> int {
   auto const                              arguments = engine::platform::normalize_arguments(argc, argv);
   std::span<std::string_view const> const options{arguments};
+  if (options.size() == 3 && options[1] == "--export-builtin") {
+    auto const& code = engine::graphics::builtin::optimized();
+    check(code.status >= 0);
+    auto write = [&](std::string_view name, std::span<std::byte const> bytes) {
+      auto module = engine::shader::detail::translate_builtin(bytes);
+      check(module.has_value());
+      auto const path = std::filesystem::path{options[2]} / std::format("{}.spv", name);
+      check(engine::io::atomic_write(path, std::as_bytes(std::span{module->words})).has_value());
+    };
+    write("ps_main", code.pixel);
+    write("ps_skin", code.skin);
+    write("ps_present", code.present);
+    write("ps_simple", code.select(1));
+    write("ps_filtered", code.select(2));
+    write("ps_object", code.select(3));
+    return 0;
+  }
   if (options.size() == 4 && options[1] == "--compare-pixels") return compare_pixels(options[2], options[3]);
   if (options.size() == 5 && options[1] == "--compare-scene") return compare_scene(options[2], options[3], options[4]);
   if (options.size() == 5 && options[1] == "--compare-backends")

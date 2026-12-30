@@ -1,5 +1,4 @@
 #include <cstdint>
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 import std;
@@ -17,7 +16,7 @@ thread_local Word volatile allocations{};
 
 void check(bool ok, std::source_location where = std::source_location::current()) {
   if (!ok) {
-    std::print(stderr, "algorithm check failed at {:d}\n", where.line());
+    std::print(std::cerr, "algorithm check failed at {:d}\n", where.line());
     std::terminate();
   }
 }

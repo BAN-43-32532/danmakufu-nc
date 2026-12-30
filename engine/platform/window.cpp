@@ -199,9 +199,12 @@ auto client_bounds(std::uint32_t display) noexcept -> ClientBounds {
   SDL_Rect bounds{};
   if (!display || !SDL_GetDisplayUsableBounds(display, &bounds))
     return {std::numeric_limits<int>::max(), std::numeric_limits<int>::max()};
-  // Windows per-monitor v2 reports work area pixels. Subtract only the visible titlebar and 1 px bottom hairline.
-  auto const scale = std::ranges::max(1.f, SDL_GetDisplayContentScale(display));
-  int        extra_h{};
+  auto const     scale          = std::ranges::max(1.f, SDL_GetDisplayContentScale(display));
+  // Reserve a conventional 32 logical pixel caption before WM decoration
+  // information is available. SDL refreshes the border measurements after creation.
+  constexpr auto caption_height = 32.;
+  auto           extra_h        = static_cast<int>(std::lround(caption_height * scale));
+  int            extra_w{};
 #ifdef _WIN32
   RECT            rect{};
   constexpr DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
@@ -213,12 +216,12 @@ auto client_bounds(std::uint32_t display) noexcept -> ClientBounds {
     if (auto const fn = std::bit_cast<AdjustForDpi>(addr)) adjusted = fn(&rect, style, FALSE, 0, dpi) != FALSE;
   }
   if (!adjusted) adjusted = AdjustWindowRectEx(&rect, style, FALSE, 0) != FALSE;
-  extra_h = adjusted ? std::ranges::max(0, static_cast<int>(-rect.top)) + 1
-                     : static_cast<int>(std::lround(32.0 * static_cast<double>(scale)));
-#else
-  extra_h = static_cast<int>(std::lround(32.0 * static_cast<double>(scale)));
+  if (adjusted) {
+    extra_w = static_cast<int>(rect.right - rect.left);
+    extra_h = static_cast<int>(rect.bottom - rect.top);
+  }
 #endif
-  return {bounds.w, std::ranges::max(1, bounds.h - extra_h)};
+  return {std::ranges::max(1, bounds.w - extra_w), std::ranges::max(1, bounds.h - extra_h)};
 }
 
 auto Window::open(WindowConfig const& config) -> status {
@@ -243,8 +246,8 @@ auto Window::open(WindowConfig const& config) -> status {
   std::ranges::sort(sizes, {}, [](auto size) { return std::pair{size.width, size.height}; });
   sizes.erase(std::ranges::unique(sizes).begin(), sizes.end());
   auto [width, height] = presentation::fit_window({config.width, config.height}, {max_w, max_h}, sizes);
-  impl_->window        = SDL_CreateWindow(
-    config.title.c_str(), width, height, sdl::window_high_pixel_density | sdl::window_hidden | config.flags
+  impl_->window        = sdl::create_on_display(
+    config.title.c_str(), width, height, sdl::window_high_pixel_density | sdl::window_hidden | config.flags, display
   );
   if (!impl_->window || !native_handle()) {
     impl_.reset();

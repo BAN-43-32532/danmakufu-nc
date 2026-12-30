@@ -1,5 +1,4 @@
 #include <cctype>
-#include <cstdio>
 #include <cstring>
 #include <libdeflate.h>
 #include <windows.h>
@@ -147,7 +146,7 @@ struct Audit {
 
   void fail(fs::path const& name, std::string const& reason) {
     ++errors;
-    std::println(stderr, "{:?} {}", name.string(), reason);
+    std::println(std::cerr, "{:?} {}", name.string(), reason);
   }
 
   bool     text_only{};
@@ -387,7 +386,7 @@ struct Audit {
       ++counts["spirv_files"];
       if (!diag.warnings.empty()) {
         ++counts["warnings"];
-        std::print(stderr, "{:?} {}", name.string(), diag.warnings);
+        std::print(std::cerr, "{:?} {}", name.string(), diag.warnings);
       }
       ++counts[ext == L".fx" ? "fx" : "txt_shader"];
       if (lower.contains("vpos")) ++counts["vpos"];

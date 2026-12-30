@@ -1,4 +1,3 @@
-#include <cstdio>
 #include <version>
 #include <windows.h>
 import std;
@@ -13,7 +12,7 @@ import dnc.engine.asset.unicode;
 namespace {
 void check(bool ok, std::source_location location = std::source_location::current()) {
   if (!ok) {
-    std::print(stderr, "log check failed on line {:d}\n", location.line());
+    std::print(std::cerr, "log check failed on line {:d}\n", location.line());
     std::terminate();
   }
 }

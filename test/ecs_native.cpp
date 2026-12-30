@@ -1,7 +1,6 @@
 #include <climits>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
@@ -63,7 +62,7 @@ using enum collision::Channel;
 
 void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
-    std::print(stderr, "ecs failed at {:d}\n", loc.line());
+    std::print(std::cerr, "ecs failed at {:d}\n", loc.line());
     std::terminate();
   }
 }
@@ -920,7 +919,7 @@ void stage_bindings() {
   device.client.files             = &files;
   device.client.hooks.object_leaf = game::object_leaf;
   device.client.error.emplace([](std::wstring const& text) {
-    std::print(stderr, "{}\n", engine::text::to_utf8(text).value_or("<invalid UTF-16>"));
+    std::print(std::cerr, "{}\n", engine::text::to_utf8(text).value_or("<invalid UTF-16>"));
   });
   game::SessionScope scope(device);
   using namespace engine::script;
@@ -1170,7 +1169,7 @@ void loading_contract() {
   device.client.files             = &files;
   device.client.hooks.object_leaf = game::object_leaf;
   device.client.error.emplace([](std::wstring const& text) {
-    std::print(stderr, "{}\n", engine::text::to_utf8(text).value_or("<invalid UTF-16>"));
+    std::print(std::cerr, "{}\n", engine::text::to_utf8(text).value_or("<invalid UTF-16>"));
   });
   game::SessionScope scope(device);
   LoadManager        manager;
@@ -1196,7 +1195,7 @@ void loading_contract() {
   files.wait();
   check(common->exclusive_main_thread());
   if (manager.is_error())
-    std::print(stderr, "{}\n", engine::text::to_utf8(manager.load_error()).value_or("<invalid UTF-16>"));
+    std::print(std::cerr, "{}\n", engine::text::to_utf8(manager.load_error()).value_or("<invalid UTF-16>"));
   check(common->get_data("")->get_value("bg").as_real() == 1);
   check(!manager.is_error() && first->is_load() && first->get_result_value().as_real() == 42);
   test_files::write(b, "@Initialize {RaiseError(\"init failure\");}\n");

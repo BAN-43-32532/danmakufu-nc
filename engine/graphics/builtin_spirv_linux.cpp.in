@@ -13,18 +13,18 @@ consteval auto source_id() -> std::uint64_t {
   return hash;
 }
 
-static_assert(source_id() == 0x62d2c95d17b9f07dULL);
+static_assert(source_id() == 0xfbc06f1c9fcb887aULL);
 
 constexpr std::array<std::uint32_t, 1277> vs_main{@vs_main_words@};
 constexpr std::array<std::uint32_t, 3769> vs_sprite{@vs_sprite_words@};
 constexpr std::array<std::uint32_t, 1102> vs_mesh{@vs_mesh_words@};
 constexpr std::array<std::uint32_t, 610> vs_present{@vs_present_words@};
-constexpr std::array<std::uint32_t, 34897> ps_main{@ps_main_words@};
+constexpr std::array<std::uint32_t, 35191> ps_main{@ps_main_words@};
 constexpr std::array<std::uint32_t, 27197> ps_skin{@ps_skin_words@};
 constexpr std::array<std::uint32_t, 38355> ps_present{@ps_present_words@};
-constexpr std::array<std::uint32_t, 16791> ps_simple{@ps_simple_words@};
-constexpr std::array<std::uint32_t, 36490> ps_filtered{@ps_filtered_words@};
-constexpr std::array<std::uint32_t, 13440> ps_object{@ps_object_words@};
+constexpr std::array<std::uint32_t, 17089> ps_simple{@ps_simple_words@};
+constexpr std::array<std::uint32_t, 36740> ps_filtered{@ps_filtered_words@};
+constexpr std::array<std::uint32_t, 13730> ps_object{@ps_object_words@};
 }  // namespace
 
 auto builtin_stage(unsigned index, std::vector<shader::ShaderInterface>& fields) -> std::span<std::uint32_t const> {

@@ -504,7 +504,7 @@ bool dnc_passes(float alpha) {
  return op==0 || op==8;
 }
 float2 dnc_clamp_uv(float2 uv){
- if(dnc_inv_tex.x>0&&all(dnc_bounds.zw>dnc_bounds.xy)){
+ if(all(dnc_inv_tex.xy>0)&&all(dnc_bounds.xy>=0)&&all(dnc_bounds.zw<=1)&&all(dnc_bounds.zw>dnc_bounds.xy)){
    float2 eps=0.25*dnc_inv_tex.xy;
    if(all(uv>=dnc_bounds.xy-eps)&&all(uv<=dnc_bounds.zw+eps)){
      float2 mid=(dnc_bounds.xy+dnc_bounds.zw)*0.5;
@@ -583,7 +583,7 @@ float2 dnc_clamp_uv(float2 uv){
         return key == "vface" ? "(dnc_front?1.0:-1.0)" : "dnc_front";
       }
       if (standalone) {
-        if (key == "texcoord0" || key == "texcoord") return "dnc_clamp_uv(dnc_uv)";
+        if (key == "texcoord0" || key == "texcoord") return "dnc_uv";
         if (key == "color0" || key == "color") return "dnc_color";
         return {};
       }
@@ -674,6 +674,12 @@ float2 dnc_clamp_uv(float2 uv){
       if (!color.empty()) wrapper += color + "=dnc_finish(" + color + ",dnc_pos.xy);";
       wrapper += returns ? "return dnc_result;}\n" : "}\n";
     }
+    // Only the standalone pixel wrapper knows that t0 uses the submitted
+    // quad's UV rectangle. Leave arithmetic and multi-image coordinates intact.
+    auto const clamp_sample =
+      standalone && !vertex && samplers.size() == 1 && samplers.front().slot == 0 && textures.size() <= 1;
+    if (clamp_sample)
+      output += "float4 dnc_sample(float2 uv){return dnc_texture0.Sample(dnc_sampler0,dnc_clamp_uv(uv));}\n";
     for (auto const& s: samplers) {
       auto const n      = std::to_string(s.slot);
       auto const tex    = "dnc_texture" + n;
@@ -746,6 +752,11 @@ float2 dnc_clamp_uv(float2 uv){
             auto const grad = op == "tex2Dgrad" || arguments(i + 1).size() == 4;
             words[i]        = "dnc_texture" + n + (grad ? ".SampleGrad" : ".Sample");
             words[i + 2]    = "dnc_sampler" + n;
+            if (clamp_sample && !grad && arguments(i + 1).size() == 2) {
+              words[i] = "dnc_sample";
+              words[i + 2].clear();
+              words[i + 3].clear();
+            }
           } else {
             words[i] = "dnc_" + std::string(op) + n;
             words[i + 2].clear();

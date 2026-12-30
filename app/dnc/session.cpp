@@ -482,7 +482,10 @@ template<class action>
 auto guarded(action fn) -> SDL_AppResult {
   auto result  = fn();
   auto message = journal.take();
-  if (!message.empty()) return report_failure(message);
+  if (!message.empty()) {
+    if (active_session && active_session->app) active_session->app->instance.release();
+    return report_failure(message);
+  }
   return result;
 }
 }  // namespace
@@ -671,6 +674,7 @@ auto executor::quit(void* state) -> void {
   if (auto* app = session->app.get()) {
     if (app->headless && !app->frames)
       output("headless frames=0 scene=-1 package_objects=0 script_threads=0 state=startup_failed\n");
+    app->instance.release();
     guarded([&] {
       app->finish();
       return SDL_APP_SUCCESS;

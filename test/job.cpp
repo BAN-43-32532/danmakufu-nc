@@ -1,5 +1,4 @@
 #include <cstdint>
-#include <cstdio>
 #include <cstdlib>
 import std;
 import dnc.engine.core.job;
@@ -9,7 +8,7 @@ using namespace engine::jobs;
 
 void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
-    std::print(stderr, "jobs test failed at {:d}\n", loc.line());
+    std::print(std::cerr, "jobs test failed at {:d}\n", loc.line());
     std::terminate();
   }
 }
@@ -175,7 +174,7 @@ void check_file_loading();
 
 int main() {
   check_file_loading();
-  std::setbuf(stdout, nullptr);
+  std::cout << std::unitbuf;
   JobSystem pool;
   check(!pool.post_loading([] {}) && pool.is_loading_idle());
   check(pool.start().has_value() && !pool.start());

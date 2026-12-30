@@ -6,6 +6,7 @@ import std;
 import dnc.engine.asset.unicode;
 
 namespace engine::io {
+auto resolved(Path const& path, bool) -> Path { return path; }
 auto native_path(std::wstring_view path) -> Path { return std::wstring{path}; }
 
 auto wide_path(std::string_view path) -> std::wstring { return native_path(path); }
@@ -13,6 +14,26 @@ auto wide_path(std::string_view path) -> std::wstring { return native_path(path)
 auto utf8_path(std::wstring_view path) -> std::string {
   if (path.contains(L'\0')) return {};
   return text::to_utf8(path).value_or("");
+}
+
+auto fold_path(std::wstring key) -> std::string {
+  std::ranges::replace(key, L'/', L'\\');
+  if (!key.empty() && key.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+    auto const src_len = static_cast<int>(key.size());
+    auto const dst_len =
+      LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, key.data(), src_len, nullptr, 0, nullptr, nullptr, 0);
+    if (dst_len > 0) {
+      std::wstring upper(static_cast<std::size_t>(dst_len), L'\0');
+      if (
+        LCMapStringEx(
+          LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, key.data(), src_len, upper.data(), dst_len, nullptr, nullptr, 0
+        )
+        == dst_len
+      )
+        return io::utf8_path(upper);
+    }
+  }
+  return io::utf8_path(key);
 }
 
 auto list_directory(std::string_view path) -> result<std::vector<DirEntry>> {

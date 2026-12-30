@@ -1,5 +1,4 @@
 #include <cstdint>
-#include <cstdio>
 #include <SDL3/SDL_vulkan.h>
 #include <vulkan/vulkan_core.h>
 
@@ -233,7 +232,7 @@ struct Device {
       handle, VK_NULL_HANDLE, 1, &pipeline, nullptr, &result
     );
     if (rc != VK_SUCCESS) {
-      std::print(stderr, "graphics pipeline {:d}/{:d} failed: {:d}\n", vertex, fragment, static_cast<int>(rc));
+      std::print(std::cerr, "graphics pipeline {:d}/{:d} failed: {:d}\n", vertex, fragment, static_cast<int>(rc));
       return false;
     }
     surface.load<PFN_vkDestroyPipeline>("vkDestroyPipeline")(handle, result, nullptr);
@@ -477,7 +476,7 @@ auto main(int argc, char** argv) -> int {
   auto const add_effect = [&](std::string_view source) {
     auto const program = fx::compile(source);
     if (!program) {
-      std::print(stderr, "{}\n", program.error().c_str());
+      std::print(std::cerr, "{}\n", program.error().c_str());
       return false;
     }
     for (auto const& technique: program->techniques)
@@ -494,7 +493,7 @@ auto main(int argc, char** argv) -> int {
   }
   engine::platform::Window window;
   if (!window.open({"Vulkan surface test", 320, 240, false, SDL_WINDOW_VULKAN})) {
-    std::print(stderr, "SDL Vulkan window unavailable: {}\n", SDL_GetError());
+    std::print(std::cerr, "SDL Vulkan window unavailable: {}\n", SDL_GetError());
     return unavailable;
   }
   int    count{};
@@ -540,6 +539,6 @@ auto main(int argc, char** argv) -> int {
     }
     if (!transformed_quad_without_depth_clamp()) return 1;
   }
-  if (result == 1) std::println(stderr, "Vulkan surface check failed");
+  if (result == 1) std::println(std::cerr, "Vulkan surface check failed");
   return result;
 }

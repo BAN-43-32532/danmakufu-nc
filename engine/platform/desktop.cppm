@@ -39,12 +39,18 @@ auto client_size(SDL_Window* window, engine::session::Extent& size) noexcept -> 
 auto cursor(SDL_Window* window) noexcept -> engine::math::Vec2;
 auto path_less(std::string_view a, std::string_view b) -> bool;
 
+// Registration handles can outlive a layout call. The final handle or owning
+// application releases the collection after the last face is removed.
+struct FontContext;
+using Fonts = std::shared_ptr<FontContext>;
+[[nodiscard]] auto layout_fonts() -> Fonts;
 struct RemoveFont {
+  Fonts owner{};
   auto operator()(void* handle) const noexcept -> void;
 };
 
 using Font = std::unique_ptr<void, RemoveFont>;
-auto                          install_font(std::span<std::byte> bytes) noexcept -> Font;
+auto                          install_font(std::span<std::byte> bytes, Fonts const& fonts) noexcept -> Font;
 inline constexpr int          bold            = 700;
 inline constexpr std::uint8_t default_charset = 1;
 
@@ -76,13 +82,14 @@ struct FontFaceLess {
 
 using FontFaceCache = std::map<engine::text::FontStyle, std::wstring, FontFaceLess>;
 
-auto resolve_font_face(engine::text::FontStyle const& font) -> std::wstring;
+auto resolve_font_face(engine::text::FontStyle const& font, Fonts const& fonts = layout_fonts()) -> std::wstring;
 
 using MeasureGlyph =
   engine::FunctionRef<std::optional<engine::runtime::GlyphMetrics>(engine::text::GlyphCacheKey const&)>;
 auto with_metrics(
   engine::text::FontStyle const&                                 font,
-  engine::FunctionRef<void(engine::text::Measure, MeasureGlyph)> layout
+  engine::FunctionRef<void(engine::text::Measure, MeasureGlyph)> layout,
+  Fonts const&                                                   fonts = layout_fonts()
 ) -> void;
 auto units(std::string_view text) -> int;
 }  // namespace engine::platform::desktop

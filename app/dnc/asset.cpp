@@ -265,7 +265,7 @@ auto Application::resolve_layout_font(engine::text::FontStyle& font) -> void {
   };
   std::wstring mapped;
   if (!available(font.family)) {
-    mapped = engine::platform::desktop::resolve_font_face(font);
+    mapped = engine::platform::desktop::resolve_font_face(font, font_context);
     if (!available(mapped)) mapped.clear();
   }
   if (layout_faces.size() >= engine::limit::max_layout_font_cache_entries) layout_faces.clear();
@@ -307,7 +307,7 @@ auto Application::layout(std::string const& text, engine::text::LayoutOptions co
       engine::text::layout_text(engine::text::from_utf8(text).value_or(std::wstring{}), effective, run, legacy_units);
     if (!result.info.diagnostic.empty()) journal.report(engine::text::to_utf8(result.info.diagnostic).value_or(""));
     result.batch = glyphs.build(graphics, result.info, effective, glyph, append_ruby);
-  }
+  }, font_context
   );
   return result;
 }
@@ -340,7 +340,7 @@ auto Application::install(std::string const& name) -> bool {
   }
   std::vector<std::byte> bytes(static_cast<std::size_t>(source->size()));
   if (source->read(bytes) != bytes.size()) return false;
-  auto handle = engine::platform::desktop::install_font(bytes);
+  auto handle = engine::platform::desktop::install_font(bytes, font_context);
   if (!handle || !graphics.atlas.install_font(bytes)) {
     warn("Cannot register font " + path);
     return false;

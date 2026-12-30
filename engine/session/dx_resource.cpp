@@ -149,7 +149,7 @@ auto DxScript::RemoveMesh(std::string path) -> void { map_mesh_.erase(PathProper
 auto DxScript::LoadTextureEx(std::string path, bool mipmap, bool npot) -> bool {
   if (path.empty()) return false;
   path = PathProperty::get_unique(std::move(path));
-  if (map_texture_.contains(path)) return true;
+  if (find_texture(path)) return true;
   if (!Func_LoadTexture(path)) return false;
   auto found{map_texture_.find(path)};
   return found != map_texture_.end() && configure(found->second, mipmap, npot);
@@ -158,7 +158,7 @@ auto DxScript::LoadTextureEx(std::string path, bool mipmap, bool npot) -> bool {
 auto DxScript::LoadTextureInLoadThreadEx(std::string path, bool mipmap, bool npot) -> bool {
   if (path.empty()) return false;
   path = PathProperty::get_unique(std::move(path));
-  if (map_texture_.contains(path)) return true;
+  if (find_texture(path)) return true;
   if (!Func_LoadTextureInLoadThread(path)) return false;
   auto found{map_texture_.find(path)};
   return found != map_texture_.end() && configure(found->second, mipmap, npot);

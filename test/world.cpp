@@ -1,11 +1,10 @@
-#include <cstdio>
 #include <cstdlib>
 import std;
 import dnc.engine.sim.world;
 namespace {
 auto require(bool ok, std::source_location source = std::source_location::current()) -> void {
   if (!ok) {
-    std::println(stderr, "World failure at line {}", source.line());
+    std::println(std::cerr, "World failure at line {}", source.line());
     std::terminate();
   }
 }

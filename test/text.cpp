@@ -1,4 +1,5 @@
 import std;
+import dnc.engine.core.directory;
 import dnc.engine.asset.text;
 import dnc.engine.graphics;
 import dnc.engine.platform.desktop;
@@ -38,18 +39,19 @@ auto installed_font() -> void {
   if (path.empty()) return;
   // Optional private monospace fixture, absent from the host font set.
   text::FontStyle const style{.family = L"Dnc Test Mono", .height = 24};
-  auto const            previous = desktop::resolve_font_face(style);
+  auto const            fonts    = desktop::layout_fonts();
+  auto const            previous = desktop::resolve_font_face(style, fonts);
   check(previous != style.family);
   std::ifstream file{path, std::ios::binary};
   std::string   bytes{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
-  auto          handle = desktop::install_font(std::as_writable_bytes(std::span{bytes}));
-  check(handle && desktop::resolve_font_face(style) == style.family);
+  auto          handle = desktop::install_font(std::as_writable_bytes(std::span{bytes}), fonts);
+  check(handle && desktop::resolve_font_face(style, fonts) == style.family);
   desktop::with_metrics(style, [&](text::Measure run, desktop::MeasureGlyph glyph) {
     auto const m = glyph({U'M', style});
     check(m && run(L"Mi", style).width == 2 * m->advance);
-  });
+  }, fonts);
   handle.reset();
-  check(desktop::resolve_font_face(style) == previous);
+  check(desktop::resolve_font_face(style, fonts) == previous);
 }
 
 auto script_run() -> void {
@@ -83,6 +85,11 @@ auto atlas_coverage() -> void {
   check(q[0].mode == sprite_mode::glyph && q[1].mode == sprite_mode::glyph);
   check(q[2].mode == sprite_mode::gradient_glyph && q[3].mode == sprite_mode::gradient_glyph);
   check((q[0].color >> 24) == 255 && q[0].w == q[2].w + 6 && q[0].x == q[2].x - 3 && q[0].y == q[2].y - 3);
+  check(pair->shadows == 0 && pair->bodies == 2);
+  style.shadow_offset_x = 1;
+  auto const layered    = atlas.layout("HH", style);
+  check(layered && layered->shadows == 2 && layered->bodies == 4 && layered->instances.size() == 6);
+  style.shadow_offset_x = 0;
   auto const count = atlas.rasterizations();
   auto const lines = atlas.layout("H\nH", style);
   check(lines && lines->instances.size() == 4 && atlas.rasterizations() == count);
@@ -90,7 +97,7 @@ auto atlas_coverage() -> void {
   style.shadow_border = true;
   style.underline     = true;
   auto const shadow   = atlas.layout("H", style);
-  check(shadow && shadow->instances.size() == 3);
+  check(shadow && shadow->instances.size() == 3 && shadow->shadows == 1 && shadow->bodies == 1);
   auto const& s = shadow->instances;
   check(s[0].w == s[2].w + 4 && s[0].x == s[2].x - 1 && s[0].y == s[2].y - 1);
   check(
@@ -108,7 +115,23 @@ auto atlas_coverage() -> void {
 }
 }  // namespace
 
+auto directory_case() -> void {
+  namespace fs = std::filesystem;
+  namespace io = engine::io;
+  auto const root =
+    fs::temp_directory_path() / std::format("dnc-case-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+  check(fs::create_directories(root / "Script" / "Folder"));
+  check(io::atomic_write(root / "Script" / "Leaf", {}).has_value());
+  auto const dir = root / "script" / "FOLDER" / "";
+  check(fs::is_directory(io::resolved(dir.native(), true)));
+  check(io::list_directory(io::utf8_path(dir.native())).has_value());
+  check(!io::list_directory(io::utf8_path((root / "script" / "Leaf" / "").native())));
+  check(desktop::exists(io::utf8_path((root / "script" / "LEAF").native())));
+  fs::remove_all(root);
+}
+
 auto main() -> int {
+  directory_case();
   check(measure({.family = L"Meiryo", .height = 20}) < measure({.family = L"Meiryo", .height = -20}));
   installed_font();
   script_run();

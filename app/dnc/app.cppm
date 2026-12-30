@@ -98,6 +98,7 @@ export struct Application {
   engine::platform::desktop::FontFaceCache layout_faces;
   auto                                     resolve_layout_font(engine::text::FontStyle& font) -> void;
 
+  engine::platform::desktop::Fonts                       font_context{engine::platform::desktop::layout_fonts()};
   std::map<std::string, engine::platform::desktop::Font> fonts;
   std::unique_ptr<rt::SoundCatalog>                      sounds;
   long                                                   last_error{};

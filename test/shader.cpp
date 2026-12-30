@@ -1,6 +1,5 @@
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <cstdlib>
 
 import std;
@@ -23,7 +22,7 @@ namespace fx = engine::shader;
 
 auto require(bool value, std::source_location loc = std::source_location::current()) -> void {
   if (!value) {
-    std::println(stderr, "Shader test failed at line {}", loc.line());
+    std::println(std::cerr, "Shader test failed at line {}", loc.line());
     std::terminate();
   }
 }
@@ -42,7 +41,7 @@ auto checked_compile(std::string_view source, fx::Diagnostics* diagnostics = nul
   verify(*result);
   auto candidate = fx::effect::compile_portable(source);
   if (candidate) verify(*candidate);
-  else std::println(stderr, "vkd3d comparison: {}", candidate.error());
+  else std::println(std::cerr, "vkd3d comparison: {}", candidate.error());
   return result;
 }
 
@@ -100,7 +99,7 @@ auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated, bool 
  pass color_input { VertexShader=compile vs_3_0 color_vertex(); PixelShader=compile ps_3_0 color_pixel(); }
  }
  )fx");
-  if (!program) std::print(stderr, "{}", program.error());
+  if (!program) std::print(std::cerr, "{}", program.error());
   require(program.has_value());
   std::println("backend={}", backend_type::backend_name);
   Renderer<backend_type> r;
@@ -323,7 +322,7 @@ float4 shade(float2 uv:TEXCOORD0):COLOR0{
 }
 technique main {pass p0 {PixelShader=compile ps_3_0 shade();}}
 )fx");
-  if (!typed) std::print(stderr, "{}", typed.error());
+  if (!typed) std::print(std::cerr, "{}", typed.error());
   require(typed.has_value());
   auto typed_handle = r.create_shader(*typed);
   require(typed_handle.has_value());
@@ -356,7 +355,7 @@ float4 shade(float2 uv:TEXCOORD0):COLOR0{
 }
 technique main { pass p0 { PixelShader = compile ps_3_0 shade(); } }
 )fx");
-    if (!clamp_fx) std::print(stderr, "{}", clamp_fx.error());
+    if (!clamp_fx) std::print(std::cerr, "{}", clamp_fx.error());
     require(clamp_fx.has_value());
     auto const                         clamp_handle = r.create_shader(*clamp_fx);
     auto const                         clamp_rt     = r.create_render_target(4, 4);
@@ -389,6 +388,33 @@ technique main { pass p0 { PixelShader = compile ps_3_0 shade(); } }
     for (std::size_t i = 0; i < out_pixels.size(); i += 4)
       require(out_pixels[i] == 0 && out_pixels[i + 1] == 0 && out_pixels[i + 2] == 0 && out_pixels[i + 3] == 255);
     require(r.destroy_texture(*clamp_tex) && r.destroy_render_target(*clamp_rt) && r.destroy_shader(*clamp_handle));
+  }
+  {
+    fx::Diagnostics diagnostic;
+    auto const      multi = checked_compile(
+      R"fx(
+ texture first,second;
+ sampler2D a=sampler_state{Texture=<first>;};
+ sampler2D b=sampler_state{Texture=<second>;};
+ float4 shade(float2 uv:TEXCOORD0):COLOR0{return tex2D(a,uv)+tex2D(b,uv)+uv.xyxy;}
+ technique main {pass p {PixelShader=compile ps_3_0 shade();}}
+ )fx",
+      &diagnostic
+    );
+    require(
+      multi.has_value()
+      && !diagnostic.translated.contains("dnc_sample(")
+      && !diagnostic.translated.contains("dnc_clamp_uv(dnc_uv)")
+    );
+    Draw2d scrolling;
+    scrolling.primitive = topology::triangle_strip;
+    scrolling.vertices  = {
+      {0, 0, 0, -.5f, 0},
+      {1, 0, 0,  .5f, 0},
+      {0, 1, 0, -.5f, 1},
+      {1, 1, 0,  .5f, 1}
+    };
+    require(sampling_bounds(scrolling, true) == std::array<float, 4>{});
   }
   diff.label   = "skin";
   auto skinned = r.create_shader(skin);
@@ -493,7 +519,7 @@ auto translation() -> void {
   static_assert(fx::detail::effect_wrapper_revision == 5);
   fx::Diagnostics compiled;
   auto const      custom = checked_compile(fixtures::effect, &compiled);
-  if (!custom) std::print(stderr, "{}", custom.error());
+  if (!custom) std::print(std::cerr, "{}", custom.error());
   require(custom.has_value());
   auto const& pass = custom->techniques.front().passes.front();
   require(pass.pixel == fixtures::compile("dnc_pixel", compiled.translated, "ps_5_0", true));
@@ -608,7 +634,7 @@ auto translation() -> void {
       )fx",
       &diag
     );
-    if (!ext) std::print(stderr, "{}", ext.error());
+    if (!ext) std::print(std::cerr, "{}", ext.error());
     require(ext.has_value());
     auto const& ext_pass = ext->techniques.front().passes.front();
     require(ext_pass.textures.size() == 1 && ext_pass.textures[0].name == "tex0" && ext_pass.textures[0].slot == 0);
@@ -785,7 +811,7 @@ auto effect_compatibility() -> void {
   auto verify = [](std::string_view source) {
     fx::Diagnostics diag;
     auto            program = checked_compile(source, &diag);
-    if (!program) std::println(stderr, "{}", program.error());
+    if (!program) std::println(std::cerr, "{}", program.error());
     require(program.has_value());
     for (auto const& pass: program->techniques.front().passes)
       for (auto const* bytes: {&pass.vertex, &pass.pixel})
@@ -793,7 +819,7 @@ auto effect_compatibility() -> void {
           auto module = fx::translate_dxbc(*bytes);
           if (!module)
             std::println(
-              stderr, "{} opcode {} at {}", module.error().message, module.error().opcode, module.error().word_offset
+              std::cerr, "{} opcode {} at {}", module.error().message, module.error().opcode, module.error().word_offset
             );
           require(module.has_value());
         }
@@ -850,7 +876,7 @@ auto effect_compatibility() -> void {
   auto module = fx::translate_dxbc(code);
   if (!module)
     std::println(
-      stderr, "{} opcode {} at {}", module.error().message, module.error().opcode, module.error().word_offset
+      std::cerr, "{} opcode {} at {}", module.error().message, module.error().opcode, module.error().word_offset
     );
   require(module.has_value());
   for (auto op: {53u, 76u, 123u, 125u}) require(std::ranges::contains(module->opcodes, op));
@@ -1145,7 +1171,7 @@ auto main(int argc, char** argv) -> int {
   translation();
   auto skin = checked_compile(engine::runtime::skin_source());
   if (!skin) {
-    std::print(stderr, "{}", skin.error());
+    std::print(std::cerr, "{}", skin.error());
     return 1;
   }
   auto const& vs = skin->techniques.at(0).passes.at(0);

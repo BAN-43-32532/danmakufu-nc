@@ -568,48 +568,6 @@ auto Entry::open() const -> result<ByteSource> {
 namespace {
 namespace fs = std::filesystem;
 
-#ifndef _WIN32
-auto resolve_case_insensitive(fs::path const& target) -> std::optional<fs::path> {
-  std::error_code       ec;
-  auto                  cur = target.lexically_normal();
-  std::vector<fs::path> missing;
-  while (!cur.empty()) {
-    if (fs::is_directory(cur, ec) && !ec) break;
-    ec.clear();
-    auto const parent = cur.parent_path();
-    if (parent == cur) return std::nullopt;
-    auto const name = cur.filename();
-    if (name.empty()) return std::nullopt;
-    missing.push_back(name);
-    cur = parent;
-  }
-  if (cur.empty()) {
-    cur = ".";
-    if (!fs::is_directory(cur, ec) || ec) return std::nullopt;
-  }
-  for (auto it = missing.rbegin(); it != missing.rend(); ++it) {
-    auto const direct = cur / *it;
-    ec.clear();
-    if (fs::exists(direct, ec) && !ec) {
-      cur = direct;
-      continue;
-    }
-    auto const wanted = fold_path(it->native());
-    bool       found{};
-    ec.clear();
-    for (fs::directory_iterator dir{cur, ec}; !ec && dir != fs::directory_iterator{}; dir.increment(ec)) {
-      if (fold_path(dir->path().filename().native()) == wanted) {
-        cur   = dir->path();
-        found = true;
-        break;
-      }
-    }
-    if (!found) return std::nullopt;
-  }
-  return cur;
-}
-#endif
-
 auto archive_relative(fs::path path, std::string_view module) -> fs::path {
   if (path.is_absolute()) {
     if (module.empty()) return {};
@@ -785,10 +743,9 @@ auto FileSystem::resolve(std::string const& path, std::string_view module) -> re
     if (auto const size{io::file_size(candidate.native())})
       return Entry{.path = io::utf8_path(candidate.native()), .size = *size};
 #ifndef _WIN32
-    if (auto const actual = resolve_case_insensitive(candidate)) {
-      if (auto const size{io::file_size(actual->native())})
-        return Entry{.path = io::utf8_path(actual->native()), .size = *size};
-    }
+    auto const actual = io::resolved(candidate.native());
+    if (actual != candidate.native())
+      if (auto const size = io::file_size(actual)) return Entry{.path = io::utf8_path(actual), .size = *size};
 #endif
     return std::nullopt;
   };
@@ -926,7 +883,8 @@ auto read_file_bytes(std::string_view path, std::size_t min_size) -> result<std:
   auto       file   = io::File::reader(native);
 #ifndef _WIN32
   if (!file) {
-    if (auto const actual = resolve_case_insensitive(fs::path{native})) file = io::File::reader(actual->native());
+    auto const actual = io::resolved(native);
+    if (actual != native) file = io::File::reader(actual);
   }
 #endif
   if (!file) return std::unexpected(error::read_failed);

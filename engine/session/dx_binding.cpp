@@ -338,7 +338,7 @@ auto DxScript::Func_SetFogParam(double start, double end, int r, int g, int b) -
 }
 
 auto DxScript::Func_CreateRenderTarget(std::string const& name) -> bool {
-  if (map_texture_.contains(name)) return !typed_script();
+  if (find_texture(name)) return !typed_script();
   auto texture = dx_texture(ports_, {});
   if (!texture->create_target_texture(name)) return !typed_script();
   map_texture_.emplace(name, std::move(texture));
@@ -2452,13 +2452,7 @@ auto DxScript::CreateRenderTargetEx(std::string_view name, int width, int height
   auto*       catalog = ports_.services.textures;
   std::string key{name};
   if (
-    !catalog
-    || width <= 0
-    || height <= 0
-    || width > 4096
-    || height > 4096
-    || map_texture_.contains(key)
-    || catalog->named(key)
+    !catalog || width <= 0 || height <= 0 || width > 4096 || height > 4096 || find_texture(key) || catalog->named(key)
   )
     return false;
   auto ticket = catalog->target(key, {width, height}, true);

@@ -149,12 +149,13 @@ auto TextHost::build(
   engine::FunctionRef<std::optional<GlyphMetrics>(text::GlyphCacheKey const&)> measure,
   engine::FunctionRef<void(text::Placement, TextBatch&)>                       ruby
 ) -> TextBatch {
-  TextBatch  batch, strokes;
+  TextBatch  batch, strokes, shadows;
   auto const fixed =
     options.fixed_width > 0 ? text::clamp_pixel(std::int64_t{options.fixed_width} + options.spacing) : 0;
   for (int attempt = 0; attempt < 2; ++attempt) {
     batch.sprites.clear();
     strokes.sprites.clear();
+    shadows.sprites.clear();
     sync(graphics);
     auto       start = epoch_;
     auto       page  = graphics.atlas.page();
@@ -186,9 +187,7 @@ auto TextHost::build(
         double      y = subpixel
                         ? static_cast<double>(placement.y) + border + q.y
                         : static_cast<float>(text::clamp_pixel(static_cast<std::int64_t>(placement.y) + border)) + q.y;
-        // Script layout rasterizes one character at a time. Keep all strokes
-        // behind the run, excluding the single-texel underline.
-        auto&       layer   = q.mode == graphics::sprite_mode::glyph && q.u0 != q.u1 ? strokes : batch;
+        auto&       layer   = index < entry->quads.shadows ? shadows : index < entry->quads.bodies ? strokes : batch;
         // Adjacent characters on the same atlas have identical texture state.
         // Preserve a single image identity so merge_triangles can join them.
         auto const& texture = entry->pages[index++];
@@ -207,8 +206,10 @@ auto TextHost::build(
     });
     if (graphics.atlas.epoch() == start && graphics.atlas.page() == page) break;
   }
-  if (strokes.sprites.empty()) return batch;
-  strokes.sprites.append_range(batch.sprites | std::views::as_rvalue);
-  return strokes;
+  if (shadows.sprites.empty() && strokes.sprites.empty()) return batch;
+  if (shadows.sprites.empty()) shadows = std::move(strokes);
+  else shadows.sprites.append_range(strokes.sprites | std::views::as_rvalue);
+  shadows.sprites.append_range(batch.sprites | std::views::as_rvalue);
+  return shadows;
 }
 }  // namespace engine::runtime

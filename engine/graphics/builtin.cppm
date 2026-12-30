@@ -228,6 +228,8 @@ float4 bicubic(float2 uv,float2 size,bool tile,float2 lo,float2 hi,uint mode){
  return sum;
 }
 float4 sample_atlas(float2 uv,float4 bounds,uint mode) {
+ // Coverage masks use linear filtering even in the specialized bicubic path.
+ if(mode>=2 && (control.y==5 || control.y==6))return atlas.Sample(linear_clamp,uv);
 #ifdef DNC_PATH
  float2 size=inv_tex_size.zw,inv_size=inv_tex_size.xy;
  [branch] if(inv_tex_size.z<=0){

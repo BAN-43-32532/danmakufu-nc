@@ -166,7 +166,7 @@ struct Cache {
 
 namespace detail {
 // Bump when either the injected effect wrapper or its compile flags change.
-inline constexpr std::uint64_t effect_wrapper_revision = 5;
+inline constexpr std::uint64_t effect_wrapper_revision = 6;
 // Only for freshly compiled, trusted built-ins. External bytecode also requires validation.
 [[nodiscard]] auto translate_builtin(std::span<std::byte const> bytes) -> std::expected<SpirvModule, ShaderError>;
 [[nodiscard]] auto encode_program(Program value) -> bytecode;

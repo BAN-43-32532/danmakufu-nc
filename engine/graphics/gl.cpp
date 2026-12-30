@@ -319,7 +319,7 @@ void main(){
  vec4 c=color;
  if(mode!=0u){
    vec2 scale=1.0/max(fwidth(coord)*vec2(textureSize(atlas,0)),vec2(0.00001));
-   vec4 texel=filtered(coord,scale,control.y==5u?2u:control.y==6u&&mode<2u?3u:0u,bounds);
+   vec4 texel=filtered(coord,scale,mode>=2u?0u:control.y==5u?2u:control.y==6u?3u:0u,bounds);
    if(mode>=2u)c.a*=texel.r;
    else{
      if(control.z==4u)texel.rgb=1.0-texel.rgb;

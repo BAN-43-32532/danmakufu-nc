@@ -1,5 +1,6 @@
 module dnc.engine.core.directory;
 import std;
+import dnc.vendor.sdl;
 import dnc.engine.asset.unicode;
 
 namespace engine::io {
@@ -12,67 +13,56 @@ auto utf8_path(std::wstring_view path) -> std::string {
   return text::to_utf8(path).value_or("");
 }
 
-namespace {
 namespace fs = std::filesystem;
 
-auto fold_ascii(std::string value) -> std::string {
-  for (auto& c: value)
-    if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
-  return value;
+auto fold_path(Path key) -> std::string {
+  for (auto& c: key) {
+    if (c == '/') c = '\\';
+    else if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+  }
+  return key;
 }
 
-auto resolve_dir_case_insensitive(fs::path const& target) -> std::optional<fs::path> {
-  std::error_code       ec;
-  auto                  cur = target.lexically_normal();
-  std::vector<fs::path> missing;
-  while (!cur.empty()) {
-    if (fs::is_directory(cur, ec) && !ec) break;
-    ec.clear();
-    auto const parent = cur.parent_path();
-    if (parent == cur) return std::nullopt;
-    auto const name = cur.filename();
-    if (name.empty()) return std::nullopt;
-    missing.push_back(name);
-    cur = parent;
-  }
-  if (cur.empty()) {
-    cur = ".";
-    if (!fs::is_directory(cur, ec) || ec) return std::nullopt;
-  }
-  for (auto it = missing.rbegin(); it != missing.rend(); ++it) {
-    auto const direct = cur / *it;
-    ec.clear();
-    if (fs::exists(direct, ec) && !ec) {
-      cur = direct;
-      continue;
-    }
-    auto const wanted = fold_ascii(it->native());
-    bool       found{};
-    ec.clear();
-    for (fs::directory_iterator dir{cur, ec}; !ec && dir != fs::directory_iterator{}; dir.increment(ec)) {
-      if (fold_ascii(dir->path().filename().native()) == wanted) {
-        cur   = dir->path();
-        found = true;
-        break;
+auto resolved(Path const& path, bool directory) -> Path {
+  if (path.empty()) return {};
+  std::error_code ec;
+  auto            target = fs::path{path}.lexically_normal();
+  directory             |= !target.has_filename();
+  if (!target.has_filename() && target.has_relative_path()) target = target.parent_path();
+  if (directory ? fs::is_directory(target, ec) : fs::exists(target, ec)) return target.native();
+  auto       cur      = target.has_root_path() ? target.root_path() : fs::path{"."};
+  auto const relative = target.relative_path();
+  for (auto it = relative.begin(); it != relative.end(); ++it) {
+    bool const need_dir = directory || std::next(it) != relative.end();
+    auto const matches  = [&](fs::path const& name) {
+      return need_dir ? fs::is_directory(name, ec) : fs::exists(name, ec);
+    };
+    auto next = cur / *it;
+    if (!matches(next)) {
+      auto const wanted = fold_path(it->native());
+      ec.clear();
+      bool found{};
+      for (fs::directory_iterator entry{cur, ec}; !ec && entry != fs::directory_iterator{}; entry.increment(ec)) {
+        auto const actual = fold_path(entry->path().filename().native());
+        if ((actual == wanted || SDL_strcasecmp(actual.c_str(), wanted.c_str()) == 0) && matches(entry->path())) {
+          next  = entry->path();
+          found = true;
+          break;
+        }
+        ec.clear();
       }
+      if (!found) return path;
     }
-    if (!found) return std::nullopt;
+    cur = std::move(next);
   }
-  return cur;
+  return cur.lexically_normal().native();
 }
-}  // namespace
 
 auto list_directory(std::string_view path) -> result<std::vector<DirEntry>> {
   auto const root = native_path(path);
   if (root.empty()) return std::unexpected(error::invalid_argument);
   std::error_code ec;
-  fs::path        dir{root};
-  if (!fs::is_directory(dir, ec) || ec) {
-    auto const actual = resolve_dir_case_insensitive(dir);
-    if (!actual) return std::unexpected(error::read_failed);
-    dir = *actual;
-    ec.clear();
-  }
+  fs::path const        dir{resolved(root, true)};
   std::vector<DirEntry> entries;
   for (fs::directory_iterator it{dir, ec}; !ec && it != fs::directory_iterator{}; it.increment(ec)) {
     auto const type = it->symlink_status(ec);

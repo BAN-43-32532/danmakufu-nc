@@ -30,6 +30,9 @@ struct TextStyle {
 using glyph_page = std::shared_ptr<std::vector<std::uint8_t> const>;
 
 struct TextQuads {
+  // Contiguous runs [0, shadows), [shadows, bodies), [bodies, end).
+  std::size_t shadows{}, bodies{};
+
   float                                 width{}, height{};
   std::vector<graphics::SpriteInstance> instances;
   // Parallel to instances: an outline or a long run may span a page boundary.

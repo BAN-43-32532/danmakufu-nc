@@ -1,5 +1,4 @@
 #include <cstdint>
-#include <cstdio>
 #include <cstdlib>
 #include <immintrin.h>
 #include <SDL3/SDL_events.h>
@@ -17,7 +16,7 @@ using Device         = Renderer<D3d12Backend>;
 
 auto check(bool ok, std::source_location here = std::source_location::current()) -> void {
   if (!ok) {
-    std::print(stderr, "latency test failed at {:d}\n", here.line());
+    std::print(std::cerr, "latency test failed at {:d}\n", here.line());
     std::terminate();
   }
 }

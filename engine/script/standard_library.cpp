@@ -1750,7 +1750,7 @@ struct ScriptApi {
     if (path.empty() || path.contains('\0')) return false;
     std::error_code ec;
     auto&           ports = client.services_;
-    return std::filesystem::is_directory(io::native_path(path), ec)
+    return std::filesystem::is_directory(io::resolved(io::native_path(path), true), ec)
         || (ports.files && ports.files->has_directory(path));
   }
 

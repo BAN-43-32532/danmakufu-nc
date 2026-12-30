@@ -133,7 +133,9 @@ auto RemoveFont::operator()(void* handle) const noexcept -> void {
   if (RemoveFontMemResourceEx(handle)) resolved_faces.clear();
 }
 
-auto install_font(std::span<std::byte> bytes) noexcept -> Font {
+auto layout_fonts() -> Fonts { return {}; }
+
+auto install_font(std::span<std::byte> bytes, Fonts const&) noexcept -> Font {
   DWORD            count{};
   std::scoped_lock lock{font_resolve_mutex};
   Font             handle{AddFontMemResourceEx(bytes.data(), static_cast<DWORD>(bytes.size()), nullptr, &count)};
@@ -269,7 +271,7 @@ struct Metrics {
 };
 }  // namespace
 
-auto resolve_font_face(engine::text::FontStyle const& font) -> std::wstring {
+auto resolve_font_face(engine::text::FontStyle const& font, Fonts const&) -> std::wstring {
   std::scoped_lock lock{font_resolve_mutex};
   if (auto const it = resolved_faces.find(font); it != resolved_faces.end()) return it->second;
   Metrics metrics{font};
@@ -292,7 +294,8 @@ auto resolve_font_face(engine::text::FontStyle const& font) -> std::wstring {
 
 auto with_metrics(
   engine::text::FontStyle const&                                 font,
-  engine::FunctionRef<void(engine::text::Measure, MeasureGlyph)> layout
+  engine::FunctionRef<void(engine::text::Measure, MeasureGlyph)> layout,
+  Fonts const&
 ) -> void {
   Metrics metrics(font);
   layout([&](auto run, auto const& style) { return metrics.run(run, style); }, [&](auto const& key) {

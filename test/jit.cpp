@@ -1,4 +1,3 @@
-#include <cstdio>
 #include <cstdlib>
 import std;
 import dnc.engine.core.job;
@@ -16,7 +15,7 @@ using namespace engine::script;
 
 void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
-    std::print(stderr, "native test failed at line {:d}\n", loc.line());
+    std::print(std::cerr, "native test failed at line {:d}\n", loc.line());
     std::terminate();
   }
 }
@@ -544,7 +543,7 @@ void typed_flow(Isa target, DialectProfile dialect) {
     if (pass >= 2) cache = Cache{path.wstring(), 2371};
     cache.manifest = pass == 3;
     if (!code.compile(types, cache.manifest ? std::string_view{} : source, functions, cache, dialect)) {
-      std::println(stderr, "compile: {}", engine::script::from_script_text(code.error_message()));
+      std::println(std::cerr, "compile: {}", engine::script::from_script_text(code.error_message()));
       check(false);
     }
     VirtualMachine vm(&code);

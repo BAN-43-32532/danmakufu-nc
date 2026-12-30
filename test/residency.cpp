@@ -1,4 +1,3 @@
-#include <cstdio>
 #include <cstdlib>
 import dnc.engine.session.render_session;
 import std;
@@ -14,7 +13,7 @@ import dnc.engine.core.job;
 namespace {
 auto check(bool ok, std::source_location loc = std::source_location::current()) -> void {
   if (!ok) {
-    std::print(stderr, "residency failed at {:d}\n", loc.line());
+    std::print(std::cerr, "residency failed at {:d}\n", loc.line());
     std::terminate();
   }
 }

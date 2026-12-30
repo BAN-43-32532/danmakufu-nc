@@ -1,6 +1,5 @@
 #include <version>
 #include <cstdint>
-#include <cstdio>
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_hints.h>
@@ -36,7 +35,7 @@ using namespace engine::platform;
 
 auto check(bool condition, std::source_location where = std::source_location::current()) -> void {
   if (condition) return;
-  std::print(stderr, "platform check failed at {}:{:d}\n", where.file_name(), where.line());
+  std::print(std::cerr, "platform check failed at {}:{:d}\n", where.file_name(), where.line());
   std::terminate();
 }
 

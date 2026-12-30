@@ -1,4 +1,3 @@
-#include <cstdio>
 #include <SDL3/SDL_events.h>
 import std;
 import dnc.vendor.imgui;
@@ -15,7 +14,7 @@ using namespace engine::graphics;
 
 void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
-    std::println(stderr, "Overlay check failed on line {}", loc.line());
+    std::println(std::cerr, "Overlay check failed on line {}", loc.line());
     std::terminate();
   }
 }
@@ -194,7 +193,7 @@ void exercise() {
       counts[2],
       counts[3]
     );
-    std::fflush(stdout);
+    std::cout.flush();
     check(std::ranges::all_of(counts, [](int n) { return n > 0; }));
     ui.select(overlay::Panel::events, "Failure");
     draw();

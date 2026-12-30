@@ -25,13 +25,7 @@ auto Mapping::view(std::string const& path) -> io::Bytes {
   return {static_cast<std::byte const*>(data), size};
 }
 
-auto fold_path(io::Path key) -> std::string {
-  for (auto& c: key) {
-    if (c == '/') c = '\\';
-    else if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
-  }
-  return key;
-}
+auto fold_path(io::Path key) -> std::string { return io::fold_path(std::move(key)); }
 
 auto mount_key(std::string const& input) -> std::string {
   std::error_code ec;

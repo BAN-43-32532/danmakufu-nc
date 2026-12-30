@@ -1,4 +1,3 @@
-#include <cstdio>
 import std;
 import dnc.engine.platform;
 import dnc.engine.asset.image;
@@ -18,7 +17,7 @@ bool         startup_error{};
 
 void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
-    std::println(stderr, "lifecycle failure at line={} fault={:d} depth={:d}", loc.line(), fault, depth);
+    std::println(std::cerr, "lifecycle failure at line={} fault={:d} depth={:d}", loc.line(), fault, depth);
     std::terminate();
   }
 }

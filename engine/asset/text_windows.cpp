@@ -608,14 +608,16 @@ struct GlyphAtlas::Impl {
         if (!outline) return std::unexpected(outline.error());
         auto stroke   = quad(*outline, style.outline_color);
         stroke.color |= 0xff000000u;
-        strokes.push_back(stroke);
-        stroke_pages.push_back(data);
+        (style.shadow_border ? result.instances : strokes).push_back(stroke);
+        (style.shadow_border ? result.pages : stroke_pages).push_back(data);
       }
       auto item         = quad(*base, style.top_color);
       item.mode         = graphics::sprite_mode::gradient_glyph;
       item.bottom_color = style.bottom_color.to_argb_u32();
       body.push_back(item);
     }
+    result.shadows = result.instances.size();
+    result.bodies  = result.shadows + strokes.size();
     result.instances.insert(result.instances.end(), strokes.begin(), strokes.end());
     result.instances.insert(result.instances.end(), body.begin(), body.end());
     result.pages.insert(result.pages.end(), stroke_pages.begin(), stroke_pages.end());

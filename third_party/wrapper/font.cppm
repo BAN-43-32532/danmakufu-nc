@@ -78,7 +78,7 @@ class Collection {
 
   struct Custom {
     std::vector<std::byte> bytes;
-    Face                   face;
+    std::vector<Face>      faces;
   };
 
   FT_Library          library_{};
@@ -137,17 +137,41 @@ class Collection {
   }
 
   auto select(Style const& style, char32_t code) -> FT_Face {
-    for (auto const& font: installed_) {
-      auto* f = font.face.get();
-      if (f->family_name && style.family == f->family_name && (!code || FT_Get_Char_Index(f, code))) return f;
-    }
+    // FreeType exposes italic and bold style bits even without OS/2.
+    // Prefer a slant match over any CSS weight difference (1..1000).
+    constexpr auto slant_penalty = 1000;
+    auto const     lower         = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
+    auto           best          = std::numeric_limits<int>::max();
+    FT_Face        selected{};
+    for (auto const& font: installed_)
+      for (auto const& face: font.faces) {
+        auto* f = face.get();
+        if (
+          !f->family_name
+          || !std::ranges::equal(style.family, std::string_view{f->family_name}, {}, lower, lower)
+          || (code && !FT_Get_Char_Index(f, code))
+        )
+          continue;
+        auto const* os     = static_cast<TT_OS2 const*>(FT_Get_Sfnt_Table(f, FT_SFNT_OS2));
+        auto const  weight = os && os->usWeightClass ? static_cast<int>(os->usWeightClass)
+                                                     : ((f->style_flags & FT_STYLE_FLAG_BOLD) ? 700 : 400);
+        auto const  cost =
+          std::abs(std::ranges::clamp(style.weight, 1, 1000) - weight)
+          + (style.italic != static_cast<bool>(f->style_flags & FT_STYLE_FLAG_ITALIC) ? slant_penalty : 0);
+        if (cost < best) {
+          best     = cost;
+          selected = f;
+        }
+      }
+    if (selected) return selected;
     if (faces_.size() >= face_limit && !faces_.contains(style)) faces_.clear();
     auto [it, fresh] = faces_.try_emplace(style);
     if (fresh) it->second = open(style, 0);
     auto* f = it->second.get();
     if (f && (!code || FT_Get_Char_Index(f, code))) return f;
     for (auto const& font: installed_)
-      if (FT_Get_Char_Index(font.face.get(), code)) return font.face.get();
+      for (auto const& face: font.faces)
+        if (FT_Get_Char_Index(face.get(), code)) return face.get();
 #ifdef __EMSCRIPTEN__
     return nullptr;
 #else
@@ -188,14 +212,25 @@ class Collection {
       )
     )
       return nullptr;
-    font.face.reset(face);
+    font.faces.emplace_back(face);
+    // TTC face indices share one byte buffer and one removal handle.
+    for (FT_Long i = 1; i < face->num_faces; ++i) {
+      FT_Face child{};
+      if (
+        FT_New_Memory_Face(
+          library_, reinterpret_cast<FT_Byte const*>(font.bytes.data()), static_cast<FT_Long>(bytes.size()), i, &child
+        )
+      )
+        return nullptr;
+      font.faces.emplace_back(child);
+    }
     installed_.push_back(std::move(font));
     ratios_.clear();
     return face;
   }
 
   auto remove(void* handle) noexcept -> void {
-    std::erase_if(installed_, [handle](Custom const& f) { return f.face.get() == handle; });
+    std::erase_if(installed_, [handle](Custom const& f) { return f.faces.front().get() == handle; });
     ratios_.clear();
   }
 

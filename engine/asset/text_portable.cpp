@@ -238,13 +238,15 @@ auto GlyphAtlas::layout(std::string_view utf8, TextStyle const& style) -> result
         if (!outline) return std::unexpected(outline.error());
         auto stroke  = quad(*outline);
         stroke.color = style.outline_color.to_argb_u32() | 0xff000000u;
-        emit(strokes, stroke);
+        emit(style.shadow_border ? out : strokes, stroke);
       }
     }
     x += advance;
   }
   finish_line();
   out.height = y;
+  out.shadows = out.instances.size();
+  out.bodies  = out.shadows + strokes.instances.size();
   for (auto* layer: {&strokes, &body}) {
     out.instances.append_range(layer->instances);
     out.pages.append_range(layer->pages | std::views::as_rvalue);

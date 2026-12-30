@@ -24,25 +24,7 @@ auto Mapping::view(std::string const& path) -> io::Bytes {
   return {static_cast<std::byte const*>(data), static_cast<std::size_t>(length.QuadPart)};
 }
 
-auto fold_path(std::wstring key) -> std::string {
-  std::ranges::replace(key, L'/', L'\\');
-  if (!key.empty() && key.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-    auto const src_len = static_cast<int>(key.size());
-    auto const dst_len =
-      LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, key.data(), src_len, nullptr, 0, nullptr, nullptr, 0);
-    if (dst_len > 0) {
-      std::wstring upper(static_cast<std::size_t>(dst_len), L'\0');
-      if (
-        LCMapStringEx(
-          LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, key.data(), src_len, upper.data(), dst_len, nullptr, nullptr, 0
-        )
-        == dst_len
-      )
-        return io::utf8_path(upper);
-    }
-  }
-  return io::utf8_path(key);
-}
+auto fold_path(io::Path key) -> std::string { return io::fold_path(std::move(key)); }
 
 auto mount_key(std::string const& input) -> std::string {
   auto const   path = io::native_path(input);

@@ -6,7 +6,6 @@
 // pragma, but XAudio2 passes 12-byte lock records on x64.
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <poppack.h>
 #include <pshpack1.h>
 #include <xapo.h>
@@ -40,7 +39,7 @@ using byte_buffer = std::vector<std::byte>;
 
 auto check(bool condition, std::source_location loc = std::source_location::current()) -> void {
   if (!condition) {
-    std::print(stderr, "Failed at audio.cpp:{:d}\n", loc.line());
+    std::print(std::cerr, "Failed at audio.cpp:{:d}\n", loc.line());
     std::terminate();
   }
 }

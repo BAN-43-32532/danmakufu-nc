@@ -42,7 +42,7 @@ auto valid(std::string_view key, std::string_view value) -> bool {
 Configuration::Configuration(std::string root, std::string_view override_page): root_(std::move(root)) {
   if (!root_.empty() && !root_.ends_with('/') && !root_.ends_with('\\')) root_ += '/';
   utility::PropertyFile prop;
-  if (prop.load(root_ + "th_dnh.def")) {
+  if (prop.load(io::resolved_utf8(root_ + "th_dnh.def"))) {
     path_package_script_ = prop.get_string("package.script.main");
     if (!path_package_script_.empty()) path_package_script_ = root_ + path_package_script_;
     window_title_ = prop.get_string("window.title");
@@ -581,7 +581,7 @@ auto detect_directory_zlabel_data(std::string const& root) -> bool {
     ec.clear();
     return false;
   };
-  return scan_dat(root_path / "data") || scan_dat(root_path);
+  return scan_dat(io::resolved((root_path / "data").native(), true)) || scan_dat(root_path);
 }
 
 [[nodiscard]] auto valid_config(RecordBuffer const& record) -> bool {
@@ -768,7 +768,7 @@ auto Configuration::load_config_file() -> bool {
   keys_                                 = input::defaults;
   native_read_only_                     = false;
   detected_engine_                      = script::DetectedEngine::ph3;
-  auto const main = root + "dnc_config.dat", native = root + "config.dat";
+  auto const main = io::resolved_utf8(root + "dnc_config.dat"), native = io::resolved_utf8(root + "config.dat");
   graphics = defaults();
   if (unfocused_processing_) graphics["pause_on_blur"] = "0";
   persisted_.clear_contents();
@@ -844,7 +844,9 @@ auto Configuration::load_config_file() -> bool {
       auto const prev_size = size_window_;
       if (!apply_native_fields(legacy, *this, keys_) || !write_native_fields(persisted_, *this, keys_, &legacy))
         return false;
-      auto const expected = presentation::resolve_window_extent({screen_.width, screen_.height, size_window_});
+      auto const expected = size_window_ >= 0 && std::cmp_less(size_window_, window_size_list_.size())
+                            ? window_size_list_[static_cast<std::size_t>(size_window_)]
+                            : presentation::resolve_window_extent({screen_.width, screen_.height, size_window_});
       if (
         size_window_ != prev_size
         || (!graphics["window_size"].empty() && presentation::parse_window_size(graphics["window_size"]) != expected)
@@ -905,7 +907,7 @@ auto Configuration::save(Save mode) -> bool {
   }
   if (!valid_config(data)) return false;
   auto save = [&](std::string const& name, RecordBuffer const& value) {
-    return value.write_to_file(root_ + name, {}, true, RecordBuffer::Verify(valid_config));
+    return value.write_to_file(io::resolved_utf8(root_ + name), {}, true, RecordBuffer::Verify(valid_config));
   };
   if (mode == Save::legacy_and_custom && !native_read_only_) {
     RecordBuffer native;
@@ -914,7 +916,7 @@ auto Configuration::save(Save mode) -> bool {
   if (
     mode == Save::legacy_and_custom
     && native_read_only_
-    && (invalid_config_ || !save_untyped(root_ + "config.dat", *this))
+    && (invalid_config_ || !save_untyped(io::resolved_utf8(root_ + "config.dat"), *this))
   )
     return false;
   if (!save("dnc_config.dat", data)) return false;
