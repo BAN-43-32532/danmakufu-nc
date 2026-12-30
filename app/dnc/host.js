@@ -8,11 +8,18 @@ globalThis.Dnc = (() => {
     return path;
   }
 
+  function ignored(path) {
+    return /^(?:dnc_cache\/|dnc\.log$)/i.test(path) || /\.(?:exe|dll|pdb)$/i.test(path);
+  }
+
   async function* walk(dir, base = "") {
     for await (const [name, entry] of dir.entries()) {
       const path = base + relative(name);
-      if (entry.kind === "directory") yield* walk(entry, path + "/");
-      else yield [path, await entry.getFile()];
+      if (entry.kind === "directory") {
+        if (!ignored(path + "/")) yield* walk(entry, path + "/");
+      } else if (!ignored(path)) {
+        yield [path, await entry.getFile()];
+      }
     }
   }
 
@@ -211,11 +218,15 @@ globalThis.Dnc = (() => {
       mountFiles(files) {
         const list = Array.from(files);
         const prefix = list[0]?.webkitRelativePath?.split("/")[0];
-        return mountVirtual(list.map(file => {
-          if (!prefix) return [file.name, file];
-          if (!file.webkitRelativePath.startsWith(prefix + "/")) throw new Error("Select a single directory");
-          return [file.webkitRelativePath.slice(prefix.length + 1), file];
-        }));
+        const entries = [];
+        for (const file of list) {
+          let path;
+          if (!prefix) path = file.name;
+          else if (!file.webkitRelativePath.startsWith(prefix + "/")) throw new Error("Select a single directory");
+          else path = file.webkitRelativePath.slice(prefix.length + 1);
+          if (!ignored(path)) entries.push([path, file]);
+        }
+        return mountVirtual(entries);
       },
       start, flush, done,
       stop() {

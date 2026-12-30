@@ -88,7 +88,8 @@ auto Application::flush_manifest() -> void {
 }
 
 auto Application::connect_preload() -> void {
-  api.async_stage = !headless && (!sampling || loading_bench) && !telemetry::Order::active();
+  api.async_stage = !headless && (!sampling || loading_bench) && !telemetry::Order::active()
+                 && core.context.jobs.compute_workers() > 0;
   if (!api.async_stage) return;
   stage_assets = std::make_unique<StageAssets>();
   api.client.stage_fence.emplace([this](
