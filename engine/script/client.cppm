@@ -1544,6 +1544,10 @@ class ScriptManagerCore {
   }
 };
 
+#if defined(__clang__)
+struct AnnotationManager;
+struct EventAnnotationSource;
+#endif
 template<class Base, class Manager>
 class ManagedClient: public Base {
   friend struct ScriptHooks<ManagedClient>;
@@ -1560,6 +1564,10 @@ class ManagedClient: public Base {
   }
 
  public:
+#if defined(__clang__)
+  using AnnotationOwner  = ManagedClient;
+  using AnnotationSource = ManagedClient<ScriptClientBase, AnnotationManager>;
+#endif
   static constexpr int TYPE_ALL = -1;
 
   ManagedClient() { register_managed(); }
@@ -1657,11 +1665,15 @@ class ManagedClient: public Base {
   }
 
  public:
-  auto Func_LoadScript(std::wstring path) -> std::int64_t { return load(path, false); }
+  [[= script::ScriptFn{.name = "LoadScript"}]] auto Func_LoadScript(std::wstring path) -> std::int64_t {
+    return load(path, false);
+  }
 
-  auto Func_LoadScriptInThread(std::wstring path) -> std::int64_t { return load(path, true); }
+  [[= script::ScriptFn{.name = "LoadScriptInThread"}]] auto Func_LoadScriptInThread(std::wstring path) -> std::int64_t {
+    return load(path, true);
+  }
 
-  auto Func_StartScript(std::int64_t id) -> void {
+  [[= script::ScriptFn{.name = "StartScript"}]] auto Func_StartScript(std::int64_t id) -> void {
     if (script_manager_) {
       if (script::matches(this->profile_.enabled, script::Dialect::ph3sx) && script_manager_->running_script(id))
         return;
@@ -1670,21 +1682,23 @@ class ManagedClient: public Base {
     }
   }
 
-  auto Func_CloseScript(std::int64_t id) -> void {
+  [[= script::ScriptFn{.name = "CloseScript"}]] auto Func_CloseScript(std::int64_t id) -> void {
     if (script_manager_) script_manager_->close_script(id);
   }
 
-  auto Func_IsCloseScript(std::int64_t id) -> bool {
+  [[= script::ScriptFn{.name = "IsCloseScript", .leaf = true}]] auto Func_IsCloseScript(std::int64_t id) -> bool {
     if (!script_manager_ || !this->typed_script()) return !script_manager_ || script_manager_->is_close_script(id);
     auto target = script_manager_->get_script(id, true, true);
     return !target || target->is_end_script();
   }
 
-  auto Func_GetOwnScriptID() -> std::int64_t { return this->get_script_id(); }
+  [[= script::ScriptFn{.name = "GetOwnScriptID", .leaf = true}]] auto Func_GetOwnScriptID() -> std::int64_t {
+    return this->get_script_id();
+  }
 
-  auto Func_GetEventType() -> int { return event_.type; }
+  [[= script::ScriptFn{.name = "GetEventType", .leaf = true}]] auto Func_GetEventType() -> int { return event_.type; }
 
-  auto Func_GetEventArgument(int index) -> value {
+  [[= script::ScriptFn{.name = "GetEventArgument", .leaf = true}]] auto Func_GetEventArgument(int index) -> value {
     if (index < 0 || static_cast<std::size_t>(index) >= event_.args.size()) {
       this->report_script_error(L"Invalid script argument index");
       return {};
@@ -1699,7 +1713,8 @@ class ManagedClient: public Base {
     value const& argument;
   };
 
-  auto Func_SetScriptArgument(SetScriptArgumentArgs params) -> void {
+  [[= script::ScriptFn{.name = "SetScriptArgument"}]] auto Func_SetScriptArgument(SetScriptArgumentArgs params)
+    -> void {
     auto const& [id, index, argument] = params;
     if (!script_manager_) return;
     auto target = script_manager_->get_script(id, true, this->typed_script());
@@ -1709,12 +1724,15 @@ class ManagedClient: public Base {
     target->set_argument_value(argument, static_cast<int>(index));
   }
 
-  auto Func_GetScriptResult(std::int64_t id) -> value {
+  [[= script::ScriptFn{.name = "GetScriptResult"}]] auto Func_GetScriptResult(std::int64_t id) -> value {
     return script_manager_ ? script_manager_->get_script_result(id, !this->typed_script(), this->typed_script())
                            : value{};
   }
 
-  auto Func_SetAutoDeleteObject(bool enable) -> void { set_auto_delete_object(enable); }
+  [[= script::ScriptFn{.name = "SetAutoDeleteObject", .leaf = true}]] auto Func_SetAutoDeleteObject(bool enable)
+    -> void {
+    set_auto_delete_object(enable);
+  }
 
   struct NotifyEventArgs {
     using Signature = script::Parameters<std::int64_t, int, value const&>;
@@ -1723,7 +1741,7 @@ class ManagedClient: public Base {
     value const& argument;
   };
 
-  auto Func_NotifyEvent(NotifyEventArgs params) -> value {
+  [[= script::ScriptFn{.name = "NotifyEvent"}]] auto Func_NotifyEvent(NotifyEventArgs params) -> value {
     auto const& [id, type, argument] = params;
     if (!script_manager_ || !this->check_run_in_main_thread()) return {};
     this->fence_stage();
@@ -1732,30 +1750,40 @@ class ManagedClient: public Base {
     return target->request_event(type, {&argument, 1});
   }
 
-  auto Func_NotifyEventAll(int type, value const& argument) -> void {
+  [[= script::ScriptFn{.name = "NotifyEventAll"}]] auto Func_NotifyEventAll(int type, value const& argument) -> void {
     if (!script_manager_ || !this->check_run_in_main_thread()) return;
     this->fence_stage();
     script_manager_->request_event_all(type, {&argument, 1});
   }
 
-  auto event_count() -> int { return static_cast<int>(event_.args.size()); }
+  [[= script::ScriptFn{
+    .dialects = std::to_underlying(script::Dialect::ph3sx),
+    .name     = "GetEventArgumentCount",
+    .leaf     = true
+  }]] auto event_count() -> int {
+    return static_cast<int>(event_.args.size());
+  }
 
-  auto pause_target(std::int64_t id, bool pause) -> void {
+  [[= script::ScriptFn{.dialects = std::to_underlying(script::Dialect::ph3sx), .name = "PauseScript"}]] auto
+    pause_target(std::int64_t id, bool pause) -> void {
     if (!this->check_run_in_main_thread()) return;
     if (id == this->get_script_id()) return this->report_script_error(L"A script cannot pause itself");
     if (script_manager_)
       if (auto target = script_manager_->get_script(id, false, true)) target->pause_script(pause);
   }
 
-  auto unload_cache(std::string_view name) -> void {
+  [[= script::ScriptFn{.dialects = std::to_underlying(script::Dialect::ph3sx), .name = "UnloadScriptFromCache"}]] auto
+    unload_cache(std::string_view name) -> void {
     if (this->cache_) this->cache_->unload(name);
   }
 
-  auto unload_script(std::int64_t id) -> void {
+  [[= script::ScriptFn{.dialects = std::to_underlying(script::Dialect::ph3sx), .name = "UnloadScript"}]] auto
+    unload_script(std::int64_t id) -> void {
     if (script_manager_) script_manager_->unload_script(id);
   }
 
-  auto script_status(std::int64_t id) -> int {
+  [[= script::ScriptFn{.dialects = std::to_underlying(script::Dialect::ph3sx), .name = "GetScriptStatus"}]] auto
+    script_status(std::int64_t id) -> int {
     if (!script_manager_) return 0;
     auto target = script_manager_->get_script(id, true, true);
     if (!target) return 0;
@@ -1765,7 +1793,8 @@ class ManagedClient: public Base {
     return target->paused() ? 4 : 3;
   }
 
-  auto start_with_policy(std::int64_t id, bool unload) -> void {
+  [[= script::ScriptFn{.dialects = std::to_underlying(script::Dialect::ph3sx), .name = "StartScript"}]] auto
+    start_with_policy(std::int64_t id, bool unload) -> void {
     if (script_manager_ && !script_manager_->running_script(id)) {
       script_manager_->start_loaded_script(id, unload);
       if (script_manager_->is_error()) this->report_script_error(script_manager_->load_error());
@@ -1785,56 +1814,30 @@ class ManagedClient: public Base {
     return result;
   }
 
-  auto owned(script_machine& vm) -> value { return object_ids(vm, true, this->get_script_id()); }
+  [[= script::ScriptFn{.dialects = std::to_underlying(script::Dialect::ph3sx), .name = "GetAllObjectIdInScript"}]] auto
+    owned(script_machine& vm) -> value {
+    return object_ids(vm, true, this->get_script_id());
+  }
 
-  auto owned_by(script_machine& vm, std::int64_t id) -> value { return object_ids(vm, true, id); }
+  [[= script::ScriptFn{.dialects = std::to_underlying(script::Dialect::ph3sx), .name = "GetAllObjectIdInScript"}]] auto
+    owned_by(script_machine& vm, std::int64_t id) -> value {
+    return object_ids(vm, true, id);
+  }
 
-  auto pooled(script_machine& vm) -> value { return object_ids(vm, false); }
-
-  // The P2996 Clang snapshot drops annotations on imported class template
-  // specializations. Keep the reflected member and its descriptor in the same instantiation.
-  friend consteval auto binding_descriptor(std::type_identity<ManagedClient>, std::string_view name)
-    -> std::optional<script::ScriptFn> {
-    if (name == "Func_LoadScript") return script::ScriptFn{.name = "LoadScript"};
-    if (name == "Func_LoadScriptInThread") return script::ScriptFn{.name = "LoadScriptInThread"};
-    if (name == "Func_StartScript") return script::ScriptFn{.name = "StartScript"};
-    if (name == "Func_CloseScript") return script::ScriptFn{.name = "CloseScript"};
-    if (name == "Func_IsCloseScript") return script::ScriptFn{.name = "IsCloseScript", .leaf = true};
-    if (name == "Func_GetOwnScriptID") return script::ScriptFn{.name = "GetOwnScriptID", .leaf = true};
-    if (name == "Func_GetEventType") return script::ScriptFn{.name = "GetEventType", .leaf = true};
-    if (name == "Func_GetEventArgument") return script::ScriptFn{.name = "GetEventArgument", .leaf = true};
-    if (name == "Func_SetScriptArgument") return script::ScriptFn{.name = "SetScriptArgument"};
-    if (name == "Func_GetScriptResult") return script::ScriptFn{.name = "GetScriptResult"};
-    if (name == "Func_SetAutoDeleteObject") return script::ScriptFn{.name = "SetAutoDeleteObject", .leaf = true};
-    if (name == "Func_NotifyEvent") return script::ScriptFn{.name = "NotifyEvent"};
-    if (name == "Func_NotifyEventAll") return script::ScriptFn{.name = "NotifyEventAll"};
-    if (name == "event_count")
-      return script::ScriptFn{
-        .dialects = std::to_underlying(script::Dialect::ph3sx), .name = "GetEventArgumentCount", .leaf = true
-      };
-    if (name == "pause_target")
-      return script::ScriptFn{.dialects = std::to_underlying(script::Dialect::ph3sx), .name = "PauseScript"};
-    if (name == "unload_cache")
-      return script::ScriptFn{.dialects = std::to_underlying(script::Dialect::ph3sx), .name = "UnloadScriptFromCache"};
-    if (name == "unload_script")
-      return script::ScriptFn{.dialects = std::to_underlying(script::Dialect::ph3sx), .name = "UnloadScript"};
-    if (name == "script_status")
-      return script::ScriptFn{.dialects = std::to_underlying(script::Dialect::ph3sx), .name = "GetScriptStatus"};
-    if (name == "start_with_policy")
-      return script::ScriptFn{.dialects = std::to_underlying(script::Dialect::ph3sx), .name = "StartScript"};
-    if (name == "owned")
-      return script::ScriptFn{.dialects = std::to_underlying(script::Dialect::ph3sx), .name = "GetAllObjectIdInScript"};
-    if (name == "owned_by")
-      return script::ScriptFn{.dialects = std::to_underlying(script::Dialect::ph3sx), .name = "GetAllObjectIdInScript"};
-    if (name == "pooled")
-      return script::ScriptFn{.dialects = std::to_underlying(script::Dialect::ph3sx), .name = "GetAllObjectIdInPool"};
-    return {};
+  [[= script::ScriptFn{.dialects = std::to_underlying(script::Dialect::ph3sx), .name = "GetAllObjectIdInPool"}]] auto
+    pooled(script_machine& vm) -> value {
+    return object_ids(vm, false);
   }
 
   struct EventBinding {
+#if defined(__clang__)
+    using AnnotationOwner  = EventBinding;
+    using AnnotationSource = EventAnnotationSource;
+#endif
     static constexpr auto mask = std::to_underlying(script::Dialect::ph3sx);
 
-    static auto notify(script_machine* vm, int n, value const* args) -> value {
+    [[= script::ScriptFn{.dialects = mask, .name = "NotifyEvent", .arity = -3}]] static auto
+      notify(script_machine* vm, int n, value const* args) -> value {
       auto& self = *static_cast<ManagedClient*>(vm->data);
       if (!self.script_manager_ || !self.check_run_in_main_thread()) return {};
       self.fence_stage();
@@ -1843,29 +1846,21 @@ class ManagedClient: public Base {
       return target->request_event(static_cast<int>(args[1].as_int()), {args + 2, static_cast<std::size_t>(n - 2)});
     }
 
-    static auto own(script_machine* vm, int n, value const* args) -> value {
+    [[= script::ScriptFn{.dialects = mask, .name = "NotifyEventOwn", .arity = -2}]] static auto
+      own(script_machine* vm, int n, value const* args) -> value {
       auto& self = *static_cast<ManagedClient*>(vm->data);
       if (!self.check_run_in_main_thread()) return {};
       return self.request_event(static_cast<int>(args[0].as_int()), {args + 1, static_cast<std::size_t>(n - 1)});
     }
 
-    static auto broadcast(script_machine* vm, int n, value const* args) -> value {
+    [[= script::ScriptFn{.dialects = mask, .name = "NotifyEventAll", .arity = -2}]] static auto
+      broadcast(script_machine* vm, int n, value const* args) -> value {
       auto& self = *static_cast<ManagedClient*>(vm->data);
       if (!self.script_manager_ || !self.check_run_in_main_thread()) return {};
       self.fence_stage();
       self.script_manager_->request_event_all(
         static_cast<int>(args[0].as_int()), {args + 1, static_cast<std::size_t>(n - 1)}
       );
-      return {};
-    }
-
-    // The P2996 Clang snapshot drops annotations on imported class template
-    // specializations. Keep the reflected member and its descriptor in the same instantiation.
-    friend consteval auto binding_descriptor(std::type_identity<EventBinding>, std::string_view name)
-      -> std::optional<script::ScriptFn> {
-      if (name == "notify") return script::ScriptFn{.dialects = mask, .name = "NotifyEvent", .arity = -3};
-      if (name == "own") return script::ScriptFn{.dialects = mask, .name = "NotifyEventOwn", .arity = -2};
-      if (name == "broadcast") return script::ScriptFn{.dialects = mask, .name = "NotifyEventAll", .arity = -2};
       return {};
     }
   };
@@ -1918,4 +1913,12 @@ auto point_string(auto& types, std::u32string_view input) -> value {
   for (auto ch: input) result.append(type, value{types.get_char_type(), ch});
   return result;
 }
+#if defined(__clang__)
+// Capture the declarations in their owning PCM. Imported specializations
+// can lose their annotations but retain the identifiers of their methods.
+using AnnotationClient = ManagedClient<ScriptClientBase, AnnotationManager>;
+auto managed_metadata(AnnotationClient*) -> script::ManagedMetadata<script::capture_managed<AnnotationClient>()>;
+auto managed_metadata(EventAnnotationSource*)
+  -> script::ManagedMetadata<script::capture_managed<AnnotationClient::EventBinding>()>;
+#endif
 }  // namespace engine::runtime

@@ -116,6 +116,48 @@ consteval auto annotations_of_type(meta::info entity) -> std::vector<meta::info>
 #endif
 }
 
+#if defined(__clang__)
+export struct ManagedAnnotation {
+  NameBuffer member;
+  ScriptFn   attribute;
+};
+
+export template<auto Entries>
+struct ManagedMetadata {
+  static consteval auto lookup(std::string_view name) -> std::optional<ScriptFn> {
+    for (auto const& entry: Entries)
+      if (entry.member.view() == name) return entry.attribute;
+    return {};
+  }
+};
+
+export template<class Host>
+consteval auto capture_managed() {
+  constexpr auto members = std::define_static_array([] {
+    std::vector<meta::info> entries;
+    for (auto fn: meta::members_of(^^Host, meta::access_context::unchecked()))
+      if (meta::is_function(fn) && !annotations_of_type<ScriptFn>(fn).empty()) entries.push_back(fn);
+    return entries;
+  }());
+  static_assert(!members.empty());
+  std::array<ManagedAnnotation, members.size()> entries{};
+  std::size_t                                   i{};
+  for (auto fn: members)
+    entries[i++] = {
+      .member = meta::identifier_of(fn), .attribute = meta::extract<ScriptFn>(annotations_of_type<ScriptFn>(fn).front())
+    };
+  return entries;
+}
+
+template<class Host>
+requires std::same_as<Host, typename Host::AnnotationOwner>
+consteval auto binding_descriptor(std::type_identity<Host>, std::string_view name) -> std::optional<ScriptFn> {
+  using Source = typename Host::AnnotationSource;
+  using Data   = decltype(managed_metadata(static_cast<Source*>(nullptr)));
+  return Data::lookup(name);
+}
+#endif
+
 template<class Host, class Attribute = ScriptFn>
 consteval auto annotated_functions() {
   std::vector<meta::info> functions;
@@ -348,8 +390,8 @@ consteval auto collect_bindings(DialectMask enabled, std::string_view first = {}
 
 template<class Host, NameBuffer Prefix>
 consteval auto prefixed_functions() {
-  std::vector<meta::info>      functions;
-  constexpr auto               prefix = Prefix.view();
+  std::vector<meta::info> functions;
+  constexpr auto          prefix = Prefix.view();
   for (auto fn: meta::members_of(^^Host, meta::access_context::unchecked())) {
     if (!meta::is_function(fn) || !meta::has_identifier(fn)) continue;
     if (!annotations_of_type<ScriptScalarFn>(fn).empty()) continue;
