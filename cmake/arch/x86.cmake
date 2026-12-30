@@ -1,3 +1,6 @@
+set(dnc_vector_dependency xsimd)
+set(dnc_vector_library dnc::xsimd)
+set(dnc_deflate_cpu x86/cpu_features.c)
 set(dnc_arch_flags -march=x86-64 -mno-fma)
 if(CMAKE_SIZEOF_VOID_P EQUAL 8)
     list(PREPEND dnc_arch_flags -m64)

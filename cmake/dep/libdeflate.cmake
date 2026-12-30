@@ -14,4 +14,6 @@ string(REPLACE "../common_defs.h" "common_defs.h" deflate_header "${deflate_head
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/deflate_static.h" CONTENT "${deflate_header}" @ONLY)
 target_compile_options(deflate PRIVATE "$<$<BOOL:${MINGW}>:-include${CMAKE_CURRENT_BINARY_DIR}/deflate_static.h>")
 
-target_sources(deflate PRIVATE "${deflate_dir}/x86/cpu_features.c")
+foreach(source IN LISTS dnc_deflate_cpu)
+    target_sources(deflate PRIVATE "${deflate_dir}/${source}")
+endforeach()

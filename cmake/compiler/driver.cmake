@@ -6,7 +6,7 @@ set(dnc_profile
 function(dnc_configure_compiler target)
     target_compile_options(${target} PRIVATE
         "$<$<COMPILE_LANGUAGE:C,CXX>:${dnc_arch_flags}>"
-        "$<$<COMPILE_LANGUAGE:CXX>:$<$<CXX_COMPILER_ID:GNU>:-freflection>;-fno-exceptions>"
+        "$<$<COMPILE_LANGUAGE:CXX>:$<$<CXX_COMPILER_ID:GNU>:-freflection>;$<$<CXX_COMPILER_ID:Clang>:-freflection-latest>;-fno-exceptions>"
         "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-D_GLIBCXX_ASSERTIONS>"
         "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-Og>"
         "$<$<COMPILE_LANGUAGE:C,CXX>:-ffunction-sections;-fdata-sections;-ffp-contract=off;${dnc_profile}>")

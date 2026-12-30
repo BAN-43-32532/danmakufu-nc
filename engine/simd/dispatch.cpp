@@ -70,6 +70,7 @@ auto Plan::select(std::string_view requested) noexcept -> bool {
 namespace {
 template<template<tier> class Batch = detail::Kernel>
 auto dispatch(tier level, auto fn) noexcept -> void {
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
   switch (level) {
   case tier::avx512: fn(Batch<tier::avx512>{}); break;
   case tier::avx2  : fn(Batch<tier::avx2>{}); break;
@@ -77,6 +78,10 @@ auto dispatch(tier level, auto fn) noexcept -> void {
   case tier::sse2  : fn(Batch<tier::sse2>{}); break;
   case tier::scalar: fn(Batch<tier::scalar>{}); break;
   }
+#else
+  static_cast<void>(level);
+  fn(Batch<tier::scalar>{});
+#endif
 }
 }  // namespace
 

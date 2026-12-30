@@ -54,6 +54,37 @@
       "cacheVariables": {
         "DNC_ENABLE_UBSAN": "ON"
       }
+    },
+    {
+      "name": "linux-clang",
+      "generator": "Ninja",
+      "binaryDir": "$env{HOME}/dnc-build-linux",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "DNC_ENABLE_LTO": "OFF"
+      },
+      "toolchainFile": "${sourceDir}/cmake/toolchain/linux-clang.cmake"
+    },
+    {
+      "name": "linux-gcc",
+      "generator": "Ninja",
+      "binaryDir": "$env{HOME}/dnc-build-linux-gcc",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "DNC_ENABLE_LTO": "OFF",
+        "CMAKE_C_COMPILER": "gcc-16",
+        "CMAKE_CXX_COMPILER": "g++-16"
+      }
+    },
+    {
+      "name": "web-wasm",
+      "generator": "Ninja",
+      "binaryDir": "$env{HOME}/dnc-build-wasm",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "DNC_ENABLE_LTO": "OFF"
+      },
+      "toolchainFile": "${sourceDir}/cmake/toolchain/web-wasm.cmake"
     }
   ],
   "testPresets": [
@@ -61,6 +92,14 @@
       "name": "release",
       "configurePreset": "release",
       "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "linux-clang",
+      "configurePreset": "linux-clang"
+    },
+    {
+      "name": "linux-gcc",
+      "configurePreset": "linux-gcc"
     }
   ],
   "buildPresets": [
@@ -88,6 +127,31 @@
     {
       "name": "ubsan",
       "configurePreset": "ubsan"
+    },
+    {
+      "name": "linux-clang",
+      "configurePreset": "linux-clang",
+      "targets": [
+        "dnc",
+        "dnc_config",
+        "dnc_archiver"
+      ]
+    },
+    {
+      "name": "linux-gcc",
+      "configurePreset": "linux-gcc",
+      "targets": [
+        "dnc",
+        "dnc_config",
+        "dnc_archiver"
+      ]
+    },
+    {
+      "name": "web-wasm",
+      "configurePreset": "web-wasm",
+      "targets": [
+        "dnc"
+      ]
     }
   ]
 }

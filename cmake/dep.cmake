@@ -27,7 +27,7 @@ macro(dnc_dependency name repo revision)
     dnc_checkout("${${name}_SOURCE_DIR}" "${revision}")
 endmacro()
 
-foreach(dep IN ITEMS sdl3 xsimd libdeflate ogg vorbis dr_libs spdlog imgui llfio core_math)
+foreach(dep IN ITEMS sdl3 ${dnc_vector_dependency} libdeflate ogg vorbis dr_libs spdlog imgui ${dnc_io_libraries} core_math)
     include(${CMAKE_CURRENT_LIST_DIR}/dep/${dep}.cmake)
 endforeach()
 

@@ -1,4 +1,4 @@
-foreach(app IN ITEMS dnc config archiver)
+foreach(app IN ITEMS dnc ${dnc_tool_apps})
     file(GLOB ${app}_modules CONFIGURE_DEPENDS "app/${app}/*.cppm")
     file(GLOB ${app}_sources CONFIGURE_DEPENDS "app/${app}/*.cpp")
     list(FILTER ${app}_sources EXCLUDE REGEX "/(main|lifecycle)[.]cpp$")
@@ -25,28 +25,21 @@ dnc_enable_fat_lto(dnc_app)
 add_executable(dnc app/dnc/main.cpp app/dnc/lifecycle.cpp)
 target_link_libraries(dnc PRIVATE dnc_app)
 list(APPEND config_sources ${dnc_config_bridge})
-foreach(tool IN ITEMS config archiver)
+set(dnc_apps dnc)
+foreach(tool IN LISTS dnc_tool_apps)
+    list(APPEND dnc_apps dnc_${tool})
     add_executable(dnc_${tool} app/${tool}/main.cpp ${${tool}_sources})
     target_sources(dnc_${tool} PRIVATE FILE_SET CXX_MODULES FILES ${${tool}_modules})
     target_link_libraries(dnc_${tool} PRIVATE dnc_engine imgui)
 endforeach()
-foreach(target IN ITEMS dnc dnc_config dnc_archiver)
+foreach(target IN LISTS dnc_apps)
     target_link_libraries(${target} PRIVATE dnc_sdl_main)
     dnc_configure_executable_lto(${target} dnc_link_lto "${dnc_lto}")
 endforeach()
 dnc_configure_gui_app(dnc "dnc" cmake/platform/dnc.rc dnc.ico)
-dnc_configure_gui_app(dnc_config "dnc Config" app/config/dnc_config.rc dnc_config.ico)
-dnc_configure_gui_app(dnc_archiver "dnc Archiver" app/archiver/dnc_archiver.rc dnc_archiver.ico)
-
-add_custom_target(dnc_deploy_playtest
-    COMMAND "${CMAKE_COMMAND}" "-Dconfig=$<CONFIG>" "-Dsource=$<TARGET_FILE:dnc>"
-        "-Dgames=${DNC_PLAYTEST_GAMES}" "-Droot=${PROJECT_SOURCE_DIR}/playtest"
-        -P "${PROJECT_SOURCE_DIR}/cmake/platform/deploy.cmake"
-    COMMAND "${CMAKE_COMMAND}" "-Dconfig=$<CONFIG>" "-Dsource=$<TARGET_FILE:dnc_config>"
-        "-Dgames=${DNC_PLAYTEST_GAMES}" "-Droot=${PROJECT_SOURCE_DIR}/playtest"
-        -P "${PROJECT_SOURCE_DIR}/cmake/platform/deploy.cmake"
-    COMMAND "${CMAKE_COMMAND}" "-Dconfig=$<CONFIG>" "-Dsource=$<TARGET_FILE:dnc_archiver>"
-        "-Dgames=${DNC_PLAYTEST_GAMES}" "-Droot=${PROJECT_SOURCE_DIR}/playtest"
-        -P "${PROJECT_SOURCE_DIR}/cmake/platform/deploy.cmake"
-    DEPENDS dnc dnc_config dnc_archiver
-    VERBATIM)
+set(config_title "dnc Config")
+set(archiver_title "dnc Archiver")
+foreach(tool IN LISTS dnc_tool_apps)
+    dnc_configure_gui_app(dnc_${tool} "${${tool}_title}" app/${tool}/dnc_${tool}.rc dnc_${tool}.ico)
+endforeach()
+dnc_add_deployment()

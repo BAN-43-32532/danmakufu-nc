@@ -1,1 +1,16 @@
-message(FATAL_ERROR "${CMAKE_SYSTEM_NAME} lacks the window, audio, archive and graphics platform adapters")
+add_library(dnc_platform_defs INTERFACE)
+set(dnc_sdl_on OPENGLES AUDIO)
+set(dnc_sdl_off HIDAPI XINPUT VULKAN OPENGL DIALOG OFFSCREEN)
+set(dnc_tool_apps)
+set(dnc_io_libraries)
+function(dnc_configure_gui_app target description rc_file ico_file)
+    set_target_properties(${target} PROPERTIES SUFFIX ".html")
+    target_link_options(${target} PRIVATE
+        -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3=1
+        -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456
+        -sMODULARIZE=1 -sEXPORT_NAME=DncModule -sINVOKE_RUN=0
+        -sFORCE_FILESYSTEM=1 -sEXPORTED_RUNTIME_METHODS=FS,callMain
+        --shell-file "${PROJECT_SOURCE_DIR}/app/dnc/web_shell.html")
+endfunction()
+function(dnc_add_deployment)
+endfunction()
