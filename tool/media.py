@@ -142,7 +142,7 @@ if __name__ == "__main__":
     target = args.bench or Path(__file__).resolve().parents[1] / "test" / "media"
     target.mkdir(exist_ok=True, parents=True)
     if args.bench:
-        tone(target, 48000 * 8, "long")
+        tone(target, 48000 * 16, "long")
         pictures(target)
     else:
         tone(target, 4800, "short")
