@@ -1,6 +1,3 @@
-module;
-#include <version>
-#include <windows.h>
 module dnc.engine.core.vfs;
 import std;
 import dnc.vendor.deflate;
@@ -10,42 +7,6 @@ import dnc.engine.asset.unicode;
 namespace engine::vfs {
 namespace {
 using Bytes = std::span<std::byte const>;
-
-struct Mapping {
-  HANDLE      file{INVALID_HANDLE_VALUE}, mapping{};
-  void const* data{};
-
-  Mapping()                                  = default;
-  Mapping(Mapping const&)                    = delete;
-  Mapping(Mapping&&)                         = delete;
-  auto operator=(Mapping const&) -> Mapping& = delete;
-  auto operator=(Mapping&&) -> Mapping&      = delete;
-
-  ~Mapping() {
-    if (data) UnmapViewOfFile(data);
-    if (mapping) CloseHandle(mapping);
-    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
-  }
-
-  auto view(std::string const& path) -> Bytes {
-    file = CreateFileW(
-      io::extended_path(io::native_path(path)).c_str(),
-      GENERIC_READ,
-      FILE_SHARE_READ,
-      nullptr,
-      OPEN_EXISTING,
-      0,
-      nullptr
-    );
-    LARGE_INTEGER size{};
-    if (file == INVALID_HANDLE_VALUE || !GetFileSizeEx(file, &size) || size.QuadPart < 20) return {};
-    mapping = CreateFileMappingW(file, nullptr, PAGE_READONLY, 0, 0, nullptr);
-    if (!mapping) return {};
-    data = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
-    if (!data) return {};
-    return {static_cast<std::byte const*>(data), static_cast<std::size_t>(size.QuadPart)};
-  }
-};
 
 struct Cursor {
   Bytes bytes;
@@ -69,8 +30,13 @@ struct Cursor {
   }
 
   auto string(unsigned page, bool strict) -> std::string {
-    auto const unit = page ? 1uz : 2uz;
-    auto       part = take(number() * unit);
+    auto const unit  = page ? 1uz : 2uz;
+    auto const count = number();
+    if (count > bytes.size() / unit) {
+      ok = false;
+      return {};
+    }
+    auto part = take(count * unit);
     if (!ok || part.empty()) return {};
     if (page) {
       std::string input(part.size(), '\0');
@@ -82,9 +48,15 @@ struct Cursor {
       }
       return page == 65001 ? std::move(input) : io::utf8_path(*decoded);
     }
-    static_assert(sizeof(wchar_t) == 2);
-    std::wstring value(part.size() / sizeof(wchar_t), L'\0');
-    std::ranges::copy(part, std::as_writable_bytes(std::span(value)).begin());
+    std::wstring value(count, L'\0');
+    if constexpr (sizeof(wchar_t) == 2) {
+      std::ranges::copy(part, std::as_writable_bytes(std::span(value)).begin());
+    } else {
+      for (std::size_t i{}; i < count; ++i)
+        value[i] = static_cast<wchar_t>(
+          std::to_integer<unsigned>(part[2 * i]) | (std::to_integer<unsigned>(part[2 * i + 1]) << 8u)
+        );
+    }
     auto encoded = text::to_utf8(value);
     if (!encoded || encoded->contains('\0')) ok = false;
     return encoded.value_or("");
@@ -246,7 +218,7 @@ auto parse_ph3sx_standard(std::string const& path, Bytes file, ArchiveIndex* ind
   auto const table_size   = fields.number();
   if (table_offset < 24 || table_offset > file.size() || table_size < file.size() - table_offset) return invalid;
   if (file.size() - table_offset > (256uz << 20u)) return invalid;
-  std::vector<std::byte> table(file.begin() + table_offset, file.end());
+  std::vector<std::byte> table(file.subspan(table_offset).begin(), file.end());
   shift_block(table, base, step);
   auto decoded = decode_table(table, false);
   if (!decoded) return invalid;
@@ -328,7 +300,7 @@ auto parse_ph3sx_v130(std::string const& path, Bytes file, ArchiveIndex* index, 
     || table_size > (256uz << 20u)
   )
     return invalid;
-  std::vector<std::byte> table(file.begin() + table_offset, file.end());
+  std::vector<std::byte> table(file.subspan(table_offset).begin(), file.end());
   shift_block_sp(table, base, step);
   auto decoded = decode_table(table, true);
   if (!decoded) return invalid;
@@ -541,8 +513,10 @@ auto Entry::read(std::span<std::byte> target) const -> status {
     }
     return {};
   }
-  auto const storage = ByteStorage<std::byte>{packed};
-  auto const input   = std::span(storage.get(), packed);
+  if (!std::in_range<std::size_t>(packed)) return invalid;
+  auto const bytes   = static_cast<std::size_t>(packed);
+  auto const storage = ByteStorage<std::byte>{bytes};
+  auto const input   = std::span(storage.get(), bytes);
   if (!source->read_exact(offset, input)) return invalid;
   if (cipher != Cipher::none) {
     auto base = key_base;
@@ -586,7 +560,7 @@ auto Entry::open() const -> result<ByteSource> {
   }
   constexpr auto max_i32 = static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max());
   if (size > max_i32 || packed > max_i32 || (compressed && size > packed * 1032)) return invalid;
-  std::vector<std::byte> output(size);
+  std::vector<std::byte> output(static_cast<std::size_t>(size));
   if (auto const s = read(output); !s) return std::unexpected(s.error());
   return ByteSource::owned(std::move(output));
 }
@@ -594,39 +568,6 @@ auto Entry::open() const -> result<ByteSource> {
 namespace {
 namespace fs = std::filesystem;
 
-auto fold_path(std::wstring key) -> std::string {
-  std::ranges::replace(key, L'/', L'\\');
-  if (!key.empty() && key.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-    auto const src_len = static_cast<int>(key.size());
-    auto const dst_len =
-      LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, key.data(), src_len, nullptr, 0, nullptr, nullptr, 0);
-    if (dst_len > 0) {
-      std::wstring upper(static_cast<std::size_t>(dst_len), L'\0');
-      if (
-        LCMapStringEx(
-          LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, key.data(), src_len, upper.data(), dst_len, nullptr, nullptr, 0
-        )
-        == dst_len
-      )
-        return io::utf8_path(upper);
-    }
-  }
-  return io::utf8_path(key);
-}
-
-auto mount_key(std::string const& input) -> std::string {
-  auto const   path = io::native_path(input);
-  // Use the same absolute Win32 spelling as file opening, including . and ..
-  auto         size = GetFullPathNameW(path.c_str(), 0, nullptr, nullptr);
-  std::wstring key(size, L'\0');
-  auto         used = size ? GetFullPathNameW(path.c_str(), size, key.data(), nullptr) : 0;
-  if (used && used < size) key.resize(used);
-  else key = path;
-  return fold_path(std::move(key));
-}
-
-// Strip the module by components only for absolute paths. A relative archive
-// name already lives in module space, independent of the current directory.
 auto archive_relative(fs::path path, std::string_view module) -> fs::path {
   if (path.is_absolute()) {
     if (module.empty()) return {};
@@ -639,10 +580,10 @@ auto archive_relative(fs::path path, std::string_view module) -> fs::path {
     }
     fs::path rel;
     for (; part != path.end(); ++part) rel /= *part;
-    return rel.empty() ? fs::path(L".") : rel;
+    return rel.empty() ? fs::path(".") : rel;
   }
   path = path.relative_path();
-  if (!path.empty() && *path.begin() == L"..") return {};
+  if (!path.empty() && *path.begin() == "..") return {};
   return path;
 }
 
@@ -678,7 +619,7 @@ FileSystem::mount(std::string const& path, std::string* conflict, std::string_vi
     if (relative.empty() && module.empty()) {
       external_base = io::utf8_path(fs::path{io::native_path(key)}.parent_path().native());
     } else if (relative.has_parent_path()) {
-      auto const prefix = io::utf8_path(relative.parent_path().generic_wstring()) + '/';
+      auto const prefix = io::utf8_path(relative.parent_path().generic_string<io::Path::value_type>()) + '/';
       for (auto& entry: *entries) entry.directory.insert(0, prefix);
     }
   }
@@ -696,8 +637,9 @@ FileSystem::mount(std::string const& path, std::string* conflict, std::string_vi
   group_info.narrow        = narrow;
   group_info.early_sx      = !entries->empty() && entries->front().cipher == Cipher::nonlinear_sp;
   group_info.external_base = external_base;
-  auto const archive_dir   = fs::path{io::native_path(path)}.lexically_normal().parent_path().generic_wstring();
-  group_info.base_dir      = archive_dir.empty() ? std::string{} : io::utf8_path(archive_dir) + '/';
+  auto const archive_dir =
+    fs::path{io::native_path(path)}.lexically_normal().parent_path().generic_string<io::Path::value_type>();
+  group_info.base_dir = archive_dir.empty() ? std::string{} : io::utf8_path(archive_dir) + '/';
   if (narrow) ++narrow_count_;
   auto& names      = group_info.names;
   auto& full_paths = group_info.full_paths;
@@ -772,8 +714,8 @@ auto FileSystem::has_directory(std::string_view path, std::string_view module) -
   if (path.empty() || path.contains('\0')) return false;
   auto dir = archive_relative(fs::path(io::native_path(path)).lexically_normal(), module);
   if (!dir.has_filename()) dir = dir.parent_path();
-  if (dir.empty() || dir.has_root_path() || *dir.begin() == L"..") return false;
-  auto const       prefix = dir == L"." ? std::string{} : fold_path(dir.native()) + '\\';
+  if (dir.empty() || dir.has_root_path() || *dir.begin() == "..") return false;
+  auto const       prefix = dir == "." ? std::string{} : fold_path(dir.native()) + '\\';
   std::scoped_lock lock{mutex_};
   for (auto const& [key, group]: mounts_) {
     if (prefix.empty() && !group.names.empty()) return true;
@@ -781,7 +723,7 @@ auto FileSystem::has_directory(std::string_view path, std::string_view module) -
     if (!module.empty() && !group.external_base.empty()) {
       auto const base = archive_relative(fs::path{io::native_path(group.external_base)}, module);
       if (base.empty()) continue;
-      if (base != L".") {
+      if (base != ".") {
         auto const relative = fold_path(base.native()) + '\\';
         if (relative.starts_with(local)) return true;
         if (!local.starts_with(relative)) continue;
@@ -879,20 +821,6 @@ auto split_path(std::string_view path) noexcept -> PathParts {
   auto const name  = dot == file.npos ? file : file.substr(0, dot);
   auto const ext   = dot == file.npos ? std::string_view{} : file.substr(dot);
   return {drive, dir, name, ext};
-}
-
-auto module_path() -> std::string {
-  std::wstring path(MAX_PATH, L'\0');
-  for (;;) {
-    DWORD const n = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
-    if (n == 0) return {};
-    if (n < path.size()) {
-      path.resize(n);
-      return io::utf8_path(path);
-    }
-    if (path.size() >= 32768) return {};
-    path.resize(path.size() * 2);
-  }
 }
 
 auto canonicalize_path(std::string_view input) -> std::string {

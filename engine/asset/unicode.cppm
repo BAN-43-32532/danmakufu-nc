@@ -48,7 +48,12 @@ struct TimedToken {
 [[nodiscard]] auto from_utf32(std::u32string_view points) -> result<std::wstring>;
 [[nodiscard]] auto utf8_byte_count(std::wstring_view text) noexcept -> std::size_t;
 
-[[nodiscard]] constexpr auto utf16_unit_count(std::wstring_view text) noexcept -> std::size_t { return text.size(); }
+[[nodiscard]] constexpr auto utf16_unit_count(std::wstring_view text) noexcept -> std::size_t {
+  if constexpr (sizeof(wchar_t) == 2) return text.size();
+  return text.size() + static_cast<std::size_t>(std::ranges::count_if(text, [](wchar_t ch) {
+    return static_cast<char32_t>(ch) > 0xffffu;
+  }));
+}
 
 [[nodiscard]] auto code_point_count(std::wstring_view text) noexcept -> std::size_t;
 
@@ -59,11 +64,11 @@ struct TimedToken {
 // Consume one scalar. Invalid input has a distinct sentinel outside Unicode.
 [[nodiscard]] constexpr auto take_point(std::wstring_view& input) noexcept -> char32_t {
   if (input.empty()) return 0x110000;
-  char32_t const first = input.front();
+  char32_t const first = static_cast<char32_t>(input.front());
   input.remove_prefix(1);
   if (scalar(first)) return first;
   if (first >= 0xdc00 || input.empty() || input.front() < 0xdc00 || input.front() > 0xdfff) return 0x110000;
-  char32_t const second = input.front();
+  char32_t const second = static_cast<char32_t>(input.front());
   input.remove_prefix(1);
   return 0x10000 + ((first - 0xd800) << 10u) + (second - 0xdc00);
 }

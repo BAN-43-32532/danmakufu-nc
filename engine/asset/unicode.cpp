@@ -1,31 +1,9 @@
-module;
-#ifdef _WIN32
-#  include <version>
-#  include <windows.h>
-#endif
 module dnc.engine.asset.unicode;
 import std;
 
 namespace engine::text {
 namespace {
 constexpr auto invalid = std::unexpected(error::invalid_stream);
-
-#ifdef _WIN32
-[[nodiscard]] auto widen_with_flags(std::string_view text, unsigned page, DWORD flags) -> result<std::wstring> {
-  if (text.empty()) return std::wstring{};
-  if (text.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) return invalid;
-  auto const count = MultiByteToWideChar(page, flags, text.data(), static_cast<int>(text.size()), nullptr, 0);
-  if (count <= 0) return invalid;
-  std::wstring result(static_cast<std::size_t>(count), L'\0');
-  if (MultiByteToWideChar(page, flags, text.data(), static_cast<int>(text.size()), result.data(), count) != count)
-    return invalid;
-  return result;
-}
-
-[[nodiscard]] auto widen(std::string_view text, unsigned page) -> result<std::wstring> {
-  return widen_with_flags(text, page, MB_ERR_INVALID_CHARS);
-}
-#endif
 
 [[nodiscard]] auto valid(std::wstring_view text) noexcept -> bool {
   while (!text.empty())
@@ -286,22 +264,18 @@ auto decode_text(std::span<std::byte const> bytes, CodepagePreference pref) -> r
   }
   auto wide = from_utf8(data.substr(bom ? 3 : 0));
   if (wide) {
-#ifdef _WIN32
     if (!bom && pref != CodepagePreference::cp936 && prefer_cp932(*wide, pref)) {
-      if (auto sj = widen(data, 932)) return DecodedText{std::move(*sj), cp932};
+      if (auto sj = decode_ansi(data, 932)) return DecodedText{std::move(*sj), cp932};
     }
-#endif
     return DecodedText{std::move(*wide), bom ? utf8_bom : utf8};
   }
   if (bom) return invalid;
-#ifdef _WIN32
   if (pref != CodepagePreference::cp936) {
-    if (auto sj = widen(data, 932)) return DecodedText{std::move(*sj), cp932};
+    if (auto sj = decode_ansi(data, 932)) return DecodedText{std::move(*sj), cp932};
   }
   if (pref != CodepagePreference::cp932) {
-    if (auto gbk = widen(data, 936)) return DecodedText{std::move(*gbk), cp936};
+    if (auto gbk = decode_ansi(data, 936)) return DecodedText{std::move(*gbk), cp936};
   }
-#endif
   return invalid;
 }
 
@@ -325,65 +299,6 @@ auto split_command_line(std::wstring_view cmd) -> result<std::vector<std::wstrin
     tokens.push_back(std::move(tok));
   }
   return tokens;
-}
-
-auto decode_ansi(std::string_view input, [[maybe_unused]] unsigned page) -> result<std::wstring> {
-#ifdef _WIN32
-  return widen(input, page);
-#else
-  return from_utf8(input);
-#endif
-}
-
-auto from_codepage(std::string_view text, [[maybe_unused]] unsigned page) -> std::wstring {
-#ifdef _WIN32
-  return widen_with_flags(text, page, 0).value_or(std::wstring{});
-#else
-  return from_utf8(text).value_or(std::wstring{});
-#endif
-}
-
-auto to_codepage(std::wstring_view text, [[maybe_unused]] unsigned page) -> std::string {
-#ifdef _WIN32
-  if (text.empty() || text.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) return {};
-  int const bytes =
-    WideCharToMultiByte(page, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
-  if (bytes <= 0) return {};
-  std::string out(static_cast<std::size_t>(bytes), '\0');
-  if (
-    WideCharToMultiByte(page, 0, text.data(), static_cast<int>(text.size()), out.data(), bytes, nullptr, nullptr)
-    != bytes
-  )
-    return {};
-  return out;
-#else
-  return to_utf8(text).value_or(std::string{});
-#endif
-}
-
-auto win32_error_message(std::uint32_t code) -> std::wstring {
-#ifdef _WIN32
-  std::wstring message(256, L'\0');
-  // FormatMessageW limits the output buffer to 64 KiB.
-  while (message.size() <= 65536 / sizeof(wchar_t)) {
-    auto const n = FormatMessageW(
-      FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
-      nullptr,
-      code,
-      MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
-      message.data(),
-      static_cast<DWORD>(message.size()),
-      nullptr
-    );
-    if (n) {
-      message.resize(n);
-      return message;
-    }
-    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER) break;
-    message.resize(message.size() * 2);
-  }
-#endif
-  return std::to_wstring(code);
 }
 
 auto parse_bool_flag(std::string_view value) noexcept -> result<bool> {

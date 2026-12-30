@@ -6,12 +6,15 @@ module;
 #  include <pathcch.h>
 #else
 #  include <fcntl.h>
-#  include <sys/errno.h>
 #  include <sys/stat.h>
 #  include <unistd.h>
 #endif
 module dnc.engine.core.type;
 import std;
+#ifndef _WIN32
+import dnc.vendor.posix;
+#endif
+import dnc.engine.core.callback;
 
 namespace engine::io {
 auto diagnostic(std::string_view text) noexcept -> void {
@@ -37,7 +40,7 @@ auto diagnostic(std::string_view text) noexcept -> void {
   while (!text.empty()) {
     auto const count = std::ranges::min(text.size(), static_cast<std::size_t>(std::numeric_limits<ssize_t>::max()));
     auto const sent  = ::write(STDERR_FILENO, text.data(), count);
-    if (sent < 0 && errno == EINTR) continue;
+    if (sent < 0 && posix::interrupted()) continue;
     if (sent <= 0) return;
     text.remove_prefix(static_cast<std::size_t>(sent));
   }
@@ -121,7 +124,7 @@ auto directories(Path const& path) -> bool {
 #ifdef _WIN32
   return CreateDirectoryW(physical.c_str(), nullptr) || (GetLastError() == ERROR_ALREADY_EXISTS && is_dir());
 #else
-  return ::mkdir(path.c_str(), 0777) == 0 || (errno == EEXIST && is_dir());
+  return ::mkdir(path.c_str(), 0777) == 0 || (posix::exists() && is_dir());
 #endif
 }
 
@@ -146,7 +149,8 @@ auto replace(Path const& from, Path const& to, bool durable) noexcept -> Status 
   return {};
 }
 
-auto atomic_write(Path const& path, Bytes data, bool durable, Bytes prefix, std::function_ref<bool(Path const&)> verify)
+auto
+atomic_write(Path const& path, Bytes data, bool durable, Bytes prefix, engine::FunctionRef<bool(Path const&)> verify)
   -> Status {
   // Create a sibling exclusively so concurrent writers cannot share a staging file.
   for (auto attempt = 0; attempt < 4; ++attempt) {

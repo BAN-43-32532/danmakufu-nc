@@ -1,5 +1,6 @@
 export module dnc.engine.core.type;
 import std;
+import dnc.engine.core.callback;
 import dnc.vendor.llfio;
 
 export namespace engine::limit {
@@ -87,7 +88,8 @@ class File {
     bridge::Size actual{};
     if (!handle_ || (!data.empty() && !bridge::read(*handle_, offset, data.data(), data.size(), actual)))
       return std::unexpected(Error::read);
-    return actual;
+    if (actual > data.size()) return std::unexpected(Error::read);
+    return static_cast<std::size_t>(actual);
   }
 
   [[nodiscard]] auto read_exact(std::uint64_t offset, std::span<std::byte> data) const noexcept -> Status {
@@ -124,11 +126,11 @@ auto               diagnostic(std::string_view text) noexcept -> void;
 inline auto accept_write(Path const&) noexcept -> bool { return true; }
 
 [[nodiscard]] auto atomic_write(
-  Path const&                          path,
-  Bytes                                data,
-  bool                                 durable = false,
-  Bytes                                prefix  = {},
-  std::function_ref<bool(Path const&)> verify  = accept_write
+  Path const&                            path,
+  Bytes                                  data,
+  bool                                   durable = false,
+  Bytes                                  prefix  = {},
+  engine::FunctionRef<bool(Path const&)> verify  = accept_write
 ) -> Status;
 }  // namespace engine::io
 
@@ -241,7 +243,7 @@ class ByteSource {
     std::uint64_t offset{}, length{};
   };
 
-  [[nodiscard]] static auto file(wchar_t const* path, Slice slice) noexcept -> ByteSource {
+  [[nodiscard]] static auto file(io::Path::value_type const* path, Slice slice) noexcept -> ByteSource {
     if (!path) return {};
     ByteSource result;
     auto       file = io::File::reader(path);
@@ -289,7 +291,7 @@ class ByteSource {
  private:
   auto read_at(std::uint64_t offset, std::span<std::byte> out) const noexcept -> std::size_t {
     if (!valid_) return 0;
-    auto const  count = std::ranges::min(std::uint64_t{out.size()}, length_ - offset);
+    auto const  count = static_cast<std::size_t>(std::ranges::min(std::uint64_t{out.size()}, length_ - offset));
     std::size_t done{};
     while (done < count) {
       auto const chunk = std::ranges::min(count - done, limit_);
@@ -300,7 +302,7 @@ class ByteSource {
       else if (file_) n = file_.read(start_ + offset, part).value_or(0);
       else {
         auto const bytes = view_.empty() ? std::span<std::byte const>{bytes_.data(), bytes_.size()} : view_;
-        std::ranges::copy(bytes.subspan(offset, chunk), part.begin());
+        std::ranges::copy(bytes.subspan(static_cast<std::size_t>(offset), chunk), part.begin());
       }
       if (!n) break;
       done   += n;

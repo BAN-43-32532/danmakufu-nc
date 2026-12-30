@@ -1,5 +1,6 @@
 export module dnc.engine.core.archive;
 import std;
+import dnc.engine.core.callback;
 export import dnc.engine.core.directory;
 
 export namespace engine::archive {
@@ -29,7 +30,7 @@ struct Progress {
 };
 
 // function_ref itself has no empty state. Callbacks run serially and are never retained.
-using progress_callback = std::function_ref<void(Progress const&)>;
+using progress_callback = engine::FunctionRef<void(Progress const&)>;
 
 inline auto ignore_progress(Progress const&) noexcept -> void {}
 
@@ -108,7 +109,8 @@ struct Close {
 };
 
 struct Unmap {
-  auto operator()(void* view) const noexcept -> void;
+  std::size_t size{};
+  auto        operator()(void* view) const noexcept -> void;
 };
 
 using file_owner = std::unique_ptr<void, Close>;

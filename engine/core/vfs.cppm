@@ -19,8 +19,8 @@ struct PathParts {
 
 constexpr auto fnv1a(std::string_view value) noexcept -> std::uint32_t {
   std::uint32_t hash = 2166136261u;
-  for (unsigned char c: value) {
-    hash ^= c;
+  for (char c: value) {
+    hash ^= static_cast<unsigned char>(c);
     hash *= 16777619u;
   }
   return hash;
@@ -154,4 +154,24 @@ class FileSystem {
   [[nodiscard]] auto resolve(std::string const& path, std::string_view module = {}) -> result<Entry>;
   [[nodiscard]] auto open(std::string const& path, std::string_view module = {}) -> result<ByteSource>;
 };
+}  // namespace engine::vfs
+
+namespace engine::vfs {
+struct Mapping {
+  void*       file{};
+  void*       mapping{};
+  void*       data{};
+  std::size_t size{};
+
+  Mapping()                                  = default;
+  Mapping(Mapping const&)                    = delete;
+  Mapping(Mapping&&)                         = delete;
+  auto operator=(Mapping const&) -> Mapping& = delete;
+  auto operator=(Mapping&&) -> Mapping&      = delete;
+  ~Mapping();
+  auto view(std::string const& path) -> io::Bytes;
+};
+
+auto fold_path(io::Path key) -> std::string;
+auto mount_key(std::string const& input) -> std::string;
 }  // namespace engine::vfs

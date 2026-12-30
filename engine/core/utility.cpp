@@ -1,7 +1,9 @@
 module;
-#include <version>
-#include <shlwapi.h>
-#include <windows.h>
+#ifdef _WIN32
+#  include <version>
+#  include <shlwapi.h>
+#  include <windows.h>
+#endif
 module dnc.engine.core.utility;
 import std;
 import dnc.engine.core.directory;
@@ -83,20 +85,26 @@ auto ascii_case(std::string_view value, bool upper) -> std::string {
 }
 
 auto PathProperty::canonicalize(std::string_view path) -> std::string {
+#ifdef _WIN32
   auto         native = io::native_path(path);
   std::wstring result(MAX_PATH, L'\0');
   if (native.size() < MAX_PATH && PathCanonicalizeW(result.data(), native.c_str())) return io::utf8_path(result.data());
+#endif
   return vfs::canonicalize_path(path);
 }
 
 namespace {
 auto equal_path(std::string_view a, std::string_view b) -> bool {
   if (a == b) return true;
+#ifdef _WIN32
   auto left  = io::native_path(a);
   auto right = io::native_path(b);
   return !left.empty()
       && !right.empty()
       && CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_EQUAL;
+#else
+  return ascii_case(a, true) == ascii_case(b, true);
+#endif
 }
 
 auto strip_module(std::string path) -> std::string {
@@ -117,6 +125,7 @@ auto PathProperty::get_path_without_module_directory(std::string_view path) -> s
 
 auto PathProperty::get_relative_directory(RelativePath paths) -> std::string {
   auto const [from, to] = paths;
+#ifdef _WIN32
   auto         start    = io::native_path(from);
   auto         end_path = io::native_path(to);
   std::wstring result(MAX_PATH, L'\0');
@@ -129,6 +138,7 @@ auto PathProperty::get_relative_directory(RelativePath paths) -> std::string {
   )
     return get_file_directory(io::utf8_path(result.data()));
 
+#endif
   auto const canon_from = vfs::canonicalize_path(from);
   auto const canon_to   = vfs::canonicalize_path(to);
   auto const from_parts = vfs::split_path(canon_from);

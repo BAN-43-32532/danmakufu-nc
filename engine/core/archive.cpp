@@ -22,7 +22,7 @@ constexpr auto          cancelled   = std::unexpected(error::cancelled);
 constexpr auto          unwritable  = std::unexpected(error::write_failed);
 constexpr std::uint64_t limit       = std::numeric_limits<std::int32_t>::max();
 constexpr std::size_t   header_size = 20;
-static_assert(sizeof(io::Path::value_type) == 2 && std::endian::native == std::endian::little);
+static_assert(std::endian::native == std::endian::little);
 
 auto absolute_path(std::string const& path) -> fs::path {
   if (io::native_path(path).empty() || path.contains('\0')) return {};
@@ -137,7 +137,7 @@ struct Temporary {
     static std::atomic_uint64_t serial{};
     for (int attempt = 0; attempt < 4; ++attempt) {
       auto const tick    = std::chrono::steady_clock::now().time_since_epoch().count();
-      auto       name    = (parent / std::format(L".dnc-{}-{}.tmp", tick, ++serial)).native();
+      auto       name    = (parent / std::format(".dnc-{}-{}.tmp", tick, ++serial)).native();
       auto       created = io::File::create(name);
       if (!created) continue;
       path = std::move(name);
@@ -268,10 +268,18 @@ auto encode(Buffer& table, std::string const& value, Format format) -> bool {
     append(table, std::as_bytes(std::span(value)));
     return true;
   }
-  auto const native = io::native_path(value);
+  auto const decoded = text::from_utf8(value);
+  if (!decoded) return false;
+  auto const& native = *decoded;
   if (format == Format::classic_utf16 || value.empty()) {
-    number(table, native.size());
-    append(table, std::as_bytes(std::span(native)));
+    if constexpr (sizeof(wchar_t) == 2) {
+      number(table, native.size());
+      append(table, std::as_bytes(std::span(native)));
+    } else {
+      auto units = std::filesystem::path{value}.u16string();
+      number(table, units.size());
+      append(table, std::as_bytes(std::span(units)));
+    }
   } else {
     unsigned const page  = format == Format::classic_cp932 ? 932u : 936u;
     auto           bytes = text::to_codepage(native, page);
@@ -446,7 +454,7 @@ auto pack(
         && (!sx || item.size >= (sp ? 0x80u : 0x100u))
         && !(options.skip_media_compression && media(item.name))
       ) {
-        buffer.resize(item.size);
+        buffer.resize(data.size());
         auto n = libdeflate_zlib_compress(codec.get(), data.data(), data.size(), buffer.data(), buffer.size());
         if (n && n < item.size && item.size <= 1032 * n) {
           if (sx) {
@@ -617,7 +625,14 @@ auto process(
     return [&, buffer = Buffer{}, decrypted = Buffer{}](std::size_t i) mutable -> status {
       auto const& entry      = entries[index(i)];
       bool const  compressed = entry.compressed;
-      auto        data       = file.data.subspan(entry.offset, compressed ? entry.packed : entry.size);
+      auto const  stored     = compressed ? entry.packed : entry.size;
+      if (
+        entry.offset > file.data.size()
+        || stored > file.data.size() - entry.offset
+        || !std::in_range<std::size_t>(entry.size)
+      )
+        return corrupt;
+      auto data = file.data.subspan(static_cast<std::size_t>(entry.offset), static_cast<std::size_t>(stored));
       if (entry.cipher != vfs::Cipher::none) {
         decrypted.assign_range(data);
         auto base = entry.key_base;
@@ -625,7 +640,7 @@ auto process(
         data = decrypted;
       }
       if (compressed) {
-        buffer.resize(entry.size);
+        buffer.resize(static_cast<std::size_t>(entry.size));
         if (auto rc = entry.decompress(data, buffer); !rc) return rc;
         data = buffer;
       }
@@ -653,7 +668,7 @@ auto process(
     }
     return std::unexpected(outcome.error());
   }
-  return VerifyReport{batch.progress.completed_items, batch.progress.completed_bytes};
+  return VerifyReport{static_cast<std::size_t>(batch.progress.completed_items), batch.progress.completed_bytes};
 }
 }  // namespace
 

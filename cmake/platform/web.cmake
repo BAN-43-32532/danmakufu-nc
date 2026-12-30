@@ -14,3 +14,7 @@ function(dnc_configure_gui_app target description rc_file ico_file)
 endfunction()
 function(dnc_add_deployment)
 endfunction()
+set(dnc_platform_sources engine/core/archive_posix.cpp engine/core/directory_posix.cpp
+    engine/core/vfs_posix.cpp engine/core/module_web.cpp)
+list(APPEND dnc_platform_sources third_party/wrapper/file_web.cpp engine/asset/unicode_portable.cpp
+    third_party/wrapper/codepage_web.cpp)

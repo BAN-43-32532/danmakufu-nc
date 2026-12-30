@@ -57,4 +57,43 @@ class Callback<R(Args...)> {
 
   auto operator()(Args... args) const -> R { return invoke_(owner_.get(), std::forward<Args>(args)...); }
 };
+
+#if defined(__clang__)
+// The P2996 libc++ snapshot predates function_ref. Keep a non-owning pair:
+// function pointers are copied by value, objects must outlive the invocation.
+template<class Signature>
+class FunctionRef;
+
+template<class R, class... Args>
+class FunctionRef<R(Args...)> {
+  using Function = R (*)(Args...);
+
+  using Target = std::array<std::byte, sizeof(void*)>;
+  static_assert(sizeof(Function) == sizeof(Target));
+  Target target_;
+  R      (*invoke_)(Target, Args&&...);
+
+ public:
+  constexpr FunctionRef(Function fn) noexcept:
+    target_{std::bit_cast<Target>(fn)}, invoke_{[](Target target, Args&&... args) -> R {
+      return std::bit_cast<Function>(target)(std::forward<Args>(args)...);
+    }} {}
+
+  template<class F>
+  requires(!std::same_as<std::remove_cvref_t<F>, FunctionRef>
+           && !std::is_pointer_v<std::remove_reference_t<F>>
+           && std::is_object_v<std::remove_reference_t<F>>
+           && std::is_invocable_r_v<R, F&, Args...>) constexpr FunctionRef(F&& fn) noexcept:
+    target_{std::bit_cast<Target>(std::addressof(fn))}, invoke_{[](Target target, Args&&... args) -> R {
+      return std::invoke_r<R>(*std::bit_cast<std::remove_reference_t<F>*>(target), std::forward<Args>(args)...);
+    }} {}
+
+  constexpr auto operator()(Args... args) const -> R { return invoke_(target_, std::forward<Args>(args)...); }
+};
+
+static_assert(std::is_trivially_copyable_v<FunctionRef<void()>>);
+#else
+template<class Signature>
+using FunctionRef = std::function_ref<Signature>;
+#endif
 }  // namespace engine
