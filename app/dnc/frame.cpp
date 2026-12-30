@@ -138,11 +138,14 @@ auto Application::show_extra(engine::platform::DisplaySlot const& schedule) -> b
       if (!known) {
         ready           = false;
         snapshot.reason = engine::session::DrawSnapshot::Reason::input;
+      } else if (!next) snapshot.reject(engine::session::DrawSnapshot::Reason::player);
+      else {
+        auto const target = engine::ecs::Point{next->x, next->y};
+        auto*      items  = stage->get_item_manager();
+        if (snapshot.has_items && !snapshot.resolved && (!items || !items->resolve_preview(target)))
+          snapshot.reject(engine::session::DrawSnapshot::Reason::item);
+        else if (!snapshot.resolve_player(target)) snapshot.reject(engine::session::DrawSnapshot::Reason::contact);
       }
-        else if(!next || (snapshot.has_items && !snapshot.resolved &&
-          (!stage->get_item_manager() || !stage->get_item_manager()->resolve_preview({next->x,next->y}))) ||
-          !snapshot.resolve_player({next->x,next->y}))
-        snapshot.reject(engine::session::DrawSnapshot::Reason::contact);
     }
   }
   // Initial estimates are the 10k preview CPU and GPU targets from the motion study.

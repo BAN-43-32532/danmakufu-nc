@@ -113,7 +113,7 @@ auto display_matrix() -> void {
 auto stopped_session(bool startup) -> void {
   startup_error = startup;
   void*                                     state{};
-  constexpr std::array<std::string_view, 3> args{"session.exe", "--headless", "--pause-on-blur=1"};
+  constexpr std::array<std::string_view, 4> args{"session.exe", "--headless", "--mute=1", "--pause-on-blur=1"};
   auto const                                result = executor::init(&state, args);
   check(state && starting && starting->instance.locked());
   if (startup) {
@@ -193,6 +193,7 @@ auto main(int argc, char** argv) -> int {
   session::Config cfg{};
   cfg.output_sample_rate = 96000;
   cfg.headless           = true;
+  cfg.mute               = true;
   session::EngineCore core(cfg, {});
   check(!core.output.present());
   check(core.context.audio.output_status().sample_rate == 96000);
