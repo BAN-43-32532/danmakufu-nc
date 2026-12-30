@@ -9,7 +9,52 @@ globalThis.Dnc = (() => {
   }
 
   function ignored(path) {
+    if (/^[^/]+\.exe$/i.test(path)) return false;
     return /^(?:dnc_cache\/|dnc\.log$)/i.test(path) || /\.(?:exe|dll|pdb)$/i.test(path);
+  }
+
+  // Keep only the validated PE prefix and the evidence used by classify_executable().
+  // Use byte-preserving ASCII matches, including the zero bytes in UTF-16LE literals.
+  async function peEvidence(file) {
+    const bytes = file instanceof ArrayBuffer ? new Uint8Array(file) : file;
+    const size = bytes instanceof Blob ? bytes.size : bytes.length;
+    const read = async (offset, length) => bytes instanceof Blob
+      ? new Uint8Array(await bytes.slice(offset, offset + length).arrayBuffer())
+      : bytes.subarray(offset, offset + length);
+    if (size < 64) return;
+    const dos = await read(0, 64);
+    if (dos[0] !== 77 || dos[1] !== 90) return;
+    const offset = new DataView(dos.buffer, dos.byteOffset).getUint32(60, true);
+    if (offset + 27 > size) return;
+    const pe = await read(offset, 27);
+    const view = new DataView(pe.buffer, pe.byteOffset);
+    const length = view.getUint16(20, true);
+    if (view.getUint32(0, true) !== 0x4550 || length < 3 || offset + 24 + length > size ||
+        ![0x10b, 0x20b].includes(view.getUint16(24, true))) return;
+    const tokens = ["dnc_config.dat", "ph3sx-zlabel", "ObjSpriteAnim", "round_base\0", "floor_base\0",
+      "ceil_base\0", "ph3sx", "GetConfigWindowSizeList", "CreateRenderTargetEx", "v1.30", "v1.31", "v1.33",
+      "dnh_woo", "_woo\\", "_woo/", "Woo-Edition", "open nf", "th_dnh.def", "TouhouDanmakufu", "DNHCNFG",
+      "config.dat", ...["ph3sx-zlabel", "ph3sx", "v1.30", "v1.31", "v1.33", "open nf", "[.1 pre",
+        "TouhouDanmakufu"].map(t => t.split("").join("\0") + "\0")];
+    const found = new Set();
+    const decoder = new TextDecoder("latin1");
+    const block = 65536, overlap = Math.max(...tokens.map(t => t.length)) - 1;
+    let tail = "";
+    for (let at = 0; at < size; at += block) {
+      const text = tail + decoder.decode(await read(at, block));
+      for (const token of tokens) if (text.includes(token)) found.add(token);
+      tail = text.slice(-overlap);
+    }
+    if (!found.size || found.has("dnc_config.dat")) return;
+    const evidence = new TextEncoder().encode([...found].join("\n"));
+    const summary = new Uint8Array(64 + pe.length + evidence.length);
+    summary.set([77, 90]);
+    summary[60] = 64;
+    summary.set([80, 69], 64);
+    summary[84] = 3;
+    summary.set(pe.subarray(24), 88);
+    summary.set(evidence, 91);
+    return summary;
   }
 
   async function* walk(dir, base = "") {
@@ -79,6 +124,16 @@ globalThis.Dnc = (() => {
       if (!entries[Symbol.iterator] && !entries[Symbol.asyncIterator]) entries = Object.entries(entries);
       for await (const [name, value] of entries) {
         const path = relative(name);
+        if (/\.exe$/i.test(path)) {
+          if (!path.includes("/") && !/^(?:dnc|unins|setup)|archiver|launcher/i.test(path)) {
+            const summary = await peEvidence(value);
+            if (summary) {
+              fs.mkdirTree("/dnc-pe");
+              fs.writeFile("/dnc-pe/" + path, summary);
+            }
+          }
+          continue;
+        }
         if (initial.has(path)) throw new Error("Duplicate file: " + path);
         const bytes = value instanceof Blob ? new Uint8Array(await value.arrayBuffer()) :
                       value instanceof ArrayBuffer ? new Uint8Array(value) : value;

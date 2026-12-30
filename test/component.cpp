@@ -916,15 +916,27 @@ void configs(std::filesystem::path const& root) {
     check(detected_common.detected_engine() == script::DetectedEngine::zlabel);
     check(fs::remove(zl_dir / "data" / "data_package.dat"));
   }
+  auto make_pe = [](std::uint8_t linker_major, std::string_view payload) {
+    std::string image(0x80, '\0');
+    image[0]    = 'M';
+    image[1]    = 'Z';
+    image[0x3c] = 0x40;
+    image[0x40] = 'P';
+    image[0x41] = 'E';
+    image[0x54] = 3;
+    image[0x58] = 11;
+    image[0x59] = 1;
+    image[0x5a] = static_cast<char>(linker_major);
+    image.append(payload);
+    return image;
+  };
   {
-    std::string            fake_exe(128, '\0');
-    std::string_view const tag{"ph3sx-zlabel"};
-    std::ranges::copy(tag, fake_exe.begin() + 16);
+    auto fake_exe = make_pe(14, "ph3sx-zlabel");
     write_bytes(zl_dir / "th_game.exe", fake_exe);
     Configuration detected_exe(io::utf8_path(zl_dir.native()));
     check(detected_exe.detected_engine() == script::DetectedEngine::zlabel);
     std::string_view const self_tag{"dnc_config.dat"};
-    std::ranges::copy(self_tag, fake_exe.begin() + 64);
+    fake_exe.append(self_tag);
     write_bytes(zl_dir / "th_game.exe", fake_exe);
     Configuration excluded_exe(io::utf8_path(zl_dir.native()));
     check(excluded_exe.detected_engine() == script::DetectedEngine::ph3sx);
@@ -934,17 +946,6 @@ void configs(std::filesystem::path const& root) {
   // Synthetic PE executable detection & universal ph3 fallback.
   auto const pe_root =
     fs::current_path() / std::format("pe-detect-{}", std::chrono::steady_clock::now().time_since_epoch().count());
-  auto make_pe = [](std::uint8_t linker_major, std::string_view payload) {
-    std::string image(0x80, '\0');
-    image[0]    = 'M';
-    image[1]    = 'Z';
-    image[0x3c] = 0x40;
-    image[0x40] = 'P';
-    image[0x41] = 'E';
-    image[0x5a] = static_cast<char>(linker_major);
-    image.append(payload);
-    return image;
-  };
   auto reset_dir = [&](std::string_view sub) {
     auto dir_path = pe_root / sub;
     fs::create_directories(dir_path);
@@ -961,13 +962,23 @@ void configs(std::filesystem::path const& root) {
   }
   {
     auto d = reset_dir("linker14");
-    write_bytes(d / "game.exe", make_pe(14, "th_dnh.def"));
-    check(Configuration{io::utf8_path(d.native())}.detected_engine() == script::DetectedEngine::woo);
+    auto const detect = [&](std::string const& bytes) {
+      write_bytes(d / "game.exe", bytes);
+      return Configuration{io::utf8_path(d.native())}.detected_engine();
+    };
+    check(detect(make_pe(14, "th_dnh.def [.1 pre6a open]")) == script::DetectedEngine::ph3);
+    check(detect(make_pe(14, "ph3sx v1.31")) == script::DetectedEngine::ph3sx_130);
+    auto invalid  = make_pe(14, "ph3sx-zlabel");
+    invalid[0x54] = 2;
+    check(detect(invalid) == script::DetectedEngine::ph3);
+    invalid[0x54] = 3;
+    invalid[0x59] = 0;
+    check(detect(invalid) == script::DetectedEngine::ph3);
   }
   {
     auto d = reset_dir("coexist");
     write_bytes(d / "th_ph3.exe", make_pe(7, "th_dnh.def"));
-    write_bytes(d / "th_woo.exe", make_pe(14, "th_dnh.def"));
+    write_bytes(d / "th_woo.exe", make_pe(14, "th_dnh.def open nf3"));
     check(Configuration{io::utf8_path(d.native())}.detected_engine() == script::DetectedEngine::woo);
   }
   {
@@ -1015,13 +1026,13 @@ void configs(std::filesystem::path const& root) {
   }
   {
     auto d = reset_dir("cfg14");
-    write_bytes(d / "config.exe", make_pe(14, "th_dnh.def"));
+    write_bytes(d / "config.exe", make_pe(14, "th_dnh.def open nf3"));
     check(Configuration{io::utf8_path(d.native())}.detected_engine() == script::DetectedEngine::woo);
   }
   {
     auto d = reset_dir("main_over_cfg");
     write_bytes(d / "game.exe", make_pe(7, "th_dnh.def"));
-    write_bytes(d / "config.exe", make_pe(14, "th_dnh.def"));
+    write_bytes(d / "config.exe", make_pe(14, "th_dnh.def open nf3"));
     check(Configuration{io::utf8_path(d.native())}.detected_engine() == script::DetectedEngine::ph3);
   }
   check(fs::remove_all(pe_root) > 0);
@@ -2414,14 +2425,17 @@ void runtimes() {
     }
     using engine::script::RngMode;
     ScriptRandom live{0xf543f6aau}, playback;
-    live.set_mode(engine::stg::stage_rng(RngMode::ph3_mt_u32, {}));
-    playback.set_mode(engine::stg::stage_rng(RngMode::woo_std_uniform, RngMode::ph3_mt_u32));
+    check(engine::stg::stage_rng(RngMode::ph3_mt_u32, RngMode::woo_std_uniform, false) == RngMode::ph3_mt_u32);
+    live.set_mode(engine::stg::stage_rng(RngMode::ph3_mt_u32, {}, false));
+    playback.set_mode(engine::stg::stage_rng(RngMode::woo_std_uniform, RngMode::ph3_mt_u32, true));
     playback.initialize_state(0xf543f6aau);
     for (int i{}; i < 100; ++i) {
       check(live.get_real() == playback.get_real());
       check(live.get_int(-40, 40) == playback.get_int(-40, 40));
     }
-    check(engine::stg::stage_rng(RngMode::ph3sx_xoshiro256ss, RngMode::ph3_mt_u32) == RngMode::ph3sx_xoshiro256ss);
+    check(
+      engine::stg::stage_rng(RngMode::ph3sx_xoshiro256ss, RngMode::ph3_mt_u32, true) == RngMode::ph3sx_xoshiro256ss
+    );
     ScriptRandom replay{5489u};
     replay.use_ph3_real(true);
     check(replay.get_real(7, 7) == 7);

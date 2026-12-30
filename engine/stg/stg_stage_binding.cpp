@@ -611,9 +611,7 @@ auto StgStageScript::typed_stage() const -> bool {
 auto StgStageScript::early_ph3sx_patterns() const -> bool {
   if (machine_ && machine_->get_engine()->dialect_profile().semantics.early_ph3sx_pattern_args) return true;
   auto const& client{context().client};
-  return client.dialect
-      && (client.dialect->semantics.early_ph3sx_pattern_args
-          || (client.dialect->active == script::Dialect::ph3sx && client.files && client.files->has_v130_archive()));
+  return client.dialect && client.dialect->semantics.early_ph3sx_pattern_args;
 }
 
 auto StgStageScript::object_ids(std::span<int const> ids) -> ScriptValue {

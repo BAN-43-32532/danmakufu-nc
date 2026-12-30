@@ -19,22 +19,7 @@ auto ScriptEngineCache::clear_contents() -> void { clear(); }
 
 namespace {
 auto client_profile(ClientServices const& services, script::DialectProfile fallback) -> script::DialectProfile {
-  auto profile{services.dialect.value_or(fallback)};
-  // Explicit ph3sx v1.30 already sets integer_decimal_literals=false and early_ph3sx_delete_event=true.
-  // Keep runtime v1.30 archive refinement when an auto-detected ph3sx package mounts a v1.30 archive later.
-  if (
-    profile.active == script::Dialect::ph3sx
-    && !profile.semantics.early_ph3sx_delete_event
-    && services.files
-    && services.files->has_v130_archive()
-  ) {
-    profile.syntax.integer_decimal_literals    = false;
-    profile.semantics.early_ph3sx_delete_event = true;
-    profile.semantics.early_ph3sx_pattern_args = true;
-    profile.semantics.direct_damage_rate       = false;
-    profile.semantics.early_ph3sx_int_division = true;
-  }
-  return profile;
+  return services.dialect.value_or(fallback);
 }
 
 constexpr auto sx = std::to_underlying(script::Dialect::ph3sx);

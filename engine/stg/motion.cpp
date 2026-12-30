@@ -609,6 +609,26 @@ auto MotionBody::add_pattern(int delay, MovePattern pattern, bool force) -> void
   pending_ = true;
 }
 
+auto MotionBody::valid_motion() const noexcept -> bool {
+  if (extended_ || !pattern_) return true;
+  // A classic invalid velocity must not poison the last position. A later setter can repair it.
+  auto const& p = *pattern_;
+  if (is_bound_to_slot() && p.resident_) {
+    auto const& pool = domain_->motion;
+    auto const* slot = pool.slot({slot_.id, slot_.generation});
+    if (!slot) return false;
+    for (auto column: {Column::speed, Column::angle, Column::accel, Column::turn, Column::limit, Column::limit_y})
+      if (!std::isfinite(pool.read(*slot, static_cast<ecs::Field>(column)))) return false;
+    return true;
+  }
+  return std::isfinite(p.speed_)
+      && std::isfinite(p.ang_direction_)
+      && std::isfinite(p.acceleration_)
+      && std::isfinite(p.angular_velocity_)
+      && std::isfinite(p.max_speed_)
+      && std::isfinite(p.max_speed_y_);
+}
+
 auto MotionBody::step(MotionContext const& context) -> void {
   if (extended_) ++frame_move_;
   if (!pattern_ && (!extended_ || !pending_)) return;
@@ -621,7 +641,7 @@ auto MotionBody::step(MotionContext const& context) -> void {
     }
   }
   if (!pattern_) angle_pattern();
-  pattern_->apply_movement(context);
+  if (valid_motion()) pattern_->apply_movement(context);
   ++frame_pattern_;
 }
 

@@ -403,8 +403,8 @@ class SystemInformation: public Information, public SystemState {
   std::unique_ptr<ReplayInformation>       info_replay_active_;
 };
 
-inline auto stage_rng(script::RngMode mode, std::optional<script::RngMode> requested) -> script::RngMode {
-  return mode == script::RngMode::ph3sx_xoshiro256ss ? mode : requested.value_or(mode);
+inline auto stage_rng(script::RngMode mode, std::optional<script::RngMode> requested, bool replay) -> script::RngMode {
+  return !replay || mode == script::RngMode::ph3sx_xoshiro256ss ? mode : requested.value_or(mode);
 }
 
 template<class Rectangle>

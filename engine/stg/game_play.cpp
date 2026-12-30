@@ -60,7 +60,9 @@ auto StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
   auto const mode = profile
                     ? profile->semantics.rng
                     : script::resolve_dialect(system_controller_->game_mode, script::DetectedEngine::ph3).semantics.rng;
-  info_stage_->get_mersenne_twister()->set_mode(engine::stg::stage_rng(mode, system_controller_->replay_rng));
+  info_stage_->get_mersenne_twister()->set_mode(
+    engine::stg::stage_rng(mode, system_controller_->replay_rng, info_stage_->is_replay())
+  );
   static_assert(
     engine::stg::replay_keys
     == std::array<int, 11>{

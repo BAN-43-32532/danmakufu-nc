@@ -139,8 +139,7 @@ StgShotManager::StgShotManager(StgStageController* stage_controller) {
   if (extended_shots()) {
     list_delete_event_enable_.set();
     auto const& client{context().client};
-    early_sx = (client.dialect && client.dialect->semantics.early_ph3sx_delete_event)
-            || (client.files && client.files->has_v130_archive());
+    early_sx = client.dialect && client.dialect->semantics.early_ph3sx_delete_event;
   }
   stage_controller_      = stage_controller;
   list_player_shot_data_ = std::make_unique<StgShotDataList>();
@@ -508,7 +507,7 @@ auto ShotView::register_target() -> collision::OwnerRef {
   using enum collision::TargetType;
   stage_controller->get_intersection_manager()->world = objects;
   return {
-    static_cast<unsigned>(object_id),
+    motion()->valid_motion() ? static_cast<unsigned>(object_id) : ~0u,
     objects->slot_ticket(static_cast<unsigned>(object_id)).generation,
     collision::OwnerKind::world_shot,
     data.side[row] == OWNER_PLAYER ? player_shot : enemy_shot,
@@ -770,10 +769,7 @@ auto transform_shot(ShotView& shot, ShotStyle& style) -> void {
     case 7: angular(time, v[1], v[2], 0., 0., 0.); break;
     case 8: {
       auto const& client{context().client};
-      bool const
-        early = client.dialect
-             && (client.dialect->semantics.early_ph3sx_pattern_args
-                 || (client.dialect->active == script::Dialect::ph3sx && client.files && client.files->has_v130_archive()));
+      auto const  early = client.dialect && client.dialect->semantics.early_ph3sx_pattern_args;
       angular(time, v[1], v[2], v[3], early ? v[5] : v[4], early ? v[4] : v[5], number<int>(v[6]), number<int>(v[7]));
       break;
     }
@@ -959,7 +955,12 @@ auto ShotView::regist_intersection_target(bool extended) -> void {
 auto ShotView::get_intersection_target_list(StgShapes& out, bool extended) -> void {
   out.clear();
   if (
-    data.delay[row] > 0 || data.fade[row] >= 0 || is_deleted() || data.rules[row].custom || !data.rules[row].collision
+    !motion()->valid_motion()
+    || data.delay[row] > 0
+    || data.fade[row] >= 0
+    || is_deleted()
+    || data.rules[row].custom
+    || !data.rules[row].collision
   )
     return;
   auto* shot_data = stage_get_shot_data();

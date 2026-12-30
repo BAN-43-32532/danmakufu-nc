@@ -3548,6 +3548,8 @@ class StgIntersectionManager {
   StgShapes                                                   pending_display_, display_;
 
   auto submit(auto const& shape, Owner owner) -> void {
+    // Invalid world shots retain their script id but do not enter either collision index.
+    if (owner.kind == collision::OwnerKind::world_shot && owner.id == ~0u) return;
     if constexpr (std::same_as<std::remove_cvref_t<decltype(shape)>, collision::Circle>) {
       if (visualize) pending_display_.circles.push_back(shape);
       if (owner.target_type == collision::TargetType::enemy && owner.id != ~0u)

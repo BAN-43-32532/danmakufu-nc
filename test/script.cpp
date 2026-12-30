@@ -4599,6 +4599,51 @@ void routed_events() {
     )");
     check(dynamic->subscribed_events().dynamic_fallback && dynamic->accepts_wildcard_events());
     check(dynamic->request_event(44).as_int() == 1 && dynamic->request_event(44).as_int() == 2);
+    if (!profile.semantics.typed_int64) {
+      game::StgStageController stage{nullptr};
+      auto                     info = std::make_unique<game::StgStageInformation>();
+      info->set_stg_frame_rect({0, 0, 384, 448});
+      stage.initialize_combat(std::move(info));
+      auto world = stage.get_main_object_manager();
+      world->set_max_object(16);
+      world->create_player_object();
+      auto                         player = stage.get_player_object();
+      game::StgIntersectionManager hits{640, 480};
+      hits.world = world.get();
+      game::StgStageScript host{&stage};
+      host.set_object_manager(world);
+      auto const key = host.Func_CreateShotA1({20., 30., std::numeric_limits<double>::quiet_NaN(), 0., 1., 0.});
+      check(key >= 0);
+      game::ShotView bullet{*world, key};
+      bullet.set_owner_type(game::ShotView::OWNER_ENEMY);
+      auto const ticket  = world->slot_ticket(static_cast<unsigned>(key));
+      auto const contact = [&] {
+        std::shared_ptr<game::StgIntersectionTarget_Player> body{
+          std::make_unique<game::StgIntersectionTarget_Player>(true)
+        };
+        body->set_object(player);
+        game::DxCircle circle{20., 30., 2.};
+        body->set_circle(circle);
+        hits.add_target(body);
+        hits.add_target(engine::collision::Circle{20., 30., 1.}, bullet.register_target());
+        hits.run_frame_step();
+        check(
+          world->is_shot_slot(static_cast<unsigned>(key))
+          && world->slot_ticket(static_cast<unsigned>(key)).generation == ticket.generation
+        );
+      };
+      bullet.motion()->stage_move();
+      check(std::isnan(bullet.motion()->speed_value()));
+      contact();
+      auto data = stage.get_stage_information();
+      check(data->get_graze() == 0);
+      bullet.motion()->set_speed_value(0.);
+      contact();
+      check(data->get_graze() == 1);
+      bullet.motion()->set_speed_value(1.);
+      bullet.motion()->stage_move();
+      check(bullet.get_position_x() == 21.);
+    }
     if (profile.semantics.typed_int64) {
       stage_preparation(path);
       stage_extensions(path);

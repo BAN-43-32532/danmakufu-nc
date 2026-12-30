@@ -290,7 +290,7 @@ struct ShotCore {
           x = body.get_position_x() - static_cast<float>(beams.length[i]) * beams.axis_x[i];
           y = body.get_position_y() - static_cast<float>(beams.length[i]) * beams.axis_y[i];
         }
-      } else if (std::sqrt(dx * dx + dy * dy) > beams.length[i]) {
+      } else if (body.valid_motion() && std::sqrt(dx * dx + dy * dy) > beams.length[i]) {
         auto const d = simd::sincos(body.get_direction_angle() * std::numbers::pi / 180);
         x           += body.speed_value() * d.cosine;
         y           += body.speed_value() * d.sine;

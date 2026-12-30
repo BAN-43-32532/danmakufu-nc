@@ -25,6 +25,17 @@ void check(bool ok, std::source_location where = std::source_location::current()
 auto near(double a, double b) -> bool { return std::abs(a - b) < 1.e-10; }
 
 void movement() {
+  for (auto invalid: {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+    MotionBody bullet;
+    bullet.set_speed_value(invalid);
+    bullet.step();
+    check(!bullet.valid_motion() && !std::isfinite(bullet.speed_value()) && bullet.get_position_x() == 0.);
+    bullet.set_speed_value(0.);
+    check(bullet.valid_motion());
+    bullet.set_speed_value(2.);
+    bullet.step();
+    check(bullet.valid_motion() && bullet.get_position_x() == 2.);
+  }
   // Woo and sx StgMovePattern_Angle::Move both clamp signed acceleration
   // before rotation and translation. Local double math and upstream FMA can differ by ulps.
   for (auto sx: {false, true})

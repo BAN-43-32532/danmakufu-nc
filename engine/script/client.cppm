@@ -95,7 +95,7 @@ struct DxAdapter {
       if constexpr (std::integral<T>)
         if (typed || arg.is_integer()) return static_cast<T>(arg.as_int());
       if constexpr (std::floating_point<T>)
-        if (typed) return static_cast<T>(arg.as_real(true));
+        if (typed || std::same_as<T, double>) return static_cast<T>(arg.as_real(typed));
       return number<T>(arg.as_real(typed));
     }
   }

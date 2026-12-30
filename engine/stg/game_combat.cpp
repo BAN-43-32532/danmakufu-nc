@@ -64,8 +64,7 @@ auto extended_combat() -> bool {
 
 auto direct_damage_rates() -> bool {
   auto const& client{context().client};
-  if (!client.dialect || !client.dialect->semantics.direct_damage_rate) return false;
-  return !(client.dialect->active == script::Dialect::ph3sx && client.files && client.files->has_v130_archive());
+  return client.dialect && client.dialect->semantics.direct_damage_rate;
 }
 
 auto geometry(Target const& t) -> collision::Circle {

@@ -406,6 +406,12 @@ auto read_pe_major_linker(io::File& reader, std::uint64_t size) -> std::optional
   constexpr std::string_view signature{"PE\0\0", 4};
   if (!std::ranges::equal(std::span{pe}.first(signature.size()), std::as_bytes(std::span{signature})))
     return std::nullopt;
+  // PE signature + 20-byte COFF header. Magic and MajorLinkerVersion occupy the first three optional bytes.
+  constexpr auto optional_header = 24uz;
+  auto const     length          = std::to_integer<unsigned>(pe[20]) | (std::to_integer<unsigned>(pe[21]) << 8u);
+  auto const     magic           = std::to_integer<unsigned>(pe[24]) | (std::to_integer<unsigned>(pe[25]) << 8u);
+  if (length < 3 || length > size - e_lfanew - optional_header || (magic != 0x10b && magic != 0x20b))
+    return std::nullopt;
   return std::to_integer<std::uint8_t>(pe[0x1a]);
 }
 
@@ -425,8 +431,8 @@ auto classify_executable(std::filesystem::path const& file) -> std::optional<scr
   auto reader = io::File::reader(file.native());
   if (!reader) return std::nullopt;
   auto const size = reader->size();
-  if (!size || *size < 64 || *size > 32ull * 1024 * 1024) return std::nullopt;
-  auto const linker_major = read_pe_major_linker(*reader, *size);
+  if (!size || !read_pe_major_linker(*reader, *size)) return std::nullopt;
+  // Stream large PE files, retaining enough overlap for every ASCII or UTF-16 marker.
 
   constexpr std::size_t      chunk_size{64uz * 1024};
   constexpr std::size_t      overlap{64uz};
@@ -503,7 +509,18 @@ auto classify_executable(std::filesystem::path const& file) -> std::optional<scr
     has_ceil   |= view.contains(ceil_base);
     has_ph3sx |=
       view.contains(ph3sx_tag) || view.contains(u16_ph3sx) || view.contains(sx_window_list) || view.contains(sx_rt_ex);
-    has_v130    |= view.contains(v130_tag) || view.contains(u16_v130);
+    has_v130    |= view.contains(v130_tag)
+                || view.contains(u16_v130)
+                || view.contains("v1.31")
+                || view.contains(
+                  std::string_view{
+                    "v\0"
+                    "1\0.\0"
+                    "3\0"
+                    "1\0",
+                    10
+                  }
+                );
     has_v133    |= view.contains(v133_tag) || view.contains(u16_v133);
     has_woo     |= view.contains(woo_dnh)
                 || view.contains(woo_bslash)
@@ -524,14 +541,20 @@ auto classify_executable(std::filesystem::path const& file) -> std::optional<scr
   if (has_zlabel || (has_round && has_floor && has_ceil)) return script::DetectedEngine::zlabel;
   if (has_ph3sx) return (has_v130 && !has_v133) ? script::DetectedEngine::ph3sx_130 : script::DetectedEngine::ph3sx;
   if (has_woo) return script::DetectedEngine::woo;
-  if (has_classic && linker_major)
-    return *linker_major >= 14 ? script::DetectedEngine::woo : script::DetectedEngine::ph3;
+  // The official open build and Woo both ship with MSVC linker 14.
+  if (has_classic) return script::DetectedEngine::ph3;
   return std::nullopt;
 }
 
 auto detect_directory_executables(std::string const& root) -> std::optional<script::DetectedEngine> {
   std::error_code ec;
+#ifdef __EMSCRIPTEN__
+  // Host supplies only PE header and marker evidence outside the script-visible game directory.
+  static_cast<void>(root);
+  auto const root_path = std::filesystem::path{"/dnc-pe"};
+#else
   auto const      root_path = std::filesystem::path{io::native_path(root)};
+#endif
   if (!std::filesystem::is_directory(root_path, ec) || ec) return std::nullopt;
 
   auto const excluded = [](std::string_view name) {
@@ -785,15 +808,10 @@ auto Configuration::load_config_file() -> bool {
                               : std::nullopt;
 
   using enum script::DetectedEngine;
-  if (zlabel_data || untyped_engine == zlabel || exe_engine == zlabel) {
+  if (exe_engine) {
+    detected_engine_ = *exe_engine == ph3sx && package_engine == ph3sx_130 ? ph3sx_130 : *exe_engine;
+  } else if (zlabel_data || untyped_engine == zlabel) {
     detected_engine_ = zlabel;
-  } else if (exe_engine) {
-    if (*exe_engine == ph3sx_130) detected_engine_ = ph3sx_130;
-    else if (*exe_engine == ph3sx) detected_engine_ = ph3sx;
-    else if (package_engine == ph3sx_130) detected_engine_ = ph3sx_130;
-    else if (untyped_engine) detected_engine_ = *untyped_engine;
-    else if (package_engine) detected_engine_ = *package_engine;
-    else detected_engine_ = *exe_engine;
   } else if (package_engine == ph3sx_130) {
     detected_engine_ = ph3sx_130;
   } else if (untyped_engine) {

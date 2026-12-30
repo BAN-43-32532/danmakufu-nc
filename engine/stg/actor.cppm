@@ -442,7 +442,11 @@ class MotionBody {
 
   auto address() const noexcept -> Address { return slot_; }
 
-  auto batchable() const -> bool { return is_bound_to_slot() && !plan_due() && pattern_ && pattern_->target_ == this; }
+  [[nodiscard]] auto valid_motion() const noexcept -> bool;
+
+  auto batchable() const -> bool {
+    return is_bound_to_slot() && !plan_due() && pattern_ && pattern_->target_ == this && valid_motion();
+  }
 
   auto move_frame() const -> int { return static_cast<int>(extended_ ? frame_move_ : frame_pattern_); }
 

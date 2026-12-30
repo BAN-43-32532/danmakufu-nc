@@ -181,9 +181,10 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
         return SDL_APP_FAILURE;
       }
     } else if (arg.starts_with("--replay-rng=")) {
-      if (arg != "--replay-rng=ph3" && arg != "--replay-rng=default") return SDL_APP_FAILURE;
-      replay_rng =
-        arg == "--replay-rng=ph3" ? engine::script::RngMode::ph3_mt_u32 : engine::script::RngMode::woo_std_uniform;
+      if (arg == "--replay-rng=ph3") replay_rng = engine::script::RngMode::ph3_mt_u32;
+      else if (arg == "--replay-rng=woo") replay_rng = engine::script::RngMode::woo_std_uniform;
+      else if (arg == "--replay-rng=default") replay_rng.reset();
+      else return SDL_APP_FAILURE;
     } else if (arg == "--live-stage") live_stage = true;
     else if (arg == "--invincible") invincible = true;
     else if (arg == "--menu-only") menu_only = true;
