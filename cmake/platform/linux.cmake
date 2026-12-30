@@ -61,6 +61,3 @@ set_property(SOURCE engine/simd/sse2_logic.cpp engine/simd/sse41_logic.cpp
     engine/simd/avx2_logic.cpp engine/simd/avx512_logic.cpp engine/core/record.cpp third_party/wrapper/llfio_bridge.cpp
     APPEND PROPERTY COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU>:-fno-builtin-memcpy;-fno-builtin-memmove>")
 list(APPEND dnc_vendor_modules third_party/wrapper/intrinsic.cppm third_party/wrapper/native_file.cppm)
-# GCC 16's lazy module reader loses the member type of StgShotDataList.
-set_property(SOURCE engine/stg/game_bullet.cpp APPEND PROPERTY COMPILE_OPTIONS
-    "$<$<CXX_COMPILER_ID:GNU>:-fno-module-lazy>")

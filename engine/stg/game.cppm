@@ -4047,7 +4047,7 @@ class StgShotDataList {
   };
 
  public:
-  StgShotDataList();
+  StgShotDataList() { list_renderer_.resize(RENDER_TYPE_COUNT); }
 
   auto get_texture_count() -> int { return static_cast<int>(list_texture_.size()); }
 
@@ -4371,7 +4371,7 @@ class StgItemDataList {
   };
 
  public:
-  StgItemDataList();
+  StgItemDataList() { list_renderer_.resize(RENDER_TYPE_COUNT); }
 
   auto get_texture_count() -> int { return static_cast<int>(list_texture_.size()); }
 

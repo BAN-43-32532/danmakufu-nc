@@ -383,8 +383,6 @@ auto StgShotManager::is_delete_event_enable(int bit) -> bool {
   return bit >= 0 && bit < BIT_EV_DELETE_COUNT && list_delete_event_enable_[static_cast<std::size_t>(bit)];
 }
 
-StgShotDataList::StgShotDataList() { list_renderer_.resize(RENDER_TYPE_COUNT); }
-
 auto StgShotDataList::add_shot_data_list(std::string const& path, bool reload) -> bool {
   if (!reload && list_read_path_.find(path) != list_read_path_.end()) return true;
   auto source = context().stage_text ? context().stage_text(path, reload) : std::string{};
@@ -1471,8 +1469,6 @@ auto StgItemManager::collect_items_in_circle(DxCircle circle) -> void {
 }
 
 auto StgItemManager::cancel_collect_items() -> void { collection_.cancel = true; }
-
-StgItemDataList::StgItemDataList() { list_renderer_.resize(RENDER_TYPE_COUNT); }
 
 auto StgItemDataList::add_item_data_list(std::string const& path, bool reload) -> bool {
   if (!reload && list_read_path_.find(path) != list_read_path_.end()) return true;
