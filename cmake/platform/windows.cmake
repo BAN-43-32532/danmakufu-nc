@@ -24,9 +24,9 @@ set(dnc_engine_libraries d3d12 d3d11 dxgi d3dcompiler_47 dwrite ole32 windowscod
 set(dnc_app_libraries winmm gdi32 shlwapi psapi)
 set(dnc_platform_sources engine/core/archive_windows.cpp engine/core/directory_windows.cpp engine/core/vfs_windows.cpp)
 set(dnc_config_bridge third_party/wrapper/config_file.cpp)
-set_source_files_properties(engine/asset/image_windows.cpp engine/graphics/probe.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/asset/text.cpp engine/graphics/shader.cpp
+set_source_files_properties(engine/asset/image_windows.cpp engine/graphics/probe_windows.cpp engine/graphics/d3d12.cpp engine/graphics/d3d11.cpp engine/graphics/vulkan.cpp engine/asset/text_windows.cpp engine/graphics/shader_windows.cpp
     PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS;WIDL_C_INLINE_WRAPPERS")
-set_source_files_properties(engine/audio/system.cpp PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS")
+set_source_files_properties(engine/audio/system_windows.cpp PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS")
 
 if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     include("${CMAKE_CURRENT_LIST_DIR}/../compiler/mingw.cmake")
@@ -68,3 +68,18 @@ list(APPEND dnc_platform_sources third_party/wrapper/llfio_bridge.cpp engine/ass
 list(APPEND dnc_platform_sources engine/asset/image_windows.cpp)
 set(dnc_backends D3d12Backend D3d11Backend VulkanBackend)
 list(APPEND dnc_platform_sources engine/platform/vulkan_windows.cpp)
+list(APPEND dnc_platform_sources
+    engine/asset/text_windows.cpp
+    engine/audio/system_windows.cpp
+    engine/platform/desktop_windows.cpp
+    engine/platform/console_windows.cpp
+    engine/platform/config_time_windows.cpp
+    engine/platform/dialog_windows.cpp
+    engine/platform/identity_windows.cpp
+    engine/platform/process_windows.cpp
+    engine/platform/update_windows.cpp
+    engine/graphics/builtin_windows.cpp
+    engine/graphics/shader_windows.cpp
+    engine/graphics/probe_windows.cpp
+    engine/script/native_windows.cpp
+    engine/graphics/d3d11.cpp engine/graphics/d3d12.cpp)

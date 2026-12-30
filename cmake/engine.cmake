@@ -1,6 +1,6 @@
 file(GLOB_RECURSE engine_modules CONFIGURE_DEPENDS "engine/*.cppm")
 file(GLOB_RECURSE engine_sources CONFIGURE_DEPENDS "engine/*.cpp")
-list(FILTER engine_sources EXCLUDE REGEX "/core/log[.]cpp$|/simd/(scalar|sse2|sse41|avx2|avx512)_(logic|media)[.]cpp$|_(windows|linux|macos|web|posix|portable|sdl)[.]cpp$")
+list(FILTER engine_sources EXCLUDE REGEX "/graphics/d3d(11|12)[.]cpp$|/core/log[.]cpp$|/simd/(scalar|sse2|sse41|avx2|avx512)_(logic|media)[.]cpp$|_(windows|linux|macos|web|posix|portable|sdl)[.]cpp$")
 file(GLOB vendor_modules CONFIGURE_DEPENDS "third_party/wrapper/*.cppm")
 list(FILTER vendor_modules EXCLUDE REGEX "/(stb|spdlog)[.]cppm$")
 file(GLOB bridges CONFIGURE_DEPENDS "third_party/wrapper/*.cpp")
@@ -19,7 +19,7 @@ target_link_libraries(dnc_engine PUBLIC dnc_platform_defs dnc_checks
     PRIVATE core_math deflate imgui ${dnc_io_libraries} ${dnc_vector_library} dnc::sdl3_headers dnc::vulkan_headers
     "$<$<NOT:$<IN_LIST:$<TARGET_PROPERTY:NAME>,dnc_config;dnc_config_ui_test;dnc_archiver;dnc_archiver_test>>:vorbis;dr_mp3>"
     ${dnc_engine_libraries} "$<LINK_ONLY:SDL3::SDL3-static>" ${dnc_runtime})
-set_property(SOURCE engine/platform/update.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+set_property(SOURCE engine/platform/update_windows.cpp engine/platform/update_portable.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     "DNC_ENGINE_VERSION=\"${PROJECT_VERSION}\""
     "DNC_ENGINE_REVISION=${DNC_VERSION_REVISION}"
     "DNC_UPDATE_PUBLIC_KEY=\"${DNC_UPDATE_PUBLIC_KEY}\"")
@@ -42,7 +42,7 @@ foreach(unit IN LISTS signature_sources)
 endforeach()
 string(SHA256 native_signature "${native_signature}")
 string(SUBSTRING "${native_signature}" 0 16 native_signature)
-set_property(SOURCE engine/script/native.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+set_property(SOURCE engine/script/native_windows.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     DNC_NATIVE_BUILD=0x${native_signature}ULL)
 set_property(SOURCE engine/script/cache.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     DNC_NATIVE_BUILD=0x${native_signature}ULL)

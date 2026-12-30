@@ -1,13 +1,19 @@
 module;
-#include <version>
-#include <windows.h>
+#ifdef _WIN32
+#  include <version>
+#  include <windows.h>
+#else
+#  include <sys/time.h>
+#endif
 module dnc.engine.script.client;
 import std;
+import dnc.engine.asset.unicode;
 import dnc.engine.core.directory;
 import dnc.engine.core.type;
 import dnc.engine.core.utility;
 
 namespace engine::runtime {
+#ifdef _WIN32
 auto client_thread_id() noexcept -> std::uint64_t { return GetCurrentThreadId(); }
 
 auto local_datetime() -> std::wstring {
@@ -54,6 +60,41 @@ auto disk_name(std::wstring path) -> std::wstring {
   return path;
 }
 }  // namespace
+
+#else
+auto client_thread_id() noexcept -> std::uint64_t { return std::hash<std::thread::id>{}(std::this_thread::get_id()); }
+
+auto local_datetime() -> std::wstring {
+  auto const now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+  std::tm    date{};
+  if (!localtime_r(&now, &date)) return {};
+  return std::format(
+    L"{:04}{:02}{:02}{:02}{:02}{:02}",
+    date.tm_year + 1900,
+    date.tm_mon + 1,
+    date.tm_mday,
+    date.tm_hour,
+    date.tm_min,
+    date.tm_sec
+  );
+}
+
+auto script_listing(std::wstring const& dir, bool directories) -> std::vector<std::wstring> {
+  std::vector<std::wstring> result;
+  auto const                entries = io::list_directory(io::utf8_path(dir));
+  if (!entries) return result;
+  for (auto const& entry: *entries) {
+    if (entry.is_directory != directories || entry.is_reparse_point) continue;
+    auto const name = text::from_utf8(entry.name);
+    if (name) result.push_back(dir + *name + (directories ? L"\\" : L""));
+  }
+  return result;
+}
+
+namespace {
+auto disk_name(std::wstring path) -> std::wstring { return path; }
+}  // namespace
+#endif
 
 namespace {
 auto asset_index(
