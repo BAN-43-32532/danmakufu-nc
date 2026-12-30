@@ -304,6 +304,18 @@ auto store_pixel(byte* dst, __m128i x) -> void {
   );
 }
 
+// GCC 16 can lose __m128i_u's byte alignment across named modules.
+// Copy the representation through byte spans so all row offsets stay valid.
+auto load_vector(byte const* src) noexcept -> __m128i {
+  __m128i value{};
+  std::ranges::copy(std::as_bytes(std::span{src, sizeof(value)}), std::as_writable_bytes(std::span{&value, 1}).begin());
+  return value;
+}
+
+auto store_vector(byte* dst, __m128i value) noexcept -> void {
+  std::ranges::copy(std::as_bytes(std::span{&value, 1}), std::as_writable_bytes(std::span{dst, sizeof(value)}).begin());
+}
+
 auto unfilter_up_sse2(byte* dst, byte const* src, byte const* prev, std::size_t n) -> void {
   if (!prev) {
     if (dst != src) std::ranges::copy_n(src, static_cast<std::ptrdiff_t>(n), dst);
@@ -311,9 +323,9 @@ auto unfilter_up_sse2(byte* dst, byte const* src, byte const* prev, std::size_t 
   }
   std::size_t i{};
   for (; i + 16 <= n; i += 16) {
-    auto const x = _mm_loadu_si128(reinterpret_cast<__m128i_u const*>(src + i));
-    auto const b = _mm_loadu_si128(reinterpret_cast<__m128i_u const*>(prev + i));
-    _mm_storeu_si128(reinterpret_cast<__m128i_u*>(dst + i), _mm_add_epi8(x, b));
+    auto const x = load_vector(src + i);
+    auto const b = load_vector(prev + i);
+    store_vector(dst + i, _mm_add_epi8(x, b));
   }
   for (; i < n; ++i) dst[i] = static_cast<byte>(src[i] + prev[i]);
 }
@@ -327,11 +339,11 @@ auto unfilter_sub_sse2(byte* dst, byte const* src, std::size_t n) -> void {
     // Compute four independent channel prefix sums, carrying the last pixel.
     a = shuffle_epi32<0>(a);
     for (; i + 16 <= n; i += 16) {
-      auto pixels = _mm_loadu_si128(reinterpret_cast<__m128i_u const*>(src + i));
+      auto pixels = load_vector(src + i);
       pixels      = _mm_add_epi8(pixels, shift_si128<4>(pixels));
       pixels      = _mm_add_epi8(pixels, shift_si128<8>(pixels));
       pixels      = _mm_add_epi8(pixels, a);
-      _mm_storeu_si128(reinterpret_cast<__m128i_u*>(dst + i), pixels);
+      store_vector(dst + i, pixels);
       a = shuffle_epi32<0xff>(pixels);
     }
   }
@@ -911,7 +923,9 @@ auto decode(std::span<std::byte const> bytes, DecodeDiagnostic* diagnostic) -> r
       // Each BC4 channel uses the BC3 alpha palette and 16 three-bit indices.
       auto const channel = [](byte const* p, unsigned n) -> byte {
         auto const a = unsigned{p[0]}, b = unsigned{p[1]};
-        auto const index = (le16(p + 2 + n * 3 / 8 - (n >= 14 ? 1 : 0)) >> (n * 3 % 8 + (n >= 14 ? 8 : 0))) & 7u;
+        auto const bit   = n * 3;
+        auto const start = std::ranges::min(bit / 8, 4u);
+        auto const index = (le16(p + 2 + start) >> (bit - start * 8)) & 7u;
         if (index < 2) return p[index];
         if (a > b) return static_cast<byte>(((8 - index) * a + (index - 1) * b) / 7);
         if (index < 6) return static_cast<byte>(((6 - index) * a + (index - 1) * b) / 5);

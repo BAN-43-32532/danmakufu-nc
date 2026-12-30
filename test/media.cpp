@@ -1,5 +1,6 @@
 import std;
 import dnc.engine.core.type;
+import dnc.engine.core.vfs;
 import dnc.engine.asset.image;
 import dnc.engine.asset.gltf;
 import dnc.engine.core.math;
@@ -69,6 +70,34 @@ auto verify_audio(fs::path const& dir) -> bool {
     auto        voice = system.create_voice(ByteSource::memory(file));
     if (!voice || !system.play(*voice) || !system.render_offline(*voice, other)) return false;
   }
+  return true;
+}
+
+auto verify_archive(fs::path const& dir) -> bool {
+  auto const entries = vfs::index_archive((dir / "scene.dat").generic_string());
+  if (!entries || entries->size() != 5) return false;
+  auto const lookup = [&](std::string const& name) -> runtime::ImageBytes {
+    auto const it = ranges::find(*entries, name, &vfs::Entry::name);
+    if (it == entries->end()) return std::unexpected("missing");
+    Bytes data(static_cast<std::size_t>(it->size));
+    if (!it->read(data)) return std::unexpected("short read");
+    return data;
+  };
+  auto source = lookup("model.gltf");
+  if (!source) return false;
+  auto model = mesh::parse_gltf(*source, lookup);
+  if (!model || model->materials.front().texture != L"orange.webp") return false;
+  auto image_data = lookup("orange.webp");
+  if (!image_data || !image::decode(*image_data)) return false;
+  for (auto const& entry: *entries) {
+    if (entry.name != "short.flac" && entry.name != "short.opus") continue;
+    auto input = entry.open();
+    if (!input) return false;
+    auto                  stream = Decoder::open(std::move(*input), false);
+    std::array<float, 64> buffer{};
+    if (!stream || !stream->seek(321) || stream->read(buffer) != buffer.size()) return false;
+  }
+  std::println("Archive mesh buffers, WebP and seekable audio passed");
   return true;
 }
 
@@ -160,8 +189,9 @@ auto audio_bench(fs::path const& dir) -> bool {
   return true;
 }
 
-auto texture_bench(auto& api, fs::path const& dir) -> bool {
+auto texture_bench(auto& api, fs::path const& dir, std::string_view only = {}) -> bool {
   for (auto ext: {"dds", "png", "webp"}) {
+    if (!only.empty() && only != ext) continue;
     auto       file   = read(dir / (std::string{"white."} + ext));
     auto const header = image::probe(file);
     if (!header) return false;
@@ -234,6 +264,9 @@ auto main(int argc, char** argv) -> int {
   auto const dir = argc > 1 ? fs::path{argv[1]} : fs::path{"media"};
   if (!verify_audio(dir)) return 11;
   if (!verify_mesh(dir)) return 12;
+  if (!verify_archive(dir)) return 17;
+  auto row = image::decode(read(dir / "row.png"));
+  if (!row || row->rgba.size() != 37 * 7 * 4 || row->rgba.back() != 255 || row->rgba[37 * 7 * 4 - 4] != 23) return 18;
 #if defined(DNC_MEDIA_WINDOWS)
   Renderer<D3d12Backend> api;
 #else
@@ -241,6 +274,7 @@ auto main(int argc, char** argv) -> int {
 #endif
   if (!api.initialize({.width = 64, .height = 48, .prefer_warp = true, .enable_debug_layer = true, .prewarm = false}))
     return 13;
+  if (argc == 4) return texture_bench(api, argv[2], argv[3]) ? 0 : 19;
   if (!media::blocks(api)) return 14;
   if (!triangle(api, dir)) return 15;
   if (argc > 2 && (!texture_bench(api, argv[2]) || !audio_bench(argv[2]))) return 16;

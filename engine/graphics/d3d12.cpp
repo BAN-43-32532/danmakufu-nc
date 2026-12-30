@@ -1585,7 +1585,8 @@ constexpr auto sampled_format(pixel_format format) noexcept -> DXGI_FORMAT {
 auto D3d12Backend::supports_texture(pixel_format format) const -> bool {
   auto const native = sampled_format(format);
   if (!impl_ || !impl_->initialized || !native) return false;
-  D3D12_FEATURE_DATA_FORMAT_SUPPORT support{.Format = native};
+  D3D12_FEATURE_DATA_FORMAT_SUPPORT support{};
+  support.Format = native;
   return SUCCEEDED(ID3D12Device_CheckFeatureSupport(
            impl_->device.get(), D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support)
          ))

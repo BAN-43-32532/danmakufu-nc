@@ -102,6 +102,23 @@ def triangle(folder):
     glb("skin.glb")
 
 
+def archive(folder):
+    # ph3 ArchiveFile, UTF-16LE names, uncompressed table and file slices.
+    def text(value):
+        return struct.pack("<I", len(value)) + value.encode("utf-16le")
+
+    items = []
+    for name in ("model.gltf", "model.bin", "orange.webp", "short.flac", "short.opus"):
+        items.append((text("scene/") + text(name), (folder / name).read_bytes()))
+    offset = 20 + sum(len(names) + 20 for names, _ in items)
+    data = bytearray(b"ArchiveFile" + struct.pack("<IBI", len(items), 0, 0))
+    for names, payload in items:
+        data.extend(struct.pack("<I", len(names) + 16) + names)
+        data.extend(struct.pack("<4I", 0, len(payload), 0, offset))
+        offset += len(payload)
+    (folder / "scene.dat").write_bytes(data + b"".join(blob for _, blob in items))
+
+
 def pictures(folder):
     # BC7 mode 6, all endpoints and p-bits set, all indices zero (opaque white).
     side = 1024
@@ -130,3 +147,5 @@ if __name__ == "__main__":
     else:
         tone(target, 4800, "short")
         triangle(target)
+        archive(target)
+        Image.new("RGBA", (37, 7), (23, 45, 67, 255)).save(target / "row.png")
