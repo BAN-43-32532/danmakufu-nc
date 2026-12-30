@@ -356,6 +356,19 @@ struct EventRouter {
 
 enum class EventOp : std::uint8_t { none, type, argument, count, result, notify };
 
+// Owned by the installation, shared by its loading workers. Published
+// registries keep stable addresses until all those workers have joined.
+struct ParserPool {
+  struct State;
+
+  struct Delete {
+    auto operator()(State*) const noexcept -> void;
+  };
+
+  std::mutex                     gate;
+  std::unique_ptr<State, Delete> state;
+};
+
 class CompiledScript {
  public:
   CompiledScript();
@@ -505,6 +518,7 @@ class CompiledScript {
     friend class CompiledScript;
     static inline Installation* active_{};
     Runtime&                    runtime_;
+    ParserPool                  parser_{};
     VmRuntimeHooks              hooks_;
     Installation*               previous_;
 

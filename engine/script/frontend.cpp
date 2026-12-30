@@ -925,10 +925,6 @@ struct SymbolId {
   auto          operator==(SymbolId const&) const noexcept -> bool = default;
 };
 
-struct SymbolHash {
-  auto operator()(SymbolId id) const noexcept -> std::size_t { return id.value; }
-};
-
 // IDs survive both index growth and relocation of the backing byte buffer.
 class StringInterner {
   struct Entry {
@@ -937,6 +933,8 @@ class StringInterner {
     bool          borrowed;
   };
 
+  StringInterner const* base_{};
+  std::uint32_t         count_{};
   std::string_view      source_;
   std::vector<char>     bytes_;
   std::vector<Entry>    entries_;
@@ -946,7 +944,7 @@ class StringInterner {
     auto const mask  = slots_.size() - 1;
     auto       index = hash & mask;
     while (auto id = slots_[index].value) {
-      if (entries_[id - 1].hash == hash && view({id}) == name) break;
+      if (entries_[id - 1 - count_].hash == hash && view({id}) == name) break;
       index = (index + 1) & mask;
     }
     return index;
@@ -957,30 +955,125 @@ class StringInterner {
     constexpr std::size_t initial = 32;
     slots_.assign(slots_.empty() ? initial : slots_.size() * 2, {});
     for (std::uint32_t i{}; i < entries_.size(); ++i) {
-      auto const id                              = SymbolId{i + 1};
+      auto const id                              = SymbolId{count_ + i + 1};
       slots_[locate(view(id), entries_[i].hash)] = id;
     }
   }
 
  public:
-  explicit StringInterner(std::string_view source = {}): source_{source} {}
+  explicit StringInterner(std::string_view source = {}, StringInterner const* base = nullptr):
+    base_{base}, count_{base ? static_cast<std::uint32_t>(base->entries_.size()) : 0}, source_{source} {}
+
+  [[nodiscard]] auto find(std::string_view name, std::size_t hash) const noexcept -> SymbolId {
+    return slots_.empty() ? SymbolId{} : slots_[locate(name, hash)];
+  }
+
+  [[nodiscard]] auto find(std::string_view name) const noexcept -> SymbolId {
+    return find(name, std::hash<std::string_view>{}(name));
+  }
 
   [[nodiscard]] auto view(SymbolId id) const noexcept -> std::string_view {
     if (!id.value) return {};
-    auto const& entry = entries_[id.value - 1];
+    if (id.value <= count_) return base_->view(id);
+    auto const& entry = entries_[id.value - count_ - 1];
     return {(entry.borrowed ? source_.data() : bytes_.data()) + entry.offset, entry.length};
   }
 
   [[nodiscard]] auto intern(std::string_view name, bool borrowed = false) -> SymbolId {
-    if (entries_.size() * 2 >= slots_.size()) grow();
     auto const hash = std::hash<std::string_view>{}(name);
-    auto&      slot = slots_[locate(name, hash)];
+
+    if (base_) {
+      auto const id = base_->find(name, hash);
+      if (id.value) return id;
+    }
+    if (entries_.size() * 2 >= slots_.size()) grow();
+    auto& slot = slots_[locate(name, hash)];
     if (slot.value) return slot;
     auto const offset = borrowed ? static_cast<std::size_t>(name.data() - source_.data()) : bytes_.size();
     if (!borrowed) bytes_.append_range(name);
     entries_.push_back({static_cast<std::uint32_t>(offset), static_cast<std::uint32_t>(name.size()), hash, borrowed});
-    slot.value = static_cast<std::uint32_t>(entries_.size());
+    slot.value = count_ + static_cast<std::uint32_t>(entries_.size());
     return slot;
+  }
+};
+
+// Immutable by construction after publication. Only spellings and their
+// order matter here. Arity, effects and callbacks always come from this VM.
+struct NativeIndex {
+  StringInterner             names;
+  std::vector<std::uint32_t> last{0}, previous{0};
+  std::vector<SymbolId>      external;
+  DialectMask                dialect{};
+
+  NativeIndex(DialectMask mask, std::span<NativeFunction const> functions): dialect{mask} {
+    auto add = [&](NativeFunction const& fn) {
+      auto const id = names.intern(fn.name);
+      if (last.size() <= id.value) last.push_back(0);
+      auto const index = static_cast<std::uint32_t>(previous.size());
+      previous.push_back(std::exchange(last[id.value], index));
+      return id;
+    };
+    for (auto const& fn: builtins()) add(fn);
+    if (matches(mask, Dialect::ph3sx))
+      for (auto const& fn: typed_builtins()) add(fn);
+    if (matches(mask, Dialect::zlabel))
+      for (auto const& fn: zlabel_builtins()) add(fn);
+    external.reserve(functions.size());
+    for (auto const& fn: functions) external.push_back(add(fn));
+  }
+
+  [[nodiscard]] auto accepts(DialectMask mask, std::span<NativeFunction const> functions) const noexcept -> bool {
+    if (mask != dialect || functions.size() != external.size()) return false;
+    for (std::size_t i{}; i < functions.size(); ++i)
+      if (names.view(external[i]) != functions[i].name) return false;
+    return true;
+  }
+};
+
+struct ParserPool::State {
+  std::deque<NativeIndex> registries;
+};
+
+auto ParserPool::Delete::operator()(State* storage) const noexcept -> void { delete storage; }
+
+struct NativeLease {
+  std::unique_ptr<NativeIndex> owned;
+  NativeIndex const*           index{};
+
+  NativeLease(ParserPool* pool, DialectMask mask, std::span<NativeFunction const> functions, bool cached) {
+    if (cached) return;
+    if (functions.empty()) {
+      // Woo and classic ph3 have the same operator layer, as do both sx versions.
+      if (matches(mask, Dialect::zlabel) && matches(mask, Dialect::ph3sx)) {
+        static NativeIndex const extended{Dialect::ph3sx | Dialect::zlabel, {}};
+        index = &extended;
+      } else if (matches(mask, Dialect::ph3sx)) {
+        static NativeIndex const typed{std::to_underlying(Dialect::ph3sx), {}};
+        index = &typed;
+      } else if (!matches(mask, Dialect::zlabel)) {
+        static NativeIndex const classic{0, {}};
+        index = &classic;
+      }
+      if (index) return;
+    }
+    if (pool) {
+      std::scoped_lock lock{pool->gate};
+      if (!pool->state) pool->state.reset(new ParserPool::State{});
+      auto& tables = pool->state->registries;
+      for (auto const& table: tables)
+        if (table.accepts(mask, functions)) {
+          index = &table;
+          return;
+        }
+      // Bounded per installation. Six script roles across five engine profiles.
+      constexpr auto capacity = 6u * 5u;
+      if (tables.size() < capacity) {
+        index = &tables.emplace_back(mask, functions);
+        return;
+      }
+    }
+    owned = std::make_unique<NativeIndex>(mask, functions);
+    index = owned.get();
   }
 };
 
@@ -996,6 +1089,7 @@ static_assert(sizeof(Token) == 16);
 struct TokenStream {
   std::string_view           source;
   SyntaxFeatures             syntax;
+  NativeIndex const*         native;
   StringInterner             names;
   std::vector<Token>         tokens;
   std::vector<std::uint64_t> numbers;
@@ -1012,10 +1106,11 @@ struct TokenStream {
   TokenStream(
     std::span<char const> data,
     SyntaxFeatures        features,
+    NativeIndex const*    table,
     std::vector<int>*     newlines = nullptr,
     bool                  cached   = false
   ):
-    source{data.data(), data.size()}, syntax{features}, names{source} {
+    source{data.data(), data.size()}, syntax{features}, native{table}, names{source, table ? &table->names : nullptr} {
     if (cached) return;
     if (!std::in_range<std::uint32_t>(source.size())) {
       failure = L"Script too large";
@@ -1145,12 +1240,81 @@ class Parser {
     Declaration            declaration{};
   };
 
-  struct Scope: public std::unordered_map<SymbolId, Symbol, SymbolHash> {
+  struct Scope {
+    struct Slot {
+      SymbolId name{};
+      Symbol   second{};
+    };
+
+    struct Insert {
+      Slot* entry;
+      bool  second;
+    };
+
     CompiledScript::BlockKind kind;
     int                       slots{};
+    std::vector<Slot>         table;
+    std::size_t               count{};
 
-    Scope(CompiledScript::BlockKind the_kind): kind(the_kind) {}
+    explicit Scope(CompiledScript::BlockKind type): kind{type} {}
+
+    [[nodiscard]] auto locate(SymbolId name) noexcept -> Slot* {
+      auto const mask = table.size() - 1;
+      auto       i    = name.value & mask;
+      while (table[i].name.value && table[i].name != name) i = (i + 1) & mask;
+      return &table[i];
+    }
+
+    [[nodiscard]] auto find(SymbolId name) noexcept -> Symbol* {
+      if (!name.value || !count) return nullptr;
+      auto* slot = locate(name);
+      return slot->name.value ? &slot->second : nullptr;
+    }
+
+    [[nodiscard]] auto contains(SymbolId name) noexcept -> bool { return find(name) != nullptr; }
+
+    auto try_emplace(SymbolId name, Symbol value) -> Insert {
+      if (count * 2 >= table.size()) {
+        // Start with space for result and a parameter, growing at half occupancy.
+        constexpr auto initial  = 4u;
+        auto           previous = std::move(table);
+        table.resize(previous.empty() ? initial : previous.size() * 2);
+        for (auto& entry: previous)
+          if (entry.name.value) *locate(entry.name) = std::move(entry);
+      }
+      auto* slot = locate(name);
+      if (slot->name.value) return {slot, false};
+      *slot = {name, std::move(value)};
+      ++count;
+      return {slot, true};
+    }
+
+    auto operator[](SymbolId name) -> Symbol& { return try_emplace(name, {}).entry->second; }
   };
+
+  std::vector<std::vector<Scope::Slot>> recycled;
+
+  auto enter(CompiledScript::BlockKind kind) -> void {
+    auto& scope = frame.emplace_back(kind);
+    if (!recycled.empty()) {
+      scope.table = std::move(recycled.back());
+      recycled.pop_back();
+      for (auto& slot: scope.table) slot.name = {};
+    }
+  }
+
+  auto leave() -> void {
+    if (!frame.back().table.empty()) recycled.push_back(std::move(frame.back().table));
+    frame.pop_back();
+  }
+
+  std::vector<Symbol> natives;
+
+  [[nodiscard]] auto native(SymbolId id) noexcept -> Symbol* {
+    auto const& entries = lex->stream.native->last;
+    if (id.value >= entries.size() || !id.value) return nullptr;
+    return &natives[entries[id.value] - 1];
+  }
 
   std::vector<Scope> frame;
   TokenCursor*       lex;
@@ -1222,7 +1386,8 @@ class Parser {
     unit.type_manager = &types;
     unit.dialect_     = profile;
     unit.main_block   = unit.new_block(0, CompiledScript::bk_normal);
-    TokenStream stream{source, profile.syntax};
+    NativeLease base{nullptr, profile.enabled, {}, false};
+    TokenStream stream{source, profile.syntax, base.index};
     TokenCursor scan{stream};
     SourceAudit report;
     Parser      parser(&unit, &scan, 0, nullptr, false, &report);
@@ -1294,8 +1459,7 @@ Parser::Parser(
   SourceAudit*          report
 ):
   lex(s), audit(report), engine(e), error(false) {
-  frame.emplace_back(CompiledScript::bk_normal);
-  if (!cached) frame.front().reserve(static_cast<std::size_t>(funcc) + builtins().size());
+  if (!cached) natives.reserve(lex->stream.native->previous.size() - 1);
 
   for (auto const& op: builtins()) register_function(op, false, cached);
   if (matches(e->dialect_.enabled, Dialect::ph3sx))
@@ -1307,8 +1471,7 @@ Parser::Parser(
 
   if (!advance()) return;
 
-  // Native symbols have their own lookup scope, but no VM activation record.
-  frame.emplace_back(CompiledScript::bk_normal);
+  enter(CompiledScript::bk_normal);
   scan_current_scope(0, nullptr, false);
   if (error) return;
   parse_statements(engine->main_block);
@@ -1354,17 +1517,16 @@ auto Parser::register_function(NativeFunction const& func, bool external, bool c
   s.sub->number  = func.number;
   s.variable     = -1;
   if (!cached) {
-    auto& slot = frame.front()[intern(s.sub->name)];
-    if (slot.sub) overloads.emplace(s.sub, slot.sub);
-    slot = s;
+    s.sub->id = static_cast<unsigned>(natives.size() + 1);
+    natives.push_back(std::move(s));
   }
 }
 
 auto Parser::search(SymbolId name) -> Parser::Symbol* {
   for (auto i = frame.size(); i-- > 0;) {
-    if (auto it = frame[i].find(name); it != frame[i].end()) return &it->second;
+    if (auto* slot = frame[i].find(name)) return slot;
   }
-  return nullptr;
+  return native(name);
 }
 
 auto Parser::reference(bool statement) -> Symbol* {
@@ -1392,6 +1554,12 @@ auto audit_source(std::span<char const> source, DialectProfile profile) -> Sourc
 
 auto Parser::resolve(CompiledScript::Block* target, int arguments) const -> CompiledScript::Block* {
   while (target->variadic ? arguments < target->arguments : arguments != target->arguments) {
+    if (target->id) {
+      auto const previous = lex->stream.native->previous[target->id];
+      if (!previous) return nullptr;
+      target = natives[previous - 1].sub;
+      continue;
+    }
     auto const next = overloads.find(target);
     if (next == overloads.end()) return nullptr;
     target = next->second;
@@ -1401,7 +1569,7 @@ auto Parser::resolve(CompiledScript::Block* target, int arguments) const -> Comp
 
 auto Parser::search_result() -> Parser::Symbol* {
   for (auto i = frame.size(); i-- > 0;) {
-    if (auto it = frame[i].find(result_key); it != frame[i].end()) return &it->second;
+    if (auto* slot = frame[i].find(result_key)) return slot;
     if (frame[i].kind == CompiledScript::bk_sub || frame[i].kind == CompiledScript::bk_microthread) return nullptr;
   }
   return nullptr;
@@ -1595,7 +1763,7 @@ auto Parser::scan_current_scope(int level, std::vector<SymbolId> const* args, bo
         auto const pos = lex2.index;
         auto       sig = signature(lex2);
         if (error) return;
-        if (frame.front().contains(sig.name) && !compatibility_name(spelling(sig.name), engine->dialect_.active))
+        if (native(sig.name) && !compatibility_name(spelling(sig.name), engine->dialect_.active))
           return fail(L"Cannot overload builtin: " + diagnostic_name(sig.name), lex2.line);
         auto  kind   = token == tk_function ? CompiledScript::bk_function
                      : token == tk_task     ? CompiledScript::bk_microthread
@@ -1664,7 +1832,7 @@ auto Parser::scan_current_scope(int level, std::vector<SymbolId> const* args, bo
       lex2.advance();
       if (failed(lex2)) return;
       {
-        if (frame.front().contains(lex2.word) && !compatibility_name(spelling(lex2.word), engine->dialect_.active))
+        if (native(lex2.word) && !compatibility_name(spelling(lex2.word), engine->dialect_.active))
           return fail(L"Cannot overload builtin: " + diagnostic_name(lex2.word), lex2.line);
         if (current_frame->contains(lex2.word)) {
           std::wstring diagnostic;
@@ -1710,7 +1878,7 @@ auto Parser::scan_current_scope(int level, std::vector<SymbolId> const* args, bo
       lex2.advance();
       if (failed(lex2)) return;
       {
-        if ((*current_frame).find(lex2.word) != (*current_frame).end()) {
+        if (current_frame->contains(lex2.word)) {
           std::wstring diagnostic;
           diagnostic += L"Variables of the same name are declared in the same scope.\r\n";
           diagnostic += L"(同じスコープで同名の変数が複数宣言されています)";
@@ -1737,12 +1905,19 @@ auto Parser::scan_current_scope(int level, std::vector<SymbolId> const* args, bo
 }
 
 auto Parser::write_operation(CompiledScript::Block* block, char const* name, int clauses) -> void {
-  Symbol* s = nullptr;
-  if (engine->dialect_.semantics.typed_int64) s = search(intern(std::string("$") + name));
-  if (!s) {
-    auto const it = frame.front().find(intern(name));
-    if (it != frame.front().end()) s = &it->second;
+  auto const& names = lex->stream.native->names;
+  Symbol*     s{};
+  if (engine->dialect_.semantics.typed_int64) {
+    // Prefix only the operation spelling, never a user identifier.
+    constexpr auto            longest = std::string_view{"$array_as_string"}.size() + 1;
+    std::array<char, longest> prefixed{'$'};
+    auto const                op = std::string_view{name};
+    if (op.size() < prefixed.size()) {
+      std::ranges::copy(op, prefixed.begin() + 1);
+      s = native(names.find({prefixed.data(), op.size() + 1}));
+    }
   }
+  if (!s) s = native(names.find(name));
   if (!s || !s->sub) return fail(to_wide(name) + L" is not defined as an operator.", lex->line);
   if (s->sub->arguments != clauses) {
     std::wstring diagnostic;
@@ -2280,7 +2455,7 @@ auto Parser::parse_each(CompiledScript::Block* parent) -> void {
   // stack across the body call, including continue and task suspension.
   auto const level = static_cast<int>(parent->level) + 1;
   auto*      block = engine->new_block(level, CompiledScript::bk_normal);
-  frame.emplace_back(block->kind);
+  enter(block->kind);
   auto const array = Code::VariableAddress{level, 0};
   parse_expression(block);
   if (error) return;
@@ -2310,7 +2485,7 @@ auto Parser::parse_each(CompiledScript::Block* parent) -> void {
   write_operation(block, "successor", 1);
   ops.emplace_back(lex->line, CompiledScript::pc_loop_back, ip);
   ops.emplace_back(lex->line, CompiledScript::pc_pop);
-  frame.pop_back();
+  leave();
   parent->codes.emplace_back(lex->line, CompiledScript::pc_call, block, 0);
 }
 
@@ -2319,7 +2494,7 @@ auto Parser::parse_for(CompiledScript::Block* parent) -> void {
   if (lex->next == tk_each) return parse_each(parent);
   if (lex->next != tk_open_par || !advance()) return fail(L"Expected '(' after for", lex->line);
   auto* block = engine->new_block(static_cast<int>(parent->level) + 1, CompiledScript::bk_normal);
-  frame.emplace_back(block->kind);
+  enter(block->kind);
   if (lex->next == tk_semicolon) advance();
   else parse_statements(block, true);
   if (error) return;
@@ -2345,7 +2520,7 @@ auto Parser::parse_for(CompiledScript::Block* parent) -> void {
   auto tail = std::span{block->codes}.subspan(start);
   std::ranges::rotate(tail, tail.begin() + static_cast<std::ptrdiff_t>(step_end - start));
   block->codes.emplace_back(lex->line, CompiledScript::pc_loop_back, ip);
-  frame.pop_back();
+  leave();
   parent->codes.emplace_back(lex->line, CompiledScript::pc_call, block, 0);
 }
 
@@ -2924,15 +3099,16 @@ auto Parser::parse_block(CompiledScript::Block* block, std::vector<SymbolId> con
   }
   if (!single && !advance()) return;
 
-  frame.emplace_back(block->kind);
+  enter(block->kind);
   if (!single) scan_current_scope(static_cast<int>(block->level), args, adding_result);
   else if (args) {
     auto& local = frame.back();
-    for (auto const& name: *args) local.emplace(name, Symbol{static_cast<int>(block->level), nullptr, local.slots++});
+    for (auto const& name: *args)
+      local.try_emplace(name, Symbol{static_cast<int>(block->level), nullptr, local.slots++});
   }
   if (error) return;
 
-  if (adding_result && returns.contains(block)) frame.back().at(result_key).declaration = returns.at(block);
+  if (adding_result && returns.contains(block)) frame.back().find(result_key)->declaration = returns.at(block);
   if (args != nullptr) {
     block->arguments = static_cast<int>(args->size());
     for (unsigned i = 0; i < args->size(); ++i) {
@@ -2950,7 +3126,7 @@ auto Parser::parse_block(CompiledScript::Block* block, std::vector<SymbolId> con
   auto start = lex->index;
   parse_statements(block, single);
   if (error) return;
-  frame.pop_back();
+  leave();
   if (single) {
     if (start == lex->index && lex->next != tk_end) fail(L"Expected statement", lex->line);
     return;
@@ -2967,9 +3143,13 @@ auto Parser::parse_block(CompiledScript::Block* block, std::vector<SymbolId> con
 
 auto CompiledScript::parse(std::span<char const> source, std::span<NativeFunction const> functions, bool cached)
   -> void {
+  NativeLease base{
+    Installation::active_ ? &Installation::active_->parser_ : nullptr, dialect_.enabled, functions, cached
+  };
   TokenStream stream{
     source,
     dialect_.syntax,
+    base.index,
     dialect_.semantics.legacy_multiline_string_line_offset ? &program.literal_newlines : nullptr,
     cached
   };
