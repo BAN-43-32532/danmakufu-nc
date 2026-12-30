@@ -1,4 +1,10 @@
 module;
+#include <SDL3/SDL_video.h>
+#ifndef __EMSCRIPTEN__
+// The pinned static SDL3 renderer also uses this hook to change the
+// graphics API of a window without invalidating its SDL_Window pointer.
+extern "C" bool SDL_ReconfigureWindow(SDL_Window*, SDL_WindowFlags);
+#endif
 #ifdef __EMSCRIPTEN__
 #include <GLES3/gl3.h>
 #else
@@ -8,6 +14,15 @@ module;
 
 export module dnc.vendor.gl;
 export namespace gl {
+inline auto prepare_window(SDL_Window* window) -> bool {
+  auto const flags = SDL_GetWindowFlags(window);
+  if (flags & SDL_WINDOW_OPENGL) return true;
+#ifdef __EMSCRIPTEN__
+  return false;
+#else
+  return SDL_ReconfigureWindow(window, (flags & ~SDL_WINDOW_VULKAN) | SDL_WINDOW_OPENGL);
+#endif
+}
 #ifdef __EMSCRIPTEN__
 inline constexpr bool es = true;
 inline constexpr auto version = "#version 300 es\nprecision highp float;\nprecision highp int;\n";

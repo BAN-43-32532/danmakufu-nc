@@ -407,13 +407,7 @@ struct Application {
     SDL_SetHint("SDL_WINDOWS_DPI_AWARENESS", "permonitorv2");
     if (!SDL_Init(sdl::init_video)) return false;
     window.reset(SDL_CreateWindow(
-      "dnc Config",
-      920,
-      688,
-      sdl::window_hidden
-        | sdl::window_high_pixel_density
-        | sdl::window_resizable
-        | Backends::window_flags("auto").value()
+      "dnc Config", 920, 688, sdl::window_hidden | sdl::window_high_pixel_density | sdl::window_resizable
     ));
     if (!window || !size_window(window.get(), window_scale(window.get()), true)) return false;
     SDL_SetWindowPosition(window.get(), sdl::windowpos_centered, sdl::windowpos_centered);

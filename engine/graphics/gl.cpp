@@ -801,7 +801,7 @@ auto GlBackend::initialize(DeviceConfig const& cfg) -> status {
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, gl::es ? 0 : 3);
   g->window = cfg.window ? cfg.window : SDL_CreateWindow("dnc", 1, 1, sdl::window_opengl | sdl::window_hidden);
-  if (!g->window) return std::unexpected(error::platform_unavailable);
+  if (!g->window || !gl::prepare_window(g->window)) return std::unexpected(error::platform_unavailable);
   g->context = SDL_GL_CreateContext(g->window);
   if (!g->activate()) return std::unexpected(error::platform_unavailable);
   SDL_GL_SetSwapInterval(cfg.allow_tearing ? 0 : 1);
