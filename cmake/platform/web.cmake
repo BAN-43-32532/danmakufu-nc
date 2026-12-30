@@ -34,7 +34,7 @@ list(APPEND dnc_vendor_modules third_party/wrapper/stb.cppm)
 list(APPEND dnc_platform_sources engine/asset/image_portable.cpp)
 set(dnc_backends GlBackend)
 list(APPEND dnc_platform_sources engine/script/native_portable.cpp)
-set(dnc_source_exclusions "/graphics/(vulkan|vk_instance|com)[.]cppm?$")
+set(dnc_source_exclusions "/platform/http[.]cppm?$" "/graphics/(vulkan|vk_instance|com)[.]cppm?$")
 list(APPEND dnc_vendor_modules third_party/wrapper/gl.cppm)
 list(APPEND dnc_platform_sources engine/graphics/gl.cpp)
 list(APPEND dnc_platform_sources engine/platform/config_time_portable.cpp

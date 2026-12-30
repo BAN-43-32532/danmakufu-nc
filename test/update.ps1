@@ -153,11 +153,13 @@ try {
     $longSig = $key.SignData($longBody, [Security.Cryptography.HashAlgorithmName]::SHA256)
     $server.Files['store-gh/releases/download/v0.3.0/dnc_v0.3.0.zip'] = New-SignedZip $game $config $longBody $longSig ([IO.Compression.CompressionLevel]::NoCompression) $false
     $badShaZip = New-SignedZip ($utf.GetBytes('BAD GAME')) $config $ghBody $ghSig ([IO.Compression.CompressionLevel]::Optimal) $false
+    $server.Files['oversize/manifest.json'] = [byte[]]::new(65537)
     $port = $server.Start()
     [void][IO.Directory]::CreateDirectory("$work/game")
     [IO.File]::Copy($Exe,"$work/game/dnc.exe")
     [IO.File]::WriteAllBytes("$work/fixture.exe",$tool)
     [IO.File]::WriteAllBytes("$work/bad-sha.zip",$badShaZip)
+    [IO.File]::WriteAllBytes("$work/good.zip",$server.Files['BAN-43-32532/danmakufu-nc/releases/download/v0.3.0/dnc_v0.3.0.zip'])
     foreach ($name in 'manifest.json','manifest.sig') { [IO.File]::WriteAllBytes("$work/$name",$server.Files["ok/$name"]) }
     $q = $key.ExportParameters($false).Q
     $public = [Convert]::ToHexString([byte[]]($q.X+$q.Y)).ToLowerInvariant()

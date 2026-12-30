@@ -5,7 +5,6 @@ module;
 #include <bcrypt.h>
 #include <commctrl.h>
 #include <shellapi.h>
-#include <winhttp.h>
 #include <winver.h>
 // clang-format on
 module dnc.engine.platform.update;
@@ -13,6 +12,7 @@ import std;
 import dnc.engine.core.callback;
 import dnc.vendor.sdl;
 import dnc.engine.platform;
+import dnc.engine.platform.http;
 import dnc.engine.core.type;
 import dnc.engine.core.directory;
 import dnc.engine.asset.unicode;
@@ -59,7 +59,7 @@ auto hex64(std::string_view s) -> bool { return s.size() == 64 && s.find_first_n
 
 struct Url {
   std::string_view origin, host, path;
-  INTERNET_PORT    port{};
+  std::uint16_t    port{};
   bool             secure{};
 };
 
@@ -83,7 +83,7 @@ auto url(std::string_view input) -> std::expected<Url, UpdateError> {
   if (colon != authority.npos) {
     auto p         = authority.substr(colon + 1);
     auto [end, ec] = std::from_chars(p.data(), p.data() + p.size(), port);
-    if (ec != std::errc{} || end != p.data() + p.size() || !port || port > std::numeric_limits<INTERNET_PORT>::max())
+    if (ec != std::errc{} || end != p.data() + p.size() || !port || port > std::numeric_limits<std::uint16_t>::max())
       return std::unexpected{UpdateError::invalid_url};
   }
   auto path = rest.substr(slash);
@@ -93,7 +93,7 @@ auto url(std::string_view input) -> std::expected<Url, UpdateError> {
     || path.find_first_not_of("/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_~") != path.npos
   )
     return std::unexpected{UpdateError::invalid_url};
-  return Url{input.substr(0, input.size() - path.size()), host, path, static_cast<INTERNET_PORT>(port), tls};
+  return Url{input.substr(0, input.size() - path.size()), host, path, static_cast<std::uint16_t>(port), tls};
 }
 
 // UTF-8 JSON. Require literal Unicode, no duplicate members; unknown future fields are skipped strictly.
@@ -289,25 +289,13 @@ auto sha256_hex(std::span<std::byte const> data) -> std::string {
 }
 
 auto write_verified_file(Path const& dest, std::span<std::byte const> bytes) -> bool {
-  auto const   path = io::extended_path(dest.native());
-  HANDLE const handle =
-    CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-  if (handle == INVALID_HANDLE_VALUE) return false;
-  std::size_t written{};
-  bool        ok = true;
-  while (written < bytes.size()) {
-    auto const chunk = static_cast<DWORD>(std::ranges::min(bytes.size() - written, 1uz << 20U));
-    DWORD      n{};
-    if (!WriteFile(handle, bytes.data() + written, chunk, &n, nullptr) || n != chunk) {
-      ok = false;
-      break;
-    }
-    written += n;
-  }
-  if (ok) ok = FlushFileBuffers(handle) != FALSE;
-  CloseHandle(handle);
-  if (!ok) DeleteFileW(path.c_str());
-  return ok;
+  auto file=io::File::create(dest);
+ if(!file)return false;
+ auto const ok=file->write(0,bytes)&&file->flush();
+ auto const closed=file->close();
+ if(ok&&closed)return true;
+ DeleteFileW(io::extended_path(dest.native()).c_str());
+ return false;
 }
 }  // namespace
 
@@ -344,22 +332,13 @@ auto extract_zip_comment(std::span<std::byte const> tail) -> std::optional<Signe
 
 auto extract_archive(Path const& zip_path, Path const& folder, Manifest const& release, bool include_archiver) -> bool {
   if (!release.has_target() || (include_archiver && !release.has_archiver())) return false;
-  auto const physical_zip = io::extended_path(zip_path.native());
-  auto const file         = io::File::reader(physical_zip);
-  if (!file) return false;
-  LARGE_INTEGER size_info{};
-  HANDLE const  probe_h =
-    CreateFileW(physical_zip.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
-  if (probe_h == INVALID_HANDLE_VALUE) return false;
-  bool const got_size = GetFileSizeEx(probe_h, &size_info) != FALSE;
-  CloseHandle(probe_h);
-  if (
-    !got_size
-    || size_info.QuadPart < 22
-    || static_cast<std::uint64_t>(size_info.QuadPart) > limit::max_update_asset_bytes
-  )
-    return false;
-  std::vector<std::byte> archive(static_cast<std::size_t>(size_info.QuadPart));
+  auto const file=io::File::reader(zip_path);
+  if(!file)return false;
+  auto const size=file->size();
+  // ZIP EOCD without its optional comment.
+  constexpr auto minimum_eocd=22uz;
+  if(!size||*size<minimum_eocd||*size>limit::max_update_asset_bytes)return false;
+  std::vector<std::byte> archive(static_cast<std::size_t>(*size));
   if (!file->read_exact(0, std::span{archive})) return false;
   auto const eocd = find_eocd(archive);
   if (!eocd) return false;
@@ -390,6 +369,16 @@ auto extract_archive(Path const& zip_path, Path const& folder, Manifest const& r
        .required = include_archiver},
      }
   };
+
+  struct Rollback {
+    Path const& folder;
+    std::span<Target const> files;
+    bool complete{};
+    ~Rollback(){
+     if(!complete)for(auto const& item:files)if(item.found)
+        DeleteFileW(io::extended_path((folder/item.out_name).native()).c_str());
+    }
+  } rollback{folder,targets};
 
   struct Decompressor {
     libdeflate_decompressor* handle = libdeflate_alloc_decompressor();
@@ -453,7 +442,8 @@ auto extract_archive(Path const& zip_path, Path const& folder, Manifest const& r
     if (!write_verified_file(folder / matched->out_name, out)) return false;
     matched->found = true;
   }
-  return std::ranges::all_of(targets, [](Target const& t) { return !t.required || t.found; });
+  rollback.complete=pos==end&&std::ranges::all_of(targets, [](Target const& t) { return !t.required || t.found; });
+ return rollback.complete;
 }
 
 auto enabled(std::span<std::string_view const> arguments, bool automatic) noexcept -> bool {
@@ -617,261 +607,21 @@ auto verify(std::string_view bytes, std::string_view signature, std::string_view
 }
 
 namespace {
-struct Http {
-  HMODULE dll = LoadLibraryExW(L"winhttp.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-
-  template<class T>
-  auto function(char const* name) const -> T {
-    // FARPROC carries an untyped SDK entry point. Cast to the exact imported signature.
-    // NOLINTNEXTLINE(bugprone-bitwise-pointer-cast)
-    return dll ? std::bit_cast<T>(GetProcAddress(dll, name)) : nullptr;
-  }
-
-  decltype(&WinHttpOpen)              open_stream  = function<decltype(&WinHttpOpen)>("WinHttpOpen");
-  decltype(&WinHttpConnect)           connect      = function<decltype(&WinHttpConnect)>("WinHttpConnect");
-  decltype(&WinHttpOpenRequest)       open_request = function<decltype(&WinHttpOpenRequest)>("WinHttpOpenRequest");
-  decltype(&WinHttpSetTimeouts)       set_timeouts = function<decltype(&WinHttpSetTimeouts)>("WinHttpSetTimeouts");
-  decltype(&WinHttpSetOption)         set_option   = function<decltype(&WinHttpSetOption)>("WinHttpSetOption");
-  decltype(&WinHttpSetStatusCallback) set_status_callback =
-    function<decltype(&WinHttpSetStatusCallback)>("WinHttpSetStatusCallback");
-  decltype(&WinHttpSendRequest)     send_request = function<decltype(&WinHttpSendRequest)>("WinHttpSendRequest");
-  decltype(&WinHttpReceiveResponse) receive_response =
-    function<decltype(&WinHttpReceiveResponse)>("WinHttpReceiveResponse");
-  decltype(&WinHttpQueryHeaders) query_headers = function<decltype(&WinHttpQueryHeaders)>("WinHttpQueryHeaders");
-  decltype(&WinHttpReadData)     read_data     = function<decltype(&WinHttpReadData)>("WinHttpReadData");
-  decltype(&WinHttpCloseHandle)  close_handle  = function<decltype(&WinHttpCloseHandle)>("WinHttpCloseHandle");
-
-  auto ready() const -> bool {
-    return open_stream
-        && connect
-        && open_request
-        && set_timeouts
-        && set_option
-        && set_status_callback
-        && send_request
-        && receive_response
-        && query_headers
-        && read_data
-        && close_handle;
-  }
-};
-
-struct Connection {
-  Http const& api;
-  HINTERNET   handle;
-
-  ~Connection() {
-    if (handle) api.close_handle(handle);
-  }
-};
-
-// One cancellation domain per probe or download. Both racing requests may
-// wait at once. Keep event payloads local and wake both predicates on cancel.
-// WinHTTP owns the callback threads. The synchronous caller joins its peer
-// and closes every request before the group can go out of scope.
-struct RequestGroup {
-  std::mutex              mutex;
-  std::condition_variable changed;
-  bool                    stopped{};
-
-  [[nodiscard]] auto stop_requested() -> bool {
-    std::scoped_lock guard{mutex};
-    return stopped;
-  }
-
-  auto request_stop() noexcept -> void {
-    std::scoped_lock guard{mutex};
-    stopped = true;
-    changed.notify_all();
-  }
-};
-
-struct Completion {
-  RequestGroup& group;
-  DWORD         event{}, length{};
-  bool          closed{};
-
-  // The argument types and order are fixed by the callback ABI.
-  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-  static auto CALLBACK notify(HINTERNET, DWORD_PTR opaque, DWORD status, void*, DWORD size) noexcept -> void {
-    if (!opaque) return;
-    // Win32 passes the original pointer through a pointer-sized integer.
-    // NOLINTNEXTLINE(performance-no-int-to-ptr)
-    auto&            self = *reinterpret_cast<Completion*>(opaque);
-    std::scoped_lock guard{self.group.mutex};
-    if (status == WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING) self.closed = true;
-    else {
-      self.event  = status;
-      self.length = size;
-    }
-    self.group.changed.notify_all();
-  }
-
-  enum class Failure : std::uint8_t { cancelled, timeout, request };
-
-  [[nodiscard]] auto wait(DWORD expected, std::chrono::milliseconds timeout) -> std::expected<DWORD, Failure> {
-    std::unique_lock guard{group.mutex};
-    if (!group.changed.wait_for(guard, timeout, [&] { return event || group.stopped; }))
-      return std::unexpected{Failure::timeout};
-    if (group.stopped) return std::unexpected{Failure::cancelled};
-    if (std::exchange(event, 0) != expected) return std::unexpected{Failure::request};
-    return length;
-  }
-};
-
-auto winhttp() -> Http const& {
-  static Http const api;
-  return api;
-}
-
-// WinHTTP retains per-session resources. Share a session within each proxy policy,
-// but keep timeouts, callbacks, cancellation and file buffers local to each request.
-auto session(bool secure) -> HINTERNET {
-  auto open = [](DWORD policy) {
-    return winhttp().open_stream(L"Danmakufu-NC/" DNC_ENGINE_VERSION, policy, nullptr, nullptr, WINHTTP_FLAG_ASYNC);
-  };
-  if (secure) {
-    static Connection online{winhttp(), open(WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY)};
-    return online.handle;
-  }
-  static Connection loopback{winhttp(), open(WINHTTP_ACCESS_TYPE_NO_PROXY)};
-  return loopback.handle;
-}
-
-struct HttpResponse {
-  DWORD         code{};
-  std::string   location;
-  std::string   final_url;
-  std::uint64_t content_length{};
-};
-
-auto query_header_utf8(Http const& api, HINTERNET req, DWORD query) -> std::string {
-  DWORD bytes{};
-  api.query_headers(req, query, WINHTTP_HEADER_NAME_BY_INDEX, nullptr, &bytes, WINHTTP_NO_HEADER_INDEX);
-  if (!bytes || bytes > limit::max_update_field_bytes * 2) return {};
-  std::wstring wide(bytes / sizeof(wchar_t), L'\0');
-  if (!api.query_headers(req, query, WINHTTP_HEADER_NAME_BY_INDEX, wide.data(), &bytes, WINHTTP_NO_HEADER_INDEX))
-    return {};
-  while (!wide.empty() && wide.back() == L'\0') wide.pop_back();
-  return text::to_utf8(wide).value_or(std::string{});
-}
-
+using RequestGroup=std::stop_source;
+using HttpResponse=http::Response;
 template<class Consume>
-auto request_ex(
-  std::string_view  address,
-  wchar_t const*    verb,
-  std::wstring_view extra_headers,
-  bool              follow_redirects,
-  std::uint64_t     limit,
-  RequestGroup&     stop,
-  bool              binary,
-  HttpResponse*     meta,
-  Consume           consume
-) -> bool {
-  std::string current{address};
-  for (int hop{}; hop < 4; ++hop) {
-    auto parsed = url(current);
-    if (!parsed || stop.stop_requested()) return false;
-    static Http const& api = winhttp();
-    if (!api.ready()) return false;
-    auto shared = session(parsed->secure);
-    if (!shared) return false;
-    int  timeout = binary ? 15000 : 4000;
-    auto host = text::from_utf8(parsed->host), path = text::from_utf8(parsed->path);
-    if (!host || !path) return false;
-    Connection connection{api, api.connect(shared, host->c_str(), parsed->port, 0)};
-    if (!connection.handle) return false;
-    std::string buffer(32768, '\0');
-    Completion  state{.group = stop};
-    auto const  req = api.open_request(
-      connection.handle, verb, path->c_str(), nullptr, nullptr, nullptr, parsed->secure ? WINHTTP_FLAG_SECURE : 0
-    );
-    if (!req) return false;
-
-    struct Pending {
-      HINTERNET   handle;
-      Completion& state;
-      bool        registered{};
-
-      ~Pending() {
-        api.close_handle(handle);
-        if (registered) {
-          std::unique_lock guard{state.group.mutex};
-          state.group.changed.wait(guard, [&] { return state.closed; });
-        }
-      }
-    } pending{req, state};
-
-    DWORD     redirect = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
-    DWORD_PTR ctx      = reinterpret_cast<DWORD_PTR>(&state);
-    DWORD     disable  = WINHTTP_DISABLE_COOKIES;
-    if (
-      !api.set_timeouts(req, 2000, 2000, 3000, timeout)
-      || !api.set_option(req, WINHTTP_OPTION_DISABLE_FEATURE, &disable, sizeof(disable))
-      || !api.set_option(req, WINHTTP_OPTION_REDIRECT_POLICY, &redirect, sizeof(redirect))
-      || !api.set_option(req, WINHTTP_OPTION_CONTEXT_VALUE, &ctx, sizeof(ctx))
-    )
-      return false;
-    if (
-      api.set_status_callback(
-        req, Completion::notify, WINHTTP_CALLBACK_FLAG_ALL_COMPLETIONS | WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING, 0
-      )
-      == WINHTTP_INVALID_STATUS_CALLBACK
-    )
-      return false;
-    pending.registered = true;
-    auto const* hdr    = extra_headers.empty() ? nullptr : extra_headers.data();
-    auto const  hdr_n  = extra_headers.empty() ? 0u : static_cast<DWORD>(extra_headers.size());
-    if (
-      stop.stop_requested()
-      || !api.send_request(req, hdr, hdr_n, nullptr, 0, 0, ctx)
-      || !state.wait(WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE, std::chrono::milliseconds{5000})
-      || !api.receive_response(req, nullptr)
-      || !state.wait(WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE, std::chrono::milliseconds{timeout})
-    )
-      return false;
-    DWORD code{}, size = sizeof(code);
-    if (!api.query_headers(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &code, &size, nullptr))
-      return false;
-    if (meta) {
-      meta->code      = code;
-      meta->final_url = current;
-      meta->location  = query_header_utf8(api, req, WINHTTP_QUERY_LOCATION);
-      auto const cl   = query_header_utf8(api, req, WINHTTP_QUERY_CONTENT_LENGTH);
-      if (!cl.empty()) {
-        std::uint64_t parsed_len{};
-        auto const [end, ec] = std::from_chars(cl.data(), cl.data() + cl.size(), parsed_len);
-        if (ec == std::errc{} && end == cl.data() + cl.size()) meta->content_length = parsed_len;
-      }
-    }
-    if (follow_redirects && (code == 301 || code == 302 || code == 303 || code == 307 || code == 308)) {
-      auto const loc = query_header_utf8(api, req, WINHTTP_QUERY_LOCATION);
-      if (loc.empty() || !url(loc)) return false;
-      if (parsed->secure && !loc.starts_with("https://")) return false;
-      current = loc;
-      continue;
-    }
-    if (std::wstring_view{verb} == L"HEAD") return true;
-    bool const accept_partial = !extra_headers.empty() && code == 206;
-    if (code != 200 && !accept_partial) return false;
-    auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(binary ? 900 : 6);
-    while (!stop.stop_requested() && std::chrono::steady_clock::now() < deadline) {
-      if (!api.read_data(req, buffer.data(), static_cast<DWORD>(buffer.size()), nullptr)) return false;
-      auto const completed = state.wait(WINHTTP_CALLBACK_STATUS_READ_COMPLETE, std::chrono::milliseconds{timeout});
-      if (!completed) return false;
-      auto const n = *completed;
-      if (!n) return !binary || !limit;
-      if (n > limit || !consume(std::span(buffer.data(), n))) return false;
-      limit -= n;
-    }
-    return false;
-  }
-  return false;
+auto request_ex(std::string_view address,std::string_view verb,std::string_view range,bool follow,std::uint64_t limit,RequestGroup& stop,bool binary,HttpResponse* meta,Consume consume)->bool{
+ // Initial endpoints are validated by the manifest parser. A signed CDN URL
+ // returned by HEAD may contain a query string and must be reused verbatim.
+ auto response=http::fetch({.address=address,.range=range,.limit=limit,.head=verb=="HEAD",.follow=follow,.binary=binary},stop.get_token(),consume);
+ if(!response)return false;
+ if(meta)*meta=std::move(*response);
+ return true;
 }
 
 template<class Consume>
 auto request(std::string_view address, std::uint64_t limit, RequestGroup& stop, bool binary, Consume consume) -> bool {
-  return request_ex(address, L"GET", {}, true, limit, stop, binary, nullptr, std::move(consume));
+  return request_ex(address, "GET", {}, true, limit, stop, binary, nullptr, std::move(consume));
 }
 
 auto github_zip_url(std::string_view latest_url, std::string_view tag) -> std::string {
@@ -889,7 +639,7 @@ auto fetch_github_release(ManifestSource source, RequestGroup& stop) -> Manifest
   auto const [endpoint, key] = source;
   HttpResponse head{};
   auto         noop = [](std::span<char>) { return true; };
-  if (!request_ex(endpoint, L"HEAD", {}, false, 0, stop, false, &head, noop))
+  if (!request_ex(endpoint, "HEAD", {}, false, 0, stop, false, &head, noop))
     return std::unexpected{stop.stop_requested() ? UpdateError::cancelled : UpdateError::transport};
   if (head.code != 301 && head.code != 302 && head.code != 303 && head.code != 307 && head.code != 308)
     return std::unexpected{UpdateError::transport};
@@ -901,7 +651,7 @@ auto fetch_github_release(ManifestSource source, RequestGroup& stop) -> Manifest
   auto const zip_url = github_zip_url(endpoint, tag);
   if (zip_url.empty() || !url(zip_url)) return std::unexpected{UpdateError::invalid_url};
   HttpResponse zip_head{};
-  if (!request_ex(zip_url, L"HEAD", {}, true, 0, stop, false, &zip_head, noop))
+  if (!request_ex(zip_url, "HEAD", {}, true, 0, stop, false, &zip_head, noop))
     return std::unexpected{stop.stop_requested() ? UpdateError::cancelled : UpdateError::transport};
   if (zip_head.code != 200 || zip_head.content_length < 22 || zip_head.content_length > limit::max_update_asset_bytes)
     return std::unexpected{UpdateError::transport};
@@ -909,19 +659,23 @@ auto fetch_github_release(ManifestSource source, RequestGroup& stop) -> Manifest
   auto const fetch_url = zip_head.final_url.empty() ? zip_url : zip_head.final_url;
   auto const read_tail = [&](std::size_t window) -> std::optional<SignedComment> {
     auto const   start = total > window ? total - window : 0uz;
-    auto const   range = std::format(L"Range: bytes={}-{}\r\n", start, total - 1);
+    auto const   range = std::format("{}-{}", start, total - 1);
     HttpResponse tail_meta{};
     std::string  tail;
-    if (!request_ex(fetch_url, L"GET", range, true, total - start, stop, false, &tail_meta, [&](auto data) {
+    if (!request_ex(fetch_url, "GET", range, true, total - start, stop, false, &tail_meta, [&](auto data) {
       tail.append(data.data(), data.size());
       return true;
     }))
       return std::nullopt;
-    if (tail_meta.code != 206 && !(start == 0 && tail_meta.code == 200)) return std::nullopt;
+    if (tail.size()!=total-start||(tail_meta.code != 206 && !(start == 0 && tail_meta.code == 200))) return std::nullopt;
     return extract_zip_comment(std::as_bytes(std::span{tail}));
   };
-  auto comment = read_tail(8192uz);
-  if (!comment && total > 8192uz && !stop.stop_requested()) comment = read_tail(65557uz);
+  // The common signed manifest fits in 8 KiB. ZIP permits a 16-bit
+  // comment length following the fixed 22-byte end record.
+  constexpr auto prefix_window=8192uz;
+  constexpr auto max_window=22uz+std::numeric_limits<std::uint16_t>::max();
+  auto comment = read_tail(prefix_window);
+  if (!comment && total > prefix_window && !stop.stop_requested()) comment = read_tail(max_window);
   if (stop.stop_requested()) return std::unexpected{UpdateError::cancelled};
   if (!comment || !verify(comment->manifest, comment->signature, key)) return std::unexpected{UpdateError::signature};
   auto parsed = parse({.json = comment->manifest, .endpoint = zip_url});
@@ -1245,9 +999,10 @@ auto download_zip(Path const& dest, std::string_view address, std::stop_token co
   };
   RequestGroup       group;
   std::stop_callback interrupt{stop, [&] { group.request_stop(); }};
-  auto const ok = request_ex(address, L"GET", {}, true, limit::max_update_asset_bytes, group, false, nullptr, write)
+  auto const ok = request_ex(address, "GET", {}, true, limit::max_update_asset_bytes, group, true, nullptr, write)
                && !stop.stop_requested()
                && FlushFileBuffers(file.handle);
+  CloseHandle(std::exchange(file.handle,INVALID_HANDLE_VALUE));
   if (!ok) DeleteFileW(physical(dest).c_str());
   return ok;
 }

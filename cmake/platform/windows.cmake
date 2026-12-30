@@ -70,3 +70,4 @@ list(APPEND dnc_platform_sources
     engine/script/native_windows.cpp
     engine/graphics/d3d11.cpp engine/graphics/d3d12.cpp)
 list(APPEND dnc_platform_sources third_party/wrapper/dxbc.cpp)
+set(dnc_network_dependencies mbedtls curl)

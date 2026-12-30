@@ -1,0 +1,5 @@
+# Mbed TLS 3.6 LTS. The pinned framework gitlink provides upstream generated files.
+dnc_dependency(dnc_mbedtls Mbed-TLS/mbedtls 82e69999f91126589a28b70dd75b69fbcabe2711
+    GIT_SUBMODULES framework OPTIONS "ENABLE_PROGRAMS OFF" "ENABLE_TESTING OFF"
+    "MBEDTLS_FATAL_WARNINGS OFF" "DISABLE_PACKAGE_CONFIG_AND_INSTALL ON"
+    "USE_SHARED_MBEDTLS_LIBRARY OFF" "USE_STATIC_MBEDTLS_LIBRARY ON")

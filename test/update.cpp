@@ -3,7 +3,6 @@
 #  include <windows.h>
 #endif
 #include <commctrl.h>
-#include <cstdio>
 #include <cstdlib>
 #include <tlhelp32.h>
 import std;
@@ -17,7 +16,7 @@ using namespace engine::update;
 
 void check(bool ok, std::source_location where = std::source_location::current()) {
   if (ok) return;
-  std::print(stderr, "update check failed at {:d}\n", where.line());
+  std::print(std::cerr, "update check failed at {:d}\n", where.line());
   std::terminate();
 }
 
@@ -165,7 +164,7 @@ void network(std::string base, std::string key) {
   auto release = race(false);
   race(true);
   // Prime each ordering, then compare identical idle / eight races / idle intervals.
-  // WinHTTP keeps a process-wide callback pool alive between connections.
+  // Repeated curl cancellation must release both easy and multi handles.
   auto const sample = [&] {
     for (int n{}; n < 8; ++n) race(n % 2 != 0);
     std::this_thread::sleep_for(std::chrono::milliseconds{250});
@@ -362,6 +361,12 @@ void network(std::string base, std::string key) {
   auto const bad_sha_stage = root / "bad-sha-stage";
   check(std::filesystem::create_directory(bad_sha_stage));
   check(!extract_archive(bad_sha_zip, bad_sha_stage, *gh_release, false));
+ check(std::filesystem::is_empty(bad_sha_stage));
+ auto bad_second=*gh_release;
+ bad_second.config.sha256=std::string(64,'0');
+ check(!extract_archive("good.zip",bad_sha_stage,bad_second,false));
+ check(std::filesystem::is_empty(bad_sha_stage));
+ check(!probe(endpoint("oversize"),key));
   std::println("loopback: revision parsing, GitHub HEAD/Range signed-ZIP comment, DEFLATE/STORE extraction passed");
   std::println("loopback: strict sizes, hash, cancellation, exact repair, rollback, running image, backups passed");
 }
