@@ -587,7 +587,11 @@ auto link_effect(EffectPass& out, shader::Pass const& pass, shader::Program cons
       if (s.anisotropic && gl::anisotropy()) glSamplerParameteri(sampler, gl::k_anisotropy, gl::anisotropy());
     }
   }
-  return glGetError() == 0;
+  if (auto error_code = glGetError()) {
+    SDL_Log("dnc %s: effect sampler or uniform binding failed (GL error %u)", graphics_api, error_code);
+    return false;
+  }
+  return true;
 }
 
 auto blend(blend_mode mode, blend_profile profile) -> void {
@@ -765,8 +769,8 @@ struct GlBackend::Impl {
   auto insert(std::vector<Entry>& records, Entry value) -> unsigned {
     auto       it    = std::ranges::find(records, 0u, &Entry::generation);
     auto const index = static_cast<unsigned>(it - records.begin());
-    if (it == records.end()) records.push_back(value);
-    else *it = value;
+    if (it == records.end()) records.push_back(std::move(value));
+    else *it = std::move(value);
     return index;
   }
 
@@ -1282,6 +1286,21 @@ auto GlBackend::create_shader(shader::Program const& input) -> result<ShaderHand
     return ShaderHandle{impl_->insert(impl_->effects, Impl::Effect{std::move(*skin), generation}), generation};
   }
   if (!impl_->activate() || input.techniques.empty()) return std::unexpected(error::invalid_argument);
+  for (auto const& technique: input.techniques) {
+    if (technique.passes.empty()) return std::unexpected(error::invalid_argument);
+    for (auto const& pass: technique.passes) {
+      if ((pass.vertex.empty() && pass.pixel.empty()) || pass.cbuffer_size > 65536 || pass.cbuffer_size % 16) {
+        SDL_Log(
+          "dnc %s %s/%s: missing shader stage or invalid b1 size %u",
+          graphics_api,
+          technique.name.c_str(),
+          pass.name.c_str(),
+          pass.cbuffer_size
+        );
+        return std::unexpected(error::invalid_argument);
+      }
+    }
+  }
   Impl::Effect effect{input, impl_->next()};
   for (auto const& tech: input.techniques) {
     auto& out = effect.passes.emplace_back();
