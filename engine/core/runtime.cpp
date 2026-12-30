@@ -149,34 +149,48 @@ auto Random::real(double low, double high, Observe trace) -> double {
   return unit * (high - low) + low;
 }
 
-auto FrameStats::sample(std::int64_t now, bool presented, unsigned steps) noexcept -> void {
-  work += steps;
-  if (presented) ++renders;
-  if (now < epoch) {
-    epoch = now;
+auto FrameStats::sample(Time now, bool rendered, bool presented, unsigned steps) noexcept -> void {
+  // Sample (epoch, now]. The first callback establishes the origin and contributes no interval.
+  if (!epoch || now < last) {
+    *this = {};
+    epoch = last = now;
     return;
   }
-  auto elapsed = static_cast<std::uint64_t>(now) - static_cast<std::uint64_t>(epoch);
-  if (elapsed < 1'000'000'000) return;
-  double seconds = static_cast<double>(elapsed) / 1e9;
-  work_fps       = static_cast<float>(static_cast<double>(work) / seconds);
-  render_fps     = static_cast<float>(static_cast<double>(renders) / seconds);
-  epoch          = now;
-  work = renders = 0;
+  work                 += steps;
+  renders              += rendered;
+  presents             += presented;
+  auto const elapsed    = now - *epoch;
+  auto const gap        = now - last;
+  last                  = now;
+  // Select the nearest slot to one second, tolerating clock quantization without adding an entire rAF.
+  constexpr auto window = std::chrono::seconds{1};
+  auto const     rate   = [elapsed](std::uint64_t count) {
+    return static_cast<float>(static_cast<double>(count) / std::chrono::duration<double>{elapsed}.count());
+  };
+  if (elapsed <= Time::duration::zero()) return;
+  auto const complete = elapsed + gap / 2 >= window;
+  if (!complete && sampled) return;
+  work_fps    = rate(work);
+  render_fps  = rate(renders);
+  present_fps = rate(presents);
+  if (complete) {
+    sampled = true;
+    epoch   = now;
+    work = renders = presents = 0;
+  }
 }
 
 auto FrameControl::pacer() -> platform::FramePacer& {
   if (!clock_) {
     local_      = std::make_unique<platform::FramePacer>();
     clock_      = local_.get();
-    stats.epoch = clock_->now_ns();
   }
   return *clock_;
 }
 
 auto FrameControl::bind(platform::FramePacer* clock) -> void {
   clock_      = clock;
-  stats.epoch = pacer().now_ns();
+  stats       = {};
 }
 
 auto FrameControl::begin(Rate requested) -> bool {
@@ -218,7 +232,7 @@ auto FrameControl::resume() -> void {
   automatic    = 0;
   critical     = true;
   resume_guard = 4;
-  stats        = {.epoch = pacer().now_ns()};
+  stats        = {};
 }
 
 auto FrameControl::wait(engine::FunctionRef<bool(std::uint64_t)> step) -> void {
@@ -236,20 +250,20 @@ auto FrameControl::wait(engine::FunctionRef<bool(std::uint64_t)> step) -> void {
 }
 
 auto FrameControl::end(
-  std::int64_t                stamp,
+  std::chrono::nanoseconds    stamp,
   bool                        sync,
   bool                        presented,
-  bool                        skip_frame,
+  bool                        rendered,
   engine::FunctionRef<void()> advance,
   unsigned                    steps
 ) -> void {
-  bool shown = presented && (queried_ ? due_ : !skip_frame);
-  deadline_  = pacer().end_frame(stamp, sync, steps && shown);
+  bool shown = presented && (!queried_ || due_);
+  deadline_  = pacer().end_frame(stamp.count(), sync, steps && shown);
   if (steps) {
     advance();
     critical = false;
   }
-  stats.sample(pacer().now_ns(), shown, steps);
+  stats.sample(FrameStats::Time{std::chrono::nanoseconds{pacer().now_ns()}}, rendered, shown, steps);
 }
 
 auto FrameControl::skip() const noexcept -> bool {

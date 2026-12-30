@@ -5,6 +5,12 @@ import dnc.vendor.imgui;
 import dnc.engine.asset.unicode;
 
 namespace engine::overlay {
+auto backend_name(presentation::Backend backend) noexcept -> std::string_view {
+  constexpr std::array names{"D3D12", "D3D11", "Vulkan", "OpenGL"};
+  static_assert(names.size() == std::meta::enumerators_of(^^presentation::Backend).size());
+  return names[std::to_underlying(backend)];
+}
+
 namespace gfx = graphics;
 
 auto startup(log::FileLog& file, std::string_view version, Startup const& s, presentation::Options const& options)
@@ -207,7 +213,7 @@ struct Overlay::State {
     );
   }
 
-  auto info(Info const& data, std::string const& version, std::string const& backend, int w, int h) const -> void {
+  auto info(Info const& data, std::string const& version, std::string_view backend, int w, int h) const -> void {
     if (!gui::BeginTable(
           "Runtime",
           2,
@@ -234,6 +240,7 @@ struct Overlay::State {
     row("Backend", backend);
     row("Logic FPS", std::format("{:.2f}", data.logic_fps));
     row("Render FPS", std::format("{:.2f}", data.fps));
+    row("Present FPS", std::format("{:.2f}", data.present_fps));
     row("Screen", std::format("{}x{}", w, h));
     row("Font cache", data.fonts);
     row("Task count", data.tasks);
@@ -369,10 +376,7 @@ auto Overlay::render(
       }
     };
     panel(Panel::events, "Log", [&] { s.events(*ring_, stats_, *this); });
-    panel(Panel::info, "Info", [&] {
-      constexpr std::array names{"D3D12", "D3D11", "Vulkan"};
-      s.info(snapshot, version_, names[std::to_underlying(output.backend())], width, height);
-    });
+    panel(Panel::info, "Info", [&] { s.info(snapshot, version_, backend_name(output.backend()), width, height); });
     if (!s.requested || info_ == (*s.requested == Panel::info)) s.requested.reset();
     gui::EndTabBar();
   }

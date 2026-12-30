@@ -175,9 +175,17 @@ auto main(int argc, char** argv) -> int {
   timing.skip_rate  = 7;
   check(timing.effective_logic_hz() == 93.75 && timing.fast_hz() == 656.25);
   runtime::FrameStats rates;
-  for (int i = 1; i <= 144; ++i)
-    rates.sample(std::llround(i * 1e9 / 144), true, static_cast<unsigned>(i * 60 / 144 - (i - 1) * 60 / 144));
-  check(rates.work_fps == 60 && rates.render_fps == 144);
+  rates.sample({}, true, true, 1);
+  for (int i = 1; i <= 144; ++i) {
+    auto const steps = static_cast<unsigned>(i * 60 / 144 - (i - 1) * 60 / 144);
+    rates.sample(
+      runtime::FrameStats::Time{std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::seconds{i}) / 144},
+      steps != 0,
+      true,
+      steps
+    );
+  }
+  check(rates.work_fps == 60 && rates.render_fps == 60 && rates.present_fps == 144);
   session::Config cfg{};
   cfg.output_sample_rate = 96000;
   cfg.headless           = true;

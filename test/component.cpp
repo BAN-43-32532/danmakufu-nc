@@ -2358,8 +2358,9 @@ void runtimes() {
   }, [](int) { check(false); });
   check(!tasks.contains(2) && tasks.size() == 0);
   FrameStats stats;
-  stats.sample(500000000, false);
-  stats.sample(1000000000, true);
+  stats.sample({}, true, true, 1);
+  stats.sample(FrameStats::Time{std::chrono::milliseconds{500}}, false, false, 1);
+  stats.sample(FrameStats::Time{std::chrono::seconds{1}}, true, true, 1);
   check(stats.work_fps == 2 && stats.render_fps == 1);
   FrameControl control;
   control.rate     = 1;

@@ -20,6 +20,7 @@ void check(bool ok, std::source_location loc = std::source_location::current()) 
 }
 
 void overlay_themes(engine::presentation::Output& output, engine::graphics::RenderTargetHandle target) {
+  check(engine::overlay::backend_name(engine::presentation::Backend::opengl) == "OpenGL");
   using namespace engine;
   using enum config_ui::ThemeMode;
   auto colors_of = [](auto mode) {

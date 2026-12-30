@@ -35,10 +35,13 @@ class Random {
 };
 
 struct FrameStats {
-  std::int64_t  epoch{};
-  std::uint64_t work{}, renders{};
-  float         work_fps{60}, render_fps{60};
-  auto          sample(std::int64_t now, bool presented, unsigned steps = 1) noexcept -> void;
+  using Time = std::chrono::time_point<std::chrono::steady_clock, std::chrono::nanoseconds>;
+  std::optional<Time> epoch;
+  Time                last{};
+  bool                sampled{};
+  std::uint64_t       work{}, renders{}, presents{};
+  float               work_fps{}, render_fps{}, present_fps{};
+  auto                sample(Time now, bool rendered, bool presented, unsigned steps) noexcept -> void;
 };
 
 class FrameControl {
@@ -74,9 +77,14 @@ class FrameControl {
 
   [[nodiscard]] auto begin(Rate requested) -> bool;
   [[nodiscard]] auto present_due(double hz, bool rendered) -> bool;
-  auto
-  end(std::int64_t stamp, bool sync, bool presented, bool skip, engine::FunctionRef<void()> advance, unsigned steps = 1)
-    -> void;
+  auto               end(
+    std::chrono::nanoseconds    stamp,
+    bool                        sync,
+    bool                        presented,
+    bool                        rendered,
+    engine::FunctionRef<void()> advance,
+    unsigned                    steps = 1
+  ) -> void;
   auto wait(engine::FunctionRef<bool(std::uint64_t)> step) -> void;
   auto reset() -> void;
   auto resume() -> void;

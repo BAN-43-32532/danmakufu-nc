@@ -111,7 +111,7 @@ auto Application::skip() const -> bool {
   return automatic && !timing.fast ? !timing.critical && timing.automatic > 0 : timing.skip();
 }
 
-auto Application::fps() const -> float { return automatic ? timing.stats.work_fps : timing.stats.render_fps; }
+auto Application::fps() const -> float { return timing.stats.work_fps; }
 
 auto Application::begin(bool clear) -> void {
   if (clear) api.clear_render_target();

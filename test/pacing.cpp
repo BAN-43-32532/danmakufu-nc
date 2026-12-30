@@ -75,6 +75,29 @@ auto external_clock() -> void {
 }  // namespace
 
 auto main() -> int {
+  using Stats = engine::runtime::FrameStats;
+  for (auto hz: {60, 75, 144})
+    for (bool skip: {false, true}) {
+      Stats      stats;
+      auto const interval = std::chrono::seconds{1};
+      auto const slot     = std::chrono::duration_cast<std::chrono::nanoseconds>(interval) / hz;
+      for (int i = 0; i <= hz * 4; ++i) {
+        auto const frames = i * 60 / hz;
+        auto const steps  = i == 0 ? 1 : frames - (i - 1) * 60 / hz;
+        bool const draw   = steps && (!skip || frames % 2 == 0);
+        stats.sample(Stats::Time{i * slot}, draw, !steps || draw, static_cast<unsigned>(steps));
+        if (i && i % hz == 0) {
+          check(std::abs(stats.work_fps - 60.f) < .001f);
+          check(std::abs(stats.render_fps - (skip ? 30.f : 60.f)) < .001f);
+          check(std::abs(stats.present_fps - static_cast<float>(hz - (skip ? 30 : 0))) < .001f);
+        }
+      }
+    }
+  Stats heavy;
+  heavy.sample({}, true, true, 1);
+  heavy.sample(Stats::Time{std::chrono::milliseconds{500}}, false, false, 2);
+  heavy.sample(Stats::Time{std::chrono::seconds{1}}, true, true, 1);
+  check(heavy.work_fps == 3 && heavy.render_fps == 1 && heavy.present_fps == 1);
   external_clock();
   engine::pacing::FrameIntervals samples{};
   check(engine::pacing::p99(samples, 0) == 0);
@@ -213,7 +236,7 @@ auto main() -> int {
   control.resume();
   for (unsigned i = 0; i < 4; ++i) {
     check(control.begin({.limit = 60}));
-    control.end(0, false, true, false, [&] { control.advance_auto(80'000'000, period); });
+    control.end({}, false, true, true, [&] { control.advance_auto(80'000'000, period); });
     check(!control.automatic && control.resume_guard == 3 - i);
     bool drained{};
     control.wait([&](std::uint64_t) {
@@ -222,7 +245,7 @@ auto main() -> int {
     });
     check(drained);
     check(control.begin({.limit = 60, .display_hz = 144}));
-    control.end(0, false, true, false, [] { check(false); }, 0);
+    control.end({}, false, true, false, [] { check(false); }, 0);
     check(control.resume_guard == 3 - i);
   }
   control.advance_auto(80'000'000, period);
