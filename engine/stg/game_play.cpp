@@ -354,8 +354,23 @@ auto StgStageController::render_frame() -> void {
     if (op == engine::stg::Phase::render) {
       if (auto* host = context().services.graphics; host && host->preview.capture && host->preview.valid) {
         auto& preview = host->preview;
-        if ((enemy_manager_ && enemy_manager_->get_enemy_count()) || (item_manager_ && item_manager_->get_item_count()))
-          preview.valid = false;
+        if (enemy_manager_) {
+          for (auto const& enemy: enemy_manager_->get_enemy_list()) {
+            if (!enemy || !enemy->is_visible()) continue;
+            auto const id   = static_cast<unsigned>(enemy->get_object_id());
+            auto       pose = enemy->preview_enemy({
+              .manager = reinterpret_cast<std::uintptr_t>(object_manager_main_.get()),
+              .epoch   = preview.epoch,
+              .object  = {id, object_manager_main_->slot_ticket(id).generation}
+            });
+            if (!pose || preview.enemies.size() >= session::DrawSnapshot::capacity) {
+              preview.valid = false;
+              break;
+            }
+            preview.enemies.push_back(*pose);
+          }
+          ranges::sort(preview.enemies, {}, [](auto const& pose) { return pose.key.object.id; });
+        }
         if (auto* player = borrow_player()) {
           auto const id     = static_cast<unsigned>(object_manager_main_->get_player_object_id());
           auto const radius = player->preview_radius();
@@ -378,6 +393,7 @@ auto StgStageController::render_frame() -> void {
         host && host->preview.capture && host->preview.valid && script_manager_
       ) {
         auto& snapshot = host->preview;
+        if (snapshot.has_items && !snapshot.player) snapshot.valid = false;
         if (!snapshot.experience && script_manager_->get_all_script_thread_count()) {
           auto const program = script_manager_->preview_program();
           auto const project = [&] {

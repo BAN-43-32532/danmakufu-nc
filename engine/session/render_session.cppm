@@ -113,7 +113,9 @@ struct DrawSnapshot {
   bool                                 experience{}, capture{}, valid{}, with_text{}, committed{};
   double                               last_phase{};
   std::optional<ecs::MotionSnapshot>   player;
-  bool                                 drawing_player{}, resolved{};
+  std::vector<ecs::MotionSnapshot>     enemies;
+  std::optional<ecs::MotionSnapshot>   drawing;
+  bool                                 resolved{}, has_items{};
 
   [[nodiscard]] auto resolve_player(ecs::Point next) noexcept -> bool {
     if (!player || !next.finite()) return false;
@@ -126,7 +128,7 @@ struct DrawSnapshot {
         if (pose.key != player->key) return false;
         pose.to = next;
         mapped  = true;
-      } else if (!ecs::safe(*player, pose, player->radius + pose.radius)) return false;
+      } else if (!pose.item && !ecs::safe(*player, pose, player->radius + pose.radius)) return false;
     }
     resolved = mapped || (next.x == player->from.x && next.y == player->from.y);
     return resolved;
@@ -137,8 +139,10 @@ struct DrawSnapshot {
     epoch = generation;
     tracks.clear();
     player.reset();
-    drawing_player = resolved = false;
-    pending                   = {};
+    enemies.clear();
+    drawing.reset();
+    resolved = has_items = false;
+    pending              = {};
     capture = valid = true;
     committed = with_text = false;
     last_phase            = 0.;

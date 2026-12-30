@@ -705,16 +705,25 @@ auto Objects::draw_priority_bucket(int index, bool* cleared) -> void {
       }
     }
     auto& preview = graphics.preview;
-    if (preview.capture && preview.valid && obj->stg_tag == Object::StgTag::player) {
+    if (
+      preview.capture
+      && preview.valid
+      && (obj->stg_tag == Object::StgTag::player || obj->stg_tag == Object::StgTag::enemy)
+    ) {
+      if (obj->stg_tag == Object::StgTag::player) preview.drawing = preview.player;
+      else {
+        auto const it =
+          std::ranges::lower_bound(preview.enemies, id, {}, [](auto const& pose) { return pose.key.object.id; });
+        if (it != preview.enemies.end()) preview.drawing = *it;
+      }
       if (
-        !preview.player
-        || preview.player->key.object.id != id
-        || preview.player->key.object.generation != world_.current(id).generation
+        !preview.drawing
+        || preview.drawing->key.object.id != id
+        || preview.drawing->key.object.generation != world_.current(id).generation
       )
         preview.valid = false;
-      preview.drawing_player = preview.valid;
       obj->render_frame();
-      preview.drawing_player = false;
+      preview.drawing.reset();
     } else obj->render_frame();
   });
   graphics.break_sprites();

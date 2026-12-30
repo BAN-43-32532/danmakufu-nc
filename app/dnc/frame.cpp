@@ -142,7 +142,10 @@ auto Application::iterate() -> bool {
         };
         auto const next = player->preview_player(keys_next);
         if (!known) ready = false;
-        else if (!next || !snapshot.resolve_player({next->x, next->y})) snapshot.valid = false;
+        else if(!next || (snapshot.has_items && !snapshot.resolved &&
+          (!stage->get_item_manager() || !stage->get_item_manager()->resolve_preview({next->x,next->y}))) ||
+          !snapshot.resolve_player({next->x,next->y}))
+          snapshot.valid = false;
       }
     }
     // Initial estimates are the 10k preview CPU and GPU targets from the motion study.
@@ -166,13 +169,7 @@ auto Application::iterate() -> bool {
   }
   if (core.pacer.split() && !headless && !stage_paused) {
     graphics.preview.begin(schedule.tick, schedule.epoch);
-    if (auto* stage = system ? system->get_stage_controller() : nullptr) {
-      // Unknown script writers and untracked collision domains veto the entire group.
-      graphics.preview.experience = experience;
-      auto* enemies               = stage->get_enemy_manager();
-      auto* items                 = stage->get_item_manager();
-      if ((enemies && enemies->get_enemy_count()) || (items && items->get_item_count())) graphics.preview.valid = false;
-    }
+    graphics.preview.experience = experience;
   } else graphics.preview.capture = graphics.preview.committed = false;
   sample_time = chrono::nanoseconds::max();
   for (unsigned i = 0; i < schedule.logic_steps; ++i) {

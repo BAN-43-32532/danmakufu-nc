@@ -1306,7 +1306,7 @@ auto RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
           gfx::sprite_mode::transformed_quad
         };
         if (!trim || trim_quad(quad, *image)) {
-          if (preview.drawing_player && preview.player) preview.mark(instances_.size(), *preview.player);
+          if (preview.drawing) preview.mark(instances_.size(), *preview.drawing);
           else if (!preview.pending.empty()) {
             auto const index = static_cast<std::size_t>(j) / 2;
             if (index >= preview.pending.size()) preview.valid = false;
@@ -1332,7 +1332,7 @@ auto RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
       return;
     }
   }
-  if (preview.drawing_player || !preview.pending.empty()) preview.valid = false;
+  if (preview.drawing || !preview.pending.empty()) preview.valid = false;
   auto& draw           = rows.emplace_back();
   draw.shader          = binding;
   draw.glyph           = image && image->glyph;

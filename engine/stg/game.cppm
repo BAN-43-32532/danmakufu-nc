@@ -3667,6 +3667,29 @@ class StgEnemyObject: public DxScriptPrimitiveObject2D, public StgMoveObject, pu
 
   auto get_own_object() -> std::shared_ptr<StgEnemyObject>;
 
+  [[nodiscard]] auto preview_enemy(ecs::PoseKey key) -> std::optional<ecs::MotionSnapshot> {
+    if (
+      !process_movement
+      || parent_id != -1
+      || moving_from_parent
+      || !dependents.empty()
+      || (delete_frame && *delete_frame <= 0)
+    )
+      return {};
+    auto const next = preview();
+    if (!next) return {};
+    auto* boxes = boxes_.find_state();
+    if (!boxes || !boxes->lines.empty() || boxes->circles.empty()) return {};
+    auto radius = 0.;
+    for (auto const& c: boxes->circles)
+      radius = ranges::max(radius, std::hypot(static_cast<double>(c.x), static_cast<double>(c.y)) + c.r);
+    return ecs::MotionSnapshot{
+      .key = key, .from = {get_position_x(), get_position_y()},
+           .to = {         next->x,          next->y},
+           .radius = radius
+    };
+  }
+
   auto get_life() -> double { return core_.life; }
 
   auto set_life(double life) -> void {
@@ -4293,9 +4316,10 @@ class StgItemManager {
 
   auto object_table() -> StgStageScriptObjectManager& { return *objects_; }
 
-  auto advance_single_item(int id) -> void;
-  auto apply_clip(int id) -> void;
-  auto clip_bounds() -> engine::simd::Bounds;
+  [[nodiscard]] auto resolve_preview(ecs::Point player) -> bool;
+  auto               advance_single_item(int id) -> void;
+  auto               apply_clip(int id) -> void;
+  auto               clip_bounds() -> engine::simd::Bounds;
 
   struct ImageSelection {
     int id{}, image{};

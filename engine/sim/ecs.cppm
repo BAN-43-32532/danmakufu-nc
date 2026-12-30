@@ -45,7 +45,7 @@ struct MotionSnapshot {
   PoseKey key{};
   Point   from{}, to{};
   double  radius{};
-  bool    player{};
+  bool    player{}, item{}, snap{};
 
   [[nodiscard]] auto at(double u) const noexcept -> Point {
     return {std::lerp(from.x, to.x, u), std::lerp(from.y, to.y, u)};

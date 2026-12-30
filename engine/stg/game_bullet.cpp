@@ -1614,6 +1614,11 @@ auto StgItemData::get_renderer(int type) -> StgItemRenderer* {
 
 auto StgItemRenderer::render_frame() -> void {
   if (batch.vertices.empty()) return;
+  auto* host = context().services.graphics;
+  if (host && host->preview.capture && !batch.motion.empty()) {
+    if (batch.motion.size() * 6 != batch.vertices.size()) host->preview.valid = false;
+    else host->preview.pending = batch.motion;
+  }
   context().draw(
     {session::Primitive::triangles,
      static_cast<int>(batch.vertices.size() / 3),
@@ -1625,7 +1630,35 @@ auto StgItemRenderer::render_frame() -> void {
     textures[0] ? textures[0]->data.get() : nullptr,
     {}
   );
+  if (host) host->preview.pending = {};
   batch.clear();
+}
+
+auto StgItemManager::resolve_preview(ecs::Point player) -> bool {
+  auto& objects = object_table();
+  auto* host    = context().services.graphics;
+  if (!host) return false;
+  for (auto& track: host->preview.tracks) {
+    auto& pose = track.pose;
+    if (!pose.item) continue;
+    auto const id = pose.key.object.id;
+    if (
+      pose.key.manager != reinterpret_cast<std::uintptr_t>(&objects)
+      || objects.slot_ticket(id).generation != pose.key.object.generation
+    )
+      return false;
+    auto* body = objects.movement_at(static_cast<int>(id));
+    if (!body || !body->process_movement || body->parent_id != -1 || !body->dependents.empty()) return false;
+    auto const attract = objects.items_.flags[objects.row_index(id)].attract;
+    if (attract && (!body->get_pattern() || body->get_pattern()->type_code() != MovePattern::TYPE_OTHER)) return false;
+    auto const next = body->preview({
+      .player = Position{player.x, player.y},
+        .attracted = attract, .item_known = true
+    });
+    if (!next) return false;
+    pose.to = pose.snap ? ecs::Point{std::trunc(next->x), std::trunc(next->y)} : ecs::Point{next->x, next->y};
+  }
+  return true;
 }
 
 auto StgItemManager::clip_bounds() -> engine::simd::Bounds {
@@ -1730,6 +1763,8 @@ auto StgItemManager::draw_item(int id, engine::math::Mat4 mat, bool subpixel, bo
     draw_user(id, mat, subpixel, snap);
     return;
   }
+  // The built-in digit list bakes a shared transform. Hold it with the group.
+  if (auto* host = context().services.graphics; host && host->preview.capture) host->preview.valid = false;
   auto*                 m = objects.movement_at(id);
   engine::stg::Position pos{m->get_position_x(), m->get_position_y()};
   if (snap) pos = {std::trunc(pos.x), std::trunc(pos.y)};
@@ -1783,6 +1818,7 @@ auto StgItemManager::draw_user(int id, engine::math::Mat4 mat, bool subpixel, bo
     batch              = queue_.select(mode, *texture, it == targets.end() ? dx::Image{} : it->second, items.shader[r]);
   } else if (auto* renderer = def->get_renderer()) batch = &renderer->batch;
   if (!batch) return;
+  auto const begin = batch->vertices.size();
   engine::stg::ItemDraw{
     .position = {m->get_position_x(), m->get_position_y()},
     .angle    = items.angle[r],
@@ -1797,5 +1833,32 @@ auto StgItemManager::draw_user(int id, engine::math::Mat4 mat, bool subpixel, bo
     .render(
       def->entry(), {static_cast<float>(texture->get_width()), static_cast<float>(texture->get_height())}, mat, *batch
     );
+  auto* host = context().services.graphics;
+  if (!host || !host->preview.capture || !host->preview.valid || begin == batch->vertices.size()) return;
+  auto& snapshot = host->preview;
+  if (
+    batch->vertices.size() != begin + 6
+    || begin != batch->motion.size() * 6
+    || items.shader[r]
+    || object_table().slot_targets.contains(id)
+    || mat.m != math::identity().m
+    || batch->motion.size() >= session::DrawSnapshot::capacity
+  ) {
+    snapshot.valid = false;
+    return;
+  }
+  auto const index = static_cast<unsigned>(id);
+  auto const x = m->get_position_x(), y = m->get_position_y();
+  snapshot.has_items = true;
+  batch->motion.push_back({
+    .key =
+      {.manager  = reinterpret_cast<std::uintptr_t>(&object_table()),
+            .epoch    = snapshot.epoch,
+            .object   = {index, object_table().slot_ticket(index).generation},
+            .sequence = static_cast<unsigned>(begin / 6)},
+    .from = {snap ? std::trunc(x) : x, snap ? std::trunc(y) : y},
+    .item = true,
+    .snap = snap
+  });
 }
 }  // namespace engine::stg::game
