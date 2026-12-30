@@ -2,7 +2,7 @@
 param([Parameter(Mandatory)][string]$Exe)
 $ErrorActionPreference='Stop'
 $dir=(New-Item -ItemType Directory "jit-package-$([guid]::NewGuid())").FullName
-Copy-Item -LiteralPath $Exe -Destination "$dir/dnc.exe"
+$null=New-Item -ItemType HardLink -Path "$dir/dnc.exe" -Target $Exe
 function Invoke-Engine([string]$Label,[string]$Flags,[int]$Expected=0){
     $run=Start-Process -FilePath "$dir/dnc.exe" -ArgumentList $Flags -WindowStyle Hidden -WorkingDirectory $dir -PassThru -Wait -RedirectStandardOutput "$dir/$Label.out" -RedirectStandardError "$dir/$Label.err"
     $log=(Get-Content "$dir/$Label.out" -Raw)+(Get-Content "$dir/$Label.err" -Raw)
@@ -40,16 +40,16 @@ technique Render { pass P0 { PixelShader=compile ps_3_0 ps(); } }
 '@ -Encoding ascii
 $env:LOCALAPPDATA = "$dir/profile"
 $key = "$dir/dnc_cache/script/native.key"
-$null = Invoke-Engine uncached '--headless --frames 6 --no-script-cache --jit=sync'
+$null = Invoke-Engine uncached '--headless --mute=1 --frames 6 --no-script-cache --jit=sync'
 if (Test-Path $key) { throw 'Cache disabled but a signing key was created' }
 foreach ($invalid in '--window-size=1x0','--sprite-filter=bad','--hdr-mode=bad','--bad-setting=1','--bad-flag') {
-    $null=Invoke-Engine invalid-option "--headless --frames 1 --no-script-cache $invalid" 1
+    $null=Invoke-Engine invalid-option "--headless --mute=1 --frames 1 --no-script-cache $invalid" 1
 }
-$null=Invoke-Engine aliases '--headless --frames 2 --no-script-cache --sprite-filter=sharp --window-size=1280x960 --hdr-mode=off --no-update'
+$null=Invoke-Engine aliases '--headless --mute=1 --frames 2 --no-script-cache --sprite-filter=sharp --window-size=1280x960 --hdr-mode=off --no-update'
 $basic=Invoke-Engine portable '--precompile main.dnh'
 if($basic -notmatch 'compiled=1 loaded=0 failures=0'){throw $basic}
 if ((Get-Item -LiteralPath $key).Length -le 32) { throw 'Missing protected native key' }
-$first=Invoke-Engine auto '--headless --frames 6 --profile --jit=async'
+$first=Invoke-Engine auto '--headless --mute=1 --frames 6 --profile --jit=async'
 if($first -notmatch 'loaded=1 compiled=0'){throw $first}
 $build=Invoke-Engine prepare '--precompile . --simd=avx2'
 if($build -notmatch 'scripts=1 shaders=1 .*compiled=1 loaded=1 failures=0'){throw $build}
@@ -71,18 +71,20 @@ $stale=Invoke-Engine stale-generation '--precompile main.dnh --simd=avx2'
 foreach($cache in @(Get-ChildItem "$dir/dnc_cache/script" -File -Filter '*.ir') + @(Get-ChildItem "$dir/dnc_cache/script" -File -Filter '*.sse2')){
     if([BitConverter]::ToUInt64([IO.File]::ReadAllBytes($cache.FullName),8) -ne 25){throw "stale script cache remained $($cache.Name) $stale"}
 }
+# Cache header revision in shader_cache.cpp, independent of the effect wrapper.
+$shaderGeneration=[UInt64]7
 if(!(Test-Path "$dir/dnc_cache/shader/spv-*.bin")){throw 'SPIR-V cache absent'}
 foreach($cache in Get-ChildItem "$dir/dnc_cache/shader" -File -Filter '*.bin'){
     $bytes=[IO.File]::ReadAllBytes($cache.FullName)
-    [BitConverter]::GetBytes([UInt64]5).CopyTo($bytes,8)
+    [BitConverter]::GetBytes([UInt64]($shaderGeneration-1)).CopyTo($bytes,8)
     [IO.File]::WriteAllBytes($cache.FullName,$bytes)
 }
 $shaderStale=Invoke-Engine stale-shader '--precompile . --simd=avx2'
 foreach($cache in Get-ChildItem "$dir/dnc_cache/shader" -File -Filter '*.bin'){
-    if([BitConverter]::ToUInt64([IO.File]::ReadAllBytes($cache.FullName),8) -ne 6){throw "stale shader cache remained $($cache.Name) $shaderStale"}
+    if([BitConverter]::ToUInt64([IO.File]::ReadAllBytes($cache.FullName),8) -ne $shaderGeneration){throw "stale shader cache remained $($cache.Name) $shaderStale"}
 }
 foreach($mode in 'sync','async','off'){
-    $out=Invoke-Engine $mode "--headless --frames 6 --profile --simd=sse2 --jit=$mode"
+    $out=Invoke-Engine $mode "--headless --mute=1 --frames 6 --profile --simd=sse2 --jit=$mode"
     if($out -notmatch 'cache_hits=1 programs=1' -or $out -notmatch 'state=running'){throw $out}
     if($mode -ne 'off' -and $out -notmatch 'native entries=[1-9]\d* turns=\d+ loaded=1 compiled=0'){throw $out}
     if($mode -eq 'off' -and $out -notmatch 'native entries=0 turns=0 loaded=0 compiled=0'){throw $out}
@@ -92,7 +94,7 @@ foreach($mode in 'sync','async','off'){
 $ir=@(Get-ChildItem "$dir/dnc_cache/script" -File -Filter '*.ir')
 if(!$ir.Count){throw 'IR not found'}
 foreach($file in $ir){ [IO.File]::WriteAllBytes($file.FullName,[byte[]](1,2,3)) }
-$recovered=Invoke-Engine recover '--headless --frames 6 --profile --jit=async'
+$recovered=Invoke-Engine recover '--headless --mute=1 --frames 6 --profile --jit=async'
 if($recovered -notmatch 'cache_hits=0 programs=1' -or $recovered -notmatch 'state=running'){throw $recovered}
 $warm=Invoke-Engine repeat '--precompile main.dnh --simd=avx2'
 if($warm -notmatch 'compiled=0 loaded=2'){throw $warm}
@@ -155,13 +157,13 @@ try {
 }
 Invoke-Cache '--precompile-cache'
 if(!(Test-Path "$dir/dnc_cache/script/*.sse2") -or !(Test-Path "$dir/dnc_cache/shader/dxbc-*.bin")){throw 'missing cache'}
-$first=Invoke-Engine 'config-first' '--headless --frames 6 --profile'
+$first=Invoke-Engine 'config-first' '--headless --mute=1 --frames 6 --profile'
 if($first -notmatch 'loaded=1 compiled=0'){throw $first}
 $helper=Get-Content "$dir/helper.dnh" -Raw -Encoding unicode
 $stamp=(Get-Item "$dir/helper.dnh").LastWriteTimeUtc
 Set-Content "$dir/helper.dnh" ($helper.Replace('changes dependency digest','changed dependency digest')) -Encoding unicode -NoNewline
 (Get-Item "$dir/helper.dnh").LastWriteTimeUtc=$stamp
-$miss=Invoke-Engine 'same-size-change' '--headless --frames 6 --profile --jit=sync'
+$miss=Invoke-Engine 'same-size-change' '--headless --mute=1 --frames 6 --profile --jit=sync'
 if($miss -notmatch 'cache_hits=0 programs=1' -or $miss -notmatch 'loaded=0 compiled=[1-9]'){throw $miss}
 Set-Content "$dir/helper.dnh" $helper -Encoding unicode -NoNewline
 Set-Content "$dir/dnc_cache/script/keep.dat" 'unrelated'
@@ -261,7 +263,7 @@ let temporary;
   yield;
 }
 '@
-$sound=Invoke-Engine sound_lifetime '--headless --frames 14'
+$sound=Invoke-Engine sound_lifetime '--headless --mute=1 --frames 14'
 if($sound -notmatch 'state=running' -or $sound -notmatch 'audio_voices_created=3 audio_voices_played=4\b'){throw $sound}
 'same-frame replacement, shared replay, repeated deletion and fresh preload passed'
 # Startup and offline compilation must select the same profile, including its line mapping.
@@ -276,21 +278,21 @@ two";
 '@ -Encoding utf8
 $null=Invoke-Engine classic-reject '--precompile main.dnh --game-mode=woo' 1
 $null=Invoke-Engine bad-profile '--precompile main.dnh --game-mode=bad' 1
-$null=Invoke-Engine bad-offset '--headless --legacy-multiline-string-line-offset=bad' 1
+$null=Invoke-Engine bad-offset '--headless --mute=1 --legacy-multiline-string-line-offset=bad' 1
 $null=Invoke-Engine detected '--precompile main.dnh --simd=avx2'
-$detected=Invoke-Engine sx-hit '--headless --frames 4 --profile --game-mode=ph3sx'
+$detected=Invoke-Engine sx-hit '--headless --mute=1 --frames 4 --profile --game-mode=ph3sx'
 if($detected -notmatch 'cache_hits=1 programs=1' -or $detected -notmatch 'state=running'){throw $detected}
-$override=Invoke-Engine override-miss '--headless --frames 4 --profile --legacy-multiline-string-line-offset=on'
+$override=Invoke-Engine override-miss '--headless --mute=1 --frames 4 --profile --legacy-multiline-string-line-offset=on'
 if($override -notmatch 'cache_hits=0 programs=1' -or $override -notmatch 'state=running'){throw $override}
 $null=Invoke-Engine zlabel '--precompile main.dnh --game-mode=zlabel --legacy-multiline-string-line-offset=on --simd=avx2'
-$label=Invoke-Engine label-hit '--headless --frames 4 --profile --legacy-multiline-string-line-offset=on --game-mode=zlabel'
+$label=Invoke-Engine label-hit '--headless --mute=1 --frames 4 --profile --legacy-multiline-string-line-offset=on --game-mode=zlabel'
 if($label -notmatch 'cache_hits=1 programs=1' -or $label -notmatch 'state=running'){throw $label}
 'detected and explicit profiles share matching caches and isolate multiline overrides'
 $null = New-Item -ItemType Directory "$dir/script"
 Copy-Item -LiteralPath "$dir/main.dnh" -Destination "$dir/script/main.dnh"
 Set-Content "$dir/th_dnh.def" "standard.fps=60" -Encoding ascii
 Set-Content "$dir/menu.keys" @('4 OK','8 OK','12 OK') -Encoding ascii
-$menu=Invoke-Engine menu '--headless --game-mode=ph3sx --menu-only --keys menu.keys --frames 24 --profile'
+$menu=Invoke-Engine menu '--headless --mute=1 --game-mode=ph3sx --menu-only --keys menu.keys --frames 24 --profile'
 if($menu -notmatch 'headless frames=24 scene=[0-9]+ .*state=running' -or $menu -notmatch 'programs=1\b'){throw $menu}
 'package selected through the built-in script browser'
 & "$PSScriptRoot/finish-fixture.ps1" -Root (Get-Location).Path -Directory $dir
