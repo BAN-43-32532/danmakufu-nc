@@ -65,6 +65,11 @@ export rt::ClientServices client_services(rt::VfsHost&, engine::script::DialectP
 
 struct Menu;
 
+// Keep menu destruction in the implementation unit where Menu is complete.
+struct MenuDeleter {
+  auto operator()(Menu*) const noexcept -> void;
+};
+
 export struct Application {
   auto                                                               dump_projected_layers(std::string const&) -> void;
   auto                                                               task_count() const -> unsigned;
@@ -105,10 +110,10 @@ export struct Application {
   std::unique_ptr<System>                                system;
   bool                                                   package_only{};
 
-  std::unique_ptr<Menu> menu;
-  auto                  clear_menu() noexcept -> void;
-  engine::session::Fade fade;
-  auto                  launch(
+  std::unique_ptr<Menu, MenuDeleter> menu;
+  auto                               clear_menu() noexcept -> void;
+  engine::session::Fade              fade;
+  auto                               launch(
     std::shared_ptr<ScriptInformation const> const&,
     std::shared_ptr<ScriptInformation const> const&,
     ReplayInformation*,
@@ -200,6 +205,25 @@ export struct Application {
   std::uint32_t                          started    = 0;
   std::map<int, int>                     keys, stage_keys;
 };
+
+Application::Application(engine::session::EngineCore& owner, Configuration& settings):
+  core{owner},
+  config{settings},
+  graphics{[] {
+    engine::session::RenderHooks hooks;
+    hooks.failure.emplace([](std::string const& message) { journal.report(message); });
+    hooks.message.emplace([](std::string const& message, bool warning) {
+      journal.write(message, warning ? Level::warn : Level::info);
+    });
+    hooks.submitted.emplace([](std::size_t passes) { telemetry::Order::mark(telemetry::Order::submit, passes); });
+    hooks.profiling.emplace([] { return telemetry::Profile::get() != nullptr; });
+    hooks.render_drill  = telemetry::enabled("DNC_RENDER_DRILL");
+    hooks.profile_probe = telemetry::enabled("DNC_PROFILE_PROBE");
+    return hooks;
+  }()},
+  textures{engine::Callback<void(std::string const&)>{[](std::string const& name) {
+    journal.write("TextureManager: Texture released. [" + PathProperty::reduce_module_directory(name) + "]");
+  }}} {}
 
 export namespace executor {
 auto init(void** state, std::span<std::string_view const> args) -> SDL_AppResult;

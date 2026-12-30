@@ -479,6 +479,8 @@ struct Menu {
   }
 };
 
+auto MenuDeleter::operator()(Menu* value) const noexcept -> void { std::default_delete<Menu>{}(value); }
+
 auto Application::reset() -> void {
   scene_pending = true;
   files.clear();
@@ -488,10 +490,10 @@ auto Application::reset() -> void {
     transition();
     system.reset();
     auto const category = menu ? menu->category : 0;
-    menu                = std::make_unique<Menu>();
-    menu->category      = category;
-    menu->extended      = api.client.dialect && api.client.dialect->semantics.typed_int64;
-    menu->zlabel        = api.client.dialect && api.client.dialect->active == engine::script::Dialect::zlabel;
+    menu.reset(std::make_unique<Menu>().release());
+    menu->category = category;
+    menu->extended = api.client.dialect && api.client.dialect->semantics.typed_int64;
+    menu->zlabel   = api.client.dialect && api.client.dialect->active == engine::script::Dialect::zlabel;
     menu->free_players =
       ScriptInformation::find_player_script_information_list(Paths::get_player_script_root_directory(), menu->extended);
     ScriptInformation::sort_player_list(menu->free_players);
@@ -608,25 +610,6 @@ auto Application::render() -> void {
     if (auto tex = api.get_texture(game::Services::TARGET_TRANSITION))
       blit(*this, tex->data, full(*this), fade.alpha(), full(*this));
 }
-
-Application::Application(engine::session::EngineCore& owner, Configuration& settings):
-  core(owner),
-  config(settings),
-  graphics([] {
-    engine::session::RenderHooks hooks;
-    hooks.failure.emplace([](std::string const& message) { journal.report(message); });
-    hooks.message.emplace([](std::string const& message, bool warning) {
-      journal.write(message, warning ? Level::warn : Level::info);
-    });
-    hooks.submitted.emplace([](std::size_t passes) { telemetry::Order::mark(telemetry::Order::submit, passes); });
-    hooks.profiling.emplace([] { return telemetry::Profile::get() != nullptr; });
-    hooks.render_drill  = telemetry::enabled("DNC_RENDER_DRILL");
-    hooks.profile_probe = telemetry::enabled("DNC_PROFILE_PROBE");
-    return hooks;
-  }()),
-  textures(engine::Callback<void(std::string const&)>([](auto const& name) {
-    journal.write("TextureManager: Texture released. [" + PathProperty::reduce_module_directory(name) + "]");
-  })) {}
 
 auto Application::clear_menu() noexcept -> void { menu.reset(); }
 
