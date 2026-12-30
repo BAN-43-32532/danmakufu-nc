@@ -193,12 +193,16 @@ struct Loader {
     auto const* color   = attribute(p, cgltf_attribute_type_color);
     auto const* joints  = attribute(p, cgltf_attribute_type_joints);
     auto const* weights = attribute(p, cgltf_attribute_type_weights);
-    if(p.type!=cgltf_primitive_type_triangles||!pos||pos->type!=cgltf_type_vec3||pos->component_type!=cgltf_component_type_r_32f||
- (uv&&uv->type!=cgltf_type_vec2)||(normal&&normal->type!=cgltf_type_vec3)||
- (color&&color->type!=cgltf_type_vec3&&color->type!=cgltf_type_vec4)||
- (node.skin&&(!weights||!joints||weights->type!=cgltf_type_vec4||joints->type!=cgltf_type_vec4||
- (joints->component_type!=cgltf_component_type_r_8u&&joints->component_type!=cgltf_component_type_r_16u))))
-      return false;
+    if (!pos || pos->type != cgltf_type_vec3 || pos->component_type != cgltf_component_type_r_32f) return false;
+    if (p.type != cgltf_primitive_type_triangles) return false;
+    if (uv && uv->type != cgltf_type_vec2) return false;
+    if (normal && normal->type != cgltf_type_vec3) return false;
+    if (color && color->type != cgltf_type_vec3 && color->type != cgltf_type_vec4) return false;
+    if (node.skin) {
+      if (!weights || !joints || weights->type != cgltf_type_vec4 || joints->type != cgltf_type_vec4) return false;
+      auto const type = joints->component_type;
+      if (type != cgltf_component_type_r_8u && type != cgltf_component_type_r_16u) return false;
+    }
     auto const count = p.indices ? p.indices->count : pos->count;
     if (!count || count % 3 || !take(count, sizeof(ElfreinaVertex))) return false;
     auto& part    = out.parts.emplace_back();
@@ -333,8 +337,10 @@ struct Loader {
       }
       if (auto const* skin = node.skin) {
         auto const* inverse = skin->inverse_bind_matrices;
-        if(inverse&&(inverse->type!=cgltf_type_mat4||inverse->component_type!=cgltf_component_type_r_32f||inverse->count!=skin->joints_count))
-          return false;
+        if (inverse) {
+          if (inverse->type != cgltf_type_mat4 || inverse->component_type != cgltf_component_type_r_32f) return false;
+          if (inverse->count != skin->joints_count) return false;
+        }
         for (auto j = 0uz; j < skin->joints_count; ++j) {
           if (!skin->joints[j]) return false;
           if (!inverse) continue;

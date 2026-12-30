@@ -22,8 +22,8 @@ struct StreamInfo {
 
   // ph3sx selects RIFF or Ogg by the container, before interpreting a WAV codec.
   [[nodiscard]] constexpr auto supported_by_sx() const noexcept -> bool {
-    return !wave_extensible
-        && (wave_bytes != 0 || codec == audio::codec::ogg || codec == audio::codec::flac || codec == audio::codec::opus);
+    using enum audio::codec;
+    return !wave_extensible && (wave_bytes != 0 || codec == ogg || codec == flac || codec == opus);
   }
 
   [[nodiscard]] constexpr auto retrigger(std::uint64_t bytes, bool sx) const noexcept -> bool {
