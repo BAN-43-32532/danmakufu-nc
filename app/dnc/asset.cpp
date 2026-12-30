@@ -35,7 +35,8 @@ struct Application::StageAssets {
     constexpr auto capacity = 48uz << 20;
     for (auto const& entry: *entries) {
       auto const ext = engine::utility::ascii_case(PathProperty::get_file_extension(entry.name), false);
-      if (ext != ".png" && ext != ".bmp" && ext != ".jpg" && ext != ".jpeg") continue;
+      if (ext != ".png" && ext != ".bmp" && ext != ".jpg" && ext != ".jpeg" && ext != ".webp" && ext != ".dds")
+        continue;
       if (!entry.size || entry.size > capacity) continue;
       {
         std::scoped_lock lock{gate};
@@ -46,10 +47,10 @@ struct Application::StageAssets {
       if (!entry.read(item->encoded)) continue;
       auto const header = engine::image::probe(item->encoded);
       if (!header || std::uint64_t{header->width} * header->height > (capacity - entry.size) / 4) continue;
-      auto pixels = engine::image::decode(item->encoded);
+      auto pixels = engine::image::prepare_texture(item->encoded, engine::preload::bmp_color_key(entry.name));
       if (!pixels) continue;
       item->keyed = engine::preload::bmp_color_key(entry.name);
-      engine::image::apply_color_key(*pixels, item->keyed);
+
       item->pixels = std::move(*pixels);
       item->remember_alpha();
       auto const       footprint = item->pixels.rgba.size() + item->encoded.size();
@@ -92,8 +93,8 @@ auto Application::flush_manifest() -> void {
 }
 
 auto Application::connect_preload() -> void {
-  api.async_stage = !headless && (!sampling || loading_bench) && !telemetry::Order::active()
-                 && core.context.jobs.compute_workers() > 0;
+  api.async_stage =
+    !headless && (!sampling || loading_bench) && !telemetry::Order::active() && core.context.jobs.compute_workers() > 0;
   if (!api.async_stage) return;
   stage_assets = std::make_unique<StageAssets>();
   api.client.stage_fence.emplace([this](
@@ -150,7 +151,7 @@ auto Application::connect_preload() -> void {
     if (name.empty() || name.size() > 4096) return;
     auto const id  = PathProperty::get_unique(name);
     auto const ext = engine::utility::ascii_case(PathProperty::get_file_extension(id), false);
-    if (ext == ".png" || ext == ".bmp" || ext == ".jpg" || ext == ".jpeg" || ext == ".dds") {
+    if (ext == ".png" || ext == ".bmp" || ext == ".jpg" || ext == ".jpeg" || ext == ".dds" || ext == ".webp") {
       graphics.warmup.enqueue(id);
       return;
     }
@@ -160,6 +161,8 @@ auto Application::connect_preload() -> void {
       && ext != ".hlsl"
       && ext != ".wav"
       && ext != ".ogg"
+      && ext != ".opus"
+      && ext != ".flac"
       && ext != ".txt"
       && ext != ".dat"
       && ext != ".dnh"
@@ -185,7 +188,7 @@ auto Application::connect_preload() -> void {
         ~Done() { --state.pending; }
       } done{*state};
       if (files.epoch() != epoch) return;
-      if (ext == ".wav" || ext == ".ogg") {
+      if (ext == ".wav" || ext == ".ogg" || ext == ".opus" || ext == ".flac") {
         if (auto bytes = files.open(id)) sounds->prime(id, std::move(*bytes));
         return;
       }
@@ -526,12 +529,20 @@ auto Application::connect_assets() -> void {
       }
       auto data = read(id);
       if (!data) return std::unexpected(engine::mesh::ParseError{0, L"Cannot read mesh"});
-      auto result = rt::parse_mesh(
-        {*data, PathProperty::get_file_directory(id), mesh.skinned ? rt::MeshKind::skinned : rt::MeshKind::plain},
-        [this](auto const& name) { return image(name, Request::file); }
+      auto const dir    = PathProperty::get_file_directory(id);
+      auto const ext    = engine::utility::ascii_case(PathProperty::get_file_extension(id), false);
+      auto const modern = ext == ".glb" || ext == ".gltf" || engine::mesh::is_gltf(*data);
+      auto       result = rt::parse_mesh(
+        {*data,
+         dir,
+         modern         ? rt::MeshKind::gltf
+         : mesh.skinned ? rt::MeshKind::skinned
+                        : rt::MeshKind::plain},
+        [this](auto const& name) { return image(name, Request::file); },
+        [this, &dir](std::string const& name) { return read(PathProperty::get_unique(dir + name)); }
       );
       if (result) {
-        auto const kind = mesh.skinned ? "ElfreinaMesh" : "MetasequoiaMesh";
+        auto const kind = modern ? "glTF" : mesh.skinned ? "ElfreinaMesh" : "MetasequoiaMesh";
         journal.write(std::format("{}: Mesh loaded. [{}]", kind, PathProperty::reduce_module_directory(id)));
       }
       return result;
@@ -550,7 +561,7 @@ auto Application::connect_assets() -> void {
     }
     mesh.asset = *parsed;
     mesh.path_ = id;
-    if (mesh.skinned) {
+    if (mesh.skinned && !mesh.asset->gltf) {
       std::scoped_lock lock{shader_gate};
       if (auto it = effects.find("__NAME_DEFAULT_SKINNED_MESH__"); it != effects.end()) {
         mesh.skin         = std::make_unique<engine::dx::Shader>();
