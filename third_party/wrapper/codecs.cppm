@@ -3,6 +3,7 @@ module;
 #include <cstdio>
 #include <dr_flac.h>
 #include <dr_mp3.h>
+#include <opusfile.h>
 #include <vorbis/vorbisfile.h>
 export module dnc.vendor.codecs;
 // libvorbisfile checks errno after a short read from its C callback.
@@ -32,6 +33,17 @@ export using ::drmp3_seek_point;
 export using ::drmp3_seek_to_pcm_frame;
 export using ::drmp3_uint32;
 export using ::drmp3_uninit;
+export using ::OggOpusFile;
+export using ::OpusFileCallbacks;
+export using ::opus_int64;
+export using ::op_open_callbacks;
+export using ::op_free;
+export using ::op_pcm_total;
+export using ::op_pcm_tell;
+export using ::op_pcm_seek;
+export using ::op_read_float;
+export using ::op_head;
+export using ::op_link_count;
 export using ::ogg_int64_t;
 export using ::OggVorbis_File;
 export using ::ov_callbacks;

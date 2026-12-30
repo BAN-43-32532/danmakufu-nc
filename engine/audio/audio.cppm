@@ -5,7 +5,7 @@ export import dnc.engine.core.type;
 export import dnc.engine.simd;
 
 export namespace engine::audio {
-enum class codec : std::uint8_t { wav, ogg, mp3, flac };
+enum class codec : std::uint8_t { wav, ogg, mp3, flac, opus };
 
 inline constexpr std::uint32_t max_decoder_sample_rate = 384000;
 inline constexpr std::uint32_t max_decoder_channels    = 64;
@@ -22,7 +22,8 @@ struct StreamInfo {
 
   // ph3sx selects RIFF or Ogg by the container, before interpreting a WAV codec.
   [[nodiscard]] constexpr auto supported_by_sx() const noexcept -> bool {
-    return !wave_extensible && (wave_bytes != 0 || codec == audio::codec::ogg || codec == audio::codec::flac);
+    return !wave_extensible
+        && (wave_bytes != 0 || codec == audio::codec::ogg || codec == audio::codec::flac || codec == audio::codec::opus);
   }
 
   [[nodiscard]] constexpr auto retrigger(std::uint64_t bytes, bool sx) const noexcept -> bool {

@@ -28,7 +28,7 @@ macro(dnc_dependency name repo revision)
     dnc_checkout("${${name}_SOURCE_DIR}" "${revision}")
 endmacro()
 
-foreach(dep IN ITEMS sdl3 ${dnc_vector_dependency} libdeflate ogg vorbis dr_libs webp spdlog imgui ${dnc_image_library} core_math vkd3d_shader ${dnc_shader_dependencies} ${dnc_network_dependencies})
+foreach(dep IN ITEMS sdl3 ${dnc_vector_dependency} libdeflate ogg vorbis dr_libs opus webp spdlog imgui ${dnc_image_library} core_math vkd3d_shader ${dnc_shader_dependencies} ${dnc_network_dependencies})
     include(${CMAKE_CURRENT_LIST_DIR}/dep/${dep}.cmake)
 endforeach()
 
