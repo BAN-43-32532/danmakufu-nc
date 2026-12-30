@@ -9,8 +9,11 @@
 The archive is an unmodified generator output. CMake applies `integer_power.c.in` to the generated version of
 `intrinsic_pow` in the build tree. Upstream computes `exp2(exponent * log2(base))`, which loses signed bases for
 integer powers. The overlay uses multiplication by squaring for positive scalar literal powers from 2 to 128
-after normal argument conversion. Other exponents retain the upstream implementation. The shader cache includes
-the overlay hash. Recheck the insertion point and the signed even and odd power pixel test on a version change.
+after normal argument conversion. Other exponents retain the upstream implementation. CMake also applies
+`loop_budget.c.in` to `hlsl_codegen.c` in the build tree so implicit SM 4+ loop unrolling stops when the
+expanded IR draft reaches 512 instructions, keeping large nested blur loops compact (explicit `[unroll]` and
+SM < 4 retain upstream behavior). The shader cache includes both overlay hashes. Recheck the insertion points,
+the signed even and odd power pixel test, and the nested loop size test on a version change.
 
 The GL adapter uses the SPIRV-Cross C API. The build adds one checked setter to the library translation unit so
 allocation errors from the original void setter stay inside its exception boundary. A GL-only copy of a validated

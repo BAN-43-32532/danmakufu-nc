@@ -1,0 +1,50 @@
+/* vkd3d-shader 1.19 hlsl_codegen.c, loop_unrolling_unroll_loop. Keep explicit
+ * [unroll] and SM < 4 unchanged; cap implicit SM 4+ unrolling by expanded IR size
+ * so deeply nested blur loops stay compact like native d3dcompiler. */
+static unsigned int count_block_instrs(const struct hlsl_block *block, unsigned int limit)
+{
+    unsigned int count = 0;
+    struct hlsl_ir_node *node;
+
+    LIST_FOR_EACH_ENTRY(node, &block->instrs, struct hlsl_ir_node, entry)
+    {
+        if (++count >= limit)
+            return count;
+        switch (node->type)
+        {
+            case HLSL_IR_IF:
+            {
+                const struct hlsl_ir_if *iff = hlsl_ir_if(node);
+                count += count_block_instrs(&iff->then_block, limit - count);
+                if (count < limit)
+                    count += count_block_instrs(&iff->else_block, limit - count);
+                break;
+            }
+            case HLSL_IR_LOOP:
+            {
+                const struct hlsl_ir_loop *inner = hlsl_ir_loop(node);
+                count += count_block_instrs(&inner->iter, limit - count);
+                if (count < limit)
+                    count += count_block_instrs(&inner->body, limit - count);
+                break;
+            }
+            case HLSL_IR_SWITCH:
+            {
+                const struct hlsl_ir_switch *sw = hlsl_ir_switch(node);
+                const struct hlsl_ir_switch_case *c;
+                LIST_FOR_EACH_ENTRY(c, &sw->cases, struct hlsl_ir_switch_case, entry)
+                {
+                    if (count >= limit)
+                        break;
+                    count += count_block_instrs(&c->body, limit - count);
+                }
+                break;
+            }
+            default:
+                break;
+        }
+        if (count >= limit)
+            return count;
+    }
+    return count;
+}

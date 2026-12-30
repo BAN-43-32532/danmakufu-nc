@@ -99,6 +99,36 @@ auto main(int argc, char** argv) -> int {
   )
     return 9;
   auto ok = corpus.check("sample", *file, true);
+  {
+    constexpr std::string_view nested_blur = R"(
+sampler Tex0 : register(s0);
+float m_frame;
+float4 PS(float2 uv : TEXCOORD0) : COLOR0 {
+  float4 pix = 0;
+  for (float i = 0; i < 16; ++i) {
+    for (float j = 0; j < 64; ++j) {
+      float a = radians(45 + j * (360.0 / 64.0) + m_frame);
+      pix += tex2D(Tex0, uv + float2((i / 32.0) * cos(a), (i / 32.0) * sin(a)));
+    }
+  }
+  return pix / 8.0;
+}
+technique T { pass P { PixelShader = compile ps_3_0 PS(); } }
+)";
+    auto const                 prog = fx::compile(nested_blur);
+    auto                       glsl = std::expected<std::string, std::string>{std::unexpected("compile failed")};
+    if (prog && !prog->techniques.empty() && !prog->techniques[0].passes.empty()) {
+      if (auto mod = fx::translate_dxbc(prog->techniques[0].passes[0].pixel); mod && fx::validate_spirv(mod->words))
+        glsl = cross::spirv_to_glsl(mod->words, cross::GlslTarget::es_300);
+      else glsl = std::unexpected("translate failed");
+    }
+    if (!glsl || glsl->size() >= 65536 || (!glsl->contains("for (") && !glsl->contains("while ("))) {
+      std::println(
+        std::cerr, "nested_blur failed size={} err={}", glsl ? glsl->size() : 0, glsl ? "" : glsl.error()
+      );
+      ok = false;
+    } else std::println("nested_blur OK size={}", glsl->size());
+  }
   for (auto const& source: {
          vkd::Source{"[numthreads(1,1,1)] void main() {}", "main", "cs_5_0", {}},
          vkd::Source{"float4 main():SV_Target{return 1;}", "main", "ps_4_0", {}}

@@ -53,7 +53,7 @@ set_property(SOURCE engine/script/cache.cpp APPEND PROPERTY COMPILE_DEFINITIONS
 
 file(GLOB shader_signature_sources CONFIGURE_DEPENDS "engine/graphics/shader*.cpp" "engine/graphics/shader*.cppm"
     "engine/graphics/spirv*.cpp" "engine/graphics/spirv*.cppm" "third_party/overlay/integer_power.c.in"
-    "third_party/wrapper/vkd3d_shader*.*" "engine/graphics/rdef.cpp")
+    "third_party/overlay/loop_budget.c.in" "third_party/wrapper/vkd3d_shader*.*" "engine/graphics/rdef.cpp")
 set(shader_signature "${dnc_vkd3d_revision}:${platform}:${architecture}:${compiler}:${CMAKE_CXX_COMPILER_VERSION}:${CMAKE_BUILD_TYPE}:${DNC_ENABLE_UBSAN}")
 foreach(unit IN LISTS shader_signature_sources)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${unit}")
