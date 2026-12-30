@@ -1,11 +1,22 @@
 module;
 #include <cerrno>
 #include <cstdio>
+#include <dr_flac.h>
 #include <dr_mp3.h>
 #include <vorbis/vorbisfile.h>
 export module dnc.vendor.codecs;
 // libvorbisfile checks errno after a short read from its C callback.
 export inline void vorbis_read_error() noexcept { errno = EIO; }
+export using ::drflac;
+export using ::drflac_open;
+export using ::drflac_close;
+export using ::drflac_bool32;
+export using ::drflac_int64;
+export using ::drflac_seek_origin;
+export using ::DRFLAC_SEEK_CUR;
+export using ::DRFLAC_SEEK_END;
+export using ::drflac_read_pcm_frames_f32;
+export using ::drflac_seek_to_pcm_frame;
 export using ::drmp3;
 export using ::drmp3_bind_seek_table;
 export using ::drmp3_bool32;
