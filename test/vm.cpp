@@ -1108,6 +1108,26 @@ auto frontend_scopes(TypeRegistry& types) -> void {
       "let length = 17; let Arity = 25; let add = 0; function Total(){return length + Arity + add;} Capture(Total());",
       42
     );
+    run(
+      R"(
+      function Outer(){
+        function Arity(){return 19;}
+        function add(a,b){return 22;}
+        return Arity() + add(0,0) + 1;
+      }
+      Capture(Outer());
+    )",
+      42
+    );
+    if (profile.semantics.typed_int64)
+      run(
+        R"(
+        int n=0;
+        loop(3){for(int j=0; j<5; j++){if(j==1){continue;} if(j==3){break;} n++;}}
+        Capture(n);
+      )",
+        6
+      );
     if (profile.semantics.typed_int64) {
       run(
         R"(
@@ -1525,6 +1545,31 @@ void typed_cases(TypeRegistry& types, Runtime& runtime, fs::path const& path) {
   for (auto const& expression: {std::string(512, '!') + "true", std::string(512, '(') + "1" + std::string(512, ')')}) {
     CompiledScript code;
     check(!code.compile(types, "let v = " + expression + ";", functions));
+  }
+  {
+    CompiledScript nested;
+    check(nested.compile(
+      types,
+      R"(
+      let n=0;
+      task Outer() {
+        ascent(i in 0..3) {
+          task Child() { if (true) { break; } n=100; }
+          Child();
+          n++;
+        }
+      }
+      Outer();
+      loop(2) { loop(4) { n++; break; } n++; }
+      Capture(n);
+    )",
+      functions
+    ));
+    ScriptValue    result{};
+    VirtualMachine vm{&nested};
+    vm.data = &result;
+    vm.run();
+    check(!vm.get_error() && result.as_int() == 7);
   }
   for (std::string_view jump: {"break;", "loop(2){task jump(){break;}}", "sub finish(){break;} loop(2){finish;}"}) {
     CompiledScript classic;

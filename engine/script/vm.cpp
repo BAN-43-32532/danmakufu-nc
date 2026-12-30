@@ -2872,29 +2872,31 @@ slow_operand:
             for (environment* i = current; i != nullptr; i = i->parent) {
               i->ip = static_cast<unsigned>(i->sub->body.size());
 
-              if (c->command != CompiledScript::pc_break_routine) {
-                if (i->sub->kind == CompiledScript::bk_loop) {
-                  if (c->command == CompiledScript::pc_continue) break;
-                  environment* e = i->parent;
-                  if (!e || e->ip >= e->sub->body.size()) {
-                    raise_error(L"Invalid loop scope");
-                    break;
-                  }
-                  auto       rest = e->sub->body.subspan(e->ip);
-                  auto const end  = std::ranges::find(rest, CompiledScript::pc_loop_back, &Instruction::command);
-                  if (end == rest.end()) raise_error(L"Missing loop terminator");
-                  else e->ip += static_cast<unsigned>(end - rest.begin()) + 1;
-                  break;
-                }
-              } else {
-                if (
-                  i->sub->kind == CompiledScript::bk_sub
-                  || i->sub->kind == CompiledScript::bk_function
-                  || i->sub->kind == CompiledScript::bk_microthread
-                )
-                  break;
-                else if (i->sub->kind == CompiledScript::bk_loop) i->parent->stack.clear();
+              // A task can retain a lexical parent whose loop has already finished.
+              // Only inline scopes belong to this invocation's control flow.
+              auto const kind = i->sub->kind;
+              if (
+                kind == CompiledScript::bk_sub
+                || kind == CompiledScript::bk_function
+                || kind == CompiledScript::bk_microthread
+              )
+                break;
+              if (kind != CompiledScript::bk_loop) continue;
+              if (c->command == CompiledScript::pc_break_routine) {
+                i->parent->stack.clear();
+                continue;
               }
+              if (c->command == CompiledScript::pc_continue) break;
+              environment* e = i->parent;
+              if (!e || e->ip >= e->sub->body.size()) {
+                raise_error(L"Invalid loop scope");
+                break;
+              }
+              auto       rest = e->sub->body.subspan(e->ip);
+              auto const end  = std::ranges::find(rest, CompiledScript::pc_loop_back, &Instruction::command);
+              if (end == rest.end()) raise_error(L"Missing loop terminator");
+              else e->ip += static_cast<unsigned>(end - rest.begin()) + 1;
+              break;
             }
             break;
 

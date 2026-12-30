@@ -1405,7 +1405,7 @@ auto Parser::scan_current_scope(int level, std::vector<std::string> const* args,
         auto const pos = lex2.current;
         auto       sig = signature(lex2);
         if (error) return;
-        if (frame.front().contains(sig.name) && !compatibility_name(sig.name, engine->dialect_.active))
+        if (level == 0 && frame.front().contains(sig.name) && !compatibility_name(sig.name, engine->dialect_.active))
           return fail(L"Cannot overload builtin: " + to_wide(sig.name), lex2.line);
         auto  kind   = token == tk_function ? CompiledScript::bk_function
                      : token == tk_task     ? CompiledScript::bk_microthread
@@ -1488,7 +1488,7 @@ auto Parser::scan_current_scope(int level, std::vector<std::string> const* args,
       lex2.advance();
       if (failed(lex2)) return;
       if (cur == 0) {
-        if (frame.front().contains(lex2.word) && !compatibility_name(lex2.word, engine->dialect_.active))
+        if (level == 0 && frame.front().contains(lex2.word) && !compatibility_name(lex2.word, engine->dialect_.active))
           return fail(L"Cannot overload builtin: " + to_wide(lex2.word), lex2.line);
         if (current_frame->contains(lex2.word)) {
           std::wstring diagnostic;
@@ -1561,12 +1561,11 @@ auto Parser::scan_current_scope(int level, std::vector<std::string> const* args,
 }
 
 auto Parser::write_operation(CompiledScript::Block* block, char const* name, int clauses) -> void {
-  Symbol* s = nullptr;
-  if (engine->dialect_.semantics.typed_int64) s = search(std::string("$") + name);
-  if (!s) {
-    auto const it = frame.front().find(name);
-    if (it != frame.front().end()) s = &it->second;
-  }
+  auto& operators = frame.front();
+  auto  it        = operators.end();
+  if (engine->dialect_.semantics.typed_int64) it = operators.find(std::string{"$"} + name);
+  if (it == operators.end()) it = operators.find(name);
+  auto* s = it == operators.end() ? nullptr : &it->second;
   if (!s || !s->sub) return fail(to_wide(name) + L" is not defined as an operator.", lex->line);
   if (s->sub->arguments != clauses) {
     std::wstring diagnostic;
