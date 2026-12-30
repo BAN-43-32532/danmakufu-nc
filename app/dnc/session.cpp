@@ -580,7 +580,8 @@ auto executor::iterate(void* state) -> SDL_AppResult {
     if (!app->headless) {
       auto* fps            = &app->timing;
       auto  pause_for_blur = [&] {
-        if (app->sampling) return false;
+        // Wayland maps a window and grants focus only after the first buffer commit.
+        if (app->sampling || !app->graphics.frames) return false;
         bool const pause = app->pause_on_blur && !engine::platform::desktop::foreground(app->main_window);
         if (pause != app->blur_paused) {
           core.context.audio.set_suspended(pause);
