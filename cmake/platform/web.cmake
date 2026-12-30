@@ -12,7 +12,7 @@ function(dnc_configure_gui_app target description rc_file ico_file)
     set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS
         "${PROJECT_SOURCE_DIR}/app/dnc/web_shell.html" "${PROJECT_SOURCE_DIR}/app/dnc/host.js")
     target_link_options(${target} PRIVATE
-        -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3=1
+        -sUSE_FREETYPE=1 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3=1
         -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456
         -sMODULARIZE=1 -sEXPORT_NAME=DncModule -sINVOKE_RUN=0
         -sEXIT_RUNTIME=1 -sEXPORTED_FUNCTIONS=_main,_dnc_web_stop
@@ -41,3 +41,9 @@ list(APPEND dnc_platform_sources engine/platform/config_time_portable.cpp
 list(APPEND dnc_platform_sources engine/graphics/probe_portable.cpp engine/graphics/shader_portable.cpp)
 list(APPEND dnc_vendor_modules third_party/wrapper/audio.cppm)
 list(APPEND dnc_platform_sources engine/audio/system_sdl.cpp)
+list(APPEND dnc_vendor_modules third_party/wrapper/font.cppm)
+list(APPEND dnc_platform_sources engine/asset/text_portable.cpp engine/platform/desktop_portable.cpp)
+set_source_files_properties(third_party/wrapper/font.cppm PROPERTIES COMPILE_OPTIONS "-sUSE_FREETYPE=1")
+set_property(SOURCE engine/session/dx_binding.cpp engine/stg/stg_stage_binding.cpp
+    engine/stg/game_bullet.cpp engine/stg/game_play.cpp engine/stg/game_combat.cpp engine/stg/game.cpp
+    APPEND PROPERTY COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:Clang>:-ferror-limit=0>")
