@@ -66,6 +66,7 @@ set_property(SOURCE engine/graphics/shader_cache.cpp APPEND PROPERTY COMPILE_DEF
     DNC_SHADER_BUILD=0x${shader_signature}ULL)
 
 dnc_configure_simd(dnc_engine)
-foreach(target IN ITEMS SDL3-static ogg vorbis dr_mp3 dr_flac deflate core_math spdlog imgui dnc_engine dnc_log)
+foreach(target IN ITEMS SDL3-static ogg vorbis dr_mp3 dr_flac opus opusfile cgltf
+        deflate core_math spdlog imgui dnc_engine dnc_log)
     dnc_enable_fat_lto(${target})
 endforeach()
