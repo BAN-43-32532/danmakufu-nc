@@ -10,6 +10,10 @@ import dnc.engine.script.vm;
 import dnc.engine.script.dialect;
 import dnc.engine.simd;
 
+namespace chrono = std::chrono;
+namespace fs     = std::filesystem;
+namespace ranges = std::ranges;
+
 namespace {
 using namespace engine::script;
 
@@ -203,11 +207,11 @@ void mixed_flow(Isa target) {
     a.into_raw();
     return ok;
   };
-  auto const path = std::filesystem::current_path() / "jit_mixed_test";
+  auto const path = fs::current_path() / "jit_mixed_test";
   Cache      cache{path.wstring(), 812};
   bool       wide = target == Isa::avx2;
   auto       file = path / (wide ? "812.avx2" : "812.sse2");
-  std::filesystem::remove(file);
+  fs::remove(file);
   std::array pool{Value::string(nullptr, L"abc"), Value(true), Value(3.)};
   for (bool warm: {false, true}) {
     Native n;
@@ -217,7 +221,7 @@ void mixed_flow(Isa target) {
     auto disk = cache.read_native(wide);
     check(disk.size() > 8);
     std::array<std::byte, 8> header{};
-    std::ranges::copy_n(disk.begin(), 8, header.begin());
+    ranges::copy_n(disk.begin(), 8, header.begin());
     check(std::bit_cast<std::uint64_t>(header) == 0x444e48000000000dULL);
     auto        view = n.snapshot();
     auto const* m    = view.find(0);
@@ -241,9 +245,9 @@ void mixed_flow(Isa target) {
   Native rejected;
   rejected.prepare(p, cache, mode);
   check(rejected.stats().rejected == 1 && rejected.stats().compiled == 1);
-  std::filesystem::remove(file);
-  check(std::filesystem::remove(path / engine::io::native_key));
-  check(std::filesystem::remove(path));
+  fs::remove(file);
+  check(fs::remove(path / engine::io::native_key));
+  check(fs::remove(path));
 }
 
 void direct_flow(Isa target) {
@@ -518,9 +522,8 @@ void typed_flow(Isa target, DialectProfile dialect) {
     @Read { Record(i, mask, q, quotient, rem, powered, x, y, z, classified); }
     @Zero { q = i ~/ 0i; }
   )dnc";
-  auto path = std::filesystem::current_path() /
-              std::format("typed-flow-{}", std::chrono::steady_clock::now().time_since_epoch().count());
-  check(std::filesystem::create_directory(path));
+  auto path = fs::current_path() / std::format("typed-flow-{}", chrono::steady_clock::now().time_since_epoch().count());
+  check(fs::create_directory(path));
   Snapshot reference;
   unsigned pass{};
   for (auto mode: {Jit::off, Jit::sync, Jit::async, Jit::sync}) {
@@ -589,7 +592,7 @@ void typed_flow(Isa target, DialectProfile dialect) {
     check(vm.get_error() && vm.get_error_message() == L"Integer division by zero");
     ++pass;
   }
-  std::filesystem::remove_all(path);
+  fs::remove_all(path);
 }
 
 void tier(Isa target) {
@@ -602,11 +605,11 @@ void tier(Isa target) {
   flow(target);
   expression(target);
   auto const  p    = arithmetic();
-  auto const  path = std::filesystem::current_path() / "native-test";
+  auto const  path = fs::current_path() / "native-test";
   Cache const cache{path.wstring(), 4711};
   bool const  wide = target == Isa::avx2;
   auto const  file = path / (wide ? "4711.avx2" : "4711.sse2");
-  std::filesystem::remove(file);
+  fs::remove(file);
   auto const run = [](Native& vm, unsigned count) {
     auto* trace = vm.lookup({0, count});
     check(trace && vm.executable() && trace->size == 1);
@@ -659,7 +662,7 @@ void tier(Isa target) {
   broken.prepare(p, cache, {Jit::offline, target});
   check(broken.stats().rejected == 1 && broken.stats().compiled == 1);
   run(broken, 27);
-  std::filesystem::resize_file(file, 1);
+  fs::resize_file(file, 1);
   engine::jobs::JobSystem jobs;
   check(jobs.start().has_value());
   Native async;
@@ -668,9 +671,9 @@ void tier(Isa target) {
   jobs.stop();
   run(async, 1024);
   check(async.stats().compiled == 1);
-  std::filesystem::remove(file);
-  check(std::filesystem::remove(path / engine::io::native_key));
-  check(std::filesystem::remove(path));
+  fs::remove(file);
+  check(fs::remove(path / engine::io::native_key));
+  check(fs::remove(path));
 }
 }  // namespace
 

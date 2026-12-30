@@ -3,6 +3,8 @@ import std;
 import dnc.vendor.sdl;
 import dnc.engine.asset.unicode;
 
+namespace ranges = std::ranges;
+
 namespace engine::io {
 auto native_path(std::wstring_view path) -> Path { return native_path(utf8_path(path)); }
 
@@ -77,7 +79,7 @@ auto list_directory(std::string_view path) -> result<std::vector<DirEntry>> {
     );
   }
   if (ec) return std::unexpected(error::read_failed);
-  std::ranges::sort(entries, {}, &DirEntry::name);
+  ranges::sort(entries, {}, &DirEntry::name);
   return entries;
 }
 }  // namespace engine::io

@@ -15,6 +15,10 @@ import dnc.engine.script.native;
 import dnc.engine.core.type;
 import dnc.engine.core.runtime;
 
+namespace ranges = std::ranges;
+namespace views  = std::views;
+namespace meta   = std::meta;
+
 // --- merged from engine/script/adapter.cppm ---
 
 export namespace engine::script {
@@ -114,7 +118,7 @@ struct DxAdapter {
       return ScriptValue(vm.get_engine()->get_string_type(), result);
     else if constexpr (std::is_same_v<T, std::string>) return ScriptValue(vm.get_engine()->get_string_type(), result);
     else if constexpr (std::is_same_v<T, std::vector<std::string>>) {
-      auto strings = result | std::views::transform(to_script_text) | std::ranges::to<std::vector>();
+      auto strings = result | views::transform(to_script_text) | ranges::to<std::vector>();
       return static_cast<Host*>(vm.data)->create_string_array_value(strings);
     } else if constexpr (std::is_same_v<T, std::vector<int>>)
       return static_cast<Host*>(vm.data)->create_integer_array(result);
@@ -147,7 +151,7 @@ struct DxAdapter {
     }
 
     static constexpr std::array<bool, sizeof...(Args)> views{std::same_as<Args, std::string_view>...};
-    using Scratch = std::array<std::string, std::ranges::count(views, true)>;
+    using Scratch = std::array<std::string, ranges::count(views, true)>;
 
     template<bool Numeric, class T, std::size_t I, class Input>
     static auto argument(void* owner, VirtualMachine* vm, Input const* args, std::size_t count, Scratch& scratch)
@@ -286,13 +290,12 @@ struct DxAdapter {
 
   template<class Host, auto fn, class Owner, class R, class Aggregate>
   static consteval auto describe_aggregate(std::string_view name, bool leaf, NumericBinding numeric) -> Entry {
-    static constexpr auto members = std::define_static_array(
-      std::meta::nonstatic_data_members_of(^^Aggregate, std::meta::access_context::unchecked())
-    );
+    static constexpr auto members =
+      std::define_static_array(meta::nonstatic_data_members_of(^^Aggregate, meta::access_context::unchecked()));
     constexpr auto field_types = [&]<std::size_t... I>(std::index_sequence<I...>) {
-      return std::array<std::meta::info, sizeof...(I)>{std::meta::type_of(members[I])...};
+      return std::array<meta::info, sizeof...(I)>{meta::type_of(members[I])...};
     }(std::make_index_sequence<members.size()>{});
-    using Fields = [:std::meta::substitute(^^Parameters, field_types):];
+    using Fields = [:meta::substitute(^^Parameters, field_types):];
     return describe<Host, fn, Owner, R>(name, leaf, numeric, Fields{});
   }
 
@@ -487,7 +490,7 @@ class ScriptGroup {
       append  = false;
       node->snapshot(batch.refresh, type);
       for (auto const& item: batch.refresh)
-        if (std::ranges::find(batch.owners, item) == batch.owners.end()) batch.owners.push_back(item);
+        if (ranges::find(batch.owners, item) == batch.owners.end()) batch.owners.push_back(item);
       batch.refresh.clear();
     }
     batch.owners.clear();
@@ -592,8 +595,8 @@ class ScriptGroup {
   [[nodiscard]] auto threads(auto count) -> int {
     int total{};
     for (auto const& owner: table().running()) {
-      int n  = std::ranges::max(0, count(owner));
-      total += std::ranges::min(n, std::numeric_limits<int>::max() - total);
+      int n  = ranges::max(0, count(owner));
+      total += ranges::min(n, std::numeric_limits<int>::max() - total);
     }
     return total;
   }
@@ -995,7 +998,7 @@ class ScriptClientBase {
   auto create_real_array_value(std::span<double const> list) -> value;
 
   auto create_integer_array(auto const& list) -> value {
-    if (!typed_script()) return create_real_array_value(list | std::ranges::to<std::vector<double>>());
+    if (!typed_script()) return create_real_array_value(list | ranges::to<std::vector<double>>());
     auto* types  = get_default_script_type_manager();
     auto* array  = types->get_array_type(types->get_int_type());
     auto  result = value::from_cell(script::Value::sequence(array));
@@ -1198,7 +1201,7 @@ class ScriptClientBase {
   auto add_function() -> void {
     static_assert(std::is_const_v<std::remove_reference_t<decltype(Table)>>);
     static auto const key  = signature(Table);
-    static bool const core = std::ranges::all_of(Table, [](auto const& f) {
+    static bool const core = ranges::all_of(Table, [](auto const& f) {
       return f.dialects == std::to_underlying(::engine::script::Dialect::core);
     });
     if (script::matches(profile_.enabled, script::Dialect::ph3sx)) {
@@ -1206,7 +1209,7 @@ class ScriptClientBase {
       // overload ahead of legacy bindings of the same name and arity.
       for (auto const& f: Table) {
         if (!(f.dialects & profile_.enabled)) continue;
-        auto existing = std::ranges::find_if(func_, [&](auto const& item) {
+        auto existing = ranges::find_if(func_, [&](auto const& item) {
           return item.name == f.name
               && (item.arguments == f.arguments
                   || (f.variadic && item.arguments >= f.arguments)

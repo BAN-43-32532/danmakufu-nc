@@ -10,6 +10,10 @@ import dnc.engine.session.preload;
 import dnc.engine.session.content;
 import dnc.engine.core.job;
 
+namespace chrono = std::chrono;
+namespace fs     = std::filesystem;
+namespace ranges = std::ranges;
+
 namespace {
 auto check(bool ok, std::source_location loc = std::source_location::current()) -> void {
   if (!ok) {
@@ -136,9 +140,9 @@ auto restore_batch(std::string const& backend) -> void {
   session.request.name           = backend;
   session.request.strict         = true;
   check(session.start());
-  auto const root = std::filesystem::temp_directory_path()
-                  / ("dnc_warm_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-  std::filesystem::create_directories(root);
+  auto const root =
+    fs::temp_directory_path() / ("dnc_warm_" + std::to_string(chrono::steady_clock::now().time_since_epoch().count()));
+  fs::create_directories(root);
   engine::preload::PreloadManifest manifest;
   manifest.fonts.push_back({"Score 001122", {}});
   auto const count = backend == "d3d11" ? 132u : 4u;
@@ -149,7 +153,7 @@ auto restore_batch(std::string const& backend) -> void {
     manifest.textures.push_back(engine::io::utf8_path(path));
   }
   check(static_cast<bool>(session.warmup.start(manifest, jobs, catalog, vfs, "")));
-  for (int i = 0; i < 5000 && session.warmup.pending(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  for (int i = 0; i < 5000 && session.warmup.pending(); ++i) std::this_thread::sleep_for(chrono::milliseconds(1));
   check(!session.warmup.pending());
   session.scene(1);
   check(session.images.empty());
@@ -157,7 +161,7 @@ auto restore_batch(std::string const& backend) -> void {
     session.begin_slack();
     check(!session.slack_step(100));
     check(session.slack_step(8'000'000));
-    check(session.images.size() == std::ranges::min(count, (i + 1) * 4));
+    check(session.images.size() == ranges::min(count, (i + 1) * 4));
   }
   check(session.atlas.rasterizations());
   check(session.images.size() == count && !session.warmup.has_work());
@@ -173,8 +177,8 @@ auto restore_batch(std::string const& backend) -> void {
   catalog.change([] { return true; });
   check(!session.find_preloaded(manifest.textures[1], make_image(2)->encoded));
   check(session.start() && !image->handle.generation && session.resolve(image).generation);
-  for (auto const& path: manifest.textures) check(std::filesystem::remove(path));
-  std::filesystem::remove(root);
+  for (auto const& path: manifest.textures) check(fs::remove(path));
+  fs::remove(root);
   jobs.stop();
 }
 }  // namespace
@@ -220,8 +224,7 @@ int main() {
     unsigned                     steps{};
     pacer.run_slack_maintenance(deadline, 1'000'000, [&] {
       auto const before = session.images.size();
-      auto const left =
-        std::ranges::max(std::int64_t{}, static_cast<std::int64_t>(deadline - pacer.now_ns() - 1'000'000));
+      auto const left   = ranges::max(std::int64_t{}, static_cast<std::int64_t>(deadline - pacer.now_ns() - 1'000'000));
       auto more = session.slack_step(static_cast<std::uint64_t>(left));
       if (!more && session.images.size() > 1) {
         session.begin_slack();

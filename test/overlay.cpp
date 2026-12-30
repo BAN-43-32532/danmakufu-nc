@@ -8,6 +8,8 @@ import dnc.engine.session.presentation;
 import dnc.engine.core.log;
 import dnc.engine.core.type;
 
+namespace ranges = std::ranges;
+
 namespace {
 using namespace engine;
 using namespace engine::graphics;
@@ -195,7 +197,7 @@ void exercise() {
       counts[3]
     );
     std::cout.flush();
-    check(std::ranges::all_of(counts, [](int n) { return n > 0; }));
+    check(ranges::all_of(counts, [](int n) { return n > 0; }));
     ui.select(overlay::Panel::events, "Failure");
     draw();
     auto filtered = count(pixels());

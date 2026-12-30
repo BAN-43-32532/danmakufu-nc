@@ -3,6 +3,9 @@ import std;
 import dnc.engine.core.callback;
 import dnc.engine.core.utility;
 
+namespace ranges = std::ranges;
+namespace views  = std::views;
+
 namespace engine::runtime {
 namespace chrono = std::chrono;
 
@@ -163,7 +166,7 @@ auto TextureCatalog::complete(
     auto       hash = fnv1a_offset_basis;
     for (auto v: data) hash = (hash ^ std::to_integer<unsigned>(v)) * fnv1a_prime;
     std::string prefix;
-    for (auto v: data.first(std::ranges::min(data.size(), diagnostic_prefix_bytes)))
+    for (auto v: data.first(ranges::min(data.size(), diagnostic_prefix_bytes)))
       std::format_to(std::back_inserter(prefix), "{:02x}", std::to_integer<unsigned>(v));
     return std::format(
       "{} zlib_rc={} bytes={} first{}={} fingerprint={:016x}",
@@ -259,7 +262,7 @@ auto TextureCatalog::snapshot(bool clear) const -> std::vector<TextureRef> {
   decltype(index_->named) old;
   std::scoped_lock        lock(index_->gate);
   live.reserve(index_->entries.size());
-  for (auto const& weak: index_->entries | std::views::values)
+  for (auto const& weak: index_->entries | views::values)
     if (auto data = weak.lock()) live.emplace_back(std::move(data));
   if (clear) {
     old.swap(index_->named);

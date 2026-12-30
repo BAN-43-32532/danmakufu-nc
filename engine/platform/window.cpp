@@ -12,6 +12,8 @@ import std;
 import dnc.engine.session.presentation;
 import dnc.vendor.sdl;
 
+namespace ranges = std::ranges;
+
 namespace engine::platform {
 auto normalize_arguments(int argc, char const* const* argv) -> std::vector<std::string_view> {
   if (argc <= 0 || !argv) return {};
@@ -199,7 +201,7 @@ auto client_bounds(std::uint32_t display) noexcept -> ClientBounds {
   SDL_Rect bounds{};
   if (!display || !SDL_GetDisplayUsableBounds(display, &bounds))
     return {std::numeric_limits<int>::max(), std::numeric_limits<int>::max()};
-  auto const     scale          = std::ranges::max(1.f, SDL_GetDisplayContentScale(display));
+  auto const     scale          = ranges::max(1.f, SDL_GetDisplayContentScale(display));
   // Reserve a conventional 32 logical pixel caption before WM decoration
   // information is available. SDL refreshes the border measurements after creation.
   constexpr auto caption_height = 32.;
@@ -221,7 +223,7 @@ auto client_bounds(std::uint32_t display) noexcept -> ClientBounds {
     extra_h = static_cast<int>(rect.bottom - rect.top);
   }
 #endif
-  return {std::ranges::max(1, bounds.w - extra_w), std::ranges::max(1, bounds.h - extra_h)};
+  return {ranges::max(1, bounds.w - extra_w), ranges::max(1, bounds.h - extra_h)};
 }
 
 auto Window::open(WindowConfig const& config) -> status {
@@ -243,8 +245,8 @@ auto Window::open(WindowConfig const& config) -> status {
   auto [max_w, max_h] = client_bounds(display);
   auto sizes          = presentation::window_size_presets(config.logical_width, config.logical_height);
   for (auto const [cw, ch]: config.custom_sizes) sizes.push_back({cw, ch});
-  std::ranges::sort(sizes, {}, [](auto size) { return std::pair{size.width, size.height}; });
-  sizes.erase(std::ranges::unique(sizes).begin(), sizes.end());
+  ranges::sort(sizes, {}, [](auto size) { return std::pair{size.width, size.height}; });
+  sizes.erase(ranges::unique(sizes).begin(), sizes.end());
   auto [width, height] = presentation::fit_window({config.width, config.height}, {max_w, max_h}, sizes);
   impl_->window        = sdl::create_on_display(
     config.title.c_str(), width, height, sdl::window_high_pixel_density | sdl::window_hidden | config.flags, display
@@ -258,8 +260,8 @@ auto Window::open(WindowConfig const& config) -> status {
     if (SDL_GetDisplayUsableBounds(display, &usable)) {
       int top{}, left{}, bottom{}, right{};
       SDL_GetWindowBordersSize(impl_->window, &top, &left, &bottom, &right);
-      auto const pos_x = usable.x + left + std::ranges::max(0, (usable.w - left - right - width) / 2);
-      auto const pos_y = usable.y + top + std::ranges::max(0, (usable.h - top - bottom - height) / 2);
+      auto const pos_x = usable.x + left + ranges::max(0, (usable.w - left - right - width) / 2);
+      auto const pos_y = usable.y + top + ranges::max(0, (usable.h - top - bottom - height) / 2);
       SDL_SetWindowPosition(impl_->window, pos_x, pos_y);
     }
   }

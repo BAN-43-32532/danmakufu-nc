@@ -11,6 +11,8 @@ import dnc.engine.platform;
 import dnc.engine.graphics;
 import dnc.engine.core.type;
 
+namespace ranges = std::ranges;
+
 namespace {
 constexpr auto unavailable = 77;
 
@@ -284,7 +286,7 @@ auto check_queues(Surface const& surface, VkPhysicalDevice device, Modules const
   if (extensions(device, nullptr, &count, nullptr) != VK_SUCCESS) return 1;
   auto names = std::vector<VkExtensionProperties>(count);
   if (extensions(device, nullptr, &count, names.data()) != VK_SUCCESS) return 1;
-  if (std::ranges::none_of(names, [](auto const& item) {
+  if (ranges::none_of(names, [](auto const& item) {
     return std::string_view{item.extensionName} == VK_KHR_SWAPCHAIN_EXTENSION_NAME;
   }))
     return unavailable;
@@ -460,8 +462,8 @@ auto main(int argc, char** argv) -> int {
   auto const& present = modules.at(6);
   // SM5 coarse partial derivatives, texture dimensions and explicit LOD.
   for (auto op: {122u, 124u, 61u, 72u})
-    if (!std::ranges::contains(sprite.opcodes, op)) return 1;
-  if (std::ranges::count(present.opcodes, 72u) < 12) return 1;
+    if (!ranges::contains(sprite.opcodes, op)) return 1;
+  if (ranges::count(present.opcodes, 72u) < 12) return 1;
   auto missing_control = sprite.words;
   for (std::size_t i = 5; i < missing_control.size(); i += missing_control[i] >> 16u) {
     if ((missing_control[i] & 65535u) == 17 && missing_control[i + 1] == 51) {

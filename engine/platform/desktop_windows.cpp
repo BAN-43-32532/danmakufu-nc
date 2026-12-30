@@ -22,14 +22,19 @@ import dnc.engine.core.type;
 import dnc.engine.stg.replay;
 import dnc.engine.session.render_session;
 
+namespace chrono = std::chrono;
+namespace fs     = std::filesystem;
+namespace ranges = std::ranges;
+namespace views  = std::views;
+
 namespace engine::platform::desktop {
 namespace rt = engine::runtime;
 static_assert(bold == FW_BOLD && default_charset == DEFAULT_CHARSET);
 
 auto open_folder(std::string_view path) -> bool {
   std::error_code ec;
-  auto            folder = std::filesystem::absolute(io::native_path(path), ec);
-  if (ec || !std::filesystem::is_directory(folder, ec)) return false;
+  auto            folder = fs::absolute(io::native_path(path), ec);
+  if (ec || !fs::is_directory(folder, ec)) return false;
   return reinterpret_cast<std::intptr_t>(
            ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL)
          )
@@ -72,7 +77,7 @@ auto cycle_ms() noexcept -> double {
   if (hz <= 0) return 0.;
   auto const first{counter()};
   auto const start{cycles()};
-  std::this_thread::sleep_for(std::chrono::milliseconds{4});
+  std::this_thread::sleep_for(chrono::milliseconds{4});
   auto const ticks{cycles() - start};
   auto const delta{counter() - first};
   if (ticks > 0 && delta > 0)
@@ -151,7 +156,7 @@ auto units(std::string_view input) -> int {
   std::vector<WORD> flags(text.size());
   if (!GetStringTypeExW(0, CT_CTYPE3, text.data(), static_cast<int>(text.size()), flags.data())) return 0;
   return static_cast<int>(text.size() * 2)
-       - static_cast<int>(std::ranges::count_if(flags, [](WORD w) { return (w & C3_HALFWIDTH) != 0; }));
+       - static_cast<int>(ranges::count_if(flags, [](WORD w) { return (w & C3_HALFWIDTH) != 0; }));
 }
 
 namespace {
@@ -196,7 +201,7 @@ struct Metrics {
       f.pitch,
       {}
     };
-    std::ranges::copy(f.family | std::views::take(LF_FACESIZE - 1), result.lfFaceName);
+    ranges::copy(f.family | views::take(LF_FACESIZE - 1), result.lfFaceName);
     return result;
   }
 
@@ -260,7 +265,7 @@ struct Metrics {
       SIZE extent{};
       if (GetTextExtentPoint32W(dc.get(), point.data(), static_cast<int>(point.size()), &extent))
         advance = static_cast<int>(extent.cx);
-      if (advance <= 0) advance = std::ranges::max(1, static_cast<int>(tm.tmAveCharWidth));
+      if (advance <= 0) advance = ranges::max(1, static_cast<int>(tm.tmAveCharWidth));
     }
     SelectObject(dc.get(), old);
     if (!ok) return {};

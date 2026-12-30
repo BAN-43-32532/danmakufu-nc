@@ -27,6 +27,9 @@ import dnc.engine.session.vfs_host;
 import dnc.engine.script;
 import dnc.engine.script.vm;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+
 namespace game      = engine::stg::game;
 namespace collision = engine::collision;
 using game::DxScript;
@@ -55,7 +58,7 @@ using game::StgStageSystemScript;
 
 namespace {
 using namespace engine::ecs;
-using Clock   = std::chrono::steady_clock;
+using Clock   = chrono::steady_clock;
 using Target  = std::shared_ptr<StgIntersectionTarget>;
 using Targets = std::vector<Target>;
 using enum collision::Channel;
@@ -83,7 +86,7 @@ void storage() {
   check(sparse.get(0).empty());
   StableOrder       sort;
   std::array<Id, 6> key{100, 0, 40, 100, 40, 0}, rank{4, 0, 2, 5, 3, 1};
-  check(std::ranges::equal(sort.scatter(key, 101), rank));
+  check(ranges::equal(sort.scatter(key, 101), rank));
   check(sort.scatter(key, 100).empty());
   MotionCost price{1000., 1., 10.};
   check(!price.profitable(1, 0, 4096) && !price.profitable(4, 1024, 0));
@@ -117,7 +120,7 @@ void storage() {
       auto r = boxes[j];
       if (q.left <= r.right && r.left <= q.right && q.top <= r.bottom && r.top <= q.bottom) ids.push_back(j);
     }
-    check(std::ranges::equal(grid.query(q), ids));
+    check(ranges::equal(grid.query(q), ids));
   }
   grid.reset();
   check(grid.query({}).empty());
@@ -390,19 +393,19 @@ struct Scene {
       for (Id i = 0; i < priorities.size(); ++i) buckets[priorities[i]].push_back(i);
       auto it = draw.begin();
       for (auto& b: buckets) {
-        it = std::ranges::copy(b, it).out;
+        it = ranges::copy(b, it).out;
         b.clear();
       }
     } else {
       for (Id i = 0; i < priorities.size(); ++i) bins[priorities[i]].push_back(i);
       auto it = draw.begin();
       for (auto& bucket: bins) {
-        it = std::ranges::copy(bucket, it).out;
+        it = ranges::copy(bucket, it).out;
         bucket.clear();
       }
     }
     auto t3 = Clock::now();
-    auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+    auto ms = [](auto a, auto b) { return chrono::duration<double, std::milli>(b - a).count(); };
     return {ms(t0, t1), ms(t1, t2), ms(t2, t3), ms(t0, t3)};
   }
 };
@@ -436,7 +439,7 @@ void density(Id n, engine::jobs::JobSystem& jobs, int rounds) {
       for (Id k = 0; k < n; ++k) {
         auto r = b.moves.result(*b.moves.slot(b.handles[k]));
         Body actual{r.x, r.y, r.a, k % 2 ? r.b : b.state[k].angle};
-        check(std::ranges::equal(std::as_bytes(std::span{&a.state[k], 1}), std::as_bytes(std::span{&actual, 1})));
+        check(ranges::equal(std::as_bytes(std::span{&a.state[k], 1}), std::as_bytes(std::span{&actual, 1})));
       }
       check(a.observer->seen == b.observer->seen && !a.observer->seen.empty());
       check(a.draw == b.draw);
@@ -444,7 +447,7 @@ void density(Id n, engine::jobs::JobSystem& jobs, int rounds) {
   }
   for (std::size_t i = 0; i < stats.size(); ++i) {
     auto& s = stats[i];
-    std::ranges::sort(s, [](auto a, auto b) { return a.total < b.total; });
+    ranges::sort(s, [](auto a, auto b) { return a.total < b.total; });
     auto t = s[s.size() / 2];
     std::print(
       "density {:d} {} {:.6f} {:.6f} {:.6f} {:.6f} {:.6f}\n",
@@ -457,7 +460,7 @@ void density(Id n, engine::jobs::JobSystem& jobs, int rounds) {
       s[(s.size() * 95 - 1) / 100].total
     );
     std::print("parallel {:d} {} {:d}\n", n, labels[i].data(), scenes[i]->dispatches);
-    std::ranges::sort(s, [](auto a, auto b) { return a.movement < b.movement; });
+    ranges::sort(s, [](auto a, auto b) { return a.movement < b.movement; });
     std::print(
       "motion {:d} {} {:.6f} {:.6f}\n",
       n,
@@ -884,7 +887,7 @@ struct RegistryProbe: T {
 
   auto functions(std::size_t count) const {
     check(this->func_.size() >= count);
-    return std::ranges::count_if(std::span(this->func_).last(count), [](auto const& fn) { return !fn.literal; });
+    return ranges::count_if(std::span(this->func_).last(count), [](auto const& fn) { return !fn.literal; });
   }
 
   void dump(char const* surface, unsigned count) const {
@@ -943,8 +946,8 @@ void stage_bindings() {
   auto const  first     = entries.size() - 269;
   auto const  stage_fns = std::span(entries).subspan(first, 187);
   check(
-    std::ranges::is_sorted(stage_fns, {}, &engine::script::NativeFunction::name)
-    && std::ranges::any_of(stage_fns, [](auto const& fn) { return fn.name == "SaveCommonDataAreaToReplayFile"; })
+    ranges::is_sorted(stage_fns, {}, &engine::script::NativeFunction::name)
+    && ranges::any_of(stage_fns, [](auto const& fn) { return fn.name == "SaveCommonDataAreaToReplayFile"; })
   );
   check(entries[first + 187].name == "SCREEN_WIDTH" && entries[first + 187].number == 640);
   unsigned numeric = 0, patterns = 0;
@@ -1417,11 +1420,11 @@ void queries(engine::jobs::JobSystem& jobs, bool bench) {
         frame.run(player_enemy, plan, [&](auto, auto shot) { seen.push_back(static_cast<int>(shot.id)); }, [](auto) {
           return true;
         }, [] { return 0; });
-        if (r) times.push_back(std::chrono::duration<double, std::micro>(Clock::now() - t).count());
+        if (r) times.push_back(chrono::duration<double, std::micro>(Clock::now() - t).count());
         if (expected.empty()) expected = seen;
         check(!expected.empty() && expected == seen);
       }
-      std::ranges::sort(times);
+      ranges::sort(times);
       std::print("query {:d} {:.0f} {:.3f}\n", rows, pitch, times[times.size() / 2]);
     }
   }
@@ -1478,21 +1481,21 @@ void semantic(Id n, unsigned samples) {
       for (std::size_t k = 0; k < blocks; ++k) t.plan.polar(t.polar[k], bounds, t.b[k]);
       auto const end = Clock::now();
       if (frame >= 4) {
-        t.times[0].push_back(std::chrono::duration<double, std::micro>(split - start).count());
-        t.times[1].push_back(std::chrono::duration<double, std::micro>(end - split).count());
+        t.times[0].push_back(chrono::duration<double, std::micro>(split - start).count());
+        t.times[1].push_back(chrono::duration<double, std::micro>(end - split).count());
       }
     }
     auto const& ref = trials.front();
     for (auto const& t: trials) {
-      check(std::ranges::equal(std::as_bytes(std::span{ref.xy}), std::as_bytes(std::span{t.xy})));
-      check(std::ranges::equal(std::as_bytes(std::span{ref.polar}), std::as_bytes(std::span{t.polar})));
+      check(ranges::equal(std::as_bytes(std::span{ref.xy}), std::as_bytes(std::span{t.xy})));
+      check(ranges::equal(std::as_bytes(std::span{ref.polar}), std::as_bytes(std::span{t.polar})));
       check(ref.a == t.a && ref.b == t.b);
     }
   }
   for (auto& t: trials) {
     std::print("semantic_us {:d} {}", n, engine::simd::name(t.plan.level()).data());
     for (auto& times: t.times) {
-      std::ranges::sort(times);
+      ranges::sort(times);
       std::print(" {:.3f}", times[samples / 2]);
     }
     std::println();
@@ -1568,13 +1571,13 @@ void kernels(Id n, bool shared) {
       std::array stamps{start, line, polar, cache, selected, end};
       if (frame >= 4)
         for (std::size_t i = 0; i < t.samples.size(); ++i)
-          t.samples[i].push_back(std::chrono::duration<double, std::micro>(stamps[i + 1] - stamps[i]).count());
-      check(std::ranges::equal(std::as_bytes(std::span{t.direct}), std::as_bytes(std::span{t.constant})));
+          t.samples[i].push_back(chrono::duration<double, std::micro>(stamps[i + 1] - stamps[i]).count());
+      check(ranges::equal(std::as_bytes(std::span{t.direct}), std::as_bytes(std::span{t.constant})));
     }
     auto const& ref = *trials.front();
     for (auto& t: trials) {
-      check(std::ranges::equal(std::as_bytes(std::span{ref.direct}), std::as_bytes(std::span{t->direct})));
-      check(std::ranges::equal(std::as_bytes(std::span{ref.xy}), std::as_bytes(std::span{t->xy})));
+      check(ranges::equal(std::as_bytes(std::span{ref.direct}), std::as_bytes(std::span{t->direct})));
+      check(ranges::equal(std::as_bytes(std::span{ref.xy}), std::as_bytes(std::span{t->xy})));
       for (auto h: t->order) {
         auto const k = h.id / 2 / capacity, j = h.id / 2 % capacity;
         auto const lane = t->pool.result(*t->pool.slot(h));
@@ -1588,7 +1591,7 @@ void kernels(Id n, bool shared) {
       "kernels_us {:d} {} {}", n, shared ? "shared" : "continuous", engine::simd::name(t->plan.level()).data()
     );
     for (auto& series: t->samples) {
-      std::ranges::sort(series);
+      ranges::sort(series);
       std::print(" {:.3f}", series[series.size() / 2]);
     }
     std::println();

@@ -5,6 +5,9 @@ import dnc.engine.core.math;
 import dnc.engine.asset.text;
 import dnc.engine.graphics;
 
+namespace ranges = std::ranges;
+namespace views  = std::views;
+
 namespace engine::runtime {
 namespace {
 auto tint(session::PackedColor base, session::PackedColor color) noexcept -> session::PackedColor {
@@ -19,10 +22,10 @@ auto center_of(std::span<GlyphSprite const> sprites, bool subpixel = false) -> m
     double left{}, top{}, right{}, bottom{};
     for (auto const& sprite: sprites) {
       auto const& rect = sprite.destination;
-      left             = std::ranges::min(left, rect.left);
-      top              = std::ranges::min(top, rect.top);
-      right            = std::ranges::max(right, rect.right);
-      bottom           = std::ranges::max(bottom, rect.bottom);
+      left             = ranges::min(left, rect.left);
+      top              = ranges::min(top, rect.top);
+      right            = ranges::max(right, rect.right);
+      bottom           = ranges::max(bottom, rect.bottom);
     }
     return {static_cast<float>((right + left) * .5), static_cast<float>((bottom + top) * .5)};
   }
@@ -36,10 +39,10 @@ auto center_of(std::span<GlyphSprite const> sprites, bool subpixel = false) -> m
   for (auto const& sprite: sprites) {
     buffer.set_dest_rect(sprite.destination);
     auto rect = buffer.dest_rect();
-    left      = std::ranges::min(left, pixel(rect.left));
-    top       = std::ranges::min(top, pixel(rect.top));
-    right     = std::ranges::max(right, pixel(rect.right));
-    bottom    = std::ranges::max(bottom, pixel(rect.bottom));
+    left      = ranges::min(left, pixel(rect.left));
+    top       = ranges::min(top, pixel(rect.top));
+    right     = ranges::max(right, pixel(rect.right));
+    bottom    = ranges::max(bottom, pixel(rect.bottom));
   }
   auto const x = (std::int64_t{right} + left) / 2;
   auto const y = (std::int64_t{bottom} + top) / 2;
@@ -208,8 +211,8 @@ auto TextHost::build(
   }
   if (shadows.sprites.empty() && strokes.sprites.empty()) return batch;
   if (shadows.sprites.empty()) shadows = std::move(strokes);
-  else shadows.sprites.append_range(strokes.sprites | std::views::as_rvalue);
-  shadows.sprites.append_range(batch.sprites | std::views::as_rvalue);
+  else shadows.sprites.append_range(strokes.sprites | views::as_rvalue);
+  shadows.sprites.append_range(batch.sprites | views::as_rvalue);
   return shadows;
 }
 }  // namespace engine::runtime

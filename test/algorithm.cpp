@@ -6,9 +6,12 @@ import dnc.engine.platform;
 import dnc.engine.core.job;
 import dnc.engine.simd;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+
 namespace {
 using Id      = std::uint32_t;
-using Clock   = std::chrono::steady_clock;
+using Clock   = chrono::steady_clock;
 using Time    = Clock::time_point;
 using Word    = std::uint64_t;
 using Samples = std::vector<double>;
@@ -21,11 +24,11 @@ void check(bool ok, std::source_location where = std::source_location::current()
   }
 }
 
-double us(Time a, Time b) { return std::chrono::duration<double, std::micro>(b - a).count(); }
+double us(Time a, Time b) { return chrono::duration<double, std::micro>(b - a).count(); }
 
 double percentile(Samples values, unsigned p = 50) {
   check(!values.empty());
-  std::ranges::sort(values);
+  ranges::sort(values);
   return values[(p * values.size() - 1) / 100];
 }
 
@@ -59,10 +62,10 @@ Box bounds(Circle c) { return {c.p.x - c.r, c.p.y - c.r, c.p.x + c.r, c.p.y + c.
 
 Box bounds(Segment s) {
   return {
-    std::ranges::min(s.a.x, s.b.x) - s.width,
-    std::ranges::min(s.a.y, s.b.y) - s.width,
-    std::ranges::max(s.a.x, s.b.x) + s.width,
-    std::ranges::max(s.a.y, s.b.y) + s.width
+    ranges::min(s.a.x, s.b.x) - s.width,
+    ranges::min(s.a.y, s.b.y) - s.width,
+    ranges::max(s.a.x, s.b.x) + s.width,
+    ranges::max(s.a.y, s.b.y) + s.width
   };
 }
 
@@ -197,7 +200,7 @@ struct Links {
   explicit Links(unsigned count): head(count) {}
 
   void reset() {
-    std::ranges::fill(head, -1);
+    ranges::fill(head, -1);
     entries.clear();
   }
 
@@ -221,8 +224,8 @@ struct Grid {
     cols((s.w + 31) / 32), rows((s.h + 31) / 32), lists(static_cast<unsigned>(cols * rows)) {}
 
   void cells(Box b, auto const& f) const {
-    auto x = [&](double v) { return std::ranges::clamp(static_cast<int>(v / 32), 0, cols - 1); };
-    auto y = [&](double v) { return std::ranges::clamp(static_cast<int>(v / 32), 0, rows - 1); };
+    auto x = [&](double v) { return ranges::clamp(static_cast<int>(v / 32), 0, cols - 1); };
+    auto y = [&](double v) { return ranges::clamp(static_cast<int>(v / 32), 0, rows - 1); };
     for (int j = y(b.t); j <= y(b.b); ++j)
       for (int i = x(b.l); i <= x(b.r); ++i) f(j * cols + i);
   }
@@ -246,7 +249,7 @@ struct Quad {
 
   explicit Quad(Scene const& s): sx(32. / s.w), sy(32. / s.h) {}
 
-  static int coord(double value) { return std::ranges::clamp(static_cast<int>(value), 0, 31); }
+  static int coord(double value) { return ranges::clamp(static_cast<int>(value), 0, 31); }
 
   void build(Scene const& s) {
     lists.reset();
@@ -294,14 +297,14 @@ struct Sweep {
     width = 0;
     for (Id i = 0; i < sorted.size(); ++i) {
       auto b    = s.bodies[i].box;
-      width     = std::ranges::max(width, b.r - b.l);
+      width     = ranges::max(width, b.r - b.l);
       sorted[i] = {b.l, i};
     }
-    std::ranges::sort(sorted, [](auto const& a, auto const& b) { return a.left < b.left; });
+    ranges::sort(sorted, [](auto const& a, auto const& b) { return a.left < b.left; });
   }
 
   void query(Box b, auto const& emit) const {
-    auto it = std::ranges::lower_bound(sorted, b.l - width, {}, &Edge::left);
+    auto it = ranges::lower_bound(sorted, b.l - width, {}, &Edge::left);
     for (; it != sorted.end() && it->left <= b.r; ++it) emit(it->id);
   }
 
@@ -390,7 +393,7 @@ spatial(char const* label, int w, int h, int kind, unsigned n, int rounds, engin
 bool guarded(Segment s, Circle c) {
   auto   v = s.b - s.a, p = c.p - s.a, q = c.p - s.b;
   double d = dot(v, v), a = dot(p, p), b = dot(q, q), r = sq(c.r);
-  auto   near = [](double x, double y) { return std::abs(x - y) <= 1e-10 * std::ranges::max({1., x, y}); };
+  auto   near = [](double x, double y) { return std::abs(x - y) <= 1e-10 * ranges::max({1., x, y}); };
   if (!(d > 1e-12 && d < 1e12 && a < 1e12 && b < 1e12 && c.r >= 0 && s.width >= 0) || near(a, r) || near(b, r))
     return original(s, c);
   if (a < r || b < r) return true;
@@ -416,12 +419,7 @@ void narrow(int rounds) {
     chain.push_back({start, end, 3});
     start  = end;
     auto b = bounds(chain.back());
-    box    = {
-      std::ranges::min(b.l, box.l),
-      std::ranges::min(b.t, box.t),
-      std::ranges::max(b.r, box.r),
-      std::ranges::max(b.b, box.b)
-    };
+    box    = {ranges::min(b.l, box.l), ranges::min(b.t, box.t), ranges::max(b.r, box.r), ranges::max(b.b, box.b)};
   }
   std::vector<Id> expected, result;
   result.reserve(probes.size());
@@ -522,7 +520,7 @@ void sorting(unsigned n, int rounds) {
   for (unsigned i = 0; i < n; ++i) input[i] = {static_cast<unsigned>(rng.gen() % 101), i};
   auto less     = [](Item a, Item b) { return a.priority < b.priority; };
   auto expected = input;
-  std::ranges::stable_sort(expected, less);
+  ranges::stable_sort(expected, less);
   auto run = [&](char const* label, auto prepare, auto operation) {
     Samples times;
     Word    alloc = 0, init = 0;
@@ -536,7 +534,7 @@ void sorting(unsigned n, int rounds) {
       alloc    = allocations - before;
       init     = before - prior;
       check(init == (std::string_view(label) == "list" ? n : 1u));
-      check(std::ranges::equal(items, expected));
+      check(ranges::equal(items, expected));
       if (f) times.push_back(us(begin, end));
     }
     std::print(
@@ -545,7 +543,7 @@ void sorting(unsigned n, int rounds) {
   };
   auto vec = [&] { return copy_input(input); };
   run("list", [&] { return std::list<Item>(input.begin(), input.end()); }, [&](auto& a) { a.sort(less); });
-  run("stable", vec, [&](auto& a) { std::ranges::stable_sort(a, less); });
+  run("stable", vec, [&](auto& a) { ranges::stable_sort(a, less); });
   auto pass = [](auto const& a, auto& b, auto key, auto counts) {
     for (auto x: a) ++counts[key(x)];
     unsigned offset = 0;
@@ -633,7 +631,7 @@ void hot(int rounds) {
   check(run("intern_flat", [&](int f) {
     return access(f, [&](unsigned i) -> unsigned& { return values[flat.intern(names[requests[i]], keys)]; });
   }) == ref);
-  std::ranges::fill(values, 0);
+  ranges::fill(values, 0);
   check(run("cached_id", [&](int f) {
     return access(f, [&](unsigned i) -> unsigned& { return values[ids[i]]; });
   }) == ref);
@@ -652,7 +650,7 @@ void churn(unsigned n, int rounds) {
   Random            rng;
   std::vector<Id>   input(n);
   for (Id i = 0; i < n; ++i) input[i] = i;
-  std::ranges::shuffle(input, rng.gen);
+  ranges::shuffle(input, rng.gen);
   for (int mode = 0; mode < 3; ++mode) {
     Samples times;
     for (int f = 0; f <= rounds; ++f) {
@@ -663,7 +661,7 @@ void churn(unsigned n, int rounds) {
       auto begin = Clock::now();
       Id   size  = n;
       if (mode == 2) {
-        std::ranges::fill(dead, 0);
+        ranges::fill(dead, 0);
         for (auto id: removed) dead[id / 64] |= Word{1} << (id % 64);
         size = 0;
         for (auto id: dense)
@@ -681,7 +679,7 @@ void churn(unsigned n, int rounds) {
       }
       auto end = Clock::now();
       check(size == n);
-      std::ranges::fill(checkset, 0);
+      ranges::fill(checkset, 0);
       for (Id i = 0; i < n; ++i) {
         check(dense[i] < n && ++checkset[dense[i]] == 1);
         if (mode == 1) check(sparse[dense[i]] == i);
@@ -798,7 +796,7 @@ void motion(engine::jobs::JobSystem& jobs, unsigned n, int rounds, engine::simd:
       b = run(pool, true);
       a = run(serial, false);
     }
-    check(std::ranges::equal(std::as_bytes(std::span{serial.chunks}), std::as_bytes(std::span{pool.chunks})));
+    check(ranges::equal(std::as_bytes(std::span{serial.chunks}), std::as_bytes(std::span{pool.chunks})));
     check(serial.commands == pool.commands);
     std::size_t k = 0;
     for (unsigned j = 0; j < init.size(); ++j) {

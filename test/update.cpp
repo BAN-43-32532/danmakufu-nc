@@ -11,6 +11,9 @@ import dnc.test.fixture;
 import dnc.engine.platform.update;
 import dnc.engine.session.presentation;
 
+namespace chrono = std::chrono;
+namespace fs     = std::filesystem;
+
 namespace {
 using namespace engine::update;
 
@@ -152,10 +155,10 @@ void network(std::string base, std::string key) {
   auto race = [&](bool reverse) {
     auto       slow     = endpoint("slow");
     auto       fast     = endpoint("fast");
-    auto       start    = std::chrono::steady_clock::now();
+    auto       start    = chrono::steady_clock::now();
     auto const priority = GetThreadPriority(GetCurrentThread());
     auto       winner   = probe(reverse ? fast + ";" + slow : slow + ";" + fast, key);
-    auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+    auto       elapsed  = chrono::duration_cast<chrono::milliseconds>(chrono::steady_clock::now() - start);
     std::print("fast source {:d}: {:d} ms\n", reverse ? 1 : 2, static_cast<long long>(elapsed.count()));
     check(GetThreadPriority(GetCurrentThread()) == priority);
     check(winner && winner->game.url == base + "/fast/dnc.exe" && elapsed.count() < 800);
@@ -167,10 +170,10 @@ void network(std::string base, std::string key) {
   // Repeated curl cancellation must release both easy and multi handles.
   auto const sample = [&] {
     for (int n{}; n < 8; ++n) race(n % 2 != 0);
-    std::this_thread::sleep_for(std::chrono::milliseconds{250});
+    std::this_thread::sleep_for(chrono::milliseconds{250});
     return resources();
   };
-  std::this_thread::sleep_for(std::chrono::milliseconds{250});
+  std::this_thread::sleep_for(chrono::milliseconds{250});
   auto const before = sample();
   auto const after  = sample();
   std::print(
@@ -185,7 +188,7 @@ void network(std::string base, std::string key) {
   std::println("loopback: failed, delayed and invalid-signature sources handled");
 
   Path root = Path("game"), stage = "stage";
-  check(std::filesystem::create_directory(stage));
+  check(fs::create_directory(stage));
   for (bool primary: {false, true})
     for (bool secondary: {false, true}) {
       auto result = probe(endpoint(primary ? "ok" : "missing") + ";" + endpoint(secondary ? "alternate" : "none"), key);
@@ -193,14 +196,14 @@ void network(std::string base, std::string key) {
       if (!result) continue;
       if (!primary || !secondary) check(result->game.url == base + (primary ? "/ok/dnc.exe" : "/alternate/dnc.exe"));
       auto folder = stage / std::format("{}-{}", primary, secondary);
-      check(std::filesystem::create_directory(folder));
+      check(fs::create_directory(folder));
       Progress progress{};
       check(download(folder, *result, progress));
       check(read(folder / "dnc.exe") == "new game" && read(folder / "dnc_config.exe") == "new config");
     }
   auto game = root / "dnc.exe", config = root / "dnc_config.exe";
   auto original = read(game);
-  check(!original.empty() && !repair(root, release) && !std::filesystem::exists(config));
+  check(!original.empty() && !repair(root, release) && !fs::exists(config));
   auto same = probe(endpoint("same"), key);
   check(same && repair(root, *same) && read(config) == "new config");
   write(config, "old config");
@@ -214,13 +217,13 @@ void network(std::string base, std::string key) {
     std::jthread cancel;
     if (test->tag == "0.4.0")
       cancel = std::jthread([&] {
-        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        std::this_thread::sleep_for(chrono::milliseconds(150));
         progress.cancel.request_stop();
       });
     check(!download(stage, *test, progress));
     check(read(game) == original && read(config) == "old config");
-    std::filesystem::remove(stage / "dnc.exe");
-    std::filesystem::remove(stage / "dnc_config.exe");
+    fs::remove(stage / "dnc.exe");
+    fs::remove(stage / "dnc_config.exe");
   }
   auto interrupted = probe(endpoint("disconnect") + ";" + endpoint("mirror"), key);
   check(interrupted && interrupted->game.url == base + "/disconnect/dnc.exe");
@@ -230,8 +233,8 @@ void network(std::string base, std::string key) {
   );
   std::println("loopback: interrupted downloads of both assets recovered on mirror");
   check(read(stage / "dnc.exe") == "new game" && read(stage / "dnc_config.exe") == "new config");
-  std::filesystem::remove(stage / "dnc.exe");
-  std::filesystem::remove(stage / "dnc_config.exe");
+  fs::remove(stage / "dnc.exe");
+  fs::remove(stage / "dnc_config.exe");
   auto receive = [&] {
     Progress progress;
     check(download(stage, release, progress));
@@ -242,7 +245,7 @@ void network(std::string base, std::string key) {
   struct RestartTest {
     engine::platform::SingleInstance lock{};
     std::string                      directory;
-    std::filesystem::path            config;
+    fs::path                         config;
     int                              calls{};
   } state{.directory = root.string(), .config = config};
 
@@ -272,13 +275,13 @@ void network(std::string base, std::string key) {
   check(read(game) == "new game" && read(config) == "new config" && read(root / "dnc.exe.old") == original);
   check(read(root / "dnc_config.exe.old") == "old config");
   auto const detached = stage / "detached";
-  std::filesystem::rename(config, detached);
+  fs::rename(config, detached);
   cleanup(root);
   check(read(root / "dnc_config.exe.old") == "old config");
-  std::filesystem::rename(detached, config);
+  fs::rename(detached, config);
   cleanup(root);
-  check(!std::filesystem::exists(root / "dnc_config.exe.old"));
-  std::filesystem::remove(game);
+  check(!fs::exists(root / "dnc_config.exe.old"));
+  fs::remove(game);
   write(game, "second game");
   receive();
   check(install(root, stage, true, [] { return true; }));
@@ -286,7 +289,7 @@ void network(std::string base, std::string key) {
   auto const linked{probe(endpoint("linked"), key)};
   check(linked && linked->has_archiver());
   auto const tools{root / "tools"};
-  check(std::filesystem::create_directory(tools));
+  check(fs::create_directory(tools));
   auto const                 fake{tools / "dnc_archive.exe"};
   auto const                 renamed{tools / "renamed.EXE"};
   auto const                 other{tools / "archiver.exe"};
@@ -298,10 +301,10 @@ void network(std::string base, std::string key) {
   for (auto at{old.find(marker)}; at != old.npos; at = old.find(marker, at + marker.size())) old[at] = '_';
   auto const receive_tools{[&](bool expected) {
     auto const folder{tools / "staging"};
-    check(std::filesystem::create_directory(folder));
+    check(fs::create_directory(folder));
     Progress transfer;
     check(download(folder, *linked, transfer));
-    check(std::filesystem::exists(folder / "dnc_archiver.exe") == expected);
+    check(fs::exists(folder / "dnc_archiver.exe") == expected);
     check(transfer.bytes.load() == linked->game.size + linked->config.size + (expected ? linked->archiver.size : 0));
     return folder;
   }};
@@ -311,7 +314,7 @@ void network(std::string base, std::string key) {
       if (expected) check(read(renamed) == original_tool);
       return success;
     }) == success);
-    check(std::filesystem::remove(folder));
+    check(fs::remove(folder));
     cleanup(tools);
   }};
   install_tools(false, false, true);
@@ -322,14 +325,14 @@ void network(std::string base, std::string key) {
   write(other, old);
   check(!find_installed_archiver(tools));
   install_tools(false, false, true);
-  check(read(renamed) == old && read(other) == old && std::filesystem::remove(other));
+  check(read(renamed) == old && read(other) == old && fs::remove(other));
   check(find_installed_archiver(tools) == renamed);
   install_tools(true, false, false);
   check(read(renamed) == old && read(fake) == "third-party");
   install_tools(true, true, true);
   check(read(tools / "renamed v0.2.0.exe") == old && find_installed_archiver(tools) == renamed);
   install_tools(true, false, true);
-  check(!std::filesystem::exists(tools / "renamed.EXE.old") && read(fake) == "third-party");
+  check(!fs::exists(tools / "renamed.EXE.old") && read(fake) == "third-party");
 
   // Verify revision parsing and GitHub-style signed-ZIP EOCD comment + DEFLATE extraction.
   auto const rev_manifest = parse({
@@ -342,31 +345,31 @@ void network(std::string base, std::string key) {
   auto const gh_release  = probe(gh_endpoint, key);
   check(gh_release && gh_release->tag == "0.3.0" && gh_release->revision == 2 && !gh_release->archive_url.empty());
   auto const gh_stage = root / "gh-stage";
-  check(std::filesystem::create_directory(gh_stage));
+  check(fs::create_directory(gh_stage));
   Progress gh_progress{};
   check(download(gh_stage, *gh_release, gh_progress));
   check(read(gh_stage / "dnc.exe") == "new game" && read(gh_stage / "dnc_config.exe") == "new config");
-  check(!std::filesystem::exists(gh_stage / "dnc_update.zip"));
+  check(!fs::exists(gh_stage / "dnc_update.zip"));
   auto const gh_tampered = probe(base + "/bad-gh/releases/latest", key);
   check(!gh_tampered && gh_tampered.error() == UpdateError::signature);
   auto const store_release = probe(base + "/store-gh/releases/latest", key);
   check(store_release && store_release->tag == "0.3.0");
   auto const store_stage = root / "store-stage";
-  check(std::filesystem::create_directory(store_stage));
+  check(fs::create_directory(store_stage));
   Progress store_progress{};
   check(download(store_stage, *store_release, store_progress));
   check(read(store_stage / "dnc.exe") == "new game" && read(store_stage / "dnc_config.exe") == "new config");
   auto const bad_sha_zip = root / "bad-sha.zip";
   write(bad_sha_zip, read("bad-sha.zip"));
   auto const bad_sha_stage = root / "bad-sha-stage";
-  check(std::filesystem::create_directory(bad_sha_stage));
+  check(fs::create_directory(bad_sha_stage));
   check(!extract_archive(bad_sha_zip, bad_sha_stage, *gh_release, false));
- check(std::filesystem::is_empty(bad_sha_stage));
- auto bad_second=*gh_release;
- bad_second.config.sha256=std::string(64,'0');
- check(!extract_archive("good.zip",bad_sha_stage,bad_second,false));
- check(std::filesystem::is_empty(bad_sha_stage));
- check(!probe(endpoint("oversize"),key));
+  check(fs::is_empty(bad_sha_stage));
+  auto bad_second          = *gh_release;
+  bad_second.config.sha256 = std::string(64, '0');
+  check(!extract_archive("good.zip", bad_sha_stage, bad_second, false));
+  check(fs::is_empty(bad_sha_stage));
+  check(!probe(endpoint("oversize"), key));
   std::println("loopback: revision parsing, GitHub HEAD/Range signed-ZIP comment, DEFLATE/STORE extraction passed");
   std::println("loopback: strict sizes, hash, cancellation, exact repair, rollback, running image, backups passed");
 }
@@ -461,8 +464,8 @@ int main(int argc, char** argv) {
     check(github != std::string_view::npos && lenen != std::string_view::npos && github < lenen);
   }
   SpeedTracker speed{};
-  auto         start = std::chrono::steady_clock::time_point{};
-  auto         at    = [&](int ms) { return start + std::chrono::milliseconds{ms}; };
+  auto         start = chrono::steady_clock::time_point{};
+  auto         at    = [&](int ms) { return start + chrono::milliseconds{ms}; };
   check(!speed.sample(0, start) && !speed.sample(400, at(400)));
   check(speed.sample(500, at(500)) == 1000.);
   check(speed.sample(1200, at(1200)) == 1000.);

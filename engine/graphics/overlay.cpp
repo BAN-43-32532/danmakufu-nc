@@ -4,10 +4,14 @@ import dnc.vendor.sdl;
 import dnc.vendor.imgui;
 import dnc.engine.asset.unicode;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+namespace meta   = std::meta;
+
 namespace engine::overlay {
 auto backend_name(presentation::Backend backend) noexcept -> std::string_view {
   constexpr std::array names{"D3D12", "D3D11", "Vulkan", "OpenGL"};
-  static_assert(names.size() == std::meta::enumerators_of(^^presentation::Backend).size());
+  static_assert(names.size() == meta::enumerators_of(^^presentation::Backend).size());
   return names[std::to_underlying(backend)];
 }
 
@@ -87,7 +91,7 @@ auto startup(log::FileLog& file, std::string_view version, Startup const& s, pre
 }
 
 namespace {
-using Clock = std::chrono::steady_clock;
+using Clock = chrono::steady_clock;
 constexpr std::array labels{"Debug", "Info", "Warning", "Error", "Script"};
 
 auto category(log::Record const& r) -> std::size_t { return r.channel == "script" ? 4 : std::to_underlying(r.level); }
@@ -114,14 +118,14 @@ struct Overlay::State {
   auto update(log::Ring const& ring) -> void {
     auto old = cursor;
     cursor   = ring.read(cursor, [&](auto seq, auto const& entry) { records[seq % records.size()] = entry; });
-    if (cursor > records.size()) first = std::ranges::max(first, cursor - records.size());
+    if (cursor > records.size()) first = ranges::max(first, cursor - records.size());
     if (refresh) {
       lines.clear();
       old     = first;
       refresh = false;
     } else if (!lines.empty() && lines.front().id < first)
       std::erase_if(lines, [&](auto const& l) { return l.id < first; });
-    for (auto id = std::ranges::max(first, old); id < cursor; ++id) {
+    for (auto id = ranges::max(first, old); id < cursor; ++id) {
       auto const& r     = records[id % records.size()];
       auto        group = category(r);
       if (!enabled[group] || !filter.PassFilter(r.message.c_str())) continue;
@@ -206,7 +210,7 @@ struct Overlay::State {
         gui::SetScrollY(static_cast<float>(lines.size()) * gui::GetTextLineHeightWithSpacing());
     }
     gui::EndChild();
-    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count();
+    auto ms = chrono::duration_cast<chrono::milliseconds>(Clock::now() - start).count();
     gui::TextUnformatted(
       std::format("Time elapsed: {}:{:02}:{:02}.{:03}", ms / 3600000, ms / 60000 % 60, ms / 1000 % 60, ms % 1000)
         .c_str()
@@ -319,8 +323,8 @@ auto Overlay::select(Panel panel, std::string_view filter) -> void {
   state_->host.activate();
   state_->requested = panel;
   auto& buf         = state_->filter.InputBuf;
-  auto  count       = std::ranges::min(filter.size(), sizeof(buf) - 1);
-  std::ranges::copy(filter.substr(0, count), buf);
+  auto  count       = ranges::min(filter.size(), sizeof(buf) - 1);
+  ranges::copy(filter.substr(0, count), buf);
   buf[count] = 0;
   state_->filter.Build();
   state_->refresh = true;
@@ -348,7 +352,7 @@ auto Overlay::render(
   auto& s = *state_;
   s.host.activate();
   auto* window = window_;
-  dpi          = std::ranges::max(dpi, 1.f);
+  dpi          = ranges::max(dpi, 1.f);
   if (s.scale != dpi) {
     imgui::apply_theme(theme_, dpi);
     s.scale = dpi;
@@ -357,14 +361,11 @@ auto Overlay::render(
   ++stats_.frames;
   gui::SetNextWindowPos({8, 8}, ImGuiCond_FirstUseEver);
   gui::SetNextWindowSize(
-    {std::ranges::min(static_cast<float>(width - 16), 800 * dpi),
-     std::ranges::min(static_cast<float>(height - 16), 540 * dpi)},
+    {ranges::min(static_cast<float>(width - 16), 800 * dpi), ranges::min(static_cast<float>(height - 16), 540 * dpi)},
     ImGuiCond_FirstUseEver
   );
   auto const display = gui::GetIO().DisplaySize;
-  gui::SetNextWindowSizeConstraints(
-    {std::ranges::min(220 * dpi, display.x), std::ranges::min(170 * dpi, display.y)}, display
-  );
+  gui::SetNextWindowSizeConstraints({ranges::min(220 * dpi, display.x), ranges::min(170 * dpi, display.y)}, display);
   bool open = true;
   info_     = false;
   if (gui::Begin("Logger", &open) && gui::BeginTabBar("Panels")) {

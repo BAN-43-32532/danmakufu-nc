@@ -10,6 +10,9 @@ import dnc.engine.session;
 import dnc.engine.core.config;
 import dnc.engine.session.render_session;
 
+namespace chrono = std::chrono;
+namespace fs     = std::filesystem;
+
 namespace {
 unsigned     fault{}, depth{};
 Application* starting{};
@@ -135,7 +138,7 @@ auto session_starting(Application& app) -> void {
   // Exercise windowed error handling after headless device setup, with dialogs suppressed.
   check(journal.suppress_dialog && !app.main_window);
   if (startup_error) app.headless = false;
-  app.instance_directory = std::filesystem::current_path().string();
+  app.instance_directory = fs::current_path().string();
   check(app.instance.acquire("dnc", app.instance_directory));
 }
 
@@ -179,7 +182,7 @@ auto main(int argc, char** argv) -> int {
   for (int i = 1; i <= 144; ++i) {
     auto const steps = static_cast<unsigned>(i * 60 / 144 - (i - 1) * 60 / 144);
     rates.sample(
-      runtime::FrameStats::Time{std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::seconds{i}) / 144},
+      runtime::FrameStats::Time{chrono::duration_cast<chrono::nanoseconds>(chrono::seconds{i}) / 144},
       steps != 0,
       true,
       steps
@@ -290,11 +293,11 @@ auto main(int argc, char** argv) -> int {
   check(core.context.jobs.start({1}).has_value());
   bool drained{};
   check(core.context.jobs.post_loading([&] { drained = true; }));
-  auto const file = std::filesystem::temp_directory_path()
-                  / std::format("save-{}.bin", std::chrono::steady_clock::now().time_since_epoch().count());
+  auto const file =
+    fs::temp_directory_path() / std::format("save-{}.bin", chrono::steady_clock::now().time_since_epoch().count());
   check(core.saves.submit(file.string(), std::span{"testing", 7}, false));
   core.quiesce();
-  check(core.saves.writes() == 1 && std::filesystem::file_size(file) == 7 && std::filesystem::remove(file));
+  check(core.saves.writes() == 1 && fs::file_size(file) == 7 && fs::remove(file));
   bool updated{};
   catalog.change([&] {
     updated = true;

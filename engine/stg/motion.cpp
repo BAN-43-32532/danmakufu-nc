@@ -5,6 +5,8 @@ import dnc.engine.simd;
 import dnc.engine.sim.ecs;
 import dnc.engine.sim.world;
 
+namespace ranges = std::ranges;
+
 namespace engine::stg {
 namespace {
 constexpr auto radians(double a) noexcept -> double { return a * std::numbers::pi / 180; }
@@ -114,9 +116,8 @@ auto MotionBody::attach_reserved_pattern(MovePattern pattern) -> void {
     else
       pattern.set_at_frame(
         pattern.pos_to_,
-        {.frames = std::ranges::clamp(
-           std::trunc(pattern.pending_frames_), 1., static_cast<double>(std::numeric_limits<int>::max())
-         ),
+        {.frames =
+           ranges::clamp(std::trunc(pattern.pending_frames_), 1., static_cast<double>(std::numeric_limits<int>::max())),
          .easing = pattern.easing_ == 0 ? -1 : pattern.easing_}
       );
     pattern.reserved_line_ = false;
@@ -231,15 +232,15 @@ auto MovePattern::move_angle(MotionContext const& context) -> void {
   if (local_acceleration != 0) {
     local_speed += local_acceleration;
     if (local_max_speed != -NO_CHANGE) {
-      if (local_acceleration > 0) local_speed = std::ranges::min(local_speed, local_max_speed);
-      if (local_acceleration < 0) local_speed = std::ranges::max(local_speed, local_max_speed);
+      if (local_acceleration > 0) local_speed = ranges::min(local_speed, local_max_speed);
+      if (local_acceleration < 0) local_speed = ranges::max(local_speed, local_max_speed);
     }
   }
   if (angular_accel_ != 0) {
     local_angular_velocity += angular_accel_;
     if (angular_limit_ != -NO_CHANGE)
-      local_angular_velocity = angular_accel_ > 0 ? std::ranges::min(local_angular_velocity, angular_limit_)
-                                                  : std::ranges::max(local_angular_velocity, angular_limit_);
+      local_angular_velocity = angular_accel_ > 0 ? ranges::min(local_angular_velocity, angular_limit_)
+                                                  : ranges::max(local_angular_velocity, angular_limit_);
   }
   if (extended_) {
     auto const angle = frame_work_ == 0 && relative_id_ != -1 ? radians(ang_direction_) : radians_;
@@ -276,23 +277,23 @@ auto MovePattern::move_xy() -> void {
   if (local_acceleration_x != 0) {
     local_speed_x += local_acceleration_x;
     if (local_max_speed_x != -NO_CHANGE && local_acceleration_x > 0)
-      local_speed_x = std::ranges::min(local_speed_x, local_max_speed_x);
+      local_speed_x = ranges::min(local_speed_x, local_max_speed_x);
     if (local_max_speed_x != -NO_CHANGE && local_acceleration_x < 0)
-      local_speed_x = std::ranges::max(local_speed_x, local_max_speed_x);
+      local_speed_x = ranges::max(local_speed_x, local_max_speed_x);
   }
   if (local_acceleration_y != 0) {
     local_speed_y += local_acceleration_y;
     if (local_max_speed_y != -NO_CHANGE && local_acceleration_y > 0)
-      local_speed_y = std::ranges::min(local_speed_y, local_max_speed_y);
+      local_speed_y = ranges::min(local_speed_y, local_max_speed_y);
     if (local_max_speed_y != -NO_CHANGE && local_acceleration_y < 0)
-      local_speed_y = std::ranges::max(local_speed_y, local_max_speed_y);
+      local_speed_y = ranges::max(local_speed_y, local_max_speed_y);
   }
 
   if (angular_accel_ != 0.) {
     rotation_rate_ += angular_accel_;
     if (angular_limit_ != -NO_CHANGE)
-      rotation_rate_ = angular_accel_ > 0. ? std::ranges::min(rotation_rate_, angular_limit_)
-                                           : std::ranges::max(rotation_rate_, angular_limit_);
+      rotation_rate_ =
+        angular_accel_ > 0. ? ranges::min(rotation_rate_, angular_limit_) : ranges::max(rotation_rate_, angular_limit_);
   }
   rotation_ += rotation_rate_;
   double dx = local_speed_x, dy = local_speed_y;
@@ -395,7 +396,7 @@ auto MovePattern::move_line() -> void {
         target_->set_position_y(to_y_);
         speed_ = 0;
       } else {
-        speed_      = std::ranges::min(remaining_ / weight_, max_speed_);
+        speed_      = ranges::min(remaining_ / weight_, max_speed_);
         remaining_ -= speed_;
         target_->set_position_x(std::fma(speed_, unit_x_, nx));
         target_->set_position_y(std::fma(speed_, unit_y_, ny));
@@ -447,8 +448,7 @@ auto MovePattern::set_at_speed(Position destination, double speed) -> void {
   ang_direction_ = degrees(::engine::math::atan2(ty - ny, tx - nx));
   frame_stop_    = static_cast<int>(frames);
   if (extended_) {
-    frame_stop_ =
-      static_cast<int>(std::ranges::min(frames + .001, static_cast<double>(std::numeric_limits<int>::max())));
+    frame_stop_ = static_cast<int>(ranges::min(frames + .001, static_cast<double>(std::numeric_limits<int>::max())));
     speed_ = frame_stop_ ? dist / frame_stop_ : 0.;
   }
 }
@@ -788,7 +788,7 @@ auto MovePattern::move_item(bool integrate, MotionContext const& context) -> voi
     }
   } else if (item_mode_ == MOVE_DOWN) {
     auto const gravity = context.extended ? 3. / 60. : static_cast<double>(3.f / 60.f);
-    velocity           = std::ranges::min(2.5, velocity + gravity);
+    velocity           = ranges::min(2.5, velocity + gravity);
     direction_degrees  = 90;
     unit_x_            = 0;
     unit_y_            = 1;

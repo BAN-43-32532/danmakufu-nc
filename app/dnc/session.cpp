@@ -15,6 +15,10 @@ import dnc.engine.platform;
 import dnc.engine.platform.config_ui;
 import dnc.engine.platform.update;
 
+namespace fs     = std::filesystem;
+namespace ranges = std::ranges;
+namespace views  = std::views;
+
 namespace {
 using graphics_backends = gfx::Backends;
 std::string codepage;
@@ -113,8 +117,8 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
     codepage = arg.substr(split + 1);
   }
   journal.suppress_dialog = (args.size() > 1 && args[1] == "--precompile")
-                         || std::ranges::contains(args, std::string_view{"--headless"})
-                         || std::ranges::contains(args, std::string_view{"--frame-samples"});
+                         || ranges::contains(args, std::string_view{"--headless"})
+                         || ranges::contains(args, std::string_view{"--frame-samples"});
   bool profile = false, sampling = false, loading_bench{};
   int  pulse      = 0;
   auto jit        = engine::script::Jit::async;
@@ -217,7 +221,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
       auto       split = arg.find('=');
       auto       key   = std::string{arg.substr(2, split - 2)};
       auto const val   = arg.substr(split + 1);
-      std::ranges::replace(key, '-', '_');
+      ranges::replace(key, '-', '_');
       if (key == "audio_rate") key = "audio_sample_rate";
       if (key == "stage_clear") {
         if (val != "priority" && val != "enter") return SDL_APP_FAILURE;
@@ -250,7 +254,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
       auto const bytes = engine::vfs::read_file_bytes(args[i]);
       if (!bytes) return SDL_APP_FAILURE;
       auto const tokens = engine::text::parse_timed_tokens(
-        std::string(std::from_range, *bytes | std::views::transform([](auto x) { return static_cast<char>(x); }))
+        std::string(std::from_range, *bytes | views::transform([](auto x) { return static_cast<char>(x); }))
       );
       if (!tokens || tokens->empty()) return SDL_APP_FAILURE;
       for (auto const& [frame, key]: *tokens) {
@@ -260,7 +264,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   }
   if ((!warp && !dump.empty()) || (!headless && (warp || (!sampling && (!keys.empty() || stage_limit)))))
     return SDL_APP_FAILURE;
-  if (loading_bench && (headless || std::ranges::contains(args, std::string_view{"--frame-samples"})))
+  if (loading_bench && (headless || ranges::contains(args, std::string_view{"--frame-samples"})))
     return SDL_APP_FAILURE;
   if ((sampling && keys.empty()) || (pulse && !sampling)) return SDL_APP_FAILURE;
   if (through_stages && (!headless || !stage_limit)) return SDL_APP_FAILURE;
@@ -334,8 +338,8 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   if (headless || sampling || config->is_log_file()) {
     auto            path = engine::platform::desktop::log_file(root, PathProperty::module_name());
     std::error_code ec;
-    std::filesystem::remove(engine::io::extended_path(engine::io::native_path(path)), ec);
-    std::filesystem::remove(engine::io::extended_path(engine::io::native_path(path + "_")), ec);
+    fs::remove(engine::io::extended_path(engine::io::native_path(path)), ec);
+    fs::remove(engine::io::extended_path(engine::io::native_path(path + "_")), ec);
     if (!journal.sink->open(path, 10 * 1024 * 1024)) engine::io::diagnostic("Cannot open log file\n");
     else journal.active_log_path = std::move(path);
   }
@@ -638,7 +642,7 @@ auto executor::iterate(void* state) -> SDL_AppResult {
               start        = stamp();
               result       = executor::event(state, &event);
               maintenance += stamp() - start;
-            } else SDL_DelayNS(std::ranges::min(remaining, std::uint64_t{1'000'000}));
+            } else SDL_DelayNS(ranges::min(remaining, std::uint64_t{1'000'000}));
             return result == SDL_APP_CONTINUE;
           });
       }

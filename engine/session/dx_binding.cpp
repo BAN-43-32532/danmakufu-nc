@@ -16,6 +16,8 @@ import dnc.engine.audio.sound;
 import dnc.engine.script.file;
 import dnc.engine.script.vm;
 
+namespace ranges = std::ranges;
+
 namespace engine::dx {
 using script::number;
 using script::to_mbcs;
@@ -408,8 +410,8 @@ auto DxScript::Func_SetShaderI(int id, double first, double last) -> void {
   int min  = number<int>(first + 0.5);
   int max  = number<int>(last + 0.5);
 
-  double pri_min = static_cast<double>(min) / std::ranges::max(1, size - 1);
-  double pri_max = static_cast<double>(max) / std::ranges::max(1, size - 1);
+  double pri_min = static_cast<double>(min) / ranges::max(1, size - 1);
+  double pri_max = static_cast<double>(max) / ranges::max(1, size - 1);
 
   auto object_manager = get_object_manager();
   object_manager->set_shader(shader, pri_min, pri_max);
@@ -431,8 +433,8 @@ auto DxScript::Func_ResetShaderI(double first, double last) -> void {
   int min  = number<int>(first + 0.5);
   int max  = number<int>(last + 0.5);
 
-  double pri_min = static_cast<double>(min) / std::ranges::max(1, size - 1);
-  double pri_max = static_cast<double>(max) / std::ranges::max(1, size - 1);
+  double pri_min = static_cast<double>(min) / ranges::max(1, size - 1);
+  double pri_max = static_cast<double>(max) / ranges::max(1, size - 1);
 
   auto object_manager = get_object_manager();
   object_manager->set_shader(shader, pri_min, pri_max);
@@ -659,7 +661,7 @@ auto DxScript::Func_Get2DCameraAngleZ() -> double {
 
 auto DxScript::Func_Get2DCameraRatio() -> double {
   if (!ports_.services.camera2d) return 0;
-  double res = std::ranges::max(ports_.services.camera2d->ratio_x_, ports_.services.camera2d->ratio_y_);
+  double res = ranges::max(ports_.services.camera2d->ratio_x_, ports_.services.camera2d->ratio_y_);
   return res;
 }
 
@@ -787,9 +789,9 @@ auto DxScript::Func_Obj_IsVisible(int id) -> bool {
 auto DxScript::Func_Obj_SetRenderPriority(Obj_SetRenderPriorityArgs params) -> void {
   auto& [id, priority] = params;
   auto& manager        = object_table();
-  auto  pri{std::isnan(priority) ? 0. : std::ranges::clamp(priority, 0., 1.)};
+  auto  pri{std::isnan(priority) ? 0. : ranges::clamp(priority, 0., 1.)};
   if (typed_script()) {
-    auto const last{std::ranges::max(1, manager.get_render_bucket_capacity() - 1)};
+    auto const last{ranges::max(1, manager.get_render_bucket_capacity() - 1)};
     pri = std::trunc(pri * last) / last;
   }
   if (manager.is_sprite_slot(static_cast<unsigned>(id)))
@@ -802,8 +804,8 @@ auto DxScript::Func_Obj_SetRenderPriority(Obj_SetRenderPriorityArgs params) -> v
 auto DxScript::Func_Obj_SetRenderPriorityI(Obj_SetRenderPriorityIArgs params) -> void {
   auto& [id, priority] = params;
   auto&      manager   = object_table();
-  auto const last{std::ranges::max(1, manager.get_render_bucket_capacity() - 1)};
-  auto const value{std::isnan(priority) ? 0. : std::ranges::clamp(priority, 0., static_cast<double>(last))};
+  auto const last{ranges::max(1, manager.get_render_bucket_capacity() - 1)};
+  auto const value{std::isnan(priority) ? 0. : ranges::clamp(priority, 0., static_cast<double>(last))};
   auto const pri{std::trunc(value + (typed_script() ? 0. : .5)) / last};
   if (manager.is_sprite_slot(static_cast<unsigned>(id)))
     manager.sprites_.priority[manager.row_index(static_cast<unsigned>(id))] = pri;
@@ -2231,7 +2233,7 @@ auto DxScript::Func_ObjFileB_Seek(ObjFileB_SeekArgs params) -> void {
   auto* obj       = dx_cast<DxBinaryFileObject>(ports_, get_object_pointer(id));
   if (obj == nullptr) return;
 
-  obj->file.seek(static_cast<std::size_t>(std::ranges::max(0, pos)));
+  obj->file.seek(static_cast<std::size_t>(ranges::max(0, pos)));
 }
 
 auto DxScript::Func_ObjFileB_ReadBoolean(VirtualMachine& vm, int id) -> ScriptValue {
@@ -2383,7 +2385,7 @@ auto DxScript::render_color(int id) -> std::uint32_t {
 
 auto DxScript::set_filter(int id, unsigned slot, int filter) -> void {
   if (!obj_manager_) return;
-  filter        = std::ranges::clamp(filter, 0, 3);
+  filter        = ranges::clamp(filter, 0, 3);
   auto& objects = object_table();
   if (objects.is_sprite_slot(static_cast<unsigned>(id)) || objects.is_body_slot(static_cast<unsigned>(id)))
     objects.sprite_filters.try_emplace(id, std::array{-1, -1, -1}).first->second[slot] = filter;
@@ -2564,7 +2566,7 @@ auto DxScript::ObjSpriteList2D_SetAutoClearVertexCount(int id, bool enable) -> v
 
 auto DxScript::ObjText_SetFontCharacterSet(int id, int charset) -> void {
   if (auto* p = dx_cast<Text>(ports_, get_object_pointer(id))) {
-    p->charset                    = std::ranges::clamp(charset, 0, 255);
+    p->charset                    = ranges::clamp(charset, 0, 255);
     p->text_.options.font.charset = static_cast<std::uint8_t>(p->charset);
     p->b_change_                  = true;
   }
@@ -2572,7 +2574,7 @@ auto DxScript::ObjText_SetFontCharacterSet(int id, int charset) -> void {
 
 auto DxScript::ObjText_SetFontWeight(int id, int weight) -> void {
   if (auto* obj = dx_cast<Text>(ports_, get_object_pointer(id))) {
-    obj->text_.options.font.weight = std::ranges::clamp(weight, 1, 999);
+    obj->text_.options.font.weight = ranges::clamp(weight, 1, 999);
     obj->b_change_                 = true;
   }
 }
@@ -2610,7 +2612,7 @@ auto DxScript::ObjSound_Seek(int id, double seconds) -> void {
   if (!obj || !obj->player_ || !std::isfinite(seconds)) return;
   auto voice = obj->player_->snapshot();
   if (!voice) return;
-  seconds = std::ranges::clamp(seconds, 0.0, voice->stream.duration());
+  seconds = ranges::clamp(seconds, 0.0, voice->stream.duration());
   if (obj->player_->seek_position(seconds) && !voice->playing) obj->style_.set_start_time(seconds);
 }
 
@@ -2750,12 +2752,12 @@ auto DxScript::ObjShader_GetFloatArray(int id, std::string_view name) -> std::ve
           for (auto const& field: pass.constants) {
             if (field.name != name || field.type != engine::shader::scalar_type::float_type) continue;
             std::vector<double> result;
-            for (unsigned i = 0; i < std::ranges::max(1u, field.elements); ++i)
+            for (unsigned i = 0; i < ranges::max(1u, field.elements); ++i)
               for (unsigned j = 0; j < field.columns; ++j) {
                 auto offset = static_cast<std::size_t>(field.offset) + i * 16 + j * sizeof(float);
                 if (offset + sizeof(float) > pass.defaults.size()) return {};
                 std::array<std::byte, sizeof(float)> component{};
-                std::ranges::copy_n(pass.defaults.data() + offset, component.size(), component.begin());
+                ranges::copy_n(pass.defaults.data() + offset, component.size(), component.begin());
                 result.push_back(std::bit_cast<float>(component));
               }
             return result;
@@ -2768,7 +2770,7 @@ auto DxScript::ObjShader_GetFloatArray(int id, std::string_view name) -> std::ve
 auto
 DxScript::SaveRenderedTextureA3(std::string_view name, std::string_view path, int l, int t, int r, int b, int format)
   -> bool {
-  auto const index = std::ranges::min(format & 255, static_cast<int>(IFF_PPM));
+  auto const index = ranges::min(format & 255, static_cast<int>(IFF_PPM));
   return save_rendered_texture(name, path, l, t, r, b, index);
 }
 
@@ -2795,10 +2797,10 @@ DxScript::save_rendered_texture(std::string_view name, std::string_view path, in
   auto  asset = img && img->data ? img->data->asset() : nullptr;
   if (!asset || !asset->target) return false;
   auto const width{static_cast<int>(asset->pixels.width)}, height{static_cast<int>(asset->pixels.height)};
-  l = std::ranges::clamp(l, 0, width);
-  r = std::ranges::clamp(r, 0, width);
-  t = std::ranges::clamp(t, 0, height);
-  b = std::ranges::clamp(b, 0, height);
+  l = ranges::clamp(l, 0, width);
+  r = ranges::clamp(r, 0, width);
+  t = ranges::clamp(t, 0, height);
+  b = ranges::clamp(b, 0, height);
   if (l >= r || t >= b) return false;
   auto dest = PathProperty::get_unique(std::string{path});
   if (!dx_directory(ports_, dest)) return false;

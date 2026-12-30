@@ -8,6 +8,8 @@ import dnc.engine.core.math;
 import dnc.engine.graphics.shader;
 import dnc.engine.graphics.skin;
 
+namespace ranges = std::ranges;
+
 namespace engine::graphics {
 namespace {
 using namespace gl;
@@ -767,7 +769,7 @@ struct GlBackend::Impl {
 
   template<class Entry>
   auto insert(std::vector<Entry>& records, Entry value) -> unsigned {
-    auto       it    = std::ranges::find(records, 0u, &Entry::generation);
+    auto       it    = ranges::find(records, 0u, &Entry::generation);
     auto const index = static_cast<unsigned>(it - records.begin());
     if (it == records.end()) records.push_back(std::move(value));
     else *it = std::move(value);
@@ -1007,7 +1009,7 @@ struct GlBackend::Impl {
       bind(0, values, d.texture, d.sampler, &d.shader);
       if (!d.indices.empty()) {
         indices.resize(d.indices.size());
-        std::ranges::transform(d.indices, indices.begin(), [&](auto i) {
+        ranges::transform(d.indices, indices.begin(), [&](auto i) {
           return static_cast<std::uint32_t>(d.base_vertex + i);
         });
         upload(gl::k_element_array_buffer, ibo, indices);
@@ -1163,7 +1165,7 @@ GlBackend::create_texture(unsigned w, unsigned h, pixel_format fmt, std::span<st
   std::vector<std::byte> rgba;
   if (fmt == pixel_format::bgra8_unorm && !bytes.empty()) {
     rgba.assign_range(bytes);
-    for (std::size_t i{}; i < rgba.size(); i += 4) std::ranges::swap(rgba[i], rgba[i + 2]);
+    for (std::size_t i{}; i < rgba.size(); i += 4) ranges::swap(rgba[i], rgba[i + 2]);
     bytes = rgba;
   }
   glTexImage2D(
@@ -1179,7 +1181,7 @@ GlBackend::create_texture(unsigned w, unsigned h, pixel_format fmt, std::span<st
   );
   if (desc.generate_mipmaps) {
     glGenerateMipmap(gl::k_texture_2d);
-    s.levels = static_cast<unsigned>(std::bit_width(static_cast<unsigned>(std::ranges::max(s.width, s.height))));
+    s.levels = static_cast<unsigned>(std::bit_width(static_cast<unsigned>(ranges::max(s.width, s.height))));
   }
   if (glGetError()) {
     s.release();
@@ -1254,7 +1256,7 @@ auto GlBackend::create_mesh(std::span<Vertex3d const> vertices, std::span<std::u
     || indices.empty()
     || indices.size() % 3
     || indices.size() > std::numeric_limits<int>::max()
-    || std::ranges::any_of(indices, [&](auto i) { return i >= vertices.size(); })
+    || ranges::any_of(indices, [&](auto i) { return i >= vertices.size(); })
   )
     return std::unexpected(error::invalid_argument);
   if (!impl_->activate()) return std::unexpected(error::platform_unavailable);

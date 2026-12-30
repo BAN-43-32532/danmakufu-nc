@@ -11,6 +11,9 @@ import dnc.engine.stg.actor;
 import dnc.engine.core.math;
 import dnc.engine.stg.data;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+
 namespace {
 using namespace engine::stg;
 namespace col = engine::collision;
@@ -51,7 +54,7 @@ void movement() {
       pattern->set_angular_velocity(17.);
       double speed = 1., x{}, y{};
       for (auto tick = 1; tick <= 20; ++tick) {
-        speed            = std::ranges::clamp(speed + acceleration, -3., 3.);
+        speed            = ranges::clamp(speed + acceleration, -3., 3.);
         auto const theta = (-90. + 17. * tick) * std::numbers::pi / 180.;
         x               += speed * std::cos(theta);
         y               += speed * std::sin(theta);
@@ -432,7 +435,7 @@ auto laser_geometry() -> void {
     hits.push_back(b.id);
   };
   field.check_target_list(engine::simd::Plan{}, visit, [](auto) { return true; }, [] { return 0; });
-  std::ranges::sort(hits);
+  ranges::sort(hits);
   check(hits == std::vector<unsigned>{2, 4});
   engine::world::CurveHistory classic, modern;
   for (int i{}; i < 5; ++i) {
@@ -756,9 +759,9 @@ void projectiles() {
     beams.growth[i]   = .05f;
     auto growth       = wait ? .05f : 1.f;
     for (int frame{}; frame < 30; ++frame) {
-      growth = frame < wait ? std::ranges::max(.05f, growth - .1f) : std::ranges::min(1.f, growth + .1f);
+      growth = frame < wait ? ranges::max(.05f, growth - .1f) : ranges::min(1.f, growth + .1f);
       advance_laser();
-      check(beams.growth[i] == growth && shots.delay[line] == std::ranges::max(0, wait - frame - 1));
+      check(beams.growth[i] == growth && shots.delay[line] == ranges::max(0, wait - frame - 1));
     }
   }
   shapes.clear();
@@ -1019,7 +1022,7 @@ void projectiles() {
       return;
     }
     check(output.vertices.size() == 6);
-    auto const transverse = (straight ? std::ranges::max(2., std::abs(width) * beams.growth[index]) : width) * sx;
+    auto const transverse = (straight ? ranges::max(2., std::abs(width) * beams.growth[index]) : width) * sx;
     auto const extent     = static_cast<double>(length) * sy;
     auto const mid        = (straight ? extent : length) * .5;
     for (auto k: {0u, 1u, 2u, 5u}) {
@@ -1513,14 +1516,14 @@ void replay_codec() {
   check(player.life == 4.5 && player.spell == 1.5 && player.power == 3.75 && player.rebirth_frame == 9);
   check(playback.score == 512 && playback.graze == 57 && playback.point == 13);
   auto offset = [&](std::string_view key) {
-    auto found = std::ranges::search(*raw, std::as_bytes(std::span(key)));
+    auto found = ranges::search(*raw, std::as_bytes(std::span(key)));
     check(!found.empty());
     return static_cast<std::size_t>(found.end() - raw->begin());
   };
   auto damage = [&](std::size_t pos, int value) {
     auto copy = *raw;
     check(pos + 4 <= copy.size());
-    std::ranges::copy(std::bit_cast<std::array<std::byte, 4>>(value), std::span{copy}.subspan(pos).begin());
+    ranges::copy(std::bit_cast<std::array<std::byte, 4>>(value), std::span{copy}.subspan(pos).begin());
     check(!decode_replay(copy));
   };
   damage(6, std::numeric_limits<int>::max());
@@ -1539,8 +1542,8 @@ void replay_codec() {
   stage.key_record.back().state = 4;
   check(!encode_replay(data));
   stage.key_record.back().state = 3;
-  auto root = fs::temp_directory_path()
-            / ("dnc-stg-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  auto root =
+    fs::temp_directory_path() / ("dnc-stg-" + std::to_string(chrono::steady_clock::now().time_since_epoch().count()));
   check(fs::create_directory(root));
   ReplayCatalog catalog(engine::io::utf8_path((root / "Example.txt").native()));
   check(catalog.path(0).empty() && catalog.path(1).ends_with("Example_replay01.dat"));
@@ -1556,14 +1559,14 @@ void replay_codec() {
   auto slots = catalog.scan();
   check(slots.size() == 4 && slots.at(1).comment == "字幕" && slots.at(100).comment == data.comment);
   check(slots.at(101).path.ends_with("A.dat") && slots.at(102).path.ends_with("z.DAT"));
-  check(std::ranges::distance(fs::directory_iterator(catalog.directory)) == 7);
+  check(ranges::distance(fs::directory_iterator(catalog.directory)) == 7);
   check(fs::remove_all(root) == 9);
 }
 
 void metadata() {
   namespace fs = std::filesystem;
   auto root    = fs::temp_directory_path()
-               / ("dnc-players-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+               / ("dnc-players-" + std::to_string(chrono::steady_clock::now().time_since_epoch().count()));
   check(fs::create_directories(root / "nested"));
   auto             file    = engine::io::File::create((root / "nested" / "player.dnh").native());
   std::string_view fixture = "#TouhouDanmakufu[Player]";
@@ -1646,7 +1649,7 @@ void session_flow() {
   PseudoSlowInformation slow;
   for (int rate: {-1, 0, 1, 17, 30, 45, 59, 60, 100}) {
     slow.add(rate, SlowOwner::player, 2);
-    check(slow.fps() == std::ranges::clamp(rate, 1, 60));
+    check(slow.fps() == ranges::clamp(rate, 1, 60));
     int budget{};
     for (int i = 0; i < 60; ++i) {
       budget += slow.fps();

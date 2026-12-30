@@ -2,6 +2,8 @@ export module dnc.engine.graphics.shader;
 import std;
 import dnc.engine.core.callback;
 
+namespace ranges = std::ranges;
+
 export namespace engine::shader {
 using bytecode = std::vector<std::byte>;
 
@@ -70,14 +72,14 @@ struct Constant {
       break;
     case scalar_type::bool_type: word = value != 0.f ? 1u : 0u; break;
     }
-    std::ranges::copy(std::as_bytes(std::span(&word, 1)), bytes.data() + offset + relative);
+    ranges::copy(std::as_bytes(std::span(&word, 1)), bytes.data() + offset + relative);
   }
 
   auto set_int(std::size_t relative, std::span<std::byte> bytes, std::int32_t value) const -> void {
     if (type == scalar_type::float_type) return set_float(relative, bytes, static_cast<float>(value));
     if (offset > bytes.size() || size > bytes.size() - offset || relative > size || size - relative < 4) return;
     if (type == scalar_type::bool_type) value = value != 0;
-    std::ranges::copy(std::as_bytes(std::span{&value, 1}), bytes.data() + offset + relative);
+    ranges::copy(std::as_bytes(std::span{&value, 1}), bytes.data() + offset + relative);
   }
 
   auto operator==(Constant const&) const -> bool = default;

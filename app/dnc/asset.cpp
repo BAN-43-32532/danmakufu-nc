@@ -10,6 +10,10 @@ import dnc.engine.script;
 import dnc.engine.script.vm;
 import dnc.engine.audio.sound;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+namespace views  = std::views;
+
 namespace {
 using Request = engine::dx::ImageRequest;
 
@@ -125,7 +129,7 @@ auto Application::connect_preload() -> void {
   api.assets_ready.emplace([this](bool wait) {
     while (stage_assets->pending.load() || graphics.warmup.pending()) {
       if (!wait) return false;
-      std::this_thread::sleep_for(std::chrono::microseconds{100});
+      std::this_thread::sleep_for(chrono::microseconds{100});
     }
     if (wait) return true;
     // A fast/uncapped run need not have a post-present wait.
@@ -241,7 +245,7 @@ auto Application::connect_preload() -> void {
           std::string data(static_cast<std::size_t>(size), '\0');
           if (stream->read_exact(0, std::as_writable_bytes(std::span{data}))) {
             auto const root = PathProperty::module_directory();
-            for (auto line: data | std::views::split('\n') | std::views::take(256)) {
+            for (auto line: data | views::split('\n') | views::take(256)) {
               auto const path = std::string{line.begin(), line.end()};
               if (path.starts_with(root) && !path.contains("..")) api.prime_asset(path);
             }
@@ -299,7 +303,7 @@ auto Application::layout(std::string const& text, engine::text::LayoutOptions co
     opt.left                             = glyph.x;
     opt.top                              = glyph.y;
     auto ruby                            = layout(engine::text::to_utf8(glyph.ruby).value_or(""), opt, depth + 1);
-    batch.sprites.append_range(ruby.batch.sprites | std::views::as_rvalue);
+    batch.sprites.append_range(ruby.batch.sprites | views::as_rvalue);
   };
   engine::platform::desktop::with_metrics(
     effective.font, [&](engine::text::Measure run, engine::platform::desktop::MeasureGlyph glyph) {
@@ -317,7 +321,7 @@ auto Application::read(std::string const& path, bool dimensions) -> rt::ImageByt
   if (!f || !f->open()) return std::unexpected("Cannot open file");
   if (f->size() <= 0) return std::unexpected("Empty image");
   auto                   n      = static_cast<std::size_t>(f->size());
-  auto                   prefix = dimensions ? std::ranges::min(33uz, n) : n;
+  auto                   prefix = dimensions ? ranges::min(33uz, n) : n;
   std::vector<std::byte> data(prefix);
   if (f->read(data) != prefix) return std::unexpected("Short image read");
   if (n == prefix) return data;
@@ -453,12 +457,12 @@ auto Application::shader(std::string const& name, std::string const* text)
 // Loader threads only publish programs. Create pipelines on the render thread outside the cache lock.
 auto Application::warm_shaders() -> void {
   if (!shaders_pending.exchange(false)) return;
-  auto const deadline = std::chrono::steady_clock::now() + std::chrono::microseconds{1800};
+  auto const deadline = chrono::steady_clock::now() + chrono::microseconds{1800};
   for (;;) {
     decltype(effects)::mapped_type effect;
     {
       std::scoped_lock lock{shader_gate};
-      for (auto const& item: effects | std::views::values)
+      for (auto const& item: effects | views::values)
         if (!item->handle.generation || !item->warmed) {
           effect = item;
           break;
@@ -469,7 +473,7 @@ auto Application::warm_shaders() -> void {
       std::scoped_lock lock{shader_gate};
       std::erase_if(effects, [&](auto const& entry) { return entry.second == effect; });
     } else effect->warmed = core.output.visit([&](auto& gpu) { return gpu.warm_shader(effect->handle, deadline); });
-    if (std::chrono::steady_clock::now() >= deadline || !effect->warmed) {
+    if (chrono::steady_clock::now() >= deadline || !effect->warmed) {
       shaders_pending = true;
       return;
     }

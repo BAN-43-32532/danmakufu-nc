@@ -8,6 +8,8 @@ export import dnc.engine.sim.world;
 import dnc.engine.core.math;
 import dnc.engine.simd;
 
+namespace ranges = std::ranges;
+
 // --- merged from engine/stg/shot.cppm ---
 
 export namespace engine::stg {
@@ -79,7 +81,7 @@ struct ShotStyle {
     auto evaluate(Phase phase) const -> double {
       auto const [remaining, phase_mode] = phase;
       double t                           = rate != 0. ? remaining / rate : 0;
-      if (phase_mode != 1) return std::ranges::min(start + t, end);
+      if (phase_mode != 1) return ranges::min(start + t, end);
       if (lerp == 1) t = t * t * (3 - 2 * t);
       if (lerp == 2) t = t * t * t * (10 + t * (6 * t - 15));
       if (lerp == 3) t *= t;
@@ -101,7 +103,7 @@ struct ShotStyle {
   double           angle_rounding{}, laser_turn{}, damage_reduction_rate{};
 
   auto find_node(std::int64_t handle) const -> std::size_t {
-    auto it = std::ranges::find(nodes, handle, &Node::handle);
+    auto it = ranges::find(nodes, handle, &Node::handle);
     return static_cast<std::size_t>(it - nodes.begin());
   }
 
@@ -310,10 +312,10 @@ struct ShotCore {
       if (form == Beam::straight) {
         if (extended) {
           auto const previous = static_cast<float>(beams.growth[i]);
-          beams.growth[i]     = delayed        ? std::ranges::max(.05f, previous - .1f)
+          beams.growth[i]     = delayed        ? ranges::max(.05f, previous - .1f)
                               : !data.age[row] ? 1.f
-                                               : std::ranges::min(1.f, previous + .1f);
-        } else if (!data.delay[row]) beams.growth[i] = std::ranges::min(1., beams.growth[i] + .1);
+                                               : ranges::min(1.f, previous + .1f);
+        } else if (!data.delay[row]) beams.growth[i] = ranges::min(1., beams.growth[i] + .1);
       }
       ++data.age[row];
       if (data.fade[row] >= 0) --data.fade[row];
@@ -353,7 +355,7 @@ struct ShotCore {
     if (extended) {
       if (damage) --data.life[row];
     } else if (data.form(row) == Beam::normal) {
-      data.life[row] = std::ranges::max(data.life[row] - (damage ? 1. : 0.), 0.);
+      data.life[row] = ranges::max(data.life[row] - (damage ? 1. : 0.), 0.);
     }
   }
 

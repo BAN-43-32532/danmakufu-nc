@@ -6,6 +6,10 @@ import dnc.engine.core.directory;
 import dnc.engine.core.type;
 import dnc.engine.asset.unicode;
 
+namespace fs     = std::filesystem;
+namespace ranges = std::ranges;
+namespace views  = std::views;
+
 namespace engine::record {
 struct WriteQueue::Impl {
   struct Write {
@@ -24,7 +28,7 @@ struct WriteQueue::Impl {
 
   static auto normalize(std::string_view name) -> io::Path {
     std::error_code ec;
-    auto const      path = std::filesystem::absolute(io::native_path(name), ec);
+    auto const      path = fs::absolute(io::native_path(name), ec);
     if (ec) return {};
     return path.lexically_normal().native();
   }
@@ -90,7 +94,7 @@ auto WriteQueue::wait(std::string_view path) -> void {
   if (name.empty()) return;
   std::unique_lock lock{impl_->gate};
   impl_->wake.wait(lock, [&] {
-    return impl_->active != name && std::ranges::find(impl_->pending, name, &Impl::Write::path) == impl_->pending.end();
+    return impl_->active != name && ranges::find(impl_->pending, name, &Impl::Write::path) == impl_->pending.end();
   });
 }
 
@@ -115,7 +119,7 @@ struct Reader {
   requires std::is_trivially_copyable_v<T> auto take(T& target) noexcept -> bool {
     if (rest.size() < sizeof(T)) return false;
     auto buffer = std::as_writable_bytes(std::span{&target, 1});
-    std::ranges::copy(std::as_bytes(rest.first(sizeof(T))), buffer.begin());
+    ranges::copy(std::as_bytes(rest.first(sizeof(T))), buffer.begin());
     rest = rest.subspan(sizeof(T));
     return true;
   }
@@ -371,7 +375,7 @@ auto encode_common_entry(std::optional<CommonValue> const& node, CommonEntryForm
   if (node && (!write_value(writer, *node) || !writer.finished())) return invalid;
   if (format == CommonEntryFormat::zlabel_sized) {
     auto const size = static_cast<std::uint32_t>(out.size() - 4);
-    std::ranges::copy(std::bit_cast<std::array<char, 4>>(size), out.begin());
+    ranges::copy(std::bit_cast<std::array<char, 4>>(size), out.begin());
   }
   return out;
 }
@@ -490,7 +494,7 @@ auto encode_untyped_record(UntypedRecordFile const& file, std::string_view magic
 }
 
 auto decode_untyped_record(Bytes bytes, std::string_view magic, Compression mode) -> result<UntypedRecordFile> {
-  if (!accepts(magic, mode) || bytes.size() < 16 || !std::ranges::equal(bytes.first(8), magic)) return invalid;
+  if (!accepts(magic, mode) || bytes.size() < 16 || !ranges::equal(bytes.first(8), magic)) return invalid;
   Reader        header_bytes{bytes.subspan(8)};
   std::uint64_t version{};
   if (!header_bytes.take(version)) return invalid;
@@ -561,7 +565,7 @@ auto ByteBuffer::attach_buffer(char* buffer, int count) noexcept -> void {
 }
 
 auto ByteBuffer::seek_position(int offset) noexcept -> void {
-  cursor_ = static_cast<std::size_t>(std::ranges::clamp(offset, 0, get_size()));
+  cursor_ = static_cast<std::size_t>(ranges::clamp(offset, 0, get_size()));
 }
 
 auto ByteBuffer::set_size(int size) -> bool {
@@ -569,15 +573,15 @@ auto ByteBuffer::set_size(int size) -> bool {
   auto n = static_cast<std::size_t>(size);
   if (n <= local_.size()) {
     if (!owned_.empty() && n)
-      std::ranges::copy_n(owned_.begin(), static_cast<std::ptrdiff_t>(std::ranges::min(size_, n)), local_.begin());
+      ranges::copy_n(owned_.begin(), static_cast<std::ptrdiff_t>(ranges::min(size_, n)), local_.begin());
     owned_.clear();
-    if (n > size_) std::ranges::fill(local_.subspan(size_, n - size_), char{});
+    if (n > size_) ranges::fill(local_.subspan(size_, n - size_), char{});
   } else {
     if (owned_.empty() && size_) owned_.assign_range(local_.first(size_));
     owned_.resize(n);
   }
   size_   = n;
-  cursor_ = std::ranges::min(cursor_, n);
+  cursor_ = ranges::min(cursor_, n);
   return true;
 }
 
@@ -606,14 +610,14 @@ auto ByteBuffer::write_buffer_bytes(void const* data, std::size_t length) -> std
 
 auto ByteBuffer::read_into(void* data, std::size_t length) noexcept -> std::size_t {
   if (!data) return 0;
-  auto n = std::ranges::min(length, size_ - cursor_);
+  auto n = ranges::min(length, size_ - cursor_);
   if (n) std::memmove(data, get_pointer() + cursor_, n);
   cursor_ += n;
   return n;
 }
 
 auto RecordBuffer::get_key_list() const -> std::vector<std::string> {
-  return entries_ | std::views::keys | std::ranges::to<std::vector>();
+  return entries_ | views::keys | ranges::to<std::vector>();
 }
 
 auto RecordBuffer::get_entry(std::string_view key) -> RecordEntry* {
@@ -721,7 +725,7 @@ auto RecordBuffer::encode(std::string_view prefix) const -> result<std::vector<c
 }
 
 auto RecordBuffer::decode(Bytes bytes, std::string_view prefix) -> bool {
-  if (bytes.size() > bound || !std::ranges::starts_with(bytes, prefix)) return false;
+  if (bytes.size() > bound || !ranges::starts_with(bytes, prefix)) return false;
   Reader input{bytes.subspan(prefix.size())};
   int    count{};
   if (

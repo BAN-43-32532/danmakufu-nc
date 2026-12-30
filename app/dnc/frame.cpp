@@ -7,6 +7,9 @@ import dnc.engine.session;
 import dnc.engine.session.render_session;
 import dnc.engine.core.utility;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+
 namespace {
 constexpr int KEY_FREE = 0, KEY_PUSH = 1, KEY_PULL = 2, KEY_HOLD = 3, DIK_LCONTROL = 29, DIK_LSHIFT = 42, DIK_R = 19;
 }  // namespace
@@ -94,15 +97,15 @@ auto Application::iterate() -> bool {
       resume_timing();
       return running;
     }
-    timing.end(std::chrono::nanoseconds{std::exchange(graphics.present_ns, 0)}, backend_request.vsync, true, false, [] {
+    timing.end(chrono::nanoseconds{std::exchange(graphics.present_ns, 0)}, backend_request.vsync, true, false, [] {
     }, 0);
     return running;
   }
   for (unsigned i = 0; i < schedule.logic_steps; ++i) {
     bool const paused = stage_paused;
-    auto const start  = std::chrono::nanoseconds{headless ? 0 : core.pacer.now_ns()};
+    auto const start  = chrono::nanoseconds{headless ? 0 : core.pacer.now_ns()};
     if (!logic_step(i + 1 == schedule.logic_steps, schedule.logic_steps)) return false;
-    if (!headless && core.pacer.recover_heavy_step((std::chrono::nanoseconds{core.pacer.now_ns()} - start).count())) {
+    if (!headless && core.pacer.recover_heavy_step((chrono::nanoseconds{core.pacer.now_ns()} - start).count())) {
       // Intermediate logic steps already advanced skip state but have not closed the timing slot.
       if (i + 1 < schedule.logic_steps && !(paused && !stage_paused)) timing.end({}, false, false, false, [] {}, i + 1);
       break;
@@ -174,10 +177,10 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
     }
   }
   if (!core.advance(Phase::work)) return false;
-  auto const work_start = std::chrono::steady_clock::now();
+  auto const work_start = chrono::steady_clock::now();
   work();
   last_update_time = static_cast<std::int64_t>(
-    std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - work_start).count() / 100
+    chrono::duration_cast<chrono::nanoseconds>(chrono::steady_clock::now() - work_start).count() / 100
   );
   if (!core.advance(Phase::draw)) return false;
 
@@ -233,17 +236,16 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
     telemetry::Measure timer(telemetry::Profile::rendering);
     telemetry::Part    submit(telemetry::Profile::submit);
     auto&              meter = graphics.times;
-    auto const start_draw = graphics.drill ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    auto const         start_draw = graphics.drill ? chrono::steady_clock::now() : chrono::steady_clock::time_point{};
     meter                 = {};
     begin();
-    auto const render_start = std::chrono::steady_clock::now();
+    auto const render_start = chrono::steady_clock::now();
     this->render();
     last_render_time = static_cast<std::int64_t>(
-      std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - render_start).count()
-      / 100
+      chrono::duration_cast<chrono::nanoseconds>(chrono::steady_clock::now() - render_start).count() / 100
     );
     if (graphics.drill)
-      meter.build = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start_draw).count();
+      meter.build = chrono::duration<double, std::milli>(chrono::steady_clock::now() - start_draw).count();
     if (dump_layers && sampled_frame + 1 == stage_limit) dump_projected_layers(dump);
     end(screenshot, display);
     auto save = [&](char const* suffix, int n) {
@@ -269,7 +271,7 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
     else timing.advance_fixed();
   } else if (!headless)
     timing.end(
-      std::chrono::nanoseconds{std::exchange(graphics.present_ns, 0)}, backend_request.vsync, display, draw, [this] {
+      chrono::nanoseconds{std::exchange(graphics.present_ns, 0)}, backend_request.vsync, display, draw, [this] {
       if (automatic && !timing.fast) timing.advance_auto();
       else timing.advance_fixed();
     }, steps
@@ -296,13 +298,13 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
         static_cast<std::uint64_t>(data ? data->get_current_frame() : 0)
       );
     if (loading_bench) {
-      auto const now{std::chrono::steady_clock::now()};
+      auto const now{chrono::steady_clock::now()};
       if (last_loading.time_since_epoch().count())
         engine::io::diagnostic(
           std::format(
             "loading {} interval={} work={} stage={}\n",
             frames,
-            std::chrono::duration<double, std::milli>{now - last_loading}.count(),
+            chrono::duration<double, std::milli>{now - last_loading}.count(),
             static_cast<double>(last_update_time) / 10000.,
             data != nullptr
           )
@@ -361,7 +363,7 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
           std::format("stage begin frame={} stage={} replay={}\n", frames, data->get_stage_index(), replay)
         );
       sampled_frame = stage_frames;
-      max_shots     = std::ranges::max(max_shots, shot_count);
+      max_shots     = ranges::max(max_shots, shot_count);
       // FNV-1a over the live virtual keys (left through user2), once per stage frame.
       for (int key = game::Services::KEY_LEFT; key <= game::Services::KEY_USER2; ++key)
         input_hash = (input_hash ^ static_cast<std::uint64_t>(this->key(key))) * 1099511628211ULL;
@@ -449,7 +451,7 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
         : stage_limit && !failed && !ended && stage_frames < stage_limit && frames - stage_frames < frame_limit;
     if (more) {
       if (!headless || warp || checkpoints.empty()) return true;
-      auto where = std::ranges::find(checkpoints, stage_frames);
+      auto where = ranges::find(checkpoints, stage_frames);
       if (where == checkpoints.end()) return true;
       checkpoints.erase(where);
     }

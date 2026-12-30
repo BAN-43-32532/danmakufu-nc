@@ -9,6 +9,10 @@ import dnc.engine.core.math;
 import dnc.engine.asset.unicode;
 import dnc.engine.core.utility;
 
+namespace fs     = std::filesystem;
+namespace ranges = std::ranges;
+namespace views  = std::views;
+
 namespace engine::runtime {
 using script::evaluate_numeric;
 using script::to_mbcs;
@@ -210,7 +214,7 @@ auto ScriptClientBase::set_source_from_file(std::wstring path) -> bool {
 }
 
 auto ScriptClientBase::set_source(std::string source) -> bool {
-  auto vect = std::ranges::to<std::vector<char>>(source);
+  auto vect = ranges::to<std::vector<char>>(source);
   return set_source(vect);
 }
 
@@ -232,9 +236,7 @@ auto ScriptClientBase::set_source(std::vector<char>& source) -> bool {
   engine_->set_source(std::move(normalized));
   auto& map_line = engine_->lines;
   return map_line->add(
-    engine_->get_path(),
-    1,
-    script::number<int>(static_cast<double>(std::ranges::count(engine_->get_source(), '\n')) + 1)
+    engine_->get_path(), 1, script::number<int>(static_cast<double>(ranges::count(engine_->get_source(), '\n')) + 1)
   );
 }
 
@@ -318,7 +320,7 @@ auto ScriptClientBase::set_argument_value(value v, int index) -> bool {
   std::scoped_lock guard(argument_lock_);
   v.publish();
   arguments_[index] = std::move(v);
-  argument_count_   = std::ranges::max(argument_count_, index + 1);
+  argument_count_   = ranges::max(argument_count_, index + 1);
   return true;
 }
 
@@ -426,7 +428,7 @@ auto ScriptClientBase::extend_path(std::wstring path) -> std::wstring {
   int          line        = machine_->get_current_line();
   std::wstring path_script = std::wstring(compiled_engine()->lines->path_at(line));
 
-  std::ranges::replace(path, L'\\', L'/');
+  ranges::replace(path, L'\\', L'/');
   for (auto pos = path.find(L"./"); pos != path.npos; pos = path.find(L"./", pos + path_script.size()))
     path.replace(pos, 2, path_script);
 
@@ -489,7 +491,7 @@ auto ScriptClientBase::api_rand(double low, double high) -> double {
 auto ScriptClientBase::Func_ToString(script_machine& vm, value const& input) -> ScriptString {
   auto*      type   = vm.get_engine()->get_string_type();
   auto const points = input.points();
-  if (input.get_type() == type && !points.empty() && std::ranges::all_of(points, engine::text::scalar)) return {input};
+  if (input.get_type() == type && !points.empty() && ranges::all_of(points, engine::text::scalar)) return {input};
   if (!input.has_data() && profile_.semantics.typed_int64) return {value(type, std::wstring{L"(NULL)"})};
   return {value(type, input.as_string())};
 }
@@ -718,15 +720,13 @@ auto ScriptClientBase::Func_IsCommonDataAreaExists(std::wstring const& area) -> 
 }
 
 auto ScriptClientBase::Func_GetCommonDataAreaKeyList() -> std::vector<std::wstring> {
-  return common_data_manager_->get_key_list()
-       | std::views::transform(script::common_name)
-       | std::ranges::to<std::vector>();
+  return common_data_manager_->get_key_list() | views::transform(script::common_name) | ranges::to<std::vector>();
 }
 
 auto ScriptClientBase::Func_GetCommonDataValueKeyList(std::wstring const& area) -> std::vector<std::wstring> {
   auto data = common_data_manager_->get_data(script::common_key(area));
   if (!data) return {};
-  return data->get_key_list() | std::views::transform(script::common_name) | std::ranges::to<std::vector>();
+  return data->get_key_list() | views::transform(script::common_name) | ranges::to<std::vector>();
 }
 
 auto ScriptCommonDataManager::intern_key(value const& key) -> InternedKey const& {
@@ -856,7 +856,7 @@ auto write_typed(record::CommonWriter& out, value const& v) -> bool {
     auto const points = v.points();
     if (points.size() > out.budget()) return false;
     auto const units =
-      points.size() + static_cast<std::size_t>(std::ranges::count_if(points, [](auto ch) { return ch > 0xffff; }));
+      points.size() + static_cast<std::size_t>(ranges::count_if(points, [](auto ch) { return ch > 0xffff; }));
     if (!out.begin_array(static_cast<std::uint32_t>(units))) return false;
     for (auto ch: points) {
       if (!text::scalar(ch)) return false;
@@ -975,7 +975,7 @@ auto ScriptClientBase::common_file(std::string_view area, std::string_view path,
         budget = out.budget();
         if (wide) {
           auto const size = static_cast<std::uint32_t>(bytes.size() - 4);
-          std::ranges::copy(std::bit_cast<std::array<char, 4>>(size), bytes.begin());
+          ranges::copy(std::bit_cast<std::array<char, 4>>(size), bytes.begin());
         }
       }
     }
@@ -983,8 +983,8 @@ auto ScriptClientBase::common_file(std::string_view area, std::string_view path,
     if (!encoded) return false;
     std::error_code ec;
     auto            native = io::native_path(path);
-    auto            parent = std::filesystem::path(native).parent_path();
-    if (!parent.empty()) std::filesystem::create_directories(parent, ec);
+    auto            parent = fs::path(native).parent_path();
+    if (!parent.empty()) fs::create_directories(parent, ec);
     if (services_.saves) return !ec && services_.saves->submit(path, *encoded, true);
     return !ec && io::atomic_write(native, std::as_bytes(std::span(*encoded)), true).has_value();
   }
@@ -999,7 +999,7 @@ auto ScriptClientBase::common_file(std::string_view area, std::string_view path,
     auto format = data->version_bytes == 8 ? zlabel_sized : ph3sx_plain;
     // Early dnc zlabel saves omitted every prefix. Never mix layouts or retry a
     // malformed sized field as plain once any native field has been identified.
-    if (format == zlabel_sized && std::ranges::none_of(data->entries, [](auto const& entry) {
+    if (format == zlabel_sized && ranges::none_of(data->entries, [](auto const& entry) {
       return record::common_payload(entry.data, zlabel_sized).has_value();
     }))
       format = ph3sx_plain;

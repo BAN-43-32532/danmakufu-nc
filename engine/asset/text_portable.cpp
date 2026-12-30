@@ -6,6 +6,9 @@ import dnc.engine.core.type;
 import dnc.engine.core.math;
 import dnc.engine.graphics;
 
+namespace ranges = std::ranges;
+namespace views  = std::views;
+
 namespace engine::text {
 struct GlyphAtlas::Impl {
   struct Glyph {
@@ -34,7 +37,7 @@ struct GlyphAtlas::Impl {
   auto reset() -> void {
     if (!data || data.use_count() > 1)
       data = std::make_unique<std::vector<std::uint8_t>>(static_cast<std::size_t>(side) * side);
-    else std::ranges::fill(*data, 0);
+    else ranges::fill(*data, 0);
     if (side) data->front() = 255;
     glyphs.clear();
     x = y      = 2;
@@ -68,7 +71,7 @@ struct GlyphAtlas::Impl {
     // Shadow borders use a clipped Manhattan kernel in the same single coverage layer.
     if (!radius) {
       for (unsigned j = 0; j < height; ++j)
-        std::ranges::copy(std::span{coverage}.subspan(std::size_t{j} * width, width), &(*data)[(y + j) * side + x]);
+        ranges::copy(std::span{coverage}.subspan(std::size_t{j} * width, width), &(*data)[(y + j) * side + x]);
     } else {
       // Compact shadows have little room on the clipped sides. Keep their
       // solid lining at 1/8 coverage, but fade faint samples proportionally.
@@ -78,21 +81,21 @@ struct GlyphAtlas::Impl {
         for (unsigned i = 0; i < width; ++i) {
           auto const alpha = (*source)[(base->y + j) * side + base->x + i];
           if (!alpha) continue;
-          auto const inner = static_cast<std::uint8_t>(std::ranges::min(255u, gain * alpha));
+          auto const inner = static_cast<std::uint8_t>(ranges::min(255u, gain * alpha));
           for (unsigned dy = 0; dy <= leading + radius; ++dy) {
             auto const vertical = dy < leading ? leading - dy : dy - leading;
             auto const span     = radius - vertical;
-            auto const left     = leading - std::ranges::min(leading, span);
+            auto const left     = leading - ranges::min(leading, span);
             auto const row      = (y + j + dy) * side + x + i;
             for (unsigned dx = left; dx <= leading + span; ++dx) {
               auto&      dst      = (*data)[row + dx];
               auto const distance = vertical + (dx < leading ? leading - dx : dx - leading);
               if (!distance) dst = 255;
-              else if (distance < radius) dst = std::ranges::max(dst, inner);
+              else if (distance < radius) dst = ranges::max(dst, inner);
               else {
                 auto contribution = 2u * alpha / distance;
                 if (key.shadow && (dx <= leading || dy <= leading)) contribution /= 2;
-                dst = static_cast<std::uint8_t>(std::ranges::min(255u, dst + contribution));
+                dst = static_cast<std::uint8_t>(ranges::min(255u, dst + contribution));
               }
             }
           }
@@ -116,7 +119,7 @@ struct GlyphAtlas::Impl {
     };
     glyphs.emplace(key, g);
     x         += w + 4;
-    row_height = std::ranges::max(row_height, h);
+    row_height = ranges::max(row_height, h);
     dirty      = true;
     ++count;
     return g;
@@ -164,15 +167,14 @@ auto GlyphAtlas::layout(std::string_view utf8, TextStyle const& style) -> result
   };
   auto const metrics = impl_->fonts.metrics(face, -face.pixels);
   auto const radius  = static_cast<unsigned>(std::ceil(style.outline_width_px * scale));
-  auto const leading = style.shadow_border
-                       ? static_cast<unsigned>(std::ceil(std::ranges::min(scale, static_cast<float>(radius))))
-                       : radius;
+  auto const leading =
+    style.shadow_border ? static_cast<unsigned>(std::ceil(ranges::min(scale, static_cast<float>(radius)))) : radius;
   TextQuads  strokes, body;
   float      x{}, y{};
   std::array layers{&out, &strokes, &body};
   std::array<std::size_t, 3> first{};
   auto                       finish_line = [&] {
-    auto shift = std::ranges::max(0.f, style.max_width - x);
+    auto shift = ranges::max(0.f, style.max_width - x);
     if (style.align == alignment::center) shift *= .5f;
     if (style.align != alignment::leading)
       for (std::size_t i{}; i < layers.size(); ++i) {
@@ -181,7 +183,7 @@ auto GlyphAtlas::layout(std::string_view utf8, TextStyle const& style) -> result
         for (auto& item: std::span{layer->instances}.subspan(start)) item.x += shift;
         start = layer->instances.size();
       }
-    out.width = std::ranges::max(out.width, x);
+    out.width = ranges::max(out.width, x);
     x         = 0;
     y        += static_cast<float>(metrics.cell_height) / scale;
   };
@@ -214,7 +216,7 @@ auto GlyphAtlas::layout(std::string_view utf8, TextStyle const& style) -> result
       rule.x  = x;
       rule.y  = y + static_cast<float>(metrics.ascent + metrics.descent / 2) / scale;
       rule.w  = advance;
-      rule.h  = std::ranges::max(1.f / scale, style.font_size_px / 16.f);
+      rule.h  = ranges::max(1.f / scale, style.font_size_px / 16.f);
       rule.u0 = rule.u1 = rule.v0 = rule.v1 = uv;
       rule.color                            = style.bottom_color.to_argb_u32();
       rule.mode                             = graphics::sprite_mode::glyph;
@@ -249,7 +251,7 @@ auto GlyphAtlas::layout(std::string_view utf8, TextStyle const& style) -> result
   out.bodies  = out.shadows + strokes.instances.size();
   for (auto* layer: {&strokes, &body}) {
     out.instances.append_range(layer->instances);
-    out.pages.append_range(layer->pages | std::views::as_rvalue);
+    out.pages.append_range(layer->pages | views::as_rvalue);
   }
   return out;
 }

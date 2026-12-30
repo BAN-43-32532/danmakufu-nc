@@ -20,6 +20,10 @@ import dnc.engine.platform.process;
 import dnc.engine.platform.desktop;
 import dnc.engine.platform.input_map;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+namespace views  = std::views;
+
 namespace {
 // Reference rules for the original frame and playback contracts.
 constexpr auto next_key(bool down, int previous) noexcept -> int {
@@ -108,7 +112,7 @@ auto configuration() -> void {
       return .2126 * channel(rgb >> 16) + .7152 * channel(rgb >> 8) + .0722 * channel(rgb);
     };
     double x = luminance(a), y = luminance(b);
-    return (std::ranges::max(x, y) + .05) / (std::ranges::min(x, y) + .05);
+    return (ranges::max(x, y) + .05) / (ranges::min(x, y) + .05);
   };
   for (auto bg: {dark.panel_bg, dark.control_bg}) {
     check(contrast(dark.text, bg) >= 7);
@@ -122,7 +126,7 @@ auto configuration() -> void {
   check(
     localized_key_name(0x94, Language::ja) == "半角/全角" && localized_key_name(0x52, Language::ja) == "テンキー 0"
   );
-  for (auto [id, scan]: scan_table | std::views::enumerate) {
+  for (auto [id, scan]: scan_table | views::enumerate) {
     if (!scan) continue;
     for (auto language: {Language::en, Language::zh_cn, Language::ja}) {
       auto label = localized_key_name(static_cast<int>(id), language);
@@ -130,12 +134,11 @@ auto configuration() -> void {
       check(wide && !label.empty() && !label.ends_with(' '));
       if (language != Language::ja) {
         check(!label.contains("変換") && !label.contains("漢字"));
-        check(std::ranges::none_of(*wide, [](wchar_t c) { return c >= 0x3040 && c <= 0x30ff; }));
+        check(ranges::none_of(*wide, [](wchar_t c) { return c >= 0x3040 && c <= 0x30ff; }));
       }
     }
   }
-  auto dir =
-    fs::current_path() / std::format("config-ui-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+  auto dir = fs::current_path() / std::format("config-ui-{}", chrono::steady_clock::now().time_since_epoch().count());
   check(fs::create_directory(dir));
   engine::config::Configuration cfg(engine::io::utf8_path(dir.wstring()));
   using namespace engine::presentation;
@@ -173,7 +176,7 @@ auto configuration() -> void {
   for (auto size: sizes) check(parse_window_size(format_window_size(size)) == size);
   auto wide = window_size_presets(1280, 720);
   check(wide.front() == WindowExtent{1280, 720} && wide.back() == WindowExtent{3840, 2160});
-  check(std::ranges::is_sorted(wide, {}, &WindowExtent::height));
+  check(ranges::is_sorted(wide, {}, &WindowExtent::height));
   check(!parse_window_size("320x239") && !parse_window_size("320x240 ") && parse_window_size("320x240"));
   auto model                               = ConfigModel::from_configuration(cfg);
   model.graphics["ui_language"]            = "ja";
@@ -238,7 +241,7 @@ auto configuration() -> void {
   expected["ui_language"]            = "ja";
   expected["ignored_update_version"] = "1.0.0";
   check(round.graphics == expected && page.graphics == expected);
-  for (auto const& [a, b]: std::views::zip(round.keys, engine::input::defaults))
+  for (auto const& [a, b]: views::zip(round.keys, engine::input::defaults))
     check(
       a.get_key_code() == b.get_key_code()
       && a.get_pad_button() == b.get_pad_button()
@@ -248,7 +251,7 @@ auto configuration() -> void {
   engine::record::RecordBuffer legacy, custom;
   check(legacy.read_from_file(engine::io::utf8_path((dir / "config.dat").wstring())) && legacy.get_entry_count() == 10);
   check(custom.read_from_file(engine::io::utf8_path((dir / "dnc_config.dat").wstring())));
-  for (auto const& key: expected | std::views::keys) check(!legacy.is_exists(key) && custom.is_exists(key));
+  for (auto const& key: expected | views::keys) check(!legacy.is_exists(key) && custom.is_exists(key));
   check(fs::remove(dir / "config.dat") && fs::remove(dir / "dnc_config.dat") && fs::remove(dir));
 }
 
@@ -299,7 +302,7 @@ auto timing() -> void {
     error = clock.now_ns() - deadline;
     check(error >= 0);
   }
-  std::ranges::sort(errors);
+  ranges::sort(errors);
   std::print("sleep median={:d} ns max={:d} ns\n", errors[4], errors.back());
   check(errors[4] < 1'000'000);
   FramePacer cadence;
@@ -376,7 +379,7 @@ auto timing() -> void {
         slot.submitted();
       }
       auto const deadline = simulated.finish_at(end, end - ready, {show ? end : last, refresh});
-      now                 = std::ranges::max(deadline, end);
+      now                 = ranges::max(deadline, end);
       check(simulated.last_work_ns() == 1'000'000 && std::abs(now - target) <= refresh);
     }
     check(std::abs(now - target) < 100'000);
@@ -687,7 +690,7 @@ auto main(int argc, char** argv) -> int {
     bool                    finished{};
     std::jthread            watchdog{[&] {
       std::unique_lock lock{mutex};
-      if (!timer.wait_for(lock, std::chrono::seconds{5}, [&] { return finished; })) timeout.request_stop();
+      if (!timer.wait_for(lock, chrono::seconds{5}, [&] { return finished; })) timeout.request_stop();
     }};
     auto const              child = process::run(
       dir, dir + "dnc_platform_test.exe", "dnc_platform_test.exe --probe-crash", {.stop = timeout.get_token()}
@@ -709,7 +712,7 @@ auto main(int argc, char** argv) -> int {
   check(normalized[2] == "--headless" && normalized[3] == "stage.dnh");
   auto directory = std::format("{}\\single-instance", std::filesystem::current_path().string());
   auto variant   = directory;
-  std::ranges::replace(variant, '\\', '/');
+  ranges::replace(variant, '\\', '/');
   for (auto& ch: variant)
     if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - ('a' - 'A'));
   variant += "///";

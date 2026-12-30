@@ -17,6 +17,10 @@ import dnc.engine.core.math;
 import dnc.engine.graphics;
 import dnc.engine.core.type;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+namespace views  = std::views;
+
 namespace {
 namespace fx = engine::shader;
 
@@ -50,7 +54,7 @@ auto read_field(std::span<std::byte const> bytes, std::size_t offset) -> T {
   static_assert(std::is_trivially_copyable_v<T>);
   require(offset <= bytes.size() && bytes.size() - offset >= sizeof(T));
   T value{};
-  std::ranges::copy(bytes.subspan(offset, sizeof(T)), std::as_writable_bytes(std::span{&value, 1}).begin());
+  ranges::copy(bytes.subspan(offset, sizeof(T)), std::as_writable_bytes(std::span{&value, 1}).begin());
   return value;
 }
 
@@ -58,7 +62,7 @@ template<class T>
 auto write_field(std::span<std::byte> bytes, std::size_t offset, T const& value) -> void {
   static_assert(std::is_trivially_copyable_v<T>);
   require(offset <= bytes.size() && bytes.size() - offset >= sizeof(T));
-  std::ranges::copy(std::as_bytes(std::span{&value, 1}), bytes.subspan(offset).begin());
+  ranges::copy(std::as_bytes(std::span{&value, 1}), bytes.subspan(offset).begin());
 }
 
 template<engine::graphics::render_backend backend_type>
@@ -127,7 +131,7 @@ auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated, bool 
   ShaderBinding binding{*handle};
   binding.cbuffer_bytes.resize(layout.cbuffer_size);
   auto set = [&](std::string_view name, unsigned offset, auto const& value) {
-    auto const it = std::ranges::find(layout.constants, name, &fx::Constant::name);
+    auto const it = ranges::find(layout.constants, name, &fx::Constant::name);
     require(it != layout.constants.end() && it->offset == offset && it->size == sizeof(value));
     write_field(binding.cbuffer_bytes, it->offset, value);
   };
@@ -330,7 +334,7 @@ technique main {pass p0 {PixelShader=compile ps_3_0 shade();}}
   draw.shader               = {*typed_handle};
   draw.shader.cbuffer_bytes = typed_layout.defaults;
   auto set_float            = [&](std::string_view name, fx::scalar_type type, float value, unsigned relative = 0) {
-    auto const it = std::ranges::find(typed_layout.constants, name, &fx::Constant::name);
+    auto const it = ranges::find(typed_layout.constants, name, &fx::Constant::name);
     require(it != typed_layout.constants.end() && it->type == type);
     it->set_float(relative, draw.shader.cbuffer_bytes, value);
   };
@@ -481,7 +485,7 @@ auto translation() -> void {
   using enum fx::DescriptorKind;
   auto const binding =
     [](fx::SpirvModule const& module, fx::DescriptorKind kind, unsigned slot, unsigned index, unsigned bytes = 0) {
-    require(std::ranges::any_of(module.bindings, [&](auto const& b) {
+    require(ranges::any_of(module.bindings, [&](auto const& b) {
       return b.kind == kind && b.slot == slot && !b.set && b.binding == index && b.bytes == bytes;
     }));
   };
@@ -496,22 +500,18 @@ auto translation() -> void {
       if ((module.words[i] & 65535u) == 71 && module.words[i + 2] == 11 && module.words[i + 3] == 1) point_size = true;
     require(point_size == vertex);
     if (vertex)
-      require(std::ranges::any_of(module.interfaces, [](auto const& field) {
-        return !field.input && field.builtin == 0;
-      }));
+      require(ranges::any_of(module.interfaces, [](auto const& field) { return !field.input && field.builtin == 0; }));
     if (entry == "vs_present" || entry == "vs_sprite")
-      require(std::ranges::any_of(module.interfaces, [](auto const& field) {
-        return field.input && field.builtin == 42;
-      }));
+      require(ranges::any_of(module.interfaces, [](auto const& field) { return field.input && field.builtin == 42; }));
     if (entry == "ps_main") {
       binding(module, uniform_buffer, 0, 0, 224);
-      require(std::ranges::any_of(module.interfaces, [](auto const& field) {
+      require(ranges::any_of(module.interfaces, [](auto const& field) {
         return field.input && field.location == 3 && field.mask == 15;
       }));
       binding(module, sampled_image, 0, 2);
       binding(module, sampled_image, 1, 3);
       for (unsigned n = 8; n <= 13; ++n) binding(module, sampler, n, n + 10);
-      require(std::ranges::any_of(module.interfaces, [](auto const& field) {
+      require(ranges::any_of(module.interfaces, [](auto const& field) {
         return field.input && field.reg == 1 && field.mask == 4 && field.location == 2;
       }));
     }
@@ -525,8 +525,8 @@ auto translation() -> void {
   require(pass.pixel == fixtures::compile("dnc_pixel", compiled.translated, "ps_5_0", true));
   {
     namespace fs   = std::filesystem;
-    auto const dir = fs::current_path()
-                   / ("shader-check-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    auto const dir =
+      fs::current_path() / ("shader-check-" + std::to_string(chrono::steady_clock::now().time_since_epoch().count()));
     require(fs::create_directory(dir));
     fx::Cache  cache{engine::io::utf8_path(dir.native())};
     auto const reference = fixtures::translate(pass.pixel);
@@ -644,7 +644,7 @@ auto translation() -> void {
     require(body.contains(".SampleGrad") && !body.contains(".Sample("));
     require(diag.translated.contains("tex2D_helper"));
     auto const check_default = [&](std::string_view name, std::span<float const> expected) {
-      auto const it = std::ranges::find(ext_pass.constants, name, &fx::Constant::name);
+      auto const it = ranges::find(ext_pass.constants, name, &fx::Constant::name);
       require(it != ext_pass.constants.end() && it->size == expected.size_bytes());
       for (std::size_t k = 0; k < expected.size(); ++k) {
         auto const val = read_field<float>(ext_pass.defaults, it->offset + k * sizeof(float));
@@ -673,16 +673,16 @@ auto translation() -> void {
     && pass.constants[3].offset == 16
     && pass.constants[3].row_major
   );
-  require(std::ranges::any_of(shader.interfaces, [](auto const& field) { return field.input && field.builtin == 15; }));
-  require(std::ranges::any_of(shader.interfaces, [](auto const& field) { return !field.input && !field.location; }));
-  for (auto const op: {13u, 31u, 48u, 65u, 69u}) require(std::ranges::contains(shader.opcodes, op));
+  require(ranges::any_of(shader.interfaces, [](auto const& field) { return field.input && field.builtin == 15; }));
+  require(ranges::any_of(shader.interfaces, [](auto const& field) { return !field.input && !field.location; }));
+  for (auto const op: {13u, 31u, 48u, 65u, 69u}) require(ranges::contains(shader.opcodes, op));
   auto const maths = fixtures::translate(fixtures::compile("ps_math", R"(
  Texture2D tex:register(t3);SamplerState s:register(s12);
  float4 ps_math(float2 uv:TEXCOORD0):SV_Target{
    float2 a=exp2(uv)+log2(abs(uv))+ceil(uv);
    return tex.SampleBias(s,uv,a.y)+tex.SampleLevel(s,uv,a.x)+float4(a,uv);
  })"));
-  for (auto const op: {25u, 47u, 66u, 72u, 74u}) require(std::ranges::contains(maths.opcodes, op));
+  for (auto const op: {25u, 47u, 66u, 72u, 74u}) require(ranges::contains(maths.opcodes, op));
   auto const legacy = fixtures::translate(
     fixtures::compile(
       "ps_legacy",
@@ -693,7 +693,7 @@ auto translation() -> void {
       "ps_4_0"
     )
   );
-  require(std::ranges::contains(legacy.opcodes, 69u));
+  require(ranges::contains(legacy.opcodes, 69u));
   auto broken = pass.pixel;
   broken.pop_back();
   require(!fx::translate_dxbc(broken));
@@ -879,7 +879,7 @@ auto effect_compatibility() -> void {
       std::cerr, "{} opcode {} at {}", module.error().message, module.error().opcode, module.error().word_offset
     );
   require(module.has_value());
-  for (auto op: {53u, 76u, 123u, 125u}) require(std::ranges::contains(module->opcodes, op));
+  for (auto op: {53u, 76u, 123u, 125u}) require(ranges::contains(module->opcodes, op));
   auto corrupt = [&](fx::SpirvModule m) { require(!fx::detail::decode_spirv(fx::detail::encode_spirv(std::move(m)))); };
   auto bad     = *module;
   bad.stage    = fx::ShaderStage::vertex;
@@ -1031,9 +1031,8 @@ auto corpus(std::filesystem::path const& root) -> int {
       auto const reference = read_effect(*program, scalar), candidate = read_effect(*portable, scalar);
       require(reference.size() == candidate.size());
       pixels += reference.size() / 4;
-      for (auto [x, y]: std::views::zip(reference, candidate)) peak = std::ranges::max(peak, std::abs(x - y));
-      for (auto pixel: reference | std::views::chunk(4))
-        covered += !std::ranges::equal(pixel, std::array{17, 23, 29, 37});
+      for (auto [x, y]: views::zip(reference, candidate)) peak = ranges::max(peak, std::abs(x - y));
+      for (auto pixel: reference | views::chunk(4)) covered += !ranges::equal(pixel, std::array{17, 23, 29, 37});
       if (covered) break;
     }
     std::println("{} pixels={} covered={} max_diff={}", name, pixels, covered, peak);
@@ -1074,9 +1073,9 @@ auto corpus(std::filesystem::path const& root) -> int {
 
 auto main(int argc, char** argv) -> int {
   if (argc == 2 && std::string_view{argv[1]} == "--loading-bench") {
-    using Clock   = std::chrono::steady_clock;
+    using Clock   = chrono::steady_clock;
     auto const ms = [](Clock::time_point begin) {
-      return std::chrono::duration<double, std::milli>{Clock::now() - begin}.count();
+      return chrono::duration<double, std::milli>{Clock::now() - begin}.count();
     };
 
     namespace gfx = engine::graphics;
@@ -1123,13 +1122,13 @@ auto main(int argc, char** argv) -> int {
         for (auto const& program: programs) {
           auto handle = renderer.create_shader(program);
           require(handle.has_value());
-          while (!renderer.warm_shader(*handle, frame + std::chrono::microseconds{1800})) {
-            peak  = std::ranges::max(peak, ms(frame));
+          while (!renderer.warm_shader(*handle, frame + chrono::microseconds{1800})) {
+            peak  = ranges::max(peak, ms(frame));
             frame = Clock::now();
             require(++slices < 500);
           }
         }
-        peak             = std::ranges::max(peak, ms(frame));
+        peak             = ranges::max(peak, ms(frame));
         auto const stats = renderer.telemetry();
         std::println(
           "{} {} {} init={} total={} warm={} hits={} bytes={} slices={}",

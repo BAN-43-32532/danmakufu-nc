@@ -3,6 +3,10 @@ import std;
 import dnc.engine.core.callback;
 import dnc.engine.platform;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+namespace views  = std::views;
+
 export namespace engine::runtime {
 class Random {
   std::mt19937                 generator_;
@@ -35,7 +39,7 @@ class Random {
 };
 
 struct FrameStats {
-  using Time = std::chrono::time_point<std::chrono::steady_clock, std::chrono::nanoseconds>;
+  using Time = chrono::time_point<chrono::steady_clock, chrono::nanoseconds>;
   std::optional<Time> epoch;
   Time                last{};
   bool                sampled{};
@@ -62,9 +66,7 @@ class FrameControl {
     return static_cast<double>(base_fps) * target_fps / 60.;
   }
 
-  [[nodiscard]] auto fast_hz() const noexcept -> double {
-    return effective_logic_hz() * std::ranges::max(1, skip_rate);
-  }
+  [[nodiscard]] auto fast_hz() const noexcept -> double { return effective_logic_hz() * ranges::max(1, skip_rate); }
 
   int  fps{60}, rate{}, automatic{};
   bool critical{true}, fast{}, timer{true};
@@ -78,7 +80,7 @@ class FrameControl {
   [[nodiscard]] auto begin(Rate requested) -> bool;
   [[nodiscard]] auto present_due(double hz, bool rendered) -> bool;
   auto               end(
-    std::chrono::nanoseconds    stamp,
+    chrono::nanoseconds         stamp,
     bool                        sync,
     bool                        presented,
     bool                        rendered,
@@ -90,7 +92,7 @@ class FrameControl {
   auto resume() -> void;
 
   [[nodiscard]] auto skip_interval() const noexcept -> unsigned {
-    return static_cast<unsigned>(fast ? (sx_skip ? std::ranges::max(1, skip_rate) : 10) : std::ranges::max(0, rate));
+    return static_cast<unsigned>(fast ? (sx_skip ? ranges::max(1, skip_rate) : 10) : ranges::max(0, rate));
   }
 
   auto advance_fixed() noexcept -> void;
@@ -110,14 +112,14 @@ class SlowObservers {
   auto add(Weak value) -> void { observers_.emplace_back(value); }
 
   auto remove(auto matches) -> void {
-    auto it = std::ranges::find_if(observers_, matches);
+    auto it = ranges::find_if(observers_, matches);
     if (it != observers_.end()) observers_.erase(it);
   }
 
   [[nodiscard]] auto limit(int initial, auto query) -> int {
     std::erase_if(observers_, [&](auto& item) {
       auto fps = query(item);
-      if (fps) initial = std::ranges::min(initial, *fps);
+      if (fps) initial = ranges::min(initial, *fps);
       return !fps;
     });
     return initial;
@@ -139,9 +141,7 @@ class TaskQueue {
 
   [[nodiscard]] auto add(Task task) -> std::optional<std::int64_t> {
     if (
-      task == Task{}
-      || std::ranges::find(tasks_, task) != tasks_.end()
-      || next_ > std::numeric_limits<std::int64_t>::max()
+      task == Task{} || ranges::find(tasks_, task) != tasks_.end() || next_ > std::numeric_limits<std::int64_t>::max()
     )
       return {};
     tasks_.emplace_back(task);
@@ -170,7 +170,7 @@ class TaskQueue {
     tasks_.clear();
     if (divisions) groups_.clear();
     else
-      for (auto& group: groups_ | std::views::values) group.clear();
+      for (auto& group: groups_ | views::values) group.clear();
   }
 
   [[nodiscard]] auto create(int division, int count) -> bool {
@@ -215,7 +215,7 @@ class TaskQueue {
     each({}, tick);
     if (--depth_ == 0) {
       std::erase(tasks_, Task{});
-      for (auto& levels: groups_ | std::views::values)
+      for (auto& levels: groups_ | views::values)
         for (auto& level: levels) std::erase(level, Function{});
     }
   }

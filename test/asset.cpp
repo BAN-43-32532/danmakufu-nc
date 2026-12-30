@@ -20,6 +20,10 @@ import dnc.engine.audio;
 import dnc.engine.graphics.shader;
 import dnc.engine.asset.unicode;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+namespace views  = std::views;
+
 namespace fs = std::filesystem;
 
 namespace {
@@ -32,7 +36,7 @@ auto replay_shots(fs::path const& log, std::string const& name, std::span<std::b
   if (!trace || !expected) return false;
   std::vector<unsigned> frames;
   auto const            suffix = " file=" + name;
-  for (auto row: *trace | std::views::split('\n')) {
+  for (auto row: *trace | views::split('\n')) {
     std::string_view line(row);
     if (line.ends_with('\r')) line.remove_suffix(1);
     constexpr std::string_view prefix{"audio_event frame="};
@@ -61,7 +65,7 @@ auto replay_shots(fs::path const& log, std::string const& name, std::span<std::b
   if (audio.output_mode() != audio_output_mode::auto_xaudio2) return false;
   auto previous = frames.front();
   for (auto frame: frames) {
-    std::this_thread::sleep_for(std::chrono::duration<double>((frame - previous) / 60.0));
+    std::this_thread::sleep_for(chrono::duration<double>((frame - previous) / 60.0));
     if (!audio.play(*h, params)) return false;
     previous = frame;
   }
@@ -99,10 +103,10 @@ auto replay_shots(fs::path const& log, std::string const& name, std::span<std::b
       && status.source_voices_destroyed == status.source_voices_created;
 }
 
-using Clock = std::chrono::steady_clock;
+using Clock = chrono::steady_clock;
 
 auto elapsed(Clock::time_point begin) -> size_t {
-  return static_cast<size_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - begin).count());
+  return static_cast<size_t>(chrono::duration_cast<chrono::nanoseconds>(Clock::now() - begin).count());
 }
 
 auto digest(void const* data, size_t size) -> std::string {
@@ -329,7 +333,7 @@ struct Audit {
     } else if (ext == L".fx" || ext == L".txt") {
       ++counts["fx_txt"];
       std::string lower(text);
-      std::ranges::transform(lower, lower.begin(), [](char c) {
+      ranges::transform(lower, lower.begin(), [](char c) {
         return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c;
       });
       if (
@@ -418,7 +422,7 @@ struct Audit {
       }
       ++counts["archives"];
       std::println("{:?} entries={}", path.string(), entries->size());
-      std::ranges::stable_sort(*entries, {}, &engine::vfs::Entry::name);
+      ranges::stable_sort(*entries, {}, &engine::vfs::Entry::name);
       for (auto const& entry: *entries) {
         if (!text_only && entry.compressed) benchmark_entry(path, entry);
         engine::runtime::ResourceReader member(entry);
@@ -438,7 +442,7 @@ auto jpeg_layout() -> bool {
   for (unsigned y{}; y < stripes.height; ++y)
     for (unsigned x{}; x < stripes.width; ++x) {
       auto const offset                                   = 4 * (y * stripes.width + x);
-      stripes.rgba[offset + std::ranges::min(x / 16, 2u)] = 255;
+      stripes.rgba[offset + ranges::min(x / 16, 2u)]      = 255;
       stripes.rgba[offset + 3]                            = 255;
     }
   for (int format: {1, 3}) {
@@ -470,12 +474,12 @@ auto alpha_metadata() -> bool {
   }};
   if (!roundtrip() || !pixels.analyzed || pixels.opaque_bounds.valid || pixels.opaque || pixels.has_semi_alpha)
     return false;
-  std::ranges::fill(pixels.rgba, 255);
+  ranges::fill(pixels.rgba, 255);
   if (
     !roundtrip() || !pixels.opaque || pixels.has_semi_alpha || pixels.opaque_bounds != Image::Bounds{0, 0, 6, 5, true}
   )
     return false;
-  std::ranges::fill(pixels.rgba, 0);
+  ranges::fill(pixels.rgba, 0);
   pixels.rgba[4 * (1 * 6 + 2) + 3] = 255;
   pixels.rgba[4 * (3 * 6 + 4)]     = 42;
   pixels.rgba[4 * (3 * 6 + 4) + 3] = 128;

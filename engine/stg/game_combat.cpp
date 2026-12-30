@@ -4,6 +4,9 @@ import dnc.engine.core.directory;
 import dnc.engine.core.type;
 import dnc.engine.script;
 
+namespace ranges = std::ranges;
+namespace views  = std::views;
+
 namespace engine::stg::game {
 auto StgIntersectionTarget::as_player_target() noexcept -> StgIntersectionTarget_Player* {
   return player_target_ ? static_cast<StgIntersectionTarget_Player*>(this) : nullptr;
@@ -184,7 +187,7 @@ auto StgIntersectionManager::run_frame_step() -> void {
   // A script can register an absolute enemy circle, then close its boss
   // before collision work. The circle still consumes player shots this
   // frame. Detach the retired receiver, never resolve a recycled object ID.
-  for (auto& entry: slots_ | std::views::take(used_)) {
+  for (auto& entry: slots_ | views::take(used_)) {
     if (entry.detached && !entry.retained) {
       auto const pin = entry.object.lock();
       if (auto* enemy = pin ? pin->as_enemy() : nullptr; enemy && enemy->is_deleted()) entry.object.reset();
@@ -588,10 +591,9 @@ auto StgEnemyBossSceneObject::simulate() -> void {
      [&] {
     auto alive = [](auto& obj) { return obj->get_life() > 0; };
     if (enemies().empty()) return false;
-    return scene_.active->require_all_down ? std::ranges::any_of(enemies(), alive)
-                                           : std::ranges::all_of(enemies(), alive);
+    return scene_.active->require_all_down ? ranges::any_of(enemies(), alive) : ranges::all_of(enemies(), alive);
   },
-     [&] { return std::ranges::any_of(enemies(), [](auto& obj) { return !obj->is_deleted(); }); }},
+     [&] { return ranges::any_of(enemies(), [](auto& obj) { return !obj->is_deleted(); }); }},
     [&] { return stage_next_step(); },
     [&] {
     auto* manager = stage_controller_->get_enemy_manager();
@@ -975,6 +977,6 @@ auto StgPlayerSpellObject::handle_intersection(StgIntersectionTarget*, StgInters
   default                                    : break;
   }
   life_ -= damage;
-  life_  = std::ranges::max(life_, 0.);
+  life_  = ranges::max(life_, 0.);
 }
 }  // namespace engine::stg::game

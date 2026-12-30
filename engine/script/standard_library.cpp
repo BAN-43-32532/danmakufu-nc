@@ -8,6 +8,10 @@ import dnc.engine.core.math;
 import dnc.engine.asset.unicode;
 import dnc.engine.core.utility;
 
+namespace chrono = std::chrono;
+namespace fs     = std::filesystem;
+namespace ranges = std::ranges;
+
 namespace engine::runtime {
 using utility::PathProperty;
 
@@ -328,7 +332,7 @@ class Pattern {
     auto ch = input_[pos];
     if (atom.kind == '.') return ch != '\n' && ch != '\r' && ch != U'\u2028' && ch != U'\u2029';
     return atom.negate
-        != std::ranges::any_of(atom.ranges, [&](auto range) { return ch >= range.first && ch <= range.second; });
+        != ranges::any_of(atom.ranges, [&](auto range) { return ch >= range.first && ch <= range.second; });
   }
 
   auto match(std::span<Atom const> row, std::size_t pos, Groups& groups, Done done, unsigned n = 0) -> bool {
@@ -416,7 +420,7 @@ class Pattern {
     Groups groups(captures_ + 1);
     for (auto i = start; valid_ && i <= input_.size(); ++i) {
       for (auto const& row: root_.alternatives) {
-        std::ranges::fill(groups, Text{});
+        ranges::fill(groups, Text{});
         auto accept = [&](std::size_t end) {
           if (after_empty && i == start && end == start) return false;
           groups[0] = input_.substr(i, end - i);
@@ -507,7 +511,7 @@ struct ScriptApi {
     bool            equidistant
   ) -> value {
     std::vector<value> points;
-    n = std::ranges::max(std::int64_t{0}, n);
+    n = ranges::max(std::int64_t{0}, n);
     if (n > bound) return bad(vm);
     if (n) {
       double angle = start * rad;
@@ -572,7 +576,7 @@ struct ScriptApi {
     auto pick = [&](unsigned size) {
       auto const limit =
         shuffle_all ? static_cast<double>(n) - .0000001 - (n - size) : static_cast<double>(size - 1) + .9999999;
-      return std::ranges::min(size - 1, static_cast<unsigned>(draw(local, 0, limit)));
+      return ranges::min(size - 1, static_cast<unsigned>(draw(local, 0, limit)));
     };
     if (!shuffle_all) return n ? input.index_as_array(pick(n)) : bad(vm);
     auto*                 type   = input.get_type();
@@ -612,7 +616,7 @@ struct ScriptApi {
       items.push_back(value::integer(static_cast<std::int64_t>(n % 10)));
       n /= 10;
     }
-    std::ranges::reverse(items);
+    ranges::reverse(items);
     return list(vm, vm.get_engine()->get_int_type(), items);
   }
 
@@ -643,8 +647,8 @@ struct ScriptApi {
 
   static auto all_chars(value const& input, auto predicate) -> bool {
     if (!input.owns_array()) return predicate(input.as_char());
-    if (!input.points().empty()) return std::ranges::all_of(input.points(), predicate);
-    return std::ranges::all_of(codepoints(input), predicate);
+    if (!input.points().empty()) return ranges::all_of(input.points(), predicate);
+    return ranges::all_of(codepoints(input), predicate);
   }
 
   static auto change_case(script_machine& vm, value const& input, auto convert) -> value {
@@ -726,7 +730,7 @@ struct ScriptApi {
   }
 
   [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]] auto clamp(double x, double y, double z) -> double {
-    return std::ranges::min(std::ranges::max(x, y), z);
+    return ranges::min(ranges::max(x, y), z);
   }
 
   [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = pure}]] auto logn(double x, double y) -> double {
@@ -1027,7 +1031,7 @@ struct ScriptApi {
 
   [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = pure}]] auto
     nsimplex(script_machine& vm, double x, std::int64_t size) -> double {
-    size = std::ranges::max(std::int64_t{0}, size);
+    size = ranges::max(std::int64_t{0}, size);
     if (size > bound) {
       bad(vm);
       return 0;
@@ -1291,7 +1295,7 @@ struct ScriptApi {
   [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = alloc}]] auto
     GetPoints_Line(script_machine& vm, double x, double y, double z, double w, std::int64_t n) -> value {
     std::vector<value> points;
-    n = std::ranges::max(std::int64_t{0}, n);
+    n = ranges::max(std::int64_t{0}, n);
     if (n > bound) return bad(vm);
     for (std::int64_t i{}; i < n + 2; ++i) {
       double t = static_cast<double>(i) / static_cast<double>(n + 1);
@@ -1311,11 +1315,11 @@ struct ScriptApi {
     double          angle
   ) -> value {
     std::vector<value> points;
-    n = std::ranges::max(std::int64_t{0}, n);
+    n = ranges::max(std::int64_t{0}, n);
     if (n > bound) return bad(vm);
     if (n) {
-      skip = std::ranges::max(std::int64_t{0}, skip);
-      mid  = std::ranges::max(std::int64_t{0}, mid);
+      skip = ranges::max(std::int64_t{0}, skip);
+      mid  = ranges::max(std::int64_t{0}, mid);
       if (mid >= bound || (mid + 1) * n > bound) return bad(vm);
       auto at = [&](std::int64_t i) {
         auto d = angle * rad + static_cast<double>(i) * (tau / static_cast<double>(n) * static_cast<double>(skip));
@@ -1468,7 +1472,7 @@ struct ScriptApi {
     -> std::int64_t {
     // The original rounds to binary64 before log10, including around powers of ten.
     if (input == std::numeric_limits<std::int64_t>::min()) return 1;
-    auto const n = std::ranges::max(magnitude(input), std::uint64_t{1});
+    auto const n = ranges::max(magnitude(input), std::uint64_t{1});
     return 1 + static_cast<std::int64_t>(std::log10(static_cast<double>(n)));
   }
 
@@ -1639,7 +1643,7 @@ struct ScriptApi {
             for (char32_t c: std::u32string_view{part}.substr(0, exponent)) {
               if (c != '.' && (digits || c != '0')) ++digits;
             }
-            auto const zeros = precision - std::ranges::max(1, digits);
+            auto const zeros = precision - ranges::max(1, digits);
             if (zeros > 0) part.insert(exponent, static_cast<std::size_t>(zeros), '0');
           }
         }
@@ -1698,7 +1702,7 @@ struct ScriptApi {
   [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = read}]] auto GetWorkingDirectory(script_machine& vm)
     -> std::string {
     std::error_code ec;
-    auto            path = std::filesystem::current_path(ec);
+    auto            path = fs::current_path(ec);
     if (ec) {
       bad(vm);
       return {};
@@ -1741,8 +1745,7 @@ struct ScriptApi {
     if (path.empty() || path.contains('\0')) return false;
     std::error_code ec;
     auto&           ports = client.services_;
-    return std::filesystem::is_regular_file(io::native_path(path), ec)
-        || (ports.files && ports.files->resolve(std::string(path)));
+    return fs::is_regular_file(io::native_path(path), ec) || (ports.files && ports.files->resolve(std::string(path)));
   }
 
   [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = read}]] auto IsDirectoryExists(std::string_view path)
@@ -1750,23 +1753,20 @@ struct ScriptApi {
     if (path.empty() || path.contains('\0')) return false;
     std::error_code ec;
     auto&           ports = client.services_;
-    return std::filesystem::is_directory(io::resolved(io::native_path(path), true), ec)
+    return fs::is_directory(io::resolved(io::native_path(path), true), ec)
         || (ports.files && ports.files->has_directory(path));
   }
 
   [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = clock_read}]] auto GetSystemTimeMilliS() -> std::int64_t {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
-      .count();
+    return chrono::duration_cast<chrono::milliseconds>(chrono::system_clock::now().time_since_epoch()).count();
   }
 
   [[= script::ScriptFn{.dialects = zl, .leaf = true, .fx = clock_read}]] auto GetSystemTimeMicroS() -> std::int64_t {
-    return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch())
-      .count();
+    return chrono::duration_cast<chrono::microseconds>(chrono::system_clock::now().time_since_epoch()).count();
   }
 
   [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = clock_read}]] auto GetSystemTimeNanoS() -> std::int64_t {
-    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch())
-      .count();
+    return chrono::duration_cast<chrono::nanoseconds>(chrono::system_clock::now().time_since_epoch()).count();
   }
 
   [[= script::ScriptFn{.dialects = sx, .leaf = true, .fx = state}]] auto

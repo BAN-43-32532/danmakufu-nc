@@ -4,6 +4,9 @@ import dnc.engine.session.presentation;
 import dnc.engine.core.type;
 import dnc.engine.core.directory;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+
 namespace engine::stg::game {
 static constexpr auto half(int extent) noexcept -> int { return extent / 2; }
 
@@ -116,7 +119,7 @@ auto StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
       return files->catalog().lookup(io::utf8_path(name), [](auto const& stamp) { return !stamp.archived; });
     };
     for (auto const& [name, unit]: original->units) {
-      if (physical(name) && std::ranges::all_of(unit->dependencies.inputs, physical, &script::Include::path))
+      if (physical(name) && ranges::all_of(unit->dependencies.inputs, physical, &script::Include::path))
         loose.units.emplace(name, unit);
     }
   }
@@ -406,7 +409,7 @@ auto StgStageInformation::set_stg_frame_rect(RECT value, bool reset) -> void {
 }
 
 auto StgStageController::frame_limit(int normal) const -> int {
-  return clock_active_ && info_slow_ ? std::ranges::min(normal, info_slow_->get_fps()) : normal;
+  return clock_active_ && info_slow_ ? ranges::min(normal, info_slow_->get_fps()) : normal;
 }
 
 auto PseudoSlowInformation::get_fps() -> int { return slow_.fps(); }
@@ -623,11 +626,10 @@ auto StgSystemController::render_script_object() -> void {
     return stage_controller_->get_pause_manager()->render_frame();
   int capacity = 0;
   if (stage)
-    capacity = std::ranges::max(
-      0, static_cast<int>(stage_controller_->get_main_object_manager()->get_render_bucket_capacity()) - 1
-    );
+    capacity =
+      ranges::max(0, static_cast<int>(stage_controller_->get_main_object_manager()->get_render_bucket_capacity()) - 1);
   if (info_system_->is_package_mode())
-    capacity = std::ranges::max(
+    capacity = ranges::max(
       capacity, static_cast<int>(package_controller_->get_main_object_manager()->get_render_bucket_capacity()) - 1
     );
   info_system_->ranges(capacity, [&](flow::PriorityRange r) { render_script_object(r.first, r.last, true); });
@@ -772,7 +774,7 @@ auto StgSystemController::render_script_object(int pri_min, int pri_max, bool ma
 }
 
 struct StgSystemController::Preparation {
-  std::chrono::steady_clock::duration   barriers{};
+  chrono::steady_clock::duration        barriers{};
   ScriptEngineCache::Prepared           snapshot;
   std::shared_ptr<Preparation>          candidates;
   std::shared_ptr<StgStageStartData>    data;
@@ -934,9 +936,9 @@ auto StgSystemController::commit_stage(bool wait, std::string_view key, std::opt
   auto& api   = context();
   auto& count = preparing->pending;
   if (wait) {
-    auto const begin = std::chrono::steady_clock::now();
+    auto const begin = chrono::steady_clock::now();
     while (auto n = count.load()) count.wait(n);
-    preparing->barriers += std::chrono::steady_clock::now() - begin;
+    preparing->barriers += chrono::steady_clock::now() - begin;
     if (
       !key.empty()
       && !preparing->dynamic
@@ -945,10 +947,10 @@ auto StgSystemController::commit_stage(bool wait, std::string_view key, std::opt
     )
       return;
   } else if (count.load()) return;
-  auto const ready = std::chrono::steady_clock::now();
+  auto const ready = chrono::steady_clock::now();
   if (api.assets_ready && !api.assets_ready(wait)) return;
   auto const prepared = std::exchange(preparing, {});
-  auto const started  = std::chrono::steady_clock::now();
+  auto const started  = chrono::steady_clock::now();
   api.clear_key_state();
   if (script_engine_cache_) script_engine_cache_->committing = &prepared->snapshot;
   enter(prepared->data);
@@ -956,13 +958,13 @@ auto StgSystemController::commit_stage(bool wait, std::string_view key, std::opt
   io::diagnostic(
     std::format(
       "stage_commit_ms={} sidecar_hits={} forced={} prepared={} dynamic={} keyed={} wait_ms={}\n",
-      std::chrono::duration<double, std::milli>{std::chrono::steady_clock::now() - started}.count(),
+      chrono::duration<double, std::milli>{chrono::steady_clock::now() - started}.count(),
       prepared->hits.load(),
       wait,
       prepared->snapshot.units.size(),
       prepared->dynamic,
       !key.empty(),
-      std::chrono::duration<double, std::milli>{prepared->barriers + (started - ready)}.count()
+      chrono::duration<double, std::milli>{prepared->barriers + (started - ready)}.count()
     )
   );
 }

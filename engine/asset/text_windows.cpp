@@ -15,6 +15,9 @@ import dnc.engine.graphics.com;
 import dnc.engine.core.math;
 import dnc.engine.platform.desktop;
 
+namespace ranges = std::ranges;
+namespace views  = std::views;
+
 namespace engine::text {
 namespace {
 constexpr auto unavailable = std::unexpected(error::platform_unavailable);
@@ -175,11 +178,11 @@ struct GlyphAtlas::Impl {
   auto reset() -> void {
     // Every glyph lies in the packed prefix. Consecutive font installs can
     // invalidate an already blank page without writing it all over again.
-    auto const rows = std::ranges::max(y + row_height, side ? 1u : 0u);
+    auto const rows = ranges::max(y + row_height, side ? 1u : 0u);
     x = y = row_height = 0;
     cache.clear();
     // Quads that have not yet been submitted must retain the previous page.
-    if (data.use_count() == 1) std::ranges::fill(std::span(*data).first(std::size_t{rows} * side), 0);
+    if (data.use_count() == 1) ranges::fill(std::span(*data).first(std::size_t{rows} * side), 0);
     else data = std::make_unique<std::vector<std::uint8_t>>(std::size_t{side} * side);
     dirty = true;
     ++epoch;
@@ -323,7 +326,7 @@ struct GlyphAtlas::Impl {
     spec.lfWeight  = weight;
     spec.lfItalic  = query.italic;
     spec.lfCharSet = style.charset;
-    std::ranges::copy(name | std::views::take(LF_FACESIZE - 1), spec.lfFaceName);
+    ranges::copy(name | views::take(LF_FACESIZE - 1), spec.lfFaceName);
     Com<IDWriteGdiInterop>       interop;
     Com<IDWriteFont>             match;
     Com<IDWriteFontFamily>       family;
@@ -397,7 +400,7 @@ struct GlyphAtlas::Impl {
     // Shadow borders use a clipped Manhattan kernel in the same single coverage layer.
     if (!radius) {
       for (unsigned j = 0; j < height; ++j)
-        std::ranges::copy_n(&coverage[std::size_t{j} * width], width, &(*data)[(glyph.y + j) * side + glyph.x]);
+        ranges::copy_n(&coverage[std::size_t{j} * width], width, &(*data)[(glyph.y + j) * side + glyph.x]);
     } else {
       // Compact shadows have little room on the clipped sides. Keep their
       // solid lining at 1/8 coverage, but fade faint samples proportionally.
@@ -407,28 +410,28 @@ struct GlyphAtlas::Impl {
         for (unsigned i = 0; i < width; ++i) {
           auto const alpha = coverage[std::size_t{j} * width + i];
           if (!alpha) continue;
-          auto const inner = static_cast<BYTE>(std::ranges::min(255u, gain * alpha));
+          auto const inner = static_cast<BYTE>(ranges::min(255u, gain * alpha));
           for (unsigned dy = 0; dy <= leading + radius; ++dy) {
             auto const vertical = dy < leading ? leading - dy : dy - leading;
             auto const span     = radius - vertical;
-            auto const left     = leading - std::ranges::min(leading, span);
+            auto const left     = leading - ranges::min(leading, span);
             auto const row      = (glyph.y + j + dy) * side + glyph.x + i;
             for (unsigned dx = left; dx <= leading + span; ++dx) {
               auto&      dst      = (*data)[row + dx];
               auto const distance = vertical + (dx < leading ? leading - dx : dx - leading);
               if (!distance) dst = 255;
-              else if (distance < radius) dst = std::ranges::max(dst, inner);
+              else if (distance < radius) dst = ranges::max(dst, inner);
               else {
                 auto contribution = 2u * alpha / distance;
                 if (key.shadow_border && (dx <= leading || dy <= leading)) contribution /= 2;
-                dst = static_cast<BYTE>(std::ranges::min(255u, dst + contribution));
+                dst = static_cast<BYTE>(ranges::min(255u, dst + contribution));
               }
             }
           }
         }
     }
     x         += w + 2 * gutter;
-    row_height = std::ranges::max(row_height, h + 2 * gutter);
+    row_height = ranges::max(row_height, h + 2 * gutter);
     dirty      = true;
     cache.emplace(key, glyph);
     return glyph;
@@ -455,7 +458,7 @@ struct GlyphAtlas::Impl {
     std::vector<std::wstring> names{
       widen(style.family), L"MS Gothic", L"Meiryo", L"Yu Gothic UI", L"Segoe UI", L"Microsoft YaHei"
     };
-    auto const weight    = std::ranges::clamp(style.weight, 1, 999);
+    auto const weight    = ranges::clamp(style.weight, 1, 999);
     auto const find_face = [&](std::wstring const& name) {
       return font({.name = name, .weight = weight, .italic = style.italic});
     };
@@ -578,7 +581,7 @@ struct GlyphAtlas::Impl {
         rule.x  = px;
         rule.y  = py + lines[line].baseline - static_cast<float>(face_metrics.underlinePosition) * unit;
         rule.w  = hit.width;
-        rule.h  = std::ranges::max(1.f / scale, static_cast<float>(face_metrics.underlineThickness) * unit);
+        rule.h  = ranges::max(1.f / scale, static_cast<float>(face_metrics.underlineThickness) * unit);
         rule.u0 = rule.u1 = rule.v0 = rule.v1 = .5f / static_cast<float>(side);
         rule.color                            = style.bottom_color.to_argb_u32();
         rule.mode                             = graphics::sprite_mode::glyph;
@@ -603,7 +606,7 @@ struct GlyphAtlas::Impl {
         key.radius        = radius;
         key.shadow_border = style.shadow_border;
         if (style.shadow_border)
-          key.leading = static_cast<unsigned>(std::ceil(std::ranges::min(scale, static_cast<float>(radius))));
+          key.leading = static_cast<unsigned>(std::ceil(ranges::min(scale, static_cast<float>(radius))));
         auto outline = raster(*ch.face, key);
         if (!outline) return std::unexpected(outline.error());
         auto stroke   = quad(*outline, style.outline_color);

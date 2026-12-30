@@ -24,6 +24,8 @@ import dnc.engine.session.render_session;
 import dnc.engine.session.render_type;
 import dnc.engine.core.vfs;
 
+namespace ranges = std::ranges;
+
 export namespace engine::stg::game {
 static_assert(!std::is_polymorphic_v<runtime::ScriptClientBase>);
 using ScriptCommonData        = runtime::ScriptCommonData;
@@ -366,9 +368,8 @@ object_leaf_dispatch(NumericBinding binding, void* owner, double const* args, wo
       cols.position[i] = math::Vec3(number<float>(args[1]), number<float>(args[2]), number<float>(args[3]));
       break;
     case priority:
-      cols.priority[i] = std::ranges::clamp(
-        static_cast<double>(number<int>(args[1] + .5))
-          / (std::ranges::max(2, manager.get_render_bucket_capacity()) - 1),
+      cols.priority[i] = ranges::clamp(
+        static_cast<double>(number<int>(args[1] + .5)) / (ranges::max(2, manager.get_render_bucket_capacity()) - 1),
         0.,
         1.
       );
@@ -410,9 +411,8 @@ object_leaf_dispatch(NumericBinding binding, void* owner, double const* args, wo
       items.z[i] = number<float>(args[3]);
       break;
     case priority:
-      items.priority[i] = std::ranges::clamp(
-        static_cast<double>(number<int>(args[1] + .5))
-          / (std::ranges::max(2, manager.get_render_bucket_capacity()) - 1),
+      items.priority[i] = ranges::clamp(
+        static_cast<double>(number<int>(args[1] + .5)) / (ranges::max(2, manager.get_render_bucket_capacity()) - 1),
         0.,
         1.
       );
@@ -451,8 +451,8 @@ object_leaf_dispatch(NumericBinding binding, void* owner, double const* args, wo
     break;
   case priority: {
     int const    pos   = number<int>(args[1] + .5);
-    double const level = static_cast<double>(pos) / (std::ranges::max(2, manager.get_render_bucket_capacity()) - 1);
-    base->set_render_priority(std::ranges::clamp(level, 0., 1.));
+    double const level = static_cast<double>(pos) / (ranges::max(2, manager.get_render_bucket_capacity()) - 1);
+    base->set_render_priority(ranges::clamp(level, 0., 1.));
     break;
   }
   case vertex:
@@ -3677,7 +3677,7 @@ class StgEnemyObject: public DxScriptPrimitiveObject2D, public StgMoveObject, pu
   auto increase_life(double inc) -> void { core_.add_life(inc); }
 
   auto adjust_life(double amount) -> void {
-    amount              = std::ranges::max(amount, core_.frame_damage - core_.maximum_damage);
+    amount              = ranges::max(amount, core_.frame_damage - core_.maximum_damage);
     core_.frame_damage -= amount;
     core_.add_life(amount);
   }

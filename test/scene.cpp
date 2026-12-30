@@ -5,6 +5,9 @@ import dnc.engine.session.render_session;
 import dnc.engine.session.render_type;
 import dnc.engine.core.math;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+
 namespace {
 using namespace engine::session;
 using namespace engine::script;
@@ -73,7 +76,7 @@ void binary_files(fs::path const& root) {
   for (bool big: {false, true}) {
     auto put = [&](auto value) {
       auto bytes = std::bit_cast<std::array<std::byte, sizeof(value)>>(value);
-      if (big != (std::endian::native == std::endian::big)) std::ranges::reverse(bytes);
+      if (big != (std::endian::native == std::endian::big)) ranges::reverse(bytes);
       data.insert(data.end(), bytes.begin(), bytes.end());
     };
     put(std::uint8_t{1});
@@ -403,7 +406,7 @@ void geometry() {
       for (int x = 200; x <= 200 + (y - 200) / 2; ++x) set_px(atlas, x, y, 255, 100, 0, 255);
     // Single-axis symmetric arrow centered at x=16.0 inside [0, 31) (w=31, symmetric at dx=+0.5).
     for (int y = 200; y < 220; ++y) {
-      int const half = std::ranges::max(0, (y - 200) / 3);
+      int const half = ranges::max(0, (y - 200) / 3);
       for (int x = 16 - half; x <= 16 + half; ++x) set_px(atlas, x, y, 255, 255, 255, 255);
     }
 
@@ -744,7 +747,7 @@ auto texture_lifetime() -> void {
 
 int main() {
   auto folder =
-    fs::current_path() / std::format("scene-test-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+    fs::current_path() / std::format("scene-test-{}", chrono::steady_clock::now().time_since_epoch().count());
   check(fs::create_directory(folder));
   text_files(folder);
   binary_files(folder);

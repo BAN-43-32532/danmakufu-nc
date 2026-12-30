@@ -6,6 +6,8 @@ module;
 module dnc.engine.core.vfs;
 import std;
 
+namespace fs = std::filesystem;
+
 namespace engine::vfs {
 Mapping::~Mapping() {
   if (data) ::munmap(data, size);
@@ -29,7 +31,7 @@ auto fold_path(io::Path key) -> std::string { return io::fold_path(std::move(key
 
 auto mount_key(std::string const& input) -> std::string {
   std::error_code ec;
-  auto const      path = std::filesystem::absolute(io::native_path(input), ec);
+  auto const      path = fs::absolute(io::native_path(input), ec);
   return fold_path(ec ? io::native_path(input) : path.lexically_normal().native());
 }
 }  // namespace engine::vfs

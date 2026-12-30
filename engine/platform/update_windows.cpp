@@ -18,6 +18,9 @@ import dnc.engine.core.directory;
 import dnc.engine.asset.unicode;
 import dnc.vendor.deflate;
 
+namespace fs     = std::filesystem;
+namespace ranges = std::ranges;
+
 namespace engine::update {
 namespace {
 constexpr std::string_view  defaults             = "https://lenen.vip/dnc/manifest.json;"
@@ -255,7 +258,7 @@ auto read_u32_le(std::span<std::byte const> bytes, std::size_t offset) noexcept 
 
 auto find_eocd(std::span<std::byte const> bytes) noexcept -> std::optional<std::size_t> {
   if (bytes.size() < 22) return std::nullopt;
-  auto const max_scan = std::ranges::min(bytes.size(), 65557uz);
+  auto const max_scan = ranges::min(bytes.size(), 65557uz);
   auto const min_pos  = bytes.size() - max_scan;
   for (std::size_t pos = bytes.size() - 22;; --pos) {
     if (read_u32_le(bytes, pos) == 0x06054b50u) {
@@ -273,8 +276,8 @@ auto sha256_hex(std::span<std::byte const> data) -> std::string {
   std::array<char, 65536> chunk{};
   std::size_t             offset{};
   while (offset < data.size()) {
-    auto const count = std::ranges::min(chunk.size(), data.size() - offset);
-    std::ranges::copy(data.subspan(offset, count), std::as_writable_bytes(std::span{chunk}).begin());
+    auto const count = ranges::min(chunk.size(), data.size() - offset);
+    ranges::copy(data.subspan(offset, count), std::as_writable_bytes(std::span{chunk}).begin());
     if (!hash.add(std::span{chunk.data(), count})) return {};
     offset += count;
   }
@@ -289,13 +292,13 @@ auto sha256_hex(std::span<std::byte const> data) -> std::string {
 }
 
 auto write_verified_file(Path const& dest, std::span<std::byte const> bytes) -> bool {
-  auto file=io::File::create(dest);
- if(!file)return false;
- auto const ok=file->write(0,bytes)&&file->flush();
- auto const closed=file->close();
- if(ok&&closed)return true;
- DeleteFileW(io::extended_path(dest.native()).c_str());
- return false;
+  auto file = io::File::create(dest);
+  if (!file) return false;
+  auto const ok     = file->write(0, bytes) && file->flush();
+  auto const closed = file->close();
+  if (ok && closed) return true;
+  DeleteFileW(io::extended_path(dest.native()).c_str());
+  return false;
 }
 }  // namespace
 
@@ -332,12 +335,12 @@ auto extract_zip_comment(std::span<std::byte const> tail) -> std::optional<Signe
 
 auto extract_archive(Path const& zip_path, Path const& folder, Manifest const& release, bool include_archiver) -> bool {
   if (!release.has_target() || (include_archiver && !release.has_archiver())) return false;
-  auto const file=io::File::reader(zip_path);
-  if(!file)return false;
-  auto const size=file->size();
+  auto const file = io::File::reader(zip_path);
+  if (!file) return false;
+  auto const     size         = file->size();
   // ZIP EOCD without its optional comment.
-  constexpr auto minimum_eocd=22uz;
-  if(!size||*size<minimum_eocd||*size>limit::max_update_asset_bytes)return false;
+  constexpr auto minimum_eocd = 22uz;
+  if (!size || *size < minimum_eocd || *size > limit::max_update_asset_bytes) return false;
   std::vector<std::byte> archive(static_cast<std::size_t>(*size));
   if (!file->read_exact(0, std::span{archive})) return false;
   auto const eocd = find_eocd(archive);
@@ -371,14 +374,16 @@ auto extract_archive(Path const& zip_path, Path const& folder, Manifest const& r
   };
 
   struct Rollback {
-    Path const& folder;
+    Path const&             folder;
     std::span<Target const> files;
-    bool complete{};
-    ~Rollback(){
-     if(!complete)for(auto const& item:files)if(item.found)
-        DeleteFileW(io::extended_path((folder/item.out_name).native()).c_str());
+    bool                    complete{};
+
+    ~Rollback() {
+      if (!complete)
+        for (auto const& item: files)
+          if (item.found) DeleteFileW(io::extended_path((folder / item.out_name).native()).c_str());
     }
-  } rollback{folder,targets};
+  } rollback{folder, targets};
 
   struct Decompressor {
     libdeflate_decompressor* handle = libdeflate_alloc_decompressor();
@@ -427,7 +432,7 @@ auto extract_archive(Path const& zip_path, Path const& folder, Manifest const& r
     std::vector<std::byte> out(uncomp_size);
     if (method == 0) {
       if (comp_size != uncomp_size) return false;
-      std::ranges::copy(std::span{archive}.subspan(data_offset, uncomp_size), out.begin());
+      ranges::copy(std::span{archive}.subspan(data_offset, uncomp_size), out.begin());
     } else if (method == 8) {
       std::size_t actual_out{};
       auto const  status = libdeflate_deflate_decompress_ex(
@@ -442,8 +447,8 @@ auto extract_archive(Path const& zip_path, Path const& folder, Manifest const& r
     if (!write_verified_file(folder / matched->out_name, out)) return false;
     matched->found = true;
   }
-  rollback.complete=pos==end&&std::ranges::all_of(targets, [](Target const& t) { return !t.required || t.found; });
- return rollback.complete;
+  rollback.complete = pos == end && ranges::all_of(targets, [](Target const& t) { return !t.required || t.found; });
+  return rollback.complete;
 }
 
 auto enabled(std::span<std::string_view const> arguments, bool automatic) noexcept -> bool {
@@ -600,23 +605,38 @@ auto verify(std::string_view bytes, std::string_view signature, std::string_view
   )
     return false;
   std::array<UCHAR, 64> sig{};
-  std::ranges::copy(std::as_bytes(std::span(signature)), std::as_writable_bytes(std::span(sig)).begin());
+  ranges::copy(std::as_bytes(std::span(signature)), std::as_writable_bytes(std::span(sig)).begin());
   auto status = BCryptVerifySignature(key, nullptr, digest.data(), 32, sig.data(), 64, 0);
   BCryptDestroyKey(key);
   return status == 0;
 }
 
 namespace {
-using RequestGroup=std::stop_source;
-using HttpResponse=http::Response;
+using RequestGroup = std::stop_source;
+using HttpResponse = http::Response;
+
 template<class Consume>
-auto request_ex(std::string_view address,std::string_view verb,std::string_view range,bool follow,std::uint64_t limit,RequestGroup& stop,bool binary,HttpResponse* meta,Consume consume)->bool{
- // Initial endpoints are validated by the manifest parser. A signed CDN URL
- // returned by HEAD may contain a query string and must be reused verbatim.
- auto response=http::fetch({.address=address,.range=range,.limit=limit,.head=verb=="HEAD",.follow=follow,.binary=binary},stop.get_token(),consume);
- if(!response)return false;
- if(meta)*meta=std::move(*response);
- return true;
+auto request_ex(
+  std::string_view address,
+  std::string_view verb,
+  std::string_view range,
+  bool             follow,
+  std::uint64_t    limit,
+  RequestGroup&    stop,
+  bool             binary,
+  HttpResponse*    meta,
+  Consume          consume
+) -> bool {
+  // Initial endpoints are validated by the manifest parser. A signed CDN URL
+  // returned by HEAD may contain a query string and must be reused verbatim.
+  auto response = http::fetch(
+    {.address = address, .range = range, .limit = limit, .head = verb == "HEAD", .follow = follow, .binary = binary},
+    stop.get_token(),
+    consume
+  );
+  if (!response) return false;
+  if (meta) *meta = std::move(*response);
+  return true;
 }
 
 template<class Consume>
@@ -667,14 +687,15 @@ auto fetch_github_release(ManifestSource source, RequestGroup& stop) -> Manifest
       return true;
     }))
       return std::nullopt;
-    if (tail.size()!=total-start||(tail_meta.code != 206 && !(start == 0 && tail_meta.code == 200))) return std::nullopt;
+    if (tail.size() != total - start || (tail_meta.code != 206 && !(start == 0 && tail_meta.code == 200)))
+      return std::nullopt;
     return extract_zip_comment(std::as_bytes(std::span{tail}));
   };
   // The common signed manifest fits in 8 KiB. ZIP permits a 16-bit
   // comment length following the fixed 22-byte end record.
-  constexpr auto prefix_window=8192uz;
-  constexpr auto max_window=22uz+std::numeric_limits<std::uint16_t>::max();
-  auto comment = read_tail(prefix_window);
+  constexpr auto prefix_window = 8192uz;
+  constexpr auto max_window    = 22uz + std::numeric_limits<std::uint16_t>::max();
+  auto           comment       = read_tail(prefix_window);
   if (!comment && total > prefix_window && !stop.stop_requested()) comment = read_tail(max_window);
   if (stop.stop_requested()) return std::unexpected{UpdateError::cancelled};
   if (!comment || !verify(comment->manifest, comment->signature, key)) return std::unexpected{UpdateError::signature};
@@ -817,7 +838,7 @@ constexpr auto archiver_name = L"dnc_archiver.exe";
 constexpr auto game_name     = L"dnc.exe";
 constexpr auto config_name   = L"dnc_config.exe";
 
-auto supported_executable(std::filesystem::path const& path) -> bool {
+auto supported_executable(fs::path const& path) -> bool {
   auto const name = path.filename();
   return CompareStringOrdinal(name.c_str(), -1, game_name, -1, TRUE) == CSTR_EQUAL
       || CompareStringOrdinal(name.c_str(), -1, config_name, -1, TRUE) == CSTR_EQUAL;
@@ -949,7 +970,7 @@ struct Stage {
 auto find_installed_archiver(Path const& root) -> std::optional<Path> {
   std::optional<Path> result;
   std::error_code     error;
-  for (std::filesystem::directory_iterator it{root, error}, end; !error && it != end; it.increment(error)) {
+  for (fs::directory_iterator it{root, error}, end; !error && it != end; it.increment(error)) {
     auto const& path{it->path()};
     if (
       CompareStringOrdinal(path.extension().c_str(), -1, L".exe", -1, TRUE) != CSTR_EQUAL
@@ -1002,7 +1023,7 @@ auto download_zip(Path const& dest, std::string_view address, std::stop_token co
   auto const ok = request_ex(address, "GET", {}, true, limit::max_update_asset_bytes, group, true, nullptr, write)
                && !stop.stop_requested()
                && FlushFileBuffers(file.handle);
-  CloseHandle(std::exchange(file.handle,INVALID_HANDLE_VALUE));
+  CloseHandle(std::exchange(file.handle, INVALID_HANDLE_VALUE));
   if (!ok) DeleteFileW(physical(dest).c_str());
   return ok;
 }
@@ -1277,7 +1298,7 @@ auto CALLBACK question_callback(HWND dialog, UINT event, WPARAM, LPARAM, LONG_PT
     LOGFONTW info{};
     if (question.font) GetObjectW(question.font.get(), sizeof(info), &info);
     int const x = MulDiv(14, dpi, 96);
-    int const h = std::ranges::max(MulDiv(22, dpi, 96), static_cast<int>(std::abs(info.lfHeight)) + MulDiv(6, dpi, 96));
+    int const h = ranges::max(MulDiv(22, dpi, 96), static_cast<int>(std::abs(info.lfHeight)) + MulDiv(6, dpi, 96));
     auto      preserve_text = localized(preserve, question.language);
     question.keep           = CreateWindowExW(
       WS_EX_TRANSPARENT,
@@ -1312,13 +1333,13 @@ auto is_hotfix(Manifest const& release) noexcept -> bool {
 }
 
 auto prompt_instruction(Manifest const& release, int language) -> std::string {
-  language = std::ranges::clamp(language, 0, 2);
+  language = ranges::clamp(language, 0, 2);
   if (is_hotfix(release)) return std::string{hotfix_instruction[static_cast<std::size_t>(language)]};
   return std::format("dnc v{} → v{}", current_version(), release.tag);
 }
 
 auto prompt(SDL_Window* owner, Manifest const& release, int language, bool keep) -> Choice {
-  language  = std::ranges::clamp(language, 0, 2);
+  language  = ranges::clamp(language, 0, 2);
   auto show = task_dialog();
   if (!show) return {};
   bool const hotfix   = is_hotfix(release);
@@ -1364,7 +1385,7 @@ auto prompt(SDL_Window* owner, Manifest const& release, int language, bool keep)
 }
 
 auto prompt_manual(SDL_Window* owner, Manifest const& release, int language) -> void {
-  language         = std::ranges::clamp(language, 0, 2);
+  language         = ranges::clamp(language, 0, 2);
   auto       hwnd  = static_cast<HWND>(platform::native_window_handle(owner));
   auto       show  = task_dialog();
   auto const index = static_cast<std::size_t>(language);
@@ -1399,7 +1420,7 @@ auto prompt_manual(SDL_Window* owner, Manifest const& release, int language) -> 
 }
 
 auto manual_download_text(int language) noexcept -> std::string_view {
-  auto const index = static_cast<std::size_t>(std::ranges::clamp(language, 0, 2));
+  auto const index = static_cast<std::size_t>(ranges::clamp(language, 0, 2));
   return manual_plain[index];
 }
 
@@ -1413,7 +1434,7 @@ auto apply_choice(Options& options, std::string_view remote, Choice choice, engi
 namespace {
 auto percent(std::uint64_t bytes, std::uint64_t total) -> unsigned {
   if (!total) return 0;
-  return static_cast<unsigned>(100.L * std::ranges::min(bytes, total) / total);
+  return static_cast<unsigned>(100.L * ranges::min(bytes, total) / total);
 }
 }  // namespace
 
@@ -1486,7 +1507,7 @@ auto restart(Path const& root, Path const& target) -> bool {
 }  // namespace
 
 auto show_error_dialog(SDL_Window* owner, int language, bool save_failed) -> void {
-  language                 = std::ranges::clamp(language, 0, 2);
+  language                 = ranges::clamp(language, 0, 2);
   auto             title   = localized(titles, language);
   auto             content = localized(save_failed ? save_error : failed, language);
   TASKDIALOGCONFIG d{};
@@ -1507,7 +1528,7 @@ auto show_download_dialog(
   int                                  language,
   engine::FunctionRef<bool(Progress&)> runner
 ) -> bool {
-  language                 = std::ranges::clamp(language, 0, 2);
+  language                 = ranges::clamp(language, 0, 2);
   bool const        hotfix = is_hotfix(release);
   Transfer          t{.runner = runner, .release = release};
   auto              title       = localized(hotfix ? hotfix_titles : titles, language),

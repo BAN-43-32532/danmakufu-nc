@@ -19,6 +19,10 @@ import dnc.test.fixture;
 import dnc.engine.core;
 import dnc.engine.core.vfs;
 
+namespace chrono = std::chrono;
+namespace fs     = std::filesystem;
+namespace ranges = std::ranges;
+
 extern "C" auto dnc_create_peak_limiter() noexcept -> IXAPO*;
 
 namespace {
@@ -45,8 +49,8 @@ auto check(bool condition, std::source_location loc = std::source_location::curr
 }
 
 auto tone(std::string_view name) -> byte_buffer {
-  auto const  path = std::filesystem::path(__FILE__).parent_path() / name;
-  byte_buffer bytes(std::filesystem::file_size(path));
+  auto const  path = fs::path(__FILE__).parent_path() / name;
+  byte_buffer bytes(fs::file_size(path));
   check(test_files::read_at(path, 0, bytes));
   return bytes;
 }
@@ -109,7 +113,7 @@ auto spectrum_cases() -> void {
       }
       for (bool label: {false, true})
         for (auto available: {frames, frames / 3}) {
-          auto const          used = std::ranges::min({length, available, label ? frames : frames / channels});
+          auto const          used = ranges::min({length, available, label ? frames : frames / channels});
           std::vector<double> reference;
           for (unsigned k{1}; k < length / 2; ++k) {
             std::complex<double> bin{};
@@ -152,12 +156,12 @@ auto decode(byte_buffer const& bytes, codec codec) -> void {
   std::vector<float> reference(frames * channels), block(127 * channels);
   for (std::size_t n = 0; n < frames;) {
     auto const count = d->read(block);
-    check(count && *count == std::ranges::min(127uz, static_cast<std::size_t>(frames - n)));
-    std::ranges::copy_n(block.begin(), *count * channels, reference.begin() + n * channels);
+    check(count && *count == ranges::min(127uz, static_cast<std::size_t>(frames - n)));
+    ranges::copy_n(block.begin(), *count * channels, reference.begin() + n * channels);
     n += *count;
   }
   check(d->read(block) == 0 && d->tell() == frames && !d->seek(frames + 1));
-  check(std::ranges::any_of(reference, [](float x) { return std::abs(x) > 0.05F; }));
+  check(ranges::any_of(reference, [](float x) { return std::abs(x) > 0.05F; }));
   for (auto start: {frames / 2, frames - 127, frames / 4, std::uint64_t{0}}) {
     check(d->seek(start) && d->tell() == start && d->read(block) == 127);
     for (std::size_t i = 0; i < block.size(); ++i) check(std::abs(block[i] - reference[start * channels + i]) < 1e-5F);
@@ -178,8 +182,8 @@ auto short_reads(byte_buffer const& bytes) -> void {
   for (unsigned i = 0; i < 100; ++i) check(d->seek(i) && d->read(block) == 7);
 
   auto const path =
-    std::filesystem::current_path()
-    / ("dnc_audio_slice_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".bin");
+    fs::current_path()
+    / ("dnc_audio_slice_" + std::to_string(chrono::steady_clock::now().time_since_epoch().count()) + ".bin");
   {
     test_files::Writer out(path);
     out.append("skip");
@@ -193,7 +197,7 @@ auto short_reads(byte_buffer const& bytes) -> void {
   std::vector<std::byte> last(4);
   check(file.read(last) == 2 && last[1] == bytes.back() && file.read(last) == 0 && file.seek(0));
   auto cached = Decoder::open(std::move(file));
-  check(cached && std::filesystem::remove(path));
+  check(cached && fs::remove(path));
   check(cached->read(block) == 7);
 }
 
@@ -313,7 +317,7 @@ auto tempo_probe() -> void {
     float    peak_delta{};
     for (std::size_t i = 1; i < count; ++i) {
       crossings += samples[i] > 0 && samples[i - 1] <= 0;
-      peak_delta = std::ranges::max(peak_delta, std::abs(samples[i] - samples[i - 1]));
+      peak_delta = ranges::max(peak_delta, std::abs(samples[i] - samples[i - 1]));
     }
     double const hz = crossings * speed;
     std::println("tempo={} frames={} pitch={} Hz max_delta={:.5f}", speed, count, hz, peak_delta);
@@ -321,9 +325,9 @@ auto tempo_probe() -> void {
     check(offline.play(h).has_value());
     std::array<float, 317> block{};
     for (std::size_t i = 0; i < count; i += block.size()) {
-      auto n = std::ranges::min(block.size(), count - i);
+      auto n = ranges::min(block.size(), count - i);
       check(offline.render_offline(h, block) == n);
-      check(std::ranges::equal(std::span(block).first(n), std::span(samples).subspan(i, n)));
+      check(ranges::equal(std::span(block).first(n), std::span(samples).subspan(i, n)));
     }
     check(offline.play(h, {.loop_enable = true, .loop_start = .1, .loop_end = .4}) && offline.seek(h, .38));
     std::vector<float> loop(4800);
@@ -379,7 +383,7 @@ auto shared_se(byte_buffer const& bytes) -> void {
     check(survivor->start_voice_playback() && survivor->is_voice_playing());
     check(audio.output_status().voices_played == before + 1);
     check(audio.render_offline(voice, onset) == onset.size());
-    check(std::ranges::any_of(onset, [](float v) { return std::abs(v) > .5f; }));
+    check(ranges::any_of(onset, [](float v) { return std::abs(v) > .5f; }));
   };
   play();
   auto fresh = acquire();
@@ -421,7 +425,7 @@ auto onsets(byte_buffer const& bytes, bool resident) -> void {
       auto const level = std::abs(pcm[i]);
       check(std::isfinite(level));
       quiet   = level < 0.01F ? quiet + 1 : 0;
-      longest = std::ranges::max(longest, quiet);
+      longest = ranges::max(longest, quiet);
       if (level > 0.5F && (peaks.empty() || i - peaks.back() > 240)) peaks.push_back(i);
     }
     std::print(
@@ -512,10 +516,10 @@ auto controls(byte_buffer const& wav) -> void {
 
 auto playback_progressed(AudioSystem& audio, VoiceHandle h, double start = 0) -> bool {
   using namespace std::chrono_literals;
-  auto const deadline = std::chrono::steady_clock::now() + 5s;
+  auto const deadline = chrono::steady_clock::now() + 5s;
   while (auto state = audio.voice_snapshot(h)) {
     if (state->position > start) return true;
-    check(std::chrono::steady_clock::now() < deadline);
+    check(chrono::steady_clock::now() < deadline);
     std::this_thread::sleep_for(1ms);
   }
   return false;
@@ -643,7 +647,7 @@ void peak_limiter() {
       dsp.process(std::span(direct).subspan(split));
     } else dsp.reset();
     IXAPO_Process(limiter, 1, &in, 1, &out, enabled);
-    check(std::ranges::equal(samples, direct));
+    check(ranges::equal(samples, direct));
     check(out.ValidFrameCount == n && out.BufferFlags == XAPO_BUFFER_VALID);
   };
   alignas(16) std::array<float, count * 2> block;
@@ -656,7 +660,7 @@ void peak_limiter() {
       auto const original = block;
       process(block);
       for (std::size_t i = 0; i < block.size(); ++i)
-        max_error = std::ranges::max(max_error, std::abs(block[i] - original[i]));
+        max_error = ranges::max(max_error, std::abs(block[i] - original[i]));
       check(block == original);
     }
     std::print("peak_test,tone,{:.6f},{:.6f},{:.9g},0\n", amplitude, amplitude, max_error);
@@ -673,13 +677,13 @@ void peak_limiter() {
       auto const x = phase(j * count + i);
       auto const v =
         .5f * static_cast<float>(std::sin(500 * x)) + static_cast<float>(std::sin(1000 * x) + std::sin(1500 * x));
-      before       = std::ranges::max(before, std::abs(v));
+      before       = ranges::max(before, std::abs(v));
       block[i * 2] = block[i * 2 + 1] = v;
     }
     process(block);
     for (auto v: block) {
       check(std::isfinite(v) && std::abs(v) <= 1);
-      after = std::ranges::max(after, std::abs(v));
+      after = ranges::max(after, std::abs(v));
     }
   }
   check(before > 2.19f && after > .99999f);
@@ -702,7 +706,7 @@ void peak_limiter() {
     for (unsigned i = 0; i < count; ++i) {
       auto const gain = block[i * 2 + 1] * 4;
       check(gain >= previous && gain <= 1);
-      largest  = std::ranges::max(largest, gain - previous);
+      largest  = ranges::max(largest, gain - previous);
       previous = gain;
       if (!crossing && gain >= .99f) crossing = j * count + i + 1;
     }
@@ -753,11 +757,10 @@ auto device_tempo(byte_buffer const& bytes) -> void {
     check(initial.sample_rate >= 1000 && initial.limiter_active);
     std::array<VoiceHandle, 8> voices{};
     for (auto& voice: voices) voice = device.create_voice(ByteSource::memory(bytes)).value();
-    auto const start = std::chrono::steady_clock::now();
+    auto const start = chrono::steady_clock::now();
     for (auto voice: voices) check(device.play(voice, {.loop_enable = true}).has_value());
     check(playback_progressed(device, voices.front()));
-    auto const elapsed =
-      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+    auto const elapsed = chrono::duration_cast<chrono::milliseconds>(chrono::steady_clock::now() - start);
     check(device.set_frequency_ratio(voices.back(), 1.25f).has_value());
     std::this_thread::sleep_for(120ms);
     auto status = device.output_status();
@@ -809,7 +812,7 @@ auto hardware(byte_buffer const& bytes) -> void {
     for (unsigned i = 0; i < count; ++i) {
       check(a.play(*h, p).has_value());
       auto const frames = intervals[i];
-      std::this_thread::sleep_for(std::chrono::duration<double>(frames / 60.0));
+      std::this_thread::sleep_for(chrono::duration<double>(frames / 60.0));
       check(playback_progressed(a, *h));
     }
     auto const current = a.output_status();
@@ -1195,7 +1198,7 @@ auto subsample_loop_and_resume(byte_buffer const& wav) -> void {
   check(offline.play(oh, {.loop_enable = true, .loop_start = 0.25, .loop_end = 12}).has_value());
   std::array<float, 16> samples{};
   check(offline.render_offline(oh, samples) == samples.size());
-  check(std::ranges::any_of(samples, [](float s) { return s != 0; }) && offline.stop(oh));
+  check(ranges::any_of(samples, [](float s) { return s != 0; }) && offline.stop(oh));
   check(offline.play(oh, {.loop_enable = true, .loop_start = 0.0, .loop_end = 1.0 / 8000.0}).has_value());
   std::vector<float> out(16);
   check(offline.render_offline(oh, out) == 16);
@@ -1266,9 +1269,9 @@ auto odd_sized_final_wav_chunk() -> void {
 
 auto main(int argc, char** argv) -> int {
   if (argc == 2 && std::string_view{argv[1]} == "--loading-bench") {
-    using Clock   = std::chrono::steady_clock;
+    using Clock   = chrono::steady_clock;
     auto const ms = [](Clock::time_point begin) {
-      return std::chrono::duration<double, std::milli>{Clock::now() - begin}.count();
+      return chrono::duration<double, std::milli>{Clock::now() - begin}.count();
     };
 
     AudioSystem                 audio{audio_output_mode::auto_xaudio2, {}, true};
@@ -1312,7 +1315,7 @@ auto main(int argc, char** argv) -> int {
     vfs::FileSystem mounts;
     for (std::size_t i{1}; i < options.size(); ++i) {
       if (options[i].ends_with(".dat")) {
-        auto path    = engine::io::utf8_path(std::filesystem::path(options[i]).native());
+        auto path    = engine::io::utf8_path(fs::path(options[i]).native());
         auto entries = vfs::index_archive(path);
         check(entries && mounts.mount(path).value_or(false));
         std::print("{},mounted,{:d}\n", options[i], entries->size());
@@ -1347,7 +1350,7 @@ auto main(int argc, char** argv) -> int {
         check(count.has_value());
         if (!*count) break;
         auto peak =
-          std::ranges::max(std::span(block).first(*count * info.channels), {}, [](float x) { return std::abs(x); });
+          ranges::max(std::span(block).first(*count * info.channels), {}, [](float x) { return std::abs(x); });
         total += *count;
         if (std::abs(peak) > 1e-6F) {
           ++active;
@@ -1409,7 +1412,7 @@ auto main(int argc, char** argv) -> int {
     if (mode == audio_output_mode::offline_pcm) {
       std::array<float, 128> silence{};
       silence.fill(1);
-      check(audio.render_offline(h, silence) == 0 && std::ranges::all_of(silence, [](float x) { return x == 0; }));
+      check(audio.render_offline(h, silence) == 0 && ranges::all_of(silence, [](float x) { return x == 0; }));
     }
     check(audio.voice_snapshot(h)->position == 0.25 && audio.volume(h) == 95 && audio.fade_rate(h) == -20);
     audio.set_suspended(false);
@@ -1461,7 +1464,7 @@ auto main(int argc, char** argv) -> int {
       auto                   h = audio.create_voice(ByteSource::memory(*bytes)).value();
       std::array<float, 512> original{}, restarted{};
       check(audio.play(h) && audio.render_offline(h, original).value() > 0);
-      check(std::ranges::any_of(original, [](float x) { return std::abs(x) > .1f; }));
+      check(ranges::any_of(original, [](float x) { return std::abs(x) > .1f; }));
       check(audio.stop(h) && audio.play(h) && audio.render_offline(h, restarted).value() > 0 && original == restarted);
     }
   }
@@ -1493,7 +1496,7 @@ auto main(int argc, char** argv) -> int {
     check(!info.supported_by_sx());
   }
   auto const marker  = std::as_bytes(std::span("data", 4));
-  auto const payload = std::ranges::search(packed, marker);
+  auto const payload = ranges::search(packed, marker);
   check(!payload.empty() && packed.end() - payload.end() > 4);
   byte_buffer short_mp3(payload.end() + 4, packed.end());
   short_reads(packed);

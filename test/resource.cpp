@@ -16,6 +16,9 @@ import dnc.engine.asset.mesh;
 import dnc.engine.asset.unicode;
 import dnc.engine.core.vfs;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+
 namespace {
 std::string contents(engine::runtime::ResourceReader& reader) {
   std::string s(static_cast<std::size_t>(reader.size()), '\0');
@@ -90,9 +93,7 @@ auto verify(result<ByteSource> source, std::string const& expected) -> void {
   check(source && source->size() == expected.size());
   std::array<std::byte, 16> output{};
   auto const                n = source->read(output);
-  check(
-    n == expected.size() && std::ranges::equal(std::span(output).first(n), bytes(expected)) && !source->read(output)
-  );
+  check(n == expected.size() && ranges::equal(std::span(output).first(n), bytes(expected)) && !source->read(output));
   check(source->seek(1) && source->read(output) == n - 1 && !source->seek(n + 1));
 }
 
@@ -150,8 +151,8 @@ auto extended_paths(fs::path const& root) -> void {
     check(!batch.archives.empty());
     for (auto const& [name, id]: batch.archives) check(logical(io::native_path(name)) && id.valid());
     auto const listing = runtime::script_listing(dir.wstring() + L"\\", false);
-    check(listing.size() == 2 && std::ranges::contains(listing, loose) && std::ranges::contains(listing, pack));
-    check(std::ranges::all_of(listing, logical));
+    check(listing.size() == 2 && ranges::contains(listing, loose) && ranges::contains(listing, pack));
+    check(ranges::all_of(listing, logical));
     files.clear();
   }
   check(DeleteFileW(extended_path(loose).c_str()) && DeleteFileW(extended_path(pack).c_str()));
@@ -168,7 +169,7 @@ auto native_files(fs::path const& root) -> void {
   check(slice && !ByteSource::file(path.c_str(), {4, 3}));
   slice.set_read_limit(1);
   auto output = std::vector<std::byte>(6);
-  check(slice.read(output) == 4 && std::ranges::equal(std::span(output).first(4), bytes(first).subspan(1, 4)));
+  check(slice.read(output) == 4 && ranges::equal(std::span(output).first(4), bytes(first).subspan(1, 4)));
   check(slice.seek(4) && !slice.read(output) && !slice.seek(5));
   slice     = {};
   auto lock = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
@@ -176,12 +177,12 @@ auto native_files(fs::path const& root) -> void {
   check(!vfs::write_file_atomic(engine::io::utf8_path(path.native()), {}));
   CloseHandle(lock);
   auto const original = vfs::read_file_bytes(engine::io::utf8_path(path.native()), first.size());
-  check(original && std::ranges::equal(*original, bytes(first)));
+  check(original && ranges::equal(*original, bytes(first)));
   check(!vfs::read_file_bytes(engine::io::utf8_path(path.native()), first.size() + 1));
   check(vfs::write_file_atomic(engine::io::utf8_path(path.native()), {}, false));
   auto const empty = vfs::read_file_bytes(engine::io::utf8_path(path.native()));
   check(empty && empty->empty());
-  check(std::ranges::distance(fs::directory_iterator(dir)) == 1);
+  check(ranges::distance(fs::directory_iterator(dir)) == 1);
 }
 
 auto archives(fs::path const& root) -> void {
@@ -211,7 +212,7 @@ auto archives(fs::path const& root) -> void {
       check(entry.directory == "東/" && entry.name == "西.txt");
       auto                   expected = entry.compressed ? std::string("packed") : std::string("raw");
       std::vector<std::byte> decoded(expected.size());
-      check(entry.read(decoded) && std::ranges::equal(decoded, bytes(expected)));
+      check(entry.read(decoded) && ranges::equal(decoded, bytes(expected)));
     }
     check(mount(engine::io::utf8_path(pack.wstring())) && files.narrow_archives_only());
     put(second, archive(compressed));
@@ -638,7 +639,7 @@ auto png_stream(unsigned width, unsigned height, unsigned stride, ImageBytes con
   // Emit stored DEFLATE blocks with zlib checksums.
   ImageBytes encoded{0x78, 1};
   for (std::size_t pos = 0; pos < rows.size();) {
-    auto const n = std::ranges::min(65535uz, rows.size() - pos);
+    auto const n = ranges::min(65535uz, rows.size() - pos);
     encoded.push_back(pos + n == rows.size());
     for (auto len: {n, ~n}) {
       encoded.push_back(static_cast<std::uint8_t>(len));
@@ -696,9 +697,9 @@ auto check_png(unsigned width, unsigned height, unsigned stride, int filter) -> 
   }
 
   auto const png     = png_stream(width, height, stride, rows);
-  auto const start   = std::chrono::steady_clock::now();
+  auto const start   = chrono::steady_clock::now();
   auto const decoded = image::decode(bytes(png));
-  auto const elapsed = std::chrono::steady_clock::now() - start;
+  auto const elapsed = chrono::steady_clock::now() - start;
   if (!decoded || decoded->width != width || decoded->height != height || decoded->rgba != expected) {
     std::print(std::cerr, "PNG {:d}x{:d} stride={:d} filter={:d} failed\n", width, height, stride, filter);
     check(false);
@@ -708,7 +709,7 @@ auto check_png(unsigned width, unsigned height, unsigned stride, int filter) -> 
       "PNG {:d}x{:d} mixed RGBA8 decode {:.4f} ms\n",
       width,
       height,
-      std::chrono::duration<double, std::milli>(elapsed).count()
+      chrono::duration<double, std::milli>(elapsed).count()
     );
 }
 
@@ -722,9 +723,9 @@ auto png_filters() -> void {
 auto dds_bc3() -> void {
   std::vector<std::uint8_t> data(128 + 32);
   auto                      set = [&](unsigned offset, std::uint32_t value) {
-    std::ranges::copy(std::bit_cast<std::array<std::uint8_t, 4>>(value), data.begin() + offset);
+    ranges::copy(std::bit_cast<std::array<std::uint8_t, 4>>(value), data.begin() + offset);
   };
-  std::ranges::copy(std::string_view{"DDS "}, data.begin());
+  ranges::copy(std::string_view{"DDS "}, data.begin());
   set(4, 124);
   set(8, 0x81007);
   set(12, 4);
@@ -732,7 +733,7 @@ auto dds_bc3() -> void {
   set(20, 32);
   set(76, 32);
   set(80, 4);
-  std::ranges::copy(std::string_view{"DXT5"}, data.begin() + 84);
+  ranges::copy(std::string_view{"DXT5"}, data.begin() + 84);
   set(108, 0x1000);
   // Blue to red, indices 0..3. Six interpolated alpha levels, including the last texel.
   data[128] = 255;
@@ -750,8 +751,8 @@ auto dds_bc3() -> void {
   auto decoded = image::decode(bytes(data));
   check(decoded && decoded->rgba.size() == 80);
   auto const& rgba = decoded->rgba;
-  check(std::ranges::equal(std::span(rgba).first(20), std::array{0,   0,   255, 218, 255, 0,   0, 255, 85, 0,
-                                                                 170, 255, 170, 0,   85,  255, 0, 255, 0,  0}));
+  check(ranges::equal(std::span(rgba).first(20), std::array{0,   0,   255, 218, 255, 0,   0, 255, 85, 0,
+                                                            170, 255, 170, 0,   85,  255, 0, 255, 0,  0}));
   check(rgba[39] == 255 && rgba[75] == 36);
   set(112, 0x200);
   check(!image::probe(bytes(data)));
@@ -814,7 +815,7 @@ auto dds_formats() -> void {
   data[16] = 1;
   data[20] = 4;
   data[80] = 0x40;
-  std::ranges::fill(std::span{data}.subspan(84, 4), 0);
+  ranges::fill(std::span{data}.subspan(84, 4), 0);
   data[88] = 24;
   // R8G8B8 masks with four-byte row alignment.
   data[94] = data[97] = data[100] = 255;
@@ -1018,7 +1019,7 @@ auto archive_stress(std::string const& path, unsigned jobs) -> void {
     for (auto name: {"stgimg01f.png", "stgimg01g.png", "BG01a_c.png", "dot_st03.png"})
       if (entry.name == name) hot.push_back(work.back());
   }
-  check(hot.size() == 4 && std::ranges::all_of(hot, &Input::image));
+  check(hot.size() == 4 && ranges::all_of(hot, &Input::image));
   auto const full = work.size();
   for (auto i{0}; i < 64; ++i) work.insert(work.end(), hot.begin(), hot.end());
   std::atomic_size_t        decoded{};

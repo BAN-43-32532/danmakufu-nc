@@ -1,6 +1,8 @@
 module dnc.engine.stg.game;
 import std;
 
+namespace ranges = std::ranges;
+
 namespace engine::stg::game {
 namespace {
 struct BlendMapping {
@@ -35,7 +37,7 @@ auto OrderedSprites::select(int mode, Texture const& texture, dx::Image const& t
         // technique must finish one object before starting the next.
         vertex             = passes.size() > 1
                           || (!passes.empty()
-                              && (!passes.front().vertex.empty() || std::ranges::any_of(passes.front().constants, [](auto const& field) {
+                              && (!passes.front().vertex.empty() || ranges::any_of(passes.front().constants, [](auto const& field) {
           return field.semantic == "ICOLOR" || field.semantic == "WORLD" || field.semantic == "VIEWPROJECTION";
         })));
       }
@@ -710,7 +712,7 @@ auto transform_shot(ShotView& shot, ShotStyle& style) -> void {
     int const  time      = number<int>(v[0]);
     auto const speed = body->speed_value(), angle = body->get_direction_angle();
     switch (act) {
-    case 0: style.wait = std::ranges::max(time, 0); break;
+    case 0: style.wait = ranges::max(time, 0); break;
     case 1: {
       auto delay = number<int>(v[1]);
       angular(delay, keep, keep, v[2], v[2] * time, v[3], keep, -1, true);
@@ -724,8 +726,8 @@ auto transform_shot(ShotView& shot, ShotStyle& style) -> void {
       break;
     case 3: {
       if (time <= 0) break;
-      auto count = std::ranges::clamp(
-        number<int>(v[1]), 0, std::ranges::min(StgShotManager::shot_max, std::numeric_limits<int>::max() / time)
+      auto count = ranges::clamp(
+        number<int>(v[1]), 0, ranges::min(StgShotManager::shot_max, std::numeric_limits<int>::max() / time)
       );
       for (int n{}; n < count; ++n) {
         auto  change   = v[4];
@@ -824,12 +826,9 @@ auto ShotView::run_frame_step() -> void {
       if (!std::isfinite(style->length)) style->length = 0.;
       else {
         auto const limit = static_cast<float>(style->limit);
-        style->length =
-          style->extension > 0 ? std::ranges::min(style->length, limit) : std::ranges::max(style->length, limit);
+        style->length    = style->extension > 0 ? ranges::min(style->length, limit) : ranges::max(style->length, limit);
       }
-      laser.set_length(
-        slot(), static_cast<int>(std::ranges::clamp(static_cast<double>(style->length), 0., 2147483647.))
-      );
+      laser.set_length(slot(), static_cast<int>(ranges::clamp(static_cast<double>(style->length), 0., 2147483647.)));
     }
   }
   bool       fixed  = form() == Beam::straight && objects->fixed_laser.contains(object_id);
@@ -858,7 +857,7 @@ auto ShotView::run_frame_step() -> void {
   }
   if (fixed && form() == Beam::straight)
     data.lasers.growth[slot()] =
-      extended ? std::ranges::max(.05f, static_cast<float>(growth) - .1f) : std::ranges::max(.05, growth - .1);
+      extended ? ranges::max(.05f, static_cast<float>(growth) - .1f) : ranges::max(.05, growth - .1);
 }
 
 auto ShotView::stage_send_delete_event(int bit, std::optional<POINT> snapshot) -> void {
@@ -1300,8 +1299,7 @@ auto StgItemManager::run_frame_step() -> void {
     });
     auto const px = number<float>(player->x_value()), py = number<float>(player->y_value());
     auto const scope = player->get_item_intersection_radius();
-    auto const reach =
-      number<int>(std::ranges::min(scope * scope, static_cast<double>(std::numeric_limits<int>::max())));
+    auto const reach = number<int>(ranges::min(scope * scope, static_cast<double>(std::numeric_limits<int>::max())));
     auto const line = player->get_auto_item_collect_y();
     // Appends during events are visible in the same frame. Keep no vector
     // iterators across callbacks and revalidate every generation.

@@ -39,6 +39,10 @@ import dnc.engine.core.utility;
 import dnc.engine.script.native;
 import dnc.engine.script.client;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+namespace views  = std::views;
+
 namespace fixture {
 using namespace engine::script;
 using engine::runtime::function;
@@ -742,8 +746,7 @@ auto zlabel_simulation(engine::dx::Device& device) -> void {
 void standard_library() {
   namespace fs = std::filesystem;
   auto const folder{
-    fs::temp_directory_path()
-    / std::format("dnc-library-{}", std::chrono::steady_clock::now().time_since_epoch().count())
+    fs::temp_directory_path() / std::format("dnc-library-{}", chrono::steady_clock::now().time_since_epoch().count())
   };
   check(fs::create_directory(folder));
   for (bool wide: {false, true}) {
@@ -767,7 +770,7 @@ void standard_library() {
       && saved->entries.size() == 1
     );
     constexpr std::array<char, 13> wire{9, 0, 0, 0, 1, 42};
-    check(std::ranges::equal(saved->entries.front().data, std::span{wire}.subspan(wide ? 0 : 4)));
+    check(ranges::equal(saved->entries.front().data, std::span{wire}.subspan(wide ? 0 : 4)));
     store.get_data("wire")->clear_contents();
     check(host.common_file("wire", path, false) && store.get_data("wire")->get_value("n").as_int() == 42);
     check(fs::remove(engine::io::native_path(path)));
@@ -1059,7 +1062,7 @@ void standard_library() {
     });
     engine::runtime::ScriptClientBase host{library_ports};
     auto                              registered = [&](std::string_view name) {
-      return std::ranges::any_of(host.registered_functions(), [&](auto const& f) { return f.name == name; });
+      return ranges::any_of(host.registered_functions(), [&](auto const& f) { return f.name == name; });
     };
     bool                        label = profile.active == Dialect::zlabel;
     engine::stg::game::Services device{};
@@ -1074,7 +1077,7 @@ void standard_library() {
     plain.services.graphics = &screen;
     engine::dx::DxScript dx{plain};
     auto                 has_dx = [&](std::string_view name, unsigned arity) {
-      return std::ranges::count_if(dx.registered_functions(), [&](auto const& fn) {
+      return ranges::count_if(dx.registered_functions(), [&](auto const& fn) {
         return fn.name == name && fn.arguments == arity;
       }) == 1;
     };
@@ -1291,7 +1294,7 @@ void standard_library() {
     }
 
     auto visible = [&](Symbol symbol, int arity) {
-      auto found = std::ranges::any_of(stage.registered_functions(), [&](auto const& entry) {
+      auto found = ranges::any_of(stage.registered_functions(), [&](auto const& entry) {
         return entry.name == symbol.name && entry.arguments == static_cast<unsigned>(arity);
       });
       check(found == (symbol.label_only ? label : profile.semantics.typed_int64));
@@ -1912,13 +1915,13 @@ void standard_library() {
     for (auto id: {NumericBinding::min, NumericBinding::max}) {
       auto name    = id == NumericBinding::min ? "min" : "max";
       auto entries = host.registered_functions();
-      check(std::ranges::count(entries, name, &NativeFunction::name) == 1);
-      auto entry = std::ranges::find(entries, name, &NativeFunction::name);
+      check(ranges::count(entries, name, &NativeFunction::name) == 1);
+      auto entry = ranges::find(entries, name, &NativeFunction::name);
       check(entry->leaf && entry->numeric == id && entry->arguments == 2);
     }
     auto binding = [&](std::string_view name, unsigned count, bool variadic = false) -> NativeFunction {
       auto entries = host.registered_functions();
-      auto it      = std::ranges::find_if(entries, [&](auto const& e) {
+      auto it      = ranges::find_if(entries, [&](auto const& e) {
         return e.name == name && e.arguments == count && e.variadic == variadic;
       });
       check(it != entries.end());
@@ -2003,7 +2006,7 @@ void standard_library() {
            {           "PauseScript",  2},
            {       "GetScriptStatus",  1}
     })) {
-      check(std::ranges::any_of(managed.registered_functions(), [&](auto const& entry) {
+      check(ranges::any_of(managed.registered_functions(), [&](auto const& entry) {
         return entry.name == name
             && entry.variadic == (count < 0)
             && std::cmp_equal(entry.arguments, count < 0 ? -count - 1 : count);
@@ -2191,7 +2194,7 @@ void reflected_bindings() {
   check(common.size() == 48 && math == 11);
   auto dx = engine::dx::dx_functions();
   check(dx.size() == 450);
-  check(std::ranges::count(dx, std::to_underlying(Dialect::core), &NativeFunction::dialects) == 222);
+  check(ranges::count(dx, std::to_underlying(Dialect::core), &NativeFunction::dialects) == 222);
   unsigned numeric = 0, direct = 0;
   for (auto const& fn: dx) {
     if (fn.dialects != std::to_underlying(Dialect::core)) continue;
@@ -2504,7 +2507,7 @@ void utf8_values() {
 auto cache_cleanup_history() -> void {
   namespace fs = std::filesystem;
   auto const root{
-    fs::current_path() / std::format("cache-history-{}", std::chrono::steady_clock::now().time_since_epoch().count())
+    fs::current_path() / std::format("cache-history-{}", chrono::steady_clock::now().time_since_epoch().count())
   };
   check(fs::create_directory(root));
   auto const other{root / "other"};
@@ -2519,7 +2522,7 @@ auto cache_cleanup_history() -> void {
   // Keep the cache signature and replace the version word with an unsupported revision.
   constexpr auto word{sizeof(std::uint64_t)};
   check(stale.size() >= 2 * word);
-  std::ranges::fill(std::span{stale}.subspan(word, word), '\0');
+  ranges::fill(std::span{stale}.subspan(word, word), '\0');
   test_files::write(file, stale);
   test_files::write(nested, stale);
   check(first.read_native(false).empty() && !fs::exists(file));
@@ -2979,7 +2982,7 @@ void portable_literals_and_switches() {
     for (std::uint32_t pc{}; pc < indexed.code.size(); ++pc)
       if (indexed.code[pc].command == Op::pc_push_value) indexed.heads.push_back(pc);
     check(indexed.heads.size() > 1);
-    std::ranges::reverse(indexed.heads);
+    ranges::reverse(indexed.heads);
     cache.write(indexed);
     Program restored;
     check(cache.read(restored) && restored.heads == indexed.heads);
@@ -3369,8 +3372,8 @@ void guarded_paths() {
  }, 2, Leaf{}}
   });
   for (auto& callback: callbacks) callback.effects = {Domain::state, Domain::state};
-  auto const path = std::filesystem::current_path()
-                  / std::format("guard_{}", std::chrono::steady_clock::now().time_since_epoch().count());
+  auto const path =
+    std::filesystem::current_path() / std::format("guard_{}", chrono::steady_clock::now().time_since_epoch().count());
   check(std::filesystem::create_directory(path));
   Log      reference;
   unsigned pass{};
@@ -3535,7 +3538,7 @@ void nested_events() {
   namespace game = engine::stg::game;
   namespace fs   = std::filesystem;
   auto const path =
-    fs::current_path() / std::format("event-{}.dnh", std::chrono::steady_clock::now().time_since_epoch().count());
+    fs::current_path() / std::format("event-{}.dnh", chrono::steady_clock::now().time_since_epoch().count());
   {
     test_files::write(path, R"dnh(
       let completed = false;
@@ -3652,7 +3655,7 @@ auto stage_preparation(std::filesystem::path const& path) -> void {
     auto const& assets = probe.compiled_engine()->assets;
     check(assets.hit == (pass == 1));
     check(assets.paths.size() == 1 && assets.paths.front().name.ends_with(pass == 2 ? "effect.wav" : "atlas.png"));
-    check(std::ranges::contains(assets.writes, std::string_view{"seen"}) == (pass != 2));
+    check(ranges::contains(assets.writes, std::string_view{"seen"}) == (pass != 2));
   }
   engine::jobs::JobSystem jobs;
   check(jobs.start({.compute_workers = 2}).has_value());
@@ -4131,7 +4134,7 @@ ShotData { id=21 rect=(2,3,9,10) collision=(3,-1,2) fixed_angle=false delay_colo
     check(shader_id >= 0);
     world->set_object_shader(shader_id, std::make_unique<engine::dx::Shader>());
   }
-  for (int form: std::views::iota(0, 4)) {
+  for (int form: views::iota(0, 4)) {
     int const  tag    = (typed ? 134 : 106) + form;
     auto const object = api.Func_ObjShot_Create(tag);
     check(object >= 0 && api.Func_Obj_GetType(object) == tag);
@@ -4440,7 +4443,7 @@ void routed_events() {
   namespace fs   = std::filesystem;
   namespace game = engine::stg::game;
   auto const path =
-    fs::current_path() / std::format("route-{}.dnh", std::chrono::steady_clock::now().time_since_epoch().count());
+    fs::current_path() / std::format("route-{}.dnh", chrono::steady_clock::now().time_since_epoch().count());
   for (auto profile:
        {DialectProfile::ph3_woo_default(), DialectProfile::ph3sx_default(), DialectProfile::zlabel_default()}) {
     Runtime                              runtime;
@@ -4924,9 +4927,7 @@ struct HostProbe: fixture::ScriptClientBase {
 
   auto digest() const { return dependency_hash_; }
 
-  auto slot(std::string_view name) const {
-    return std::ranges::find(func_, name, &fixture::function::name) - func_.begin();
-  }
+  auto slot(std::string_view name) const { return ranges::find(func_, name, &fixture::function::name) - func_.begin(); }
 };
 
 struct MaskProbe {
@@ -4985,7 +4986,7 @@ void host_profiles(std::filesystem::path const& root, std::filesystem::path cons
     check(absent.need_source);
     ir.manifest = false;
   }
-  check(std::ranges::count_if(fs::directory_iterator(dir), [](auto const& e) {
+  check(ranges::count_if(fs::directory_iterator(dir), [](auto const& e) {
     return e.path().extension() == ".ir";
   }) == std::ptrdiff_t(fingerprints.size()));
   auto root_mode                                     = profile;
@@ -5141,7 +5142,7 @@ void host_values() {
   auto                          bytes = encode_record(value);
   std::array<unsigned char, 26> gold{3, 0, 0, 0, 3, 0,  0,   0, 1, 0, 0, 0, 66,
                                      0, 1, 0, 0, 0, 61, 216, 1, 0, 0, 0, 0, 222};
-  check(std::ranges::equal(bytes, std::as_bytes(std::span(gold))));
+  check(ranges::equal(bytes, std::as_bytes(std::span(gold))));
   auto        type = [&](Value const&) -> void* { return &descriptor; };
   RecordTypes types{&descriptor, type};
   check(encode_record(decode_record(bytes, types)) == bytes);
@@ -5150,7 +5151,7 @@ void host_values() {
   check(flags.element_kind() == Kind::boolean);
   auto const                             number = Value{std::int64_t{0x0102030405060708}};
   constexpr std::array<unsigned char, 9> wire{1, 8, 7, 6, 5, 4, 3, 2, 1};
-  check(std::ranges::equal(encode_record(number, true), std::as_bytes(std::span{wire})));
+  check(ranges::equal(encode_record(number, true), std::as_bytes(std::span{wire})));
   for (auto const& item: {number, flags, value, Value::sequence(&descriptor), Value{3.5}}) {
     auto const encoded = encode_record(item, true);
     check(!encoded.empty() && encode_record(decode_record(encoded, types, true), true) == encoded);
@@ -5710,9 +5711,9 @@ void script_directories() {
 
 int main(int argc, char** argv) {
   if (argc == 2 && std::string_view{argv[1]} == "--loading-bench") {
-    using Clock   = std::chrono::steady_clock;
+    using Clock   = chrono::steady_clock;
     auto const ms = [](Clock::time_point begin) {
-      return std::chrono::duration<double, std::milli>{Clock::now() - begin}.count();
+      return chrono::duration<double, std::milli>{Clock::now() - begin}.count();
     };
 
     using namespace engine::stg::game;
@@ -5751,7 +5752,7 @@ int main(int argc, char** argv) {
         auto const total{ms(start)};
         saves.drain();
         if (queued) check(saves.writes() >= 2 && saves.writes() < 50);
-        std::ranges::sort(times);
+        ranges::sort(times);
         std::println(
           "extended={} median={} total={} writes={}",
           extended,

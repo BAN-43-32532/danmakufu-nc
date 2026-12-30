@@ -4,6 +4,9 @@ import dnc.vendor.deflate;
 import dnc.engine.core.type;
 import dnc.engine.asset.unicode;
 
+namespace ranges = std::ranges;
+namespace views  = std::views;
+
 namespace engine::vfs {
 namespace {
 using Bytes = std::span<std::byte const>;
@@ -25,7 +28,7 @@ struct Cursor {
   auto number() -> std::uint32_t {
     auto const    part = take(4);
     std::uint32_t n{};
-    if (ok) std::ranges::copy(part, std::as_writable_bytes(std::span(&n, 1)).begin());
+    if (ok) ranges::copy(part, std::as_writable_bytes(std::span(&n, 1)).begin());
     return n;
   }
 
@@ -40,7 +43,7 @@ struct Cursor {
     if (!ok || part.empty()) return {};
     if (page) {
       std::string input(part.size(), '\0');
-      std::ranges::copy(part, std::as_writable_bytes(std::span(input)).begin());
+      ranges::copy(part, std::as_writable_bytes(std::span(input)).begin());
       auto decoded = text::decode_ansi(input, page);
       if (input.contains('\0') || !decoded || ((strict || page == 936) && text::to_codepage(*decoded, page) != input)) {
         ok = false;
@@ -50,7 +53,7 @@ struct Cursor {
     }
     std::wstring value(count, L'\0');
     if constexpr (sizeof(wchar_t) == 2) {
-      std::ranges::copy(part, std::as_writable_bytes(std::span(value)).begin());
+      ranges::copy(part, std::as_writable_bytes(std::span(value)).begin());
     } else {
       for (std::size_t i{}; i < count; ++i)
         value[i] = static_cast<wchar_t>(
@@ -94,9 +97,9 @@ constexpr auto invalid = std::unexpected(error::invalid_stream);
 
 auto decode_table(Bytes block, bool strict) -> result<std::vector<std::byte>> {
   if (block.empty() || block.size() > (256uz << 20u)) return invalid;
-  auto const             limit = std::ranges::min(block.size() * 1032uz, 256uz << 20u);
+  auto const             limit = ranges::min(block.size() * 1032uz, 256uz << 20u);
   std::vector<std::byte> storage;
-  for (auto n = std::ranges::min(limit, block.size() * 4);; n = std::ranges::min(n * 2, limit)) {
+  for (auto n = ranges::min(limit, block.size() * 4);; n = ranges::min(n * 2, limit)) {
     storage.resize(n);
     std::size_t actual{};
     auto const  rc = unpack(block, storage, &actual, strict);
@@ -113,16 +116,16 @@ auto parse_ph3sx(std::string const& path, Bytes file, ArchiveIndex* index, std::
   if (file.size() < 28) return invalid;
   auto [base, step] = ph3sx_keys(requested_key);
   std::array<std::byte, 28> header{};
-  std::ranges::copy(file.first(header.size()), header.begin());
+  ranges::copy(file.first(header.size()), header.begin());
   shift_block(header, base, step);
   constexpr std::string_view magic{"DNHARC\0\0", 8};
-  if (!std::ranges::equal(std::span(header).first(8), std::as_bytes(std::span(magic)))) {
+  if (!ranges::equal(std::span(header).first(8), std::as_bytes(std::span(magic)))) {
     if (!requested_key.empty()) return invalid;
     base = std::to_integer<std::uint8_t>(file[0] ^ std::byte{'D'});
     step = static_cast<std::uint8_t>(std::to_integer<unsigned>(file[1] ^ std::byte{'N'}) - base);
-    std::ranges::copy(file.first(header.size()), header.begin());
+    ranges::copy(file.first(header.size()), header.begin());
     shift_block(header, base, step);
-    if (!std::ranges::equal(std::span(header).first(8), std::as_bytes(std::span(magic)))) return invalid;
+    if (!ranges::equal(std::span(header).first(8), std::as_bytes(std::span(magic)))) return invalid;
   }
   Cursor     fields{Bytes(header).subspan(16)};
   auto const count        = fields.number();
@@ -153,12 +156,12 @@ auto parse_ph3sx(std::string const& path, Bytes file, ArchiveIndex* index, std::
     auto local_base = record.take(1);
     auto local_step = record.take(1);
     if (!record.ok || !record.bytes.empty() || type.front() > std::byte{1}) return invalid;
-    std::ranges::replace(normalized, '\\', '/');
+    ranges::replace(normalized, '\\', '/');
     if (normalized.contains(':') || normalized.find_first_of("<>\"|?*") != normalized.npos) return invalid;
-    for (auto component: std::views::split(normalized, '/')) {
+    for (auto component: views::split(normalized, '/')) {
       auto part = std::string_view(component);
       if (part.empty() || part == "." || part == ".." || part.back() == '.' || part.back() == ' ') return invalid;
-      if (std::ranges::any_of(part, [](unsigned char c) { return c < 0x20; })) return invalid;
+      if (ranges::any_of(part, [](unsigned char c) { return c < 0x20; })) return invalid;
     }
     auto       slash      = normalized.find_last_of('/');
     // The upstream writer can leave CT_ZLIB on an empty file with no stream.
@@ -201,16 +204,16 @@ auto parse_ph3sx_standard(std::string const& path, Bytes file, ArchiveIndex* ind
   if (file.size() < 24) return invalid;
   auto [base, step] = ph3sx_keys(requested_key);
   std::array<std::byte, 24> header{};
-  std::ranges::copy(file.first(header.size()), header.begin());
+  ranges::copy(file.first(header.size()), header.begin());
   shift_block(header, base, step);
   constexpr std::string_view magic{"DNHARC\0\0", 8};
-  if (!std::ranges::equal(std::span(header).first(8), std::as_bytes(std::span(magic)))) {
+  if (!ranges::equal(std::span(header).first(8), std::as_bytes(std::span(magic)))) {
     if (!requested_key.empty()) return invalid;
     base = std::to_integer<std::uint8_t>(file[0] ^ std::byte{'D'});
     step = static_cast<std::uint8_t>(std::to_integer<unsigned>(file[1] ^ std::byte{'N'}) - base);
-    std::ranges::copy(file.first(header.size()), header.begin());
+    ranges::copy(file.first(header.size()), header.begin());
     shift_block(header, base, step);
-    if (!std::ranges::equal(std::span(header).first(8), std::as_bytes(std::span(magic)))) return invalid;
+    if (!ranges::equal(std::span(header).first(8), std::as_bytes(std::span(magic)))) return invalid;
   }
   Cursor     fields{Bytes(header).subspan(12)};
   auto const count        = fields.number();
@@ -241,12 +244,12 @@ auto parse_ph3sx_standard(std::string const& path, Bytes file, ArchiveIndex* ind
     auto local_base = record.take(1);
     auto local_step = record.take(1);
     if (!record.ok || !record.bytes.empty() || type.front() > std::byte{1}) return invalid;
-    std::ranges::replace(normalized, '\\', '/');
+    ranges::replace(normalized, '\\', '/');
     if (normalized.contains(':') || normalized.find_first_of("<>\"|?*") != normalized.npos) return invalid;
-    for (auto component: std::views::split(normalized, '/')) {
+    for (auto component: views::split(normalized, '/')) {
       auto part = std::string_view(component);
       if (part.empty() || part == "." || part == ".." || part.back() == '.' || part.back() == ' ') return invalid;
-      if (std::ranges::any_of(part, [](unsigned char c) { return c < 0x20; })) return invalid;
+      if (ranges::any_of(part, [](unsigned char c) { return c < 0x20; })) return invalid;
     }
     auto       slash      = normalized.find_last_of('/');
     // The upstream writer can leave CT_ZLIB on an empty file with no stream.
@@ -287,10 +290,10 @@ auto parse_ph3sx_v130(std::string const& path, Bytes file, ArchiveIndex* index, 
   std::array<std::byte, 20> header{};
   if (file.size() < header.size()) return invalid;
   auto [base, step] = v130_keys(key);
-  std::ranges::copy(file.first(header.size()), header.begin());
+  ranges::copy(file.first(header.size()), header.begin());
   shift_block_sp(header, base, step);
   constexpr std::string_view magic{"DNHARC\0\0", 8};
-  if (!std::ranges::equal(Bytes(header).first(8), std::as_bytes(std::span(magic)))) return invalid;
+  if (!ranges::equal(Bytes(header).first(8), std::as_bytes(std::span(magic)))) return invalid;
   Cursor     fields{Bytes(header).subspan(8)};
   auto const count = fields.number(), table_offset = fields.number(), table_size = fields.number();
   if (
@@ -327,12 +330,12 @@ auto parse_ph3sx_v130(std::string const& path, Bytes file, ArchiveIndex* index, 
     auto local_base = record.take(1);
     auto local_step = record.take(1);
     if (!record.ok || !record.bytes.empty() || type.front() > std::byte{1}) return invalid;
-    std::ranges::replace(normalized, '\\', '/');
+    ranges::replace(normalized, '\\', '/');
     if (normalized.contains(':') || normalized.find_first_of("<>\"|?*") != normalized.npos) return invalid;
-    for (auto component: std::views::split(normalized, '/')) {
+    for (auto component: views::split(normalized, '/')) {
       auto part = std::string_view(component);
       if (part.empty() || part == "." || part == ".." || part.back() == '.' || part.back() == ' ') return invalid;
-      if (std::ranges::any_of(part, [](unsigned char c) { return c < 0x20; })) return invalid;
+      if (ranges::any_of(part, [](unsigned char c) { return c < 0x20; })) return invalid;
     }
     auto       slash      = normalized.find_last_of('/');
     // The upstream writer can leave CT_ZLIB on an empty file with no stream.
@@ -389,7 +392,7 @@ auto parse_archive(
     return parsed;
   };
   constexpr std::string_view signature = "ArchiveFile";
-  if (!std::ranges::starts_with(file, std::as_bytes(std::span(signature)))) {
+  if (!ranges::starts_with(file, std::as_bytes(std::span(signature)))) {
     if (!index || index->encoding == IndexEncoding::automatic || index->encoding == IndexEncoding::ph3sx_sp) {
       auto parsed = parse_ph3sx_v130(path, file, index, key);
       if (parsed || (index && index->encoding == IndexEncoding::ph3sx_sp)) return adjust(std::move(parsed));
@@ -548,7 +551,7 @@ auto Entry::decompress(std::span<std::byte const> input, std::span<std::byte> ta
         return invalid;
     }
   }
-  std::ranges::copy(input, target.begin());
+  ranges::copy(input, target.begin());
   return {};
 }
 
@@ -646,7 +649,7 @@ FileSystem::mount(std::string const& path, std::string* conflict, std::string_vi
   group_info.entry_paths.reserve(entries->size());
   for (auto& e: *entries) {
     std::string rel = e.directory.empty() ? e.name : e.directory + e.name;
-    std::ranges::replace(rel, '\\', '/');
+    ranges::replace(rel, '\\', '/');
     group_info.entry_paths.push_back(std::move(rel));
     if (!e.directory.empty()) {
       auto dir = std::filesystem::path(io::native_path(e.directory)).lexically_normal().relative_path();
@@ -678,7 +681,7 @@ auto FileSystem::archive_paths(std::string const& path, bool full) -> std::vecto
 
 auto FileSystem::has_v130_archive() -> bool {
   std::scoped_lock const lock{mutex_};
-  return std::ranges::any_of(mounts_ | std::views::values, &Mount::early_sx);
+  return ranges::any_of(mounts_ | views::values, &Mount::early_sx);
 }
 
 auto FileSystem::clear() -> bool {
@@ -833,7 +836,7 @@ auto split_path(std::string_view path) noexcept -> PathParts {
 
 auto canonicalize_path(std::string_view input) -> std::string {
   std::string normalized(input);
-  std::ranges::replace(normalized, '/', '\\');
+  ranges::replace(normalized, '/', '\\');
   std::string_view path = normalized;
   std::string      prefix;
   std::size_t      pos = 0;
@@ -909,7 +912,7 @@ auto inflate_zlib(std::span<std::byte const> src, std::optional<std::size_t> exa
     if (unpack(src, target, nullptr, true) != LIBDEFLATE_SUCCESS) return invalid;
     return out;
   }
-  std::size_t            cap = src.size() > max_bytes / 4u ? max_bytes : std::ranges::max(src.size() * 4u, 64uz);
+  std::size_t            cap = src.size() > max_bytes / 4u ? max_bytes : ranges::max(src.size() * 4u, 64uz);
   std::vector<std::byte> out;
   for (;;) {
     out.resize(cap);

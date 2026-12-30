@@ -6,6 +6,8 @@ import dnc.engine.core.math;
 import dnc.engine.simd;
 import dnc.engine.sim.world;
 
+namespace ranges = std::ranges;
+
 // --- merged from engine/stg/collision.cppm ---
 
 export namespace engine::stg {
@@ -535,7 +537,7 @@ struct EnemyCore {
   int                             intersected_player_shot_count{};
   enum class Hit : std::uint8_t { other, shot, spell_shot, spell };
 
-  auto add_life(double amount) -> void { life = std::ranges::max(life + amount, 0.); }
+  auto add_life(double amount) -> void { life = ranges::max(life + amount, 0.); }
 
   auto begin_frame() -> void;
 
@@ -596,7 +598,7 @@ struct BossSceneState {
            : 0;
   }
 
-  auto remaining() const -> int { return std::ranges::max(0, static_cast<int>(steps.size()) - step - 1); }
+  auto remaining() const -> int { return ranges::max(0, static_cast<int>(steps.size()) - step - 1); }
 
   auto is_last_step() const -> bool { return remaining() == 0; }
 

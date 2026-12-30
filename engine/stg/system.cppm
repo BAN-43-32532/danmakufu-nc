@@ -13,6 +13,8 @@ import dnc.engine.stg.actor;
 import dnc.engine.stg.controller;
 import dnc.engine.platform.input_map;
 
+namespace ranges = std::ranges;
+
 // --- merged from engine/stg/record.cppm ---
 
 export namespace engine::stg {
@@ -654,7 +656,7 @@ class ReplayKeys {
   }
 
   [[nodiscard]] auto is_target_key_code(int code) const -> bool {
-    return input_ && std::ranges::any_of(replay_.targets(), [&](int id) {
+    return input_ && ranges::any_of(replay_.targets(), [&](int id) {
       auto key = input_->get_virtual_key(id);
       return key != nullptr && key->get_key_code() == code;
     });

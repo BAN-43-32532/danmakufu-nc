@@ -3,6 +3,9 @@ import std;
 import dnc.engine.core.callback;
 import dnc.engine.platform;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+
 namespace engine::runtime {
 namespace {
 // Woo replays count every MT word, including rejected samples. Freeze the
@@ -126,7 +129,7 @@ auto Random::ph3_int64(std::int64_t low, std::int64_t high, Observe trace) -> st
   if (low == high) return low;
   auto const draw = ph3_real(static_cast<double>(low), static_cast<double>(high), trace);
   if (draw >= 0x1p63) return std::numeric_limits<std::int64_t>::max();
-  return std::ranges::clamp(static_cast<std::int64_t>(draw), std::ranges::min(low, high), std::ranges::max(low, high));
+  return ranges::clamp(static_cast<std::int64_t>(draw), ranges::min(low, high), ranges::max(low, high));
 }
 
 auto Random::ph3_real(double low, double high, Observe trace) -> double {
@@ -163,9 +166,9 @@ auto FrameStats::sample(Time now, bool rendered, bool presented, unsigned steps)
   auto const gap        = now - last;
   last                  = now;
   // Select the nearest slot to one second, tolerating clock quantization without adding an entire rAF.
-  constexpr auto window = std::chrono::seconds{1};
+  constexpr auto window = chrono::seconds{1};
   auto const     rate   = [elapsed](std::uint64_t count) {
-    return static_cast<float>(static_cast<double>(count) / std::chrono::duration<double>{elapsed}.count());
+    return static_cast<float>(static_cast<double>(count) / chrono::duration<double>{elapsed}.count());
   };
   if (elapsed <= Time::duration::zero()) return;
   auto const complete = elapsed + gap / 2 >= window;
@@ -199,7 +202,7 @@ auto FrameControl::begin(Rate requested) -> bool {
   due_                           = true;
   platform::Pacing config;
   config.tick_hz      = effective_logic_hz();
-  config.pseudo_slow  = static_cast<double>(std::ranges::max(1, limit)) / std::ranges::max(1, fps);
+  config.pseudo_slow  = static_cast<double>(ranges::max(1, limit)) / ranges::max(1, fps);
   config.fast_hz      = fast_hz();
   config.high_refresh = high_refresh;
   config.display_hz   = display_hz;
@@ -244,13 +247,13 @@ auto FrameControl::wait(engine::FunctionRef<bool(std::uint64_t)> step) -> void {
   if (automatic > 0 || deadline_ <= reserve) return;
   auto& clock = pacer();
   clock.run_slack_maintenance(deadline_, reserve, [&] {
-    auto now = std::ranges::max(std::int64_t{0}, clock.now_ns());
-    return step(static_cast<std::uint64_t>(std::ranges::max(std::int64_t{0}, deadline_ - reserve - now)));
+    auto now = ranges::max(std::int64_t{0}, clock.now_ns());
+    return step(static_cast<std::uint64_t>(ranges::max(std::int64_t{0}, deadline_ - reserve - now)));
   });
 }
 
 auto FrameControl::end(
-  std::chrono::nanoseconds    stamp,
+  chrono::nanoseconds         stamp,
   bool                        sync,
   bool                        presented,
   bool                        rendered,
@@ -263,7 +266,7 @@ auto FrameControl::end(
     advance();
     critical = false;
   }
-  stats.sample(FrameStats::Time{std::chrono::nanoseconds{pacer().now_ns()}}, rendered, shown, steps);
+  stats.sample(FrameStats::Time{chrono::nanoseconds{pacer().now_ns()}}, rendered, shown, steps);
 }
 
 auto FrameControl::skip() const noexcept -> bool {
@@ -282,12 +285,11 @@ auto FrameControl::advance_auto(std::int64_t work, std::int64_t period) noexcept
     if (resume_guard) --resume_guard;
     automatic = 0;
   } else if (automatic > 0) --automatic;
-  else
-    automatic = period > 0 ? static_cast<int>(std::ranges::clamp(work / period, std::int64_t{0}, std::int64_t{20})) : 0;
+  else automatic = period > 0 ? static_cast<int>(ranges::clamp(work / period, std::int64_t{0}, std::int64_t{20})) : 0;
 }
 
 auto FrameControl::advance_auto() -> void {
   auto const logic_period = std::llround(1e9 / (fast ? fast_hz() : effective_logic_hz()));
-  advance_auto(pacer().last_work_ns(), std::ranges::max(static_cast<std::int64_t>(logic_period), pacer().period_ns()));
+  advance_auto(pacer().last_work_ns(), ranges::max(static_cast<std::int64_t>(logic_period), pacer().period_ns()));
 }
 }  // namespace engine::runtime

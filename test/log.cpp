@@ -9,6 +9,10 @@ import dnc.engine.session.presentation;
 import dnc.engine.core.diag;
 import dnc.engine.asset.unicode;
 
+namespace chrono = std::chrono;
+namespace fs     = std::filesystem;
+namespace ranges = std::ranges;
+
 namespace {
 void check(bool ok, std::source_location location = std::source_location::current()) {
   if (!ok) {
@@ -17,17 +21,17 @@ void check(bool ok, std::source_location location = std::source_location::curren
   }
 }
 
-auto read(std::filesystem::path const& path) -> std::string {
+auto read(fs::path const& path) -> std::string {
   auto const bytes = test_files::read(path);
   check(bytes.starts_with("\xef\xbb\xbf"));
   return bytes.substr(3);
 }
 
-void test_surrogate_sanitization(std::filesystem::path const& root) {
+void test_surrogate_sanitization(fs::path const& root) {
   auto const path   = root / "surrogate.log";
   auto const backup = path.wstring() + L"_";
-  std::filesystem::remove(path);
-  std::filesystem::remove(backup);
+  fs::remove(path);
+  fs::remove(backup);
   {
     engine::log::FileLog log;
     check(log.open(path).has_value());
@@ -45,15 +49,15 @@ void test_surrogate_sanitization(std::filesystem::path const& root) {
   check(bytes.find("\xef\xbf\xbd") != std::string::npos);
   check(bytes.find("pre\xef\xbf\xbdmid\xef\xbf\xbd🌟\r\n") != std::string::npos);
   check(bytes.ends_with(" after_surrogate\r\n"));
-  std::filesystem::remove(path);
-  std::filesystem::remove(backup);
+  fs::remove(path);
+  fs::remove(backup);
 }
 
-void test_rotation_fallback(std::filesystem::path const& root) {
+void test_rotation_fallback(fs::path const& root) {
   auto const path   = root / "fallback.log";
   auto const backup = path.wstring() + L"_";
-  std::filesystem::remove(path);
-  std::filesystem::remove(backup);
+  fs::remove(path);
+  fs::remove(backup);
   {
     engine::log::FileLog log;
     check(log.open(path, 16).has_value());
@@ -80,15 +84,15 @@ void test_rotation_fallback(std::filesystem::path const& root) {
   check(rotated.find(" fallback_two\r\n") != std::string::npos);
   check(rotated.ends_with(" rotated_after_unlock\r\n"));
   check(current.ends_with(" post_rotate_line\r\n"));
-  std::filesystem::remove(path);
-  std::filesystem::remove(backup);
+  fs::remove(path);
+  fs::remove(backup);
 }
 
-void test_concurrent_flush_close(std::filesystem::path const& root) {
+void test_concurrent_flush_close(fs::path const& root) {
   auto const path   = root / "concurrent.log";
   auto const backup = path.wstring() + L"_";
-  std::filesystem::remove(path);
-  std::filesystem::remove(backup);
+  fs::remove(path);
+  fs::remove(backup);
   for (int iter = 0; iter < 16; ++iter) {
     engine::log::FileLog log;
     check(log.open(path).has_value());
@@ -113,11 +117,11 @@ void test_concurrent_flush_close(std::filesystem::path const& root) {
     check(!closed_flush && closed_flush.error() == engine::error::invalid_handle);
     stop.store(true, std::memory_order_release);
   }
-  std::filesystem::remove(path);
-  std::filesystem::remove(backup);
+  fs::remove(path);
+  fs::remove(backup);
 }
 
-void test_records(std::filesystem::path const& root) {
+void test_records(fs::path const& root) {
   using namespace engine::log;
   auto                path = root / "日志.log";
   std::vector<Record> records;
@@ -134,7 +138,7 @@ void test_records(std::filesystem::path const& root) {
       check(!first.open(path));
     });
     first.write("initial");
-    check(visits == 2 && !std::filesystem::exists(path));
+    check(visits == 2 && !fs::exists(path));
   }
   FileLog log;
   check(log.open(path).has_value());
@@ -154,7 +158,7 @@ void test_records(std::filesystem::path const& root) {
   log.write_wide(L"filtered wide", Level::debug);
   check(log.flush().has_value() && debug == 2 && records.empty() && !read(path).contains("filtered"));
   log.remove_sink(id);
-  auto ts = local_timestamp(std::chrono::system_clock::time_point{} + std::chrono::milliseconds(42));
+  auto ts = local_timestamp(chrono::system_clock::time_point{} + chrono::milliseconds(42));
   check(ts.size() == 12 && ts[2] == ':' && ts[5] == ':' && ts.ends_with(".042"));
   log.set_min_level(Level::debug);
   log.write("trace", Level::debug);
@@ -192,7 +196,7 @@ void test_records(std::filesystem::path const& root) {
   check(bytes.contains("[ERROR][bad�] a�b") && bytes.contains("尾�\r\n"));
 }
 
-void test_default_rotation(std::filesystem::path const& root) {
+void test_default_rotation(fs::path const& root) {
   auto path   = root / "rotate.log";
   auto backup = root / "rotate.log_";
   test_files::write(path, std::string_view("\xff\xfeX\0", 4));
@@ -200,9 +204,9 @@ void test_default_rotation(std::filesystem::path const& root) {
   check(log.open(path).has_value());
   log.write("fresh");
   log.close();
-  check(std::filesystem::file_size(backup) == 4 && read(path).ends_with(" fresh\r\n"));
+  check(fs::file_size(backup) == 4 && read(path).ends_with(" fresh\r\n"));
   constexpr auto limit = 10ULL * 1024 * 1024;
-  std::filesystem::resize_file(path, limit - 64);
+  fs::resize_file(path, limit - 64);
   check(log.open(path).has_value());
   log.write("first");
   check(log.flush().has_value());
@@ -210,7 +214,7 @@ void test_default_rotation(std::filesystem::path const& root) {
   log.write("cross");
   log.write("new file");
   log.close();
-  check(std::filesystem::file_size(backup) > limit && read(path).ends_with(" new file\r\n"));
+  check(fs::file_size(backup) > limit && read(path).ends_with(" new file\r\n"));
 }
 
 void test_diagnostics() {
@@ -244,16 +248,15 @@ void test_diagnostics() {
 }  // namespace
 
 auto main() -> int {
-  auto const temp_dir =
-    std::filesystem::current_path() / std::format("log-{}-{}", GetCurrentProcessId(), GetTickCount64());
-  check(std::filesystem::create_directory(temp_dir));
+  auto const temp_dir = fs::current_path() / std::format("log-{}-{}", GetCurrentProcessId(), GetTickCount64());
+  check(fs::create_directory(temp_dir));
   auto const    path   = temp_dir / "async.log";
   auto backup = path.wstring() + L"_";
   constexpr int total = 20000;
   {
     engine::log::FileLog log;
     check(log.open(path).has_value());
-    auto start = std::chrono::steady_clock::now();
+    auto start = chrono::steady_clock::now();
     {
       std::vector<std::jthread> writers;
       for (int i = 0; i < 4; ++i)
@@ -261,7 +264,7 @@ auto main() -> int {
           for (int j = i; j < total; j += 4) log.write("中文日本語𠀋🌟" + std::to_string(j));
         });
     }
-    auto elapsed = std::chrono::steady_clock::now() - start;
+    auto elapsed = chrono::steady_clock::now() - start;
     check(log.flush().has_value());
     auto              bytes = read(path);
     std::vector<bool> seen(total);
@@ -284,9 +287,9 @@ auto main() -> int {
       check(ec == std::errc{} && ptr == line.end() && id >= 0 && id < total && !seen[id]);
       seen[id] = true;
     }
-    check(std::ranges::all_of(seen, [](bool b) { return b; }));
+    check(ranges::all_of(seen, [](bool b) { return b; }));
     std::print(
-      "writers=4 lines={:d} enqueue_ms={:.3f}\n", total, std::chrono::duration<double, std::milli>(elapsed).count()
+      "writers=4 lines={:d} enqueue_ms={:.3f}\n", total, chrono::duration<double, std::milli>(elapsed).count()
     );
     log.set_limit(bytes.size() + 3);
     log.write("rotate");
@@ -297,10 +300,10 @@ auto main() -> int {
     for (int i = 0; i < total; ++i) log.write("閉じる🌟");
   }
   auto bytes = read(path);
-  check(std::ranges::count(bytes, '\n') == 41 && bytes.ends_with(" [repeated 980 times]\r\n"));
+  check(ranges::count(bytes, '\n') == 41 && bytes.ends_with(" [repeated 980 times]\r\n"));
   check(bytes.contains(" 閉じる🌟\r\n") && bytes.contains(" [repeated 1000 times]\r\n"));
-  std::filesystem::remove(path);
-  std::filesystem::remove(backup);
+  fs::remove(path);
+  fs::remove(backup);
 
   {
     using namespace engine::log;
@@ -329,7 +332,7 @@ auto main() -> int {
     FileLog utf8_file;
     check(static_cast<bool>(utf8_file.open(*utf8_path)));
     utf8_file.close();
-    std::filesystem::remove(temp_dir / L"日志.log");
+    fs::remove(temp_dir / L"日志.log");
     for (auto mode: engine::presentation::game_modes) {
       auto effective = engine::presentation::parse_game_mode(mode == "auto" ? "zlabel" : mode);
       engine::overlay::startup(file, "test", {.package = {}, .root = {}, .codepage = {}, .effective_game_mode = effective},
@@ -382,5 +385,5 @@ auto main() -> int {
   test_surrogate_sanitization(temp_dir);
   test_rotation_fallback(temp_dir);
   test_concurrent_flush_close(temp_dir);
-  std::filesystem::remove_all(temp_dir);
+  fs::remove_all(temp_dir);
 }

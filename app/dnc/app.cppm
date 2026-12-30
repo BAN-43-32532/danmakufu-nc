@@ -21,6 +21,8 @@ import dnc.engine.asset.image;
 import dnc.engine.core.vfs;
 import dnc.engine.simd;
 
+namespace chrono = std::chrono;
+
 namespace game     = engine::stg::game;
 namespace gfx      = engine::graphics;
 namespace rt       = engine::runtime;
@@ -176,7 +178,7 @@ export struct Application {
   auto                                   connect_preload() -> void;
   auto                                   flush_manifest() -> void;
   bool                                   loading_bench{};
-  std::chrono::steady_clock::time_point  last_loading{};
+  chrono::steady_clock::time_point       last_loading{};
   bool                                   sampling{};
   bool                                   pause_on_blur{true}, blur_paused{}, skip_key_enabled{true};
   bool                                   socd_last_input{};

@@ -22,13 +22,17 @@ import dnc.engine.asset.unicode;
 import dnc.engine.graphics.shader;
 import dnc.engine.asset.text;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+namespace meta   = std::meta;
+
 namespace {
 using namespace engine;
 using namespace engine::graphics;
 using namespace engine::math;
 using SceneConstants = engine::graphics::detail::Constants;
 static_assert(sizeof(SceneConstants) == 240 && alignof(SceneConstants) == 16);
-static_assert(std::meta::offset_of(^^SceneConstants::inv_tex_size).bytes == 224);
+static_assert(meta::offset_of(^^SceneConstants::inv_tex_size).bytes == 224);
 static_assert(render_backend<D3d12Backend>);
 static_assert(target_extent(1024, false) == 1024 && target_extent(1024) == 2048);
 static_assert(target_extent(640) == 1024 && target_extent(480) == 512 && target_extent(512) == 1024);
@@ -83,7 +87,7 @@ static_assert(D3d12Backend::sdl_window_flags == 0 && D3d11Backend::sdl_window_fl
 
 auto ime_settings() -> void {
   namespace fs   = std::filesystem;
-  auto const id  = std::chrono::steady_clock::now().time_since_epoch().count();
+  auto const id  = chrono::steady_clock::now().time_since_epoch().count();
   auto const dir = fs::current_path() / std::format("ime-{}", id);
   check(fs::create_directory(dir));
   auto const            native = (dir / "config.dat").wstring();
@@ -303,7 +307,7 @@ struct Readback {
   auto at(unsigned x, unsigned y) const -> rgba8 {
     check(x < width && y < height);
     rgba8 pixel;
-    std::ranges::copy_n(pixels.data() + 4uz * (y * width + x), 4, pixel.begin());
+    ranges::copy_n(pixels.data() + 4uz * (y * width + x), 4, pixel.begin());
     return pixel;
   }
 };
@@ -337,8 +341,8 @@ auto reference(blend_mode mode, double src, double dst, double sa, double da, bo
   case inv_destrgb        : return src * (1 - dst) + dst * (1 - src);
   case premultiplied_alpha: return src + dst * (1 - sa);
   case screen             : return src + dst * (1 - src);
-  case darken             : return std::ranges::min(src, dst);
-  case lighten            : return std::ranges::max(src, dst);
+  case darken             : return ranges::min(src, dst);
+  case lighten            : return ranges::max(src, dst);
   case subtract_rgb       : return dst - src;
   case source_minus_dest  : return src - dst;
   case dest_over          : return dst + src * (1 - da);
@@ -390,10 +394,10 @@ auto blending(auto& r, PixelComparison& comparison_log) -> void {
           auto const channel =
             mode == blend_mode::premultiplied_alpha && c < 3 ? (src[c] / 255.) * (src[3] / 255.) : src[c] / 255.;
           auto const expected = reference(mode, channel, dst[c] / 255., src[3] / 255., dst[3] / 255., c == 3);
-          auto const error    = std::abs(std::lround(std::ranges::clamp(expected, 0., 1.) * 255) - out.at(x, y)[c]);
+          auto const error    = std::abs(std::lround(ranges::clamp(expected, 0., 1.) * 255) - out.at(x, y)[c]);
           if (error > 1) std::print(std::cerr, "blend {:d} channel {:d} delta={:d}\n", i, c, error);
           check(error <= 1);
-          worst = std::ranges::max(worst, static_cast<unsigned>(error));
+          worst = ranges::max(worst, static_cast<unsigned>(error));
         }
   }
   for (auto mode:
@@ -871,7 +875,7 @@ void shadow_border() {
             if (distance < 2 * scale) expected = 255;
             else expected += (2 * a / distance) / (dx <= 0 || dy <= 0 ? 2 : 1);
           }
-        check(alpha(stroke, x, y) == std::ranges::min(255, expected));
+        check(alpha(stroke, x, y) == ranges::min(255, expected));
       }
   };
   for (int scale: {1, 2}) {
@@ -927,7 +931,7 @@ auto scaled_borders() -> void {
             auto const distance = std::abs(dx) + std::abs(dy);
             if (distance > radius) continue;
             auto const a = alpha(body, x - leading - dx, y - leading - dy);
-            if (distance < radius) peak = std::ranges::max(peak, a);
+            if (distance < radius) peak = ranges::max(peak, a);
             else edge += (2 * a / radius) / (shadow && (dx <= 0 || dy <= 0) ? 2 : 1);
           }
         if (peak == 255) {
@@ -976,9 +980,7 @@ auto lettering(auto& r, PixelComparison& comparison_log) -> void {
   check(run && small.epoch() > 1 && run->pages.size() == 186 && run->pages.size() == run->instances.size());
   auto first_page = run->pages.front();
   check(first_page != small.page());
-  auto const has_ink = [](std::span<std::uint8_t const> p) {
-    return std::ranges::any_of(p, [](auto x) { return x != 0; });
-  };
+  auto const has_ink = [](std::span<std::uint8_t const> p) { return ranges::any_of(p, [](auto x) { return x != 0; }); };
   check(has_ink(*first_page));
   auto epoch = small.epoch();
   small.mark_uploaded();
@@ -1004,7 +1006,7 @@ auto lettering(auto& r, PixelComparison& comparison_log) -> void {
   auto warm = hot.layout(label, style);
   check(count && warm && !hot.dirty() && count == hot.rasterizations());
   auto low = atlas.layout(label, style);
-  check(low && low->instances.size() == warm->instances.size() && std::ranges::equal(hot.pixels(), atlas.pixels()));
+  check(low && low->instances.size() == warm->instances.size() && ranges::equal(hot.pixels(), atlas.pixels()));
   check(!hot.prewarm("\xff", style));
   check(low && low->instances.size() == 36 && atlas.dirty());
   atlas.mark_uploaded();
@@ -1087,7 +1089,7 @@ auto pixel_delta(auto const& a, auto const& b) -> int {
   check(a.size() == b.size() && !a.empty());
   int worst{};
   for (std::size_t i{}; i < a.size(); ++i)
-    worst = std::ranges::max(worst, std::abs(static_cast<int>(a[i]) - static_cast<int>(b[i])));
+    worst = ranges::max(worst, std::abs(static_cast<int>(a[i]) - static_cast<int>(b[i])));
   return worst;
 }
 
@@ -1155,7 +1157,7 @@ auto optimized_samples(auto& r) -> void {
             blend_mode::shadow,
             blend_mode::alpha_inv}) {
         draw.blend    = mode;
-        discard_error = std::ranges::max(discard_error, compare());
+        discard_error = ranges::max(discard_error, compare());
         if (zero_alpha_identity(mode)) check(render_pixels(false).at(2, 2) == rgba8{48, 19, 85, 72});
       }
     }
@@ -1182,7 +1184,7 @@ auto optimized_samples(auto& r) -> void {
             sampler_mode::anisotropic_wrap}) {
         draw.sampler           = filter;
         filter_errors[index++] = compare();
-        sampling_error         = std::ranges::max(filter_errors);
+        sampling_error         = ranges::max(filter_errors);
       }
       auto const copy{image::premultiply_rgba(src)};
       check(copy.has_value());
@@ -1222,7 +1224,7 @@ auto optimized_samples(auto& r) -> void {
     filter_errors[4],
     filter_errors[5]
   );
-  check(std::ranges::max(cubic) <= 1 && !discard_error && sampling_error <= 1 && std::ranges::max(premult) <= 1);
+  check(ranges::max(cubic) <= 1 && !discard_error && sampling_error <= 1 && ranges::max(premult) <= 1);
   check(r.destroy_render_target(*target).has_value());
 }
 
@@ -1364,7 +1366,7 @@ auto indexed_clips(auto& r, PixelComparison& diff) -> void {
   vertices.resize(65536);
   vertices.append_range(page);
   std::vector<std::uint16_t> many(36000);
-  std::ranges::copy(first, many.end() - first.size());
+  ranges::copy(first, many.end() - first.size());
   add({2, 1, 6, 7}, many, 65536);
   add({6, 1, 10, 7}, first, 65540);
   add({10, 2, 14, 5}, first, 65536);
@@ -1445,7 +1447,7 @@ auto transformed_edges(auto& r, PixelComparison& diff) -> void {
         float const u = static_cast<float>(x) - 31.5f, v = static_cast<float>(y) - 31.5f;
         auto const  p = pixels.at(x, y);
         check(!p[0] && !p[2]);
-        if (std::ranges::max(std::abs(c * u + s * v), std::abs(c * v - s * u)) > 13) check(p == rgba8{});
+        if (ranges::max(std::abs(c * u + s * v), std::abs(c * v - s * u)) > 13) check(p == rgba8{});
         mixed += p[3] > 0 && p[3] < 255;
       }
     check(mixed > 0);
@@ -1467,7 +1469,7 @@ auto transformed_edges(auto& r, PixelComparison& diff) -> void {
       ScratchArena arena;
       auto         borrow = [&](Draw2d source) {
         auto target_vertices = arena.allocate<Vertex2d>(source.vertices.size());
-        std::ranges::copy(source.vertices, target_vertices.begin());
+        ranges::copy(source.vertices, target_vertices.begin());
         source.vertices.clear();
         source.scratch = target_vertices;
         return source;
@@ -1578,7 +1580,7 @@ auto transformed_edges(auto& r, PixelComparison& diff) -> void {
     for (unsigned y = 0; y < h; ++y)
       for (unsigned x = 0; x < w; ++x) {
         float const u = (static_cast<float>(x) - 63.5f) * .5f, v = (static_cast<float>(y) - 63.5f) * .5f;
-        bool const  outside = std::ranges::max(std::abs(c * u + s * v), std::abs(c * v - s * u)) > 17;
+        bool const  outside = ranges::max(std::abs(c * u + s * v), std::abs(c * v - s * u)) > 17;
         for (unsigned channel = 0; channel < 3; ++channel) {
           auto const value = fp16[4 * (y * w + x) + channel];
           check(std::isfinite(value) && value >= 0 && (!outside || value == 0));
@@ -1643,14 +1645,14 @@ auto hdr_layers(auto& r) -> void {
   auto const monitor = display.max_nits > 0;
   if (!monitor) cfg.hdr = resolve_hdr({}, {.max_nits = 410, .sdr_white_nits = 240});
   auto               resolved = resolve_hdr(cfg.hdr, display);
-  float              paper = resolved.paper_white_nits, cap = std::ranges::max(paper, resolved.peak_nits);
+  float              paper = resolved.paper_white_nits, cap = ranges::max(paper, resolved.peak_nits);
   std::vector<float> pixels;
   unsigned           w{}, h{};
   auto               run = [&] {
     pass.emissive_gain = emissive_gain(resolve_hdr(cfg.hdr, display));
     check(r.submit(frame) && r.readback_rgba16f(*dest, w, h, pixels));
-    check(std::ranges::all_of(pixels, [](float v) { return std::isfinite(v) && v >= 0; }));
-    check(std::ranges::max(pixels) * 80 <= cap + .05f);
+    check(ranges::all_of(pixels, [](float v) { return std::isfinite(v) && v >= 0; }));
+    check(ranges::max(pixels) * 80 <= cap + .05f);
   };
   auto nit   = [&](unsigned i, unsigned channel = 0) { return pixels[4 * (4 * 96 + i * 16 + 8) + channel] * 80; };
   pass.draws = {
@@ -1721,7 +1723,7 @@ auto hdr_effects(auto& r) -> void {
   std::vector<float> data;
   auto               read = [&] {
     check(r.submit({{p}}) && r.readback_rgba16f(*rt, w, h, data));
-    check(std::ranges::all_of(data, [](float x) { return x >= 0 && std::isfinite(x); }));
+    check(ranges::all_of(data, [](float x) { return x >= 0 && std::isfinite(x); }));
   };
   auto at = [&](unsigned i) { return data[4 * (4 * w + 8 * i + 4)]; };
   for (auto blend: {add_rgb, add_argb}) {
@@ -1788,7 +1790,7 @@ auto hdr_samples(auto& r) -> void {
   std::vector<float> pixels;
   auto               read_float = [&](RenderTargetHandle target) {
     check(r.readback_rgba16f(target, w, h, pixels) && w == 96 && h == 8 && pixels.size() == 96 * 8 * 4);
-    check(std::ranges::all_of(pixels, [](float v) { return std::isfinite(v) && v >= 0; }));
+    check(ranges::all_of(pixels, [](float v) { return std::isfinite(v) && v >= 0; }));
   };
   auto level = [&](unsigned i) { return pixels[4 * (4 * 96 + i * 16 + 8)]; };
   read_float(*source);
@@ -1817,7 +1819,7 @@ auto hdr_samples(auto& r) -> void {
   for (auto style: {hdr_style::accurate, hdr_style::danmaku_glow, hdr_style::vivid_arcade, hdr_style::cinema_soft}) {
     cfg.hdr.style = style;
     run();
-    check(level(0) == 0 && std::ranges::max(pixels) <= 12.5f);
+    check(level(0) == 0 && ranges::max(pixels) <= 12.5f);
     for (unsigned i = 1; i < 6; ++i) check(level(i) > level(i - 1));
   }
   cfg                 = {};
@@ -2011,10 +2013,10 @@ auto presentation(auto& r, PixelComparison& comparison_log) -> void {
         return static_cast<int>(std::floor((static_cast<float>(n) + 0.5f) * 8 / 52 - 0.5f));
       };
       auto const texel = [&](int dx, int dy) {
-        return diagonal.at(std::ranges::clamp(base_index(x) + dx, 0, 7), std::ranges::clamp(base_index(y) + dy, 0, 7));
+        return diagonal.at(ranges::clamp(base_index(x) + dx, 0, 7), ranges::clamp(base_index(y) + dy, 0, 7));
       };
       for (int c = 0; c < 3; ++c) {
-        auto const [lo, hi] = std::ranges::minmax({texel(0, 0)[c], texel(1, 0)[c], texel(0, 1)[c], texel(1, 1)[c]});
+        auto const [lo, hi] = ranges::minmax({texel(0, 0)[c], texel(1, 0)[c], texel(0, 1)[c], texel(1, 1)[c]});
         int const value     = edge.at(x + 14, y)[c];
         check(lo <= value && value <= hi);
       }
@@ -2429,7 +2431,7 @@ auto script_target() -> void {
               auto const actual = centroid(pixels);
               auto const dx{actual[0] / factor - pose.position_.x};
               auto const dy{actual[1] / factor - pose.position_.y};
-              peak = std::ranges::max(peak, std::hypot(dx, dy));
+              peak = ranges::max(peak, std::hypot(dx, dy));
             }
           }
           std::println(
@@ -2498,7 +2500,7 @@ auto script_target() -> void {
             auto const offset =
               std::hypot(actual[0] - static_cast<double>(center_x), actual[1] - static_cast<double>(center_y));
             check(offset < 0.25);
-            max_rotation_offset = std::ranges::max(max_rotation_offset, offset);
+            max_rotation_offset = ranges::max(max_rotation_offset, offset);
           }
         std::println(
           "WARP rotation scale={} sampler={} max_center_offset={:.4f}px",
@@ -2708,7 +2710,7 @@ auto script_target() -> void {
   session.flush();
   engine::image::Image raw;
   check(!session.failed && session.readback(image->rt, raw, {}) && raw.rgba.size() == 256);
-  check(std::ranges::all_of(raw.rgba, [](auto channel) { return channel == 255; }));
+  check(ranges::all_of(raw.rgba, [](auto channel) { return channel == 255; }));
   for (auto mode: {hdr_output::sdr, hdr_output::scrgb}) {
     session.present.output_override = mode;
     session.resize(24, 24, true);
@@ -2721,7 +2723,7 @@ auto script_target() -> void {
   unsigned           w{}, h{};
   std::vector<float> pixels;
   check(gpu.readback_rgba16f(session.canvas, w, h, pixels) && w == 8 && h == 8);
-  check(std::ranges::all_of(pixels, [](float v) { return v == 1.f; }));
+  check(ranges::all_of(pixels, [](float v) { return v == 1.f; }));
   check(gpu.wait_idle() && !gpu.telemetry().debug_error_count);
   std::println("{} UNORM 4x overlap -> FP16 1.0, logical canvas 8x8", Backend::backend_name);
 }
@@ -2764,7 +2766,7 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
       for (unsigned x = 0; x < w; ++x) {
         auto const  p = expected(x, y);
         auto const* v = out.data() + 4 * (y * w + x);
-        if (!std::ranges::equal(p, std::span(v, p.size()))) {
+        if (!ranges::equal(p, std::span(v, p.size()))) {
           std::print(
             std::cerr,
             "({:d},{:d}) got {:d} {:d} {:d} {:d} expected {:d} {:d} {:d} {:d}\n",
@@ -3335,7 +3337,7 @@ auto scene_checks(image::Image const& frame, std::string_view label) -> bool {
   for (int y = 0; y < 480; ++y)
     for (int x = 0; x < 640; ++x) {
       auto const* p = frame.rgba.data() + 4 * (640 * y + x);
-      int const   r = p[0], g = p[1], b = p[2], hi = std::ranges::max({r, g, b}), lo = std::ranges::min({r, g, b});
+      int const   r = p[0], g = p[1], b = p[2], hi = ranges::max({r, g, b}), lo = ranges::min({r, g, b});
       ink += hi > 55;
       if (x < 4 || x >= 636 || y < 4 || y >= 476) edge += b > 40 && b > r;
       if (y >= 222 && y < 258 && x >= 250 && x < 575 && hi > 183 && lo > 85) ++(x < 419 ? left : right);
@@ -3355,7 +3357,7 @@ auto scene_checks(image::Image const& frame, std::string_view label) -> bool {
   if (label == "balls") {
     std::print(" hues=");
     for (auto n: colors) std::print("{:d},", n);
-    return std::ranges::min(colors) > 400;
+    return ranges::min(colors) > 400;
   }
   if (label == "mono") {
     std::print(" white={:d} dark={:d}", white, dark);
@@ -3369,7 +3371,7 @@ auto scene_checks(image::Image const& frame, std::string_view label) -> bool {
     std::print(" blue_edge={:d}", edge);
     return edge > 8400;
   }
-  if (label == "rotate") return std::ranges::count_if(colors, [](auto n) { return n > 70; }) >= 5;
+  if (label == "rotate") return ranges::count_if(colors, [](auto n) { return n > 70; }) >= 5;
   return ink > 10000;
 }
 
@@ -3391,13 +3393,13 @@ auto compare_pixels(std::string_view first, std::string_view second) -> int {
       for (unsigned c = 0; c < 3; ++c) {
         auto const d = std::abs(static_cast<int>(a->rgba[offset + c]) - static_cast<int>(b->rgba[offset + c]));
         sum         += static_cast<unsigned>(d);
-        delta        = std::ranges::max(delta, d);
+        delta        = ranges::max(delta, d);
         if (outer) {
           edge += static_cast<unsigned>(d);
           ++border;
         }
       }
-      peak       = std::ranges::max(peak, delta);
+      peak       = ranges::max(peak, delta);
       different += delta != 0;
       beyond    += delta > 1;
     }

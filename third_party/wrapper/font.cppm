@@ -24,6 +24,8 @@ module;
 export module dnc.vendor.font;
 #if !defined(__GNUC__) || defined(__clang__)
 import std;
+namespace ranges = std::ranges;
+
 #endif
 
 export namespace font {
@@ -148,7 +150,7 @@ class Collection {
         auto* f = face.get();
         if (
           !f->family_name
-          || !std::ranges::equal(style.family, std::string_view{f->family_name}, {}, lower, lower)
+          || !ranges::equal(style.family, std::string_view{f->family_name}, {}, lower, lower)
           || (code && !FT_Get_Char_Index(f, code))
         )
           continue;
@@ -156,7 +158,7 @@ class Collection {
         auto const  weight = os && os->usWeightClass ? static_cast<int>(os->usWeightClass)
                                                      : ((f->style_flags & FT_STYLE_FLAG_BOLD) ? 700 : 400);
         auto const  cost =
-          std::abs(std::ranges::clamp(style.weight, 1, 1000) - weight)
+          std::abs(ranges::clamp(style.weight, 1, 1000) - weight)
           + (style.italic != static_cast<bool>(f->style_flags & FT_STYLE_FLAG_ITALIC) ? slant_penalty : 0);
         if (cost < best) {
           best     = cost;
@@ -254,9 +256,7 @@ class Collection {
 #endif
     }
     auto const cell   = r.ascent + r.descent;
-    auto const pixels = [](double value) {
-      return static_cast<int>(std::lround(std::ranges::clamp(value, 1., 65535.)));
-    };
+    auto const pixels = [](double value) { return static_cast<int>(std::lround(ranges::clamp(value, 1., 65535.))); };
     auto const em =
       requested_height > 0 ? pixels(requested_height / cell) : pixels(-static_cast<double>(requested_height));
     auto const height = requested_height > 0 ? requested_height : pixels(em * cell);
@@ -293,7 +293,7 @@ class Collection {
     for (unsigned y{}; y < map.rows; ++y) {
       auto const* row = map.buffer + static_cast<std::ptrdiff_t>(y) * map.pitch;
       auto*       out = result.data.data() + static_cast<std::size_t>(map.width) * y;
-      if (map.pixel_mode == FT_PIXEL_MODE_GRAY) std::ranges::copy(std::span{row, map.width}, out);
+      if (map.pixel_mode == FT_PIXEL_MODE_GRAY) ranges::copy(std::span{row, map.width}, out);
       else if (map.pixel_mode == FT_PIXEL_MODE_MONO) {
         for (unsigned x{}; x < map.width; ++x) out[x] = (row[x / 8] & (128u >> (x % 8))) ? 255 : 0;
       } else return {};

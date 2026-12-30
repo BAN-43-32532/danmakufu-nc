@@ -10,6 +10,9 @@ import dnc.engine.core.record;
 import dnc.engine.graphics;
 import dnc.engine.asset.unicode;
 
+namespace fs     = std::filesystem;
+namespace ranges = std::ranges;
+
 namespace engine::config {
 using record::RecordBuffer;
 using record::RecordEntry;
@@ -48,8 +51,8 @@ Configuration::Configuration(std::string root, std::string_view override_page): 
     window_title_ = prop.get_string("window.title");
     definition_   = {.width = prop.get_integer("screen.width", 640), .height = prop.get_integer("screen.height", 480)};
     definition_sizes_ = prop.get_string("window.size.list");
-    standard_fps_     = std::ranges::max(1, prop.get_integer("standard.fps", 60));
-    skip_rate_        = std::ranges::clamp(prop.get_integer("skip.rate", 20), 1, 50);
+    standard_fps_     = ranges::max(1, prop.get_integer("standard.fps", 60));
+    skip_rate_        = ranges::clamp(prop.get_integer("skip.rate", 20), 1, 50);
     unfocused_processing_ =
       prop.get_string("unfocused.processing") == "true" || prop.get_integer("unfocused.processing") != 0;
     has_standard_fps_def_key_ = prop.has_property("standard.fps");
@@ -68,14 +71,14 @@ using KeyBlock = std::array<int, 1 + 4 * input::defaults.size()>;
 template<class T>
 auto read_scalar(std::span<char const> data, T& value) -> bool {
   if (data.size() != sizeof(T)) return false;
-  std::ranges::copy(std::as_bytes(data), std::as_writable_bytes(std::span(&value, 1)).begin());
+  ranges::copy(std::as_bytes(data), std::as_writable_bytes(std::span(&value, 1)).begin());
   return true;
 }
 
 auto read_size(std::span<char const> bytes, std::uint64_t& value) -> bool {
   if (bytes.size() != 4 && bytes.size() != 8) return false;
   value = 0;
-  std::ranges::copy(std::as_bytes(bytes), std::as_writable_bytes(std::span{&value, 1}).begin());
+  ranges::copy(std::as_bytes(bytes), std::as_writable_bytes(std::span{&value, 1}).begin());
   return true;
 }
 
@@ -97,7 +100,7 @@ struct KeyMap {
 auto read_key_map(record::UntypedRecordFile const& file) -> std::optional<KeyMap> {
   KeyMap result{};
   auto   map = find_untyped(file, "mapKey");
-  if (std::ranges::any_of(file.entries, [](auto const& item) { return item.key == "mapKey_size"; })) {
+  if (ranges::any_of(file.entries, [](auto const& item) { return item.key == "mapKey_size"; })) {
     auto const length = find_untyped(file, "mapKey_size");
     if (map.size() < sizeof(result.rows)) return {};
     result.prefix = map.size() - sizeof(result.rows);
@@ -206,8 +209,8 @@ auto save_untyped(std::string const& path, Configuration const& cfg) -> bool {
       if (bytes.size() != sizeof(value)) return false;
       auto const source = std::as_bytes(std::span{&value, 1});
       auto       target = std::as_writable_bytes(std::span{bytes});
-      if (!std::ranges::equal(source, target)) {
-        std::ranges::copy(source, target.begin());
+      if (!ranges::equal(source, target)) {
+        ranges::copy(source, target.begin());
         changed = true;
       }
       return true;
@@ -217,10 +220,10 @@ auto save_untyped(std::string const& path, Configuration const& cfg) -> bool {
     if (name == "padIndex" && !update(cfg.get_pad_index())) return false;
     if (name == "mapKey") {
       auto const rows = std::as_bytes(std::span{map->rows});
-      if (map->prefix) std::ranges::copy(rows, std::as_writable_bytes(std::span{bytes}).subspan(map->prefix).begin());
+      if (map->prefix) ranges::copy(rows, std::as_writable_bytes(std::span{bytes}).subspan(map->prefix).begin());
       else {
         for (auto& item: map->nested)
-          if (item.key == "data") std::ranges::copy(rows, std::as_writable_bytes(std::span{item.data}).begin());
+          if (item.key == "data") ranges::copy(rows, std::as_writable_bytes(std::span{item.data}).begin());
         auto nested = record::encode_untyped_entries(map->nested);
         if (!nested) return false;
         bytes = std::move(*nested);
@@ -240,22 +243,22 @@ auto detect_archive_header(std::string const& archive_path, std::uint64_t offset
   if (!size || *size < offset + 20) return std::nullopt;
   std::array<std::byte, 28> raw{};
   std::size_t const         wanted =
-    static_cast<std::size_t>(std::ranges::min(static_cast<std::uint64_t>(raw.size()), *size - offset));
+    static_cast<std::size_t>(ranges::min(static_cast<std::uint64_t>(raw.size()), *size - offset));
   if (!file->read_exact(offset, std::span{raw}.first(wanted))) return std::nullopt;
   constexpr std::string_view magic{"DNHARC\0\0", 8};
   {
     std::array<std::byte, 20> hdr{};
-    std::ranges::copy(std::span{raw}.first(hdr.size()), hdr.begin());
+    ranges::copy(std::span{raw}.first(hdr.size()), hdr.begin());
     auto [base, step] = vfs::v130_keys({});
     vfs::shift_block_sp(hdr, base, step);
-    if (std::ranges::equal(std::span{hdr}.first(magic.size()), std::as_bytes(std::span{magic})))
+    if (ranges::equal(std::span{hdr}.first(magic.size()), std::as_bytes(std::span{magic})))
       return script::DetectedEngine::ph3sx_130;
   }
   if (wanted == raw.size()) {
     std::array<std::byte, 28> hdr = raw;
     auto [base, step]             = vfs::ph3sx_keys({});
     vfs::shift_block(hdr, base, step);
-    if (std::ranges::equal(std::span{hdr}.first(magic.size()), std::as_bytes(std::span{magic})))
+    if (ranges::equal(std::span{hdr}.first(magic.size()), std::as_bytes(std::span{magic})))
       return script::DetectedEngine::ph3sx;
   }
   return std::nullopt;
@@ -302,7 +305,7 @@ auto detect_package_engine(std::string const& root, std::string const& path) -> 
     if (token.type_code() != Token::tk_id) continue;
     auto const& name          = token.get_identifier();
     declaring                 = name == L"function" || name == L"task" || name == L"sub";
-    auto const match          = std::ranges::find(signatures, name, &Signature::name);
+    auto const match          = ranges::find(signatures, name, &Signature::name);
     bool const is_add_archive = name == L"AddArchiveFile";
     bool const is_as_real     = name == L"as_real";
     if (match == signatures.end() && !is_as_real) continue;
@@ -377,7 +380,7 @@ auto lower_ascii(std::string_view input) -> std::string {
   return out;
 }
 
-auto is_zlabel_common_data(std::filesystem::path const& file) -> bool {
+auto is_zlabel_common_data(fs::path const& file) -> bool {
   auto reader = io::File::reader(file.native());
   if (!reader) return false;
   auto const size = reader->size();
@@ -385,7 +388,7 @@ auto is_zlabel_common_data(std::filesystem::path const& file) -> bool {
   std::array<std::byte, 16> header{};
   if (!reader->read_exact(0, std::span{header})) return false;
   constexpr std::string_view magic{"DNHCDR\0\0", 8};
-  if (!std::ranges::equal(std::span{header}.first(magic.size()), std::as_bytes(std::span{magic}))) return false;
+  if (!ranges::equal(std::span{header}.first(magic.size()), std::as_bytes(std::span{magic}))) return false;
   std::uint64_t version{};
   for (unsigned i{}; i < 8; ++i)
     version |= static_cast<std::uint64_t>(std::to_integer<unsigned>(header[8 + i])) << (i * 8U);
@@ -404,8 +407,7 @@ auto read_pe_major_linker(io::File& reader, std::uint64_t size) -> std::optional
   std::array<std::byte, 0x1b> pe{};
   if (!reader.read_exact(e_lfanew, std::span{pe})) return std::nullopt;
   constexpr std::string_view signature{"PE\0\0", 4};
-  if (!std::ranges::equal(std::span{pe}.first(signature.size()), std::as_bytes(std::span{signature})))
-    return std::nullopt;
+  if (!ranges::equal(std::span{pe}.first(signature.size()), std::as_bytes(std::span{signature}))) return std::nullopt;
   // PE signature + 20-byte COFF header. Magic and MajorLinkerVersion occupy the first three optional bytes.
   constexpr auto optional_header = 24uz;
   auto const     length          = std::to_integer<unsigned>(pe[20]) | (std::to_integer<unsigned>(pe[21]) << 8u);
@@ -427,7 +429,7 @@ auto engine_rank(script::DetectedEngine engine) noexcept -> unsigned {
   return 0;
 }
 
-auto classify_executable(std::filesystem::path const& file) -> std::optional<script::DetectedEngine> {
+auto classify_executable(fs::path const& file) -> std::optional<script::DetectedEngine> {
   auto reader = io::File::reader(file.native());
   if (!reader) return std::nullopt;
   auto const size = reader->size();
@@ -496,8 +498,7 @@ auto classify_executable(std::filesystem::path const& file) -> std::optional<scr
   bool              has_woo{}, has_classic{};
 
   while (offset < *size) {
-    auto const count =
-      static_cast<std::size_t>(std::ranges::min(static_cast<std::uint64_t>(chunk_size), *size - offset));
+    auto const count = static_cast<std::size_t>(ranges::min(static_cast<std::uint64_t>(chunk_size), *size - offset));
     auto const total = static_cast<std::size_t>(keep + count);
     auto const dest  = std::as_writable_bytes(std::span{buffer}.subspan(keep, count));
     if (!reader->read_exact(offset, dest)) return std::nullopt;
@@ -535,8 +536,8 @@ auto classify_executable(std::filesystem::path const& file) -> std::optional<scr
                 || view.contains(dnh_cnfg)
                 || view.contains(dnh_cfg_dat);
     offset      += count;
-    keep         = std::ranges::min(overlap, view.size());
-    std::ranges::copy(view.substr(view.size() - keep), buffer.begin());
+    keep         = ranges::min(overlap, view.size());
+    ranges::copy(view.substr(view.size() - keep), buffer.begin());
   }
   if (has_zlabel || (has_round && has_floor && has_ceil)) return script::DetectedEngine::zlabel;
   if (has_ph3sx) return (has_v130 && !has_v133) ? script::DetectedEngine::ph3sx_130 : script::DetectedEngine::ph3sx;
@@ -551,11 +552,11 @@ auto detect_directory_executables(std::string const& root) -> std::optional<scri
 #ifdef __EMSCRIPTEN__
   // Host supplies only PE header and marker evidence outside the script-visible game directory.
   static_cast<void>(root);
-  auto const root_path = std::filesystem::path{"/dnc-pe"};
+  auto const root_path = fs::path{"/dnc-pe"};
 #else
-  auto const      root_path = std::filesystem::path{io::native_path(root)};
+  auto const root_path = fs::path{io::native_path(root)};
 #endif
-  if (!std::filesystem::is_directory(root_path, ec) || ec) return std::nullopt;
+  if (!fs::is_directory(root_path, ec) || ec) return std::nullopt;
 
   auto const excluded = [](std::string_view name) {
     return !name.ends_with(".exe")
@@ -567,7 +568,7 @@ auto detect_directory_executables(std::string const& root) -> std::optional<scri
   };
   auto const scan = [&](bool config_tools) -> std::optional<script::DetectedEngine> {
     std::optional<script::DetectedEngine> best;
-    for (std::filesystem::directory_iterator it{root_path, ec}, end; !ec && it != end; it.increment(ec)) {
+    for (fs::directory_iterator it{root_path, ec}, end; !ec && it != end; it.increment(ec)) {
       if (!it->is_regular_file(ec) || ec) {
         ec.clear();
         continue;
@@ -587,13 +588,13 @@ auto detect_directory_executables(std::string const& root) -> std::optional<scri
 
 auto detect_directory_zlabel_data(std::string const& root) -> bool {
   std::error_code ec;
-  auto const      root_path = std::filesystem::path{io::native_path(root)};
-  auto const      scan_dat  = [&](std::filesystem::path const& dir) {
-    if (!std::filesystem::is_directory(dir, ec) || ec) {
+  auto const      root_path = fs::path{io::native_path(root)};
+  auto const      scan_dat  = [&](fs::path const& dir) {
+    if (!fs::is_directory(dir, ec) || ec) {
       ec.clear();
       return false;
     }
-    for (std::filesystem::directory_iterator it{dir, ec}, end; !ec && it != end; it.increment(ec)) {
+    for (fs::directory_iterator it{dir, ec}, end; !ec && it != end; it.increment(ec)) {
       if (!it->is_regular_file(ec) || ec) {
         ec.clear();
         continue;
@@ -741,15 +742,14 @@ auto Configuration::apply_screen_mode(presentation::GameMode requested) -> void 
   bool const sx = mode == GameMode::ph3sx || mode == GameMode::ph3sx_130;
   if (!sx && mode != GameMode::zlabel) {
     screen_ = {
-      .width  = std::ranges::clamp(definition_.width, 640, 1920),
-      .height = std::ranges::clamp(definition_.height, 480, 1200)
+      .width = ranges::clamp(definition_.width, 640, 1920), .height = ranges::clamp(definition_.height, 480, 1200)
     };
     return;
   }
   int const  minimum{sx ? 150 : 64};
   auto const bounded = [minimum](WindowExtent size) {
     return WindowExtent{
-      .width = std::ranges::clamp(size.width, minimum, 3840), .height = std::ranges::clamp(size.height, minimum, 2160)
+      .width = ranges::clamp(size.width, minimum, 3840), .height = ranges::clamp(size.height, minimum, 2160)
     };
   };
   screen_ = bounded(definition_);
@@ -910,7 +910,7 @@ auto Configuration::save(Save mode) -> bool {
     // Keep unrelated saved bindings intact when only graphics options are being edited.
     KeyBlock keys{};
     if (!data.get_record("mapKey", keys)) return false;
-    auto const pad = std::ranges::max(0, data.get_record_as_integer("padIndex"));
+    auto const pad = ranges::max(0, data.get_record_as_integer("padIndex"));
     for (std::size_t i = 3; i < keys.size(); i += 4) keys[i] = pad;
     if (!data.set_record_as_integer("padIndex", pad) || !data.set_record("mapKey", keys.data(), sizeof(keys)))
       return false;

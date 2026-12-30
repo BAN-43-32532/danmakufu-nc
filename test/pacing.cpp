@@ -3,6 +3,9 @@ import dnc.engine.core.pacing;
 import dnc.engine.platform;
 import dnc.engine.core.runtime;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+
 namespace {
 void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
@@ -79,8 +82,8 @@ auto main() -> int {
   for (auto hz: {60, 75, 144})
     for (bool skip: {false, true}) {
       Stats      stats;
-      auto const interval = std::chrono::seconds{1};
-      auto const slot     = std::chrono::duration_cast<std::chrono::nanoseconds>(interval) / hz;
+      auto const interval = chrono::seconds{1};
+      auto const slot     = chrono::duration_cast<chrono::nanoseconds>(interval) / hz;
       for (int i = 0; i <= hz * 4; ++i) {
         auto const frames = i * 60 / hz;
         auto const steps  = i == 0 ? 1 : frames - (i - 1) * 60 / hz;
@@ -95,8 +98,8 @@ auto main() -> int {
     }
   Stats heavy;
   heavy.sample({}, true, true, 1);
-  heavy.sample(Stats::Time{std::chrono::milliseconds{500}}, false, false, 2);
-  heavy.sample(Stats::Time{std::chrono::seconds{1}}, true, true, 1);
+  heavy.sample(Stats::Time{chrono::milliseconds{500}}, false, false, 2);
+  heavy.sample(Stats::Time{chrono::seconds{1}}, true, true, 1);
   check(heavy.work_fps == 3 && heavy.render_fps == 1 && heavy.present_fps == 1);
   external_clock();
   engine::pacing::FrameIntervals samples{};
@@ -105,8 +108,8 @@ auto main() -> int {
     for (std::size_t n{1}; n <= 3 * samples.size(); ++n) {
       samples[(n - 1) % samples.size()] = (static_cast<std::int64_t>(n) * factor) % 113 - 20;
       auto       reference              = samples;
-      auto const size                   = std::ranges::min(n, samples.size());
-      std::ranges::sort(std::span{reference}.first(size));
+      auto const size                   = ranges::min(n, samples.size());
+      ranges::sort(std::span{reference}.first(size));
       check(engine::pacing::p99(samples, n) == reference[(99 * size - 1) / 100]);
     }
   }
@@ -122,7 +125,7 @@ auto main() -> int {
   auto       deadline = frame.finish_at(end, 0, {});
   check(deadline == end - 2 * period);
   for (int i = 1; i <= 6; ++i) {
-    auto const now = std::ranges::max(end, deadline);
+    auto const now = ranges::max(end, deadline);
     frame.begin_at(now);
     deadline = frame.finish_at(now, 0, {});
     check(deadline == end + (i - 2) * period);
@@ -158,7 +161,7 @@ auto main() -> int {
         auto const blank = epoch + (now + 3'000'000 - epoch) / period * period;
         auto       next  = resumed.finish_at(now + 3'000'000, 1'000'000, {blank, period});
         auto const error = std::abs(next - epoch - (i + 1) * period - resumed.dynamic_delay_ns());
-        peak             = std::ranges::max(peak, static_cast<std::int64_t>(error));
+        peak             = ranges::max(peak, static_cast<std::int64_t>(error));
         check(error <= 250'000 && resumed.last_work_ns() == 2'000'000);
         check(error == 0 && resumed.work_p99_ns() == (i < 2 ? 0 : 2'000'000));
         if (i >= 50) check(resumed.dynamic_delay_ns() == period - 2'500'000);
@@ -263,7 +266,7 @@ auto main() -> int {
       check(slot.logic_steps <= 1 && slot.alpha >= 0 && slot.alpha <= 1);
       logic     += slot.logic_steps;
       repeats   += slot.logic_steps == 0;
-      peak_phase = std::ranges::max(peak_phase, slot.alpha);
+      peak_phase = ranges::max(peak_phase, slot.alpha);
       check(logic == 1u + static_cast<unsigned>(i * 60 / display));
       check(std::abs(slot.alpha - static_cast<double>((i * 60) % display) / display) < 1e-6);
       timer.finish_at(now + 500'000, 0, {});
@@ -347,7 +350,7 @@ auto main() -> int {
       check(pending && (plan.hard_drain || budget >= 100));
       --pending;
       ++done;
-      budget -= std::ranges::min(std::uint64_t{100}, static_cast<std::uint64_t>(budget));
+      budget -= ranges::min(std::uint64_t{100}, static_cast<std::uint64_t>(budget));
       pacer.on_step_done(100);
     }
     auto after = pacer.telemetry();

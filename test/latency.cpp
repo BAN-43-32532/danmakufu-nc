@@ -8,6 +8,8 @@ import dnc.engine.platform;
 import dnc.engine.graphics;
 import dnc.engine.core.math;
 
+namespace ranges = std::ranges;
+
 namespace {
 using namespace engine::platform;
 using namespace engine::graphics;
@@ -135,9 +137,9 @@ auto measure(Device& renderer, RenderFrame& frame, bool delayed, bool fixed) -> 
   producer.join();
   auto const retired = static_cast<unsigned>(renderer.telemetry().retired_resources - retired_before);
   check(latencies.size() == pulses && releases == pulses);
-  std::ranges::sort(latencies);
-  auto const mean  = std::ranges::fold_left(latencies, 0., std::plus{}) / pulses;
-  auto const width = std::ranges::minmax(widths);
+  ranges::sort(latencies);
+  auto const mean  = ranges::fold_left(latencies, 0., std::plus{}) / pulses;
+  auto const width = ranges::minmax(widths);
   std::print(
     "frame_delay={:d} 60Hz {} ms min={:.3f} median={:.3f} mean={:.3f} p90={:.3f} max={:.3f} pulses={:d}/12 "
     "releases={:d} "

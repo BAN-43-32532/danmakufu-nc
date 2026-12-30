@@ -13,18 +13,21 @@ import dnc.engine.asset.unicode;
 import dnc.engine.stg.replay;
 import dnc.engine.session.render_session;
 
+namespace fs     = std::filesystem;
+namespace ranges = std::ranges;
+
 namespace engine::platform::desktop {
 auto open_folder(std::string_view path) -> bool {
   std::error_code ec;
-  auto            dir = std::filesystem::absolute(path, ec);
-  return !ec && std::filesystem::is_directory(dir, ec) && SDL_OpenURL(("file://" + dir.generic_string()).c_str());
+  auto            dir = fs::absolute(path, ec);
+  return !ec && fs::is_directory(dir, ec) && SDL_OpenURL(("file://" + dir.generic_string()).c_str());
 }
 
 auto output(std::string_view text) -> void { console::emit(text); }
 
 auto exists(std::string_view path) -> bool {
   std::error_code ec;
-  return std::filesystem::exists(io::resolved(io::native_path(path)), ec);
+  return fs::exists(io::resolved(io::native_path(path)), ec);
 }
 
 auto environment(std::string_view key) -> std::string {
@@ -90,7 +93,7 @@ auto style_of(text::FontStyle const& style) -> font::Style {
 }
 
 auto size_face(Fonts const& fonts, font::Style& face, int height) -> int {
-  auto const size = fonts->faces.metrics(face, std::ranges::clamp(height, -4096, 4096));
+  auto const size = fonts->faces.metrics(face, ranges::clamp(height, -4096, 4096));
   face.pixels     = size.em_pixels;
   return size.cell_height;
 }

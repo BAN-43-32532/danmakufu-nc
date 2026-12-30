@@ -5,6 +5,9 @@ import dnc.engine.core.math;
 import dnc.engine.core.directory;
 import dnc.engine.core.type;
 
+namespace ranges = std::ranges;
+namespace views  = std::views;
+
 namespace engine::stg::game {
 using script::common_key;
 
@@ -615,7 +618,7 @@ auto StgStageScript::early_ph3sx_patterns() const -> bool {
 }
 
 auto StgStageScript::object_ids(std::span<int const> ids) -> ScriptValue {
-  if (!typed_stage()) return create_real_array_value(ids | std::ranges::to<std::vector<double>>());
+  if (!typed_stage()) return create_real_array_value(ids | ranges::to<std::vector<double>>());
   auto* types  = get_default_script_type_manager();
   auto* type   = types->get_array_type(types->get_int_type());
   auto  result = ScriptValue::from_cell(script::Value::sequence(type));
@@ -724,8 +727,8 @@ auto StgStageScript::Func_GetEnemyIntersectionPosition(GetEnemyIntersectionPosit
       auto const distance = target_distance({target.x, target.y}, {px, py});
       points[distance]    = {target.x, target.y};
     }
-    result.reserve(std::ranges::min(points.size(), static_cast<std::size_t>(count_res)));
-    for (auto const& pos: points | std::views::values | std::views::take(count_res))
+    result.reserve(ranges::min(points.size(), static_cast<std::size_t>(count_res)));
+    for (auto const& pos: points | views::values | views::take(count_res))
       result.push_back(create_real_array_value(std::array{static_cast<double>(pos.x), static_cast<double>(pos.y)}));
     return create_value_array_value(result);
   }
@@ -734,7 +737,7 @@ auto StgStageScript::Func_GetEnemyIntersectionPosition(GetEnemyIntersectionPosit
     static auto Sort(int pos_x, int pos_y, std::vector<std::int64_t>& list_dist, std::vector<POINT>& list_res)
       -> std::vector<POINT> {
       if (list_dist.size() < 2) return list_res;
-      std::ranges::sort(list_dist);
+      ranges::sort(list_dist);
       std::vector<POINT>        list_res_copy  = list_res;
       std::vector<std::int64_t> list_dist_copy = list_dist;
 
@@ -761,7 +764,7 @@ auto StgStageScript::Func_GetEnemyIntersectionPosition(GetEnemyIntersectionPosit
   std::vector<POINT>        list_res;
   std::vector<std::int64_t> list_dist;
   if (count_res > 0) {
-    auto const cap = std::ranges::min(list_point->size(), static_cast<std::size_t>(count_res));
+    auto const cap = ranges::min(list_point->size(), static_cast<std::size_t>(count_res));
     list_res.reserve(cap + 1);
     list_dist.reserve(cap + 1);
   }
@@ -827,7 +830,7 @@ auto StgStageScript::Func_GetEnemyIntersectionPositionByIdA1(int id) -> ScriptVa
     }
 
     list_v.reserve(map_pos.size());
-    for (auto const& pos: map_pos | std::views::values)
+    for (auto const& pos: map_pos | views::values)
       list_v.push_back(create_real_array_value(std::array{static_cast<double>(pos.x), static_cast<double>(pos.y)}));
   }
 
@@ -858,7 +861,7 @@ auto StgStageScript::Func_GetEnemyIntersectionPositionByIdA2(GetEnemyIntersectio
     }
 
     list_v.reserve(map_pos.size());
-    for (auto const& pos: map_pos | std::views::values)
+    for (auto const& pos: map_pos | views::values)
       list_v.push_back(create_real_array_value(std::array{static_cast<double>(pos.x), static_cast<double>(pos.y)}));
   }
 
@@ -1126,7 +1129,7 @@ auto StgStageScript::Func_CreateLooseLaserA1(CreateLooseLaserA1Args params) -> i
     obj.motion()->set_speed_value(speed);
     obj.motion()->set_direction_angle(angle);
     obj.data.lasers.set_length(obj.slot(), length);
-    obj.data.lasers.set_width(obj.slot(), typed_stage() ? std::ranges::max(width, 0) : width);
+    obj.data.lasers.set_width(obj.slot(), typed_stage() ? ranges::max(width, 0) : width);
     obj->set_shot_data_id(id_shot);
     obj->set_delay(delay);
     obj->set_owner_type(type_owner);
@@ -1153,7 +1156,7 @@ auto StgStageScript::Func_CreateStraightLaserA1(CreateStraightLaserA1Args params
     obj->set_y_value(pos_y);
     obj.data.lasers.direction[obj.slot()] = angle;
     obj.data.lasers.set_length(obj.slot(), length);
-    obj.data.lasers.set_width(obj.slot(), typed_stage() ? std::ranges::max(width, 0) : width);
+    obj.data.lasers.set_width(obj.slot(), typed_stage() ? ranges::max(width, 0) : width);
     obj->set_auto_delete_frame(delete_frame);
     obj->set_shot_data_id(id_shot);
     obj->set_delay(delay);
@@ -1181,7 +1184,7 @@ auto StgStageScript::Func_CreateCurveLaserA1(CreateCurveLaserA1Args params) -> i
     obj.motion()->set_speed_value(speed);
     obj.motion()->set_direction_angle(angle);
     obj.data.lasers.set_length(obj.slot(), length);
-    obj.data.lasers.set_width(obj.slot(), typed_stage() ? std::ranges::max(width, 0) : width);
+    obj.data.lasers.set_width(obj.slot(), typed_stage() ? ranges::max(width, 0) : width);
     obj->set_shot_data_id(id_shot);
     obj->set_delay(delay);
     obj->set_owner_type(type_owner);
@@ -1699,7 +1702,7 @@ auto StgStageScript::Func_ObjMove_SetDestAtFrame(ObjMove_SetDestAtFrameArgs para
 
   StgMovePattern pattern(obj, StgMovePattern::TYPE_LINE);
   if (typed_stage())
-    pattern.set_at_frame({tx, ty}, {.frames = static_cast<double>(std::ranges::max(1, frame)), .easing = -1});
+    pattern.set_at_frame({tx, ty}, {.frames = static_cast<double>(ranges::max(1, frame)), .easing = -1});
   else pattern.set_at_frame({tx, ty}, {.frames = static_cast<double>(frame)});
   obj->set_pattern(pattern);
 }
@@ -2458,7 +2461,7 @@ auto StgStageScript::Func_ObjLaser_SetRenderWidth(ObjLaser_SetRenderWidthArgs pa
   ShotView obj(stage_objects(), id);
   if (obj.form() == ShotView::Beam::normal) return;
 
-  obj.data.lasers.set_width(obj.slot(), typed_stage() ? std::ranges::max(width, 0) : width);
+  obj.data.lasers.set_width(obj.slot(), typed_stage() ? ranges::max(width, 0) : width);
 }
 
 auto StgStageScript::Func_ObjLaser_SetIntersectionWidth(ObjLaser_SetIntersectionWidthArgs params) -> void {
@@ -2470,7 +2473,7 @@ auto StgStageScript::Func_ObjLaser_SetIntersectionWidth(ObjLaser_SetIntersection
   if (obj.form() == ShotView::Beam::normal) return;
 
   int width                             = number<int>(diameter) / 2;
-  obj.data.lasers.hit_width[obj.slot()] = typed_stage() ? std::ranges::max(width, 0) : width;
+  obj.data.lasers.hit_width[obj.slot()] = typed_stage() ? ranges::max(width, 0) : width;
 }
 
 auto StgStageScript::Func_ObjLaser_SetInvalidLength(ObjLaser_SetInvalidLengthArgs params) -> void {
@@ -2511,7 +2514,7 @@ auto StgStageScript::Func_ObjLaser_SetItemDistance(ObjLaser_SetItemDistanceArgs 
   ShotView obj(stage_objects(), id);
   if (obj.form() == ShotView::Beam::normal) return;
 
-  obj.data.lasers.item_spacing[obj.slot()] = typed_stage() ? std::ranges::max(static_cast<float>(dist), .1f) : dist;
+  obj.data.lasers.item_spacing[obj.slot()] = typed_stage() ? ranges::max(static_cast<float>(dist), .1f) : dist;
 }
 
 auto StgStageScript::Func_ObjLaser_GetLength(int id) -> double {
@@ -2588,8 +2591,8 @@ auto StgStageScript::Func_ObjCrLaser_SetTipDecrement(ObjCrLaser_SetTipDecrementA
   ShotView obj(stage_objects(), id);
   if (obj.form() != ShotView::Beam::curve) return;
 
-  dec                             = std::ranges::min(dec, 1.0);
-  dec                             = std::ranges::max(dec, 0.0);
+  dec                             = ranges::min(dec, 1.0);
+  dec                             = ranges::max(dec, 0.0);
   obj.data.lasers.tip[obj.slot()] = dec;
 }
 
@@ -3275,7 +3278,7 @@ auto StgStageScript::SetIntersectionVisualizationRenderPriority(int priority) ->
 auto StgStageScript::SetItemTextureFilter(int low, int high) -> void {
   if (stage_controller_)
     if (auto* items{stage_controller_->get_item_manager()})
-      items->filter = TextureFilter{std::ranges::clamp(low, 0, 3), std::ranges::clamp(high, 0, 3)};
+      items->filter = TextureFilter{ranges::clamp(low, 0, 3), ranges::clamp(high, 0, 3)};
 }
 
 auto StgStageScript::SetPlayerStateEndEnable(bool enable) -> void {
@@ -3286,7 +3289,7 @@ auto StgStageScript::SetPlayerStateEndEnable(bool enable) -> void {
 auto StgStageScript::SetShotTextureFilter(int low, int high) -> void {
   if (stage_controller_)
     if (auto* shots{stage_controller_->get_shot_manager()})
-      shots->filter = TextureFilter{std::ranges::clamp(low, 0, 3), std::ranges::clamp(high, 0, 3)};
+      shots->filter = TextureFilter{ranges::clamp(low, 0, 3), ranges::clamp(high, 0, 3)};
 }
 
 auto StgStageScript::GetAllLaserID(int target) -> ScriptValue {
@@ -4019,7 +4022,7 @@ auto StgStageScript::ObjPatternShot_FireReturn(int id) -> ScriptValue {
         double shift = j - (stacks - 1) * .5;
         angle        = base + spoke + shift * pattern.spread;
         // The original odd arrow can extend beyond last at the outermost pair.
-        double delta = stacks <= 2 ? 0. : std::floor(std::abs(shift)) / std::ranges::max(1, stacks / 2 - 1);
+        double delta = stacks <= 2 ? 0. : std::floor(std::abs(shift)) / ranges::max(1, stacks / 2 - 1);
         speed        = pattern.speed + (pattern.last - pattern.speed) * delta;
       } else if (kind == 6 || kind == 7) {
         double     end      = spoke + 360. * std::round(pattern.spread) / ways;
@@ -4166,7 +4169,7 @@ auto StgStageScript::ObjMove_SetDestAtFrame(int id, double x, double y, int fram
   if (auto* obj = stage_objects().movement_at(id)) {
     stg::MovePattern pattern(obj, stg::MovePattern::TYPE_LINE);
     pattern.set_at_frame(
-      {x, y}, {.frames = static_cast<double>(std::ranges::max(1, frames)), .easing = mode == 0 ? -1 : mode}
+      {x, y}, {.frames = static_cast<double>(ranges::max(1, frames)), .easing = mode == 0 ? -1 : mode}
     );
     obj->set_pattern(pattern);
   }

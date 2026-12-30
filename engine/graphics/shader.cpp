@@ -4,6 +4,8 @@ import dnc.engine.core.callback;
 import dnc.engine.graphics.shader;
 import dnc.vendor.vkd3d_shader;
 
+namespace ranges = std::ranges;
+
 namespace engine::shader::effect {
 namespace {
 template<class value_type>
@@ -281,13 +283,13 @@ struct Compiler {
       }
     for (auto& s: samplers) {
       if (s.slot < 0) {
-        auto it = std::ranges::find(occupied, false);
+        auto it = ranges::find(occupied, false);
         if (it == occupied.end()) return std::unexpected("More than eight samplers");
         *it    = true;
         s.slot = static_cast<int>(it - occupied.begin());
       }
       if (s.texture.empty()) s.texture = s.name;
-      else if (std::ranges::find(textures, s.texture) == textures.end())
+      else if (ranges::find(textures, s.texture) == textures.end())
         return std::unexpected("Undeclared texture: " + s.texture);
       program.samplers[static_cast<index>(s.slot)] = s.sampler;
       auto const n                                 = std::to_string(s.slot);
@@ -523,8 +525,8 @@ float2 dnc_clamp_uv(float2 uv){
     for (auto const& [k, parameter]: instance_fields) {
       for (auto i = k; i < k + 5; ++i) words[i].clear();
       for (auto const& [name, function]: functions) {
-        if (!std::ranges::any_of(groups, [&](auto const& group) {
-          return std::ranges::any_of(group.passes, [&](auto const& stage) { return stage.vs.name == name; });
+        if (!ranges::any_of(groups, [&](auto const& group) {
+          return ranges::any_of(group.passes, [&](auto const& stage) { return stage.vs.name == name; });
         }))
           continue;
         for (auto arg: arguments(function.begin + 2)) {
@@ -728,7 +730,7 @@ float2 dnc_clamp_uv(float2 uv){
           for (auto slot: call->second) {
             if (slot >= actual.size()) return std::unexpected("Missing sampler parameter");
             auto const arg = actual[slot].begin;
-            auto const it  = std::ranges::find(samplers, tokens[arg], &Resource::name);
+            auto const it  = ranges::find(samplers, tokens[arg], &Resource::name);
             if (it != samplers.end()) {
               auto const n = std::to_string(it->slot);
               words[arg]   = std::format("dnc_texture{0},dnc_sampler{0}", n);
@@ -739,7 +741,7 @@ float2 dnc_clamp_uv(float2 uv){
         bool const is_tex_call =
           is_tex2d || op == "tex2Dgrad" || op == "tex2Dlod" || op == "tex2Dbias" || op == "tex2Dproj";
         if (is_tex_call && tokens[i + 1] == "(" && tokens[i + 3] == ",") {
-          auto const it = std::ranges::find(samplers, tokens[i + 2], &Resource::name);
+          auto const it = ranges::find(samplers, tokens[i + 2], &Resource::name);
           if (it == samplers.end()) {
             if (!is_tex2d && op != "tex2Dgrad") return std::unexpected("Undeclared sampler");
             auto const grad = op == "tex2Dgrad" || arguments(i + 1).size() == 4;
@@ -799,7 +801,7 @@ float2 dnc_clamp_uv(float2 uv){
         for (auto& param: pass.constants)
           if (auto it = semantics.find(param.name); it != semantics.end()) param.semantic = it->second;
         for (auto& texture: pass.textures) {
-          auto const it = std::ranges::find(samplers, static_cast<int>(texture.slot), &Resource::slot);
+          auto const it = ranges::find(samplers, static_cast<int>(texture.slot), &Resource::slot);
           if (it == samplers.end()) return std::unexpected("Unmapped texture");
           texture.name = it->texture;
         }

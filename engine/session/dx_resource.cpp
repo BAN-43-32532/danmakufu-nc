@@ -10,6 +10,8 @@ import dnc.engine.script.vm;
 import dnc.engine.session.render_session;
 import dnc.engine.session.vfs_host;
 
+namespace ranges = std::ranges;
+
 namespace engine::dx {
 namespace {
 auto pack_matrix(math::Mat4 const& matrix) -> std::vector<double> {
@@ -48,7 +50,7 @@ auto DxScript::ObjSound_GetSamplesFFT(int id, int duration, int resolution, bool
   auto const rate{voice->stream.sample_rate};
   if (!decoder || !decoder->seek(static_cast<std::uint64_t>(voice->position * rate))) return result;
   auto const frames{static_cast<std::size_t>(
-    std::ranges::clamp(static_cast<std::uint64_t>(duration) * rate / 1000, std::uint64_t{32}, std::uint64_t{rate / 4})
+    ranges::clamp(static_cast<std::uint64_t>(duration) * rate / 1000, std::uint64_t{32}, std::uint64_t{rate / 4})
   )};
   auto const channels = voice->stream.channels;
   if (channels > 2 || decoder->info().channels != channels) return result;
@@ -75,7 +77,7 @@ auto DxScript::SetSoundDivisionVolumeRate(int group, double rate) -> void {
   auto* device{ports_.sounds};
   if (!device || group < 0 || std::cmp_greater_equal(group, device->division_rates.size()) || !std::isfinite(rate))
     return;
-  rate = std::ranges::clamp(rate, 0., 100.);
+  rate = ranges::clamp(rate, 0., 100.);
   if (auto* sounds{ports_.services.sounds}; sounds && !sounds->volume(static_cast<audio::division>(group), rate)) {
     ++sound_failures_;
     return;
@@ -166,7 +168,7 @@ auto DxScript::LoadTextureInLoadThreadEx(std::string path, bool mipmap, bool npo
 
 auto DxScript::ClearRenderTargetA2(std::string_view name, int a, int r, int g, int b) -> bool {
   // The packed overload saturates ARGB. The rectangular overload takes RGBA bytes.
-  auto const channel = [](int n) { return std::ranges::clamp(n, 0, 255); };
+  auto const channel = [](int n) { return ranges::clamp(n, 0, 255); };
   return ClearRenderTargetA3(
     name,
     channel(r),
@@ -198,10 +200,10 @@ auto DxScript::ClearRenderTargetA3(
   auto* device{ports_.graphics};
   if (!device || !asset || !asset->target) return false;
   auto const width{static_cast<int>(asset->pixels.width)}, height{static_cast<int>(asset->pixels.height)};
-  left   = std::ranges::clamp(left, 0, width);
-  right  = std::ranges::clamp(right, 0, width);
-  top    = std::ranges::clamp(top, 0, height);
-  bottom = std::ranges::clamp(bottom, 0, height);
+  left   = ranges::clamp(left, 0, width);
+  right  = ranges::clamp(right, 0, width);
+  top    = ranges::clamp(top, 0, height);
+  bottom = ranges::clamp(bottom, 0, height);
   if (left >= right || top >= bottom) return false;
   auto const             color{argb(a & 255, r & 255, g & 255, b & 255)};
   graphics::Region const rect{left, top, right, bottom};
@@ -240,9 +242,7 @@ auto DxScript::ObjShader_SetShaderT(int id, std::string name, std::string source
 
 auto DxScript::ObjShader_ValidateTechnique(int id, std::string_view name) -> bool {
   auto shader{object_table().shader_slot_at(id)};
-  return shader
-      && shader->effect
-      && std::ranges::any_of(shader->effect->program.techniques, [&](auto const& technique) {
+  return shader && shader->effect && ranges::any_of(shader->effect->program.techniques, [&](auto const& technique) {
     return technique.name == name && !technique.passes.empty();
   });
 }
@@ -304,7 +304,7 @@ auto DxScript::ColorRGBtoHSV(int r, int g, int b) -> ScriptValue {
   r &= 255;
   g &= 255;
   b &= 255;
-  auto const high{std::ranges::max({r, g, b})}, delta{high - std::ranges::min({r, g, b})};
+  auto const high{ranges::max({r, g, b})}, delta{high - ranges::min({r, g, b})};
   double     hue{};
   if (delta) {
     if (high == r) hue = 60. * (g - b) / delta;

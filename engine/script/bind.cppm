@@ -3,6 +3,9 @@ import std;
 import dnc.engine.script;
 export import dnc.engine.script.dialect;
 
+namespace ranges = std::ranges;
+namespace meta   = std::meta;
+
 export namespace engine::script {
 [[noreturn]] auto binding_name_too_long() -> void;
 
@@ -21,7 +24,7 @@ struct NameBuffer {
       }
     }
     size = static_cast<std::uint8_t>(sv.size());
-    std::ranges::copy(sv, chars.begin());
+    ranges::copy(sv, chars.begin());
   }
 
   constexpr NameBuffer(char const* s) noexcept: NameBuffer(std::string_view{s}) {}
@@ -89,40 +92,38 @@ constexpr auto binding_less(Entry const& left, Entry const& right) -> bool {
 
 template<class Entry>
 consteval auto sort_bindings(std::span<Entry> entries) -> void {
-  std::ranges::sort(entries, binding_less<Entry>);
+  ranges::sort(entries, binding_less<Entry>);
   // Sorted by minimum arity, a variadic binding overlaps every following namesake.
-  if (std::ranges::adjacent_find(entries, binding_conflict<Entry>) != entries.end()) binding_trait_error();
+  if (ranges::adjacent_find(entries, binding_conflict<Entry>) != entries.end()) binding_trait_error();
 }
 }  // namespace engine::script
 
 namespace engine::script {
-template<std::meta::info member, NameBuffer Alias>
+template<meta::info member, NameBuffer Alias>
 consteval auto static_binding_name() -> std::string_view {
-  constexpr NameBuffer buf = Alias.empty() ? NameBuffer(std::meta::identifier_of(member)) : Alias;
+  constexpr NameBuffer buf = Alias.empty() ? NameBuffer(meta::identifier_of(member)) : Alias;
   return {std::define_static_string(buf.view()), buf.size};
 }
 
-// The single-argument query is shared by GCC and P2996 Clang. A qualified
-// lookup of either compiler's typed overload can fail before substitution.
+// The typed reflection query has different names in GCC and P2996 Clang.
+// Select it before qualified lookup, which precedes template substitution.
 template<class Attribute>
-consteval auto annotations_of_type(std::meta::info entity) -> std::vector<std::meta::info> {
+consteval auto annotations_of_type(meta::info entity) -> std::vector<meta::info> {
 #if defined(__clang__)
-  return std::meta::annotations_of(entity, ^^Attribute);
+  return meta::annotations_of(entity, ^^Attribute);
 #else
-  return std::meta::annotations_of_with_type(entity, ^^Attribute);
+  return meta::annotations_of_with_type(entity, ^^Attribute);
 #endif
 }
 
 template<class Host, class Attribute = ScriptFn>
 consteval auto annotated_functions() {
-  std::vector<std::meta::info> functions;
-  for (auto fn: std::meta::members_of(^^Host, std::meta::access_context::unchecked())) {
-    if (!std::meta::is_function(fn)) continue;
+  std::vector<meta::info> functions;
+  for (auto fn: meta::members_of(^^Host, meta::access_context::unchecked())) {
+    if (!meta::is_function(fn)) continue;
     if constexpr (requires { binding_descriptor(std::type_identity<Host>{}, std::string_view{}); }) {
       if constexpr (std::same_as<Attribute, ScriptFn>) {
-        if (
-          std::meta::has_identifier(fn) && binding_descriptor(std::type_identity<Host>{}, std::meta::identifier_of(fn))
-        )
+        if (meta::has_identifier(fn) && binding_descriptor(std::type_identity<Host>{}, meta::identifier_of(fn)))
           functions.push_back(fn);
       }
     } else if (!annotations_of_type<Attribute>(fn).empty()) functions.push_back(fn);
@@ -142,32 +143,32 @@ consteval auto capture_bindings() {
   constexpr auto                       members = annotated_functions<Host>();
   std::array<ScriptFn, members.size()> result{};
   std::size_t                          i{};
-  for (auto fn: members) result[i++] = std::meta::extract<ScriptFn>(annotations_of_type<ScriptFn>(fn).front());
+  for (auto fn: members) result[i++] = meta::extract<ScriptFn>(annotations_of_type<ScriptFn>(fn).front());
   return result;
 }
 
 template<class Host, class Attribute>
-consteval auto function_attribute(std::meta::info fn) -> Attribute {
+consteval auto function_attribute(meta::info fn) -> Attribute {
   if constexpr (std::same_as<Attribute, ScriptFn> && requires {
                   binding_descriptor(std::type_identity<Host>{}, std::string_view{});
                 })
-    return *binding_descriptor(std::type_identity<Host>{}, std::meta::identifier_of(fn));
+    return *binding_descriptor(std::type_identity<Host>{}, meta::identifier_of(fn));
   else if constexpr (std::same_as<Attribute, ScriptFn> && requires(Host* p) { binding_metadata(p); }) {
     static constexpr auto members = annotated_functions<Host>();
     using Data                    = decltype(binding_metadata(static_cast<Host*>(nullptr)));
     for (std::size_t i{}; i < members.size(); ++i)
       if (members[i] == fn) return Data::get(i);
     binding_trait_error();
-  } else return std::meta::extract<Attribute>(annotations_of_type<Attribute>(fn).front());
+  } else return meta::extract<Attribute>(annotations_of_type<Attribute>(fn).front());
 }
 
-template<class Host, std::meta::info fn, class R, class... Args>
+template<class Host, meta::info fn, class R, class... Args>
 consteval auto binding_pointer() {
-  constexpr bool safe = std::meta::is_noexcept(fn);
-  if constexpr (std::meta::is_static_member(fn)) {
+  constexpr bool safe = meta::is_noexcept(fn);
+  if constexpr (meta::is_static_member(fn)) {
     using Pointer = R (*)(Args...) noexcept(safe);
     return static_cast<Pointer>(&[:fn:]);
-  } else if constexpr (std::meta::is_const(fn)) {
+  } else if constexpr (meta::is_const(fn)) {
     using Pointer = R (Host::*)(Args...) const noexcept(safe);
     return static_cast<Pointer>(&[:fn:]);
   } else {
@@ -176,20 +177,20 @@ consteval auto binding_pointer() {
   }
 }
 
-template<class Host, class Adapter, std::meta::info fn, class Attribute = ScriptFn, std::size_t... I>
+template<class Host, class Adapter, meta::info fn, class Attribute = ScriptFn, std::size_t... I>
 consteval auto binding_entry(std::index_sequence<I...>) {
-  [[maybe_unused]] static constexpr auto params = std::define_static_array(std::meta::parameters_of(fn));
+  [[maybe_unused]] static constexpr auto params = std::define_static_array(meta::parameters_of(fn));
   constexpr auto                         attr   = function_attribute<Host, Attribute>(fn);
-  using R                                       = typename[:std::meta::return_type_of(fn):];
-  constexpr auto ptr  = binding_pointer<Host, fn, R, typename[:std::meta::type_of(params[I]):]...>();
+  using R                                       = typename[:meta::return_type_of(fn):];
+  constexpr auto ptr  = binding_pointer<Host, fn, R, typename[:meta::type_of(params[I]):]...>();
   constexpr auto name = static_binding_name<fn, attr.name>();
   if constexpr (std::same_as<Attribute, ScriptScalarFn>) {
     static_assert(std::same_as<R, double>);
-    return Adapter::template make<Host, ptr, R, typename[:std::meta::type_of(params[I]):]...>(
+    return Adapter::template make<Host, ptr, R, typename[:meta::type_of(params[I]):]...>(
       name, ScriptFn{.leaf = true, .fx = Effects{}}
     );
   } else {
-    auto entry = Adapter::template make<Host, ptr, R, typename[:std::meta::type_of(params[I]):]...>(name, attr);
+    auto entry = Adapter::template make<Host, ptr, R, typename[:meta::type_of(params[I]):]...>(name, attr);
     if constexpr (requires { entry.dialects; }) entry.dialects = attr.dialects;
     return entry;
   }
@@ -207,10 +208,10 @@ template<class Host, class Adapter>
 consteval auto attach_scalars([[maybe_unused]] std::span<typename Adapter::Entry> entries) -> void {
   static constexpr auto functions = annotated_functions<Host, ScriptScalarFn>();
   template for (constexpr auto fn: functions) {
-    constexpr auto count  = std::meta::parameters_of(fn).size();
+    constexpr auto count  = meta::parameters_of(fn).size();
     constexpr auto scalar = binding_entry<Host, Adapter, fn, ScriptScalarFn>(std::make_index_sequence<count>{});
     static_assert(bound_callback<scalar.direct> && bound_callback<scalar.direct_values>);
-    auto match = std::ranges::find_if(entries, [&](auto const& entry) {
+    auto match = ranges::find_if(entries, [&](auto const& entry) {
       return entry.name == scalar.name && entry.arguments == scalar.arguments;
     });
     if (
@@ -230,15 +231,15 @@ consteval auto attach_scalars([[maybe_unused]] std::span<typename Adapter::Entry
   }
 }
 
-consteval auto constant_attribute(std::meta::info item) -> ScriptConst {
+consteval auto constant_attribute(meta::info item) -> ScriptConst {
   auto const attrs = annotations_of_type<ScriptConst>(item);
   if (attrs.size() > 1) binding_trait_error();
-  return attrs.empty() ? ScriptConst{} : std::meta::extract<ScriptConst>(attrs.front());
+  return attrs.empty() ? ScriptConst{} : meta::extract<ScriptConst>(attrs.front());
 }
 
 export template<class Enum>
 consteval auto capture_constants() {
-  constexpr auto                        items = std::define_static_array(std::meta::enumerators_of(^^Enum));
+  constexpr auto                        items = std::define_static_array(meta::enumerators_of(^^Enum));
   std::array<ScriptConst, items.size()> result{};
   std::size_t                           i{};
   for (auto item: items) result[i++] = constant_attribute(item);
@@ -246,10 +247,10 @@ consteval auto capture_constants() {
 }
 
 template<class Enum>
-consteval auto enum_attribute(std::meta::info item) -> ScriptConst {
+consteval auto enum_attribute(meta::info item) -> ScriptConst {
   if constexpr (requires(Enum* p) { binding_metadata(p); }) {
     using Data                  = decltype(binding_metadata(static_cast<Enum*>(nullptr)));
-    static constexpr auto items = std::define_static_array(std::meta::enumerators_of(^^Enum));
+    static constexpr auto items = std::define_static_array(meta::enumerators_of(^^Enum));
     for (std::size_t i{}; i < items.size(); ++i)
       if (items[i] == item) return Data::get(i);
     binding_trait_error();
@@ -258,7 +259,7 @@ consteval auto enum_attribute(std::meta::info item) -> ScriptConst {
 
 export template<class Enum, class Entry, auto MakeFn>
 consteval auto collect_constants() {
-  static constexpr auto           items = std::define_static_array(std::meta::enumerators_of(^^Enum));
+  static constexpr auto           items = std::define_static_array(meta::enumerators_of(^^Enum));
   std::array<Entry, items.size()> result{};
   std::size_t                     index{};
   template for (constexpr auto item: items) {
@@ -276,7 +277,7 @@ consteval auto collect_bindings() {
   std::array<typename Adapter::Entry, functions.size()> result{};
   std::size_t                                           index{};
   template for (constexpr auto fn: functions) {
-    constexpr auto count = std::meta::parameters_of(fn).size();
+    constexpr auto count = meta::parameters_of(fn).size();
     result[index++]      = binding_entry<Host, Adapter, fn>(std::make_index_sequence<count>{});
   }
   attach_scalars<Host, Adapter>(std::span{result.data(), result.size()});
@@ -302,7 +303,7 @@ struct BindingSet {
 
 export template<class Enum, class Entry, auto MakeFn>
 consteval auto collect_constants(DialectMask enabled) {
-  static constexpr auto           items = std::define_static_array(std::meta::enumerators_of(^^Enum));
+  static constexpr auto           items = std::define_static_array(meta::enumerators_of(^^Enum));
   BindingSet<Entry, items.size()> result{};
   template for (constexpr auto item: items) {
     constexpr auto attr = enum_attribute<Enum>(item);
@@ -321,13 +322,13 @@ consteval auto collect_bindings(DialectMask enabled, std::string_view first = {}
   BindingSet<typename Adapter::Entry, functions.size()> result{};
   template for (constexpr auto fn: functions) {
     constexpr auto attr  = function_attribute<Host, ScriptFn>(fn);
-    constexpr auto count = std::meta::parameters_of(fn).size();
+    constexpr auto count = meta::parameters_of(fn).size();
     if ((enabled & attr.dialects) || !annotated_functions<Host, ScriptScalarFn>().empty())
       result.storage[result.count++] = binding_entry<Host, Adapter, fn>(std::make_index_sequence<count>{});
   }
   if constexpr (!annotated_functions<Host, ScriptScalarFn>().empty()) {
     attach_scalars<Host, Adapter>(std::span{result.storage.data(), result.count});
-    auto removed  = std::ranges::remove_if(std::span{result.storage.data(), result.count}, [enabled](auto const& e) {
+    auto removed  = ranges::remove_if(std::span{result.storage.data(), result.count}, [enabled](auto const& e) {
       return !(enabled & e.dialects);
     });
     result.count -= removed.size();
@@ -337,7 +338,7 @@ consteval auto collect_bindings(DialectMask enabled, std::string_view first = {}
     // Orient the table by its historical first binding and validate a sorted copy.
     auto entries = std::span{result.storage.data(), result.count};
     if (entries.empty()) binding_trait_error();
-    if (entries.back().name == first) std::ranges::reverse(entries);
+    if (entries.back().name == first) ranges::reverse(entries);
     if (entries.front().name != first) binding_trait_error();
     auto checked = result;
     sort_bindings(std::span{checked.storage.data(), checked.count});
@@ -347,12 +348,12 @@ consteval auto collect_bindings(DialectMask enabled, std::string_view first = {}
 
 template<class Host, NameBuffer Prefix>
 consteval auto prefixed_functions() {
-  std::vector<std::meta::info> functions;
+  std::vector<meta::info>      functions;
   constexpr auto               prefix = Prefix.view();
-  for (auto fn: std::meta::members_of(^^Host, std::meta::access_context::unchecked())) {
-    if (!std::meta::is_function(fn) || !std::meta::has_identifier(fn)) continue;
+  for (auto fn: meta::members_of(^^Host, meta::access_context::unchecked())) {
+    if (!meta::is_function(fn) || !meta::has_identifier(fn)) continue;
     if (!annotations_of_type<ScriptScalarFn>(fn).empty()) continue;
-    if (std::meta::identifier_of(fn).starts_with(prefix) || !annotations_of_type<ScriptFn>(fn).empty())
+    if (meta::identifier_of(fn).starts_with(prefix) || !annotations_of_type<ScriptFn>(fn).empty())
       functions.push_back(fn);
   }
   return std::define_static_array(functions);
@@ -368,7 +369,7 @@ consteval auto collect_prefixed_bindings() {
   static constexpr auto annotated = annotated_functions<Host>();
 #endif
   template for (constexpr auto fn: functions) {
-    constexpr auto member_sv = std::meta::identifier_of(fn);
+    constexpr auto member_sv = meta::identifier_of(fn);
     constexpr auto trait     = [] consteval {
       for (auto const& t: Traits)
         if (t.member.view() == member_sv) return t;
@@ -377,12 +378,12 @@ consteval auto collect_prefixed_bindings() {
     if constexpr (!trait.member.empty()) ++matched_traits;
     // Annotated extensions share the host registry, including those named Func_*.
 #if defined(__clang__)
-    if constexpr (std::ranges::contains(annotated, fn)) {
+    if constexpr (ranges::contains(annotated, fn)) {
 #else
     if constexpr (!annotations_of_type<ScriptFn>(fn).empty()) {
 #endif
       if constexpr (!trait.member.empty()) binding_trait_error();
-      constexpr auto count = std::meta::parameters_of(fn).size();
+      constexpr auto count = meta::parameters_of(fn).size();
       result[index]        = binding_entry<Host, Adapter, fn>(std::make_index_sequence<count>{});
     } else {
       constexpr auto exported_buf = trait.alias.empty() ? NameBuffer(member_sv.substr(Prefix.size)) : trait.alias;
@@ -400,12 +401,12 @@ consteval auto collect_prefixed_bindings() {
 
 export template<class Enum, class Entry, auto MakeFn, auto Aliases = std::array<EnumAlias, 0>{}>
 consteval auto collect_enum_constants() {
-  static constexpr auto           items = std::define_static_array(std::meta::enumerators_of(^^Enum));
+  static constexpr auto           items = std::define_static_array(meta::enumerators_of(^^Enum));
   std::array<Entry, items.size()> result{};
   std::size_t                     matched{};
   std::size_t                     index{};
   template for (constexpr auto item: items) {
-    constexpr auto member_sv = std::meta::identifier_of(item);
+    constexpr auto member_sv = meta::identifier_of(item);
     constexpr auto alias     = [] consteval {
       for (auto const& a: Aliases)
         if (a.member.view() == member_sv) return a.alias;

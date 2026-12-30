@@ -8,6 +8,9 @@ import dnc.engine.core.callback;
 import dnc.engine.core.type;
 import dnc.engine.core.math;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+
 namespace {
 namespace desktop = engine::platform::desktop;
 namespace text    = engine::text;
@@ -110,8 +113,7 @@ auto atlas_coverage() -> void {
   text::GlyphAtlas small{40};
   auto const       spill = small.layout("ABCDEFGH", style);
   check(spill && spill->pages.size() == 24 && spill->pages.front() != spill->pages.back());
-  for (auto const& p: spill->pages)
-    check(p && std::ranges::any_of(std::span{*p}.subspan(1), [](auto a) { return a != 0; }));
+  for (auto const& p: spill->pages) check(p && ranges::any_of(std::span{*p}.subspan(1), [](auto a) { return a != 0; }));
 }
 }  // namespace
 
@@ -119,7 +121,7 @@ auto directory_case() -> void {
   namespace fs = std::filesystem;
   namespace io = engine::io;
   auto const root =
-    fs::temp_directory_path() / std::format("dnc-case-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+    fs::temp_directory_path() / std::format("dnc-case-{}", chrono::steady_clock::now().time_since_epoch().count());
   check(fs::create_directories(root / "Script" / "Folder"));
   check(io::atomic_write(root / "Script" / "Leaf", {}).has_value());
   auto const dir = root / "script" / "FOLDER" / "";

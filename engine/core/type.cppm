@@ -2,6 +2,9 @@ export module dnc.engine.core.type;
 import std;
 import dnc.engine.core.callback;
 
+namespace fs     = std::filesystem;
+namespace ranges = std::ranges;
+
 export namespace engine::limit {
 // Bound recursion, total value count and decoded storage independently for untrusted records.
 inline constexpr std::uint32_t max_record_depth               = 64;
@@ -36,7 +39,7 @@ inline constexpr int           max_polygon_sides              = 65536;
 // --- merged from engine/core/file.cppm ---
 
 export namespace engine::io {
-using Path  = std::filesystem::path::string_type;
+using Path  = fs::path::string_type;
 using Bytes = std::span<std::byte const>;
 enum class Error : std::uint8_t { open, read, write, size, close, flush, replace };
 using Status = std::expected<void, Error>;
@@ -48,7 +51,7 @@ inline constexpr std::string_view native_key{"native.key"};
 [[nodiscard]] auto extended_path(Path const& path) -> Path;
 [[nodiscard]] auto native_path(std::string_view path) -> Path;
 
-[[nodiscard]] inline auto as_native(std::filesystem::path const& path) noexcept -> Path const& { return path.native(); }
+[[nodiscard]] inline auto as_native(fs::path const& path) noexcept -> Path const& { return path.native(); }
 
 [[nodiscard]] inline auto as_native(Path const& path) noexcept -> Path const& { return path; }
 
@@ -311,10 +314,10 @@ class ByteSource {
  private:
   auto read_at(std::uint64_t offset, std::span<std::byte> out) const noexcept -> std::size_t {
     if (!valid_) return 0;
-    auto const  count = static_cast<std::size_t>(std::ranges::min(std::uint64_t{out.size()}, length_ - offset));
+    auto const  count = static_cast<std::size_t>(ranges::min(std::uint64_t{out.size()}, length_ - offset));
     std::size_t done{};
     while (done < count) {
-      auto const chunk = std::ranges::min(count - done, limit_);
+      auto const chunk = ranges::min(count - done, limit_);
       if (!chunk) break;
       auto const part = out.subspan(done, chunk);
       auto       n    = chunk;
@@ -322,7 +325,7 @@ class ByteSource {
       else if (file_) n = file_.read(start_ + offset, part).value_or(0);
       else {
         auto const bytes = view_.empty() ? std::span<std::byte const>{bytes_.data(), bytes_.size()} : view_;
-        std::ranges::copy(bytes.subspan(static_cast<std::size_t>(offset), chunk), part.begin());
+        ranges::copy(bytes.subspan(static_cast<std::size_t>(offset), chunk), part.begin());
       }
       if (!n) break;
       done   += n;

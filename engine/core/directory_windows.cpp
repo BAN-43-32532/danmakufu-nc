@@ -5,6 +5,8 @@ module dnc.engine.core.directory;
 import std;
 import dnc.engine.asset.unicode;
 
+namespace ranges = std::ranges;
+
 namespace engine::io {
 auto resolved(Path const& path, bool) -> Path { return path; }
 auto native_path(std::wstring_view path) -> Path { return std::wstring{path}; }
@@ -17,7 +19,7 @@ auto utf8_path(std::wstring_view path) -> std::string {
 }
 
 auto fold_path(std::wstring key) -> std::string {
-  std::ranges::replace(key, L'/', L'\\');
+  ranges::replace(key, L'/', L'\\');
   if (!key.empty() && key.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max())) {
     auto const src_len = static_cast<int>(key.size());
     auto const dst_len =
@@ -63,7 +65,7 @@ auto list_directory(std::string_view path) -> result<std::vector<DirEntry>> {
     );
   } while (FindNextFileW(first, &item));
   if (GetLastError() != ERROR_NO_MORE_FILES) return std::unexpected(error::read_failed);
-  std::ranges::sort(entries, {}, &DirEntry::name);
+  ranges::sort(entries, {}, &DirEntry::name);
   return entries;
 }
 }  // namespace engine::io

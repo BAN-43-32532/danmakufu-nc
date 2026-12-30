@@ -40,6 +40,10 @@ import dnc.engine.asset.elfreina;
 import dnc.engine.graphics.shader;
 import dnc.engine.graphics.shader_state;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+namespace views  = std::views;
+
 namespace {
 void check(bool ok, std::source_location at = std::source_location::current()) {
   if (!ok) {
@@ -372,7 +376,7 @@ void catalogs() {
   check(!escaped->start_voice_playback());
   std::vector<audio::VoiceActivity> voices;
   audio.read_activity(voices);
-  check(std::ranges::none_of(voices, [](auto const& v) { return v.generation != 0; }));
+  check(ranges::none_of(voices, [](auto const& v) { return v.generation != 0; }));
 }
 }  // namespace fixture_dx
 
@@ -441,7 +445,7 @@ void records(std::filesystem::path const& root) {
   check(unpacked.decode(fixture) && unpacked.get_record_as_string("x") == "A" && unpacked.encode() == fixture);
   auto duplicate = fixture;
   duplicate[0]   = 2;
-  duplicate.append_range(fixture | std::views::drop(4));
+  duplicate.append_range(fixture | views::drop(4));
   check(!unpacked.decode(duplicate));
   fixture[10] = 1;
   fixture.pop_back();
@@ -453,7 +457,7 @@ void records(std::filesystem::path const& root) {
   auto deny = [](RecordBuffer const& candidate) { return !candidate.is_exists("nested"); };
   check(!copy.write_to_file(engine::io::utf8_path(name), {}, true, RecordBuffer::Verify(deny)));
   check(inner.read_from_file(engine::io::utf8_path(name)) && inner.encode() == data.encode());
-  check(std::ranges::distance(std::filesystem::directory_iterator(root)) == 1);
+  check(ranges::distance(std::filesystem::directory_iterator(root)) == 1);
 }
 
 void utility_cases() {
@@ -534,7 +538,7 @@ void utility_cases() {
       auto       decoded_value = decode_common_entry(bytes, format);
       check(decoded_value && *decoded_value && (**decoded_value).integer() == -1);
       auto standard = encode_common_entry(*decoded_value, format);
-      check(standard && std::ranges::equal(*standard, bytes));
+      check(standard && ranges::equal(*standard, bytes));
       auto empty_value = encode_common_entry(std::nullopt, format);
       check(empty_value && *empty_value == std::vector<char>(format == ph3sx_plain ? 0u : 4u, 0));
       check(!decode_common_entry(*empty_value, format)->has_value());
@@ -579,12 +583,12 @@ void utility_cases() {
   constexpr std::string_view replay_magic{"DNHCDR\0\0", 8};
   auto                       replay = encoded;
   check(!engine::record::decode_untyped_record(replay, replay_magic));
-  std::ranges::copy(replay_magic, replay.begin());
+  ranges::copy(replay_magic, replay.begin());
   check(!engine::record::decode_untyped_record(replay, replay_magic));
   check(!engine::record::decode_untyped_record(encoded, magic, engine::record::Compression::zlib));
   for (auto offset: {16, 20, 27}) {
     auto corrupt = encoded;
-    std::ranges::fill_n(corrupt.begin() + offset, 4, static_cast<char>(-1));
+    ranges::fill_n(corrupt.begin() + offset, 4, static_cast<char>(-1));
     check(!engine::record::decode_untyped_record(corrupt, magic));
   }
   auto duplicate = encode_untyped(2);
@@ -672,7 +676,7 @@ void configs(std::filesystem::path const& root) {
     {
       std::array<std::byte, 20>  hdr{};
       constexpr std::string_view magic{"DNHARC\0\0", 8};
-      std::ranges::copy(std::as_bytes(std::span{magic}), hdr.begin());
+      ranges::copy(std::as_bytes(std::span{magic}), hdr.begin());
       auto [b, s] = vfs::v130_keys({});
       vfs::shift_block_sp(hdr, b, s);
       check(io::atomic_write((folder / "data.dat").wstring(), hdr).has_value());
@@ -811,7 +815,7 @@ void configs(std::filesystem::path const& root) {
     migrated.graphics["window_size"]   = "640x480";
     migrated.graphics["cas_sharpness"] = "77";
     check(migrated.save_config_file(true));
-    auto const bumped_time = fs::last_write_time(folder / "dnc_config.dat") + std::chrono::seconds(5);
+    auto const bumped_time = fs::last_write_time(folder / "dnc_config.dat") + chrono::seconds(5);
     fs::last_write_time(native_file, bumped_time);
     Configuration synced(io::utf8_path(folder.wstring()));
     check(
@@ -901,7 +905,7 @@ void configs(std::filesystem::path const& root) {
 
   // Directory-based zlabel fallback when config.dat is absent or omits "zlabel".
   auto const zl_dir =
-    fs::current_path() / std::format("zlabel-detect-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+    fs::current_path() / std::format("zlabel-detect-{}", chrono::steady_clock::now().time_since_epoch().count());
   check(fs::create_directories(zl_dir / "data"));
   auto write_bytes = [](fs::path const& target, std::string_view content) {
     check(io::atomic_write(target.native(), std::as_bytes(std::span{content})).has_value());
@@ -945,7 +949,7 @@ void configs(std::filesystem::path const& root) {
 
   // Synthetic PE executable detection & universal ph3 fallback.
   auto const pe_root =
-    fs::current_path() / std::format("pe-detect-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+    fs::current_path() / std::format("pe-detect-{}", chrono::steady_clock::now().time_since_epoch().count());
   auto reset_dir = [&](std::string_view sub) {
     auto dir_path = pe_root / sub;
     fs::create_directories(dir_path);
@@ -1259,7 +1263,7 @@ void text_cases() {
   p       = positions(info);
   check(p.size() == 6 && p[1].ruby == L"xy" && p[1].pitch == 10 && p[1].x == 15 && p[1].y == -10 && p[2].x == 10);
   info = layout(L" &osb;&csb;&quot;&nbsp;\\a\r\n\t/*hi*/[other]");
-  check(std::ranges::equal(info.lines.at(0).codes, std::u32string_view(U"[]\" a[other]")));
+  check(ranges::equal(info.lines.at(0).codes, std::u32string_view(U"[]\" a[other]")));
   check(!layout(L"first[font size=12").diagnostic.empty());
   check(!layout(L"[font size=abc]rest").diagnostic.empty());
   check(!layout(L"[ruby rb=0]").diagnostic.empty());
@@ -1267,7 +1271,7 @@ void text_cases() {
   check(!layout(LR"(a\\])").diagnostic.empty());
   info = layout(LR"(a\[r\]b[r]c)");
   check(info.diagnostic.empty() && info.lines.size() == 2);
-  check(std::ranges::equal(info.lines.front().codes, std::u32string_view(U"a[r]b")));
+  check(ranges::equal(info.lines.front().codes, std::u32string_view(U"a[r]b")));
   check(layout(L"[r][r]").lines.size() == 2);
   o.font.height = 0;
   o.height      = 0;
@@ -1282,7 +1286,7 @@ void text_cases() {
     auto const member  = engine::platform::desktop::environment("DNC_TEST_TEXT_MEMBER");
     auto       entries = engine::vfs::index_archive(archive);
     check(!member.empty() && entries.has_value());
-    auto it = std::ranges::find_if(*entries, [&](auto const& entry) { return entry.directory + entry.name == member; });
+    auto it = ranges::find_if(*entries, [&](auto const& entry) { return entry.directory + entry.name == member; });
     check(it != entries->end());
     std::vector<std::byte> bytes(it->size);
     check(it->read(bytes).has_value());
@@ -1296,7 +1300,7 @@ void text_cases() {
     o.height = o.width = bound;
     info               = layout(LR"([f sz=14 bc=(255,255,0)] //a/b/*b*/\]\[\\\q)");
     check(info.lines.size() == 1 && info.diagnostic.empty());
-    check(std::ranges::equal(info.lines[0].codes, std::u32string_view{UR"( //a/b/*b*/][\\q)"}));
+    check(ranges::equal(info.lines[0].codes, std::u32string_view{UR"( //a/b/*b*/][\\q)"}));
     p = positions(info);
     check(p.size() == info.lines[0].codes.size() && p[0].size == 14 && p[0].bottom == 0xffffff00u);
   }
@@ -1390,7 +1394,7 @@ void native_hosts(std::filesystem::path const& root) {
 
     std::size_t read_into(char* target, std::size_t n) {
       ++calls;
-      std::ranges::fill_n(target, n, 'x');
+      ranges::fill_n(target, n, 'x');
       return length;
     }
   } reader{-1};
@@ -1635,7 +1639,7 @@ auto elfreina_compatibility() -> void {
     check(mesh && mesh->bones[0].name == L"日本" && mesh->materials[1].texture == L"é.png");
     auto const& vertices = mesh->parts[0].vertices;
     check(vertices[1].weights[0].weight == .25f && vertices[1].weights[1].weight == .25f);
-    check(std::ranges::all_of(vertices[2].weights, [](auto w) { return w.weight == 0; }));
+    check(ranges::all_of(vertices[2].weights, [](auto w) { return w.weight == 0; }));
     check(mesh->animations.at(L"walk").tracks[0].times.empty());
     auto const pose = mesh->matrices({L"walk", 5});
     check(pose && pose->front() == engine::math::identity());
@@ -1742,7 +1746,7 @@ void shader_cases() {
     std::array<std::int32_t, 12> values{};
     auto                         target = std::as_writable_bytes(std::span{values});
     check(packed.size() <= target.size());
-    std::ranges::copy(packed, target.begin());
+    ranges::copy(packed, target.begin());
     check(values[0] == 16777217 && values[4] == -1 && values[8] == 16777219);
   }
   check(!state.scalar("missing") && !state.vector("missing") && !state.matrix("missing"));
@@ -1780,12 +1784,12 @@ void shader_cases() {
   bytecode bytes;
   state.set("x", std::vector<Mat4>{id});
   state.constants(pass, bytes);
-  check(std::ranges::equal(bytes, std::as_bytes(std::span(&id, 1))));
+  check(ranges::equal(bytes, std::as_bytes(std::span(&id, 1))));
   state.set("x", Vec4{1, 2, 3, 4});
   state.constants(pass, bytes);
   Vec4 got{};
   check(bytes.size() >= sizeof(got));
-  std::ranges::copy_n(bytes.begin(), sizeof(got), std::as_writable_bytes(std::span{&got, 1}).begin());
+  ranges::copy_n(bytes.begin(), sizeof(got), std::as_writable_bytes(std::span{&got, 1}).begin());
   check(got == Vec4{1, 2, 3, 4});
   PassStack<int>   stack;
   std::vector<int> sequence;
@@ -2359,8 +2363,8 @@ void runtimes() {
   check(!tasks.contains(2) && tasks.size() == 0);
   FrameStats stats;
   stats.sample({}, true, true, 1);
-  stats.sample(FrameStats::Time{std::chrono::milliseconds{500}}, false, false, 1);
-  stats.sample(FrameStats::Time{std::chrono::seconds{1}}, true, true, 1);
+  stats.sample(FrameStats::Time{chrono::milliseconds{500}}, false, false, 1);
+  stats.sample(FrameStats::Time{chrono::seconds{1}}, true, true, 1);
   check(stats.work_fps == 2 && stats.render_fps == 1);
   FrameControl control;
   control.rate     = 1;
@@ -2477,9 +2481,7 @@ void runtimes() {
     if (i < 1000 || i >= 9000) {
       Row expected{};
       check(offset + sizeof(Row) <= bytes->size());
-      std::ranges::copy(
-        std::span{*bytes}.subspan(offset, sizeof(Row)), std::as_writable_bytes(std::span{expected}).begin()
-      );
+      ranges::copy(std::span{*bytes}.subspan(offset, sizeof(Row)), std::as_writable_bytes(std::span{expected}).begin());
       offset += sizeof(Row);
       check(actual == expected);
     }
@@ -3074,7 +3076,7 @@ auto render_semantics() -> void {
   preserved();
   auto const output{
     std::filesystem::temp_directory_path()
-    / std::format("dx_crop_{}.bmp", std::chrono::steady_clock::now().time_since_epoch().count())
+    / std::format("dx_crop_{}.bmp", chrono::steady_clock::now().time_since_epoch().count())
   };
   auto const path{engine::io::utf8_path(output.native())};
   check(!api.save_rendered_texture("outer", path, -8, -8, -1, -1, api.IFF_BMP));
@@ -3169,7 +3171,7 @@ auto render_semantics() -> void {
   billboard->render_frame();
   auto const& fixed{host.frame.passes.back().draws.back()};
   check(fixed.fog.enabled && fixed.fog.start == 0 && fixed.fog.end == 0);
-  check(std::ranges::all_of(fixed.fog.options(), [](float v) { return std::isfinite(v); }));
+  check(ranges::all_of(fixed.fog.options(), [](float v) { return std::isfinite(v); }));
   auto rotation{m::transpose(host.view)};
   rotation.m[0][3] = rotation.m[1][3] = rotation.m[2][3] = 0;
   auto const& pose{billboard->particles->instances.front().pose};
@@ -3206,7 +3208,7 @@ auto render_semantics() -> void {
   effect->effect->program = std::move(*cached);
   auto const& fields{effect->effect->program.techniques.front().passes.front().constants};
   auto        field = [&](std::string_view name, std::string_view key = {}) -> fx::Constant const& {
-    auto const it{std::ranges::find(fields, name, &fx::Constant::name)};
+    auto const it{ranges::find(fields, name, &fx::Constant::name)};
     check(it != fields.end() && it->semantic == key);
     return *it;
   };
@@ -3215,7 +3217,7 @@ auto render_semantics() -> void {
     auto const  offset{c.offset + 4 * index};
     check(offset + 4 <= bytes.size());
     std::array<std::byte, 4> word{};
-    std::ranges::copy_n(bytes.begin() + offset, 4, word.begin());
+    ranges::copy_n(bytes.begin() + offset, 4, word.begin());
     return std::bit_cast<float>(word);
   };
   auto matrix = [&](fx::Constant const& c, m::Mat4 const& expected) {
@@ -3309,7 +3311,7 @@ void concrete_objects() {
   pool.set_max_object(32);
   auto const entries = model::dx_functions();
   check(entries.size() == 450);
-  check(std::ranges::count_if(entries, [](auto const& entry) {
+  check(ranges::count_if(entries, [](auto const& entry) {
     return entry.dialects == std::to_underlying(engine::script::Dialect::core);
   }) == 222);
   auto primitive = client.Func_ObjPrimitive_Create(client.OBJ_PRIMITIVE_2D);
@@ -3347,8 +3349,7 @@ void concrete_objects() {
     check(obj.player_->snapshot()->frequency_ratio == 1.5f);
     client.ObjSound_SeekSampleCount(sound, rate / 2);
     client.ObjSound_SetResumeEnable(sound, true);
-    auto const expected =
-      std::ranges::min(static_cast<std::uint64_t>(rate / 2), obj.player_->snapshot()->stream.frames);
+    auto const expected = ranges::min(static_cast<std::uint64_t>(rate / 2), obj.player_->snapshot()->stream.frames);
     check(obj.style_.get_start_time() == static_cast<double>(expected) / rate && obj.style_.is_restart());
     check(client.ObjSound_GetInfo(sound, 7).as_int() == static_cast<std::int64_t>(expected));
     client.ObjSound_Seek(sound, 0.0);
@@ -3694,7 +3695,7 @@ auto batch4_wiring_cases() -> void {
   check(!engine::image::encode_image(img, 99).has_value());
 
   auto const dir = fs::temp_directory_path()
-                 / ("dnc-vfs-offset-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+                 / ("dnc-vfs-offset-" + std::to_string(chrono::steady_clock::now().time_since_epoch().count()));
   check(fs::create_directory(dir));
   auto const             archive_path = dir / "prefixed.dat";
   auto const             utf8_path    = engine::io::utf8_path(archive_path.native());
@@ -3731,7 +3732,7 @@ auto batch4_wiring_cases() -> void {
   auto const entry = vfs.resolve("sub/hello.txt");
   check(entry.has_value());
   std::vector<std::byte> read(payload.size());
-  check(entry->read(read).has_value() && std::ranges::equal(read, std::as_bytes(std::span(payload))));
+  check(entry->read(read).has_value() && ranges::equal(read, std::as_bytes(std::span(payload))));
   auto const rels  = vfs.archive_paths(utf8_path, false);
   auto const fulls = vfs.archive_paths(utf8_path, true);
   check(rels.size() == 1 && rels[0] == "sub/hello.txt");
@@ -3768,7 +3769,7 @@ int main() {
   std::println("Native STG bindings, replay boundaries and reentrant scene coordination passed");
   namespace fs = std::filesystem;
   auto root    = fs::temp_directory_path()
-               / ("dnc-components-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+               / ("dnc-components-" + std::to_string(chrono::steady_clock::now().time_since_epoch().count()));
   check(fs::create_directory(root));
   common_data(root);
   native_hosts(root);
