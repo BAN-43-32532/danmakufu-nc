@@ -19,13 +19,69 @@ auto native_path(std::string_view path) -> Path {
   return result;
 }
 
+namespace {
+namespace fs = std::filesystem;
+
+auto fold_ascii(std::string value) -> std::string {
+  for (auto& c: value)
+    if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+  return value;
+}
+
+auto resolve_dir_case_insensitive(fs::path const& target) -> std::optional<fs::path> {
+  std::error_code       ec;
+  auto                  cur = target.lexically_normal();
+  std::vector<fs::path> missing;
+  while (!cur.empty()) {
+    if (fs::is_directory(cur, ec) && !ec) break;
+    ec.clear();
+    auto const parent = cur.parent_path();
+    if (parent == cur) return std::nullopt;
+    auto const name = cur.filename();
+    if (name.empty()) return std::nullopt;
+    missing.push_back(name);
+    cur = parent;
+  }
+  if (cur.empty()) {
+    cur = ".";
+    if (!fs::is_directory(cur, ec) || ec) return std::nullopt;
+  }
+  for (auto it = missing.rbegin(); it != missing.rend(); ++it) {
+    auto const direct = cur / *it;
+    ec.clear();
+    if (fs::exists(direct, ec) && !ec) {
+      cur = direct;
+      continue;
+    }
+    auto const wanted = fold_ascii(it->native());
+    bool       found{};
+    ec.clear();
+    for (fs::directory_iterator dir{cur, ec}; !ec && dir != fs::directory_iterator{}; dir.increment(ec)) {
+      if (fold_ascii(dir->path().filename().native()) == wanted) {
+        cur   = dir->path();
+        found = true;
+        break;
+      }
+    }
+    if (!found) return std::nullopt;
+  }
+  return cur;
+}
+}  // namespace
+
 auto list_directory(std::string_view path) -> result<std::vector<DirEntry>> {
-  namespace fs    = std::filesystem;
   auto const root = native_path(path);
   if (root.empty()) return std::unexpected(error::invalid_argument);
-  std::error_code       ec;
+  std::error_code ec;
+  fs::path        dir{root};
+  if (!fs::is_directory(dir, ec) || ec) {
+    auto const actual = resolve_dir_case_insensitive(dir);
+    if (!actual) return std::unexpected(error::read_failed);
+    dir = *actual;
+    ec.clear();
+  }
   std::vector<DirEntry> entries;
-  for (fs::directory_iterator it{root, ec}; !ec && it != fs::directory_iterator{}; it.increment(ec)) {
+  for (fs::directory_iterator it{dir, ec}; !ec && it != fs::directory_iterator{}; it.increment(ec)) {
     auto const type = it->symlink_status(ec);
     if (ec) break;
     auto name = it->path().filename().native();
