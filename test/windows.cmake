@@ -85,6 +85,8 @@ target_link_libraries(dnc_session_test PRIVATE dnc_app)
 add_library(dnc_test_guard OBJECT EXCLUDE_FROM_ALL crash_guard.cpp)
 target_link_libraries(dnc_test_guard PRIVATE dnc_engine)
 dnc_configure_compiler(dnc_test_guard)
+# The cross-platform media target is defined in the parent directory.
+target_link_libraries(dnc_media_test PRIVATE dnc_test_guard ${dnc_test_runtime})
 dnc_configure_compiler(dnc_test_files)
 get_property(test_programs DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 list(FILTER test_programs INCLUDE REGEX "^dnc_.+_test$")
