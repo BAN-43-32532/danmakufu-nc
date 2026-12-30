@@ -86,8 +86,25 @@ globalThis.Dnc = (() => {
     async function fingerprint() {
       const names = Array.from(initial).sort();
       const def = names.find(path => path.toLowerCase() === "th_dnh.def");
-      const contents = def ? fs.readFile(root + def) : new TextEncoder().encode(names.join("\n"));
-      const hash = await crypto.subtle.digest("SHA-256", contents);
+      const definition = def ? fs.readFile(root + def) : new Uint8Array();
+      const header = new TextDecoder().decode(definition).replaceAll("\0", "");
+      const main = header.match(/^\s*package\.script\.main\s*=\s*"?([^"\r\n]+)/im)?.[1]
+        .trim().replaceAll("\\", "/").replace(/^\.\//, "").toLowerCase();
+      const entry = names.find(path => path.toLowerCase() === main) ??
+        names.find(path => /\.(dnh|dat)$/i.test(path) && !/^(data|replay|dnc_cache)\//i.test(path));
+      // Several games ship identical minimal definitions. Include the launch file
+      // and its header without copying a whole multi-megabyte archive.
+      const identity = new TextEncoder().encode(entry ?? names.join("\n"));
+      const prefix = new Uint8Array(65536);
+      let size = 0;
+      if (entry) {
+        const stream = fs.open(root + entry, "r");
+        try { size = fs.read(stream, prefix, 0, prefix.length, 0); }
+        finally { fs.close(stream); }
+      }
+      const input = new Blob([JSON.stringify([definition.length, identity.length]), definition, identity,
+                              prefix.subarray(0, size)]);
+      const hash = await crypto.subtle.digest("SHA-256", await input.arrayBuffer());
       return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, "0")).join("");
     }
 
