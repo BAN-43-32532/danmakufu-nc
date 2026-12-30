@@ -30,3 +30,8 @@ find_package(OpenGL REQUIRED)
 list(APPEND dnc_engine_libraries OpenGL::GL)
 list(APPEND dnc_vendor_modules third_party/wrapper/gl.cppm)
 list(APPEND dnc_platform_sources engine/graphics/gl.cpp)
+list(APPEND dnc_platform_sources engine/platform/config_time_portable.cpp
+    engine/platform/console_portable.cpp engine/platform/dialog_portable.cpp
+    engine/platform/identity_posix.cpp engine/platform/update_portable.cpp)
+list(APPEND dnc_platform_sources engine/graphics/probe_portable.cpp engine/graphics/shader_portable.cpp)
+list(APPEND dnc_platform_sources engine/graphics/builtin_spirv_linux.cpp engine/graphics/probe_linux.cpp)

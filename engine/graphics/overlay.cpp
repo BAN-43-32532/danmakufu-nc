@@ -191,7 +191,7 @@ struct Overlay::State {
       clipper.Begin(static_cast<int>(lines.size()), gui::GetTextLineHeightWithSpacing());
       while (clipper.Step())
         for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
-          auto const& l = lines[i];
+          auto const& l = lines[static_cast<std::size_t>(i)];
           gui::PushStyleColor(ImGuiCol_Text, imgui::color(colors[category(records[l.id % records.size()])]));
           gui::TextUnformatted(l.text.empty() ? " " : l.text.c_str());
           gui::PopStyleColor();

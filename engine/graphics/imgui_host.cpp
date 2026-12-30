@@ -164,8 +164,8 @@ auto upload(ImDrawData& data, auto& gpu, bool rebuilt, Stats& stats) -> status {
       continue;
     }
     auto tex = gpu.create_texture(
-      t->Width,
-      t->Height,
+      static_cast<std::uint32_t>(t->Width),
+      static_cast<std::uint32_t>(t->Height),
       gfx::pixel_format::rgba8_unorm,
       std::as_bytes(std::span(t->Pixels, static_cast<std::size_t>(t->GetSizeInBytes())))
     );
@@ -184,7 +184,7 @@ auto
 convert(ImDrawData const& data, std::vector<gfx::Vertex2d>& vertices, gfx::RenderPass& pass, gfx::TextureHandle encoded)
   -> void {
   vertices.clear();
-  vertices.reserve(data.TotalVtxCount);
+  vertices.reserve(static_cast<std::size_t>(data.TotalVtxCount));
   pass.draws.clear();
   for (auto const* list: data.CmdLists) {
     auto const base = vertices.size();

@@ -35,3 +35,7 @@ list(APPEND dnc_platform_sources engine/script/native_portable.cpp)
 set(dnc_source_exclusions "/graphics/(vulkan|vk_instance|com)[.]cppm?$")
 list(APPEND dnc_vendor_modules third_party/wrapper/gl.cppm)
 list(APPEND dnc_platform_sources engine/graphics/gl.cpp)
+list(APPEND dnc_platform_sources engine/platform/config_time_portable.cpp
+    engine/platform/console_portable.cpp engine/platform/dialog_portable.cpp
+    engine/platform/identity_posix.cpp engine/platform/update_portable.cpp)
+list(APPEND dnc_platform_sources engine/graphics/probe_portable.cpp engine/graphics/shader_portable.cpp)

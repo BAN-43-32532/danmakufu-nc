@@ -17,6 +17,10 @@ import dnc.engine.graphics.shader;
 namespace engine::graphics {
 using namespace detail;
 
+#ifndef _WIN32
+auto builtin_stage(unsigned index, std::vector<shader::ShaderInterface>& fields) -> std::span<std::uint32_t const>;
+#endif
+
 auto select_vulkan_hdr_surface_format(
   std::span<VulkanSurfaceFormat const>     formats,
   engine::FunctionRef<bool(std::uint32_t)> supports_transfer_dst
@@ -933,7 +937,7 @@ struct VulkanBackend::Impl: Device {
   auto upload_image(Surface& out, VkFormat format, std::span<std::byte const> bytes, unsigned channels, bool mip)
     -> bool {
     auto& img  = out.image;
-    img.levels = mip ? std::bit_width(std::ranges::max(out.width, out.height)) : 1u;
+    img.levels = mip ? static_cast<unsigned>(std::bit_width(std::ranges::max(out.width, out.height))) : 1u;
     if (!image(img, {out.width, out.height}, format, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT))
       return false;
     // Each VkBufferImageCopy begins at the next four-byte boundary.
@@ -1087,6 +1091,7 @@ struct VulkanBackend::Impl: Device {
   }
 
   [[nodiscard]] auto builtins() -> bool {
+#ifdef _WIN32
     auto const& code = builtin::optimized(disk_cache.directory);
     if (code.status < 0) return false;
     auto stage = [&](unsigned i, std::span<std::byte const> bytes) {
@@ -1097,6 +1102,18 @@ struct VulkanBackend::Impl: Device {
     for (unsigned i{}; i < code.specialized.size(); ++i)
       if (!stage(7 + i, code.select(i + 1))) return false;
     return stage(4, code.pixel) && stage(5, code.skin) && stage(6, code.present);
+#else
+    for (unsigned i{}; i < builtin_stages.size(); ++i) {
+      auto&      stage = builtin_stages[i];
+      auto const words = builtin_stage(i, stage.fields);
+      if (words.empty()) return false;
+      auto ci     = info<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
+      ci.codeSize = words.size_bytes();
+      ci.pCode    = words.data();
+      if (!check(create_shader_module(device, &ci, nullptr, &stage.handle))) return false;
+    }
+    return true;
+#endif
   }
 
   [[nodiscard]] auto sampler(VkSampler& out, shader::Sampler const& s, bool anisotropic = false) -> bool {

@@ -266,7 +266,7 @@ struct ConfigModel {
     cfg.set_log_window(log_window);
     cfg.set_log_file(log_file);
     cfg.set_mouse_visible(mouse_visible);
-    for (auto [id, key]: keys | std::views::enumerate) *cfg.key(static_cast<int>(id)) = key;
+    for (std::size_t id{}; id < keys.size(); ++id) *cfg.key(static_cast<int>(id)) = keys[id];
     cfg.set_pad_index(pad_index);
     cfg.graphics = graphics;
   }

@@ -1,5 +1,6 @@
 module;
 #include <SDL3/SDL_clipboard.h>
+#include <SDL3/SDL_time.h>
 #include <SDL3/SDL_dialog.h>
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_events.h>
@@ -94,6 +95,16 @@ using ::SDL_GetDisplayForPoint;
 using ::SDL_GetDisplayForWindow;
 using ::SDL_GetDisplayUsableBounds;
 using ::SDL_GetError;
+using ::SDL_GetCurrentTime;
+using ::SDL_TimeToDateTime;
+using ::SDL_Time;
+using ::SDL_DateTime;
+using ::SDL_GetEnvironment;
+using ::SDL_GetEnvironmentVariable;
+using ::SDL_GetMouseState;
+using ::SDL_GetTicks;
+using ::SDL_GetPerformanceCounter;
+using ::SDL_GetPerformanceFrequency;
 using ::SDL_GetGamepadAxis;
 using ::SDL_GetGamepadButton;
 using ::SDL_GetGamepadFromID;

@@ -240,9 +240,10 @@ auto FramePacer::begin_frame() -> void { begin_at(now_ns()); }
 
 auto FramePacer::begin_at(std::int64_t now) -> void {
   // Beyond the maximum skip budget there is no useful debt to recover.
-  auto const stall_period = config_.fast_mode && config_.display_hz >= 10
-                            ? std::ranges::max(period_, std::llround(1e9 / config_.display_hz))
-                            : period_;
+  auto const stall_period =
+    config_.fast_mode && config_.display_hz >= 10
+      ? std::ranges::max(period_, static_cast<std::int64_t>(std::llround(1e9 / config_.display_hz)))
+      : period_;
   if (origin_ && now - origin_ > 21 * stall_period) reset_deadline();
   start_ = now;
   if (!origin_) origin_ = now - dynamic_delay_ns();
@@ -326,10 +327,11 @@ auto FramePacer::end_frame(std::int64_t present_ns, bool sync, bool rendered) ->
 
 auto FramePacer::finish_at(std::int64_t end, std::int64_t present_ns, VBlankSample sample, bool rendered)
   -> std::int64_t {
-  auto const elapsed      = std::ranges::max(std::int64_t{0}, end - start_);
-  auto const stall_period = config_.fast_mode && config_.display_hz >= 10
-                            ? std::ranges::max(period_, std::llround(1e9 / config_.display_hz))
-                            : period_;
+  auto const elapsed = std::ranges::max(std::int64_t{0}, end - start_);
+  auto const stall_period =
+    config_.fast_mode && config_.display_hz >= 10
+      ? std::ranges::max(period_, static_cast<std::int64_t>(std::llround(1e9 / config_.display_hz)))
+      : period_;
   if (elapsed > 21 * stall_period) {
     // The clock stopped between begin and present. Never turn this gap into work or skipped ticks.
     reset_deadline();
