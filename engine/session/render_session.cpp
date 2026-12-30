@@ -577,6 +577,20 @@ auto RenderSession::prepare_frame() -> void {
     frame.timings = &times;
   }
   pending_.clear();
+  // A feedback copy can split one pass into many. Convert tracked draw addresses
+  // to stream ordinals first. Clear and copy passes add no draw commands.
+  auto const relocate = preview.capture && preview.valid && !preview.meshes.empty();
+  if (relocate) {
+    auto base = 0uz, run = 0uz;
+    for (auto i = 0uz; i < frame.passes.size(); ++i) {
+      while (run < preview.meshes.size() && preview.meshes[run].pass == i) {
+        auto& mesh  = preview.meshes[run++];
+        mesh.offset = base + mesh.draw;
+      }
+      base += frame.passes[i].draws.size();
+    }
+    if (run != preview.meshes.size()) preview.reject(DrawSnapshot::Reason::geometry);
+  }
   // Only change pass indices after all pending draws have been resolved.
   if (!initial_clears_.empty()) {
     auto& first = batches_.empty() ? frame : batches_.front();
@@ -612,6 +626,19 @@ auto RenderSession::prepare_frame() -> void {
   }
   batches_.clear();
   snapshot_feedback(frame);
+  if (relocate && preview.valid) {
+    auto base = 0uz, run = 0uz;
+    for (auto i = 0uz; i < frame.passes.size(); ++i) {
+      auto const end = base + frame.passes[i].draws.size();
+      while (run < preview.meshes.size() && preview.meshes[run].offset < end) {
+        auto& mesh = preview.meshes[run++];
+        mesh.pass  = i;
+        mesh.draw  = mesh.offset - base;
+      }
+      base = end;
+    }
+    if (run != preview.meshes.size()) preview.reject(DrawSnapshot::Reason::geometry);
+  }
 }
 
 // Scale the scene once, then continue the ordered 2D draw stream at output resolution.
@@ -799,7 +826,11 @@ auto RenderSession::capture_draws(gfx::RenderFrame& src, bool tail) -> void {
   auto seen_canvas = tail;
   for (auto const& pass: src.passes) {
     if (pass.target == source) {
-      if (!seen_canvas && (!pass.clear.enabled || pass.clear_rect != gfx::Region{})) return reject();
+      // Device::clear_render_target materializes the full canvas rectangle.
+      // Both the implicit and explicit full clear erase the previous slice.
+      auto const full = area({0, 0, width, height});
+      if (!seen_canvas && (!pass.clear.enabled || (pass.clear_rect != gfx::Region{} && pass.clear_rect != full)))
+        return reject();
       seen_canvas = true;
       continue;
     }
@@ -847,7 +878,10 @@ auto RenderSession::capture_draws(gfx::RenderFrame& src, bool tail) -> void {
     }
   };
   for (auto& pass: copy.passes) {
-    if (!pass.meshes.empty()) return reject();
+    for (auto& mesh: pass.meshes) {
+      if (mesh.blend == gfx::blend_mode::inv_destrgb && !pass.backdrop.generation) return reject();
+      remap(mesh.texture);
+    }
     if (pass.copy_source == canvas) pass.copy_source = snapshot.canvas;
     else if (auto* entry = find(pass.copy_source)) {
       if (!entry->version) entry->seed = true;
@@ -857,18 +891,16 @@ auto RenderSession::capture_draws(gfx::RenderFrame& src, bool tail) -> void {
     pass.target  = writer ? writer->private_target : target;
     remap(pass.backdrop);
     for (auto& group: pass.sprites) {
-      if (group.shader.shader.generation || group.blend == gfx::blend_mode::inv_destrgb) return reject();
+      if (group.blend == gfx::blend_mode::inv_destrgb && !pass.backdrop.generation) return reject();
+      for (auto& input: group.shader.textures) remap(input);
       remap(group.texture);
     }
     for (auto& draw: pass.draws) {
       remap(draw.texture);
-      if (
-        draw.shader.shader.generation
-        || !draw.indices.empty()
-        || draw.projected
-        || !draw.skin.empty()
-        || draw.blend == gfx::blend_mode::inv_destrgb
-      )
+      // Projected background vertices, skin palettes and shader constants are
+      // owned by the copied draw. Index spans can still alias an external arena.
+      for (auto& input: draw.shader.textures) remap(input);
+      if (!draw.indices.empty() || (draw.blend == gfx::blend_mode::inv_destrgb && !pass.backdrop.generation))
         return reject();
       if (!draw.scratch.empty()) {
         draw.vertices.assign_range(draw.scratch);

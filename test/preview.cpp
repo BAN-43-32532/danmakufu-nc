@@ -47,10 +47,7 @@ auto verify(std::string_view backend) -> void {
     snap.pending = {};
   };
   auto draw = [&](float dx) {
-    display.pass().clear = {
-      {0, 0, 0, 1},
-      true
-    };
+    display.clear_area({0, 0, 32, 24}, math::Color{0, 0, 0, 1});
     quad(2 + dx, 0xffff0000, true);
     quad(5, 0x8000ff00, false);
     quad(9 + dx, 0x800000ff, true);
