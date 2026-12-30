@@ -61,7 +61,7 @@ auto embedded(std::string_view uri) -> Bytes {
 
 auto name_of(char const* name, std::size_t index) -> std::wstring {
   auto const text = name && *name ? std::string{name} : std::to_string(index);
-  return engine::text::from_utf8(text).value_or(L"");
+  return engine::text::from_utf8(text).value_or(std::wstring{});
 }
 
 auto attribute(cgltf_primitive const& p, cgltf_attribute_type type) -> cgltf_accessor const* {
@@ -176,7 +176,7 @@ struct Loader {
           m.embedded = embedded(uri);
           if (m.embedded.empty() || !take(m.embedded.size(), 1)) return false;
         } else {
-          m.texture = engine::text::from_utf8(path_of(uri)).value_or(L"");
+          m.texture = engine::text::from_utf8(path_of(uri)).value_or(std::wstring{});
           if (m.texture.empty()) return false;
         }
       } else return false;
