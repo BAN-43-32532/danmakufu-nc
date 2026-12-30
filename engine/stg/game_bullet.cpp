@@ -95,7 +95,8 @@ auto OrderedSprites::submit(bool item) -> void {
         auto const&            passes = program.techniques[*tech].passes;
         runtime::VertexContext constants{.world = &state->parameters.world, .tint = state->parameters.tint};
         auto                   previous = std::move(host->binding);
-        for (auto const& [pass, code]: std::views::enumerate(passes)) {
+        for (std::size_t pass{}; pass < passes.size(); ++pass) {
+          auto const& code = passes[pass];
           if (!fx.bind(*host, fx.effect, static_cast<int>(pass), constants)) continue;
           if (!code.vertex.empty()) {
             context().draw(stream, texture->data.get(), {});

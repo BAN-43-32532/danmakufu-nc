@@ -747,7 +747,9 @@ auto Scanner::advance() -> void {
       char_value = 0;
       while (ascii_hex(ch)) {
         // The original condition includes the accumulator, not the selected digit.
-        char_value = (char_value * 16 + (ch >= L'a')) != 0 ? ch - L'a' + 10 : (ch >= L'A') ? ch - L'A' + 10 : ch - L'0';
+        char_value = (char_value * 16 + (ch >= L'a')) != 0 ? static_cast<char32_t>(ch - L'a' + 10)
+                   : (ch >= L'A')                          ? static_cast<char32_t>(ch - L'A' + 10)
+                                                           : static_cast<char32_t>(ch - L'0');
         ch         = next_char();
       }
       break;
@@ -1103,7 +1105,7 @@ class Parser {
 Parser::Parser(CompiledScript* e, Scanner* s, int funcc, NativeFunction const* funcv, bool cached, SourceAudit* report):
   lex(s), audit(report), engine(e), error(false) {
   frame.emplace_back(CompiledScript::bk_normal);
-  if (!cached) frame.front().reserve(funcc + builtins().size());
+  if (!cached) frame.front().reserve(static_cast<std::size_t>(funcc) + builtins().size());
 
   for (auto const& op: builtins()) register_function(op, false, cached);
   if (matches(e->dialect_.enabled, Dialect::ph3sx))
@@ -1169,7 +1171,7 @@ auto Parser::register_function(NativeFunction const& func, bool external, bool c
 }
 
 auto Parser::search(std::string const& name) -> Parser::Symbol* {
-  for (int i = static_cast<int>(frame.size()) - 1; i >= 0; --i) {
+  for (auto i = frame.size(); i-- > 0;) {
     if (auto it = frame[i].find(name); it != frame[i].end()) return &it->second;
   }
   return nullptr;
@@ -1208,7 +1210,7 @@ auto Parser::resolve(CompiledScript::Block* target, int arguments) const -> Comp
 }
 
 auto Parser::search_result() -> Parser::Symbol* {
-  for (int i = static_cast<int>(frame.size()) - 1; i >= 0; --i) {
+  for (auto i = frame.size(); i-- > 0;) {
     if (auto it = frame[i].find(result_key); it != frame[i].end()) return &it->second;
     if (frame[i].kind == CompiledScript::bk_sub || frame[i].kind == CompiledScript::bk_microthread) return nullptr;
   }
@@ -1580,7 +1582,9 @@ auto Parser::write_operation(CompiledScript::Block* block, char const* name, int
     return fail(diagnostic, lex->line);
   }
 
-  block->codes.push_back(CompiledScript::Code(lex->line, CompiledScript::pc_call_and_push_result, s->sub, clauses));
+  block->codes.push_back(
+    CompiledScript::Code(lex->line, CompiledScript::pc_call_and_push_result, s->sub, static_cast<unsigned>(clauses))
+  );
 }
 
 auto Parser::parse_parentheses(CompiledScript::Block* block) -> void {
@@ -1693,7 +1697,10 @@ auto Parser::parse_clause(CompiledScript::Block* block) -> void {
 
       if (lex->syntax.typed_declarations && target->name == "length" && !target->external_binding)
         write_operation(block, "length", argc);
-      else block->codes.push_back(Code(lex->line, CompiledScript::pc_call_and_push_result, target, argc));
+      else
+        block->codes.push_back(
+          Code(lex->line, CompiledScript::pc_call_and_push_result, target, static_cast<unsigned>(argc))
+        );
     } else {
       block->codes.push_back(Code(
         lex->line, CompiledScript::pc_push_variable, Code::VariableAddress{s->level, static_cast<unsigned>(s->variable)}
@@ -2315,7 +2322,7 @@ auto Parser::parse_statements(CompiledScript::Block* block, bool single) -> void
             return fail(diagnostic, lex->line);
           }
 
-          block->codes.push_back(Code(lex->line, CompiledScript::pc_call, target, argc));
+          block->codes.push_back(Code(lex->line, CompiledScript::pc_call, target, static_cast<unsigned>(argc)));
         }
     } else if (lex->next == tk_let || lex->next == tk_real_keyword) {
       if (!advance()) return;

@@ -186,7 +186,7 @@ auto parse_script_real(std::string_view prefix, bool allow_nonfinite) -> double 
 
 auto ScriptValue::as_char() const -> char32_t {
   switch (cell_.kind()) {
-  case Kind::integer  : return static_cast<char16_t>(cell_.integer());
+  case Kind::integer  : return static_cast<char32_t>(static_cast<char16_t>(cell_.integer()));
   case Kind::real     : return number() >= 0 && number() < 4294967296. ? static_cast<char32_t>(number()) : U'\0';
   case Kind::boolean  : return cell_.scalar() ? U'1' : U'0';
   case Kind::character: return static_cast<char32_t>(cell_.scalar());
@@ -904,7 +904,8 @@ auto cast(VirtualMachine* vm, int, V const* args) -> V {
   if constexpr (type == TypeData::tk_int) return V::integer(args->as_int());
   if constexpr (type == TypeData::tk_real) return {&real_descriptor, floating(*args)};
   if constexpr (type == TypeData::tk_char) {
-    auto ch = args->numeric() ? static_cast<char16_t>(truncate_integer(args->number())) : args->as_char();
+    auto ch = args->numeric() ? static_cast<char32_t>(static_cast<char16_t>(truncate_integer(args->number())))
+                              : args->as_char();
     return {&char_descriptor, static_cast<char32_t>(ch)};
   }
   if constexpr (type == TypeData::tk_boolean) return {&bool_descriptor, args->as_boolean()};
@@ -1129,7 +1130,7 @@ auto collection(Collection op, VirtualMachine* vm, int argc, V const* a) -> V {
                                                        : sx_cast(vm, V::integer(0), sx_kind(inner));
       } else return invalid_call(vm);
     }
-    items.resize(n, fill);
+    items.resize(static_cast<std::size_t>(n), fill);
   } else if (op == append) {
     items.push_back(element(a[1]));
   } else if (op == join) {
@@ -1140,12 +1141,12 @@ auto collection(Collection op, VirtualMachine* vm, int argc, V const* a) -> V {
     auto i = a[1].as_int();
     if (i < 0) i += count;
     if (i < 0 || i >= count) return invalid_call(vm);
-    items.erase(items.begin() + i);
+    items.erase(items.begin() + static_cast<std::ptrdiff_t>(i));
   } else if (op == insert) {
     auto i = a[1].as_int();
     if (i < 0) i += count;
     if (i < 0 || i > count) return invalid_call(vm);
-    items.insert(items.begin() + i, element(a[2]));
+    items.insert(items.begin() + static_cast<std::ptrdiff_t>(i), element(a[2]));
   } else if (op == replace) {
     auto to = element(a[2]);
     if (vm->get_error()) return {};
@@ -1377,7 +1378,7 @@ auto CompiledScript::lower() -> void {
     r.length = static_cast<unsigned>(b.codes.size());
     r.level  = b.level;
     if (b.lexical_parent) r.lexical_parent = b.lexical_parent->id;
-    r.arguments   = b.arguments;
+    r.arguments   = static_cast<std::uint32_t>(b.arguments);
     r.name        = b.name;
     r.kind        = b.func ? (b.external_binding ? Routine::binding : Routine::builtin) : static_cast<Routine>(b.kind);
     r.leaf        = b.leaf;
@@ -1419,10 +1420,10 @@ auto CompiledScript::lower() -> void {
       case pc_push_variable_writable:
       case pc_assign                :
       case pc_assign_writable:
-        x.operand = c.operand;
+        x.operand = static_cast<std::uint32_t>(c.operand);
         x.arg     = c.arg;
         break;
-      case pc_loop_back : x.operand = c.operand; break;
+      case pc_loop_back : x.operand = static_cast<std::uint32_t>(c.operand); break;
       case pc_push_value: {
         Literal v;
         v.form = Literal::Form::scalar;
@@ -3311,8 +3312,8 @@ slow:
                   if (target != ~0u) ip = target;
                 }
               } else {
-                auto const first = engine->program.switch_arms.begin() + sw.arms_begin;
-                auto const end   = first + sw.arms_count;
+                auto const first = engine->program.switch_arms.begin() + static_cast<std::ptrdiff_t>(sw.arms_begin);
+                auto const end   = first + static_cast<std::ptrdiff_t>(sw.arms_count);
                 auto       it    = std::ranges::lower_bound(first, end, sel, {}, &SwitchArm::key);
                 if (it != end && it->key == sel) ip = it->target;
               }

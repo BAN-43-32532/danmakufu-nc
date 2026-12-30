@@ -51,7 +51,7 @@ auto Queue::enqueue_locked(std::string path) -> bool {
     auto                  entry = catalog.resolve(files, path, root, item.ticket);
     constexpr std::size_t limit = 128u << 20u;
     if (!entry || item.ticket != generation || !entry->size || entry->size > limit) return;
-    item.encoded.resize(entry->size);
+    item.encoded.resize(static_cast<std::size_t>(entry->size));
     if (!entry->read(item.encoded) || state->cancelled) return;
     auto const header = image::probe(item.encoded);
     if (!header || std::uint64_t{header->width} * header->height > (limit - item.encoded.size()) / 4) return;

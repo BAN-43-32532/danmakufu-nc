@@ -116,7 +116,7 @@ auto Random::integer64(std::int64_t low, std::int64_t high, Observe trace) -> st
 
 auto Random::ph3_word(Observe trace) -> int {
   auto const word = generator_();
-  if (trace) trace(word);
+  if (trace) trace(static_cast<std::uint32_t>(word));
   return static_cast<int>(word >> 1u);
 }
 
@@ -135,7 +135,7 @@ auto Random::ph3_real(double low, double high, Observe trace) -> double {
   if (high < low) std::swap(low, high);
   // ph3 takes one MT word per nonconstant range and includes both endpoints.
   auto const word{generator_()};
-  if (trace) trace(word);
+  if (trace) trace(static_cast<std::uint32_t>(word));
   constexpr double scale{1.0 / 4294967295.0};
   auto const       unit{word * scale};
   if (!std::isfinite(high - low)) return std::lerp(low, high, unit);

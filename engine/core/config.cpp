@@ -161,7 +161,7 @@ auto apply_untyped_fields(record::UntypedRecordFile const& file, Configuration& 
   cfg.set_fps_type(fps_value);
   cfg.set_pad_index(pad_value);
   if (window < cfg.window_size_list().size()) {
-    auto const extent = cfg.window_size_list()[window];
+    auto const extent = cfg.window_size_list()[static_cast<std::size_t>(window)];
     int        index{};
     auto&      value = cfg.graphics["window_size"];
     presentation::choose_window({cfg.get_screen_width(), cfg.get_screen_height()}, extent, index, value);
@@ -270,7 +270,7 @@ auto detect_package_engine(std::string const& root, std::string const& path) -> 
   if (!file) return std::nullopt;
   auto const size = file->size();
   if (!size || !*size || *size > 128ull * 1024) return std::nullopt;
-  std::vector<char> source(*size);
+  std::vector<char> source(static_cast<std::size_t>(*size));
   if (!file->read_exact(0, std::as_writable_bytes(std::span{source}))) return std::nullopt;
   using utility::Token;
 
@@ -671,12 +671,13 @@ auto write_native_fields(
     for (std::size_t i = 3; i < data.size(); i += 4) data[i] = cfg.get_pad_index();
   } else {
     data[0] = static_cast<int>(keys.size());
-    for (auto [id, vk]: keys | std::views::enumerate) {
-      auto i      = 1 + 4 * static_cast<std::size_t>(id);
-      data[i]     = static_cast<int>(id);
-      data[i + 1] = vk.get_key_code();
-      data[i + 2] = cfg.get_pad_index();
-      data[i + 3] = vk.get_pad_button();
+    for (std::size_t id{}; id < keys.size(); ++id) {
+      auto const& vk = keys[id];
+      auto        i  = 1 + 4 * static_cast<std::size_t>(id);
+      data[i]        = static_cast<int>(id);
+      data[i + 1]    = vk.get_key_code();
+      data[i + 2]    = cfg.get_pad_index();
+      data[i + 3]    = vk.get_pad_button();
     }
   }
   return record.set_record_as_integer("version", 1)

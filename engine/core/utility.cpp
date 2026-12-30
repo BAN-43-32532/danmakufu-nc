@@ -193,7 +193,7 @@ auto parse_error(std::string_view path, int line, std::string_view detail) -> st
 
 Scanner::Scanner(std::span<char const> bytes) {
   auto decoded = text::decode_text(std::as_bytes(bytes), text::script_codepage());
-  if (!decoded || decoded->text.size() > static_cast<std::size_t>(INT_MAX / 2 - 2)) {
+  if (!decoded || decoded->text.size() > static_cast<std::size_t>(std::numeric_limits<int>::max() / 2 - 2)) {
     fail_scan(L"Invalid text encoding");
     return;
   }
@@ -201,7 +201,8 @@ Scanner::Scanner(std::span<char const> bytes) {
 }
 
 Scanner::Scanner(std::wstring const& text) {
-  if (text.size() > static_cast<std::size_t>(INT_MAX / 2 - 2)) fail_scan(L"Invalid text encoding");
+  if (text.size() > static_cast<std::size_t>(std::numeric_limits<int>::max() / 2 - 2))
+    fail_scan(L"Invalid text encoding");
   else source_ = text;
 }
 
@@ -531,8 +532,8 @@ auto PropertyFile::load(std::string_view path) -> bool {
   auto f = io::File::reader(io::native_path(path));
   if (!f) return false;
   auto n = f->size();
-  if (!n || *n > INT_MAX) return false;
-  std::vector<char> input(*n);
+  if (!n || *n > std::numeric_limits<int>::max()) return false;
+  std::vector<char> input(static_cast<std::size_t>(*n));
   return f->read_exact(0, std::as_writable_bytes(std::span(input))) && f->close() && parse(input);
 }
 

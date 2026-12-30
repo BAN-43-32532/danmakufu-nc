@@ -447,7 +447,8 @@ auto Decoder::read(std::span<float> samples, Loop loop) -> result<std::size_t> {
     auto const got = impl_->dispatch([&](auto& decoder) -> result<std::size_t> {
       if (impl_->resident) {
         std::ranges::copy(
-          std::span{impl_->resident->samples_}.subspan(tell() * channels, frames * channels), samples.begin()
+          std::span{impl_->resident->samples_}.subspan(static_cast<std::size_t>(tell() * channels), frames * channels),
+          samples.begin()
         );
         return frames;
       }

@@ -369,11 +369,11 @@ struct Parser {
         if (index != -1) return fail();
         index = bone_index();
         if (index < 0 || !mentioned.insert(index).second) return fail(L"Invalid bone hierarchy");
-        model.bones[index].parent = parent;
+        model.bones[static_cast<std::size_t>(index)].parent = parent;
       } else if (key == "InitPostureMatrix") {
         if (index < 0) return fail(L"Missing bone name");
         expect("=");
-        model.bones[index].rest = matrix();
+        model.bones[static_cast<std::size_t>(index)].rest = matrix();
       } else if (key == "Node") {
         if (index < 0) return fail();
         node(index);
@@ -407,7 +407,7 @@ struct Parser {
     }
     if (index < 0 || std::cmp_greater_equal(index, a.tracks.size()) || !t.valid())
       return fail(L"Invalid animation keys");
-    a.tracks[index] = std::move(t);
+    a.tracks[static_cast<std::size_t>(index)] = std::move(t);
   }
 
   auto animation() -> void {
@@ -565,7 +565,7 @@ auto Elfreina::matrices(Pose pose) const -> result<std::vector<Mat4>> {
     auto m = math::mul(sample(a.tracks[i], {a.duration, static_cast<double>(time)}), bone.rest);
     if (bone.parent >= 0) {
       if (!self(static_cast<std::size_t>(bone.parent))) return false;
-      m = math::mul(m, world[bone.parent]);
+      m = math::mul(m, world[static_cast<std::size_t>(bone.parent)]);
     }
     world[i]  = m;
     result[i] = math::mul(bone.offset, m);
@@ -584,7 +584,7 @@ auto Elfreina::bone_matrix(Pose pose, std::wstring_view name, Placement transfor
   if (!values) return {};
   Mat4 inverse{};
   if (!session::inverse(&inverse, nullptr, &bone->offset)) return {};
-  auto m         = math::mul(inverse, (*values)[bone - bones.begin()]);
+  auto m         = math::mul(inverse, (*values)[static_cast<std::size_t>(bone - bones.begin())]);
   auto [s, a, p] = transform;
   auto rad       = [](double deg) { return static_cast<float>(deg * (std::numbers::pi_v<float> / 180.f)); };
   auto rot = math::mul(math::mul(math::rotation_z(rad(a.z)), math::rotation_x(rad(a.x))), math::rotation_y(rad(a.y)));

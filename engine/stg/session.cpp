@@ -41,7 +41,7 @@ auto StageState::record(StageReplayData& data) const noexcept -> void {
 auto StageState::close(StageReplayData& data, int now) noexcept -> void {
   end_time = now;
   if (!replay) {
-    data.end_frame  = frame;
+    data.end_frame  = static_cast<std::uint32_t>(frame);
     data.last_score = score;
   }
 }

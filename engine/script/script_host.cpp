@@ -2,11 +2,10 @@ module;
 #ifdef _WIN32
 #  include <version>
 #  include <windows.h>
-#else
-#  include <sys/time.h>
 #endif
 module dnc.engine.script.client;
 import std;
+import dnc.vendor.sdl;
 import dnc.engine.asset.unicode;
 import dnc.engine.core.directory;
 import dnc.engine.core.type;
@@ -65,17 +64,11 @@ auto disk_name(std::wstring path) -> std::wstring {
 auto client_thread_id() noexcept -> std::uint64_t { return std::hash<std::thread::id>{}(std::this_thread::get_id()); }
 
 auto local_datetime() -> std::wstring {
-  auto const now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-  std::tm    date{};
-  if (!localtime_r(&now, &date)) return {};
+  SDL_Time     now{};
+  SDL_DateTime date{};
+  if (!SDL_GetCurrentTime(&now) || !SDL_TimeToDateTime(now, &date, true)) return {};
   return std::format(
-    L"{:04}{:02}{:02}{:02}{:02}{:02}",
-    date.tm_year + 1900,
-    date.tm_mon + 1,
-    date.tm_mday,
-    date.tm_hour,
-    date.tm_min,
-    date.tm_sec
+    L"{:04}{:02}{:02}{:02}{:02}{:02}", date.year, date.month, date.day, date.hour, date.minute, date.second
   );
 }
 
@@ -108,7 +101,7 @@ auto asset_index(
   auto const path = cache.directory.empty() ? std::wstring{} : cache.directory + std::format(L"/{:016x}.asset", digest);
   constexpr auto limit = 2uz << 20;
   if (!path.empty()) {
-    if (auto file = io::File::reader(path)) {
+    if (auto file = io::File::reader(io::native_path(path))) {
       auto const                   size = file->size().value_or(0);
       std::array<std::uint64_t, 2> header{};
       if (
@@ -117,7 +110,7 @@ auto asset_index(
         && file->read_exact(0, std::as_writable_bytes(std::span{header}))
         && header.front() == digest
       ) {
-        std::string data(size - sizeof header, '\0');
+        std::string data(static_cast<std::size_t>(size - sizeof header), '\0');
         auto        bytes = std::as_writable_bytes(std::span{data});
         if (
           file->read_exact(sizeof header, bytes)
@@ -159,7 +152,7 @@ auto asset_index(
     auto const       bytes = std::as_bytes(std::span{data});
     std::array const header{digest, script::fingerprint(bytes, digest)};
     if (bytes.size() + sizeof header <= limit)
-      static_cast<void>(io::atomic_write(path, bytes, false, std::as_bytes(std::span{header})));
+      static_cast<void>(io::atomic_write(io::native_path(path), bytes, false, std::as_bytes(std::span{header})));
   }
   return result;
 }

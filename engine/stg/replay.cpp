@@ -179,7 +179,7 @@ struct Reader {
       || std::cmp_not_equal(count, data->size() / sizeof(T))
     )
       return false;
-    target.resize(count);
+    target.resize(static_cast<std::size_t>(count));
     std::ranges::copy(*data, std::as_writable_bytes(std::span{target}).begin());
     return true;
   }
@@ -376,7 +376,7 @@ auto read_file(std::string const& path) -> result<ReplayBytes> {
   if (!file) return std::unexpected{error::read_failed};
   auto n = file->size();
   if (!n || *n > limit) return std::unexpected{error::read_failed};
-  ReplayBytes data(*n);
+  ReplayBytes data(static_cast<std::size_t>(*n));
   if (!file->read_exact(0, data) || !file->close()) return std::unexpected{error::read_failed};
   return data;
 }
@@ -505,7 +505,7 @@ auto StageReplayData::average_fps() const noexcept -> double {
 
 auto StageReplayData::fps_at(int frame) const noexcept -> float {
   if (frame < 0 || std::cmp_greater_equal(frame / 60, fps.size())) return 0;
-  auto value = fps[frame / 60];
+  auto value = fps[static_cast<std::size_t>(frame / 60)];
   return value >= 0 && value < 2147483648.0f ? std::trunc(value) : 0;
 }
 

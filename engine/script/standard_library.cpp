@@ -617,7 +617,7 @@ struct ScriptApi {
   }
 
   static auto parse_integer(std::string_view digits, std::int64_t radix) -> std::int64_t {
-    while (!digits.empty() && ascii::space(digits.front())) digits.remove_prefix(1);
+    while (!digits.empty() && ascii::space(static_cast<unsigned char>(digits.front()))) digits.remove_prefix(1);
     bool negative = digits.starts_with('-');
     if (negative || digits.starts_with('+')) digits.remove_prefix(1);
     if ((radix == 0 || radix == 16) && (digits.starts_with("0x") || digits.starts_with("0X"))) {
@@ -1582,7 +1582,7 @@ struct ScriptApi {
         }
         int n{};
         while (i < format.size() && format[i] >= '0' && format[i] <= '9') {
-          n = n * 10 + format[i++] - '0';
+          n = n * 10 + static_cast<int>(format[i++]) - '0';
           if (n > 4096) break;
         }
         return n;
@@ -1611,7 +1611,7 @@ struct ScriptApi {
       bool numeric = false;
       if (kind == 's' && code == 's') {
         part = codepoints(item);
-        if (precision >= 0 && std::cmp_less(precision, part.size())) part.resize(precision);
+        if (precision >= 0 && std::cmp_less(precision, part.size())) part.resize(static_cast<std::size_t>(precision));
       } else if (kind == 'f' && std::u32string_view{U"fFeEgGaA"}.contains(code)) {
         double v = item.as_real(true);
         numeric  = std::isfinite(v);
@@ -1664,16 +1664,17 @@ struct ScriptApi {
           if (precision || magnitude) part.assign(text.data(), result.ptr);
           if (code == 'X')
             for (auto& ch: part) ch = ascii::to_upper(ch);
-          if (std::cmp_greater(precision, part.size())) part.insert(0, precision - part.size(), '0');
+          if (std::cmp_greater(precision, part.size()))
+            part.insert(0, static_cast<std::size_t>(precision) - part.size(), '0');
           if (options.contains('#') && base == 16 && magnitude) prefix = code == 'x' ? U"0x" : U"0X";
           if (options.contains('#') && base == 8 && !part.starts_with('0')) prefix = U"0";
         }
       } else return invalid();
       auto size = prefix.size() + part.size();
       if (std::cmp_greater(width, size)) {
-        if (left) part.append(width - size, ' ');
-        else if (numeric && options.contains('0')) part.insert(0, width - size, '0');
-        else out.append(width - size, ' ');
+        if (left) part.append(static_cast<std::size_t>(width) - size, ' ');
+        else if (numeric && options.contains('0')) part.insert(0, static_cast<std::size_t>(width) - size, '0');
+        else out.append(static_cast<std::size_t>(width) - size, ' ');
       }
       out += prefix;
       out += part;

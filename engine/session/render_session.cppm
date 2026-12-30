@@ -987,7 +987,9 @@ struct PrimitiveBuffer: VertexStorage<V> {
 
   auto vertex_count() const noexcept -> int { return static_cast<int>(this->count); }
 
-  auto vertex(int i) -> V* { return static_cast<unsigned>(i) < this->count ? &this->vertices()[i] : nullptr; }
+  auto vertex(int i) -> V* {
+    return static_cast<unsigned>(i) < this->count ? &this->vertices()[static_cast<unsigned>(i)] : nullptr;
+  }
 
   auto set_vertex(int i, V const& v) -> void {
     if (auto* p = vertex(i)) {

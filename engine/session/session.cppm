@@ -82,7 +82,7 @@ class EngineCore {
       config.output_sample_rate,
       config.follow_speed ? static_cast<double>(config.game_fps) / 60. : 1.
     ),
-    runtime{std::move(initial), io::native_path(config.scripts)} {
+    runtime{std::move(initial), io::wide_path(config.scripts)} {
     auto& options  = runtime.options;
     options.mode   = config.jit;
     options.target = config.plan.level() >= simd::tier::avx2 ? script::Isa::avx2 : script::Isa::sse2;

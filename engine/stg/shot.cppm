@@ -77,9 +77,9 @@ struct ShotStyle {
     };
 
     auto evaluate(Phase phase) const -> double {
-      auto const [remaining, mode] = phase;
-      double t                     = rate != 0. ? remaining / rate : 0;
-      if (mode != 1) return std::ranges::min(start + t, end);
+      auto const [remaining, phase_mode] = phase;
+      double t                           = rate != 0. ? remaining / rate : 0;
+      if (phase_mode != 1) return std::ranges::min(start + t, end);
       if (lerp == 1) t = t * t * (3 - 2 * t);
       if (lerp == 2) t = t * t * t * (10 + t * (6 * t - 15));
       if (lerp == 3) t *= t;

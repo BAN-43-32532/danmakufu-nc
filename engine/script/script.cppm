@@ -98,9 +98,12 @@ class TaskQueue {
       gap_ = at;
       return;
     }
-    if (gap_ > at) std::ranges::move_backward(rows_.begin() + at, rows_.begin() + gap_, rows_.begin() + gap_ + spare);
+    if (gap_ > at)
+      std::ranges::move_backward(
+        std::span{rows_}.subspan(at, gap_ - at), std::span{rows_}.subspan(gap_ + spare).begin()
+      );
     else if (gap_ < at)
-      std::ranges::move(rows_.begin() + gap_ + spare, rows_.begin() + at + spare, rows_.begin() + gap_);
+      std::ranges::move(std::span{rows_}.subspan(gap_ + spare, at - gap_), std::span{rows_}.subspan(gap_).begin());
     gap_ = at;
   }
 
@@ -185,7 +188,7 @@ struct FlatTask {
     auto const level = caller->sub->level;
     auto const n     = caller->display.length;
     while (display.capacity <= level || display.capacity < n) display.expand();
-    std::ranges::copy_n(caller->display.at, n, display.at);
+    std::ranges::copy_n(caller->display.at, static_cast<std::ptrdiff_t>(n), display.at);
     if (n < level) std::ranges::fill(display.at + n, display.at + level, nullptr);
     display.at[level] = caller;
     display.length    = std::ranges::max(static_cast<unsigned>(n), static_cast<unsigned>(level + 1));

@@ -29,7 +29,9 @@ auto snapshot(ScriptCommonData& area, ReplayValues& values, bool typed) -> bool 
     auto* entry = record.get_entry(key);
     if (!entry) return false;
     auto& bytes = entry->get_buffer_ref();
-    values[key] = std::ranges::to<ReplayBytes>(std::as_bytes(std::span(bytes.get_pointer(), bytes.get_size())));
+    values[key] = std::ranges::to<ReplayBytes>(
+      std::as_bytes(std::span(bytes.get_pointer(), static_cast<std::size_t>(bytes.get_size())))
+    );
   }
   return true;
 }
