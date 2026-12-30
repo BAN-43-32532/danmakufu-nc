@@ -71,9 +71,10 @@
       "binaryDir": "$env{HOME}/dnc-build-linux-gcc",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "DNC_ENABLE_LTO": "OFF",
-        "CMAKE_C_COMPILER": "gcc-16",
-        "CMAKE_CXX_COMPILER": "g++-16"
+        "DNC_ENABLE_LTO": "ON",
+        "CMAKE_C_COMPILER": "$env{DNC_GCC_ROOT}/bin/gcc",
+        "CMAKE_CXX_COMPILER": "$env{DNC_GCC_ROOT}/bin/g++",
+        "CMAKE_BUILD_RPATH": "$env{DNC_GCC_ROOT}/lib64"
       }
     },
     {

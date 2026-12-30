@@ -49,4 +49,8 @@ add_test(NAME archiver COMMAND dnc_archiver_test)
 get_property(test_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 foreach(target IN LISTS test_targets)
     dnc_configure_compiler(${target})
+    # GNU fat archives carry both native and LTO code. Select the test link
+    # mode explicitly so the linker does not mix them during archive extraction.
+    target_link_options(${target} PRIVATE
+        "$<$<CXX_COMPILER_ID:GNU>:$<IF:$<AND:${dnc_lto},$<BOOL:${DNC_TEST_LTO}>>,${dnc_lto_flag},-fno-lto>>")
 endforeach()
