@@ -73,7 +73,7 @@ struct MotionHistory {
     // Reserve half the collision radius for a curve's sagitta and one quarter of a step
     // for variation in acceleration. Never bridge a stop, reversal or topology change.
     auto const tolerance = std::ranges::min(.5 * pose.radius, .25 * speed);
-    if (!speed) return pose.from;
+    if (speed == 0.) return pose.from;
     if (
       v1.dot(v2) <= 0
       || v0.dot(v1) <= 0

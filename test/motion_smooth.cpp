@@ -4,6 +4,7 @@ import dnc.engine.core.runtime;
 import dnc.engine.session.render_session;
 import dnc.engine.script;
 import dnc.engine.stg.actor;
+import dnc.engine.stg.replay;
 import dnc.engine.platform.input_map;
 import dnc.engine.core.record;
 
@@ -130,9 +131,9 @@ auto scripts() -> void {
   using enum Op;
   Program p;
   p.blocks.resize(3);
-  p.blocks[0] = {.length = 8, .level = 2, .arguments = 1, .kind = Routine::loop};
+  p.blocks[0] = {.length = 8, .level = 2, .arguments = 1, .kind = Routine::loop, .name = {}};
   p.blocks[1] = {.kind = Routine::binding, .name = "ObjMove_SetPosition"};
-  p.blocks[2] = {.kind = Routine::builtin, .primitive = Primitive::mul};
+  p.blocks[2] = {.kind = Routine::builtin, .primitive = Primitive::mul, .name = {}};
   p.literals.resize(3);
   for (auto i = 0uz; i < 3; ++i) {
     p.literals[i].kind   = Kind::real;
@@ -212,7 +213,7 @@ auto determinism() -> void {
 
   struct Trace {
     std::vector<std::uint64_t> state;
-    std::vector<char>          tape;
+    ReplayBytes                tape;
   };
 
   auto run = [](Mode mode, bool delay) {
@@ -280,8 +281,18 @@ auto determinism() -> void {
     }
     record::RecordBuffer buffer;
     check(recorder.write(buffer));
-    auto encoded = buffer.encode();
+    ReplayData replay;
+    replay.average_fps  = 60.;
+    replay.player_id    = "preview";
+    auto& recording     = replay.stages[1];
+    recording.rand_seed = 123;
+    recording.end_frame = seconds * 60;
+    recording.fps.assign(seconds, 60.f);
+    recording.key_record.resize(static_cast<std::size_t>(buffer.get_record_as_integer("count")));
+    check(buffer.get_record("data", recording.key_record.data(), std::span{recording.key_record}.size_bytes()));
+    auto encoded = encode_replay(replay);
     check(encoded.has_value());
+    check(decode_replay(*encoded).has_value());
     out.tape = std::move(*encoded);
     return out;
   };
@@ -291,9 +302,7 @@ auto determinism() -> void {
       auto const test = run(mode, delay);
       check(test.state == base.state && test.tape == base.tape);
     }
-    std::println(
-      "native A/B/C delay={} words={} recording_bytes={} identical", delay, base.state.size(), base.tape.size()
-    );
+    std::println("native A/B/C delay={} words={} dat_bytes={} identical", delay, base.state.size(), base.tape.size());
   }
 }
 
