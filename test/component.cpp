@@ -3762,8 +3762,8 @@ int main() {
   native::scenes();
   coordination::run();
   std::println("Native STG bindings, replay boundaries and reentrant scene coordination passed");
-  auto root    = fs::temp_directory_path()
-               / ("dnc-components-" + std::to_string(chrono::steady_clock::now().time_since_epoch().count()));
+  auto root = fs::temp_directory_path()
+            / ("dnc-components-" + std::to_string(chrono::steady_clock::now().time_since_epoch().count()));
   check(fs::create_directory(root));
   common_data(root);
   native_hosts(root);

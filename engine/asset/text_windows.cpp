@@ -542,7 +542,9 @@ struct GlyphAtlas::Impl {
       lines.empty() || FAILED(IDWriteTextLayout_GetLineMetrics(layout.get(), lines.data(), metrics.lineCount, &count))
     )
       return unavailable;
-    TextQuads                             result{metrics.widthIncludingTrailingWhitespace, metrics.height, {}};
+    TextQuads result{};
+    result.width  = metrics.widthIncludingTrailingWhitespace;
+    result.height = metrics.height;
     std::vector<graphics::SpriteInstance> strokes, body;
     std::vector<glyph_page>               stroke_pages, body_pages;
     auto const                            radius = static_cast<unsigned>(std::ceil(style.outline_width_px * scale));
