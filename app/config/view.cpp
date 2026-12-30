@@ -339,7 +339,9 @@ auto View::graphics() -> Action {
   auto&       gpu      = draft.graphics.at("gpu");
   auto const  index    = static_cast<std::size_t>(labels::index(gpus, gpu));
   auto        gpu_name = [&](auto i) {
-    return label(i == 0 && !available[1] && !available[2] ? labels::cpu_rendering : labels::gpu[i]);
+    return label(
+      i == 0 && !available[1] && !available[2] ? labels::cpu_rendering : labels::gpu[static_cast<unsigned>(i)]
+    );
   };
   if (available[index]) gpu_preview = gpu_name(index);
   else {

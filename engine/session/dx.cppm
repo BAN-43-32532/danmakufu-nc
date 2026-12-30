@@ -466,20 +466,20 @@ class DxScript: public runtime::ScriptClientBase {
     auto& manager = object_table();
     float result  = 0;
     if constexpr (part == Transform::position) {
-      if (typed_script() && !manager.is_existing_object(id)) {
+      if (typed_script() && !manager.is_existing_object(static_cast<unsigned>(id))) {
         if (!ports_.graphics || axis == &math::Vec3::z) return 0;
         return static_cast<float>(ports_.graphics->invalid_position[axis == &math::Vec3::y]);
       }
     }
-    if (manager.is_sprite_slot(id)) {
-      auto const row     = manager.row_index(id);
+    if (manager.is_sprite_slot(static_cast<unsigned>(id))) {
+      auto const row     = manager.row_index(static_cast<unsigned>(id));
       auto&      columns = manager.sprites_;
       if constexpr (part == Transform::position) result = columns.position[row].*axis;
       if constexpr (part == Transform::angle) result = columns.angle[row].*axis;
       if constexpr (part == Transform::scale) result = columns.scale[row].*axis;
-    } else if (manager.is_body_slot(id)) {
-      auto const row     = manager.row_index(id);
-      auto&      columns = manager.body_columns(id);
+    } else if (manager.is_body_slot(static_cast<unsigned>(id))) {
+      auto const row     = manager.row_index(static_cast<unsigned>(id));
+      auto&      columns = manager.body_columns(static_cast<unsigned>(id));
       if constexpr (part == Transform::position) {
         if constexpr (axis == &math::Vec3::z) result = columns.z[row];
         else result = static_cast<float>(manager.body_axis_ref(id, axis == &math::Vec3::y));
@@ -1927,4 +1927,9 @@ class DxScript: public runtime::ScriptClientBase {
 
 [[nodiscard]] auto dx_functions() noexcept -> std::span<script::NativeFunction const>;
 auto               register_dx_bindings(DxScript&) -> void;
+#if defined(__clang__)
+auto binding_metadata(DxScript*) -> script::BindingMetadata<script::capture_bindings<DxScript>()>;
+auto binding_metadata(DxScript::DxConstant*)
+  -> script::BindingMetadata<script::capture_constants<DxScript::DxConstant>()>;
+#endif
 }  // namespace engine::dx

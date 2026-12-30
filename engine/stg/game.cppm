@@ -4860,4 +4860,15 @@ template<class T>
   if (auto* raw = as_stg<T>(obj.get())) return {obj, raw};
   return {};
 }
+#if defined(__clang__)
+auto binding_metadata(StgControlScript*) -> script::BindingMetadata<script::capture_bindings<StgControlScript>()>;
+auto binding_metadata(StgStageScript*) -> script::BindingMetadata<script::capture_bindings<StgStageScript>()>;
+auto binding_metadata(StgControlConstantTail*)
+  -> script::BindingMetadata<script::capture_constants<StgControlConstantTail>()>;
+auto binding_metadata(StgStageConstant*) -> script::BindingMetadata<script::capture_constants<StgStageConstant>()>;
+auto binding_metadata(StgStageItemConstant*)
+  -> script::BindingMetadata<script::capture_constants<StgStageItemConstant>()>;
+auto binding_metadata(StgStagePlayerConstant*)
+  -> script::BindingMetadata<script::capture_constants<StgStagePlayerConstant>()>;
+#endif
 }  // namespace engine::stg::game

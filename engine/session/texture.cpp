@@ -218,7 +218,7 @@ auto TextureCatalog::target(std::string const& name, session::Extent screen, boo
     return {};
   // The classic API pads the canvas. CreateRenderTargetEx supplies actual pixel dimensions.
   auto extent = [exact, strict_gt](unsigned n) { return exact ? n : graphics::target_extent(n, strict_gt); };
-  auto w = extent(screen.width), h = extent(screen.height);
+  auto w = extent(static_cast<unsigned>(screen.width)), h = extent(static_cast<unsigned>(screen.height));
   if (!w || !h) return {};
   auto ticket = reserve(name);
   if (
@@ -232,7 +232,10 @@ auto TextureCatalog::target(std::string const& name, session::Extent screen, boo
       std::scoped_lock lock(index_->gate);
       if (index_->named.contains(name)) return {};
       auto it = index_->entries.find(name);
-      if (it != index_->entries.end() && it->second.owner_equal(ticket.entry)) index_->entries.erase(it);
+      if (
+        it != index_->entries.end() && !it->second.owner_before(ticket.entry) && !ticket.entry.owner_before(it->second)
+      )
+        index_->entries.erase(it);
     }
     ticket = reserve(name);
   }

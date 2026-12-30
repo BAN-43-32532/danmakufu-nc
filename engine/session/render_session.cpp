@@ -776,11 +776,11 @@ auto RenderSession::readback(gfx::RenderTargetHandle handle, image::Image& image
     };
     if (r.left >= r.right || r.top >= r.bottom) return false;
     auto stride = w;
-    w           = r.right - r.left;
-    h           = r.bottom - r.top;
+    w           = static_cast<unsigned>(r.right - r.left);
+    h           = static_cast<unsigned>(r.bottom - r.top);
     for (unsigned y = 0; y < h; ++y) {
       auto const dst = 4uz * y * w;
-      auto const src = 4uz * ((r.top + y) * stride + r.left);
+      auto const src = 4uz * ((static_cast<unsigned>(r.top) + y) * stride + static_cast<unsigned>(r.left));
       if (src != dst) std::ranges::copy(std::span{data}.subspan(src, 4uz * w), data.data() + dst);
     }
     data.resize(4uz * w * h);
@@ -813,7 +813,7 @@ auto RenderSession::report_capture(image::Image const& pixels, std::string& repo
     darkest   = std::ranges::min(darkest, r);
     lightest  = std::ranges::max(lightest, r);
     colored  += std::ranges::max({r, g, b}) - std::ranges::min({r, g, b}) > 8;
-    sum      += 54 * r + 183 * g + 19 * b;
+    sum      += static_cast<unsigned>(54 * r + 183 * g + 19 * b);
   }
   release_scratch();
   epoch_.advance();
@@ -1103,9 +1103,9 @@ auto RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
                 || bounds.max_y + trim_margin_texels < image->src_height);
       }
       for (int j = 0; j < count; j += 2) {
-        auto                v = corners(j);
-        auto                x = [&](int i) { return gfx::pixel_edge(v[i].position.x, viewport.x); };
-        auto                y = [&](int i) { return gfx::pixel_edge(v[i].position.y, viewport.y); };
+        auto v = corners(j);
+        auto x = [&](int i) { return gfx::pixel_edge(v[static_cast<unsigned>(i)].position.x, viewport.x); };
+        auto y = [&](int i) { return gfx::pixel_edge(v[static_cast<unsigned>(i)].position.y, viewport.y); };
         gfx::SpriteInstance quad{
           x(0),
           y(0),
@@ -1193,7 +1193,7 @@ auto RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
   }
   std::size_t next = 0;
   auto        emit = [&](int i) {
-    if (!indices.empty()) i = static_cast<unsigned short>(indices[i]);
+    if (!indices.empty()) i = static_cast<unsigned short>(indices[static_cast<unsigned>(i)]);
     if (format == 3) {
       draw.skin.push_back(static_cast<gfx::SkinVertex const*>(vertices)[i]);
       return;

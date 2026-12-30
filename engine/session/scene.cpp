@@ -87,7 +87,8 @@ constexpr auto min_symmetry_gain{0.02};
 }
 
 [[nodiscard]] constexpr auto clipped_extent(int start, int end, std::uint32_t size) noexcept -> int {
-  auto const bound = std::saturating_cast<int>(size);
+  auto const bound =
+    static_cast<int>(std::ranges::min(size, static_cast<decltype(size)>(std::numeric_limits<int>::max())));
   return std::ranges::clamp(end, 0, bound) - std::ranges::clamp(start, 0, bound);
 }
 

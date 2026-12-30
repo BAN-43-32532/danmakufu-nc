@@ -322,7 +322,7 @@ auto SpriteList2DBuffer::add_vertex(Extent size, Transform3D const& transform, b
   auto start = count;
   auto out   = resize(count + 6);
   if (start <= 4) std::ranges::copy_n(quad.begin(), static_cast<std::ptrdiff_t>(start), out.begin());
-  for (auto i: {0, 2, 1, 1, 2, 3}) out[start++] = corners[i];
+  for (auto i: {0u, 2u, 1u, 1u, 2u, 3u}) out[start++] = corners[i];
 }
 
 auto SpriteList2DBuffer::close_vertex(Transform3D& transform) -> void {
@@ -335,8 +335,8 @@ auto SpriteList2DBuffer::close_vertex(Transform3D& transform) -> void {
 auto Sprite3DBuffer::world(Transform3D const& transform, Mat4 const* view) -> Mat4 {
   if (!view) return transform.calculate_world_matrix();
   auto inv = math::identity();
-  for (int i = 0; i < 3; ++i)
-    for (int j = 0; j < 3; ++j) inv.m[i][j] = view->m[j][i];
+  for (unsigned i = 0; i < 3; ++i)
+    for (unsigned j = 0; j < 3; ++j) inv.m[i][j] = view->m[j][i];
   auto mat = transform.local(&inv);
   auto p   = project_point({}, transform.mat_relative_);
   return mul(mat, math::translation(p.x, p.y, p.z));

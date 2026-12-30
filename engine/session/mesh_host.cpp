@@ -105,8 +105,7 @@ auto MeshCatalog::acquire(std::string const& path, engine::FunctionRef<MeshResul
 
 auto MeshInstance::bone(mesh::Pose pose, std::string_view name) const -> math::Mat4 {
   if (asset && asset->model)
-    return asset->model->bone_matrix(pose, io::native_path(name), {scale_, angle_, position_})
-      .value_or(math::identity());
+    return asset->model->bone_matrix(pose, io::wide_path(name), {scale_, angle_, position_}).value_or(math::identity());
   return math::identity();
 }
 

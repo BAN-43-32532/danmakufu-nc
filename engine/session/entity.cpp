@@ -49,7 +49,7 @@ auto Object::set_object_manager(Objects* manager) -> void {
 }
 
 auto Object::get_render_priority_i() const -> int {
-  return manager_ ? priority_index(manager_->get_render_bucket_capacity()) : 0;
+  return manager_ ? priority_index(static_cast<std::size_t>(manager_->get_render_bucket_capacity())) : 0;
 }
 
 auto Object::prim_part() noexcept -> Primitive* { return primitive_part_ ? static_cast<Primitive*>(this) : nullptr; }
@@ -128,14 +128,14 @@ Lines::Lines(): FileObject(Class::lines) {}
 Binary::Binary(): FileObject(Class::binary) {}
 
 auto FileObject::open_r(std::string const& path, bool extended) -> bool {
-  auto const native = io::native_path(path);
+  auto const native = io::wide_path(path);
   auto const format = extended ? script::line_format::extended : script::line_format::classic;
   return kind == Class::lines ? static_cast<Lines&>(*this).file_.open_read(native, format)
                               : static_cast<Binary&>(*this).file.open_read(native);
 }
 
 auto FileObject::open_w(std::string const& path, bool extended) -> bool {
-  auto const                native = io::native_path(path);
+  auto const                native = io::wide_path(path);
   auto const                root   = utility::PathProperty::get_module_directory();
   script::WriteTarget const target{.path = native, .allowed_root = root};
   if (kind == Class::binary) return static_cast<Binary&>(*this).file.open_rw(target);
@@ -291,7 +291,7 @@ auto Text::get_text_count_cu() -> std::vector<int> {
 
 auto Model::bone(std::string_view name) -> math::Mat4 {
   update_mesh(*this);
-  return mesh_ ? mesh_->bone({io::native_path(anime_), static_cast<double>(time_)}, name) : math::identity();
+  return mesh_ ? mesh_->bone({io::wide_path(anime_), static_cast<double>(time_)}, name) : math::identity();
 }
 
 auto SpriteAnimation::advance() -> session::Rect {
@@ -506,8 +506,8 @@ auto Object::draw_object() -> void {
       graphics.light.direction = lighting.direction.value_or(previous.direction);
       mesh->draw(
         {
-          {                     graphics,                           matrix},
-          {io::native_path(model.anime_), static_cast<double>(model.time_)},
+          {                   graphics,                           matrix},
+          {io::wide_path(model.anime_), static_cast<double>(model.time_)},
           effect.get()
       },
         [&](session::VertexStream stream, runtime::TextureEntry const* texture) {
@@ -558,7 +558,7 @@ auto Objects::delete_object(int id) -> void {
   sprite_filters.erase(id);
   slot_targets.erase(id);
   untransformed.erase(id);
-  if (id >= 0 && std::cmp_less(id, exist_frames.size())) exist_frames[id] = 0;
+  if (id >= 0 && std::cmp_less(id, exist_frames.size())) exist_frames[static_cast<unsigned>(id)] = 0;
   if (id < 0) return;
   auto index = static_cast<unsigned>(id);
   if (!is_existing_object(index)) return;

@@ -12,11 +12,11 @@ auto Matrices::set_size(int size) -> void {
 }
 
 auto Matrices::set_matrix(int index, math::Mat4 const& value) noexcept -> void {
-  if (index >= 0 && index < get_size()) bones_[index] = value;
+  if (index >= 0 && index < get_size()) bones_[static_cast<unsigned>(index)] = value;
 }
 
 auto Matrices::get_matrix(int index) const noexcept -> math::Mat4 {
-  return index >= 0 && index < get_size() ? bones_[index] : math::identity();
+  return index >= 0 && index < get_size() ? bones_[static_cast<unsigned>(index)] : math::identity();
 }
 
 auto Matrices::palette(math::Mat4 const& world) const -> std::vector<math::Mat4> {
@@ -64,7 +64,7 @@ auto hsv(PackedColor color, Hsv input) noexcept -> PackedColor {
     {{a, t, p}, {q, a, p}, {p, a, t}, {p, q, a}, {t, p, a}, {a, p, q}}
   };
   auto index     = static_cast<int>(std::fmod(sector, 6.f));
-  auto [r, g, b] = index < 0 ? Rgb{} : values[index];
+  auto [r, g, b] = index < 0 ? Rgb{} : values[static_cast<unsigned>(index)];
   return set_color_b(set_color_g(set_color_r(color, r), g), b);
 }
 
@@ -107,7 +107,10 @@ auto lit_color(ColorValue base, ColorValue light, PackedColor color) noexcept ->
 auto transform_point(math::Vec4 p, math::Mat4 const& transform) noexcept -> math::Vec4 {
   auto at = [&](int i) {
     auto const& m = transform.m;
-    return p.x * m[0][i] + p.y * m[1][i] + p.z * m[2][i] + m[3][i];
+    return p.x * m[0][static_cast<unsigned>(i)]
+         + p.y * m[1][static_cast<unsigned>(i)]
+         + p.z * m[2][static_cast<unsigned>(i)]
+         + m[3][static_cast<unsigned>(i)];
   };
   return {at(0), at(1), at(2), at(3)};
 }

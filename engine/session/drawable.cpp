@@ -189,7 +189,7 @@ Label::Label() {
 }
 
 auto Label::set_font_type(std::string_view name) -> void {
-  options.font.family  = io::native_path(name).substr(0, 31);
+  options.font.family  = io::wide_path(name).substr(0, 31);
   options.font.charset = std::ranges::all_of(
                            name,
                            [](char c) {

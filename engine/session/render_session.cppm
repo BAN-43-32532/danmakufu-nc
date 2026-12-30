@@ -569,12 +569,12 @@ class ScenePool {
   auto set_limit(int n) -> void {
     if (n > 0) {
       limit_ = n;
-      if (world_.capacity()) grow(n);
+      if (world_.capacity()) grow(static_cast<std::size_t>(n));
     }
   }
 
   auto ensure_space() -> void {
-    if (!world_.capacity()) grow(limit_);
+    if (!world_.capacity()) grow(static_cast<std::size_t>(limit_));
     if (world_.unused() <= world_.capacity() / 2) {
       int old = limit_;
       set_limit(old + std::ranges::max(1, old / 2));
@@ -739,7 +739,9 @@ class SkinBuffer {
 
   [[nodiscard]] auto size() const noexcept -> int { return static_cast<int>(source_.size()); }
 
-  [[nodiscard]] auto vertex(int i) noexcept -> BlendVertex<N>* { return i >= 0 && i < size() ? &source_[i] : nullptr; }
+  [[nodiscard]] auto vertex(int i) noexcept -> BlendVertex<N>* {
+    return i >= 0 && i < size() ? &source_[static_cast<unsigned>(i)] : nullptr;
+  }
 
   auto set(int i, BlendVertex<N> const& value) -> void {
     if (auto* v = vertex(i)) *v = value;
@@ -762,7 +764,7 @@ class SkinBuffer {
     if (!v || b.slot < 0 || std::cmp_greater_equal(b.slot, N)) return;
     auto shift = 8u * static_cast<unsigned>(b.slot);
     v->indices = (v->indices & ~(255u << shift)) | (std::uint32_t{b.bone} << shift);
-    if (std::cmp_less(b.slot, N - 1)) v->weights[b.slot] = b.weight;
+    if (std::cmp_less(b.slot, N - 1)) v->weights[static_cast<unsigned>(b.slot)] = b.weight;
   }
 
   [[nodiscard]] auto center() const noexcept -> math::Vec3 {

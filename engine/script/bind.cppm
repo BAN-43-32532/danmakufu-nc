@@ -121,6 +121,33 @@ consteval auto annotated_functions() {
   return std::define_static_array(functions);
 }
 
+// Clang serializes the annotation type but loses aggregate values when importing
+// a PCM. Materialize those values as structural template arguments in their owner.
+export template<auto Entries>
+struct BindingMetadata {
+  static consteval auto get(std::size_t i) { return Entries[i]; }
+};
+
+export template<class Host>
+consteval auto capture_bindings() {
+  constexpr auto                       members = annotated_functions<Host>();
+  std::array<ScriptFn, members.size()> result{};
+  std::size_t                          i{};
+  for (auto fn: members) result[i++] = std::meta::extract<ScriptFn>(annotations_of_type<ScriptFn>(fn).front());
+  return result;
+}
+
+template<class Host, class Attribute>
+consteval auto function_attribute(std::meta::info fn) -> Attribute {
+  if constexpr (std::same_as<Attribute, ScriptFn> && requires(Host* p) { binding_metadata(p); }) {
+    constexpr auto members = annotated_functions<Host>();
+    using Data             = decltype(binding_metadata(static_cast<Host*>(nullptr)));
+    for (std::size_t i{}; i < members.size(); ++i)
+      if (members[i] == fn) return Data::get(i);
+    binding_trait_error();
+  } else return std::meta::extract<Attribute>(annotations_of_type<Attribute>(fn).front());
+}
+
 template<class Host, std::meta::info fn, class R, class... Args>
 consteval auto binding_pointer() {
   constexpr bool safe = std::meta::is_noexcept(fn);
@@ -139,8 +166,8 @@ consteval auto binding_pointer() {
 template<class Host, class Adapter, std::meta::info fn, class Attribute = ScriptFn, std::size_t... I>
 consteval auto binding_entry(std::index_sequence<I...>) {
   [[maybe_unused]] static constexpr auto params = std::define_static_array(std::meta::parameters_of(fn));
-  constexpr auto attr = std::meta::extract<Attribute>(annotations_of_type<Attribute>(fn).front());
-  using R             = typename[:std::meta::return_type_of(fn):];
+  constexpr auto                         attr   = function_attribute<Host, Attribute>(fn);
+  using R                                       = typename[:std::meta::return_type_of(fn):];
   constexpr auto ptr  = binding_pointer<Host, fn, R, typename[:std::meta::type_of(params[I]):]...>();
   constexpr auto name = static_binding_name<fn, attr.name>();
   if constexpr (std::same_as<Attribute, ScriptScalarFn>) {
@@ -196,13 +223,33 @@ consteval auto constant_attribute(std::meta::info item) -> ScriptConst {
   return attrs.empty() ? ScriptConst{} : std::meta::extract<ScriptConst>(attrs.front());
 }
 
+export template<class Enum>
+consteval auto capture_constants() {
+  constexpr auto                        items = std::define_static_array(std::meta::enumerators_of(^^Enum));
+  std::array<ScriptConst, items.size()> result{};
+  std::size_t                           i{};
+  for (auto item: items) result[i++] = constant_attribute(item);
+  return result;
+}
+
+template<class Enum>
+consteval auto enum_attribute(std::meta::info item) -> ScriptConst {
+  if constexpr (requires(Enum* p) { binding_metadata(p); }) {
+    using Data           = decltype(binding_metadata(static_cast<Enum*>(nullptr)));
+    constexpr auto items = std::define_static_array(std::meta::enumerators_of(^^Enum));
+    for (std::size_t i{}; i < items.size(); ++i)
+      if (items[i] == item) return Data::get(i);
+    binding_trait_error();
+  } else return constant_attribute(item);
+}
+
 export template<class Enum, class Entry, auto MakeFn>
 consteval auto collect_constants() {
   static constexpr auto           items = std::define_static_array(std::meta::enumerators_of(^^Enum));
   std::array<Entry, items.size()> result{};
   std::size_t                     index{};
   template for (constexpr auto item: items) {
-    constexpr auto attr = constant_attribute(item);
+    constexpr auto attr = enum_attribute<Enum>(item);
     result[index++] =
       MakeFn(static_binding_name<item, attr.name>(), std::integral_constant<int, static_cast<int>([:item:])>{});
     if constexpr (requires(Entry e) { e.dialects; }) result[index - 1].dialects = attr.dialects;
@@ -245,7 +292,7 @@ consteval auto collect_constants(DialectMask enabled) {
   static constexpr auto           items = std::define_static_array(std::meta::enumerators_of(^^Enum));
   BindingSet<Entry, items.size()> result{};
   template for (constexpr auto item: items) {
-    constexpr auto attr = constant_attribute(item);
+    constexpr auto attr = enum_attribute<Enum>(item);
     if (enabled & attr.dialects) {
       auto& entry = result.storage[result.count++];
       entry = MakeFn(static_binding_name<item, attr.name>(), std::integral_constant<int, static_cast<int>([:item:])>{});
@@ -260,7 +307,7 @@ consteval auto collect_bindings(DialectMask enabled, std::string_view first = {}
   static constexpr auto                                 functions = annotated_functions<Host>();
   BindingSet<typename Adapter::Entry, functions.size()> result{};
   template for (constexpr auto fn: functions) {
-    constexpr auto attr  = std::meta::extract<ScriptFn>(annotations_of_type<ScriptFn>(fn).front());
+    constexpr auto attr  = function_attribute<Host, ScriptFn>(fn);
     constexpr auto count = std::meta::parameters_of(fn).size();
     if ((enabled & attr.dialects) || !annotated_functions<Host, ScriptScalarFn>().empty())
       result.storage[result.count++] = binding_entry<Host, Adapter, fn>(std::make_index_sequence<count>{});
@@ -345,7 +392,7 @@ consteval auto collect_enum_constants() {
       return NameBuffer{};
     }();
     if constexpr (!alias.empty()) ++matched;
-    constexpr auto attr = constant_attribute(item);
+    constexpr auto attr = enum_attribute<Enum>(item);
     if constexpr (!alias.empty() && !attr.name.empty()) binding_trait_error();
     constexpr auto exported = static_binding_name<item, alias.empty() ? attr.name : alias>();
     result[index]           = MakeFn(exported, std::integral_constant<int, static_cast<int>([:item:])>{});

@@ -29,29 +29,29 @@ struct DxVertices {
         session::set_color_b(session::set_color_g(session::set_color_r(v.diffuse_color, rgb[0]), rgb[1]), rgb[2]);
     };
     if (!index) std::ranges::for_each(vertices, color);
-    else if (valid(*index)) color(vertices[*index]);
+    else if (valid(*index)) color(vertices[static_cast<unsigned>(*index)]);
   }
 
   auto alpha(int a, std::optional<int> index = {}) const noexcept -> void {
     auto apply = [&](Vertex& v) { v.diffuse_color = session::set_color_a(v.diffuse_color, a); };
     if (!index) std::ranges::for_each(vertices, apply);
-    else if (valid(*index)) apply(vertices[*index]);
+    else if (valid(*index)) apply(vertices[static_cast<unsigned>(*index)]);
   }
 
   auto uv(int i, math::Vec2 value) const noexcept -> void {
-    if (valid(i)) vertices[i].texcoord = value;
+    if (valid(i)) vertices[static_cast<unsigned>(i)].texcoord = value;
   }
 
   auto position(int i, math::Vec3 value) const noexcept -> void {
     if (!valid(i)) return;
     if constexpr (std::same_as<Vertex, session::TransformedVertex>)
-      vertices[i].position = {value.x - .5f, value.y - .5f, value.z, 1.f};
-    else vertices[i].position = {value.x - .5f, value.y - .5f, value.z};
+      vertices[static_cast<unsigned>(i)].position = {value.x - .5f, value.y - .5f, value.z, 1.f};
+    else vertices[static_cast<unsigned>(i)].position = {value.x - .5f, value.y - .5f, value.z};
   }
 
   [[nodiscard]] auto position(int i) const noexcept -> math::Vec3 {
     if (!valid(i)) return {};
-    auto const& p = vertices[i].position;
+    auto const& p = vertices[static_cast<unsigned>(i)].position;
     if constexpr (std::same_as<Vertex, session::TransformedVertex>) return {p.x + .5f, p.y + .5f, 0};
     else return {p.x + .5f, p.y + .5f, p.z};
   }
@@ -695,7 +695,7 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
     }
   }
 
-  auto set_object_active(int id, bool active) -> void { this->activate_object(id, active); }
+  auto set_object_active(int id, bool active) -> void { this->activate_object(static_cast<unsigned>(id), active); }
 
   auto erase_owned(std::int64_t script_id, auto remove) -> void {
     if (script_id != -1)
@@ -1016,7 +1016,7 @@ struct Label {
 // --- merged from engine/runtime/entities.cppm ---
 
 export namespace engine::dx {
-class Objects;
+struct Objects;
 struct Primitive;
 enum class Class : std::uint8_t {
   basic,

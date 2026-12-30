@@ -322,11 +322,12 @@ auto View::settings() -> void {
   if (!advanced) return;
   auto& options = model.options;
   gui::SetNextItemWidth(226 * scale);
-  auto const current  = std::ranges::find(Model::formats, options.format);
-  auto const selected = combo(label(l::format), current - Model::formats.begin(), [&](auto i) {
+  auto const current = std::ranges::find(Model::formats, options.format);
+  auto const selected =
+    combo(label(l::format), static_cast<std::size_t>(current - Model::formats.begin()), [&](auto i) {
     return label(format_id(Model::formats[i]));
   }, Model::formats.size());
-  options.format      = Model::formats[selected];
+  options.format = Model::formats[selected];
   if (options.format >= arc::Format::ph3sx) key_field();
   if (options.format == arc::Format::utf8) gui::TextWrapped("%s", label(l::compatibility));
   gui::SetNextItemWidth(150 * scale);

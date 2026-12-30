@@ -1348,6 +1348,9 @@ class ScriptCommonDataManager:
 
   auto& get_lock() { return gate(); }
 };
+#if defined(__clang__)
+auto binding_metadata(ScriptClientBase*) -> script::BindingMetadata<script::capture_bindings<ScriptClientBase>()>;
+#endif
 }  // namespace engine::runtime
 
 // --- merged from engine/runtime/manager.cppm ---
