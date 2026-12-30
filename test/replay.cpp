@@ -385,8 +385,8 @@ auto bytes(fs::path const& path) -> std::string {
   auto file = engine::io::File::reader(path.native());
   check(file.has_value());
   auto size = file->size();
-  check(size.has_value());
-  std::string result(*size, '\0');
+  check(size && std::in_range<std::size_t>(*size));
+  std::string result(static_cast<std::size_t>(*size), '\0');
   check(file->read_exact(0, std::as_writable_bytes(std::span(result))).has_value());
   return result;
 }
