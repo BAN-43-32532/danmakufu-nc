@@ -240,8 +240,18 @@ auto triangle(auto& gpu, fs::path const& dir) -> bool {
   auto&      draw = pass.draws.emplace_back();
   draw.texture    = *texture;
   draw.blend      = blend_mode::opaque;
-  for (auto const& v: (*asset)->parts.front().skin.vertices)
-    draw.vertices.push_back({16 + v.position.x * 16, 16 - v.position.y * 16, 0, v.uv.x, v.uv.y, 0xffffffff});
+  runtime::GraphicsHost host{session::RenderHooks{}};
+  runtime::MeshInstance instance{};
+  instance.asset = *asset;
+  instance.draw({{host}, {}, nullptr}, [&](session::VertexStream stream, runtime::TextureEntry const* entry) {
+    if (entry != surface.texture.get() || stream.count != 1 || stream.format != 1 || host.cull != 1) return;
+    auto const vertices = std::span{static_cast<session::LitVertex const*>(stream.vertices), 3uz};
+    for (auto const& v: vertices)
+      draw.vertices.push_back(
+        {16 + v.position.x * 16, 16 - v.position.y * 16, 0, v.texcoord.x, v.texcoord.y, v.diffuse_color}
+      );
+  });
+  if (draw.vertices.size() != 3) return false;
   unsigned                  w{}, h{};
   std::vector<std::uint8_t> out;
   if (
@@ -254,7 +264,7 @@ auto triangle(auto& gpu, fs::path const& dir) -> bool {
   auto const center = 4uz * (16 * 32 + 16);
   return out.size() == 32 * 32 * 4
       && out[center] == 255
-      && out[center + 1] == 64
+      && out[center + 1] == 16
       && out[center + 2] == 0
       && !gpu.telemetry().debug_error_count;
 }
