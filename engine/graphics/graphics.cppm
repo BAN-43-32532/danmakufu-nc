@@ -1118,6 +1118,61 @@ auto disable_vulkan_depth_clamp_for_test(VulkanBackend& backend) noexcept -> voi
 
 static_assert(render_backend<VulkanBackend>);
 
+class GlBackend {
+ public:
+  static constexpr std::string_view backend_name     = "opengl";
+  static constexpr std::uint64_t    sdl_window_flags = 2ULL;
+  static auto                       probe(DeviceConfig const& config) -> bool;
+  [[nodiscard]] static auto inspect_capabilities(DeviceConfig const& config, bool inspect_gpus) -> BackendStatus;
+  [[nodiscard]] static auto supports_gpu(gpu_preference gpu) -> bool;
+  GlBackend();
+  ~GlBackend();
+  GlBackend(GlBackend&&) noexcept;
+  auto operator=(GlBackend&&) noexcept -> GlBackend&;
+  auto initialize(DeviceConfig const& config) -> status;
+  auto resize(std::uint32_t width, std::uint32_t height) -> status;
+
+  auto create_textures(std::span<TextureUpload const> uploads) -> result<std::vector<TextureHandle>> {
+    return upload_sequence(*this, uploads);
+  }
+
+  auto create_texture(
+    std::uint32_t              width,
+    std::uint32_t              height,
+    pixel_format               format,
+    std::span<std::byte const> rgba,
+    TextureDesc                desc = {}
+  ) -> result<TextureHandle>;
+  auto create_mesh(std::span<Vertex3d const> vertices, std::span<std::uint32_t const> indices) -> result<MeshHandle>;
+  auto create_shader(shader::Program const& program) -> result<ShaderHandle>;
+  auto destroy_shader(ShaderHandle handle) -> status;
+  auto destroy_mesh(MeshHandle mesh) -> status;
+  auto create_render_target(RenderTargetDesc desc) -> result<RenderTargetHandle>;
+  auto destroy_texture(TextureHandle texture) -> status;
+  auto create_render_target(std::uint32_t width, std::uint32_t height) -> result<RenderTargetHandle>;
+  auto render_target_texture(RenderTargetHandle target) const -> result<TextureHandle>;
+  auto destroy_render_target(RenderTargetHandle target) -> status;
+  auto submit(RenderFrame const& frame) -> status;
+  auto present() -> status;
+  auto wait_for_frame() -> status;
+  auto retirement_backlog() -> RetirementBacklog;
+  auto pending_retirements() const noexcept -> std::size_t;
+  auto wait_idle() -> status;
+  auto drain_retired_step() -> bool;
+  auto
+  readback_rgba(RenderTargetHandle target, std::uint32_t& width, std::uint32_t& height, std::vector<std::uint8_t>& out)
+    -> status;
+  auto readback_rgba16f(RenderTargetHandle target, std::uint32_t& width, std::uint32_t& height, std::vector<float>& out)
+    -> status;
+  auto telemetry() const -> FrameTelemetry;
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+static_assert(render_backend<GlBackend>);
+
 template<render_backend backend_type>
 class Renderer {
  public:

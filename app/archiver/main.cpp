@@ -1,4 +1,5 @@
 import std;
+import dnc.engine.graphics.backend;
 import dnc.vendor.sdl;
 import dnc.vendor.imgui;
 import dnc.engine.core.type;
@@ -19,7 +20,7 @@ namespace archiver_app {
 namespace {
 namespace model = engine::config_ui;
 namespace gfx   = engine::graphics;
-using Backends  = gfx::BackendList<gfx::D3d12Backend, gfx::D3d11Backend, gfx::VulkanBackend>;
+using Backends  = gfx::Backends;
 
 auto window_scale(SDL_Window* window) -> float { return std::ranges::max(1.f, SDL_GetWindowDisplayScale(window)); }
 
@@ -506,7 +507,13 @@ struct Application {
     SDL_SetHint("SDL_WINDOWS_DPI_AWARENESS", "permonitorv2");
     if (!SDL_Init(sdl::init_video)) return false;
     window.reset(SDL_CreateWindow(
-      "dnc Archiver", 720, 520, sdl::window_hidden | sdl::window_high_pixel_density | sdl::window_resizable
+      "dnc Archiver",
+      720,
+      520,
+      sdl::window_hidden
+        | sdl::window_high_pixel_density
+        | sdl::window_resizable
+        | Backends::window_flags("auto").value()
     ));
     if (!window || !size_window(window.get(), window_scale(window.get()), true)) return false;
     SDL_SetWindowPosition(window.get(), sdl::windowpos_centered, sdl::windowpos_centered);

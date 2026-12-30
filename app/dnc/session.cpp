@@ -1,5 +1,6 @@
 module dnc.app;
 import std;
+import dnc.engine.graphics.backend;
 import dnc.engine.core.directory;
 import dnc.engine.platform.desktop;
 import dnc.app.diagnostic;
@@ -15,7 +16,7 @@ import dnc.engine.platform.config_ui;
 import dnc.engine.platform.update;
 
 namespace {
-using graphics_backends = gfx::BackendList<gfx::D3d12Backend, gfx::D3d11Backend, gfx::VulkanBackend>;
+using graphics_backends = gfx::Backends;
 std::string codepage;
 using engine::session::Step;
 

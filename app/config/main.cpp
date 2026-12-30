@@ -1,4 +1,5 @@
 import std;
+import dnc.engine.graphics.backend;
 import dnc.vendor.sdl;
 import dnc.vendor.imgui;
 import dnc.engine.core.type;
@@ -20,7 +21,7 @@ static_assert(SDL_SYSTEM_THEME_DARK == engine::config_ui::system_dark);
 namespace desktop {
 namespace {
 namespace gfx  = engine::graphics;
-using Backends = gfx::BackendList<gfx::D3d12Backend, gfx::D3d11Backend, gfx::VulkanBackend>;
+using Backends = gfx::Backends;
 
 auto open_link(Action action) -> bool {
   constexpr std::string_view project  = "https://lenen.vip/dnc";
@@ -406,7 +407,13 @@ struct Application {
     SDL_SetHint("SDL_WINDOWS_DPI_AWARENESS", "permonitorv2");
     if (!SDL_Init(sdl::init_video)) return false;
     window.reset(SDL_CreateWindow(
-      "dnc Config", 920, 688, sdl::window_hidden | sdl::window_high_pixel_density | sdl::window_resizable
+      "dnc Config",
+      920,
+      688,
+      sdl::window_hidden
+        | sdl::window_high_pixel_density
+        | sdl::window_resizable
+        | Backends::window_flags("auto").value()
     ));
     if (!window || !size_window(window.get(), window_scale(window.get()), true)) return false;
     SDL_SetWindowPosition(window.get(), sdl::windowpos_centered, sdl::windowpos_centered);

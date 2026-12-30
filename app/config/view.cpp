@@ -1,5 +1,6 @@
 module dnc.config.view;
 import std;
+import dnc.engine.graphics.backend;
 import dnc.engine.platform.process;
 import dnc.vendor.imgui;
 import dnc.engine.graphics.imgui_host;
@@ -300,13 +301,15 @@ auto View::effect(labels::Text const& text, char const* key, char const* strengt
 
 auto View::graphics() -> Action {
   group(labels::graphics[0]);
-  constexpr auto ids = std::to_array<std::string_view>({"auto", "d3d12", "d3d11", "vulkan"});
-  std::array     names{label(labels::automatic), "D3D12", "D3D11", "Vulkan"};
-  auto           fallback = [&](char const* saved, char const* target) {
+  constexpr auto                      ids = engine::graphics::Backends::names;
+  std::array<char const*, ids.size()> names{label(labels::automatic)};
+  for (std::size_t i{1}; i < ids.size(); ++i)
+    names[i] = ids[i] == "d3d12" ? "D3D12" : ids[i] == "d3d11" ? "D3D11" : ids[i] == "opengl" ? "OpenGL" : "Vulkan";
+  auto fallback = [&](char const* saved, char const* target) {
     return std::vformat(label(labels::unavailable_fallback), std::make_format_args(saved, target));
   };
-  std::array<bool, 4>                          enabled{true};
-  std::array<engine::config::Choice const*, 4> devices{};
+  std::array<bool, ids.size()>                          enabled{true};
+  std::array<engine::config::Choice const*, ids.size()> devices{};
   for (auto const& item: backends) {
     if (!item.available) continue;
     for (std::size_t i = 0; i < names.size(); ++i) {

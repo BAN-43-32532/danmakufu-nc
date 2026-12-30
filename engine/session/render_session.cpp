@@ -1,10 +1,11 @@
 module dnc.engine.session.render_session;
 import dnc.engine.core.type;
+import dnc.engine.graphics.backend;
 import dnc.engine.core.vfs;
 
 namespace engine::session {
 namespace {
-using graphics_backends = gfx::BackendList<gfx::D3d12Backend, gfx::D3d11Backend, gfx::VulkanBackend>;
+using graphics_backends = gfx::Backends;
 // Four additions/subtractions of rounded camera coordinates may accumulate four ULPs.
 constexpr float    affine_tolerance{4.f * std::numeric_limits<float>::epsilon()};
 constexpr unsigned fill_point = 1, fill_wireframe = 2, fill_solid = 3;
@@ -847,9 +848,10 @@ auto RenderSession::report_capture(image::Image const& pixels, std::string& repo
     "device_removed={} "
     "recoveries={} frames={} size={}x{} nonblack={} colored={} mean_luma={:.2f} draws={} meshes={} fx={} "
     "glyphs={} fonts={} targets={} passes={} snapshots={}\n",
-    device_owner_->backend() == backend_kind::vulkan  ? "vulkan"
-    : device_owner_->backend() == backend_kind::d3d12 ? "d3d12"
-                                                      : "d3d11",
+    device_owner_->backend() == backend_kind::opengl   ? "opengl"
+    : device_owner_->backend() == backend_kind::vulkan ? "vulkan"
+    : device_owner_->backend() == backend_kind::d3d12  ? "d3d12"
+                                                       : "d3d11",
     t.adapter_name.c_str(),
     static_cast<int>(t.is_warp),
     static_cast<int>(t.debug_layer_active),
@@ -876,7 +878,10 @@ auto RenderSession::report_capture(image::Image const& pixels, std::string& repo
   return frames
       && nonblack
       && (colored || (grayscale && lightest - darkest > 8))
-      && (!device.prefer_warp || t.is_warp || device_owner_->backend() == backend_kind::vulkan)
+      && (!device.prefer_warp
+          || t.is_warp
+          || device_owner_->backend() == backend_kind::vulkan
+          || device_owner_->backend() == backend_kind::opengl)
       && !t.debug_error_count
       && !t.pending_retirements
       && !t.device_removed

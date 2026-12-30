@@ -3,7 +3,7 @@ import std;
 import dnc.engine.core.type;
 import dnc.engine.asset.unicode;
 import dnc.engine.platform.update;
-export import dnc.engine.graphics;
+export import dnc.engine.graphics.backend;
 
 export namespace engine::presentation {
 enum class GameMode : std::uint8_t { automatic, ph3, woo, ph3sx_130, ph3sx, zlabel };
@@ -19,7 +19,7 @@ inline constexpr auto game_modes =
   return GameMode::automatic;
 }
 
-enum class Backend : std::uint8_t { d3d12, d3d11, vulkan };
+enum class Backend : std::uint8_t { d3d12, d3d11, vulkan, opengl };
 
 struct BackendRequest {
   std::string              name{"auto"};
@@ -28,12 +28,26 @@ struct BackendRequest {
   graphics::gpu_preference gpu{};
 };
 
-class Output {
-  std::shared_ptr<int>                                         lifetime_{std::make_unique<int>()};
-  std::uint64_t                                                generation_{};
-  std::unique_ptr<graphics::Renderer<graphics::D3d12Backend>>  dx12_;
-  std::unique_ptr<graphics::Renderer<graphics::D3d11Backend>>  dx11_;
-  std::unique_ptr<graphics::Renderer<graphics::VulkanBackend>> vk_;
+template<class B>
+struct RendererSlot {
+  std::unique_ptr<graphics::Renderer<B>> renderer;
+};
+
+template<class List>
+class DeviceOutput;
+
+template<class... B>
+class DeviceOutput<graphics::BackendList<B...>>: private RendererSlot<B>... {
+  std::shared_ptr<int> lifetime_{std::make_unique<int>()};
+  std::uint64_t        generation_{};
+  Backend              backend_{Backend::d3d12};
+
+  template<class First, class... Rest>
+  auto dispatch(auto& fn) -> decltype(auto) {
+    if (auto& current = RendererSlot<First>::renderer) return fn(*current);
+    if constexpr (sizeof...(Rest)) return dispatch<Rest...>(fn);
+    else std::terminate();
+  }
 
  public:
   [[nodiscard]] auto lifetime() const noexcept -> std::weak_ptr<int> { return lifetime_; }
@@ -42,42 +56,33 @@ class Output {
 
   auto reset() noexcept -> void {
     ++generation_;
-    dx12_.reset();
-    dx11_.reset();
-    vk_.reset();
+    (RendererSlot<B>::renderer.reset(), ...);
+    backend_ = Backend::d3d12;
   }
 
-  auto active() const noexcept -> bool { return dx12_ || dx11_ || vk_; }
+  auto active() const noexcept -> bool { return (static_cast<bool>(RendererSlot<B>::renderer) || ...); }
 
-  auto backend() const noexcept -> Backend { return vk_ ? Backend::vulkan : dx11_ ? Backend::d3d11 : Backend::d3d12; }
+  auto backend() const noexcept -> Backend { return backend_; }
 
-  auto install(std::unique_ptr<graphics::Renderer<graphics::D3d12Backend>> next) -> void {
+  template<class T>
+  requires(std::same_as<T, B> || ...) auto install(std::unique_ptr<graphics::Renderer<T>> next) -> void {
     reset();
-    dx12_ = std::move(next);
+    if (!next) return;
+    if constexpr (std::same_as<T, graphics::GlBackend>) backend_ = Backend::opengl;
+    else if constexpr (std::same_as<T, graphics::VulkanBackend>) backend_ = Backend::vulkan;
+    else if constexpr (std::same_as<T, graphics::D3d11Backend>) backend_ = Backend::d3d11;
+    RendererSlot<T>::renderer = std::move(next);
   }
 
-  auto install(std::unique_ptr<graphics::Renderer<graphics::D3d11Backend>> next) -> void {
-    reset();
-    dx11_ = std::move(next);
-  }
-
-  auto install(std::unique_ptr<graphics::Renderer<graphics::VulkanBackend>> next) -> void {
-    reset();
-    vk_ = std::move(next);
-  }
-
-  auto visit(auto&& fn) -> decltype(auto) {
-    if (dx12_) return fn(*dx12_);
-    if (dx11_) return fn(*dx11_);
-    if (!vk_) std::terminate();
-    return fn(*vk_);
-  }
+  auto visit(auto&& fn) -> decltype(auto) { return dispatch<B...>(fn); }
 
   auto present() -> status {
     if (!active()) return std::unexpected(error::invalid_handle);
     return visit([](auto& renderer) { return renderer.present(); });
   }
 };
+
+using Output = DeviceOutput<graphics::Backends::Types>;
 
 using Options = std::map<std::string, std::string>;
 

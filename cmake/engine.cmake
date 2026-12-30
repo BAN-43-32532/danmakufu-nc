@@ -9,6 +9,10 @@ list(FILTER bridges EXCLUDE REGEX "/(spdlog_bridge|sdl_main|config_file|llfio_br
 add_library(dnc_engine STATIC ${engine_sources} ${bridges} ${dnc_platform_sources})
 target_sources(dnc_engine PUBLIC FILE_SET CXX_MODULES BASE_DIRS engine third_party/wrapper
     FILES ${engine_modules} ${vendor_modules} ${dnc_vendor_modules})
+list(JOIN dnc_backends ", " backend_types)
+configure_file(engine/graphics/backend.cppm.in wrapper/backend.cppm @ONLY)
+target_sources(dnc_engine PUBLIC FILE_SET selection TYPE CXX_MODULES
+    BASE_DIRS "${CMAKE_CURRENT_BINARY_DIR}/wrapper" FILES "${CMAKE_CURRENT_BINARY_DIR}/wrapper/backend.cppm")
 target_compile_definitions(dnc_engine PRIVATE OV_EXCLUDE_STATIC_CALLBACKS)
 # Only runtime consumers need the audio archives. The vendor module still needs their headers.
 target_link_libraries(dnc_engine PUBLIC dnc_platform_defs dnc_checks

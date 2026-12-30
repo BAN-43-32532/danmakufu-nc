@@ -1,0 +1,18 @@
+export module dnc.engine.graphics.backend;
+import std;
+export import dnc.engine.graphics;
+
+export namespace engine::graphics {
+template<class First, class... Other>
+struct Selection: BackendList<First, Other...> {
+  using Types                 = BackendList<First, Other...>;
+  static constexpr auto names = std::to_array<std::string_view>({"auto", First::backend_name, Other::backend_name...});
+
+  static constexpr auto window_flags(std::string_view name) noexcept -> std::optional<std::uint64_t> {
+    if (name.empty() || name == "auto") return First::sdl_window_flags;
+    return Types::window_flags(name);
+  }
+};
+
+using Backends = Selection<@backend_types @>;
+}  // namespace engine::graphics

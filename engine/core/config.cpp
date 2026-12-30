@@ -1,5 +1,6 @@
 module dnc.engine.core.config;
 import std;
+import dnc.engine.graphics.backend;
 import dnc.engine.core.directory;
 import dnc.engine.core.vfs;
 import dnc.engine.platform;
@@ -12,7 +13,7 @@ import dnc.engine.asset.unicode;
 namespace engine::config {
 using record::RecordBuffer;
 using record::RecordEntry;
-using Backends = graphics::BackendList<graphics::D3d12Backend, graphics::D3d11Backend, graphics::VulkanBackend>;
+using Backends = graphics::Backends;
 
 auto enabled(std::string_view value) -> bool { return text::parse_bool_flag(value).value_or(false); }
 
