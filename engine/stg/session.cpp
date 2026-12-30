@@ -1,5 +1,6 @@
 module dnc.engine.stg.controller;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.stg.replay;
 import dnc.engine.stg.metadata;
 import dnc.engine.stg.actor;
@@ -45,7 +46,7 @@ auto StageState::close(StageReplayData& data, int now) noexcept -> void {
   }
 }
 
-auto StageState::work(FrameInput input, std::function_ref<void(Phase)> dispatch) -> void {
+auto StageState::work(FrameInput input, engine::FunctionRef<void(Phase)> dispatch) -> void {
   using enum Phase;
   if (!input.package && input.retry && !replay) {
     dispatch(Phase::retry);
@@ -69,11 +70,11 @@ auto StageState::work(FrameInput input, std::function_ref<void(Phase)> dispatch)
   advance();
 }
 
-auto StageState::render(std::function_ref<void(Phase)> dispatch) const -> void {
+auto StageState::render(engine::FunctionRef<void(Phase)> dispatch) const -> void {
   dispatch(paused ? Phase::pause_render : Phase::render);
 }
 
-auto package_work(std::function_ref<void()> work, std::function_ref<bool()> closed) -> void {
+auto package_work(engine::FunctionRef<void()> work, engine::FunctionRef<bool()> closed) -> void {
   work();
   if (closed()) work();
 }
@@ -143,17 +144,17 @@ auto stage_script(ScriptPaths source) -> StageScript {
   return {std::string(source.main), true};
 }
 
-auto SystemState::start(bool package_mode, std::function_ref<void(Scene)> launch) -> void {
+auto SystemState::start(bool package_mode, engine::FunctionRef<void(Scene)> launch) -> void {
   if (package_mode) scene = Scene::package;
   launch(package_mode ? Scene::package : Scene::stage);
 }
 
-auto SystemState::enter_stage(std::function_ref<void()> initialize) -> void {
+auto SystemState::enter_stage(engine::FunctionRef<void()> initialize) -> void {
   scene = Scene::stage;
   initialize();
 }
 
-auto SystemState::enter_save(std::function_ref<void()> initialize) -> void {
+auto SystemState::enter_save(engine::FunctionRef<void()> initialize) -> void {
   initialize();
   scene = Scene::save;
 }
@@ -164,7 +165,7 @@ auto SystemState::reset_retry() -> void {
   errors.clear();
 }
 
-auto SystemState::ranges(int capacity, std::function_ref<void(PriorityRange)> draw) const -> void {
+auto SystemState::ranges(int capacity, engine::FunctionRef<void(PriorityRange)> draw) const -> void {
   if (invalid.first < 0 && invalid.last < 0) {
     draw({0, capacity});
     return;
@@ -176,7 +177,7 @@ auto SystemState::ranges(int capacity, std::function_ref<void(PriorityRange)> dr
   );
 }
 
-auto render_layers(StageState const& stage, PriorityRange range, std::function_ref<void(Layer, int)> draw) -> void {
+auto render_layers(StageState const& stage, PriorityRange range, engine::FunctionRef<void(Layer, int)> draw) -> void {
   bool entered = false, exited = false;
   for (std::int64_t i = std::ranges::max(0, range.first); i <= range.last; ++i) {
     auto priority = static_cast<int>(i);
@@ -195,10 +196,10 @@ auto render_layers(StageState const& stage, PriorityRange range, std::function_r
 }
 
 auto SystemState::control(
-  bool                                package_mode,
-  std::function_ref<void(SystemStep)> dispatch,
-  std::function_ref<StageState*()>    current,
-  std::function_ref<bool()>           down
+  bool                                  package_mode,
+  engine::FunctionRef<void(SystemStep)> dispatch,
+  engine::FunctionRef<StageState*()>    current,
+  engine::FunctionRef<bool()>           down
 ) -> void {
   if (package_mode) dispatch(SystemStep::package);
   auto const before = scene;
@@ -227,7 +228,7 @@ auto SystemState::control(
   if (package_mode && before != scene) dispatch(SystemStep::package_again);
 }
 
-auto SystemState::finish_work(std::function_ref<void(SystemStep)> dispatch) -> void {
+auto SystemState::finish_work(engine::FunctionRef<void(SystemStep)> dispatch) -> void {
   if (retry) {
     errors.push("Retry");
     dispatch(SystemStep::clear_sound);
@@ -244,7 +245,7 @@ auto SystemState::finish_work(std::function_ref<void(SystemStep)> dispatch) -> v
   dispatch(SystemStep::stop);
 }
 
-auto SystemState::render(std::function_ref<void(SystemStep)> dispatch) const -> void {
+auto SystemState::render(engine::FunctionRef<void(SystemStep)> dispatch) const -> void {
   if (errors.pending()) return;
   switch (scene) {
   case Scene::stage  :
@@ -255,16 +256,16 @@ auto SystemState::render(std::function_ref<void(SystemStep)> dispatch) const -> 
   }
 }
 
-auto SystemState::enter_end(bool replay, std::function_ref<bool()> prepare) -> void {
+auto SystemState::enter_end(bool replay, engine::FunctionRef<bool()> prepare) -> void {
   if (replay) ended = true;
   else if (prepare()) scene = Scene::end;
 }
 
 auto SystemState::start_extension(
-  Extension                              kind,
-  StageState*                            stage,
-  std::function_ref<void(ExtensionStep)> dispatch,
-  bool                                   extended
+  Extension                                kind,
+  StageState*                              stage,
+  engine::FunctionRef<void(ExtensionStep)> dispatch,
+  bool                                     extended
 ) const -> void {
   if (!extended && kind == Extension::pause) dispatch(ExtensionStep::enter);
   dispatch(ExtensionStep::manager);
@@ -275,10 +276,10 @@ auto SystemState::start_extension(
 }
 
 auto SystemState::finish_extension(
-  Extension                              kind,
-  StageState*                            stage,
-  bool                                   running,
-  std::function_ref<void(ExtensionStep)> dispatch
+  Extension                                kind,
+  StageState*                              stage,
+  bool                                     running,
+  engine::FunctionRef<void(ExtensionStep)> dispatch
 ) const -> void {
   if (kind == Extension::pause && stage) stage->paused = false;
   if (!running) return;
@@ -287,11 +288,11 @@ auto SystemState::finish_extension(
 }
 
 auto SystemState::resolve_extension(
-  Extension                              kind,
-  StageState*                            stage,
-  bool                                   package_mode,
-  double                                 value,
-  std::function_ref<void(ExtensionStep)> dispatch
+  Extension                                kind,
+  StageState*                              stage,
+  bool                                     package_mode,
+  double                                   value,
+  engine::FunctionRef<void(ExtensionStep)> dispatch
 ) -> void {
   if (!std::isfinite(value) || value < std::numeric_limits<int>::min() || value > std::numeric_limits<int>::max())
     return;
@@ -312,7 +313,7 @@ auto SystemState::resolve_extension(
   finish_extension(kind, stage, true, dispatch);
 }
 
-auto terminate_all(std::function_ref<void(ScriptGroup, std::string const&)> stop) -> void {
+auto terminate_all(engine::FunctionRef<void(ScriptGroup, std::string const&)> stop) -> void {
   std::string const message = "force terminate";
   for (auto group: {ScriptGroup::package, ScriptGroup::stage, ScriptGroup::pause, ScriptGroup::end, ScriptGroup::save})
     stop(group, message);

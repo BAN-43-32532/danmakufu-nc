@@ -166,17 +166,18 @@ class SoundCatalog {
     bus_(std::make_unique<SoundBus>(device, std::move(events))) {}
 
   auto               prime(std::string const& path, ByteSource source) -> void;
-  [[nodiscard]] auto pin(std::string const& path, std::function_ref<result<ByteSource>()> open) -> result<SoundSource>;
+  [[nodiscard]] auto pin(std::string const& path, engine::FunctionRef<result<ByteSource>()> open)
+    -> result<SoundSource>;
   [[nodiscard]] auto first_player(std::string_view path) const -> Player;
   [[nodiscard]] auto cache_stats() const -> StaticCacheStats;
   [[nodiscard]] auto
-  acquire(std::string_view path, bool unique, std::function_ref<result<ByteSource>()> open, bool isolated = false)
+  acquire(std::string_view path, bool unique, engine::FunctionRef<result<ByteSource>()> open, bool isolated = false)
     -> result<Player>;
   [[nodiscard]] auto update(bool advance, double dt_sec = 1.0 / 60.0) -> status;
   [[nodiscard]] auto clear() -> bool;
   [[nodiscard]] auto fade_all() -> bool;
   [[nodiscard]] auto volume(audio::division group, double rate) -> status;
-  [[nodiscard]] auto load_info(std::vector<char>& text, std::function_ref<void(SoundInfo const&)> notify)
+  [[nodiscard]] auto load_info(std::vector<char>& text, engine::FunctionRef<void(SoundInfo const&)> notify)
     -> std::expected<void, SoundInfoError>;
 };
 }  // namespace engine::runtime

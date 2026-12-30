@@ -1,5 +1,6 @@
 module dnc.engine.stg.shot;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.core.math;
 import dnc.engine.simd;
 
@@ -141,10 +142,10 @@ QuadBatchBuilder::quad(RectI src, RectF dest, TextureSize size, Color color, mat
 }
 
 auto ShotDraw::render(
-  ShotDataEntry const&                      def,
-  TextureSize                               size,
-  math::Mat4 const&                         camera,
-  std::function_ref<QuadBatchBuilder*(int)> batch
+  ShotDataEntry const&                        def,
+  TextureSize                                 size,
+  math::Mat4 const&                           camera,
+  engine::FunctionRef<QuadBatchBuilder*(int)> batch
 ) const -> void {
   if (!(size.width > 0 && size.height > 0)) return;
   bool const regular    = form == Beam::normal;
@@ -466,10 +467,10 @@ auto ShotDraw::render(
 }
 
 auto ShotDraw::render_end(
-  ShotDataEntry const&                      def,
-  TextureSize                               size,
-  math::Mat4 const&                         camera,
-  std::function_ref<QuadBatchBuilder*(int)> batch
+  ShotDataEntry const&                        def,
+  TextureSize                                 size,
+  math::Mat4 const&                           camera,
+  engine::FunctionRef<QuadBatchBuilder*(int)> batch
 ) const -> void {
   if (!style || !style->end || form != Beam::straight || fade >= 0 || !(size.width > 0 && size.height > 0)) return;
   auto* dest = batch(source_blend ? source_blend : (blend ? blend : 3));
@@ -661,9 +662,9 @@ auto ShotGeometry::targets(HitShapes& out, ShotDataEntry const& entry, double sp
 }
 
 auto ShotGeometry::convert(
-  bool                                    ready,
-  std::function_ref<void(double, double)> emit,
-  std::function_ref<void(double, double)> reward
+  bool                                      ready,
+  engine::FunctionRef<void(double, double)> emit,
+  engine::FunctionRef<void(double, double)> reward
 ) const -> void {
   if (form == Beam::normal) {
     auto const px = extended ? pos.x : static_cast<double>(legacy_pixel(pos.x));

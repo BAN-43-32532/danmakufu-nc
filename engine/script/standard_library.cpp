@@ -1,5 +1,6 @@
 module dnc.engine.script.client;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.script.bind;
 import dnc.engine.core.directory;
 import dnc.engine.core.type;
@@ -321,7 +322,7 @@ class Pattern {
     } while (valid_ && take('|'));
   }
 
-  using Done = std::function_ref<bool(std::size_t)>;
+  using Done = engine::FunctionRef<bool(std::size_t)>;
 
   auto accepts(Atom const& atom, std::size_t pos) const -> bool {
     auto ch = input_[pos];

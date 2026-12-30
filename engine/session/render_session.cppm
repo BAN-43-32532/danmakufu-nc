@@ -884,9 +884,11 @@ struct MeshObjects {
 
 [[nodiscard]] auto metasequoia(std::span<std::byte const> bytes, std::string_view directory)
   -> std::optional<MeshObjects>;
-auto
-triangles(int count, std::function_ref<NormalVertex const*(int)> vertex, std::function_ref<void(Triangle const&)> add)
-  -> void;
+auto triangles(
+  int                                           count,
+  engine::FunctionRef<NormalVertex const*(int)> vertex,
+  engine::FunctionRef<void(Triangle const&)>    add
+) -> void;
 }  // namespace engine::session
 
 // --- merged from engine/session/geometry.cppm ---
@@ -1231,7 +1233,7 @@ class TextureCatalog {
   [[nodiscard]] auto reserve(std::string const& key) -> Ticket;
   [[nodiscard]] auto request(std::string_view path) -> Ticket;
   [[nodiscard]] auto target(std::string const&, session::Extent, bool exact = false, bool strict_gt = true) -> Ticket;
-  [[nodiscard]] auto complete(TextureRef const&, session::RenderSession*, std::function_ref<ImageBytes(bool)> read)
+  [[nodiscard]] auto complete(TextureRef const&, session::RenderSession*, engine::FunctionRef<ImageBytes(bool)> read)
     -> LoadResult;
   [[nodiscard]] auto probe(TextureRef const&, ImageBytes) -> LoadResult;
   auto               cancel(TextureRef const&) -> void;
@@ -1428,9 +1430,9 @@ struct TextPlacement {
 struct TextBatch {
   std::vector<GlyphSprite> sprites;
   auto                     draw(
-    RenderHost                                                          host,
-    TextPlacement const&                                                placement,
-    std::function_ref<void(session::VertexStream, TextureEntry const*)> submit
+    RenderHost                                                            host,
+    TextPlacement const&                                                  placement,
+    engine::FunctionRef<void(session::VertexStream, TextureEntry const*)> submit
   ) const -> void;
 };
 
@@ -1447,9 +1449,9 @@ class TextHost {
   std::uint64_t           epoch_{};
   auto                    sync(GraphicsHost& graphics) -> void;
   [[nodiscard]] auto      glyph(
-    GraphicsHost&                                                              graphics,
-    text::GlyphCacheKey                                                        key,
-    std::function_ref<std::optional<GlyphMetrics>(text::GlyphCacheKey const&)> measure
+    GraphicsHost&                                                                graphics,
+    text::GlyphCacheKey                                                          key,
+    engine::FunctionRef<std::optional<GlyphMetrics>(text::GlyphCacheKey const&)> measure
   ) -> Entry;
 
  public:
@@ -1458,11 +1460,11 @@ class TextHost {
   [[nodiscard]] auto size() const noexcept -> std::size_t { return cache_.size(); }
 
   [[nodiscard]] auto build(
-    GraphicsHost&                                                              graphics,
-    text::TextInfo const&                                                      info,
-    text::LayoutOptions const&                                                 options,
-    std::function_ref<std::optional<GlyphMetrics>(text::GlyphCacheKey const&)> measure,
-    std::function_ref<void(text::Placement, TextBatch&)>                       ruby
+    GraphicsHost&                                                                graphics,
+    text::TextInfo const&                                                        info,
+    text::LayoutOptions const&                                                   options,
+    engine::FunctionRef<std::optional<GlyphMetrics>(text::GlyphCacheKey const&)> measure,
+    engine::FunctionRef<void(text::Placement, TextBatch&)>                       ruby
   ) -> TextBatch;
 };
 }  // namespace engine::runtime
@@ -1503,7 +1505,7 @@ struct MeshAsset {
 
 using MeshRef    = std::shared_ptr<MeshAsset const>;
 using MeshResult = std::expected<MeshRef, mesh::ParseError>;
-[[nodiscard]] auto parse_mesh(MeshSource source, std::function_ref<TextureRef(std::string const&)> texture)
+[[nodiscard]] auto parse_mesh(MeshSource source, engine::FunctionRef<TextureRef(std::string const&)> texture)
   -> MeshResult;
 
 class MeshCatalog {
@@ -1511,7 +1513,7 @@ class MeshCatalog {
   std::mutex                                            mutex_;
 
  public:
-  [[nodiscard]] auto acquire(std::string const& path, std::function_ref<MeshResult()> load) -> MeshResult;
+  [[nodiscard]] auto acquire(std::string const& path, engine::FunctionRef<MeshResult()> load) -> MeshResult;
 };
 
 struct MeshInstance: session::Transform3D {
@@ -1519,6 +1521,6 @@ struct MeshInstance: session::Transform3D {
   session::PackedColor color{0xffffffffu};
   bool                 screen{};
   [[nodiscard]] auto   bone(mesh::Pose pose, std::string_view name) const -> math::Mat4;
-  auto draw(MeshDraw draw, std::function_ref<void(session::VertexStream, TextureEntry const*)> submit) const -> void;
+  auto draw(MeshDraw draw, engine::FunctionRef<void(session::VertexStream, TextureEntry const*)> submit) const -> void;
 };
 }  // namespace engine::runtime

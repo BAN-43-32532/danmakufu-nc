@@ -1,5 +1,6 @@
 export module dnc.engine.platform.process;
 import std;
+import dnc.engine.core.callback;
 
 export namespace engine::platform::process {
 [[nodiscard]] auto game_executable(std::string const& directory) -> std::string;
@@ -24,13 +25,14 @@ enum class ProcessError : std::uint8_t { launch, pipe, wait, cancelled };
 struct RunCallbacks {
   static auto discard(std::string_view) noexcept -> void {}
 
-  std::function_ref<void(std::string_view)> on_line = discard;
-  std::stop_token                           stop{};
+  engine::FunctionRef<void(std::string_view)> on_line = discard;
+  std::stop_token                             stop{};
 };
 
 auto module_directory() -> std::string;
-auto with_cache_root(std::string const& path, std::function_ref<void()> clear, Removal& result) -> void;
-auto remove_files(std::string const& path, std::function_ref<bool(std::string_view)> matches, Removal& result) -> void;
+auto with_cache_root(std::string const& path, engine::FunctionRef<void()> clear, Removal& result) -> void;
+auto remove_files(std::string const& path, engine::FunctionRef<bool(std::string_view)> matches, Removal& result)
+  -> void;
 [[nodiscard]] auto
 run(std::string const& dir, std::string const& exe, std::string const& args, RunCallbacks const& callbacks = {})
   -> std::expected<ProcessResult, ProcessError>;

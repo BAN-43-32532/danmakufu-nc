@@ -1,5 +1,6 @@
 export module dnc.engine.platform.desktop;
 import std;
+import dnc.engine.core.callback;
 import dnc.vendor.sdl;
 import dnc.engine.platform;
 import dnc.engine.stg.replay;
@@ -62,10 +63,10 @@ using FontFaceCache = std::map<engine::text::FontStyle, std::wstring, FontFaceLe
 auto resolve_font_face(engine::text::FontStyle const& font) -> std::wstring;
 
 using MeasureGlyph =
-  std::function_ref<std::optional<engine::runtime::GlyphMetrics>(engine::text::GlyphCacheKey const&)>;
+  engine::FunctionRef<std::optional<engine::runtime::GlyphMetrics>(engine::text::GlyphCacheKey const&)>;
 auto with_metrics(
-  engine::text::FontStyle const&                               font,
-  std::function_ref<void(engine::text::Measure, MeasureGlyph)> layout
+  engine::text::FontStyle const&                                 font,
+  engine::FunctionRef<void(engine::text::Measure, MeasureGlyph)> layout
 ) -> void;
 auto units(std::string_view text) -> int;
 }  // namespace engine::platform::desktop

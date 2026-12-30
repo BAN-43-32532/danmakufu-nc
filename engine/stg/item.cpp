@@ -1,5 +1,6 @@
 module dnc.engine.stg.shot;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.core.math;
 
 namespace engine::stg {
@@ -46,7 +47,7 @@ auto item_icon(int type, Position position) -> ItemIcon {
   return {images[index], scale, y, 0xffffffffu};
 }
 
-auto digits(std::int64_t score, Position pos, std::function_ref<void(Digit)> emit) -> void {
+auto digits(std::int64_t score, Position pos, engine::FunctionRef<void(Digit)> emit) -> void {
   if (score < 0) score = 0;
   std::array<int, 20> numbers{};
   unsigned            count{};

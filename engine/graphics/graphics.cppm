@@ -1,5 +1,6 @@
 export module dnc.engine.graphics;
 import std;
+import dnc.engine.core.callback;
 import dnc.vendor.sdl;
 import dnc.engine.core.type;
 import dnc.engine.core.math;
@@ -1047,12 +1048,12 @@ struct VulkanSurfaceFormat {
 };
 
 [[nodiscard]] auto select_vulkan_hdr_surface_format(
-  std::span<VulkanSurfaceFormat const>   formats,
-  std::function_ref<bool(std::uint32_t)> supports_transfer_dst
+  std::span<VulkanSurfaceFormat const>     formats,
+  engine::FunctionRef<bool(std::uint32_t)> supports_transfer_dst
 ) -> std::optional<VulkanSurfaceFormat>;
 [[nodiscard]] auto select_vulkan_sdr_surface_format(
-  std::span<VulkanSurfaceFormat const>   formats,
-  std::function_ref<bool(std::uint32_t)> supports_blit_dst
+  std::span<VulkanSurfaceFormat const>     formats,
+  engine::FunctionRef<bool(std::uint32_t)> supports_blit_dst
 ) -> std::optional<VulkanSurfaceFormat>;
 
 class VulkanBackend {

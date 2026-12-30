@@ -1,5 +1,6 @@
 export module dnc.engine.core.record;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.core.type;
 
 export namespace engine::record {
@@ -246,7 +247,7 @@ class FileCursor {
 
   [[nodiscard]] auto position() const noexcept -> int { return offset_; }
 
-  [[nodiscard]] auto seek(int offset, Window bounds, std::function_ref<bool(int)> apply) -> bool {
+  [[nodiscard]] auto seek(int offset, Window bounds, engine::FunctionRef<bool(int)> apply) -> bool {
     if (
       offset < 0
       || offset > bounds.length
@@ -259,7 +260,7 @@ class FileCursor {
     return true;
   }
 
-  [[nodiscard]] auto read(std::span<char> output, int length, std::function_ref<std::size_t(std::span<char>)> fetch)
+  [[nodiscard]] auto read(std::span<char> output, int length, engine::FunctionRef<std::size_t(std::span<char>)> fetch)
     -> std::size_t {
     if (offset_ >= length) return 0;
     auto part = output.first(std::ranges::min(output.size(), static_cast<std::size_t>(length - offset_)));
@@ -393,7 +394,7 @@ class RecordBuffer {
   [[nodiscard]] auto encode(std::string_view prefix = {}) const -> result<std::vector<char>>;
   [[nodiscard]] auto decode(Bytes bytes, std::string_view prefix = {}) -> bool;
   [[nodiscard]] auto read_from_file(std::string_view path, FileHeader expected = {}) -> bool;
-  using Verify = std::function_ref<bool(RecordBuffer const&)>;
+  using Verify = engine::FunctionRef<bool(RecordBuffer const&)>;
 
   static auto accept_record(RecordBuffer const&) noexcept -> bool { return true; }
 

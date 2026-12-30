@@ -144,10 +144,10 @@ class SpeedTracker {
 };
 
 auto show_download_dialog(
-  SDL_Window*                        owner,
-  Manifest const&                    release,
-  int                                language,
-  std::function_ref<bool(Progress&)> runner
+  SDL_Window*                          owner,
+  Manifest const&                      release,
+  int                                  language,
+  engine::FunctionRef<bool(Progress&)> runner
 ) -> bool;
 auto show_error_dialog(SDL_Window* owner, int language, bool save_failed = false) -> void;
 
@@ -189,11 +189,12 @@ auto               download(Path const& folder, Manifest const& release, Progres
 struct RestartHooks {
   static auto noop() noexcept -> void {}
 
-  std::function_ref<void()> before_restart{noop};
-  std::function_ref<void()> after_restart_failure{noop};
+  engine::FunctionRef<void()> before_restart{noop};
+  engine::FunctionRef<void()> after_restart_failure{noop};
 };
 
-auto install(Path const& root, Path const& folder, bool keep, std::function_ref<bool()> launch, RestartHooks hooks = {})
+auto
+install(Path const& root, Path const& folder, bool keep, engine::FunctionRef<bool()> launch, RestartHooks hooks = {})
   -> bool;
 
 struct Choice {
@@ -221,7 +222,7 @@ class ManualCheck {
 auto               prompt(SDL_Window* owner, Manifest const& release, int language, bool keep = true) -> Choice;
 auto               prompt_manual(SDL_Window* owner, Manifest const& release, int language) -> void;
 [[nodiscard]] auto manual_download_text(int language) noexcept -> std::string_view;
-auto apply_choice(Options& options, std::string_view remote, Choice choice, std::function_ref<bool()> save) -> bool;
+auto apply_choice(Options& options, std::string_view remote, Choice choice, engine::FunctionRef<bool()> save) -> bool;
 
 class Check {
   struct State;

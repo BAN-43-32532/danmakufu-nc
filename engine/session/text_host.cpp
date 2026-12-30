@@ -1,5 +1,6 @@
 module dnc.engine.session.render_session;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.core.math;
 import dnc.engine.asset.text;
 import dnc.engine.graphics;
@@ -47,9 +48,9 @@ auto center_of(std::span<GlyphSprite const> sprites, bool subpixel = false) -> m
 }  // namespace
 
 auto TextBatch::draw(
-  RenderHost                                                          host,
-  TextPlacement const&                                                placement,
-  std::function_ref<void(session::VertexStream, TextureEntry const*)> submit
+  RenderHost                                                            host,
+  TextPlacement const&                                                  placement,
+  engine::FunctionRef<void(session::VertexStream, TextureEntry const*)> submit
 ) const -> void {
   session::Transform3D transform;
   transform.angle_    = placement.angle;
@@ -110,9 +111,9 @@ auto TextHost::sync(GraphicsHost& graphics) -> void {
 }
 
 auto TextHost::glyph(
-  GraphicsHost&                                                              graphics,
-  text::GlyphCacheKey                                                        key,
-  std::function_ref<std::optional<GlyphMetrics>(text::GlyphCacheKey const&)> measure
+  GraphicsHost&                                                                graphics,
+  text::GlyphCacheKey                                                          key,
+  engine::FunctionRef<std::optional<GlyphMetrics>(text::GlyphCacheKey const&)> measure
 ) -> Entry {
   sync(graphics);
   if (auto entry = cache_.find(key)) return entry;
@@ -142,11 +143,11 @@ auto TextHost::glyph(
 }
 
 auto TextHost::build(
-  GraphicsHost&                                                              graphics,
-  text::TextInfo const&                                                      info,
-  text::LayoutOptions const&                                                 options,
-  std::function_ref<std::optional<GlyphMetrics>(text::GlyphCacheKey const&)> measure,
-  std::function_ref<void(text::Placement, TextBatch&)>                       ruby
+  GraphicsHost&                                                                graphics,
+  text::TextInfo const&                                                        info,
+  text::LayoutOptions const&                                                   options,
+  engine::FunctionRef<std::optional<GlyphMetrics>(text::GlyphCacheKey const&)> measure,
+  engine::FunctionRef<void(text::Placement, TextBatch&)>                       ruby
 ) -> TextBatch {
   TextBatch  batch;
   auto const fixed =

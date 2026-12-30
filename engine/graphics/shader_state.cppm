@@ -1,5 +1,6 @@
 export module dnc.engine.graphics.shader_state;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.core.math;
 import dnc.engine.graphics.shader;
 
@@ -66,9 +67,12 @@ class PassStack {
  public:
   [[nodiscard]] auto empty() const noexcept -> bool { return stack_.empty(); }
 
-  auto
-  begin(id_type shader, int pass, std::function_ref<void(id_type)> stop, std::function_ref<void(id_type, int)> activate)
-    -> void {
+  auto begin(
+    id_type                                 shader,
+    int                                     pass,
+    engine::FunctionRef<void(id_type)>      stop,
+    engine::FunctionRef<void(id_type, int)> activate
+  ) -> void {
     id_type previous = empty() ? id_type{} : stack_.back().id;
     if (previous != shader || (!empty() && stack_.back().pass != pass)) {
       if (previous != id_type{}) stop(previous);
@@ -78,7 +82,8 @@ class PassStack {
   }
 
   [[nodiscard]] auto
-  end(id_type shader, std::function_ref<void(id_type)> stop, std::function_ref<void(id_type, int)> activate) -> bool {
+  end(id_type shader, engine::FunctionRef<void(id_type)> stop, engine::FunctionRef<void(id_type, int)> activate)
+    -> bool {
     if (empty() || stack_.back().id != shader) return false;
     auto const pass = stack_.back().pass;
     stack_.pop_back();
@@ -141,7 +146,7 @@ class ShaderRegistry {
 
  public:
   [[nodiscard]] static auto text_key(std::string_view source) -> std::string;
-  [[nodiscard]] auto        load(std::string const& key, std::function_ref<BuildResult()> build) -> Compiled;
+  [[nodiscard]] auto        load(std::string const& key, engine::FunctionRef<BuildResult()> build) -> Compiled;
   [[nodiscard]] auto        at(std::string_view key) const -> Compiled;
   [[nodiscard]] auto        size() const -> std::size_t;
 

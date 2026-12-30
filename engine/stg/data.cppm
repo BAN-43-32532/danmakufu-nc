@@ -1,5 +1,6 @@
 export module dnc.engine.stg.data;
 import std;
+import dnc.engine.core.callback;
 
 export namespace engine::stg {
 struct RectI {
@@ -88,7 +89,7 @@ struct DataTable {
 
 using ShotDataTable  = DataTable<ShotDataEntry>;
 using ItemDataTable  = DataTable<ItemDataEntry>;
-using ResolveTexture = std::function_ref<int(std::string const&)>;
+using ResolveTexture = engine::FunctionRef<int(std::string const&)>;
 using ParseResult    = std::expected<void, std::string>;
 [[nodiscard]] auto
 parse_shot_data(std::span<char const>, std::string_view, ShotDataTable&, ResolveTexture, bool extended = false)

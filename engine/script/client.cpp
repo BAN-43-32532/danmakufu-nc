@@ -1,5 +1,6 @@
 module dnc.engine.script.client;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.script.host;
 import dnc.engine.script.vm;
 import dnc.engine.asset.unicode;
@@ -11,10 +12,10 @@ auto Compilation::verify(SourceStamp const& saved, IncludeCallbacks callbacks, s
 }
 
 auto Compilation::compile(
-  SourceStamp&                  unit,
-  std::uint64_t                 bindings,
-  std::function_ref<bool(bool)> expand,
-  std::function_ref<bool()>     build
+  SourceStamp&                    unit,
+  std::uint64_t                   bindings,
+  engine::FunctionRef<bool(bool)> expand,
+  engine::FunctionRef<bool()>     build
 ) -> bool {
   unit.root_digest = digest;
   unit.bindings    = bindings;

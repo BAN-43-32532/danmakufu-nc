@@ -3,6 +3,7 @@
 #include <quadmath.h>
 #include <windows.h>
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.core.archive;
 import dnc.engine.core.record;
 import dnc.engine.core.directory;
@@ -5109,7 +5110,7 @@ struct RegistryHooks {
 
     static auto ignore(std::int64_t, int) -> void {}
 
-    std::function_ref<void(std::int64_t, int)> receive{ignore};
+    engine::FunctionRef<void(std::int64_t, int)> receive{ignore};
 
     auto subscribed_events() const -> EventRouter const& { return routes; }
 

@@ -1,5 +1,6 @@
 module dnc.engine.graphics.shader_state;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.core.math;
 import dnc.engine.graphics.shader;
 
@@ -179,7 +180,7 @@ auto ShaderRegistry::text_key(std::string_view source) -> std::string {
   return key;
 }
 
-auto ShaderRegistry::load(std::string const& key, std::function_ref<BuildResult()> build) -> Compiled {
+auto ShaderRegistry::load(std::string const& key, engine::FunctionRef<BuildResult()> build) -> Compiled {
   std::uint64_t ticket{};
   {
     std::scoped_lock lock(mutex_);

@@ -1,5 +1,6 @@
 module dnc.engine.script;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.asset.unicode;
 
 namespace engine::script {
@@ -985,7 +986,7 @@ auto refine(Program& p, Captures const& writes, bool early_int_division = false)
 }
 }  // namespace
 
-auto analyze_assets(Program const& program, std::function_ref<std::string(int)> directory) -> AssetIndex {
+auto analyze_assets(Program const& program, engine::FunctionRef<std::string(int)> directory) -> AssetIndex {
   using Word = std::optional<std::string_view>;
   std::deque<std::string> strings;
   auto const              intern = [&](std::string text) -> Word { return strings.emplace_back(std::move(text)); };

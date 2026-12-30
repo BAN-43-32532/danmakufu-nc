@@ -1,5 +1,6 @@
 module dnc.engine.stg.actor;
 import std;
+import dnc.engine.core.callback;
 
 namespace engine::stg {
 auto EnemyCore::begin_frame() -> void {
@@ -150,10 +151,10 @@ auto PlayerCore::tick(PlayerStats& stats, PlayerCallbacks cb, bool notify_shootd
 }
 
 auto PlayerCore::circles(
-  Position                                 offset,
-  std::optional<double>                    body,
-  double                                   graze,
-  std::function_ref<void(HitCircle, bool)> add
+  Position                                   offset,
+  std::optional<double>                      body,
+  double                                     graze,
+  engine::FunctionRef<void(HitCircle, bool)> add
 ) -> void {
   if (body) add({offset.x, offset.y, *body}, false);
   add({offset.x, offset.y, static_cast<float>(body.value_or(0) + graze)}, true);

@@ -1,5 +1,6 @@
 export module dnc.engine.asset.text;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.core.type;
 import dnc.engine.core.math;
 import dnc.engine.graphics;
@@ -153,15 +154,15 @@ struct Placement {
   std::uint32_t     top{}, bottom{}, edge{};
 };
 
-using Measure = std::function_ref<Extent(std::wstring_view, FontStyle const&)>;
+using Measure = engine::FunctionRef<Extent(std::wstring_view, FontStyle const&)>;
 [[nodiscard]] auto layout_text(
-  std::wstring_view                         source,
-  LayoutOptions const&                      options,
-  Measure                                   measure,
-  std::function_ref<int(std::wstring_view)> ruby_units
+  std::wstring_view                           source,
+  LayoutOptions const&                        options,
+  Measure                                     measure,
+  engine::FunctionRef<int(std::wstring_view)> ruby_units
 ) -> TextInfo;
 auto
-place_text(TextInfo const& info, LayoutOptions const& options, std::function_ref<std::optional<int>(Placement)> draw)
+place_text(TextInfo const& info, LayoutOptions const& options, engine::FunctionRef<std::optional<int>(Placement)> draw)
   -> void;
 
 class TextStepper {

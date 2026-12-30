@@ -8,6 +8,7 @@ module;
 
 module dnc.engine.graphics;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.core.pacing;
 import dnc.engine.platform;
 import dnc.vendor.sdl;
@@ -20,8 +21,8 @@ namespace engine::graphics {
 using namespace detail;
 
 auto select_vulkan_hdr_surface_format(
-  std::span<VulkanSurfaceFormat const>   formats,
-  std::function_ref<bool(std::uint32_t)> supports_transfer_dst
+  std::span<VulkanSurfaceFormat const>     formats,
+  engine::FunctionRef<bool(std::uint32_t)> supports_transfer_dst
 ) -> std::optional<VulkanSurfaceFormat> {
   constexpr auto preferred = std::to_array<VulkanSurfaceFormat>({
     {     VK_FORMAT_R16G16B16A16_SFLOAT, VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT},
@@ -34,8 +35,8 @@ auto select_vulkan_hdr_surface_format(
 }
 
 auto select_vulkan_sdr_surface_format(
-  std::span<VulkanSurfaceFormat const>   formats,
-  std::function_ref<bool(std::uint32_t)> supports_blit_dst
+  std::span<VulkanSurfaceFormat const>     formats,
+  engine::FunctionRef<bool(std::uint32_t)> supports_blit_dst
 ) -> std::optional<VulkanSurfaceFormat> {
   for (auto candidate: formats) {
     if (candidate.format == VK_FORMAT_UNDEFINED)

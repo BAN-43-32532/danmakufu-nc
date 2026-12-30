@@ -1,9 +1,11 @@
 module dnc.engine.platform.input_map;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.core.record;
 
 namespace engine::input {
-auto KeyReplayManager::update(bool playing, std::function_ref<int(int)> sample, std::function_ref<void(int, int)> apply)
+auto
+KeyReplayManager::update(bool playing, engine::FunctionRef<int(int)> sample, engine::FunctionRef<void(int, int)> apply)
   -> void {
   if (playing) {
     while (cursor_ < events_.size() && events_[cursor_].frame <= frame_) {

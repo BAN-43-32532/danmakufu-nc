@@ -1,5 +1,6 @@
 module dnc.engine.core.runtime;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.platform;
 
 namespace engine::runtime {
@@ -220,7 +221,7 @@ auto FrameControl::resume() -> void {
   stats        = {.epoch = pacer().now_ns()};
 }
 
-auto FrameControl::wait(std::function_ref<bool(std::uint64_t)> step) -> void {
+auto FrameControl::wait(engine::FunctionRef<bool(std::uint64_t)> step) -> void {
   constexpr std::int64_t reserve = 2'000'000;
   if (automatic > 0 || deadline_ <= reserve) return;
   auto& clock = pacer();
@@ -231,12 +232,12 @@ auto FrameControl::wait(std::function_ref<bool(std::uint64_t)> step) -> void {
 }
 
 auto FrameControl::end(
-  std::int64_t              stamp,
-  bool                      sync,
-  bool                      presented,
-  bool                      skip_frame,
-  std::function_ref<void()> advance,
-  unsigned                  steps
+  std::int64_t                stamp,
+  bool                        sync,
+  bool                        presented,
+  bool                        skip_frame,
+  engine::FunctionRef<void()> advance,
+  unsigned                    steps
 ) -> void {
   bool shown = presented && (queried_ ? due_ : !skip_frame);
   deadline_  = pacer().end_frame(stamp, sync, steps && shown);

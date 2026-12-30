@@ -1,5 +1,6 @@
 module dnc.engine.core.record;
 import std;
+import dnc.engine.core.callback;
 import dnc.vendor.deflate;
 import dnc.engine.core.directory;
 import dnc.engine.core.type;
@@ -759,7 +760,7 @@ auto RecordBuffer::write_to_file(std::string_view path, FileHeader expected, boo
            std::as_bytes(std::span(*bytes)),
            durable,
            {},
-           std::function_ref<bool(std::wstring const&)>(check)
+           engine::FunctionRef<bool(std::wstring const&)>(check)
   )
     .has_value();
 }

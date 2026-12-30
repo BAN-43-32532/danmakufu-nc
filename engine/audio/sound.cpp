@@ -1,5 +1,6 @@
 module dnc.engine.audio.sound;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.core.type;
 import dnc.engine.core.utility;
 import dnc.engine.asset.unicode;
@@ -177,7 +178,7 @@ auto SoundCatalog::prime(std::string const& path, ByteSource source) -> void {
   if (!cache_.contains(path)) remember(path, {.pcm = decoder->resident(), .source = bytes, .touched = ++clock_});
 }
 
-auto SoundCatalog::pin(std::string const& path, std::function_ref<result<ByteSource>()> open) -> result<SoundSource> {
+auto SoundCatalog::pin(std::string const& path, engine::FunctionRef<result<ByteSource>()> open) -> result<SoundSource> {
   {
     std::scoped_lock lock{bus_->gate};
     if (auto it = sources_.find(path); it != sources_.end())
@@ -209,7 +210,7 @@ auto SoundCatalog::first_player(std::string_view path) const -> Player {
 }
 
 auto
-SoundCatalog::acquire(std::string_view path, bool unique, std::function_ref<result<ByteSource>()> open, bool isolated)
+SoundCatalog::acquire(std::string_view path, bool unique, engine::FunctionRef<result<ByteSource>()> open, bool isolated)
   -> result<Player> {
   if (path.empty()) return std::unexpected(error::invalid_argument);
   std::shared_ptr<ByteSource const> source;
@@ -350,7 +351,7 @@ auto SoundCatalog::volume(audio::division group, double rate) -> status {
   return bus_->system.set_division_volume(group, rate);
 }
 
-auto SoundCatalog::load_info(std::vector<char>& text, std::function_ref<void(SoundInfo const&)> notify)
+auto SoundCatalog::load_info(std::vector<char>& text, engine::FunctionRef<void(SoundInfo const&)> notify)
   -> std::expected<void, SoundInfoError> {
   using utility::Scanner;
   using utility::Token;

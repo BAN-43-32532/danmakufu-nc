@@ -1,5 +1,6 @@
 export module dnc.engine.platform.input_map;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.core.record;
 
 export namespace engine::input {
@@ -131,7 +132,7 @@ class KeyReplayManager {
 
   [[nodiscard]] auto targets() const noexcept -> std::span<int const> { return targets_; }
 
-  auto update(bool playing, std::function_ref<int(int)> sample, std::function_ref<void(int, int)> apply) -> void;
+  auto update(bool playing, engine::FunctionRef<int(int)> sample, engine::FunctionRef<void(int, int)> apply) -> void;
   [[nodiscard]] static auto valid(record::RecordBuffer const& data) -> bool;
   [[nodiscard]] auto        read(record::RecordBuffer const& data) -> bool;
   [[nodiscard]] auto        write(record::RecordBuffer& data) const -> bool;

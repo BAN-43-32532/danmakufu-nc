@@ -3,6 +3,7 @@ module;
 #include <windows.h>
 module dnc.engine.platform.process;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.platform.console;
 import dnc.engine.core.directory;
 import dnc.engine.core.type;
@@ -73,7 +74,8 @@ auto module_directory() -> std::string {
 }
 
 static auto
-with_directory(std::wstring const& path, std::function_ref<bool(std::wstring const&)> visit, Removal& result) -> void {
+with_directory(std::wstring const& path, engine::FunctionRef<bool(std::wstring const&)> visit, Removal& result)
+  -> void {
   auto dir   = engine::io::extended_path(path);
   auto attrs = GetFileAttributesW(dir.c_str());
   if (
@@ -112,14 +114,15 @@ with_directory(std::wstring const& path, std::function_ref<bool(std::wstring con
   if (!keep && !RemoveDirectoryW(dir.c_str()) && GetLastError() != ERROR_DIR_NOT_EMPTY) ++result.failures;
 }
 
-auto with_cache_root(std::string const& path, std::function_ref<void()> clear, Removal& result) -> void {
+auto with_cache_root(std::string const& path, engine::FunctionRef<void()> clear, Removal& result) -> void {
   with_directory(engine::io::native_path(path), [&](std::wstring const&) {
     clear();
     return false;
   }, result);
 }
 
-auto remove_files(std::string const& path, std::function_ref<bool(std::string_view)> matches, Removal& result) -> void {
+auto remove_files(std::string const& path, engine::FunctionRef<bool(std::string_view)> matches, Removal& result)
+  -> void {
   with_directory(engine::io::native_path(path), [&](std::wstring const& dir) {
     WIN32_FIND_DATAW item{};
     auto             find = FindFirstFileW(engine::io::extended_path(dir + L"\\*").c_str(), &item);

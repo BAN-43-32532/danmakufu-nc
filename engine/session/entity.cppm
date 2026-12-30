@@ -945,7 +945,7 @@ struct Device {
   [[nodiscard]] auto is_allow_render_target_change() const -> bool { return allow_target_change; }
 
   auto set_render_target(Image const&) -> void;
-  auto with_render_target(Image const& image, std::function_ref<void()> render) -> void;
+  auto with_render_target(Image const& image, engine::FunctionRef<void()> render) -> void;
   auto clear_render_target() -> void;
 
   auto save_surface(Texture* texture, std::string const& path, Rectangle const* rect) -> void {
@@ -1356,7 +1356,7 @@ struct Objects: Table {
     ++exist_frames[id];
   }
 
-  auto draw_slot(int id, std::function_ref<void()> draw) -> void;
+  auto draw_slot(int id, engine::FunctionRef<void()> draw) -> void;
   auto prepare_render_object() -> void;
   auto draw_priority_bucket(int, bool* cleared = nullptr) -> void;
   auto draw_sprite(unsigned) -> void;

@@ -1,5 +1,6 @@
 module dnc.engine.session.entity;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.script.dialect;
 import dnc.engine.core.directory;
 import dnc.engine.core.type;
@@ -637,7 +638,7 @@ auto Objects::prepare_render_object() -> void {
     device->failure("Render priority out of range [0,1]");
 }
 
-auto Objects::draw_slot(int id, std::function_ref<void()> draw) -> void {
+auto Objects::draw_slot(int id, engine::FunctionRef<void()> draw) -> void {
   if (!device || !device->services.graphics) return;
   auto&      filters{device->services.graphics->object_filters};
   auto const saved{filters};

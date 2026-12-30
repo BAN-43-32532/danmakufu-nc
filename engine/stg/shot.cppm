@@ -1,5 +1,6 @@
 export module dnc.engine.stg.shot;
 import std;
+import dnc.engine.core.callback;
 export import dnc.engine.stg.actor;
 export import dnc.engine.stg.data;
 export import dnc.engine.session.render_type;
@@ -136,10 +137,10 @@ struct ShotDraw {
     ShotDataEntry const&,
     TextureSize,
     math::Mat4 const&,
-    std::function_ref<QuadBatchBuilder*(int)> batch
+    engine::FunctionRef<QuadBatchBuilder*(int)> batch
   ) const -> void;
   auto
-  render(ShotDataEntry const&, TextureSize, math::Mat4 const&, std::function_ref<QuadBatchBuilder*(int)> batch) const
+  render(ShotDataEntry const&, TextureSize, math::Mat4 const&, engine::FunctionRef<QuadBatchBuilder*(int)> batch) const
     -> void;
 };
 
@@ -147,11 +148,11 @@ inline constexpr double spell_resist = 256. * 256. * 256.;
 inline constexpr int    fade_frames  = 30;
 
 struct ShotCallbacks {
-  std::function_ref<void()>    move;
-  std::function_ref<void(int)> image;
-  std::function_ref<void()>    reserved;
-  std::function_ref<void()>    finish;
-  std::function_ref<bool()>    deleted;
+  engine::FunctionRef<void()>    move;
+  engine::FunctionRef<void(int)> image;
+  engine::FunctionRef<void()>    reserved;
+  engine::FunctionRef<void()>    finish;
+  engine::FunctionRef<bool()>    deleted;
 };
 
 struct ShotArea {
@@ -222,9 +223,9 @@ struct ShotGeometry {
   [[nodiscard]] auto         outside(RectI clip) const -> bool;
   auto                       targets(HitShapes&, ShotDataEntry const&, double spin, bool player_owned) const -> void;
   auto                       convert(
-    bool                                    ready,
-    std::function_ref<void(double, double)> emit,
-    std::function_ref<void(double, double)> reward
+    bool                                      ready,
+    engine::FunctionRef<void(double, double)> emit,
+    engine::FunctionRef<void(double, double)> reward
   ) const -> void;
 };
 
@@ -422,10 +423,10 @@ enum ItemType : int {
 };
 
 struct ItemCallbacks {
-  std::function_ref<void(std::int64_t)> popup;
-  std::function_ref<void(std::int64_t)> score;
-  std::function_ref<void(int, bool)>    notify;
-  std::function_ref<void()>             erase;
+  engine::FunctionRef<void(std::int64_t)> popup;
+  engine::FunctionRef<void(std::int64_t)> score;
+  engine::FunctionRef<void(int, bool)>    notify;
+  engine::FunctionRef<void()>             erase;
 };
 
 struct Pickup {
@@ -581,7 +582,7 @@ struct Digit {
   double left, top, right, bottom;
 };
 
-auto digits(std::int64_t score, Position pos, std::function_ref<void(Digit)> emit) -> void;
+auto digits(std::int64_t score, Position pos, engine::FunctionRef<void(Digit)> emit) -> void;
 
 struct ItemDraw {
   Position   position;

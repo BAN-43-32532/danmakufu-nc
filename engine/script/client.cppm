@@ -367,10 +367,10 @@ struct Compilation {
   bool               hit{}, force_text{};
   [[nodiscard]] auto verify(SourceStamp const& saved, IncludeCallbacks callbacks, std::uint64_t hash) const -> bool;
   [[nodiscard]] auto compile(
-    SourceStamp&                  unit,
-    std::uint64_t                 bindings,
-    std::function_ref<bool(bool)> expand,
-    std::function_ref<bool()>     build
+    SourceStamp&                    unit,
+    std::uint64_t                   bindings,
+    engine::FunctionRef<bool(bool)> expand,
+    engine::FunctionRef<bool()>     build
   ) -> bool;
 };
 

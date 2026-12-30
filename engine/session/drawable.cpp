@@ -1,5 +1,6 @@
 module dnc.engine.session.entity;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.core.directory;
 import dnc.engine.core.type;
 import dnc.engine.core.math;
@@ -66,7 +67,7 @@ auto Device::set_render_target(Image const& image_ref) -> void {
   target = image_ref;
 }
 
-auto Device::with_render_target(Image const& image_ref, std::function_ref<void()> render) -> void {
+auto Device::with_render_target(Image const& image_ref, engine::FunctionRef<void()> render) -> void {
   auto* host{services.graphics};
   if (!host) return;
 

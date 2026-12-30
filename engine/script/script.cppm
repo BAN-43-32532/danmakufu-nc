@@ -1,5 +1,6 @@
 export module dnc.engine.script;
 import std;
+import dnc.engine.core.callback;
 
 export namespace engine::script {
 static_assert(
@@ -706,7 +707,8 @@ struct AssetIndex {
   bool                     dynamic_write{}, hit{};
 };
 
-[[nodiscard]] auto analyze_assets(Program const& program, std::function_ref<std::string(int)> directory) -> AssetIndex;
+[[nodiscard]] auto analyze_assets(Program const& program, engine::FunctionRef<std::string(int)> directory)
+  -> AssetIndex;
 
 struct Diagnostic {
   std::int32_t     line;

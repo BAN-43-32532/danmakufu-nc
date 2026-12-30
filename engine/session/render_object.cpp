@@ -1,5 +1,6 @@
 module dnc.engine.session.render_session;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.core.directory;
 import dnc.engine.core.type;
 import dnc.engine.core.math;
@@ -164,9 +165,11 @@ auto metasequoia(std::span<std::byte const> bytes, std::string_view directory) -
   return result;
 }
 
-auto
-triangles(int count, std::function_ref<NormalVertex const*(int)> vertex, std::function_ref<void(Triangle const&)> add)
-  -> void {
+auto triangles(
+  int                                           count,
+  engine::FunctionRef<NormalVertex const*(int)> vertex,
+  engine::FunctionRef<void(Triangle const&)>    add
+) -> void {
   for (int i = 0; i < count / 3; ++i) {
     auto* a = vertex(i * 3);
     auto* b = vertex(i * 3 + 1);

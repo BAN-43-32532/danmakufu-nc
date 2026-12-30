@@ -1,5 +1,6 @@
 export module dnc.engine.graphics.shader;
 import std;
+import dnc.engine.core.callback;
 
 export namespace engine::shader {
 using bytecode = std::vector<std::byte>;
@@ -132,7 +133,7 @@ struct IncludeRequest {
   bool             system;
 };
 
-using include_resolver = std::function_ref<include_result(IncludeRequest)>;
+using include_resolver = engine::FunctionRef<include_result(IncludeRequest)>;
 
 inline auto reject_include(IncludeRequest) -> include_result { return std::unexpected("No shader include resolver"); }
 
@@ -152,7 +153,7 @@ struct PipelineStore {
 };
 
 struct Cache {
-  auto        builtin(std::span<std::byte const> key, bytecode& code, std::function_ref<long()> build) const -> long;
+  auto        builtin(std::span<std::byte const> key, bytecode& code, engine::FunctionRef<long()> build) const -> long;
   std::string directory;
   [[nodiscard]] auto compile(std::string_view source, bool* hit = nullptr) const -> std::expected<Program, std::string>;
   [[nodiscard]] auto translate_dxbc(std::span<std::byte const> bytes, bool* hit = nullptr) const

@@ -1,5 +1,6 @@
 module dnc.engine.asset.text;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.core.math;
 import dnc.engine.asset.unicode;
 
@@ -209,7 +210,7 @@ struct Tag {
 };
 }  // namespace
 
-auto layout_text(View source, LayoutOptions const& options, Measure measure, std::function_ref<int(View)> ruby_units)
+auto layout_text(View source, LayoutOptions const& options, Measure measure, engine::FunctionRef<int(View)> ruby_units)
   -> TextInfo {
   TextInfo info;
   Line     line;
@@ -346,7 +347,7 @@ auto layout_text(View source, LayoutOptions const& options, Measure measure, std
 }
 
 auto
-place_text(TextInfo const& info, LayoutOptions const& options, std::function_ref<std::optional<int>(Placement)> draw)
+place_text(TextInfo const& info, LayoutOptions const& options, engine::FunctionRef<std::optional<int>(Placement)> draw)
   -> void {
   std::int64_t y = options.top;
   if (options.height > 0 && options.vertical == Align::center) y += std::int64_t{options.height / 2} - info.height / 2;

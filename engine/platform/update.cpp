@@ -10,6 +10,7 @@ module;
 // clang-format on
 module dnc.engine.platform.update;
 import std;
+import dnc.engine.core.callback;
 import dnc.vendor.sdl;
 import dnc.engine.platform;
 import dnc.engine.core.type;
@@ -1359,7 +1360,7 @@ struct Replacement {
 };
 }  // namespace
 
-auto install(Path const& root, Path const& folder, bool keep, std::function_ref<bool()> launch, RestartHooks hooks)
+auto install(Path const& root, Path const& folder, bool keep, engine::FunctionRef<bool()> launch, RestartHooks hooks)
   -> bool {
   Replacement                game(root, folder, game_name, keep), config(root, folder, config_name, keep);
   std::optional<Replacement> tool;
@@ -1647,7 +1648,7 @@ auto manual_download_text(int language) noexcept -> std::string_view {
   return manual_plain[index];
 }
 
-auto apply_choice(Options& options, std::string_view remote, Choice choice, std::function_ref<bool()> save) -> bool {
+auto apply_choice(Options& options, std::string_view remote, Choice choice, engine::FunctionRef<bool()> save) -> bool {
   if (choice.automatic && choice.action != Choice::skip) return true;
   if (!choice.automatic) options["auto_update"] = "0";
   if (choice.action == Choice::skip) options["ignored_update_version"] = remote;
@@ -1676,13 +1677,13 @@ auto format_transfer_progress(TransferMetrics m) -> std::string {
 
 namespace {
 struct Transfer {
-  std::function_ref<bool(Progress&)> runner;
-  SpeedTracker                       tracker{};
-  Manifest const&                    release;
-  Progress                           progress{};
-  std::atomic<bool>                  done{};
-  bool                               verified{}, cancelled{}, finishing{};
-  std::jthread                       worker{};
+  engine::FunctionRef<bool(Progress&)> runner;
+  SpeedTracker                         tracker{};
+  Manifest const&                      release;
+  Progress                             progress{};
+  std::atomic<bool>                    done{};
+  bool                                 verified{}, cancelled{}, finishing{};
+  std::jthread                         worker{};
 };
 
 auto CALLBACK progress_callback(HWND window, UINT event, WPARAM button, LPARAM, LONG_PTR opaque) -> HRESULT {
@@ -1746,10 +1747,10 @@ auto show_error_dialog(SDL_Window* owner, int language, bool save_failed) -> voi
 }
 
 auto show_download_dialog(
-  SDL_Window*                        owner,
-  Manifest const&                    release,
-  int                                language,
-  std::function_ref<bool(Progress&)> runner
+  SDL_Window*                          owner,
+  Manifest const&                      release,
+  int                                  language,
+  engine::FunctionRef<bool(Progress&)> runner
 ) -> bool {
   language                 = std::ranges::clamp(language, 0, 2);
   bool const        hotfix = is_hotfix(release);

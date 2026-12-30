@@ -1,5 +1,6 @@
 export module dnc.engine.core.runtime;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.platform;
 
 export namespace engine::runtime {
@@ -74,9 +75,9 @@ class FrameControl {
   [[nodiscard]] auto begin(Rate requested) -> bool;
   [[nodiscard]] auto present_due(double hz, bool rendered) -> bool;
   auto
-  end(std::int64_t stamp, bool sync, bool presented, bool skip, std::function_ref<void()> advance, unsigned steps = 1)
+  end(std::int64_t stamp, bool sync, bool presented, bool skip, engine::FunctionRef<void()> advance, unsigned steps = 1)
     -> void;
-  auto wait(std::function_ref<bool(std::uint64_t)> step) -> void;
+  auto wait(engine::FunctionRef<bool(std::uint64_t)> step) -> void;
   auto reset() -> void;
   auto resume() -> void;
 

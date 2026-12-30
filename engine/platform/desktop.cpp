@@ -11,6 +11,7 @@ module;
 #include <shellapi.h>
 module dnc.engine.platform.desktop;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.platform.console;
 import dnc.engine.platform.order;
 import dnc.vendor.sdl;
@@ -290,8 +291,8 @@ auto resolve_font_face(engine::text::FontStyle const& font) -> std::wstring {
 }
 
 auto with_metrics(
-  engine::text::FontStyle const&                               font,
-  std::function_ref<void(engine::text::Measure, MeasureGlyph)> layout
+  engine::text::FontStyle const&                                 font,
+  engine::FunctionRef<void(engine::text::Measure, MeasureGlyph)> layout
 ) -> void {
   Metrics metrics(font);
   layout([&](auto run, auto const& style) { return metrics.run(run, style); }, [&](auto const& key) {

@@ -1,5 +1,6 @@
 export module dnc.engine.script.host;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.asset.unicode;
 import dnc.engine.sim.world;
 import dnc.engine.script;
@@ -40,10 +41,10 @@ enum class ReadError : std::uint8_t { missing, encoding };
 
 struct IncludeCallbacks {
   // A size requests validation only. A full read returns BOM-prefixed UTF-16LE.
-  std::function_ref<std::expected<IncludeInput, ReadError>(std::wstring const&, std::optional<std::uint32_t>)> read;
-  std::function_ref<std::wstring(std::wstring)> canonical;
-  std::function_ref<std::wstring(std::wstring)> disk_name;
-  std::wstring_view                             module_directory;
+  engine::FunctionRef<std::expected<IncludeInput, ReadError>(std::wstring const&, std::optional<std::uint32_t>)> read;
+  engine::FunctionRef<std::wstring(std::wstring)> canonical;
+  engine::FunctionRef<std::wstring(std::wstring)> disk_name;
+  std::wstring_view                               module_directory;
 };
 
 struct IncludeError {
@@ -349,8 +350,8 @@ class BasicCommonDataStore {
 using CommonDataStore = BasicCommonDataStore<Value, CommonArea<>, std::shared_ptr<CommonArea<>>>;
 
 struct RecordTypes {
-  void*                                  string_type;
-  std::function_ref<void*(Value const&)> array_type;
+  void*                                    string_type;
+  engine::FunctionRef<void*(Value const&)> array_type;
 };
 
 [[nodiscard]] auto encode_record(Value const& item, bool typed = false) -> std::vector<std::byte>;

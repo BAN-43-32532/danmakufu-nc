@@ -1,5 +1,6 @@
 export module dnc.engine.stg.actor;
 import std;
+import dnc.engine.core.callback;
 export import dnc.engine.sim.ecs;
 import dnc.engine.core.math;
 import dnc.engine.simd;
@@ -176,18 +177,18 @@ struct Position {
 
 struct MotionContext {
   using Point = std::optional<Position>;
-  std::function_ref<Point(int)>     resolve_position{+[](int) -> Point { return {}; }};
-  std::function_ref<Point()>        player_position{+[]() -> Point { return {}; }};
-  std::function_ref<bool()>         player_alive{+[] { return true; }};
-  std::function_ref<bool(unsigned)> attracted{+[](unsigned) { return false; }};
-  bool                              extended{};
+  engine::FunctionRef<Point(int)>     resolve_position{+[](int) -> Point { return {}; }};
+  engine::FunctionRef<Point()>        player_position{+[]() -> Point { return {}; }};
+  engine::FunctionRef<bool()>         player_alive{+[] { return true; }};
+  engine::FunctionRef<bool(unsigned)> attracted{+[](unsigned) { return false; }};
+  bool                                extended{};
 
   static auto skip_image(int) -> void {}
 
   static auto any_generation(int, unsigned) -> bool { return true; }
 
-  std::function_ref<void(int)>           image{skip_image};
-  std::function_ref<bool(int, unsigned)> matches{any_generation};
+  engine::FunctionRef<void(int)>           image{skip_image};
+  engine::FunctionRef<bool(int, unsigned)> matches{any_generation};
 };
 
 struct MotionWorld;
@@ -563,10 +564,10 @@ struct BossStepData {
 enum class BossEvent : std::uint8_t { start, end, timeout, gain };
 
 struct BossSceneCallbacks {
-  std::function_ref<void(BossEvent)> event;
-  std::function_ref<void()>          zero_life;
-  std::function_ref<bool()>          has_life;
-  std::function_ref<bool()>          exists;
+  engine::FunctionRef<void(BossEvent)> event;
+  engine::FunctionRef<void()>          zero_life;
+  engine::FunctionRef<bool()>          has_life;
+  engine::FunctionRef<bool()>          exists;
 };
 
 auto settle(BossStepData& step, BossSceneCallbacks callbacks) -> void;
@@ -673,16 +674,16 @@ struct PlayerClip {
 };
 
 struct PlayerCallbacks {
-  std::function_ref<void(int)>  hit;
-  std::function_ref<void()>     graze;
-  std::function_ref<bool()>     bomb;
-  std::function_ref<void()>     cast;
-  std::function_ref<void()>     register_hits;
-  std::function_ref<bool()>     last_spell;
-  std::function_ref<void()>     shot_down;
-  std::function_ref<void(bool)> visible;
-  std::function_ref<void()>     respawn;
-  std::function_ref<void()>     rebirth;
+  engine::FunctionRef<void(int)>  hit;
+  engine::FunctionRef<void()>     graze;
+  engine::FunctionRef<bool()>     bomb;
+  engine::FunctionRef<void()>     cast;
+  engine::FunctionRef<void()>     register_hits;
+  engine::FunctionRef<bool()>     last_spell;
+  engine::FunctionRef<void()>     shot_down;
+  engine::FunctionRef<void(bool)> visible;
+  engine::FunctionRef<void()>     respawn;
+  engine::FunctionRef<void()>     rebirth;
 };
 
 struct PlayerCore {
@@ -712,7 +713,7 @@ struct PlayerCore {
   auto accept_spell(PlayerStats&) -> void;
   auto tick(PlayerStats&, PlayerCallbacks, bool notify_shootdown = true) -> void;
   static auto
-  circles(Position offset, std::optional<double> body, double graze, std::function_ref<void(HitCircle, bool)> add)
+  circles(Position offset, std::optional<double> body, double graze, engine::FunctionRef<void(HitCircle, bool)> add)
     -> void;
 };
 }  // namespace engine::stg

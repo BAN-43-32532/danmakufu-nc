@@ -1,5 +1,6 @@
 export module dnc.engine.stg.controller;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.core.directory;
 import dnc.engine.core.type;
 import dnc.engine.stg.replay;
@@ -107,8 +108,8 @@ struct StageState {
   [[nodiscard]] auto restore(StageReplayData const& data) noexcept -> PlayerStats;
   auto               record(StageReplayData& data) const noexcept -> void;
   auto               close(StageReplayData& data, int now) noexcept -> void;
-  auto               work(FrameInput input, std::function_ref<void(Phase)> dispatch) -> void;
-  auto               render(std::function_ref<void(Phase)> dispatch) const -> void;
+  auto               work(FrameInput input, engine::FunctionRef<void(Phase)> dispatch) -> void;
+  auto               render(engine::FunctionRef<void(Phase)> dispatch) const -> void;
 };
 
 template<class Stage, class Replay, class Player>
@@ -134,7 +135,7 @@ struct PackageState {
     else next = std::move(fresh);
   }
 
-  auto finish(std::function_ref<Start(Start const&)> successor) -> void {
+  auto finish(engine::FunctionRef<Start(Start const&)> successor) -> void {
     stages.emplace_back(next);
     next = successor(stages.back());
   }
@@ -142,7 +143,7 @@ struct PackageState {
   [[nodiscard]] auto retry_source() const -> Start { return stages.empty() ? next : stages.front(); }
 };
 
-auto package_work(std::function_ref<void()> work, std::function_ref<bool()> closed) -> void;
+auto package_work(engine::FunctionRef<void()> work, engine::FunctionRef<bool()> closed) -> void;
 
 enum class SlowOwner : std::uint8_t { player, enemy };
 
@@ -169,7 +170,7 @@ struct PriorityRange {
   int first{}, last{};
 };
 enum class Layer : std::uint8_t { enter, stage, package, center, exit };
-auto render_layers(StageState const& stage, PriorityRange range, std::function_ref<void(Layer, int)> draw) -> void;
+auto render_layers(StageState const& stage, PriorityRange range, engine::FunctionRef<void(Layer, int)> draw) -> void;
 
 class ErrorQueue {
   mutable std::mutex       mutex_;
@@ -190,42 +191,42 @@ struct SystemState {
   PriorityRange invalid{-1, -1};
   std::set<int> keys;
   explicit SystemState(std::string const& directory = {});
-  auto start(bool package_mode, std::function_ref<void(Scene)> launch) -> void;
-  auto enter_stage(std::function_ref<void()> initialize) -> void;
-  auto enter_save(std::function_ref<void()> initialize) -> void;
+  auto start(bool package_mode, engine::FunctionRef<void(Scene)> launch) -> void;
+  auto enter_stage(engine::FunctionRef<void()> initialize) -> void;
+  auto enter_save(engine::FunctionRef<void()> initialize) -> void;
   auto reset_retry() -> void;
-  auto ranges(int capacity, std::function_ref<void(PriorityRange)> draw) const -> void;
+  auto ranges(int capacity, engine::FunctionRef<void(PriorityRange)> draw) const -> void;
   auto control(
-    bool                                package,
-    std::function_ref<void(SystemStep)> dispatch,
-    std::function_ref<StageState*()>    current,
-    std::function_ref<bool()>           down
+    bool                                  package,
+    engine::FunctionRef<void(SystemStep)> dispatch,
+    engine::FunctionRef<StageState*()>    current,
+    engine::FunctionRef<bool()>           down
   ) -> void;
-  auto finish_work(std::function_ref<void(SystemStep)> dispatch) -> void;
-  auto render(std::function_ref<void(SystemStep)> dispatch) const -> void;
-  auto enter_end(bool replay, std::function_ref<bool()> prepare) -> void;
+  auto finish_work(engine::FunctionRef<void(SystemStep)> dispatch) -> void;
+  auto render(engine::FunctionRef<void(SystemStep)> dispatch) const -> void;
+  auto enter_end(bool replay, engine::FunctionRef<bool()> prepare) -> void;
   auto start_extension(
-    Extension                              kind,
-    StageState*                            stage,
-    std::function_ref<void(ExtensionStep)> dispatch,
-    bool                                   extended = false
+    Extension                                kind,
+    StageState*                              stage,
+    engine::FunctionRef<void(ExtensionStep)> dispatch,
+    bool                                     extended = false
   ) const -> void;
   auto finish_extension(
-    Extension                              kind,
-    StageState*                            stage,
-    bool                                   running,
-    std::function_ref<void(ExtensionStep)> dispatch
+    Extension                                kind,
+    StageState*                              stage,
+    bool                                     running,
+    engine::FunctionRef<void(ExtensionStep)> dispatch
   ) const -> void;
   auto resolve_extension(
-    Extension                              kind,
-    StageState*                            stage,
-    bool                                   package,
-    double                                 value,
-    std::function_ref<void(ExtensionStep)> dispatch
+    Extension                                kind,
+    StageState*                              stage,
+    bool                                     package,
+    double                                   value,
+    engine::FunctionRef<void(ExtensionStep)> dispatch
   ) -> void;
 };
 enum class ScriptGroup : std::uint8_t { package, stage, pause, end, save };
-auto terminate_all(std::function_ref<void(ScriptGroup, std::string const&)> stop) -> void;
+auto terminate_all(engine::FunctionRef<void(ScriptGroup, std::string const&)> stop) -> void;
 
 struct ActiveReplay {
   ReplayHeader       header;

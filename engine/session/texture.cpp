@@ -1,5 +1,6 @@
 module dnc.engine.session.render_session;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.core.utility;
 
 namespace engine::runtime {
@@ -140,9 +141,9 @@ auto TextureCatalog::probe(TextureRef const& entry, ImageBytes bytes) -> LoadRes
 }
 
 auto TextureCatalog::complete(
-  TextureRef const&                   entry,
-  session::RenderSession*             renderer,
-  std::function_ref<ImageBytes(bool)> read
+  TextureRef const&                     entry,
+  session::RenderSession*               renderer,
+  engine::FunctionRef<ImageBytes(bool)> read
 ) -> LoadResult {
   if (!entry || entry->loaded()) return std::unexpected("Texture not pending");
   auto describe = [](ImageBytes const& bytes, std::string_view stage, int rc) {

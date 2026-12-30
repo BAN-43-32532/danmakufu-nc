@@ -6,6 +6,7 @@ module;
 
 module dnc.engine.graphics.shader;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.core.directory;
 import dnc.engine.graphics.spirv;
 import dnc.engine.core.type;
@@ -462,7 +463,7 @@ auto PipelineStore::save(bytecode const& data) const -> void {
   record.save(view);
 }
 
-auto Cache::builtin(Bytes key, bytecode& code, std::function_ref<long()> build) const -> long {
+auto Cache::builtin(Bytes key, bytecode& code, engine::FunctionRef<long()> build) const -> long {
   if (directory.empty() || key.empty()) return build();
   Record const record{directory, builtin_sm5, key};
   if (record.load(code)) return 0;

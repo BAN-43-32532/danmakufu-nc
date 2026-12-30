@@ -1,5 +1,6 @@
 module dnc.engine.session.render_session;
 import std;
+import dnc.engine.core.callback;
 import dnc.engine.core.directory;
 import dnc.engine.core.type;
 import dnc.engine.core.math;
@@ -29,7 +30,7 @@ auto skin_parameters(
 }
 }  // namespace
 
-auto parse_mesh(MeshSource source, std::function_ref<TextureRef(std::string const&)> texture) -> MeshResult {
+auto parse_mesh(MeshSource source, engine::FunctionRef<TextureRef(std::string const&)> texture) -> MeshResult {
   auto invalid = std::unexpected(mesh::ParseError{0, L"Invalid mesh data"});
   if (source.bytes.empty()) return invalid;
   std::shared_ptr<MeshAsset> asset = std::make_unique<MeshAsset>();
@@ -85,7 +86,7 @@ auto parse_mesh(MeshSource source, std::function_ref<TextureRef(std::string cons
   return asset;
 }
 
-auto MeshCatalog::acquire(std::string const& path, std::function_ref<MeshResult()> load) -> MeshResult {
+auto MeshCatalog::acquire(std::string const& path, engine::FunctionRef<MeshResult()> load) -> MeshResult {
   {
     std::scoped_lock lock(mutex_);
     auto             it = assets_.find(path);
@@ -109,8 +110,10 @@ auto MeshInstance::bone(mesh::Pose pose, std::string_view name) const -> math::M
   return math::identity();
 }
 
-auto MeshInstance::draw(MeshDraw draw, std::function_ref<void(session::VertexStream, TextureEntry const*)> submit) const
-  -> void {
+auto MeshInstance::draw(
+  MeshDraw                                                              draw,
+  engine::FunctionRef<void(session::VertexStream, TextureEntry const*)> submit
+) const -> void {
   auto snapshot = asset;
   if (!snapshot) return;
   session::Matrices matrices;
