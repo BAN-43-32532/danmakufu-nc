@@ -528,6 +528,19 @@ struct Encoder {
     bytes.insert(bytes.end(), data.begin(), data.end());
   }
 
+  // Both record dialects use UTF-16 code units, including separate tags for surrogate pairs in arrays.
+  auto characters(std::wstring_view text, bool array) -> void {
+    if (array) put(static_cast<std::uint32_t>(engine::text::utf16_unit_count(text)));
+    auto const emit = [&](auto const& units) {
+      for (auto unit: units) {
+        if (array) tag(Tag::character);
+        put(unit);
+      }
+    };
+    if constexpr (sizeof(wchar_t) == 2) emit(text);
+    else emit(engine::text::utf16_units(text));
+  }
+
   auto tag(Tag kind) -> void {
     if (typed) put(typed_tags[std::to_underlying(kind)]);
     else put(static_cast<std::int32_t>(kind));
@@ -554,7 +567,7 @@ struct Encoder {
       tag(Tag::character);
       std::wstring units;
       text::append_point(units, static_cast<char32_t>(item.scalar()));
-      for (auto unit: units) put(unit);
+      characters(units, false);
       break;
     }
     case Kind::array:
@@ -562,11 +575,7 @@ struct Encoder {
       if (item.element_kind() == Kind::character) {
         std::wstring units;
         for (auto cp: item.points()) text::append_point(units, cp);
-        put(static_cast<std::uint32_t>(units.size()));
-        for (auto unit: units) {
-          tag(Tag::character);
-          put(unit);
-        }
+        characters(units, true);
       } else {
         put(static_cast<std::uint32_t>(item.size()));
         for (std::size_t i = 0; i < item.size(); ++i)
