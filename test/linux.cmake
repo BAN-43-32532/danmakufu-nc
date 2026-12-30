@@ -21,7 +21,6 @@ dnc_embed_program(pair test/pair.dxbc)
 target_sources(dnc_script_test PRIVATE FILE_SET CXX_MODULES BASE_DIRS "${CMAKE_CURRENT_BINARY_DIR}/wrapper"
     FILES "${CMAKE_CURRENT_BINARY_DIR}/wrapper/shot.cppm" "${CMAKE_CURRENT_BINARY_DIR}/wrapper/pair.cppm")
 target_link_libraries(dnc_script_test PRIVATE dnc_app)
-dnc_configure_compiler(dnc_script_test)
 set_property(SOURCE replay.cpp APPEND PROPERTY COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU>:-fno-module-lazy>")
 find_path(dnc_quadmath_dir quadmath.h PATHS /usr/lib/gcc/x86_64-linux-gnu/16/include REQUIRED)
 foreach(target IN ITEMS dnc_script_test dnc_simd_test)
@@ -34,3 +33,9 @@ target_sources(dnc_archiver_test PRIVATE FILE_SET CXX_MODULES BASE_DIRS "${PROJE
 target_link_libraries(dnc_archiver_test PRIVATE dnc_engine imgui SDL3::SDL3-static)
 add_dependencies(dnc_archiver_test dnc_archiver)
 add_test(NAME archiver COMMAND dnc_archiver_test)
+
+# Keep all test consumers on the same reflection and floating-point settings as the engine.
+get_property(test_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+foreach(target IN LISTS test_targets)
+    dnc_configure_compiler(${target})
+endforeach()
