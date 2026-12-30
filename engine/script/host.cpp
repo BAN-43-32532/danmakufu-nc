@@ -59,8 +59,8 @@ auto hash_include(std::uint64_t seed, std::wstring const& path, IncludeInput con
   return fingerprint(std::as_bytes(std::span(&file.digest, 1)), h ^ file.size);
 }
 
-auto encode(std::wstring_view text, bool terminated = false) -> std::vector<char> {
-  std::vector<char> bytes(2 + engine::text::utf16_unit_count(text) * 2 + (terminated ? 2 : 0));
+auto encode(std::wstring_view text) -> std::vector<char> {
+  std::vector<char> bytes(2 + engine::text::utf16_unit_count(text) * 2);
   bytes[0] = static_cast<char>(0xff);
   bytes[1] = static_cast<char>(0xfe);
   if constexpr (sizeof(wchar_t) == 2) {
@@ -72,9 +72,45 @@ auto encode(std::wstring_view text, bool terminated = false) -> std::vector<char
   return bytes;
 }
 
-auto unpack(std::span<char const> bytes) -> std::wstring {
-  auto decoded = text::decode_text(std::as_bytes(bytes));
-  return decoded ? std::move(decoded->text) : std::wstring{};
+// The callback contract is BOM-prefixed UTF-16LE. Keep the expanded source
+// in its final wire representation and index it in code units. Never alias a
+// char allocation as wchar_t (which is 32 bits on Linux).
+constexpr auto unit_bytes = sizeof(char16_t);
+
+auto unit_at(std::span<char const> bytes, std::size_t i) noexcept -> wchar_t {
+  auto const offset = i * unit_bytes;
+  auto const lo     = static_cast<unsigned char>(bytes[offset]);
+  auto const hi     = static_cast<unsigned char>(bytes[offset + 1]);
+  return static_cast<wchar_t>(lo | (static_cast<unsigned>(hi) << 8u));
+}
+
+auto valid_le(std::span<char const> bytes) noexcept -> bool {
+  if (bytes.size() % unit_bytes || bytes.size() < unit_bytes || unit_at(bytes, 0) != 0xfeff) return false;
+  for (std::size_t i = 1; i < bytes.size() / unit_bytes; ++i) {
+    auto const high = unit_at(bytes, i);
+    if (high < 0xd800 || high >= 0xe000) continue;
+    if (high >= 0xdc00 || ++i == bytes.size() / unit_bytes) return false;
+    auto const low = unit_at(bytes, i);
+    if (low < 0xdc00 || low >= 0xe000) return false;
+  }
+  return true;
+}
+
+auto splice(std::vector<char>& bytes, std::size_t start, std::size_t end, std::span<char const> replacement) -> void {
+  // Account for the BOM outside the scanner view. Move the suffix once.
+  auto const first = (start + 1) * unit_bytes;
+  auto const after = (end + 1) * unit_bytes;
+  auto const next  = first + replacement.size();
+  auto const size  = bytes.size();
+  auto const total = size - after + next;
+  if (next > after) {
+    bytes.resize(total);
+    std::ranges::move_backward(std::span{bytes}.subspan(after, size - after), bytes.end());
+  } else if (next < after) {
+    std::ranges::move(std::span{bytes}.subspan(after), bytes.data() + next);
+    bytes.resize(total);
+  }
+  std::ranges::copy(replacement, bytes.data() + first);
 }
 
 auto count_lines(std::span<char const> bytes) -> int {
@@ -96,12 +132,35 @@ auto legacy_count_lines_utf16_as_cp932(std::span<char const> normalized) noexcep
 
 // Only restart on a newline reached outside a string or block comment.
 struct Scanner {
-  std::wstring_view text;
-  std::size_t       cursor{};
-  int               line{1};
+  std::span<char> text;
+  std::size_t     cursor{};
+  int             line{1};
+
+  explicit Scanner(std::vector<char>& body, std::size_t start = 0, int row = 1):
+    text{std::span{body}.subspan(unit_bytes)}, cursor{start}, line{row} {}
 
   auto peek(std::size_t offset = 0) const noexcept -> wchar_t {
-    return cursor + offset < text.size() ? text[cursor + offset] : 0;
+    return cursor + offset < text.size() / unit_bytes ? unit_at(text, cursor + offset) : 0;
+  }
+
+  auto slice(std::size_t first, std::size_t count = std::dynamic_extent) const -> std::wstring {
+    auto bytes = std::as_bytes(text).subspan(first * unit_bytes);
+    if (count != std::dynamic_extent) bytes = bytes.first(count * unit_bytes);
+    return engine::text::read_utf16(bytes);
+  }
+
+  auto starts_with(std::wstring_view needle) const noexcept -> bool {
+    for (std::size_t i{}; i < needle.size(); ++i)
+      if (peek(i) != needle[i]) return false;
+    return true;
+  }
+
+  auto ordinary() noexcept -> void {
+    while (cursor < text.size() / unit_bytes) {
+      auto const ch = unit_at(text, cursor);
+      if (!ch || ch == '/' || ch == '#' || ch == '\'' || ch == '"' || ch == '\r' || ch == '\n') break;
+      ++cursor;
+    }
   }
 
   auto advance() noexcept -> void {
@@ -146,7 +205,7 @@ struct Scanner {
     return false;
   }
 
-  auto word() noexcept -> std::wstring_view {
+  auto word() -> std::wstring {
     auto const first = cursor;
     while ((peek() >= L'a' && peek() <= L'z')
            || (peek() >= L'A' && peek() <= L'Z')
@@ -154,7 +213,7 @@ struct Scanner {
            || peek() == L'_'
            || peek() >= 0x80)
       advance();
-    return text.substr(first, cursor - first);
+    return slice(first, cursor - first);
   }
 
   auto skip_line() noexcept -> void {
@@ -176,8 +235,7 @@ struct Conditionals {
 
   auto active() const noexcept -> bool { return branches.empty() || branches.back().selected; }
 
-  auto consume(Scanner& scan, std::wstring& body, LineMap const& lines, std::size_t start)
-    -> std::expected<bool, std::wstring> {
+  auto consume(Scanner& scan, LineMap const& lines, std::size_t start) -> std::expected<bool, std::wstring> {
     auto       next      = scan;
     auto const directive = next.word();
     bool const enabled   = active();
@@ -208,8 +266,14 @@ struct Conditionals {
       return std::unexpected(L"Unexpected text after #" + std::wstring{directive});
 
     auto const first = enabled ? start : excluded;
-    for (auto& ch: std::span{body}.subspan(first, next.cursor - first))
-      if (ch != L'\r' && ch != L'\n') ch = L' ';
+
+    for (auto i = first; i < next.cursor; ++i) {
+      auto const ch = unit_at(scan.text, i);
+      if (ch != '\r' && ch != '\n') {
+        scan.text[i * unit_bytes]     = ' ';
+        scan.text[i * unit_bytes + 1] = 0;
+      }
+    }
     excluded = next.cursor;
     scan     = next;
     return true;
@@ -218,6 +282,7 @@ struct Conditionals {
 }  // namespace
 
 auto IncludeExpander::normalize(std::span<char const> bytes) -> std::vector<char> {
+  if (valid_le(bytes)) return {bytes.begin(), bytes.end()};
   auto decoded = text::decode_script_text(std::as_bytes(std::span(bytes)));
   if (!decoded) return {};
   return encode(decoded->text);
@@ -289,15 +354,17 @@ auto IncludeExpander::expand(
   }
   manifest        = {};
   manifest.digest = out.seed;
-  auto root       = text::decode_script_text(std::as_bytes(std::span(source)));
-  if (!root) return std::unexpected(IncludeError{L"Invalid text encoding: " + path, 0, {}});
-  auto&                  body = root->text;
+
+  auto& body = out.source;
+  if (!decoded.empty()) body = std::move(decoded);
+  else body = normalize(source);
+  if (body.empty()) return std::unexpected(IncludeError{L"Invalid text encoding: " + path, 0, {}});
   std::set<std::wstring> seen;
   Scanner                scan{body};
   std::size_t            restart{};
   int                    restart_line = 1;
   auto const             error        = [&](int line, std::wstring message) {
-    return std::unexpected(IncludeError{std::move(message), line, encode(body)});
+    return std::unexpected(IncludeError{std::move(message), line, std::move(body)});
   };
   bool                   utf16_active = le && !converted_root;
   std::optional<LineMap> legacy_lines;
@@ -336,12 +403,13 @@ auto IncludeExpander::expand(
         scan.skip_line();
         continue;
       }
-      if (!scan.quoted()) return error(line, L"Scanner::Next: End-of-file already reached. -> " + body.substr(start));
+      if (!scan.quoted()) return error(line, L"Scanner::Next: End-of-file already reached. -> " + scan.slice(start));
       continue;
     }
     if (scan.peek() != L'#') {
       bool const newline = scan.peek() == L'\n' || scan.peek() == L'\r';
       scan.advance();
+      if (!newline) scan.ordinary();
       if (newline) {
         restart      = scan.cursor;
         restart_line = scan.line;
@@ -351,7 +419,7 @@ auto IncludeExpander::expand(
     scan.advance();
     scan.spaces(syntax.slash_comments);
     if (matches(profile.enabled, Dialect::ph3sx)) {
-      auto const handled = conditions.consume(scan, body, lines, start);
+      auto const handled = conditions.consume(scan, lines, start);
       if (!handled) return error(line, handled.error());
       if (*handled) continue;
       if (!conditions.active()) {
@@ -359,7 +427,7 @@ auto IncludeExpander::expand(
         continue;
       }
     }
-    if (!scan.text.substr(scan.cursor).starts_with(L"include")) continue;
+    if (!scan.starts_with(L"include")) continue;
     scan.cursor  += 7;
     auto const ch = scan.peek();
     if ((ch >= L'a' && ch <= L'z') || (ch >= L'A' && ch <= L'Z') || ch == L'_' || (ch >= L'0' && ch <= L'9')) continue;
@@ -367,12 +435,12 @@ auto IncludeExpander::expand(
     scan.spaces(syntax.slash_comments);
     auto const first = scan.cursor;
     if (scan.peek() != L'"') return error(line, L"Invalid #include path");
-    if (!scan.quoted()) return error(line, L"Scanner::Next: End-of-file already reached. -> " + body.substr(first));
+    if (!scan.quoted()) return error(line, L"Scanner::Next: End-of-file already reached. -> " + scan.slice(first));
     auto const end = scan.cursor;
     scan.spaces(syntax.slash_comments);
     if (scan.peek() != L'\n' && scan.peek() != L'\r' && scan.peek())
       return error(line, L"New line is not found after #include.\r\n(#include後に改行がありません)");
-    auto name = body.substr(first + 1, end - first - 2);
+    auto name = scan.slice(first + 1, end - first - 2);
     for (auto pos = name.find(L"\\\""); pos != name.npos; pos = name.find(L"\\\"", pos + 1)) name.erase(pos, 1);
     auto const module_dir = callbacks.module_directory;
     auto const parent     = name.starts_with(L"../") || name.starts_with(L"..\\");
@@ -386,9 +454,9 @@ auto IncludeExpander::expand(
       std::wstring base   = rooted ? std::wstring(dir) : std::wstring(module_dir).append(dir);
       return callbacks.canonical(base.append(suffix));
     };
-    auto const   suffix   = std::wstring_view(name).substr(dot_rel ? 2 : 0);
-    auto         resolved = local ? resolve(owner, suffix) : callbacks.canonical(std::wstring(module_dir).append(name));
-    std::wstring replacement;
+    auto const suffix   = std::wstring_view(name).substr(dot_rel ? 2 : 0);
+    auto       resolved = local ? resolve(owner, suffix) : callbacks.canonical(std::wstring(module_dir).append(name));
+    std::vector<char> replacement;
     if (!seen.contains(resolved)) {
       auto file    = callbacks.read(resolved, std::nullopt);
       // Older ph3 treated the first parent prefix like "./". Try that
@@ -412,8 +480,8 @@ auto IncludeExpander::expand(
         if (!legacy_owner.empty() && legacy_owner != owner) duplicate = retry(resolve(legacy_owner, suffix));
       }
       if (duplicate) {
-        body.erase(start, end - start);
-        scan = {body, restart, restart_line};
+        splice(body, start, end, {});
+        scan = Scanner{body, restart, restart_line};
         continue;
       }
       name = std::move(resolved);
@@ -439,13 +507,21 @@ auto IncludeExpander::expand(
         if (!legacy_lines->add(name, line, legacy_count)) legacy_lines.reset();
       }
       manifest.inputs.push_back({name, static_cast<unsigned>(line), static_cast<unsigned>(count), file->size});
-      replacement = unpack(file->normalized);
+
+      if (valid_le(file->normalized)) replacement = std::move(file->normalized);
+      else if (auto alternate = text::decode_text(std::as_bytes(std::span{file->normalized})))
+        replacement = encode(alternate->text);
     }
-    body.replace(start, end - start, replacement);
-    scan = {body, restart, restart_line};
+    splice(
+      body,
+      start,
+      end,
+      replacement.empty() ? std::span<char const>{} : std::span<char const>{replacement}.subspan(unit_bytes)
+    );
+    scan = Scanner{body, restart, restart_line};
   }
   if (!conditions.branches.empty()) return error(conditions.branches.back().line, L"Missing #endif");
-  out.source = encode(body, true);
+  body.resize(body.size() + unit_bytes);
   if (!cache.directory.empty() && !path.empty() && !manifest.inputs.empty()) {
     CacheTimer timer(cache.times, 14);
     cache.write(manifest);
