@@ -14,7 +14,7 @@ import dnc.engine.core.type;
 namespace engine::shader {
 namespace {
 using Bytes                   = std::span<std::byte const>;
-constexpr std::uint64_t magic = 0x3145484341434e44ull, version = 6, dxbc_sm5 = 1, spirv_13 = 2, builtin_sm5 = 3,
+constexpr std::uint64_t magic = 0x3145484341434e44ull, version = 7, dxbc_sm5 = 1, spirv_13 = 2, builtin_sm5 = 3,
                         pipeline_blob = 4;
 constexpr auto          limit         = 64uz << 20u;
 
