@@ -2,6 +2,9 @@ export module dnc.test.fixture;
 import std;
 
 export namespace test_files {
+inline constexpr std::string_view pixel_backend{"d3d11"};
+inline constexpr bool             native_jit = true;
+
 [[nodiscard]] auto process_id() noexcept -> unsigned long;
 [[nodiscard]] auto read_at(std::filesystem::path const& path, std::uint64_t offset, std::span<std::byte> bytes) -> bool;
 [[nodiscard]] auto try_read(std::filesystem::path const& path) -> std::expected<std::string, std::errc>;

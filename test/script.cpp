@@ -4,6 +4,10 @@
 #ifdef _WIN32
 #  include <windows.h>
 #endif
+#ifndef _WIN32
+import dnc.engine.graphics.shot;
+import dnc.engine.graphics.pair;
+#endif
 import std;
 import dnc.engine.core.callback;
 import dnc.engine.core.archive;
@@ -335,8 +339,10 @@ void check_streams() {
         code += fn;
         code += integral ? "(-33,87)" : "(0,1)";
       }
-      code += "]; SetScriptResult(results); }";
-      check(script.set_source(code) && script.compile_source_unit() && script.run_script("Test"));
+      code         += "]; SetScriptResult(results); }";
+      auto const ok = script.set_source(code) && script.compile_source_unit() && script.run_script("Test");
+      if (!ok) std::println(stderr, "RNG {} {}", fn, engine::text::to_utf8(script.error_message_text()).value_or(""));
+      check(ok);
       auto result = script.get_result_value();
       check(result.length_as_array() == 16);
       for (unsigned i{}; i < bits.size(); ++i) {
@@ -2259,7 +2265,7 @@ void reflected_bindings() {
       && profile.bindings[1][profile.binding_ids.at("Set") - 1].calls == 1
     );
     check(profile.bindings[1][profile.binding_ids.at("test") - 1].calls == 1 && profile.nesting.empty());
-    check((profile.native_hits != 0) == (mode != Jit::off));
+    check((profile.native_hits != 0) == (test_files::native_jit && mode != Jit::off));
     profile.report();
   }
 }
@@ -3244,7 +3250,7 @@ void native_bindings() {
       if (code->get_error())
         std::print(stderr, "{}\n", engine::text::to_utf8(code->get_error_message()).value_or("<invalid UTF-16>"));
       check(!code->get_error());
-      if (mode != Jit::off) check(code->native_stats().compiled == 1);
+      check(code->native_stats().compiled == static_cast<unsigned>(test_files::native_jit && mode != Jit::off));
       return code;
     };
     {
@@ -3257,7 +3263,7 @@ void native_bindings() {
         std::print(stderr, "{}\n", engine::text::to_utf8(vm.get_error_message()).value_or("<invalid UTF-16>"));
       check(!vm.get_error() && client.calls == 9 && client.pcs.size() == 9);
       check(client.sites[0] != client.sites[1] && client.sites[1] != client.sites[2]);
-      check((profile.native_hits != 0) == (mode != Jit::off));
+      check((profile.native_hits != 0) == (test_files::native_jit && mode != Jit::off));
       check(profile.bindings[1][profile.binding_ids.at("Packet") - 1].calls == 9 && profile.nesting.empty());
       if (mode == Jit::off) expected = client.pcs;
       else check(expected == client.pcs);
@@ -3323,11 +3329,15 @@ void native_bindings() {
       machine.run();
       machine.notify();
       machine.notify();
-      check(!machine.get_error() && client.calls == count + 4 && restored.native_stats().compiled == 1);
+      check(
+        !machine.get_error()
+        && client.calls == count + 4
+        && restored.native_stats().compiled == static_cast<unsigned>(test_files::native_jit)
+      );
     }
     for (auto const& entry: std::filesystem::directory_iterator(directory))
       if (entry.path().extension() == ".ir" || entry.path().extension() == ".sse2") std::filesystem::remove(entry);
-    check(std::filesystem::remove(directory / engine::io::native_key));
+    check(std::filesystem::remove(directory / engine::io::native_key) == test_files::native_jit);
     check(std::filesystem::remove(directory));
   }
 }
@@ -3394,8 +3404,8 @@ void guarded_paths() {
     else check(reference == log);
     auto const stats = code.native_stats();
     check(
-      stats.compiled == static_cast<unsigned>(pass == 1 || pass == 2)
-      && stats.loaded == static_cast<unsigned>(pass == 3)
+      stats.compiled == static_cast<unsigned>(test_files::native_jit && (pass == 1 || pass == 2))
+      && stats.loaded == static_cast<unsigned>(test_files::native_jit && pass == 3)
     );
     ++pass;
   }
@@ -4231,7 +4241,7 @@ auto shot_pixels(
   namespace game = engine::stg::game;
   screen.width = screen.height = 32;
   screen.device                = {.width = 32, .height = 32, .prefer_warp = true, .prewarm = false};
-  screen.request.name          = "d3d11";
+  screen.request.name          = test_files::pixel_backend;
   screen.request.strict        = true;
   check(screen.start());
   screen.reset_state(engine::math::identity());
@@ -4253,6 +4263,7 @@ auto shot_pixels(
     return *bytes;
   }).has_value());
   auto effect = [](engine::math::Vec4 color) {
+#ifdef _WIN32
     auto code = engine::shader::compile(R"fx(
       float4x4 world : WORLD;
       float4x4 vp : VIEWPROJECTION;
@@ -4266,6 +4277,10 @@ auto shot_pixels(
       float4 ps(Link v) : COLOR0 { return tex2D(samp0_,v.uv)*v.color*color_; }
       technique Main { pass P { VertexShader=compile vs_3_0 vs(); PixelShader=compile ps_3_0 ps(); } }
     )fx");
+#else
+    // The serialized output of the same program exercises Vulkan DXBC translation.
+    auto code = engine::shader::shot_program();
+#endif
     check(code.has_value());
     engine::dx::Effect fx = std::make_unique<engine::dx::Shader>();
     fx->effect            = std::make_unique<engine::preload::GpuEffect>();
@@ -4289,6 +4304,7 @@ auto shot_pixels(
   paint(6, rt, red);
   paint(16, rt, red);
   paint(26, rt, effect({0, 1, 0, 1}));
+#ifdef _WIN32
   auto pair = engine::shader::compile(R"fx(
     float4 tint : ICOLOR;
     float4 first(float2 uv:TEXCOORD0):COLOR0 {return tint*float4(1,0,0,1);}
@@ -4298,6 +4314,9 @@ auto shot_pixels(
       pass B { PixelShader=compile ps_3_0 last(); }
     }
   )fx");
+#else
+  auto pair = engine::shader::pair_program();
+#endif
   check(pair.has_value());
   engine::dx::Effect duo = std::make_unique<engine::dx::Shader>();
   duo->effect            = std::make_unique<engine::preload::GpuEffect>();
@@ -5315,10 +5334,11 @@ void split_line_text(std::filesystem::path const& root) {
   constexpr std::wstring_view title   = L"00|2|Super-Ancient Lifeblood|超古代の生き血";
   constexpr std::wstring_view note    = L"この曲を含め[r]全ての曲を";
   auto const                  music   = std::wstring(title) + L"\r\n" + std::wstring(note) + L"\n終\r曲";
-  auto                        utf16   = [](std::wstring text, bool big) {
+  auto                        utf16   = [](std::wstring_view text, bool big) {
+    auto units = engine::text::utf16_units(text);
     if (big)
-      for (auto& unit: text) unit = static_cast<wchar_t>(std::byteswap(static_cast<std::uint16_t>(unit)));
-    return std::string(reinterpret_cast<char const*>(text.data()), text.size() * sizeof(wchar_t));
+      for (auto& unit: units) unit = std::byteswap(unit);
+    return std::string(reinterpret_cast<char const*>(units.data()), units.size() * sizeof(char16_t));
   };
   auto const utf8    = engine::text::to_utf8(music).value();
   auto const samples = std::array{

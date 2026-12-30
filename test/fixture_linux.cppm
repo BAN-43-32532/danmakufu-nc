@@ -2,6 +2,9 @@ export module dnc.test.fixture;
 import std;
 
 export namespace test_files {
+inline constexpr std::string_view pixel_backend{"vulkan"};
+inline constexpr bool             native_jit = false;
+
 auto read_at(std::filesystem::path const& path, std::uint64_t offset, std::span<std::byte> bytes) -> bool {
   if (!std::in_range<std::streamoff>(offset) || !std::in_range<std::streamsize>(bytes.size())) return false;
   std::ifstream file{path, std::ios::binary};
