@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101317">
+<title>dnc</title>
+<style>
+* { box-sizing: border-box }
+body { margin: 0; color: #eff2f6; background: #101317; font: 16px system-ui, sans-serif }
+main { height: 100vh; height: 100dvh; display: grid; grid-template-rows: 1fr auto }
+#stage { min-height: 0; position: relative; background: #090b0e }
+canvas { display: block; width: 100%; height: 100%; outline: none }
+section { position: absolute; inset: 0; display: grid; justify-items: center; align-content: center; gap: 1.3rem; padding: 1rem; text-align: center }
+section[hidden] { display: none }
+h1 { margin: 0; font-size: clamp(3rem, 10vw, 6rem); font-weight: 650; letter-spacing: -.06em }
+p { margin: 0; max-width: 32rem; color: #c1cbd5; line-height: 1.6 }
+button { font: inherit; font-weight: 550; padding: .7rem 1.2rem; border: 0; border-radius: .5rem; cursor: pointer; background: #afe0d6; color: #10241e }
+button:focus-visible { outline: 3px solid white; outline-offset: 3px }
+button:hover { filter: brightness(1.1) }
+button:disabled { opacity: .5; cursor: wait }
+footer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .65rem 1rem; font-size: .9rem }
+footer button { background: #303840; color: inherit; white-space: nowrap }
+output { overflow-wrap: anywhere }
+</style>
+</head>
+<body>
+<main>
+<div id="stage">
+<canvas id="canvas" tabindex="0" aria-label="dnc"></canvas>
+<section>
+<h1>dnc</h1>
+<p id="hint"></p>
+<button id="open" disabled></button>
+<input id="files" type="file" webkitdirectory multiple hidden>
+</section>
+</div>
+<footer><output aria-live="polite"></output><button id="full"></button></footer>
+</main>
+{{{ SCRIPT }}}
+<script>
+(() => {
+  const zh = navigator.language.startsWith("zh");
+  const tr = (en, cn) => zh ? cn : en;
+  const el = selector => document.querySelector(selector);
+  const canvas = el("canvas"), status = el("output"), pick = el("#open"), files = el("#files");
+  document.documentElement.lang = zh ? "zh-CN" : "en";
+  pick.textContent = tr("Select game folder", "选择游戏目录");
+  el("#hint").textContent = tr("Choose the folder containing th_dnh.def. Saves and replays stay in this browser.",
+    "请选择包含 th_dnh.def 的作品目录。存档与录像保存在当前浏览器中。");
+  status.textContent = tr("Loading", "加载中");
+  const full = el("#full");
+  const resize = () => {
+    const box = canvas.getBoundingClientRect();
+    const width = Math.round(box.width * devicePixelRatio), height = Math.round(box.height * devicePixelRatio);
+    if (width && height && (canvas.width !== width || canvas.height !== height)) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+  };
+  new ResizeObserver(resize).observe(canvas);
+  addEventListener("resize", resize);
+  const label = () => {
+    full.textContent = document.fullscreenElement ? tr("Exit fullscreen", "退出全屏") : tr("Fullscreen", "全屏");
+  };
+  label();
+  document.addEventListener("fullscreenchange", label);
+  full.hidden = !document.fullscreenEnabled;
+  full.onclick = () => document.fullscreenElement ? document.exitFullscreen() : el("main").requestFullscreen();
+  addEventListener("load", () => {
+    pick.disabled = !globalThis.Dnc;
+    status.textContent = pick.disabled ? tr("Runtime unavailable", "运行时加载失败") : tr("Ready", "就绪");
+  });
+  async function run(input) {
+    pick.disabled = true;
+    status.textContent = tr("Opening local files", "正在读取本地文件");
+    try {
+      const host = await Dnc.create({canvas, onError: message => { status.textContent = String(message); }});
+      if (input.kind === "directory") await host.mountDirectory(input);
+      else await host.mountFiles(input);
+      el("section").hidden = true;
+      resize();
+      canvas.focus();
+      status.textContent = tr("Running", "运行中");
+      await host.start();
+      const result = await host.done;
+      if (result === 0) status.textContent = tr("Saved", "已保存");
+    } catch (error) {
+      status.textContent = String(error);
+    } finally {
+      el("section").hidden = false;
+      pick.disabled = false;
+      files.value = "";
+    }
+  }
+  files.onchange = () => { if (files.files.length) run(files.files); };
+  pick.onclick = async () => {
+    if (!globalThis.showDirectoryPicker) return files.click();
+    try { await run(await showDirectoryPicker({mode: "read"})); }
+    catch (error) { if (error.name !== "AbortError") files.click(); }
+  };
+})();
+</script>
+</body>
+</html>

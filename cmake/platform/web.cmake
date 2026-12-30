@@ -5,10 +5,16 @@ set(dnc_tool_apps)
 set(dnc_io_libraries)
 function(dnc_configure_gui_app target description rc_file ico_file)
     set_target_properties(${target} PROPERTIES SUFFIX ".html")
+    target_sources(${target} PRIVATE third_party/wrapper/session_web.cpp)
+    target_link_libraries(${target} PRIVATE dnc::sdl3_headers)
+    set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS
+        "${PROJECT_SOURCE_DIR}/app/dnc/web_shell.html" "${PROJECT_SOURCE_DIR}/app/dnc/host.js")
     target_link_options(${target} PRIVATE
         -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3=1
         -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456
         -sMODULARIZE=1 -sEXPORT_NAME=DncModule -sINVOKE_RUN=0
+        -sEXIT_RUNTIME=1 -sEXPORTED_FUNCTIONS=_main,_dnc_web_stop
+        --extern-post-js "${PROJECT_SOURCE_DIR}/app/dnc/host.js"
         -sFORCE_FILESYSTEM=1 -sEXPORTED_RUNTIME_METHODS=FS,callMain
         --shell-file "${PROJECT_SOURCE_DIR}/app/dnc/web_shell.html")
 endfunction()
