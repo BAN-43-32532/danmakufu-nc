@@ -570,7 +570,7 @@ auto advance_objects(
     auto  ticket = world.current(id);
     int   key    = static_cast<int>(id);
     bool  item = objects.is_item_slot(id), shot = objects.is_shot_slot(id);
-    auto* obj = item || shot ? nullptr : objects.get_object_pointer(key);
+    auto* obj = item || shot ? nullptr : objects.get_object_pointer(static_cast<unsigned>(key));
     if (!item && !shot && (!obj || obj->is_deleted())) continue;
     int type = item ? kinds.item : shot ? objects.shot_type(key) : obj->get_object_type();
     if constexpr (Observe) mark(id, type, item || shot);

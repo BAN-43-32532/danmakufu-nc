@@ -5,6 +5,9 @@ module;
 #endif
 module dnc.engine.core.job;
 import std;
+#ifdef __linux__
+import dnc.vendor.clock;
+#endif
 
 namespace engine::jobs {
 namespace {
@@ -174,6 +177,9 @@ struct JobSystem::State {
   auto consume(Lane lane) -> void {
     tls_owner   = this;
     tls_loading = lane == Lane::loading;
+#ifdef __linux__
+    system_clock::name_worker(tls_loading);
+#endif
 
     struct Reset {
       ~Reset() {

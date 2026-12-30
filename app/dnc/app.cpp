@@ -271,7 +271,7 @@ auto Application::connect() -> void {
     case begin      : this->begin(false); break;
     case end        : this->end(); break;
     case reset_view : graphics.set_viewport({0, 0, graphics.width, graphics.height}); break;
-    case reset_fpu  : __asm__ volatile("finit"); break;
+    case reset_fpu  : engine::platform::desktop::reset_fpu(); break;
     }
   });
   api.mount.emplace([this](auto const& path, auto* epoch) { return mount(files, path, epoch); });

@@ -347,8 +347,8 @@ object_leaf_dispatch(NumericBinding binding, void* owner, double const* args, wo
   if (!args || !DxAdapter::has_objects(*script)) return 0.;
   auto       id      = number<int>(args[0]);
   auto&      manager = script->object_table();
-  auto const slot    = manager.resolve_slot(id);
-  if (guard && !guard->accept(id, slot, (tag >> 8u) != 0)) return 0.;
+  auto const slot    = manager.resolve_slot(static_cast<unsigned>(id));
+  if (guard && !guard->accept(static_cast<unsigned>(id), slot, (tag >> 8u) != 0)) return 0.;
   if (binding == deleted) return slot.kind() == engine::world::Kind::vacant;
   if (slot.kind() == engine::world::Kind::sprite) {
     auto  view = manager.sprite_row(slot);
@@ -421,7 +421,7 @@ object_leaf_dispatch(NumericBinding binding, void* owner, double const* args, wo
     }
     return 0.;
   }
-  auto* base = manager.slot_object(id, slot);
+  auto* base = manager.slot_object(static_cast<unsigned>(id), slot);
   if (!base) return 0.;
   auto* render = base->render_part();
   switch (binding) {

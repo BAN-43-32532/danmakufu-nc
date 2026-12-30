@@ -46,7 +46,7 @@ list(APPEND dnc_platform_sources "${CMAKE_CURRENT_BINARY_DIR}/wrapper/builtin_sp
     engine/graphics/probe_linux.cpp)
 list(APPEND dnc_vendor_modules third_party/wrapper/audio.cppm)
 list(APPEND dnc_platform_sources engine/audio/system_sdl.cpp)
-list(APPEND dnc_vendor_modules third_party/wrapper/font.cppm)
+list(APPEND dnc_vendor_modules third_party/wrapper/clock.cppm third_party/wrapper/font.cppm third_party/wrapper/ipc.cppm)
 list(APPEND dnc_platform_sources engine/asset/text_portable.cpp engine/platform/desktop_portable.cpp)
 list(APPEND dnc_platform_sources engine/platform/process_linux.cpp)
 set_property(SOURCE engine/session/dx_binding.cpp engine/stg/stg_stage_binding.cpp

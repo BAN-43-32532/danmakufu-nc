@@ -101,7 +101,7 @@ struct Compiler {
   auto compile(fs::path const& path) -> Result<> {
     api.client = client_services(files, dialect);
     Script unit(nullptr);
-    if (!unit.set_source_from_file(path.native()) || !unit.compile_source_unit())
+    if (!unit.set_source_from_file(engine::io::wide_path(path.native())) || !unit.compile_source_unit())
       return failure(path, "script", engine::text::to_utf8(unit.error_message_text()).value_or("script error"));
     auto  engine_data = unit.compiled_engine();
     auto* program     = engine_data ? engine_data->compiled_engine() : nullptr;

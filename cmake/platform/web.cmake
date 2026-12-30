@@ -41,7 +41,7 @@ list(APPEND dnc_platform_sources engine/platform/config_time_portable.cpp
 list(APPEND dnc_platform_sources engine/graphics/probe_portable.cpp engine/graphics/shader_portable.cpp)
 list(APPEND dnc_vendor_modules third_party/wrapper/audio.cppm)
 list(APPEND dnc_platform_sources engine/audio/system_sdl.cpp)
-list(APPEND dnc_vendor_modules third_party/wrapper/font.cppm)
+list(APPEND dnc_vendor_modules third_party/wrapper/clock.cppm third_party/wrapper/font.cppm)
 list(APPEND dnc_platform_sources engine/asset/text_portable.cpp engine/platform/desktop_portable.cpp
     third_party/wrapper/font_web.cpp)
 find_path(dnc_ft2include ft2build.h PATH_SUFFIXES freetype2 REQUIRED)

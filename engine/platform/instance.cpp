@@ -14,6 +14,9 @@ module;
 module dnc.engine.platform;
 import std;
 import dnc.vendor.sdl;
+#ifdef __linux__
+import dnc.vendor.ipc;
+#endif
 
 import dnc.engine.asset.unicode;
 import dnc.engine.core.directory;
@@ -142,8 +145,25 @@ struct SingleInstance::Impl {
   }
 #else
   int fd{-1};
+#  ifdef __linux__
+  std::string                    key;
+  std::shared_ptr<ReceivePaths>  receive{std::make_unique<ReceivePaths>()};
+  std::unique_ptr<ipc::Listener> listener;
 
+  auto bind_window(SDL_Window* window) -> bool {
+    if (!window || fd < 0) return false;
+    if (!listener) listener = std::make_unique<ipc::Listener>();
+    return listener->start(key, SDL_GetWindowID(window), receive, [](void* context, std::vector<std::string> paths) {
+      auto& callback = *static_cast<ReceivePaths*>(context);
+      return callback && callback(std::move(paths));
+    });
+  }
+#  endif
   ~Impl() {
+#  ifdef __linux__
+    receive.reset();
+    listener.reset();
+#  endif
     if (fd >= 0) {
       flock(fd, LOCK_UN);
       close(fd);
@@ -194,12 +214,20 @@ auto SingleInstance::acquire(std::string_view app_id, std::string_view directory
 #elif defined(__EMSCRIPTEN__)
   static_cast<void>(suffix);
 #else
+#  ifdef __linux__
+  state->key = suffix;
+#  endif
   auto const* runtime = SDL_getenv("XDG_RUNTIME_DIR");
   auto const  file = std::format("{}/dnc.{}.{}.lock", runtime && *runtime == '/' ? runtime : "/tmp", getuid(), suffix);
   int const   fd   = open(file.c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
   if (fd < 0) return false;
   struct stat info{};
-  if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_uid != getuid() || flock(fd, LOCK_EX | LOCK_NB)) {
+  if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_uid != getuid()) {
+    close(fd);
+    return false;
+  }
+  if (flock(fd, LOCK_EX | LOCK_NB)) {
+    impl_ = std::move(state);
     close(fd);
     return false;
   }
@@ -217,6 +245,8 @@ auto SingleInstance::publish_window([[maybe_unused]] SDL_Window* window) noexcep
     impl_->shared->hwnd = std::bit_cast<std::uintptr_t>(target);
     impl_->shared->pid  = GetCurrentProcessId();
   }
+#elif defined(__linux__)
+  if (locked()) impl_->bind_window(window);
 #endif
 }
 
@@ -229,13 +259,20 @@ auto SingleInstance::listen([[maybe_unused]] SDL_Window* window, [[maybe_unused]
   if (!api.install(target, Impl::message, path_batch, std::bit_cast<DWORD_PTR>(impl_.get()))) return false;
   impl_->listening = target;
   return true;
+#elif defined(__linux__)
+  if (!locked() || *impl_->receive || !receive || !impl_->bind_window(window)) return false;
+  *impl_->receive = std::move(receive);
+  return true;
 #else
   return false;
 #endif
 }
 
 auto SingleInstance::forward([[maybe_unused]] std::span<std::string const> paths) const -> bool {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
+#  ifdef __linux__
+  constexpr auto max_batch = ipc::max_batch;
+#  endif
   if (paths.empty() || paths.size() > 4096) return false;
   std::string payload;
   for (auto const& path: paths) {
@@ -290,6 +327,8 @@ auto SingleInstance::contact([[maybe_unused]] std::span<char> payload) const noe
     }
     Sleep(20);
   }
+#elif defined(__linux__)
+  if (impl_ && !locked()) return ipc::send(impl_->key, payload);
 #endif
   return false;
 }

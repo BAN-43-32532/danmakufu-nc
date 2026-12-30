@@ -6,6 +6,9 @@ module;
 
 module dnc.engine.platform;
 import std;
+#ifdef __linux__
+import dnc.vendor.clock;
+#endif
 
 namespace engine::platform {
 #ifdef _WIN32
@@ -38,6 +41,8 @@ auto install_crash_guard() noexcept -> void {
 #  if defined(_WRITE_ABORT_MSG) && defined(_CALL_REPORTFAULT)
   _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #  endif
+#elif defined(__linux__)
+  system_clock::install_crash_guard();
 #endif
 }
 }  // namespace engine::platform

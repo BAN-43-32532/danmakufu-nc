@@ -7,6 +7,22 @@ import dnc.engine.stg.replay;
 import dnc.engine.session.render_session;
 
 export namespace engine::platform::desktop {
+[[nodiscard]] inline auto log_file(std::string_view root, std::string_view module_name) -> std::string {
+#ifdef __EMSCRIPTEN__
+  static_cast<void>(root);
+  static_cast<void>(module_name);
+  return "/dnc.log";
+#else
+  return std::format("{}{}.log", root, module_name);
+#endif
+}
+
+inline auto reset_fpu() noexcept -> void {
+#if defined(__x86_64__) || defined(__i386__)
+  __asm__ volatile("finit");
+#endif
+}
+
 auto output(std::string_view text) -> void;
 auto open_folder(std::string_view path) -> bool;
 auto exists(std::string_view path) -> bool;

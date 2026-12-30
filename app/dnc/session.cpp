@@ -152,7 +152,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   std::vector<int>                       checkpoints;
   int                                    limit = 0, stage_limit = 0;
   std::map<int, int>                     keys, stage_keys;
-  auto                                   parse_pos_int = [](std::string_view text, long& out) -> bool {
+  auto                                   parse_pos_int = [](std::string_view text, int& out) -> bool {
     while (!text.empty() && (text.front() == ' ' || (text.front() >= 9 && text.front() <= 13))) text.remove_prefix(1);
     if (text.starts_with('+')) text.remove_prefix(1);
     if (text.empty()) return false;
@@ -194,7 +194,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
       || arg == "--capture-stage"
       || arg == "--warp-scale"
     ) {
-      long n = 0;
+      int n{};
       if (++i >= args.size() || !parse_pos_int(args[i], n)) return SDL_APP_FAILURE;
       if (arg == "--pulse-frame") pulse = n;
       else if (arg == "--stage-seed") stage_seed = n;
@@ -222,7 +222,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
       } else if (!engine::config::valid(key, val)) return SDL_APP_FAILURE;
       options[std::move(key)] = val;
     } else if (arg == "--frames" || arg == "--stage-frames" || arg == "--checkpoint" || arg == "--warp-from") {
-      long n = 0;
+      int n{};
       if (++i >= args.size() || !parse_pos_int(args[i], n)) return SDL_APP_FAILURE;
       if (arg == "--checkpoint") {
         checkpoints.push_back(n);
@@ -327,7 +327,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   journal.active_log_path.clear();
   journal.sink = &core.context.log;
   if (headless || sampling || config->is_log_file()) {
-    auto            path = root + PathProperty::module_name() + ".log";
+    auto            path = engine::platform::desktop::log_file(root, PathProperty::module_name());
     std::error_code ec;
     std::filesystem::remove(engine::io::extended_path(engine::io::native_path(path)), ec);
     std::filesystem::remove(engine::io::extended_path(engine::io::native_path(path + "_")), ec);

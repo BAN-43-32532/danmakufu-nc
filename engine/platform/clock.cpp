@@ -9,6 +9,9 @@ module;
 
 module dnc.engine.platform;
 import std;
+#ifndef _WIN32
+import dnc.vendor.clock;
+#endif
 import dnc.vendor.sdl;
 
 namespace engine::platform {
@@ -65,8 +68,7 @@ auto FrameClock::now_ns() const -> std::int64_t {
   constexpr std::int64_t second = 1'000'000'000;
   return counter.QuadPart / frequency_ * second + counter.QuadPart % frequency_ * second / frequency_;
 #else
-  return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
-    .count();
+  return system_clock::now();
 #endif
 }
 
@@ -115,8 +117,8 @@ auto FrameClock::sleep_until(std::int64_t deadline_ns) const -> void {
     } else if (bulk >= 1'000'000) {
       std::this_thread::sleep_for(std::chrono::nanoseconds(bulk));
     }
-#else
-    std::this_thread::sleep_for(std::chrono::nanoseconds(bulk));
+#elif defined(__linux__)
+    system_clock::sleep_until(deadline_ns - spin_margin);
 #endif
   }
   if (!high_resolution_) {
