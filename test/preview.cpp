@@ -29,7 +29,7 @@ auto verify(std::string_view backend) -> void {
   display.reset_state(math::identity());
   auto& snap = display.preview;
   auto  quad = [&](float x, std::uint32_t color, bool moving) {
-    auto const verts = std::array{
+    auto verts = std::array{
       session::TransformedVertex{     {x, 4, 0, 1}, color, {0, 0}},
       session::TransformedVertex{ {x + 8, 4, 0, 1}, color, {1, 0}},
       session::TransformedVertex{    {x, 12, 0, 1}, color, {0, 1}},
@@ -40,6 +40,8 @@ auto verify(std::string_view backend) -> void {
         .from = {x, 4},
         .to = {x + 8, 4}
     };
+    // A gradient ribbon takes the raw vertex path. Its neighbours remain instanced.
+    if (color == 0x800000ff) verts[3].diffuse_color = 0x400000ff;
     if (moving) snap.pending = std::span{&pose, 1};
     display.submit_vertices({session::Primitive::triangle_strip, 2, verts.data(), {}, 0, true, false}, {});
     snap.pending = {};
@@ -68,7 +70,7 @@ auto verify(std::string_view backend) -> void {
   };
   snap.begin(1, 2);
   draw(0);
-  check(snap.valid && snap.with_text && snap.tracks.size() == 2);
+  check(snap.valid && snap.with_text && snap.tracks.size() == 2 && snap.meshes.size() == 1);
   auto const base = pixels(display.output), canvas = pixels(display.canvas);
   auto       extra = [&](double u) { return display.try_present_extra(1, 2, u, chrono::seconds{1}, {}); };
   check(!display.try_present_extra(1, 3, .25, chrono::seconds{1}, {}));

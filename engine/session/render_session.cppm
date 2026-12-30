@@ -75,8 +75,22 @@ struct DrawSnapshot {
 
   struct Track {
     ecs::MotionSnapshot pose;
-    std::size_t         index{};
+    std::size_t         index{}, count{};
   };
+
+  struct Mesh {
+    std::size_t pass{}, draw{}, offset{}, first{}, count{};
+  };
+
+  struct Beam {
+    std::array<ecs::MotionSnapshot, 2> nodes;
+    std::array<ecs::PoseKey, 2>        next;
+    double                             radius{};
+  };
+
+  std::vector<Beam>          beams;
+  std::vector<Mesh>          meshes;
+  std::vector<gfx::Vertex2d> vertices, slice;
 
   struct Costs {
     // One hundred slots give an exact nearest-rank upper percentile.
@@ -144,6 +158,8 @@ struct DrawSnapshot {
     if (!player || !next.finite()) return false;
     if (resolved) return next.x == player->to.x && next.y == player->to.y;
     player->to = next;
+    for (auto const& beam: beams)
+      if (!ecs::safe_beam(*player, beam.nodes, beam.next, player->radius + beam.radius)) return false;
     bool mapped{};
     for (auto& track: tracks) {
       auto& pose = track.pose;
@@ -161,6 +177,9 @@ struct DrawSnapshot {
     tick  = anchor;
     epoch = generation;
     tracks.clear();
+    meshes.clear();
+    vertices.clear();
+    beams.clear();
     reason = Reason::none;
     player.reset();
     enemies.clear();
@@ -172,19 +191,19 @@ struct DrawSnapshot {
     last_phase            = 0.;
   }
 
-  auto mark(std::size_t instance, ecs::MotionSnapshot const& pose) -> void {
+  auto mark(std::size_t instance, ecs::MotionSnapshot const& pose, std::size_t count = 0) -> void {
     if (!valid) return;
     if (tracks.size() >= capacity || pose.key.epoch != epoch || !pose.from.finite() || !pose.to.finite()) {
       valid = false;
       return;
     }
     auto value = pose;
-    if (experience && !pose.player && !pose.item) {
+    if (experience && !pose.player && !pose.item && !pose.key.primitive) {
       if (history.size() <= tracks.size()) history.resize(tracks.size() + 1);
       auto const estimate = history[tracks.size()].push(pose, tick);
       if (estimate && pose.from.x == pose.to.x && pose.from.y == pose.to.y) value.to = *estimate;
     }
-    tracks.push_back({value, instance});
+    tracks.push_back({value, instance, count});
   }
 
   [[nodiscard]] auto project(double u) noexcept -> bool;

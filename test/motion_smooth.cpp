@@ -122,6 +122,12 @@ auto poses() -> void {
   };
   auto ids = std::array{key, key};
   check(safe_beam(player, beam, ids, 2));
+  engine::session::DrawSnapshot group;
+  group.begin(1, key.epoch);
+  group.player = player;
+  group.beams.push_back({beam, ids, 2});
+  check(!group.resolve_player({0, 6}));
+  check(group.resolve_player({0, 0}));
   ++ids[1].primitive;
   check(!safe_beam(player, beam, ids, 2));
 }

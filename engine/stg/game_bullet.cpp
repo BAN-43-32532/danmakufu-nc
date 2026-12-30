@@ -1086,36 +1086,49 @@ auto ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
     }
     QuadBatchBuilder* selected{};
     std::size_t       begin{};
+    bool              split{};
     draw.render(
       image->entry(),
       {static_cast<float>(tex->get_width()), static_cast<float>(tex->get_height())},
       camera,
       [&](int mode) {
+      auto* prior = selected;
       if (queue) selected = queue->select(mode, *tex, target, data.shader[row]);
       else if (auto* renderer = image->get_renderer_from_graphics_blend_type(mode)) selected = &renderer->batch;
-      if (selected) begin = selected->vertices.size();
+      if (selected && !prior) begin = selected->vertices.size();
+      if (prior && prior != selected) split = true;
       return selected;
     }
     );
     auto* host = context().services.graphics;
-    if (!host || !host->preview.capture || !host->preview.valid || !selected || selected->vertices.size() == begin)
-      return;
+    if (!host || !host->preview.capture || !host->preview.valid) return;
     auto& snapshot = host->preview;
-    auto* mover    = motion();
+    if (split) return snapshot.reject(session::DrawSnapshot::Reason::shot);
+    if (!selected || selected->vertices.size() == begin) return;
+    bool const straight = draw.form == Beam::straight;
+    bool const uniform =
+      draw.form == Beam::curve && style && style->uniform_motion && draw.curve && draw.curve->size() > 1;
+    auto const parts = (selected->vertices.size() - begin) / 6;
+    auto*      mover = motion();
     if (
       !mover
       || !mover->process_movement
       || mover->parent_id != -1
       || !mover->dependents.empty()
-      || draw.form != Beam::normal
+      || (draw.form != Beam::normal && !straight && !uniform)
       || draw.delay > 0
       || draw.fade >= 0
-      || style
+      || (style && !(uniform||straight))
+      || (style && (style->extension!=0 || style->laser_turn!=0 || style->next_transform<style->transforms.size()
+          || style->custom_trim || style->end || style->graphic>=0 || style->tip_connect || !style->nodes.empty()))
+      || (straight && draw.beams.growth[draw.slot]!=1.)
       || target
       || data.shader[row]
       || begin != selected->motion.size() * 6
-      || selected->vertices.size() != begin + 6
-      || selected->motion.size() >= session::DrawSnapshot::capacity
+      || selected->vertices.size() != begin + parts*6
+      || (!straight && !uniform && parts!=1)
+      || (uniform && parts+1!=draw.curve->size())
+      || !parts || selected->motion.size()+parts > session::DrawSnapshot::capacity
       || camera.m != math::identity().m
     ) {
       snapshot.reject(session::DrawSnapshot::Reason::shot);
@@ -1136,6 +1149,55 @@ auto ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
       .from = {draw.position.x, draw.position.y},
       .to   = {next->x, next->y}
     };
+    if (straight || uniform) {
+      // Only uniform curves retain every logical node. A push/pop or changing width
+      // must wait for the next base. A source flare shares the straight beam's pose.
+      if (
+        data.rules[row].custom
+        || draw.scale.x != 1.f
+        || draw.scale.y != 1.f
+        || (style && (style->scale_x != 1. || style->scale_y != 1.))
+        || snapshot.beams.size() + parts > session::DrawSnapshot::capacity
+      )
+        return snapshot.reject(session::DrawSnapshot::Reason::shot);
+      auto const& columns = draw.beams;
+      // Include the entire visible ribbon and legacy integer endpoint rounding.
+      auto const  bound   = ranges::max(
+                              std::abs(static_cast<double>(columns.width[draw.slot])) * .5,
+                              std::abs(static_cast<double>(columns.hit_width[draw.slot]))
+                            )
+                          + 2.;
+      auto const  delta   = pose.to - pose.from;
+      auto        node    = [&](std::size_t j) {
+        auto p = pose.from;
+        if (uniform) {
+          auto const& v = (*draw.curve)[j];
+          p             = {v.x, v.y};
+        } else if (j) {
+          auto const axis = simd::sincos(columns.direction[draw.slot] * std::numbers::pi / 180.);
+          p               = p + ecs::Point{axis.cosine, axis.sine} * static_cast<double>(columns.length[draw.slot]);
+        }
+        auto key      = pose.key;
+        key.primitive = static_cast<unsigned>(j + 1);
+        return ecs::MotionSnapshot{.key = key, .from = p, .to = p + delta};
+      };
+      auto const segments = straight ? 1uz : parts;
+      for (auto j = 0uz; j < segments; ++j) {
+        auto const a = node(j), b = node(j + 1);
+        if (!a.from.finite() || !b.from.finite()) return snapshot.reject(session::DrawSnapshot::Reason::shot);
+        snapshot.beams.push_back({
+          {    a,     b},
+          {a.key, b.key},
+          bound
+        });
+      }
+      for (auto j = 0uz; j < parts; ++j) {
+        pose.key.primitive = static_cast<unsigned>(j + 1);
+        pose.key.sequence  = static_cast<unsigned>(selected->motion.size());
+        selected->motion.push_back(pose);
+      }
+      return;
+    }
     if (snap) {
       pose.to.x = queue ? std::round(static_cast<float>(pose.to.x)) : std::trunc(pose.to.x);
       pose.to.y = queue ? std::round(static_cast<float>(pose.to.y)) : std::trunc(pose.to.y);

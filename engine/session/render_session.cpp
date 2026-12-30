@@ -710,6 +710,20 @@ auto DrawSnapshot::project(double u) noexcept -> bool {
   if (!valid || !(u >= last_phase && u < 1.) || projected.size() != original.size()) return false;
   for (auto const& track: tracks) {
     auto const index = track.index;
+    if (track.count) {
+      if (vertices.size() != slice.size() || index > slice.size() || track.count > slice.size() - index) return false;
+      auto const offset = (track.pose.to - track.pose.from) * u;
+      if (!offset.finite()) return false;
+      for (auto j = index; j < index + track.count; ++j) {
+        auto& dst = slice[j];
+        dst       = vertices[j];
+        if (u == 0.) continue;
+        dst.x += static_cast<float>(offset.x);
+        dst.y += static_cast<float>(offset.y);
+        if (!std::isfinite(dst.x) || !std::isfinite(dst.y)) return false;
+      }
+      continue;
+    }
     if (index >= original.size()) return false;
     auto const& src = original[index];
     auto&       dst = projected[index];
@@ -872,6 +886,39 @@ auto RenderSession::capture_draws(gfx::RenderFrame& src, bool tail) -> void {
     if (writer) ++writer->version;
   }
   if (tail) return;
+  // A triangle merge can move the entire run. Bind only after the last merge, in
+  // pass order, and copy any untracked triangles interleaved with tracked ones too.
+  auto run = 0uz;
+  for (auto i = 0uz; i < copy.passes.size() && run < snapshot.meshes.size(); ++i) {
+    auto& rows = copy.passes[i].draws;
+    for (auto j = 0uz; j < rows.size() && run < snapshot.meshes.size(); ++j) {
+      auto&      draw  = rows[j];
+      auto const begin = snapshot.vertices.size();
+      while (run < snapshot.meshes.size()) {
+        auto& mesh = snapshot.meshes[run];
+        if (mesh.pass != i || mesh.draw != j) break;
+        if (snapshot.vertices.size() == begin) {
+          if (draw.vertices.empty() || draw.vertices.size() > DrawSnapshot::capacity * 6 - snapshot.vertices.size())
+            return reject();
+          snapshot.vertices.append_range(draw.vertices);
+        }
+        for (auto& track: std::span{snapshot.tracks}.subspan(mesh.first, mesh.count)) {
+          if (track.index > draw.vertices.size() || track.count > draw.vertices.size() - track.index) return reject();
+          track.index += begin;
+        }
+        mesh.offset = begin;
+        ++run;
+      }
+    }
+  }
+  if (run != snapshot.meshes.size()) return reject();
+  snapshot.slice = snapshot.vertices;
+  for (auto const& mesh: snapshot.meshes) {
+    auto& draw = copy.passes[mesh.pass].draws[mesh.draw];
+    if (draw.vertices.empty()) continue;
+    draw.scratch = std::span{snapshot.slice}.subspan(mesh.offset, draw.vertices.size());
+    draw.vertices.clear();
+  }
   // Seed a private history exactly once per logic anchor, before its first overwrite.
   // Every display slice starts from the same immutable surface, including after a failed present.
   std::vector<gfx::RenderPass> preserve, restore;
@@ -1429,7 +1476,6 @@ auto RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
       return;
     }
   }
-  if (preview.drawing || !preview.pending.empty()) preview.valid = false;
   auto& draw           = rows.emplace_back();
   draw.shader          = binding;
   draw.glyph           = image && image->glyph;
@@ -1559,13 +1605,30 @@ auto RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
         break;
       case Primitive::points: emit(i); break;
       }
+  auto capture_mesh = [&] {
+    if (!preview.valid || (!preview.drawing && preview.pending.empty())) return;
+    auto const total = rows.back().scratch.size();
+    if (format || !next || total < next || (!preview.drawing && preview.pending.size() * 6 != next)) {
+      preview.reject(DrawSnapshot::Reason::geometry);
+      return;
+    }
+    auto const first = preview.tracks.size();
+    if (preview.drawing) preview.mark(total - next, *preview.drawing, next);
+    else
+      for (auto j = 0uz; j < preview.pending.size(); ++j) preview.mark(total - next + j * 6, preview.pending[j], 6);
+    preview.meshes.push_back(
+      {.pass = frame.passes.size() - 1, .draw = rows.size() - 1, .first = first, .count = preview.tracks.size() - first}
+    );
+  };
   if (image) image->bind_texture(draw, mip);
   if (previous && rows.size() > 1 && gfx::merge_triangles(arena_, rows[rows.size() - 2], draw)) {
     if (image && !image->glyph && draw.texture.generation) epoch_.touch(image->stamp);
     rows.pop_back();
+    capture_mesh();
     adjacent_sprite = true;
     return;
   }
+  capture_mesh();
   publish(draw);
   meshes  += format >= 2;
   shaders += static_cast<bool>(binding.shader.generation);
