@@ -11,3 +11,7 @@ target_sources(dnc_archiver_test PRIVATE FILE_SET CXX_MODULES BASE_DIRS "${PROJE
 target_link_libraries(dnc_archiver_test PRIVATE dnc_engine imgui SDL3::SDL3-static)
 add_dependencies(dnc_archiver_test dnc_archiver)
 add_test(NAME archiver COMMAND dnc_archiver_test)
+add_executable(dnc_gl_test gl.cpp)
+target_link_libraries(dnc_gl_test PRIVATE dnc_engine)
+add_test(NAME gl COMMAND dnc_gl_test)
+set_tests_properties(gl PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=offscreen;SDL_AUDIO_DRIVER=dummy;LIBGL_ALWAYS_SOFTWARE=1")
