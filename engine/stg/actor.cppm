@@ -177,6 +177,13 @@ struct Position {
   double x{}, y{};
 };
 
+enum class PreviewError : std::uint8_t { invalid, relative, image, capacity, input, topology, crossing, writer };
+
+struct MotionInput {
+  std::optional<Position> player{};
+  bool                    attracted{}, player_alive{true}, item_known{};
+};
+
 struct MotionContext {
   using Point = std::optional<Position>;
   engine::FunctionRef<Point(int)>     resolve_position{+[](int) -> Point { return {}; }};
@@ -439,8 +446,9 @@ class MotionBody {
   };
 
   static_assert(sizeof(Address) == 8);
-  auto add_pattern(int frame_delay, MovePattern pattern, bool force = false) -> void;
-  auto step(MotionContext const& context = {}) -> void;
+  auto               add_pattern(int frame_delay, MovePattern pattern, bool force = false) -> void;
+  auto               step(MotionContext const& context = {}) -> void;
+  [[nodiscard]] auto preview(MotionInput input = {}) const noexcept -> std::expected<Position, PreviewError>;
 
   auto address() const noexcept -> Address { return slot_; }
 
@@ -713,6 +721,12 @@ struct PlayerCore {
   [[nodiscard]] auto move(Position pos, PlayerInput keys) const -> Position;
 
   [[nodiscard]] auto movable() const -> bool { return state == PlayerState::normal && hit_id == -1; }
+
+  [[nodiscard]] auto preview(Position current, std::optional<PlayerInput> input, bool enabled) const noexcept
+    -> std::expected<Position, PreviewError> {
+    if (!input || !enabled || !movable()) return std::unexpected(PreviewError::input);
+    return move(current, *input);
+  }
 
   [[nodiscard]] auto can_cast() const -> bool {
     return state == PlayerState::normal || (state == PlayerState::hit && countdown > 0);

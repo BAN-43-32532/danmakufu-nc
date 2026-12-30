@@ -11,6 +11,7 @@ import dnc.engine.stg.actor;
 import dnc.engine.core.math;
 import dnc.engine.stg.data;
 
+auto motion_smooth() -> void;
 namespace chrono = std::chrono;
 namespace ranges = std::ranges;
 
@@ -1811,6 +1812,7 @@ int main() {
     check(std::bit_cast<std::uint64_t>(stream.real(-1., 7.)) == sample.real);
     check(stream.integer64(0, 4294967295LL) == sample.next);
   }
+  motion_smooth();
   movement();
   item_modes();
   extended_motion();

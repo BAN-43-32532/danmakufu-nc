@@ -449,7 +449,7 @@ auto MovePattern::set_at_speed(Position destination, double speed) -> void {
   frame_stop_    = static_cast<int>(frames);
   if (extended_) {
     frame_stop_ = static_cast<int>(ranges::min(frames + .001, static_cast<double>(std::numeric_limits<int>::max())));
-    speed_ = frame_stop_ ? dist / frame_stop_ : 0.;
+    speed_      = frame_stop_ ? dist / frame_stop_ : 0.;
   }
 }
 
@@ -627,6 +627,45 @@ auto MotionBody::valid_motion() const noexcept -> bool {
       && std::isfinite(p.angular_velocity_)
       && std::isfinite(p.max_speed_)
       && std::isfinite(p.max_speed_y_);
+}
+
+auto MotionBody::preview(MotionInput input) const noexcept -> std::expected<Position, PreviewError> {
+  // copy_motion materializes resident double lanes. The detached destination has no arena,
+  // plan store, event sink or ECS slot. Only the local pattern may mutate this value.
+  if (!valid_motion()) return std::unexpected(PreviewError::invalid);
+  MotionBody value;
+  value.copy_motion(*this);
+  if (pending_ && (pattern_ || extended_)) {
+    // Bound FIFO inspection to one cache line of plan references per object.
+    constexpr auto plan_limit = 64uz / sizeof(MovePattern const*);
+    auto           count      = 0uz;
+    auto           error      = PreviewError::capacity;
+    if (!domain_->plans.inspect_due(
+          motion_id_, {.frame = static_cast<int>(frame_pattern_), .extended = extended_}, [&](MovePattern next) {
+      if (++count > plan_limit) return false;
+      if (extended_ && next.id_shot_data_ != MovePattern::NO_CHANGE) {
+        error = PreviewError::image;
+        return false;
+      }
+      next.target_   = &value;
+      next.resident_ = false;
+      value.attach_reserved_pattern(next);
+      return true;
+    }
+        ))
+      return std::unexpected(error);
+  }
+  if (auto* pattern = value.pattern_) {
+    if (pattern->relative_pending()) return std::unexpected(PreviewError::relative);
+    if (pattern->type_code() == MovePattern::TYPE_OTHER && (!input.item_known || (input.player_alive && !input.player)))
+      return std::unexpected(PreviewError::input);
+    if (!value.valid_motion()) return std::unexpected(PreviewError::invalid);
+    pattern->apply_movement({.player_position = [&] { return input.player; }, .player_alive = [&] {
+      return input.player_alive;
+    }, .attracted = [&](unsigned) { return input.attracted; }, .extended = extended_});
+  }
+  if (!std::isfinite(value.pos_x_) || !std::isfinite(value.pos_y_)) return std::unexpected(PreviewError::invalid);
+  return Position{value.pos_x_, value.pos_y_};
 }
 
 auto MotionBody::step(MotionContext const& context) -> void {

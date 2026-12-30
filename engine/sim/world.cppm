@@ -704,6 +704,19 @@ class MovePatternStore {
     }
   }
 
+  // Visit only the prefix that step() would consume. Never unlink a plan or retarget its owner.
+  [[nodiscard]] auto inspect_due(Id id, Clock now, auto&& inspect) const -> bool {
+    if (!pending(id)) return true;
+    auto const* entry = &active_[index_[id] - 1].first;
+    while (now.extended ? static_cast<unsigned>(entry->frame) <= static_cast<unsigned>(now.frame)
+                        : entry->frame == now.frame) {
+      if (!inspect(entry->pattern)) return false;
+      if (!entry->next) break;
+      entry = &overflow_[entry->next];
+    }
+    return true;
+  }
+
   auto take(Id id, int frame, bool extended = false) -> std::optional<Pattern> {
     if (!due(id, {.frame = frame, .extended = extended})) return {};
     auto& first  = active_[index_[id] - 1].first;

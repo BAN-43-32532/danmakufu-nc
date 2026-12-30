@@ -4502,6 +4502,13 @@ class StgPlayerObject: public DxScriptPrimitiveObject2D, public StgMoveObject, p
 
   auto y_value() -> double { return pos_y_; }
 
+  [[nodiscard]] auto preview_player(std::optional<engine::stg::PlayerInput> keys) const noexcept
+    -> std::expected<engine::stg::Position, engine::stg::PreviewError> {
+    if (parent_id != -1 || moving_from_parent || !dependents.empty())
+      return std::unexpected(engine::stg::PreviewError::topology);
+    return core_.preview({pos_x_, pos_y_}, keys, process_movement);
+  }
+
   auto get_fast_speed() -> double { return core_.fast_speed; }
 
   auto set_fast_speed(double speed) -> void { core_.fast_speed = speed; }

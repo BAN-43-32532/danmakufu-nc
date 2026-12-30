@@ -648,6 +648,10 @@ class ReplayKeys {
 
   auto add_target(int key) -> void { replay_.add(key); }
 
+  [[nodiscard]] auto peek(int id) const noexcept -> std::optional<int> {
+    return playing_ ? replay_.peek(id) : std::nullopt;
+  }
+
   auto update_state_for_frame() -> void {
     if (!input_) return;
     replay_.update(playing_, [&](int id) { return input_->get_virtual_key_state(id); }, [&](int id, int state) {

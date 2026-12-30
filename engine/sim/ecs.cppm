@@ -16,6 +16,165 @@ struct Handle {
 
 static_assert(sizeof(Handle) == 8);
 
+// Anchors never own live ECS rows. A manager address is an opaque cookie scoped by epoch.
+struct PoseKey {
+  std::uintptr_t manager{};
+  std::uint64_t  epoch{};
+  Handle         object{};
+  std::uint32_t  primitive{}, sequence{};
+  auto           operator==(PoseKey const&) const noexcept -> bool = default;
+};
+
+struct Point {
+  double x{}, y{};
+
+  [[nodiscard]] constexpr auto operator+(Point p) const noexcept -> Point { return {x + p.x, y + p.y}; }
+
+  [[nodiscard]] constexpr auto operator-(Point p) const noexcept -> Point { return {x - p.x, y - p.y}; }
+
+  [[nodiscard]] constexpr auto operator*(double s) const noexcept -> Point { return {x * s, y * s}; }
+
+  [[nodiscard]] constexpr auto dot(Point p) const noexcept -> double { return x * p.x + y * p.y; }
+
+  [[nodiscard]] constexpr auto cross(Point p) const noexcept -> double { return x * p.y - y * p.x; }
+
+  [[nodiscard]] auto finite() const noexcept -> bool { return std::isfinite(x) && std::isfinite(y); }
+};
+
+struct MotionSnapshot {
+  PoseKey key{};
+  Point   from{}, to{};
+
+  [[nodiscard]] auto at(double u) const noexcept -> Point {
+    return {std::lerp(from.x, to.x, u), std::lerp(from.y, to.y, u)};
+  }
+};
+
+struct Pose {
+  Point  center{};
+  double angle{}, scale{1};
+
+  [[nodiscard]] auto transform(Point p) const noexcept -> Point {
+    auto const c = std::cos(angle) * scale, s = std::sin(angle) * scale;
+    return center + Point{c * p.x - s * p.y, s * p.x + c * p.y};
+  }
+};
+
+struct PoseNode {
+  static constexpr auto root = std::numeric_limits<std::size_t>::max();
+  PoseKey               key{}, parent_key{};
+  Pose                  first{}, last{};
+  std::size_t           parent{root};
+};
+
+// Parent-before-child order is the topological certificate. Lagged reads use a distinct node
+// with the parent version captured at the read, identified by its sequence.
+[[nodiscard]] inline auto compose(std::span<PoseNode const> nodes, std::span<Pose> out, double u) noexcept -> bool {
+  if (out.size() < nodes.size() || !(u >= 0 && u <= 1)) return false;
+  for (auto i = 0uz; i < nodes.size(); ++i) {
+    auto const& n = nodes[i];
+    auto&       p = out[i];
+    p             = {
+      n.first.center + (n.last.center - n.first.center) * u,
+      std::lerp(n.first.angle, n.last.angle, u),
+      std::lerp(n.first.scale, n.last.scale, u)
+    };
+    if (n.parent != PoseNode::root) {
+      if (n.parent >= i || nodes[n.parent].key != n.parent_key || n.key.epoch != n.parent_key.epoch) return false;
+      auto const& parent = out[n.parent];
+      p.center           = parent.transform(p.center);
+      p.angle           += parent.angle;
+      p.scale           *= parent.scale;
+    }
+    if (!p.center.finite() || !std::isfinite(p.angle) || !std::isfinite(p.scale)) return false;
+  }
+  return true;
+}
+
+// Least-squares 2D similarity in complex coordinates. Remove the fitted rotation and
+// scale before blending residuals to keep rotating rings from contracting along chords.
+struct Similarity {
+  Point  start{}, end{};
+  double angle{}, scale{};
+
+  [[nodiscard]] static auto fit(std::span<Point const> a, std::span<Point const> b) noexcept
+    -> std::optional<Similarity> {
+    if (a.size() != b.size() || a.empty()) return {};
+    Point x{}, y{};
+    for (auto i = 0uz; i < a.size(); ++i) {
+      x = x + a[i];
+      y = y + b[i];
+    }
+    auto const inverse = 1. / static_cast<double>(a.size());
+    x                  = x * inverse;
+    y                  = y * inverse;
+    auto dot = 0., cross = 0., norm = 0.;
+    for (auto i = 0uz; i < a.size(); ++i) {
+      auto const p = a[i] - x, q = b[i] - y;
+      dot   += p.dot(q);
+      cross += p.cross(q);
+      norm  += p.dot(p);
+    }
+    if (!(norm > 0)) return {};
+    auto const r = std::hypot(dot, cross) / norm;
+    if (!(r > 0 && std::isfinite(r))) return {};
+    return Similarity{x, y, std::atan2(cross, dot), r};
+  }
+
+  [[nodiscard]] auto at(Point a, Point b, double u) const noexcept -> Point {
+    if (u == 0) return a;
+    if (u == 1) return b;
+    auto const p = a - start, q = Pose{{}, -angle, 1. / scale}.transform(b - end);
+    return Pose{start + (end - start) * u, angle * u, std::lerp(1., scale, u)}.transform(p + (q - p) * u);
+  }
+};
+
+[[nodiscard]] inline auto clear_segment(Point q, Point d, double radius) noexcept -> bool {
+  if (!q.finite() || !d.finite() || !(radius >= 0 && std::isfinite(radius))) return false;
+  auto const end = q + d;
+  if (
+    std::ranges::min(q.x, end.x) > radius
+    || std::ranges::max(q.x, end.x) < -radius
+    || std::ranges::min(q.y, end.y) > radius
+    || std::ranges::max(q.y, end.y) < -radius
+  )
+    return true;
+  auto const n = d.dot(d);
+  if (!std::isfinite(n)) return false;
+  auto const p = q + d * (n > 0 ? std::ranges::clamp(-q.dot(d) / n, 0., 1.) : 0.);
+  return p.dot(p) > radius * radius;
+}
+
+[[nodiscard]] inline auto safe(MotionSnapshot const& player, MotionSnapshot const& shot, double radius) noexcept
+  -> bool {
+  auto const q = shot.from - player.from;
+  return clear_segment(q, (shot.to - player.to) - q, radius);
+}
+
+// A changing segment is enclosed by the initial capsule inflated by the larger
+// relative endpoint displacement. This bound includes every intermediate normal.
+[[nodiscard]] inline auto safe_beam(
+  MotionSnapshot const&           player,
+  std::span<MotionSnapshot const> nodes,
+  std::span<PoseKey const>        successor,
+  double                          radius
+) noexcept -> bool {
+  if (nodes.size() < 2 || nodes.size() != successor.size() || !(radius >= 0)) return false;
+  for (auto i = 0uz; i < nodes.size(); ++i) {
+    if (nodes[i].key != successor[i] || !nodes[i].to.finite()) return false;
+    if (!i) continue;
+    auto const drift = [&](MotionSnapshot const& n) {
+      auto const d = (n.to - player.to) - (n.from - player.from);
+      return std::hypot(d.x, d.y);
+    };
+    auto const& a = nodes[i - 1];
+    auto const& b = nodes[i];
+    if (!clear_segment(a.from - player.from, b.from - a.from, radius + std::ranges::max(drift(a), drift(b))))
+      return false;
+  }
+  return true;
+}
+
 enum class Field : std::uint8_t { x, y, speed, angle, accel, turn, limit, limit_y };
 
 struct HandleSlot {
