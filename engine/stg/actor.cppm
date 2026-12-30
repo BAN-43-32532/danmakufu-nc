@@ -587,7 +587,9 @@ struct BossSceneState {
   }
 
   auto count() const -> int {
-    return static_cast<std::size_t>(step) < steps.size() ? static_cast<int>(steps[step].size()) : 0;
+    return static_cast<std::size_t>(step) < steps.size()
+           ? static_cast<int>(steps[static_cast<std::size_t>(step)].size())
+           : 0;
   }
 
   auto remaining() const -> int { return std::ranges::max(0, static_cast<int>(steps.size()) - step - 1); }
@@ -627,7 +629,7 @@ struct BossSceneState {
   auto maximum() const -> double {
     double sum{};
     for (int i = 0; i < count(); ++i)
-      for (double v: steps[step][i]->max_life) sum += v;
+      for (double v: steps[static_cast<std::size_t>(step)][static_cast<std::size_t>(i)]->max_life) sum += v;
     return sum;
   }
 
@@ -635,7 +637,7 @@ struct BossSceneState {
     if (i < index || i < 0 || i >= count()) return 0;
     if (i == index) return current();
     double sum{};
-    for (double v: steps[step][i]->max_life) sum += v;
+    for (double v: steps[static_cast<std::size_t>(step)][static_cast<std::size_t>(i)]->max_life) sum += v;
     return sum;
   }
 

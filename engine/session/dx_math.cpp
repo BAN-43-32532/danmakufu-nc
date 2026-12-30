@@ -132,7 +132,7 @@ struct Regular {
 
   auto vertices() const -> polygon_points {
     polygon_points result;
-    if (valid()) result.reserve(sides);
+    if (valid()) result.reserve(static_cast<std::size_t>(sides));
     each([&](Point p) {
       result.push_back(p);
       return false;
@@ -243,7 +243,7 @@ auto DxScript::MatrixInverse(ScriptValue const& matrix) -> std::vector<double> {
     return {};
   }
   auto const result{reduce(*m)};
-  return flatten(result.determinant ? result.inverse : *m);
+  return flatten(result.determinant != 0. ? result.inverse : *m);
 }
 
 auto DxScript::MatrixDeterminant(ScriptValue const& matrix) -> double {

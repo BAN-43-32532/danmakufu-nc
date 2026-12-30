@@ -40,12 +40,12 @@ auto property(
   DxScript::PropertyOp op,
   ScriptValue const*   data = nullptr
 ) -> ScriptValue {
-  if (!objects.is_existing_object(id)) {
+  if (!objects.is_existing_object(static_cast<unsigned>(id))) {
     if (op == DxScript::PropertyOp::exists && vm.get_engine()->dialect_profile().semantics.typed_int64)
       return ScriptValue(vm.get_engine()->get_boolean_type(), false);
     return op == DxScript::PropertyOp::fallback && data ? *data : ScriptValue{};
   }
-  auto& head  = objects.property_set_index(id);
+  auto& head  = objects.property_set_index(static_cast<unsigned>(id));
   auto& store = objects.properties_;
   auto  key   = property_key(vm, objects, name);
   if (op == DxScript::PropertyOp::erase) {
@@ -63,11 +63,13 @@ auto property(
 }
 
 auto edit_sprite(Ports const& ports, dx::Objects& manager, int id, auto apply) -> void {
-  auto const slot = manager.resolve_slot(id);
+  auto const slot = manager.resolve_slot(static_cast<unsigned>(id));
   if (slot.kind() == engine::world::Kind::sprite) {
     auto sprite = manager.sprite_row(slot);
     apply(sprite);
-  } else if (auto* obj = dx_cast<Plane>(ports, manager.slot_object(id, slot)); obj && obj->actor_sprite()) {
+  } else if (
+    auto* obj = dx_cast<Plane>(ports, manager.slot_object(static_cast<unsigned>(id), slot)); obj && obj->actor_sprite()
+  ) {
     apply(*obj->actor_sprite());
   }
 }
@@ -757,22 +759,28 @@ auto DxScript::Func_Obj_Delete(int id) -> void {
 
 auto DxScript::Func_Obj_IsDeleted(int id) -> bool {
   auto& manager = object_table();
-  return static_cast<bool>(!manager.is_existing_object(id));
+  return static_cast<bool>(!manager.is_existing_object(static_cast<unsigned>(id)));
 }
 
 auto DxScript::Func_Obj_SetVisible(int id, bool visible) -> void {
   auto& manager = object_table();
-  if (manager.is_sprite_slot(id)) manager.sprites_.visible[manager.row_index(id)] = visible;
-  else if (manager.is_body_slot(id)) manager.body_columns(id).flags[manager.row_index(id)].visible = visible;
-  else if (auto* obj = manager.get_object_pointer(id)) obj->b_visible_ = visible;
+  if (manager.is_sprite_slot(static_cast<unsigned>(id)))
+    manager.sprites_.visible[manager.row_index(static_cast<unsigned>(id))] = visible;
+  else if (manager.is_body_slot(static_cast<unsigned>(id)))
+    manager.body_columns(static_cast<unsigned>(id)).flags[manager.row_index(static_cast<unsigned>(id))].visible =
+      visible;
+  else if (auto* obj = manager.get_object_pointer(static_cast<unsigned>(id))) obj->b_visible_ = visible;
 }
 
 auto DxScript::Func_Obj_IsVisible(int id) -> bool {
   auto& manager = object_table();
   return static_cast<bool>(
-    manager.is_sprite_slot(id) ? manager.sprites_.visible[manager.row_index(id)]
-    : manager.is_body_slot(id) ? manager.body_columns(id).flags[manager.row_index(id)].visible
-                               : manager.is_existing_object(id) && manager.get_object_pointer(id)->is_visible()
+    manager.is_sprite_slot(static_cast<unsigned>(id))
+      ? manager.sprites_.visible[manager.row_index(static_cast<unsigned>(id))]
+    : manager.is_body_slot(static_cast<unsigned>(id))
+      ? manager.body_columns(static_cast<unsigned>(id)).flags[manager.row_index(static_cast<unsigned>(id))].visible
+      : manager.is_existing_object(static_cast<unsigned>(id))
+          && manager.get_object_pointer(static_cast<unsigned>(id))->is_visible()
   );
 }
 
@@ -784,7 +792,7 @@ auto DxScript::Func_Obj_SetRenderPriority(Obj_SetRenderPriorityArgs params) -> v
     auto const last{std::ranges::max(1, manager.get_render_bucket_capacity() - 1)};
     pri = std::trunc(pri * last) / last;
   }
-  if (manager.is_sprite_slot(id)) manager.sprites_.priority[manager.row_index(id)] = pri;
+  if (manager.is_sprite_slot(static_cast<unsigned>(id))) manager.sprites_.priority[manager.row_index(id)] = pri;
   else if (manager.is_body_slot(id)) manager.body_columns(id).priority[manager.row_index(id)] = pri;
   else if (auto* obj = manager.get_object_pointer(id)) obj->set_render_priority(pri);
 }

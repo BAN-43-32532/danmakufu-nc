@@ -1199,6 +1199,10 @@ auto D3d11Backend::resize(std::uint32_t width, std::uint32_t height) -> status {
   return {};
 }
 
+auto D3d11Backend::create_textures(std::span<TextureUpload const> uploads) -> result<std::vector<TextureHandle>> {
+  return upload_sequence(*this, uploads);
+}
+
 auto D3d11Backend::create_texture(
   std::uint32_t              width,
   std::uint32_t              height,

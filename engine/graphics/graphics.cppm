@@ -989,9 +989,7 @@ class D3d11Backend {
   auto initialize(DeviceConfig const& config) -> status;
   auto resize(std::uint32_t width, std::uint32_t height) -> status;
 
-  auto create_textures(std::span<TextureUpload const> uploads) -> result<std::vector<TextureHandle>> {
-    return upload_sequence(*this, uploads);
-  }
+  auto create_textures(std::span<TextureUpload const> uploads) -> result<std::vector<TextureHandle>>;
 
   auto create_texture(
     std::uint32_t              width,
@@ -1062,9 +1060,7 @@ class VulkanBackend {
   auto initialize(DeviceConfig const& config) -> status;
   auto resize(std::uint32_t width, std::uint32_t height) -> status;
 
-  auto create_textures(std::span<TextureUpload const> uploads) -> result<std::vector<TextureHandle>> {
-    return upload_sequence(*this, uploads);
-  }
+  auto create_textures(std::span<TextureUpload const> uploads) -> result<std::vector<TextureHandle>>;
 
   auto create_texture(
     std::uint32_t              width,
@@ -1125,9 +1121,7 @@ class GlBackend {
   auto initialize(DeviceConfig const& config) -> status;
   auto resize(std::uint32_t width, std::uint32_t height) -> status;
 
-  auto create_textures(std::span<TextureUpload const> uploads) -> result<std::vector<TextureHandle>> {
-    return upload_sequence(*this, uploads);
-  }
+  auto create_textures(std::span<TextureUpload const> uploads) -> result<std::vector<TextureHandle>>;
 
   auto create_texture(
     std::uint32_t              width,

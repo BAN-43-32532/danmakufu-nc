@@ -11,10 +11,12 @@ namespace engine::dx {
 namespace {
 auto vertex_color(Objects& table, int id, int index) -> std::uint32_t {
   auto read = [index](auto vertices) {
-    return index >= 0 && std::cmp_less(index, vertices.size()) ? vertices[index].diffuse_color : 0xffffffffu;
+    return index >= 0 && std::cmp_less(index, vertices.size()) ? vertices[static_cast<std::size_t>(index)].diffuse_color
+                                                               : 0xffffffffu;
   };
-  if (table.is_sprite_slot(id)) return read(table.sprite_row(id).vertices());
-  auto* obj{table.get_object_pointer(id)};
+  if (table.is_sprite_slot(static_cast<unsigned>(id)))
+    return read(table.sprite_row(static_cast<unsigned>(id)).vertices());
+  auto* obj{table.get_object_pointer(static_cast<unsigned>(id))};
   auto* primitive{obj ? obj->prim_part() : nullptr};
   if (!primitive) return 0xffffffffu;
   if (primitive->flat()) return read(static_cast<Plane&>(*primitive).buffer.vertices());
@@ -195,7 +197,10 @@ struct SpringSystem {
       || std::cmp_greater_equal(spring.b, nodes.size())
     )
       return;
-    if (spring.rest < 0.) spring.rest = (nodes[spring.b].position - nodes[spring.a].position).length();
+    if (spring.rest < 0.)
+      spring.rest =
+        (nodes[static_cast<std::size_t>(spring.b)].position - nodes[static_cast<std::size_t>(spring.a)].position)
+          .length();
     set_at(springs, index, spring);
   }
 
@@ -229,8 +234,8 @@ struct SpringSystem {
       }
     }
     for (auto const& spring: springs) {
-      auto&      a{nodes[spring.a]};
-      auto&      b{nodes[spring.b]};
+      auto&      a{nodes[static_cast<std::size_t>(spring.a)]};
+      auto&      b{nodes[static_cast<std::size_t>(spring.b)]};
       auto const force{
         spring_force(a.position - b.position, a.velocity - b.velocity, spring.stiffness, spring.damping, spring.rest)
       };
@@ -682,7 +687,12 @@ auto DxScript::clone_plain(int id) -> int {
 }
 
 auto DxScript::Obj_Clone(int id) -> int {
-  if (!check_run_in_main_thread() || !obj_manager_ || id < 0 || !object_table().is_existing_object(id))
+  if (
+    !check_run_in_main_thread()
+    || !obj_manager_
+    || id < 0
+    || !object_table().is_existing_object(static_cast<unsigned>(id))
+  )
     return ID_INVALID;
   auto const result = clone_stage_ ? clone_stage_(*this, id) : clone_plain(id);
   if (result == ID_INVALID) return result;
@@ -695,7 +705,7 @@ auto DxScript::Obj_Clone(int id) -> int {
   auto&      frames{object_table().exist_frames};
   auto const age{Obj_GetExistFrame(id)};
   if (std::cmp_greater_equal(result, frames.size())) frames.resize(static_cast<std::size_t>(result) + 1);
-  frames[result] = age;
+  frames[static_cast<std::size_t>(result)] = age;
   Obj_CopyValueTable(result, id, 0);
   Obj_CopyValueTableI(result, id, 0);
   return result;
@@ -703,23 +713,29 @@ auto DxScript::Obj_Clone(int id) -> int {
 
 auto DxScript::Obj_CopyValueTable(int dest, int source, int mode) -> std::int64_t {
   auto& table{object_table()};
-  if (!table.is_existing_object(dest) || !table.is_existing_object(source)) return 0;
-  auto const& from  = table.property_set_index(source);
+  if (
+    !table.is_existing_object(static_cast<unsigned>(dest)) || !table.is_existing_object(static_cast<unsigned>(source))
+  )
+    return 0;
+  auto const& from  = table.property_set_index(static_cast<unsigned>(source));
   auto&       store = table.properties_;
   auto const  size  = store.count(from);
   // The original mode 1 and 2 lookups consult the source itself.
-  if (!mode) store.replace({.destination = table.property_set_index(dest), .source = from});
+  if (!mode) store.replace({.destination = table.property_set_index(static_cast<unsigned>(dest)), .source = from});
   return size;
 }
 
 auto DxScript::Obj_CopyValueTableI(int dest, int source, int mode) -> std::int64_t {
   auto& table{object_table()};
-  if (!table.is_existing_object(dest) || !table.is_existing_object(source)) return 0;
+  if (
+    !table.is_existing_object(static_cast<unsigned>(dest)) || !table.is_existing_object(static_cast<unsigned>(source))
+  )
+    return 0;
   auto&      maps = table.integer_properties;
-  auto const it   = maps.find(source);
+  auto const it   = maps.find(static_cast<unsigned>(source));
   auto const size = it == maps.end() ? 0 : static_cast<std::int64_t>(it->second.size());
   if (!mode) {
-    if (dest == source || it == maps.end()) maps.erase(dest);
+    if (dest == source || it == maps.end()) maps.erase(static_cast<unsigned>(dest));
     else maps.insert_or_assign(dest, it->second);
   }
   return size;

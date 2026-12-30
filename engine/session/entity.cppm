@@ -679,7 +679,7 @@ class DxObjectManager: public script::DxObjectTable<Entry, Texture, Shader> {
 
   auto assign(auto& host, unsigned id, Entry const& obj, bool active) -> void {
     if (obj == nullptr) return;
-    if (!world_.capacity()) this->grow(this->limit_);
+    if (!world_.capacity()) this->grow(static_cast<std::size_t>(this->limit_));
     if (id >= world_.capacity()) return;
     this->integer_properties.erase(id);
     this->properties_.release(property_set_index(id));

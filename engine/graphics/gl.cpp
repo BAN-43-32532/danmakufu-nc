@@ -626,6 +626,10 @@ auto GlBackend::resize(unsigned w, unsigned h) -> status {
   return {};
 }
 
+auto GlBackend::create_textures(std::span<TextureUpload const> uploads) -> result<std::vector<TextureHandle>> {
+  return upload_sequence(*this, uploads);
+}
+
 auto
 GlBackend::create_texture(unsigned w, unsigned h, pixel_format fmt, std::span<std::byte const> bytes, TextureDesc desc)
   -> result<TextureHandle> {

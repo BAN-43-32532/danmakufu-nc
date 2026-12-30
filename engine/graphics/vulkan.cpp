@@ -2064,6 +2064,10 @@ auto VulkanBackend::resize(unsigned width, unsigned height) -> status {
   return {};
 }
 
+auto VulkanBackend::create_textures(std::span<TextureUpload const> uploads) -> result<std::vector<TextureHandle>> {
+  return upload_sequence(*this, uploads);
+}
+
 auto VulkanBackend::create_texture(
   unsigned                   width,
   unsigned                   height,

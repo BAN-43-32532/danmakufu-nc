@@ -489,7 +489,7 @@ class SceneBuckets {
   }
 
   auto push(int priority, unsigned id) -> void {
-    if (static_cast<unsigned>(priority) < size()) buckets_[priority].push_back(id);
+    if (static_cast<unsigned>(priority) < size()) buckets_[static_cast<std::size_t>(priority)].push_back(id);
   }
 
   auto& bucket(std::size_t i) { return buckets_[i]; }
@@ -527,7 +527,7 @@ class SceneBuckets {
   auto reset_all_shaders() -> void { std::ranges::fill(shaders_, ShaderRef{}); }
 
   auto shader_at(int priority) const -> ShaderRef {
-    return static_cast<unsigned>(priority) < size() ? shaders_[priority] : ShaderRef{};
+    return static_cast<unsigned>(priority) < size() ? shaders_[static_cast<std::size_t>(priority)] : ShaderRef{};
   }
 
   auto set_fog(bool enabled, PackedColor color, math::Vec2 range) -> void {

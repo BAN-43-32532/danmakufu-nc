@@ -141,8 +141,8 @@ class PcmStream {
     while (n < dest.size() / channels_ && !done()) {
       auto const frame = static_cast<std::uint64_t>(cursor_);
       while (synthesized_ <= frame + 1 && static_cast<double>(synthesized_) * tempo_ < static_cast<double>(length_)) {
-        auto const buffered = ready_.size() / channels_;
-        auto const drop     = std::ranges::min(frame - (synthesized_ - buffered), buffered);
+        std::uint64_t const buffered = ready_.size() / channels_;
+        auto const          drop     = std::ranges::min(frame - (synthesized_ - buffered), buffered);
         ready_.erase(ready_.begin(), ready_.begin() + static_cast<std::ptrdiff_t>(drop * channels_));
         if (tempo_ == 1.) {
           auto old = ready_.size();

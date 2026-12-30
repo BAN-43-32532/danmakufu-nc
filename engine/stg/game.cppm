@@ -1416,7 +1416,7 @@ class StgStageScriptObjectManager: public DxScriptObjectManager {
   auto cleanup_stage() -> void;
   auto movement_at(int id, Slot slot) -> MotionState*;
 
-  auto movement_at(int id) -> MotionState* { return movement_at(id, resolve_slot(id)); }
+  auto movement_at(int id) -> MotionState* { return movement_at(id, resolve_slot(static_cast<unsigned>(id))); }
 
   auto set_axis(MotionState& motion, Slot slot, bool y, double v) -> void {
     if (y) motion.set_position_y(v);
@@ -1456,15 +1456,17 @@ class StgStageScriptObjectManager: public DxScriptObjectManager {
   auto stage_body_axis(int id, bool y, std::optional<double> set = {}) -> double;
   auto advance_item_slot(int id) -> void;
 
-  auto retain_item(int id) { return world_.retain(id); }
+  auto retain_item(int id) { return world_.retain(static_cast<unsigned>(id)); }
 
-  auto drop_item(int id, engine::world::Handle h) -> void { world_.drop(id, h); }
+  auto drop_item(int id, engine::world::Handle h) -> void { world_.drop(static_cast<unsigned>(id), h); }
 
   auto sweep_deleted_shots(engine::world::RetiredShots& retired) -> void {
-    retired.collect(world_, [&](auto id) { delete_object(id); });
+    retired.collect(world_, [&](auto id) { delete_object(static_cast<int>(id)); });
   }
 
-  auto current_item(int id, engine::world::Handle h) -> bool { return is_item_slot(id) && world_.valid(id, h); }
+  auto current_item(int id, engine::world::Handle h) -> bool {
+    return is_item_slot(static_cast<unsigned>(id)) && world_.valid(static_cast<unsigned>(id), h);
+  }
   struct Batch;
   std::unique_ptr<Batch> batch;
 
@@ -1713,7 +1715,7 @@ class StgStageScript: public StgControlScript {
     if (obj_manager_ == nullptr) return;
     auto [x, y]       = coords;
     auto&      world  = stage_objects();
-    auto const slot   = world.resolve_slot(id);
+    auto const slot   = world.resolve_slot(static_cast<unsigned>(id));
     auto*      motion = world.movement_at(id, slot);
     if (!motion) return;
     auto* render = slot.body() ? nullptr : world.render_at(id);
@@ -3353,7 +3355,9 @@ class StgIntersectionObject: public IntersectionState {
 
   [[nodiscard]] auto get_intersection_relative_target(int index) -> StgIntersectionTarget* {
     auto* data = boxes_.find_state();
-    return data && index >= 0 && std::cmp_less(index, data->targets.size()) ? data->targets[index].get() : nullptr;
+    return data && index >= 0 && std::cmp_less(index, data->targets.size())
+           ? data->targets[static_cast<std::size_t>(index)].get()
+           : nullptr;
   }
 
   auto update_intersection_relative_target(double pos_x, double pos_y, double angle) -> void;
@@ -4049,17 +4053,20 @@ class StgShotDataList {
 
   auto get_texture(int index) -> std::shared_ptr<Texture> const& {
     static std::shared_ptr<Texture> const empty;
-    return index >= 0 && std::cmp_less(index, list_texture_.size()) ? list_texture_[index] : empty;
+    return index >= 0 && std::cmp_less(index, list_texture_.size()) ? list_texture_[static_cast<std::size_t>(index)]
+                                                                    : empty;
   }
 
   auto get_renderer(RendererKey key) -> StgShotRenderer* {
     auto const index = key.texture;
     auto*      list  = get_renderer_list(key.blend);
-    return list && index >= 0 && std::cmp_less(index, list->size()) ? (*list)[index].get() : nullptr;
+    return list && index >= 0 && std::cmp_less(index, list->size()) ? (*list)[static_cast<std::size_t>(index)].get()
+                                                                    : nullptr;
   }
 
   auto get_renderer_list(int type_render) -> std::vector<std::unique_ptr<StgShotRenderer>>* {
-    return type_render >= 0 && type_render < RENDER_TYPE_COUNT ? &list_renderer_[type_render] : nullptr;
+    return type_render >= 0 && type_render < RENDER_TYPE_COUNT ? &list_renderer_[static_cast<std::size_t>(type_render)]
+                                                               : nullptr;
   }
 
   auto get_data(int id) const noexcept -> StgShotData* {
@@ -4370,17 +4377,20 @@ class StgItemDataList {
 
   auto get_texture(int index) -> std::shared_ptr<Texture> const& {
     static std::shared_ptr<Texture> const empty;
-    return index >= 0 && std::cmp_less(index, list_texture_.size()) ? list_texture_[index] : empty;
+    return index >= 0 && std::cmp_less(index, list_texture_.size()) ? list_texture_[static_cast<std::size_t>(index)]
+                                                                    : empty;
   }
 
   auto get_renderer(RendererKey key) -> StgItemRenderer* {
     auto const index = key.texture;
     auto*      list  = get_renderer_list(key.blend);
-    return list && index >= 0 && std::cmp_less(index, list->size()) ? (*list)[index].get() : nullptr;
+    return list && index >= 0 && std::cmp_less(index, list->size()) ? (*list)[static_cast<std::size_t>(index)].get()
+                                                                    : nullptr;
   }
 
   auto get_renderer_list(int type_render) -> std::vector<std::unique_ptr<StgItemRenderer>>* {
-    return type_render >= 0 && type_render < RENDER_TYPE_COUNT ? &list_renderer_[type_render] : nullptr;
+    return type_render >= 0 && type_render < RENDER_TYPE_COUNT ? &list_renderer_[static_cast<std::size_t>(type_render)]
+                                                               : nullptr;
   }
 
   auto get_data(int id) const noexcept -> StgItemData* {

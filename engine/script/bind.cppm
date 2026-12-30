@@ -360,7 +360,11 @@ consteval auto collect_prefixed_bindings() {
     }();
     if constexpr (!trait.member.empty()) ++matched_traits;
     // Annotated extensions share the host registry, including those named Func_*.
+#if defined(__clang__)
+    if constexpr (std::ranges::contains(annotated_functions<Host>(), fn)) {
+#else
     if constexpr (!annotations_of_type<ScriptFn>(fn).empty()) {
+#endif
       if constexpr (!trait.member.empty()) binding_trait_error();
       constexpr auto count = std::meta::parameters_of(fn).size();
       result[index]        = binding_entry<Host, Adapter, fn>(std::make_index_sequence<count>{});

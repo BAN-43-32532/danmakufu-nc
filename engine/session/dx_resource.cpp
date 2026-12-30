@@ -47,9 +47,9 @@ auto DxScript::ObjSound_GetSamplesFFT(int id, int duration, int resolution, bool
   auto       decoder{audio::Decoder::open(std::move(*source), false)};
   auto const rate{voice->stream.sample_rate};
   if (!decoder || !decoder->seek(static_cast<std::uint64_t>(voice->position * rate))) return result;
-  auto const frames{
+  auto const frames{static_cast<std::size_t>(
     std::ranges::clamp(static_cast<std::uint64_t>(duration) * rate / 1000, std::uint64_t{32}, std::uint64_t{rate / 4})
-  };
+  )};
   auto const channels = voice->stream.channels;
   if (channels > 2 || decoder->info().channels != channels) return result;
   audio::Spectrum const spectrum{
@@ -66,8 +66,9 @@ auto DxScript::ObjSound_GetSamplesFFT(int id, int duration, int resolution, bool
 
 auto DxScript::GetSoundDivisionVolumeRate(int group) -> double {
   auto* device{ports_.sounds};
-  return device && group >= 0 && std::cmp_less(group, device->division_rates.size()) ? device->division_rates[group]
-                                                                                     : 0.;
+  return device && group >= 0 && std::cmp_less(group, device->division_rates.size())
+         ? device->division_rates[static_cast<std::size_t>(group)]
+         : 0.;
 }
 
 auto DxScript::SetSoundDivisionVolumeRate(int group, double rate) -> void {
@@ -79,7 +80,7 @@ auto DxScript::SetSoundDivisionVolumeRate(int group, double rate) -> void {
     ++sound_failures_;
     return;
   }
-  device->division_rates[group] = rate;
+  device->division_rates[static_cast<std::size_t>(group)] = rate;
 }
 
 auto DxScript::GetVirtualKeyMapping(int key) -> ScriptValue {
