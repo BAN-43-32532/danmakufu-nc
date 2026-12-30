@@ -1,4 +1,7 @@
 import std;
+import dnc.engine.platform;
+import dnc.engine.core.runtime;
+import dnc.engine.session.render_session;
 import dnc.engine.script;
 import dnc.engine.stg.actor;
 import dnc.engine.platform.input_map;
@@ -166,6 +169,121 @@ auto scripts() -> void {
   check(!PreviewProgram::induction(p, 0, 8, caller, 6, 1, 0));
 }
 
+auto frozen_edges() -> void {
+  using namespace engine;
+  platform::InputState physical;
+  constexpr auto       left = platform::dik_to_scancode(203);
+  physical.on_key_down(left);
+  physical.on_key_up(left);
+  check(physical.peek_key(left) && physical.peek_key(left));
+  physical.commit_frame();
+  check(physical.key(left) == platform::key_state::push && !physical.peek_key(left));
+  physical.commit_frame();
+  check(physical.key(left) == platform::key_state::pull);
+  physical.on_key_down(left);
+  physical.reset_live_state();
+  check(!physical.peek_key(left));
+  input::SocdResolver resolver;
+  check(resolver.step(true, {1, 0, 0, 0})[0] == 1);
+  auto       shadow  = resolver;
+  auto const reverse = shadow.step(true, {3, 1, 0, 0});
+  check(reverse[0] == 2 && reverse[1] == 1 && resolver.step(true, {3, 1, 0, 0}) == reverse);
+  check(resolver.step(true, {3, 2, 0, 0})[0] == 1);
+  resolver.reset();
+  check(resolver.step(true, {1, 1, 0, 0}) == input::SocdResolver::Directions{});
+}
+
+auto determinism() -> void {
+  using namespace engine;
+  enum class Mode { base, repeat, smooth };
+
+  struct Trace {
+    std::vector<std::uint64_t> state;
+    std::vector<char>          tape;
+  };
+
+  auto run = [](Mode mode, bool delay) {
+    Trace                   out;
+    runtime::Random         rng{123};
+    input::KeyReplayManager recorder;
+    recorder.add(1);
+    platform::FramePacer pacer;
+    check(pacer.configure({.frame_delay = delay, .high_refresh = mode != Mode::base, .display_hz = 240}).has_value());
+    MotionWorld world;
+    MotionBody  shot{true};
+    shot.bind(world, 1, true);
+    shot.set_speed_value(1.);
+    shot.set_turn(2.);
+    PlayerCore player{
+      .clip = {0, 0, 640, 480}
+    };
+    Position              pos{100, 100};
+    session::DrawSnapshot snapshot;
+    auto const            rate    = mode == Mode::base ? 60 : 240;
+    constexpr auto        seconds = 4;
+    for (int i = 0; i < seconds * rate; ++i) {
+      auto const now = std::llround(i * 1e9 / rate);
+      pacer.begin_at(now);
+      auto const slot = pacer.schedule();
+      if (slot.kind == platform::SlotKind::extra) {
+        if (mode == Mode::smooth) check(snapshot.project(slot.alpha));
+        else check(mode == Mode::repeat);
+        pacer.finish_at(now, 0, {}, false);
+        continue;
+      }
+      check(slot.logic_steps == 1);
+      auto const state = rng.integer(0, 3);
+      recorder.update(false, [&](int) { return state; }, [](int, int) {});
+      pos = player.move(pos, {state == 1, state == 3, false, false, false});
+      if (slot.tick % 17 == 0) {
+        MovePattern plan{&shot, MoveKind::xy};
+        plan.set_speed_x(rng.real(-2., 2.));
+        plan.set_speed_y(rng.real(-2., 2.));
+        shot.add_pattern(3, plan);
+      }
+      shot.step();
+      if (mode == Mode::smooth) {
+        auto const next = shot.preview();
+        check(next.has_value());
+        snapshot.begin(slot.tick, slot.epoch);
+        snapshot.original.resize(1);
+        snapshot.projected = snapshot.original;
+        snapshot.mark(
+          0,
+          {
+            .key  = {.epoch = slot.epoch},
+            .from = {shot.get_position_x(), shot.get_position_y()},
+            .to   = {next->x, next->y}
+        }
+        );
+      }
+      for (auto v: {pos.x, pos.y, shot.get_position_x(), shot.get_position_y()})
+        out.state.push_back(std::bit_cast<std::uint64_t>(v));
+      out.state.push_back(world.plans.size());
+      out.state.push_back(static_cast<std::uint64_t>(shot.move_frame()));
+      out.state.push_back(shot.address().generation);
+      out.state.push_back(static_cast<std::uint64_t>(rng.integer()));
+      pacer.finish_at(now, 0, {}, true);
+    }
+    record::RecordBuffer buffer;
+    check(recorder.write(buffer));
+    auto encoded = buffer.encode();
+    check(encoded.has_value());
+    out.tape = std::move(*encoded);
+    return out;
+  };
+  auto const base = run(Mode::base, false);
+  for (auto delay: {false, true}) {
+    for (auto mode: {Mode::repeat, Mode::smooth}) {
+      auto const test = run(mode, delay);
+      check(test.state == base.state && test.tape == base.tape);
+    }
+    std::println(
+      "native A/B/C delay={} words={} recording_bytes={} identical", delay, base.state.size(), base.tape.size()
+    );
+  }
+}
+
 auto inputs() -> void {
   engine::input::KeyReplayManager source, tape;
   source.add(1);
@@ -196,4 +314,6 @@ auto motion_smooth() -> void {
   poses();
   inputs();
   scripts();
+  frozen_edges();
+  determinism();
 }

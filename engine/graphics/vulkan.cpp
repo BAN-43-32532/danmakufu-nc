@@ -104,6 +104,11 @@ struct Device: vk::Instance {
   PFN_vkBeginCommandBuffer                      begin_command_buffer{};
   PFN_vkEndCommandBuffer                        end_command_buffer{};
   PFN_vkQueueSubmit                             queue_submit{};
+  PFN_vkCreateQueryPool                         create_query_pool{};
+  PFN_vkDestroyQueryPool                        destroy_query_pool{};
+  PFN_vkGetQueryPoolResults                     get_query_results{};
+  PFN_vkCmdResetQueryPool                       reset_queries{};
+  PFN_vkCmdWriteTimestamp                       write_timestamp{};
   PFN_vkCreateFence                             create_fence{};
   PFN_vkDestroyFence                            destroy_fence{};
   PFN_vkResetFences                             reset_fences{};
@@ -286,6 +291,11 @@ struct Device: vk::Instance {
           && entry(begin_command_buffer, "vkBeginCommandBuffer")
           && entry(end_command_buffer, "vkEndCommandBuffer")
           && entry(queue_submit, "vkQueueSubmit")
+          && entry(create_query_pool, "vkCreateQueryPool")
+          && entry(destroy_query_pool, "vkDestroyQueryPool")
+          && entry(get_query_results, "vkGetQueryPoolResults")
+          && entry(reset_queries, "vkCmdResetQueryPool")
+          && entry(write_timestamp, "vkCmdWriteTimestamp")
           && entry(create_fence, "vkCreateFence")
           && entry(destroy_fence, "vkDestroyFence")
           && entry(reset_fences, "vkResetFences")
@@ -433,6 +443,8 @@ struct Retired {
 };
 
 struct Frame {
+  VkQueryPool                  timer{};
+  GpuSample::Tag               tag{};
   VkCommandBuffer              cmd{};
   VkFence                      fence{};
   VkSemaphore                  acquired{};
@@ -689,6 +701,7 @@ struct VulkanBackend::Impl: Device {
     if (commands) destroy_command_pool(device, commands, nullptr);
     for (auto& frame: frames) {
       if (frame.pool) destroy_descriptor_pool(device, frame.pool, nullptr);
+      if (frame.timer) destroy_query_pool(device, frame.timer, nullptr);
       if (frame.fence) destroy_fence(device, frame.fence, nullptr);
       if (frame.acquired) destroy_semaphore(device, frame.acquired, nullptr);
       release(frame.stream);
@@ -2340,6 +2353,29 @@ auto VulkanBackend::submit(RenderFrame const& frame) -> status {
     || !d.begin(*bytes + draws * (sizeof(Constants) + 2 * d.alignment))
   )
     return unavailable;
+  // A timer belongs to the same fence as its command buffer. Only read retired pairs.
+  auto& slot = *d.current;
+  if (frame.samples && !frame.tag.extra && d.properties.limits.timestampComputeAndGraphics) {
+    auto ci       = info<VkQueryPoolCreateInfo>(VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO);
+    ci.queryType  = VK_QUERY_TYPE_TIMESTAMP;
+    ci.queryCount = 2;
+    for (auto& page: d.frames) {
+      if (!page.timer && d.create_query_pool(d.device, &ci, nullptr, &page.timer) != VK_SUCCESS) page.timer = {};
+    }
+  }
+  if (slot.timer && frame.samples) {
+    std::array<std::uint64_t, 2> ticks{};
+    if (
+      slot.tag.serial
+      && d.get_query_results(
+           d.device, slot.timer, 0, 2, sizeof(ticks), ticks.data(), sizeof(ticks.front()), VK_QUERY_RESULT_64_BIT
+         ) == VK_SUCCESS
+    )
+      frame.samples->receive(slot.tag, static_cast<double>(ticks[1] - ticks[0]) * d.properties.limits.timestampPeriod);
+    d.reset_queries(d.cmd, slot.timer, 0, 2);
+    d.write_timestamp(d.cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, slot.timer, 0);
+  }
+  slot.tag = {};
   d.changes.clear();
   d.recording = &d.changes;
   for (auto h: d.fresh)
@@ -2347,10 +2383,12 @@ auto VulkanBackend::submit(RenderFrame const& frame) -> status {
   for (auto const& pass: frame.passes) d.record(pass);
   for (auto const& pass: frame.presents) d.record(pass);
   d.recording = nullptr;
+  if (slot.timer && frame.samples) d.write_timestamp(d.cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, slot.timer, 1);
   if (!d.send()) {
     for (auto const& change: d.changes | std::views::reverse) change.image->layout = change.before;
     return unavailable;
   }
+  if (slot.timer && frame.samples) slot.tag = frame.tag;
   d.fresh.clear();
   return {};
 }

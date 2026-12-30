@@ -193,24 +193,71 @@ auto make_device(IDXGIAdapter1* adapter, bool debug, ID3D11Device** device, ID3D
 }  // namespace
 
 struct D3d11Backend::Impl {
-  bool                                   initialized{}, vsync_off{}, tearing{}, fail_queries_for_test{};
-  FrameTelemetry                         stats;
-  SDL_Window*                            target_window{};
-  hdr_mode                               requested_hdr{};
-  Com<IDXGIFactory4>                     factory;
-  Com<ID3D11Device>                      device;
-  Com<ID3D11DeviceContext>               context;
-  Com<ID3D11DeviceContext1>              extended;
-  Com<ID3D11InfoQueue>                   info;
-  Com<IDXGISwapChain3>                   swap;
-  HANDLE                                 latency{};
-  Surface                                back;
-  std::vector<Surface>                   surfaces;
-  std::vector<Mesh>                      meshes;
-  std::vector<Effect>                    effects;
-  std::deque<Retirement>                 retired;
-  std::map<PipelineKey, Pipeline>        pipelines;
-  std::array<Com<ID3D11VertexShader>, 4> builtin_vs{};
+  bool                     initialized{}, vsync_off{}, tearing{}, fail_queries_for_test{};
+  FrameTelemetry           stats;
+  SDL_Window*              target_window{};
+  hdr_mode                 requested_hdr{};
+  Com<IDXGIFactory4>       factory;
+  Com<ID3D11Device>        device;
+  Com<ID3D11DeviceContext> context;
+
+  struct Timer {
+    Com<ID3D11Query> range, start, finish;
+    GpuSample::Tag   tag{};
+
+    static auto async(Com<ID3D11Query> const& query) noexcept -> ID3D11Asynchronous* {
+      return reinterpret_cast<ID3D11Asynchronous*>(query.get());
+    }
+
+    auto prepare(ID3D11Device* dev) -> void {
+      auto create = [&](auto& q, D3D11_QUERY kind) {
+        D3D11_QUERY_DESC const desc{kind, 0};
+        if (!q.get()) static_cast<void>(ID3D11Device_CreateQuery(dev, &desc, q.put()));
+      };
+      create(range, D3D11_QUERY_TIMESTAMP_DISJOINT);
+      create(start, D3D11_QUERY_TIMESTAMP);
+      create(finish, D3D11_QUERY_TIMESTAMP);
+    }
+
+    auto begin(ID3D11DeviceContext* ctx, GpuSample& samples) -> bool {
+      if (!range.get() || !start.get() || !finish.get()) return false;
+      if (tag.serial) {
+        D3D11_QUERY_DATA_TIMESTAMP_DISJOINT info{};
+        std::uint64_t                       a{}, b{};
+        auto                                read = [&](auto& query, auto& value) {
+          return ID3D11DeviceContext_GetData(ctx, async(query), &value, sizeof(value), D3D11_ASYNC_GETDATA_DONOTFLUSH)
+              == S_OK;
+        };
+        if (!read(range, info) || !read(start, a) || !read(finish, b)) return false;
+        if (!info.Disjoint && info.Frequency)
+          samples.receive(tag, static_cast<double>(b - a) * 1e9 / static_cast<double>(info.Frequency));
+      }
+      ID3D11DeviceContext_Begin(ctx, async(range));
+      ID3D11DeviceContext_End(ctx, async(start));
+      return true;
+    }
+
+    auto end(ID3D11DeviceContext* ctx, GpuSample::Tag stamp) -> void {
+      ID3D11DeviceContext_End(ctx, async(finish));
+      ID3D11DeviceContext_End(ctx, async(range));
+      tag = stamp;
+    }
+  };
+
+  // Two submissions per image for separate text, plus the next frame.
+  std::array<Timer, 2 * (back_count + 1)>                               timers{};
+  std::size_t                                                           timer_index{};
+  Com<ID3D11DeviceContext1>                                             extended;
+  Com<ID3D11InfoQueue>                                                  info;
+  Com<IDXGISwapChain3>                                                  swap;
+  HANDLE                                                                latency{};
+  Surface                                                               back;
+  std::vector<Surface>                                                  surfaces;
+  std::vector<Mesh>                                                     meshes;
+  std::vector<Effect>                                                   effects;
+  std::deque<Retirement>                                                retired;
+  std::map<PipelineKey, Pipeline>                                       pipelines;
+  std::array<Com<ID3D11VertexShader>, 4>                                builtin_vs{};
   std::array<Com<ID3D11PixelShader>, 3 + builtin::Bytecode::path_count> builtin_ps{};
   std::array<Com<ID3D11InputLayout>, 4>                                 builtin_layouts{};
   std::map<BlendKey, Com<ID3D11BlendState>>                             blend_states;
@@ -1513,9 +1560,17 @@ auto D3d11Backend::submit(RenderFrame const& frame) -> status {
       return unavailable;
   }
   if (!d.upload(frame, {.vertex = *bytes, .index = index_bytes})) return unavailable;
+  auto& timer = d.timers[d.timer_index];
+  if (frame.samples && !frame.tag.extra)
+    for (auto& entry: d.timers) entry.prepare(d.device.get());
+  auto const          measuring = frame.samples && timer.begin(d.context.get(), *frame.samples);
   Impl::StreamOffsets offsets{};
   for (auto const& pass: frame.passes) d.record(pass, offsets);
   for (auto const& pass: frame.presents) d.record(pass);
+  if (measuring) {
+    timer.end(d.context.get(), frame.tag);
+    d.timer_index = (d.timer_index + 1) % d.timers.size();
+  }
   if (!d.check(ID3D11Device_GetDeviceRemovedReason(d.device.get()))) return unavailable;
   return {};
 }

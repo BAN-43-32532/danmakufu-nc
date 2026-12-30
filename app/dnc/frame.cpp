@@ -192,6 +192,8 @@ auto Application::iterate() -> bool {
     && schedule.epoch == core.pacer.epoch()
     && !stage_paused
   ) {
+    if (auto const cost = std::exchange(graphics.preview.samples.base.ready, {}); cost.count() > 0)
+      core.pacer.record_base_gpu(cost);
     auto const quota = chrono::nanoseconds{core.pacer.work_p99_ns() + core.pacer.gpu_p99_ns()};
     sample_time      = schedule.time + schedule.remaining - quota;
   }

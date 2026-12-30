@@ -740,9 +740,19 @@ struct GlBackend::Impl {
   FrameTelemetry             stats{};
   std::vector<std::uint32_t> indices;
 
+  struct Timer {
+    gl::Elapsed    elapsed{};
+    GpuSample::Tag tag{};
+  };
+
+  // Keep scene and text pairs for three in-flight frames.
+  std::array<Timer, 6> timers{};
+  std::size_t          timer_index{};
+
   ~Impl() {
     if (context) {
       if (SDL_GL_MakeCurrent(window, context)) {
+        for (auto& timer: timers) timer.elapsed.release();
         for (auto& e: effects) e.release();
         for (auto& s: surfaces) s.release();
         for (auto& m: meshes) m.release();
@@ -1408,11 +1418,25 @@ auto GlBackend::submit(RenderFrame const& frame) -> status {
   auto& g     = *impl_;
   auto  valid = validate_frame(g, frame);
   if (!valid) return std::unexpected(valid.error());
+  auto& timer = g.timers[g.timer_index];
+  if (frame.samples && !frame.tag.extra)
+    for (auto& entry: g.timers) entry.elapsed.prepare();
+  double     elapsed{};
+  auto const measuring = frame.samples && timer.elapsed.id && (!timer.tag.serial || timer.elapsed.read(elapsed));
+  if (measuring) {
+    frame.samples->receive(timer.tag, elapsed);
+    timer.elapsed.begin();
+  }
   glUseProgram(g.program);
   glBindVertexArray(g.vao);
   glActiveTexture(gl::k_texture0);
   for (auto const& pass: frame.passes) g.record(pass);
   for (auto const& pass: frame.presents) g.record(pass);
+  if (measuring) {
+    timer.elapsed.end();
+    timer.tag     = frame.tag;
+    g.timer_index = (g.timer_index + 1) % g.timers.size();
+  }
   if (auto err = glGetError()) {
     SDL_Log("dnc OpenGL submission: %u", err);
     ++g.stats.debug_error_count;

@@ -692,6 +692,7 @@ auto RenderSession::compose_text() -> void {
   // Keep the intermediate in canvas space. Apply HDR encoding only once, after text.
   scene_pass.config.output_override  = gfx::hdr_output::sdr;
   scene_pass.config.calibration_step = 0;
+  if (preview.capture) preview.measure(frame, false, true, false);
   capture_draws(frame, false);
   if (!with_renderer([&](auto& gpu) { return gpu.submit(frame); })) failed = true;
   passes += frame.passes.size();
@@ -803,8 +804,13 @@ auto RenderSession::try_present_extra(
   std::chrono::nanoseconds remaining,
   ExtraBudget              budget
 ) -> bool {
-  auto& snapshot = preview;
-  auto  skip     = [&] {
+  namespace chrono = std::chrono;
+  auto& snapshot   = preview;
+  snapshot.gpu.record(std::exchange(snapshot.samples.extra.ready, {}));
+  budget.cpu     = std::ranges::max(budget.cpu, snapshot.cpu.p99);
+  budget.gpu     = std::ranges::max(budget.gpu, snapshot.gpu.p99);
+  budget.present = std::ranges::max(budget.present, snapshot.present.p99);
+  auto skip      = [&] {
     ++snapshot.skipped;
     return false;
   };
@@ -828,10 +834,20 @@ auto RenderSession::try_present_extra(
     return skip();
   auto const shown = with_renderer([&](auto& gpu) {
     if (!gpu.extra_ready(slot.pending)) return false;
-    slot.pending = false;
-    if (!gpu.submit(moving ? snapshot.scene : snapshot.repeat)) return false;
-    if (moving && snapshot.with_text && !gpu.submit(snapshot.text)) return false;
+    slot.pending     = false;
+    auto&      scene = moving ? snapshot.scene : snapshot.repeat;
+    auto const split = moving && snapshot.with_text;
+    snapshot.measure(scene, true, true, !split);
+    if (!gpu.submit(scene)) return false;
+    if (split) {
+      snapshot.measure(snapshot.text, true, false, true);
+      if (!gpu.submit(snapshot.text)) return false;
+    }
+    auto const submitted = chrono::steady_clock::now();
     auto const presented = gpu.present_extra();
+    auto const finished  = chrono::steady_clock::now();
+    snapshot.cpu.record(chrono::duration_cast<chrono::nanoseconds>(submitted - start));
+    snapshot.present.record(chrono::duration_cast<chrono::nanoseconds>(finished - submitted));
     if (!presented) failed = true;
     return presented.value_or(false);
   });
@@ -871,6 +887,7 @@ auto RenderSession::flush() -> void {
   if (frame.presents.size() == 1 && frame.presents.front().destination == output) {
     last_present_ = frame.presents.front();
     if (preview.capture) {
+      preview.measure(frame, false, frame.presents.front().source != text_layer_, true);
       preview.repeat.presents.assign(1, *last_present_);
       capture_draws(frame, preview.with_text);
     }

@@ -78,6 +78,32 @@ struct DrawSnapshot {
     std::size_t         index{};
   };
 
+  struct Costs {
+    // One hundred slots give an exact nearest-rank upper percentile.
+    std::array<ExtraBudget::Duration, 100> window{};
+    std::size_t                            count{};
+    ExtraBudget::Duration                  p99{};
+
+    auto record(ExtraBudget::Duration value) noexcept -> void {
+      if (value <= ExtraBudget::Duration::zero()) return;
+      window[count++ % window.size()] = value;
+      auto       sorted               = window;
+      auto const n                    = std::ranges::min(count, window.size());
+      auto const rank                 = (99 * n - 1) / 100;
+      std::ranges::nth_element(std::span{sorted}.first(n), sorted.begin() + static_cast<std::ptrdiff_t>(rank));
+      p99 = sorted[rank];
+    }
+  };
+
+  Costs          cpu, gpu, present;
+  gfx::GpuSample samples;
+
+  auto measure(gfx::RenderFrame& frame, bool extra, bool first, bool last) noexcept -> void {
+    if (first) ++samples.issued;
+    frame.samples = &samples;
+    frame.tag     = {samples.issued, extra, first, last};
+  }
+
   std::vector<Track>                   tracks;
   std::vector<gfx::SpriteInstance>     original, projected;
   gfx::RenderFrame                     scene, text, repeat;

@@ -618,10 +618,50 @@ struct SubmissionTimes {
   std::uint64_t bytes{}, growth{}, draws{}, submits{};
 };
 
+// Query results are consumed only after retirement, with the role saved at issue time.
+// A split text pass contributes to the same observation as its scene.
+struct GpuSample {
+  using Duration = std::chrono::nanoseconds;
+
+  struct Tag {
+    std::uint64_t serial{};
+    bool          extra{}, first{}, last{};
+  };
+
+  struct Channel {
+    Duration      partial{}, ready{};
+    std::uint64_t serial{};
+
+    auto receive(Tag tag, Duration cost) noexcept -> void {
+      if (tag.first) {
+        serial  = tag.serial;
+        partial = {};
+      }
+      if (!serial || tag.serial != serial) return;
+      partial += cost;
+      if (tag.last) {
+        ready  = partial;
+        serial = 0;
+      }
+    }
+  };
+
+  Channel       base, extra;
+  std::uint64_t issued{};
+
+  auto receive(Tag tag, double ns) noexcept -> void {
+    // Discard unavailable/disjoint counters and samples beyond the pacer's stall recovery horizon.
+    if (!tag.serial || !(ns > 0 && ns < 1e9)) return;
+    (tag.extra ? extra : base).receive(tag, Duration{static_cast<std::int64_t>(ns)});
+  }
+};
+
 struct RenderFrame {
   std::vector<RenderPass>  passes{};
   std::vector<PresentPass> presents{};
   SubmissionTimes*         timings{};
+  GpuSample*               samples{};
+  GpuSample::Tag           tag{};
 };
 
 // Run after resolving texture handles. A draw reads the color produced by all preceding draws,
