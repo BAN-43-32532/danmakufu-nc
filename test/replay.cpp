@@ -462,7 +462,7 @@ auto metadata_paths() -> void {
   auto const file = root + "script/default_system/Default_System.dnh";
   check(Paths::extend_relative_to_full(dir, "/script/default_system/Default_System.dnh") == file);
   check(Paths::extend_relative_to_full(dir, R"(\script\default_system\Default_System.dnh)") == file);
-  check(Paths::extend_relative_to_full(dir, file) == file);
+  check(Paths::extend_relative_to_full(dir, file) == Paths::replace_yen_to_slash(file));
   check(Paths::extend_relative_to_full(dir, "./stage.dnh") == dir + "stage.dnh");
   check(Paths::extend_relative_to_full(dir, "//server/share/stage.dnh") == "//server/share/stage.dnh");
 }
