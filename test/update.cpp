@@ -335,6 +335,18 @@ void network(std::string base, std::string key) {
   check(!fs::exists(tools / "renamed.EXE.old") && read(fake) == "third-party");
 
   // Verify revision parsing and GitHub-style signed-ZIP EOCD comment + DEFLATE extraction.
+
+  for (auto const json:
+       {R"({"version":"1.2.3","version":"1.2.3"})",
+        R"({"version":"1.2.3","x\/y":0,"x/y":1})",
+        R"({"version":"1.2.3","revision":1000000000})",
+        R"({"version":"1.2.3","field":[1,]})",
+        R"({"version":"1.2.3","notes_en":"\u0041"})",
+        R"({"version":"1.2.3","archive_file":"../bad.zip"})"})
+    check(!parse({.json = json, .endpoint = source}));
+  auto const escaped =
+    parse({.json = R"({"version":"1.2.3","notes_en":"a\nb","ext":{"name":"\u0041"}})", .endpoint = source});
+  check(escaped && escaped->notes[0] == "a\nb");
   auto const rev_manifest = parse({
     .json     = R"({"version":"0.2.0","revision":2,"archive_file":"dnc.zip","notes_zh":"热修"})",
     .endpoint = endpoint("ok"),
