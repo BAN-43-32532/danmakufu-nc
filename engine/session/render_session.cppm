@@ -1525,11 +1525,11 @@ struct MeshAsset {
 
 using MeshRef    = std::shared_ptr<MeshAsset const>;
 using MeshResult = std::expected<MeshRef, mesh::ParseError>;
-[[nodiscard]] auto parse_mesh(
-  MeshSource                                          source,
-  engine::FunctionRef<TextureRef(std::string const&)> texture,
-  mesh::BufferRead read = +[](std::string const&) -> ImageBytes { return std::unexpected("Missing VFS"); }
-) -> MeshResult;
+[[nodiscard]] auto
+parse_mesh(MeshSource source, engine::FunctionRef<TextureRef(std::string const&)> texture, mesh::BufferRead read)
+  -> MeshResult;
+[[nodiscard]] auto parse_mesh(MeshSource source, engine::FunctionRef<TextureRef(std::string const&)> texture)
+  -> MeshResult;
 
 class MeshCatalog {
   std::map<std::string, std::weak_ptr<MeshAsset const>> assets_;

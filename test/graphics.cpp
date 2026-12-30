@@ -4,6 +4,7 @@
 #include <libdeflate.h>
 
 import std;
+import dnc.test.texture;
 import dnc.engine.core.directory;
 import dnc.test.fixture;
 import dnc.test.pixel;
@@ -2755,6 +2756,7 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
     && !info.adapter_name.empty()
   );
   check(!r.initialize({}) && !r.create_render_target(0, 1));
+  check(media::blocks(r));
   auto a = r.create_render_target(16, 16), b = r.create_render_target(16, 16);
   check(a && b);
   auto verify = [&](RenderTargetHandle target, auto expected) {

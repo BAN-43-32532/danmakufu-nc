@@ -1,4 +1,5 @@
 import std;
+import dnc.test.texture;
 import dnc.engine.core.type;
 import dnc.engine.core.math;
 import dnc.engine.graphics;
@@ -45,6 +46,7 @@ template<class Backend>
 auto verify() -> int {
   Backend api;
   if (!api.initialize({.width = 64, .height = 48})) return 1;
+  if (!media::blocks(api)) return 30;
   auto const invalid = api.create_render_target(0, 48);
   if (invalid || invalid.error() != engine::error::invalid_argument) return 18;
   auto const a = api.create_render_target({64, 48, true, 4});

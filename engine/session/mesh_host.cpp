@@ -108,6 +108,10 @@ auto parse_mesh(MeshSource source, engine::FunctionRef<TextureRef(std::string co
   return asset;
 }
 
+auto parse_mesh(MeshSource source, engine::FunctionRef<TextureRef(std::string const&)> texture) -> MeshResult {
+  return parse_mesh(source, texture, [](std::string const&) -> ImageBytes { return std::unexpected("Missing VFS"); });
+}
+
 auto MeshCatalog::acquire(std::string const& path, engine::FunctionRef<MeshResult()> load) -> MeshResult {
   {
     std::scoped_lock lock(mutex_);
@@ -182,7 +186,7 @@ auto MeshInstance::draw(
           auto const  indices = std::bit_cast<std::array<float, 4>>(v.indices);
           math::Vec4  position{}, normal{};
           for (auto j = 0uz; j < 4; ++j) {
-            if (!weights[j]) continue;
+            if (weights[j] == 0.f) continue;
             auto const matrix = matrices.get_matrix(static_cast<int>(indices[j]));
             position =
               position + math::mul(math::Vec4{v.position.x, v.position.y, v.position.z, 1}, matrix) * weights[j];
