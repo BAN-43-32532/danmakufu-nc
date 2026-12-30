@@ -116,8 +116,17 @@ consteval auto annotations_of_type(std::meta::info entity) -> std::vector<std::m
 template<class Host, class Attribute = ScriptFn>
 consteval auto annotated_functions() {
   std::vector<std::meta::info> functions;
-  for (auto fn: std::meta::members_of(^^Host, std::meta::access_context::unchecked()))
-    if (std::meta::is_function(fn) && !annotations_of_type<Attribute>(fn).empty()) functions.push_back(fn);
+  for (auto fn: std::meta::members_of(^^Host, std::meta::access_context::unchecked())) {
+    if (!std::meta::is_function(fn)) continue;
+    if constexpr (requires { binding_descriptor(std::type_identity<Host>{}, std::string_view{}); }) {
+      if constexpr (std::same_as<Attribute, ScriptFn>) {
+        if (
+          std::meta::has_identifier(fn) && binding_descriptor(std::type_identity<Host>{}, std::meta::identifier_of(fn))
+        )
+          functions.push_back(fn);
+      }
+    } else if (!annotations_of_type<Attribute>(fn).empty()) functions.push_back(fn);
+  }
   return std::define_static_array(functions);
 }
 
@@ -139,7 +148,11 @@ consteval auto capture_bindings() {
 
 template<class Host, class Attribute>
 consteval auto function_attribute(std::meta::info fn) -> Attribute {
-  if constexpr (std::same_as<Attribute, ScriptFn> && requires(Host* p) { binding_metadata(p); }) {
+  if constexpr (std::same_as<Attribute, ScriptFn> && requires {
+                  binding_descriptor(std::type_identity<Host>{}, std::string_view{});
+                })
+    return *binding_descriptor(std::type_identity<Host>{}, std::meta::identifier_of(fn));
+  else if constexpr (std::same_as<Attribute, ScriptFn> && requires(Host* p) { binding_metadata(p); }) {
     static constexpr auto members = annotated_functions<Host>();
     using Data                    = decltype(binding_metadata(static_cast<Host*>(nullptr)));
     for (std::size_t i{}; i < members.size(); ++i)

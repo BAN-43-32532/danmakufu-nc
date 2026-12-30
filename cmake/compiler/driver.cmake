@@ -14,6 +14,7 @@ endfunction()
 
 add_library(dnc_checks INTERFACE)
 target_compile_options(dnc_checks INTERFACE
+    "$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:Clang>>:-fconstexpr-steps=16777216>"
     "$<$<COMPILE_LANGUAGE:C,CXX>:-Wall;-Wextra;-Wshadow;-Wconversion;-Werror>"
     "$<$<AND:$<COMPILE_LANGUAGE:C,CXX>,$<CXX_COMPILER_ID:GNU>,$<BOOL:${DNC_ENABLE_ANALYZER}>>:-fanalyzer>"
     "$<$<AND:$<COMPILE_LANGUAGE:C,CXX>,$<BOOL:${DNC_ENABLE_UBSAN}>>:-fsanitize=undefined;-fsanitize-undefined-trap-on-error;-fstack-protector-strong>")
