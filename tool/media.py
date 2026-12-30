@@ -1,5 +1,6 @@
 """Generate deterministic synthetic media for the asset tests and optional benchmark."""
 import argparse
+import base64
 from io import BytesIO
 import json
 import math
@@ -28,6 +29,35 @@ def tone(folder, frames, prefix):
                         "-map_metadata", "-1", "-fflags", "+bitexact", "-flags:a", "+bitexact",
                         "-c:a", codec, "-metadata_header_padding", "0",
                         str(folder / f"{prefix}.{extension}")], check=True)
+
+
+def precision(folder):
+    # RFC 9639, one fixed 64-sample block with two independent verbatim subframes.
+    def crc(data, width, poly):
+        value = 0
+        for byte in data:
+            value ^= byte << (width - 8)
+            for _ in range(8):
+                value = (value << 1) ^ (poly if value >> (width - 1) else 0)
+                value &= (1 << width) - 1
+        return value.to_bytes(width // 8, "big")
+
+    for bits in (24, 32):
+        packed = (48000 << 44) | (1 << 41) | ((bits - 1) << 36) | 64
+        info = struct.pack(">HH6xQ16x", 64, 64, packed)
+        block = bytearray.fromhex("fff86010003f")
+        block.extend(crc(block, 8, 0x07))
+        for sign in (1, -1):
+            block.append(2)
+            for i in range(64):
+                sample = sign * ((i - 32) * (1 << (bits - 7)) + 1)
+                block.extend(sample.to_bytes(bits // 8, "big", signed=True))
+        block.extend(crc(block, 16, 0x8005))
+        (folder / f"stereo{bits}.flac").write_bytes(b"fLaC" + bytes([128, 0, 0, 34]) + info + block)
+    for channels in (2, 6):
+        subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(folder / "short.wav"),
+                        "-map_metadata", "-1", "-fflags", "+bitexact", "-flags:a", "+bitexact",
+                        "-ac", str(channels), "-c:a", "libopus", str(folder / f"ch{channels}.opus")], check=True)
 
 
 def triangle(folder):
@@ -87,6 +117,9 @@ def triangle(folder):
     doc["images"] = [dict(uri="orange.webp")]
     (folder / "model.bin").write_bytes(binary)
     (folder / "model.gltf").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf8", newline="\n")
+    doc["buffers"][0]["uri"] = "data:application/octet-stream;base64," + base64.b64encode(binary).decode()
+    doc["images"] = [dict(uri="data:image/webp;base64," + base64.b64encode(texture.getvalue()).decode())]
+    (folder / "inline.gltf").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf8", newline="\n")
     del doc["buffers"][0]["uri"]
     doc["images"] = [dict(bufferView=image, mimeType="image/webp")]
     attrs.update(JOINTS_0=joints, WEIGHTS_0=weights)
@@ -146,6 +179,7 @@ if __name__ == "__main__":
         pictures(target)
     else:
         tone(target, 4800, "short")
+        precision(target)
         triangle(target)
         archive(target)
         Image.new("RGBA", (37, 7), (23, 45, 67, 255)).save(target / "row.png")

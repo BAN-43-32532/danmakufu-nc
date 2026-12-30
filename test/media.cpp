@@ -73,6 +73,51 @@ auto verify_audio(fs::path const& dir) -> bool {
   return true;
 }
 
+auto verify_channels(fs::path const& dir) -> bool {
+  for (auto bits: {24, 32}) {
+    auto                   file = read(dir / std::format("stereo{}.flac", bits));
+    auto                   data = Decoder::open(ByteSource::memory(file), false);
+    std::array<float, 128> samples{};
+    if (
+      !data
+      || data->info().channels != 2
+      || data->info().frames != 64
+      || std::cmp_not_equal(data->info().bits_per_sample, bits)
+      || data->read(samples) != 64
+    )
+      return false;
+    for (auto i = 0uz; i < 64; ++i) {
+      auto const expected = (static_cast<float>(i) - 32.f) / 64.f + std::ldexp(1.f, 1 - bits);
+      if (samples[i * 2] != expected || samples[i * 2 + 1] != -expected) return false;
+    }
+    std::array<float, 2> one{};
+    if (!data->seek(32) || data->read(one) != 1 || one[0] != samples[64] || one[1] != samples[65]) return false;
+    std::println("FLAC {}-bit stereo and seek passed", bits);
+  }
+  for (auto channels: {2u, 6u}) {
+    auto file = read(dir / std::format("ch{}.opus", channels));
+    // Single-segment BOS page. OpusHead pre-skip is a little-endian uint16 at offset 10.
+    if (file.size() < 40 || (file[38] == std::byte{} && file[39] == std::byte{})) return false;
+    auto               data = Decoder::open(ByteSource::memory(file), false);
+    std::vector<float> signal(4800 * channels);
+    if (
+      !data
+      || data->info().channels != channels
+      || data->info().frames != 4800
+      || data->read(signal) != 4800
+      || !ranges::all_of(signal, [](float v) { return std::isfinite(v); })
+      || !ranges::any_of(signal, [](float v) { return std::abs(v) > .05f; })
+    )
+      return false;
+    std::vector<float> part(256 * channels);
+    if (!data->seek(555) || data->read(part) != 256) return false;
+    for (auto i = 0uz; i < part.size(); ++i)
+      if (std::abs(part[i] - signal[555 * channels + i]) > .001f) return false;
+    std::println("Opus {} channels, pre-skip and seek passed", channels);
+  }
+  return true;
+}
+
 auto verify_archive(fs::path const& dir) -> bool {
   auto const entries = vfs::index_archive((dir / "scene.dat").generic_string());
   if (!entries || entries->size() != 5) return false;
@@ -103,7 +148,7 @@ auto verify_archive(fs::path const& dir) -> bool {
 
 auto verify_mesh(fs::path const& dir) -> bool {
   auto const read_buffer = [&](std::string const& path) -> runtime::ImageBytes { return read(dir / path); };
-  for (auto file: {"model.gltf", "static.glb", "skin.glb"}) {
+  for (auto file: {"model.gltf", "inline.gltf", "static.glb", "skin.glb"}) {
     auto bytes = read(dir / file);
     auto model = mesh::parse_gltf(bytes, read_buffer);
     if (!model || model->parts.size() != 1 || model->parts[0].vertices.size() != 3) return false;
@@ -273,6 +318,7 @@ auto triangle(auto& gpu, fs::path const& dir) -> bool {
 auto main(int argc, char** argv) -> int {
   auto const dir = argc > 1 ? fs::path{argv[1]} : fs::path{"media"};
   if (!verify_audio(dir)) return 11;
+  if (!verify_channels(dir)) return 20;
   if (!verify_mesh(dir)) return 12;
   if (!verify_archive(dir)) return 17;
   auto row = image::decode(read(dir / "row.png"));
