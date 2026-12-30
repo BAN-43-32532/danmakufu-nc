@@ -675,21 +675,20 @@ auto texture_lifetime() -> void {
   check(data.has_value() && ticket.fresh);
   auto bytes{[&](bool) -> engine::runtime::ImageBytes { return *data; }};
   check(catalog.complete(ticket.entry, &session, bytes).has_value());
-  auto transient = catalog.reserve("transient");
-  auto attempts  = 0;
-  auto recovered = catalog.complete(transient.entry, &session, [&](bool) -> engine::runtime::ImageBytes {
-    if (!attempts++) return std::vector<std::byte>(data->size());
-    return *data;
-  });
-  check(recovered && recovered->contains("header_invalid") && recovered->contains("same_fingerprint=false"));
-  check(attempts == 2 && transient.entry->asset());
+  auto attempts = 0;
   auto broken  = catalog.reserve("broken");
   attempts     = 0;
   auto failure = catalog.complete(broken.entry, &session, [&](bool) -> engine::runtime::ImageBytes {
     ++attempts;
     return std::vector<std::byte>(8);
   });
-  check(!failure && failure.error().contains("same_fingerprint=true") && attempts == 2);
+  check(
+    !failure
+    && failure.error().contains("header_invalid")
+    && failure.error().contains("first8=0000000000000000")
+    && failure.error().contains("fingerprint=")
+    && attempts == 1
+  );
   auto replacement = catalog.reserve("broken");
   check(replacement.fresh && replacement.entry != broken.entry && catalog.complete(replacement.entry, &session, bytes));
   auto item{ticket.entry->asset()};

@@ -4,6 +4,18 @@ import dnc.engine.core.callback;
 import dnc.engine.core.utility;
 
 namespace engine::runtime {
+namespace chrono = std::chrono;
+
+namespace {
+// Standard FNV-1a 64-bit offset basis and prime.
+constexpr std::uint64_t fnv1a_offset_basis{14695981039346656037ull};
+constexpr std::uint64_t fnv1a_prime{1099511628211ull};
+// The entire PNG signature and the leading bytes of other supported image formats.
+constexpr auto          diagnostic_prefix_bytes = 8uz;
+// Bound render-thread waits if an asynchronous loader cannot complete.
+constexpr auto          texture_wait_timeout    = chrono::seconds{10};
+}  // namespace
+
 auto TextureEntry::get_image_info() const -> Size {
   if (loaded()) return info;
   std::scoped_lock lock(mutex);
@@ -23,7 +35,7 @@ auto TextureEntry::get_height() const -> int {
 auto TextureEntry::asset() const -> std::shared_ptr<preload::GpuImage> {
   if (!loaded()) {
     std::unique_lock lock(mutex);
-    if (!ready.wait_for(lock, std::chrono::seconds(10), [this] { return loaded(); })) return {};
+    if (!ready.wait_for(lock, texture_wait_timeout, [this] { return loaded(); })) return {};
   }
   return image;
 }
@@ -148,19 +160,21 @@ auto TextureCatalog::complete(
   if (!entry || entry->loaded()) return std::unexpected("Texture not pending");
   auto describe = [](ImageBytes const& bytes, std::string_view stage, int rc) {
     auto const data = bytes ? std::span<std::byte const>{*bytes} : std::span<std::byte const>{};
-    auto       hash = std::uint64_t{14695981039346656037ull};
-    for (auto v: data) hash = (hash ^ std::to_integer<unsigned>(v)) * 1099511628211ull;
+    auto       hash = fnv1a_offset_basis;
+    for (auto v: data) hash = (hash ^ std::to_integer<unsigned>(v)) * fnv1a_prime;
     std::string prefix;
-    for (auto v: data.first(std::ranges::min(data.size(), 8uz)))
+    for (auto v: data.first(std::ranges::min(data.size(), diagnostic_prefix_bytes)))
       std::format_to(std::back_inserter(prefix), "{:02x}", std::to_integer<unsigned>(v));
-    return std::pair{
-      hash, std::format("{} zlib_rc={} bytes={} first8={} fingerprint={:016x}", stage, rc, data.size(), prefix, hash)
-    };
+    return std::format(
+      "{} zlib_rc={} bytes={} first{}={} fingerprint={:016x}",
+      stage,
+      rc,
+      data.size(),
+      diagnostic_prefix_bytes,
+      prefix,
+      hash
+    );
   };
-  std::string   report;
-  std::uint64_t first_hash{};
-  for (auto attempt{0}; attempt < 2; ++attempt) {
-    if (entry->loaded()) return std::unexpected("Texture canceled");
     auto                               bytes = read(!renderer);
     std::shared_ptr<preload::GpuImage> gpu;
     bool                               decoded_here{};
@@ -186,27 +200,17 @@ auto TextureCatalog::complete(
       }
       if (gpu) size = {gpu->pixels.width, gpu->pixels.height};
     }
-    if (!gpu || attempt) {
-      auto const [hash, summary] = describe(bytes, gpu ? "ok" : info.stage, info.zlib_rc);
-      if (!attempt) {
-        first_hash = hash;
-        report     = "first=" + summary;
-        continue;
-      }
-      report += std::format(" retry={} same_fingerprint={}", summary, hash == first_hash);
-      if (!gpu) {
-        cancel(entry);
-        return std::unexpected(std::move(report));
-      }
+    if (!gpu) {
+      auto report = describe(bytes, info.stage, info.zlib_rc);
+      cancel(entry);
+      return std::unexpected(std::move(report));
     }
     if (decoded_here) gpu->encoded = std::move(*bytes);
     if (!publish(entry, std::move(gpu), size)) {
       cancel(entry);
       return std::unexpected("Texture canceled");
     }
-    return report;
-  }
-  std::unreachable();
+    return {};
 }
 
 auto TextureCatalog::target(std::string const& name, session::Extent screen, bool exact, bool strict_gt) -> Ticket {
