@@ -136,7 +136,7 @@ auto header(bytes_view data, Image* output) -> result<ImageInfo> {
   ) {
     if (le32(p + 4) != data.size() - 8) return invalid;
     WebPBitstreamFeatures features{};
-    if (WebPGetFeatures(p, data.size(), &features) != VP8_STATUS_OK || features.width <= 0 || features.height <= 0)
+    if (webp_features(p, data.size(), &features) != VP8_STATUS_OK || features.width <= 0 || features.height <= 0)
       return invalid;
     if (features.has_animation) return std::unexpected(error::unsupported_format);
     return ImageInfo{
