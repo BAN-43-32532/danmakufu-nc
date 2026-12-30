@@ -5,6 +5,7 @@ export using ::cgltf_options;
 export using ::cgltf_parse;
 export using ::cgltf_free;
 export using ::cgltf_validate;
+export using ::cgltf_load_buffers;
 export using ::cgltf_result_success;
 export using ::cgltf_data;
 export using ::cgltf_buffer_view;
