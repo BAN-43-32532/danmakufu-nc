@@ -455,6 +455,18 @@ void nonfinite_floats(fs::path const& valid, fs::path const& bad) {
   }
 }
 
+auto metadata_paths() -> void {
+  using engine::stg::Paths;
+  auto const root = Paths::module_directory();
+  auto const dir  = root + "script/stg/";
+  auto const file = root + "script/default_system/Default_System.dnh";
+  check(Paths::extend_relative_to_full(dir, "/script/default_system/Default_System.dnh") == file);
+  check(Paths::extend_relative_to_full(dir, R"(\script\default_system\Default_System.dnh)") == file);
+  check(Paths::extend_relative_to_full(dir, file) == file);
+  check(Paths::extend_relative_to_full(dir, "./stage.dnh") == dir + "stage.dnh");
+  check(Paths::extend_relative_to_full(dir, "//server/share/stage.dnh") == "//server/share/stage.dnh");
+}
+
 void replay_name_truncation() {
   auto info1 = ScriptInformation::create_script_information(
     "test.dnh",
@@ -743,6 +755,7 @@ void roundtrip(fs::path const& root) {
   check(r->save_to_file(script, 2) && bytes(dir / "Game_replay02.dat") == bytes(path));
   malformed(path, root / "broken.dat");
   nonfinite_floats(path, root / "broken.dat");
+  metadata_paths();
   replay_name_truncation();
   config_recovery(root / "config");
   auto original = bytes(path);
