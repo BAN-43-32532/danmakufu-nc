@@ -233,18 +233,18 @@ struct OpusDecoder {
     return input.failed ? -1 : static_cast<int>(n);
   }
 
-  static auto reposition(void* context, opus_int64 delta, int base) -> int {
+  static auto reposition(void* context, OpusOffset delta, int base) -> int {
     return static_cast<Input*>(context)->relative({delta, base}) ? 0 : -1;
   }
 
-  static auto position(void* context) -> opus_int64 {
-    return static_cast<opus_int64>(static_cast<Input*>(context)->tell());
+  static auto position(void* context) -> OpusOffset {
+    return static_cast<OpusOffset>(static_cast<Input*>(context)->tell());
   }
 
   auto open(Input& input) -> StreamInfo {
     // libopusfile presents the trimmed, gain-adjusted 48 kHz PCM timeline.
     constexpr auto rate = 48000u;
-    if (!std::in_range<opus_int64>(input.length)) return {};
+    if (!std::in_range<OpusOffset>(input.length)) return {};
     OpusFileCallbacks const callbacks{bytes, reposition, position, nullptr};
     stream.reset(op_open_callbacks(&input, &callbacks, nullptr, 0, nullptr));
     if (!stream) return {};
@@ -267,7 +267,7 @@ struct OpusDecoder {
   }
 
   auto seek(Input&, std::uint64_t frame) -> bool {
-    auto const pos = static_cast<opus_int64>(frame);
+    auto const pos = static_cast<OpusOffset>(frame);
     return op_pcm_seek(stream.get(), pos) == 0 && op_pcm_tell(stream.get()) == pos;
   }
 

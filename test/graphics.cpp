@@ -2756,7 +2756,6 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
     && !info.adapter_name.empty()
   );
   check(!r.initialize({}) && !r.create_render_target(0, 1));
-  check(media::blocks(r));
   auto a = r.create_render_target(16, 16), b = r.create_render_target(16, 16);
   check(a && b);
   auto verify = [&](RenderTargetHandle target, auto expected) {
@@ -3077,6 +3076,7 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
       !fresh.pending_retirements() && !fresh.telemetry().debug_error_count && fresh.telemetry().spare_textures == 1
     );
   }
+  check(media::blocks(r));
 }
 
 auto bytes(byte_buffer const& data) -> std::span<std::byte const> { return std::as_bytes(std::span(data)); }

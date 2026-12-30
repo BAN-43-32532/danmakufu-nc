@@ -35,7 +35,7 @@ export using ::drmp3_uint32;
 export using ::drmp3_uninit;
 export using ::OggOpusFile;
 export using ::OpusFileCallbacks;
-export using ::opus_int64;
+export using OpusOffset = opus_int64;
 export using ::op_open_callbacks;
 export using ::op_free;
 export using ::op_pcm_total;
