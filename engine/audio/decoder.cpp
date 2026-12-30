@@ -33,7 +33,8 @@ struct Input {
 
   auto read(std::span<std::byte> bytes) -> std::size_t {
     if (failed) return 0;
-    auto const n = static_cast<std::size_t>(std::ranges::min<std::uint64_t>(bytes.size(), length - tell()));
+    auto const n =
+      static_cast<std::size_t>(std::ranges::min(static_cast<std::uint64_t>(bytes.size()), length - tell()));
     if (source.read(bytes.first(n)) != n) {
       failed = true;
       return 0;
@@ -177,7 +178,7 @@ struct OggDecoder {
     auto& input = *static_cast<Input*>(p);
     if (!width || !n) return 0;
     auto const items =
-      static_cast<std::size_t>(std::ranges::min<std::uint64_t>(n, (input.length - input.tell()) / width));
+      static_cast<std::size_t>(std::ranges::min(static_cast<std::uint64_t>(n), (input.length - input.tell()) / width));
     auto const read = input.read({static_cast<std::byte*>(dest), width * items});
     if (input.failed) vorbis_read_error();
     return read / width;
@@ -442,7 +443,7 @@ auto Decoder::read(std::span<float> samples, Loop loop) -> result<std::size_t> {
       rewound = true;
     }
     auto const frames =
-      static_cast<std::size_t>(std::ranges::min<std::uint64_t>(samples.size() / channels, end - tell()));
+      static_cast<std::size_t>(std::ranges::min(static_cast<std::uint64_t>(samples.size() / channels), end - tell()));
     auto const got = impl_->dispatch([&](auto& decoder) -> result<std::size_t> {
       if (impl_->resident) {
         std::ranges::copy(
