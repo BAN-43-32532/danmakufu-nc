@@ -45,7 +45,7 @@ static_assert(channels(0).size() == blend_count);
 template<class Backend>
 auto verify() -> int {
   Backend api;
-  if (!api.initialize({.width = 64, .height = 48})) return 1;
+  if (!api.initialize({.width = 64, .height = 48, .enable_debug_layer = true})) return 1;
   if (!media::blocks(api)) return 30;
   auto const invalid = api.create_render_target(0, 48);
   if (invalid || invalid.error() != engine::error::invalid_argument) return 18;
@@ -260,7 +260,7 @@ technique pair {pass main {VertexShader=compile vs_3_0 transform(); PixelShader=
     || !api.destroy_render_target(*b)
   )
     return 10;
-  return 0;
+  return api.telemetry().debug_error_count ? 31 : 0;
 }
 }  // namespace
 
