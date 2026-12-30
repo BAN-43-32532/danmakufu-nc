@@ -4,27 +4,47 @@ import dnc.engine.platform;
 
 namespace engine::runtime {
 namespace {
-struct Observed {
-  using result_type = std::mt19937::result_type;
+// Woo replays count every MT word, including rejected samples. Freeze the
+// WinLibs 16 mapping rather than inheriting the target standard library's policy.
+struct Draw {
   std::mt19937&   source;
   Random::Observe trace{};
 
-  static constexpr auto min() { return std::mt19937::min(); }
+  [[nodiscard]] auto word() const -> std::uint32_t {
+    auto const value = static_cast<std::uint32_t>(source());
+    if (trace) trace(value);
+    return value;
+  }
 
-  static constexpr auto max() { return std::mt19937::max(); }
+  [[nodiscard]] auto bounded(std::uint32_t maximum) const -> std::uint32_t {
+    auto const size = maximum + 1u;
+    if (!size) return word();
+    for (;;) {
+      auto const product = std::uint64_t{word()} * size;
+      auto const lower   = static_cast<std::uint32_t>(product);
+      if (lower >= size || lower >= (0u - size) % size) return static_cast<std::uint32_t>(product >> 32u);
+    }
+  }
 
-  auto operator()() -> result_type {
-    auto x = source();
-    trace(static_cast<std::uint32_t>(x));
-    return x;
+  [[nodiscard]] auto wide(std::uint64_t maximum) const -> std::uint64_t {
+    auto const upper = static_cast<std::uint32_t>(maximum >> 32u);
+    if (!upper) return bounded(static_cast<std::uint32_t>(maximum));
+    for (;;) {
+      auto const high  = std::uint64_t{bounded(upper)} << 32u;
+      auto const value = high | word();
+      if (value <= maximum) return value;
+    }
+  }
+
+  [[nodiscard]] auto unit() const -> double {
+    for (;;) {
+      auto const low   = word();
+      auto const bits  = (std::uint64_t{word()} << 32u) | low;
+      auto const value = static_cast<double>(bits) * 0x1p-64;
+      if (value < 1.) return value;
+    }
   }
 };
-
-auto sample(auto distribution, std::mt19937& generator, Random::Observe trace) {
-  if (!trace) return distribution(generator);
-  Observed observed{generator, trace};
-  return distribution(observed);
-}
 }  // namespace
 
 auto Random::initialize(std::uint32_t seed) noexcept -> void {
@@ -81,12 +101,16 @@ auto Random::reseed(Observe trace) -> int {
 
 auto Random::integer(int low, int high, Observe trace) -> int {
   if (high < low) std::swap(low, high);
-  return sample(std::uniform_int_distribution<int>(low, high), generator_, trace);
+  auto const first = static_cast<std::uint32_t>(low);
+  auto const range = static_cast<std::uint32_t>(high) - first;
+  return std::bit_cast<int>(first + Draw{generator_, trace}.bounded(range));
 }
 
 auto Random::integer64(std::int64_t low, std::int64_t high, Observe trace) -> std::int64_t {
   if (high < low) std::swap(low, high);
-  return sample(std::uniform_int_distribution<std::int64_t>(low, high), generator_, trace);
+  auto const first = static_cast<std::uint64_t>(low);
+  auto const range = static_cast<std::uint64_t>(high) - first;
+  return std::bit_cast<std::int64_t>(first + Draw{generator_, trace}.wide(range));
 }
 
 auto Random::ph3_word(Observe trace) -> int {
@@ -119,10 +143,9 @@ auto Random::ph3_real(double low, double high, Observe trace) -> double {
 
 auto Random::real(double low, double high, Observe trace) -> double {
   if (!std::isfinite(low) || !std::isfinite(high)) return 0;
-  if (!std::isfinite(high - low))
-    return std::lerp(low, high, sample(std::uniform_real_distribution<double>(0, 1), generator_, trace));
-  if (high <= low) return sample(std::uniform_real_distribution<double>(0, 1), generator_, trace) * (high - low) + low;
-  return sample(std::uniform_real_distribution<double>(low, high), generator_, trace);
+  auto const unit = Draw{generator_, trace}.unit();
+  if (!std::isfinite(high - low)) return std::lerp(low, high, unit);
+  return unit * (high - low) + low;
 }
 
 auto FrameStats::sample(std::int64_t now, bool presented, unsigned steps) noexcept -> void {

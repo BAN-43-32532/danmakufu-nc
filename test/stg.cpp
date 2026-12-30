@@ -1,4 +1,5 @@
 import std;
+import dnc.engine.core.runtime;
 import dnc.engine.core.directory;
 import dnc.engine.core.type;
 import dnc.engine.asset.unicode;
@@ -1764,6 +1765,32 @@ void session_flow() {
 }  // namespace
 
 int main() {
+  // Freeze both the results and the position after rejection and wide draws.
+  struct Sample {
+    std::uint32_t seed;
+    int           small, large;
+    std::int64_t  wide, full;
+    std::uint64_t real;
+    std::uint32_t next;
+  };
+
+  constexpr std::array samples{
+    Sample{          0,  -5, -874359469,  737107925827,  6602931244009092803, 4612562505329686879, 2678185683u},
+    Sample{0xffffffffu, -29, -939108772,  196703287510,  4991960885293986265, 4619292651662414576, 2166321787u},
+    Sample{      12345,  15, -235890868, -480166742620, -8489938780283858946, 4615157843857040468, 2285257250u},
+    Sample{         42, -15, -861874278, -436092157831, -6345780979313412906, 4613203711467173796, 3720198231u}
+  };
+  for (auto const& sample: samples) {
+    engine::runtime::Random stream{sample.seed};
+    check(stream.integer(-34, 18) == sample.small);
+    check(stream.integer(-2147483647, 100) == sample.large);
+    check(stream.integer(1, 1) == 1);
+    check(stream.integer64(-700000000000LL, 1000000000000LL) == sample.wide);
+    using Limits = std::numeric_limits<std::int64_t>;
+    check(stream.integer64(Limits::min(), Limits::max()) == sample.full);
+    check(std::bit_cast<std::uint64_t>(stream.real(-1., 7.)) == sample.real);
+    check(stream.integer64(0, 4294967295LL) == sample.next);
+  }
   movement();
   item_modes();
   extended_motion();

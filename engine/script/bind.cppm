@@ -102,12 +102,22 @@ consteval auto static_binding_name() -> std::string_view {
   return {std::define_static_string(buf.view()), buf.size};
 }
 
+// The single-argument query is shared by GCC and P2996 Clang. A qualified
+// lookup of either compiler's typed overload can fail before substitution.
+template<class Attribute>
+consteval auto annotations_of_type(std::meta::info entity) -> std::vector<std::meta::info> {
+  std::vector<std::meta::info> result;
+  for (auto annotation: std::meta::annotations_of(entity))
+    if (std::meta::remove_const(std::meta::type_of(annotation)) == std::meta::remove_const(^^Attribute))
+      result.push_back(annotation);
+  return result;
+}
+
 template<class Host, class Attribute = ScriptFn>
 consteval auto annotated_functions() {
   std::vector<std::meta::info> functions;
   for (auto fn: std::meta::members_of(^^Host, std::meta::access_context::unchecked()))
-    if (std::meta::is_function(fn) && !std::meta::annotations_of_with_type(fn, ^^Attribute).empty())
-      functions.push_back(fn);
+    if (std::meta::is_function(fn) && !annotations_of_type<Attribute>(fn).empty()) functions.push_back(fn);
   return std::define_static_array(functions);
 }
 
@@ -129,7 +139,7 @@ consteval auto binding_pointer() {
 template<class Host, class Adapter, std::meta::info fn, class Attribute = ScriptFn, std::size_t... I>
 consteval auto binding_entry(std::index_sequence<I...>) {
   [[maybe_unused]] static constexpr auto params = std::define_static_array(std::meta::parameters_of(fn));
-  constexpr auto attr = std::meta::extract<Attribute>(std::meta::annotations_of_with_type(fn, ^^Attribute).front());
+  constexpr auto attr = std::meta::extract<Attribute>(annotations_of_type<Attribute>(fn).front());
   using R             = typename[:std::meta::return_type_of(fn):];
   constexpr auto ptr  = binding_pointer<Host, fn, R, typename[:std::meta::type_of(params[I]):]...>();
   constexpr auto name = static_binding_name<fn, attr.name>();
@@ -181,7 +191,7 @@ consteval auto attach_scalars([[maybe_unused]] std::span<typename Adapter::Entry
 }
 
 consteval auto constant_attribute(std::meta::info item) -> ScriptConst {
-  auto const attrs = std::meta::annotations_of_with_type(item, ^^ScriptConst);
+  auto const attrs = annotations_of_type<ScriptConst>(item);
   if (attrs.size() > 1) binding_trait_error();
   return attrs.empty() ? ScriptConst{} : std::meta::extract<ScriptConst>(attrs.front());
 }
@@ -250,7 +260,7 @@ consteval auto collect_bindings(DialectMask enabled, std::string_view first = {}
   static constexpr auto                                 functions = annotated_functions<Host>();
   BindingSet<typename Adapter::Entry, functions.size()> result{};
   template for (constexpr auto fn: functions) {
-    constexpr auto attr  = std::meta::extract<ScriptFn>(std::meta::annotations_of_with_type(fn, ^^ScriptFn).front());
+    constexpr auto attr  = std::meta::extract<ScriptFn>(annotations_of_type<ScriptFn>(fn).front());
     constexpr auto count = std::meta::parameters_of(fn).size();
     if ((enabled & attr.dialects) || !annotated_functions<Host, ScriptScalarFn>().empty())
       result.storage[result.count++] = binding_entry<Host, Adapter, fn>(std::make_index_sequence<count>{});
@@ -281,10 +291,8 @@ consteval auto prefixed_functions() {
   constexpr auto               prefix = Prefix.view();
   for (auto fn: std::meta::members_of(^^Host, std::meta::access_context::unchecked())) {
     if (!std::meta::is_function(fn) || !std::meta::has_identifier(fn)) continue;
-    if (!std::meta::annotations_of_with_type(fn, ^^ScriptScalarFn).empty()) continue;
-    if (
-      std::meta::identifier_of(fn).starts_with(prefix) || !std::meta::annotations_of_with_type(fn, ^^ScriptFn).empty()
-    )
+    if (!annotations_of_type<ScriptScalarFn>(fn).empty()) continue;
+    if (std::meta::identifier_of(fn).starts_with(prefix) || !annotations_of_type<ScriptFn>(fn).empty())
       functions.push_back(fn);
   }
   return std::define_static_array(functions);
@@ -305,7 +313,7 @@ consteval auto collect_prefixed_bindings() {
     }();
     if constexpr (!trait.member.empty()) ++matched_traits;
     // Annotated extensions share the host registry, including those named Func_*.
-    if constexpr (!std::meta::annotations_of_with_type(fn, ^^ScriptFn).empty()) {
+    if constexpr (!annotations_of_type<ScriptFn>(fn).empty()) {
       if constexpr (!trait.member.empty()) binding_trait_error();
       constexpr auto count = std::meta::parameters_of(fn).size();
       result[index]        = binding_entry<Host, Adapter, fn>(std::make_index_sequence<count>{});
