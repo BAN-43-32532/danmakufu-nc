@@ -126,6 +126,11 @@ struct Pacing {
   DelayPolicy  policy{};
   bool         high_refresh{true};
   double       display_hz{};
+#ifdef __EMSCRIPTEN__
+  bool external_clock{true};
+#else
+  bool external_clock{};
+#endif
 };
 
 class FramePacer {

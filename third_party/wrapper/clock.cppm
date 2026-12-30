@@ -5,7 +5,7 @@ module;
 #  include <string_view>
 #endif
 #ifdef __EMSCRIPTEN__
-#  include <SDL3/SDL_timer.h>
+#  include <emscripten/emscripten.h>
 #else
 #  include <cerrno>
 #  include <pthread.h>
@@ -21,7 +21,9 @@ import std;
 
 export namespace system_clock {
 #ifdef __EMSCRIPTEN__
-auto now() noexcept -> std::int64_t { return static_cast<std::int64_t>(SDL_GetTicksNS()); }
+// SDL's Unix timer probes CLOCK_MONOTONIC_RAW, which is not a WASI clock.
+// Read the browser's monotonic milliseconds directly, including fractional ticks.
+auto now() noexcept -> std::int64_t { return std::llround(emscripten_get_now() * 1e6); }
 #else
 auto now() noexcept -> std::int64_t {
   timespec ts{};

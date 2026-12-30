@@ -11,9 +11,72 @@ void check(bool ok, std::source_location loc = std::source_location::current()) 
     std::terminate();
   }
 }
+
+auto external_clock() -> void {
+  using engine::platform::FramePacer;
+  using engine::platform::Pacing;
+  auto const cadence = [](Pacing config, std::int64_t interval, int callbacks) {
+    FramePacer clock;
+    check(clock.configure(config).has_value());
+    auto total = 0u;
+    auto group = 0u;
+    for (int i{}; i < callbacks; ++i) {
+      auto const now = interval == 33'333'333 ? (i * 1'000'000'000LL + 15) / 30 : i * interval;
+      clock.begin_at(now);
+      auto const step = clock.schedule();
+      check(step.alpha >= 0 && step.alpha < 1);
+      if (!i) check(step.logic_steps == 1 && step.alpha == 0);
+      if (interval == 13'333'333) {
+        check(step.logic_steps <= 1);
+        group += step.logic_steps;
+        if (i % 5 == 4) check(std::exchange(group, 0u) == 4);
+      }
+      if (interval == 33'333'333 && i) check(step.logic_steps == 2);
+      check(clock.finish_at(now, 0, {}) == now);
+      total += step.logic_steps;
+    }
+    return total;
+  };
+  Pacing config{.high_refresh = false, .display_hz = 60, .external_clock = true};
+  check(cadence(config, 13'333'333, 300) == 240);
+  check(cadence(config, 6'944'444, 144) == 60);
+  check(cadence(config, 33'333'333, 31) == 61);
+  config.pseudo_slow = .5;
+  check(cadence(config, 10'000'000, 100) == 30);
+  FramePacer clock;
+  check(clock.configure(config).has_value());
+  auto const at = [&](std::int64_t t) {
+    clock.begin_at(t);
+    return clock.schedule().logic_steps;
+  };
+  check(at(0) == 1 && at(20'000'000) == 0);
+  config.pseudo_slow = 1;
+  check(clock.configure(config).has_value());
+  check(at(30'000'000) == 1);
+  config.fast_mode = true;
+  check(clock.configure(config).has_value());
+  check(at(50'000'000) == 24 && clock.present_due(60, true));
+  config.fast_mode = false;
+  check(clock.configure(config).has_value());
+  check(at(60'000'000) == 0);
+  check(at(2'060'000'000) == 1 && at(2'060'000'001) == 0);
+  check(at(0) == 1 && at(200'000'000) == 8);
+  check(!clock.recover_heavy_step(50'000'000));
+  // A tick rounded up at high speed may leave a sub-nanosecond negative residual.
+  config.fast_mode = true;
+  check(clock.configure(config).has_value());
+  check(at(0) == 1 && at(833'333) == 1);
+  config.fast_mode = false;
+  check(clock.configure(config).has_value());
+  check(at(833'333) == 0);
+  config.uncapped = true;
+  check(clock.configure(config).has_value());
+  check(at(0) == 1 && at(1) == 1);
+}
 }  // namespace
 
 auto main() -> int {
+  external_clock();
   engine::pacing::FrameIntervals samples{};
   check(engine::pacing::p99(samples, 0) == 0);
   for (auto const factor: {0, 1, 7, 37, 113}) {

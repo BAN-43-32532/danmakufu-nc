@@ -146,20 +146,28 @@ auto FramePacer::configure(Pacing config) -> status {
     return std::unexpected(error::invalid_argument);
   if (!std::isfinite(config.display_hz) || config.display_hz < 0 || config.display_hz > 1e9)
     return std::unexpected(error::invalid_argument);
-  bool const split  = config.high_refresh && !config.fast_mode && !config.uncapped && config.display_hz > hz + 1.;
-  auto const period = std::llround(1e9 / (split ? config.display_hz : hz));
+  bool const split            = !config.external_clock
+                             && config.high_refresh
+                             && !config.fast_mode
+                             && !config.uncapped
+                             && config.display_hz > hz + 1.;
+  auto const period           = std::llround(1e9 / (split ? config.display_hz : hz));
   bool const only_fast_toggle = config.fast_mode != config_.fast_mode
                              && config.high_refresh == config_.high_refresh
                              && config.display_hz == config_.display_hz
                              && config.tick_hz == config_.tick_hz
                              && config.uncapped == config_.uncapped
                              && config.frame_delay == config_.frame_delay;
-  bool const clear_history    = (!only_fast_toggle && (split != split_ || (split && period != period_)))
+  bool const clear_history    = config.external_clock != config_.external_clock
+                             || (!only_fast_toggle && (split != split_ || (split && period != period_)))
                              || config.tick_hz != config_.tick_hz
                              || config.uncapped != config_.uncapped
                              || config.frame_delay != config_.frame_delay;
   if (clear_history) reset_deadline();
-  else if (period != period_ || config.fast_mode != config_.fast_mode || config.pseudo_slow != config_.pseudo_slow)
+  else if (
+    !config.external_clock
+    && (period != period_ || config.fast_mode != config_.fast_mode || config.pseudo_slow != config_.pseudo_slow)
+  )
     reset_phase();  // Preserve normal-speed measurements across short speed changes.
   split_  = split;
   period_ = period;
@@ -172,7 +180,8 @@ auto FramePacer::configure(Pacing config) -> status {
 
 auto FramePacer::recover_heavy_step(std::int64_t elapsed_ns) noexcept -> bool {
   if (
-    config_.fast_mode
+    config_.external_clock
+    || config_.fast_mode
     || config_.uncapped
     || static_cast<double>(elapsed_ns) * config_.tick_hz * config_.pseudo_slow <= 2e9
   )
@@ -182,19 +191,21 @@ auto FramePacer::recover_heavy_step(std::int64_t elapsed_ns) noexcept -> bool {
 }
 
 auto FramePacer::schedule() noexcept -> FrameSchedule {
-  if (!split_) return {};
+  if (!split_ && (!config_.external_clock || config_.uncapped)) return {};
   auto last = std::exchange(last_slot_, start_);
   if (!last || start_ < *last) {
     phase_ = 0;
     return {.logic_steps = 1, .alpha = 0};
   }
-  double const hz  = config_.tick_hz * config_.pseudo_slow;
-  phase_          += static_cast<double>(start_ - *last) * (hz / 1e9);
+  auto const hz     = config_.fast_mode ? config_.fast_hz : config_.tick_hz * config_.pseudo_slow;
+  phase_           += static_cast<double>(start_ - *last) * (hz / 1e9);
   // A rounded nanosecond timestamp can land just below an exact tick boundary.
-  auto const whole = std::floor(phase_ + hz / 1e9);
-  phase_          -= whole;
+  auto const whole  = std::ranges::max(0., std::floor(phase_ + hz / 1e9));
+  phase_           -= whole;
+  // Fast forward can request 1200 Hz even on a 30 Hz browser. Drop excess debt.
+  auto const budget = config_.fast_mode ? 64. : 8.;
   return {
-    .logic_steps = static_cast<unsigned>(std::ranges::min(whole, 8.)), .alpha = std::ranges::clamp(phase_, 0., 1.)
+    .logic_steps = static_cast<unsigned>(std::ranges::min(whole, budget)), .alpha = std::ranges::clamp(phase_, 0., 1.)
   };
 }
 
@@ -248,7 +259,8 @@ auto FramePacer::begin_at(std::int64_t now) -> void {
     config_.fast_mode && config_.display_hz >= 10
       ? std::ranges::max(period_, static_cast<std::int64_t>(std::llround(1e9 / config_.display_hz)))
       : period_;
-  if (origin_ && now - origin_ > 21 * stall_period) reset_deadline();
+  auto const anchor = config_.external_clock ? last_slot_.value_or(now) : origin_;
+  if ((config_.external_clock || anchor) && now - anchor > 21 * stall_period) reset_deadline();
   start_ = now;
   if (!origin_) origin_ = now - dynamic_delay_ns();
 }
@@ -303,6 +315,7 @@ auto FramePacer::present_throttled(PresentQuery query) const noexcept -> bool {
 }
 
 auto FramePacer::present_due(double display_hz, bool rendered) noexcept -> bool {
+  if (config_.external_clock && !config_.uncapped) return rendered;
   if (!present_throttled({display_hz, config_.fast_mode ? config_.fast_hz : config_.tick_hz, config_.fast_mode})) {
     credit_ = 0;
     due_    = false;
@@ -340,11 +353,12 @@ auto FramePacer::finish_at(std::int64_t end, std::int64_t present_ns, VBlankSamp
     // The clock stopped between begin and present. Never turn this gap into work or skipped ticks.
     reset_deadline();
     origin_ = end + period_;
-    return config_.uncapped ? end : origin_;
+    return config_.uncapped || config_.external_clock ? end : origin_;
   }
-  if (rendered || !split_) work_ = elapsed - std::ranges::clamp(present_ns, std::int64_t{0}, elapsed);
+  if (rendered || (!split_ && !config_.external_clock))
+    work_ = elapsed - std::ranges::clamp(present_ns, std::int64_t{0}, elapsed);
   if (rendered) record_work(work_);
-  if (config_.uncapped) return end;
+  if (config_.uncapped || config_.external_clock) return end;
   // Apply the delay as a phase offset, never as an extra wait on every tick.
   origin_             += period_;
   bool const acquiring = !anchored_;
