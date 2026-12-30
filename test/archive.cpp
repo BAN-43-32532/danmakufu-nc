@@ -93,8 +93,8 @@ auto sx_mounts(fs::path const& root) -> void {
   host.unmount(first);
   check(host.mounted(second) && !host.mounted(first));
   archiver_app::Model model;
-  auto const         directory = engine::io::utf8_path((root / "wide").native());
-  model.browsing               = true;
+  auto const          directory = engine::io::utf8_path((root / "wide").native());
+  model.browsing                = true;
   check(!model.drop(std::array{directory}, "wrong"));
   check(model.browsing && model.archive_path == directory && model.last_error == engine::error::invalid_stream);
   check(!model.can_process() && model.retry_folder() && model.retry_target() == directory);
@@ -105,7 +105,7 @@ auto sx_mounts(fs::path const& root) -> void {
 
 auto round_trip(fs::path const& root, arc::Format format, bool compressed) -> void {
   auto dir  = root / std::format("tree-{}-{}", std::to_underlying(format), compressed);
-  dir      /= format == arc::Format::classic_cp936 ? L"简体龙" : L"弾幕風";
+  dir      /= engine::io::native_path(format == arc::Format::classic_cp936 ? "简体龙" : "弾幕風");
   auto deep = dir;
   for (int i = 0; i < 12; ++i) deep /= L"long_directory_name_012345";
   write(dir / "empty.txt", {});
@@ -113,7 +113,11 @@ auto round_trip(fs::path const& root, arc::Format format, bool compressed) -> vo
   write(deep / "image.PNG", std::string(4096, 'p'));
   std::vector<arc::PackInput> items;
   std::size_t                 skipped{};
+#ifdef _WIN32
   std::array paths{engine::io::utf8_path(dir.native()), "\\\\?\\" + engine::io::utf8_path(dir.native())};
+#else
+  std::array paths{dir.string(), (dir / ".").string()};
+#endif
   check(arc::collect_inputs(paths, items, &skipped).has_value() && items.size() == 3 && skipped == 3);
   auto             path = engine::io::utf8_path((root / "sample.dat").native());
   arc::PackOptions options{.format = format, .compress_table = compressed, .threads = 1};
@@ -149,11 +153,12 @@ auto round_trip(fs::path const& root, arc::Format format, bool compressed) -> vo
   engine::vfs::FileSystem mounted;
   auto                    result = mounted.mount(path);
   check(result && *result && vfs && vfs->size() == items.size());
-  auto const module = engine::io::utf8_path(root.native());
+  auto const               module = engine::io::utf8_path(root.native());
   engine::runtime::VfsHost host(module);
-  std::string conflict;
+  std::string              conflict;
   check(host.mount(path, conflict).value_or(false));
-  auto const& nested = std::ranges::max_element(items, {}, [](auto const& item) { return item.directory.size(); })->directory;
+  auto const& nested =
+    std::ranges::max_element(items, {}, [](auto const& item) { return item.directory.size(); })->directory;
   auto const prefix = nested.substr(0, nested.find_first_of("/\\"));
   check(!prefix.empty() && mounted.has_directory(prefix) && host.has_directory(prefix + "/"));
   check(host.has_directory(nested) && host.has_directory(module + "\\" + nested + "./"));
@@ -212,12 +217,12 @@ auto word(std::uint32_t n) -> std::string {
 
 auto fixture(std::string const& dir, std::string const& name, bool duplicate = false, std::string payload = "abc")
   -> std::string {
-  auto field  = [](std::string const& text) { return word(static_cast<std::uint32_t>(text.size())) + text; };
+  auto       field  = [](std::string const& text) { return word(static_cast<std::uint32_t>(text.size())) + text; };
   auto const length = word(static_cast<std::uint32_t>(payload.size()));
   auto       body   = field(dir) + field(name) + word(1) + length + length;
-  auto count  = duplicate ? 2u : 1u;
-  auto size   = static_cast<std::uint32_t>(body.size() + 4);
-  auto record = word(size) + body + word(20 + count * (4 + size));
+  auto       count  = duplicate ? 2u : 1u;
+  auto       size   = static_cast<std::uint32_t>(body.size() + 4);
+  auto       record = word(size) + body + word(20 + count * (4 + size));
   return "ArchiveFile" + word(count) + std::string(5, '\0') + record + (duplicate ? record : "") + payload;
 }
 
@@ -368,11 +373,10 @@ auto command_line(fs::path const& root, fs::path const& exe) -> void {
   run({"unpack", dat, dest.string(), "--no-overwrite"}, 0);
   run({"unpack", dat, dest.string(), "--no-overwrite"}, 1);
   check(read(dest / "cli" / "sample.png") == read(src / "sample.png"));
-  auto ph3sx = (root / "cli-ph3sx.dat").string();
+  auto ph3sx  = (root / "cli-ph3sx.dat").string();
   auto ph3out = root / "ph3sx-out";
   run({"pack", ph3sx, src.string(), "--format=ph3sx", "--key=fixture secret"}, 0);
-  check(run({"list", ph3sx, "--format=ph3sx", "--key=fixture secret"}, 0)
-          .contains("cli/sample.png\t3\t3\traw"));
+  check(run({"list", ph3sx, "--format=ph3sx", "--key=fixture secret"}, 0).contains("cli/sample.png\t3\t3\traw"));
   run({"verify", ph3sx, "--format=ph3sx", "--key=fixture secret"}, 0);
   run({"verify", ph3sx, "--format=ph3sx", "--key=wrong"}, 1);
   run({"unpack", ph3sx, ph3out.string(), "--format=ph3sx", "--key=fixture secret"}, 0);
@@ -407,6 +411,7 @@ auto luminance(ImVec4 c) -> double {
   return .2126 * linear(c.x) + .7152 * linear(c.y) + .0722 * linear(c.z);
 }
 
+#ifdef _WIN32
 auto capture_archive() -> void {
   using namespace engine;
   std::error_code ec;
@@ -442,14 +447,14 @@ auto capture_archive() -> void {
                       .size        = static_cast<std::uint64_t>(28150 + i * 1143)},
             .checked  = i != 1 && i != 4,
             .selected = i == 0 || i == 2,
-            .search = arc::folded(name)
+            .search   = arc::folded(name)
           });
         }
         model.filter_sources({});
       }
       if (state == 2) {
         arc::ArchiveSummary summary{};
-        summary.format=arc::Format::ph3sx;
+        summary.format = arc::Format::ph3sx;
         for (int i = 0; i < 12; ++i) {
           auto name = std::format("stage_{:02}.dnh", i);
           summary.entries.push_back(
@@ -538,6 +543,7 @@ auto capture_archive() -> void {
   );
 }
 
+#endif
 auto folder_unpack(fs::path const& root) -> void {
   using archiver_app::path_text;
   using archiver_app::process_folder;
@@ -551,7 +557,7 @@ auto folder_unpack(fs::path const& root) -> void {
     fs::create_hard_link(root / "cli.dat", tree / relative);
   write(tree / "other" / "plain.txt", "plain");
   write(tree / "bad.dat", "invalid");
-  auto               source = path_text(tree);
+  auto                source = path_text(tree);
   archiver_app::Model model;
   model.browsing = true;
   check(model.drop(std::array{source}) && model.browsing && model.batch());
@@ -593,8 +599,8 @@ auto model_and_view(fs::path const& root) -> void {
   for (auto const& text: labels::strings)
     for (auto value: text) check(!value.empty() && engine::text::from_utf8(value).has_value());
   archiver_app::View view;
-  auto&             model = view.model;
-  auto              dir   = root / "inputs";
+  auto&              model = view.model;
+  auto               dir   = root / "inputs";
   write(dir / "a.dat", "data");
   write(dir / "b.txt", "b");
   check(model.drop(std::array{engine::io::utf8_path(dir.native())}) && model.sources.size() == 2);
@@ -719,7 +725,7 @@ auto model_and_view(fs::path const& root) -> void {
   );
   check(view.job_options(true).key.empty());
   model.options.format = arc::Format::ph3sx;
-  auto snapshot = view.job_options(true);
+  auto snapshot        = view.job_options(true);
   check(snapshot.key == "fixture secret" && view.job_options(false).key == snapshot.key);
   view.show_key = true;
   view.close_archive();
@@ -743,7 +749,7 @@ auto model_and_view(fs::path const& root) -> void {
         engine::config_ui::ThemeMode::high_contrast}) {
     view.palette = engine::config_ui::palette_for(theme);
     engine::imgui::apply_theme(theme, 1);
-    auto const& colors = gui::GetStyle().Colors;
+    auto const& colors  = gui::GetStyle().Colors;
     auto        matches = [&](int id, std::uint32_t rgb) {
       auto expected = engine::imgui::color(rgb);
       auto actual   = colors[id];
@@ -752,7 +758,7 @@ auto model_and_view(fs::path const& root) -> void {
     matches(ImGuiCol_Header, view.palette.control_hover);
     matches(ImGuiCol_HeaderHovered, view.palette.control_active);
     matches(ImGuiCol_CheckboxSelectedBg, view.palette.control_active);
-    auto        fg = luminance(colors[ImGuiCol_Text]), bar = luminance(colors[ImGuiCol_PlotHistogram]);
+    auto fg = luminance(colors[ImGuiCol_Text]), bar = luminance(colors[ImGuiCol_PlotHistogram]);
     check((std::ranges::max(fg, bar) + .05) / (std::ranges::min(fg, bar) + .05) >= 4.5);
     if (theme == engine::config_ui::ThemeMode::dark) {
       check(luminance(colors[ImGuiCol_HeaderHovered]) > luminance(colors[ImGuiCol_Header]));
@@ -775,15 +781,15 @@ auto model_and_view(fs::path const& root) -> void {
 }  // namespace
 
 auto main(int argc, char** argv) -> int {
-  auto const arguments = engine::platform::normalize_arguments(argc, argv);
+  auto const                              arguments = engine::platform::normalize_arguments(argc, argv);
   std::span<std::string_view const> const options{arguments};
   if (options.empty()) return 2;
   {
     std::array<std::string_view, 2> gui_args{"tool", "--allow-multiple"};
-    auto gui = engine::platform::startup_arguments(gui_args);
+    auto                            gui = engine::platform::startup_arguments(gui_args);
     check(gui.allow_multiple && gui.options.empty());
     std::array<std::string_view, 3> cli_args{"tool", "--help", "--allow-multiple"};
-    auto cli = engine::platform::startup_arguments(cli_args);
+    auto                            cli = engine::platform::startup_arguments(cli_args);
     check(cli.allow_multiple && cli.options.size() == 1 && cli.options.front() == cli_args[1]);
   }
   static_assert(engine::vfs::fnv1a("Mima for Touhou 18") == 0x733f7b7bu);
@@ -809,7 +815,7 @@ auto main(int argc, char** argv) -> int {
   auto [base, step] = engine::vfs::ph3sx_keys({});
   check(base == 46 && step == 179);
   std::array<std::byte, 28> header{};
-  std::array<std::byte, 3> table{};
+  std::array<std::byte, 3>  table{};
   engine::vfs::shift_block(header, base, step);
   check(header.back() == std::byte{15} && base == 194);
   engine::vfs::shift_block(table, base, step);
@@ -827,18 +833,22 @@ auto main(int argc, char** argv) -> int {
   auto nested = root;
   while (nested.native().size() < 275) nested /= "directory_123456789";
   auto const name = "中文弾幕風.txt";
-  write(nested / *engine::text::from_utf8(name), "long path");
-  auto files = engine::io::list_directory(*engine::text::to_utf8(nested.native()));
+  write(nested / engine::io::native_path(name), "long path");
+  auto files = engine::io::list_directory(engine::io::utf8_path(nested.native()));
   check(files && files->size() == 1 && files->front().name == name && files->front().is_regular_file);
-  check(fs::remove(engine::io::extended_path((nested / *engine::text::from_utf8(name)).native())));
+  check(fs::remove(engine::io::extended_path((nested / engine::io::native_path(name)).native())));
   while (nested != root) {
     check(fs::remove(engine::io::extended_path(nested.native())));
     nested = nested.parent_path();
   }
   sx_mounts(root);
   failures(root);
+#ifdef _WIN32
   command_line(root, fs::path(options[0]).parent_path() / "dnc_archiver.exe");
   if (options.size() == 2 && options[1] == "--capture-warp") capture_archive();
+#else
+  command_line(root, fs::path(options[0]).parent_path() / "dnc_archiver");
+#endif
   model_and_view(root);
   check(root.parent_path() == fs::current_path() && root.filename().string().starts_with("archive-test-"));
   check(fs::remove_all(root) > 0);

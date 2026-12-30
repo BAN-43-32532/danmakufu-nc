@@ -6,8 +6,9 @@ import dnc.vendor.sdl;
 namespace {
 using namespace engine::graphics;
 
+template<class Backend>
 auto verify() -> int {
-  GlBackend api;
+  Backend api;
   if (!api.initialize({.width = 64, .height = 48})) return 1;
   auto const a = api.create_render_target({64, 48, true, 4});
   auto const b = api.create_render_target(128, 80);
@@ -27,6 +28,21 @@ auto verify() -> int {
   if (channel(64, 20, 0) != 255 || channel(64, 60, 2) != 255 || channel(0, 20, 0) != 0) return 5;
   frame.presents.front().config.stretch_fill = true;
   if (!api.submit(frame) || !api.readback_rgba(*b, w, h, pixels) || channel(0, 20, 0) != 255) return 6;
+  for (auto mode:
+       {present_filter::compat_bilinear,
+        present_filter::integer_nearest,
+        present_filter::sharp_bilinear,
+        present_filter::bicubic_lanczos,
+        present_filter::easu}) {
+    auto& cfg      = frame.presents.front().config;
+    cfg.filter     = mode;
+    cfg.enable_cas = true;
+    cfg.aa         = present_aa::fxaa;
+    if (
+      !api.submit(frame) || !api.readback_rgba(*b, w, h, pixels) || channel(64, 20, 0) < 254 || channel(64, 60, 2) < 254
+    )
+      return 11;
+  }
   frame.presents.clear();
   pass.sprites.clear();
   auto& draw    = pass.draws.emplace_back();
@@ -60,7 +76,13 @@ auto verify() -> int {
 }  // namespace
 
 auto main() -> int {
-  auto const rc = verify();
+#if defined(DNC_TEST_VULKAN)
+  if (auto rc = verify<VulkanBackend>()) {
+    SDL_Log("vulkan test result %d (%s)", rc, SDL_GetError());
+    return 100 + rc;
+  }
+#endif
+  auto const rc = verify<GlBackend>();
   if (rc) SDL_Log("gl test result %d (%s)", rc, SDL_GetError());
   return rc;
 }

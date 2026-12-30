@@ -1,7 +1,9 @@
 #include <version>
 #include <cstdio>
 #include <quadmath.h>
-#include <windows.h>
+#ifdef _WIN32
+#  include <windows.h>
+#endif
 import std;
 import dnc.engine.core.callback;
 import dnc.engine.core.archive;
@@ -543,8 +545,9 @@ auto zlabel_sprite_animation(engine::dx::Device& device) -> void {
   auto check_rect = [&](int id, bool first) -> void {
     auto* sprite{client.get_object_pointer(id)->prim_part()};
     auto  uv = [&](int index) -> engine::math::Vec2 {
-      if (sprite->flat()) return static_cast<engine::dx::Plane*>(sprite)->buffer.vertices()[index].texcoord;
-      return static_cast<engine::dx::Billboard*>(sprite)->buffer.vertices()[index].texcoord;
+      if (sprite->flat())
+        return static_cast<engine::dx::Plane*>(sprite)->buffer.vertices()[static_cast<std::size_t>(index)].texcoord;
+      return static_cast<engine::dx::Billboard*>(sprite)->buffer.vertices()[static_cast<std::size_t>(index)].texcoord;
     };
     check(uv(0) == engine::math::Vec2{first ? 2.f / 32 : 12.f / 32, first ? 4.f / 32 : 8.f / 32});
     check(uv(3) == engine::math::Vec2{first ? 10.f / 32 : 20.f / 32, first ? 12.f / 32 : 16.f / 32});
@@ -1666,7 +1669,7 @@ void standard_library() {
       check(stage.ObjMove_GetSpeedX(shot) == 0);
       stage.ObjShot_SetDelayMode(shot, 1, 3, 4);
       stage.ObjShot_SetDelayScaleParameter(shot, 1, 5, 10);
-      auto& style = world->shot_extras().styles.get(shot);
+      auto& style = world->shot_extras().styles.get(static_cast<unsigned>(shot));
       check(style.size.evaluate({.remaining = 5, .mode = style.mode}) == 2.);
       stage.ObjShot_SetIntersectionScaleXY(shot, 1.25);
       check(style.scale_x == 1.25 && style.scale_y == 1.25);
@@ -1740,7 +1743,7 @@ void standard_library() {
         check(id >= 0);
         for (auto interval: {5, 0}) {
           stage.Func_ObjShot_SetGrazeInvalidFrame({id, interval});
-          check(world->shots_.interval[world->row_index(id)] == interval);
+          check(world->shots_.interval[world->row_index(static_cast<unsigned>(id))] == interval);
         }
       }
       beam.history().push({2., 3.}, 32);
@@ -1759,7 +1762,7 @@ void standard_library() {
         && stage.ObjCrLaser_GetNodeColor(curve, handle).index_as_array(1).as_int() == 52
       );
       check(stage.ObjCrLaser_GetNodeWidthScale(curve, handle) == 2.);
-      auto& trail = *world->shot_extras().styles.find(curve);
+      auto& trail = *world->shot_extras().styles.find(static_cast<unsigned>(curve));
       beam.history().push({8., 12.}, 32);
       // A raw history push bypasses the parallel handle insertion in run_frame_step.
       trail.nodes.push_front({.handle = ++world->node_serial, .angle = {}});
@@ -2293,13 +2296,13 @@ void pages() {
   for (unsigned i = 0; i < tasks.size(); ++i) {
     unsigned pos = (i * i + 13) % (i + 1);
     queue.insert(pos, &tasks[i]);
-    ordered.insert(ordered.begin() + pos, &tasks[i]);
+    ordered.insert(ordered.begin() + static_cast<std::ptrdiff_t>(pos), &tasks[i]);
     for (unsigned j = 0; j <= i; ++j) check(queue[j] == ordered[j]);
   }
   while (!ordered.empty()) {
     auto pos = ordered.size() / 3;
     queue.erase(pos);
-    ordered.erase(ordered.begin() + pos);
+    ordered.erase(ordered.begin() + static_cast<std::ptrdiff_t>(pos));
     check(queue.size() == ordered.size());
     for (unsigned j = 0; j < ordered.size(); ++j) check(queue[j] == ordered[j]);
   }
@@ -3622,7 +3625,7 @@ auto stage_preparation(std::filesystem::path const& path) -> void {
   auto&      api       = game::context();
   auto const directory = path.parent_path() / (path.stem().string() + "-asset");
   check(std::filesystem::create_directory(directory));
-  Runtime                              runtime{{}, directory.native()};
+  Runtime                              runtime{{}, engine::io::wide_path(directory.native())};
   fixture::script_engine::Installation install{runtime};
   auto const                           nested = directory / "nested.txt";
   auto const                           entry  = directory / "entry.txt";
@@ -3636,7 +3639,7 @@ auto stage_preparation(std::filesystem::path const& path) -> void {
     if (pass == 2) test_files::write(nested, R"(@Initialize {ObjSound_Load(0,"effect.wav");})");
     game::StgStageScript probe{nullptr};
     probe.set_script_engine_cache(std::make_unique<game::ScriptEngineCache>());
-    check(probe.set_source_from_file(entry.native()) && probe.compile_source_unit());
+    check(probe.set_source_from_file(engine::io::wide_path(entry.native())) && probe.compile_source_unit());
     auto const& assets = probe.compiled_engine()->assets;
     check(assets.hit == (pass == 1));
     check(assets.paths.size() == 1 && assets.paths.front().name.ends_with(pass == 2 ? "effect.wav" : "atlas.png"));
@@ -3886,7 +3889,7 @@ auto stage_extensions(std::filesystem::path const& path) -> void {
   host.Func_ObjEnemy_SetLife({enemy, 71.});
   auto const other = host.Obj_Clone(enemy);
   check(other >= 0 && other != enemy);
-  auto* enemy_copy = game::as_stg<game::StgEnemyObject>(world->get_object_pointer(other));
+  auto* enemy_copy = game::as_stg<game::StgEnemyObject>(world->get_object_pointer(static_cast<unsigned>(other)));
   check(enemy_copy && enemy_copy->get_life() == 71.);
   host.delete_object(enemy);
   auto box = enemy_copy->get_intersection_relative_target(0);
@@ -3997,7 +4000,7 @@ auto combat_events(std::filesystem::path const& path) -> void {
     hits.add_target(body);
     hits.add_target(engine::collision::Circle{20., 30., 1.}, bullet.register_target());
     hits.run_frame_step();
-    check(world->is_shot_slot(key) == graze);
+    check(world->is_shot_slot(static_cast<unsigned>(key)) == graze);
   }};
   contact(false);
   check(player->get_state() == Player::STATE_HIT && sequence() == 1);
@@ -4023,7 +4026,7 @@ auto combat_events(std::filesystem::path const& path) -> void {
   check(sequence() == 12341 && player->get_state() == Player::STATE_HIT);
 
   int const enemy_id{static_cast<int>(script->Func_ObjEnemy_Create(131))};
-  auto*     enemy{game::as_stg<game::StgEnemyObject>(world->get_object_pointer(enemy_id))};
+  auto*     enemy{game::as_stg<game::StgEnemyObject>(world->get_object_pointer(static_cast<unsigned>(enemy_id)))};
   auto      args{std::array{ScriptValue::integer(enemy_id)}};
   check(enemy && script->request_event(992, args).as_real() == 15.);
   enemy->set_life(100.);
@@ -4042,7 +4045,7 @@ auto combat_events(std::filesystem::path const& path) -> void {
   enemy->simulate();
   target.world      = world.get();
   target.normal     = shot.object_id;
-  target.generation = world->slot_ticket(shot.object_id);
+  target.generation = world->slot_ticket(static_cast<unsigned>(shot.object_id));
   shot.set_spell_factor(true);
   enemy->handle_intersection(nullptr, &target);
   check(enemy->get_life() == 75. && script->request_event(993, args).as_real() == 0.);
@@ -4168,11 +4171,11 @@ ShotData { id=21 rect=(2,3,9,10) collision=(3,-1,2) fixed_angle=false delay_colo
     device.image.emplace([&](std::string const&, engine::dx::ImageRequest) { return ++attempts == 1 ? stale : sheet; });
     auto const key = ScriptValue{types->get_string_type(), std::string_view{"transient.png"}};
     api.Func_ObjPrimitive_SetTexture(sprite, key);
-    check(world->sprites_.texture[world->row_index(sprite)] == stale);
+    check(world->sprites_.texture[world->row_index(static_cast<unsigned>(sprite))] == stale);
     textures.cancel(stale);
     api.Func_ObjPrimitive_SetTexture(sprite, key);
     api.Func_ObjPrimitive_SetTexture(sprite, key);
-    check(attempts == 2 && world->sprites_.texture[world->row_index(sprite)] == sheet);
+    check(attempts == 2 && world->sprites_.texture[world->row_index(static_cast<unsigned>(sprite))] == sheet);
     stale    = textures.reserve("async.png").entry;
     attempts = 0;
     check(api.Func_LoadTextureInLoadThread("async.png") && attempts == 1);
@@ -4711,10 +4714,10 @@ void routed_events() {
       movement->set_position_x(100);
       movement->set_position_y(-1000);
       items->apply_clip(item);
-      check(world->is_existing_object(item));
+      check(world->is_existing_object(static_cast<unsigned>(item)));
       movement->set_position_x(393);
       items->apply_clip(item);
-      check(!world->is_existing_object(item));
+      check(!world->is_existing_object(static_cast<unsigned>(item)));
 
       test_files::write(path, R"(
         let last = 0;
@@ -5713,7 +5716,7 @@ int main(int argc, char** argv) {
       auto             path    = std::filesystem::absolute(std::filesystem::path{argv[i + 1]});
       auto             compile = [&]<class Host>() {
         Host host{nullptr};
-        if (host.set_source_from_file(path.native()) && host.compile_source_unit())
+        if (host.set_source_from_file(engine::io::wide_path(path.native())) && host.compile_source_unit())
           std::println("PASS {}", argv[i + 1]);
         else {
           ++failed;
