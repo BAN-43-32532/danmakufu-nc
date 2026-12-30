@@ -785,6 +785,50 @@ auto expect_pixels(
   );
 }
 
+auto webp_formats() -> void {
+  {
+    ImageBytes data{82, 73, 70,  70,  40,  0,   0,   0,  87,  69, 66,  80, 86,  80,  56, 76,
+                    27, 0,  0,   0,   47,  1,   64,  0,  16,  31, 48,  75, 99,  57,  50, 66,
+                    2,  34, 218, 164, 121, 230, 122, 28, 136, 48, 214, 33, 162, 255, 17, 0};
+    auto const info = image::probe(bytes(data));
+    check(
+      info && info->format == image::image_format::webp && info->channels == 4 && info->width == 2 && info->height == 2
+    );
+    auto const decoded = image::decode(bytes(data));
+    check(decoded && decoded->rgba.size() == 16);
+    constexpr auto alpha = std::to_array({128, 255, 64, 7});
+    constexpr auto color = std::to_array({150, 75, 50});
+    for (auto i = 0uz; i < 4; ++i) {
+      check(decoded->rgba[i * 4 + 3] == alpha[i]);
+      for (auto c = 0uz; c < 3; ++c) check(std::abs(decoded->rgba[i * 4 + c] - color[c]) <= 0);
+    }
+    data.pop_back();
+    check(!image::probe(bytes(data)) && !image::decode(bytes(data)));
+  }
+  {
+    ImageBytes data{82,  73,  70, 70,  94,  0,   0,   0,   87,  69,  66,  80,  86,  80,  56,  88,  10,
+                    0,   0,   0,  16,  0,   0,   0,   1,   0,   0,   1,   0,   0,   65,  76,  80,  72,
+                    5,   0,   0,  0,   0,   128, 255, 64,  7,   0,   86,  80,  56,  32,  50,  0,   0,
+                    0,   208, 1,  0,   157, 1,   42,  2,   0,   2,   0,   0,   128, 8,   37,  160, 2,
+                    116, 186, 1,  248, 0,   3,   176, 0,   254, 250, 51,  203, 255, 116, 245, 237, 61,
+                    123, 79,  95, 212, 207, 255, 165, 193, 250, 56,  223, 163, 141, 255, 165, 32,  0};
+    auto const info = image::probe(bytes(data));
+    check(
+      info && info->format == image::image_format::webp && info->channels == 4 && info->width == 2 && info->height == 2
+    );
+    auto const decoded = image::decode(bytes(data));
+    check(decoded && decoded->rgba.size() == 16);
+    constexpr auto alpha = std::to_array({128, 255, 64, 7});
+    constexpr auto color = std::to_array({150, 75, 50});
+    for (auto i = 0uz; i < 4; ++i) {
+      check(decoded->rgba[i * 4 + 3] == alpha[i]);
+      for (auto c = 0uz; c < 3; ++c) check(std::abs(decoded->rgba[i * 4 + c] - color[c]) <= 5);
+    }
+    data.pop_back();
+    check(!image::probe(bytes(data)) && !image::decode(bytes(data)));
+  }
+}
+
 auto dds_dx10() -> void {
   for (auto const format: {71, 72, 74, 75, 77, 78, 80, 83, 95, 96, 98, 99, 10, 28, 87}) {
     auto const block = format == 71 || format == 72 || format == 80 ? 8uz : 16uz;
@@ -973,6 +1017,7 @@ auto gif_frame() -> void {
 auto images() -> void {
   dds_formats();
   dds_dx10();
+  webp_formats();
   bitmap_formats();
   tga_formats();
   gif_frame();

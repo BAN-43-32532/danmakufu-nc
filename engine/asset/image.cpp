@@ -8,6 +8,7 @@ module;
 module dnc.engine.asset.image;
 import std;
 import dnc.vendor.deflate;
+import dnc.vendor.webp;
 #if defined(__linux__) && defined(__GNUC__) && !defined(__clang__)
 import dnc.vendor.intrinsic;
 #endif
@@ -127,6 +128,24 @@ auto dds_header(bytes_view data) -> result<ImageInfo> {
 auto header(bytes_view data, Image* output) -> result<ImageInfo> {
   auto const* p = data.data();
   if (std::ranges::starts_with(data, std::string_view{"DDS "})) return dds_header(data);
+  // RIFF size excludes its FourCC and size field. Only still images have a single texture payload.
+  if (
+    data.size() >= 12
+    && std::ranges::starts_with(data, std::string_view{"RIFF"})
+    && std::ranges::equal(data.subspan(8, 4), std::string_view{"WEBP"})
+  ) {
+    if (le32(p + 4) != data.size() - 8) return invalid;
+    WebPBitstreamFeatures features{};
+    if (WebPGetFeatures(p, data.size(), &features) != VP8_STATUS_OK || features.width <= 0 || features.height <= 0)
+      return invalid;
+    if (features.has_animation) return std::unexpected(error::unsupported_format);
+    return ImageInfo{
+      image_format::webp,
+      static_cast<unsigned>(features.width),
+      static_cast<unsigned>(features.height),
+      static_cast<byte>(features.has_alpha ? 4 : 3)
+    };
+  }
   if (
     std::ranges::starts_with(data, std::string_view{"GIF87a"})
     || std::ranges::starts_with(data, std::string_view{"GIF89a"})
@@ -865,6 +884,11 @@ auto decode(std::span<std::byte const> bytes, DecodeDiagnostic* diagnostic) -> r
   bool ok{true};
   if (diagnostic) diagnostic->stage = "pixel_data_invalid";
   switch (format) {
+  case image_format::webp:
+    image.rgba.resize(4uz * w * h);
+    ok = WebPDecodeRGBAInto(data.data(), data.size(), image.rgba.data(), image.rgba.size(), static_cast<int>(4 * w))
+      != nullptr;
+    break;
   case image_format::png:
     ok = Png{.depth = data[24], .type = data[25], .channels = channels, .diagnostic = diagnostic}.decode(data, image);
     break;

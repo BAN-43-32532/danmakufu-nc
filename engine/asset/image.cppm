@@ -4,7 +4,19 @@ import dnc.engine.graphics.pixel;
 import dnc.engine.core.type;
 
 export namespace engine::image {
-enum class image_format : std::uint8_t { png, bmp, tga, jpeg, dds_bc3, dds_bc1, dds_bc2, dds_rgb, gif, dds_native };
+enum class image_format : std::uint8_t {
+  png,
+  bmp,
+  tga,
+  jpeg,
+  dds_bc3,
+  dds_bc1,
+  dds_bc2,
+  dds_rgb,
+  gif,
+  dds_native,
+  webp
+};
 
 struct ImageInfo {
   image_format  format{};
