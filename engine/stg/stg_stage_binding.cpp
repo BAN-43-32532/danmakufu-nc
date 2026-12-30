@@ -39,9 +39,10 @@ auto stg_make(auto&&... args) -> std::shared_ptr<T> {
 auto StgStageScript::collision_state(int id) -> stg::IntersectionState* {
   if (obj_manager_ == nullptr) return nullptr;
   auto& world = static_cast<StgStageScriptObjectManager&>(object_table());
-  if (!world.is_shot_slot(id)) return as_stg<StgIntersectionObject>(world.get_object_pointer(id));
+  if (!world.is_shot_slot(static_cast<unsigned>(id)))
+    return as_stg<StgIntersectionObject>(world.get_object_pointer(static_cast<unsigned>(id)));
   if (auto* hit = world.hit_target(id, false).get()) return hit;
-  return world.shot_extras().records.find(id);
+  return world.shot_extras().records.find(static_cast<unsigned>(id));
 }
 
 namespace {
@@ -124,7 +125,6 @@ auto StgStageScript::create_normal_shot(StgStageScript* script, double const* ar
 }
 
 auto StgStageScript::create_item(ItemRequest request) -> int {
-  using StgMovePattern                     = stg::MovePattern;
   auto [custom, type, x, y, score, target] = request;
   if (!typed_stage()) {
     x = number<int>(x);
@@ -147,7 +147,7 @@ auto StgStageScript::create_item(ItemRequest request) -> int {
     if (!mover->get_pattern()) return ID_INVALID;
     mover->set_position_x(x);
     mover->set_position_y(y);
-    objects->items_.score[objects->row_index(id)] = score;
+    objects->items_.score[objects->row_index(static_cast<unsigned>(id))] = score;
     mover->get_pattern()->set_to_position(target.value_or(Position{x, y - 128.}));
     if (custom) {
       items->set_image_ref({id, type});
@@ -638,7 +638,7 @@ auto StgStageScript::Func_GetEnemyBossObjectID() -> ScriptValue {
       auto const& list_enemy = data->get_enemy_object_list();
       list_ld.reserve(list_enemy.size());
       for (int i_enemy = 0; std::cmp_less(i_enemy, list_enemy.size()); i_enemy++) {
-        auto const& obj = list_enemy[i_enemy];
+        auto const& obj = list_enemy[static_cast<std::size_t>(i_enemy)];
         if (obj->is_deleted()) continue;
         int id = obj->get_object_id();
         list_ld.push_back(id);
@@ -741,12 +741,12 @@ auto StgStageScript::Func_GetEnemyIntersectionPosition(GetEnemyIntersectionPosit
       std::vector<std::int64_t> list_dist_copy = list_dist;
 
       for (int i_res = 0; std::cmp_less(i_res, list_res_copy.size()); i_res++) {
-        POINT&       pos  = list_res_copy[i_res];
+        POINT&       pos  = list_res_copy[static_cast<std::size_t>(i_res)];
         std::int64_t dist = target_distance({pos.x, pos.y}, {pos_x, pos_y});
         for (int i_dist = 0; std::cmp_less(i_dist, list_dist_copy.size()); i_dist++) {
-          if (dist == list_dist_copy[i_dist]) {
-            list_res[i_dist]       = pos;
-            list_dist_copy[i_dist] = -1;
+          if (dist == list_dist_copy[static_cast<std::size_t>(i_dist)]) {
+            list_res[static_cast<std::size_t>(i_dist)]       = pos;
+            list_dist_copy[static_cast<std::size_t>(i_dist)] = -1;
             break;
           }
         }
@@ -784,7 +784,7 @@ auto StgStageScript::Func_GetEnemyIntersectionPosition(GetEnemyIntersectionPosit
       if (dist >= worst) continue;
 
       for (int i_dist = 0; std::cmp_less(i_dist, list_dist.size()); i_dist++) {
-        if (dist < list_dist[i_dist]) {
+        if (dist < list_dist[static_cast<std::size_t>(i_dist)]) {
           list_res.insert(list_res.begin() + i_dist, pos);
           list_res.pop_back();
           list_dist.insert(list_dist.begin() + i_dist, dist);
@@ -1016,7 +1016,6 @@ auto StgStageScript::Func_CreateShotB1(CreateShotB1Args params) -> int {
   if (obj_manager_ == nullptr) return {};
   auto& [pos_x, pos_y, speed_x, speed_y, id_shot, delay] = params;
   using ShotView                                         = ShotViewType;
-  using StgMovePattern                                   = stg::MovePattern;
   if (!stage_controller_) return {};
   auto* const manager = stage_controller_->get_shot_manager();
   if (!manager) return ID_INVALID;
@@ -1046,7 +1045,6 @@ auto StgStageScript::Func_CreateShotB2(CreateShotB2Args params) -> int {
   if (obj_manager_ == nullptr) return {};
   auto& [pos_x, pos_y, speed_x, speed_y, accel_x, accel_y, max_speed_x, max_speed_y, id_shot, delay] = params;
   using ShotView                                                                                     = ShotViewType;
-  using StgMovePattern                                                                               = stg::MovePattern;
   if (!stage_controller_) return {};
   auto* const manager = stage_controller_->get_shot_manager();
   if (!manager) return ID_INVALID;
@@ -1080,7 +1078,6 @@ auto StgStageScript::Func_CreateShotOB1(CreateShotOB1Args params) -> int {
   if (obj_manager_ == nullptr) return {};
   auto& [t_id, speed_x, speed_y, id_shot, delay] = params;
   using ShotView                                 = ShotViewType;
-  using StgMovePattern                           = stg::MovePattern;
   if (!stage_controller_) return {};
   auto* const manager = stage_controller_->get_shot_manager();
   if (!manager) return ID_INVALID;
@@ -1275,7 +1272,8 @@ auto StgStageScript::Func_ObjShot_SetGrazeInvalidFrame(ObjShot_SetGrazeInvalidFr
   if (obj_manager_ == nullptr) return;
   auto& [id, frames] = params;
   auto& world        = object_table();
-  if (world.is_shot_slot(id)) world.shots_.interval[world.row_index(id)] = frames;
+  if (world.is_shot_slot(static_cast<unsigned>(id)))
+    world.shots_.interval[world.row_index(static_cast<unsigned>(id))] = frames;
 }
 
 auto StgStageScript::Func_GetShotCount(int target) -> double {
@@ -1390,7 +1388,7 @@ auto StgStageScript::Func_StartShotScript(std::string path) -> void {
 
   path = PathProperty::get_unique(path);
 
-  std::int64_t id_script = script_manager->load_script_file(io::native_path(path), TYPE_SHOT);
+  std::int64_t id_script = script_manager->load_script_file(io::wide_path(path), TYPE_SHOT);
   script_manager->start_loaded_script(id_script);
   if (script_manager->is_error()) return report_script_error(script_manager->load_error());
   script_manager->set_shot_script_id(id_script);
@@ -1440,7 +1438,7 @@ auto StgStageScript::Func_CreateItemScore(CreateItemScoreArgs params) -> int {
   if (!move) return ID_INVALID;
   move->set_position_x(x);
   move->set_position_y(y);
-  objects->items_.score[objects->row_index(id)] = input_score;
+  objects->items_.score[objects->row_index(static_cast<unsigned>(id))] = input_score;
   return id;
 }
 
@@ -1492,7 +1490,7 @@ auto StgStageScript::Func_StartItemScript(std::string path) -> void {
 
   path = PathProperty::get_unique(path);
 
-  std::int64_t id_script = script_manager->load_script_file(io::native_path(path), TYPE_ITEM);
+  std::int64_t id_script = script_manager->load_script_file(io::wide_path(path), TYPE_ITEM);
   script_manager->start_loaded_script(id_script);
   if (script_manager->is_error()) return report_script_error(script_manager->load_error());
   script_manager->set_item_script_id(id_script);
@@ -1575,14 +1573,18 @@ auto StgStageScript::intersect_objects(int id1, int id2, bool all) -> bool {
   auto shapes = [&](int id, StgShapes& out) {
     if (id < 0) return false;
     auto* manager = stage_controller_ ? stage_controller_->get_intersection_manager() : nullptr;
-    if (object_table().is_shot_slot(id)) {
+    if (object_table().is_shot_slot(static_cast<unsigned>(id))) {
       ShotViewType{stage_objects(), id}.get_intersection_target_list(out, typed_stage());
-      if (manager) manager->append_manual(id, stage_objects().slot_ticket(id).generation, out);
+      if (manager)
+        manager->append_manual(
+          static_cast<unsigned>(id), stage_objects().slot_ticket(static_cast<unsigned>(id)).generation, out
+        );
       return true;
     }
-    auto obj = as_stg_shared<StgIntersectionObject>(object_table().acquire(id));
+    auto obj = as_stg_shared<StgIntersectionObject>(object_table().acquire(static_cast<unsigned>(id)));
     if (!obj) return false;
-    if (auto* shell = obj->as_dx_object(); manager && shell) manager->append_manual(id, shell->trace_generation, out);
+    if (auto* shell = obj->as_dx_object(); manager && shell)
+      manager->append_manual(static_cast<unsigned>(id), shell->trace_generation, out);
     if (auto* move = stage_objects().movement_at(id))
       obj->update_intersection_relative_target(move->get_position_x(), move->get_position_y(), 0.);
     for (int i{}; i < obj->get_intersection_relative_target_count(); ++i) {
@@ -1680,7 +1682,6 @@ auto StgStageScript::Func_ObjMove_SetAngularVelocity(ObjMove_SetAngularVelocityA
 auto StgStageScript::Func_ObjMove_SetDestAtSpeed(ObjMove_SetDestAtSpeedArgs params) -> void {
   if (obj_manager_ == nullptr) return;
   auto& [id, tx, ty, speed] = params;
-  using StgMovePattern      = stg::MovePattern;
 
   auto* obj = stage_objects().movement_at(id);
   if (obj == nullptr) return;
@@ -1694,7 +1695,6 @@ auto StgStageScript::Func_ObjMove_SetDestAtSpeed(ObjMove_SetDestAtSpeedArgs para
 auto StgStageScript::Func_ObjMove_SetDestAtFrame(ObjMove_SetDestAtFrameArgs params) -> void {
   if (obj_manager_ == nullptr) return;
   auto& [id, tx, ty, frame] = params;
-  using StgMovePattern      = stg::MovePattern;
 
   auto* obj = stage_objects().movement_at(id);
   if (obj == nullptr) return;
@@ -1709,7 +1709,6 @@ auto StgStageScript::Func_ObjMove_SetDestAtFrame(ObjMove_SetDestAtFrameArgs para
 auto StgStageScript::Func_ObjMove_SetDestAtWeight(ObjMove_SetDestAtWeightArgs params) -> void {
   if (obj_manager_ == nullptr) return;
   auto& [id, tx, ty, weight, speed_limit_value] = params;
-  using StgMovePattern                          = stg::MovePattern;
 
   auto* obj = stage_objects().movement_at(id);
   if (obj == nullptr) return;
@@ -1935,7 +1934,7 @@ auto StgStageScript::Func_ObjEnemy_SetDamageRate(ObjEnemy_SetDamageRateArgs para
 auto StgStageScript::Func_ObjEnemy_AddIntersectionCircleA(ObjEnemy_AddIntersectionCircleAArgs params) -> void {
   if (obj_manager_ == nullptr) return;
   auto& [id, px, py, radius] = params;
-  auto const& obj            = as_stg_shared<StgEnemyObject>(object_table().acquire(id));
+  auto const& obj            = as_stg_shared<StgEnemyObject>(object_table().acquire(static_cast<unsigned>(id)));
   if (obj == nullptr) return;
 
   DxCircle circle(px, py, radius);
@@ -1957,7 +1956,7 @@ auto StgStageScript::Func_ObjEnemy_SetIntersectionCircleToShot(ObjEnemy_SetInter
   StgIntersectionManager* intersection_manager_ref = stage_controller_->get_intersection_manager();
   if (intersection_manager_ref == nullptr) return;
 
-  auto const& obj = as_stg_shared<StgEnemyObject>(object_table().acquire(id));
+  auto const& obj = as_stg_shared<StgEnemyObject>(object_table().acquire(static_cast<unsigned>(id)));
   if (obj == nullptr) return;
 
   std::weak_ptr<StgEnemyObject> weak = obj;
@@ -1972,7 +1971,7 @@ auto StgStageScript::Func_ObjEnemy_SetIntersectionCircleToPlayer(ObjEnemy_SetInt
   StgIntersectionManager* intersection_manager_ref = stage_controller_->get_intersection_manager();
   if (intersection_manager_ref == nullptr) return;
 
-  auto const& obj = as_stg_shared<StgEnemyObject>(object_table().acquire(id));
+  auto const& obj = as_stg_shared<StgEnemyObject>(object_table().acquire(static_cast<unsigned>(id)));
   if (obj == nullptr) return;
 
   std::weak_ptr<StgEnemyObject> weak = obj;
@@ -2151,7 +2150,9 @@ auto StgStageScript::Func_ObjEnemyBossScene_GetInfo(ObjEnemyBossScene_GetInfoArg
     double res = 0;
     if (scene_data != nullptr) {
       std::vector<double>& list_life = scene_data->get_life_list();
-      for (int i_life = 0; std::cmp_less(i_life, list_life.size()); i_life++) { res += list_life[i_life]; }
+      for (int i_life = 0; std::cmp_less(i_life, list_life.size()); i_life++) {
+        res += list_life[static_cast<std::size_t>(i_life)];
+      }
     }
     return create_real_value(res);
   }
@@ -2279,14 +2280,16 @@ auto StgStageScript::Func_ObjShot_SetDamage(ObjShot_SetDamageArgs params) -> voi
 }
 
 auto StgStageScript::ObjShot_SetDamageReductionRate(int id, double rate) -> void {
-  shot_call(id, [&](auto&) { stage_objects().shot_extras().styles.get(id).damage_reduction_rate = rate; });
+  shot_call(id, [&](auto&) {
+    stage_objects().shot_extras().styles.get(static_cast<unsigned>(id)).damage_reduction_rate = rate;
+  });
 }
 
 auto StgStageScript::ObjShot_GetDamageReductionRate(int id) -> double {
   if (obj_manager_ == nullptr) return 0.;
   ShotViewType shot(stage_objects(), id);
   if (!shot.valid()) return 0.;
-  auto const* style = stage_objects().shot_extras().styles.find(id);
+  auto const* style = stage_objects().shot_extras().styles.find(static_cast<unsigned>(id));
   return style ? style->damage_reduction_rate : 0.;
 }
 
@@ -2445,7 +2448,8 @@ auto StgStageScript::Func_ObjLaser_SetLength(ObjLaser_SetLengthArgs params) -> v
   if (obj.form() == ShotView::Beam::normal) return;
 
   obj.data.lasers.set_length(obj.slot(), length);
-  if (auto* style = stage_objects().shot_extras().styles.find(id)) style->length = static_cast<float>(length);
+  if (auto* style = stage_objects().shot_extras().styles.find(static_cast<unsigned>(id)))
+    style->length = static_cast<float>(length);
 }
 
 auto StgStageScript::Func_ObjLaser_SetRenderWidth(ObjLaser_SetRenderWidthArgs params) -> void {
@@ -2480,7 +2484,7 @@ auto StgStageScript::Func_ObjLaser_SetInvalidLength(ObjLaser_SetInvalidLengthArg
   if (obj.form() == ShotView::Beam::normal) return;
 
   if (machine_ && machine_->get_engine()->dialect_profile().semantics.typed_int64) {
-    auto& style       = stage_objects().shot_extras().styles.get(id);
+    auto& style       = stage_objects().shot_extras().styles.get(static_cast<unsigned>(id));
     style.custom_trim = true;
     style.trim_start  = start;
     style.trim_end    = end;
@@ -2615,7 +2619,7 @@ auto StgStageScript::Func_ObjItem_SetItemID(ObjItem_SetItemIDArgs params) -> voi
   if (!stage_controller_) return;
   auto* const manager = stage_controller_->get_item_manager();
   if (!manager) return;
-  if (object_table().is_item_slot(id)) manager->set_image_ref({id, image});
+  if (object_table().is_item_slot(static_cast<unsigned>(id))) manager->set_image_ref({id, image});
 }
 
 auto StgStageScript::Func_ObjItem_SetRenderScoreEnable(ObjItem_SetRenderScoreEnableArgs params) -> void {
@@ -2623,7 +2627,8 @@ auto StgStageScript::Func_ObjItem_SetRenderScoreEnable(ObjItem_SetRenderScoreEna
   auto& [id, enabled] = params;
 
   auto& manager = object_table();
-  if (manager.is_item_slot(id)) manager.items_.flags[manager.row_index(id)].show_score = enabled;
+  if (manager.is_item_slot(static_cast<unsigned>(id)))
+    manager.items_.flags[manager.row_index(static_cast<unsigned>(id))].show_score = enabled;
 }
 
 auto StgStageScript::Func_ObjItem_SetAutoCollectEnable(ObjItem_SetAutoCollectEnableArgs params) -> void {
@@ -2631,16 +2636,16 @@ auto StgStageScript::Func_ObjItem_SetAutoCollectEnable(ObjItem_SetAutoCollectEna
   auto& [id, enabled] = params;
 
   auto& manager = object_table();
-  if (manager.is_item_slot(id)) manager.items_.flags[manager.row_index(id)].permit = enabled;
+  if (manager.is_item_slot(static_cast<unsigned>(id)))
+    manager.items_.flags[manager.row_index(static_cast<unsigned>(id))].permit = enabled;
 }
 
 auto StgStageScript::Func_ObjItem_SetDefinedMovePatternA1(ObjItem_SetDefinedMovePatternA1Args params) -> void {
   if (obj_manager_ == nullptr) return;
-  auto& [id, pattern]  = params;
-  using StgMovePattern = stg::MovePattern;
+  auto& [id, pattern] = params;
 
   auto& manager = stage_objects();
-  if (manager.is_item_slot(id)) {
+  if (manager.is_item_slot(static_cast<unsigned>(id))) {
     auto*          mover = manager.movement_at(id);
     StgMovePattern move(mover, StgMovePattern::TYPE_OTHER);
     move.set_item_move_type(pattern);
@@ -2653,7 +2658,7 @@ auto StgStageScript::Func_ObjItem_GetInfo(ObjItem_GetInfoArgs params) -> ScriptV
   auto& [vm, id, selector] = params;
   auto&      manager       = object_table();
   bool const typed         = vm.get_engine()->dialect_profile().semantics.typed_int64;
-  bool const present       = manager.is_item_slot(id);
+  bool const present       = manager.is_item_slot(static_cast<unsigned>(id));
   if (typed) {
     selector = classic_info(selector);
     if (selector == std::to_underlying(StgStageConstant::INFO_ITEM_MOVE_TYPE)) {
@@ -2662,18 +2667,19 @@ auto StgStageScript::Func_ObjItem_GetInfo(ObjItem_GetInfoArgs params) -> ScriptV
     }
     if (selector == std::to_underlying(StgStageConstant::INFO_ITEM_TYPE))
       return ScriptValue::integer(
-        present ? manager.items_.type[manager.row_index(id)] : std::numeric_limits<int>::min()
+        present ? manager.items_.type[manager.row_index(static_cast<unsigned>(id))] : std::numeric_limits<int>::min()
       );
   }
   if (selector != INFO_ITEM_SCORE) return {};
-  auto const score = present ? manager.items_.score[manager.row_index(id)] : 0;
+  auto const score = present ? manager.items_.score[manager.row_index(static_cast<unsigned>(id))] : 0;
   return typed ? ScriptValue::integer(score) : create_real_value(static_cast<double>(score));
 }
 
 auto StgStageScript::Func_ObjPlayer_AddIntersectionCircleA1(ObjPlayer_AddIntersectionCircleA1Args params) -> void {
   if (obj_manager_ == nullptr) return;
-  auto& [id, px, py, r_hit, r_graze]   = params;
-  std::shared_ptr<StgPlayerObject> obj = as_stg_shared<StgPlayerObject>(object_table().acquire(id));
+  auto& [id, px, py, r_hit, r_graze] = params;
+  std::shared_ptr<StgPlayerObject> obj =
+    as_stg_shared<StgPlayerObject>(object_table().acquire(static_cast<unsigned>(id)));
   if (obj == nullptr) return;
 
   engine::stg::PlayerCore::circles(
@@ -2691,8 +2697,9 @@ auto StgStageScript::Func_ObjPlayer_AddIntersectionCircleA1(ObjPlayer_AddInterse
 
 auto StgStageScript::Func_ObjPlayer_AddIntersectionCircleA2(ObjPlayer_AddIntersectionCircleA2Args params) -> void {
   if (obj_manager_ == nullptr) return;
-  auto& [id, px, py, r_graze]          = params;
-  std::shared_ptr<StgPlayerObject> obj = as_stg_shared<StgPlayerObject>(object_table().acquire(id));
+  auto& [id, px, py, r_graze] = params;
+  std::shared_ptr<StgPlayerObject> obj =
+    as_stg_shared<StgPlayerObject>(object_table().acquire(static_cast<unsigned>(id)));
   if (obj == nullptr) return;
 
   engine::stg::PlayerCore::circles(
@@ -2710,7 +2717,8 @@ auto StgStageScript::Func_ObjPlayer_AddIntersectionCircleA2(ObjPlayer_AddInterse
 
 auto StgStageScript::Func_ObjPlayer_ClearIntersection(int id) -> void {
   if (obj_manager_ == nullptr) return;
-  std::shared_ptr<StgPlayerObject> obj = as_stg_shared<StgPlayerObject>(object_table().acquire(id));
+  std::shared_ptr<StgPlayerObject> obj =
+    as_stg_shared<StgPlayerObject>(object_table().acquire(static_cast<unsigned>(id)));
   if (obj == nullptr) return;
   obj->clear_intersection_relative_target();
 }
@@ -2718,19 +2726,19 @@ auto StgStageScript::Func_ObjPlayer_ClearIntersection(int id) -> void {
 auto StgStageScript::Func_ObjCol_IsIntersected(VirtualMachine& vm, int id) -> ScriptValue {
   if (obj_manager_ == nullptr) return {};
   auto* state = collision_state(id);
-  if (!state && !object_table().is_shot_slot(id) && !typed_stage()) return {};
+  if (!state && !object_table().is_shot_slot(static_cast<unsigned>(id)) && !typed_stage()) return {};
   return ScriptValue(vm.get_engine()->get_boolean_type(), state && state->has_intersection());
 }
 
 auto StgStageScript::Func_ObjCol_GetListOfIntersectedEnemyID(int id) -> ScriptValue {
   if (obj_manager_ == nullptr) return {};
   auto* state = collision_state(id);
-  if (!state && !object_table().is_shot_slot(id) && !typed_stage()) return {};
+  if (!state && !object_table().is_shot_slot(static_cast<unsigned>(id)) && !typed_stage()) return {};
   std::vector<int> ids;
   if (state)
     for (auto [other, generation]: state->get_intersected_id_list())
       if (
-        auto* enemy = as_stg<StgEnemyObject>(object_table().get_object_pointer(other));
+        auto* enemy = as_stg<StgEnemyObject>(object_table().get_object_pointer(static_cast<unsigned>(other)));
         enemy && (!typed_stage() || enemy->trace_generation == generation)
       )
         ids.push_back(other);
@@ -2958,7 +2966,7 @@ auto StgStageScript::enemy_circles(int id, bool player) -> ScriptValue {
   auto*                    manager{stage_controller_ ? stage_controller_->get_intersection_manager() : nullptr};
   auto*                    enemy{obj_manager_ ? as_stg<StgEnemyObject>(get_object_pointer(id)) : nullptr};
   if (enemy && manager) {
-    auto const key{manager->key(id, enemy->trace_generation)};
+    auto const key{manager->key(static_cast<unsigned>(id), enemy->trace_generation)};
     auto       it{manager->enemy_circles_.find(key)};
     auto       mask{player ? collision::enemy_to_player : collision::enemy_to_shot};
     if (it != manager->enemy_circles_.end())
@@ -2973,7 +2981,7 @@ auto StgStageScript::item_circle(int x, int y, int radius, std::optional<int> ki
   auto*            manager{stage_controller_ ? stage_controller_->get_item_manager() : nullptr};
   if (manager && obj_manager_ && radius > 0)
     for (int id: manager->active_ids()) {
-      if (kind && *kind != object_table().items_.type[object_table().row_index(id)]) continue;
+      if (kind && *kind != object_table().items_.type[object_table().row_index(static_cast<unsigned>(id))]) continue;
       auto* body{stage_objects().movement_at(id)};
       if (!body) continue;
       auto dx{std::trunc(body->get_position_x()) - x}, dy{std::trunc(body->get_position_y()) - y};
@@ -2987,7 +2995,7 @@ auto StgStageScript::curve_node(int id, std::int64_t handle) -> engine::stg::Sho
   if (handle > 0)
     shot_call(id, [&](auto& shot) {
       if (shot.form() != ShotViewType::Beam::curve) return;
-      auto* style{stage_objects().shot_extras().styles.find(id)};
+      auto* style{stage_objects().shot_extras().styles.find(static_cast<unsigned>(id))};
       if (!style) return;
       auto index{style->find_node(handle)};
       if (index < style->nodes.size() && index < shot.history().size()) result = &style->nodes[index];
@@ -3046,7 +3054,7 @@ auto StgStageScript::ObjCol_GetListOfIntersectedShotID(int id, int owner) -> Scr
   std::vector<int> ids;
   if (auto* state{collision_state(id)})
     for (auto [other, generation]: state->get_intersected_id_list())
-      if (stage_objects().matches_generation(other, {generation}))
+      if (stage_objects().matches_generation(static_cast<unsigned>(other), {generation}))
         shot_call(other, [&](auto& shot) {
           if (!shot.is_deleted() && shot.get_owner_type() == owner) ids.push_back(other);
         });
@@ -3082,23 +3090,28 @@ auto StgStageScript::ObjEnemy_SetDeleteFrame(int id, int frame) -> void {
 }
 
 auto StgStageScript::ObjItem_Collect(int id) -> void {
-  if (stage_controller_ && obj_manager_ && object_table().is_item_slot(id) && stage_controller_->borrow_player())
+  if (
+    stage_controller_
+    && obj_manager_
+    && object_table().is_item_slot(static_cast<unsigned>(id))
+    && stage_controller_->borrow_player()
+  )
     if (auto* items{stage_controller_->get_item_manager()}) items->collect_pickup(id);
 }
 
 auto StgStageScript::ObjItem_GetIntersectionEnable(int id) -> bool {
-  if (stage_controller_ && obj_manager_ && object_table().is_item_slot(id))
+  if (stage_controller_ && obj_manager_ && object_table().is_item_slot(static_cast<unsigned>(id)))
     if (auto* items{stage_controller_->get_item_manager()}) return items->options(id).intersection;
   return false;
 }
 
 auto StgStageScript::ObjItem_SetIntersectionRadius(int id, double radius) -> void {
-  if (stage_controller_ && obj_manager_ && object_table().is_item_slot(id))
+  if (stage_controller_ && obj_manager_ && object_table().is_item_slot(static_cast<unsigned>(id)))
     if (auto* items{stage_controller_->get_item_manager()}) items->options(id).radius = std::abs(std::round(radius));
 }
 
 auto StgStageScript::ObjItem_SetPositionRounding(int id, bool enable) -> void {
-  if (stage_controller_ && obj_manager_ && object_table().is_item_slot(id))
+  if (stage_controller_ && obj_manager_ && object_table().is_item_slot(static_cast<unsigned>(id)))
     if (auto* items{stage_controller_->get_item_manager()}) items->options(id).rounding = stg::override_with(enable);
 }
 
@@ -3291,7 +3304,7 @@ auto StgStageScript::ObjCrLaser_AddNode(int id, double x, double y, double angle
   -> void {
   shot_call(id, [&](auto& shot) {
     if (shot.form() != ShotViewType::Beam::curve || !std::isfinite(width)) return;
-    auto& style{stage_objects().shot_extras().styles.get(id)};
+    auto& style{stage_objects().shot_extras().styles.get(static_cast<unsigned>(id))};
     auto& curve{shot.history()};
     style.track_nodes = true;
     while (style.nodes.size() < curve.size())
@@ -3398,7 +3411,7 @@ auto StgStageScript::DeleteShotInRegularPolygon(int type, int to, int x, int y, 
   // A delete event can register more shots. Read one ticket at a time.
   for (std::size_t i = 0; i < manager->list_obj_.size(); ++i) {
     auto const entry = manager->list_obj_[i];
-    if (!world.matches_generation(entry.id, entry.ticket)) continue;
+    if (!world.matches_generation(static_cast<unsigned>(entry.id), entry.ticket)) continue;
     ShotViewType shot{world, entry.id};
     if (shot.is_deleted() || shot.get_owner_type() != ShotViewType::OWNER_ENEMY) continue;
     if (protect && shot.resistant()) continue;
@@ -3415,46 +3428,50 @@ auto StgStageScript::DeleteShotInRegularPolygon(int type, int to, int x, int y, 
 }
 
 auto StgStageScript::ObjShot_SetAngleRounding(int id, double angle) -> void {
-  shot_call(id, [&](auto&) { stage_objects().shot_extras().styles.get(id).angle_rounding = angle; });
+  shot_call(id, [&](auto&) {
+    stage_objects().shot_extras().styles.get(static_cast<unsigned>(id)).angle_rounding = angle;
+  });
 }
 
 auto StgStageScript::ObjShot_SetIntersectionScaleX(int id, double scale) -> void {
-  shot_call(id, [&](auto&) { stage_objects().shot_extras().styles.get(id).scale_x = scale; });
+  shot_call(id, [&](auto&) { stage_objects().shot_extras().styles.get(static_cast<unsigned>(id)).scale_x = scale; });
 }
 
 auto StgStageScript::ObjShot_SetIntersectionScaleY(int id, double scale) -> void {
-  shot_call(id, [&](auto&) { stage_objects().shot_extras().styles.get(id).scale_y = scale; });
+  shot_call(id, [&](auto&) { stage_objects().shot_extras().styles.get(static_cast<unsigned>(id)).scale_y = scale; });
 }
 
 auto StgStageScript::ObjShot_SetPenetrateShotEnable(int id, bool enable) -> void {
-  shot_call(id, [&](auto&) { stage_objects().shot_extras().styles.get(id).penetrate_shot = enable; });
+  shot_call(id, [&](auto&) {
+    stage_objects().shot_extras().styles.get(static_cast<unsigned>(id)).penetrate_shot = enable;
+  });
 }
 
 auto StgStageScript::ObjCrLaser_SetAngleSmoothness(int id, int amount) -> void {
   shot_call(id, [&](auto& shot) {
     if (shot.form() != ShotViewType::Beam::curve) return;
-    stage_objects().shot_extras().styles.get(id).smooth = amount;
+    stage_objects().shot_extras().styles.get(static_cast<unsigned>(id)).smooth = amount;
   });
 }
 
 auto StgStageScript::ObjCrLaser_SetTipConnecting(int id, bool enable) -> void {
   shot_call(id, [&](auto& shot) {
     if (shot.form() != ShotViewType::Beam::curve) return;
-    stage_objects().shot_extras().styles.get(id).tip_connect = enable;
+    stage_objects().shot_extras().styles.get(static_cast<unsigned>(id)).tip_connect = enable;
   });
 }
 
 auto StgStageScript::ObjCrLaser_SetUniformMotionEnable(int id, bool enable) -> void {
   shot_call(id, [&](auto& shot) {
     if (shot.form() != ShotViewType::Beam::curve) return;
-    stage_objects().shot_extras().styles.get(id).uniform_motion = enable;
+    stage_objects().shot_extras().styles.get(static_cast<unsigned>(id)).uniform_motion = enable;
   });
 }
 
 auto StgStageScript::ObjStLaser_SetAngularVelocity(int id, double turn) -> void {
   shot_call(id, [&](auto& shot) {
     if (shot.form() != ShotViewType::Beam::straight) return;
-    stage_objects().shot_extras().styles.get(id).laser_turn = turn;
+    stage_objects().shot_extras().styles.get(static_cast<unsigned>(id)).laser_turn = turn;
   });
 }
 
@@ -3479,14 +3496,14 @@ auto StgStageScript::SetItemAutoDeleteClip(double l, double t, double r, double 
 auto StgStageScript::ObjItem_IsMoveToPlayer(int id) -> bool {
   if (!obj_manager_) return false;
   auto& m = object_table();
-  return m.is_item_slot(id) && m.items_.flags[m.row_index(id)].attract;
+  return m.is_item_slot(static_cast<unsigned>(id)) && m.items_.flags[m.row_index(static_cast<unsigned>(id))].attract;
 }
 
 auto StgStageScript::ObjItem_SetMoveToPlayer(int id, bool enable) -> void {
   if (!obj_manager_) return;
   auto& m = object_table();
-  if (m.is_item_slot(id)) {
-    m.items_.flags[m.row_index(id)].attract = enable;
+  if (m.is_item_slot(static_cast<unsigned>(id))) {
+    m.items_.flags[m.row_index(static_cast<unsigned>(id))].attract = enable;
     if (auto* move = stage_objects().movement_at(id)) move->refresh();
     if (auto* manager = stage_controller_ ? stage_controller_->get_item_manager() : nullptr)
       manager->notify_move(id, enable, enable ? 4 : 2);
@@ -3496,14 +3513,14 @@ auto StgStageScript::ObjItem_SetMoveToPlayer(int id, bool enable) -> void {
 auto StgStageScript::ObjItem_SetAutoCollectEnableFlags(int id, int flags) -> void {
   if (!obj_manager_ || !stage_controller_) return;
   auto& m = object_table();
-  if (m.is_item_slot(id)) {
-    m.items_.flags[m.row_index(id)].permit = (flags & 15) != 0;
+  if (m.is_item_slot(static_cast<unsigned>(id))) {
+    m.items_.flags[m.row_index(static_cast<unsigned>(id))].permit = (flags & 15) != 0;
     if (auto* items = stage_controller_->get_item_manager()) items->options(id).mask = flags & 15;
   }
 }
 
 auto StgStageScript::ObjItem_SetIntersectionEnable(int id, bool enable) -> void {
-  if (stage_controller_ && obj_manager_ && object_table().is_item_slot(id))
+  if (stage_controller_ && obj_manager_ && object_table().is_item_slot(static_cast<unsigned>(id)))
     if (auto* items = stage_controller_->get_item_manager()) items->options(id).intersection = enable;
 }
 
@@ -3531,7 +3548,7 @@ auto StgStageScript::ObjStLaser_SetPermitExpand(int id, bool enable) -> void {
 }
 
 auto StgStageScript::ObjItem_SetAutoDelete(int id, bool enable) -> void {
-  if (stage_controller_ && obj_manager_ && object_table().is_item_slot(id))
+  if (stage_controller_ && obj_manager_ && object_table().is_item_slot(static_cast<unsigned>(id)))
     if (auto* items = stage_controller_->get_item_manager()) items->options(id).auto_delete = enable;
 }
 
@@ -3628,21 +3645,24 @@ auto StgStageScript::ObjEnemy_SetMaximumDamage(int id, double damage) -> void {
 
 auto StgStageScript::ObjEnemy_SetAutoDelete(int id, bool enable) -> void {
   if (obj_manager_)
-    if (auto p = as_stg_shared<StgEnemyObject>(object_table().acquire(id))) p->auto_delete = enable;
+    if (auto p = as_stg_shared<StgEnemyObject>(object_table().acquire(static_cast<unsigned>(id))))
+      p->auto_delete = enable;
 }
 
 auto StgStageScript::ObjEnemy_SetEnableIntersectionPositionFetching(int id, bool enable) -> void {
   if (obj_manager_)
-    if (auto p = as_stg_shared<StgEnemyObject>(object_table().acquire(id))) p->fetch_position = enable;
+    if (auto p = as_stg_shared<StgEnemyObject>(object_table().acquire(static_cast<unsigned>(id))))
+      p->fetch_position = enable;
 }
 
 auto StgStageScript::ObjEnemyBossScene_SetUnloadCache(int id, bool enable) -> void {
   if (obj_manager_)
-    if (auto p = as_stg_shared<StgEnemyBossSceneObject>(object_table().acquire(id))) p->unload_cache = enable;
+    if (auto p = as_stg_shared<StgEnemyBossSceneObject>(object_table().acquire(static_cast<unsigned>(id))))
+      p->unload_cache = enable;
 }
 
 auto StgStageScript::ObjItem_SetDefaultCollectMovement(int id, bool enable) -> void {
-  if (stage_controller_ && obj_manager_ && object_table().is_item_slot(id))
+  if (stage_controller_ && obj_manager_ && object_table().is_item_slot(static_cast<unsigned>(id)))
     if (auto* items = stage_controller_->get_item_manager()) items->options(id).default_motion = enable;
 }
 
@@ -3704,7 +3724,7 @@ auto StgStageScript::ObjStLaser_SetEndPosition(int id, double x, double y) -> vo
     auto&  beam                = obj.data.lasers;
     beam.direction[obj.slot()] = math::atan2(dy, dx) * 180. / std::numbers::pi;
     beam.set_length(obj.slot(), number<int>(std::hypot(dx, dy)));
-    auto& style     = stage_objects().shot_extras().styles.get(id);
+    auto& style     = stage_objects().shot_extras().styles.get(static_cast<unsigned>(id));
     style.extension = 0;
     style.limit     = 0;
     style.length    = -1;
@@ -3726,7 +3746,7 @@ auto StgStageScript::ObjStLaser_GetEndPosition(int id) -> std::vector<double> {
 
 auto StgStageScript::ObjShot_SetIntersectionScaleXY(int id, double x, double y) -> void {
   shot_call(id, [&](auto&) {
-    auto& s   = stage_objects().shot_extras().styles.get(id);
+    auto& s   = stage_objects().shot_extras().styles.get(static_cast<unsigned>(id));
     s.scale_x = x;
     s.scale_y = y;
   });
@@ -3734,21 +3754,21 @@ auto StgStageScript::ObjShot_SetIntersectionScaleXY(int id, double x, double y) 
 
 auto StgStageScript::ObjShot_SetFixedAngle(int id, bool enable) -> void {
   shot_call(id, [&](auto&) {
-    auto& s = stage_objects().shot_extras().styles.get(id);
+    auto& s = stage_objects().shot_extras().styles.get(static_cast<unsigned>(id));
     s.fixed = stg::override_with(enable);
   });
 }
 
 auto StgStageScript::ObjShot_SetPositionRounding(int id, bool enable) -> void {
   shot_call(id, [&](auto&) {
-    auto& s    = stage_objects().shot_extras().styles.get(id);
+    auto& s    = stage_objects().shot_extras().styles.get(static_cast<unsigned>(id));
     s.rounding = stg::override_with(enable);
   });
 }
 
 auto StgStageScript::ObjShot_SetFrameDeleteType(int id, int type) -> void {
   shot_call(id, [&](auto&) {
-    auto& s = stage_objects().shot_extras().styles.get(id);
+    auto& s = stage_objects().shot_extras().styles.get(static_cast<unsigned>(id));
     using enum stg::Removal;
     if (type == TYPE_IMMEDIATE) s.expiry = immediate;
     if (type == TYPE_ITEM) s.expiry = to_item;
@@ -3758,21 +3778,21 @@ auto StgStageScript::ObjShot_SetFrameDeleteType(int id, int type) -> void {
 
 auto StgStageScript::ObjShot_SetEnemyIntersectionInvalidFrame(int id, int frame) -> void {
   shot_call(id, [&](auto&) {
-    auto& s        = stage_objects().shot_extras().styles.get(id);
+    auto& s        = stage_objects().shot_extras().styles.get(static_cast<unsigned>(id));
     s.hit_interval = frame;
   });
 }
 
 auto StgStageScript::ObjShot_SetDelayAlphaParameter(int id, double x, double y, double z) -> void {
   shot_call(id, [&](auto&) {
-    auto& s = stage_objects().shot_extras().styles.get(id);
+    auto& s = stage_objects().shot_extras().styles.get(static_cast<unsigned>(id));
     s.alpha = {x, y, z, s.alpha.lerp};
   });
 }
 
 auto StgStageScript::ObjShot_SetDelayAngularVelocity(int id, double velocity) -> void {
   shot_call(id, [&](auto&) {
-    auto& s       = stage_objects().shot_extras().styles.get(id);
+    auto& s       = stage_objects().shot_extras().styles.get(static_cast<unsigned>(id));
     s.custom_spin = true;
     s.velocity    = velocity;
   });
@@ -3780,35 +3800,35 @@ auto StgStageScript::ObjShot_SetDelayAngularVelocity(int id, double velocity) ->
 
 auto StgStageScript::ObjShot_SetDelayBlendType(int id, int blend) -> void {
   shot_call(id, [&](auto&) {
-    auto& s = stage_objects().shot_extras().styles.get(id);
+    auto& s = stage_objects().shot_extras().styles.get(static_cast<unsigned>(id));
     s.blend = blend;
   });
 }
 
 auto StgStageScript::ObjShot_SetDelayColor(int id, std::int64_t color) -> void {
   shot_call(id, [&](auto&) {
-    auto& s = stage_objects().shot_extras().styles.get(id);
+    auto& s = stage_objects().shot_extras().styles.get(static_cast<unsigned>(id));
     s.tint  = static_cast<unsigned>(color);
   });
 }
 
 auto StgStageScript::ObjShot_SetDelayColoringEnable(int id, bool enable) -> void {
   shot_call(id, [&](auto&) {
-    auto& s     = stage_objects().shot_extras().styles.get(id);
+    auto& s     = stage_objects().shot_extras().styles.get(static_cast<unsigned>(id));
     s.color_mix = enable;
   });
 }
 
 auto StgStageScript::ObjShot_SetDelayGraphic(int id, int image) -> void {
   shot_call(id, [&](auto&) {
-    auto& s   = stage_objects().shot_extras().styles.get(id);
+    auto& s   = stage_objects().shot_extras().styles.get(static_cast<unsigned>(id));
     s.graphic = image;
   });
 }
 
 auto StgStageScript::ObjShot_SetDelayMode(int id, int mode, int scale, int alpha) -> void {
   shot_call(id, [&](auto&) {
-    auto& s      = stage_objects().shot_extras().styles.get(id);
+    auto& s      = stage_objects().shot_extras().styles.get(static_cast<unsigned>(id));
     s.mode       = mode;
     s.size.lerp  = scale;
     s.alpha.lerp = alpha;
@@ -3817,14 +3837,14 @@ auto StgStageScript::ObjShot_SetDelayMode(int id, int mode, int scale, int alpha
 
 auto StgStageScript::ObjShot_SetDelayMotionEnable(int id, bool enable) -> void {
   shot_call(id, [&](auto&) {
-    auto& s = stage_objects().shot_extras().styles.get(id);
+    auto& s = stage_objects().shot_extras().styles.get(static_cast<unsigned>(id));
     s.move  = enable;
   });
 }
 
 auto StgStageScript::ObjShot_SetDelayScaleParameter(int id, double x, double y, double z) -> void {
   shot_call(id, [&](auto&) {
-    auto& s       = stage_objects().shot_extras().styles.get(id);
+    auto& s       = stage_objects().shot_extras().styles.get(static_cast<unsigned>(id));
     s.custom_size = true;
     s.size        = {.start = x, .end = y, .rate = z, .lerp = s.size.lerp};
   });
@@ -3832,7 +3852,7 @@ auto StgStageScript::ObjShot_SetDelayScaleParameter(int id, double x, double y, 
 
 auto StgStageScript::ObjShot_SetDelayScalingEnable(int id, bool enable) -> void {
   shot_call(id, [&](auto&) {
-    auto& s     = stage_objects().shot_extras().styles.get(id);
+    auto& s     = stage_objects().shot_extras().styles.get(static_cast<unsigned>(id));
     s.scale_mix = enable;
   });
 }
@@ -3840,7 +3860,7 @@ auto StgStageScript::ObjShot_SetDelayScalingEnable(int id, bool enable) -> void 
 auto StgStageScript::ObjLaser_SetExtendRate(int id, double rate) -> void {
   shot_call(id, [&](auto& obj) {
     if (obj.form() == ShotViewType::Beam::normal) return;
-    auto& s     = stage_objects().shot_extras().styles.get(id);
+    auto& s     = stage_objects().shot_extras().styles.get(static_cast<unsigned>(id));
     s.extension = static_cast<float>(rate);
   });
 }
@@ -3848,7 +3868,7 @@ auto StgStageScript::ObjLaser_SetExtendRate(int id, double rate) -> void {
 auto StgStageScript::ObjLaser_SetMaxLength(int id, int limit) -> void {
   shot_call(id, [&](auto& obj) {
     if (obj.form() == ShotViewType::Beam::normal) return;
-    auto& s = stage_objects().shot_extras().styles.get(id);
+    auto& s = stage_objects().shot_extras().styles.get(static_cast<unsigned>(id));
     s.limit = limit;
   });
 }
@@ -3856,7 +3876,7 @@ auto StgStageScript::ObjLaser_SetMaxLength(int id, int limit) -> void {
 auto StgStageScript::ObjStLaser_SetEnd(int id, bool enable) -> void {
   shot_call(id, [&](auto& obj) {
     if (obj.form() != ShotViewType::Beam::straight) return;
-    auto& s = stage_objects().shot_extras().styles.get(id);
+    auto& s = stage_objects().shot_extras().styles.get(static_cast<unsigned>(id));
     s.end   = enable;
   });
 }
@@ -3864,7 +3884,7 @@ auto StgStageScript::ObjStLaser_SetEnd(int id, bool enable) -> void {
 auto StgStageScript::ObjStLaser_SetEndGraphic(int id, int image) -> void {
   shot_call(id, [&](auto& obj) {
     if (obj.form() != ShotViewType::Beam::straight) return;
-    auto& s       = stage_objects().shot_extras().styles.get(id);
+    auto& s       = stage_objects().shot_extras().styles.get(static_cast<unsigned>(id));
     s.end_graphic = image;
   });
 }
@@ -3872,7 +3892,7 @@ auto StgStageScript::ObjStLaser_SetEndGraphic(int id, int image) -> void {
 auto StgStageScript::ObjStLaser_SetDelayScale(int id, double x, double y) -> void {
   shot_call(id, [&](auto& obj) {
     if (obj.form() != ShotViewType::Beam::straight) return;
-    auto& s    = stage_objects().shot_extras().styles.get(id);
+    auto& s    = stage_objects().shot_extras().styles.get(static_cast<unsigned>(id));
     s.source_x = x;
     s.source_y = y;
   });
@@ -3883,7 +3903,10 @@ auto StgStageScript::pattern_shot(int id) -> ShotPattern* {
   auto& patterns = stage_objects().patterns;
   auto  it       = patterns.find(id);
   if (it == patterns.end()) return nullptr;
-  if (!object_table().is_existing_object(id) || !stage_objects().valid_ticket(id, it->second.ticket)) {
+  if (
+    !object_table().is_existing_object(static_cast<unsigned>(id))
+    || !stage_objects().valid_ticket(static_cast<unsigned>(id), it->second.ticket)
+  ) {
     patterns.erase(it);
     return nullptr;
   }
@@ -3959,7 +3982,7 @@ auto StgStageScript::ObjPatternShot_Create() -> int {
   if (id >= 0) {
     auto object                  = object_table().get_object(id);
     object->type_object_         = std::to_underlying(StgStageConstant::OBJ_SHOT_PATTERN);
-    stage_objects().patterns[id] = {.ticket = stage_objects().slot_ticket(id), .pattern = {}};
+    stage_objects().patterns[id] = {.ticket = stage_objects().slot_ticket(static_cast<unsigned>(id)), .pattern = {}};
   }
   return id;
 }
@@ -4065,7 +4088,8 @@ auto StgStageScript::ObjPatternShot_FireReturn(int id) -> ScriptValue {
       if (shot < 0) return object_ids(ids);
       Func_ObjRender_SetBlendType({shot, pattern.blend});
       if (pattern.shot_parent >= 0) ObjMoveParent_AddChild(pattern.shot_parent, shot);
-      if (!pattern.transforms.empty()) stage_objects().shot_extras().styles.get(shot).transforms = pattern.transforms;
+      if (!pattern.transforms.empty())
+        stage_objects().shot_extras().styles.get(static_cast<unsigned>(shot)).transforms = pattern.transforms;
       ids.push_back(shot);
     }
   return object_ids(ids);
@@ -4118,7 +4142,8 @@ auto StgStageScript::ObjPatternShot_SetSpeed(int id, double speed, double last) 
 
 auto StgStageScript::ObjCrLaser_SetTipCapping(int id, bool enable) -> void {
   shot_call(id, [&](auto& obj) {
-    if (obj.form() == ShotViewType::Beam::curve) stage_objects().shot_extras().styles.get(id).cap = enable;
+    if (obj.form() == ShotViewType::Beam::curve)
+      stage_objects().shot_extras().styles.get(static_cast<unsigned>(id)).cap = enable;
   });
 }
 
@@ -4175,7 +4200,7 @@ auto StgStageScript::ObjMove_AddPatternA5(
   p.set_shot_data_id(image);
   if (frame && relative >= 0 && stage_objects().movement_at(relative)) {
     p.set_relative_object_id(relative);
-    p.set_relative_generation(stage_objects().slot_ticket(relative).generation);
+    p.set_relative_generation(stage_objects().slot_ticket(static_cast<unsigned>(relative)).generation);
   }
   p.extended();
   body->add_pattern(frame, p);
@@ -4208,7 +4233,7 @@ auto StgStageScript::ObjCrLaser_GetNodePointerList(int id) -> ScriptValue {
   auto  ids{ScriptValue::from_cell(script::Value::sequence(type))};
   shot_call(id, [&](auto& beam) {
     if (beam.form() != ShotViewType::Beam::curve) return;
-    auto& extra       = stage_objects().shot_extras().styles.get(id);
+    auto& extra       = stage_objects().shot_extras().styles.get(static_cast<unsigned>(id));
     extra.track_nodes = true;
     while (extra.nodes.size() < beam.history().size())
       extra.nodes.push_back({.handle = ++stage_objects().node_serial, .angle = beam.motion()->get_direction_angle()});
@@ -4222,7 +4247,7 @@ auto StgStageScript::ObjCrLaser_GetNodePosition(int id, std::int64_t handle) -> 
   std::vector<double> out{invalid[0], invalid[1]};
   shot_call(id, [&](auto& beam) {
     if (beam.form() != ShotViewType::Beam::curve) return;
-    auto* style = stage_objects().shot_extras().styles.find(id);
+    auto* style = stage_objects().shot_extras().styles.find(static_cast<unsigned>(id));
     if (!style) return;
     auto index = style->find_node(handle);
     if (index >= style->nodes.size() || index >= beam.history().size()) return;
@@ -4235,7 +4260,7 @@ auto StgStageScript::ObjCrLaser_GetNodePosition(int id, std::int64_t handle) -> 
 auto StgStageScript::ObjCrLaser_SetNodePosition(int id, std::int64_t handle, double x, double y) -> void {
   shot_call(id, [&](auto& beam) {
     if (beam.form() != ShotViewType::Beam::curve) return;
-    auto* style = stage_objects().shot_extras().styles.find(id);
+    auto* style = stage_objects().shot_extras().styles.find(static_cast<unsigned>(id));
     if (!style) return;
     auto index = style->find_node(handle);
     if (index >= style->nodes.size() || index >= beam.history().size()) return;
@@ -4246,7 +4271,7 @@ auto StgStageScript::ObjCrLaser_SetNodePosition(int id, std::int64_t handle, dou
 auto StgStageScript::ObjCrLaser_SetNodeWidthScale(int id, std::int64_t handle, double width) -> void {
   shot_call(id, [&](auto& beam) {
     if (beam.form() != ShotViewType::Beam::curve) return;
-    auto* style = stage_objects().shot_extras().styles.find(id);
+    auto* style = stage_objects().shot_extras().styles.find(static_cast<unsigned>(id));
     if (!style) return;
     auto index = style->find_node(handle);
     if (index >= style->nodes.size() || index >= beam.history().size()) return;

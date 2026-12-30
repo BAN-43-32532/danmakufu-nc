@@ -159,7 +159,7 @@ struct Profile {
     count
   };
 
-  using Clock                            = std::chrono::steady_clock;
+  using Clock = std::chrono::steady_clock;
   bool                            legacy{enabled("DNC_PROFILE_STEADY")};
   bool                            tsc{};
   std::int64_t                    last{};
@@ -208,8 +208,8 @@ struct Profile {
     return it->second;
   }
 
-  static inline std::atomic<bool>            detail_enabled{};
-  std::array<double, 16>                     cache_times{}, workers{};
+  static inline std::atomic<bool> detail_enabled{};
+  std::array<double, 16>          cache_times{}, workers{};
 
   enum Component { device, shader, audio, submit, readback, write_bmp, component_count };
 
@@ -250,10 +250,10 @@ struct Profile {
 
   auto report_detail() const -> void {
     for (int group: {0, 1}) {
-      auto const&                         rows = bindings[group];
-      unsigned long long                  n    = 0;
-      double                              all  = 0;
-      std::vector<std::size_t>            order;
+      auto const&              rows = bindings[static_cast<std::size_t>(group)];
+      unsigned long long       n    = 0;
+      double                   all  = 0;
+      std::vector<std::size_t> order;
       for (auto i{0uz}; i < rows.size(); ++i) {
         if (!rows[i].calls) continue;
         n   += rows[i].calls;
@@ -273,7 +273,7 @@ struct Profile {
             ++rank,
             ms,
             x.calls,
-            all ? 100 * ms / all : 0.,
+            all != 0. ? 100 * ms / all : 0.,
             n ? 100. * static_cast<double>(x.calls) / static_cast<double>(n) : 0.,
             name.c_str()
           )

@@ -612,7 +612,7 @@ struct BossSceneState {
       } while (!count());
     }
     auto old = active;
-    active   = steps[step][index].get();
+    active   = steps[static_cast<std::size_t>(step)][static_cast<std::size_t>(index)].get();
     for (std::size_t i = 0; i < active->max_life.size(); ++i) activate(old, i, active->max_life[i]);
     start(active->script_id);
     event(BossEvent::start);

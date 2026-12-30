@@ -35,21 +35,21 @@ auto copy_movement(MotionState const& source, MotionState& destination) -> void 
 
 auto StgStageScript::clone_body(int id) -> int {
   auto&      world = stage_objects();
-  auto const row   = world.row_index(id);
-  auto&      data  = world.body_columns(id);
+  auto const row   = world.row_index(static_cast<unsigned>(id));
+  auto&      data  = world.body_columns(static_cast<unsigned>(id));
   auto const owner = data.owner[row];
   int        result{ID_INVALID};
-  if (world.is_shot_slot(id)) {
+  if (world.is_shot_slot(static_cast<unsigned>(id))) {
     auto& shots = world.shots_;
     result      = world.insert_shot(owner, false, shots.priority[row], shots.form(row));
     if (result < 0) return ID_INVALID;
-    shots.copy_row(row, world.row_index(result));
+    shots.copy_row(row, world.row_index(static_cast<unsigned>(result)));
     if (world.fixed_laser.contains(id)) world.fixed_laser.insert(result);
     auto& extras    = world.shot_extras();
     auto  duplicate = [&](auto& table) {
-      if (!table.find(id)) return;
-      auto& destination = table.get(result);
-      destination       = *table.find(id);
+      if (!table.find(static_cast<unsigned>(id))) return;
+      auto& destination = table.get(static_cast<unsigned>(result));
+      destination       = *table.find(static_cast<unsigned>(id));
     };
     duplicate(extras.styles);
     duplicate(extras.curves);
@@ -60,12 +60,13 @@ auto StgStageScript::clone_body(int id) -> int {
     if (!manager || !data.flags[row].user) return ID_INVALID;
     result = world.add_item(StgItemManager::ITEM_USER, owner);
     if (result < 0) return ID_INVALID;
-    world.items_.copy_row(row, world.row_index(result));
+    world.items_.copy_row(row, world.row_index(static_cast<unsigned>(result)));
     auto& options = manager->collection_.options;
     if (auto it = options.find(id); it != options.end()) options.emplace(result, it->second);
   }
   copy_movement(*world.movement_at(id), *world.movement_at(result));
-  if (auto& shader = data.shader[world.row_index(result)]) shader = std::make_unique<Shader>(*shader);
+  if (auto& shader = data.shader[world.row_index(static_cast<unsigned>(result))])
+    shader = std::make_unique<Shader>(*shader);
   world.set_object_active(result, data.flags[row].active);
   return result;
 }
@@ -73,7 +74,7 @@ auto StgStageScript::clone_body(int id) -> int {
 auto StgStageScript::clone_stage_object(int id) -> int {
   if (!stage_controller_ || stage_controller_->get_main_object_manager() != obj_manager_) return clone_plain(id);
   auto& world = stage_objects();
-  if (world.is_body_slot(id)) return clone_body(id);
+  if (world.is_body_slot(static_cast<unsigned>(id))) return clone_body(id);
   auto source = get_object(id);
   if (!source) return ID_INVALID;
   auto reject = [this](std::wstring message) {
@@ -112,7 +113,10 @@ auto StgStageScript::clone_stage_object(int id) -> int {
   if (result == ID_INVALID) return result;
   if (auto* pattern = pattern_shot(id))
     world.patterns.insert_or_assign(
-      result, StgStageScriptObjectManager::PatternOwner{.ticket = world.slot_ticket(result), .pattern = *pattern}
+      result,
+      StgStageScriptObjectManager::PatternOwner{
+        .ticket = world.slot_ticket(static_cast<unsigned>(result)), .pattern = *pattern
+      }
     );
   if (auto* parent = world.find_parent(id)) {
     auto& copy = world.parents[result];

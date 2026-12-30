@@ -56,10 +56,11 @@ auto Services::get_file_reader(std::string const& path) -> engine::result<FileRe
 auto watch(dx::Objects& objects) -> void {
   if (!context().trace) return;
   objects.deleted.emplace([](int id) {
-    if (auto* tap = context().trace) tap->mark(Trace::erase, id);
+    if (auto* tap = context().trace) tap->mark(Trace::erase, static_cast<std::uint64_t>(id));
   });
   objects.worked.emplace([](int id, int type) {
-    if (auto* tap = context().trace) tap->mark(Trace::work, id, type);
+    if (auto* tap = context().trace)
+      tap->mark(Trace::work, static_cast<std::uint64_t>(id), static_cast<std::uint64_t>(type));
   });
 }
 
@@ -173,7 +174,7 @@ auto StgStageScriptObjectManager::cleanup_stage() -> void {
   compact_motion_bodies();
   for (auto it = patterns.begin(); it != patterns.end();) {
     auto& [id, entry] = *it;
-    if (!is_existing_object(id) || !valid_ticket(id, entry.ticket)) {
+    if (!is_existing_object(static_cast<unsigned>(id)) || !valid_ticket(static_cast<unsigned>(id), entry.ticket)) {
       it = patterns.erase(it);
       continue;
     }
@@ -230,7 +231,7 @@ auto MotionState::stage_move(bool selected) -> void {
   };
   auto attract = [this](unsigned id) {
     auto* items = stage_ ? stage_->get_item_manager() : nullptr;
-    if (!items || !items->object_table().is_item_slot(id) || !items->default_motion(id)) return false;
+    if (!items || !items->object_table().is_item_slot(id) || !items->default_motion(static_cast<int>(id))) return false;
     auto& objects = items->object_table();
     return objects.items_.flags[objects.row_index(id)].attract;
   };
@@ -242,7 +243,9 @@ auto MotionState::stage_move(bool selected) -> void {
   auto        image   = [this](int graphic) { apply_image(graphic); };
   auto        matches = [this](int id, unsigned generation) {
     auto world = stage_ ? stage_->get_main_object_manager() : nullptr;
-    return world && world->is_existing_object(id) && world->slot_ticket(id).generation == generation;
+    return world
+        && world->is_existing_object(static_cast<unsigned>(id))
+        && world->slot_ticket(static_cast<unsigned>(id)).generation == generation;
   };
   Context context{resolve, player, alive, attract, dialect && dialect->semantics.typed_int64, image, matches};
   if (selected) prepare_item(context);
@@ -291,7 +294,7 @@ auto StgStageScriptObjectManager::add_normal(std::int64_t owner, bool active, Sh
 auto StgStageScriptObjectManager::insert_shot(std::int64_t owner, bool active, double pri, ShotView::Beam form) -> int {
   ensure_slot_capacity();
   auto id = world_.insert(engine::world::Kind::shot);
-  fixed_laser.erase(id);
+  fixed_laser.erase(static_cast<int>(id));
   detach(id);
   legacy_[id] = nullptr;
   auto i      = shots_.append({id, owner, ShotView::OWNER_ENEMY, DirectGraphics::MODE_BLEND_NONE, pri, false}, form);
@@ -326,13 +329,13 @@ auto StgStageScriptObjectManager::stage_release_shot(unsigned id) -> void {
   extras.records.erase(id);
   extras.curves.erase(id);
   extras.styles.erase(id);
-  fixed_laser.erase(id);
+  fixed_laser.erase(static_cast<int>(id));
   if (auto* children = extras.pending.find(id)) {
     auto remaining = std::move(*children);
     extras.pending.erase(id);
     if (!world_.pinned(id, slot_ticket(id)))
       remaining.remaining([&](auto const& v) {
-        if (id != v.id && matches_generation(v.id, v.ticket)) delete_object(v.id);
+        if (id != v.id && matches_generation(v.id, v.ticket)) delete_object(static_cast<int>(v.id));
       });
     else extras.retired.owners.push_back({id, slot_ticket(id), std::move(remaining)});
   }
@@ -343,12 +346,12 @@ auto StgStageScriptObjectManager::tick_shot(int id) -> void { ShotView(*this, id
 auto StgStageScriptObjectManager::movement_at(int id, Slot slot) -> MotionState* {
   if (slot.kind() == engine::world::Kind::shot) return &batch->shot_motion[slot.row];
   if (slot.kind() == engine::world::Kind::item) return &batch->item_motion[slot.row];
-  auto* base = slot_object(id, slot);
+  auto* base = slot_object(static_cast<unsigned>(id), slot);
   return as_stg<MotionState>(base);
 }
 
 auto StgStageScriptObjectManager::stage_body_axis(int id, bool y, std::optional<double> set) -> double {
-  auto const slot     = resolve_slot(id);
+  auto const slot     = resolve_slot(static_cast<unsigned>(id));
   auto*      movement = movement_at(id, slot);
   if (!movement) return 0.;
   auto& mover = *movement;
@@ -371,7 +374,7 @@ auto StgStageScriptObjectManager::stage_compact_bodies(bool clear) -> void {
 auto StgStageScriptObjectManager::add_item(int type, std::int64_t owner) -> int {
   ensure_slot_capacity();
   auto id = world_.insert(engine::world::Kind::item);
-  if (auto* items = stage_controller_->get_item_manager()) items->reset_item(id);
+  if (auto* items = stage_controller_->get_item_manager()) items->reset_item(static_cast<int>(id));
   detach(id);
   legacy_[id]  = nullptr;
   auto&  mover = batch->item_motion.emplace_back(stage_controller_);
@@ -406,18 +409,25 @@ auto StgStageScriptObjectManager::advance_item_slot(int id) -> void {
 }
 
 auto StgStageScriptObjectManager::motion_key(int id) -> MotionKey {
-  if (id < 0 || !is_existing_object(id)) return {};
-  return {id, slot_ticket(id)};
+  if (id < 0 || !is_existing_object(static_cast<unsigned>(id))) return {};
+  return {id, slot_ticket(static_cast<unsigned>(id))};
 }
 
 auto StgStageScriptObjectManager::resolve_motion(MotionKey const& key) -> MotionState* {
-  return key.id >= 0 && is_existing_object(key.id) && world_.valid(key.id, key.ticket) ? movement_at(key.id) : nullptr;
+  return key.id >= 0
+          && is_existing_object(static_cast<unsigned>(key.id))
+          && world_.valid(static_cast<unsigned>(key.id), key.ticket)
+         ? movement_at(key.id)
+         : nullptr;
 }
 
 auto StgStageScriptObjectManager::find_parent(int id) -> MoveParent* {
   auto it = parents.find(id);
-  return it != parents.end() && is_existing_object(id) && world_.valid(id, it->second.owner.ticket) ? &it->second
-                                                                                                    : nullptr;
+  return it != parents.end()
+          && is_existing_object(static_cast<unsigned>(id))
+          && world_.valid(static_cast<unsigned>(id), it->second.owner.ticket)
+         ? &it->second
+         : nullptr;
 }
 
 auto StgStageScriptObjectManager::clear_children(MoveParent& parent) -> void {
@@ -437,7 +447,7 @@ auto StgStageScriptObjectManager::remove_parent(int id) -> void {
 auto StgStageScriptObjectManager::rotate_child(int id, MotionState& child, double degrees, bool laser, bool delta)
   -> void {
   child.set_direction_angle(degrees + (delta ? child.get_direction_angle() : 0.));
-  if (laser && is_shot_slot(id)) {
+  if (laser && is_shot_slot(static_cast<unsigned>(id))) {
     ShotView view(*this, id);
     if (view.form() == ShotView::Beam::straight) {
       auto& direction = view.data.lasers.direction[view.slot()];
@@ -486,7 +496,7 @@ auto StgStageScriptObjectManager::update_parent(MoveParent& p) -> void {
     if (p.mode == 2) face(std::atan2(dy, dx) * 180 / std::numbers::pi);
     if (p.mode == 1 && p.velocity != 0.) rotate_child(key.id, *child, p.velocity * p.arg, p.rotate_laser, true);
     if (auto* source = resolve_motion(p.target); p.mode == 3 && source) face(source->get_direction_angle());
-    if (is_shot_slot(key.id)) {
+    if (is_shot_slot(static_cast<unsigned>(key.id))) {
       ShotView view{*this, key.id};
       if (view.form() == ShotView::Beam::loose) {
         view.data.lasers.tail_x[view.slot()] += child->get_position_x() - x0;
@@ -497,12 +507,13 @@ auto StgStageScriptObjectManager::update_parent(MoveParent& p) -> void {
     bool const move           = p.move_child;
     child->update_dependents();
     child = resolve_motion(key);
-    if (move && child && child->parent_id == owner.id && world_.valid(owner.id, owner.ticket)) child->stage_move();
+    if (move && child && child->parent_id == owner.id && world_.valid(static_cast<unsigned>(owner.id), owner.ticket))
+      child->stage_move();
     child = resolve_motion(key);
     if (child) child->moving_from_parent = false;
-    if (!world_.valid(owner.id, owner.ticket) || find_parent(owner.id) != &p) return;
+    if (!world_.valid(static_cast<unsigned>(owner.id), owner.ticket) || find_parent(owner.id) != &p) return;
     if (!child || child->parent_id != owner.id) continue;
-    if (!resolve_slot(key.id).body()) {
+    if (!resolve_slot(static_cast<unsigned>(key.id)).body()) {
       if (auto* obj = render_at(key.id)) {
         obj->set_x_value(child->get_position_x());
         obj->set_y_value(child->get_position_y());
@@ -540,9 +551,10 @@ auto StgStageScriptObjectManager::maintain_parents() -> void {
     }
   }
   for (auto it = patterns.begin(); it != patterns.end();) {
-    bool const  alive       = is_existing_object(it->first) && valid_ticket(it->first, it->second.ticket);
+    bool const  alive       = is_existing_object(static_cast<unsigned>(it->first))
+                           && valid_ticket(static_cast<unsigned>(it->first), it->second.ticket);
     auto const& p           = it->second.pattern;
-    bool const  parent_gone = p.auto_delete && (p.parent < 0 || !is_existing_object(p.parent));
+    bool const  parent_gone = p.auto_delete && (p.parent < 0 || !is_existing_object(static_cast<unsigned>(p.parent)));
     if (!alive || parent_gone) {
       if (alive) delete_object(it->first);
       it = patterns.erase(it);
@@ -595,7 +607,7 @@ auto StgStageScriptObjectManager::stage_work_active() -> void {
                    : kind == K::item   ? item_code
                    : obj               ? obj->get_object_type()
                                        : -1;
-          context().trace->mark(Trace::work, id, code);
+          context().trace->mark(Trace::work, id, static_cast<std::uint64_t>(code));
         }
         if (kind == K::shot) tick_shot(static_cast<int>(id));
         else if (kind == K::item) advance_item_slot(static_cast<int>(id));
@@ -644,7 +656,8 @@ auto StgStageScriptObjectManager::stage_work_active() -> void {
   auto fallback = [&](auto index, int type, bool motion, bool body) {
     if (profile) {
       ++profile->deferred;
-      if (static_cast<unsigned>(type) < profile->slow_types.size()) ++profile->slow_types[type];
+      if (static_cast<unsigned>(type) < profile->slow_types.size())
+        ++profile->slow_types[static_cast<std::size_t>(type)];
       if (motion) ++profile->motion_fallback;
     }
     if (!body) {
@@ -653,8 +666,13 @@ auto StgStageScriptObjectManager::stage_work_active() -> void {
     }
   };
   auto mark = [&](auto id, int type, bool body) {
-    context().trace->mark(Trace::work, id, type);
-    if (body) tap->body(id, slot_ticket(id).generation, {stage_body_axis(id, false), stage_body_axis(id, true)});
+    context().trace->mark(Trace::work, id, static_cast<std::uint64_t>(type));
+    if (body)
+      tap->body(
+        id,
+        slot_ticket(id).generation,
+        {stage_body_axis(static_cast<int>(id), false), stage_body_axis(static_cast<int>(id), true)}
+      );
   };
   auto position = [](auto& moving) {
     context().trace->mark(
@@ -683,7 +701,8 @@ StgStageScriptObjectManager::StgStageScriptObjectManager(StgStageController* sta
   active_step.emplace([this] { stage_work_active(); });
   body_axis.emplace([this](int id, bool y, std::optional<double> v) { return stage_body_axis(id, y, v); });
   attached.emplace([this](Entry const& obj) {
-    if (auto* move = as_stg<MotionState>(obj.get())) move->bind_motion(batch->plans, obj->get_object_id(), false);
+    if (auto* move = as_stg<MotionState>(obj.get()))
+      move->bind_motion(batch->plans, static_cast<unsigned>(obj->get_object_id()), false);
   });
 
   shot_code         = StgStageScript::OBJ_SHOT;

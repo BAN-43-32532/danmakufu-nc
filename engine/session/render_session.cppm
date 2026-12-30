@@ -417,29 +417,31 @@ struct SpriteRowView {
 
   auto set_vertex_position(int i, float x, float y, float z = 1.f) -> void {
     if (auto span = vertices(); static_cast<unsigned>(i) < span.size()) {
-      cols.flags[row].pivot_offset = {};
-      span[i].position             = {x - .5f, y - .5f, z, 1};
+      cols.flags[row].pivot_offset               = {};
+      span[static_cast<std::size_t>(i)].position = {x - .5f, y - .5f, z, 1};
     }
   }
 
   auto vertex_position(int i) const -> math::Vec3 {
     if (static_cast<unsigned>(i) >= vertices().size()) return {0, 0, 0};
-    auto p = vertices()[i].position;
+    auto p = vertices()[static_cast<std::size_t>(i)].position;
     return {p.x + .5f, p.y + .5f, 0};
   }
 
   auto set_vertex_uv(int i, float u, float v) -> void {
-    if (auto span = vertices(); static_cast<unsigned>(i) < span.size()) span[i].texcoord = {u, v};
+    if (auto span = vertices(); static_cast<unsigned>(i) < span.size())
+      span[static_cast<std::size_t>(i)].texcoord = {u, v};
   }
 
   auto set_vertex_color(int i, int r, int g, int b) -> void {
-    if (auto span = vertices(); static_cast<unsigned>(i) < span.size()) set_rgb(span.subspan(i, 1), r, g, b);
+    if (auto span = vertices(); static_cast<unsigned>(i) < span.size())
+      set_rgb(span.subspan(static_cast<std::size_t>(i), 1), r, g, b);
   }
 
   auto set_vertex_alpha(VertexAlpha input) -> void {
     auto const [index, alpha] = input;
     if (auto span = vertices(); static_cast<unsigned>(index) < span.size()) {
-      auto& v = span[index].diffuse_color;
+      auto& v = span[static_cast<std::size_t>(index)].diffuse_color;
       v       = set_color_a(v, alpha);
     }
   }

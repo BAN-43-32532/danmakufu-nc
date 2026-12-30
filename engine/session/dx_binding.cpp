@@ -826,10 +826,13 @@ auto DxScript::Func_Obj_GetRenderPriority(int id) -> double {
 
 auto DxScript::Func_Obj_GetRenderPriorityI(int id) -> double {
   auto& manager = object_table();
-  auto  pri     = manager.is_sprite_slot(static_cast<unsigned>(id)) ? manager.sprites_.priority[manager.row_index(id)]
-                : manager.is_body_slot(id)       ? manager.body_columns(id).priority[manager.row_index(id)]
-                : manager.is_existing_object(id) ? manager.get_object_pointer(id)->get_render_priority()
-                                                 : 0.;
+  auto  pri     = manager.is_sprite_slot(static_cast<unsigned>(id))
+                  ? manager.sprites_.priority[manager.row_index(static_cast<unsigned>(id))]
+                : manager.is_body_slot(static_cast<unsigned>(id))
+                  ? manager.body_columns(static_cast<unsigned>(id)).priority[manager.row_index(static_cast<unsigned>(id))]
+                : manager.is_existing_object(static_cast<unsigned>(id))
+                  ? manager.get_object_pointer(static_cast<unsigned>(id))->get_render_priority()
+                  : 0.;
   return static_cast<double>(number<int>(pri * (manager.get_render_bucket_capacity() - 1) + .5));
 }
 
@@ -857,10 +860,11 @@ auto DxScript::Func_Obj_IsValueExists(VirtualMachine& vm, int id, ScriptValue co
 auto DxScript::Func_Obj_GetType(int id) -> int {
   auto&      manager{object_table()};
   bool const zlabel{script::matches(profile_.enabled, script::Dialect::zlabel)};
-  if (manager.is_sprite_slot(id)) return static_cast<int>(zlabel ? ZL_OBJ_SPRITE_2D : OBJ_SPRITE_2D);
+  if (manager.is_sprite_slot(static_cast<unsigned>(id)))
+    return static_cast<int>(zlabel ? ZL_OBJ_SPRITE_2D : OBJ_SPRITE_2D);
   auto const script_type = [&](int code) { return typed_script() ? extended_stage_type(code) : code; };
-  if (manager.is_shot_slot(id)) return script_type(manager.shot_type(id));
-  if (manager.is_body_slot(id)) return script_type(manager.item_code);
+  if (manager.is_shot_slot(static_cast<unsigned>(id))) return script_type(manager.shot_type(id));
+  if (manager.is_body_slot(static_cast<unsigned>(id))) return script_type(manager.item_code);
   auto* obj{get_object_pointer(id)};
   if (!obj) return typed_script() ? 0xff : OBJ_INVALID;
   int const raw{script_type(obj->get_object_type())};
@@ -888,34 +892,40 @@ auto DxScript::Func_Obj_GetType(int id) -> int {
 
 auto DxScript::Func_ObjRender_SetX(int id, double setting) -> void {
   auto& manager = object_table();
-  if (manager.is_sprite_slot(id)) manager.sprites_.position[manager.row_index(id)].x = number<float>(setting);
-  else if (manager.is_body_slot(id)) manager.body_axis_ref(id, false, setting);
+  if (manager.is_sprite_slot(static_cast<unsigned>(id)))
+    manager.sprites_.position[manager.row_index(static_cast<unsigned>(id))].x = number<float>(setting);
+  else if (manager.is_body_slot(static_cast<unsigned>(id))) manager.body_axis_ref(id, false, setting);
   else if (auto* obj = manager.render_at(id)) { obj->set_x_value(setting); }
 }
 
 auto DxScript::Func_ObjRender_SetY(int id, double setting) -> void {
   auto& manager = object_table();
-  if (manager.is_sprite_slot(id)) manager.sprites_.position[manager.row_index(id)].y = number<float>(setting);
-  else if (manager.is_body_slot(id)) manager.body_axis_ref(id, true, setting);
+  if (manager.is_sprite_slot(static_cast<unsigned>(id)))
+    manager.sprites_.position[manager.row_index(static_cast<unsigned>(id))].y = number<float>(setting);
+  else if (manager.is_body_slot(static_cast<unsigned>(id))) manager.body_axis_ref(id, true, setting);
   else if (auto* obj = manager.render_at(id)) { obj->set_y_value(setting); }
 }
 
 auto DxScript::Func_ObjRender_SetZ(int id, double setting) -> void {
   auto& manager = object_table();
-  if (manager.is_sprite_slot(id)) manager.sprites_.position[manager.row_index(id)].z = number<float>(setting);
-  else if (manager.is_body_slot(id)) manager.body_columns(id).z[manager.row_index(id)] = number<float>(setting);
+  if (manager.is_sprite_slot(static_cast<unsigned>(id)))
+    manager.sprites_.position[manager.row_index(static_cast<unsigned>(id))].z = number<float>(setting);
+  else if (manager.is_body_slot(static_cast<unsigned>(id)))
+    manager.body_columns(static_cast<unsigned>(id)).z[manager.row_index(static_cast<unsigned>(id))] =
+      number<float>(setting);
   else if (auto* obj = manager.render_at(id)) { obj->set_z(setting); }
 }
 
 auto DxScript::Func_ObjRender_SetPosition(int id, double x, double y, double z) -> void {
   auto& manager = object_table();
-  if (manager.is_sprite_slot(id))
-    manager.sprites_.position[manager.row_index(id)] = math::Vec3(number<float>(x), number<float>(y), number<float>(z));
-  else if (manager.is_body_slot(id)) {
-    auto i = manager.row_index(id);
+  if (manager.is_sprite_slot(static_cast<unsigned>(id)))
+    manager.sprites_.position[manager.row_index(static_cast<unsigned>(id))] =
+      math::Vec3(number<float>(x), number<float>(y), number<float>(z));
+  else if (manager.is_body_slot(static_cast<unsigned>(id))) {
+    auto i = manager.row_index(static_cast<unsigned>(id));
     manager.body_axis_ref(id, false, x);
     manager.body_axis_ref(id, true, y);
-    manager.body_columns(id).z[i] = number<float>(z);
+    manager.body_columns(static_cast<unsigned>(id)).z[i] = number<float>(z);
   } else if (auto* obj = manager.render_at(id)) {
     obj->set_x_value(x);
     obj->set_y_value(y);
@@ -925,31 +935,41 @@ auto DxScript::Func_ObjRender_SetPosition(int id, double x, double y, double z) 
 
 auto DxScript::Func_ObjRender_SetAngleX(int id, double setting) -> void {
   auto& manager = object_table();
-  if (manager.is_sprite_slot(id)) manager.sprites_.angle[manager.row_index(id)].x = number<float>(setting);
-  else if (manager.is_body_slot(id)) manager.body_columns(id).angle[manager.row_index(id)].x = number<float>(setting);
+  if (manager.is_sprite_slot(static_cast<unsigned>(id)))
+    manager.sprites_.angle[manager.row_index(static_cast<unsigned>(id))].x = number<float>(setting);
+  else if (manager.is_body_slot(static_cast<unsigned>(id)))
+    manager.body_columns(static_cast<unsigned>(id)).angle[manager.row_index(static_cast<unsigned>(id))].x =
+      number<float>(setting);
   else if (auto* obj = manager.render_at(id)) { obj->set_angle_x(setting); }
 }
 
 auto DxScript::Func_ObjRender_SetAngleY(int id, double setting) -> void {
   auto& manager = object_table();
-  if (manager.is_sprite_slot(id)) manager.sprites_.angle[manager.row_index(id)].y = number<float>(setting);
-  else if (manager.is_body_slot(id)) manager.body_columns(id).angle[manager.row_index(id)].y = number<float>(setting);
+  if (manager.is_sprite_slot(static_cast<unsigned>(id)))
+    manager.sprites_.angle[manager.row_index(static_cast<unsigned>(id))].y = number<float>(setting);
+  else if (manager.is_body_slot(static_cast<unsigned>(id)))
+    manager.body_columns(static_cast<unsigned>(id)).angle[manager.row_index(static_cast<unsigned>(id))].y =
+      number<float>(setting);
   else if (auto* obj = manager.render_at(id)) { obj->set_angle_y(setting); }
 }
 
 auto DxScript::Func_ObjRender_SetAngleZ(int id, double setting) -> void {
   auto& manager = object_table();
-  if (manager.is_sprite_slot(id)) manager.sprites_.angle[manager.row_index(id)].z = number<float>(setting);
-  else if (manager.is_body_slot(id)) manager.body_columns(id).angle[manager.row_index(id)].z = number<float>(setting);
+  if (manager.is_sprite_slot(static_cast<unsigned>(id)))
+    manager.sprites_.angle[manager.row_index(static_cast<unsigned>(id))].z = number<float>(setting);
+  else if (manager.is_body_slot(static_cast<unsigned>(id)))
+    manager.body_columns(static_cast<unsigned>(id)).angle[manager.row_index(static_cast<unsigned>(id))].z =
+      number<float>(setting);
   else if (auto* obj = manager.render_at(id)) { obj->set_angle_z(setting); }
 }
 
 auto DxScript::Func_ObjRender_SetAngleXYZ(int id, double x, double y, double z) -> void {
   auto& manager = object_table();
-  if (manager.is_sprite_slot(id))
-    manager.sprites_.angle[manager.row_index(id)] = math::Vec3(number<float>(x), number<float>(y), number<float>(z));
-  else if (manager.is_body_slot(id))
-    manager.body_columns(id).angle[manager.row_index(id)] =
+  if (manager.is_sprite_slot(static_cast<unsigned>(id)))
+    manager.sprites_.angle[manager.row_index(static_cast<unsigned>(id))] =
+      math::Vec3(number<float>(x), number<float>(y), number<float>(z));
+  else if (manager.is_body_slot(static_cast<unsigned>(id)))
+    manager.body_columns(static_cast<unsigned>(id)).angle[manager.row_index(static_cast<unsigned>(id))] =
       math::Vec3(number<float>(x), number<float>(y), number<float>(z));
   else if (auto* obj = manager.render_at(id)) {
     obj->set_angle_x(x);
@@ -960,31 +980,41 @@ auto DxScript::Func_ObjRender_SetAngleXYZ(int id, double x, double y, double z) 
 
 auto DxScript::Func_ObjRender_SetScaleX(int id, double setting) -> void {
   auto& manager = object_table();
-  if (manager.is_sprite_slot(id)) manager.sprites_.scale[manager.row_index(id)].x = number<float>(setting);
-  else if (manager.is_body_slot(id)) manager.body_columns(id).scale[manager.row_index(id)].x = number<float>(setting);
+  if (manager.is_sprite_slot(static_cast<unsigned>(id)))
+    manager.sprites_.scale[manager.row_index(static_cast<unsigned>(id))].x = number<float>(setting);
+  else if (manager.is_body_slot(static_cast<unsigned>(id)))
+    manager.body_columns(static_cast<unsigned>(id)).scale[manager.row_index(static_cast<unsigned>(id))].x =
+      number<float>(setting);
   else if (auto* obj = manager.render_at(id)) { obj->set_scale_x(setting); }
 }
 
 auto DxScript::Func_ObjRender_SetScaleY(int id, double setting) -> void {
   auto& manager = object_table();
-  if (manager.is_sprite_slot(id)) manager.sprites_.scale[manager.row_index(id)].y = number<float>(setting);
-  else if (manager.is_body_slot(id)) manager.body_columns(id).scale[manager.row_index(id)].y = number<float>(setting);
+  if (manager.is_sprite_slot(static_cast<unsigned>(id)))
+    manager.sprites_.scale[manager.row_index(static_cast<unsigned>(id))].y = number<float>(setting);
+  else if (manager.is_body_slot(static_cast<unsigned>(id)))
+    manager.body_columns(static_cast<unsigned>(id)).scale[manager.row_index(static_cast<unsigned>(id))].y =
+      number<float>(setting);
   else if (auto* obj = manager.render_at(id)) { obj->set_scale_y(setting); }
 }
 
 auto DxScript::Func_ObjRender_SetScaleZ(int id, double setting) -> void {
   auto& manager = object_table();
-  if (manager.is_sprite_slot(id)) manager.sprites_.scale[manager.row_index(id)].z = number<float>(setting);
-  else if (manager.is_body_slot(id)) manager.body_columns(id).scale[manager.row_index(id)].z = number<float>(setting);
+  if (manager.is_sprite_slot(static_cast<unsigned>(id)))
+    manager.sprites_.scale[manager.row_index(static_cast<unsigned>(id))].z = number<float>(setting);
+  else if (manager.is_body_slot(static_cast<unsigned>(id)))
+    manager.body_columns(static_cast<unsigned>(id)).scale[manager.row_index(static_cast<unsigned>(id))].z =
+      number<float>(setting);
   else if (auto* obj = manager.render_at(id)) { obj->set_scale_z(setting); }
 }
 
 auto DxScript::Func_ObjRender_SetScaleXYZ(int id, double x, double y, double z) -> void {
   auto& manager = object_table();
-  if (manager.is_sprite_slot(id))
-    manager.sprites_.scale[manager.row_index(id)] = math::Vec3(number<float>(x), number<float>(y), number<float>(z));
-  else if (manager.is_body_slot(id))
-    manager.body_columns(id).scale[manager.row_index(id)] =
+  if (manager.is_sprite_slot(static_cast<unsigned>(id)))
+    manager.sprites_.scale[manager.row_index(static_cast<unsigned>(id))] =
+      math::Vec3(number<float>(x), number<float>(y), number<float>(z));
+  else if (manager.is_body_slot(static_cast<unsigned>(id)))
+    manager.body_columns(static_cast<unsigned>(id)).scale[manager.row_index(static_cast<unsigned>(id))] =
       math::Vec3(number<float>(x), number<float>(y), number<float>(z));
   else if (auto* obj = manager.render_at(id)) {
     obj->set_scale_x(x);
@@ -996,7 +1026,7 @@ auto DxScript::Func_ObjRender_SetScaleXYZ(int id, double x, double y, double z) 
 auto DxScript::Func_ObjRender_SetColor(ObjRender_SetColorArgs params) -> void {
   auto& [id, red, green, blue] = params;
   auto&      manager           = object_table();
-  auto const slot              = manager.resolve_slot(id);
+  auto const slot              = manager.resolve_slot(static_cast<unsigned>(id));
   if (slot.kind() == engine::world::Kind::sprite) manager.sprite_row(slot).set_rgb_components(red, green, blue);
   else if (slot.body()) {
     std::uint32_t v          = manager.body_color(slot);
@@ -1015,7 +1045,7 @@ auto DxScript::Func_ObjRender_SetColorHSV(ObjRender_SetColorHSVArgs params) -> v
 auto DxScript::Func_ObjRender_SetAlpha(ObjRender_SetAlphaArgs params) -> void {
   auto& [id, alpha]  = params;
   auto&      manager = object_table();
-  auto const slot    = manager.resolve_slot(id);
+  auto const slot    = manager.resolve_slot(static_cast<unsigned>(id));
   if (slot.kind() == engine::world::Kind::sprite) manager.sprite_row(slot).set_opacity(alpha);
   else if (slot.body()) manager.body_alpha(slot, alpha);
   else if (auto* render = manager.render_at(id)) render->set_opacity(alpha);
@@ -1024,7 +1054,7 @@ auto DxScript::Func_ObjRender_SetAlpha(ObjRender_SetAlphaArgs params) -> void {
 auto DxScript::Func_ObjRender_SetBlendType(ObjRender_SetBlendTypeArgs params) -> void {
   auto& [id, blend]  = params;
   auto&      manager = object_table();
-  auto const slot    = manager.resolve_slot(id);
+  auto const slot    = manager.resolve_slot(static_cast<unsigned>(id));
   if (slot.kind() == engine::world::Kind::sprite) manager.sprites_.blend[slot.row] = blend;
   else if (slot.body()) manager.body_columns(slot).blend[slot.row] = blend;
   else if (auto* render = manager.render_at(id)) render->type_blend_ = blend;
@@ -1032,29 +1062,39 @@ auto DxScript::Func_ObjRender_SetBlendType(ObjRender_SetBlendTypeArgs params) ->
 
 auto DxScript::Func_ObjRender_SetZWrite(int id, bool setting) -> void {
   auto& manager = object_table();
-  if (manager.is_sprite_slot(id)) manager.sprites_.flags[manager.row_index(id)].z_write = setting;
-  else if (manager.is_body_slot(id)) manager.body_columns(id).flags[manager.row_index(id)].z_write = setting;
+  if (manager.is_sprite_slot(static_cast<unsigned>(id)))
+    manager.sprites_.flags[manager.row_index(static_cast<unsigned>(id))].z_write = setting;
+  else if (manager.is_body_slot(static_cast<unsigned>(id)))
+    manager.body_columns(static_cast<unsigned>(id)).flags[manager.row_index(static_cast<unsigned>(id))].z_write =
+      setting;
   else if (auto* render = manager.render_at(id)) render->b_z_write_ = setting;
 }
 
 auto DxScript::Func_ObjRender_SetZTest(int id, bool setting) -> void {
   auto& manager = object_table();
-  if (manager.is_sprite_slot(id)) manager.sprites_.flags[manager.row_index(id)].z_test = setting;
-  else if (manager.is_body_slot(id)) manager.body_columns(id).flags[manager.row_index(id)].z_test = setting;
+  if (manager.is_sprite_slot(static_cast<unsigned>(id)))
+    manager.sprites_.flags[manager.row_index(static_cast<unsigned>(id))].z_test = setting;
+  else if (manager.is_body_slot(static_cast<unsigned>(id)))
+    manager.body_columns(static_cast<unsigned>(id)).flags[manager.row_index(static_cast<unsigned>(id))].z_test =
+      setting;
   else if (auto* render = manager.render_at(id)) render->b_z_test_ = setting;
 }
 
 auto DxScript::Func_ObjRender_SetFogEnable(int id, bool setting) -> void {
   auto& manager = object_table();
-  if (manager.is_sprite_slot(id)) manager.sprites_.flags[manager.row_index(id)].fog = setting;
-  else if (manager.is_body_slot(id)) manager.body_columns(id).flags[manager.row_index(id)].fog = setting;
+  if (manager.is_sprite_slot(static_cast<unsigned>(id)))
+    manager.sprites_.flags[manager.row_index(static_cast<unsigned>(id))].fog = setting;
+  else if (manager.is_body_slot(static_cast<unsigned>(id)))
+    manager.body_columns(static_cast<unsigned>(id)).flags[manager.row_index(static_cast<unsigned>(id))].fog = setting;
   else if (auto* render = manager.render_at(id)) render->b_fog_enable_ = setting;
 }
 
 auto DxScript::Func_ObjRender_SetCullingMode(int id, int setting) -> void {
   auto& manager = object_table();
-  if (manager.is_sprite_slot(id)) manager.sprites_.flags[manager.row_index(id)].cull = setting;
-  else if (manager.is_body_slot(id)) manager.body_columns(id).flags[manager.row_index(id)].cull = setting;
+  if (manager.is_sprite_slot(static_cast<unsigned>(id)))
+    manager.sprites_.flags[manager.row_index(static_cast<unsigned>(id))].cull = setting;
+  else if (manager.is_body_slot(static_cast<unsigned>(id)))
+    manager.body_columns(static_cast<unsigned>(id)).flags[manager.row_index(static_cast<unsigned>(id))].cull = setting;
   else if (auto* render = manager.render_at(id)) render->mode_culling_ = setting;
 }
 
@@ -1069,17 +1109,21 @@ auto DxScript::Func_ObjRender_SetRalativeObject(ObjRender_SetRalativeObjectArgs 
 auto DxScript::Func_ObjRender_SetPermitCamera(int id, bool b_enable) -> void {
   auto* obj_2d   = dx_cast<DxScriptPrimitiveObject2D>(ports_, get_object_pointer(id));
   auto* obj_text = dx_cast<DxScriptTextObject>(ports_, get_object_pointer(id));
-  if (object_table().is_sprite_slot(id)) object_table().sprites_.camera[object_table().sprite_row(id).row] = b_enable;
+  if (object_table().is_sprite_slot(static_cast<unsigned>(id)))
+    object_table().sprites_.camera[object_table().sprite_row(static_cast<unsigned>(id)).row] = b_enable;
   else if (obj_2d != nullptr) obj_2d->set_permit_camera(b_enable);
   else if (obj_text != nullptr) obj_text->set_permit_camera(b_enable);
 }
 
 auto DxScript::Func_ObjRender_GetBlendType(int id) -> int {
   auto& manager = object_table();
-  auto* obj     = manager.is_sprite_slot(id) ? nullptr : manager.get_object_pointer(id);
+  auto* obj =
+    manager.is_sprite_slot(static_cast<unsigned>(id)) ? nullptr : manager.get_object_pointer(static_cast<unsigned>(id));
   return static_cast<int>(
-    manager.is_sprite_slot(id)  ? manager.sprites_.blend[manager.row_index(id)]
-    : manager.is_body_slot(id)  ? manager.body_columns(id).blend[manager.row_index(id)]
+    manager.is_sprite_slot(static_cast<unsigned>(id))
+      ? manager.sprites_.blend[manager.row_index(static_cast<unsigned>(id))]
+    : manager.is_body_slot(static_cast<unsigned>(id))
+      ? manager.body_columns(static_cast<unsigned>(id)).blend[manager.row_index(static_cast<unsigned>(id))]
     : obj && obj->render_part() ? obj->render_part()->get_blend_type()
                                 : 0
   );
@@ -1164,9 +1208,9 @@ auto DxScript::Func_ObjShader_SetMatrix(int id, std::string const& parameter, Sc
   for (int i_row = 0; i_row < 4; i_row++) {
     for (int i_col = 0; i_col < 4; i_col++) {
       int         index       = i_row * 4 + i_col;
-      ScriptValue array_value = s_matrix.index_as_array(index);
+      ScriptValue array_value = s_matrix.index_as_array(static_cast<unsigned>(index));
       float       f_value     = number<float>(array_value.as_real());
-      matrix.m[i_row][i_col]  = f_value;
+      matrix.m[static_cast<std::size_t>(i_row)][static_cast<std::size_t>(i_col)] = f_value;
     }
   }
   shader->set_matrix(name, matrix);
@@ -1195,9 +1239,9 @@ auto DxScript::Func_ObjShader_SetMatrixArray(int id, std::string const& paramete
     for (int i_row = 0; i_row < 4; i_row++) {
       for (int i_col = 0; i_col < 4; i_col++) {
         int         index       = i_row * 4 + i_col;
-        ScriptValue array_value = s_matrix.index_as_array(index);
+        ScriptValue array_value = s_matrix.index_as_array(static_cast<unsigned>(index));
         float       f_value     = number<float>(array_value.as_real());
-        matrix.m[i_row][i_col]  = f_value;
+        matrix.m[static_cast<std::size_t>(i_row)][static_cast<std::size_t>(i_col)] = f_value;
       }
     }
     list_matrix.push_back(matrix);
@@ -1379,16 +1423,16 @@ auto DxScript::Func_ObjPrimitive_SetVertexCount(ObjPrimitive_SetVertexCountArgs 
 
 auto DxScript::Func_ObjPrimitive_SetTexture(int id, ScriptValue const& path) -> void {
   auto&      manager = object_table();
-  auto const slot    = manager.resolve_slot(id);
+  auto const slot    = manager.resolve_slot(static_cast<unsigned>(id));
   if (slot.kind() == world::Kind::vacant || !ports_.services.textures || !ports_.textures) return;
-  auto const token  = manager.world_.current(id);
+  auto const token  = manager.world_.current(static_cast<unsigned>(id));
   bool const sprite = slot.kind() == engine::world::Kind::sprite;
-  auto*      base   = manager.slot_object(id, slot);
+  auto*      base   = manager.slot_object(static_cast<unsigned>(id), slot);
   auto*      prim   = base ? base->prim_part() : nullptr;
   if (!sprite && !prim) return;
   auto assign = [&](std::shared_ptr<TextureData> data) {
-    if (!manager.world_.valid(id, token)) return;
-    if (sprite) manager.sprite_row(manager.resolve_slot(id)).set_texture_data(std::move(data));
+    if (!manager.world_.valid(static_cast<unsigned>(id), token)) return;
+    if (sprite) manager.sprite_row(manager.resolve_slot(static_cast<unsigned>(id))).set_texture_data(std::move(data));
     else prim->set_texture(dx_texture(ports_, std::move(data)));
   };
   auto const  text = path.points();
@@ -2282,12 +2326,12 @@ auto DxScript::Func_ObjFileB_ReadString(ObjFileB_ReadStringArgs params) -> std::
   using Page = engine::text::CodePage;
 
   switch (obj->code) {
-  case CODE_ACP    : return obj->file.read_string(read_size, Page::shift_jis);
-  case CODE_UTF8   : return obj->file.read_string(read_size, Page::utf8);
-  case CODE_UTF16LE: return obj->file.read_string(read_size, Page::utf16_le);
-  case CODE_UTF16BE: return obj->file.read_string(read_size, Page::utf16_be);
+  case CODE_ACP    : return obj->file.read_string(static_cast<std::size_t>(read_size), Page::shift_jis);
+  case CODE_UTF8   : return obj->file.read_string(static_cast<std::size_t>(read_size), Page::utf8);
+  case CODE_UTF16LE: return obj->file.read_string(static_cast<std::size_t>(read_size), Page::utf16_le);
+  case CODE_UTF16BE: return obj->file.read_string(static_cast<std::size_t>(read_size), Page::utf16_be);
   default:
-    if (obj->file.read_bytes(read_size).empty()) return {};
+    if (obj->file.read_bytes(static_cast<std::size_t>(read_size)).empty()) return {};
     return {};
   }
 }
@@ -2327,7 +2371,7 @@ auto hsv_color(double hue, double saturation, double value) -> std::uint32_t {
 
 auto DxScript::render_color(int id) -> std::uint32_t {
   auto& manager = object_table();
-  auto  slot    = manager.resolve_slot(id);
+  auto  slot    = manager.resolve_slot(static_cast<unsigned>(id));
   if (slot.kind() == world::Kind::sprite) {
     auto vertices = manager.sprite_row(slot).vertices();
     return vertices.empty() ? 0xffffffffu : vertices.front().diffuse_color;
@@ -2341,7 +2385,7 @@ auto DxScript::set_filter(int id, unsigned slot, int filter) -> void {
   if (!obj_manager_) return;
   filter        = std::ranges::clamp(filter, 0, 3);
   auto& objects = object_table();
-  if (objects.is_sprite_slot(id) || objects.is_body_slot(id))
+  if (objects.is_sprite_slot(static_cast<unsigned>(id)) || objects.is_body_slot(static_cast<unsigned>(id)))
     objects.sprite_filters.try_emplace(id, std::array{-1, -1, -1}).first->second[slot] = filter;
   else if (auto* p = objects.render_at(id)) p->filters[slot] = filter;
 }
@@ -2390,7 +2434,7 @@ auto DxScript::ColorHexToARGB(std::int64_t color) -> ScriptValue {
 }
 
 auto DxScript::ColorHexToARGB(std::int64_t color, int permute) -> ScriptValue {
-  auto values = channels(static_cast<std::uint32_t>(color), permute);
+  auto values = channels(static_cast<std::uint32_t>(color), static_cast<unsigned>(permute));
   return create_value_array_value(values);
 }
 
@@ -2586,7 +2630,7 @@ auto DxScript::ObjSound_SetFrequency(int id, double frequency) -> void {
   auto* obj = dx_cast<Sound>(ports_, get_object_pointer(id));
   if (!obj || !obj->player_ || !std::isfinite(frequency) || frequency < 0) return;
   auto rate = obj->player_->sample_rate();
-  if (rate) obj->player_->set_frequency_ratio(frequency ? static_cast<float>(frequency / rate) : 1.f);
+  if (rate) obj->player_->set_frequency_ratio(frequency != 0. ? static_cast<float>(frequency / rate) : 1.f);
 }
 
 auto DxScript::ObjSound_SetResumeEnable(int id, bool enable) -> void {
@@ -2669,8 +2713,8 @@ auto DxScript::Obj_GetValueI(int id, std::int64_t key) -> ScriptValue { return O
 
 auto DxScript::Obj_GetValueI(int id, std::int64_t key, ScriptValue const& fallback) -> ScriptValue {
   auto& table = object_table();
-  if (!table.is_existing_object(id)) return fallback;
-  auto it = table.integer_properties.find(id);
+  if (!table.is_existing_object(static_cast<unsigned>(id))) return fallback;
+  auto it = table.integer_properties.find(static_cast<unsigned>(id));
   if (it == table.integer_properties.end()) return fallback;
   auto found = it->second.find(key);
   return found == it->second.end() ? fallback : found->second;
@@ -2682,7 +2726,7 @@ auto DxScript::Obj_GetValueDI(int id, std::int64_t key, ScriptValue const& fallb
 
 auto DxScript::Obj_DeleteValueI(int id, std::int64_t key) -> void {
   auto& table = object_table();
-  auto  it    = table.integer_properties.find(id);
+  auto  it    = table.integer_properties.find(static_cast<unsigned>(id));
   if (it == table.integer_properties.end()) return;
   it->second.erase(key);
   if (it->second.empty()) table.integer_properties.erase(it);
@@ -2690,13 +2734,16 @@ auto DxScript::Obj_DeleteValueI(int id, std::int64_t key) -> void {
 
 auto DxScript::Obj_SetValueI(int id, std::int64_t key, ScriptValue const& data) -> void {
   auto& table = object_table();
-  if (table.is_existing_object(id)) table.integer_properties[id][key] = data;
+  if (table.is_existing_object(static_cast<unsigned>(id)))
+    table.integer_properties[static_cast<unsigned>(id)][key] = data;
 }
 
 auto DxScript::Obj_IsValueExistsI(int id, std::int64_t key) -> bool {
   auto& table = object_table();
-  auto  it    = table.integer_properties.find(id);
-  return table.is_existing_object(id) && it != table.integer_properties.end() && it->second.contains(key);
+  auto  it    = table.integer_properties.find(static_cast<unsigned>(id));
+  return table.is_existing_object(static_cast<unsigned>(id))
+      && it != table.integer_properties.end()
+      && it->second.contains(key);
 }
 
 auto DxScript::ObjShader_GetFloatArray(int id, std::string_view name) -> std::vector<double> {

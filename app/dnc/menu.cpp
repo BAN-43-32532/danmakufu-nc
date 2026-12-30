@@ -255,7 +255,7 @@ struct Menu {
     auto const page  = page_size(mode);
     for (int i = 0; i < 4 && count; ++i) {
       auto const k    = app.key(i);
-      auto&      held = hold[i];
+      auto&      held = hold[static_cast<std::size_t>(i)];
       if (k == game::KEY_PUSH) held = 0;
       else if (k == game::KEY_HOLD) {
         if (++held <= 15 || held % 5 != 4) continue;
@@ -360,7 +360,7 @@ struct Menu {
       for (int i = 0; i < 7; ++i)
         draw(
           app,
-          modes[i],
+          modes[static_cast<std::size_t>(i)],
           {48 + i * 6 + (i % 2 ? 12 : -12), 154 + i * 30, 24, 0xff404040, white, 0xff202080},
           std::cmp_equal(i, category) ? pulse : -1
         );
@@ -585,7 +585,8 @@ auto Application::work() -> void {
     }
   } else if (menu) menu->tick(*this);
   // A replacement queued during Work consumes its delay at the end of this same tick.
-  bool const skip_fade = std::exchange(scene_pending, false) | std::exchange(fade_pending, false);
+  bool const pending_scene = std::exchange(scene_pending, false);
+  bool const skip_fade     = std::exchange(fade_pending, false) || pending_scene;
   if (!skip_fade && !fade.ended()) { [[maybe_unused]] auto const ignored = fade.step(); }
 }
 

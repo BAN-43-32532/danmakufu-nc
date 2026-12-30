@@ -334,7 +334,7 @@ auto synchronize_areas(auto& common, auto& record, bool replay, auto const& area
   if (!stage.is_replay()) {
     if (seed != 0) stage.set_mersenne_twister_seed(seed);
     else seed = random->seed_rng();
-    record.set_rand_seed(seed);
+    record.set_rand_seed(static_cast<std::uint32_t>(seed));
     metadata();
     stage.record(record);
   } else {
@@ -353,7 +353,7 @@ struct ScriptLaunch {
 
 [[nodiscard]] auto launch(auto manager, ScriptLaunch launch_spec, auto prepare) -> bool {
   if (manager == nullptr) return false;
-  auto id = manager->load_script_file(io::native_path(launch_spec.path), launch_spec.role);
+  auto id = manager->load_script_file(io::wide_path(launch_spec.path), launch_spec.role);
   if (manager->is_error() || !prepare(id)) return false;
   manager->start_loaded_script(id);
   return !manager->is_error();
@@ -469,8 +469,8 @@ auto finish_extension(auto& current) -> void {
 
 auto sweep_shots(auto& entries, auto& world) -> void {
   compact_shots(entries, [&](auto e) {
-    if (!world.matches_generation(e.id, e.ticket)) return false;
-    auto row = world.row_index(e.id);
+    if (!world.matches_generation(static_cast<unsigned>(e.id), e.ticket)) return false;
+    auto row = world.row_index(static_cast<unsigned>(e.id));
     if (world.shots_.flags[row].active) return true;
     world.shots_.rules[row].registered = false;
     return false;
@@ -488,7 +488,7 @@ auto update_items(auto& collection, auto& entries, auto& player, auto& objects, 
     objects.items_,
     [&](auto entry) -> std::optional<unsigned> {
     if (!objects.current_item(entry.id, entry.ticket)) return {};
-    return objects.row_index(entry.id);
+    return objects.row_index(static_cast<unsigned>(entry.id));
   },
     [&](auto e) { objects.drop_item(e.id, e.ticket); },
     [&](int id) { return objects.movement_at(id); },

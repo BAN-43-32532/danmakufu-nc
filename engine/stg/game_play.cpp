@@ -289,7 +289,11 @@ auto StgStageController::run_frame_step() -> void {
     case P::retry: info_system->set_retry(); break;
     case P::observe:
       if (context().trace) {
-        context().trace->mark(Trace::stage, info_stage_->get_stage_index(), info_stage_->get_current_frame());
+        context().trace->mark(
+          Trace::stage,
+          static_cast<std::uint64_t>(info_stage_->get_stage_index()),
+          static_cast<std::uint64_t>(info_stage_->get_current_frame())
+        );
         context().trace->mark(Trace::pause, info_stage_->is_pause());
       }
       break;
@@ -301,7 +305,11 @@ auto StgStageController::run_frame_step() -> void {
       if (input->client.dialect && input->client.dialect->semantics.typed_int64) object_manager_main_->cleanup_stage();
       if (context().trace)
         for (int key = EDirectInput::KEY_LEFT; key <= EDirectInput::KEY_USER2; ++key)
-          context().trace->mark(Trace::replay, key, input->get_virtual_key_state(key));
+          context().trace->mark(
+            Trace::replay,
+            static_cast<std::uint64_t>(key),
+            static_cast<std::uint64_t>(input->get_virtual_key_state(key))
+          );
       break;
     case P::system: script_manager_->run_frame_step(StgStageScript::TYPE_SYSTEM); break;
     case P::stage : script_manager_->run_frame_step(StgStageScript::TYPE_STAGE); break;
@@ -847,7 +855,7 @@ auto prepare_script(
     else if (kind == StgStageScript::TYPE_PLAYER) unit = std::make_unique<StgStagePlayerScript>(nullptr);
     else unit = std::make_unique<StgStageScript>(nullptr);
     unit->set_script_engine_cache(cache);
-    if (unit->set_source_from_file(io::native_path(path)) && unit->compile_source_unit()) {
+    if (unit->set_source_from_file(io::wide_path(path)) && unit->compile_source_unit()) {
       auto const code = unit->compiled_engine();
       batch->record(code);
       for (auto const& [asset, role]: code->assets.paths) {

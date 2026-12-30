@@ -26,7 +26,7 @@ auto failure(fs::path const& path, std::string code, std::string message) {
   return std::unexpected(
     Diagnostic{
       Severity::error,
-      engine::text::to_utf8(path.native()).value_or("?"),
+      engine::io::utf8_path(path.native()),
       0,
       std::move(code),
       message.empty() ? "compilation failed" : std::move(message)
@@ -70,7 +70,8 @@ struct Compiler {
   auto read(fs::path const& path) -> Result<std::string> {
     auto file = files.resolve(PathProperty::get_unique(engine::io::utf8_path(path.native())));
     if (!file || !file->open() || file->size() < 0) return failure(path, "read", "cannot open input");
-    std::string bytes(file->size(), '\0');
+    if (!std::in_range<std::size_t>(file->size())) return failure(path, "read", "input too large");
+    std::string bytes(static_cast<std::size_t>(file->size()), '\0');
     if (!bytes.empty() && file->read(std::as_writable_bytes(std::span(bytes))) != bytes.size())
       return failure(path, "read", "incomplete input");
     return bytes;

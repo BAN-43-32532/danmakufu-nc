@@ -122,7 +122,7 @@ auto StgPackageScript::Func_StartStageScene() -> void {
   }
 
   for (int i_player = 0; std::cmp_less(i_player, list_player.size()); i_player++) {
-    auto const& t_info = list_player[i_player];
+    auto const& t_info = list_player[static_cast<std::size_t>(i_player)];
     if (t_info == nullptr) continue;
     if (t_info->id_value() != replay_player_id) continue;
     std::string t_player_script_file_name = PathProperty::get_file_name(t_info->get_script_path());

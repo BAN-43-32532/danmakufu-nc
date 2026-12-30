@@ -176,7 +176,7 @@ auto StgShotManager::render_frame(int target_priority) -> void {
   auto&              world      = *stage_controller_->get_main_object_manager();
   for (std::size_t i = 0; i < list_obj_.size(); ++i) {
     auto& entry = list_obj_[i];
-    if (!world.matches_generation(entry.id, entry.ticket)) continue;
+    if (!world.matches_generation(static_cast<unsigned>(entry.id), entry.ticket)) continue;
     ShotView obj(world, entry.id);
     if (obj->is_deleted()) continue;
     if (!obj->is_active()) continue;
@@ -215,14 +215,14 @@ auto StgShotManager::render_frame(int target_priority) -> void {
     static_assert(blend_setting.size() == StgShotDataList::RENDER_TYPE_COUNT);
     static_assert(type_render.size() == StgShotDataList::RENDER_TYPE_COUNT);
     for (int i_blend = 0; i_blend < count_blend_type; i_blend++) {
-      graphics->set_blend_mode(blend_setting[i_blend]);
-      auto* list_player = list_player_shot_data_->get_renderer_list(type_render[i_blend]);
+      graphics->set_blend_mode(blend_setting[static_cast<std::size_t>(i_blend)]);
+      auto* list_player = list_player_shot_data_->get_renderer_list(type_render[static_cast<std::size_t>(i_blend)]);
       int   i_render    = 0;
       for (i_render = 0; std::cmp_less(i_render, list_player->size()); i_render++)
-        (list_player->at(i_render))->render_frame();
-      auto* list_enemy = list_enemy_shot_data_->get_renderer_list(type_render[i_blend]);
+        (list_player->at(static_cast<std::size_t>(i_render)))->render_frame();
+      auto* list_enemy = list_enemy_shot_data_->get_renderer_list(type_render[static_cast<std::size_t>(i_blend)]);
       for (i_render = 0; std::cmp_less(i_render, list_enemy->size()); i_render++)
-        (list_enemy->at(i_render))->render_frame();
+        (list_enemy->at(static_cast<std::size_t>(i_render)))->render_frame();
     }
   }
   if (fog_enabled) graphics->set_fog_enable(true);
@@ -234,12 +234,12 @@ auto StgShotManager::regist_intersection_target() -> void {
   auto&      extras   = world.shot_extras();
   bool const extended = extended_shots();
   for (auto const& entry: list_obj_) {
-    if (!world.matches_generation(entry.id, entry.ticket)) continue;
+    if (!world.matches_generation(static_cast<unsigned>(entry.id), entry.ticket)) continue;
     ShotView obj{world, entry.id};
     if (!obj.valid() || !obj.is_active()) continue;
     // Registration has no script callbacks. Contacts own the record once materialized.
-    if (auto* hit = extras.contacts.find(entry.id)) (*hit)->clear_intersected();
-    else if (auto* record = extras.records.find(entry.id)) record->clear_intersected();
+    if (auto* hit = extras.contacts.find(static_cast<unsigned>(entry.id))) (*hit)->clear_intersected();
+    else if (auto* record = extras.records.find(static_cast<unsigned>(entry.id))) record->clear_intersected();
     obj.regist_intersection_target(extended);
   }
 }
@@ -266,7 +266,7 @@ auto StgShotManager::get_shot_auto_delete_clip_rect() -> RECT {
 namespace {
 auto locations(StgStageScriptObjectManager& world) {
   return [&world](auto e) -> std::optional<engine::stg::ShotLocation> {
-    if (!world.matches_generation(e.id, e.ticket)) return {};
+    if (!world.matches_generation(static_cast<unsigned>(e.id), e.ticket)) return {};
     ShotView shot(world, e.id);
     if (shot.is_deleted()) return {};
     return engine::stg::ShotLocation{
@@ -329,7 +329,7 @@ auto StgShotManager::shot_ids(int owner, bool lasers) -> std::vector<int> {
   std::vector<int> ids;
   auto&            world = *stage_controller_->get_main_object_manager();
   for (auto const& entry: list_obj_) {
-    if (!world.matches_generation(entry.id, entry.ticket)) continue;
+    if (!world.matches_generation(static_cast<unsigned>(entry.id), entry.ticket)) continue;
     ShotView shot{world, entry.id};
     if (shot.valid() && !shot.is_deleted() && (owner == ShotView::OWNER_NULL || owner == shot.get_owner_type()))
       if (!lasers || shot.form() != ShotView::Beam::normal) ids.push_back(entry.id);
@@ -342,7 +342,7 @@ auto StgShotManager::get_shot_count(int owner_filter) -> int {
   auto& world = *stage_controller_->get_main_object_manager();
   for (std::size_t i = 0; i < list_obj_.size(); ++i) {
     auto& entry = list_obj_[i];
-    if (!world.matches_generation(entry.id, entry.ticket)) continue;
+    if (!world.matches_generation(static_cast<unsigned>(entry.id), entry.ticket)) continue;
     ShotView obj(world, entry.id);
     if (obj->is_deleted()) continue;
     if (owner_filter != ShotView::OWNER_NULL && obj->get_owner_type() != owner_filter) continue;
@@ -356,7 +356,7 @@ auto StgShotManager::visible_priorities() const -> RenderPriorities {
   if (!world) return {};
   RenderPriorities result(world->get_render_bucket_capacity());
   for (auto const& entry: list_obj_) {
-    if (!world->matches_generation(entry.id, entry.ticket)) continue;
+    if (!world->matches_generation(static_cast<unsigned>(entry.id), entry.ticket)) continue;
     ShotView shot(*world, entry.id);
     if (shot.valid() && !shot.is_deleted()) result.mark(shot.get_render_priority_i());
   }
@@ -373,9 +373,9 @@ auto StgShotManager::set_delete_event_enable_by_type(int type, bool enabled) -> 
   default                                          : return;
   }
   if (enabled) {
-    list_delete_event_enable_.set(bit);
+    list_delete_event_enable_.set(static_cast<std::size_t>(bit));
   } else {
-    list_delete_event_enable_.reset(bit);
+    list_delete_event_enable_.reset(static_cast<std::size_t>(bit));
   }
 }
 
@@ -403,7 +403,7 @@ auto StgShotDataList::add_shot_data_list(std::string const& path, bool reload) -
     if (!texture_loaded) return -1;
     int texture_slot_index = -1;
     for (int i_texture = 0; std::cmp_less(i_texture, list_texture_.size()); i_texture++) {
-      std::shared_ptr<Texture> t_search = list_texture_[i_texture];
+      std::shared_ptr<Texture> t_search = list_texture_[static_cast<std::size_t>(i_texture)];
       if (t_search->data && texture->data && t_search->data->name == texture->data->name) {
         texture_slot_index = i_texture;
         break;
@@ -415,7 +415,7 @@ auto StgShotDataList::add_shot_data_list(std::string const& path, bool reload) -
       for (int i_render = 0; std::cmp_less(i_render, list_renderer_.size()); i_render++) {
         auto render = std::make_unique<StgShotRenderer>();
         render->set_texture(texture);
-        list_renderer_[i_render].push_back(std::move(render));
+        list_renderer_[static_cast<std::size_t>(i_render)].push_back(std::move(render));
       }
     }
     return texture_slot_index;
@@ -488,13 +488,14 @@ ShotView::ShotView(StgStageScriptObjectManager& manager, int id):
   objects(&manager),
   stage_controller(manager.stage_owner()),
   object_id(id),
-  row(manager.is_shot_slot(id) ? manager.row_index(id) : ~0u),
+  row(manager.is_shot_slot(static_cast<unsigned>(id)) ? manager.row_index(static_cast<unsigned>(id)) : ~0u),
   data(manager.shots_) {}
 
 auto ShotView::valid() const -> bool { return row != ~0u; }
 
 auto ShotView::is_deleted() const -> bool {
-  return !objects->is_shot_slot(object_id) || objects->row_index(object_id) != row;
+  return !objects->is_shot_slot(static_cast<unsigned>(object_id))
+      || objects->row_index(static_cast<unsigned>(object_id)) != row;
 }
 
 auto ShotView::is_active() const -> bool { return data.flags[row].active; }
@@ -510,7 +511,7 @@ auto ShotView::register_target() -> collision::OwnerRef {
   stage_controller->get_intersection_manager()->world = objects;
   return {
     static_cast<unsigned>(object_id),
-    objects->slot_ticket(object_id).generation,
+    objects->slot_ticket(static_cast<unsigned>(object_id)).generation,
     collision::OwnerKind::world_shot,
     data.side[row] == OWNER_PLAYER ? player_shot : enemy_shot,
     static_cast<unsigned char>(data.rules[row].erase ? collision::erase_shot : 0)
@@ -518,14 +519,14 @@ auto ShotView::register_target() -> collision::OwnerRef {
 }
 
 ShotContact::ShotContact(StgStageScriptObjectManager& owner, int key):
-  StgIntersectionObject(Kind::shot), world(&owner), id(key), ticket(owner.slot_ticket(key)) {}
+  StgIntersectionObject(Kind::shot), world(&owner), id(key), ticket(owner.slot_ticket(static_cast<unsigned>(key))) {}
 
-auto ShotContact::live() const -> bool { return world && world->matches_generation(id, ticket); }
+auto ShotContact::live() const -> bool { return world && world->matches_generation(static_cast<unsigned>(id), ticket); }
 
 auto ShotContact::accept_hit(std::uint64_t enemy, bool commit) -> bool {
   // Retired contacts carry their original damage. Never consult a recycled slot.
   if (!live()) return true;
-  auto* style = world->shot_extras().styles.find(id);
+  auto* style = world->shot_extras().styles.find(static_cast<unsigned>(id));
   if (!style || style->hit_interval <= 0) return true;
   if (!commit) return !style->cooldown.contains(enemy);
   return style->cooldown.try_emplace(enemy, style->hit_interval).second;
@@ -548,68 +549,74 @@ auto ShotContact::retire(bool preserve_graze) -> void {
 auto ShotContact::get_object_id() -> int { return id; }
 
 auto ShotContact::is_valid_graze() -> bool {
-  return live() ? world->shots_.graze[world->row_index(id)] <= 0 : graze_valid;
+  return live() ? world->shots_.graze[world->row_index(static_cast<unsigned>(id))] <= 0 : graze_valid;
 }
 
 auto ShotContact::get_position_x() -> double { return live() ? world->movement_at(id)->get_position_x() : x; }
 
 auto ShotContact::get_position_y() -> double { return live() ? world->movement_at(id)->get_position_y() : y; }
 
-auto ShotContact::get_damage() -> double { return live() ? world->shots_.damage[world->row_index(id)] : damage; }
+auto ShotContact::get_damage() -> double {
+  return live() ? world->shots_.damage[world->row_index(static_cast<unsigned>(id))] : damage;
+}
 
 auto ShotContact::get_damage_reduction_rate() const -> double {
   if (!live()) return damage_reduction_rate;
-  auto const* style = world->shot_extras().styles.find(id);
+  auto const* style = world->shot_extras().styles.find(static_cast<unsigned>(id));
   return style ? style->damage_reduction_rate : 0.;
 }
 
 auto ShotContact::get_shot_data_id() const -> int {
-  return live() ? world->shots_.image[world->row_index(id)] : shot_data_id;
+  return live() ? world->shots_.image[world->row_index(static_cast<unsigned>(id))] : shot_data_id;
 }
 
-auto ShotContact::is_spell_factor() -> bool { return live() ? world->shots_.rules[world->row_index(id)].spell : spell; }
+auto ShotContact::is_spell_factor() -> bool {
+  return live() ? world->shots_.rules[world->row_index(static_cast<unsigned>(id))].spell : spell;
+}
 
-auto ShotContact::is_erase_shot() -> bool { return live() ? world->shots_.rules[world->row_index(id)].erase : erase; }
+auto ShotContact::is_erase_shot() -> bool {
+  return live() ? world->shots_.rules[world->row_index(static_cast<unsigned>(id))].erase : erase;
+}
 
 auto ShotContact::handle_intersection(StgIntersectionTarget* own, StgIntersectionTarget* other) -> void {
   if (live()) ShotView(*world, id).handle_intersection(own, other);
 }
 
 auto StgStageScriptObjectManager::hit_target(int id, bool create) -> std::shared_ptr<StgIntersectionObject> {
-  if (!is_shot_slot(id)) return {};
+  if (!is_shot_slot(static_cast<unsigned>(id))) return {};
   auto& hits    = shot_extras().contacts;
-  auto* contact = hits.find(id);
+  auto* contact = hits.find(static_cast<unsigned>(id));
   if (!contact) {
     if (!create) return {};
-    contact  = &hits.get(id);
+    contact  = &hits.get(static_cast<unsigned>(id));
     *contact = std::make_unique<ShotContact>(*this, id);
-    if (auto* record = shot_extras().records.find(id)) {
+    if (auto* record = shot_extras().records.find(static_cast<unsigned>(id))) {
       static_cast<IntersectionState&>(**contact) = std::move(*record);
-      shot_extras().records.erase(id);
+      shot_extras().records.erase(static_cast<unsigned>(id));
     }
   }
   return *contact;
 }
 
 auto ShotView::add_shot(int frame, int id, int radius, int angle) -> void {
-  if (!objects->is_shot_slot(id)) return;
+  if (!objects->is_shot_slot(static_cast<unsigned>(id))) return;
   objects->set_object_active(id, false);
-  auto& queue = objects->shot_extras().pending.get(object_id);
+  auto& queue = objects->shot_extras().pending.get(static_cast<unsigned>(object_id));
   queue.add(
     {static_cast<unsigned>(frame),
      static_cast<unsigned>(id),
      static_cast<double>(radius),
      static_cast<double>(angle),
-     objects->slot_ticket(id)}
+     objects->slot_ticket(static_cast<unsigned>(id))}
   );
 }
 
 auto ShotView::stage_add_reserved_shot_work() -> void {
-  auto* q = objects->shot_extras().pending.find(object_id);
+  auto* q = objects->shot_extras().pending.find(static_cast<unsigned>(object_id));
   if (!q) return;
   q->step([&](auto const& entry) {
     if (!objects->matches_generation(entry.id, entry.ticket)) return;
-    ShotView child(*objects, entry.id);
+    ShotView child(*objects, static_cast<int>(entry.id));
     if (!child.valid() || child.is_deleted()) return;
     bool straight  = form() == Beam::straight;
     auto angle     = (straight ? data.lasers.direction[slot()] : get_direction_angle()) + entry.angle;
@@ -627,13 +634,15 @@ auto ShotView::stage_add_reserved_shot_work() -> void {
       child.set_y_value(y);
     }
     stage_controller->get_shot_manager()->add_shot(child);
-    objects->set_object_active(entry.id, true);
+    objects->set_object_active(static_cast<int>(entry.id), true);
   });
 }
 
 auto ShotView::check_end(bool clock) -> void {
-  auto const ticket = objects->slot_ticket(object_id);
-  auto       core   = engine::stg::ShotCore{data, row, extended_shots(), objects->shot_extras().styles.find(object_id)};
+  auto const ticket = objects->slot_ticket(static_cast<unsigned>(object_id));
+  auto       core   = engine::stg::ShotCore{
+    data, row, extended_shots(), objects->shot_extras().styles.find(static_cast<unsigned>(object_id))
+  };
   auto const result = core.finish(clock, [&] {
     auto r = stage_controller->get_shot_manager()->get_shot_auto_delete_clip_rect();
     return core.geometry(*motion(), form() == Beam::curve ? &history() : nullptr)
@@ -646,7 +655,7 @@ auto ShotView::check_end(bool clock) -> void {
   case to_item: convert_to_item(); break;
   case immediate:
     if (core.extended && data.life[row] <= 0) player_delete_event(-1);
-    if (objects->matches_generation(object_id, ticket)) delete_immediate();
+    if (objects->matches_generation(static_cast<unsigned>(object_id), ticket)) delete_immediate();
     break;
   case fade: start_fade_delete(); break;
   case faded:
@@ -654,7 +663,7 @@ auto ShotView::check_end(bool clock) -> void {
     stage_send_delete_event(StgShotManager::BIT_EV_DELETE_FADE);
     [[fallthrough]];
   case clip:
-    if (objects->matches_generation(object_id, ticket)) objects->delete_object(object_id);
+    if (objects->matches_generation(static_cast<unsigned>(object_id), ticket)) objects->delete_object(object_id);
     break;
   default: break;
   }
@@ -687,7 +696,7 @@ auto transform_shot(ShotView& shot, ShotStyle& style) -> void {
     next.set_shot_data_id(graphic);
     if (relative >= 0 && shot.objects->movement_at(relative)) {
       next.set_relative_object_id(relative);
-      next.set_relative_generation(shot.objects->slot_ticket(relative).generation);
+      next.set_relative_generation(shot.objects->slot_ticket(static_cast<unsigned>(relative)).generation);
     }
     if (relative_limit) next.set_relative_limit();
     body->add_pattern(frame, next, true);
@@ -795,7 +804,7 @@ auto transform_shot(ShotView& shot, ShotStyle& style) -> void {
 }  // namespace
 
 auto ShotView::run_frame_step() -> void {
-  auto* const style        = objects->shot_extras().styles.find(object_id);
+  auto* const style        = objects->shot_extras().styles.find(static_cast<unsigned>(object_id));
   bool const  extended     = extended_shots();
   bool const  enabled      = !extended || motion()->process_movement;
   bool const  delay_motion = extended ? style && style->move : form() == Beam::curve;
@@ -831,7 +840,7 @@ auto ShotView::run_frame_step() -> void {
   }
   bool       fixed  = form() == Beam::straight && objects->fixed_laser.contains(object_id);
   double     growth = fixed ? data.lasers.growth[slot()] : 0;
-  auto const ticket = objects->slot_ticket(object_id);
+  auto const ticket = objects->slot_ticket(static_cast<unsigned>(object_id));
   engine::stg::ShotCore{data, row, extended_shots(), style}.advance(
     *motion(),
     form() == Beam::curve ? &history() : nullptr,
@@ -842,11 +851,11 @@ auto ShotView::run_frame_step() -> void {
      [&] { return is_deleted(); }},
     delay_motion
   );
-  if (is_deleted() || !objects->matches_generation(object_id, ticket)) return;
+  if (is_deleted() || !objects->matches_generation(static_cast<unsigned>(object_id), ticket)) return;
   if ((extended || advancing) && form() == Beam::curve) {
     // Advancement may run callbacks that change the style table.
     if (
-      auto* current = objects->shot_extras().styles.find(object_id);
+      auto* current = objects->shot_extras().styles.find(static_cast<unsigned>(object_id));
       current && current->track_nodes && !current->uniform_motion
     ) {
       current->nodes.push_front({.handle = ++objects->node_serial, .angle = motion()->get_direction_angle()});
@@ -884,7 +893,7 @@ auto ShotView::stage_get_shot_data() -> StgShotData* {
 
 auto ShotView::convert_to_item() -> void {
   if (is_deleted() || std::exchange(data.rules[row].deleting, true)) return;
-  auto       ticket   = objects->slot_ticket(object_id);
+  auto       ticket   = objects->slot_ticket(static_cast<unsigned>(object_id));
   bool const enemy    = data.side[row] == OWNER_ENEMY;
   bool const extended = extended_shots();
   if (data.rules[row].convert) {
@@ -894,7 +903,7 @@ auto ShotView::convert_to_item() -> void {
   } else if (extended && enemy) {
     stage_send_delete_event(StgShotManager::BIT_EV_DELETE_IMMEDIATE);
   }
-  if (objects->matches_generation(object_id, ticket)) objects->delete_object(object_id);
+  if (objects->matches_generation(static_cast<unsigned>(object_id), ticket)) objects->delete_object(object_id);
 }
 
 auto ShotView::player_delete_event(int other) -> void {
@@ -902,7 +911,7 @@ auto ShotView::player_delete_event(int other) -> void {
   auto player{stage_controller->get_player_object()};
   auto script{player ? player->get_player_script() : nullptr};
   if (!script) return;
-  auto& style{objects->shot_extras().styles.get(object_id)};
+  auto& style{objects->shot_extras().styles.get(static_cast<unsigned>(object_id))};
   if (std::exchange(style.player_notified, true)) return;
   script->request_event_lazy(std::to_underlying(StgStagePlayerConstant::EV_DELETE_SHOT_PLAYER), [&] {
     auto const pos{
@@ -919,10 +928,10 @@ auto ShotView::player_delete_event(int other) -> void {
 
 auto ShotView::delete_immediate(bool player_hit) -> void {
   if (is_deleted() || std::exchange(data.rules[row].deleting, true)) return;
-  auto const ticket{objects->slot_ticket(object_id)};
+  auto const ticket{objects->slot_ticket(static_cast<unsigned>(object_id))};
   if (player_hit) convert_beam(StgShotManager::BIT_EV_DELETE_IMMEDIATE, true);
   else stage_send_delete_event(StgShotManager::BIT_EV_DELETE_IMMEDIATE);
-  if (objects->matches_generation(object_id, ticket)) objects->delete_object(object_id);
+  if (objects->matches_generation(static_cast<unsigned>(object_id), ticket)) objects->delete_object(object_id);
 }
 
 auto ShotView::regist_intersection_target(bool extended) -> void {
@@ -957,7 +966,7 @@ auto ShotView::get_intersection_target_list(StgShapes& out, bool extended) -> vo
     return;
   auto* shot_data = stage_get_shot_data();
   if (!shot_data) return;
-  auto const* style = objects->shot_extras().styles.find(object_id);
+  auto const* style = objects->shot_extras().styles.find(static_cast<unsigned>(object_id));
   auto const& entry = shot_data->entry();
   auto&       body  = *motion();
   // Classic centered circles never use the angle. Preserve the float position rounding
@@ -1000,7 +1009,7 @@ auto ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
   -> void {
   if (!data.flags[row].visible) return;
   auto*     shot          = stage_get_shot_data();
-  auto*     style         = objects->shot_extras().styles.find(object_id);
+  auto*     style         = objects->shot_extras().styles.find(static_cast<unsigned>(object_id));
   auto*     body          = shot;
   int const delay_graphic = (style && style->graphic >= 0) ? style->graphic
                           : (shot && data.delay[row] > 0)  ? shot->entry().delay_id
@@ -1119,11 +1128,12 @@ auto ShotView::handle_intersection(StgIntersectionTarget*, StgIntersectionTarget
     auto target = other->get_object();
     if (auto* spell = target ? target->as_player_spell() : nullptr) erase = spell->is_erase_shot();
   }
-  auto const ticket{objects->slot_ticket(object_id)};
-  auto       live = [&] { return objects->matches_generation(object_id, ticket) && !is_deleted(); };
-  engine::stg::ShotCore{data, row, extended_shots(), objects->shot_extras().styles.find(object_id)}.hit(
-    type, erase, [&] { convert_to_item(); }, [&] { return !live(); }
-  );
+  auto const ticket{objects->slot_ticket(static_cast<unsigned>(object_id))};
+  auto live = [&] { return objects->matches_generation(static_cast<unsigned>(object_id), ticket) && !is_deleted(); };
+  engine::stg::ShotCore{
+    data, row, extended_shots(), objects->shot_extras().styles.find(static_cast<unsigned>(object_id))
+  }
+    .hit(type, erase, [&] { convert_to_item(); }, [&] { return !live(); });
   if (live() && get_life() == 0. && get_owner_type() == OWNER_PLAYER) {
     auto target{other->get_object()};
     player_delete_event(target ? target->get_dx_script_object_id() : -1);
@@ -1139,11 +1149,15 @@ auto ShotView::set_shot_data_id(int id) -> void {
     return stage_controller->get_stage_information()->get_mersenne_twister()->get_real(low, high);
   });
   if (extended_shots() && previous != data.image[row] && form() == Beam::normal)
-    if (auto* style = objects->shot_extras().styles.find(object_id); style && stage_get_shot_data())
+    if (
+      auto* style = objects->shot_extras().styles.find(static_cast<unsigned>(object_id)); style && stage_get_shot_data()
+    )
       style->fixed = stg::Switch::inherit;
 }
 
-auto ShotView::history() -> engine::world::CurveHistory& { return objects->shot_extras().curves.get(object_id); }
+auto ShotView::history() -> engine::world::CurveHistory& {
+  return objects->shot_extras().curves.get(static_cast<unsigned>(object_id));
+}
 
 auto ShotView::convert_beam(int bit, bool player_hit) -> void {
   bool const extended = extended_shots();
@@ -1155,7 +1169,7 @@ auto ShotView::convert_beam(int bit, bool player_hit) -> void {
   auto*       items  = stage_controller->get_item_manager();
   auto        script = stage_controller->get_script_manager_p()->get_item_script();
   auto const  image  = get_shot_data_id();
-  auto const* style  = objects->shot_extras().styles.find(object_id);
+  auto const* style  = objects->shot_extras().styles.find(static_cast<unsigned>(object_id));
   bool const  ready  = !data.delay[row] || (extended && form() != Beam::straight && style && style->move);
   int const   event  = stage_event(
     bit == StgShotManager::BIT_EV_DELETE_IMMEDIATE ? StgStageShotScript::EV_DELETE_SHOT_IMMEDIATE
@@ -1231,7 +1245,7 @@ auto StgItemManager::spawn_item(int type, std::int64_t owner, bool active) -> in
 
 auto StgItemManager::add_item(int id) -> void {
   auto& objects = object_table();
-  if (!objects.is_item_slot(id)) return;
+  if (!objects.is_item_slot(static_cast<unsigned>(id))) return;
   list_obj_.push_back({id, objects.retain_item(id)});
   objects.set_object_active(id, true);
 }
@@ -1247,8 +1261,8 @@ auto StgItemManager::notify_move(int id, bool enable, int reason, double argumen
   auto* manager = stage_controller_->get_script_manager_p();
   if (!manager) return;
   auto script_item = manager->get_item_script();
-  if (!script_item || !object_table().is_item_slot(id)) return;
-  int type = object_table().items_.type[object_table().row_index(id)];
+  if (!script_item || !object_table().is_item_slot(static_cast<unsigned>(id))) return;
+  int type = object_table().items_.type[object_table().row_index(static_cast<unsigned>(id))];
   if (enable) {
     script_item->request_event_lazy(std::to_underlying(StgStageItemConstant::EV_COLLECT_ITEM), [&] {
       // Upstream transports eventParam as uint64_t before creating the float.
@@ -1297,7 +1311,7 @@ auto StgItemManager::run_frame_step() -> void {
       if (!objects.current_item(id, ticket)) continue;
       auto* m = objects.movement_at(id);
       if (!m) continue;
-      auto       row    = objects.row_index(id);
+      auto       row    = objects.row_index(static_cast<unsigned>(id));
       auto&      flags  = objects.items_.flags[row];
       auto       option = collection_.options.find(id);
       auto       rule   = option == collection_.options.end() ? Collection::ItemOptions{} : option->second;
@@ -1377,7 +1391,7 @@ auto StgItemManager::render_frame(int target_priority) -> void {
   auto&              objects    = object_table();
   for (auto [id, ticket]: list_obj_) {
     if (!objects.current_item(id, ticket)) continue;
-    auto row      = objects.row_index(id);
+    auto row      = objects.row_index(static_cast<unsigned>(id));
     int  priority = number<int>(objects.items_.priority[row] * (objects.get_render_bucket_capacity() - 1) + .5);
     if (priority == target_priority) draw_item(id, mat_camera, subpixel, snap);
   }
@@ -1407,18 +1421,18 @@ auto StgItemManager::render_frame(int target_priority) -> void {
     );
 
     for (int i_blend = 0; i_blend < count_blend_type; i_blend++) {
-      graphics->set_blend_mode(blend_setting[i_blend]);
-      if (blend_setting[i_blend] == DirectGraphics::MODE_BLEND_ADD_ARGB) {
+      graphics->set_blend_mode(static_cast<unsigned>(blend_setting[static_cast<std::size_t>(i_blend)]));
+      if (blend_setting[static_cast<std::size_t>(i_blend)] == DirectGraphics::MODE_BLEND_ADD_ARGB) {
         list_sprite_digit_->render_frame();
         list_sprite_digit_->reset_vertex_count();
-      } else if (blend_setting[i_blend] == DirectGraphics::MODE_BLEND_ALPHA) {
+      } else if (blend_setting[static_cast<std::size_t>(i_blend)] == DirectGraphics::MODE_BLEND_ALPHA) {
         list_sprite_item_->render_frame();
         list_sprite_item_->reset_vertex_count();
       }
-      auto* list_renderer = list_item_data_->get_renderer_list(type_render[i_blend]);
+      auto* list_renderer = list_item_data_->get_renderer_list(type_render[static_cast<std::size_t>(i_blend)]);
       int   i_render      = 0;
       for (i_render = 0; std::cmp_less(i_render, list_renderer->size()); i_render++)
-        (list_renderer->at(i_render))->render_frame();
+        (list_renderer->at(static_cast<std::size_t>(i_render)))->render_frame();
     }
   }
   if (fog_enabled) graphics->set_fog_enable(true);
@@ -1432,7 +1446,11 @@ auto StgItemManager::visible_priorities() const -> RenderPriorities {
   RenderPriorities result(count);
   for (auto const& [id, ticket]: list_obj_) {
     if (!world->current_item(id, ticket)) continue;
-    result.mark(number<int>(world->items_.priority[world->row_index(id)] * static_cast<double>(count - 1) + .5));
+    result.mark(
+      number<int>(
+        world->items_.priority[world->row_index(static_cast<unsigned>(id))] * static_cast<double>(count - 1) + .5
+      )
+    );
   }
   return result;
 }
@@ -1474,7 +1492,7 @@ auto StgItemDataList::add_item_data_list(std::string const& path, bool reload) -
     if (!texture_loaded) return -1;
     int texture_slot_index = -1;
     for (int i_texture = 0; std::cmp_less(i_texture, list_texture_.size()); i_texture++) {
-      std::shared_ptr<Texture> t_search = list_texture_[i_texture];
+      std::shared_ptr<Texture> t_search = list_texture_[static_cast<std::size_t>(i_texture)];
       if (t_search->data && texture->data && t_search->data->name == texture->data->name) {
         texture_slot_index = i_texture;
         break;
@@ -1486,7 +1504,7 @@ auto StgItemDataList::add_item_data_list(std::string const& path, bool reload) -
       for (int i_render = 0; std::cmp_less(i_render, list_renderer_.size()); i_render++) {
         auto render = std::make_unique<StgItemRenderer>();
         render->set_texture(texture);
-        list_renderer_[i_render].push_back(std::move(render));
+        list_renderer_[static_cast<std::size_t>(i_render)].push_back(std::move(render));
       }
     }
     return texture_slot_index;
@@ -1583,7 +1601,7 @@ auto StgItemManager::advance_single_item(int id) -> void {
   auto& objects = object_table();
   auto* m       = objects.movement_at(id);
   if (!m || !stage_controller_) return;
-  engine::stg::tick_item(objects.items_, objects.row_index(id), *m, [&] {
+  engine::stg::tick_item(objects.items_, objects.row_index(static_cast<unsigned>(id)), *m, [&] {
     auto p = stage_controller_->get_player_object();
     if (!p) return engine::stg::Position{};
     return engine::stg::Position{p->x_value(), p->y_value()};
@@ -1596,7 +1614,7 @@ auto StgItemManager::advance_single_item(int id) -> void {
 auto StgItemManager::set_image_ref(ImageSelection selection) -> void {
   auto [id, image] = selection;
   auto& objects    = object_table();
-  auto  row        = objects.row_index(id);
+  auto  row        = objects.row_index(static_cast<unsigned>(id));
   if (!objects.items_.flags[row].user) return;
   objects.items_.image[row] = image;
   auto data                 = list_item_data_->get_data(image);
@@ -1606,9 +1624,9 @@ auto StgItemManager::set_image_ref(ImageSelection selection) -> void {
 auto StgItemManager::collect_pickup(int id) -> void {
   auto&      objects = object_table();
   auto&      items   = objects.items_;
-  auto       row     = objects.row_index(id);
+  auto       row     = objects.row_index(static_cast<unsigned>(id));
   auto       flags   = items.flags[row];
-  auto const ticket  = objects.slot_ticket(id);
+  auto const ticket  = objects.slot_ticket(static_cast<unsigned>(id));
   engine::stg::Pickup{items.type[row], flags.user, flags.show_score, items.score[row]}.collect({[&](auto value) {
     auto* source = objects.movement_at(id);
     if (!source) return;
@@ -1619,7 +1637,7 @@ auto StgItemManager::collect_pickup(int id) -> void {
     if (!m) return;
     m->set_position_x(x);
     m->set_position_y(y);
-    items.score[objects.row_index(popup)] = value;
+    items.score[objects.row_index(static_cast<unsigned>(popup))] = value;
   }, [&](auto value) { stage_controller_->get_stage_information()->add_score(value); }, [&](int type, bool user) {
     bool const typed = context().client.dialect && context().client.dialect->semantics.typed_int64;
     auto       args  = [&] {
@@ -1643,7 +1661,7 @@ auto StgItemManager::collect_pickup(int id) -> void {
 auto StgItemManager::draw_item(int id, engine::math::Mat4 mat, bool subpixel, bool snap) -> void {
   auto& objects = object_table();
   auto& items   = objects.items_;
-  auto  row     = objects.row_index(id);
+  auto  row     = objects.row_index(static_cast<unsigned>(id));
   if (auto it{collection_.options.find(id)}; it != collection_.options.end())
     snap = stg::enabled(it->second.rounding, snap);
   if (items.flags[row].user) {
@@ -1687,7 +1705,7 @@ auto StgItemManager::draw_item(int id, engine::math::Mat4 mat, bool subpixel, bo
 
 auto StgItemManager::draw_user(int id, engine::math::Mat4 mat, bool subpixel, bool snap) -> void {
   auto& items = object_table().items_;
-  auto  r     = object_table().row_index(id);
+  auto  r     = object_table().row_index(static_cast<unsigned>(id));
   if (!items.flags[r].visible) return;
   auto def = list_item_data_->get_data(items.image[r]);
   if (def == nullptr) return;

@@ -93,7 +93,7 @@ rt::ClientServices client_services(rt::VfsHost& files, engine::script::DialectPr
   };
   ports.dialect = profile;
   ports.event.emplace([](int type, std::size_t count) {
-    telemetry::Order::mark(telemetry::Order::event, type, count);
+    telemetry::Order::mark(telemetry::Order::event, static_cast<std::uint64_t>(type), count);
   });
   ports.error.emplace([](std::wstring const& message) {
     journal.write(engine::text::to_utf8(message).value_or(""), Level::error);
@@ -223,7 +223,9 @@ auto Application::connect() -> void {
       else telemetry::Order::mark(static_cast<telemetry::Order::Kind>(kind), a, b);
     });
     api.observe.emplace([](engine::session::VertexStream s) {
-      telemetry::Order::mark(telemetry::Order::draw, static_cast<int>(s.primitive), s.count);
+      telemetry::Order::mark(
+        telemetry::Order::draw, static_cast<std::uint64_t>(s.primitive), static_cast<std::uint64_t>(s.count)
+      );
     });
   }
   if (telemetry::Profile::get()) api.profile = &counters;

@@ -55,7 +55,7 @@ struct Session {
   auto resize() -> void {
     auto const& m       = core.metrics;
     bool const  refresh = m.pixel_width && m.pixel_height && std::exchange(pending_display, false);
-    app->resize(m.pixel_width, m.pixel_height, m.display_scale, refresh);
+    app->resize(static_cast<unsigned>(m.pixel_width), static_cast<unsigned>(m.pixel_height), m.display_scale, refresh);
   }
 
   ~Session() { engine::script::VirtualMachine::retirement = nullptr; }

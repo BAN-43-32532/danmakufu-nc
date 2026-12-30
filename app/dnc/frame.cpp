@@ -146,7 +146,9 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
     telemetry::Order::active()->flush();
     telemetry::Order::mark(telemetry::Order::frame);
     for (int key = game::Services::KEY_LEFT; key <= game::Services::KEY_USER2; ++key)
-      telemetry::Order::mark(telemetry::Order::input, key, this->key(key));
+      telemetry::Order::mark(
+        telemetry::Order::input, static_cast<std::uint64_t>(key), static_cast<std::uint64_t>(this->key(key))
+      );
   }
   using engine::session::Phase;
   // A package can replace the stage controller within the same work step.
@@ -189,12 +191,16 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
       view.logic_fps = timing.stats.work_fps;
       view.retirements(session.retirement.pending, session.pacer.telemetry());
       if (auto* package = system ? system->get_package_controller() : nullptr)
-        if (auto objects = package->get_main_object_manager()) view.objects = objects->get_alive_object_count();
+        if (auto objects = package->get_main_object_manager())
+          view.objects = static_cast<std::uint64_t>(objects->get_alive_object_count());
       if (stage && collisions) {
-        if (auto objects = stage->get_main_object_manager()) view.objects += objects->get_alive_object_count();
-        if (auto shots = stage->get_shot_manager()) view.shots = shots->get_shot_count_all();
-        if (auto enemies = stage->get_enemy_manager()) view.enemies = enemies->get_enemy_count();
-        if (auto items = stage->get_item_manager()) view.items = items->get_item_count();
+        if (auto objects = stage->get_main_object_manager())
+          view.objects += static_cast<std::uint64_t>(objects->get_alive_object_count());
+        if (auto shots = stage->get_shot_manager())
+          view.shots = static_cast<std::uint64_t>(shots->get_shot_count_all());
+        if (auto enemies = stage->get_enemy_manager())
+          view.enemies = static_cast<std::uint64_t>(enemies->get_enemy_count());
+        if (auto items = stage->get_item_manager()) view.items = static_cast<std::uint64_t>(items->get_item_count());
         view.intersections = collisions->registrations;
         if (auto const& data = stage->get_stage_information())
           if (auto rng = data->get_mersenne_twister()) view.seed = rng->get_seed();
@@ -277,7 +283,9 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
     bool  replay  = data != nullptr && data->is_replay();
     if (telemetry::Order::active() && info != nullptr)
       telemetry::Order::mark(
-        telemetry::Order::scene, info->get_scene(), data != nullptr ? data->get_current_frame() : 0
+        telemetry::Order::scene,
+        static_cast<std::uint64_t>(info->get_scene()),
+        static_cast<std::uint64_t>(data ? data->get_current_frame() : 0)
       );
     if (loading_bench) {
       auto const now{std::chrono::steady_clock::now()};
@@ -348,7 +356,7 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
       max_shots     = std::ranges::max(max_shots, shot_count);
       // FNV-1a over the live virtual keys (left through user2), once per stage frame.
       for (int key = game::Services::KEY_LEFT; key <= game::Services::KEY_USER2; ++key)
-        input_hash = (input_hash ^ this->key(key)) * 1099511628211ULL;
+        input_hash = (input_hash ^ static_cast<std::uint64_t>(this->key(key))) * 1099511628211ULL;
     }
     if (through_stages && tracking && data->is_end() && !stage_reported && sampled_frame > 0) {
       auto const player{stage->get_player_object()};
@@ -363,8 +371,11 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
     }
     if (probe && tracking && !failed) {
       probe->enter(telemetry::Profile::other);
-      auto       end = probe->last;
-      auto       dt  = [&](int i) { return static_cast<double>(probe->ticks[i] - before[i]) * probe->tick_ms; };
+      auto end = probe->last;
+      auto dt  = [&](int i) {
+        return static_cast<double>(probe->ticks[static_cast<std::size_t>(i)] - before[static_cast<std::size_t>(i)])
+             * probe->tick_ms;
+      };
       auto const audio_status = core.context.audio.output_status();
       engine::io::diagnostic(
         std::format(

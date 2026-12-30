@@ -38,7 +38,7 @@ struct Application::StageAssets {
         if (packed_bytes >= capacity || packed.size() >= 128) break;
       }
       auto item = std::make_unique<engine::preload::GpuImage>();
-      item->encoded.resize(entry.size);
+      item->encoded.resize(static_cast<std::size_t>(entry.size));
       if (!entry.read(item->encoded)) continue;
       auto const header = engine::image::probe(item->encoded);
       if (!header || std::uint64_t{header->width} * header->height > (capacity - entry.size) / 4) continue;
@@ -204,7 +204,7 @@ auto Application::connect_preload() -> void {
         if (state->epoch != epoch || state->bytes + source->size() > (64u << 20)) return;
         state->bytes += source->size();
       }
-      std::string data(source->size(), '\0');
+      std::string data(static_cast<std::size_t>(source->size()), '\0');
       auto        bytes = std::as_writable_bytes(std::span{data});
       if (source->read(bytes) != bytes.size()) return;
       if (ext == ".mqo") {
@@ -237,7 +237,7 @@ auto Application::connect_preload() -> void {
       if (auto stream = engine::io::File::reader(engine::io::native_path(file))) {
         auto const size = stream->size().value_or(0);
         if (size && size <= (1u << 20)) {
-          std::string data(size, '\0');
+          std::string data(static_cast<std::size_t>(size), '\0');
           if (stream->read_exact(0, std::as_writable_bytes(std::span{data}))) {
             auto const root = PathProperty::module_directory();
             for (auto line: data | std::views::split('\n') | std::views::take(256)) {

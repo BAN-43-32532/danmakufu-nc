@@ -95,7 +95,7 @@ auto deliver(StgIntersectionTarget* target_a, StgIntersectionTarget* target_b) -
   auto  live = [](StgIntersectionTarget* target) {
     auto* world = target->world;
     return !world
-        || (world->matches_generation(target->normal, target->generation) && world->is_shot_slot(target->normal));
+        || (world->matches_generation(static_cast<unsigned>(target->normal), target->generation) && world->is_shot_slot(static_cast<unsigned>(target->normal)));
   };
   if (!live(target_a) || !live(target_b)) return;
   auto       right     = target_b->get_object();
@@ -104,7 +104,7 @@ auto deliver(StgIntersectionTarget* target_a, StgIntersectionTarget* target_b) -
   auto const id        = target_a->normal;
   bool const enemy_hit = target_b->get_target_type() == StgIntersectionTarget::TYPE_ENEMY
                       && target_a->get_target_type() == StgIntersectionTarget::TYPE_PLAYER_SHOT;
-  bool const direct    = enemy_hit && world && !world->shot_extras().contacts.find(id);
+  bool const direct    = enemy_hit && world && !world->shot_extras().contacts.find(static_cast<unsigned>(id));
   auto       left      = direct ? nullptr : target_a->get_object();
   auto const a = identity(target_a, left.get()), b = identity(target_b, right.get());
   auto const left_id  = id >= 0 ? id : left ? left->get_dx_script_object_id() : -1;
@@ -114,14 +114,16 @@ auto deliver(StgIntersectionTarget* target_a, StgIntersectionTarget* target_b) -
       // The archive's event stream contains only enemy IDs. The identity stream carries both handles.
       auto const enemy = right && right->as_enemy() ? right_id : -1;
       tap->observe(Trace::hit, first ? a : b, first ? b : a);
-      tap->mark(Trace::hit, first ? -1 : enemy, first ? enemy : -1);
+      tap->mark(
+        Trace::hit, static_cast<std::uint64_t>(first ? -1 : enemy), static_cast<std::uint64_t>(first ? enemy : -1)
+      );
     }
     auto const other = first ? right_id : left_id;
     obj.set_intersected();
     if (other >= 0) obj.add_intersected_id(other, static_cast<unsigned>((first ? b : a) >> 32U));
   };
   auto*       contact = left ? left->as_shot_contact() : nullptr;
-  auto const* style   = world ? world->shot_extras().styles.find(id) : nullptr;
+  auto const* style   = world ? world->shot_extras().styles.find(static_cast<unsigned>(id)) : nullptr;
   bool const  cooling =
     enemy_hit
     && right
@@ -131,7 +133,7 @@ auto deliver(StgIntersectionTarget* target_a, StgIntersectionTarget* target_b) -
     if (live(target_a)) {
       // A delete callback can have looked up the contact since the direct path was chosen.
       if (auto current = world->hit_target(id, false)) record(*current, true);
-      else record(world->shot_extras().records.get(id), true);
+      else record(world->shot_extras().records.get(static_cast<unsigned>(id)), true);
     }
   } else if (left) {
     if (!cooling) left->dispatch_hit(target_a, target_b);
@@ -142,7 +144,10 @@ auto deliver(StgIntersectionTarget* target_a, StgIntersectionTarget* target_b) -
     right->dispatch_hit(target_b, target_a);
     if (enemy_hit) {
       if (world && live(target_a)) {
-        if (auto* current = world->shot_extras().styles.find(id); current && current->hit_interval > 0)
+        if (
+          auto* current = world->shot_extras().styles.find(static_cast<unsigned>(id));
+          current && current->hit_interval > 0
+        )
           current->cooldown.try_emplace(b, current->hit_interval);
       } else if (contact) contact->accept_hit(b, true);
     }
@@ -316,7 +321,7 @@ auto StgIntersectionManager::get_all_enemy_target_point(bool positions)
   if (!world || !context().client.dialect || !context().client.dialect->semantics.typed_int64) return &points;
   enabled_points.clear();
   for (auto const& point: points) {
-    auto  obj   = world->get_object_pointer(point.get_object_id());
+    auto  obj   = world->get_object_pointer(static_cast<unsigned>(point.get_object_id()));
     auto* enemy = as_stg<StgEnemyObject>(obj);
     if (enemy && enemy->trace_generation == point.generation && (!positions || enemy->fetch_position))
       enabled_points.push_back(point);
@@ -410,7 +415,7 @@ auto StgIntersectionObject::get_dx_script_object_id() -> int {
 
 auto StgIntersectionTarget::get_object() -> std::shared_ptr<StgIntersectionObject> {
   if (!world) return obj_.lock();
-  if (!world->matches_generation(normal, generation)) return {};
+  if (!world->matches_generation(static_cast<unsigned>(normal), generation)) return {};
   return world->hit_target(normal, true);
 }
 
@@ -499,12 +504,16 @@ auto StgEnemyObject::handle_intersection(StgIntersectionTarget*, StgIntersection
     int    shot_data_id{};
     double reduction{};
     if (w) {
-      if (!w->matches_generation(id, other_target->generation) || !w->is_shot_slot(id)) return;
-      auto row          = w->row_index(id);
+      if (
+        !w->matches_generation(static_cast<unsigned>(id), other_target->generation)
+        || !w->is_shot_slot(static_cast<unsigned>(id))
+      )
+        return;
+      auto row          = w->row_index(static_cast<unsigned>(id));
       damage            = w->shots_.damage[row];
       spell             = w->shots_.rules[row].spell;
       shot_data_id      = w->shots_.image[row];
-      auto const* style = w->shot_extras().styles.find(id);
+      auto const* style = w->shot_extras().styles.find(static_cast<unsigned>(id));
       reduction         = style ? style->damage_reduction_rate : 0.;
     } else {
       auto  target = other_target->get_object();
@@ -602,10 +611,10 @@ auto StgEnemyBossSceneObject::activate_now() -> void {
   StgStageScriptManager*                       script_manager = stage_controller_->get_script_manager_p();
   std::shared_ptr<StgStageScriptObjectManager> object_manager = stage_controller_->get_main_object_manager();
   for (int i_step = 0; std::cmp_less(i_step, scene_.steps.size()); i_step++) {
-    for (int i_data = 0; std::cmp_less(i_data, scene_.steps[i_step].size()); i_data++) {
-      auto*                          data      = scene_.steps[i_step][i_data].get();
-      std::int64_t                   id_script = data->get_script_id();
-      std::shared_ptr<ManagedScript> script    = script_manager->await_script(id_script);
+    for (int i_data = 0; std::cmp_less(i_data, scene_.steps[static_cast<std::size_t>(i_step)].size()); i_data++) {
+      auto*        data      = scene_.steps[static_cast<std::size_t>(i_step)][static_cast<std::size_t>(i_data)].get();
+      std::int64_t id_script = data->get_script_id();
+      std::shared_ptr<ManagedScript> script = script_manager->await_script(id_script);
       if (script == nullptr)
         return script_manager->record_error(std::format("Script not loaded: {}", data->get_path().c_str()));
       if (stage_controller_->get_system_information()->is_error()) return;
@@ -624,7 +633,7 @@ auto StgEnemyBossSceneObject::activate_now() -> void {
         int count = static_cast<int>(v_life.length_as_array());
         list_life.reserve(v_life.length_as_array());
         for (int i_life = 0; i_life < count; i_life++) {
-          double life = v_life.index_as_array(i_life).as_real();
+          double life = v_life.index_as_array(static_cast<unsigned>(i_life)).as_real();
           list_life.push_back(life);
         }
       }
@@ -679,7 +688,7 @@ auto StgEnemyBossSceneObject::add_data(int step, std::unique_ptr<StgEnemyBossSce
 auto StgEnemyBossSceneObject::load_all_script_in_thread() -> void {
   auto*      scripts = stage_controller_->get_script_manager_p();
   auto const type    = extended_combat() ? StgStageScript::TYPE_STAGE : StgStageScript::TYPE_SYSTEM;
-  scene_.load([&](auto const& path) { return scripts->load_script_in_thread(io::native_path(path), type); });
+  scene_.load([&](auto const& path) { return scripts->load_script_in_thread(io::wide_path(path), type); });
 }
 
 auto StgEnemyBossSceneData::get_enemy_boss_id_in_create() -> int {
@@ -919,7 +928,7 @@ auto StgPlayerObject::handle_intersection(StgIntersectionTarget* own_target, Stg
   // EV_HIT may convert the shot to an item or recycle its slot.
   if (!erase_on_contact || !shot || !shot->live()) return;
   auto world{stage_controller_->get_main_object_manager()};
-  if (!world || !world->is_shot_slot(id)) return;
+  if (!world || !world->is_shot_slot(static_cast<unsigned>(id))) return;
   ShotView view{*world, id};
   if (view.form() == ShotView::Beam::normal && !view.resistant()) view.delete_immediate(true);
 }

@@ -393,7 +393,7 @@ auto StgControlScript::RenderToTextureB2(std::string const& name, int id, bool c
   auto*                 texture_manager = stg_textures();
   auto*                 raw             = get_object_pointer(id);
   DxScriptRenderObject* obj             = raw ? raw->render_part() : nullptr;
-  if (!obj && !object_table().is_sprite_slot(id)) return;
+  if (!obj && !object_table().is_sprite_slot(static_cast<unsigned>(id))) return;
   auto*                    graphics = static_cast<DirectGraphics*>(ports_.graphics);
   std::shared_ptr<Texture> texture  = find_texture(name);
   if (!texture) texture = texture_manager->get_texture(name);
@@ -516,7 +516,7 @@ auto StgControlScript::Func_GetScriptPathList(GetScriptPathListArgs params) -> s
 
   std::vector<std::string> list_file = File::get_file_path_list(dir);
   for (int i_file = 0; std::cmp_less(i_file, list_file.size()); i_file++) {
-    std::string path = list_file[i_file];
+    std::string path = list_file[static_cast<std::size_t>(i_file)];
 
     std::string ext = PathProperty::get_file_extension(path);
     if (ScriptInformation::is_exclude_extension(ext, typed_script())) continue;
@@ -633,7 +633,7 @@ auto StgControlScript::Func_RenderToTextureB1(RenderToTextureB1Args const& param
 
   auto*                 raw = get_object_pointer(id);
   DxScriptRenderObject* obj = raw ? raw->render_part() : nullptr;
-  if (obj == nullptr && !object_table().is_sprite_slot(id)) return;
+  if (obj == nullptr && !object_table().is_sprite_slot(static_cast<unsigned>(id))) return;
 
   DirectGraphics*          graphics = static_cast<DirectGraphics*>(ports_.graphics);
   std::shared_ptr<Texture> texture  = find_texture(name);
@@ -805,7 +805,7 @@ auto StgControlScript::Func_GetFreePlayerScriptInfo(GetFreePlayerScriptInfoArgs 
     return {};
   }
 
-  auto const& info_player = list_free_player[index];
+  auto const& info_player = list_free_player[static_cast<std::size_t>(index)];
   if (info_player == nullptr) return {};
   ScriptValue res;
   switch (type) {
