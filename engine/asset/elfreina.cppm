@@ -13,12 +13,19 @@ struct ElfreinaVertex {
   math::Vec3               position{}, normal{};
   math::Vec2               uv{};
   std::array<Influence, 4> weights{};
+  math::Vec4               color{1, 1, 1, 1};
 };
 
+enum class AlphaMode : std::uint8_t { opaque, mask, blend };
+
 struct ElfreinaMaterial {
-  std::wstring name, texture;
-  math::Vec4   diffuse{}, ambient{}, emissive{}, specular{};
-  float        sharpness{};
+  std::wstring           name, texture;
+  math::Vec4             diffuse{}, ambient{}, emissive{}, specular{};
+  float                  sharpness{};
+  std::vector<std::byte> embedded{};
+  AlphaMode              alpha{};
+  float                  cutoff{0.5f};
+  bool                   double_sided{};
 };
 
 struct Part {
@@ -41,11 +48,25 @@ struct Track {
   [[nodiscard]] auto      valid() const noexcept -> bool;
 };
 
+enum class Interpolation : std::uint8_t { step, linear, cubic };
+
+struct Curve {
+  Interpolation           interpolation{};
+  std::vector<float>      times;
+  std::vector<math::Vec4> values;
+};
+
+struct NodeTrack {
+  Curve      translation, rotation, scale;
+  math::Vec4 position{}, orientation{0, 0, 0, 1}, size{1, 1, 1, 0};
+};
+
 struct Animation {
-  int                duration{}, fps{};
-  bool               loop{};
-  std::vector<Track> tracks;
-  [[nodiscard]] auto time(double frame) const noexcept -> int;
+  int                    duration{}, fps{};
+  bool                   loop{};
+  std::vector<Track>     tracks;
+  std::vector<NodeTrack> nodes{};
+  [[nodiscard]] auto     time(double frame) const noexcept -> int;
 };
 
 struct Pose {

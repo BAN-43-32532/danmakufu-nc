@@ -21,6 +21,7 @@ import dnc.engine.audio.sound;
 export import dnc.engine.graphics.shader_state;
 import dnc.engine.session.vfs_host;
 export import dnc.engine.asset.elfreina;
+export import dnc.engine.asset.gltf;
 
 // --- merged from engine/session/render_session.cppm ---
 
@@ -280,6 +281,14 @@ struct RenderSession: engine::preload::Residency {
   gfx::alpha_compare      comparison{gfx::alpha_compare::greater};
   unsigned                queued_draws{};
   unsigned long long      passes{};
+
+  // The draw callback consumes its span synchronously before the next part.
+  std::vector<LitVertex> lit_scratch;
+
+  [[nodiscard]] auto mesh_vertices(std::size_t count) -> std::span<LitVertex> {
+    lit_scratch.resize(count);
+    return lit_scratch;
+  }
 
   auto text_scale() const noexcept -> float {
     if (!gfx::uses_logical_canvas(present.filter) || !present.separate_text || width <= 0 || height <= 0) return 1.f;
@@ -1478,7 +1487,7 @@ class TextHost {
 // --- merged from engine/runtime/mesh_host.cppm ---
 
 export namespace engine::runtime {
-enum class MeshKind : std::uint8_t { plain, skinned };
+enum class MeshKind : std::uint8_t { plain, skinned, gltf };
 
 struct MeshSource {
   std::span<std::byte const> bytes;
@@ -1496,21 +1505,29 @@ struct MeshAsset {
   struct Surface {
     session::Material material{};
     TextureRef        texture;
+    mesh::AlphaMode   alpha{};
+    float             cutoff{};
+    bool              double_sided{};
   };
 
   struct Part {
     int                                material{-1};
     std::vector<session::NormalVertex> vertices;
     session::SkinBatch                 skin;
+    std::vector<math::Vec4>            colors{};
   };
 
   std::vector<Surface>          surfaces;
   std::vector<Part>             parts;
   std::optional<mesh::Elfreina> model;
+  bool                          gltf{};
 };
 
 using MeshRef    = std::shared_ptr<MeshAsset const>;
 using MeshResult = std::expected<MeshRef, mesh::ParseError>;
+[[nodiscard]] auto
+parse_mesh(MeshSource source, engine::FunctionRef<TextureRef(std::string const&)> texture, mesh::BufferRead read)
+  -> MeshResult;
 [[nodiscard]] auto parse_mesh(MeshSource source, engine::FunctionRef<TextureRef(std::string const&)> texture)
   -> MeshResult;
 

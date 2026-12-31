@@ -1,5 +1,6 @@
 export module dnc.engine.graphics;
 import std;
+export import dnc.engine.graphics.pixel;
 import dnc.engine.core.callback;
 import dnc.vendor.sdl;
 import dnc.engine.core.type;
@@ -41,14 +42,6 @@ struct PipelineHandle {
 };
 
 static_assert(sizeof(PipelineHandle) == 8);
-enum class pixel_format : std::uint8_t {
-  rgba8_unorm,
-  bgra8_unorm,
-  r8_unorm,
-  d24_unorm_s8_uint,
-  rgba16_float,
-  rgb10a2_unorm
-};
 enum class hdr_mode : std::uint8_t { off, automatic, on };
 enum class hdr_style : std::uint8_t { accurate, danmaku_glow, vivid_arcade, cinema_soft };
 enum class hdr_output : std::uint8_t { sdr, scrgb, hdr10_pq };
@@ -310,7 +303,8 @@ struct DrawSprites2d {
 };
 
 struct TextureDesc {
-  bool generate_mipmaps{};
+  bool     generate_mipmaps{};
+  unsigned levels{1};
 };
 
 struct TextureUpload {
@@ -931,10 +925,11 @@ class D3d12Backend {
   D3d12Backend();
   ~D3d12Backend();
   D3d12Backend(D3d12Backend&&) noexcept;
-  auto operator=(D3d12Backend&&) noexcept -> D3d12Backend&;
-  auto initialize(DeviceConfig const& config) -> status;
-  auto resize(std::uint32_t width, std::uint32_t height) -> status;
-  auto create_textures(std::span<TextureUpload const> uploads) -> result<std::vector<TextureHandle>>;
+  auto               operator=(D3d12Backend&&) noexcept -> D3d12Backend&;
+  auto               initialize(DeviceConfig const& config) -> status;
+  auto               resize(std::uint32_t width, std::uint32_t height) -> status;
+  [[nodiscard]] auto supports_texture(pixel_format format) const -> bool;
+  auto               create_textures(std::span<TextureUpload const> uploads) -> result<std::vector<TextureHandle>>;
 
   auto create_texture(
     std::uint32_t              width,
@@ -989,7 +984,8 @@ class D3d11Backend {
   auto initialize(DeviceConfig const& config) -> status;
   auto resize(std::uint32_t width, std::uint32_t height) -> status;
 
-  auto create_textures(std::span<TextureUpload const> uploads) -> result<std::vector<TextureHandle>>;
+  [[nodiscard]] auto supports_texture(pixel_format format) const -> bool;
+  auto               create_textures(std::span<TextureUpload const> uploads) -> result<std::vector<TextureHandle>>;
 
   auto create_texture(
     std::uint32_t              width,
@@ -1060,7 +1056,8 @@ class VulkanBackend {
   auto initialize(DeviceConfig const& config) -> status;
   auto resize(std::uint32_t width, std::uint32_t height) -> status;
 
-  auto create_textures(std::span<TextureUpload const> uploads) -> result<std::vector<TextureHandle>>;
+  [[nodiscard]] auto supports_texture(pixel_format format) const -> bool;
+  auto               create_textures(std::span<TextureUpload const> uploads) -> result<std::vector<TextureHandle>>;
 
   auto create_texture(
     std::uint32_t              width,
@@ -1121,7 +1118,8 @@ class GlBackend {
   auto initialize(DeviceConfig const& config) -> status;
   auto resize(std::uint32_t width, std::uint32_t height) -> status;
 
-  auto create_textures(std::span<TextureUpload const> uploads) -> result<std::vector<TextureHandle>>;
+  [[nodiscard]] auto supports_texture(pixel_format format) const -> bool;
+  auto               create_textures(std::span<TextureUpload const> uploads) -> result<std::vector<TextureHandle>>;
 
   auto create_texture(
     std::uint32_t              width,
@@ -1166,6 +1164,8 @@ class Renderer {
   auto initialize(DeviceConfig const& config) -> status { return backend_.initialize(config); }
 
   auto resize(std::uint32_t width, std::uint32_t height) -> status { return backend_.resize(width, height); }
+
+  [[nodiscard]] auto supports_texture(pixel_format format) const -> bool { return backend_.supports_texture(format); }
 
   auto create_textures(std::span<TextureUpload const> uploads) -> result<std::vector<TextureHandle>> {
     return backend_.create_textures(uploads);

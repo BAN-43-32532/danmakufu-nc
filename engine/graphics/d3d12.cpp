@@ -1558,6 +1558,42 @@ auto D3d12Backend::create_texture(
   return handles->front();
 }
 
+namespace {
+constexpr auto sampled_format(pixel_format format) noexcept -> DXGI_FORMAT {
+  switch (format) {
+  case pixel_format::rgba8_unorm  : return DXGI_FORMAT_R8G8B8A8_UNORM;
+  case pixel_format::bgra8_unorm  : return DXGI_FORMAT_B8G8R8A8_UNORM;
+  case pixel_format::r8_unorm     : return DXGI_FORMAT_R8_UNORM;
+  case pixel_format::rgba16_float : return DXGI_FORMAT_R16G16B16A16_FLOAT;
+  case pixel_format::bc1          : return DXGI_FORMAT_BC1_UNORM;
+  case pixel_format::bc1_srgb     : return DXGI_FORMAT_BC1_UNORM_SRGB;
+  case pixel_format::bc2          : return DXGI_FORMAT_BC2_UNORM;
+  case pixel_format::bc2_srgb     : return DXGI_FORMAT_BC2_UNORM_SRGB;
+  case pixel_format::bc3          : return DXGI_FORMAT_BC3_UNORM;
+  case pixel_format::bc3_srgb     : return DXGI_FORMAT_BC3_UNORM_SRGB;
+  case pixel_format::bc4          : return DXGI_FORMAT_BC4_UNORM;
+  case pixel_format::bc5          : return DXGI_FORMAT_BC5_UNORM;
+  case pixel_format::bc6h_unsigned: return DXGI_FORMAT_BC6H_UF16;
+  case pixel_format::bc6h_signed  : return DXGI_FORMAT_BC6H_SF16;
+  case pixel_format::bc7          : return DXGI_FORMAT_BC7_UNORM;
+  case pixel_format::bc7_srgb     : return DXGI_FORMAT_BC7_UNORM_SRGB;
+  default                         : return {};
+  }
+}
+}  // namespace
+
+auto D3d12Backend::supports_texture(pixel_format format) const -> bool {
+  auto const native = sampled_format(format);
+  if (!impl_ || !impl_->initialized || !native) return false;
+  D3D12_FEATURE_DATA_FORMAT_SUPPORT support{};
+  support.Format = native;
+  return SUCCEEDED(ID3D12Device_CheckFeatureSupport(
+           impl_->device.get(), D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support)
+         ))
+      && (support.Support1 & D3D12_FORMAT_SUPPORT1_TEXTURE2D)
+      && (support.Support1 & D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE);
+}
+
 auto D3d12Backend::create_textures(std::span<TextureUpload const> uploads) -> result<std::vector<TextureHandle>> {
   if (!impl_ || !impl_->initialized || impl_->stats.device_removed) return unavailable;
   auto& d = *impl_;
@@ -1572,17 +1608,13 @@ auto D3d12Backend::create_textures(std::span<TextureUpload const> uploads) -> re
   std::vector<Copy> entries(uploads.size());
   auto const        prepare = [&](TextureUpload const& item, Copy& entry) -> status {
     auto const& [width, height, format, rgba, desc] = item;
-    DXGI_FORMAT native{};
-    switch (format) {
-    case pixel_format::rgba8_unorm: native = color_format; break;
-    case pixel_format::bgra8_unorm: native = DXGI_FORMAT_B8G8R8A8_UNORM; break;
-    case pixel_format::r8_unorm   : native = DXGI_FORMAT_R8_UNORM; break;
-    default                       : return std::unexpected(error::unsupported_format);
-    }
-    auto const channels = format == pixel_format::r8_unorm ? 1u : 4u;
-    if (!width || !height || width > 16384 || height > 16384 || rgba.size() != std::size_t{width} * height * channels)
-      return bad_argument;
-    auto const levels = desc.generate_mipmaps ? std::bit_width(std::ranges::max(width, height)) : 1u;
+    auto const native                               = sampled_format(format);
+    if (!native || ((compressed(format) || format == pixel_format::rgba16_float) && !supports_texture(format)))
+      return std::unexpected(error::unsupported_format);
+    if (!valid_chain(format, width, height, desc.levels, rgba.size(), desc.generate_mipmaps)) return bad_argument;
+    // Direct3D requires a block-aligned base level. Tail levels may be smaller than a block.
+    if (compressed(format) && (width % 4 || height % 4)) return std::unexpected(error::unsupported_format);
+    auto const levels = desc.generate_mipmaps ? std::bit_width(std::ranges::max(width, height)) : desc.levels;
     auto       handle = d.allocate(width, height, native, false, levels);
     if (!handle) return std::unexpected(handle.error());
     d.surfaces[handle->index].format = format;
@@ -1629,14 +1661,16 @@ auto D3d12Backend::create_textures(std::span<TextureUpload const> uploads) -> re
         auto& layout   = layouts[level];
         layout.Offset += offset;
         auto const& fp = layout.Footprint;
-        if (level) {
+        if (level && uploads[first].desc.generate_mipmaps) {
           auto const& parent = layouts[level - 1].Footprint;
           previous           = next_level(rgba, {parent.Width, parent.Height}, channels);
           rgba               = previous;
         }
-        auto const row = std::size_t{fp.Width} * channels;
-        for (unsigned y = 0; y < fp.Height; ++y)
+        auto const part = mip_layout(uploads[first].format, fp.Width, fp.Height);
+        auto const row  = part.row_pitch;
+        for (unsigned y = 0; y < part.slice_size / row; ++y)
           std::ranges::copy(rgba.subspan(row * y, row), slot.mapped + layout.Offset + std::size_t{y} * fp.RowPitch);
+        if (!uploads[first].desc.generate_mipmaps) rgba = rgba.subspan(part.slice_size);
         D3D12_TEXTURE_COPY_LOCATION src{};
         src.pResource        = slot.upload.get();
         src.Type             = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;

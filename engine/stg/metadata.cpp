@@ -221,32 +221,30 @@ auto parse_metadata(MetadataSource source) -> std::expected<ScriptMetadata, Meta
 
 auto excluded_extension(Word extension, bool extended) noexcept -> bool {
   if (extended) {
-    constexpr auto extensions = std::to_array<Word>(
-      {".dat",
-       ".ttf",
-       ".otf",
-       ".mid",
-       ".wav",
-       ".mp3",
-       ".ogg",
-       ".dxt",
-       ".bmp",
-       ".jpg",
-       ".jpeg",
-       ".tga",
-       ".png",
-       ".ppm",
-       ".dib",
-       ".hdr",
-       ".pfm",
-       ".mqo",
-       ".elem"}
-    );
+    constexpr auto extensions =
+      std::to_array<Word>({".dat",  ".ttf",  ".otf", ".mid",  ".wav", ".mp3", ".ogg", ".opus",
+                           ".flac", ".webp", ".glb", ".gltf", ".dxt", ".bmp", ".jpg", ".jpeg",
+                           ".tga",  ".png",  ".ppm", ".dib",  ".hdr", ".pfm", ".mqo", ".elem"});
     return std::ranges::contains(extensions, extension);
   }
   // The original extension table contains "jpg" without a leading dot.
-  constexpr auto excluded =
-    std::to_array<Word>({".dat", ".mid", ".wav", ".mp3", ".ogg", ".bmp", ".png", "jpg", ".mqo", ".elem"});
+  constexpr auto excluded = std::to_array<Word>(
+    {".dat",
+     ".mid",
+     ".wav",
+     ".mp3",
+     ".ogg",
+     ".opus",
+     ".flac",
+     ".webp",
+     ".glb",
+     ".gltf",
+     ".bmp",
+     ".png",
+     "jpg",
+     ".mqo",
+     ".elem"}
+  );
   return std::ranges::contains(excluded, extension);
 }
 

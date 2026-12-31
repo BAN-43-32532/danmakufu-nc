@@ -4,6 +4,7 @@
 #include <libdeflate.h>
 
 import std;
+import dnc.test.texture;
 import dnc.engine.core.directory;
 import dnc.test.fixture;
 import dnc.test.pixel;
@@ -3075,6 +3076,7 @@ auto warp(PixelComparison& comparison_log, bool integrated) -> void {
       !fresh.pending_retirements() && !fresh.telemetry().debug_error_count && fresh.telemetry().spare_textures == 1
     );
   }
+  check(media::blocks(r));
 }
 
 auto bytes(byte_buffer const& data) -> std::span<std::byte const> { return std::as_bytes(std::span(data)); }

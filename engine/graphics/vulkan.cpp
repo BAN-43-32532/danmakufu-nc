@@ -218,9 +218,10 @@ struct Device: vk::Instance {
     get_physical_device_memory_properties(physical, &memory);
     VkPhysicalDeviceFeatures caps{};
     get_physical_device_features(physical, &caps);
-    features.depthClamp        = caps.depthClamp;
-    features.fillModeNonSolid  = caps.fillModeNonSolid;
-    features.samplerAnisotropy = caps.samplerAnisotropy;
+    features.textureCompressionBC = caps.textureCompressionBC;
+    features.depthClamp           = caps.depthClamp;
+    features.fillModeNonSolid     = caps.fillModeNonSolid;
+    features.samplerAnisotropy    = caps.samplerAnisotropy;
     for (auto const format: {VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_D32_SFLOAT_S8_UINT, VK_FORMAT_D32_SFLOAT}) {
       VkFormatProperties props{};
       get_physical_device_format_properties(physical, format, &props);
@@ -933,15 +934,21 @@ struct VulkanBackend::Impl: Device {
     img.layout = after;
   }
 
-  auto upload_image(Surface& out, VkFormat format, std::span<std::byte const> bytes, unsigned channels, bool mip)
-    -> bool {
+  auto upload_image(
+    Surface&                   out,
+    VkFormat                   format,
+    std::span<std::byte const> bytes,
+    unsigned                   channels,
+    bool                       mip,
+    unsigned                   supplied = 1
+  ) -> bool {
     auto& img  = out.image;
-    img.levels = mip ? static_cast<unsigned>(std::bit_width(std::ranges::max(out.width, out.height))) : 1u;
+    img.levels = mip ? static_cast<unsigned>(std::bit_width(std::ranges::max(out.width, out.height))) : supplied;
     if (!image(img, {out.width, out.height}, format, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT))
       return false;
     // Each VkBufferImageCopy begins at the next four-byte boundary.
     Size required = bytes.size();
-    for (unsigned level = 1; level < img.levels; ++level) {
+    for (unsigned level = 1; mip && level < img.levels; ++level) {
       Size const level_width  = std::ranges::max(1u, out.width >> level);
       Size const level_height = std::ranges::max(1u, out.height >> level);
       required                = align_up(required, 4) + level_width * level_height * channels;
@@ -952,14 +959,17 @@ struct VulkanBackend::Impl: Device {
     std::vector<std::byte> mip_bytes;
     Size                   offset{};
     for (unsigned i = 0; i < img.levels; ++i) {
-      auto const copy = region(size.width, size.height, i, offset);
-      std::ranges::copy(bytes, current->stream.mapped + offset);
+      auto const copy  = region(size.width, size.height, i, offset);
+      auto const count = mip ? bytes.size() : mip_layout(out.format, size.width, size.height).slice_size;
+      std::ranges::copy(bytes.first(count), current->stream.mapped + offset);
       cmd_copy_buffer_to_image(cmd, current->stream.handle, img.handle, transfer_dst, 1, &copy);
       if (i + 1 < img.levels) {
-        offset    = align_up(offset + bytes.size(), 4);
-        mip_bytes = next_level(bytes, size, channels);
-        bytes     = mip_bytes;
-        size      = {std::ranges::max(1u, size.width / 2), std::ranges::max(1u, size.height / 2)};
+        offset = align_up(offset + count, 4);
+        if (mip) {
+          mip_bytes = next_level(bytes, size, channels);
+          bytes     = mip_bytes;
+        } else bytes = bytes.subspan(count);
+        size = {std::ranges::max(1u, size.width / 2), std::ranges::max(1u, size.height / 2)};
       }
     }
     move_image(img, sampled);
@@ -2063,6 +2073,46 @@ auto VulkanBackend::resize(unsigned width, unsigned height) -> status {
   return {};
 }
 
+namespace {
+constexpr auto sampled_format(pixel_format format) noexcept -> VkFormat {
+  switch (format) {
+  case pixel_format::rgba8_unorm  : return VK_FORMAT_R8G8B8A8_UNORM;
+  case pixel_format::bgra8_unorm  : return VK_FORMAT_B8G8R8A8_UNORM;
+  case pixel_format::r8_unorm     : return VK_FORMAT_R8_UNORM;
+  case pixel_format::rgba16_float : return VK_FORMAT_R16G16B16A16_SFLOAT;
+  case pixel_format::bc1          : return VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
+  case pixel_format::bc1_srgb     : return VK_FORMAT_BC1_RGBA_SRGB_BLOCK;
+  case pixel_format::bc2          : return VK_FORMAT_BC2_UNORM_BLOCK;
+  case pixel_format::bc2_srgb     : return VK_FORMAT_BC2_SRGB_BLOCK;
+  case pixel_format::bc3          : return VK_FORMAT_BC3_UNORM_BLOCK;
+  case pixel_format::bc3_srgb     : return VK_FORMAT_BC3_SRGB_BLOCK;
+  case pixel_format::bc4          : return VK_FORMAT_BC4_UNORM_BLOCK;
+  case pixel_format::bc5          : return VK_FORMAT_BC5_UNORM_BLOCK;
+  case pixel_format::bc6h_unsigned: return VK_FORMAT_BC6H_UFLOAT_BLOCK;
+  case pixel_format::bc6h_signed  : return VK_FORMAT_BC6H_SFLOAT_BLOCK;
+  case pixel_format::bc7          : return VK_FORMAT_BC7_UNORM_BLOCK;
+  case pixel_format::bc7_srgb     : return VK_FORMAT_BC7_SRGB_BLOCK;
+  default                         : return {};
+  }
+}
+}  // namespace
+
+auto VulkanBackend::supports_texture(pixel_format format) const -> bool {
+  if (
+    !impl_
+    || !impl_->valid()
+    || !sampled_format(format)
+    || (compressed(format) && !impl_->features.textureCompressionBC)
+  )
+    return false;
+  VkFormatProperties props{};
+  impl_->get_physical_device_format_properties(impl_->physical, sampled_format(format), &props);
+  constexpr auto required = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
+                          | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT
+                          | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+  return (props.optimalTilingFeatures & required) == required;
+}
+
 auto VulkanBackend::create_textures(std::span<TextureUpload const> uploads) -> result<std::vector<TextureHandle>> {
   return upload_sequence(*this, uploads);
 }
@@ -2075,20 +2125,22 @@ auto VulkanBackend::create_texture(
   TextureDesc                desc
 ) -> result<TextureHandle> {
   if (!impl_ || !impl_->valid()) return unavailable;
-  if (format > pixel_format::r8_unorm) return std::unexpected(error::unsupported_format);
+  if (!supports_texture(format)) return std::unexpected(error::unsupported_format);
   auto const channels = format == pixel_format::r8_unorm ? 1u : 4u;
-  auto const limit    = std::ranges::min(16384u, impl_->properties.limits.maxImageDimension2D);
-  if (!width || !height || width > limit || height > limit || bytes.size() != std::size_t{width} * height * channels)
+  auto const limit    = impl_->properties.limits.maxImageDimension2D;
+  if (
+    width > limit
+    || height > limit
+    || !valid_chain(format, width, height, desc.levels, bytes.size(), desc.generate_mipmaps)
+  )
     return bad_argument;
-  auto const type = channels == 1                       ? VK_FORMAT_R8_UNORM
-                  : format == pixel_format::bgra8_unorm ? VK_FORMAT_B8G8R8A8_UNORM
-                                                        : rgba;
+  auto const type = sampled_format(format);
   auto&      d    = *impl_;
   Surface    item;
   item.format = format;
   item.width  = width;
   item.height = height;
-  if (!d.upload_image(item, type, bytes, channels, desc.generate_mipmaps)) {
+  if (!d.upload_image(item, type, bytes, channels, desc.generate_mipmaps, desc.levels)) {
     d.release(item);
     return unavailable;
   }

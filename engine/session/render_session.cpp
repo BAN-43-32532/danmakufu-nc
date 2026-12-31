@@ -276,7 +276,7 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
     }
     return glyph_map;
   }
-  auto& h = mip && !image->target ? image->mip : image->handle;
+  auto& h = mip && !image->pixels.native_levels && !image->target ? image->mip : image->handle;
   epoch_.touch(image->stamp);
   auto apply_clears = [&] {
     auto pixel = [&](int v) { return static_cast<int>(std::lround(static_cast<float>(v) * image->target_scale)); };
@@ -333,7 +333,7 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
       break;
     }
   }
-  if (!image->target && p.rgba.empty()) {
+  if (!image->target && !p.native_levels && p.rgba.empty()) {
     if (image->encoded.empty()) return {};
     // A later mip request or device restore must reproduce the first upload.
     auto decoded = engine::image::decode(image->encoded);
@@ -347,6 +347,7 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
   // D3DX_DEFAULT stretches to power-of-two dimensions while preserving normalized UVs.
   if (
     !image->target
+    && !p.native_levels
     && image->pad_to_power
     && p.width
     && p.height
@@ -395,14 +396,22 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
     clear.clear.color = {0, 0, 0, 0};
     apply_clears();
   } else {
-    h = checked(with_renderer([&](auto& gpu) {
-      return gpu.create_texture(
-        p.width, p.height, gfx::pixel_format::rgba8_unorm, std::as_bytes(std::span(p.rgba)), {mip}
-      );
-    }));
+    auto const upload = image->upload_view(mip);
+    auto       result = with_renderer([&](auto& gpu) {
+      return gpu.create_texture(upload.width, upload.height, upload.format, upload.data, upload.desc);
+    });
+    if (!result && result.error() == error::unsupported_format && p.native_levels) {
+      // Preserve legacy DXT files whose top level Direct3D cannot represent.
+      if (auto decoded = engine::image::decode(image->encoded)) {
+        p = std::move(*decoded);
+        image->remember_alpha();
+        return resolve(image, mip);
+      }
+    }
+    h = checked(std::move(result));
     if (!h.generation) return {};
-    auto const bytes = p.rgba.size();
-    auto const cost  = bytes + (mip ? bytes / 3 : 0);
+    auto const bytes = upload.data.size();
+    auto const cost  = bytes + (upload.desc.generate_mipmaps ? bytes / 3 : 0);
     resident_       += cost;
     image->cost     += cost;
     uploaded_       += bytes;

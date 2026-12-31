@@ -1143,6 +1143,54 @@ auto GlBackend::resize(unsigned w, unsigned h) -> status {
   return {};
 }
 
+namespace {
+// Khronos registry enums are shared between desktop GL and WebGL extensions.
+constexpr auto block_format(pixel_format f) noexcept -> unsigned {
+  using enum pixel_format;
+  switch (f) {
+  case bc1          : return 0x83f1;
+  case bc2          : return 0x83f2;
+  case bc3          : return 0x83f3;
+  case bc1_srgb     : return 0x8c4d;
+  case bc2_srgb     : return 0x8c4e;
+  case bc3_srgb     : return 0x8c4f;
+  case bc4          : return 0x8dbb;
+  case bc5          : return 0x8dbd;
+  case bc6h_signed  : return 0x8e8e;
+  case bc6h_unsigned: return 0x8e8f;
+  case bc7          : return 0x8e8c;
+  case bc7_srgb     : return 0x8e8d;
+  default           : return 0;
+  }
+}
+}  // namespace
+
+auto GlBackend::supports_texture(pixel_format format) const -> bool {
+  if (!impl_ || !impl_->activate()) return false;
+  using enum pixel_format;
+  switch (format) {
+  case bc1_srgb:
+  case bc2_srgb:
+  case bc3_srgb:
+    if (gl::es) return gl::extension("WEBGL_compressed_texture_s3tc_srgb");
+    [[fallthrough]];
+  case bc1:
+  case bc2:
+  case bc3: return gl::extension("GL_EXT_texture_compression_s3tc") || gl::extension("WEBGL_compressed_texture_s3tc");
+  case bc4:
+  case bc5:
+    return !gl::es || gl::extension("GL_ARB_texture_compression_rgtc") || gl::extension("EXT_texture_compression_rgtc");
+  case bc6h_signed  :
+  case bc6h_unsigned:
+  case bc7          :
+  case bc7_srgb:
+    return gl::extension("GL_ARB_texture_compression_bptc")
+        || gl::extension("GL_EXT_texture_compression_bptc")
+        || gl::extension("EXT_texture_compression_bptc");
+  default: return format <= rgb10a2_unorm && format != d24_unorm_s8_uint;
+  }
+}
+
 auto GlBackend::create_textures(std::span<TextureUpload const> uploads) -> result<std::vector<TextureHandle>> {
   return upload_sequence(*this, uploads);
 }
@@ -1152,8 +1200,12 @@ GlBackend::create_texture(unsigned w, unsigned h, pixel_format fmt, std::span<st
   -> result<TextureHandle> {
   if (!impl_ || !w || !h || w > 16384 || h > 16384 || fmt == pixel_format::d24_unorm_s8_uint)
     return std::unexpected(error::invalid_argument);
-  auto const bpp = fmt == pixel_format::r8_unorm ? 1uz : fmt == pixel_format::rgba16_float ? 8uz : 4uz;
-  if (!bytes.empty() && bytes.size() != w * h * bpp) return std::unexpected(error::invalid_argument);
+  if (
+    (!bytes.empty() || compressed(fmt) || desc.levels != 1)
+    && !valid_chain(fmt, w, h, desc.levels, bytes.size(), desc.generate_mipmaps)
+  )
+    return std::unexpected(error::invalid_argument);
+  if (compressed(fmt) && !supports_texture(fmt)) return std::unexpected(error::unsupported_format);
   if (!impl_->activate()) return std::unexpected(error::platform_unavailable);
   Surface s{.generation = impl_->next(), .width = static_cast<int>(w), .height = static_cast<int>(h), .format = fmt};
   glGenTextures(1, &s.name);
@@ -1168,17 +1220,39 @@ GlBackend::create_texture(unsigned w, unsigned h, pixel_format fmt, std::span<st
     for (std::size_t i{}; i < rgba.size(); i += 4) ranges::swap(rgba[i], rgba[i + 2]);
     bytes = rgba;
   }
-  glTexImage2D(
-    gl::k_texture_2d,
-    0,
-    static_cast<int>(intern(fmt)),
-    s.width,
-    s.height,
-    0,
-    fmt == pixel_format::r8_unorm ? gl::k_red : gl::k_rgba,
-    type,
-    bytes.empty() ? nullptr : bytes.data()
-  );
+  s.levels = desc.levels;
+  if (!desc.generate_mipmaps)
+    glTexParameteri(gl::k_texture_2d, gl::k_texture_max_level, static_cast<int>(desc.levels - 1));
+  for (unsigned level{}; level < desc.levels; ++level) {
+    auto const layout = mip_layout(fmt, w, h);
+    auto const lod    = static_cast<int>(level);
+    if (compressed(fmt))
+      glCompressedTexImage2D(
+        gl::k_texture_2d,
+        lod,
+        block_format(fmt),
+        static_cast<int>(w),
+        static_cast<int>(h),
+        0,
+        static_cast<int>(layout.slice_size),
+        bytes.data()
+      );
+    else
+      glTexImage2D(
+        gl::k_texture_2d,
+        lod,
+        static_cast<int>(intern(fmt)),
+        static_cast<int>(w),
+        static_cast<int>(h),
+        0,
+        fmt == pixel_format::r8_unorm ? gl::k_red : gl::k_rgba,
+        type,
+        bytes.empty() ? nullptr : bytes.data()
+      );
+    if (!bytes.empty()) bytes = bytes.subspan(layout.slice_size);
+    w = ranges::max(1u, w / 2);
+    h = ranges::max(1u, h / 2);
+  }
   if (desc.generate_mipmaps) {
     glGenerateMipmap(gl::k_texture_2d);
     s.levels = static_cast<unsigned>(std::bit_width(static_cast<unsigned>(ranges::max(s.width, s.height))));

@@ -140,7 +140,8 @@ auto DxScript::LoadMesh(std::string path) -> bool {
   if (path.empty()) return false;
   path = PathProperty::get_unique(std::move(path));
   if (map_mesh_.contains(path)) return true;
-  auto mesh{dx_mesh(ports_, utility::ascii_case(PathProperty::get_file_extension(path), false) == ".elem")};
+  auto const ext = utility::ascii_case(PathProperty::get_file_extension(path), false);
+  auto       mesh{dx_mesh(ports_, ext == ".elem" || ext == ".glb" || ext == ".gltf")};
   if (!mesh->create_from_file(path)) return false;
   add_mesh_resource(std::move(path), std::move(mesh));
   return true;

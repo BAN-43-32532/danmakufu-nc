@@ -785,6 +785,84 @@ auto expect_pixels(
   );
 }
 
+auto webp_formats() -> void {
+  {
+    ImageBytes data{82, 73, 70,  70,  40,  0,   0,   0,  87,  69, 66,  80, 86,  80,  56, 76,
+                    27, 0,  0,   0,   47,  1,   64,  0,  16,  31, 48,  75, 99,  57,  50, 66,
+                    2,  34, 218, 164, 121, 230, 122, 28, 136, 48, 214, 33, 162, 255, 17, 0};
+    auto const info = image::probe(bytes(data));
+    check(
+      info && info->format == image::image_format::webp && info->channels == 4 && info->width == 2 && info->height == 2
+    );
+    auto const decoded = image::decode(bytes(data));
+    check(decoded && decoded->rgba.size() == 16);
+    constexpr auto alpha = std::to_array({128, 255, 64, 7});
+    constexpr auto color = std::to_array({150, 75, 50});
+    for (auto i = 0uz; i < 4; ++i) {
+      check(decoded->rgba[i * 4 + 3] == alpha[i]);
+      for (auto c = 0uz; c < 3; ++c) check(std::abs(decoded->rgba[i * 4 + c] - color[c]) <= 0);
+    }
+    data.pop_back();
+    check(!image::probe(bytes(data)) && !image::decode(bytes(data)));
+  }
+  {
+    ImageBytes data{82,  73,  70, 70,  94,  0,   0,   0,   87,  69,  66,  80,  86,  80,  56,  88,  10,
+                    0,   0,   0,  16,  0,   0,   0,   1,   0,   0,   1,   0,   0,   65,  76,  80,  72,
+                    5,   0,   0,  0,   0,   128, 255, 64,  7,   0,   86,  80,  56,  32,  50,  0,   0,
+                    0,   208, 1,  0,   157, 1,   42,  2,   0,   2,   0,   0,   128, 8,   37,  160, 2,
+                    116, 186, 1,  248, 0,   3,   176, 0,   254, 250, 51,  203, 255, 116, 245, 237, 61,
+                    123, 79,  95, 212, 207, 255, 165, 193, 250, 56,  223, 163, 141, 255, 165, 32,  0};
+    auto const info = image::probe(bytes(data));
+    check(
+      info && info->format == image::image_format::webp && info->channels == 4 && info->width == 2 && info->height == 2
+    );
+    auto const decoded = image::decode(bytes(data));
+    check(decoded && decoded->rgba.size() == 16);
+    constexpr auto alpha = std::to_array({128, 255, 64, 7});
+    constexpr auto color = std::to_array({150, 75, 50});
+    for (auto i = 0uz; i < 4; ++i) {
+      check(decoded->rgba[i * 4 + 3] == alpha[i]);
+      for (auto c = 0uz; c < 3; ++c) check(std::abs(decoded->rgba[i * 4 + c] - color[c]) <= 5);
+    }
+    data.pop_back();
+    check(!image::probe(bytes(data)) && !image::decode(bytes(data)));
+  }
+}
+
+auto dds_dx10() -> void {
+  for (auto const format: {71, 72, 74, 75, 77, 78, 80, 83, 95, 96, 98, 99, 10, 28, 87}) {
+    auto const block = format == 71 || format == 72 || format == 80 ? 8uz : 16uz;
+    auto const pixel = format == 10 ? 8uz : format == 28 || format == 87 ? 4uz : 0uz;
+    // 8x4, 4x2, 2x1, 1x1, including one whole block for each tail level.
+    ImageBytes data(148 + (pixel ? 43 * pixel : 5 * block));
+    ranges::copy(std::string_view{"DDS "}, data.begin());
+    data[4]  = 124;
+    data[12] = 4;
+    data[16] = 8;
+    data[28] = 4;
+    data[76] = 32;
+    data[80] = 4;
+    ranges::copy(std::string_view{"DX10"}, data.begin() + 84);
+    data[128]          = static_cast<std::uint8_t>(format);
+    data[132]          = 3;
+    data[140]          = 1;
+    auto const surface = image::dds_surface(bytes(data));
+    check(surface && surface->levels == 4 && surface->mip[0].row_pitch == (pixel ? 8 * pixel : 2 * block));
+    check(surface->mip[3].slice_offset + surface->mip[3].slice_size == data.size());
+    auto const prepared = image::prepare_texture(bytes(data), false);
+    check(prepared && prepared->rgba.empty() && prepared->native_levels == 4 && image::probe(bytes(data)));
+    check(!image::probe(bytes(data).first(data.size() - 1)));
+    for (auto at: {4, 12, 16, 28, 76, 128, 132, 136, 140}) {
+      auto const saved = data[at];
+      data[at]         = static_cast<std::uint8_t>(at == 28 ? 5 : at == 136 ? 4 : 0);
+      check(!image::probe(bytes(data)));
+      data[at] = saved;
+    }
+    data.push_back(0);
+    check(!image::probe(bytes(data)));
+  }
+}
+
 auto dds_formats() -> void {
   using enum image::image_format;
   ImageBytes data(128);
@@ -938,6 +1016,8 @@ auto gif_frame() -> void {
 
 auto images() -> void {
   dds_formats();
+  dds_dx10();
+  webp_formats();
   bitmap_formats();
   tga_formats();
   gif_frame();

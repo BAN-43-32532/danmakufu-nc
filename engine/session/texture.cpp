@@ -192,10 +192,10 @@ auto TextureCatalog::complete(
   } else {
     gpu = renderer->find_preloaded(entry->name, *bytes);
     if (!gpu) {
-      if (auto decoded = image::decode(*bytes, &info)) {
+      if (auto decoded = image::prepare_texture(*bytes, preload::bmp_color_key(entry->name), &info)) {
         gpu        = std::make_unique<preload::GpuImage>();
         gpu->keyed = preload::bmp_color_key(entry->name);
-        image::apply_color_key(*decoded, gpu->keyed);
+
         gpu->pixels  = std::move(*decoded);
         decoded_here = true;
         gpu->remember_alpha();

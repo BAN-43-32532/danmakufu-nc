@@ -1199,6 +1199,39 @@ auto D3d11Backend::resize(std::uint32_t width, std::uint32_t height) -> status {
   return {};
 }
 
+namespace {
+constexpr auto sampled_format(pixel_format format) noexcept -> DXGI_FORMAT {
+  switch (format) {
+  case pixel_format::rgba8_unorm  : return DXGI_FORMAT_R8G8B8A8_UNORM;
+  case pixel_format::bgra8_unorm  : return DXGI_FORMAT_B8G8R8A8_UNORM;
+  case pixel_format::r8_unorm     : return DXGI_FORMAT_R8_UNORM;
+  case pixel_format::rgba16_float : return DXGI_FORMAT_R16G16B16A16_FLOAT;
+  case pixel_format::bc1          : return DXGI_FORMAT_BC1_UNORM;
+  case pixel_format::bc1_srgb     : return DXGI_FORMAT_BC1_UNORM_SRGB;
+  case pixel_format::bc2          : return DXGI_FORMAT_BC2_UNORM;
+  case pixel_format::bc2_srgb     : return DXGI_FORMAT_BC2_UNORM_SRGB;
+  case pixel_format::bc3          : return DXGI_FORMAT_BC3_UNORM;
+  case pixel_format::bc3_srgb     : return DXGI_FORMAT_BC3_UNORM_SRGB;
+  case pixel_format::bc4          : return DXGI_FORMAT_BC4_UNORM;
+  case pixel_format::bc5          : return DXGI_FORMAT_BC5_UNORM;
+  case pixel_format::bc6h_unsigned: return DXGI_FORMAT_BC6H_UF16;
+  case pixel_format::bc6h_signed  : return DXGI_FORMAT_BC6H_SF16;
+  case pixel_format::bc7          : return DXGI_FORMAT_BC7_UNORM;
+  case pixel_format::bc7_srgb     : return DXGI_FORMAT_BC7_UNORM_SRGB;
+  default                         : return {};
+  }
+}
+}  // namespace
+
+auto D3d11Backend::supports_texture(pixel_format format) const -> bool {
+  auto const native = sampled_format(format);
+  if (!impl_ || !impl_->initialized || !native) return false;
+  UINT flags{};
+  return SUCCEEDED(ID3D11Device_CheckFormatSupport(impl_->device.get(), native, &flags))
+      && (flags & D3D11_FORMAT_SUPPORT_TEXTURE2D)
+      && (flags & D3D11_FORMAT_SUPPORT_SHADER_SAMPLE);
+}
+
 auto D3d11Backend::create_textures(std::span<TextureUpload const> uploads) -> result<std::vector<TextureHandle>> {
   return upload_sequence(*this, uploads);
 }
@@ -1211,19 +1244,14 @@ auto D3d11Backend::create_texture(
   TextureDesc                desc
 ) -> result<TextureHandle> {
   if (!impl_ || !impl_->initialized || impl_->stats.device_removed) return unavailable;
-  auto&       d = *impl_;
-  DXGI_FORMAT native{};
-  switch (format) {
-  case pixel_format::rgba8_unorm: native = color_format; break;
-  case pixel_format::bgra8_unorm: native = DXGI_FORMAT_B8G8R8A8_UNORM; break;
-  case pixel_format::r8_unorm   : native = DXGI_FORMAT_R8_UNORM; break;
-  default                       : return std::unexpected(error::unsupported_format);
-  }
-  auto const channels = format == pixel_format::r8_unorm ? 1u : 4u;
-  if (!width || !height || width > 16384 || height > 16384 || rgba.size() != std::size_t{width} * height * channels)
-    return bad_argument;
-  auto const levels = desc.generate_mipmaps ? std::bit_width(std::ranges::max(width, height)) : 1u;
-
+  auto&      d      = *impl_;
+  auto const native = sampled_format(format);
+  if (!native || ((compressed(format) || format == pixel_format::rgba16_float) && !supports_texture(format)))
+    return std::unexpected(error::unsupported_format);
+  if (!valid_chain(format, width, height, desc.levels, rgba.size(), desc.generate_mipmaps)) return bad_argument;
+  // Direct3D requires a block-aligned base level. Tail levels may be smaller than a block.
+  if (compressed(format) && (width % 4 || height % 4)) return std::unexpected(error::unsupported_format);
+  auto const           levels = desc.generate_mipmaps ? std::bit_width(std::ranges::max(width, height)) : desc.levels;
   D3D11_TEXTURE2D_DESC info{
     width, height, levels, 1, native, {1, 0},
          D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0
@@ -1231,6 +1259,15 @@ auto D3d11Backend::create_texture(
   std::vector<D3D11_SUBRESOURCE_DATA> data(levels);
   std::vector<std::vector<std::byte>> chain(levels);
   for (unsigned i = 0; i < levels; ++i) {
+    if (!desc.generate_mipmaps) {
+      auto const level = mip_layout(format, width, height);
+      data[i]          = {rgba.data(), level.row_pitch, static_cast<UINT>(level.slice_size)};
+      rgba             = rgba.subspan(level.slice_size);
+      width            = std::ranges::max(1u, width / 2);
+      height           = std::ranges::max(1u, height / 2);
+      continue;
+    }
+    auto const channels = format == pixel_format::r8_unorm ? 1u : 4u;
     if (i) {
       chain[i] = next_level(rgba, {width, height}, channels);
       rgba     = chain[i];

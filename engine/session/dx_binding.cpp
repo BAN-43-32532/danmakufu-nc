@@ -1710,7 +1710,7 @@ auto DxScript::Func_ObjMesh_Load(VirtualMachine& vm, int id, std::string path) -
   } else if (ext == ".mqo") {
     mesh = dx_mesh(ports_, false);
     res  = mesh->create_from_file(path);
-  } else if (ext == ".elem") {
+  } else if (ext == ".elem" || ext == ".glb" || ext == ".gltf") {
     mesh = dx_mesh(ports_, true);
     res  = mesh->create_from_file(path);
   }

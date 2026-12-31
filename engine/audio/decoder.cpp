@@ -161,6 +161,124 @@ struct Mp3Decoder {
   }
 };
 
+struct FlacDecoder {
+  std::unique_ptr<drflac, decltype(&drflac_close)> stream{nullptr, drflac_close};
+
+  static auto bytes(void* context, void* data, std::size_t size) -> std::size_t {
+    return static_cast<Input*>(context)->read({static_cast<std::byte*>(data), size});
+  }
+
+  static auto reposition(void* context, int offset, drflac_seek_origin origin) -> drflac_bool32 {
+    return static_cast<Input*>(context)->relative(
+      {offset,
+       origin == DRFLAC_SEEK_CUR   ? ov_seek_cur
+       : origin == DRFLAC_SEEK_END ? ov_seek_end
+                                   : ov_seek_set}
+    );
+  }
+
+  static auto position(void* context, drflac_int64* cursor) -> drflac_bool32 {
+    auto const pos = static_cast<Input*>(context)->tell();
+    if (!std::in_range<drflac_int64>(pos)) return 0;
+    *cursor = static_cast<drflac_int64>(pos);
+    return 1;
+  }
+
+  auto open(Input& input) -> StreamInfo {
+    stream.reset(drflac_open(bytes, reposition, position, &input, nullptr));
+    if (!stream) return {};
+    return {
+      .codec           = codec::flac,
+      .sample_rate     = stream->sampleRate,
+      .channels        = stream->channels,
+      .frames          = stream->totalPCMFrameCount,
+      .bits_per_sample = stream->bitsPerSample
+    };
+  }
+
+  auto seek(Input&, std::uint64_t frame) -> bool { return drflac_seek_to_pcm_frame(stream.get(), frame) != 0; }
+
+  auto read(Input&, std::span<float> out, std::size_t frames) -> result<std::size_t> {
+    auto const n = drflac_read_pcm_frames_f32(stream.get(), frames, out.data());
+    if (n != frames) return std::unexpected(error::invalid_stream);
+    return static_cast<std::size_t>(n);
+  }
+};
+
+// RFC 7845 mandates a complete identification packet on the first page.
+[[nodiscard]] auto opus_page(Input& input) -> bool {
+  constexpr auto                     page_header = 27uz;
+  constexpr auto                     signature   = std::string_view{"OpusHead"};
+  std::array<std::byte, page_header> page{};
+  if (!input.fetch(page) || page[4] != std::byte{} || page[5] != std::byte{2}) return false;
+  auto const                 segments = std::to_integer<unsigned>(page.back());
+  std::array<std::byte, 255> lacing{};
+  if (
+    !segments
+    || input.read(std::span{lacing}.first(segments)) != segments
+    || std::to_integer<unsigned>(lacing.front()) < signature.size()
+  )
+    return false;
+  std::array<char, signature.size()> head{};
+  return input.fetch(head) && std::ranges::equal(head, signature);
+}
+
+struct OpusDecoder {
+  std::unique_ptr<OggOpusFile, decltype(&op_free)> stream{nullptr, op_free};
+
+  static auto bytes(void* context, unsigned char* data, int size) -> int {
+    if (size < 0) return -1;
+    auto&      input = *static_cast<Input*>(context);
+    auto const n     = input.read({reinterpret_cast<std::byte*>(data), static_cast<std::size_t>(size)});
+    return input.failed ? -1 : static_cast<int>(n);
+  }
+
+  static auto reposition(void* context, OpusOffset delta, int base) -> int {
+    return static_cast<Input*>(context)->relative({delta, base}) ? 0 : -1;
+  }
+
+  static auto position(void* context) -> OpusOffset {
+    return static_cast<OpusOffset>(static_cast<Input*>(context)->tell());
+  }
+
+  auto open(Input& input) -> StreamInfo {
+    // libopusfile presents the trimmed, gain-adjusted 48 kHz PCM timeline.
+    constexpr auto rate = 48000u;
+    if (!std::in_range<OpusOffset>(input.length)) return {};
+    OpusFileCallbacks const callbacks{bytes, reposition, position, nullptr};
+    stream.reset(op_open_callbacks(&input, &callbacks, nullptr, 0, nullptr));
+    if (!stream) return {};
+    auto const  frames = op_pcm_total(stream.get(), -1);
+    auto const* first  = op_head(stream.get(), 0);
+    if (
+      !first || first->channel_count <= 0 || std::cmp_greater(first->channel_count, max_decoder_channels) || frames <= 0
+    )
+      return {};
+    for (int i = 1; i < op_link_count(stream.get()); ++i) {
+      auto const* next = op_head(stream.get(), i);
+      if (!next || next->channel_count != first->channel_count) return {};
+    }
+    return {
+      .codec       = codec::opus,
+      .sample_rate = rate,
+      .channels    = static_cast<unsigned>(first->channel_count),
+      .frames      = static_cast<std::uint64_t>(frames)
+    };
+  }
+
+  auto seek(Input&, std::uint64_t frame) -> bool {
+    auto const pos = static_cast<OpusOffset>(frame);
+    return op_pcm_seek(stream.get(), pos) == 0 && op_pcm_tell(stream.get()) == pos;
+  }
+
+  auto read(Input&, std::span<float> out, std::size_t frames) -> result<std::size_t> {
+    auto const size = std::ranges::min(out.size(), static_cast<std::size_t>(std::numeric_limits<int>::max()));
+    auto const n    = op_read_float(stream.get(), out.data(), static_cast<int>(size), nullptr);
+    if (n <= 0 || std::cmp_greater(n, frames)) return std::unexpected(error::invalid_stream);
+    return static_cast<std::size_t>(n);
+  }
+};
+
 struct OggDecoder {
   OggVorbis_File state{};
   bool           ready{};
@@ -246,13 +364,17 @@ struct OggDecoder {
 };
 
 struct Decoder::Impl {
-  Input                       input;
-  WavDecoder                  wav{};
-  StaticPcm                   resident{};
-  std::unique_ptr<OggDecoder> ogg{};
-  std::unique_ptr<Mp3Decoder> mp3{};
+  Input                        input;
+  WavDecoder                   wav{};
+  StaticPcm                    resident{};
+  std::unique_ptr<FlacDecoder> flac{};
+  std::unique_ptr<OpusDecoder> opus{};
+  std::unique_ptr<OggDecoder>  ogg{};
+  std::unique_ptr<Mp3Decoder>  mp3{};
 
   auto dispatch(auto action) {
+    if (flac) return action(*flac);
+    if (opus) return action(*opus);
     if (ogg) return action(*ogg);
     if (mp3) return action(*mp3);
     return action(wav);
@@ -347,7 +469,15 @@ struct Decoder::Impl {
     if (tag == 0x46464952) return wave();                                      // RIFF
     if (tag == 0x6468544d) return std::unexpected(error::unsupported_format);  // MThd
     if (!input.seek(0)) return std::unexpected(error::seek_failed);
-    if (tag == 0x5367674f) {  // OggS
+    constexpr auto flac_magic = 0x43614c66u;  // fLaC, little endian
+    if (tag == flac_magic) info = (flac = std::make_unique<FlacDecoder>())->open(input);
+    else if (tag == 0x5367674f) {  // OggS
+      auto const is_opus = opus_page(input);
+      if (!input.seek(0)) return std::unexpected(error::seek_failed);
+      if (is_opus) {
+        info = (opus = std::make_unique<OpusDecoder>())->open(input);
+        return {};
+      }
       // This vorbisfile ABI has a signed 32-bit tell callback on Windows.
       if (input.length > std::numeric_limits<long>::max()) return std::unexpected(error::unsupported_format);
       info = (ogg = std::make_unique<OggDecoder>())->open(input);
@@ -398,6 +528,8 @@ auto Decoder::make_resident() -> status {
   pcm->samples_   = std::move(samples);
   impl_->resident = std::move(pcm);
   impl_->cursor   = 0;
+  impl_->flac.reset();
+  impl_->opus.reset();
   impl_->ogg.reset();
   impl_->mp3.reset();
   impl_->input.source = ByteSource{};
