@@ -74,4 +74,4 @@ set_property(SOURCE third_party/wrapper/vkd3d_shader_bridge.cpp APPEND PROPERTY 
 target_include_directories(dnc_vkd3d_shader SYSTEM PRIVATE ${dnc_vkd3d_include}
     PRIVATE "${vkd3d_SOURCE_DIR}/include/private" "${shader_dir}" "${generated}" "${spirv_headers_SOURCE_DIR}/include")
 target_compile_definitions(dnc_vkd3d_shader PRIVATE "$<$<NOT:$<PLATFORM_ID:Windows>>:COM_NO_WINDOWS_H>" _GNU_SOURCE)
-target_compile_options(dnc_vkd3d_shader PRIVATE -ffunction-sections -fdata-sections)
+target_compile_options(dnc_vkd3d_shader PRIVATE -ffunction-sections -fdata-sections -Os)
