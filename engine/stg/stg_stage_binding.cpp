@@ -1627,22 +1627,26 @@ auto StgStageScript::intersect_objects(int id1, int id2, bool all) -> bool {
 
 auto StgStageScript::Func_ObjMove_SetX(ObjMove_SetXArgs params) -> void {
   auto& [id, x] = params;
+  if (obj_manager_) stage_objects().mark_written(id);
   move_write<true, false>(id, {x, 0});
 }
 
 auto StgStageScript::Func_ObjMove_SetY(ObjMove_SetYArgs params) -> void {
   auto& [id, y] = params;
+  if (obj_manager_) stage_objects().mark_written(id);
   move_write<false, true>(id, {0, y});
 }
 
 auto StgStageScript::Func_ObjMove_SetPosition(ObjMove_SetPositionArgs params) -> void {
   auto& [id, x, y] = params;
+  if (obj_manager_) stage_objects().mark_written(id);
   move_write<true, true>(id, {x, y});
 }
 
 auto StgStageScript::Func_ObjMove_SetSpeed(ObjMove_SetSpeedArgs params) -> void {
   if (obj_manager_ == nullptr) return;
   auto& [id, speed] = params;
+  if (obj_manager_) stage_objects().mark_written(id);
 
   auto* obj = stage_objects().movement_at(id);
   if (obj) obj->set_speed_value(speed);
@@ -1651,6 +1655,7 @@ auto StgStageScript::Func_ObjMove_SetSpeed(ObjMove_SetSpeedArgs params) -> void 
 auto StgStageScript::Func_ObjMove_SetAngle(ObjMove_SetAngleArgs params) -> void {
   if (obj_manager_ == nullptr) return;
   auto& [id, angle] = params;
+  if (obj_manager_) stage_objects().mark_written(id);
 
   auto* obj = stage_objects().movement_at(id);
   if (obj) obj->set_direction_angle(angle);
@@ -1659,6 +1664,7 @@ auto StgStageScript::Func_ObjMove_SetAngle(ObjMove_SetAngleArgs params) -> void 
 auto StgStageScript::Func_ObjMove_SetAcceleration(ObjMove_SetAccelerationArgs params) -> void {
   if (obj_manager_ == nullptr) return;
   auto& [id, param] = params;
+  if (obj_manager_) stage_objects().mark_written(id);
 
   auto* obj = stage_objects().movement_at(id);
   if (obj) obj->set_acceleration(param);
@@ -1667,6 +1673,7 @@ auto StgStageScript::Func_ObjMove_SetAcceleration(ObjMove_SetAccelerationArgs pa
 auto StgStageScript::Func_ObjMove_SetMaxSpeed(ObjMove_SetMaxSpeedArgs params) -> void {
   if (obj_manager_ == nullptr) return;
   auto& [id, param] = params;
+  if (obj_manager_) stage_objects().mark_written(id);
 
   auto* obj = stage_objects().movement_at(id);
   if (obj) obj->set_max_speed(param);
@@ -1675,6 +1682,7 @@ auto StgStageScript::Func_ObjMove_SetMaxSpeed(ObjMove_SetMaxSpeedArgs params) ->
 auto StgStageScript::Func_ObjMove_SetAngularVelocity(ObjMove_SetAngularVelocityArgs params) -> void {
   if (obj_manager_ == nullptr) return;
   auto& [id, param] = params;
+  if (obj_manager_) stage_objects().mark_written(id);
 
   auto* obj = stage_objects().movement_at(id);
   if (obj) obj->set_turn(param);
@@ -1683,6 +1691,7 @@ auto StgStageScript::Func_ObjMove_SetAngularVelocity(ObjMove_SetAngularVelocityA
 auto StgStageScript::Func_ObjMove_SetDestAtSpeed(ObjMove_SetDestAtSpeedArgs params) -> void {
   if (obj_manager_ == nullptr) return;
   auto& [id, tx, ty, speed] = params;
+  if (obj_manager_) stage_objects().mark_written(id);
 
   auto* obj = stage_objects().movement_at(id);
   if (obj == nullptr) return;
@@ -1696,6 +1705,7 @@ auto StgStageScript::Func_ObjMove_SetDestAtSpeed(ObjMove_SetDestAtSpeedArgs para
 auto StgStageScript::Func_ObjMove_SetDestAtFrame(ObjMove_SetDestAtFrameArgs params) -> void {
   if (obj_manager_ == nullptr) return;
   auto& [id, tx, ty, frame] = params;
+  if (obj_manager_) stage_objects().mark_written(id);
 
   auto* obj = stage_objects().movement_at(id);
   if (obj == nullptr) return;
@@ -1710,6 +1720,7 @@ auto StgStageScript::Func_ObjMove_SetDestAtFrame(ObjMove_SetDestAtFrameArgs para
 auto StgStageScript::Func_ObjMove_SetDestAtWeight(ObjMove_SetDestAtWeightArgs params) -> void {
   if (obj_manager_ == nullptr) return;
   auto& [id, tx, ty, weight, speed_limit_value] = params;
+  if (obj_manager_) stage_objects().mark_written(id);
 
   auto* obj = stage_objects().movement_at(id);
   if (obj == nullptr) return;
@@ -1722,11 +1733,13 @@ auto StgStageScript::Func_ObjMove_SetDestAtWeight(ObjMove_SetDestAtWeightArgs pa
 
 auto StgStageScript::Func_ObjMove_AddPatternA1(ObjMove_AddPatternA1Args params) -> void {
   auto& [id, delay, speed, angle] = params;
+  if (obj_manager_) stage_objects().mark_written(id);
   plan_motion<false, 1>({id, delay, speed, angle});
 }
 
 auto StgStageScript::Func_ObjMove_AddPatternA2(ObjMove_AddPatternA2Args params) -> void {
   auto& [id, delay, speed, angle, acceleration, angular, limit] = params;
+  if (obj_manager_) stage_objects().mark_written(id);
   // ph3sx v1.30–v1.31 keeps (accel, angular, max_speed); v1.32a+ swaps max_speed and angular.
   if (typed_stage()) {
     bool const early = early_ph3sx_patterns();
@@ -1749,6 +1762,7 @@ auto StgStageScript::Func_ObjMove_AddPatternA2(ObjMove_AddPatternA2Args params) 
 
 auto StgStageScript::Func_ObjMove_AddPatternA3(ObjMove_AddPatternA3Args params) -> void {
   auto& [id, delay, speed, angle, acceleration, angular, limit, shot] = params;
+  if (obj_manager_) stage_objects().mark_written(id);
   if (typed_stage()) {
     bool const early = early_ph3sx_patterns();
     return ObjMove_AddPatternA5(
@@ -1760,6 +1774,7 @@ auto StgStageScript::Func_ObjMove_AddPatternA3(ObjMove_AddPatternA3Args params) 
 
 auto StgStageScript::Func_ObjMove_AddPatternA4(ObjMove_AddPatternA4Args params) -> void {
   auto& [id, delay, speed, angle, acceleration, angular, limit, relative, shot] = params;
+  if (obj_manager_) stage_objects().mark_written(id);
   // ph3sx v1.30–v1.31 keeps (accel, angular, max_speed, relative, shot); v1.32a+ swaps both pairs.
   if (typed_stage()) {
     bool const early = early_ph3sx_patterns();
@@ -1782,16 +1797,19 @@ auto StgStageScript::Func_ObjMove_AddPatternA4(ObjMove_AddPatternA4Args params) 
 
 auto StgStageScript::Func_ObjMove_AddPatternB1(ObjMove_AddPatternB1Args params) -> void {
   auto& [id, delay, vx, vy] = params;
+  if (obj_manager_) stage_objects().mark_written(id);
   plan_motion<true, 1>({id, delay, vx, vy});
 }
 
 auto StgStageScript::Func_ObjMove_AddPatternB2(ObjMove_AddPatternB2Args params) -> void {
   auto& [id, delay, vx, vy, ax, ay, max_x, max_y] = params;
+  if (obj_manager_) stage_objects().mark_written(id);
   plan_motion<true, 2>({id, delay, vx, vy, ax, ay, max_x, max_y});
 }
 
 auto StgStageScript::Func_ObjMove_AddPatternB3(ObjMove_AddPatternB3Args params) -> void {
   auto& [id, delay, vx, vy, ax, ay, max_x, max_y, shot] = params;
+  if (obj_manager_) stage_objects().mark_written(id);
   plan_motion<true, 3>({id, delay, vx, vy, ax, ay, max_x, max_y, shot});
 }
 
@@ -3117,6 +3135,7 @@ auto StgStageScript::ObjItem_SetPositionRounding(int id, bool enable) -> void {
 }
 
 auto StgStageScript::ObjMove_AddPatternC1(int id, int frame, double x, double y, double angle) -> void {
+  if (obj_manager_) stage_objects().mark_written(id);
   ObjMove_AddPatternC4(
     id,
     frame,
@@ -3146,6 +3165,7 @@ auto StgStageScript::ObjMove_AddPatternC2(
   double angle,
   double turn
 ) -> void {
+  if (obj_manager_) stage_objects().mark_written(id);
   ObjMove_AddPatternC3(id, frame, x, y, ax, ay, mx, my, angle, turn, StgMovePattern::NO_CHANGE);
 }
 
@@ -3162,6 +3182,7 @@ auto StgStageScript::ObjMove_AddPatternC3(
   double turn,
   int    image
 ) -> void {
+  if (obj_manager_) stage_objects().mark_written(id);
   ObjMove_AddPatternC4(
     id, frame, x, y, ax, ay, mx, my, angle, turn, StgMovePattern::NO_CHANGE, StgMovePattern::NO_CHANGE, image
   );
@@ -3182,6 +3203,7 @@ auto StgStageScript::ObjMove_AddPatternC4(
   double cap,
   int    image
 ) -> void {
+  if (obj_manager_) stage_objects().mark_written(id);
   auto* body{obj_manager_ ? stage_objects().movement_at(id) : nullptr};
   if (!body) return;
   StgMovePattern pattern{body, StgMovePattern::TYPE_XY};
@@ -3199,6 +3221,7 @@ auto StgStageScript::ObjMove_AddPatternC4(
 }
 
 auto StgStageScript::ObjMove_AddPatternD1(int id, int frame, double x, double y, double speed) -> void {
+  if (obj_manager_) stage_objects().mark_written(id);
   auto* body{obj_manager_ ? stage_objects().movement_at(id) : nullptr};
   if (!body) return;
   StgMovePattern pattern{body, StgMovePattern::TYPE_LINE};
@@ -3208,6 +3231,7 @@ auto StgStageScript::ObjMove_AddPatternD1(int id, int frame, double x, double y,
 }
 
 auto StgStageScript::ObjMove_AddPatternD3(int id, int frame, double x, double y, double weight, double limit) -> void {
+  if (obj_manager_) stage_objects().mark_written(id);
   auto* body{obj_manager_ ? stage_objects().movement_at(id) : nullptr};
   if (!body) return;
   StgMovePattern pattern{body, StgMovePattern::TYPE_LINE};
@@ -3232,6 +3256,7 @@ auto StgStageScript::ObjMove_GetProcessMovement(int id) -> bool {
 }
 
 auto StgStageScript::ObjMove_SetAngularAcceleration(int id, double accel) -> void {
+  if (obj_manager_) stage_objects().mark_written(id);
   if (auto* body{obj_manager_ ? stage_objects().movement_at(id) : nullptr}) {
     auto* current{body->get_pattern()};
     auto* pattern{
@@ -3244,6 +3269,7 @@ auto StgStageScript::ObjMove_SetAngularAcceleration(int id, double accel) -> voi
 }
 
 auto StgStageScript::ObjMove_SetAngularMaxVelocity(int id, double limit) -> void {
+  if (obj_manager_) stage_objects().mark_written(id);
   if (auto* body{obj_manager_ ? stage_objects().movement_at(id) : nullptr}) {
     auto* current{body->get_pattern()};
     auto* pattern{
@@ -3566,6 +3592,7 @@ auto StgStageScript::ObjShot_SetGrazeFrame(int id, int frame) -> void {
 }
 
 auto StgStageScript::ObjMove_SetSpeedXY(int id, double x, double y) -> void {
+  if (obj_manager_) stage_objects().mark_written(id);
   if (!obj_manager_) return;
   if (auto* m = stage_objects().movement_at(id)) {
     auto* p = m->get_pattern();
@@ -3582,6 +3609,7 @@ auto StgStageScript::ObjMove_SetSpeedXY(int id, double x, double y) -> void {
 }
 
 auto StgStageScript::ObjMove_SetSpeedX(int id, double x) -> void {
+  if (obj_manager_) stage_objects().mark_written(id);
   if (!obj_manager_) return;
   if (auto* m = stage_objects().movement_at(id)) {
     if (auto* p = m->get_pattern(); p && p->type_code() == MovePattern::TYPE_XY) return p->set_speed_x(x);
@@ -3590,6 +3618,7 @@ auto StgStageScript::ObjMove_SetSpeedX(int id, double x) -> void {
 }
 
 auto StgStageScript::ObjMove_SetSpeedY(int id, double y) -> void {
+  if (obj_manager_) stage_objects().mark_written(id);
   if (!obj_manager_) return;
   if (auto* m = stage_objects().movement_at(id)) {
     if (auto* p = m->get_pattern(); p && p->type_code() == MovePattern::TYPE_XY) return p->set_speed_y(y);
@@ -3668,6 +3697,7 @@ auto StgStageScript::ObjItem_SetDefaultCollectMovement(int id, bool enable) -> v
 }
 
 auto StgStageScript::ObjMove_SetProcessMovement(int id, bool enable) -> void {
+  if (obj_manager_) stage_objects().mark_written(id);
   if (obj_manager_)
     if (auto* m = stage_objects().movement_at(id)) m->process_movement = enable;
 }
@@ -4165,6 +4195,7 @@ auto StgStageScript::CreateShotA2(
 }
 
 auto StgStageScript::ObjMove_SetDestAtFrame(int id, double x, double y, int frames, int mode) -> void {
+  if (obj_manager_) stage_objects().mark_written(id);
   if (!obj_manager_) return;
   if (auto* obj = stage_objects().movement_at(id)) {
     stg::MovePattern pattern(obj, stg::MovePattern::TYPE_LINE);
@@ -4188,6 +4219,7 @@ auto StgStageScript::ObjMove_AddPatternA5(
   int    image,
   int    relative
 ) -> void {
+  if (obj_manager_) stage_objects().mark_written(id);
   if (!obj_manager_) return;
   auto* body = stage_objects().movement_at(id);
   if (!body) return;
@@ -4215,10 +4247,12 @@ auto StgStageScript::ObjMove_AddPatternA5(
 }
 
 auto StgStageScript::ObjMove_AddPatternD2(int id, int frame, double x, double y, double duration) -> void {
+  if (obj_manager_) stage_objects().mark_written(id);
   ObjMove_AddPatternD2(id, frame, x, y, duration, 0);
 }
 
 auto StgStageScript::ObjMove_AddPatternD2(int id, int frame, double x, double y, double duration, int mode) -> void {
+  if (obj_manager_) stage_objects().mark_written(id);
   if (!obj_manager_) return;
   auto* body = stage_objects().movement_at(id);
   if (!body) return;
@@ -4577,10 +4611,12 @@ auto StgStageScript::ObjMoveParent_ApplyTransformation(int id) -> void {
 }
 
 auto StgStageScript::ObjMove_RemoveParent(int id) -> void {
+  if (obj_manager_) stage_objects().mark_written(id);
   if (obj_manager_) stage_objects().remove_parent(id);
 }
 
 auto StgStageScript::ObjMove_SetRelativePosition(int id, double x, double y) -> void {
+  if (obj_manager_) stage_objects().mark_written(id);
   if (obj_manager_)
     if (auto* body = stage_objects().movement_at(id)) body->relative = {x, y};
 }

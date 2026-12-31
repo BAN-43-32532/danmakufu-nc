@@ -670,7 +670,14 @@ class VirtualMachine {
   auto get_current_line() -> int;
   auto get_directory_line() -> int;
 
-  [[nodiscard]] auto preview_program() const noexcept -> std::optional<PreviewProgram>;
+  auto collect_preview(PreviewQuery& query) const noexcept -> void;
+
+  [[nodiscard]] auto preview_program(std::optional<PreviewProgram::Write> target = {}) const noexcept
+    -> std::optional<PreviewProgram> {
+    PreviewQuery query{.target = target};
+    collect_preview(query);
+    return query.unique();
+  }
 
   auto get_thread_count() -> int { return static_cast<int>(threads.size()); }
 

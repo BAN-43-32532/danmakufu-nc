@@ -404,33 +404,28 @@ auto render_anchor(StgStageController& stage, auto&& submit) -> void {
   if (snapshot.has_items && !snapshot.player)
     for (auto& track: snapshot.tracks)
       if (track.pose.role == ecs::TrackRole::item) track.pose.freeze();
-  if (!snapshot.experience && scripts->get_all_script_thread_count()) {
-    auto const program = scripts->preview_program();
-    auto const project = [&] {
-      if (!program) return false;
-      auto const first = program->evaluate(0.), last = program->evaluate(1.);
-      if (!first || !last || first->id != last->id) return false;
-      auto mapped = false;
-      for (auto& track: snapshot.tracks) {
-        auto& pose = track.pose;
-        if (pose.key.object.id != first->id) continue;
-        if (
-          pose.role == ecs::TrackRole::player
-          || pose.key.primitive
-          || pose.key.manager != reinterpret_cast<std::uintptr_t>(manager.get())
-          || pose.key.object.generation != manager->slot_ticket(first->id).generation
-          || pose.from.x != first->x
-          || pose.from.y != first->y
-          || pose.from.x != pose.to.x
-          || pose.from.y != pose.to.y
-        )
-          return false;
-        pose.to = {last->x, last->y};
-        mapped  = true;
+  for (auto& track: snapshot.tracks) {
+    auto&      pose = track.pose;
+    auto const id   = pose.key.object.id;
+    if (
+      pose.hold
+      || pose.role == ecs::TrackRole::player
+      || pose.key.manager != reinterpret_cast<std::uintptr_t>(manager.get())
+      || !manager->script_written(id, pose.key.object.generation)
+    )
+      continue;
+    // A closed-form script may replace a stationary motion endpoint only.
+    if (!pose.key.primitive && pose.from.x == pose.to.x && pose.from.y == pose.to.y) {
+      auto const program = scripts->preview_program({id, pose.from.x, pose.from.y});
+      if (program) {
+        auto const next = program->evaluate(1.);
+        if (next && next->id == id) {
+          pose.to = {next->x, next->y};
+          continue;
+        }
       }
-      return mapped;
-    };
-    if (!project()) snapshot.reject(session::DrawSnapshot::Reason::script);
+    }
+    if (!snapshot.experience) pose.freeze();
   }
 }
 }  // namespace
@@ -653,6 +648,13 @@ auto StgSystemController::run_frame_step() -> FrameAction {
   auto action{FrameAction::proceed};
   if (!info_system_) return action;
   commit_stage(false);
+  // Advance before package and focus callbacks, not on display-only slots.
+  if (stage_controller_) {
+    if (auto manager = stage_controller_->get_main_object_manager()) manager->begin_writes();
+  }
+  if (package_controller_) {
+    if (auto manager = package_controller_->get_main_object_manager()) manager->begin_writes();
+  }
   if (auto event{context().control.focus_event()}) {
     if (auto* package{get_package_controller()}) {
       if (auto manager{package->get_script_manager()}) manager->request_event_all(event);

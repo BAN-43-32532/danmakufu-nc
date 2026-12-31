@@ -714,6 +714,15 @@ struct PreviewProgram {
   unsigned                     level{};
   double                       current{}, step{};
 
+  struct Constant {
+    unsigned scope{}, slot{};
+    double   value{};
+  };
+
+  std::array<Constant, slot_limit> constants{};
+  std::size_t                      constant_count{};
+  std::optional<Write>             source{};
+
   [[nodiscard]] auto        evaluate(double u) const noexcept -> std::optional<Write>;
   [[nodiscard]] static auto induction(
     Program const&               program,
@@ -724,6 +733,16 @@ struct PreviewProgram {
     double                       i,
     double                       bound
   ) noexcept -> std::optional<PreviewProgram>;
+};
+
+struct PreviewQuery {
+  std::optional<PreviewProgram::Write> target{};
+  std::optional<PreviewProgram>        result{};
+  bool                                 conflict{};
+
+  [[nodiscard]] auto unique() const noexcept -> std::optional<PreviewProgram> {
+    return conflict ? std::nullopt : result;
+  }
 };
 
 enum class AssetRole : std::uint8_t { file, script, item, shot, candidate };

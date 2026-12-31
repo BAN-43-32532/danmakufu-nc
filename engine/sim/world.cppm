@@ -146,6 +146,14 @@ class SlotTable {
   std::vector<Slot>       slots_;
   std::vector<Activation> active_;
   std::vector<Id>         work_, pins_;
+
+  struct WriteStamp {
+    std::uint64_t tick{};
+    Id            generation{};
+  };
+
+  std::uint64_t           write_tick_{1};
+  std::vector<WriteStamp> writes_;
   enum class Activity : unsigned char { absent, suspended, active };
   std::vector<unsigned char> queued_;
   std::vector<Activity>      activity_;
@@ -159,6 +167,7 @@ class SlotTable {
     serial_             = serial_ % mask + 1;
     ++revision_;
     slots_[id]    = Slot{serial_ | (static_cast<Id>(kind) << 24U), row};
+    writes_[id]   = {};
     pins_[id]     = 0;
     queued_[id]   = 0;
     activity_[id] = Activity::absent;
@@ -181,6 +190,16 @@ class SlotTable {
   [[nodiscard]] auto resolve(Id id) const noexcept -> Slot { return id < slots_.size() ? slots_[id] : Slot{}; }
 
   auto current(Id id) const noexcept -> Handle { return {slots_[id].generation()}; }
+
+  auto begin_writes() noexcept -> void { ++write_tick_; }
+
+  auto mark_written(Id id) noexcept -> void {
+    if (kind(id) != Kind::vacant) writes_[id] = {.tick = write_tick_, .generation = current(id).generation};
+  }
+
+  [[nodiscard]] auto script_written(Id id, Id generation) const noexcept -> bool {
+    return valid(id, {generation}) && writes_[id].tick == write_tick_ && writes_[id].generation == generation;
+  }
 
   auto kind(Id id) const noexcept -> Kind { return id < capacity() ? slots_[id].kind() : Kind::vacant; }
 
@@ -211,6 +230,7 @@ class SlotTable {
     if (n <= capacity()) return;
     slots_.resize(n);
     pins_.resize(n);
+    writes_.resize(n);
     activity_.resize(n);
     // Woo rebuilds free ids in ascending order on growth, excluding retained tombstones.
     free_.reset(n);
@@ -225,6 +245,7 @@ class SlotTable {
     active_.clear();
     work_.clear();
     pins_.clear();
+    writes_.clear();
     activity_.clear();
     dirty_ = false;
     grow(n);

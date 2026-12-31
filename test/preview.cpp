@@ -1,5 +1,9 @@
 import std;
 import dnc.engine.platform;
+import dnc.engine.script;
+import dnc.engine.script.vm;
+import dnc.engine.sim.world;
+import dnc.engine.stg.actor;
 import dnc.engine.core.runtime;
 import dnc.engine.session.render_session;
 
@@ -12,6 +16,51 @@ auto check(bool ok, std::source_location loc = std::source_location::current()) 
   if (ok) return;
   std::println(std::cerr, "preview failed at {}", loc.line());
   std::terminate();
+}
+
+auto layered_preview() -> void {
+  using namespace engine::script;
+  world::SlotTable objects;
+  objects.grow(2);
+  auto const id         = objects.insert();
+  auto const clean      = objects.insert();
+  auto const generation = objects.current(id).generation;
+  objects.mark_written(id);
+  check(objects.script_written(id, generation) && !objects.script_written(clean, objects.current(clean).generation));
+  objects.begin_writes();
+  check(!objects.script_written(id, generation));
+  objects.mark_written(id);
+  objects.assign(id);
+  check(!objects.script_written(id, objects.current(id).generation));
+  Runtime                      runtime;
+  CompiledScript::Installation install(runtime);
+  TypeRegistry                 types;
+  CompiledScript               code;
+  auto const                   bindings = std::array{
+    NativeFunction{"ObjMove_SetPosition", [](VirtualMachine*, int, ScriptValue const*) -> ScriptValue { return {}; }, 3}
+  };
+  constexpr std::string_view source = R"(
+    task One(){ascent(i in 1..9){ObjMove_SetPosition(1,i*2,3);yield;}}
+    task Other(){ascent(i in 1..9){ObjMove_SetPosition(2,i*3,4);yield;}}
+    task Idle(){ascent(i in 1..9){yield;}}
+    @Initialize{One();Other();Idle();Idle();Idle();}
+    @MainLoop{let n=1;n=n+1;yield;}
+  )";
+  check(code.compile(types, source, bindings, {}));
+  VirtualMachine machine{&code};
+  machine.run();
+  machine.call("Initialize");
+  check(!machine.get_error() && machine.get_thread_count() >= 5);
+  auto const unique = machine.preview_program(PreviewProgram::Write{1, 2, 3});
+  check(unique && unique->evaluate(1.) == PreviewProgram::Write{1, 4, 3});
+  check(!machine.preview_program(PreviewProgram::Write{3, 0, 0}));
+  PreviewQuery query{
+    .target = PreviewProgram::Write{1, 2, 3}
+  };
+  machine.collect_preview(query);
+  check(query.unique().has_value());
+  machine.collect_preview(query);
+  check(!query.unique());
 }
 
 auto verify(std::string_view backend) -> void {
@@ -135,5 +184,6 @@ auto verify(std::string_view backend) -> void {
 auto main(int argc, char** argv) -> int {
   auto const args = engine::platform::normalize_arguments(argc, argv);
   check(args.size() == 2);
+  if (args[1] == "d3d11") layered_preview();
   verify(args[1]);
 }

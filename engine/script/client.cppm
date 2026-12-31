@@ -979,8 +979,8 @@ class ScriptClientBase {
 
   auto thread_count_now() -> int;
 
-  [[nodiscard]] auto preview_program() const noexcept -> std::optional<script::PreviewProgram> {
-    return machine_ ? machine_->preview_program() : std::nullopt;
+  auto collect_preview(script::PreviewQuery& query) const noexcept -> void {
+    if (machine_) machine_->collect_preview(query);
   }
 
   auto add_argument_value(value v) -> void {
@@ -1493,14 +1493,13 @@ class ScriptManagerCore {
 
   [[nodiscard]] auto load_error() { return registry_.error(); }
 
-  [[nodiscard]] auto preview_program() -> std::optional<script::PreviewProgram> {
-    std::optional<script::PreviewProgram> result;
-    auto const                            count = group_.threads([&](Owner const& item) {
-      auto const n = item->thread_count_now();
-      if (n == 2) result = item->preview_program();
-      return n;
+  [[nodiscard]] auto preview_program(script::PreviewProgram::Write target) -> std::optional<script::PreviewProgram> {
+    script::PreviewQuery        query{.target = target};
+    [[maybe_unused]] auto const visited = group_.threads([&](Owner const& item) {
+      if (!query.conflict) item->collect_preview(query);
+      return 1;
     });
-    return count == 2 ? result : std::nullopt;
+    return query.unique();
   }
 
   [[nodiscard]] auto get_all_script_thread_count() {

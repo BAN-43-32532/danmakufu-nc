@@ -2421,41 +2421,127 @@ auto VirtualMachine::get_directory_line() -> int {
   return line - static_cast<int>(std::ranges::upper_bound(breaks, line) - breaks.begin());
 }
 
-auto VirtualMachine::preview_program() const noexcept -> std::optional<PreviewProgram> {
-  // Only read a quiescent VM. Native calls, NotifyEvent and synchronous frames are barriers.
+auto VirtualMachine::collect_preview(PreviewQuery& query) const noexcept -> void {
+  using enum Op;
+  if (stopped || termination_requested || !threads.size()) return;
   if (
     error
-    || stopped
-    || termination_requested
     || resuming
     || synchronous_
     || native_pc_ != ~0u
     || !call_frames_.empty()
-    || threads.size() != 2
     || threads[0] != first_using_environment
-  )
-    return {};
-  // Only a single scheduler yield may drive the isolated task. A write or
-  // another callback in MainLoop can invalidate even a pure task's endpoint.
+  ) {
+    query.conflict = true;
+    return;
+  }
+  auto const& ir        = engine->bytecode();
+  // Unrelated counters and pure arithmetic in MainLoop cannot compete with a position write.
+  // Follow direct calls within the same instruction budget; unresolved control flow is a barrier.
+  auto        may_write = [&](this auto const& self, std::span<Instruction const> body, std::size_t& budget) -> bool {
+    if (body.size() > budget) return true;
+    budget -= body.size();
+    for (auto i = 0uz; i < body.size(); ++i) {
+      auto const& op = body[i];
+      if (op.command != pc_call && op.command != pc_call_and_push_result) continue;
+      if (op.operand >= ir.blocks.size()) return true;
+      auto const& callee = ir.blocks[op.operand];
+      if (callee.kind == Routine::builtin) continue;
+      if (callee.kind != Routine::binding) {
+        if (
+          callee.begin > ir.code.size()
+          || callee.length > ir.code.size() - callee.begin
+          || self(std::span{ir.code}.subspan(callee.begin, callee.length), budget)
+        )
+          return true;
+        continue;
+      }
+      auto const& name = callee.name;
+      if (
+        !name.starts_with("ObjMove_Set")
+        && !name.starts_with("ObjMove_AddPattern")
+        && !name.starts_with("ObjRender_Set")
+        && name != "ObjPrimitive_SetVertexPosition"
+      ) {
+        if (callee.may_reenter) return true;
+        continue;
+      }
+      if (!query.target || !op.arg || i < op.arg) return true;
+      auto const args = body.subspan(i - op.arg, op.arg);
+      if (
+        !std::ranges::all_of(
+          args, [](auto const& arg) { return arg.command == Op::pc_push_value || arg.command == Op::pc_push_variable; }
+        )
+        || args.front().command != pc_push_value
+        || args.front().operand >= ir.literals.size()
+      )
+        return true;
+      auto const& literal = ir.literals[args.front().operand];
+      if (literal.kind != Kind::real || std::trunc(literal.number) == query.target->id) return true;
+    }
+    return false;
+  };
   auto const main_loop = engine->events.find("MainLoop");
-  if (
-    main_loop == engine->events.end()
-    || main_loop->second->body.size() != 1
-    || main_loop->second->body.front().command != CompiledScript::pc_yield
-  )
-    return {};
-  // Slot zero owns the persistent root. A single suspended task lives beside it.
-  auto const* frame = threads[1];
-  if (!frame || !frame->parent || frame->awaiting_result || frame->stack.length || !frame->variables.length) return {};
-  auto const& caller = *frame->parent;
-  if (caller.stack.length < 2) return {};
-  auto const& counter  = frame->variables.at[0];
-  auto const& limit    = caller.stack.at[caller.stack.length - 2];
-  auto const& previous = caller.stack.at[caller.stack.length - 1];
-  if (!counter.numeric() || !limit.numeric() || !previous.numeric() || counter.number() != previous.number()) return {};
-  return PreviewProgram::induction(
-    engine->bytecode(), frame->sub->id, frame->ip, caller.sub->body, caller.ip, counter.number(), limit.number()
-  );
+  auto       budget    = PreviewProgram::instruction_limit;
+  if (main_loop != engine->events.end() && may_write(main_loop->second->body, budget)) {
+    query.conflict = true;
+    return;
+  }
+  auto inspect = [&](environment* frame) -> std::optional<PreviewProgram> {
+    if (!frame->parent || frame->awaiting_result || frame->stack.length || !frame->variables.length) return {};
+    auto const& caller = *frame->parent;
+    if (caller.stack.length < 2) return {};
+    auto const& counter  = frame->variables.at[0];
+    auto const& limit    = caller.stack.at[caller.stack.length - 2];
+    auto const& previous = caller.stack.at[caller.stack.length - 1];
+    if (!counter.numeric() || !limit.numeric() || !previous.numeric() || counter.number() != previous.number())
+      return {};
+    auto candidate = PreviewProgram::induction(
+      ir, frame->sub->id, frame->ip, caller.sub->body, caller.ip, counter.number(), limit.number()
+    );
+    if (!candidate) return {};
+    candidate->source = query.target;
+    for (auto const& op: candidate->body) {
+      if (op.command != pc_push_variable || op.operand == candidate->level) continue;
+      auto* scope = op.operand ? frame->owner(op.operand) : first_using_environment;
+      if (!scope || op.arg >= scope->variables.length || candidate->constant_count >= candidate->constants.size())
+        return {};
+      auto const& value = scope->variables.at[op.arg];
+      if (!value.numeric()) return {};
+      // Only capture immutable outer arguments or a single literal initializer.
+      auto initialized = false;
+      for (auto i = 0uz; i < ir.code.size(); ++i) {
+        auto const& code = ir.code[i];
+        if (code.operand != op.operand || code.arg != op.arg) continue;
+        if (code.command == pc_assign_writable || code.command == pc_push_variable_writable) return {};
+        if (code.command != pc_assign) continue;
+        if (initialized || !i || ir.code[i - 1].command != pc_push_value) return {};
+        initialized = true;
+      }
+      candidate->constants[candidate->constant_count++] = {
+        .scope = op.operand, .slot = op.arg, .value = value.number()
+      };
+    }
+    return candidate;
+  };
+  for (auto i = 1uz; i < threads.size() && !query.conflict; ++i) {
+    auto* frame = threads[i];
+    if (!frame || !frame->sub) {
+      query.conflict = true;
+      break;
+    }
+    auto const candidate = inspect(frame);
+    auto const first     = candidate ? candidate->evaluate(0.) : std::nullopt;
+    auto const next      = candidate ? candidate->evaluate(1.) : std::nullopt;
+    if (!first || !next || first->id != next->id) {
+      auto limit     = PreviewProgram::instruction_limit;
+      query.conflict = may_write(frame->sub->body, limit);
+      continue;
+    }
+    if (query.target && query.target->id != first->id) continue;
+    if (query.result) query.conflict = true;
+    else query.result = candidate;
+  }
 }
 
 auto VirtualMachine::get_current_line() -> int {

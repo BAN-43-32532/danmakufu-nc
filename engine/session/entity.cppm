@@ -353,6 +353,15 @@ class DxObjectTable: public session::ScenePool<Entry, TextureRef, ShaderRef>, pu
   using Base::props_;
   using Base::sprites_;
   using Base::world_;
+
+  auto mark_written(int id) noexcept -> void { world_.mark_written(static_cast<unsigned>(id)); }
+
+  auto begin_writes() noexcept -> void { world_.begin_writes(); }
+
+  [[nodiscard]] auto script_written(unsigned id, unsigned generation) const noexcept -> bool {
+    return world_.script_written(id, generation);
+  }
+
   using View    = typename Base::View;
   using Columns = typename Base::Columns;
 

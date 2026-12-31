@@ -352,6 +352,18 @@ object_leaf_dispatch(NumericBinding binding, void* owner, double const* args, wo
   auto const slot    = manager.resolve_slot(static_cast<unsigned>(id));
   if (guard && !guard->accept(static_cast<unsigned>(id), slot, (tag >> 8u) != 0)) return 0.;
   if (binding == deleted) return slot.kind() == engine::world::Kind::vacant;
+  switch (binding) {
+  case set_speed   :
+  case set_angle   :
+  case set_x       :
+  case set_y       :
+  case render_x_set:
+  case render_y_set:
+  case scale       :
+  case position    :
+  case vertex      : manager.mark_written(id); break;
+  default          : break;
+  }
   if (slot.kind() == engine::world::Kind::sprite) {
     auto  view = manager.sprite_row(slot);
     auto& cols = view.cols;

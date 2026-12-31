@@ -1,6 +1,7 @@
 module dnc.engine.script;
 import std;
 import dnc.engine.core.callback;
+import dnc.engine.core.math;
 import dnc.engine.asset.unicode;
 
 namespace engine::script {
@@ -1414,8 +1415,17 @@ auto PreviewProgram::evaluate(double u) const noexcept -> std::optional<Write> {
       break;
     }
     case pc_push_variable:
-      if (top == stack.size() || op.operand != level || op.arg >= locals.size() || !initialized[op.arg]) return {};
-      stack[top++] = locals[op.arg];
+      if (top == stack.size()) return {};
+      if (op.operand == level) {
+        if (op.arg >= locals.size() || !initialized[op.arg]) return {};
+        stack[top++] = locals[op.arg];
+      } else {
+        auto const values = std::span{constants}.first(constant_count);
+        auto const it =
+          std::ranges::find_if(values, [&](auto const& c) { return c.scope == op.operand && c.slot == op.arg; });
+        if (it == values.end()) return {};
+        stack[top++] = it->value;
+      }
       break;
     case pc_assign:
       if (!top || op.operand != level || !op.arg || op.arg >= locals.size()) return {};
@@ -1425,6 +1435,18 @@ auto PreviewProgram::evaluate(double u) const noexcept -> std::optional<Write> {
     case pc_call_and_push_result: {
       if (op.operand >= ir->blocks.size() || top < op.arg) return {};
       auto const& callee = ir->blocks[op.operand];
+      if (callee.kind == Routine::binding && op.arg == 1) {
+        auto& input = stack[top - 1];
+        if (callee.name == "sin" || callee.name == "cos") {
+          // Match the degree conversion order used by evaluate_numeric.
+          constexpr auto half_turn = 180.;
+          auto const     radians   = input * std::numbers::pi / half_turn;
+          input                    = callee.name == "sin" ? ::engine::math::sin(radians) : ::engine::math::cos(radians);
+        } else if (source && input == source->id && (callee.name == "ObjMove_GetX" || callee.name == "ObjMove_GetY"))
+          input = callee.name == "ObjMove_GetX" ? source->x : source->y;
+        else return {};
+        break;
+      }
       if (callee.kind != Routine::builtin || callee.return_kind == Kind::integer || callee.primitive != op.primitive)
         return {};
       if (op.primitive == Primitive::negate && op.arg == 1) stack[top - 1] = -stack[top - 1];
