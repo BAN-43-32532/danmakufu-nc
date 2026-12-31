@@ -40,8 +40,13 @@ export namespace font {
 }
 
 [[nodiscard]] inline auto generic(std::string_view name) noexcept -> char const* {
-  if (name == "MS Gothic" || name == "MS Mincho" || name == "Consolas" || name == "Courier New") return "monospace";
-  if (name.contains("Mincho") || name == "Times New Roman") return "serif";
+  if (name == "Consolas" || name == "Courier New") return "monospace";
+  if (name == "MS Mincho" || name == "MS PMincho" || name.contains("Mincho"))
+    return "\"Yu Mincho\", \"Hiragino Mincho ProN\", \"Noto Serif CJK JP\", \"SimSun\", serif";
+  if (name == "MS Gothic" || name == "MS PGothic" || name == "Meiryo" || name == "Yu Gothic" || name.contains("Gothic"))
+    return "\"Yu Gothic\", \"Meiryo\", \"Hiragino Kaku Gothic ProN\", \"Noto Sans CJK JP\", \"Microsoft YaHei\", "
+           "sans-serif";
+  if (name == "Times New Roman") return "serif";
   return "sans-serif";
 }
 

@@ -191,19 +191,16 @@ Label::Label() {
 }
 
 auto Label::set_font_type(std::string_view name) -> void {
-  options.font.family  = io::wide_path(name).substr(0, 31);
-  options.font.charset = ranges::all_of(
-                           name,
-                           [](char c) {
-    return (c >= '0' && c <= '9')
-        || (c >= 'A' && c <= 'Z')
-        || (c >= 'a' && c <= 'z')
-        || c == ' '
-        || c == '-'
-        || c == '_';
-  }
-                         )
-                         ? 1
-                         : 128;
+  auto const wide      = io::wide_path(name).substr(0, 31);
+  options.font.family  = wide;
+  auto const is_jp_tag = [](std::string_view text) noexcept {
+    return text.contains("ゴシック") || text.contains("明朝") || text.contains("メイリオ");
+  };
+  bool const shift_jis = is_jp_tag(name) || ranges::any_of(wide, [](wchar_t ch) noexcept {
+    return (ch >= 0x3040 && ch <= 0x30ff) || (ch >= 0xff01 && ch <= 0xff5e);
+  });
+  constexpr std::uint8_t default_charset  = 1;
+  constexpr std::uint8_t shiftjis_charset = 128;
+  options.font.charset                    = shift_jis ? shiftjis_charset : default_charset;
 }
 }  // namespace engine::dx
