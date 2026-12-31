@@ -41,7 +41,9 @@ struct View {
   engine::presentation::WindowExtent              logical{640, 480}, display_bounds{3840, 2160};
   std::string                                     window_preview{};
   std::string                                     game_mode_preview{};
+  std::string                                     codepage_preview{};
   engine::script::DetectedEngine                  detected_engine{engine::script::DetectedEngine::ph3};
+  std::string                                     detected_codepage{"cp932"};
   std::vector<std::uint8_t>                       window_enabled{};
   std::vector<engine::presentation::WindowExtent> custom_sizes{};
   std::vector<Rect>                               number_rects{};

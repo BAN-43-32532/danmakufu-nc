@@ -48,6 +48,7 @@ namespace {
 auto script_page(std::string const& root, std::string_view requested) -> std::string_view {
   if (requested != "auto") return requested;
   if (root.empty()) return "cp932";
+  bool                     saw_utf8{}, saw_cp932{};
   std::vector<std::string> pending{root};
   while (!pending.empty()) {
     auto const directory = std::move(pending.back());
@@ -75,6 +76,11 @@ auto script_page(std::string const& root, std::string_view requested) -> std::st
       auto const decoded = text::decode_text(*bytes);
       if (!decoded) continue;
       if (decoded->encoding == text::Encoding::cp936) return "cp936";
+      if (decoded->encoding == text::Encoding::utf8 || decoded->encoding == text::Encoding::utf8_bom) {
+        saw_utf8 = true;
+        continue;
+      }
+      if (decoded->encoding == text::Encoding::cp932) saw_cp932 = true;
       // GBK "汉化" and "简体中文" can also form valid Shift-JIS byte pairs.
       // Confirm the decoded phrase so a substring straddling two characters cannot select GBK.
       if (
@@ -86,14 +92,16 @@ auto script_page(std::string const& root, std::string_view requested) -> std::st
       }
     }
   }
-  return "cp932";
+  return !saw_cp932 && saw_utf8 ? "utf8" : "cp932";
 }
 }  // namespace
 
 Configuration::Configuration(std::string root, std::string_view override_page): root_(std::move(root)) {
   if (!root_.empty() && !root_.ends_with('/') && !root_.ends_with('\\')) root_ += '/';
   auto const initial = script_page(root_, override_page.empty() ? "auto" : override_page);
-  text::set_script_codepage(initial);
+  detected_codepage_ = std::string{initial};
+  auto const startup = (override_page.empty() || override_page == "auto") && initial == "utf8" ? "auto" : initial;
+  text::set_script_codepage(startup);
   utility::PropertyFile prop;
   if (prop.load(io::resolved_utf8(root_ + "th_dnh.def"))) {
     path_package_script_ = prop.get_string("package.script.main");
@@ -114,7 +122,7 @@ Configuration::Configuration(std::string root, std::string_view override_page): 
 
   if (!load_config_file()) { graphics["ui_language"] = platform::default_ui_language(); }
   auto const requested = override_page.empty() ? std::string_view{graphics.at("script_codepage")} : override_page;
-  if (requested == "auto" || requested == initial) return;
+  if (requested == "auto" || requested == startup) return;
   text::set_script_codepage(requested);
   // The saved preference becomes available after definition-based engine detection.
   // Reload the two text fields with the same decoder the package will use.

@@ -155,7 +155,9 @@ namespace { std::atomic<CodepagePreference> selected{CodepagePreference::automat
 
 auto set_script_codepage(std::string_view name) noexcept -> void {
   using enum CodepagePreference;
-  selected.store(name == "cp936" ? cp936 : name == "cp932" ? cp932 : automatic, std::memory_order_relaxed);
+  selected.store(
+    name == "utf8" ? utf8 : name == "cp936" ? cp936 : name == "cp932" ? cp932 : automatic, std::memory_order_relaxed
+  );
 }
 
 auto script_codepage() noexcept -> CodepagePreference { return selected.load(std::memory_order_relaxed); }
@@ -163,7 +165,7 @@ auto script_codepage() noexcept -> CodepagePreference { return selected.load(std
 auto decode_script_text(std::span<std::byte const> bytes) -> result<DecodedText> {
   auto const pref    = script_codepage();
   auto       decoded = decode_text(bytes, pref);
-  if (decoded || bytes.empty()) return decoded;
+  if (decoded || bytes.empty() || pref == CodepagePreference::utf8) return decoded;
   std::string_view raw{reinterpret_cast<char const*>(bytes.data()), bytes.size()};
   if (
     raw.contains('\0') || raw.starts_with("\xff\xfe") || raw.starts_with("\xfe\xff") || raw.starts_with("\xef\xbb\xbf")
@@ -244,7 +246,7 @@ auto decode_text(std::span<std::byte const> bytes, CodepagePreference pref) -> r
   }
   auto wide = from_utf8(data.substr(bom ? 3 : 0));
   if (wide) { return DecodedText{std::move(*wide), bom ? utf8_bom : utf8}; }
-  if (bom) return invalid;
+  if (bom || pref == CodepagePreference::utf8) return invalid;
   if (pref != CodepagePreference::cp936) {
     if (auto sj = decode_ansi(data, 932)) return DecodedText{std::move(*sj), cp932};
   }

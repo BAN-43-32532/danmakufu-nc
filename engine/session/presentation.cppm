@@ -352,7 +352,7 @@ inline auto parse_audio_sample_rate(std::string_view value) noexcept -> std::uin
   if (key == "ignored_update_version") return value.empty() || update::parse_release_key(value).has_value();
   if (key == "ui_theme") return value == "auto" || value == "light" || value == "dark";
   if (key == "ui_language") return value == "en" || value == "zh-CN" || value == "ja";
-  if (key == "script_codepage") return value == "auto" || value == "cp932" || value == "cp936";
+  if (key == "script_codepage") return value == "auto" || value == "utf8" || value == "cp932" || value == "cp936";
   if (key == "hdr_black_nits") return parse_black_nits(value).has_value();
   if (key == "hdr_display_id")
     return value.size() <= 48 && value.find_first_not_of("0123456789abcdefABCDEF:") == value.npos;

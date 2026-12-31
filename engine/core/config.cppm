@@ -43,6 +43,7 @@ class Configuration {
   bool                                    native_read_only_{};
   std::vector<presentation::WindowExtent> window_size_list_;
   script::DetectedEngine                  detected_engine_{script::DetectedEngine::ph3};
+  std::string                             detected_codepage_{"cp932"};
 
  public:
   enum : std::uint8_t {
@@ -126,6 +127,8 @@ class Configuration {
   [[nodiscard]] auto window_size_list() const -> auto const& { return window_size_list_; }
 
   [[nodiscard]] auto detected_engine() const -> script::DetectedEngine { return detected_engine_; }
+
+  [[nodiscard]] auto detected_codepage() const -> std::string_view { return detected_codepage_; }
 };
 }  // namespace engine::config
 

@@ -105,7 +105,8 @@ struct Session {
     instance_directory(std::move(directory)),
     view{model::ConfigModel::from_configuration(cfg), engine::config::choices(true), {}},
     window(target) {
-    view.detected_engine = cfg.detected_engine();
+    view.detected_engine   = cfg.detected_engine();
+    view.detected_codepage = std::string{cfg.detected_codepage()};
   }
 
   auto theme() const -> model::ThemeMode {

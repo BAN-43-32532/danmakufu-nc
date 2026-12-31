@@ -110,14 +110,17 @@ int main() {
   };
   constexpr auto gbk       = CodepagePreference::cp936;
   constexpr auto forced932 = CodepagePreference::cp932;
+  constexpr auto strict8   = CodepagePreference::utf8;
   expect("\xb9\xfa", cp936, L"国");
   check(!preferred("\xb9\xfa", forced932));
+  check(!preferred("\xb9\xfa", strict8));
+  check(!preferred("\x83\x65\x83\x58\x83\x67", strict8));
   auto country = preferred("\xb9\xfa", gbk);
   check(country && country->encoding == cp936 && country->text == L"国");
   expect("\xd6\xd0", cp932, L"ﾖﾐ");
   auto middle = preferred("\xd6\xd0", gbk);
   check(middle && middle->encoding == cp936 && middle->text == L"中");
-  for (auto page: {gbk, forced932, CodepagePreference::automatic}) {
+  for (auto page: {gbk, forced932, strict8, CodepagePreference::automatic}) {
     check(preferred("日本語UTF8", page)->text == L"日本語UTF8");
     check(preferred("\xef\xbb\xbf\xc3\xbd", page)->encoding == utf8_bom);
     check(preferred("\xfe\xff\xd8\x3c\xdf\x1f", page)->text == L"🌟");

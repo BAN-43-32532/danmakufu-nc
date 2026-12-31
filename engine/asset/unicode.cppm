@@ -4,7 +4,7 @@ import dnc.engine.core.type;
 
 export namespace engine::text {
 enum class Encoding : std::uint8_t { utf8, utf8_bom, utf16_le, utf16_le_bom, utf16_be_bom, cp932, cp936 };
-enum class CodepagePreference : std::uint8_t { automatic, cp932, cp936 };
+enum class CodepagePreference : std::uint8_t { automatic, utf8, cp932, cp936 };
 
 // Selected at startup, before the definition file or any loading jobs run.
 auto               set_script_codepage(std::string_view name) noexcept -> void;

@@ -221,8 +221,25 @@ auto View::device() -> void {
     gui::SameLine();
     number("game_fps", current_fps, visual::min_game_fps, visual::max_game_fps, "fps");
   }
-  field(label(labels::maintenance[0]));
-  choice("script_codepage", labels::pages, labels::encodings);
+  auto& codepage = draft.graphics.at("script_codepage");
+  if (codepage == "auto") {
+    auto const detected_index = static_cast<std::size_t>(labels::index(labels::encodings, detected_codepage));
+    auto const detected_name  = std::string_view{label(labels::page_names[detected_index])};
+    codepage_preview          = std::vformat(label(labels::auto_detected_format), std::make_format_args(detected_name));
+  } else {
+    codepage_preview = label(labels::pages[static_cast<std::size_t>(labels::index(labels::encodings, codepage))]);
+  }
+  field(label(labels::maintenance[0]), codepage_preview.c_str());
+  {
+    auto const cur =
+      static_cast<std::size_t>(std::ranges::find(labels::encodings, codepage) - labels::encodings.begin());
+    gui::PushID("script_codepage");
+    auto const pick = select("##choice", cur, std::size(labels::pages), [&](auto i) {
+      return label(labels::pages[i]);
+    }, {}, codepage_preview.c_str());
+    if (pick != cur) codepage = labels::encodings[pick];
+    gui::PopID();
+  }
   flag(labels::socd_last_input, "socd_last_input");
   socd_last_input_rect = rect();
   help_marker(label(labels::socd_tip));

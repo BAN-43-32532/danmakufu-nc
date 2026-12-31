@@ -4,7 +4,7 @@ import std;
 export namespace engine::config_text {
 using Text                      = std::array<std::string_view, 3>;
 inline constexpr auto languages = std::to_array<std::string_view>({"en", "zh-CN", "ja"});
-inline constexpr auto encodings = std::to_array<std::string_view>({"auto", "cp932", "cp936"});
+inline constexpr auto encodings = std::to_array<std::string_view>({"auto", "utf8", "cp932", "cp936"});
 
 constexpr auto index(auto const& keys, std::string_view value) noexcept -> int {
   auto it = std::ranges::find(keys, value);
@@ -45,9 +45,9 @@ inline constexpr Text auto_skip_tip{
   "処理が追いつかないときに一部フレームの描画を省き、ゲーム速度を保ちます。"
 };
 inline constexpr Text high_refresh_tip{
-  "Interpolates output frames on high-refresh displays without changing game speed.",
-  "在高刷新率屏幕上插值输出平滑画面，不改变游戏逻辑速度。",
-  "高リフレッシュレート画面で描画を補間し、ゲーム速度を変えずに滑らかにします。"
+  "Interpolates output frames on high-refresh displays without changing game speed or adding extra latency.",
+  "在高刷新率屏幕上插值输出平滑画面，不改变游戏逻辑速度，不会引入额外延迟。",
+  "高リフレッシュレート画面で描画を補間し、ゲーム速度を変えず追加の遅延も生じさせずに滑らかにします。"
 };
 inline constexpr Text socd_tip{
   "When opposite directions are pressed simultaneously, prioritizes the latest input (cancels out when off).",
@@ -297,8 +297,15 @@ inline constexpr auto speed_modes = std::to_array<Text>({
 });
 inline constexpr auto pages       = std::to_array<Text>({
   automatic,
+  {            "UTF-8",              "UTF-8",              "UTF-8"},
   {"Shift-JIS (CP932)", "Shift-JIS（CP932）", "Shift-JIS（CP932）"},
   {      "GBK (CP936)",       "GBK（CP936）",       "GBK（CP936）"}
+});
+inline constexpr auto page_names  = std::to_array<Text>({
+  automatic,
+  {    "UTF-8",     "UTF-8",     "UTF-8"},
+  {"Shift-JIS", "Shift-JIS", "Shift-JIS"},
+  {      "GBK",       "GBK",       "GBK"}
 });
 inline constexpr Text display{"Display", "显示", "画面"};
 inline constexpr Text general{"General", "常规", "一般"};
