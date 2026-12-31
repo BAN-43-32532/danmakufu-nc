@@ -1,20 +1,60 @@
-# Danmakufu: New Classic (dnc)
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="asset/readme/header-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="asset/readme/header-light.svg">
+    <img alt="dnc" src="asset/readme/header-light.svg" height="72">
+  </picture>
+  <p><strong>Danmakufu: New Classic</strong> / 弹幕风新典 / 弾幕風新典</p>
+  <p>
+    <a href="https://github.com/BAN-43-32532/danmakufu-nc/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/BAN-43-32532/danmakufu-nc?style=flat-square&color=0969da"></a>
+    <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-1a7f37?style=flat-square"></a>
+    <img alt="C++26" src="https://img.shields.io/badge/C%2B%2B-26-57606a?style=flat-square">
+    <img alt="Platforms" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Web-6e40c9?style=flat-square">
+  </p>
+  <p>
+    <a href="#quick-start">Quick Start</a> |
+    <a href="#features">Features</a> |
+    <a href="#web-edition">Web Edition</a> |
+    <a href="#build-from-source">Build</a> |
+    <a href="#documentation">Documentation</a> |
+    <a href="#contribution">Contribution</a>
+  </p>
+</div>
 
-**弹幕风：新典**
+<hr>
 
-Danmakufu: New Classic is a 64-bit Windows runtime for Touhou Danmakufu ph3 and Woo scripts. It supports Direct3D 12, Direct3D 11 and Vulkan, with scaling options for high-DPI displays.
+## Quick Start
 
-弹幕风：新典（dnc）用于在 64 位 Windows 上运行东方弹幕风 ph3 和 Woo 脚本。将 `dnc.exe` 和 `dnc_config.exe` 放到游戏目录，保留原有脚本、资源和启动文件。运行 `dnc_config.exe` 可切换简体中文、英语或日语，设置画面、按键和启动更新检查。
+Download from [lenen.vip/dnc](https://lenen.vip/dnc/) or [GitHub Releases](https://github.com/BAN-43-32532/danmakufu-nc/releases/latest). Extract `dnc` and `dnc_config` into the game folder containing `th_dnh.def`. Run `dnc_config` to configure settings, then launch `dnc`. Or open the [Web Edition](https://lenen.vip/dnc/web/) directly in your browser.
 
-## Run a game
+从 [lenen.vip/dnc](https://lenen.vip/dnc/) 或 [GitHub Releases](https://github.com/BAN-43-32532/danmakufu-nc/releases/latest) 下载。将 `dnc` 和 `dnc_config` 解压到含 `th_dnh.def` 的游戏目录。运行 `dnc_config` 设置后启动 `dnc`。也可直接在浏览器中打开[网页版](https://lenen.vip/dnc/web/)。
 
-1. Download `dnc_vX.Y.Z.zip` from [lenen.vip/dnc](https://lenen.vip/dnc) or the [latest GitHub release](https://github.com/BAN-43-32532/danmakufu-nc/releases/latest) and extract `dnc.exe` and `dnc_config.exe`.
-2. Put both files in the game folder alongside its scripts, assets and any existing `th_dnh.def`. Keep the original executable and back up your saves before switching runtimes.
-3. Open `dnc_config.exe` to choose the graphics backend, scaling, controls, script encoding and interface language. Select **Start Game** or run `dnc.exe` directly.
+[lenen.vip/dnc](https://lenen.vip/dnc/) または [GitHub Releases](https://github.com/BAN-43-32532/danmakufu-nc/releases/latest) からダウンロードします。`dnc` と `dnc_config` を `th_dnh.def` のあるゲームフォルダに展開します。`dnc_config` で設定を行ってから `dnc` を起動します。ブラウザで [Web 版](https://lenen.vip/dnc/web/) を直接開くこともできます。
 
-## Build on Windows
+## Features
 
-Use WinLibs GCC 16.2 (x86-64 UCRT with C++26 reflection and standard library modules), CMake 4.5 or newer, Ninja, Git and Python 3. Set `DNC_WINLIBS_BIN` to the WinLibs `bin` directory. Check `cmake --version` if another CMake installation is on PATH.
+- **Broad compatibility and replay fidelity**: Automatically detects and runs Touhou Danmakufu `ph3`, `Woo`, `ph3sx` and `ph3sx-zlabel` games with automatic script encoding (`Shift-JIS`, `GBK`, `UTF-8`) and deterministic replay compatibility.
+- **Cross-platform 64-bit runtime**: Runs on Windows, Linux and the Web with Direct3D 12, Direct3D 11, Vulkan, OpenGL and WebGL 2 graphics support, including custom HLSL shaders.
+- **High-DPI display quality and HDR**: Native-resolution text rendering, scaling presets (Balanced, Crisp, HD Smooth, Pixel Art, Classic), optional CAS sharpening and FXAA, plus HDR output with a built-in brightness calibration wizard.
+- **Smooth high-refresh and low-latency controls**: High-refresh-rate smooth rendering without added input delay, late input sampling, sub-frame tap preservation, SOCD handling, game speed adjustment, and fast-forward / pause-on-blur options.
+- **Faster loading and higher headroom**: Native 64-bit performance with faster script loading, disk caching, and higher memory headroom for large scripts and assets.
+- **Extended asset formats**: Supports `DDS`, `WebP`, `FLAC`, `Opus` and `glTF 2.0` alongside traditional Danmakufu formats.
+- **Companion tools**: Includes a multilingual GUI configurator (`dnc config` in English, Simplified Chinese and Japanese with light/dark themes), archive tool (`dnc archiver`), and built-in automatic updates.
+
+## Web Edition
+
+A pure-canvas WebAssembly + WebGL 2 build runs directly at [lenen.vip/dnc/web/](https://lenen.vip/dnc/web/). Open the page, pick a local game directory containing `th_dnh.def`, and `dnc` fills the viewport with aspect-ratio scaling and browser fullscreen (<kbd>F11</kbd>). Game files stay local and are never uploaded.
+
+To self-host the offline archive (`dnc_vX.Y.Z_web.zip`), serve `dnc.html`, `dnc.js` and `dnc.wasm` over HTTP/HTTPS (for example `python -m http.server`); browsers block loading `.wasm` directly from `file://`.
+
+## Build from Source
+
+Common requirements: **CMake 4.5+**, **Ninja**, **Git** and **Python 3**.
+
+<details>
+<summary><strong>Windows x64 (WinLibs GCC 16.2)</strong></summary>
+
+Set `DNC_WINLIBS_BIN` to your WinLibs `bin` directory and ensure CMake 4.5+ precedes any older `cmake.exe` on `PATH`.
 
 ```powershell
 git clone https://github.com/BAN-43-32532/danmakufu-nc.git
@@ -24,18 +64,58 @@ cmake --build --preset release-tests
 ctest --preset release -j 8 --output-on-failure
 ```
 
-Use `cmake --build --preset release` to build just the applications. The runtime and both tools (`dnc_config.exe` and `dnc_archiver.exe`) are written to `build/bin/`. Configure with `-DDNC_COMPILE_JOBS=1` to reduce peak memory, or `-DDNC_PLAYTEST_GAMES=` to disable local deployment.
+Use `cmake --build --preset release` to build only `dnc.exe`, `dnc_config.exe` and `dnc_archiver.exe` under `build/bin/`.
 
-### Dependencies and offline builds
+</details>
 
-The repository includes CPM.cmake v0.43.2 and pins each dependency by commit in [cmake/dep](cmake/dep). The first configure needs network access. Set the `CPM_SOURCE_CACHE` environment variable to share checkouts across projects. The default cache is `.cpm-cache/` beside the build tree. Keep it when removing `build/` and use `cmake --preset release -DCPM_OFFLINE=ON` to rebuild offline. Set `-DCPM_OFFLINE=OFF` to populate missing dependencies.
+<details>
+<summary><strong>Linux x64 (GCC 16.2 / Clang P2996)</strong></summary>
 
-CPM checks out only the required nested dependencies of LLFIO, quickcpplib and Outcome. Configure verifies the revisions and required files. Local adapters, header overlays and the modified core-math routines remain under `third_party/`.
+Set `DNC_GCC_ROOT` to your GCC 16.2 installation for the `linux-gcc` preset (release binaries link `libstdc++` and `libgcc` statically).
 
-MinGW builds use the upstream option to exclude LLFIO mapped files. The archive reader keeps its Win32 read-only mapping. LLFIO headers are private to the static library and its bridge.
+```bash
+cmake --preset linux-gcc
+cmake --build --preset linux-gcc
+ctest --test-dir ~/dnc-build-linux-gcc --output-on-failure
+```
 
-The engine uses named modules without project headers. Third-party adapters live in `third_party/wrapper/`. The xsimd adapters generate a separate module for each instruction set and kernel type. This keeps the floating-point options of gameplay and media code independent.
+</details>
+
+<details>
+<summary><strong>WebAssembly (Emscripten + Clang P2996)</strong></summary>
+
+Requires Emscripten and a Clang P2996 toolchain with standard library modules (`EMSCRIPTEN` and `CLANG_P2996_WASM_MODULES` set).
+
+```bash
+cmake --preset web-wasm
+cmake --build --preset web-wasm
+ctest --test-dir ~/dnc-build-wasm --output-on-failure
+```
+
+</details>
+
+<details>
+<summary><strong>Dependencies and Offline Builds</strong></summary>
+
+Dependencies are pinned by commit in [`cmake/dep`](cmake/dep) and fetched via CPM.cmake v0.43.2 into `.cpm-cache/` (or `CPM_SOURCE_CACHE`). Keep the cache directory and pass `-DCPM_OFFLINE=ON` to rebuild offline. Local adapters and overlays live under [`third_party`](third_party).
+
+</details>
+
+## Documentation
+
+- Third-party licenses, modifications and relinking notices: [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)
+- Multilingual user guides (`doc/`) and the Technical Report are planned for upcoming updates.
+
+## Contribution
+
+This is a personal project authored and maintained by `BAN_43_32532`.
+
+- Built for compatibility with Touhou Danmakufu `ph3` by mkm and its community lineages (`Woo`, `ph3sx` and `ph3sx-zlabel`).
+- Thanks to community testers and script authors whose feedback helped uncover compatibility and rendering edge cases.
+- Third-party libraries and licenses are credited in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 ## License
 
-See [LICENSE](LICENSE) for the original Everyone'sWare terms. Third-party components retain their respective licenses and notices in their source directories listed in `build/dependency-paths.txt` and [third_party](third_party).
+`dnc` is licensed under the [MIT License](LICENSE) (`Copyright (c) 2026 BAN_43_32532`).
+
+Third-party components retain their own licenses. All targets link `vkd3d-shader 1.19` (`LGPL-2.1-or-later`); see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for source and relinking details.
