@@ -76,6 +76,7 @@ struct DrawSnapshot {
   struct Track {
     ecs::MotionSnapshot pose;
     std::size_t         index{}, count{};
+    bool                guarded{};
   };
 
   struct Mesh {
@@ -188,56 +189,9 @@ struct DrawSnapshot {
   std::optional<ecs::MotionSnapshot>   player;
   std::vector<ecs::MotionSnapshot>     enemies;
   std::optional<ecs::MotionSnapshot>   drawing;
-  bool                                 resolved{}, has_items{};
+  bool                                 resolved{}, has_items{}, input_pending{};
 
-  [[nodiscard]] auto resolve_player(ecs::Point next) noexcept -> bool {
-    if (!player || !next.finite()) return false;
-    if (resolved) return next.x == player->to.x && next.y == player->to.y;
-    if (player->hold) next = player->from;
-    player->to = next;
-    if (player->lethal) {
-      for (auto const& beam: beams) {
-        if (ecs::safe_beam(*player, beam.nodes, beam.next, player->radius + beam.radius)) continue;
-        for (auto& track: tracks) {
-          auto& pose = track.pose;
-          if (
-            pose.role == ecs::TrackRole::enemy_shot
-            && pose.key.manager == beam.nodes.front().key.manager
-            && pose.key.object == beam.nodes.front().key.object
-          )
-            pose.freeze();
-        }
-        player->to = player->from;
-      }
-      for (auto& track: tracks) {
-        auto& pose = track.pose;
-        if (!pose.lethal || (pose.role != ecs::TrackRole::enemy_shot && pose.role != ecs::TrackRole::enemy)) continue;
-        if (!ecs::safe(*player, pose, player->radius + pose.radius)) {
-          pose.freeze();
-          player->to = player->from;
-        }
-      }
-      // A changed player endpoint also changes the sweep for earlier threats.
-      if (player->to.x != next.x || player->to.y != next.y)
-        for (auto& track: tracks) {
-          auto& pose = track.pose;
-          if (
-            pose.lethal
-            && (pose.role == ecs::TrackRole::enemy_shot || pose.role == ecs::TrackRole::enemy)
-            && !ecs::safe(*player, pose, player->radius + pose.radius)
-          )
-            pose.freeze();
-        }
-    }
-    for (auto& track: tracks) {
-      auto& pose = track.pose;
-      if (pose.role != ecs::TrackRole::player) continue;
-      if (pose.key != player->key || player->hold) pose.freeze();
-      else pose.to = player->to;
-    }
-    resolved = true;
-    return true;
-  }
+  [[nodiscard]] auto resolve_player(ecs::Point next, bool known = true) noexcept -> bool;
 
   auto begin(std::uint64_t anchor, std::uint64_t generation) -> void {
     std::swap(history, prior);
@@ -252,8 +206,8 @@ struct DrawSnapshot {
     player.reset();
     enemies.clear();
     drawing.reset();
-    resolved = has_items = false;
-    pending              = {};
+    resolved = has_items = input_pending = false;
+    pending                              = {};
     capture = valid = true;
     committed = with_text = false;
     last_phase            = 0.;

@@ -130,7 +130,6 @@ auto poses() -> void {
   group.player  = player;
   group.beams.push_back({beam, ids, 2});
   check(group.resolve_player({0, 6}) && group.player->to.y == 0.);
-  group.resolved = false;
   check(group.resolve_player({0, 0}));
   group.begin(2, key.epoch);
   group.player  = player;
@@ -151,6 +150,14 @@ auto poses() -> void {
   group.mark(2, moving);
   check(group.resolve_player({0, 0}) && group.valid && !group.tracks.front().pose.hold);
   check(group.tracks[1].pose.hold && group.tracks[2].pose.at(.5).x == 0.);
+  group.original.resize(3);
+  group.projected = group.original;
+  check(group.resolve_player({2, 0}, false) && group.input_pending && group.player->to.x == 0.);
+  check(group.project(.25) && group.projected[2].x == 3.f && group.projected[1].x == 0.f);
+  check(group.resolve_player({2, 0}) && !group.input_pending && group.player->to.x == 2.);
+  check(group.resolve_player({-2, 0}) && group.player->to.x == -2.);
+  check(group.reason == engine::session::DrawSnapshot::Reason::none && group.project(.75));
+  check(group.projected[2].x == 9.f);
   group.experience = true;
   for (auto tick = 3u; tick <= 6; ++tick) {
     group.begin(tick, key.epoch);

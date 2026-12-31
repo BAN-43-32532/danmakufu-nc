@@ -128,6 +128,21 @@ auto stopped_session(bool startup) -> void {
     check(result == SDL_APP_SUCCESS && !starting->running && !starting->system);
   } else {
     check(result == SDL_APP_CONTINUE && starting->running);
+    auto const                    deadline = starting->sample_time;
+    engine::session::DrawSnapshot preview;
+    preview.begin(1, 1);
+    preview.player = engine::ecs::MotionSnapshot{.key = {.epoch = 1}, .role = engine::ecs::TrackRole::player};
+    preview.mark(
+      0,
+      {
+        .key  = {.epoch = 1, .object = {1, 1}},
+        .from = {        10,                0},
+        .to   = {        14,                0},
+        .role = engine::ecs::TrackRole::enemy_shot
+    }
+    );
+    check(preview.resolve_player({}, false) && preview.tracks.front().pose.at(.5).x == 12.);
+    check(!starting->input_frozen && starting->sample_time == deadline);
     starting->headless = false;
     starting->running  = false;
     check(executor::iterate(state) == SDL_APP_SUCCESS && !starting->blur_paused);

@@ -733,13 +733,57 @@ auto RenderSession::compose_text() -> void {
   frame = std::move(tail);
 }
 
+auto DrawSnapshot::resolve_player(ecs::Point next, bool known) noexcept -> bool {
+  if (!player || (known && !next.finite())) return false;
+  input_pending = !known || player->hold;
+  player->to    = input_pending ? player->from : next;
+  // Contact guards apply only to this display slot. Keep the native endpoint intact
+  // so the next sampled direction can release a guard without rerunning game logic.
+  for (auto& track: tracks) track.guarded = false;
+  auto const sweep = [&] {
+    auto blocked = false;
+    for (auto const& beam: beams) {
+      if (ecs::safe_beam(*player, beam.nodes, beam.next, player->radius + beam.radius)) continue;
+      auto const& key = beam.nodes.front().key;
+      for (auto& track: tracks) {
+        auto const& pose = track.pose;
+        if (pose.role == ecs::TrackRole::enemy_shot && pose.key.manager == key.manager && pose.key.object == key.object)
+          track.guarded = true;
+      }
+      blocked = true;
+    }
+    for (auto& track: tracks) {
+      auto const& pose = track.pose;
+      if (!pose.lethal || (pose.role != ecs::TrackRole::enemy_shot && pose.role != ecs::TrackRole::enemy)) continue;
+      if (!ecs::safe(*player, pose, player->radius + pose.radius)) {
+        track.guarded = true;
+        blocked       = true;
+      }
+    }
+    return blocked;
+  };
+  if (player->lethal && sweep() && (player->to.x != player->from.x || player->to.y != player->from.y)) {
+    player->to    = player->from;
+    input_pending = true;
+    sweep();
+  }
+  for (auto& track: tracks) {
+    auto& pose = track.pose;
+    if (pose.role != ecs::TrackRole::player) continue;
+    if (pose.key != player->key || pose.hold) track.guarded = true;
+    else pose.to = player->to;
+  }
+  resolved = true;
+  return true;
+}
+
 auto DrawSnapshot::project(double u) noexcept -> bool {
   if (!valid || !(u >= last_phase && u < 1.) || projected.size() != original.size()) return false;
   for (auto const& track: tracks) {
     auto const index = track.index;
     if (track.count) {
       if (vertices.size() != slice.size() || index > slice.size() || track.count > slice.size() - index) return false;
-      auto const offset = (track.pose.to - track.pose.from) * u;
+      auto const offset = track.guarded || track.pose.hold ? ecs::Point{} : (track.pose.to - track.pose.from) * u;
       if (!offset.finite()) return false;
       for (auto j = index; j < index + track.count; ++j) {
         auto& dst = slice[j];
@@ -756,7 +800,7 @@ auto DrawSnapshot::project(double u) noexcept -> bool {
     auto&       dst = projected[index];
     dst             = src;
     if (u == 0.) continue;
-    auto const offset = (track.pose.to - track.pose.from) * u;
+    auto const offset = track.guarded || track.pose.hold ? ecs::Point{} : (track.pose.to - track.pose.from) * u;
     auto const dx = static_cast<float>(offset.x), dy = static_cast<float>(offset.y);
     if (!std::isfinite(dx) || !std::isfinite(dy)) return false;
     dst.x += dx;

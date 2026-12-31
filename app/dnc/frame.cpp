@@ -84,7 +84,6 @@ using ScriptTime = chrono::duration<std::int64_t, std::ratio<1, 10'000'000>>;
 auto Application::show_extra(engine::platform::DisplaySlot const& schedule) -> bool {
   auto& snapshot = graphics.preview;
   auto* stage    = system ? system->get_stage_controller() : nullptr;
-  auto  ready    = true;
   if (stage && snapshot.valid && !snapshot.tracks.empty()) {
     auto const& data = stage->get_stage_information();
     if (!data || data->is_pause() || data->is_end()) snapshot.valid = false;
@@ -134,21 +133,20 @@ auto Application::show_extra(engine::platform::DisplaySlot const& schedule) -> b
         down(game::Services::KEY_DOWN),
         down(game::Services::KEY_SLOWMOVE)
       };
-      auto const next = player->preview_player(keys_next);
-      if (!known) {
-        ready           = false;
-        snapshot.reason = engine::session::DrawSnapshot::Reason::input;
-      } else if (!next) {
-        if (snapshot.player) {
-          snapshot.player->freeze();
-          ready = snapshot.resolve_player(snapshot.player->from);
+      if (snapshot.player) {
+        auto target = snapshot.player->from;
+        if (known) {
+          auto const next = player->preview_player(keys_next);
+          if (next) target = {next->x, next->y};
+          else known = false;
         }
-      } else {
-        auto const target = engine::ecs::Point{next->x, next->y};
-        auto*      items  = stage->get_item_manager();
-        if (snapshot.has_items && !snapshot.resolved && (!items || !items->resolve_preview(target)))
-          snapshot.reject(engine::session::DrawSnapshot::Reason::item);
-        else if (!snapshot.resolve_player(target)) snapshot.reject(engine::session::DrawSnapshot::Reason::contact);
+        if (!snapshot.resolve_player(target, known)) return false;
+        if (snapshot.has_items) {
+          auto* items = stage->get_item_manager();
+          if (!items || !items->resolve_preview(snapshot.player->to))
+            for (auto& track: snapshot.tracks)
+              if (track.pose.role == engine::ecs::TrackRole::item) track.guarded = true;
+        }
       }
     }
   }
@@ -156,15 +154,14 @@ auto Application::show_extra(engine::platform::DisplaySlot const& schedule) -> b
   constexpr auto cpu = chrono::microseconds{500}, gpu = chrono::microseconds{2000};
   auto const     remaining =
     headless ? schedule.remaining : schedule.remaining - (chrono::nanoseconds{core.pacer.now_ns()} - schedule.time);
-  return ready
-      && graphics.try_present_extra(
-        schedule.tick,
-        schedule.epoch,
-        schedule.alpha,
-        remaining,
-        {.cpu = cpu, .gpu = gpu, .present = cpu, .safety = cpu},
-        schedule.kind == engine::platform::SlotKind::base
-      );
+  return graphics.try_present_extra(
+    schedule.tick,
+    schedule.epoch,
+    schedule.alpha,
+    remaining,
+    {.cpu = cpu, .gpu = gpu, .present = cpu, .safety = cpu},
+    schedule.kind == engine::platform::SlotKind::base
+  );
 }
 
 auto Application::probe_motion() -> void {
@@ -231,6 +228,7 @@ auto Application::probe_motion() -> void {
       && !snapshot.resolved
     )
       continue;
+    if (track.guarded || track.pose.hold) continue;
     auto const d       = track.pose.to - track.pose.from;
     auto const length  = std::hypot(d.x, d.y);
     coverage.distance += length;

@@ -683,6 +683,13 @@ auto executor::iterate(void* state) -> SDL_AppResult {
         fps->reset();
       }
       if (pause_for_blur()) return SDL_APP_CONTINUE;
+      // Slack callbacks stop before the final sleep. A slot can cross sample_time during that sleep.
+      if (
+        fps->dynamic_frame_delay
+        && !app->input_frozen
+        && std::chrono::nanoseconds{core.pacer.now_ns()} >= app->sample_time
+      )
+        app->freeze_input();
     }
     auto const running = app->iterate();
     if (!app->headless) core.window.set_ime_text_input(core.overlay.wants_text_input());

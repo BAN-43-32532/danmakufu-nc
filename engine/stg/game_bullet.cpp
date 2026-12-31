@@ -1737,6 +1737,10 @@ auto StgItemManager::resolve_preview(ecs::Point player) -> bool {
     }
     auto*      body    = objects.movement_at(static_cast<int>(id));
     auto const attract = objects.items_.flags[objects.row_index(id)].attract;
+    if (attract && host->preview.input_pending) {
+      pose.to = pose.from;
+      continue;
+    }
     if (
       !body
       || !body->process_movement
