@@ -407,13 +407,14 @@ auto read_file(Cache const& cache, auto& cleanup, wchar_t const* suffix, Input& 
   Header         h{};
   // Bound the optional cache by the 32-bit source reader and actual file size.
   constexpr auto max_i32 = static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());
-  auto           ok      = file->read_exact(0, std::as_writable_bytes(std::span(&h, 1)))
-                        && h.signature == magic
-                        && supported(suffix, h.version)
-                        && h.build == DNC_NATIVE_BUILD
-                        && h.key == cache.key
-                        && h.length <= std::ranges::min(max_i32, cache.max_bytes)
-                        && h.length + sizeof h == *size;
+  auto           ok =
+    file->read_exact(0, std::as_writable_bytes(std::span(&h, 1)))
+    && h.signature == magic
+    && supported(suffix, h.version)
+    && h.build == (std::wstring_view(suffix) == L".src" || std::wstring_view(suffix) == L".seq" ? 0 : DNC_NATIVE_BUILD)
+    && h.key == cache.key
+    && h.length <= std::ranges::min(max_i32, cache.max_bytes)
+    && h.length + sizeof h == *size;
   if (ok) {
     input.version = h.version;
     input.storage = ByteStorage<std::byte>{static_cast<std::size_t>(h.length)};
