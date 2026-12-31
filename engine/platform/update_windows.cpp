@@ -699,7 +699,7 @@ auto github_zip_url(std::string_view latest_url, std::string_view tag) -> std::s
   constexpr std::string_view suffix{"/releases/latest"};
   if (!latest_url.ends_with(suffix) || !version(tag)) return {};
   auto const prefix = latest_url.substr(0, latest_url.size() - suffix.size());
-  return std::format("{}/releases/download/v{}/dnc_v{}.zip", prefix, tag, tag);
+  return std::format("{}/releases/download/v{}/dnc_v{}_win_x64.zip", prefix, tag, tag);
 }
 
 struct ManifestSource {

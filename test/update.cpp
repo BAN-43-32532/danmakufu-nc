@@ -35,7 +35,7 @@ void versions() {
   static_assert(!newer({.candidate = "0.2.0", .current = "0.2.1", .candidate_revision = 99, .current_revision = 0}));
   static_assert(parse_release_key("0.2.1+3").has_value() && parse_release_key("0.2.1+3")->revision == 3);
   static_assert(parse_release_key("0.2.1").has_value() && parse_release_key("0.2.1")->revision == 0);
-  check(current_version() == "0.2.0");
+  check(current_version() == "0.3.0");
   check(current_revision() == 0);
   check(format_release_key("0.2.0", 0) == "0.2.0");
   check(format_release_key("0.2.0", 2) == "0.2.0+2");
@@ -75,7 +75,7 @@ void versions() {
   check(apply_choice(options, "0.2.0", {}, save) && !saves);
   check(apply_choice(options, "0.2.0", {Choice::skip, false}, save) && saves == 1);
   check(options.at("ignored_update_version") == "0.2.0" && options.at("auto_update") == "0");
-  check(apply_choice(options, "0.3.0", {Choice::later, false}, save) && saves == 2);
+  check(apply_choice(options, "0.4.0", {Choice::later, false}, save) && saves == 2);
   check(!enabled({}, true));  // CTest forces DNC_NO_UPDATE.
   _putenv_s("DNC_NO_UPDATE", "");
   check(enabled({}, true) && !enabled({}, false));
@@ -215,7 +215,7 @@ void network(std::string base, std::string key) {
     check(test.has_value());
     Progress     progress;
     std::jthread cancel;
-    if (test->tag == "0.4.0")
+    if (test->tag == "0.5.0")
       cancel = std::jthread([&] {
         std::this_thread::sleep_for(chrono::milliseconds(150));
         progress.cancel.request_stop();
@@ -285,7 +285,7 @@ void network(std::string base, std::string key) {
   write(game, "second game");
   receive();
   check(install(root, stage, true, [] { return true; }));
-  check(read(root / "dnc v0.2.0.exe") == "second game" && read(root / "dnc_config v0.2.0.exe") == "new config");
+  check(read(root / "dnc v0.3.0.exe") == "second game" && read(root / "dnc_config v0.3.0.exe") == "new config");
   auto const linked{probe(endpoint("linked"), key)};
   check(linked && linked->has_archiver());
   auto const tools{root / "tools"};
@@ -330,7 +330,7 @@ void network(std::string base, std::string key) {
   install_tools(true, false, false);
   check(read(renamed) == old && read(fake) == "third-party");
   install_tools(true, true, true);
-  check(read(tools / "renamed v0.2.0.exe") == old && find_installed_archiver(tools) == renamed);
+  check(read(tools / "renamed v0.3.0.exe") == old && find_installed_archiver(tools) == renamed);
   install_tools(true, false, true);
   check(!fs::exists(tools / "renamed.EXE.old") && read(fake) == "third-party");
 
@@ -355,7 +355,7 @@ void network(std::string base, std::string key) {
   check(!parse({.json = R"({"version":"0.2.0","revision":01})", .endpoint = endpoint("ok")}));
   auto const gh_endpoint = base + "/BAN-43-32532/danmakufu-nc/releases/latest";
   auto const gh_release  = probe(gh_endpoint, key);
-  check(gh_release && gh_release->tag == "0.3.0" && gh_release->revision == 2 && !gh_release->archive_url.empty());
+  check(gh_release && gh_release->tag == "0.4.0" && gh_release->revision == 2 && !gh_release->archive_url.empty());
   auto const gh_stage = root / "gh-stage";
   check(fs::create_directory(gh_stage));
   Progress gh_progress{};
@@ -365,7 +365,7 @@ void network(std::string base, std::string key) {
   auto const gh_tampered = probe(base + "/bad-gh/releases/latest", key);
   check(!gh_tampered && gh_tampered.error() == UpdateError::signature);
   auto const store_release = probe(base + "/store-gh/releases/latest", key);
-  check(store_release && store_release->tag == "0.3.0");
+  check(store_release && store_release->tag == "0.4.0");
   auto const store_stage = root / "store-stage";
   check(fs::create_directory(store_stage));
   Progress store_progress{};

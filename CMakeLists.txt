@@ -12,7 +12,7 @@ foreach(name IN ITEMS TMP TEMP TMPDIR)
     set(ENV{${name}} "${dnc_temp_dir}")
 endforeach()
 
-project(dnc VERSION 0.2.0 LANGUAGES C CXX)
+project(dnc VERSION 0.3.0 LANGUAGES C CXX)
 
 set(DNC_VERSION_REVISION 0)
 set(DNC_VERSION_TAG "v${PROJECT_VERSION}")

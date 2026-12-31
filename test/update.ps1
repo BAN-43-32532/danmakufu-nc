@@ -47,7 +47,7 @@ public sealed class FixtureServer : IDisposable {
                 }
             }
             if (name == "BAN-43-32532/danmakufu-nc/releases/latest" || name == "bad-gh/releases/latest" || name == "store-gh/releases/latest") {
-                var loc = $"http://127.0.0.1:{((IPEndPoint)server.LocalEndpoint).Port}/{name.Replace("/releases/latest", "")}/releases/tag/v0.3.0";
+                var loc = $"http://127.0.0.1:{((IPEndPoint)server.LocalEndpoint).Port}/{name.Replace("/releases/latest", "")}/releases/tag/v0.4.0";
                 await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 302 Found\r\nLocation: {loc}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
                 return;
             }
@@ -96,7 +96,7 @@ try {
     $tool = [IO.File]::ReadAllBytes((Join-Path (Split-Path $Exe) 'dnc_archiver.exe'))
     foreach ($mode in 'ok','same','slow','bad','short','long','corrupt','cancel','disconnect','mirror','backup','fast','alternate','linked') {
         $manifest = @{
-            version = (@{same='0.2.0';cancel='0.4.0'}[$mode] ?? '0.3.0')
+            version = (@{same='0.3.0';cancel='0.5.0'}[$mode] ?? '0.4.0')
             dnc_file='dnc.exe'; dnc_sha256=Get-FixtureDigest $game; dnc_size=$game.Length
             config_file='dnc_config.exe'; config_sha256=Get-FixtureDigest $config; config_size=$config.Length
             notes_en='New release'; notes_zh='新版本'; notes_ja='更新'
@@ -140,18 +140,18 @@ try {
         return ,$out
     }
     $ghManifest = @{
-        version='0.3.0'; revision=2
+        version='0.4.0'; revision=2
         dnc_file='dnc.exe'; dnc_sha256=Get-FixtureDigest $game; dnc_size=$game.Length
         config_file='dnc_config.exe'; config_sha256=Get-FixtureDigest $config; config_size=$config.Length
         notes_en='Zip release'; notes_zh='压缩包更新'; notes_ja='ZIP更新'
     }
     $ghBody = $utf.GetBytes(($ghManifest | ConvertTo-Json -Compress))
     $ghSig  = $key.SignData($ghBody, [Security.Cryptography.HashAlgorithmName]::SHA256)
-    $server.Files['BAN-43-32532/danmakufu-nc/releases/download/v0.3.0/dnc_v0.3.0.zip'] = New-SignedZip $game $config $ghBody $ghSig ([IO.Compression.CompressionLevel]::Optimal) $false
-    $server.Files['bad-gh/releases/download/v0.3.0/dnc_v0.3.0.zip'] = New-SignedZip $game $config $ghBody $ghSig ([IO.Compression.CompressionLevel]::Optimal) $true
+    $server.Files['BAN-43-32532/danmakufu-nc/releases/download/v0.4.0/dnc_v0.4.0_win_x64.zip'] = New-SignedZip $game $config $ghBody $ghSig ([IO.Compression.CompressionLevel]::Optimal) $false
+    $server.Files['bad-gh/releases/download/v0.4.0/dnc_v0.4.0_win_x64.zip'] = New-SignedZip $game $config $ghBody $ghSig ([IO.Compression.CompressionLevel]::Optimal) $true
     $longBody = $utf.GetBytes((' ' * 8192) + ($ghManifest | ConvertTo-Json -Compress))
     $longSig = $key.SignData($longBody, [Security.Cryptography.HashAlgorithmName]::SHA256)
-    $server.Files['store-gh/releases/download/v0.3.0/dnc_v0.3.0.zip'] = New-SignedZip $game $config $longBody $longSig ([IO.Compression.CompressionLevel]::NoCompression) $false
+    $server.Files['store-gh/releases/download/v0.4.0/dnc_v0.4.0_win_x64.zip'] = New-SignedZip $game $config $longBody $longSig ([IO.Compression.CompressionLevel]::NoCompression) $false
     $badShaZip = New-SignedZip ($utf.GetBytes('BAD GAME')) $config $ghBody $ghSig ([IO.Compression.CompressionLevel]::Optimal) $false
     $server.Files['oversize/manifest.json'] = [byte[]]::new(65537)
     $port = $server.Start()
@@ -159,7 +159,7 @@ try {
     [IO.File]::Copy($Exe,"$work/game/dnc.exe")
     [IO.File]::WriteAllBytes("$work/fixture.exe",$tool)
     [IO.File]::WriteAllBytes("$work/bad-sha.zip",$badShaZip)
-    [IO.File]::WriteAllBytes("$work/good.zip",$server.Files['BAN-43-32532/danmakufu-nc/releases/download/v0.3.0/dnc_v0.3.0.zip'])
+    [IO.File]::WriteAllBytes("$work/good.zip",$server.Files['BAN-43-32532/danmakufu-nc/releases/download/v0.4.0/dnc_v0.4.0_win_x64.zip'])
     foreach ($name in 'manifest.json','manifest.sig') { [IO.File]::WriteAllBytes("$work/$name",$server.Files["ok/$name"]) }
     $q = $key.ExportParameters($false).Q
     $public = [Convert]::ToHexString([byte[]]($q.X+$q.Y)).ToLowerInvariant()
@@ -179,7 +179,7 @@ try {
         if ([Math]::Abs($fast[$i].Item2-$slow[$i].Item2) -ge 0.150) { throw 'Sources not concurrent' }
     }
     foreach ($repo in 'BAN-43-32532/danmakufu-nc','store-gh') {
-        $zip = "$repo/releases/download/v0.3.0/dnc_v0.3.0.zip"
+        $zip = "$repo/releases/download/v0.4.0/dnc_v0.4.0_win_x64.zip"
         $ranges = @($server.Ranges.ToArray() | Where-Object Item1 -eq $zip)
         $windows = if ($repo -eq 'store-gh') { @(8192,65557) } else { @(8192) }
         if ($ranges.Count -ne $windows.Count) { throw "Unexpected Range count for $zip" }

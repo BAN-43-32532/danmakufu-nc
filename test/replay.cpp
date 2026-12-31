@@ -536,7 +536,9 @@ void config_recovery(fs::path const& dir) {
   check(!legacy.is_exists("subpixel") && full.get_record_as_boolean("subpixel"));
   check(!legacy.is_exists("separate_text") && full.get_record_as_boolean("separate_text"));
   check(
-    full.get_entry_count() == 48
+    full.get_entry_count() == 50
+    && full.is_exists("dynamic_frame_delay")
+    && full.is_exists("high_refresh_mode")
     && full.is_exists("hdr_display_id")
     && full.is_exists("hdr_black_nits")
     && full.is_exists("window_size")
