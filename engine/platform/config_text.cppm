@@ -289,6 +289,11 @@ inline constexpr Text separate_text{"High-Res Text Rendering", "高清文字渲�
 inline constexpr Text subpixel{"Subpixel Positioning", "亚像素优化", "サブピクセル描画"};
 inline constexpr Text fxaa{"FXAA Anti-Aliasing", "FXAA 抗锯齿", "FXAA アンチエイリアス"};
 inline constexpr Text dynamic_delay{"Late input sampling", "延后采样输入", "入力を遅く取得"};
+inline constexpr Text dynamic_delay_tip{
+  "Delays input sampling until close to frame submission. Theoretically reduces input latency by about 0.5-1 frame.",
+  "将输入采样推迟到临近画面提交前，理论减少 0.5-1 帧延迟。",
+  "入力取得を描画提出の直前まで遅らせ、理論上 0.5-1 フレーム分の遅延を減らします。"
+};
 inline constexpr Text experience{"Predict motion", "尝试预测运动", "動きを予測"};
 inline constexpr Text prediction_tip{
   "May overshoot on abrupt changes.",

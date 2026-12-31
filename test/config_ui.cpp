@@ -495,6 +495,7 @@ void translations() {
         auto_detected_format,
         auto_skip_tip,
         high_refresh_tip,
+        dynamic_delay_tip,
         socd_tip,
         audio_speed_tip,
         separate_text_tip,

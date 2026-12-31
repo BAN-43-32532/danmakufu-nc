@@ -189,6 +189,7 @@ auto View::device() -> void {
   high_refresh_rect = rect();
   help_marker(label(labels::high_refresh_tip));
   flag(labels::dynamic_delay, "dynamic_frame_delay");
+  help_marker(label(labels::dynamic_delay_tip));
   gui::SameLine(column);
   auto& motion_mode = draft.graphics.at("high_refresh_mode");
   auto  predict     = motion_mode == "experience";
