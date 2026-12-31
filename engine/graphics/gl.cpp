@@ -38,6 +38,7 @@ layout(location=5) in float kind;
 layout(location=6) in vec4 bottomTint;
 uniform int stream;
 uniform float flip;
+uniform float dncDepthClamp;
 out vec2 coord;
 out vec4 color;
 out float fog;
@@ -87,7 +88,8 @@ void main(){
    coord=t;
    clip=vec4(t.x*2.0-1.0,1.0-2.0*t.y,0.0,1.0);
  }
- gl_Position=vec4(clip.x,clip.y*flip,clip.z*2.0-clip.w,clip.w);
+ float clip_z=dncDepthClamp>0.5?clamp(clip.z,0.0,clip.w):clip.z;
+ gl_Position=vec4(clip.x,clip.y*flip,clip_z*2.0-clip.w,clip.w);
 }
 )glsl";
 constexpr std::string_view fragment = R"glsl(
@@ -384,8 +386,10 @@ auto build_program(std::string_view vert = {}, std::string_view frag = {}) -> un
 constexpr auto graphics_api = gl::es ? "WebGL 2" : "OpenGL 3.3";
 
 struct EffectPass {
-  unsigned program{};
-  int      flip{}, stream{}, height{};
+  unsigned    program{};
+  int         flip{}, stream{}, height{}, depth_clamp{};
+  std::size_t user_block_size{};
+  bool        builtin_pixel{};
 
   struct Unit {
     unsigned texture{}, state{};
@@ -436,8 +440,6 @@ auto source_for(shader::bytecode const& bytes, bool vs) -> std::expected<std::st
   auto  main = text.find("void main(");
   if (main == text.npos) return std::unexpected("Missing GLSL entry point");
   if (vs) {
-    text.insert(main, "uniform float flip;\n");
-    text.insert(text.rfind('}'), "gl_Position.y *= flip;\n");
     for (auto const& field: module->interfaces) {
       if (!field.input || field.builtin != std::numeric_limits<unsigned>::max()) continue;
       auto const name    = std::format("dncIn{}", field.location);
@@ -461,6 +463,15 @@ auto source_for(shader::bytecode const& bytes, bool vs) -> std::expected<std::st
         text += body;
       }
     }
+    main = text.find("void main(");
+    if (main == text.npos) return std::unexpected("Missing GLSL entry point");
+    text.replace(main, std::string_view{"void main("}.size(), "void dnc_vs_main(");
+    text.insert(main, "uniform float flip;\nuniform float dncDepthClamp;\n");
+    text += "\nvoid main(){\n"
+            "  dnc_vs_main();\n"
+            "  if(dncDepthClamp>0.5)gl_Position.z=clamp(gl_Position.z,-gl_Position.w,gl_Position.w);\n"
+            "  gl_Position.y*=flip;\n"
+            "}\n";
   } else {
     replace_token(text, "gl_FragCoord", "dncFragCoord");
     text.insert(main, "uniform float dncScreenHeight;\nvec4 dncFragCoord;\n");
@@ -522,7 +533,10 @@ auto address_edges(std::string& source, shader::Program const& input, bool vs) -
       }
     }
   }
-  if (!functions.empty()) source.insert(source.find("void main("), functions);
+  if (!functions.empty()) {
+    auto const entry = source.find("void dnc_vs_main(");
+    source.insert(entry != source.npos ? entry : source.find("void main("), functions);
+  }
 }
 
 auto link_effect(EffectPass& out, shader::Pass const& pass, shader::Program const& input) -> bool {
@@ -531,19 +545,37 @@ auto link_effect(EffectPass& out, shader::Pass const& pass, shader::Program cons
     SDL_Log("dnc %s: %s", graphics_api, (!vs ? vs.error() : ps.error()).c_str());
     return false;
   }
+  if (pass.vertex.empty() && ps->contains("in vec4 dncV0;")) {
+    replace_token(*vs, "out vec2 dncV0;", "out vec4 dncV0;");
+    replace_token(*vs, "dncV0=coord;", "dncV0=vec4(coord,0.0,1.0);");
+  }
+  if (pass.pixel.empty()) {
+    if (vs->contains("out vec4 dncV0;"))
+      replace_token(*ps, "in vec2 dncV0;\n#define coord dncV0", "in vec4 dncV0;\n#define coord dncV0.xy");
+    if (!vs->contains("out vec4 dncV8;"))
+      replace_token(*ps, "in vec4 dncV8;\n#define color dncV8", "const vec4 color=vec4(1.0);");
+  }
   address_edges(*vs, input, true);
   address_edges(*ps, input, false);
   auto const id = build_program(*vs, *ps);
   if (!id) return false;
-  out.program = id;
+  out.program       = id;
+  out.builtin_pixel = pass.pixel.empty();
   glUseProgram(id);
-  out.flip   = glGetUniformLocation(id, "flip");
-  out.stream = glGetUniformLocation(id, "stream");
-  out.height = glGetUniformLocation(id, "dncScreenHeight");
+  out.flip        = glGetUniformLocation(id, "flip");
+  out.stream      = glGetUniformLocation(id, "stream");
+  out.height      = glGetUniformLocation(id, "dncScreenHeight");
+  out.depth_clamp = glGetUniformLocation(id, "dncDepthClamp");
   for (auto name: {"Skin", "Scene", "DncSceneVS", "DncScenePS", "UserParamsVS", "UserParamsPS"}) {
     auto const block = glGetUniformBlockIndex(id, name);
-    if (block != std::numeric_limits<unsigned>::max())
+    if (block != std::numeric_limits<unsigned>::max()) {
       glUniformBlockBinding(id, block, std::string_view{name} == "Skin" ? 2u : name[0] == 'U' ? 1u : 0u);
+      if (name[0] == 'U') {
+        int block_size{};
+        glGetActiveUniformBlockiv(id, block, gl::k_uniform_block_data_size, &block_size);
+        if (block_size > 0) out.user_block_size = ranges::max(out.user_block_size, static_cast<std::size_t>(block_size));
+      }
+    }
   }
   glGenSamplers(18, out.sampler.data());
   for (unsigned i{}; i < 9; ++i) {
@@ -705,6 +737,7 @@ auto bind_vertex(int stream) -> void {
     attr(0, 3, stride, 0);
     attr(1, 2, stride, stream == 2 ? 24 : 12);
     attr(2, 4, stride, stream == 2 ? 32 : 20, 0, gl::k_unsigned_byte);
+    if (stream == 2) attr(3, 3, stride, 12);
   }
 }
 
@@ -719,9 +752,12 @@ struct GlBackend::Impl {
   SDL_Window*          window{};
   SDL_GLContext        context{};
   bool                 owns{};
-  unsigned             program{}, vao{}, vbo{}, ibo{}, ubo{}, palette{}, user_buffer{}, serial{}, empty_texture{};
-  int                  stream{}, flip{};
-  Surface              screen;
+  unsigned                 program{}, vao{}, vbo{}, ibo{}, ubo{}, palette{}, user_buffer{}, serial{}, empty_texture{};
+  int                      stream{}, flip{}, depth_clamp{};
+  std::array<unsigned, 4>  builtin_samplers{};
+  std::vector<std::byte>   user_scratch;
+  Surface                  screen, feedback_copy;
+  bool                     scissor_enabled{};
   std::vector<Surface> surfaces;
   std::vector<Mesh>    meshes;
 
@@ -759,6 +795,8 @@ struct GlBackend::Impl {
         for (auto& e: effects) e.release();
         for (auto& s: surfaces) s.release();
         for (auto& m: meshes) m.release();
+        feedback_copy.release();
+        glDeleteSamplers(static_cast<int>(builtin_samplers.size()), builtin_samplers.data());
         glDeleteBuffers(1, &vbo);
         glDeleteBuffers(1, &ibo);
         glDeleteBuffers(1, &user_buffer);
@@ -840,11 +878,59 @@ struct GlBackend::Impl {
     glUniform1f(flip, s.fbo ? -1.f : 1.f);
     glFrontFace(s.fbo ? gl::k_ccw : gl::k_cw);
     glDisable(gl::k_scissor_test);
+    scissor_enabled = false;
   }
 
-  static auto clip(Region r, Surface const& s) -> void {
+  auto clip(Region r, Surface const& s) -> void {
     glEnable(gl::k_scissor_test);
+    scissor_enabled = true;
     glScissor(r.left, s.fbo ? r.top : s.height - r.bottom, r.right - r.left, r.bottom - r.top);
+  }
+
+  auto avoid_feedback(Surface const* surface, unsigned fallback) -> unsigned {
+    if (!surface) return fallback;
+    if (!current || !current->fbo || surface->name != current->name) return surface->name;
+    if (
+      !feedback_copy.fbo
+      || feedback_copy.width != current->width
+      || feedback_copy.height != current->height
+      || feedback_copy.format != current->format
+    ) {
+      feedback_copy.release();
+      feedback_copy.width  = current->width;
+      feedback_copy.height = current->height;
+      feedback_copy.format = current->format;
+      glGenTextures(1, &feedback_copy.name);
+      glBindTexture(gl::k_texture_2d, feedback_copy.name);
+      auto const type = current->format == pixel_format::rgba16_float  ? gl::k_half_float
+                      : current->format == pixel_format::rgb10a2_unorm ? gl::k_unsigned_int_2_10_10_10_rev
+                                                                       : gl::k_unsigned_byte;
+      glTexImage2D(
+        gl::k_texture_2d,
+        0,
+        static_cast<int>(intern(current->format)),
+        current->width,
+        current->height,
+        0,
+        gl::k_rgba,
+        type,
+        nullptr
+      );
+      glGenFramebuffers(1, &feedback_copy.fbo);
+      glBindFramebuffer(gl::k_framebuffer, feedback_copy.fbo);
+      glFramebufferTexture2D(
+        gl::k_framebuffer, gl::k_color_attachment0, gl::k_texture_2d, feedback_copy.name, 0
+      );
+    }
+    if (scissor_enabled) glDisable(gl::k_scissor_test);
+    glBindFramebuffer(gl::k_read_framebuffer, current->fbo);
+    glBindFramebuffer(gl::k_draw_framebuffer, feedback_copy.fbo);
+    glBlitFramebuffer(
+      0, 0, current->width, current->height, 0, 0, current->width, current->height, gl::k_color_buffer_bit, gl::k_nearest
+    );
+    glBindFramebuffer(gl::k_framebuffer, current->fbo);
+    if (scissor_enabled) glEnable(gl::k_scissor_test);
+    return feedback_copy.name;
   }
 
   auto bind(
@@ -852,7 +938,8 @@ struct GlBackend::Impl {
     Constants const&     values,
     TextureHandle        handle,
     sampler_mode         sampler,
-    ShaderBinding const* binding = nullptr
+    ShaderBinding const* binding   = nullptr,
+    bool                 projected = false
   ) -> void {
     if (binding && binding->shader.generation) {
       auto const& effect = effects[binding->shader.index];
@@ -862,10 +949,20 @@ struct GlBackend::Impl {
         if (custom->stream >= 0) glUniform1i(custom->stream, kind);
         if (custom->flip >= 0) glUniform1f(custom->flip, current->fbo ? -1.f : 1.f);
         if (custom->height >= 0) glUniform1f(custom->height, current->fbo ? 0.f : static_cast<float>(current->height));
+        if (custom->depth_clamp >= 0) glUniform1f(custom->depth_clamp, projected ? 0.f : 1.f);
         auto scene_values = values;
         bind_atlas(scene_values, PipelineKey{}, sampled_texture(*binding, handle, 0), surfaces);
         upload(gl::k_uniform_buffer, ubo, std::span{&scene_values, 1});
-        if (!binding->cbuffer_bytes.empty()) upload(gl::k_uniform_buffer, user_buffer, binding->cbuffer_bytes);
+        auto const needed = ranges::max(binding->cbuffer_bytes.size(), custom->user_block_size);
+        if (needed) {
+          if (binding->cbuffer_bytes.size() >= needed) {
+            upload(gl::k_uniform_buffer, user_buffer, binding->cbuffer_bytes);
+          } else {
+            user_scratch.assign(needed, std::byte{});
+            ranges::copy(binding->cbuffer_bytes, user_scratch.begin());
+            upload(gl::k_uniform_buffer, user_buffer, user_scratch);
+          }
+        }
         auto const image = [&](unsigned slot) {
           return find(slot == 8 ? backdrop : sampled_texture(*binding, handle, slot));
         };
@@ -874,21 +971,27 @@ struct GlBackend::Impl {
             auto const* surface = image(i);
             glUniform1ui(custom->levels[i], surface ? surface->levels : 0u);
           }
+        auto const point = sampler == sampler_mode::point_wrap || sampler == sampler_mode::point_clamp;
+        auto const wrap  = sampler > sampler_mode::linear_clamp;
         for (unsigned i{}; i < custom->units.size(); ++i) {
           auto const  unit    = custom->units[i];
           auto const* surface = image(unit.texture);
           glActiveTexture(gl::k_texture0 + i);
-          glBindTexture(gl::k_texture_2d, surface ? surface->name : empty_texture);
-          glBindSampler(i, custom->sampler[unit.state + (surface && surface->levels > 1 ? 9u : 0u)]);
+          glBindTexture(gl::k_texture_2d, avoid_feedback(surface, empty_texture));
+          auto const sampler_id = custom->builtin_pixel && !unit.texture && !unit.state
+                                ? builtin_samplers[(wrap ? 2u : 0u) + (point ? 0u : 1u)]
+                                : custom->sampler[unit.state + (surface && surface->levels > 1 ? 9u : 0u)];
+          glBindSampler(i, sampler_id);
         }
         bind_vertex(kind);
         return;
       }
     }
     glUniform1i(stream, kind);
+    if (depth_clamp >= 0) glUniform1f(depth_clamp, projected ? 0.f : 1.f);
     upload(gl::k_uniform_buffer, ubo, std::span{&values, 1});
     if (auto* texture = find(handle)) {
-      glBindTexture(gl::k_texture_2d, texture->name);
+      glBindTexture(gl::k_texture_2d, avoid_feedback(texture, 0));
       auto const filter =
         sampler == sampler_mode::point_wrap || sampler == sampler_mode::point_clamp ? gl::k_nearest : gl::k_linear;
       auto const wrap = sampler > sampler_mode::linear_clamp ? gl::k_repeat : gl::k_clamp_to_edge;
@@ -965,7 +1068,7 @@ struct GlBackend::Impl {
       set_draw_light(values, pass, s.format, d.blend);
       states(d.depth_test, d.depth_write, d.cull);
       blend(d.blend, d.profile);
-      bind(2, values, d.texture, d.sampler);
+      bind(2, values, d.texture, d.sampler, nullptr, true);
       glDrawElements(gl::k_triangles, m.count, gl::k_unsigned_int, nullptr);
       ++stats.mesh_draws;
     }
@@ -1014,13 +1117,13 @@ struct GlBackend::Impl {
       if (!d.skin.empty()) {
         upload(gl::k_uniform_buffer, palette, d.shader.cbuffer_bytes);
         upload(gl::k_array_buffer, vbo, d.skin);
-        bind(4, values, sampled_texture(d.shader, d.texture, 0), d.sampler, &d.shader);
+        bind(4, values, sampled_texture(d.shader, d.texture, 0), d.sampler, &d.shader, true);
         glDrawArrays(mode, 0, static_cast<int>(d.skin.size()));
         restore();
         continue;
       }
       upload(gl::k_array_buffer, vbo, d.stream());
-      bind(0, values, d.texture, d.sampler, &d.shader);
+      bind(0, values, d.texture, d.sampler, &d.shader, d.projected);
       if (!d.indices.empty()) {
         indices.resize(d.indices.size());
         ranges::transform(d.indices, indices.begin(), [&](auto i) {
@@ -1066,7 +1169,9 @@ struct GlBackend::Impl {
       3,
       values,
       TextureHandle{pass.source.index, pass.source.generation},
-      pass.config.filter == present_filter::integer_nearest ? sampler_mode::point_clamp : sampler_mode::linear_clamp
+      pass.config.filter == present_filter::integer_nearest ? sampler_mode::point_clamp : sampler_mode::linear_clamp,
+      nullptr,
+      true
     );
     glDrawArrays(gl::k_triangles, 0, 6);
     s.finish();
@@ -1128,12 +1233,26 @@ auto GlBackend::initialize(DeviceConfig const& cfg) -> status {
   glUniformBlockBinding(g->program, glGetUniformBlockIndex(g->program, "Skin"), 2);
   glBindBufferBase(gl::k_uniform_buffer, 2, g->palette);
   glGenBuffers(1, &g->user_buffer);
+  glBindBuffer(gl::k_uniform_buffer, g->user_buffer);
+  // Preallocate a zeroed UBO block so WebGL 2 / ANGLE size checks pass before the first custom draw.
+  constexpr std::array<std::byte, 256> initial_user_ubo{};
+  glBufferData(gl::k_uniform_buffer, initial_user_ubo.size(), initial_user_ubo.data(), gl::k_stream_draw);
   glBindBufferBase(gl::k_uniform_buffer, 1, g->user_buffer);
+  glGenSamplers(static_cast<int>(g->builtin_samplers.size()), g->builtin_samplers.data());
+  for (unsigned i{}; i < g->builtin_samplers.size(); ++i) {
+    auto const filter = static_cast<int>((i & 1u) ? gl::k_linear : gl::k_nearest);
+    auto const wrap   = static_cast<int>((i & 2u) ? gl::k_repeat : gl::k_clamp_to_edge);
+    glSamplerParameteri(g->builtin_samplers[i], gl::k_texture_min_filter, filter);
+    glSamplerParameteri(g->builtin_samplers[i], gl::k_texture_mag_filter, filter);
+    glSamplerParameteri(g->builtin_samplers[i], gl::k_texture_wrap_s, wrap);
+    glSamplerParameteri(g->builtin_samplers[i], gl::k_texture_wrap_t, wrap);
+  }
   glGenBuffers(1, &g->ubo);
   glUniformBlockBinding(g->program, glGetUniformBlockIndex(g->program, "Scene"), 0);
   glBindBufferBase(gl::k_uniform_buffer, 0, g->ubo);
-  g->stream = glGetUniformLocation(g->program, "stream");
-  g->flip   = glGetUniformLocation(g->program, "flip");
+  g->stream      = glGetUniformLocation(g->program, "stream");
+  g->flip        = glGetUniformLocation(g->program, "flip");
+  g->depth_clamp = glGetUniformLocation(g->program, "dncDepthClamp");
   glPixelStorei(gl::k_unpack_alignment, 1);
   if (glGetError()) return std::unexpected(error::platform_unavailable);
   impl_ = std::move(g);
