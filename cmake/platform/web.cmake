@@ -25,9 +25,9 @@ function(dnc_configure_gui_app target description rc_file ico_file)
         -sUSE_FREETYPE=1 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3=1
         -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sSTACK_SIZE=4194304
         -sMODULARIZE=1 -sEXPORT_NAME=DncModule -sINVOKE_RUN=0
-        -sEXIT_RUNTIME=1 -sEXPORTED_FUNCTIONS=_main,_dnc_web_stop
+        -sEXIT_RUNTIME=1 -sEXPORTED_FUNCTIONS=_main,_dnc_web_stop,_dnc_web_bind,_dnc_web_resize
         --extern-post-js "${PROJECT_SOURCE_DIR}/app/dnc/host.js"
-        -sFORCE_FILESYSTEM=1 -sEXPORTED_RUNTIME_METHODS=FS,callMain
+        -sFORCE_FILESYSTEM=1 -sEXPORTED_RUNTIME_METHODS=FS,callMain,ccall
         --shell-file "${PROJECT_SOURCE_DIR}/app/dnc/web_shell.html")
 endfunction()
 function(dnc_add_deployment)

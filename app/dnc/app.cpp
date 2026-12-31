@@ -2,6 +2,7 @@ module dnc.app;
 import std;
 import dnc.engine.core.directory;
 import dnc.engine.platform.desktop;
+import dnc.engine.platform.target;
 import dnc.app.diagnostic;
 import dnc.engine.stg.game;
 import dnc.engine.script.vm;
@@ -338,9 +339,11 @@ auto Application::connect() -> void {
   });
   api.mouse.emplace([this] {
     auto const cursor = engine::platform::desktop::cursor(main_window);
-    if (!main_window || !(graphics.fullscreen() ? graphics.display_transform : graphics.windowed_transform))
-      return cursor;
-    // Script display matrices use independent client-to-canvas ratios, before the script's own transform.
+    if (!main_window) return cursor;
+    if constexpr (!engine::target::browser) {
+      if (!(graphics.fullscreen() ? graphics.display_transform : graphics.windowed_transform)) return cursor;
+    }
+    // SDL maps browser pointers to physical window pixels, including the bars.
     auto const rect   = graphics.presentation_rect({core.metrics.pixel_width, core.metrics.pixel_height});
     auto const [x, y] = graphics.screen_point(rect, cursor);
     return engine::math::Vec2{static_cast<float>(x), static_cast<float>(y)};

@@ -33,7 +33,7 @@ enum class Screen { title, files, play, player };
 
 // A loose-script directory is playable without a package definition when
 // the engine's script browser can actually launch an entry.
-auto has_entry(bool extended) -> bool {
+[[maybe_unused]] auto has_entry(bool extended) -> bool {
   std::error_code                  ec;
   auto const                       root{engine::io::native_path(Paths::get_stg_script_root_directory())};
   fs::recursive_directory_iterator it{root, fs::directory_options::skip_permission_denied, ec};
