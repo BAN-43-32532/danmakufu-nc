@@ -51,6 +51,9 @@ set_property(SOURCE engine/session/dx_binding.cpp engine/stg/stg_stage_binding.c
     engine/stg/game_bullet.cpp engine/stg/game_play.cpp engine/stg/game_combat.cpp engine/stg/game.cpp
     APPEND PROPERTY COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:Clang>:-ferror-limit=0>")
 
+# GCC 16's lazy BMI reader loses Callback::operator() in the IPC dispatch lambda.
+set_property(SOURCE engine/platform/instance_posix.cpp APPEND PROPERTY COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU>:-fno-module-lazy>")
+
 list(APPEND dnc_vendor_modules third_party/wrapper/intrinsic.cppm)
 set(dnc_shader_dependencies spirv_cross)
 set(dnc_network_dependencies mbedtls curl)
