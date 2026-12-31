@@ -288,7 +288,7 @@ auto warp(fx::Program const& skin, PixelComparison& diff, bool integrated, bool 
   auto const& right = program->samplers[7];
   require(!left.min_linear && !left.mag_linear && left.v == fx::address_mode::wrap);
   require(
-    right.u == fx::address_mode::wrap && right.v == fx::address_mode::clamp && right.min_linear && right.mag_linear
+    right.u == fx::address_mode::wrap && right.v == fx::address_mode::clamp && !right.min_linear && !right.mag_linear
   );
   auto logical = compile_fx(R"fx(
 struct Output {float4 color:COLOR0;};
@@ -423,6 +423,31 @@ technique main {pass p0 {PixelShader=compile ps_3_0 shade();}}
     };
     require(sampling_bounds(scrolling, true) == std::array<float, 4>{});
   }
+  {
+    fx::Diagnostics diagnostic;
+    auto const      masked = checked_compile(
+      R"fx(
+ sampler sampler0_:register(s0);
+ texture mask_tex;
+ sampler samplerMask_=sampler_state{Texture=<mask_tex>;};
+ float4 shade(float2 uv:TEXCOORD0,float2 pos:VPOS):COLOR0{
+   float4 c=tex2D(sampler0_,uv);
+   float4 m=tex2D(samplerMask_,pos/float2(64,64));
+   c.a=m.a;
+   return c;
+ }
+ technique main {pass p {PixelShader=compile ps_3_0 shade();}}
+ )fx",
+      &diagnostic
+    );
+    require(masked.has_value());
+    require(masked->samplers[0].min_linear && masked->samplers[0].mag_linear);
+    require(!masked->samplers[1].min_linear && !masked->samplers[1].mag_linear);
+    require(
+      diagnostic.translated.contains("dnc_sample(")
+      && diagnostic.translated.contains("dnc_texture1.Sample(dnc_sampler1")
+    );
+  }
   diff.label   = "skin";
   auto skinned = r.create_shader(skin);
   require(skinned.has_value());
@@ -538,7 +563,7 @@ auto translation() -> void {
       }));
     }
   }
-  static_assert(fx::detail::effect_wrapper_revision == 6);
+  static_assert(fx::detail::effect_wrapper_revision == 7);
   fx::Diagnostics compiled;
   auto const      custom = checked_compile(fixtures::effect, &compiled);
   if (!custom) std::print(std::cerr, "{}", custom.error());

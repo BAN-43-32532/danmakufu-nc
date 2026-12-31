@@ -118,6 +118,7 @@ struct Resource {
   std::string name, texture;
   int         slot{-1};
   Sampler     sampler;
+  bool        has_min{}, has_mag{}, explicit_texture{};
 };
 
 struct Range {
@@ -235,6 +236,7 @@ struct Compiler {
       } else if (tokens[i + 1] == "=" && key != "sampler_state") {
         auto setting = lower(tokens[i + 2]);
         if (key == "texture") {
+          value.explicit_texture = true;
           if (!setting.empty() && identifier(setting.front())) {
             value.texture = tokens[i + 2];
             continue;
@@ -260,8 +262,14 @@ struct Compiler {
           }
           if (setting != "linear" && setting != "point" && setting != "none")
             return std::unexpected("Unsupported filter");
-          if (key == "minfilter") value.sampler.min_linear = setting == "linear";
-          if (key == "magfilter") value.sampler.mag_linear = setting == "linear";
+          if (key == "minfilter") {
+            value.has_min            = true;
+            value.sampler.min_linear = setting == "linear";
+          }
+          if (key == "magfilter") {
+            value.has_mag            = true;
+            value.sampler.mag_linear = setting == "linear";
+          }
           if (key == "mipfilter") {
             value.sampler.mip_enabled = setting != "none";
             value.sampler.mip_linear  = setting == "linear";
@@ -274,6 +282,10 @@ struct Compiler {
   }
 
   auto slots() -> status {
+    for (std::size_t i = 1; i < program.samplers.size(); ++i) {
+      program.samplers[i].min_linear = false;
+      program.samplers[i].mag_linear = false;
+    }
     std::array<bool, 8> occupied{};
     for (auto const& s: samplers)
       if (s.slot >= 0) {
@@ -291,6 +303,8 @@ struct Compiler {
       if (s.texture.empty()) s.texture = s.name;
       else if (ranges::find(textures, s.texture) == textures.end())
         return std::unexpected("Undeclared texture: " + s.texture);
+      if (!s.has_min) s.sampler.min_linear = s.slot == 0;
+      if (!s.has_mag) s.sampler.mag_linear = s.slot == 0;
       program.samplers[static_cast<index>(s.slot)] = s.sampler;
       auto const n                                 = std::to_string(s.slot);
       append(
@@ -677,9 +691,13 @@ float2 dnc_clamp_uv(float2 uv){
       wrapper += returns ? "return dnc_result;}\n" : "}\n";
     }
     // Only the standalone pixel wrapper knows that t0 uses the submitted
-    // quad's UV rectangle. Leave arithmetic and multi-image coordinates intact.
+    // quad's UV rectangle. Leave arithmetic and auxiliary sampler coordinates intact.
+    auto const has_implicit_slot0 = ranges::any_of(samplers, [](auto const& s) {
+      return s.slot == 0 && !s.explicit_texture;
+    });
     auto const clamp_sample =
-      standalone && !vertex && samplers.size() == 1 && samplers.front().slot == 0 && textures.size() <= 1;
+      standalone && !vertex
+      && (has_implicit_slot0 || (samplers.size() == 1 && samplers.front().slot == 0 && textures.size() <= 1));
     if (clamp_sample)
       output += "float4 dnc_sample(float2 uv){return dnc_texture0.Sample(dnc_sampler0,dnc_clamp_uv(uv));}\n";
     for (auto const& s: samplers) {
@@ -754,7 +772,7 @@ float2 dnc_clamp_uv(float2 uv){
             auto const grad = op == "tex2Dgrad" || arguments(i + 1).size() == 4;
             words[i]        = "dnc_texture" + n + (grad ? ".SampleGrad" : ".Sample");
             words[i + 2]    = "dnc_sampler" + n;
-            if (clamp_sample && !grad && arguments(i + 1).size() == 2) {
+            if (clamp_sample && it->slot == 0 && !grad && arguments(i + 1).size() == 2) {
               words[i] = "dnc_sample";
               words[i + 2].clear();
               words[i + 3].clear();
