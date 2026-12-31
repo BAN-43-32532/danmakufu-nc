@@ -508,7 +508,7 @@ float4 dnc_finish(float4 value,float2 position){
  return value;
 }
 bool dnc_passes(float alpha) {
- uint op=(dnc_control.w>>1)&15;
+ uint op=dnc_control.w>>1;
  float a=round(saturate(alpha)*255), ref=round(dnc_options.z*255);
  if(op==2)return a<ref;
  if(op==3)return a==ref;

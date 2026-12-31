@@ -101,6 +101,7 @@ try {
             config_file='dnc_config.exe'; config_sha256=Get-FixtureDigest $config; config_size=$config.Length
             notes_en='New release'; notes_zh='新版本'; notes_ja='更新'
         }
+        if ($mode -eq 'same') { $manifest.revision = 1 }
         if ($mode -eq 'linked') {
             $manifest.archiver_url='dnc_archiver.exe'
             $manifest.archiver_size=$tool.Length

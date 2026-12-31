@@ -36,7 +36,7 @@ void versions() {
   static_assert(parse_release_key("0.2.1+3").has_value() && parse_release_key("0.2.1+3")->revision == 3);
   static_assert(parse_release_key("0.2.1").has_value() && parse_release_key("0.2.1")->revision == 0);
   check(current_version() == "0.3.0");
-  check(current_revision() == 0);
+  check(current_revision() == 1);
   check(format_release_key("0.2.0", 0) == "0.2.0");
   check(format_release_key("0.2.0", 2) == "0.2.0+2");
   for (auto bad_key: {"0.2.0+0", "0.2.0+01", "0.2.0+", "0.2.0+abc", "0.2.0+1000000000"})

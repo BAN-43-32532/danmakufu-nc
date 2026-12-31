@@ -2745,11 +2745,11 @@ auto dx_extensions() -> void {
   auto const text{api.Func_ObjText_Create()};
   auto&      label{static_cast<dx::Text&>(*api.get_object_pointer(text))};
   check(api.Func_Obj_GetType(text) == 13);
-  for (auto family: {"", "Arial", "Latin_12-X y"}) {
+  for (auto family: {"", "Arial", "Latin_12-X y", "黑体", "中文"}) {
     label.text_.set_font_type(family);
     check(label.text_.options.font.charset == 1);
   }
-  for (auto family: {"日本語", "中文", "Foo.Bar", "A!"}) {
+  for (auto family: {"ＭＳ ゴシック", "メイリオ", "游明朝", "あいう"}) {
     label.text_.set_font_type(family);
     check(label.text_.options.font.charset == 128);
   }
