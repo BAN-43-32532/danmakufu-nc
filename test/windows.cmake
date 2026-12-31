@@ -39,7 +39,7 @@ add_test(NAME update COMMAND pwsh -NoProfile -File "${PROJECT_SOURCE_DIR}/test/u
 set_tests_properties(update PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
 target_link_libraries(dnc_simd_test PRIVATE ${dnc_quadmath})
 target_link_options(dnc_simd_test PRIVATE -Wl,-Map=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/dnc_simd_test.map)
-target_compile_options(dnc_algorithm_test PRIVATE -fno-tree-vectorize)
+set_property(SOURCE algorithm.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-tree-vectorize)
 target_link_libraries(dnc_graphics_test PRIVATE deflate)
 target_link_libraries(dnc_resource_test PRIVATE deflate)
 target_link_libraries(dnc_vulkan_test PRIVATE SDL3::SDL3-static)

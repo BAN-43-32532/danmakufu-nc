@@ -3,8 +3,7 @@ set(CMAKE_BUILD_TYPE_INIT Release)
 set(CMAKE_CXX_STANDARD 26)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-set(CMAKE_CXX_SCAN_FOR_MODULES ON)
-set(CMAKE_CXX_MODULE_STD ON)
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 # Compiler identification and try_compile run before the platform launchers exist.
 set(dnc_temp_dir "${CMAKE_BINARY_DIR}/.tmp")
@@ -28,6 +27,10 @@ include(cmake/option.cmake)
 include(cmake/platform.cmake)
 include(cmake/optimization.cmake)
 include(cmake/dep.cmake)
+
+# Only project modules import std. Keep vendor targets out of BMI synthesis.
+set(CMAKE_CXX_SCAN_FOR_MODULES ON)
+set(CMAKE_CXX_MODULE_STD ON)
 include(cmake/engine.cmake)
 include(cmake/app.cmake)
 include(cmake/media.cmake)
