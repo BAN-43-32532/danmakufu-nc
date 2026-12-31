@@ -1508,10 +1508,16 @@ class Parser {
   static constexpr unsigned nesting_limit{256};
   unsigned                  parse_depth{};
 
-  [[gnu::cold]] auto fail(std::wstring_view message, int line) -> void {
+  [[gnu::cold]] auto fail(std::wstring_view message, TokenCursor const& at) -> void {
     if (error) return;
     error               = true;
-    error_line          = line;
+    error_line          = at.line;
+    auto const& token   = at.current();
+    // A borrowed string points past its opening delimiter.
+    auto const  opening = token.slice ? (at.stream.wide ? 2u : 1u) : 0u;
+    auto const  offset  = token.offset - opening;
+    if (audit) audit->offset = offset;
+    else engine->error_offset_ = offset;
     auto* error_message = audit ? &audit->error : &engine->error_message_;
     error_message->assign(message);
 
@@ -1530,7 +1536,7 @@ class Parser {
   auto failed(TokenCursor const& cursor) -> bool {
     if (!cursor.error_message.empty() || (audit && cursor.next == tk_invalid)) {
       if (audit) audit->lexical = true;
-      fail(cursor.error_message.empty() ? L"Invalid token" : cursor.error_message, cursor.line);
+      fail(cursor.error_message.empty() ? L"Invalid token" : cursor.error_message, cursor);
     }
     return error;
   }
@@ -1642,7 +1648,7 @@ Parser::Parser(
   if (lex->next != tk_end) {
     constexpr std::wstring_view diagnostic{L"Unable to be interpreted (Don't forget \";\"s).\r\n"
                                            L"(解釈できないものがあります(「;」を忘れていませんか))"};
-    fail(diagnostic, lex->line);
+    fail(diagnostic, *lex);
   }
 }
 
@@ -1747,7 +1753,7 @@ auto Parser::declaration(TokenCursor& scan) -> Declaration {
       continue;
     }
     if (specified) {
-      fail(L"Type already specified", scan.line);
+      fail(L"Type already specified", scan);
       return {};
     }
     specified = true;
@@ -1766,7 +1772,7 @@ auto Parser::declaration(TokenCursor& scan) -> Declaration {
     while (scan.next == tk_open_bra) {
       scan.advance();
       if (scan.next != tk_close_bra || !type.cast) {
-        fail(L"Expected array type", scan.line);
+        fail(L"Expected array type", scan);
         return {};
       }
       ++type.rank;
@@ -1783,19 +1789,19 @@ auto Parser::signature(TokenCursor& scan) -> Signature {
   scan.advance();
   if (scan.next == tk_l) {
     if (procedure) {
-      fail(L"Events and subroutines cannot declare a return type", scan.line);
+      fail(L"Events and subroutines cannot declare a return type", scan);
       return {};
     }
     scan.advance();
     sig.result = declaration(scan);
     if (scan.next != tk_g) {
-      fail(L"Missing '>' in return type", scan.line);
+      fail(L"Missing '>' in return type", scan);
       return {};
     }
     scan.advance();
   }
   if (scan.next != tk_word) {
-    fail(L"Expected routine name", scan.line);
+    fail(L"Expected routine name", scan);
     return {};
   }
   sig.name = scan.word;
@@ -1803,13 +1809,13 @@ auto Parser::signature(TokenCursor& scan) -> Signature {
   if (scan.next == tk_open_par) {
     scan.advance();
     if (procedure && scan.next != tk_close_par) {
-      fail(L"Events and subroutines cannot declare parameters", scan.line);
+      fail(L"Events and subroutines cannot declare parameters", scan);
       return {};
     }
     while (scan.next != tk_close_par && !error) {
       sig.types.push_back(declaration(scan));
       if (scan.next != tk_word) {
-        fail(L"Expected parameter name", scan.line);
+        fail(L"Expected parameter name", scan);
         return {};
       }
       sig.args.push_back(scan.word);
@@ -1818,7 +1824,7 @@ auto Parser::signature(TokenCursor& scan) -> Signature {
       scan.advance();
     }
     if (scan.next != tk_close_par) {
-      fail(L"Missing ')' in parameter list", scan.line);
+      fail(L"Missing ')' in parameter list", scan);
       return {};
     }
     scan.advance();
@@ -1890,7 +1896,7 @@ auto Parser::scan_current_scope(int level, std::vector<SymbolId> const* args, bo
       s.variable = var;
       ++var;
       if (!current_frame->try_emplace((*args)[i], s).second)
-        return fail(L"Duplicate parameter: " + diagnostic_name((*args)[i]), lex2.line);
+        return fail(L"Duplicate parameter: " + diagnostic_name((*args)[i]), lex2);
     }
   }
 
@@ -1935,7 +1941,7 @@ auto Parser::scan_current_scope(int level, std::vector<SymbolId> const* args, bo
         auto       sig = signature(lex2);
         if (error) return;
         if (level == 0 && native(sig.name) && !compatibility_name(spelling(sig.name), engine->dialect_.active))
-          return fail(L"Cannot overload builtin: " + diagnostic_name(sig.name), lex2.line);
+          return fail(L"Cannot overload builtin: " + diagnostic_name(sig.name), lex2);
         auto  kind   = token == tk_function ? CompiledScript::bk_function
                      : token == tk_task     ? CompiledScript::bk_microthread
                                             : CompiledScript::bk_sub;
@@ -1946,9 +1952,9 @@ auto Parser::scan_current_scope(int level, std::vector<SymbolId> const* args, bo
         auto [it, added]  = current_frame->try_emplace(sig.name, Symbol{.level = level, .sub = target, .variable = -1});
         if (!added) {
           auto& slot = it->second;
-          if (slot.variable >= 0) return fail(L"Duplicate symbol: " + diagnostic_name(sig.name), lex2.line);
+          if (slot.variable >= 0) return fail(L"Duplicate symbol: " + diagnostic_name(sig.name), lex2);
           if (!engine->dialect_.semantics.varargs_and_overload || resolve(slot.sub, target->arguments))
-            return fail(L"Duplicate routine signature", lex2.line);
+            return fail(L"Duplicate routine signature", lex2);
           overloads.emplace(target, slot.sub);
           slot.sub = target;
         }
@@ -1964,7 +1970,7 @@ auto Parser::scan_current_scope(int level, std::vector<SymbolId> const* args, bo
         while (lex2.next == tk_word) {
           if (audit && !level) audit->declarations.emplace(spelling(lex2.word));
           if (!current_frame->try_emplace(lex2.word, Symbol{level, nullptr, var++, type}).second)
-            return fail(L"Duplicate variable: " + diagnostic_name(lex2.word), lex2.line);
+            return fail(L"Duplicate variable: " + diagnostic_name(lex2.word), lex2);
           lex2.advance();
           if (lex2.next == tk_assign) {
             int nesting{};
@@ -2004,13 +2010,13 @@ auto Parser::scan_current_scope(int level, std::vector<SymbolId> const* args, bo
       if (failed(lex2)) return;
       {
         if (level == 0 && native(lex2.word) && !compatibility_name(spelling(lex2.word), engine->dialect_.active))
-          return fail(L"Cannot overload builtin: " + diagnostic_name(lex2.word), lex2.line);
+          return fail(L"Cannot overload builtin: " + diagnostic_name(lex2.word), lex2);
         if (current_frame->contains(lex2.word)) {
           constexpr std::wstring_view diagnostic{
             L"Functions and variables of the same name are declared in the same scope.\r\n"
             L"(同じスコープで同名のルーチンが複数宣言されています)"
           };
-          return fail(diagnostic, lex2.line);
+          return fail(diagnostic, lex2);
         }
         CompiledScript::BlockKind kind = (type == tk_sub || type == tk_at) ? CompiledScript::bk_sub
                                        : (type == tk_function)             ? CompiledScript::bk_function
@@ -2053,7 +2059,7 @@ auto Parser::scan_current_scope(int level, std::vector<SymbolId> const* args, bo
         if (current_frame->contains(lex2.word)) {
           constexpr std::wstring_view diagnostic{L"Variables of the same name are declared in the same scope.\r\n"
                                                  L"(同じスコープで同名の変数が複数宣言されています)"};
-          return fail(diagnostic, lex2.line);
+          return fail(diagnostic, lex2);
         }
         Symbol s;
         s.level    = level;
@@ -2079,11 +2085,11 @@ auto Parser::write_operation(CompiledScript::Block* block, Operation op, int cla
   auto const& ids = lex->stream.native->operations[op.index];
   auto*       s   = native(engine->dialect_.semantics.typed_int64 ? ids.typed : ids.plain);
   if (!s || !s->sub)
-    return fail(text::from_codepage(operation_names[op.index], 932) + L" is not defined as an operator.", lex->line);
+    return fail(text::from_codepage(operation_names[op.index], 932) + L" is not defined as an operator.", *lex);
   if (s->sub->arguments != clauses) {
     constexpr std::wstring_view diagnostic{L"Overwriting function does not allow to different argument count.\r\n"
                                            L"(演算子に対応する関数が上書き定義されましたが引数の数が違います)"};
-    return fail(diagnostic, lex->line);
+    return fail(diagnostic, *lex);
   }
 
   block->codes.push_back(
@@ -2095,7 +2101,7 @@ auto Parser::parse_parentheses(CompiledScript::Block* block) -> void {
   if (lex->next != tk_open_par) {
     constexpr std::wstring_view diagnostic{L"\"(\" is nessasary.\r\n"
                                            L"(\"(\"が必要です)"};
-    return fail(diagnostic, lex->line);
+    return fail(diagnostic, *lex);
   }
   if (!advance()) return;
 
@@ -2105,7 +2111,7 @@ auto Parser::parse_parentheses(CompiledScript::Block* block) -> void {
   if (lex->next != tk_close_par) {
     constexpr std::wstring_view diagnostic{L"\")\" is nessasary.\r\n"
                                            L"(\")\"が必要です)"};
-    return fail(diagnostic, lex->line);
+    return fail(diagnostic, *lex);
   }
   if (!advance()) return;
 }
@@ -2124,27 +2130,26 @@ auto Parser::parse_clause(CompiledScript::Block* block) -> void {
     if (!error) convert(block, type);
   } else if (lex->next == tk_funcptr) {
     if (!advance() || lex->next != tk_open_par || !advance() || lex->next != tk_word)
-      return fail(L"__funcptr requires a function name", lex->line);
+      return fail(L"__funcptr requires a function name", *lex);
     auto* item   = search(lex->word);
     auto* target = item ? item->sub : nullptr;
     if (!advance()) return;
     if (lex->next == tk_comma) {
-      if (!advance() || (lex->next != tk_integer && lex->next != tk_real))
-        return fail(L"Invalid argument count", lex->line);
+      if (!advance() || (lex->next != tk_integer && lex->next != tk_real)) return fail(L"Invalid argument count", *lex);
       auto count = lex->next == tk_integer
                    ? static_cast<double>(std::bit_cast<std::int64_t>(lex->stream.numbers[lex->current().payload]))
                    : std::bit_cast<double>(lex->stream.numbers[lex->current().payload]);
-      if (count < 0 || count > 65535) return fail(L"Invalid argument count", lex->line);
+      if (count < 0 || count > 65535) return fail(L"Invalid argument count", *lex);
       if (target) target = resolve(target, static_cast<int>(count));
       if (!advance()) return;
     }
-    if (!target || lex->next != tk_close_par) return fail(L"Invalid function reference", lex->line);
+    if (!target || lex->next != tk_close_par) return fail(L"Invalid function reference", *lex);
     // Preserve the upstream marker and arity, using the stable block index in place of a truncated host pointer.
     auto index = std::ranges::distance(
       engine->blocks.begin(), std::ranges::find_if(engine->blocks, [target](auto const& b) { return &b == target; })
     );
     if (!std::in_range<std::uint16_t>(target->arguments) || !std::in_range<std::uint32_t>(index))
-      return fail(L"Invalid function reference", lex->line);
+      return fail(L"Invalid function reference", *lex);
     auto const handle = 0x6a53000000000000ULL
                       | (static_cast<std::uint64_t>(target->arguments) << 32u)
                       | static_cast<std::uint64_t>(index);
@@ -2197,7 +2202,7 @@ auto Parser::parse_clause(CompiledScript::Block* block) -> void {
       std::wstring diagnostic;
       diagnostic += diagnostic_name(lex->word) + L" is not defined.\r\n";
       diagnostic += L"(" + diagnostic_name(lex->word) + L"は未定義の識別子です)";
-      return fail(diagnostic, lex->line);
+      return fail(diagnostic, *lex);
     }
 
     if (!advance()) return;
@@ -2206,7 +2211,7 @@ auto Parser::parse_clause(CompiledScript::Block* block) -> void {
       if (s->sub->kind != CompiledScript::bk_function) {
         constexpr std::wstring_view diagnostic{L"sub and task cannot call in the statement.\r\n"
                                                L"(subやtaskは式中で呼べません)"};
-        return fail(diagnostic, lex->line);
+        return fail(diagnostic, *lex);
       }
 
       int argc = parse_arguments(block);
@@ -2219,7 +2224,7 @@ auto Parser::parse_clause(CompiledScript::Block* block) -> void {
           to_wide(s->sub->name)
           + L" incorrect number of parameters. Check to make sure you have the correct number of parameters.\r\n";
         diagnostic += L"(" + to_wide(s->sub->name) + L"の引数の数が違います)";
-        return fail(diagnostic, lex->line);
+        return fail(diagnostic, *lex);
       }
 
       if (lex->syntax.typed_declarations && target->id && target->name == "length" && !target->external_binding)
@@ -2249,7 +2254,7 @@ auto Parser::parse_clause(CompiledScript::Block* block) -> void {
     if (lex->next != tk_close_bra) {
       constexpr std::wstring_view diagnostic{L"\"]\" is nessasary.\r\n"
                                              L"(\"]\"が必要です)"};
-      return fail(diagnostic, lex->line);
+      return fail(diagnostic, *lex);
     }
     if (!advance()) return;
   } else if (lex->next == tk_open_abs) {
@@ -2261,7 +2266,7 @@ auto Parser::parse_clause(CompiledScript::Block* block) -> void {
     if (lex->next != tk_close_abs) {
       constexpr std::wstring_view diagnostic{L"\"|\" is nessasary.\r\n"
                                              L"(\"|)\"が必要です)"};
-      return fail(diagnostic, lex->line);
+      return fail(diagnostic, *lex);
     }
     if (!advance()) return;
   } else if (lex->next == tk_open_par) {
@@ -2270,7 +2275,7 @@ auto Parser::parse_clause(CompiledScript::Block* block) -> void {
   } else {
     constexpr std::wstring_view diagnostic{L"Invalid expression.\r\n"
                                            L"(項として無効な式があります)"};
-    return fail(diagnostic, lex->line);
+    return fail(diagnostic, *lex);
   }
 }
 
@@ -2306,7 +2311,7 @@ auto Parser::parse_suffix(CompiledScript::Block* block) -> void {
       if (lex->next != tk_close_bra) {
         constexpr std::wstring_view diagnostic{L"\"]\" is nessasary.\r\n"
                                                L"(\"]\"が必要です)"};
-        return fail(diagnostic, lex->line);
+        return fail(diagnostic, *lex);
       }
       if (!advance()) return;
     }
@@ -2319,7 +2324,7 @@ auto Parser::parse_suffix(CompiledScript::Block* block) -> void {
 
 auto Parser::parse_prefix(CompiledScript::Block* block) -> void {
   Nesting guard{parse_depth};
-  if (parse_depth > nesting_limit) return fail(L"Script nesting limit exceeded", lex->line);
+  if (parse_depth > nesting_limit) return fail(L"Script nesting limit exceeded", *lex);
   if (lex->next == tk_tilde && lex->syntax.bitwise_ops) {
     if (!advance()) return;
     parse_prefix(block);
@@ -2402,7 +2407,7 @@ auto Parser::parse_binary(CompiledScript::Block* block, unsigned minimum) -> voi
       return fail(
         L"Do you not mistake it for \"==\"?\r\n"
         L"(\"==\"と間違えてませんか？)",
-        lex->line
+        *lex
       );
     if (!advance()) return;
     if (!binding.operation) {
@@ -2436,14 +2441,14 @@ auto Parser::parse_binary(CompiledScript::Block* block, unsigned minimum) -> voi
 
 auto Parser::parse_expression(CompiledScript::Block* block) -> void {
   Nesting guard{parse_depth};
-  if (parse_depth > nesting_limit) return fail(L"Script nesting limit exceeded", lex->line);
+  if (parse_depth > nesting_limit) return fail(L"Script nesting limit exceeded", *lex);
   parse_binary(block);
   if (error || lex->next != tk_query) return;
   if (!advance()) return;
   block->codes.emplace_back(lex->line, CompiledScript::pc_case_begin);
   block->codes.emplace_back(lex->line, CompiledScript::pc_case_if_not);
   parse_expression(block);
-  if (lex->next != tk_colon) return fail(L"Missing ':' in conditional expression", lex->line);
+  if (lex->next != tk_colon) return fail(L"Missing ':' in conditional expression", *lex);
   if (!advance()) return;
   block->codes.emplace_back(lex->line, CompiledScript::pc_case_next);
   parse_expression(block);
@@ -2464,7 +2469,7 @@ auto Parser::parse_arguments(CompiledScript::Block* block) -> int {
     if (lex->next != tk_close_par) {
       constexpr std::wstring_view diagnostic{L"\")\" is nessasary.\r\n"
                                              L"(\")\"が必要です)"};
-      fail(diagnostic, lex->line);
+      fail(diagnostic, *lex);
       return 0;
     }
     if (!advance()) return 0;
@@ -2474,7 +2479,7 @@ auto Parser::parse_arguments(CompiledScript::Block* block) -> int {
 
 auto Parser::convert(CompiledScript::Block* block, Declaration const& type) -> void {
   if (error || !type.cast) return;
-  if (type.cast == Operation{"as_void"}) return fail(L"Invalid void value", lex->line);
+  if (type.cast == Operation{"as_void"}) return fail(L"Invalid void value", *lex);
   if (!type.rank) write_operation(block, type.cast, 1);
   else {
     constexpr auto arrays = [] consteval {
@@ -2493,15 +2498,15 @@ auto Parser::convert(CompiledScript::Block* block, Declaration const& type) -> v
 
 auto Parser::parse_declaration(CompiledScript::Block* block) -> void {
   auto type = declaration(*lex);
-  if (type.cast == Operation{"as_void"}) return fail(L"Variable cannot be void", lex->line);
+  if (type.cast == Operation{"as_void"}) return fail(L"Variable cannot be void", *lex);
   for (;;) {
-    if (lex->next != tk_word) return fail(L"Expected variable name", lex->line);
+    if (lex->next != tk_word) return fail(L"Expected variable name", *lex);
     auto& scope_now = frame.back();
     auto [it, added] =
       scope_now.try_emplace(lex->word, Symbol{static_cast<int>(block->level), nullptr, scope_now.slots, type});
     if (added) ++scope_now.slots;
     auto const slot = it->second.variable;
-    if (slot < 0) return fail(L"Name already used by a routine", lex->line);
+    if (slot < 0) return fail(L"Name already used by a routine", *lex);
     if (!advance()) return;
     if (lex->next == tk_assign) {
       if (!advance()) return;
@@ -2513,13 +2518,13 @@ auto Parser::parse_declaration(CompiledScript::Block* block) -> void {
         CompiledScript::pc_assign,
         Code::VariableAddress{static_cast<int>(block->level), static_cast<unsigned>(slot)}
       );
-    } else if (type.fixed) return fail(L"A constant requires an initializer", lex->line);
+    } else if (type.fixed) return fail(L"A constant requires an initializer", *lex);
     if (lex->next != tk_comma || !advance()) return;
   }
 }
 
 auto Parser::parse_assignment(CompiledScript::Block* block, Symbol const& target) -> void {
-  if (target.declaration.fixed) return fail(L"Cannot assign to a constant", lex->line);
+  if (target.declaration.fixed) return fail(L"Cannot assign to a constant", *lex);
   auto const addr    = Code::VariableAddress{target.level, static_cast<unsigned>(target.variable)};
   auto       type    = target.declaration;
   bool const indexed = lex->next == tk_open_bra;
@@ -2532,7 +2537,7 @@ auto Parser::parse_assignment(CompiledScript::Block* block, Symbol const& target
     }
     if (!advance()) return;
     parse_expression(block);
-    if (lex->next != tk_close_bra) return fail(L"Expected ']'", lex->line);
+    if (lex->next != tk_close_bra) return fail(L"Expected ']'", *lex);
     if (!advance()) return;
     block->codes.emplace_back(lex->line, CompiledScript::pc_check_index);
     if (type.rank) --type.rank;
@@ -2556,7 +2561,7 @@ auto Parser::parse_assignment(CompiledScript::Block* block, Symbol const& target
   case tk_right_assign    : name = Operation{"right"}; break;
   case tk_and_assign      : name = Operation{"and"}; break;
   case tk_or_assign       : name = Operation{"or"}; break;
-  default                 : return fail(L"Expected assignment", lex->line);
+  default                 : return fail(L"Expected assignment", *lex);
   }
   if (!advance()) return;
   if (name) {
@@ -2577,7 +2582,7 @@ auto Parser::parse_assignment(CompiledScript::Block* block, Symbol const& target
 }
 
 auto Parser::parse_each(CompiledScript::Block* parent) -> void {
-  if (!advance() || lex->next != tk_open_par || !advance()) return fail(L"Expected '(' after each", lex->line);
+  if (!advance() || lex->next != tk_open_par || !advance()) return fail(L"Expected '(' after each", *lex);
   bool const pair = lex->next == tk_open_par;
   if (pair && !advance()) return;
   std::vector<SymbolId>    names;
@@ -2585,14 +2590,14 @@ auto Parser::parse_each(CompiledScript::Block* parent) -> void {
   for (;;) {
     types.push_back(declaration(*lex));
     if (types.back().fixed || lex->next != tk_word || names.size() >= 2)
-      return fail(L"Invalid iteration variable", lex->line);
+      return fail(L"Invalid iteration variable", *lex);
     names.push_back(lex->word);
     if (!advance()) return;
     if (lex->next != tk_comma) break;
     if (!advance()) return;
   }
-  if (pair && (lex->next != tk_close_par || !advance())) return fail(L"Expected ')' after counters", lex->line);
-  if (lex->next != tk_in && lex->next != tk_colon) return fail(L"Expected 'in' or ':'", lex->line);
+  if (pair && (lex->next != tk_close_par || !advance())) return fail(L"Expected ')' after counters", *lex);
+  if (lex->next != tk_in && lex->next != tk_colon) return fail(L"Expected 'in' or ':'", *lex);
   if (!advance()) return;
   bool const by_ref = lex->next == tk_word && spelling(lex->word) == "ref";
   if (by_ref && !advance()) return;
@@ -2605,7 +2610,7 @@ auto Parser::parse_each(CompiledScript::Block* parent) -> void {
   auto const array = Code::VariableAddress{level, 0};
   parse_expression(block);
   if (error) return;
-  if (lex->next != tk_close_par || !advance()) return fail(L"Expected ')' after array", lex->line);
+  if (lex->next != tk_close_par || !advance()) return fail(L"Expected ')' after array", *lex);
   if (lex->next == tk_loop && !advance()) return;
   auto& ops = block->codes;
   if (!by_ref) write_operation(block, Operation{"$unique"}, 1);
@@ -2638,7 +2643,7 @@ auto Parser::parse_each(CompiledScript::Block* parent) -> void {
 auto Parser::parse_for(CompiledScript::Block* parent) -> void {
   if (!advance()) return;
   if (lex->next == tk_each) return parse_each(parent);
-  if (lex->next != tk_open_par || !advance()) return fail(L"Expected '(' after for", lex->line);
+  if (lex->next != tk_open_par || !advance()) return fail(L"Expected '(' after for", *lex);
   auto* block = engine->new_block(static_cast<int>(parent->level) + 1, CompiledScript::bk_normal);
   enter(block->kind);
   if (lex->next == tk_semicolon) advance();
@@ -2647,7 +2652,7 @@ auto Parser::parse_for(CompiledScript::Block* parent) -> void {
   int ip = static_cast<int>(block->codes.size());
   if (lex->next != tk_semicolon) {
     parse_expression(block);
-    if (lex->next != tk_semicolon) return fail(L"Expected ';' after condition", lex->line);
+    if (lex->next != tk_semicolon) return fail(L"Expected ';' after condition", *lex);
     block->codes.emplace_back(lex->line, CompiledScript::pc_loop_if);
   }
   if (!advance()) return;
@@ -2659,7 +2664,7 @@ auto Parser::parse_for(CompiledScript::Block* parent) -> void {
       if (!advance()) return;
     }
   }
-  if (lex->next != tk_close_par || !advance()) return fail(L"Expected ')' after for step", lex->line);
+  if (lex->next != tk_close_par || !advance()) return fail(L"Expected ')' after for step", *lex);
   auto const step_end = block->codes.size();
   parse_inline_block(block, CompiledScript::bk_loop);
   if (error) return;
@@ -2672,7 +2677,7 @@ auto Parser::parse_for(CompiledScript::Block* parent) -> void {
 
 auto Parser::parse_statements(CompiledScript::Block* block, bool single) -> void {
   Nesting guard{parse_depth};
-  if (parse_depth > nesting_limit) return fail(L"Script nesting limit exceeded", lex->line);
+  if (parse_depth > nesting_limit) return fail(L"Script nesting limit exceeded", *lex);
   while (true) {
     bool need_semicolon = true;
 
@@ -2686,12 +2691,12 @@ auto Parser::parse_statements(CompiledScript::Block* block, bool single) -> void
         return item.kind != CompiledScript::bk_normal;
       });
       if (enclosing == frame.rend() || enclosing->kind != CompiledScript::bk_loop)
-        return fail(L"continue outside loop", lex->line);
+        return fail(L"continue outside loop", *lex);
       block->codes.emplace_back(lex->line, CompiledScript::pc_continue);
       if (!advance()) return;
     } else if (lex->next == tk_async) {
       if (!advance()) return;
-      if (lex->next != tk_open_cur) return fail(L"Expected block after async", lex->line);
+      if (lex->next != tk_open_cur) return fail(L"Expected block after async", *lex);
       parse_inline_block(block, CompiledScript::bk_microthread);
       need_semicolon = false;
     } else if (lex->next == tk_wait) {
@@ -2713,14 +2718,14 @@ auto Parser::parse_statements(CompiledScript::Block* block, bool single) -> void
         std::wstring diagnostic;
         diagnostic += diagnostic_name(lex->word) + L" is not defined.\r\n";
         diagnostic += L"(" + diagnostic_name(lex->word) + L"は未定義の識別子です)";
-        return fail(diagnostic, lex->line);
+        return fail(diagnostic, *lex);
       }
       if (!advance()) return;
       if (
         s->sub
         && (lex->next == tk_assign || lex->next == tk_open_bra || lex->next == tk_inc || lex->next == tk_dec || lex->next == tk_add_assign || lex->next == tk_subtract_assign || lex->next == tk_multiply_assign || lex->next == tk_divide_assign || lex->next == tk_remainder_assign || lex->next == tk_power_assign)
       )
-        return fail(L"Cannot assign to a routine", lex->line);
+        return fail(L"Cannot assign to a routine", *lex);
       if (lex->syntax.typed_declarations && !s->sub) {
         parse_assignment(block, *s);
       } else switch (lex->next) {
@@ -2745,14 +2750,14 @@ auto Parser::parse_statements(CompiledScript::Block* block, bool single) -> void
           if (lex->next != tk_close_bra) {
             constexpr std::wstring_view diagnostic{L"\"]\" is nessasary.\r\n"
                                                    L"(\"]\"が必要です)"};
-            return fail(diagnostic, lex->line);
+            return fail(diagnostic, *lex);
           }
           if (!advance()) return;
           block->codes.push_back(Code(lex->line, CompiledScript::pc_check_index));
           if (lex->next != tk_assign) {
             constexpr std::wstring_view diagnostic{L"\"=\" is nessasary.\r\n"
                                                    L"(\"=\"が必要です)"};
-            return fail(diagnostic, lex->line);
+            return fail(diagnostic, *lex);
           }
           if (!advance()) return;
           parse_expression(block);
@@ -2820,7 +2825,7 @@ auto Parser::parse_statements(CompiledScript::Block* block, bool single) -> void
               L"You cannot call a variable as if it were a function or a subroutine.\r\n"
               L"(変数は関数やsubのようには呼べません)"
             };
-            return fail(diagnostic, lex->line);
+            return fail(diagnostic, *lex);
           }
 
           int argc = parse_arguments(block);
@@ -2833,7 +2838,7 @@ auto Parser::parse_statements(CompiledScript::Block* block, bool single) -> void
               to_wide(s->sub->name)
               + L" incorrect number of parameters. Check to make sure you have the correct number of parameters.\r\n";
             diagnostic += L"(" + to_wide(s->sub->name) + L"の引数の数が違います)";
-            return fail(diagnostic, lex->line);
+            return fail(diagnostic, *lex);
           }
 
           block->codes.push_back(Code(lex->line, CompiledScript::pc_call, target, static_cast<unsigned>(argc)));
@@ -2844,11 +2849,11 @@ auto Parser::parse_statements(CompiledScript::Block* block, bool single) -> void
       if (lex->next != tk_word) {
         constexpr std::wstring_view diagnostic{L"Symbol name is nessasary.\r\n"
                                                L"(識別子が必要です)"};
-        return fail(diagnostic, lex->line);
+        return fail(diagnostic, *lex);
       }
 
       Symbol* s = search(lex->word);
-      if (!s || s->sub || s->variable < 0) return fail(L"Invalid variable declaration", lex->line);
+      if (!s || s->sub || s->variable < 0) return fail(L"Invalid variable declaration", *lex);
 
       if (!advance()) return;
       if (lex->next == tk_assign) {
@@ -2916,14 +2921,14 @@ auto Parser::parse_statements(CompiledScript::Block* block, bool single) -> void
       if (lex->next != tk_open_par) {
         constexpr std::wstring_view diagnostic{L"\"(\" is nessasary.\r\n"
                                                L"(\"(\"が必要です)"};
-        return fail(diagnostic, lex->line);
+        return fail(diagnostic, *lex);
       }
       if (!advance()) return;
 
       Declaration counter_type;
       if (lex->syntax.typed_declarations) {
         counter_type = declaration(*lex);
-        if (counter_type.fixed) return fail(L"Loop counter cannot be const", lex->line);
+        if (counter_type.fixed) return fail(L"Loop counter cannot be const", *lex);
       } else if (lex->next == tk_let || lex->next == tk_real_keyword) {
         if (!advance()) return;
       }
@@ -2931,7 +2936,7 @@ auto Parser::parse_statements(CompiledScript::Block* block, bool single) -> void
       if (lex->next != tk_word) {
         constexpr std::wstring_view diagnostic{L"The symbol name is nessasary.\r\n"
                                                L"(識別子が必要です)"};
-        return fail(diagnostic, lex->line);
+        return fail(diagnostic, *lex);
       }
 
       auto const s = lex->word;
@@ -2941,7 +2946,7 @@ auto Parser::parse_statements(CompiledScript::Block* block, bool single) -> void
       if (lex->next != tk_in && !(lex->syntax.typed_declarations && lex->next == tk_colon)) {
         constexpr std::wstring_view diagnostic{L"\"in\" is nessasary.\r\n"
                                                L"(inが必要です)"};
-        return fail(diagnostic, lex->line);
+        return fail(diagnostic, *lex);
       }
       if (!advance()) return;
 
@@ -2951,7 +2956,7 @@ auto Parser::parse_statements(CompiledScript::Block* block, bool single) -> void
       if (lex->next != tk_range) {
         constexpr std::wstring_view diagnostic{L"\"..\" is nessasary.\r\n"
                                                L"(\"..\"が必要です)"};
-        return fail(diagnostic, lex->line);
+        return fail(diagnostic, *lex);
       }
       if (!advance()) return;
 
@@ -2961,7 +2966,7 @@ auto Parser::parse_statements(CompiledScript::Block* block, bool single) -> void
       if (lex->next != tk_close_par) {
         constexpr std::wstring_view diagnostic{L"\")\" is nessasary.\r\n"
                                                L"(\")\"が必要です)"};
-        return fail(diagnostic, lex->line);
+        return fail(diagnostic, *lex);
       }
       if (!advance()) return;
 
@@ -3042,7 +3047,7 @@ auto Parser::parse_statements(CompiledScript::Block* block, bool single) -> void
         if (lex->next != tk_open_par) {
           constexpr std::wstring_view diagnostic{L"\"(\" is nessasary.\r\n"
                                                  L"(\"(\"が必要です)"};
-          return fail(diagnostic, lex->line);
+          return fail(diagnostic, *lex);
         }
         block->codes.push_back(Code(lex->line, CompiledScript::pc_case_begin));
         do {
@@ -3066,7 +3071,7 @@ auto Parser::parse_statements(CompiledScript::Block* block, bool single) -> void
         if (lex->next != tk_close_par) {
           constexpr std::wstring_view diagnostic{L"\")\" is nessasary.\r\n"
                                                  L"(\")\"が必要です)"};
-          return fail(diagnostic, lex->line);
+          return fail(diagnostic, *lex);
         }
         if (!advance()) return;
 
@@ -3093,7 +3098,7 @@ auto Parser::parse_statements(CompiledScript::Block* block, bool single) -> void
       // Classic Script.cpp resolves break on the executing call chain.
       // ph3sx Parser::scan_final rejects an unlinked loop jump instead.
       if (lex->syntax.typed_declarations && (enclosing == frame.rend() || enclosing->kind != CompiledScript::bk_loop))
-        return fail(L"break outside loop", lex->line);
+        return fail(L"break outside loop", *lex);
       if (!advance()) return;
       block->codes.push_back(Code(lex->line, CompiledScript::pc_break_loop));
     } else if (lex->next == tk_return) {
@@ -3110,7 +3115,7 @@ auto Parser::parse_statements(CompiledScript::Block* block, bool single) -> void
         if (s == nullptr) {
           constexpr std::wstring_view diagnostic{L"\"return\" can call in function only.\r\n"
                                                  L"(ここはfunctionの中ではありません)"};
-          return fail(diagnostic, lex->line);
+          return fail(diagnostic, *lex);
         }
 
         convert(block, s->declaration);
@@ -3127,7 +3132,7 @@ auto Parser::parse_statements(CompiledScript::Block* block, bool single) -> void
       auto*      target = routines.at(lex->index);
       auto       sig    = signature(*lex);
       if (error) return;
-      if (event && target->level > 1) return fail(L"Events must be declared at top level", lex->line);
+      if (event && target->level > 1) return fail(L"Events must be declared at top level", *lex);
       if (event) events[target->name] = target;
       if (target->level > 1) target->lexical_parent = block;
       parse_block(target, &sig.args, target->kind == CompiledScript::bk_function);
@@ -3140,17 +3145,17 @@ auto Parser::parse_statements(CompiledScript::Block* block, bool single) -> void
       if (lex->next != tk_word) {
         constexpr std::wstring_view diagnostic{L"Symbol name is nessasary.\r\n"
                                                L"(識別子が必要です)"};
-        return fail(diagnostic, lex->line);
+        return fail(diagnostic, *lex);
       }
 
       Symbol* s = search(lex->word);
-      if (!s || !s->sub) return fail(L"Invalid routine declaration", lex->line);
+      if (!s || !s->sub) return fail(L"Invalid routine declaration", *lex);
 
       if (is_event) {
         if (s->sub->level > 1) {
           constexpr std::wstring_view diagnostic{L"\"@\" cannot use in inner function and task.\r\n"
                                                  L"(イベントを深い階層に記述することはできません)"};
-          return fail(diagnostic, lex->line);
+          return fail(diagnostic, *lex);
         }
         events[s->sub->name] = s->sub;
       }
@@ -3167,7 +3172,7 @@ auto Parser::parse_statements(CompiledScript::Block* block, bool single) -> void
               if (lex->next != tk_word) {
                 constexpr std::wstring_view diagnostic{L"Function parameter is nessasary.\r\n"
                                                        L"(仮引数が必要です)"};
-                return fail(diagnostic, lex->line);
+                return fail(diagnostic, *lex);
               }
             }
             args.push_back(lex->word);
@@ -3178,7 +3183,7 @@ auto Parser::parse_statements(CompiledScript::Block* block, bool single) -> void
           if (lex->next != tk_close_par) {
             constexpr std::wstring_view diagnostic{L"\")\" is nessasary.\r\n"
                                                    L"(\")\"が必要です)"};
-            return fail(diagnostic, lex->line);
+            return fail(diagnostic, *lex);
           }
           if (!advance()) return;
         }
@@ -3189,7 +3194,7 @@ auto Parser::parse_statements(CompiledScript::Block* block, bool single) -> void
           if (lex->next != tk_close_par) {
             constexpr std::wstring_view diagnostic{L"\")\" is nessasary.\r\n"
                                                    L"(\")\"が必要…というか\"(\"要らんです)"};
-            return fail(diagnostic, lex->line);
+            return fail(diagnostic, *lex);
           }
           if (!advance()) return;
         }
@@ -3225,7 +3230,7 @@ auto Parser::parse_block(CompiledScript::Block* block, std::vector<SymbolId> con
   if (!single && lex->next != tk_open_cur) {
     constexpr std::wstring_view diagnostic{L"\"{\" is nessasary.\r\n"
                                            L"(\"{\"が必要です)"};
-    return fail(diagnostic, lex->line);
+    return fail(diagnostic, *lex);
   }
   if (!single && !advance()) return;
 
@@ -3243,7 +3248,7 @@ auto Parser::parse_block(CompiledScript::Block* block, std::vector<SymbolId> con
     block->arguments = static_cast<int>(args->size());
     for (unsigned i = 0; i < args->size(); ++i) {
       Symbol* s = search((*args)[i]);
-      if (!s || s->sub || s->variable < 0) return fail(L"Invalid parameter", lex->line);
+      if (!s || s->sub || s->variable < 0) return fail(L"Invalid parameter", *lex);
       if (parameters.contains(block)) {
         s->declaration = parameters.at(block).at(i);
         convert(block, s->declaration);
@@ -3258,14 +3263,14 @@ auto Parser::parse_block(CompiledScript::Block* block, std::vector<SymbolId> con
   if (error) return;
   leave();
   if (single) {
-    if (start == lex->index && lex->next != tk_end) fail(L"Expected statement", lex->line);
+    if (start == lex->index && lex->next != tk_end) fail(L"Expected statement", *lex);
     return;
   }
 
   if (lex->next != tk_close_cur) {
     constexpr std::wstring_view diagnostic{L"\"}\" is nessasary.\r\n"
                                            L"(\"}\"が必要です)"};
-    return fail(diagnostic, lex->line);
+    return fail(diagnostic, *lex);
   }
   if (!advance()) return;
 }
