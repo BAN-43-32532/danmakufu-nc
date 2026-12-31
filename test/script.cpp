@@ -3113,6 +3113,16 @@ auto parser_boundaries() -> void {
     fixture::script_engine chain{&types, std::string{"let x=1<2<3;"}, 0, nullptr, profile};
     check(chain.error());
   }
+  // Wide lookahead skips field-access dots until it enters the corresponding block.
+  // A malformed outer expression wins even when another routine follows it.
+  auto const             outer = IncludeExpander::normalize(std::string{"missing();\nfunction F(){return a.b;}"});
+  fixture::script_engine first{&types, outer, 0, nullptr};
+  check(first.error() && first.error_line() == 1 && first.error_message().starts_with(L"missing "));
+  auto const             inner = IncludeExpander::normalize(std::string{"function F(){\nreturn 1. ;}"});
+  fixture::script_engine second{&types, inner, 0, nullptr};
+  check(
+    second.error() && second.error_line() == 2 && second.error_message().starts_with(L"It's script does not allow")
+  );
   // Exercise both sides of every byte boundary in a 256-bit register.
   constexpr unsigned width = 32;
   for (unsigned n = 0; n <= width + 1; ++n) {

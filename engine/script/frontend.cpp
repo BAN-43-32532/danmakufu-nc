@@ -323,7 +323,7 @@ class Lexer {
   std::vector<wchar_t> string_value;
   std::string          numeric;
   int                  line;
-  // Only the primary scanner records these. Lookahead scanners have their own cursor.
+  // Collect literal line breaks once, in source order, for legacy line offsets.
   std::vector<int>*    literal_newlines{};
 
   Lexer(char const* source, char const* end, SyntaxFeatures features): line(1), syntax(features), current(source) {
@@ -1199,13 +1199,14 @@ struct NativeLease {
 };
 
 struct TokenStream: TokenStorage {
-  ParserPool*        owner{};
-  std::string_view   source;
-  SyntaxFeatures     syntax;
-  NativeIndex const* native;
-  StringInterner     names;
-  std::wstring_view  failure;
-  bool               wide{};
+  ParserPool*                    owner{};
+  std::string_view               source;
+  SyntaxFeatures                 syntax;
+  NativeIndex const*             native;
+  StringInterner                 names;
+  std::wstring_view              failure;
+  std::vector<std::wstring_view> deferred;
+  bool                           wide{};
 
   TokenStream(
     std::span<char const> data,
@@ -1246,8 +1247,29 @@ struct TokenStream: TokenStorage {
       );
       if (!lexer.spelling.empty()) token.payload = names.intern(lexer.spelling, !wide).value;
       switch (token.kind) {
-      case tk_end     :
-      case tk_invalid : failure = std::move(lexer.error_message); break;
+      case tk_end    :
+      case tk_invalid: {
+        // The classic wide lookahead only interprets delimiters, comments,
+        // literals and the first token after a newline inside nested blocks.
+        // Keep other lexical faults on their token until its scope is read.
+        if (
+          wide
+          && !openings.empty()
+          && lexer.position() > lexer.start
+          && lexer.line == tokens[index - 1].line
+          && !lexer.error_message.empty()
+        ) {
+          auto const leading = static_cast<unsigned char>(*lexer.start);
+          if (lexer.start[1] == 0 && (leading == '.' || ascii_digit(leading))) {
+            deferred.push_back(std::exchange(lexer.error_message, {}));
+            token.kind    = tk_invalid;
+            token.payload = static_cast<std::uint32_t>(deferred.size());
+            continue;
+          }
+        }
+        failure = lexer.error_message;
+        break;
+      }
       case tk_open_cur: openings.push_back(index); break;
       case tk_close_cur:
         if (!openings.empty()) {
@@ -1351,7 +1373,10 @@ struct TokenCursor {
     auto const& token = tokens[index++];
     next              = token.kind;
     line              = token.line;
-    if (next == tk_end || next == tk_invalid) error_message = stream.failure;
+    if (next == tk_invalid && token.payload) {
+      error_message = stream.deferred[token.payload - 1];
+      next          = tk_end;
+    } else if (next == tk_end || next == tk_invalid) error_message = stream.failure;
     if (token.identifier) word = {token.payload};
   }
 
