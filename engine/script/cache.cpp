@@ -1,5 +1,6 @@
 module dnc.engine.script;
 import std;
+import dnc.engine.script.cache_build;
 import dnc.engine.core.directory;
 import dnc.engine.core.type;
 
@@ -35,6 +36,14 @@ constexpr std::uint64_t classic_revision = 25;
 constexpr std::uint64_t revision         = 26;
 // Only IR containing nested function owners or multiline offsets needs the extension.
 constexpr std::uint64_t scope_revision   = 27;
+
+// Only classic portable IR retains the audited baseline identity. Native
+// code and extended wire formats still require the current build.
+constexpr auto cache_build(std::wstring_view suffix, std::uint64_t version) noexcept -> std::uint64_t {
+  if (suffix == L".src" || suffix == L".seq") return 0;
+  if (suffix == L".ir" && version == classic_revision) return classic_ir_build;
+  return DNC_NATIVE_BUILD;
+}
 
 auto supported(std::wstring_view suffix, std::uint64_t version) -> bool {
   return version == classic_revision || (suffix == L".ir" && (version == revision || version == scope_revision));
@@ -106,8 +115,7 @@ auto Cache::CleanupHistory::clean_stale(std::wstring const& folder) -> void {
       continue;
     }
     if (!modern || current.signature != magic || !supported(suffix, current.version)) continue;
-    bool const expired =
-      ((suffix == L".ir" || suffix == L".sse2" || suffix == L".avx2") && current.build != DNC_NATIVE_BUILD);
+    bool const expired = suffix != L".src" && current.build != cache_build(suffix, current.version);
     if (expired) {
       std::filesystem::remove(it->path(), ec);
       ec.clear();
@@ -407,14 +415,13 @@ auto read_file(Cache const& cache, auto& cleanup, wchar_t const* suffix, Input& 
   Header         h{};
   // Bound the optional cache by the 32-bit source reader and actual file size.
   constexpr auto max_i32 = static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());
-  auto           ok =
-    file->read_exact(0, std::as_writable_bytes(std::span(&h, 1)))
-    && h.signature == magic
-    && supported(suffix, h.version)
-    && h.build == (std::wstring_view(suffix) == L".src" || std::wstring_view(suffix) == L".seq" ? 0 : DNC_NATIVE_BUILD)
-    && h.key == cache.key
-    && h.length <= std::ranges::min(max_i32, cache.max_bytes)
-    && h.length + sizeof h == *size;
+  auto           ok      = file->read_exact(0, std::as_writable_bytes(std::span(&h, 1)))
+                        && h.signature == magic
+                        && supported(suffix, h.version)
+                        && h.build == cache_build(suffix, h.version)
+                        && h.key == cache.key
+                        && h.length <= std::ranges::min(max_i32, cache.max_bytes)
+                        && h.length + sizeof h == *size;
   if (ok) {
     input.version = h.version;
     input.storage = ByteStorage<std::byte>{static_cast<std::size_t>(h.length)};
@@ -440,14 +447,7 @@ auto write_file(
   constexpr auto max_i32 = static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());
   if (bytes.size() > max_i32) return;
   if (!io::directories(io::native_path(cache.directory))) return;
-  Header const h{
-    magic,
-    version,
-    std::wstring_view(suffix) == L".src" || std::wstring_view(suffix) == L".seq" ? 0 : DNC_NATIVE_BUILD,
-    cache.key,
-    bytes.size(),
-    fingerprint(bytes)
-  };
+  Header const h{magic, version, cache_build(suffix, version), cache.key, bytes.size(), fingerprint(bytes)};
   if (!io::atomic_write(io::native_path(filename(cache, suffix)), bytes, false, std::as_bytes(std::span(&h, 1))))
     return;
 }

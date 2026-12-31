@@ -44,6 +44,7 @@ foreach(unit IN LISTS signature_sources)
     file(SHA256 "${unit}" unit_hash)
     string(APPEND native_signature "${unit_hash}")
 endforeach()
+include(cmake/ir.cmake)
 string(SHA256 native_signature "${native_signature}")
 string(SUBSTRING "${native_signature}" 0 16 native_signature)
 set_property(SOURCE engine/script/native_windows.cpp APPEND PROPERTY COMPILE_DEFINITIONS

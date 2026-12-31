@@ -1,0 +1,6 @@
+export module dnc.engine.script.cache_build;
+import std;
+
+export namespace engine::script {
+inline constexpr std::uint64_t classic_ir_build{0x@classic_ir_signature@ULL};
+}  // namespace engine::script
