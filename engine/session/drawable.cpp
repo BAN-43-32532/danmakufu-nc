@@ -193,8 +193,8 @@ Label::Label() {
 auto Label::set_font_type(std::string_view name) -> void {
   auto const wide      = io::wide_path(name).substr(0, 31);
   options.font.family  = wide;
-  auto const is_jp_tag = [](std::string_view text) noexcept {
-    return text.contains("ゴシック") || text.contains("明朝") || text.contains("メイリオ");
+  auto const is_jp_tag = [](std::string_view family) noexcept {
+    return family.contains("ゴシック") || family.contains("明朝") || family.contains("メイリオ");
   };
   bool const shift_jis = is_jp_tag(name) || ranges::any_of(wide, [](wchar_t ch) noexcept {
     return (ch >= 0x3040 && ch <= 0x30ff) || (ch >= 0xff01 && ch <= 0xff5e);
