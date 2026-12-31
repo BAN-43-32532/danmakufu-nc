@@ -16,17 +16,15 @@ set_source_files_properties(engine/asset/image_windows.cpp engine/graphics/probe
     PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS;WIDL_C_INLINE_WRAPPERS")
 set_source_files_properties(engine/audio/system_windows.cpp PROPERTIES COMPILE_DEFINITIONS "CINTERFACE;COBJMACROS")
 
-if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    include("${CMAKE_CURRENT_LIST_DIR}/../compiler/mingw.cmake")
-endif()
+set(dnc_windows_compiler_1_GNU "mingw")
+include("${CMAKE_CURRENT_LIST_DIR}/../compiler/${dnc_windows_compiler_${MINGW}_${CMAKE_CXX_COMPILER_ID}}.cmake" OPTIONAL)
 
 function(dnc_configure_gui_app target description rc_file ico_file)
     set_target_properties(${target} PROPERTIES WIN32_EXECUTABLE TRUE)
     target_include_directories(${target} PRIVATE "$<$<COMPILE_LANGUAGE:RC>:${PROJECT_SOURCE_DIR}/app>")
-    if(MINGW)
-        target_link_options(${target} PRIVATE ${dnc_resource_specs} -municode
-            "$<$<CONFIG:Release>:-Wl,-Map=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${target}.map>")
-    endif()
+    target_link_options(${target} PRIVATE
+        "$<$<BOOL:${MINGW}>:${dnc_resource_specs};-municode>"
+        "$<$<AND:$<BOOL:${MINGW}>,$<CONFIG:Release>>:-Wl,-Map=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${target}.map>")
     set_property(SOURCE "${rc_file}" APPEND PROPERTY OBJECT_DEPENDS
         "${PROJECT_SOURCE_DIR}/app/dnc.manifest" "${PROJECT_SOURCE_DIR}/app/${ico_file}")
     set(resource "${PROJECT_BINARY_DIR}/${target}_version.rc")

@@ -24,7 +24,11 @@ function(dnc_opus_decoder)
     list(FILTER units INCLUDE REGEX "(^|/)(src/(${core})|silk/(${silk})|celt/.*)[.]c$")
     list(FILTER units EXCLUDE REGEX "/celt_encoder[.]c$")
     set_property(TARGET opus PROPERTY SOURCES "${units}")
+    # Upstream dec_API.c constrains nb_subfr to 2 or 4 on every valid path;
+    # GNU LTO IPA value-range analysis still warns in silk/decode_indices.c at link time.
     target_compile_options(opus PRIVATE -ffunction-sections -fdata-sections)
+    set_property(SOURCE "${opus_SOURCE_DIR}/silk/decode_indices.c" TARGET_DIRECTORY opus APPEND PROPERTY
+        COMPILE_OPTIONS "$<$<C_COMPILER_ID:GNU>:-fno-lto;-Wno-stringop-overflow>")
 endfunction()
 dnc_opus_decoder()
 dnc_dependency(opusfile xiph/opusfile a55c164e9891a9326188b7d4d216ec9a88373739 DOWNLOAD_ONLY YES)
