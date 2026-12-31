@@ -146,7 +146,12 @@ auto visual_presets() -> void {
     && resolve_sprite_sampler(sprite_filter::bicubic, true) == sampler_mode::bicubic_wrap
   );
   auto options = default_options();
-  check(match_visual_preset(options) == hd_smooth && options.size() == 38);
+  // The original 38 settings plus input delay and prediction mode.
+  constexpr auto default_option_count = 38uz + 2;
+  check(match_visual_preset(options) == hd_smooth && options.size() == default_option_count);
+  check(options.at("dynamic_frame_delay") == "1" && is_flag("dynamic_frame_delay"));
+  check(options.at("high_refresh_mode") == "strict" && valid_option("high_refresh_mode", "experience"));
+  check(valid_option("high_refresh_mode", "strict") && !valid_option("high_refresh_mode", "unknown"));
   check(options.at("separate_text") == "1" && is_flag("separate_text") && make_present_config({}).separate_text);
   check(
     valid_option("separate_text", "0") && valid_option("separate_text", "1") && !valid_option("separate_text", "2")
