@@ -1,13 +1,14 @@
 """Build Windows multi-resolution icon (.ico) and 1024px master assets for dnc_config (R3 I-beam wrench).
 
-Design spec (confirmed target: R3 凹槽修长机械扳手 + P2 温润暖中性灰哑光塑料):
+Design spec (confirmed target: R3 凹槽机械扳手 W4 分级加肥 + P2 温润暖中性灰哑光塑料):
   - Base: production dnc.exe brushed-metal Yin-Yang (plate +42 deg, orthogonal eyes +132 deg,
           rho=2.0 transparent cusp notches, arc-tangent grazing exclusion, sqrt(n) optical scaling)
           placed at (256, 256), R=256, r=128 inside viewBox="0 0 512 512"
   - Hexagonal eyes (cornerFrac=0.12): upper white rotated 135 deg (+15 deg mod 60 deg) flush with
     the 45 deg wrench jaw; lower black upright (0 deg)
-  - Wrench: R3 forged arc-head I-beam wrench, 45 deg BL->TR (rotate 135 deg), mirror-symmetric,
-            flat chamfered butt, zero stroke, zero metallic streaks, zero cutout gap
+  - Wrench: R3 forged arc-head I-beam wrench with W4 optical fattening (hw=27 at >=64px,
+            31 at 48px, 32.5 at 40px, 34 at 32px, 37 at <=24px), 45 deg BL->TR (rotate 135 deg),
+            mirror-symmetric, flat chamfered butt, zero stroke, zero metallic streaks, zero cutout gap
   - P2 matte plastic: #8C8B87 -> #807F7B -> #71706C; recessed groove #6D6C68 -> #767571 -> #7D7C78
     (groove & soft contact shadow dy=1.8, blur=2.8, opacity=0.24 enabled ONLY at >=48px)
 
@@ -345,14 +346,30 @@ def build_streaks(
     return "\n      ".join(elems), line_count
 
 
-def build_r3_ibeam_paths(eye_r: float, clearance: float, is_small_px: bool) -> tuple[str, str]:
-    """Exact R3 forged arc-head I-beam open-end wrench with C1-tangent concave neck & flat chamfered butt."""
-    jaw_front_x = 20.5
-    head_cx = 14.0
-    head_r = 71.0 if is_small_px else 68.0
+def wrench_profile(target_px: int) -> dict[str, float]:
+    """W4 optical-split wrench profile: restrained >=64px, progressively fattened <=48px."""
+    if target_px <= 24:
+        return dict(head_r=90.0, head_cx=20.0, jaw_front_x=28.0, hw=37.0, neck_x=146.0, clearance=6.4, groove_hw=11.5)
+    if target_px <= 32:
+        return dict(head_r=86.0, head_cx=19.0, jaw_front_x=27.0, hw=34.0, neck_x=140.0, clearance=5.5, groove_hw=11.5)
+    if target_px <= 40:
+        return dict(head_r=84.0, head_cx=18.5, jaw_front_x=26.5, hw=32.5, neck_x=138.0, clearance=5.2, groove_hw=11.5)
+    if target_px <= 48:
+        return dict(head_r=82.0, head_cx=18.0, jaw_front_x=26.0, hw=31.0, neck_x=136.0, clearance=5.0, groove_hw=11.5)
+    return dict(head_r=76.0, head_cx=16.0, jaw_front_x=24.0, hw=27.0, neck_x=128.0, clearance=4.0, groove_hw=10.2)
+
+
+def build_r3_ibeam_paths(eye_r: float, target_px: int) -> tuple[str, str, float]:
+    """Exact R3 forged arc-head I-beam open-end wrench with W4 optical fattening & flat chamfered butt."""
+    p = wrench_profile(target_px)
+    jaw_front_x = p["jaw_front_x"]
+    head_cx = p["head_cx"]
+    head_r = p["head_r"]
     neck_join_angle_deg = 44.0
-    neck_x = 118.0
-    hw = 25.0 if is_small_px else 22.0
+    neck_x = p["neck_x"]
+    hw = p["hw"]
+    clearance = p["clearance"]
+    groove_hw = p["groove_hw"]
     r_butt = 5.0
     # Exact 8-bit 2D Gaussian corner shadow reach (stdDeviation=2.8, opacity=0.24) is 5.0 SVG units:
     # places the unclipped shadow flush against x=0 with zero X<0 overflow and zero wasted left gap.
@@ -410,8 +427,8 @@ def build_r3_ibeam_paths(eye_r: float, clearance: float, is_small_px: bool) -> t
         f"Q {pt(-jaw_front_x, -jaw_half)} {pt(ux_tip_in, -jaw_half)}",
         "Z",
     ])
-    groove_d = rounded_rect_path(126.0, -8.2, butt_x - 22.0, 8.2, 3.6)
-    return body_d, groove_d
+    groove_d = rounded_rect_path(neck_x + 8.0, -groove_hw, butt_x - 22.0, groove_hw, min(4.8, groove_hw * 0.44))
+    return body_d, groove_d, groove_hw
 
 
 def build_svg_for_size(
@@ -480,8 +497,7 @@ def build_svg_for_size(
     hex_w_d = hex_path(eye_wx, eye_wy, eye_r, 0.12)
     hex_b_d = hex_path(eye_bx, eye_by, eye_r, 0.12)
 
-    clearance = 5.0 if is_small_px else 4.0
-    wrench_d, groove_d = build_r3_ibeam_paths(eye_r, clearance, is_small_px)
+    wrench_d, groove_d, groove_hw = build_r3_ibeam_paths(eye_r, target_px)
     use_groove = target_px >= 48
     use_shadow = include_shadow_filter and (target_px >= 48)
 
@@ -498,7 +514,7 @@ def build_svg_for_size(
         return "\n      ".join(f'<stop offset="{off}" stop-color="{col}"/>' for off, col in stops)
 
     groove_grad = (
-        f'<linearGradient id="groove" gradientUnits="userSpaceOnUse" x1="0" y1="-8.5" x2="0" y2="8.5">'
+        f'<linearGradient id="groove" gradientUnits="userSpaceOnUse" x1="0" y1="{fmt(-groove_hw)}" x2="0" y2="{fmt(groove_hw)}">'
         f'<stop offset="0%" stop-color="{GROOVE_STOPS[0]}"/>'
         f'<stop offset="50%" stop-color="{GROOVE_STOPS[1]}"/>'
         f'<stop offset="100%" stop-color="{GROOVE_STOPS[2]}"/>'
@@ -542,7 +558,7 @@ def build_svg_for_size(
 
     svg = f"""<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="{target_px}" height="{target_px}">
-  <!-- dnc_config R3 I-beam wrench + P2 matte plastic ({target_px}px optical tier, sqrt(n)={density_scale:.2f}, plate +42 deg, eyes +132 deg) -->
+  <!-- dnc_config R3 I-beam wrench W4 + P2 matte plastic ({target_px}px optical tier, sqrt(n)={density_scale:.2f}, plate +42 deg, eyes +132 deg) -->
   <defs>
     <linearGradient id="pw" gradientUnits="userSpaceOnUse" x1="{fmt(cx - R * ux)}" y1="{fmt(cy - R * uy)}" x2="{fmt(cx + R * ux)}" y2="{fmt(cy + R * uy)}">
       {stops_xml(pw_stops)}
@@ -556,7 +572,7 @@ def build_svg_for_size(
     <linearGradient id="eb" gradientUnits="userSpaceOnUse" x1="{fmt(eye_bx - eye_r * ex)}" y1="{fmt(eye_by - eye_r * ey)}" x2="{fmt(eye_bx + eye_r * ex)}" y2="{fmt(eye_by + eye_r * ey)}">
       {stops_xml(eb_stops)}
     </linearGradient>
-    <linearGradient id="plast" gradientUnits="userSpaceOnUse" x1="0" y1="-58" x2="0" y2="58">
+    <linearGradient id="plast" gradientUnits="userSpaceOnUse" x1="0" y1="-78" x2="0" y2="78">
       <stop offset="0%" stop-color="{PLASTIC_STOPS[0]}"/>
       <stop offset="50%" stop-color="{PLASTIC_STOPS[1]}"/>
       <stop offset="100%" stop-color="{PLASTIC_STOPS[2]}"/>
@@ -656,7 +672,7 @@ def build_verify_sheet(
     font_s = ImageFont.truetype("msyh.ttc", 12)
 
     draw.rectangle([0, 0, W, 88], fill=(224, 228, 235, 255))
-    draw.text((28, 16), "dnc_config 图标包 (.ico) 回读校验 + 1024px 母版预览（R3 凹槽修长机械扳手）", fill=(18, 20, 24, 255), font=font_t)
+    draw.text((28, 16), "dnc_config 图标包 (.ico) 回读校验 + 1024px 母版预览（R3 W4 分级加肥）", fill=(18, 20, 24, 255), font=font_t)
     draw.text(
         (28, 52),
         "上方三行帧均从 dnc_config.ico 反向解析解码（验证 Y 轴、R/B 通道、Alpha 与 AND 掩码）；下方为 1024px 细节裁切与 dnc.ico 并排盲测",
@@ -694,7 +710,7 @@ def build_verify_sheet(
     draw.rectangle([28, by0, W - 28, by1], fill=(228, 231, 236, 255), outline=(190, 194, 200, 255))
     draw.text(
         (44, by0 + 10),
-        f"上限母版 — dnc_config.svg / dnc_config.png (1024×1024  {counts_1024['white']}条/半  阵眼{counts_1024['eye_w']}条  R3 + P2 哑光塑料)",
+        f"上限母版 — dnc_config.svg / dnc_config.png (1024×1024  {counts_1024['white']}条/半  阵眼{counts_1024['eye_w']}条  R3 W4 + P2 哑光塑料)",
         fill=(22, 24, 28, 255),
         font=font,
     )

@@ -8,6 +8,10 @@ from io import BytesIO
 
 from PIL import Image
 
+# Store 16-40px frames as uncompressed DIB32 for broad legacy loader compatibility
+# and >=48px frames as lossless PNG to match app/dnc.ico and app/dnc_archiver.ico.
+PNG_MIN_SIZE = 48
+
 
 def encode_dib_entry(im: Image.Image) -> bytes:
     im = im.convert("RGBA")
@@ -52,7 +56,7 @@ def write_ico(frames: list[Image.Image], out_path: pathlib.Path) -> list[tuple[i
         if w != h or not 1 <= w <= 256 or w in seen:
             raise ValueError(f"Invalid or duplicate icon frame {w}x{h}")
         seen.add(w)
-        if w == 256:
+        if w >= PNG_MIN_SIZE:
             payload, fmt_lbl = encode_png_entry(im), "PNG"
         else:
             payload, fmt_lbl = encode_dib_entry(im), "DIB32"

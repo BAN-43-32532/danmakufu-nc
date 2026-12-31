@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="1024" height="1024">
-  <!-- dnc_config R3 I-beam wrench + P2 matte plastic (1024px optical tier, sqrt(n)=5.66, plate +42 deg, eyes +132 deg) -->
+  <!-- dnc_config R3 I-beam wrench W4 + P2 matte plastic (1024px optical tier, sqrt(n)=5.66, plate +42 deg, eyes +132 deg) -->
   <defs>
     <linearGradient id="pw" gradientUnits="userSpaceOnUse" x1="65.75" y1="84.7" x2="446.25" y2="427.3">
       <stop offset="0%" stop-color="#CFD5DF"/>
@@ -24,12 +24,12 @@
       <stop offset="40%" stop-color="#3D434F"/>
       <stop offset="100%" stop-color="#101217"/>
     </linearGradient>
-    <linearGradient id="plast" gradientUnits="userSpaceOnUse" x1="0" y1="-58" x2="0" y2="58">
+    <linearGradient id="plast" gradientUnits="userSpaceOnUse" x1="0" y1="-78" x2="0" y2="78">
       <stop offset="0%" stop-color="#8C8B87"/>
       <stop offset="50%" stop-color="#807F7B"/>
       <stop offset="100%" stop-color="#71706C"/>
     </linearGradient>
-    <linearGradient id="groove" gradientUnits="userSpaceOnUse" x1="0" y1="-8.5" x2="0" y2="8.5"><stop offset="0%" stop-color="#6D6C68"/><stop offset="50%" stop-color="#767571"/><stop offset="100%" stop-color="#7D7C78"/></linearGradient>
+    <linearGradient id="groove" gradientUnits="userSpaceOnUse" x1="0" y1="-10.2" x2="0" y2="10.2"><stop offset="0%" stop-color="#6D6C68"/><stop offset="50%" stop-color="#767571"/><stop offset="100%" stop-color="#7D7C78"/></linearGradient>
     <filter id="soft-shadow" x="-18%" y="-18%" width="136%" height="142%"><feDropShadow dx="0" dy="1.8" stdDeviation="2.8" flood-color="#000000" flood-opacity="0.24"/></filter>
     <linearGradient id="mask-w" gradientUnits="userSpaceOnUse" x1="210.75" y1="4.03" x2="166.75" y2="40.03">
       <stop offset="0%" stop-color="#000000"/>
@@ -296,7 +296,7 @@
       <path d="M 275.5,94.85 L 254.77,117.88" fill="none" stroke="#FFFFFF" stroke-opacity="0.62" stroke-width="1.10" stroke-linecap="butt"/>
   </g>
   <g transform="translate(256,128) rotate(135)" filter="url(#soft-shadow)">
-    <path d="M -17.5,-44.21 L 20.02,-44.21 Q 23.22,-44.21 24.98,-41.65 L 48.87,-2.64 Q 50.43,0 48.87,2.64 L 24.98,41.65 Q 23.22,44.21 20.02,44.21 L -17.5,44.21 Q -20.5,44.21 -20.5,48.41 L -20.5,52.16 Q -20.5,58.6 -16.3,60.88 A 68,68 0 0,0 62.92,47.24 C 86.05,23.28 94.86,22 118,22 L 330.47,22 Q 335.47,22 335.47,17 L 335.47,-17 Q 335.47,-22 330.47,-22 L 118,-22 C 94.86,-22 86.05,-23.28 62.92,-47.24 A 68,68 0 0,0 -16.3,-60.88 Q -20.5,-58.6 -20.5,-52.16 L -20.5,-48.41 Q -20.5,-44.21 -17.5,-44.21 Z" fill="url(#plast)"/>
-    <path d="M 126,-4.6 Q 126,-8.2 129.6,-8.2 L 309.87,-8.2 Q 313.47,-8.2 313.47,-4.6 L 313.47,4.6 Q 313.47,8.2 309.87,8.2 L 129.6,8.2 Q 126,8.2 126,4.6 Z" fill="url(#groove)"/>
+    <path d="M -21,-44.21 L 20.02,-44.21 Q 23.22,-44.21 24.98,-41.65 L 48.87,-2.64 Q 50.43,0 48.87,2.64 L 24.98,41.65 Q 23.22,44.21 20.02,44.21 L -21,44.21 Q -24,44.21 -24,48.41 L -24,58.18 Q -24,64.62 -19.8,67.04 A 76,76 0 0,0 70.67,52.79 C 94.75,27.86 103.92,27 128,27 L 325.47,27 Q 330.47,27 330.47,22 L 330.47,-22 Q 330.47,-27 325.47,-27 L 128,-27 C 103.92,-27 94.75,-27.86 70.67,-52.79 A 76,76 0 0,0 -19.8,-67.04 Q -24,-64.62 -24,-58.18 L -24,-48.41 Q -24,-44.21 -21,-44.21 Z" fill="url(#plast)"/>
+    <path d="M 136,-5.71 Q 136,-10.2 140.49,-10.2 L 303.98,-10.2 Q 308.47,-10.2 308.47,-5.71 L 308.47,5.71 Q 308.47,10.2 303.98,10.2 L 140.49,10.2 Q 136,10.2 136,5.71 Z" fill="url(#groove)"/>
   </g>
 </svg>
