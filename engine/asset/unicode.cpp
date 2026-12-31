@@ -1,5 +1,6 @@
 module dnc.engine.asset.unicode;
 import std;
+import dnc.engine.core.parse;
 
 namespace engine::text {
 namespace {
@@ -56,61 +57,8 @@ constexpr auto invalid = std::unexpected(error::invalid_stream);
 auto from_utf8(std::string_view text) -> result<std::wstring> {
   std::wstring out;
   out.reserve(text.size());
-  for (std::size_t i = 0; i < text.size();) {
-    auto const b0 = static_cast<unsigned char>(text[i]);
-    if (b0 < 0x80u) {
-      out.push_back(static_cast<wchar_t>(b0));
-      ++i;
-      continue;
-    }
-    char32_t cp{};
-    if (b0 >= 0xc2u && b0 <= 0xdfu) {
-      if (i + 1 >= text.size()) return invalid;
-      auto const b1 = static_cast<unsigned char>(text[i + 1]);
-      if ((b1 & 0xc0u) != 0x80u) return invalid;
-      cp = (char32_t{b0 & 0x1fu} << 6u) | char32_t{b1 & 0x3fu};
-      i += 2;
-    } else if (b0 >= 0xe0u && b0 <= 0xefu) {
-      if (i + 2 >= text.size()) return invalid;
-      auto const b1 = static_cast<unsigned char>(text[i + 1]);
-      auto const b2 = static_cast<unsigned char>(text[i + 2]);
-      if ((b1 & 0xc0u) != 0x80u || (b2 & 0xc0u) != 0x80u || (b0 == 0xe0u && b1 < 0xa0u) || (b0 == 0xedu && b1 >= 0xa0u))
-        return invalid;
-      cp = (char32_t{b0 & 0x0fu} << 12u) | (char32_t{b1 & 0x3fu} << 6u) | char32_t{b2 & 0x3fu};
-      i += 3;
-    } else if (b0 >= 0xf0u && b0 <= 0xf4u) {
-      if (i + 3 >= text.size()) return invalid;
-      auto const b1 = static_cast<unsigned char>(text[i + 1]);
-      auto const b2 = static_cast<unsigned char>(text[i + 2]);
-      auto const b3 = static_cast<unsigned char>(text[i + 3]);
-      if (
-        (b1 & 0xc0u) != 0x80u
-        || (b2 & 0xc0u) != 0x80u
-        || (b3 & 0xc0u) != 0x80u
-        || (b0 == 0xf0u && b1 < 0x90u)
-        || (b0 == 0xf4u && b1 >= 0x90u)
-      )
-        return invalid;
-      cp = (char32_t{b0 & 0x07u} << 18u)
-         | (char32_t{b1 & 0x3fu} << 12u)
-         | (char32_t{b2 & 0x3fu} << 6u)
-         | char32_t{b3 & 0x3fu};
-      i += 4;
-    } else {
-      return invalid;
-    }
-    if constexpr (sizeof(wchar_t) == 2) {
-      if (cp < 0x10000u) {
-        out.push_back(static_cast<wchar_t>(cp));
-      } else {
-        cp -= 0x10000u;
-        out.push_back(static_cast<wchar_t>(0xd800u + (cp >> 10u)));
-        out.push_back(static_cast<wchar_t>(0xdc00u + (cp & 0x3ffu)));
-      }
-    } else {
-      out.push_back(static_cast<wchar_t>(cp));
-    }
-  }
+
+  if (!parse::utf8(text, [&](char32_t cp) { append_point(out, cp); })) return invalid;
   return out;
 }
 

@@ -21,6 +21,7 @@ import dnc.test.fixture;
 import dnc.app.diagnostic;
 import dnc.engine.core.type;
 import dnc.engine.sim.world;
+import dnc.engine.simd;
 import dnc.engine.stg.game;
 import dnc.engine.stg.metadata;
 import dnc.engine.sim.ecs;
@@ -3055,6 +3056,105 @@ void local_frames() {
   check(!frame->stack.length && !caller->stack.length);
 }
 
+auto lex_blocks() -> void {
+  using engine::simd::TextRun;
+  engine::simd::Plan plan;
+  constexpr auto     width = 32uz;  // AVX2 register bytes. Test one byte short through two full registers.
+  for (auto tier: {"scalar", "sse2", "avx2"}) {
+    if (!plan.select(tier)) continue;
+    for (auto const kind: {TextRun::space, TextRun::identifier, TextRun::quoted, TextRun::line, TextRun::block}) {
+      auto const stop = kind == TextRun::block      ? '*'
+                      : kind == TextRun::quoted     ? '\\'
+                      : kind == TextRun::identifier ? '-'
+                                                    : '\n';
+      for (auto stride: {1uz, 2uz}) {
+        for (auto offset = 0uz; offset < width; offset += stride) {
+          std::array<char, 2 * width> input{};
+          for (auto i = 0uz; i < input.size(); i += stride) input[i] = kind == TextRun::space ? ' ' : 'a';
+          input[offset]     = stop;
+          auto const length = engine::simd::ascii_run(plan.level(), kind, input, stride == 2);
+          if (plan.level() == engine::simd::tier::scalar) check(!length);
+          else check(length == offset);
+          auto const tail = engine::simd::ascii_run(plan.level(), kind, std::span{input}.first(offset), stride == 2);
+          check(tail <= offset && tail % stride == 0);
+        }
+      }
+    }
+  }
+}
+
+auto parser_boundaries() -> void {
+  fixture::script_type_manager         types;
+  Runtime                              runtime;
+  fixture::script_engine::Installation installed{runtime};
+  for (auto const profile:
+       {DialectProfile::ph3_woo_default(),
+        DialectProfile::ph3sx_130_default(),
+        DialectProfile::ph3sx_default(),
+        DialectProfile::zlabel_default()}) {
+    // A local routine shadows explicit calls but cannot intercept arithmetic.
+    auto const             source = std::string{R"(
+   function F(){
+     function add(x,y){return x-y;}
+     return add(8,5)+(2+3)*2;
+   }
+   assert(F()==13,"scope");
+   assert(2^3^2==512,"power");
+   assert(16/4/2==2,"left");
+   assert((|-2|)==2,"absolute");
+   )"};
+    fixture::script_engine program{&types, source, 0, nullptr, profile};
+    check(!program.get_error());
+    fixture::script_machine machine{&program};
+    machine.run();
+    check(!machine.get_error());
+    fixture::script_engine collision{&types, std::string{"function add(x,y){return x;}"}, 0, nullptr, profile};
+    check(collision.error() && collision.error_message().starts_with(L"Cannot overload builtin:"));
+    fixture::script_engine chain{&types, std::string{"let x=1<2<3;"}, 0, nullptr, profile};
+    check(chain.error());
+  }
+  // Wide lookahead skips field-access dots until it enters the corresponding block.
+  // A malformed outer expression wins even when another routine follows it.
+  auto const             outer = IncludeExpander::normalize(std::string{"missing();\nfunction F(){return a.b;}"});
+  fixture::script_engine first{&types, outer, 0, nullptr};
+  check(first.error() && first.error_line() == 1 && first.error_message().starts_with(L"missing "));
+  auto const             inner = IncludeExpander::normalize(std::string{"function F(){\nreturn 1. ;}"});
+  fixture::script_engine second{&types, inner, 0, nullptr};
+  check(
+    second.error() && second.error_line() == 2 && second.error_message().starts_with(L"It's script does not allow")
+  );
+  // Exercise both sides of every byte boundary in a 256-bit register.
+  constexpr unsigned width = 32;
+  for (unsigned n = 0; n <= width + 1; ++n) {
+    auto const pad = std::string(n, 'a');
+    auto const source =
+      std::string(n, ' ') + "/*" + pad + "*/ //" + pad + "\nlet x" + pad + "=\"" + pad + "\";\n" + "let bad=missing;";
+    auto const wide = IncludeExpander::normalize(source);
+    for (auto const& bytes: {std::vector<char>(source.begin(), source.end()), wide}) {
+      fixture::script_engine program{&types, bytes, 0, nullptr};
+      check(program.error() && program.error_line() == 3 && program.error_message().starts_with(L"missing "));
+    }
+  }
+  auto const             typed = DialectProfile::ph3sx_default();
+  fixture::script_engine operators{
+    &types,
+    std::string{R"(
+ int a=7~/2;
+ a<<=2;
+ assert(a==12,"quotient");
+ assert((1|2&4)==1,"bits");
+ assert((1==1 ? 0==1 ? 2 : 3 : 4)==3,"conditional");
+ )"},
+    0,
+    nullptr,
+    typed
+  };
+  check(!operators.error());
+  fixture::script_machine machine{&operators};
+  machine.run();
+  check(!machine.get_error());
+}
+
 void syntax() {
   fixture::script_type_manager types;
   auto                         compile = [&](std::string source) {
@@ -5371,7 +5471,7 @@ void split_line_text(fs::path const& root) {
   }
   check(fs::remove(path));
 
-  using Dx     = engine::dx::DxScript;
+  using Dx = engine::dx::DxScript;
   using engine::text::to_codepage;
   auto const                  archive = engine::io::utf8_path((root / "unicode.dat").native());
   constexpr std::wstring_view title   = L"00|2|Super-Ancient Lifeblood|超古代の生き血";
@@ -5592,7 +5692,6 @@ void multiline_literals() {
 }
 
 void script_directories() {
-
   auto const root = fs::path(fixture::PathProperty::get_module_directory()) / "script_directory_test";
   auto const main = root / "main.txt", included = root / "sub" / "child.txt";
   fs::create_directories(included.parent_path());
@@ -5836,6 +5935,8 @@ int main(int argc, char** argv) {
   local_frames();
   global_constants();
   portable_literals_and_switches();
+  lex_blocks();
+  parser_boundaries();
   syntax();
   failed_start();
   reentrant();

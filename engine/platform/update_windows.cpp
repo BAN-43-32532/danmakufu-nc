@@ -9,6 +9,7 @@ module;
 // clang-format on
 module dnc.engine.platform.update;
 import std;
+import dnc.engine.core.parse;
 import dnc.engine.core.callback;
 import dnc.vendor.sdl;
 import dnc.engine.platform;
@@ -100,57 +101,75 @@ auto url(std::string_view input) -> std::expected<Url, UpdateError> {
 }
 
 // UTF-8 JSON. Require literal Unicode, no duplicate members; unknown future fields are skipped strictly.
-struct Reader {
-  std::string_view in;
 
-  auto space() -> void {
-    while (!in.empty() && std::string_view(" \r\n\t").contains(in.front())) in.remove_prefix(1);
+namespace parsing = engine::parse;
+
+struct Reader: parsing::Cursor {
+  explicit Reader(std::string_view input) noexcept: Cursor{input} {}
+
+  auto space() noexcept -> void { trim(" \r\n\t"); }
+
+  auto take(char ch) noexcept -> bool {
+    auto candidate = branch();
+    candidate.trim(" \r\n\t");
+    if (!candidate.take(ch)) return false;
+    return commit(candidate);
   }
 
-  auto take(char ch) -> bool {
-    space();
-    if (!in.starts_with(ch)) return false;
-    in.remove_prefix(1);
-    return true;
-  }
-
-  auto string(std::string& out) -> bool {
-    if (!take('"')) return false;
-    while (!in.empty()) {
-      char c = in.front();
-      in.remove_prefix(1);
-      if (c == '"') return true;
-      if (static_cast<unsigned char>(c) < 32) return false;
-      if (c == '\\') {
-        if (in.empty()) return false;
-        auto pos = std::string_view("\"\\/nrt").find(in.front());
-        if (pos == in.npos) return false;
-        c = "\"\\/\n\r\t"[pos];
-        in.remove_prefix(1);
+  // Known field names contain no characters that can be represented by
+  // the legacy key escape set. Only escaped extension keys need scratch.
+  auto string(std::string& out, std::string_view* borrowed = nullptr) -> bool {
+    if (!take('"')) return reject(parsing::Error::string);
+    auto start = rest;
+    bool escaped{};
+    while (!rest.empty()) {
+      auto const c = rest.front();
+      if (static_cast<unsigned char>(c) < 0x20) return reject(parsing::Error::string);
+      if (c != '"' && c != '\\') {
+        rest.remove_prefix(1);
+        continue;
       }
-      out.push_back(c);
+      auto const run = start.substr(0, start.size() - rest.size());
+      rest.remove_prefix(1);
+      if (c == '"') {
+        if (borrowed && !escaped) *borrowed = run;
+        else {
+          out.append(run);
+          if (borrowed) *borrowed = out;
+        }
+        return true;
+      }
+      if (rest.empty()) return reject(parsing::Error::string);
+      constexpr std::string_view escapes{"\"\\/nrt"}, decoded{"\"\\/\n\r\t"};
+      auto const                 pos = escapes.find(rest.front());
+      if (pos == escapes.npos) return reject(parsing::Error::string);
+      escaped = true;
+      out.append(run);
+      out.push_back(decoded[pos]);
+      rest.remove_prefix(1);
+      start = rest;
     }
-    return false;
+    return reject(parsing::Error::string);
   }
 
   auto skip_string() -> bool {
     if (!take('"')) return false;
-    while (!in.empty()) {
-      char c = in.front();
-      in.remove_prefix(1);
+    while (!rest.empty()) {
+      char c = rest.front();
+      rest.remove_prefix(1);
       if (c == '"') return true;
       if (static_cast<unsigned char>(c) < 32) return false;
       if (c == '\\') {
-        if (in.empty()) return false;
-        char e = in.front();
-        in.remove_prefix(1);
+        if (rest.empty()) return false;
+        char e = rest.front();
+        rest.remove_prefix(1);
         if (e == 'u') {
-          if (in.size() < 4) return false;
+          if (rest.size() < 4) return false;
           for (unsigned i = 0; i < 4; ++i) {
-            char h = in[i];
+            char h = rest[i];
             if (!((h >= '0' && h <= '9') || (h >= 'a' && h <= 'f') || (h >= 'A' && h <= 'F'))) return false;
           }
-          in.remove_prefix(4);
+          rest.remove_prefix(4);
         } else if (!std::string_view("\"\\/bfnrt").contains(e)) return false;
       }
     }
@@ -159,22 +178,22 @@ struct Reader {
 
   auto skip_number() -> bool {
     space();
-    if (in.starts_with('-')) in.remove_prefix(1);
-    if (in.empty()) return false;
-    if (in.front() == '0') in.remove_prefix(1);
-    else if (in.front() >= '1' && in.front() <= '9') {
-      while (!in.empty() && in.front() >= '0' && in.front() <= '9') in.remove_prefix(1);
+    if (rest.starts_with('-')) rest.remove_prefix(1);
+    if (rest.empty()) return false;
+    if (rest.front() == '0') rest.remove_prefix(1);
+    else if (rest.front() >= '1' && rest.front() <= '9') {
+      while (!rest.empty() && rest.front() >= '0' && rest.front() <= '9') rest.remove_prefix(1);
     } else return false;
-    if (in.starts_with('.')) {
-      in.remove_prefix(1);
-      if (in.empty() || in.front() < '0' || in.front() > '9') return false;
-      while (!in.empty() && in.front() >= '0' && in.front() <= '9') in.remove_prefix(1);
+    if (rest.starts_with('.')) {
+      rest.remove_prefix(1);
+      if (rest.empty() || rest.front() < '0' || rest.front() > '9') return false;
+      while (!rest.empty() && rest.front() >= '0' && rest.front() <= '9') rest.remove_prefix(1);
     }
-    if (in.starts_with('e') || in.starts_with('E')) {
-      in.remove_prefix(1);
-      if (in.starts_with('+') || in.starts_with('-')) in.remove_prefix(1);
-      if (in.empty() || in.front() < '0' || in.front() > '9') return false;
-      while (!in.empty() && in.front() >= '0' && in.front() <= '9') in.remove_prefix(1);
+    if (rest.starts_with('e') || rest.starts_with('E')) {
+      rest.remove_prefix(1);
+      if (rest.starts_with('+') || rest.starts_with('-')) rest.remove_prefix(1);
+      if (rest.empty() || rest.front() < '0' || rest.front() > '9') return false;
+      while (!rest.empty() && rest.front() >= '0' && rest.front() <= '9') rest.remove_prefix(1);
     }
     return true;
   }
@@ -182,11 +201,11 @@ struct Reader {
   auto skip_value(unsigned depth = 0) -> bool {
     if (depth > limit::max_update_depth) return false;
     space();
-    if (in.empty()) return false;
-    switch (in.front()) {
+    if (rest.empty()) return false;
+    switch (rest.front()) {
     case '"': return skip_string();
     case '{': {
-      in.remove_prefix(1);
+      rest.remove_prefix(1);
       if (take('}')) return true;
       do {
         if (!skip_string() || !take(':') || !skip_value(depth + 1)) return false;
@@ -194,7 +213,7 @@ struct Reader {
       return take('}');
     }
     case '[': {
-      in.remove_prefix(1);
+      rest.remove_prefix(1);
       if (take(']')) return true;
       do {
         if (!skip_value(depth + 1)) return false;
@@ -202,16 +221,16 @@ struct Reader {
       return take(']');
     }
     case 't':
-      if (!in.starts_with("true")) return false;
-      in.remove_prefix(4);
+      if (!rest.starts_with("true")) return false;
+      rest.remove_prefix(4);
       return true;
     case 'f':
-      if (!in.starts_with("false")) return false;
-      in.remove_prefix(5);
+      if (!rest.starts_with("false")) return false;
+      rest.remove_prefix(5);
       return true;
     case 'n':
-      if (!in.starts_with("null")) return false;
-      in.remove_prefix(4);
+      if (!rest.starts_with("null")) return false;
+      rest.remove_prefix(4);
       return true;
     default: return skip_number();
     }
@@ -219,26 +238,72 @@ struct Reader {
 
   auto size(std::uint64_t& value) -> bool {
     space();
-    if (in.empty() || in.front() == '0') return false;
-    auto [end, ec] = std::from_chars(in.data(), in.data() + in.size(), value);
-    if (ec != std::errc{} || value > limit::max_update_asset_bytes) return false;
-    in.remove_prefix(static_cast<std::size_t>(end - in.data()));
-    return true;
+    if (rest.empty() || rest.front() == '0') return false;
+
+    return number(value) && value <= limit::max_update_asset_bytes;
   }
 
   auto revision(std::uint32_t& value) -> bool {
     space();
-    if (in.empty()) return false;
-    if (in.front() == '0') {
-      in.remove_prefix(1);
-      if (!in.empty() && in.front() >= '0' && in.front() <= '9') return false;
+    if (rest.empty()) return false;
+    if (rest.front() == '0') {
+      rest.remove_prefix(1);
+      if (!rest.empty() && rest.front() >= '0' && rest.front() <= '9') return false;
       value = 0;
       return true;
     }
-    if (in.front() < '1' || in.front() > '9') return false;
-    auto [end, ec] = std::from_chars(in.data(), in.data() + in.size(), value);
-    if (ec != std::errc{} || value > 999999999u) return false;
-    in.remove_prefix(static_cast<std::size_t>(end - in.data()));
+    if (rest.front() < '1' || rest.front() > '9') return false;
+
+    // The release format accepts up to nine revision digits.
+    constexpr auto max_revision = 999999999u;
+    return number(value) && value <= max_revision;
+  }
+};
+
+enum class Group : std::uint8_t { metadata, asset, archiver };
+
+struct StringField {
+  std::string& dest;
+  Group        group{Group::metadata};
+};
+
+struct SizeField {
+  std::uint64_t& dest;
+  Group          group{Group::asset};
+};
+
+struct RevisionField {
+  std::uint32_t& dest;
+  Group          group{Group::metadata};
+};
+
+struct ManifestFields {
+  StringField   version, archive_file;
+  RevisionField revision;
+  StringField   dnc_file, config_file, dnc_sha256, config_sha256, archiver_url, archiver_sha256;
+  SizeField     dnc_size, config_size, archiver_size;
+  StringField   notes_en, notes_zh, notes_ja;
+};
+
+// Preserve duplicate rejection for unrecognized extensions too. Ordinary
+// keys borrow the input. Escapes and excess extensions use cold storage.
+struct Extensions {
+  // A second schema's worth of extension keys fits inline.
+  static constexpr auto                     capacity = 16;
+  std::array<std::string_view, capacity>    keys{};
+  std::size_t                               count{};
+  std::vector<std::string_view>             extra;
+  std::vector<std::unique_ptr<std::string>> escaped;
+
+  auto insert(std::string_view name, std::string& scratch) -> bool {
+    auto const inline_keys = std::span{keys}.first(count);
+    if (std::ranges::contains(inline_keys, name) || std::ranges::contains(extra, name)) return false;
+    if (!scratch.empty()) {
+      escaped.push_back(std::make_unique<std::string>(std::move(scratch)));
+      name = *escaped.back();
+    }
+    if (count < keys.size()) keys[count++] = name;
+    else extra.push_back(name);
     return true;
   }
 };
@@ -472,70 +537,62 @@ auto parse(ManifestInput input) -> ManifestResult {
   auto       base             = url(endpoint);
   bool const from_zip         = endpoint.ends_with(".zip");
   if (!base || (!endpoint.ends_with("/manifest.json") && !from_zip)) return std::unexpected{UpdateError::invalid_url};
-  if (json.size() > limit::max_update_manifest_bytes || !text::from_utf8(json))
+  if (json.size() > limit::max_update_manifest_bytes || !parsing::utf8(json, [](char32_t) {}))
     return std::unexpected{UpdateError::invalid_manifest};
   Reader r{json};
   if (!r.take('{')) return std::unexpected{UpdateError::invalid_manifest};
-  Manifest              m;
-  std::set<std::string> keys;
-  bool                  any_asset_field = false;
+
+  Manifest       m;
+  ManifestFields fields{
+    .version         = {m.tag},
+    .archive_file    = {m.archive_url},
+    .revision        = {m.revision},
+    .dnc_file        = {m.game.url, Group::asset},
+    .config_file     = {m.config.url, Group::asset},
+    .dnc_sha256      = {m.game.sha256, Group::asset},
+    .config_sha256   = {m.config.sha256, Group::asset},
+    .archiver_url    = {m.archiver.url, Group::archiver},
+    .archiver_sha256 = {m.archiver.sha256, Group::archiver},
+    .dnc_size        = {m.game.size},
+    .config_size     = {m.config.size},
+    .archiver_size   = {m.archiver.size, Group::archiver},
+    .notes_en        = {m.notes[0]},
+    .notes_zh        = {m.notes[1]},
+    .notes_ja        = {m.notes[2]}
+  };
+  Extensions    extensions;
+  std::uint64_t seen{};
+  bool          any_asset_field{}, archiver{};
   do {
-    std::string k;
-    if (!r.string(k) || !keys.insert(k).second || !r.take(':')) return std::unexpected{UpdateError::invalid_manifest};
-    if (k == "revision") {
-      if (!r.revision(m.revision)) return std::unexpected{UpdateError::invalid_version};
-      continue;
-    }
-    if (k == "dnc_size" || k == "config_size" || k == "archiver_size") {
-      any_asset_field = true;
-      if (!r.size(k == "archiver_size" ? m.archiver.size : k == "dnc_size" ? m.game.size : m.config.size))
-        return std::unexpected{UpdateError::invalid_asset};
-      continue;
-    }
-    if (
-      k == "version"
-      || k == "archive_file"
-      || k == "dnc_file"
-      || k == "config_file"
-      || k == "dnc_sha256"
-      || k == "config_sha256"
-      || k == "archiver_url"
-      || k == "archiver_sha256"
-      || k == "notes_en"
-      || k == "notes_zh"
-      || k == "notes_ja"
-    ) {
-      std::string v;
-      if (!r.string(v) || v.size() > limit::max_update_field_bytes)
-        return std::unexpected{UpdateError::invalid_manifest};
-      if (k == "version") m.tag = v;
-      else if (k == "archive_file") m.archive_url = std::move(v);
-      else if (k == "dnc_file") {
-        any_asset_field = true;
-        m.game.url      = v;
-      } else if (k == "config_file") {
-        any_asset_field = true;
-        m.config.url    = v;
-      } else if (k == "dnc_sha256") {
-        any_asset_field = true;
-        m.game.sha256   = v;
-      } else if (k == "config_sha256") {
-        any_asset_field = true;
-        m.config.sha256 = v;
-      } else if (k == "archiver_url" || k == "archiver_sha256") {
-        any_asset_field                                            = true;
-        (k == "archiver_url" ? m.archiver.url : m.archiver.sha256) = std::move(v);
-      } else if (k == "notes_en") m.notes[0] = v;
-      else if (k == "notes_zh") m.notes[1] = v;
-      else if (k == "notes_ja") m.notes[2] = v;
-      continue;
-    }
-    if (!r.skip_value()) return std::unexpected{UpdateError::invalid_manifest};
+    std::string      scratch;
+    std::string_view key;
+    if (!r.string(scratch, &key) || !r.take(':')) return std::unexpected{UpdateError::invalid_manifest};
+    auto       reason = UpdateError::invalid_manifest;
+    bool       accepted{};
+    bool const known = parsing::field(fields, key, [&](auto field, std::size_t index) {
+      auto const bit = std::uint64_t{1} << index;
+      if (seen & bit) {
+        r.reject(parsing::Error::duplicate);
+        return;
+      }
+      seen            |= bit;
+      any_asset_field |= field.group != Group::metadata;
+      archiver        |= field.group == Group::archiver;
+      if constexpr (std::same_as<decltype(field), RevisionField>) {
+        reason   = UpdateError::invalid_version;
+        accepted = r.revision(field.dest);
+      } else if constexpr (std::same_as<decltype(field), SizeField>) {
+        reason   = UpdateError::invalid_asset;
+        accepted = r.size(field.dest);
+      } else accepted = r.string(field.dest) && field.dest.size() <= limit::max_update_field_bytes;
+    });
+    if (!known) accepted = extensions.insert(key, scratch) && r.skip_value();
+    if (!accepted) return std::unexpected{reason};
   } while (r.take(','));
   if (!r.take('}')) return std::unexpected{UpdateError::invalid_manifest};
   if (!version(m.tag)) return std::unexpected{UpdateError::invalid_version};
   r.space();
-  if (!r.in.empty()) return std::unexpected{UpdateError::invalid_manifest};
+  if (!r.rest.empty()) return std::unexpected{UpdateError::invalid_manifest};
   if (!m.archive_url.empty()) {
     if (m.archive_url.starts_with('/') || !m.archive_url.ends_with(".zip"))
       return std::unexpected{UpdateError::invalid_asset};
@@ -547,13 +604,7 @@ auto parse(ManifestInput input) -> ManifestResult {
   }
   if (any_asset_field) {
     for (auto asset: {&m.game, &m.config, &m.archiver}) {
-      if (
-        asset == &m.archiver
-        && !keys.contains("archiver_url")
-        && !keys.contains("archiver_sha256")
-        && !keys.contains("archiver_size")
-      )
-        continue;
+      if (asset == &m.archiver && !archiver) continue;
       auto& file = asset->url;
       if (!asset->size || !hex64(asset->sha256) || file.empty() || file.starts_with('/'))
         return std::unexpected{UpdateError::invalid_asset};

@@ -327,6 +327,7 @@ struct SourceAudit {
   std::wstring          error;
   int                   line{};
   bool                  lexical{};
+  std::uint32_t         offset{};
 };
 
 [[nodiscard]] auto audit_source(std::span<char const> source, DialectProfile profile) -> SourceAudit;
@@ -356,6 +357,19 @@ struct EventRouter {
 
 enum class EventOp : std::uint8_t { none, type, argument, count, result, notify };
 
+// Owned by the installation, shared by its loading workers. Published
+// registries keep stable addresses until all those workers have joined.
+struct ParserPool {
+  struct State;
+
+  struct Delete {
+    auto operator()(State*) const noexcept -> void;
+  };
+
+  std::mutex                     gate;
+  std::unique_ptr<State, Delete> state;
+};
+
 class CompiledScript {
  public:
   CompiledScript();
@@ -373,6 +387,9 @@ class CompiledScript {
   [[nodiscard]] auto error_message() const noexcept -> std::wstring const& { return error_message_; }
 
   [[nodiscard]] auto error_line() const noexcept -> int { return error_line_; }
+
+  // Byte offset in the expanded source, including its encoding marker.
+  [[nodiscard]] auto error_offset() const noexcept -> std::uint32_t { return error_offset_; }
 
   [[nodiscard]] auto need_source() const noexcept -> bool { return need_source_; }
 
@@ -419,9 +436,10 @@ class CompiledScript {
   CompiledScript(CompiledScript const&)                    = delete;
   auto operator=(CompiledScript const&) -> CompiledScript& = delete;
 
-  bool         error_{};
-  std::wstring error_message_;
-  int          error_line_{};
+  bool          error_{};
+  std::wstring  error_message_;
+  int           error_line_{};
+  std::uint32_t error_offset_{};
 
   TypeRegistry* type_manager{};
 
@@ -505,6 +523,7 @@ class CompiledScript {
     friend class CompiledScript;
     static inline Installation* active_{};
     Runtime&                    runtime_;
+    ParserPool                  parser_{};
     VmRuntimeHooks              hooks_;
     Installation*               previous_;
 

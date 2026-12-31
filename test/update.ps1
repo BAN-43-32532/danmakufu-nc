@@ -174,7 +174,7 @@ try {
     $rows=$server.Requests.ToArray()
     $fast=@($rows | Where-Object Item1 -eq 'fast/manifest.json')
     $slow=@($rows | Where-Object Item1 -eq 'slow/manifest.json')
-    if ($fast.Count -ne 18 -or $slow.Count -ne 18) { throw 'Request count' }
+    if ($fast.Count -ne 18 -or $slow.Count -ne 18) { throw "Expected 18 requests per source, fast=$($fast.Count) slow=$($slow.Count)" }
     foreach ($i in 0..17) {
         if ([Math]::Abs($fast[$i].Item2-$slow[$i].Item2) -ge 0.150) { throw 'Sources not concurrent' }
     }

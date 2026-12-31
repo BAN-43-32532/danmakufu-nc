@@ -40,6 +40,23 @@ auto capabilities() noexcept -> Capabilities {
 #endif
 }
 
+auto ascii_run(
+  [[maybe_unused]] tier                  level,
+  [[maybe_unused]] TextRun               run,
+  [[maybe_unused]] std::span<char const> bytes,
+  [[maybe_unused]] bool                  wide
+) noexcept -> std::size_t {
+#if !defined(DNC_SCALAR_ONLY) && (defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86))
+  if (level >= tier::avx2) return detail::text_avx2(run, bytes, wide);
+  if (level >= tier::sse2) return detail::text_sse2(run, bytes, wide);
+#elif defined(__wasm_simd128__)
+  constexpr auto width = 16;  // WebAssembly v128.
+  return wide ? detail::text_blocks<std::uint16_t, width>(run, bytes)
+              : detail::text_blocks<std::uint8_t, width>(run, bytes);
+#endif
+  return 0;  // The caller always owns the scalar tail.
+}
+
 auto name(tier value) noexcept -> std::string_view {
   constexpr std::array names{"scalar", "sse2", "sse41", "avx2", "avx512"};
   return names[static_cast<unsigned>(value)];
