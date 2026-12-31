@@ -158,7 +158,8 @@ auto Application::show_extra(engine::platform::DisplaySlot const& schedule) -> b
         schedule.epoch,
         schedule.alpha,
         remaining,
-        {.cpu = cpu, .gpu = gpu, .present = cpu, .safety = cpu}
+        {.cpu = cpu, .gpu = gpu, .present = cpu, .safety = cpu},
+        schedule.kind == engine::platform::SlotKind::base
       );
 }
 
@@ -262,7 +263,7 @@ auto Application::iterate() -> bool {
   for (unsigned i = 0; i < schedule.logic_steps; ++i) {
     bool const paused = stage_paused;
     auto const start  = chrono::nanoseconds{headless ? 0 : core.pacer.now_ns()};
-    if (!logic_step(i + 1 == schedule.logic_steps, schedule.logic_steps)) return false;
+    if (!logic_step(i + 1 == schedule.logic_steps, schedule)) return false;
     if (!headless && core.pacer.recover_heavy_step((chrono::nanoseconds{core.pacer.now_ns()} - start).count())) {
       // Intermediate logic steps already advanced skip state but have not closed the timing slot.
       if (i + 1 < schedule.logic_steps && !(paused && !stage_paused)) timing.end({}, false, false, false, [] {}, i + 1);
@@ -284,7 +285,8 @@ auto Application::iterate() -> bool {
   return running;
 }
 
-auto Application::logic_step(bool final_step, unsigned steps) -> bool {
+auto Application::logic_step(bool final_step, engine::platform::DisplaySlot const& schedule) -> bool {
+  auto const steps = schedule.logic_steps;
   if (frames == std::numeric_limits<int>::max() || sampled_frame == std::numeric_limits<int>::max()) return false;
   if (!running || !core.begin_frame()) return false;
   auto*                                               probe = sampling ? telemetry::Profile::get() : nullptr;
@@ -421,7 +423,11 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
     if (graphics.drill)
       meter.build = chrono::duration<double, std::milli>(chrono::steady_clock::now() - start_draw).count();
     if (dump_layers && sampled_frame + 1 == stage_limit) dump_projected_layers(dump);
-    end(screenshot, display);
+    end(
+      screenshot,
+      display,
+      display && final_step && graphics.preview.capture && schedule.residual > 0. ? &schedule : nullptr
+    );
     if (motion_probe != MotionProbe::off) probe_motion();
     auto save = [&](char const* suffix, int n) {
       return capture(graphics.output, dump + suffix + std::to_string(n) + ".bmp", {});

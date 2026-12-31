@@ -978,7 +978,8 @@ auto RenderSession::try_present_extra(
   std::uint64_t            epoch,
   double                   u,
   std::chrono::nanoseconds remaining,
-  ExtraBudget              budget
+  ExtraBudget              budget,
+  bool                     base
 ) -> bool {
   namespace chrono = std::chrono;
   auto& snapshot   = preview;
@@ -1002,6 +1003,7 @@ auto RenderSession::try_present_extra(
     return skip();
   auto const start  = std::chrono::steady_clock::now();
   auto const moving = snapshot.valid && !snapshot.tracks.empty();
+  if (base && !moving) return skip();
   if (moving && !snapshot.project(u)) return skip();
   if (!moving && snapshot.last_phase > 0) return skip();
   if (!budget.admits(
@@ -1020,6 +1022,10 @@ auto RenderSession::try_present_extra(
       if (!gpu.submit(snapshot.text)) return false;
     }
     auto const submitted = chrono::steady_clock::now();
+    if (base) {
+      snapshot.cpu.record(chrono::duration_cast<chrono::nanoseconds>(submitted - start));
+      return true;
+    }
     auto const presented = gpu.present_extra();
     auto const finished  = chrono::steady_clock::now();
     snapshot.cpu.record(chrono::duration_cast<chrono::nanoseconds>(submitted - start));

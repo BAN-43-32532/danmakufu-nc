@@ -149,7 +149,7 @@ export struct Application {
   auto                show_extra(engine::platform::DisplaySlot const& schedule) -> bool;
   auto                probe_motion() -> void;
   auto                iterate() -> bool;
-  auto                logic_step(bool final_step, unsigned steps) -> bool;
+  auto                logic_step(bool final_step, engine::platform::DisplaySlot const& schedule) -> bool;
   auto                finish() -> void;
   auto                reset_input() -> void;
   auto                resume_timing() -> void;
@@ -165,10 +165,11 @@ export struct Application {
   auto                skip() const -> bool;
   auto                fps() const -> float;
   auto                begin(bool clear = true) -> void;
-  auto                end(bool snapshot = false, bool display = true) -> void;
-  auto                resize(unsigned, unsigned, float, bool refresh = false) -> void;
-  auto                recover() -> void;
-  auto                capture(
+  auto end(bool snapshot = false, bool display = true, engine::platform::DisplaySlot const* projection = nullptr)
+    -> void;
+  auto resize(unsigned, unsigned, float, bool refresh = false) -> void;
+  auto recover() -> void;
+  auto capture(
     gfx::RenderTargetHandle,
     std::string const&,
     std::optional<gfx::Region> rect   = {},

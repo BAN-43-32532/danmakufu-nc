@@ -125,7 +125,7 @@ auto Application::begin(bool clear) -> void {
   graphics.view = api.projection().view();
 }
 
-auto Application::end(bool snapshot, bool display) -> void {
+auto Application::end(bool snapshot, bool display, engine::platform::DisplaySlot const* projection) -> void {
   if (graphics.target) return;
   if (snapshot) {
     auto const n    = engine::platform::desktop::local_time();
@@ -141,7 +141,12 @@ auto Application::end(bool snapshot, bool display) -> void {
     );
     if (!capture(graphics.canvas, PathProperty::module_directory() + name)) warn("Screenshot failed");
   }
-  if (!graphics.finish(display)) recover();
+  if (!projection) {
+    if (!graphics.finish(display)) recover();
+    return;
+  }
+  auto project = [&] { show_extra(*projection); };
+  if (!graphics.finish(display, project)) recover();
 }
 
 auto Application::recover() -> void {

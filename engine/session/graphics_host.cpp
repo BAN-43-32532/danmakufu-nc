@@ -53,7 +53,7 @@ auto use_fullscreen_display(GraphicsHost const& host) noexcept -> bool {
 }
 }  // namespace
 
-auto GraphicsHost::finish(bool display) -> bool {
+auto GraphicsHost::finish(bool display, std::optional<engine::FunctionRef<void()>> before_present) -> bool {
   auto&      session    = *this;
   auto const slot_begin = std::chrono::steady_clock::now();
   if (display) {
@@ -73,6 +73,10 @@ auto GraphicsHost::finish(bool display) -> bool {
   auto const waited = std::chrono::steady_clock::now() - slot_begin;
   if (session.drill) session.times.slot += std::chrono::duration<double, std::milli>(waited).count();
   session.flush();
+  // The authoritative canvas and feedback history are committed. Replace only the output,
+  // then present exactly once through the regular Base path.
+  if (display && before_present && !session.failed && session.preview.committed && session.preview.valid)
+    (*before_present)();
   auto const begin = std::chrono::steady_clock::now();
   auto const ok    = !session.failed && (!display || session.present_frame());
   session.present_ns =

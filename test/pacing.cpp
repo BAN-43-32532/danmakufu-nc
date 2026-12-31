@@ -14,6 +14,57 @@ void check(bool ok, std::source_location loc = std::source_location::current()) 
   }
 }
 
+auto locked_cadence() -> void {
+  struct Mode {
+    int      millihertz;
+    unsigned p, q;
+  };
+
+  // Decimal broadcast rates plus the two repeating-nanosecond desktop periods.
+  constexpr auto modes = std::to_array<Mode>({
+    {119880,  2, 1},
+    {143856, 12, 5},
+    { 74925,  5, 4},
+    {164835, 11, 4},
+    {239760,  4, 1},
+    { 75000,  5, 4},
+    {144000, 12, 5},
+    {165000, 11, 4}
+  });
+  constexpr auto start = chrono::nanoseconds{chrono::seconds{1}}.count();
+  constexpr auto slots = 12000u;  // A multiple of all tested repeat lengths except 11.
+  for (auto const [rate, p, q]: modes) {
+    engine::platform::FramePacer clock;
+    check(clock.configure({.frame_delay = false, .display_hz = rate / 1000.}).has_value());
+    auto now  = start;
+    auto past = 0.;
+    for (auto i = 0u; i <= slots; ++i) {
+      auto const elapsed = start * std::milli::den * i;
+      check(now == start + (elapsed + rate / 2) / rate);
+      clock.begin_at(now);
+      auto const slot = clock.schedule();
+      check(slot.tier == engine::platform::PhaseTier::fixed);
+      check(slot.tick == 1 + i * q / p);
+      check(slot.alpha == slot.residual && slot.residual == static_cast<double>(i * q % p) / p);
+      if (!(i % p)) check(slot.residual == 0.);
+      auto const current = static_cast<double>(slot.tick - 1) + slot.alpha;
+      // One subtraction of two absolute timestamps costs at most two ulps.
+      if (i)
+        check(
+          std::abs(current - past - static_cast<double>(q) / p) <= 2 * std::numeric_limits<double>::epsilon() * current
+        );
+      past = current;
+      now  = clock.finish_at(now, 0, {}, false);
+    }
+  }
+  engine::platform::FramePacer clock;
+  check(clock.configure({.display_hz = 240.}).has_value());
+  // The 2% display-slot ramp needs up to four slots per tick at 240 Hz.
+  constexpr auto warm_ticks = 4 * 50 + 8;
+  for (auto i = 0; i < warm_ticks; ++i) clock.record_work(5'000'000);
+  check(clock.dynamic_delay_ns() == std::llround(static_cast<double>(start) / 60) - 5'500'000);
+}
+
 auto external_clock() -> void {
   using engine::platform::FramePacer;
   using engine::platform::Pacing;
@@ -102,6 +153,7 @@ auto main() -> int {
   heavy.sample(Stats::Time{chrono::seconds{1}}, true, true, 1);
   check(heavy.work_fps == 3 && heavy.render_fps == 1 && heavy.present_fps == 1);
   external_clock();
+  locked_cadence();
   for (auto hz: {60, 120, 144, 240}) {
     engine::platform::FramePacer pacer;
     check(pacer.configure({.display_hz = static_cast<double>(hz)}).has_value());
@@ -115,10 +167,10 @@ auto main() -> int {
       if (hz == 60) check(slot.tier == engine::platform::PhaseTier::direct && slot.logic_steps == 1);
       else {
         check(slot.tier == engine::platform::PhaseTier::fixed);
-        if (slot.logic_steps) check(slot.alpha == 0.);
+        check(slot.alpha == slot.residual);
         if (hz % 60 == 0) check(slot.alpha == static_cast<double>(i % (hz / 60)) / (hz / 60));
       }
-      auto const x = 6. * (static_cast<double>(slot.tick - 1) + (slot.logic_steps ? 0. : slot.alpha));
+      auto const x = 6. * (static_cast<double>(slot.tick - 1) + (hz == 60 ? 0. : slot.alpha));
       auto const e = x - previous - 360. / hz;
       if (i) sum += e * e;
       previous = x;
@@ -126,7 +178,7 @@ auto main() -> int {
     }
     auto const rms = std::sqrt(sum / hz);
     std::println("display={} rms={:.3f}", hz, rms);
-    check(std::abs(rms - (hz == 144 ? .5 : 0.)) < 1e-10);
+    check(rms < 1e-10);
   }
   {
     engine::platform::FramePacer clock;
@@ -149,9 +201,7 @@ auto main() -> int {
           continue;
         }
         auto const elapsed = chrono::duration<double>{slot.time - anchor.time}.count();
-        check(
-          slot.alpha >= last && slot.alpha < 1 && std::abs(slot.alpha - elapsed * 60 / (1. - anchor.residual)) < 1e-10
-        );
+        check(slot.alpha >= last && slot.alpha < 1 && std::abs(slot.alpha - elapsed * 60 - anchor.residual) < 1e-10);
         last = slot.alpha;
       }
     clock.reset_deadline();
@@ -268,7 +318,9 @@ auto main() -> int {
         auto const refresh = clock.period_ns();
         auto       now     = start + std::uniform_int_distribution<int>{1'000'000, 8'000'000}(random);
         unsigned   rendered{};
-        for (int i = 0; i < 160; ++i) {
+        // Three seconds cover the ramp to a full logical delay even at 144 Hz.
+        auto const slots = static_cast<int>(hz) * 3;
+        for (int i = 0; i < slots; ++i) {
           clock.begin_at(now);
           bool const draw          = clock.schedule().logic_steps != 0;
           auto const done          = now + (i == 0 ? spike : draw ? 3'000'000 : 100'000);
@@ -287,7 +339,7 @@ auto main() -> int {
           if (rendered <= 4) check(!delay);
           now = next;
         }
-        check(clock.dynamic_delay_ns() == refresh - 3'500'000);
+        check(clock.dynamic_delay_ns() == period - 3'500'000);
       }
     }
   }

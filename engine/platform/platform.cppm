@@ -174,8 +174,10 @@ class FramePacer {
  private:
   auto reset_phase() -> void {
     last_slot_.reset();
-    phase_    = 0;
-    variable_ = false;
+    phase_     = 0;
+    phase_num_ = 0;
+    carry_     = 0;
+    variable_  = false;
     last_jitter_.reset();
     extra_    = false;
     origin_   = 0;
@@ -236,8 +238,10 @@ class FramePacer {
   Pacing                      config_;
   std::optional<std::int64_t> last_slot_;
   std::optional<std::int64_t> last_jitter_;
-  double                      phase_{}, anchor_phase_{}, last_alpha_{};
-  std::uint64_t               tick_{}, ordinal_{}, intervals_{};
+  double                      phase_{};
+  std::uint64_t               tick_{};
+  unsigned                    numerator_{}, denominator_{}, phase_num_{};
+  std::int64_t                logic_period_{}, slot_divisor_{1}, slot_remainder_{}, carry_{};
   bool                        variable_{}, extra_{};
   pacing::FrameIntervals      gpu_samples_{};
   std::size_t                 gpu_count_{}, gpu_cursor_{};

@@ -327,7 +327,8 @@ struct RenderSession: engine::preload::Residency {
     std::uint64_t            epoch,
     double                   u,
     std::chrono::nanoseconds remaining,
-    ExtraBudget              budget
+    ExtraBudget              budget,
+    bool                     base = false
   ) -> bool;
   [[nodiscard]] auto repeat_present() -> bool;
 
@@ -1473,7 +1474,7 @@ struct GraphicsHost: session::RenderSession {
   std::vector<std::shared_ptr<preload::GpuImage>> stack;
   std::shared_ptr<preload::GpuImage>              target;
   [[nodiscard]] auto open(SDL_Window* window, session::Extent logical, session::Extent client) -> bool;
-  [[nodiscard]] auto finish(bool display) -> bool;
+  [[nodiscard]] auto finish(bool display, std::optional<engine::FunctionRef<void()>> before_present = {}) -> bool;
   auto               reset_state(math::Mat4 const& camera) -> void;
   auto               clear_area(graphics::Region rect, std::optional<math::Color> color = {}) -> void;
   [[nodiscard]] auto select_target(std::shared_ptr<preload::GpuImage> const& image) -> bool;
