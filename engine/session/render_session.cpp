@@ -4,6 +4,7 @@ import dnc.engine.graphics.backend;
 import dnc.engine.core.vfs;
 
 namespace engine::session {
+namespace chrono = std::chrono;
 namespace {
 using graphics_backends = gfx::Backends;
 // Four additions/subtractions of rounded camera coordinates may accumulate four ULPs.
@@ -703,7 +704,7 @@ auto RenderSession::repeat_present() -> bool {
   if (failed || !with_renderer([&](auto& gpu) { return gpu.submit(repeat); })) return false;
   auto const start = std::chrono::steady_clock::now();
   if (!present_frame()) return false;
-  present_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count();
+  present_time = chrono::duration_cast<chrono::nanoseconds>(chrono::steady_clock::now() - start);
   if (device.window) slot.submitted();
   collect();
   ++frames;

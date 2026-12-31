@@ -23,7 +23,7 @@ auto external_clock() -> void {
     auto total = 0u;
     auto group = 0u;
     for (int i{}; i < callbacks; ++i) {
-      auto const now = interval == 33'333'333 ? (i * 1'000'000'000LL + 15) / 30 : i * interval;
+      auto const now = chrono::nanoseconds{interval == 33'333'333 ? (i * 1'000'000'000LL + 15) / 30 : i * interval};
       clock.begin_at(now);
       auto const step = clock.schedule();
       check(step.alpha >= 0 && step.alpha < 1);
@@ -34,7 +34,7 @@ auto external_clock() -> void {
         if (i % 5 == 4) check(std::exchange(group, 0u) == 4);
       }
       if (interval == 33'333'333 && i) check(step.logic_steps == 2);
-      check(clock.finish_at(now, 0, {}) == now);
+      check(clock.finish_at(now, {}, {}) == now);
       total += step.logic_steps;
     }
     return total;
@@ -48,7 +48,7 @@ auto external_clock() -> void {
   FramePacer clock;
   check(clock.configure(config).has_value());
   auto const at = [&](std::int64_t t) {
-    clock.begin_at(t);
+    clock.begin_at(chrono::nanoseconds{t});
     return clock.schedule().logic_steps;
   };
   check(at(0) == 1 && at(20'000'000) == 0);
@@ -63,7 +63,7 @@ auto external_clock() -> void {
   check(at(60'000'000) == 0);
   check(at(2'060'000'000) == 1 && at(2'060'000'001) == 0);
   check(at(0) == 1 && at(200'000'000) == 8);
-  check(!clock.recover_heavy_step(50'000'000));
+  check(!clock.recover_heavy_step(chrono::milliseconds{50}));
   // A tick rounded up at high speed may leave a sub-nanosecond negative residual.
   config.fast_mode = true;
   check(clock.configure(config).has_value());
@@ -116,65 +116,65 @@ auto main() -> int {
   // Synthetic nanoseconds keep the debt check independent of scheduler and vblank jitter.
   engine::platform::FramePacer frame;
   check(frame.configure({.frame_delay = false}).has_value());
-  auto const period = frame.period_ns();
+  auto const period = frame.period();
   auto const start  = 100 * period;
   frame.begin_at(start);
-  check(frame.finish_at(start + period / 2, 0, {}) == start + period);
+  check(frame.finish_at(start + period / 2, {}, {}) == start + period);
   frame.begin_at(start + period);
   auto const end      = start + 14 * period;
-  auto       deadline = frame.finish_at(end, 0, {});
+  auto       deadline = frame.finish_at(end, {}, {});
   check(deadline == end - 2 * period);
   for (int i = 1; i <= 6; ++i) {
     auto const now = ranges::max(end, deadline);
     frame.begin_at(now);
-    deadline = frame.finish_at(now, 0, {});
+    deadline = frame.finish_at(now, {}, {});
     check(deadline == end + (i - 2) * period);
     if (i > 2) check(deadline > now);
   }
   frame.begin_at(end + 40 * period);
-  check(frame.finish_at(end + 40 * period, 0, {}) == end + 41 * period);
+  check(frame.finish_at(end + 40 * period, {}, {}) == end + 41 * period);
 
   for (auto seconds: {60, 600}) {
-    auto const gap = seconds * 1'000'000'000LL;
+    auto const gap = chrono::seconds{seconds};
     for (int scenario: {0, 1, 2}) {
       engine::platform::FramePacer resumed;
       check(static_cast<bool>(resumed.configure({})));
-      for (int i = 0; i < 4; ++i) resumed.record_work(12'000'000);
+      for (int i = 0; i < 4; ++i) resumed.record_work(chrono::milliseconds{12});
       resumed.begin_at(start);
-      resumed.finish_at(start + 12'000'000, 0, {});
-      check(resumed.work_p99_ns() == 12'000'000 && !resumed.present_due(30, true));
+      resumed.finish_at(start + chrono::milliseconds{12}, {}, {});
+      check(resumed.work_p99() == chrono::milliseconds{12} && !resumed.present_due(30, true));
       auto now = start + gap;
       if (scenario == 0) resumed.reset_deadline();
       if (scenario == 1) {
         resumed.begin_at(start + period);
-        check(resumed.finish_at(now, 0, {}) == now + period);
+        check(resumed.finish_at(now, {}, {}) == now + period);
         now += period;
       }
-      auto const   epoch = now;
-      std::int64_t peak{};
+      auto const          epoch = now;
+      chrono::nanoseconds peak{};
       for (int i = 0; i < 120; ++i) {
         resumed.begin_at(now);
         if (i == 0) {
-          check(!resumed.work_p99_ns() && !resumed.dynamic_delay_ns() && !resumed.last_work_ns());
+          check(!resumed.work_p99().count() && !resumed.dynamic_delay().count() && !resumed.last_work().count());
           check(!resumed.present_due(30, true));
         }
-        auto const blank = epoch + (now + 3'000'000 - epoch) / period * period;
-        auto       next  = resumed.finish_at(now + 3'000'000, 1'000'000, {blank, period});
-        auto const error = std::abs(next - epoch - (i + 1) * period - resumed.dynamic_delay_ns());
-        peak             = ranges::max(peak, static_cast<std::int64_t>(error));
-        check(error <= 250'000 && resumed.last_work_ns() == 2'000'000);
-        check(error == 0 && resumed.work_p99_ns() == (i < 2 ? 0 : 2'000'000));
-        if (i >= 50) check(resumed.dynamic_delay_ns() == period - 2'500'000);
+        auto const blank = epoch + (now + chrono::milliseconds{3} - epoch) / period * period;
+        auto       next  = resumed.finish_at(now + chrono::milliseconds{3}, chrono::milliseconds{1}, {blank, period});
+        auto const error = chrono::abs(next - epoch - (i + 1) * period - resumed.dynamic_delay());
+        peak             = ranges::max(peak, error);
+        check(error <= chrono::microseconds{250} && resumed.last_work() == chrono::milliseconds{2});
+        check(error == chrono::nanoseconds::zero() && resumed.work_p99() == (i < 2 ? chrono::milliseconds{0} : chrono::milliseconds{2}));
+        if (i >= 50) check(resumed.dynamic_delay() == period - chrono::microseconds{2500});
         now = next;
       }
       std::println(
         "pause={}s scenario={} ticks=120 period={} peak_error={} p99={} delay={}",
         seconds,
         scenario,
-        period,
-        peak,
-        resumed.work_p99_ns(),
-        resumed.dynamic_delay_ns()
+        period.count(),
+        peak.count(),
+        resumed.work_p99().count(),
+        resumed.dynamic_delay().count()
       );
     }
   }
@@ -182,12 +182,12 @@ auto main() -> int {
   for (double hz: {120., 144., 240.}) {
     engine::platform::FramePacer clock;
     check(clock.configure({.high_refresh = false, .display_hz = hz}).has_value());
-    auto const refresh = std::llround(1e9 / hz);
+    auto const refresh = chrono::round<chrono::nanoseconds>(chrono::duration<double>{1. / hz});
     for (auto epoch: {start, start * 2}) {
       clock.reset_deadline();
       clock.begin_at(epoch);
-      auto const next = clock.finish_at(epoch + 500'000, 0, {epoch, refresh}, true);
-      check(std::abs(next - epoch - period) <= 2);
+      auto const next = clock.finish_at(epoch + chrono::microseconds{500}, {}, {epoch, refresh}, true);
+      check(chrono::abs(next - epoch - period) <= chrono::nanoseconds{2});
     }
   }
   for (int rate: {1, 2, 7}) {
@@ -208,29 +208,29 @@ auto main() -> int {
         engine::platform::FramePacer clock;
         check(static_cast<bool>(clock.configure({.high_refresh = true, .display_hz = hz})));
         clock.reset_deadline();
-        auto const refresh = clock.period_ns();
-        auto       now     = start + std::uniform_int_distribution<int>{1'000'000, 8'000'000}(random);
+        auto const refresh = clock.period();
+        auto       now     = start + chrono::nanoseconds{std::uniform_int_distribution<int>{1'000'000, 8'000'000}(random)};
         unsigned   rendered{};
         for (int i = 0; i < 160; ++i) {
           clock.begin_at(now);
           bool const draw          = clock.schedule().logic_steps != 0;
-          auto const done          = now + (i == 0 ? spike : draw ? 3'000'000 : 100'000);
+          auto const done          = now + chrono::nanoseconds{i == 0 ? spike : draw ? 3'000'000 : 100'000};
           auto const blank         = start + (done - start) / refresh * refresh;
-          auto const before        = clock.dynamic_delay_ns();
-          auto const previous_work = clock.last_work_ns();
-          auto const next          = clock.finish_at(done, 0, {blank, refresh}, draw);
+          auto const before        = clock.dynamic_delay();
+          auto const previous_work = clock.last_work();
+          auto const next          = clock.finish_at(done, {}, {blank, refresh}, draw);
           if (!i) check(next >= done && next < done + refresh);
-          auto const delay = clock.dynamic_delay_ns();
-          check((next - delay - start) % refresh == 0);
+          auto const delay = clock.dynamic_delay();
+          check((next - delay - start) % refresh == chrono::nanoseconds::zero());
           if (i) check(next - now == refresh + delay - before);
           if (draw) ++rendered;
-          else check(delay == before && clock.last_work_ns() == previous_work);
-          check(clock.work_p99_ns() == (rendered <= 2 ? 0 : 3'000'000));
-          check(delay >= before && delay - before <= std::llround(static_cast<double>(refresh) * .02));
-          if (rendered <= 4) check(!delay);
+          else check(delay == before && clock.last_work() == previous_work);
+          check(clock.work_p99() == (rendered <= 2 ? chrono::milliseconds{0} : chrono::milliseconds{3}));
+          check(delay >= before && delay - before <= chrono::round<chrono::nanoseconds>(refresh * .02));
+          if (rendered <= 4) check(!delay.count());
           now = next;
         }
-        check(clock.dynamic_delay_ns() == refresh - 3'500'000);
+        check(clock.dynamic_delay() == refresh - chrono::microseconds{3500});
       }
     }
   }
@@ -262,7 +262,7 @@ auto main() -> int {
     unsigned logic{}, repeats{};
     double   peak_phase{};
     for (int i = 0; i < display * 10; ++i) {
-      auto const now = start + std::llround(i * 1e9 / display);
+      auto const now = start + chrono::nanoseconds{std::llround(i * 1e9 / display)};
       timer.begin_at(now);
       auto const slot = timer.schedule();
       check(slot.logic_steps <= 1 && slot.alpha >= 0 && slot.alpha <= 1);
@@ -271,11 +271,11 @@ auto main() -> int {
       peak_phase = ranges::max(peak_phase, slot.alpha);
       check(logic == 1u + static_cast<unsigned>(i * 60 / display));
       check(std::abs(slot.alpha - static_cast<double>((i * 60) % display) / display) < 1e-6);
-      timer.finish_at(now + 500'000, 0, {});
+      timer.finish_at(now + chrono::microseconds{500}, {}, {});
     }
     check(logic == 600 && repeats == static_cast<unsigned>(display * 10) - logic);
     std::println("60 -> {} Hz steps={} repeats={} alpha_max={:.6f}", display, logic, repeats, peak_phase);
-    timer.begin_at(start + 600'000'000'000LL);
+    timer.begin_at(start + chrono::seconds{600});
     check(timer.schedule().logic_steps == 1);
   }
   for (auto policy: {
@@ -287,7 +287,7 @@ auto main() -> int {
     engine::platform::FramePacer timer;
     check(static_cast<bool>(timer.configure(policy)));
     for (int i = 0; i < 4; ++i) {
-      timer.begin_at(start + i);
+      timer.begin_at(start + chrono::nanoseconds{i});
       auto const slot = timer.schedule();
       check(slot.logic_steps == 1 && slot.alpha == 1);
     }
@@ -296,21 +296,21 @@ auto main() -> int {
   check(static_cast<bool>(variable.configure({.tick_hz = 120, .display_hz = 60})));
   int shown{};
   for (int i = 0; i < 120; ++i) {
-    variable.begin_at(start + variable.period_ns() * i);
+    variable.begin_at(start + variable.period() * i);
     check(variable.schedule().logic_steps == 1);
     shown += variable.present_due(60, true);
-    variable.finish_at(start + variable.period_ns() * i + 500'000, 0, {});
+    variable.finish_at(start + variable.period() * i + chrono::microseconds{500}, {}, {});
   }
   check(shown == 60);
   for (int ticks: {61, 121}) {
     check(static_cast<bool>(variable.configure({.tick_hz = static_cast<double>(ticks), .display_hz = 60})));
     shown = 0;
     for (int i = 0; i < ticks * 10; ++i) {
-      variable.begin_at(start + variable.period_ns() * i);
+      variable.begin_at(start + variable.period() * i);
       auto const slot = variable.schedule();
       check(slot.logic_steps == 1 && slot.alpha == 1);
       shown += variable.present_due(60, true);
-      variable.finish_at(start + variable.period_ns() * i + 500'000, 0, {});
+      variable.finish_at(start + variable.period() * i + chrono::microseconds{500}, {}, {});
     }
     check(std::abs(shown - 600) <= 1);
     std::println("{} -> 60 Hz steps={} presented={}", ticks, ticks * 10, shown);
@@ -318,14 +318,14 @@ auto main() -> int {
   check(static_cast<bool>(variable.configure({.tick_hz = 75, .display_hz = 120})));
   variable.begin_at(start);
   check(variable.schedule().logic_steps == 1);
-  variable.begin_at(start + 40'000'000);
+  variable.begin_at(start + chrono::milliseconds{40});
   check(variable.schedule().logic_steps == 3);
-  variable.begin_at(start + 160'000'000);
+  variable.begin_at(start + chrono::milliseconds{160});
   check(variable.schedule().logic_steps == 8);
 
-  check(!variable.recover_heavy_step(26'666'666));
-  check(variable.recover_heavy_step(26'666'667));
-  variable.begin_at(start + 300'000'000);
+  check(!variable.recover_heavy_step(chrono::nanoseconds{26'666'666}));
+  check(variable.recover_heavy_step(chrono::nanoseconds{26'666'667}));
+  variable.begin_at(start + chrono::milliseconds{300});
   check(variable.schedule().logic_steps == 1);
   using namespace engine::pacing;
   BacklogPacer pacer;
@@ -398,32 +398,32 @@ auto main() -> int {
 
     engine::platform::FramePacer delay_clock;
     check(delay_clock.configure({.fast_hz = 2400, .high_refresh = true, .display_hz = 144}).has_value());
-    for (int i = 0; i < 8; ++i) delay_clock.record_work(3'000'000);
-    auto const warm_p99   = delay_clock.work_p99_ns();
-    auto const warm_delay = delay_clock.dynamic_delay_ns();
-    check(warm_p99 == 3'000'000 && warm_delay > 0);
+    for (int i = 0; i < 8; ++i) delay_clock.record_work(chrono::milliseconds{3});
+    auto const warm_p99   = delay_clock.work_p99();
+    auto const warm_delay = delay_clock.dynamic_delay();
+    check(warm_p99 == chrono::milliseconds{3} && warm_delay > chrono::nanoseconds::zero());
     check(
       delay_clock.configure({.fast_hz = 2400, .fast_mode = true, .high_refresh = true, .display_hz = 144}).has_value()
     );
-    check(delay_clock.work_p99_ns() == warm_p99);
+    check(delay_clock.work_p99() == warm_p99);
     delay_clock.begin_at(start);
-    static_cast<void>(delay_clock.finish_at(start + 16'670'000, 16'000'000, {}, true));
-    check(delay_clock.work_p99_ns() == warm_p99);
+    static_cast<void>(delay_clock.finish_at(start + chrono::microseconds{16670}, chrono::milliseconds{16}, {}, true));
+    check(delay_clock.work_p99() == warm_p99);
     check(
       delay_clock.configure({.fast_hz = 2400, .fast_mode = false, .high_refresh = true, .display_hz = 144}).has_value()
     );
-    check(delay_clock.work_p99_ns() == warm_p99 && delay_clock.dynamic_delay_ns() == warm_delay);
+    check(delay_clock.work_p99() == warm_p99 && delay_clock.dynamic_delay() == warm_delay);
 
     engine::platform::FramePacer vsync_fast;
     check(vsync_fast.configure({.fast_hz = 2400, .high_refresh = true, .display_hz = 60}).has_value());
-    for (int i = 0; i < 8; ++i) vsync_fast.record_work(3'000'000);
-    check(vsync_fast.work_p99_ns() == 3'000'000);
+    for (int i = 0; i < 8; ++i) vsync_fast.record_work(chrono::milliseconds{3});
+    check(vsync_fast.work_p99() == chrono::milliseconds{3});
     check(
       vsync_fast.configure({.fast_hz = 2400, .fast_mode = true, .high_refresh = true, .display_hz = 60}).has_value()
     );
     vsync_fast.begin_at(start);
-    static_cast<void>(vsync_fast.finish_at(start + 16'670'000, 16'000'000, {}, true));
-    check(vsync_fast.work_p99_ns() == 3'000'000);
+    static_cast<void>(vsync_fast.finish_at(start + chrono::microseconds{16670}, chrono::milliseconds{16}, {}, true));
+    check(vsync_fast.work_p99() == chrono::milliseconds{3});
 
     engine::runtime::FrameControl fast_ctrl;
     fast_ctrl.critical  = false;

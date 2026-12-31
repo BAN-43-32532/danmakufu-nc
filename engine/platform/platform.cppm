@@ -82,9 +82,11 @@ struct ErrorDialogSpec {
 [[nodiscard]] auto format_error_clipboard(ErrorDialogSpec const& spec) -> std::string;
 auto               show_error_dialog(ErrorDialogSpec const& spec) -> DialogAction;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
 struct VBlankSample {
-  std::int64_t time_ns{}, refresh_ns{};
-  bool         variable{};
+  chrono::nanoseconds time{}, refresh{};
+  bool                variable{};
 };
 
 class FrameClock {
@@ -93,9 +95,9 @@ class FrameClock {
   ~FrameClock();
   FrameClock(FrameClock const&)                    = delete;
   auto operator=(FrameClock const&) -> FrameClock& = delete;
-  auto now_ns() const -> std::int64_t;
+  auto now() const -> chrono::nanoseconds;
   auto vblank() -> VBlankSample;
-  auto sleep_until(std::int64_t deadline_ns) const -> void;
+  auto sleep_until(chrono::nanoseconds deadline) const -> void;
 
  private:
   std::int64_t frequency_{};
@@ -124,7 +126,7 @@ struct Pacing {
   bool         fast_mode{};
   bool         uncapped{};
   bool         frame_delay{true};
-  std::int64_t safety_margin_ns{500'000};
+  chrono::nanoseconds safety_margin{chrono::microseconds{500}};
   DelayPolicy  policy{};
   bool         high_refresh{true};
   double       display_hz{};
@@ -137,21 +139,21 @@ class FramePacer {
 
   [[nodiscard]] auto schedule() noexcept -> FrameSchedule;
 
-  auto period_ns() const -> std::int64_t { return period_; }
+  auto period() const -> chrono::nanoseconds { return period_; }
 
-  auto now_ns() const -> std::int64_t { return clock_.now_ns(); }
+  auto now() const -> chrono::nanoseconds { return clock_.now(); }
 
-  auto record_work(std::int64_t work_and_render_ns) -> void;
+  auto record_work(chrono::nanoseconds work_and_render) -> void;
 
-  auto work_p99_ns() const -> std::int64_t { return p99_; }
+  auto work_p99() const -> chrono::nanoseconds { return p99_; }
 
-  auto dynamic_delay_ns() const -> std::int64_t;
+  auto dynamic_delay() const -> chrono::nanoseconds;
 
   auto reset_deadline() -> void {
     reset_phase();
     warmup_ = warmup_frames;
     count_ = cursor_ = 0;
-    start_ = work_ = p99_ = delay_ = 0;
+    start_ = work_ = p99_ = delay_ = {};
     // record_work only examines the populated prefix, so old samples are unreachable.
   }
 
@@ -159,21 +161,25 @@ class FramePacer {
   auto reset_phase() -> void {
     last_slot_.reset();
     phase_    = 0;
-    origin_   = 0;
+    origin_   = {};
     anchored_ = false;
     previous_ = {};
-    credit_   = 0;
+    credit_   = {};
     due_      = false;
     ++generation_;
   }
 
  public:
-  [[nodiscard]] auto recover_heavy_step(std::int64_t elapsed_ns) noexcept -> bool;
+  [[nodiscard]] auto recover_heavy_step(chrono::nanoseconds elapsed) noexcept -> bool;
   auto               begin_frame() -> void;
-  auto               end_frame(std::int64_t present_ns = 0, bool sync = false, bool rendered = true) -> std::int64_t;
-  auto finish_at(std::int64_t end, std::int64_t present_ns, VBlankSample sample, bool rendered = true) -> std::int64_t;
-  auto begin_at(std::int64_t now) -> void;
-  [[nodiscard]] auto correction(std::int64_t target, VBlankSample sample, std::int64_t now) -> std::int64_t;
+  auto               end_frame(chrono::nanoseconds present = {}, bool sync = false, bool rendered = true)
+    -> chrono::nanoseconds;
+  auto
+  finish_at(chrono::nanoseconds end, chrono::nanoseconds present, VBlankSample sample, bool rendered = true)
+    -> chrono::nanoseconds;
+  auto begin_at(chrono::nanoseconds now) -> void;
+  [[nodiscard]] auto
+  correction(chrono::nanoseconds target, VBlankSample sample, chrono::nanoseconds now) -> chrono::nanoseconds;
 
   struct PresentQuery {
     double display_hz{}, tick_hz{};
@@ -183,16 +189,17 @@ class FramePacer {
   [[nodiscard]] auto present_throttled(PresentQuery query) const noexcept -> bool;
   [[nodiscard]] auto present_due(double display_hz, bool rendered) noexcept -> bool;
 
-  auto last_work_ns() const -> std::int64_t { return work_; }
+  auto last_work() const -> chrono::nanoseconds { return work_; }
 
   // Each step must fit the reserve. Leave one extra microsecond for dispatch.
   template<class step_fn>
-  auto run_slack_maintenance(std::int64_t deadline_ns, std::int64_t reserve_ns, step_fn&& step) const -> void {
-    if (config_.uncapped || deadline_ns <= 0) return;
+  auto run_slack_maintenance(chrono::nanoseconds deadline, chrono::nanoseconds reserve, step_fn&& step) const -> void {
+    constexpr auto dispatch_guard = chrono::microseconds{1};
+    if (config_.uncapped || deadline <= chrono::nanoseconds::zero()) return;
     auto const gen = generation_;
     bool       aborted{};
-    if (reserve_ns >= 0) {
-      while (now_ns() + 1'000 < deadline_ns - reserve_ns) {
+    if (reserve >= chrono::nanoseconds::zero()) {
+      while (now() + dispatch_guard < deadline - reserve) {
         if (!step() || generation_ != gen) {
           aborted = true;
           break;
@@ -200,33 +207,33 @@ class FramePacer {
       }
     }
     if (aborted || generation_ != gen) return;
-    clock_.sleep_until(deadline_ns);
+    clock_.sleep_until(deadline);
   }
 
  private:
-  auto target_delay_ns() const -> std::int64_t;
+  auto target_delay() const -> chrono::nanoseconds;
 
-  static constexpr unsigned   warmup_frames{4};
-  unsigned                    warmup_{warmup_frames};
-  FrameClock                  clock_;
-  VBlankSample                previous_{};
-  bool                        anchored_{};
-  bool                        due_{};
-  std::int64_t                credit_{};
-  std::uint64_t               generation_{};
-  Pacing                      config_;
-  std::optional<std::int64_t> last_slot_;
-  double                      phase_{};
-  bool                        split_{};
-  std::int64_t                period_{16'666'667};
-  std::int64_t                origin_{};
-  std::int64_t                start_{};
-  std::int64_t                work_{};
-  std::int64_t                p99_{};
-  std::int64_t                delay_{};
-  pacing::FrameIntervals      samples_{};
-  std::size_t                 cursor_{};
-  std::size_t                 count_{};
+  static constexpr unsigned          warmup_frames{4};
+  unsigned                           warmup_{warmup_frames};
+  FrameClock                         clock_;
+  VBlankSample                       previous_{};
+  bool                               anchored_{};
+  bool                               due_{};
+  chrono::nanoseconds                credit_{};
+  std::uint64_t                      generation_{};
+  Pacing                             config_;
+  std::optional<chrono::nanoseconds> last_slot_;
+  double                             phase_{};
+  bool                               split_{};
+  chrono::nanoseconds                period_{16'666'667};
+  chrono::nanoseconds                origin_{};
+  chrono::nanoseconds                start_{};
+  chrono::nanoseconds                work_{};
+  chrono::nanoseconds                p99_{};
+  chrono::nanoseconds                delay_{};
+  pacing::FrameIntervals             samples_{};
+  std::size_t                        cursor_{};
+  std::size_t                        count_{};
 };
 
 struct DisplayRate {

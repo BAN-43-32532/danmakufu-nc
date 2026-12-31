@@ -25,6 +25,7 @@ export import dnc.engine.asset.gltf;
 
 // --- merged from engine/session/render_session.cppm ---
 
+namespace chrono = std::chrono;
 export namespace engine::session {
 namespace gfx = engine::graphics;
 using preload::GpuEffect;
@@ -227,7 +228,7 @@ struct RenderSession: engine::preload::Residency {
 
   gfx::SubmissionTimes times{};
   bool                 drill = hooks_.render_drill;
-  long long            present_ns{};
+  chrono::nanoseconds  present_time{};
 
   struct PresentSlot {
     bool pending{};

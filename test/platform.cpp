@@ -294,82 +294,91 @@ auto timing() -> void {
       check(next_key(state == key_state::push || state == key_state::hold, previous) == expected);
     previous = expected;
   }
-  FrameClock                  clock;
-  std::array<std::int64_t, 9> errors{};
+  FrameClock                         clock;
+  std::array<chrono::nanoseconds, 9> errors{};
   for (auto& error: errors) {
-    auto const deadline = clock.now_ns() + 4'000'000;
+    auto const deadline = clock.now() + chrono::milliseconds{4};
     clock.sleep_until(deadline);
-    error = clock.now_ns() - deadline;
-    check(error >= 0);
+    error = clock.now() - deadline;
+    check(error >= chrono::nanoseconds::zero());
   }
   ranges::sort(errors);
-  std::print("sleep median={:d} ns max={:d} ns\n", errors[4], errors.back());
-  check(errors[4] < 1'000'000);
+  std::print("sleep median={:d} ns max={:d} ns\n", errors[4].count(), errors.back().count());
+  check(errors[4] < chrono::milliseconds{1});
   FramePacer cadence;
   cadence.begin_frame();
   auto const first = cadence.end_frame();
-  cadence.run_slack_maintenance(first, 500'000, [] { return false; });
+  cadence.run_slack_maintenance(first, chrono::microseconds{500}, [] { return false; });
   cadence.begin_frame();
-  auto const previous_delay = cadence.dynamic_delay_ns();
+  auto const previous_delay = cadence.dynamic_delay();
   auto const second         = cadence.end_frame();
-  check(second - first == cadence.period_ns() + cadence.dynamic_delay_ns() - previous_delay);
-  constexpr std::int64_t tick = 16'666'667;
-  for (std::int64_t refresh: {16'683'350, 8'333'333, 6'944'444, 5'555'556, 4'166'667}) {
+  check(second - first == cadence.period() + cadence.dynamic_delay() - previous_delay);
+  constexpr auto tick = chrono::nanoseconds{16'666'667};
+  for (auto refresh: {chrono::nanoseconds{16'683'350},
+                      chrono::nanoseconds{8'333'333},
+                      chrono::nanoseconds{6'944'444},
+                      chrono::nanoseconds{5'555'556},
+                      chrono::nanoseconds{4'166'667}}) {
     FramePacer lock;
     check(static_cast<bool>(lock.configure({})));
     auto const k      = (tick + refresh / 2) / refresh;
     auto const base   = 100 * tick;
     auto       target = base;
     // Non-integral displays may align once. Count the next 3600 intervals.
-    if (refresh == 6'944'444) check(lock.correction(base, {base, refresh}, base) == 0);
+    if (refresh == chrono::nanoseconds{6'944'444}) check(lock.correction(base, {base, refresh}, base) == chrono::nanoseconds::zero());
     for (int i = 0; i < 3600; ++i) {
       auto const edge       = base + (target - base) / refresh * refresh;
       auto const correction = lock.correction(target + tick, {edge, refresh}, target);
-      check(std::abs(correction) <= 250'000);
+      check(chrono::abs(correction) <= chrono::microseconds{250});
       target += tick + correction;
     }
-    auto const expected = refresh == 6'944'444 ? tick : k * refresh;
+    auto const expected = refresh == chrono::nanoseconds{6'944'444} ? tick : k * refresh;
     check(target == base + 3600 * expected);
-    check(lock.correction(target, {1, refresh}, target) == 0);
-    check(lock.correction(target, {target + 1000, refresh, true}, target) == 0);
-    check(lock.correction(target, {}, target) == 0);
+    check(lock.correction(target, {chrono::nanoseconds{1}, refresh}, target) == chrono::nanoseconds::zero());
+    check(lock.correction(target, {target + chrono::microseconds{1}, refresh, true}, target) == chrono::nanoseconds::zero());
+    check(lock.correction(target, {}, target) == chrono::nanoseconds::zero());
   }
   {
     FramePacer non_int;
     check(static_cast<bool>(non_int.configure({})));
-    constexpr std::int64_t refresh_144 = 6'944'444;
-    auto const             base_144    = 100 * tick;
-    auto const             first_adj   = non_int.correction(101 * tick, {base_144 - 1'000'000, refresh_144}, base_144);
-    check(first_adj == 0);
+    constexpr auto refresh_144 = chrono::nanoseconds{6'944'444};
+    auto const     base_144    = 100 * tick;
+    auto const     first_adj   = non_int.correction(101 * tick, {base_144 - chrono::milliseconds{1}, refresh_144}, base_144);
+    check(first_adj == chrono::nanoseconds::zero());
     check(
-      non_int.correction(102 * tick + first_adj, {base_144 - 1'000'000 + 2 * refresh_144, refresh_144}, base_144 + tick)
-      == 0
+      non_int.correction(
+        102 * tick + first_adj, {base_144 - chrono::milliseconds{1} + 2 * refresh_144, refresh_144}, base_144 + tick
+      )
+      == chrono::nanoseconds::zero()
     );
   }
-  for (std::int64_t refresh: {33'366'700, 33'333'333, 20'000'000, 41'666'667}) {
+  for (auto refresh: {chrono::nanoseconds{33'366'700},
+                      chrono::nanoseconds{33'333'333},
+                      chrono::nanoseconds{20'000'000},
+                      chrono::nanoseconds{41'666'667}}) {
     FramePacer low;
     check(static_cast<bool>(low.configure({})));
     auto const                                  base     = tick * 100;
     auto                                        target   = base;
-    auto const                                  half     = refresh == 33'366'700 || refresh == 33'333'333;
+    auto const                                  half     = refresh == chrono::nanoseconds{33'366'700} || refresh == chrono::nanoseconds{33'333'333};
     int                                         presents = 0, slots = 0;
     engine::session::RenderSession::PresentSlot slot;
     FramePacer                                  simulated;
     check(static_cast<bool>(simulated.configure({.frame_delay = false})));
     auto now = base;
-    check(simulated.correction(base, {base, refresh}, base) == 0);
-    check(low.correction(base, {base, refresh}, base) == 0);
+    check(simulated.correction(base, {base, refresh}, base) == chrono::nanoseconds::zero());
+    check(low.correction(base, {base, refresh}, base) == chrono::nanoseconds::zero());
     for (int i = 1; i <= 3600; ++i) {
       auto const edge   = base + (target - base) / refresh * refresh;
       auto const adjust = low.correction(target + tick, {edge, refresh}, target);
-      check(std::abs(adjust) <= 250'000);
+      check(chrono::abs(adjust) <= chrono::microseconds{250});
       target += tick + adjust;
       check(target - base == (half ? i * refresh / 2 : i * tick));
-      auto const show = low.present_due(1e9 / static_cast<double>(refresh), true);
+      auto const show = low.present_due(1e9 / static_cast<double>(refresh.count()), true);
       if (half) check(show == (i % 2 == 0));
       // Model a fully blocking Present(1) and feed actual elapsed time back into the pacer.
       simulated.begin_at(now);
-      auto const ready = now + 1'000'000;
+      auto const ready = now + chrono::milliseconds{1};
       auto const last  = base + (ready - base) / refresh * refresh;
       auto const end   = show ? last + refresh : ready;
       if (show) {
@@ -380,13 +389,20 @@ auto timing() -> void {
       }
       auto const deadline = simulated.finish_at(end, end - ready, {show ? end : last, refresh});
       now                 = ranges::max(deadline, end);
-      check(simulated.last_work_ns() == 1'000'000 && std::abs(now - target) <= refresh);
+      check(simulated.last_work() == chrono::milliseconds{1} && chrono::abs(now - target) <= refresh);
     }
-    check(std::abs(now - target) < 100'000);
+    check(chrono::abs(now - target) < chrono::microseconds{100});
     if (slot.consume()) ++slots;
-    check(slots == presents && presents == (half ? 1800 : refresh == 20'000'000 ? 3000 : 1440));
+    check(
+      slots == presents
+      && presents == (half ? 1800 : refresh == chrono::milliseconds{20} ? 3000 : 1440)
+    );
     std::print(
-      "refresh={:d} ns ticks=3600 duration={:d} ns presents={:d} slots={:d}\n", refresh, target - base, presents, slots
+      "refresh={:d} ns ticks=3600 duration={:d} ns presents={:d} slots={:d}\n",
+      refresh.count(),
+      (target - base).count(),
+      presents,
+      slots
     );
     low.reset_deadline();
     check(!low.present_due(30, true) && !low.present_due(30, false) && low.present_due(30, true));
@@ -394,96 +410,96 @@ auto timing() -> void {
   }
   FramePacer blocked;
   blocked.begin_at(100 * tick);
-  blocked.finish_at(101 * tick, tick - 1'500'000, {});
-  check(blocked.last_work_ns() == 1'500'000 && !blocked.work_p99_ns() && !blocked.dynamic_delay_ns());
+  blocked.finish_at(101 * tick, tick - chrono::microseconds{1500}, {});
+  check(blocked.last_work() == chrono::microseconds{1500} && !blocked.work_p99().count() && !blocked.dynamic_delay().count());
   for (int i = 1; i <= 60; ++i) {
     blocked.begin_at((100 + i) * tick);
-    blocked.finish_at((101 + i) * tick, tick - 1'500'000, {});
+    blocked.finish_at((101 + i) * tick, tick - chrono::microseconds{1500}, {});
   }
-  check(blocked.work_p99_ns() == 1'500'000 && blocked.dynamic_delay_ns() == tick - 2'000'000);
+  check(blocked.work_p99() == chrono::microseconds{1500} && blocked.dynamic_delay() == tick - chrono::milliseconds{2});
   for (auto config: {Pacing{.fast_mode = true}, Pacing{.pseudo_slow = .5}, Pacing{.uncapped = true}}) {
     check(static_cast<bool>(blocked.configure(config)));
-    check(blocked.correction(101 * tick, {100 * tick - 50'000, tick}, 100 * tick) == 0);
+    check(blocked.correction(101 * tick, {100 * tick - chrono::microseconds{50}, tick}, 100 * tick) == chrono::nanoseconds::zero());
   }
   FramePacer pacer;
-  check(pacer.period_ns() == 16'666'667);
+  check(pacer.period() == chrono::nanoseconds{16'666'667});
   check(!pacer.configure({.tick_hz = 0}));
-  check(pacer.configure({.fast_mode = true}) && pacer.period_ns() == 833'333);
-  check(pacer.configure({.pseudo_slow = 0.5}) && pacer.period_ns() == 33'333'333);
-  check(pacer.configure({.tick_hz = 100}) && pacer.period_ns() == 10'000'000);
-  for (int i = 0; i < 118; ++i) pacer.record_work(2'000'000);
-  pacer.record_work(4'000'000);
-  pacer.record_work(15'000'000);
-  check(pacer.work_p99_ns() == 4'000'000 && pacer.dynamic_delay_ns() == 5'500'000);
+  check(pacer.configure({.fast_mode = true}) && pacer.period() == chrono::nanoseconds{833'333});
+  check(pacer.configure({.pseudo_slow = 0.5}) && pacer.period() == chrono::nanoseconds{33'333'333});
+  check(pacer.configure({.tick_hz = 100}) && pacer.period() == chrono::milliseconds{10});
+  for (int i = 0; i < 118; ++i) pacer.record_work(chrono::milliseconds{2});
+  pacer.record_work(chrono::milliseconds{4});
+  pacer.record_work(chrono::milliseconds{15});
+  check(pacer.work_p99() == chrono::milliseconds{4} && pacer.dynamic_delay() == chrono::microseconds{5500});
   for (int i = 0; i < 119; ++i) {
-    auto const prev_delay = pacer.dynamic_delay_ns();
-    pacer.record_work(1'000'000);
-    auto const cur_delay = pacer.dynamic_delay_ns();
-    check(cur_delay >= prev_delay && cur_delay - prev_delay <= 200'000);
+    auto const prev_delay = pacer.dynamic_delay();
+    pacer.record_work(chrono::milliseconds{1});
+    auto const cur_delay = pacer.dynamic_delay();
+    check(cur_delay >= prev_delay && cur_delay - prev_delay <= chrono::microseconds{200});
   }
-  check(pacer.work_p99_ns() == 1'000'000 && pacer.dynamic_delay_ns() < 8'500'000);
+  check(pacer.work_p99() == chrono::milliseconds{1} && pacer.dynamic_delay() < chrono::microseconds{8500});
   check(pacer.configure({.tick_hz = 100, .fast_mode = true}).has_value());
-  check(pacer.dynamic_delay_ns() == 0);
-  pacer.record_work(9'000'000);
+  check(pacer.dynamic_delay() == chrono::nanoseconds::zero());
+  pacer.record_work(chrono::milliseconds{9});
   check(pacer.configure({.tick_hz = 100}).has_value());
-  check(pacer.work_p99_ns() == 1'000'000 && pacer.dynamic_delay_ns() > 5'500'000);
+  check(pacer.work_p99() == chrono::milliseconds{1} && pacer.dynamic_delay() > chrono::microseconds{5500});
   check(pacer.configure({.tick_hz = 100, .pseudo_slow = 0.5}).has_value());
-  check(pacer.dynamic_delay_ns() == 0);
-  pacer.record_work(25'000'000);
+  check(pacer.dynamic_delay() == chrono::nanoseconds::zero());
+  pacer.record_work(chrono::milliseconds{25});
   check(pacer.configure({.tick_hz = 100}).has_value());
-  check(pacer.work_p99_ns() == 1'000'000 && pacer.dynamic_delay_ns() > 5'500'000);
-  check(pacer.configure({.frame_delay = false}) && pacer.dynamic_delay_ns() == 0);
-  check(pacer.work_p99_ns() == 0);
+  check(pacer.work_p99() == chrono::milliseconds{1} && pacer.dynamic_delay() > chrono::microseconds{5500});
+  check(pacer.configure({.frame_delay = false}) && pacer.dynamic_delay() == chrono::nanoseconds::zero());
+  check(pacer.work_p99() == chrono::nanoseconds::zero());
   check(pacer.configure({.fast_mode = true}).has_value());
-  pacer.record_work(30'000);
-  check(pacer.configure({}) && pacer.work_p99_ns() == 0 && pacer.dynamic_delay_ns() == 0);
+  pacer.record_work(chrono::microseconds{30});
+  check(pacer.configure({}) && pacer.work_p99() == chrono::nanoseconds::zero() && pacer.dynamic_delay() == chrono::nanoseconds::zero());
   auto const rate = display_rate({.tick_hz = 30});
   check(rate.hz == 60 && rate.ticks_ratio == 2);
-  auto const     deadline = pacer.now_ns() + 6'000'000;
-  constexpr auto reserve  = 2'000'000;
-  std::int64_t   last{};
-  int            steps{};
+  auto const          deadline = pacer.now() + chrono::milliseconds{6};
+  constexpr auto      reserve  = chrono::milliseconds{2};
+  chrono::nanoseconds last{};
+  int                 steps{};
   pacer.run_slack_maintenance(deadline, reserve, [&] {
     // A thread may be preempted between the pacer's clock read and this callback.
     // Once a step observes the reserve, the pacer must not dispatch another one.
     check(last < deadline - reserve);
-    last = pacer.now_ns();
+    last = pacer.now();
     ++steps;
     return true;
   });
-  check(steps > 0 && pacer.now_ns() >= deadline);
-  std::print("maintenance steps={:d} remaining={:d} ns\n", steps, deadline - last);
+  check(steps > 0 && pacer.now() >= deadline);
+  std::print("maintenance steps={:d} remaining={:d} ns\n", steps, (deadline - last).count());
 
-  auto const reserved_deadline = pacer.now_ns() + reserve;
+  auto const reserved_deadline = pacer.now() + reserve;
   pacer.run_slack_maintenance(reserved_deadline, reserve, [] {
     check(false);
     return true;
   });
-  check(pacer.now_ns() >= reserved_deadline);
-  pacer.run_slack_maintenance(deadline, 0, [] {
+  check(pacer.now() >= reserved_deadline);
+  pacer.run_slack_maintenance(deadline, {}, [] {
     check(false);
     return true;
   });
   steps                     = 0;
-  auto const abort_deadline = pacer.now_ns() + 200'000'000;
+  auto const abort_deadline = pacer.now() + chrono::milliseconds{200};
   pacer.run_slack_maintenance(abort_deadline, reserve, [&] {
     ++steps;
     return false;
   });
-  check(steps == 1 && pacer.now_ns() < abort_deadline - 100'000'000);
+  check(steps == 1 && pacer.now() < abort_deadline - chrono::milliseconds{100});
   steps                     = 0;
-  auto const reset_deadline = pacer.now_ns() + 200'000'000;
+  auto const reset_deadline = pacer.now() + chrono::milliseconds{200};
   pacer.run_slack_maintenance(reset_deadline, reserve, [&] {
     ++steps;
     pacer.reset_deadline();
     return true;
   });
-  check(steps == 1 && pacer.now_ns() < reset_deadline - 100'000'000);
+  check(steps == 1 && pacer.now() < reset_deadline - chrono::milliseconds{100});
   check(pacer.configure({.uncapped = true}).has_value());
   pacer.begin_frame();
   auto const end = pacer.end_frame();
-  check(end <= pacer.now_ns() && pacer.dynamic_delay_ns() == 0);
-  pacer.run_slack_maintenance(pacer.now_ns() + 1'000'000, 0, [] {
+  check(end <= pacer.now() && pacer.dynamic_delay() == chrono::nanoseconds::zero());
+  pacer.run_slack_maintenance(pacer.now() + chrono::milliseconds{1}, {}, [] {
     check(false);
     return true;
   });

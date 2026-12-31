@@ -246,8 +246,8 @@ auto FrameControl::wait(engine::FunctionRef<bool(std::uint64_t)> step) -> void {
   constexpr auto reserve = chrono::milliseconds{2};
   if (automatic > 0 || deadline_ <= reserve) return;
   auto& clock = pacer();
-  clock.run_slack_maintenance(deadline_.count(), chrono::nanoseconds{reserve}.count(), [&] {
-    auto const now = ranges::max(chrono::nanoseconds::zero(), chrono::nanoseconds{clock.now_ns()});
+  clock.run_slack_maintenance(deadline_, reserve, [&] {
+    auto const now = ranges::max(chrono::nanoseconds::zero(), clock.now());
     return step(
       static_cast<std::uint64_t>(ranges::max(chrono::nanoseconds::zero(), deadline_ - reserve - now).count())
     );
@@ -263,12 +263,12 @@ auto FrameControl::end(
   unsigned                    steps
 ) -> void {
   bool shown = presented && (!queried_ || due_);
-  deadline_  = chrono::nanoseconds{pacer().end_frame(stamp.count(), sync, steps && shown)};
+  deadline_  = pacer().end_frame(stamp, sync, steps && shown);
   if (steps) {
     advance();
     critical = false;
   }
-  stats.sample(FrameStats::Time{chrono::nanoseconds{pacer().now_ns()}}, rendered, shown, steps);
+  stats.sample(FrameStats::Time{pacer().now()}, rendered, shown, steps);
 }
 
 auto FrameControl::skip() const noexcept -> bool {
@@ -299,8 +299,6 @@ auto FrameControl::advance_auto(chrono::nanoseconds work, chrono::nanoseconds pe
 auto FrameControl::advance_auto() -> void {
   auto const hz           = fast ? fast_hz() : effective_logic_hz();
   auto const logic_period = chrono::round<chrono::nanoseconds>(chrono::duration<double>{1. / hz});
-  advance_auto(
-    chrono::nanoseconds{pacer().last_work_ns()}, ranges::max(logic_period, chrono::nanoseconds{pacer().period_ns()})
-  );
+  advance_auto(pacer().last_work(), ranges::max(logic_period, pacer().period()));
 }
 }  // namespace engine::runtime

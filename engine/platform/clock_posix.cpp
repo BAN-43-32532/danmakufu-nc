@@ -23,14 +23,14 @@ FrameClock::FrameClock() {
 
 FrameClock::~FrameClock() = default;
 
-auto FrameClock::now_ns() const -> std::int64_t { return system_clock::now(); }
+auto FrameClock::now() const -> chrono::nanoseconds { return chrono::nanoseconds{system_clock::now()}; }
 
 auto FrameClock::vblank() -> VBlankSample { return {}; }
 
-auto FrameClock::sleep_until(std::int64_t deadline_ns) const -> void {
-  if (deadline_ns <= 0) return;
-  auto const wake = deadline_ns - chrono::duration_cast<chrono::nanoseconds>(spin_margin).count();
-  if (wake > now_ns()) system_clock::sleep_until(wake);
-  while (now_ns() < deadline_ns) cpu_relax();
+auto FrameClock::sleep_until(chrono::nanoseconds deadline) const -> void {
+  if (deadline <= chrono::nanoseconds::zero()) return;
+  auto const wake = deadline - spin_margin;
+  if (wake > now()) system_clock::sleep_until(wake.count());
+  while (now() < deadline) cpu_relax();
 }
 }  // namespace engine::platform

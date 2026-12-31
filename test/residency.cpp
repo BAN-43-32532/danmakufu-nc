@@ -220,15 +220,15 @@ int main() {
     check(session.pacer.telemetry().completed == 1 && session.pacer.telemetry().debt + 1 == initial.debt);
     session.begin_slack();
     engine::platform::FramePacer pacer;
-    auto const                   deadline = pacer.now_ns() + 100'000'000;
+    auto const                   deadline = pacer.now() + chrono::milliseconds{100};
     unsigned                     steps{};
-    pacer.run_slack_maintenance(deadline, 1'000'000, [&] {
+    pacer.run_slack_maintenance(deadline, chrono::milliseconds{1}, [&] {
       auto const before = session.images.size();
-      auto const left   = ranges::max(std::int64_t{}, static_cast<std::int64_t>(deadline - pacer.now_ns() - 1'000'000));
-      auto more = session.slack_step(static_cast<std::uint64_t>(left));
+      auto const left   = ranges::max(chrono::nanoseconds::zero(), deadline - pacer.now() - chrono::milliseconds{1});
+      auto       more   = session.slack_step(static_cast<std::uint64_t>(left.count()));
       if (!more && session.images.size() > 1) {
         session.begin_slack();
-        more = session.slack_step(static_cast<std::uint64_t>(left));
+        more = session.slack_step(static_cast<std::uint64_t>(left.count()));
       }
       check(session.images.size() + 1 >= before);
       ++steps;

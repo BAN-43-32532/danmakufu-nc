@@ -8,6 +8,7 @@ import dnc.engine.platform;
 import dnc.engine.graphics;
 import dnc.engine.core.math;
 
+namespace chrono = std::chrono;
 namespace ranges = std::ranges;
 
 namespace {
@@ -23,8 +24,12 @@ auto check(bool ok, std::source_location here = std::source_location::current())
   }
 }
 
-auto inject(std::int64_t origin, std::int64_t period, std::atomic<bool>& done, std::array<double, pulses>& duration)
-  -> void {
+auto inject(
+  chrono::nanoseconds         origin,
+  chrono::nanoseconds         period,
+  std::atomic<bool>&          done,
+  std::array<double, pulses>& duration
+) -> void {
   FrameClock clock;
   for (int i = 0; i < pulses; ++i) {
     auto const phase = (2 * i + 1) * period / (2 * pulses);
@@ -34,16 +39,16 @@ auto inject(std::int64_t origin, std::int64_t period, std::atomic<bool>& done, s
     e.key.scancode  = static_cast<SDL_Scancode>(SDL_SCANCODE_A + i);
     e.type          = SDL_EVENT_KEY_DOWN;
     e.key.down      = true;
-    auto const down = clock.now_ns();
-    e.key.timestamp = static_cast<Uint64>(down);
+    auto const down = clock.now();
+    e.key.timestamp = static_cast<Uint64>(down.count());
     check(SDL_PushEvent(&e));
-    while (clock.now_ns() - down < 2'000'000) _mm_pause();
+    while (clock.now() - down < chrono::milliseconds{2}) _mm_pause();
     e.type          = SDL_EVENT_KEY_UP;
     e.key.down      = false;
-    auto const up   = clock.now_ns();
-    e.key.timestamp = static_cast<Uint64>(up);
+    auto const up   = clock.now();
+    e.key.timestamp = static_cast<Uint64>(up.count());
     check(SDL_PushEvent(&e));
-    duration[static_cast<std::size_t>(i)] = static_cast<double>(up - down) / 1e6;
+    duration[static_cast<std::size_t>(i)] = chrono::duration<double, std::milli>{up - down}.count();
   }
   done = true;
 }
@@ -57,35 +62,37 @@ auto measure(Device& renderer, RenderFrame& frame, bool delayed, bool fixed) -> 
   FramePacer pacer;
   check(
     static_cast<bool>(
-      pacer.configure({.tick_hz = 60, .frame_delay = delayed, .safety_margin_ns = fixed ? 1'500'000 : 500'000})
+      pacer.configure(
+        {.tick_hz = 60, .frame_delay = delayed, .safety_margin = fixed ? chrono::microseconds{1500} : chrono::microseconds{500}}
+      )
     )
   );
   if (fixed) {
     // This benchmark measures steady-state latency. The pulse train is shorter
     // than the recovery ramp, which is independently exercised by pacing.cpp.
-    for (int i = 0; i < 60; ++i) pacer.record_work(1'000'000);
-    check(pacer.dynamic_delay_ns() == (delayed ? pacer.period_ns() - 2'500'000 : 0));
+    for (int i = 0; i < 60; ++i) pacer.record_work(chrono::milliseconds{1});
+    check(pacer.dynamic_delay() == (delayed ? pacer.period() - chrono::microseconds{2500} : chrono::nanoseconds::zero()));
   }
-  InputState                       state;
-  GamepadHub                       hub;
-  std::atomic<bool>                done{};
-  std::array<double, pulses>       widths{};
-  std::array<std::int64_t, pulses> down{};
-  std::vector<double>              latencies;
-  std::vector<unsigned>            steps;
-  unsigned                         releases = 0;
-  auto const                       origin   = pacer.now_ns();
-  std::jthread                     producer(inject, origin, pacer.period_ns(), std::ref(done), std::ref(widths));
-  auto const                       period = pacer.period_ns();
-  FrameClock                       clock;
-  if (fixed) clock.sleep_until(origin + pacer.dynamic_delay_ns());
+  InputState                              state;
+  GamepadHub                              hub;
+  std::atomic<bool>                       done{};
+  std::array<double, pulses>              widths{};
+  std::array<chrono::nanoseconds, pulses> down{};
+  std::vector<double>                     latencies;
+  std::vector<unsigned>                   steps;
+  unsigned                                releases = 0;
+  auto const                              origin   = pacer.now();
+  std::jthread                            producer(inject, origin, pacer.period(), std::ref(done), std::ref(widths));
+  auto const                              period = pacer.period();
+  FrameClock                              clock;
+  if (fixed) clock.sleep_until(origin + pacer.dynamic_delay());
   SDL_Event  event{};
   auto const consume = [&] {
     if (event.type != SDL_EVENT_KEY_DOWN && event.type != SDL_EVENT_KEY_UP) return;
     auto const i = event.key.scancode - SDL_SCANCODE_A;
     if (i < 0 || i >= pulses) return;
     if (event.type == SDL_EVENT_KEY_DOWN)
-      down[static_cast<std::size_t>(i)] = static_cast<std::int64_t>(event.key.timestamp);
+      down[static_cast<std::size_t>(i)] = chrono::nanoseconds{static_cast<std::int64_t>(event.key.timestamp)};
     state.consume(event, hub);
   };
   for (int tick = 0; tick < 180; ++tick) {
@@ -104,18 +111,18 @@ auto measure(Device& renderer, RenderFrame& frame, bool delayed, bool fixed) -> 
       && static_cast<bool>(renderer.present())
       && static_cast<bool>(renderer.wait_for_frame())
     );
-    auto const completed = pacer.now_ns();
+    auto const completed = pacer.now();
     // Quantize measured GPU completion to the next display edge, including missed deadlines.
     auto const end       = fixed ? origin + ((completed - origin) / period + 1) * period : completed;
-    auto const deadline  = fixed ? pacer.finish_at(completed, 0, {end - period, period}) : pacer.end_frame();
+    auto const deadline  = fixed ? pacer.finish_at(completed, {}, {end - period, period}) : pacer.end_frame();
     // Timestamp the completed offscreen PresentPass. Readback verifies the
     // captured key actually changed GPU output, outside the measured interval.
     if (pushed) {
       for (std::size_t i = 0; i < down.size(); ++i)
         if (state.key(SDL_SCANCODE_A + i) == key_state::push) {
-          check(down[i] > 0 && down[i] <= end);
-          latencies.push_back(static_cast<double>(end - down[i]) / 1e6);
-          down[i] = 0;
+          check(down[i] > chrono::nanoseconds::zero() && down[i] <= end);
+          latencies.push_back(chrono::duration<double, std::milli>{end - down[i]}.count());
+          down[i] = {};
         }
       std::uint32_t             w{}, h{};
       std::vector<std::uint8_t> pixels;
@@ -125,7 +132,7 @@ auto measure(Device& renderer, RenderFrame& frame, bool delayed, bool fixed) -> 
 
     unsigned n = 0;
     // Match the executor's 1 ms event waits and 2 ms final reserve.
-    pacer.run_slack_maintenance(deadline, 2'000'000, [&] {
+    pacer.run_slack_maintenance(deadline, chrono::milliseconds{2}, [&] {
       ++n;
       if (renderer.drain_retired_step()) return true;
       if (SDL_WaitEventTimeout(&event, 1)) consume();

@@ -4,13 +4,18 @@ import dnc.vendor.sdl;
 
 namespace engine::platform {
 namespace {
-constexpr std::int64_t vblank_clamp_ns = 250'000;
-constexpr std::int64_t min_refresh_ns  = 500'000;
-constexpr std::int64_t max_refresh_ns  = 100'000'000;
+constexpr auto vblank_clamp = chrono::microseconds{250};
+constexpr auto min_refresh  = chrono::microseconds{500};
+constexpr auto max_refresh  = chrono::milliseconds{100};
 
 // Match fractional video standards (e.g. 59.94/60) without locking a requested
 // 61 or 121 Hz logic clock to a 60 Hz display.
 constexpr std::int64_t cadence_precision = 500;
+constexpr auto         ns_per_second     = chrono::duration<double>{chrono::seconds{1}}.count() * 1e9;
+
+[[nodiscard]] auto hz_period(double hz) noexcept -> chrono::nanoseconds {
+  return chrono::round<chrono::nanoseconds>(chrono::duration<double>{1. / hz});
+}
 }  // namespace
 
 auto FramePacer::configure(Pacing config) -> status {
@@ -22,8 +27,8 @@ auto FramePacer::configure(Pacing config) -> status {
     || !std::isfinite(config.policy.delay_cap_ratio)
     || !std::isfinite(config.policy.rise_ratio)
     || !std::isfinite(config.policy.fall_ratio)
-    || !(config.tick_hz > 0 && config.pseudo_slow > 0 && config.fast_hz > 0 && hz >= 0.001 && hz <= 1e9)
-    || config.safety_margin_ns < 0
+    || !(config.tick_hz > 0 && config.pseudo_slow > 0 && config.fast_hz > 0 && hz >= 0.001 && hz <= ns_per_second)
+    || config.safety_margin < chrono::nanoseconds::zero()
     || config.policy.delay_cap_ratio < 0.0
     || config.policy.delay_cap_ratio > 1.0
     || config.policy.rise_ratio <= 0.0
@@ -32,14 +37,14 @@ auto FramePacer::configure(Pacing config) -> status {
     || config.policy.fall_ratio > 1.0
   )
     return std::unexpected(error::invalid_argument);
-  if (!std::isfinite(config.display_hz) || config.display_hz < 0 || config.display_hz > 1e9)
+  if (!std::isfinite(config.display_hz) || config.display_hz < 0 || config.display_hz > ns_per_second)
     return std::unexpected(error::invalid_argument);
   bool const split            = !config.external_clock
                              && config.high_refresh
                              && !config.fast_mode
                              && !config.uncapped
                              && config.display_hz > hz + 1.;
-  auto const period           = std::llround(1e9 / (split ? config.display_hz : hz));
+  auto const period           = hz_period(split ? config.display_hz : hz);
   bool const only_fast_toggle = config.fast_mode != config_.fast_mode
                              && config.high_refresh == config_.high_refresh
                              && config.display_hz == config_.display_hz
@@ -61,17 +66,17 @@ auto FramePacer::configure(Pacing config) -> status {
   period_ = period;
   config_ = config;
   if (!clear_history && count_ && !config_.fast_mode && config_.pseudo_slow == 1) {
-    delay_ = std::ranges::min(delay_, target_delay_ns());
+    delay_ = ranges::min(delay_, target_delay());
   }
   return {};
 }
 
-auto FramePacer::recover_heavy_step(std::int64_t elapsed_ns) noexcept -> bool {
+auto FramePacer::recover_heavy_step(chrono::nanoseconds elapsed) noexcept -> bool {
   if (
     config_.external_clock
     || config_.fast_mode
     || config_.uncapped
-    || static_cast<double>(elapsed_ns) * config_.tick_hz * config_.pseudo_slow <= 2e9
+    || chrono::duration<double>{elapsed}.count() * config_.tick_hz * config_.pseudo_slow <= 2.
   )
     return false;
   reset_phase();
@@ -86,18 +91,18 @@ auto FramePacer::schedule() noexcept -> FrameSchedule {
     return {.logic_steps = 1, .alpha = 0};
   }
   auto const hz     = config_.fast_mode ? config_.fast_hz : config_.tick_hz * config_.pseudo_slow;
-  phase_           += static_cast<double>(start_ - *last) * (hz / 1e9);
+  phase_           += chrono::duration<double>{start_ - *last}.count() * hz;
   // A rounded nanosecond timestamp can land just below an exact tick boundary.
-  auto const whole  = std::ranges::max(0., std::floor(phase_ + hz / 1e9));
+  auto const whole  = ranges::max(0., std::floor(phase_ + hz / ns_per_second));
   phase_           -= whole;
   // Fast forward can request 1200 Hz even on a 30 Hz browser. Drop excess debt.
   auto const budget = config_.fast_mode ? 64. : 8.;
   return {
-    .logic_steps = static_cast<unsigned>(std::ranges::min(whole, budget)), .alpha = std::ranges::clamp(phase_, 0., 1.)
+    .logic_steps = static_cast<unsigned>(ranges::min(whole, budget)), .alpha = ranges::clamp(phase_, 0., 1.)
   };
 }
 
-auto FramePacer::target_delay_ns() const -> std::int64_t {
+auto FramePacer::target_delay() const -> chrono::nanoseconds {
   if (
     config_.uncapped
     || !config_.frame_delay
@@ -106,94 +111,100 @@ auto FramePacer::target_delay_ns() const -> std::int64_t {
     || !count_
     || p99_ >= period_
   )
-    return 0;
-  auto const max_delay =
-    static_cast<std::int64_t>(std::llround(static_cast<double>(period_) * config_.policy.delay_cap_ratio));
-  return std::ranges::clamp(period_ - p99_ - config_.safety_margin_ns, std::int64_t{0}, max_delay);
+    return {};
+  auto const max_delay = chrono::round<chrono::nanoseconds>(
+    chrono::duration<double, std::nano>{static_cast<double>(period_.count()) * config_.policy.delay_cap_ratio}
+  );
+  return ranges::clamp(period_ - p99_ - config_.safety_margin, chrono::nanoseconds::zero(), max_delay);
 }
 
-auto FramePacer::record_work(std::int64_t work_and_render_ns) -> void {
+auto FramePacer::record_work(chrono::nanoseconds work_and_render) -> void {
   if (config_.fast_mode || config_.pseudo_slow != 1) return;
   auto const warming = warmup_ != 0;
   if (warming) {
     --warmup_;
     if (warmup_ >= warmup_frames - 2) return;  // Ignore both wake-up samples.
   }
-  samples_[cursor_] = std::ranges::max(std::int64_t{0}, work_and_render_ns);
+  samples_[cursor_] = ranges::max(chrono::nanoseconds::zero(), work_and_render).count();
   cursor_           = (cursor_ + 1) % samples_.size();
-  count_            = std::ranges::min(count_ + 1, samples_.size());
-  p99_              = pacing::p99(samples_, count_);
-  auto const target = target_delay_ns();
+  count_            = ranges::min(count_ + 1, samples_.size());
+  p99_              = chrono::nanoseconds{pacing::p99(samples_, count_)};
+  auto const target = target_delay();
   if (warming) return;
-  auto const max_rise = std::ranges::max(
-    std::int64_t{1}, static_cast<std::int64_t>(std::llround(static_cast<double>(period_) * config_.policy.rise_ratio))
+  auto const max_rise = ranges::max(
+    chrono::nanoseconds{1},
+    chrono::round<chrono::nanoseconds>(
+      chrono::duration<double, std::nano>{static_cast<double>(period_.count()) * config_.policy.rise_ratio}
+    )
   );
-  auto const max_fall = std::ranges::max(
-    max_rise, static_cast<std::int64_t>(std::llround(static_cast<double>(period_) * config_.policy.fall_ratio))
+  auto const max_fall = ranges::max(
+    max_rise,
+    chrono::round<chrono::nanoseconds>(
+      chrono::duration<double, std::nano>{static_cast<double>(period_.count()) * config_.policy.fall_ratio}
+    )
   );
-  delay_ = std::ranges::clamp(target, delay_ - max_fall, delay_ + max_rise);
+  delay_ = ranges::clamp(target, delay_ - max_fall, delay_ + max_rise);
 }
 
-auto FramePacer::dynamic_delay_ns() const -> std::int64_t {
-  if (config_.uncapped || !config_.frame_delay || config_.fast_mode || config_.pseudo_slow != 1 || !count_) return 0;
+auto FramePacer::dynamic_delay() const -> chrono::nanoseconds {
+  if (config_.uncapped || !config_.frame_delay || config_.fast_mode || config_.pseudo_slow != 1 || !count_) return {};
   return delay_;
 }
 
-auto FramePacer::begin_frame() -> void { begin_at(now_ns()); }
+auto FramePacer::begin_frame() -> void { begin_at(now()); }
 
-auto FramePacer::begin_at(std::int64_t now) -> void {
+auto FramePacer::begin_at(chrono::nanoseconds now) -> void {
   // Beyond the maximum skip budget there is no useful debt to recover.
   auto const stall_period =
-    config_.fast_mode && config_.display_hz >= 10
-      ? std::ranges::max(period_, static_cast<std::int64_t>(std::llround(1e9 / config_.display_hz)))
-      : period_;
+    config_.fast_mode && config_.display_hz >= 10 ? ranges::max(period_, hz_period(config_.display_hz)) : period_;
   auto const anchor = config_.external_clock ? last_slot_.value_or(now) : origin_;
-  if ((config_.external_clock || anchor) && now - anchor > 21 * stall_period) reset_deadline();
+  if ((config_.external_clock || anchor.count()) && now - anchor > 21 * stall_period) reset_deadline();
   start_ = now;
-  if (!origin_) origin_ = now - dynamic_delay_ns();
+  if (!origin_.count()) origin_ = now - dynamic_delay();
 }
 
-auto FramePacer::correction(std::int64_t target, VBlankSample sample, std::int64_t now) -> std::int64_t {
-  auto const refresh = sample.refresh_ns;
+auto FramePacer::correction(chrono::nanoseconds target, VBlankSample sample, chrono::nanoseconds now)
+  -> chrono::nanoseconds {
+  auto const refresh = sample.refresh;
   if (
     config_.uncapped
     || config_.fast_mode
     || config_.pseudo_slow != 1
     || sample.variable
-    || refresh < min_refresh_ns
-    || refresh > max_refresh_ns
-    || sample.time_ns <= 0
-    || sample.time_ns > now + refresh
-    || now - sample.time_ns > 3 * refresh
+    || refresh < min_refresh
+    || refresh > max_refresh
+    || sample.time <= chrono::nanoseconds::zero()
+    || sample.time > now + refresh
+    || now - sample.time > 3 * refresh
   )
-    return 0;
+    return {};
   auto const multiple = (period_ + refresh / 2) / refresh;
   auto const drift    = multiple * refresh - period_;
   auto const divisor  = (refresh + period_ / 2) / period_;
-  auto const divided  = divisor >= 2 && std::abs(refresh - divisor * period_) <= divisor * period_ / cadence_precision;
-  auto const on_grid  = divided || (multiple >= 1 && std::abs(drift) <= period_ / cadence_precision);
-  auto const phase    = [&](std::int64_t delta) {
+  auto const divided  = divisor >= 2 && chrono::abs(refresh - divisor * period_) <= divisor * period_ / cadence_precision;
+  auto const on_grid  = divided || (multiple >= 1 && chrono::abs(drift) <= period_ / cadence_precision);
+  auto const phase    = [&](chrono::nanoseconds delta) {
     auto const remainder = delta % refresh;
     return remainder > refresh / 2 ? remainder - refresh : remainder < -refresh / 2 ? remainder + refresh : remainder;
   };
   // A changing cadence cannot redefine the script clock. Align only once.
-  auto const unstable = previous_.refresh_ns
-                     && (std::abs(previous_.refresh_ns - refresh) > refresh / 100
-                         || std::abs(phase(sample.time_ns - previous_.time_ns)) > refresh / 50);
+  auto const unstable = previous_.refresh.count()
+                     && (chrono::abs(previous_.refresh - refresh) > refresh / 100
+                         || chrono::abs(phase(sample.time - previous_.time)) > refresh / 50);
   previous_           = sample;
-  if (!on_grid || unstable) return 0;
+  if (!on_grid || unstable) return {};
   auto const initial = !anchored_;
   anchored_          = true;
-  auto error_ns      = phase(sample.time_ns - target);
+  auto error         = phase(sample.time - target);
   if (divided) {
     // Subdivide the whole refresh, retaining the fractional ns at odd periods.
-    auto const offset  = ((target - sample.time_ns) % refresh + refresh) % refresh;
+    auto const offset  = ((target - sample.time) % refresh + refresh) % refresh;
     auto const nearest = (offset * divisor + refresh / 2) / refresh;
-    error_ns           = nearest * refresh / divisor - offset;
+    error              = nearest * refresh / divisor - offset;
   }
-  auto const limit = std::ranges::min(vblank_clamp_ns, period_ / 50);
-  if (initial) return error_ns;
-  return std::ranges::clamp(error_ns, -limit, limit);
+  auto const limit = ranges::min(chrono::nanoseconds{vblank_clamp}, period_ / 50);
+  if (initial) return error;
+  return ranges::clamp(error, -limit, limit);
 }
 
 auto FramePacer::present_throttled(PresentQuery query) const noexcept -> bool {
@@ -205,13 +216,13 @@ auto FramePacer::present_throttled(PresentQuery query) const noexcept -> bool {
 auto FramePacer::present_due(double display_hz, bool rendered) noexcept -> bool {
   if (config_.external_clock && !config_.uncapped) return rendered;
   if (!present_throttled({display_hz, config_.fast_mode ? config_.fast_hz : config_.tick_hz, config_.fast_mode})) {
-    credit_ = 0;
+    credit_ = {};
     due_    = false;
     return rendered;
   }
-  auto const refresh  = std::llround(1e9 / display_hz);
+  auto const refresh  = hz_period(display_hz);
   auto const divisor  = (refresh + period_ / 2) / period_;
-  auto const divided  = divisor >= 2 && std::abs(refresh - divisor * period_) <= divisor * period_ / cadence_precision;
+  auto const divided  = divisor >= 2 && chrono::abs(refresh - divisor * period_) <= divisor * period_ / cadence_precision;
   auto const interval = divided ? divisor * period_ : refresh;
   // Keep at most one missed presentation when Woo skips drawing a tick.
   credit_            += period_;
@@ -224,19 +235,17 @@ auto FramePacer::present_due(double display_hz, bool rendered) noexcept -> bool 
   return true;
 }
 
-auto FramePacer::end_frame(std::int64_t present_ns, bool sync, bool rendered) -> std::int64_t {
-  auto const end   = now_ns();
+auto FramePacer::end_frame(chrono::nanoseconds present, bool sync, bool rendered) -> chrono::nanoseconds {
+  auto const end   = now();
   auto const align = sync && !config_.uncapped && !config_.fast_mode && config_.pseudo_slow == 1;
-  return finish_at(end, present_ns, align ? clock_.vblank() : VBlankSample{}, rendered);
+  return finish_at(end, present, align ? clock_.vblank() : VBlankSample{}, rendered);
 }
 
-auto FramePacer::finish_at(std::int64_t end, std::int64_t present_ns, VBlankSample sample, bool rendered)
-  -> std::int64_t {
-  auto const elapsed = std::ranges::max(std::int64_t{0}, end - start_);
+auto FramePacer::finish_at(chrono::nanoseconds end, chrono::nanoseconds present, VBlankSample sample, bool rendered)
+  -> chrono::nanoseconds {
+  auto const elapsed = ranges::max(chrono::nanoseconds::zero(), end - start_);
   auto const stall_period =
-    config_.fast_mode && config_.display_hz >= 10
-      ? std::ranges::max(period_, static_cast<std::int64_t>(std::llround(1e9 / config_.display_hz)))
-      : period_;
+    config_.fast_mode && config_.display_hz >= 10 ? ranges::max(period_, hz_period(config_.display_hz)) : period_;
   if (elapsed > 21 * stall_period) {
     // The clock stopped between begin and present. Never turn this gap into work or skipped ticks.
     reset_deadline();
@@ -244,7 +253,7 @@ auto FramePacer::finish_at(std::int64_t end, std::int64_t present_ns, VBlankSamp
     return config_.uncapped || config_.external_clock ? end : origin_;
   }
   if (rendered || (!split_ && !config_.external_clock))
-    work_ = elapsed - std::ranges::clamp(present_ns, std::int64_t{0}, elapsed);
+    work_ = elapsed - ranges::clamp(present, chrono::nanoseconds::zero(), elapsed);
   if (rendered) record_work(work_);
   if (config_.uncapped || config_.external_clock) return end;
   // Apply the delay as a phase offset, never as an extra wait on every tick.
@@ -254,17 +263,17 @@ auto FramePacer::finish_at(std::int64_t end, std::int64_t present_ns, VBlankSamp
   if (acquiring && anchored_) {
     // A blocking Present may have crossed several edges. Keep the first usable
     // deadline, including an edge exactly at completion, without adding a tick.
-    auto const refresh = sample.refresh_ns;
-    auto const divisor = (refresh + period_ / 2) / period_;
-    auto const divided = divisor >= 2 && std::abs(refresh - divisor * period_) <= divisor * period_ / cadence_precision;
-    auto const multiple = std::ranges::max(std::int64_t{1}, (period_ + refresh / 2) / refresh);
+    auto const refresh  = sample.refresh;
+    auto const divisor  = (refresh + period_ / 2) / period_;
+    auto const divided  = divisor >= 2 && chrono::abs(refresh - divisor * period_) <= divisor * period_ / cadence_precision;
+    auto const multiple = ranges::max(std::int64_t{1}, (period_ + refresh / 2) / refresh);
     auto const step     = divided ? refresh / divisor : multiple * refresh;
-    auto const delay    = dynamic_delay_ns();
+    auto const delay    = dynamic_delay();
     auto const phase    = (origin_ + delay - end) % step;
-    origin_             = end + (phase < 0 ? phase + step : phase) - delay;
+    origin_             = end + (phase.count() < 0 ? phase + step : phase) - delay;
   }
-  origin_ = std::ranges::max(origin_, end - 2 * period_);
-  return origin_ + dynamic_delay_ns();
+  origin_ = ranges::max(origin_, end - 2 * period_);
+  return origin_ + dynamic_delay();
 }
 
 auto display_rate(DisplayQuery query) -> DisplayRate {

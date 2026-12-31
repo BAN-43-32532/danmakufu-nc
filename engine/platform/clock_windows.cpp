@@ -8,11 +8,13 @@ import std;
 import dnc.vendor.sdl;
 
 namespace engine::platform {
+namespace chrono = std::chrono;
 namespace {
-constexpr std::int64_t                  high_res_spin_margin_ns = 700'000;
-constexpr std::int64_t                  low_res_spin_margin_ns  = 2'000'000;
-constexpr std::int64_t                  low_res_yield_margin_ns = 500'000;
-[[maybe_unused]] constexpr std::int64_t timer_wait_slack_ms     = 20;
+constexpr auto                  high_res_spin_margin = chrono::microseconds{700};
+constexpr auto                  low_res_spin_margin  = chrono::milliseconds{2};
+constexpr auto                  low_res_yield_margin = chrono::microseconds{500};
+[[maybe_unused]] constexpr auto timer_wait_slack     = chrono::milliseconds{20};
+constexpr auto                  waitable_timer_unit  = chrono::nanoseconds{100};
 
 inline auto cpu_relax() noexcept -> void { __builtin_ia32_pause(); }
 }  // namespace
@@ -32,11 +34,13 @@ FrameClock::~FrameClock() {
   if (dwm_) FreeLibrary(static_cast<HMODULE>(dwm_));
 }
 
-auto FrameClock::now_ns() const -> std::int64_t {
+auto FrameClock::now() const -> chrono::nanoseconds {
   LARGE_INTEGER counter{};
   QueryPerformanceCounter(&counter);
-  constexpr std::int64_t second = 1'000'000'000;
-  return counter.QuadPart / frequency_ * second + counter.QuadPart % frequency_ * second / frequency_;
+  constexpr std::int64_t second = chrono::nanoseconds{chrono::seconds{1}}.count();
+  return chrono::nanoseconds{
+    counter.QuadPart / frequency_ * second + counter.QuadPart % frequency_ * second / frequency_
+  };
 }
 
 auto FrameClock::vblank() -> VBlankSample {
@@ -53,32 +57,35 @@ auto FrameClock::vblank() -> VBlankSample {
   info.cbSize = sizeof(info);
   if (FAILED(query(nullptr, &info))) return {};
   auto const convert = [&](std::int64_t ticks) {
-    constexpr std::int64_t second = 1'000'000'000;
-    return ticks / frequency_ * second + ticks % frequency_ * second / frequency_;
+    constexpr std::int64_t second = chrono::nanoseconds{chrono::seconds{1}}.count();
+    return chrono::nanoseconds{ticks / frequency_ * second + ticks % frequency_ * second / frequency_};
   };
   return {
     convert(static_cast<std::int64_t>(info.qpcVBlank)), convert(static_cast<std::int64_t>(info.qpcRefreshPeriod))
   };
 }
 
-auto FrameClock::sleep_until(std::int64_t deadline_ns) const -> void {
-  if (deadline_ns <= 0) return;
-  auto const spin_margin = high_resolution_ ? high_res_spin_margin_ns : low_res_spin_margin_ns;
-  auto const remaining   = deadline_ns - now_ns();
+auto FrameClock::sleep_until(chrono::nanoseconds deadline) const -> void {
+  if (deadline <= chrono::nanoseconds::zero()) return;
+  auto const spin_margin = high_resolution_ ? high_res_spin_margin : low_res_spin_margin;
+  auto const remaining   = deadline - now();
   auto const bulk        = remaining - spin_margin;
-  if (bulk >= 100) {
+  if (bulk >= waitable_timer_unit) {
     LARGE_INTEGER due{};
-    due.QuadPart = -(bulk / 100);
+    due.QuadPart = -(bulk / waitable_timer_unit);
     if (timer_ && SetWaitableTimer(timer_, &due, 0, nullptr, nullptr, false)) {
-      auto const timeout_ms = high_resolution_ ? INFINITE : static_cast<DWORD>(bulk / 1'000'000 + timer_wait_slack_ms);
+      auto const timeout_ms =
+        high_resolution_
+          ? INFINITE
+          : static_cast<DWORD>((chrono::duration_cast<chrono::milliseconds>(bulk) + timer_wait_slack).count());
       WaitForSingleObject(timer_, timeout_ms);
-    } else if (bulk >= 1'000'000) {
-      std::this_thread::sleep_for(std::chrono::nanoseconds(bulk));
+    } else if (bulk >= chrono::milliseconds{1}) {
+      std::this_thread::sleep_for(bulk);
     }
   }
   if (!high_resolution_) {
-    while (deadline_ns - now_ns() > low_res_yield_margin_ns) std::this_thread::yield();
+    while (deadline - now() > low_res_yield_margin) std::this_thread::yield();
   }
-  while (now_ns() < deadline_ns) cpu_relax();
+  while (now() < deadline) cpu_relax();
 }
 }  // namespace engine::platform

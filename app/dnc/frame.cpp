@@ -73,7 +73,7 @@ auto Application::dump_projected_layers(std::string const& path) -> void {
 
 auto Application::resume_timing() -> void {
   timing.resume();
-  graphics.present_ns = 0;
+  graphics.present_time = {};
 }
 
 // Script update and draw durations use 100 ns units, matching the desktop timer ABI.
@@ -100,15 +100,15 @@ auto Application::iterate() -> bool {
       resume_timing();
       return running;
     }
-    timing.end(chrono::nanoseconds{std::exchange(graphics.present_ns, 0)}, backend_request.vsync, true, false, [] {
+    timing.end(std::exchange(graphics.present_time, {}), backend_request.vsync, true, false, [] {
     }, 0);
     return running;
   }
   for (unsigned i = 0; i < schedule.logic_steps; ++i) {
     bool const paused = stage_paused;
-    auto const start  = chrono::nanoseconds{headless ? 0 : core.pacer.now_ns()};
+    auto const start  = headless ? chrono::nanoseconds{} : core.pacer.now();
     if (!logic_step(i + 1 == schedule.logic_steps, schedule.logic_steps)) return false;
-    if (!headless && core.pacer.recover_heavy_step((chrono::nanoseconds{core.pacer.now_ns()} - start).count())) {
+    if (!headless && core.pacer.recover_heavy_step(core.pacer.now() - start)) {
       // Intermediate logic steps already advanced skip state but have not closed the timing slot.
       if (i + 1 < schedule.logic_steps && !(paused && !stage_paused)) timing.end({}, false, false, false, [] {}, i + 1);
       break;
@@ -269,8 +269,7 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
     if (automatic && !timing.fast) timing.advance_auto({}, {});
     else timing.advance_fixed();
   } else if (!headless)
-    timing.end(
-      chrono::nanoseconds{std::exchange(graphics.present_ns, 0)}, backend_request.vsync, display, draw, [this] {
+    timing.end(std::exchange(graphics.present_time, {}), backend_request.vsync, display, draw, [this] {
       if (automatic && !timing.fast) timing.advance_auto();
       else timing.advance_fixed();
     }, steps

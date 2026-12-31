@@ -3,6 +3,7 @@ import std;
 import dnc.vendor.sdl;
 
 namespace engine::runtime {
+namespace chrono = std::chrono;
 auto GraphicsHost::current_monitor() const -> session::Extent {
   if (device.window)
     if (auto* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(device.window))) return {mode->w, mode->h};
@@ -75,8 +76,7 @@ auto GraphicsHost::finish(bool display) -> bool {
   session.flush();
   auto const begin = std::chrono::steady_clock::now();
   auto const ok    = !session.failed && (!display || session.present_frame());
-  session.present_ns =
-    std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - begin + waited).count();
+  session.present_time = chrono::duration_cast<chrono::nanoseconds>(chrono::steady_clock::now() - begin + waited);
   auto cleanup = session.drill ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   if (session.drill) session.times.present = std::chrono::duration<double, std::milli>(cleanup - begin).count();
   if (display && ok && session.device.window) session.slot.submitted();

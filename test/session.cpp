@@ -226,7 +226,7 @@ auto main(int argc, char** argv) -> int {
   platform::InputState input;
   check(static_cast<bool>(core.pacer.configure({.display_hz = 240})));
   for (int i = 0; i <= 8; ++i) {
-    core.pacer.begin_at(1'000'000'000 + std::llround(i * 1e9 / 240));
+    core.pacer.begin_at(chrono::nanoseconds{1'000'000'000 + std::llround(i * 1e9 / 240)});
     if (i == 1) input.on_key_down(4);
     if (i == 2) input.on_key_up(4);
     auto const slot = core.pacer.schedule();
