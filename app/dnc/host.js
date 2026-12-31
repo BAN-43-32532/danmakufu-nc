@@ -94,13 +94,90 @@ globalThis.Dnc = (() => {
     });
   }
 
+  // SDL normally looks up #canvas. Use a per-session selector so embedding
+  // never changes the owner's id or selects a neighbouring canvas.
+  function surface(canvas, module) {
+    const page = canvas.ownerDocument;
+    const view = page.defaultView;
+    const key = "data-dnc-" + crypto.randomUUID();
+    const original = {width: canvas.getAttribute("width"), height: canvas.getAttribute("height")};
+    const getContext = Object.getOwnPropertyDescriptor(canvas, "getContext");
+    const installedShim = canvas.getContextSafariWebGL2Fixed;
+    const {width, height, touchAction, cursor} = canvas.style;
+    const style = {width, height, touchAction, cursor};
+    let windowId = 0, observer, lockKeys, pixelWidth, pixelHeight;
+    const events = new AbortController();
+    const {signal} = events;
+
+    function resize() {
+      const box = canvas.getBoundingClientRect();
+      const width = Math.round(box.width * view.devicePixelRatio);
+      const height = Math.round(box.height * view.devicePixelRatio);
+      if (!width || !height) return;
+      if (width === pixelWidth && height === pixelHeight && width === canvas.width && height === canvas.height) return;
+      const id = module._dnc_web_resize(windowId, width, height);
+      if (!id) throw new Error("SDL window resize failed");
+      windowId = id;
+      pixelWidth = width;
+      pixelHeight = height;
+    }
+
+    function watchDensity() {
+      const density = view.matchMedia("(resolution: " + view.devicePixelRatio + "dppx)");
+      density.addEventListener("change", watchDensity, {once: true, signal});
+      resize();
+    }
+
+    return {
+      bind() {
+        canvas.setAttribute(key, "");
+        if (!module.ccall("dnc_web_bind", "number", ["string"], ["[" + key + "]"]))
+          throw new Error("SDL canvas binding failed");
+        // Freeze only intrinsic dimensions. Otherwise each DPR update would
+        // enlarge an unstyled canvas and trigger another observer delivery.
+        const box = canvas.getBoundingClientRect();
+        canvas.width = canvas.height = 1;
+        const probe = canvas.getBoundingClientRect();
+        for (const axis of ["width", "height"]) {
+          if (probe[axis] !== box[axis] && box[axis]) canvas.style[axis] = box[axis] + "px";
+        }
+      },
+      captureKeys() { lockKeys = page.sdlEventHandlerLockKeysCheck; },
+      observe() {
+        observer = new ResizeObserver(resize);
+        observer.observe(canvas);
+        view.addEventListener("resize", resize, {signal});
+        page.addEventListener("fullscreenchange", resize, {signal});
+        watchDensity();
+      },
+      close() {
+        events.abort();
+        observer?.disconnect();
+        canvas.removeAttribute(key);
+        Object.assign(canvas.style, style);
+        for (const [name, value] of Object.entries(original)) {
+          if (value === null) canvas.removeAttribute(name);
+          else canvas.setAttribute(name, value);
+        }
+        // The SDK installs a Safari context shim that closes over the module.
+        if (canvas.getContextSafariWebGL2Fixed && !installedShim) {
+          if (getContext) Object.defineProperty(canvas, "getContext", getContext);
+          else delete canvas.getContext;
+          delete canvas.getContextSafariWebGL2Fixed;
+        }
+        // SDL unregisters its key check but retains the closure on document.
+        if (lockKeys && page.sdlEventHandlerLockKeysCheck === lockKeys) delete page.sdlEventHandlerLockKeysCheck;
+      }
+    };
+  }
+
   async function create({canvas, onStatus, onLog, onError = console.error, locateFile} = {}) {
     const options = {canvas};
     if (onLog) options.print = onLog;
     if (onStatus) options.setStatus = onStatus;
     if (locateFile) options.locateFile = locateFile;
     options.printErr = onError;
-    let resolveExit;
+    let resolveExit, display;
     const finished = new Promise(resolve => { resolveExit = resolve; });
     options.onExit = resolveExit;
     options.onAbort = reason => { onError(reason); resolveExit(1); };
@@ -123,6 +200,7 @@ globalThis.Dnc = (() => {
       state = "mounting";
       if (!entries[Symbol.iterator] && !entries[Symbol.asyncIterator]) entries = Object.entries(entries);
       for await (const [name, value] of entries) {
+        if (state !== "mounting") throw new Error("Mount cancelled");
         const path = relative(name);
         if (/\.exe$/i.test(path)) {
           if (!path.includes("/") && !/^(?:dnc|unins|setup)|archiver|launcher/i.test(path)) {
@@ -141,6 +219,7 @@ globalThis.Dnc = (() => {
         install(path, bytes);
         initial.add(path);
       }
+      if (state !== "mounting") throw new Error("Mount cancelled");
       if (!initial.size) throw new Error("Empty game directory");
       state = "mounted";
     }
@@ -234,37 +313,65 @@ globalThis.Dnc = (() => {
     }
 
     function backgroundFlush() { flush().catch(onError); }
+    function checkStarting() {
+      if (state !== "starting") throw new Error("Start cancelled");
+    }
+
     async function start({gameId, args = []} = {}) {
       if (state !== "mounted") throw new Error("Mount a game before starting");
       state = "starting";
-      game = gameId ?? await fingerprint();
-      if (typeof game !== "string" || !game.trim()) throw new TypeError("Invalid gameId");
-      db = await storage();
-      const records = await transaction(db, "readonly", store => store.index("game").getAll(game));
-      for (const {path, bytes} of records) {
-        if (bytes) install(path, bytes);
-        else if (initial.has(relative(path))) fs.unlink(root + path);
-      }
-      watch();
-      globalThis.addEventListener?.("pagehide", backgroundFlush);
-      globalThis.document?.addEventListener("visibilitychange", backgroundFlush);
-      state = "running";
       try {
-        const code = module.callMain(args);
+        game = gameId ?? await fingerprint();
+        checkStarting();
+        if (typeof game !== "string" || !game.trim()) throw new TypeError("Invalid gameId");
+        const connection = await storage();
+        if (state !== "starting") connection.close();
+        checkStarting();
+        db = connection;
+        const records = await transaction(db, "readonly", store => store.index("game").getAll(game));
+        checkStarting();
+        for (const {path, bytes} of records) {
+          if (bytes) install(path, bytes);
+          else if (initial.has(relative(path))) fs.unlink(root + path);
+        }
+        watch();
+        globalThis.addEventListener?.("pagehide", backgroundFlush);
+        globalThis.document?.addEventListener("visibilitychange", backgroundFlush);
+        if (canvas && !args.includes("--headless")) {
+          display = surface(canvas, module);
+          display.bind();
+        }
+        state = "running";
+        // Emscripten prepends argv[0] to its input array.
+        let code;
+        try { code = module.callMain([...args]); }
+        finally { display?.captureKeys(); }
         if (code) throw new Error("dnc exited with code " + code);
+        try { display?.observe(); }
+        catch (error) {
+          // A running SDL loop must release its GL context before a retry.
+          if (module._dnc_web_stop()) await done;
+          throw error;
+        }
+        return game;
       } catch (error) {
         resolveExit(1);
+        await done;
         throw error;
       }
-      return game;
     }
 
     const done = finished.then(async code => {
       state = "closed";
       globalThis.removeEventListener?.("pagehide", backgroundFlush);
       globalThis.document?.removeEventListener("visibilitychange", backgroundFlush);
-      await flush();
-      db?.close();
+      try {
+        display?.close();
+        await flush();
+      } finally {
+        db?.close();
+        db = undefined;
+      }
       return code;
     });
     return {
@@ -288,7 +395,10 @@ globalThis.Dnc = (() => {
         if (state === "running") {
           if (!module._dnc_web_stop()) throw new Error("SDL quit request failed");
           state = "stopping";
-        } else if (state !== "stopping") resolveExit(0);
+        } else if (state !== "stopping" && state !== "closed") {
+          state = "stopping";
+          resolveExit(0);
+        }
         return done;
       }
     };

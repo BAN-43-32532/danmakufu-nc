@@ -3,6 +3,7 @@ import std;
 import dnc.engine.core.directory;
 import dnc.engine.core.job;
 import dnc.engine.platform.desktop;
+import dnc.engine.platform.target;
 import dnc.app.diagnostic;
 import dnc.engine.stg.game;
 import dnc.engine.script.dialect;
@@ -32,6 +33,21 @@ constexpr std::array types{
   0
 };
 enum class Screen { title, files, play, player };
+
+// A loose-script directory is playable without a package definition when
+// the engine's script browser can actually launch an entry.
+[[maybe_unused]] auto has_entry(bool extended) -> bool {
+  std::error_code                  ec;
+  auto const                       root{engine::io::native_path(Paths::get_stg_script_root_directory())};
+  fs::recursive_directory_iterator it{root, fs::directory_options::skip_permission_denied, ec};
+  for (; !ec && it != fs::recursive_directory_iterator{}; it.increment(ec)) {
+    if (!it->is_regular_file(ec)) continue;
+    auto const name{engine::io::utf8_path(it->path().generic_wstring())};
+    for (auto const& info: ScriptInformation::create_script_information_list(name, true, extended))
+      if (info && info->type_code() != ScriptInformation::TYPE_PLAYER) return true;
+  }
+  return false;
+}
 
 struct Entry {
   std::string path;
@@ -489,6 +505,14 @@ auto Application::reset() -> void {
   files.clear();
   auto path = config.get_package_script_path();
   if (path.empty()) {
+    if constexpr (engine::target::browser) {
+      if (!menu && !has_entry(api.client.dialect && api.client.dialect->semantics.typed_int64)) {
+        journal.report("No playable package or script in this directory");
+        exit_code = 1;
+        running   = false;
+        return;
+      }
+    }
     clear_keys();
     transition();
     system.reset();

@@ -1,6 +1,7 @@
 module dnc.engine.platform;
 import std;
 import dnc.engine.session.presentation;
+import dnc.engine.platform.target;
 import dnc.vendor.sdl;
 
 namespace ranges = std::ranges;
@@ -29,38 +30,54 @@ auto Window::open(WindowConfig const& config) -> status {
     impl_.reset();
     return std::unexpected(error::platform_unavailable);
   }
-  auto const primary = SDL_GetPrimaryDisplay();
-  auto       display = primary;
-  float      mx{}, my{};
-  SDL_GetGlobalMouseState(&mx, &my);
-  SDL_Point const cursor{.x = static_cast<int>(std::lround(mx)), .y = static_cast<int>(std::lround(my))};
-  if (auto const hovered = SDL_GetDisplayForPoint(&cursor)) display = hovered;
-  auto [max_w, max_h] = client_bounds(display);
-  auto sizes          = presentation::window_size_presets(config.logical_width, config.logical_height);
-  for (auto const [cw, ch]: config.custom_sizes) sizes.push_back({cw, ch});
-  ranges::sort(sizes, {}, [](auto size) { return std::pair{size.width, size.height}; });
-  sizes.erase(ranges::unique(sizes).begin(), sizes.end());
-  auto [width, height] = presentation::fit_window({config.width, config.height}, {max_w, max_h}, sizes);
-  impl_->window        = sdl::create_on_display(
-    config.title.c_str(), width, height, sdl::window_high_pixel_density | sdl::window_hidden | config.flags, display
-  );
-  if (!impl_->window || !native_handle()) {
-    impl_.reset();
-    return std::unexpected(error::platform_unavailable);
-  }
-  if (display && display != primary && !config.fullscreen) {
-    SDL_Rect usable{};
-    if (SDL_GetDisplayUsableBounds(display, &usable)) {
-      int top{}, left{}, bottom{}, right{};
-      SDL_GetWindowBordersSize(impl_->window, &top, &left, &bottom, &right);
-      auto const pos_x = usable.x + left + ranges::max(0, (usable.w - left - right - width) / 2);
-      auto const pos_y = usable.y + top + ranges::max(0, (usable.h - top - bottom - height) / 2);
-      SDL_SetWindowPosition(impl_->window, pos_x, pos_y);
+  if constexpr (target::browser) {
+    // The host supplies physical pixels to SDL_SetWindowSize. Asking SDL to
+    // scale by devicePixelRatio again would also double-scale pointer input.
+    impl_->window = sdl::create_on_display(
+      config.title.c_str(),
+      config.logical_width,
+      config.logical_height,
+      sdl::window_hidden | config.flags,
+      SDL_GetPrimaryDisplay()
+    );
+    if (!impl_->window) {
+      impl_.reset();
+      return std::unexpected(error::platform_unavailable);
     }
-  }
-  if (config.fullscreen && !SDL_SetWindowFullscreen(impl_->window, true)) {
-    impl_.reset();
-    return std::unexpected(error::platform_unavailable);
+  } else {
+    auto const primary = SDL_GetPrimaryDisplay();
+    auto       display = primary;
+    float      mx{}, my{};
+    SDL_GetGlobalMouseState(&mx, &my);
+    SDL_Point const cursor{.x = static_cast<int>(std::lround(mx)), .y = static_cast<int>(std::lround(my))};
+    if (auto const hovered = SDL_GetDisplayForPoint(&cursor)) display = hovered;
+    auto [max_w, max_h] = client_bounds(display);
+    auto sizes          = presentation::window_size_presets(config.logical_width, config.logical_height);
+    for (auto const [cw, ch]: config.custom_sizes) sizes.push_back({cw, ch});
+    ranges::sort(sizes, {}, [](auto size) { return std::pair{size.width, size.height}; });
+    sizes.erase(ranges::unique(sizes).begin(), sizes.end());
+    auto [width, height] = presentation::fit_window({config.width, config.height}, {max_w, max_h}, sizes);
+    impl_->window        = sdl::create_on_display(
+      config.title.c_str(), width, height, sdl::window_high_pixel_density | sdl::window_hidden | config.flags, display
+    );
+    if (!impl_->window || !native_handle()) {
+      impl_.reset();
+      return std::unexpected(error::platform_unavailable);
+    }
+    if (display && display != primary && !config.fullscreen) {
+      SDL_Rect usable{};
+      if (SDL_GetDisplayUsableBounds(display, &usable)) {
+        int top{}, left{}, bottom{}, right{};
+        SDL_GetWindowBordersSize(impl_->window, &top, &left, &bottom, &right);
+        auto const pos_x = usable.x + left + ranges::max(0, (usable.w - left - right - width) / 2);
+        auto const pos_y = usable.y + top + ranges::max(0, (usable.h - top - bottom - height) / 2);
+        SDL_SetWindowPosition(impl_->window, pos_x, pos_y);
+      }
+    }
+    if (config.fullscreen && !SDL_SetWindowFullscreen(impl_->window, true)) {
+      impl_.reset();
+      return std::unexpected(error::platform_unavailable);
+    }
   }
   impl_->ime = {.disabled = config.disable_ime, .focused = SDL_GetKeyboardFocus() == impl_->window};
   impl_->sync_ime();
@@ -94,6 +111,7 @@ auto Window::set_title(std::string const& title) -> void {
 }
 
 auto Window::toggle_fullscreen() -> status {
+  if constexpr (target::browser) return {};
   if (!impl_) return std::unexpected(error::invalid_handle);
   auto* window = impl_->window;
   if (!SDL_SetWindowFullscreen(window, !(SDL_GetWindowFlags(window) & sdl::window_fullscreen)))

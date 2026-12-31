@@ -15,7 +15,31 @@ set(dnc_sdl_off HIDAPI XINPUT VULKAN OPENGL DIALOG OFFSCREEN)
 set(dnc_math_definitions FE_INVALID=0 FE_INEXACT=0 FE_OVERFLOW=0 FE_UNDERFLOW=0 FE_DIVBYZERO=0)
 set(dnc_tool_apps)
 set(dnc_log_bridge third_party/wrapper/spdlog_web.cpp)
+# SDL 3.4.22 registers three anonymous document mouse listeners and leaves
+# Emscripten_QuitMouse empty. Keep the checkout intact and scope them to video.
+function(dnc_web_mouse)
+    set(folder "${SDL3_SOURCE_DIR}/src/video/emscripten")
+    set(source "${folder}/SDL_emscriptenmouse.c")
+    set(unit "${CMAKE_CURRENT_BINARY_DIR}/wrapper/SDL_emscriptenmouse.c")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
+    file(READ "${source}" mouse)
+    string(REPLACE "document.addEventListener(" "listen(" mouse "${mouse}")
+    string(REPLACE "SDL3['mouse_x'] = 0;" [=[SDL3['mouse_x'] = 0;
+        SDL3.mouseEvents = new AbortController();
+        var listen = (type, fn) => document.addEventListener(type, fn, {signal: SDL3.mouseEvents.signal});]=]
+        mouse "${mouse}")
+    string(REPLACE "void Emscripten_QuitMouse(void)\n{\n}" [=[void Emscripten_QuitMouse(void)
+{
+    MAIN_THREAD_EM_ASM({ Module['SDL3'].mouseEvents.abort(); });
+}]=] mouse "${mouse}")
+    file(CONFIGURE OUTPUT "${unit}" CONTENT "// dnc: release global mouse listeners on SDL shutdown.\n${mouse}" @ONLY)
+    set_source_files_properties("${source}" TARGET_DIRECTORY SDL3-static PROPERTIES HEADER_FILE_ONLY ON)
+    set_source_files_properties("${unit}" TARGET_DIRECTORY SDL3-static PROPERTIES INCLUDE_DIRECTORIES "${folder}")
+    target_sources(SDL3-static PRIVATE "${unit}")
+endfunction()
+
 function(dnc_configure_gui_app target description rc_file ico_file)
+    dnc_web_mouse()
     set_target_properties(${target} PROPERTIES SUFFIX ".html")
     target_sources(${target} PRIVATE third_party/wrapper/session_web.cpp)
     target_link_libraries(${target} PRIVATE dnc::sdl3_headers)
@@ -25,9 +49,9 @@ function(dnc_configure_gui_app target description rc_file ico_file)
         -sUSE_FREETYPE=1 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3=1
         -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sSTACK_SIZE=4194304
         -sMODULARIZE=1 -sEXPORT_NAME=DncModule -sINVOKE_RUN=0
-        -sEXIT_RUNTIME=1 -sEXPORTED_FUNCTIONS=_main,_dnc_web_stop
+        -sEXIT_RUNTIME=1 -sEXPORTED_FUNCTIONS=_main,_dnc_web_stop,_dnc_web_bind,_dnc_web_resize
         --extern-post-js "${PROJECT_SOURCE_DIR}/app/dnc/host.js"
-        -sFORCE_FILESYSTEM=1 -sEXPORTED_RUNTIME_METHODS=FS,callMain
+        -sFORCE_FILESYSTEM=1 -sEXPORTED_RUNTIME_METHODS=FS,callMain,ccall
         --shell-file "${PROJECT_SOURCE_DIR}/app/dnc/web_shell.html")
 endfunction()
 function(dnc_add_deployment)

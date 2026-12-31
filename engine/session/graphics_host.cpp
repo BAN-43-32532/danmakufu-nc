@@ -1,6 +1,7 @@
 module dnc.engine.session.render_session;
 import std;
 import dnc.vendor.sdl;
+import dnc.engine.platform.target;
 
 namespace ranges = std::ranges;
 
@@ -70,7 +71,7 @@ auto GraphicsHost::finish(bool display) -> bool {
     if (matrix || bound) transform_canvas(matrix.value_or(math::identity()), bound);
     binding           = std::move(previous);
     auto pass_present = session.present;
-    if (matrix.has_value()) pass_present.stretch_fill = true;
+    if (!target::browser && matrix.has_value()) pass_present.stretch_fill = true;
     session.frame.presents.push_back({session.canvas, session.output, pass_present});
   }
   auto const waited = chrono::steady_clock::now() - slot_begin;
@@ -162,6 +163,22 @@ auto GraphicsHost::set_viewport(session::Viewport value) noexcept -> void {
 
 auto GraphicsHost::presentation_rect(session::Extent client) const noexcept -> graphics::Region {
   if (width <= 0 || height <= 0 || client.width <= 0 || client.height <= 0) return {};
+  if constexpr (target::browser) {
+    // Match the rounded render target and WebGL bottom-left viewport edges,
+    // including integer filtering and the spare pixel of an odd-sized bar.
+    auto const sw{std::round(static_cast<float>(width) * scale)};
+    auto const sh{std::round(static_cast<float>(height) * scale)};
+    auto const dw{static_cast<float>(client.width)};
+    auto const dh{static_cast<float>(client.height)};
+    auto const integer{present.filter == graphics::present_filter::integer_nearest};
+    auto const fit{ranges::min(dw / sw, dh / sh)};
+    auto const factor{integer && fit >= 1 ? std::floor(fit) : fit};
+    auto const origin = [integer](float space) { return integer ? std::floor(space / 2) : space / 2; };
+    auto const x{origin(dw - sw * factor)};
+    auto const y{origin(dh - sh * factor)};
+    auto const edge = [](float value) { return static_cast<int>(std::round(value)); };
+    return {edge(x), client.height - edge(y + sh * factor), edge(x + sw * factor), client.height - edge(y)};
+  }
   if (use_fullscreen_display(*this) ? display_transform : windowed_transform)
     return {0, 0, client.width, client.height};
   auto ratio = ranges::min(static_cast<double>(client.width) / width, static_cast<double>(client.height) / height);
