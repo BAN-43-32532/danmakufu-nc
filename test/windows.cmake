@@ -102,7 +102,7 @@ foreach(target IN LISTS test_programs)
 endforeach()
 foreach(target IN ITEMS ${test_programs} dnc_asset_audit dnc_parser_bench)
     target_link_libraries(${target} PRIVATE ${dnc_test_runtime})
-    dnc_configure_executable_lto(${target} dnc_link_test "$<AND:${dnc_lto},$<BOOL:${DNC_TEST_LTO}>>")
+    dnc_configure_executable_lto(${target} dnc_link_test "${dnc_test_lto}")
 endforeach()
 add_custom_target(dnc_tests DEPENDS dnc dnc_config dnc_archiver ${test_programs})
 add_test(NAME session COMMAND pwsh -NoProfile -File "${PROJECT_SOURCE_DIR}/test/session.ps1"

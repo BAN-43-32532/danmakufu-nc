@@ -52,5 +52,5 @@ foreach(target IN LISTS test_targets)
     # GNU fat archives carry both native and LTO code. Select the test link
     # mode explicitly so the linker does not mix them during archive extraction.
     target_link_options(${target} PRIVATE
-        "$<$<CXX_COMPILER_ID:GNU>:$<IF:$<AND:${dnc_lto},$<BOOL:${DNC_TEST_LTO}>>,${dnc_lto_flag},-fno-lto>>")
+        "$<$<CXX_COMPILER_ID:GNU>:$<IF:${dnc_test_lto},${dnc_lto_flag},-fno-lto>>")
 endforeach()

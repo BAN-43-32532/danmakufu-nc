@@ -21,7 +21,7 @@ add_dependencies(dnc_app dnc_version)
 add_dependencies(dnc_engine dnc_version)
 target_sources(dnc_app PUBLIC FILE_SET CXX_MODULES BASE_DIRS app/dnc FILES ${dnc_modules})
 target_link_libraries(dnc_app PUBLIC dnc_engine PRIVATE dnc_log ${dnc_app_libraries})
-dnc_enable_fat_lto(dnc_app)
+dnc_configure_compiler(dnc_app)
 
 add_executable(dnc app/dnc/main.cpp app/dnc/lifecycle.cpp)
 target_link_libraries(dnc PRIVATE dnc_app)
