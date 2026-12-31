@@ -266,7 +266,7 @@ struct DrawSnapshot {
               ratio(last.scale_x, pose.scale_x),
               ratio(last.scale_y, pose.scale_y)
             };
-            if (entry.count >= 3) {
+            if (experience && entry.count >= 3) {
               // Two consecutive float transform differences, each with two rounded inputs.
               constexpr auto tolerance = 4. * std::numeric_limits<float>::epsilon();
               if (std::abs(ecs::arc(entry.delta.angle - old->delta.angle)) <= tolerance)

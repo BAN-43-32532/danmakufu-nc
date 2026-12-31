@@ -656,10 +656,64 @@ auto loose_and_linear_beams() -> void {
   }
 }
 
+auto strict_visual_extrapolation() -> void {
+  using engine::ecs::MotionSnapshot;
+  using engine::ecs::PoseKey;
+  using engine::ecs::TrackRole;
+  PoseKey const                       key{.manager = 7, .epoch = 1, .object = {.id = 11, .generation = 1}};
+  engine::session::DrawSnapshot       strict{};
+  strict.experience = false;
+  for (auto tick = 1u; tick <= 3u; ++tick) {
+    strict.begin(tick, key.epoch);
+    auto const step = static_cast<double>(tick);
+    strict.mark(
+      0,
+      MotionSnapshot{
+        .key     = key,
+        .from    = {100., 100.},
+        .to      = {100., 100.},
+        .role    = TrackRole::visual,
+        .pivot   = {100., 100.},
+        .angle   = step * 0.25,
+        .scale_x = std::pow(1.2, step),
+        .scale_y = std::pow(1.1, step)
+      }
+    );
+  }
+  check(strict.tracks.size() == 1);
+  check(strict.tracks[0].pose.omega == 0.);
+  check(strict.tracks[0].pose.ratio_x == 1. && strict.tracks[0].pose.ratio_y == 1.);
+
+  engine::session::DrawSnapshot exp{};
+  exp.experience = true;
+  for (auto tick = 1u; tick <= 3u; ++tick) {
+    exp.begin(tick, key.epoch);
+    auto const step = static_cast<double>(tick);
+    exp.mark(
+      0,
+      MotionSnapshot{
+        .key     = key,
+        .from    = {100., 100.},
+        .to      = {100., 100.},
+        .role    = TrackRole::visual,
+        .pivot   = {100., 100.},
+        .angle   = step * 0.25,
+        .scale_x = std::pow(1.2, step),
+        .scale_y = std::pow(1.1, step)
+      }
+    );
+  }
+  check(exp.tracks.size() == 1);
+  check(std::abs(exp.tracks[0].pose.omega - 0.25) < 1e-6);
+  check(std::abs(exp.tracks[0].pose.ratio_x - 1.2) < 1e-6);
+  check(std::abs(exp.tracks[0].pose.ratio_y - 1.1) < 1e-6);
+}
+
 auto motion_smooth() -> void {
   native();
   poses();
   loose_and_linear_beams();
+  strict_visual_extrapolation();
   inputs();
   scripts();
   suspended_loop();

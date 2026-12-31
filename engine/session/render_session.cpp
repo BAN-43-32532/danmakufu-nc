@@ -1698,11 +1698,19 @@ auto RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
           gfx::sprite_mode::transformed_quad
         };
         if (!trim || trim_quad(quad, *image)) {
-          if (preview.drawing) preview.mark(instances_.size(), *preview.drawing);
-          else if (!preview.pending.empty()) {
+          auto const shift = ecs::Point{static_cast<double>(viewport.x), static_cast<double>(viewport.y)};
+          if (preview.drawing) {
+            auto pose  = *preview.drawing;
+            pose.pivot = pose.pivot - shift;
+            preview.mark(instances_.size(), pose);
+          } else if (!preview.pending.empty()) {
             auto const index = static_cast<std::size_t>(j) / 2;
             if (index >= preview.pending.size()) preview.valid = false;
-            else preview.mark(instances_.size(), preview.pending[index]);
+            else {
+              auto pose  = preview.pending[index];
+              pose.pivot = pose.pivot - shift;
+              preview.mark(instances_.size(), pose);
+            }
           }
           instances_.push_back(quad);
         }
