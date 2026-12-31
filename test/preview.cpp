@@ -1,0 +1,100 @@
+import std;
+import dnc.engine.platform;
+import dnc.engine.core.runtime;
+import dnc.engine.session.render_session;
+
+namespace chrono = std::chrono;
+
+namespace {
+using namespace engine;
+
+auto check(bool ok, std::source_location loc = std::source_location::current()) -> void {
+  if (ok) return;
+  std::println(std::cerr, "preview failed at {}", loc.line());
+  std::terminate();
+}
+
+auto verify(std::string_view backend) -> void {
+  presentation::Output  owner;
+  runtime::GraphicsHost display{{}};
+  display.bind(owner);
+  display.request.name              = backend;
+  display.request.strict            = true;
+  display.request.offscreen         = true;
+  display.device.prefer_warp        = backend.starts_with("d3d");
+  display.device.prewarm            = false;
+  display.device.enable_debug_layer = true;
+  display.present.filter            = graphics::present_filter::compat_bilinear;
+  check(display.open(nullptr, {32, 24}, {64, 48}));
+  display.reset_state(math::identity());
+  auto& snap = display.preview;
+  auto  quad = [&](float x, std::uint32_t color, bool moving) {
+    auto const verts = std::array{
+      session::TransformedVertex{     {x, 4, 0, 1}, color, {0, 0}},
+      session::TransformedVertex{ {x + 8, 4, 0, 1}, color, {1, 0}},
+      session::TransformedVertex{    {x, 12, 0, 1}, color, {0, 1}},
+      session::TransformedVertex{{x + 8, 12, 0, 1}, color, {1, 1}}
+    };
+    ecs::MotionSnapshot const pose{
+      .key = {.epoch = 2},
+        .from = {x, 4},
+        .to = {x + 8, 4}
+    };
+    if (moving) snap.pending = std::span{&pose, 1};
+    display.submit_vertices({session::Primitive::triangle_strip, 2, verts.data(), {}, 0, true, false}, {});
+    snap.pending = {};
+  };
+  auto draw = [&](float dx) {
+    display.pass().clear = {
+      {0, 0, 0, 1},
+      true
+    };
+    quad(2 + dx, 0xffff0000, true);
+    quad(5, 0x8000ff00, false);
+    quad(9 + dx, 0x800000ff, true);
+    auto& tail    = display.pass(false).draws.emplace_back();
+    tail.glyph    = true;
+    tail.vertices = {
+      {1, 1, 0, 0, 0, 0xffffffff},
+      {5, 1, 0, 0, 0, 0xffffffff},
+      {1, 5, 0, 0, 0, 0xffffffff}
+    };
+    check(display.finish(true));
+  };
+  auto pixels = [&](graphics::RenderTargetHandle target) {
+    image::Image out;
+    check(display.readback(target, out, {}));
+    return std::move(out.rgba);
+  };
+  snap.begin(1, 2);
+  draw(0);
+  check(snap.valid && snap.with_text && snap.tracks.size() == 2);
+  auto const base = pixels(display.output), canvas = pixels(display.canvas);
+  auto       extra = [&](double u) { return display.try_present_extra(1, 2, u, chrono::seconds{1}, {}); };
+  check(!display.try_present_extra(1, 3, .25, chrono::seconds{1}, {}));
+  check(!display.try_present_extra(1, 2, .25, chrono::milliseconds{1}, {.gpu = chrono::milliseconds{1}}));
+  check(extra(0.) && pixels(display.output) == base);
+  check(extra(.5));
+  auto const half = pixels(display.output);
+  check(half != base && pixels(display.canvas) == canvas);
+  check(!extra(.25) && !extra(1.) && snap.submitted == 2 && display.frames == 1);
+  draw(4);
+  check(pixels(display.output) == half);
+  auto const stats = owner.visit([](auto& gpu) { return gpu.telemetry(); });
+  std::println(
+    "{} adapter={} debug={} errors={} zero=identical half=identical skipped={}",
+    backend,
+    stats.adapter_name,
+    stats.debug_layer_active,
+    stats.debug_error_count,
+    snap.skipped
+  );
+  check(stats.debug_error_count == 0);
+}
+}  // namespace
+
+auto main(int argc, char** argv) -> int {
+  auto const args = engine::platform::normalize_arguments(argc, argv);
+  check(args.size() == 2);
+  verify(args[1]);
+}

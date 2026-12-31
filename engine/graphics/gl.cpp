@@ -715,6 +715,7 @@ auto upload(unsigned type, unsigned name, auto const& data, unsigned hint = gl::
 }  // namespace
 
 struct GlBackend::Impl {
+  bool                 immediate{};
   SDL_Window*          window{};
   SDL_GLContext        context{};
   bool                 owns{};
@@ -1094,8 +1095,9 @@ auto GlBackend::initialize(DeviceConfig const& cfg) -> status {
   if (!g->window || !gl::prepare_window(g->window)) return std::unexpected(error::platform_unavailable);
   g->context = SDL_GL_CreateContext(g->window);
   if (!g->activate()) return std::unexpected(error::platform_unavailable);
-  SDL_GL_SetSwapInterval(cfg.allow_tearing ? 0 : 1);
-  g->program = build_program();
+  auto const swapped = SDL_GL_SetSwapInterval(cfg.allow_tearing ? 0 : 1);
+  g->immediate       = g->owns || (swapped && cfg.allow_tearing);
+  g->program         = build_program();
   if (!g->program) return std::unexpected(error::platform_unavailable);
   glGenTextures(1, &g->empty_texture);
   glBindTexture(gl::k_texture_2d, g->empty_texture);
@@ -1423,6 +1425,16 @@ auto GlBackend::present() -> status {
   if (!impl_ || !impl_->activate() || !SDL_GL_SwapWindow(impl_->window))
     return std::unexpected(error::platform_unavailable);
   return {};
+}
+
+auto GlBackend::extra_ready(bool) noexcept -> bool {
+  // SDL does not expose a nonblocking swap at positive or adaptive swap intervals.
+  return impl_ && impl_->activate() && impl_->immediate;
+}
+
+auto GlBackend::present_extra() noexcept -> result<bool> {
+  if (!present()) return std::unexpected(error::platform_unavailable);
+  return true;
 }
 
 auto GlBackend::wait_for_frame() -> status { return {}; }

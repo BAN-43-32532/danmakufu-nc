@@ -79,6 +79,7 @@ auto GraphicsHost::finish(bool display) -> bool {
     std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - begin + waited).count();
   auto cleanup = session.drill ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   if (session.drill) session.times.present = std::chrono::duration<double, std::milli>(cleanup - begin).count();
+  if (!ok || !display) session.preview.committed = false;
   if (display && ok && session.device.window) session.slot.submitted();
   if (ok && antialias != canvas_antialias) resize(device.width, device.height, true);
   if (!ok || session.failed) return false;

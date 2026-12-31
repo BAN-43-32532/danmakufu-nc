@@ -351,8 +351,29 @@ auto StgStageController::run_frame_step() -> void {
 
 auto StgStageController::render_frame() -> void {
   info_stage_->render([&](engine::stg::Phase op) {
-    if (op == engine::stg::Phase::render) object_manager_main_->render_object();
-    else pause_manager_->render_frame();
+    if (op == engine::stg::Phase::render) {
+      if (auto* host = context().services.graphics; host && host->preview.capture && host->preview.valid) {
+        auto& preview = host->preview;
+        if ((enemy_manager_ && enemy_manager_->get_enemy_count()) || (item_manager_ && item_manager_->get_item_count()))
+          preview.valid = false;
+        if (auto* player = borrow_player()) {
+          auto const id     = static_cast<unsigned>(object_manager_main_->get_player_object_id());
+          auto const radius = player->preview_radius();
+          if (!radius) preview.valid = false;
+          else
+            preview.player = ecs::MotionSnapshot{
+              .key =
+                {.manager = reinterpret_cast<std::uintptr_t>(object_manager_main_.get()),
+                      .epoch   = preview.epoch,
+                      .object  = {id, object_manager_main_->slot_ticket(id).generation}},
+              .from   = {player->x_value(), player->y_value()},
+              .radius = *radius,
+              .player = true
+            };
+        }
+      }
+      object_manager_main_->render_object();
+    } else pause_manager_->render_frame();
   });
 }
 

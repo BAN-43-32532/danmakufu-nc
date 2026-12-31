@@ -145,6 +145,8 @@ class FramePacer {
 
   [[nodiscard]] auto schedule() noexcept -> DisplaySlot;
 
+  [[nodiscard]] auto split() const noexcept -> bool { return split_; }
+
   auto period_ns() const -> std::int64_t { return period_; }
 
   auto now_ns() const -> std::int64_t { return clock_.now_ns(); }

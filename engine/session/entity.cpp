@@ -704,7 +704,18 @@ auto Objects::draw_priority_bucket(int index, bool* cleared) -> void {
         *cleared              = true;
       }
     }
-    obj->render_frame();
+    auto& preview = graphics.preview;
+    if (preview.capture && preview.valid && obj->stg_tag == Object::StgTag::player) {
+      if (
+        !preview.player
+        || preview.player->key.object.id != id
+        || preview.player->key.object.generation != world_.current(id).generation
+      )
+        preview.valid = false;
+      preview.drawing_player = preview.valid;
+      obj->render_frame();
+      preview.drawing_player = false;
+    } else obj->render_frame();
   });
   graphics.break_sprites();
 }

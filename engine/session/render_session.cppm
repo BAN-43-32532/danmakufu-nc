@@ -56,6 +56,80 @@ struct PivotSource {
   std::vector<std::array<float, 4>> premul;
 };
 
+struct ExtraBudget {
+  using Duration = std::chrono::nanoseconds;
+  Duration cpu{}, gpu{}, present{}, safety{};
+
+  [[nodiscard]] constexpr auto admits(Duration remaining) const noexcept -> bool {
+    for (auto cost: {cpu, gpu, present, safety}) {
+      if (cost < Duration::zero() || cost >= remaining) return false;
+      remaining -= cost;
+    }
+    return true;
+  }
+};
+
+struct DrawSnapshot {
+  // Bounded by the maximum quad run in a legacy batch. Excess invalidates the group.
+  static constexpr auto capacity = 65536uz;
+
+  struct Track {
+    ecs::MotionSnapshot pose;
+    std::size_t         index{};
+  };
+
+  std::vector<Track>                   tracks;
+  std::vector<gfx::SpriteInstance>     original, projected;
+  gfx::RenderFrame                     scene, text, repeat;
+  gfx::RenderTargetHandle              canvas{}, layer{};
+  std::span<ecs::MotionSnapshot const> pending{};
+  std::uint64_t                        tick{}, epoch{}, submitted{}, held{}, skipped{};
+  bool                                 capture{}, valid{}, with_text{}, committed{};
+  double                               last_phase{};
+  std::optional<ecs::MotionSnapshot>   player;
+  bool                                 drawing_player{}, resolved{};
+
+  [[nodiscard]] auto resolve_player(ecs::Point next) noexcept -> bool {
+    if (!player || !next.finite()) return false;
+    if (resolved) return next.x == player->to.x && next.y == player->to.y;
+    player->to = next;
+    bool mapped{};
+    for (auto& track: tracks) {
+      auto& pose = track.pose;
+      if (pose.player) {
+        if (pose.key != player->key) return false;
+        pose.to = next;
+        mapped  = true;
+      } else if (!ecs::safe(*player, pose, player->radius + pose.radius)) return false;
+    }
+    resolved = mapped || (next.x == player->from.x && next.y == player->from.y);
+    return resolved;
+  }
+
+  auto begin(std::uint64_t anchor, std::uint64_t generation) -> void {
+    tick  = anchor;
+    epoch = generation;
+    tracks.clear();
+    player.reset();
+    drawing_player = resolved = false;
+    pending                   = {};
+    capture = valid = true;
+    committed = with_text = false;
+    last_phase            = 0.;
+  }
+
+  auto mark(std::size_t instance, ecs::MotionSnapshot const& pose) -> void {
+    if (!valid) return;
+    if (tracks.size() >= capacity || pose.key.epoch != epoch || !pose.from.finite() || !pose.to.finite()) {
+      valid = false;
+      return;
+    }
+    tracks.push_back({pose, instance});
+  }
+
+  [[nodiscard]] auto project(double u) noexcept -> bool;
+};
+
 struct RenderSession: engine::preload::Residency {
   PivotSource pivot_source;
 
@@ -119,6 +193,7 @@ struct RenderSession: engine::preload::Residency {
   gfx::pixel_format               canvas_format_{};
   gfx::RenderTargetHandle         text_layer_{};
   std::optional<gfx::PresentPass> last_present_;
+  auto                            capture_draws(gfx::RenderFrame const& src, bool tail) -> void;
   auto                            compose_text() -> void;
   std::vector<Snapshot>           scratch_;
   unsigned long long              snapshots_{};
@@ -156,6 +231,14 @@ struct RenderSession: engine::preload::Residency {
 
   [[nodiscard]] auto interpolation_active() const noexcept -> bool { return present.high_refresh && extra_slot; }
 
+  DrawSnapshot       preview;
+  [[nodiscard]] auto try_present_extra(
+    std::uint64_t            tick,
+    std::uint64_t            epoch,
+    double                   u,
+    std::chrono::nanoseconds remaining,
+    ExtraBudget              budget
+  ) -> bool;
   [[nodiscard]] auto repeat_present() -> bool;
 
   [[nodiscard]] auto subpixel_rendering() const noexcept -> bool { return present.subpixel && scaled_canvas(); }

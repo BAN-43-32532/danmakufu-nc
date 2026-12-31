@@ -1,3 +1,5 @@
+add_executable(dnc_preview_test preview.cpp)
+target_link_libraries(dnc_preview_test PRIVATE dnc_engine dnc_log)
 include("${CMAKE_CURRENT_SOURCE_DIR}/${platform}.cmake")
 target_sources(dnc_graphics_test PRIVATE FILE_SET texture TYPE CXX_MODULES FILES texture.cppm)
 add_test(NAME media COMMAND dnc_media_test "${CMAKE_CURRENT_SOURCE_DIR}/media")

@@ -1520,6 +1520,23 @@ auto D3d11Backend::submit(RenderFrame const& frame) -> status {
   return {};
 }
 
+auto D3d11Backend::extra_ready(bool pending) noexcept -> bool {
+  if (!impl_ || !impl_->initialized || impl_->stats.device_removed) return false;
+  auto& d = *impl_;
+
+  return !pending || (d.latency && WaitForSingleObject(d.latency, 0) == WAIT_OBJECT_0);
+}
+
+auto D3d11Backend::present_extra() noexcept -> result<bool> {
+  auto& d = *impl_;
+  if (!d.swap.get()) return true;
+  auto const flags = DXGI_PRESENT_DO_NOT_WAIT | (d.vsync_off && d.tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
+  auto const hr    = IDXGISwapChain3_Present(d.swap.get(), d.vsync_off ? 0 : 1, flags);
+  if (hr == DXGI_ERROR_WAS_STILL_DRAWING || hr == DXGI_STATUS_OCCLUDED) return false;
+  if (!d.check(hr)) return std::unexpected(error::platform_unavailable);
+  return true;
+}
+
 auto D3d11Backend::wait_for_frame() -> status {
   if (!impl_ || !impl_->initialized || impl_->stats.device_removed) return unavailable;
   if (impl_->latency) {

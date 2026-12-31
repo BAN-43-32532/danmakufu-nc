@@ -97,16 +97,73 @@ auto Application::iterate() -> bool {
   graphics.extra_slot          = schedule.kind == engine::platform::SlotKind::extra;
   graphics.interpolation_alpha = graphics.extra_slot ? schedule.alpha : 0.;
   if (graphics.extra_slot) {
-    bool const shown = graphics.repeat_present();
-    if (!shown) {
+    auto& snapshot = graphics.preview;
+    auto* stage    = system ? system->get_stage_controller() : nullptr;
+    auto  ready    = true;
+    if (stage && snapshot.valid && !snapshot.tracks.empty()) {
+      auto const& data = stage->get_stage_information();
+      if (!data || data->is_pause() || data->is_end()) snapshot.valid = false;
+      if (auto* player = stage->borrow_player(); player && snapshot.valid) {
+        auto const read = [&](int id) -> std::optional<int> {
+          if (data->is_replay()) {
+            auto* replay = stage->get_key_replay_manager();
+            return replay ? replay->peek(id) : std::nullopt;
+          }
+          if (input_frozen || experience) return key(id);
+          return {};
+        };
+        bool       known = true;
+        auto const down  = [&](int id) {
+          auto const state = read(id);
+          known           &= state.has_value();
+          return state == KEY_HOLD || state == KEY_PUSH;
+        };
+        engine::stg::PlayerInput keys_next{
+          down(game::Services::KEY_LEFT),
+          down(game::Services::KEY_RIGHT),
+          down(game::Services::KEY_UP),
+          down(game::Services::KEY_DOWN),
+          down(game::Services::KEY_SLOWMOVE)
+        };
+        auto const next = player->preview_player(keys_next);
+        if (!known) ready = false;
+        else if (!next || !snapshot.resolve_player({next->x, next->y})) snapshot.valid = false;
+      }
+    }
+    // Initial estimates are the 10k preview CPU and GPU targets from the motion study.
+    constexpr auto cpu = chrono::microseconds{500}, gpu = chrono::microseconds{2000};
+    auto const     remaining = schedule.remaining - (chrono::nanoseconds{core.pacer.now_ns()} - schedule.time);
+    bool const     shown     = ready
+                            && graphics.try_present_extra(
+                          schedule.tick,
+                          schedule.epoch,
+                          schedule.alpha,
+                          remaining,
+                          {.cpu = cpu, .gpu = gpu, .present = cpu, .safety = cpu}
+                        );
+    if (graphics.failed) {
       recover();
       resume_timing();
       return running;
     }
-    timing.end(chrono::nanoseconds{std::exchange(graphics.present_ns, 0)}, backend_request.vsync, true, false, [] {
-    }, 0);
+    timing.end({}, backend_request.vsync, shown, false, [] {}, 0);
     return running;
   }
+  if (core.pacer.split() && !headless && !stage_paused) {
+    graphics.preview.begin(schedule.tick, schedule.epoch);
+    if (auto* stage = system ? system->get_stage_controller() : nullptr) {
+      // Unknown script writers and untracked collision domains veto the entire group.
+      auto* scripts = stage->get_script_manager_p();
+      auto* enemies = stage->get_enemy_manager();
+      auto* items   = stage->get_item_manager();
+      if (
+        (scripts && !experience && scripts->get_all_script_thread_count())
+        || (enemies && enemies->get_enemy_count())
+        || (items && items->get_item_count())
+      )
+        graphics.preview.valid = false;
+    }
+  } else graphics.preview.capture = graphics.preview.committed = false;
   sample_time = chrono::nanoseconds::max();
   for (unsigned i = 0; i < schedule.logic_steps; ++i) {
     bool const paused = stage_paused;

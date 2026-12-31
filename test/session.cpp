@@ -28,9 +28,10 @@ void check(bool ok, std::source_location loc = std::source_location::current()) 
 void start(unsigned failure) {
   fault = failure;
   void*                            state{};
-  std::array<std::string_view, 11> args{
+  std::array<std::string_view, 12> args{
     "session.exe",
     "--headless",
+    "--mute=1",
     "--frames",
     "4",
     "--pause-on-blur=1",

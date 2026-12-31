@@ -475,6 +475,10 @@ auto RenderSession::pass(bool clearing) -> gfx::RenderPass& {
 
 auto RenderSession::release_scratch() noexcept -> void {
   last_present_.reset();
+  for (auto target: {preview.canvas, preview.layer})
+    if (target.generation)
+      release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(target); }));
+  preview = {};
   for (auto const& entry: scratch_)
     if (!with_renderer([&](auto& gpu) { return gpu.destroy_render_target(entry.target); })) failed = true;
   scratch_.clear();
@@ -554,6 +558,7 @@ auto RenderSession::transform_canvas(math::Mat4 const& matrix, bool effect) -> v
 
 auto RenderSession::prepare_frame() -> void {
   auto before = drill ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+  if (preview.capture && !batches_.empty()) preview.valid = false;
   for (auto const& item: pending_) {
     auto& batch  = item.batch == batches_.size() ? frame : batches_[item.batch];
     auto& draw   = batch.passes[item.pass].draws[item.draw];
@@ -687,10 +692,155 @@ auto RenderSession::compose_text() -> void {
   // Keep the intermediate in canvas space. Apply HDR encoding only once, after text.
   scene_pass.config.output_override  = gfx::hdr_output::sdr;
   scene_pass.config.calibration_step = 0;
+  capture_draws(frame, false);
   if (!with_renderer([&](auto& gpu) { return gpu.submit(frame); })) failed = true;
   passes += frame.passes.size();
   recycle(frame);
   frame = std::move(tail);
+}
+
+auto DrawSnapshot::project(double u) noexcept -> bool {
+  if (!valid || !(u >= last_phase && u < 1.) || projected.size() != original.size()) return false;
+  for (auto const& track: tracks) {
+    auto const index = track.index;
+    if (index >= original.size()) return false;
+    auto const& src = original[index];
+    auto&       dst = projected[index];
+    dst             = src;
+    if (u == 0.) continue;
+    auto const offset = (track.pose.to - track.pose.from) * u;
+    auto const dx = static_cast<float>(offset.x), dy = static_cast<float>(offset.y);
+    if (!std::isfinite(dx) || !std::isfinite(dy)) return false;
+    dst.x += dx;
+    dst.y += dy;
+    // A transformed quad packs its other three screen-space corners into the size,
+    // origin and angle fields of the regular sprite ABI.
+    if (src.mode == gfx::sprite_mode::transformed_quad) {
+      dst.z         += dx;
+      dst.w         += dy;
+      dst.h         += dx;
+      dst.origin_x  += dy;
+      dst.origin_y  += dx;
+      dst.angle_rad += dy;
+    }
+  }
+  return true;
+}
+
+auto RenderSession::capture_draws(gfx::RenderFrame const& src, bool tail) -> void {
+  auto& snapshot = preview;
+  if (!snapshot.capture || !snapshot.valid || snapshot.tracks.empty()) return;
+  auto reject = [&] { snapshot.valid = false; };
+  if (src.presents.size() != 1 || src.passes.empty() || instances_.size() > DrawSnapshot::capacity) return reject();
+  auto const& present_pass = src.presents.front();
+  auto const  split        = !tail && text_layer_.generation && present_pass.destination == text_layer_;
+  auto const  source       = tail ? text_layer_ : canvas;
+  if (present_pass.source != source || (!split && present_pass.destination != output)) return reject();
+  if (!tail) {
+    if (!src.passes.front().clear.enabled || src.passes.front().clear_rect != gfx::Region{}) return reject();
+    snapshot.original  = instances_;
+    snapshot.projected = snapshot.original;
+    snapshot.with_text = split;
+  }
+  auto allocate = [&](gfx::RenderTargetHandle& target, gfx::RenderTargetDesc desc) {
+    if (target.generation) return true;
+    auto result = with_renderer([&](auto& gpu) { return gpu.create_render_target(desc); });
+    if (!result) return false;
+    target = *result;
+    return true;
+  };
+  if (!allocate(
+        snapshot.canvas,
+        {static_cast<unsigned>(std::lround(static_cast<float>(width) * scale)),
+         static_cast<unsigned>(std::lround(static_cast<float>(height) * scale)),
+         true,
+         static_cast<std::uint8_t>(canvas_antialias ? 4 : 1),
+         canvas_format_}
+      ))
+    return reject();
+  if (split && !allocate(snapshot.layer, {device.width, device.height, false, 1, canvas_format_})) return reject();
+  auto& copy                   = tail ? snapshot.text : snapshot.scene;
+  copy                         = src;
+  copy.timings                 = nullptr;
+  auto const target            = tail ? snapshot.layer : snapshot.canvas;
+  copy.presents.front().source = target;
+  if (split) copy.presents.front().destination = snapshot.layer;
+  // Restrict replay to one write domain. Persistent RTTs are never destinations.
+  // Resource handles include their generation. No borrowed geometry survives recycle.
+  for (auto& pass: copy.passes) {
+    if (pass.target != source || pass.copy_source.generation || pass.backdrop.generation || !pass.meshes.empty())
+      return reject();
+    pass.target = target;
+    for (auto& draw: pass.draws) {
+      if (
+        draw.shader.shader.generation
+        || !draw.indices.empty()
+        || draw.projected
+        || !draw.skin.empty()
+        || draw.blend == gfx::blend_mode::inv_destrgb
+      )
+        return reject();
+      if (!draw.scratch.empty()) {
+        draw.vertices.assign_range(draw.scratch);
+        draw.scratch = {};
+      }
+      if (!draw.instances.empty()) {
+        if (
+          draw.instance_offset > snapshot.projected.size()
+          || draw.instances.size() > snapshot.projected.size() - draw.instance_offset
+        )
+          return reject();
+        draw.instances = std::span{snapshot.projected}.subspan(draw.instance_offset, draw.instances.size());
+      }
+    }
+  }
+}
+
+auto RenderSession::try_present_extra(
+  std::uint64_t            tick,
+  std::uint64_t            epoch,
+  double                   u,
+  std::chrono::nanoseconds remaining,
+  ExtraBudget              budget
+) -> bool {
+  auto& snapshot = preview;
+  auto  skip     = [&] {
+    ++snapshot.skipped;
+    return false;
+  };
+  if (
+    failed
+    || !last_present_
+    || !snapshot.committed
+    || snapshot.tick != tick
+    || snapshot.epoch != epoch
+    || !budget.admits(remaining)
+    || (overlay && overlay->visible())
+  )
+    return skip();
+  auto const start  = std::chrono::steady_clock::now();
+  auto const moving = snapshot.valid && !snapshot.tracks.empty();
+  if (moving && !snapshot.project(u)) return skip();
+  if (!moving && snapshot.last_phase > 0) return skip();
+  if (!budget.admits(
+        remaining - std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start)
+      ))
+    return skip();
+  auto const shown = with_renderer([&](auto& gpu) {
+    if (!gpu.extra_ready(slot.pending)) return false;
+    slot.pending = false;
+    if (!gpu.submit(moving ? snapshot.scene : snapshot.repeat)) return false;
+    if (moving && snapshot.with_text && !gpu.submit(snapshot.text)) return false;
+    auto const presented = gpu.present_extra();
+    if (!presented) failed = true;
+    return presented.value_or(false);
+  });
+  if (!shown) return skip();
+  if (moving) {
+    snapshot.last_phase = u;
+    ++snapshot.submitted;
+  } else ++snapshot.held;
+  return true;
 }
 
 // A display-only slot must not re-enter script rendering or lose the composited text layer.
@@ -698,8 +848,8 @@ auto RenderSession::repeat_present() -> bool {
   if (!last_present_ || failed) return false;
   wait_for_slot();
   if (!last_present_ || failed) return false;
-  gfx::RenderFrame repeat;
-  repeat.presents.push_back(*last_present_);
+  auto& repeat = preview.repeat;
+  repeat.presents.assign(1, *last_present_);
   if (failed || !with_renderer([&](auto& gpu) { return gpu.submit(repeat); })) return false;
   auto const start = std::chrono::steady_clock::now();
   if (!present_frame()) return false;
@@ -718,8 +868,15 @@ auto RenderSession::flush() -> void {
     && device.height > static_cast<unsigned>(height)
   )
     compose_text();
-  if (frame.presents.size() == 1 && frame.presents.front().destination == output)
+  if (frame.presents.size() == 1 && frame.presents.front().destination == output) {
     last_present_ = frame.presents.front();
+    if (preview.capture) {
+      preview.repeat.presents.assign(1, *last_present_);
+      capture_draws(frame, preview.with_text);
+    }
+    preview.committed = preview.capture;
+    preview.capture   = false;
+  } else if (preview.capture && !frame.passes.empty()) preview.valid = false;
   if (!frame.passes.empty() || !frame.presents.empty()) {
     if (hooks_.submitted) hooks_.submitted(frame.passes.size());
     if (!with_renderer([&](auto& gpu) { return gpu.submit(frame); })) {
@@ -1131,7 +1288,15 @@ auto RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
           v[0].diffuse_color,
           gfx::sprite_mode::transformed_quad
         };
-        if (!trim || trim_quad(quad, *image)) instances_.push_back(quad);
+        if (!trim || trim_quad(quad, *image)) {
+          if (preview.drawing_player && preview.player) preview.mark(instances_.size(), *preview.player);
+          else if (!preview.pending.empty()) {
+            auto const index = static_cast<std::size_t>(j) / 2;
+            if (index >= preview.pending.size()) preview.valid = false;
+            else preview.mark(instances_.size(), preview.pending[index]);
+          }
+          instances_.push_back(quad);
+        }
       }
       if (instances_.size() == start) return;
       if (!can_merge()) {
@@ -1150,6 +1315,7 @@ auto RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
       return;
     }
   }
+  if (preview.drawing_player || !preview.pending.empty()) preview.valid = false;
   auto& draw           = rows.emplace_back();
   draw.shader          = binding;
   draw.glyph           = image && image->glyph;

@@ -269,6 +269,7 @@ auto FrameControl::end(
     advance();
     critical = false;
   }
+  if (!steps) return;
   stats.sample(FrameStats::Time{chrono::nanoseconds{pacer().now_ns()}}, rendered, shown, steps);
 }
 

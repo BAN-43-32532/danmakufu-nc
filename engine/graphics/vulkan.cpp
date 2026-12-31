@@ -1977,7 +1977,7 @@ struct VulkanBackend::Impl: Device {
     return ok;
   }
 
-  [[nodiscard]] auto display() -> bool {
+  [[nodiscard]] auto display(bool* skipped = nullptr) -> bool {
     if (rebuild) {
       stats.display_hdr   = query_display_hdr(target_window);
       auto prior_encoding = stats.active_hdr;
@@ -1990,8 +1990,14 @@ struct VulkanBackend::Impl: Device {
     if (rebuild) return true;
     if (!begin()) return false;
     unsigned   i{};
-    auto const acquired =
-      acquire_next_image_khr(device, swap.chain, std::numeric_limits<std::uint64_t>::max(), current->acquired, {}, &i);
+    auto const acquired = acquire_next_image_khr(
+      device, swap.chain, skipped ? 0 : std::numeric_limits<std::uint64_t>::max(), current->acquired, {}, &i
+    );
+    if (skipped && (acquired == VK_TIMEOUT || acquired == VK_NOT_READY || acquired == VK_ERROR_OUT_OF_DATE_KHR)) {
+      *skipped = true;
+      rebuild  = acquired == VK_ERROR_OUT_OF_DATE_KHR;
+      return check(end_command_buffer(cmd));
+    }
     if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
       static_cast<void>(check(end_command_buffer(cmd)));
       rebuild = true;
@@ -2347,6 +2353,20 @@ auto VulkanBackend::submit(RenderFrame const& frame) -> status {
   }
   d.fresh.clear();
   return {};
+}
+
+auto VulkanBackend::extra_ready(bool) noexcept -> bool {
+  if (!impl_ || !impl_->valid() || impl_->rebuild) return false;
+  impl_->update_retired_serial();
+  // Two ordered draws plus the swapchain blit can occupy all three entries.
+  // Acquire uses a zero timeout. Present semaphores remain indexed by swap image.
+  return impl_->retired_serial == impl_->submitted;
+}
+
+auto VulkanBackend::present_extra() noexcept -> result<bool> {
+  bool skipped{};
+  if (impl_->surface && !impl_->display(&skipped)) return std::unexpected(error::platform_unavailable);
+  return !skipped;
 }
 
 auto VulkanBackend::wait_for_frame() -> status {

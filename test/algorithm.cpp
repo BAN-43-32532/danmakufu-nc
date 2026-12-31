@@ -3,6 +3,7 @@
 #include <cstring>
 import std;
 import dnc.engine.platform;
+import dnc.engine.session.render_session;
 import dnc.engine.core.job;
 import dnc.engine.simd;
 
@@ -838,8 +839,49 @@ void motion(engine::jobs::JobSystem& jobs, unsigned n, int rounds, engine::simd:
 [[gnu::noipa]] void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
 auto main(int argc, char** argv) -> int {
-  auto const arguments = engine::platform::normalize_arguments(argc, argv);
+  auto const                              arguments = engine::platform::normalize_arguments(argc, argv);
   std::span<std::string_view const> const options{arguments};
+  if (options.size() == 2 && options[1] == "--preview") {
+    engine::session::DrawSnapshot snapshot;
+    constexpr auto                count = 10'000uz;
+    snapshot.begin(1, 2);
+    snapshot.original.resize(count);
+    for (auto i = 0uz; i < count; ++i) {
+      snapshot.original[i].mode = engine::graphics::sprite_mode::transformed_quad;
+      snapshot.mark(
+        i,
+        {
+          .key = {.epoch = 2},
+            .from = {0, 0},
+            .to = {6, 3}
+      }
+      );
+    }
+    snapshot.projected = snapshot.original;
+    check(snapshot.project(0.));
+    // A thousand samples gives ten observations in the upper percentile.
+    std::array<double, 1000> samples{};
+    auto const               before = allocations;
+    for (auto& sample: samples) {
+      auto start = Clock::now();
+      check(snapshot.project(.5));
+      sample = chrono::duration<double, std::micro>(Clock::now() - start).count();
+      check(snapshot.projected.back().x == 3);
+    }
+    auto const used = allocations - before;
+    ranges::sort(samples);
+    std::println(
+      "preview quads={} samples={} allocations={} us p50={} p95={} p99={}",
+      count,
+      samples.size(),
+      used,
+      samples[499],
+      samples[949],
+      samples[989]
+    );
+    check(!used);
+    return 0;
+  }
   bool bench      = options.size() == 2 && options[1] == "--bench";
   bool refine     = options.size() == 3 && options[2] == "--refine";
   bool vector_run = (options.size() == 2 || refine) && options[1].starts_with("--simd=");

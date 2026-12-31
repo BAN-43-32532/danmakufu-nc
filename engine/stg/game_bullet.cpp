@@ -87,7 +87,13 @@ auto OrderedSprites::submit(bool item) -> void {
         };
         auto* host = context().services.graphics;
         if (!state || !state->vertex || !host) {
+          if (host && host->preview.capture && !layer.batch.motion.empty()) {
+            auto& preview = host->preview;
+            if (first % 6 || last % 6 || layer.batch.motion.size() < last / 6) preview.valid = false;
+            else preview.pending = std::span{layer.batch.motion}.subspan(first / 6, (last - first) / 6);
+          }
           context().draw(stream, texture->data.get(), state ? state->effect : dx::Effect{});
+          if (host) host->preview.pending = {};
           return;
         }
         auto const& fx      = *state->effect;
@@ -469,6 +475,11 @@ auto StgShotData::get_renderer_from_graphics_blend_type(int blend_type) -> StgSh
 
 auto StgShotRenderer::render_frame() -> void {
   if (batch.vertices.empty()) return;
+  auto* host = context().services.graphics;
+  if (host && host->preview.capture && !batch.motion.empty()) {
+    if (batch.motion.size() * 6 != batch.vertices.size()) host->preview.valid = false;
+    else host->preview.pending = batch.motion;
+  }
   context().draw(
     {session::Primitive::triangles,
      static_cast<int>(batch.vertices.size() / 3),
@@ -480,6 +491,7 @@ auto StgShotRenderer::render_frame() -> void {
     textures[0] ? textures[0]->data.get() : nullptr,
     {}
   );
+  if (host) host->preview.pending = {};
   batch.clear();
 }
 
@@ -1072,16 +1084,71 @@ auto ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
     } else {
       draw.pivot_offset = {};
     }
+    QuadBatchBuilder* selected{};
+    std::size_t       begin{};
     draw.render(
       image->entry(),
       {static_cast<float>(tex->get_width()), static_cast<float>(tex->get_height())},
       camera,
       [&](int mode) {
-      if (queue) return queue->select(mode, *tex, target, data.shader[row]);
-      auto* renderer = image->get_renderer_from_graphics_blend_type(mode);
-      return renderer ? &renderer->batch : nullptr;
+      if (queue) selected = queue->select(mode, *tex, target, data.shader[row]);
+      else if (auto* renderer = image->get_renderer_from_graphics_blend_type(mode)) selected = &renderer->batch;
+      if (selected) begin = selected->vertices.size();
+      return selected;
     }
     );
+    auto* host = context().services.graphics;
+    if (!host || !host->preview.capture || !host->preview.valid || !selected || selected->vertices.size() == begin)
+      return;
+    auto& snapshot = host->preview;
+    auto* mover    = motion();
+    if (
+      !mover
+      || !mover->process_movement
+      || mover->parent_id != -1
+      || !mover->dependents.empty()
+      || draw.form != Beam::normal
+      || draw.delay > 0
+      || draw.fade >= 0
+      || style
+      || target
+      || data.shader[row]
+      || begin != selected->motion.size() * 6
+      || selected->vertices.size() != begin + 6
+      || selected->motion.size() >= session::DrawSnapshot::capacity
+      || camera.m != math::identity().m
+    ) {
+      snapshot.valid = false;
+      return;
+    }
+    auto const next = mover->preview();
+    if (!next) {
+      snapshot.valid = false;
+      return;
+    }
+    auto const          id = static_cast<unsigned>(object_id);
+    ecs::MotionSnapshot pose{
+      .key =
+        {.manager  = reinterpret_cast<std::uintptr_t>(objects),
+              .epoch    = snapshot.epoch,
+              .object   = {id, objects->slot_ticket(id).generation},
+              .sequence = static_cast<unsigned>(begin / 6)},
+      .from = {draw.position.x, draw.position.y},
+      .to   = {next->x, next->y}
+    };
+    if (snap) {
+      pose.to.x = queue ? std::round(static_cast<float>(pose.to.x)) : std::trunc(pose.to.x);
+      pose.to.y = queue ? std::round(static_cast<float>(pose.to.y)) : std::trunc(pose.to.y);
+    }
+    if (data.rules[row].custom || image->entry().collisions.empty()) {
+      snapshot.valid = false;
+      return;
+    }
+    for (auto const& circle: image->entry().collisions) {
+      auto const offset = std::hypot(static_cast<double>(circle.dx), static_cast<double>(circle.dy));
+      pose.radius       = ranges::max(pose.radius, offset + circle.radius);
+    }
+    selected->motion.push_back(pose);
   };
   if (body && form() == Beam::loose && draw.delay > 0 && style && style->move) {
     auto saved = std::exchange(draw.delay, 0);
@@ -1300,7 +1367,7 @@ auto StgItemManager::run_frame_step() -> void {
     auto const px = number<float>(player->x_value()), py = number<float>(player->y_value());
     auto const scope = player->get_item_intersection_radius();
     auto const reach = number<int>(ranges::min(scope * scope, static_cast<double>(std::numeric_limits<int>::max())));
-    auto const line = player->get_auto_item_collect_y();
+    auto const line  = player->get_auto_item_collect_y();
     // Appends during events are visible in the same frame. Keep no vector
     // iterators across callbacks and revalidate every generation.
     for (std::size_t i{}; i < list_obj_.size(); ++i) {

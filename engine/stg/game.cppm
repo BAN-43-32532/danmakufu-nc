@@ -4502,6 +4502,16 @@ class StgPlayerObject: public DxScriptPrimitiveObject2D, public StgMoveObject, p
 
   auto y_value() -> double { return pos_y_; }
 
+  [[nodiscard]] auto preview_radius() noexcept -> std::optional<double> {
+    auto* boxes = boxes_.find_state();
+    if (!boxes || !boxes->lines.empty() || boxes->circles.empty()) return {};
+    auto radius = 0.;
+    for (auto const& c: boxes->circles)
+      radius = std::ranges::max(radius, std::hypot(static_cast<double>(c.x), static_cast<double>(c.y)) + c.r);
+    // Classic hit registration truncates both coordinates. Cover a pixel on each axis.
+    return radius + (core_.extended ? 0. : std::numbers::sqrt2);
+  }
+
   [[nodiscard]] auto preview_player(std::optional<engine::stg::PlayerInput> keys) const noexcept
     -> std::expected<engine::stg::Position, engine::stg::PreviewError> {
     if (parent_id != -1 || moving_from_parent || !dependents.empty())

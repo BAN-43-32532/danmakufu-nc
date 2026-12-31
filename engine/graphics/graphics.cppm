@@ -950,6 +950,8 @@ class D3d12Backend {
   auto               destroy_render_target(RenderTargetHandle target) -> status;
   auto               submit(RenderFrame const& frame) -> status;
   auto               present() -> status;
+  [[nodiscard]] auto extra_ready(bool pending) noexcept -> bool;
+  [[nodiscard]] auto present_extra() noexcept -> result<bool>;
   auto               wait_for_frame() -> status;
   auto               retirement_backlog() -> RetirementBacklog;
   auto               pending_retirements() const noexcept -> std::size_t;
@@ -1005,11 +1007,13 @@ class D3d11Backend {
   auto destroy_render_target(RenderTargetHandle target) -> status;
   auto submit(RenderFrame const& frame) -> status;
   auto present() -> status;
-  auto wait_for_frame() -> status;
-  auto retirement_backlog() -> RetirementBacklog;
-  auto pending_retirements() const noexcept -> std::size_t;
-  auto wait_idle() -> status;
-  auto drain_retired_step() -> bool;
+  [[nodiscard]] auto extra_ready(bool pending) noexcept -> bool;
+  [[nodiscard]] auto present_extra() noexcept -> result<bool>;
+  auto               wait_for_frame() -> status;
+  auto               retirement_backlog() -> RetirementBacklog;
+  auto               pending_retirements() const noexcept -> std::size_t;
+  auto               wait_idle() -> status;
+  auto               drain_retired_step() -> bool;
   auto
   readback_rgba(RenderTargetHandle target, std::uint32_t& width, std::uint32_t& height, std::vector<std::uint8_t>& out)
     -> status;
@@ -1081,6 +1085,8 @@ class VulkanBackend {
   auto               destroy_render_target(RenderTargetHandle target) -> status;
   auto               submit(RenderFrame const& frame) -> status;
   auto               present() -> status;
+  [[nodiscard]] auto extra_ready(bool pending) noexcept -> bool;
+  [[nodiscard]] auto present_extra() noexcept -> result<bool>;
   auto               wait_for_frame() -> status;
   auto               retirement_backlog() -> RetirementBacklog;
   auto               pending_retirements() const noexcept -> std::size_t;
@@ -1139,11 +1145,13 @@ class GlBackend {
   auto destroy_render_target(RenderTargetHandle target) -> status;
   auto submit(RenderFrame const& frame) -> status;
   auto present() -> status;
-  auto wait_for_frame() -> status;
-  auto retirement_backlog() -> RetirementBacklog;
-  auto pending_retirements() const noexcept -> std::size_t;
-  auto wait_idle() -> status;
-  auto drain_retired_step() -> bool;
+  [[nodiscard]] auto extra_ready(bool pending) noexcept -> bool;
+  [[nodiscard]] auto present_extra() noexcept -> result<bool>;
+  auto               wait_for_frame() -> status;
+  auto               retirement_backlog() -> RetirementBacklog;
+  auto               pending_retirements() const noexcept -> std::size_t;
+  auto               wait_idle() -> status;
+  auto               drain_retired_step() -> bool;
   auto
   readback_rgba(RenderTargetHandle target, std::uint32_t& width, std::uint32_t& height, std::vector<std::uint8_t>& out)
     -> status;
@@ -1215,6 +1223,10 @@ class Renderer {
   auto submit(RenderFrame const& frame) -> status { return backend_.submit(frame); }
 
   auto present() -> status { return backend_.present(); }
+
+  [[nodiscard]] auto extra_ready(bool pending) noexcept -> bool { return backend_.extra_ready(pending); }
+
+  [[nodiscard]] auto present_extra() noexcept -> result<bool> { return backend_.present_extra(); }
 
   auto wait_for_frame() -> status { return backend_.wait_for_frame(); }
 

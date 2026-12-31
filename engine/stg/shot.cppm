@@ -31,12 +31,16 @@ struct QuadBatchBuilder {
     Color      tint{0xffffffffu};
   };
 
-  std::vector<TransformedVertex> vertices;
-  static constexpr std::size_t   limit = 65536;
-  bool                           extended{};
-  Parameters*                    parameters{};
+  std::vector<ecs::MotionSnapshot> motion;
+  std::vector<TransformedVertex>   vertices;
+  static constexpr std::size_t     limit = 65536;
+  bool                             extended{};
+  Parameters*                      parameters{};
 
-  auto clear() -> void { vertices.clear(); }
+  auto clear() -> void {
+    vertices.clear();
+    motion.clear();
+  }
 
   auto append(std::array<TransformedVertex, 4> const&) -> void;
   auto quad(RectI src, RectI dest, TextureSize size, Color color, math::Mat4 const& matrix) -> void;
