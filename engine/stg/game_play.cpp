@@ -358,36 +358,41 @@ auto render_anchor(StgStageController& stage, auto&& submit) -> void {
     auto* enemies = stage.get_enemy_manager();
     auto  manager = stage.get_main_object_manager();
     if (enemies) {
+      auto const* hits = stage.get_intersection_manager();
       for (auto const& enemy: enemies->get_enemy_list()) {
         if (!enemy || !enemy->is_visible()) continue;
         auto const id   = static_cast<unsigned>(enemy->get_object_id());
-        auto       pose = enemy->preview_enemy({
-          .manager = reinterpret_cast<std::uintptr_t>(manager.get()),
-          .epoch   = preview.epoch,
-          .object  = {id, manager->slot_ticket(id).generation}
-        });
-        if (!pose || preview.enemies.size() >= session::DrawSnapshot::capacity) {
+        auto       pose = enemy->preview_enemy(
+          {
+            .manager = reinterpret_cast<std::uintptr_t>(manager.get()),
+            .epoch   = preview.epoch,
+            .object  = {id, manager->slot_ticket(id).generation}
+        },
+          hits ? hits->collision_tick() : 0
+        );
+        if (preview.enemies.size() >= session::DrawSnapshot::capacity) {
           preview.reject(session::DrawSnapshot::Reason::enemy);
           break;
         }
-        preview.enemies.push_back(*pose);
+        preview.enemies.push_back(pose);
       }
       ranges::sort(preview.enemies, {}, [](auto const& pose) { return pose.key.object.id; });
     }
     if (auto* player = stage.borrow_player()) {
       auto const id     = static_cast<unsigned>(manager->get_player_object_id());
       auto const radius = player->preview_radius();
-      if (!radius) preview.reject(session::DrawSnapshot::Reason::player);
-      else
-        preview.player = ecs::MotionSnapshot{
-          .key =
-            {.manager = reinterpret_cast<std::uintptr_t>(manager.get()),
-                  .epoch   = preview.epoch,
-                  .object  = {id, manager->slot_ticket(id).generation}},
-          .from   = {player->x_value(), player->y_value()},
-          .radius = *radius,
-          .player = true
-        };
+      auto const origin = ecs::Point{player->x_value(), player->y_value()};
+      preview.player    = ecs::MotionSnapshot{
+        .key =
+          {.manager = reinterpret_cast<std::uintptr_t>(manager.get()),
+                .epoch   = preview.epoch,
+                .object  = {id, manager->slot_ticket(id).generation}},
+        .from   = origin,
+        .to     = origin,
+        .radius = radius,
+        .role   = ecs::TrackRole::player,
+        .lethal = radius > 0.
+      };
     }
   }
   submit();
@@ -396,7 +401,9 @@ auto render_anchor(StgStageController& stage, auto&& submit) -> void {
   auto* scripts  = stage.get_script_manager_p();
   if (!scripts) return;
   auto manager = stage.get_main_object_manager();
-  if (snapshot.has_items && !snapshot.player) snapshot.reject(session::DrawSnapshot::Reason::item);
+  if (snapshot.has_items && !snapshot.player)
+    for (auto& track: snapshot.tracks)
+      if (track.pose.role == ecs::TrackRole::item) track.pose.freeze();
   if (!snapshot.experience && scripts->get_all_script_thread_count()) {
     auto const program = scripts->preview_program();
     auto const project = [&] {
@@ -408,7 +415,7 @@ auto render_anchor(StgStageController& stage, auto&& submit) -> void {
         auto& pose = track.pose;
         if (pose.key.object.id != first->id) continue;
         if (
-          pose.player
+          pose.role == ecs::TrackRole::player
           || pose.key.primitive
           || pose.key.manager != reinterpret_cast<std::uintptr_t>(manager.get())
           || pose.key.object.generation != manager->slot_ticket(first->id).generation

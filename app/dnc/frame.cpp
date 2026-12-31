@@ -138,8 +138,12 @@ auto Application::show_extra(engine::platform::DisplaySlot const& schedule) -> b
       if (!known) {
         ready           = false;
         snapshot.reason = engine::session::DrawSnapshot::Reason::input;
-      } else if (!next) snapshot.reject(engine::session::DrawSnapshot::Reason::player);
-      else {
+      } else if (!next) {
+        if (snapshot.player) {
+          snapshot.player->freeze();
+          ready = snapshot.resolve_player(snapshot.player->from);
+        }
+      } else {
         auto const target = engine::ecs::Point{next->x, next->y};
         auto*      items  = stage->get_item_manager();
         if (snapshot.has_items && !snapshot.resolved && (!items || !items->resolve_preview(target)))
@@ -222,7 +226,11 @@ auto Application::probe_motion() -> void {
   for (auto const& track: snapshot.tracks) {
     ++coverage.tracks;
     // An unresolved player/item has no authoritative endpoint yet.
-    if ((track.pose.player || track.pose.item) && !snapshot.resolved) continue;
+    if (
+      (track.pose.role == engine::ecs::TrackRole::player || track.pose.role == engine::ecs::TrackRole::item)
+      && !snapshot.resolved
+    )
+      continue;
     auto const d       = track.pose.to - track.pose.from;
     auto const length  = std::hypot(d.x, d.y);
     coverage.distance += length;

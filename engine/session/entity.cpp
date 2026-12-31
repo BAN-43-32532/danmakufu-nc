@@ -721,10 +721,13 @@ auto Objects::draw_priority_bucket(int index, bool* cleared) -> void {
         || preview.drawing->key.object.id != id
         || preview.drawing->key.object.generation != world_.current(id).generation
       )
-        preview.reject(
-          obj->stg_tag == Object::StgTag::player ? engine::session::DrawSnapshot::Reason::player
-                                                 : engine::session::DrawSnapshot::Reason::enemy
-        );
+        preview.drawing = ecs::MotionSnapshot{
+          .key =
+            {.manager = reinterpret_cast<std::uintptr_t>(this),
+                  .epoch   = preview.epoch,
+                  .object  = {id, world_.current(id).generation}},
+          .hold = true
+        };
       obj->render_frame();
       preview.drawing.reset();
     } else obj->render_frame();

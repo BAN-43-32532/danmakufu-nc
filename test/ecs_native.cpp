@@ -633,6 +633,11 @@ void enemy_points() {
   auto const& points = *manager.get_all_enemy_target_point();
   check(points.empty());
   manager.run_frame_step();
+  auto const key = engine::ecs::PoseKey{
+    .object = {37, enemy->trace_generation}
+  };
+  auto const pose = enemy->preview_enemy(key, manager.collision_tick());
+  check(pose.lethal && pose.radius == std::hypot(24., 25.) + 2.);
   auto& visible = *manager.get_all_enemy_target_point();
   check(visible.size() == 2 && visible[0].get_object_id() == 37 && visible[1].get_object_id() == 37);
   check(visible[0].get_point().x == 13 && visible[1].get_point().y == 32);
@@ -641,6 +646,10 @@ void enemy_points() {
   manager.run_frame_step();
   check(visible.empty());
 
+  manager.add_enemy_target_to_shot({0, 0, 10}, weak);
+  manager.run_frame_step();
+  auto const harmless = enemy->preview_enemy(key, manager.collision_tick());
+  check(!harmless.lethal && harmless.radius == 0.);
   // thDLW closes the enemy after registering its last absolute circle.
   StgStageScriptObjectManager world(nullptr);
   world.set_max_object(1);
@@ -669,10 +678,10 @@ auto relative_targets() -> void {
     auto origins() -> StgHitboxes& { return boxes_.require_state(); }
   };
 
-  std::shared_ptr<Boxes> boxes{std::make_unique<Boxes>()};
+  std::shared_ptr<Boxes>                        boxes{std::make_unique<Boxes>()};
   std::shared_ptr<StgIntersectionTarget_Circle> circle{std::make_unique<StgIntersectionTarget_Circle>()};
-  std::shared_ptr<StgIntersectionTarget_Line> line{std::make_unique<StgIntersectionTarget_Line>()};
-  game::DxWidthLine segment{1, 2, 3, 4, 5};
+  std::shared_ptr<StgIntersectionTarget_Line>   line{std::make_unique<StgIntersectionTarget_Line>()};
+  game::DxWidthLine                             segment{1, 2, 3, 4, 5};
   line->set_line(segment);
   for (int offset: {1, 17}) {
     game::DxCircle shape{static_cast<float>(offset), 4, 3};
@@ -729,21 +738,21 @@ void retirement_frame() {
   auto& world = *stage.get_main_object_manager();
   world.set_max_object(1);
   StgIntersectionManager hits{640, 480};
-  hits.world = &world;
+  hits.world                            = &world;
   std::shared_ptr<StgEnemyObject> enemy = std::make_unique<StgEnemyObject>(&stage);
   enemy->set_life(10.);
   collision::Circle const circle{10, 20, 2};
-  auto target = [&] { hits.add_enemy_target_to_shot(circle, enemy); };
-  auto spawn = [&] {
+  auto                    target = [&] { hits.add_enemy_target_to_shot(circle, enemy); };
+  auto                    spawn  = [&] {
     int const id = world.insert_shot(0, true, .5, engine::world::Beam::normal);
-    ShotView shot{world, id};
+    ShotView  shot{world, id};
     shot.set_owner_type(ShotView::OWNER_PLAYER);
     shot.set_automatic_deletion(false);
     shot.set_life(1.);
     shot.set_damage(2.);
     return shot;
   };
-  auto first = spawn();
+  auto       first = spawn();
   auto const owner = first.register_target();
   hits.add_target(circle, owner);
   target();
@@ -751,7 +760,14 @@ void retirement_frame() {
   hits.run_frame_step();
   check(first.get_life() == 0. && enemy->get_life() == 8.);
   first.set_damage(.5);
-  hits.add_target(collision::Segment{{9, 20}, {11, 20}, 2}, owner);
+  hits.add_target(
+    collision::Segment{
+      { 9, 20},
+      {11, 20},
+      2
+  },
+    owner
+  );
   target();
   world.work_stage_objects(hits);
   check(!world.is_shot_slot(owner.id));
@@ -773,7 +789,7 @@ void retirement_frame() {
     std::shared_ptr<game::StgPlayerSpellObject> spell = std::make_unique<game::StgPlayerSpellObject>(&stage);
     spell->set_life(0.);
     spell->set_damage(3.);
-    int const id = world.add_object(spell);
+    int const     id = world.add_object(spell);
     std::weak_ptr weak{spell};
     hits.add_target(circle, weak, StgIntersectionTarget::TYPE_PLAYER_SPELL, 0);
     target();
@@ -797,14 +813,18 @@ void retirement_frame() {
   bullet.set_x_value(10.);
   bullet.set_y_value(20.);
   hits.add_target(circle, bullet.register_target());
+
   struct Player final: game::StgPlayerObject {
     using StgPlayerObject::StgPlayerObject;
+
     auto hit_id() const -> int { return core_.hit_id; }
+
     auto grazed() const -> auto const& { return list_grazed_shot_; }
   };
+
   std::shared_ptr<Player> player = std::make_unique<Player>(&stage);
   for (bool graze: {true, false}) {
-    auto target_player = std::make_unique<game::StgIntersectionTarget_Player>(graze);
+    auto           target_player = std::make_unique<game::StgIntersectionTarget_Player>(graze);
     game::DxCircle shape{10, 20, 2};
     target_player->set_circle(shape);
     target_player->set_object(player);
@@ -1035,13 +1055,15 @@ void stage_bindings() {
     Stage sx_stage;
     sx_stage.set_object_manager(world);
     auto sx_id = world->insert_shot(0, true, .5);
-    sx_stage.set_source(std::string(
-      "let r = 0.0; @Initialize { ObjShot_SetDamageReductionRate("
-      + std::to_string(sx_id)
-      + ", 0.75); r = ObjShot_GetDamageReductionRate("
-      + std::to_string(sx_id)
-      + "); SetScriptResult(r); }"
-    ));
+    sx_stage.set_source(
+      std::string(
+        "let r = 0.0; @Initialize { ObjShot_SetDamageReductionRate("
+        + std::to_string(sx_id)
+        + ", 0.75); r = ObjShot_GetDamageReductionRate("
+        + std::to_string(sx_id)
+        + "); SetScriptResult(r); }"
+      )
+    );
     check(sx_stage.compile_source_unit() && !sx_stage.is_error());
     check(sx_stage.run_script("Initialize") && sx_stage.get_result_value().as_real() == 0.75);
     device.client.dialect = saved_dialect;
@@ -1052,13 +1074,15 @@ void stage_bindings() {
     Stage woo_stage;
     woo_stage.set_object_manager(world);
     auto woo_id = world->insert_shot(0, true, .5);
-    woo_stage.set_source(std::string(
-      "let r = 0; @Initialize { ObjShot_SetDamageReductionRate("
-      + std::to_string(woo_id)
-      + ", 0.25); r = ObjShot_GetDamageReductionRate("
-      + std::to_string(woo_id)
-      + "); SetScriptResult(r); }"
-    ));
+    woo_stage.set_source(
+      std::string(
+        "let r = 0; @Initialize { ObjShot_SetDamageReductionRate("
+        + std::to_string(woo_id)
+        + ", 0.25); r = ObjShot_GetDamageReductionRate("
+        + std::to_string(woo_id)
+        + "); SetScriptResult(r); }"
+      )
+    );
     check(woo_stage.compile_source_unit() && !woo_stage.is_error());
     check(woo_stage.run_script("Initialize") && woo_stage.get_result_value().as_real() == 0.25);
     device.client.dialect = saved_dialect;
@@ -1161,8 +1185,8 @@ struct LoadManager final: game::ScriptManager {
 };
 
 void loading_contract() {
-  auto root    = fs::path(engine::utility::PathProperty::get_module_directory())
-               / ("load-contract-" + std::to_string(Clock::now().time_since_epoch().count()));
+  auto root = fs::path(engine::utility::PathProperty::get_module_directory())
+            / ("load-contract-" + std::to_string(Clock::now().time_since_epoch().count()));
   check(fs::create_directory(root));
   engine::runtime::VfsHost files(
     engine::utility::PathProperty::get_unique(engine::utility::PathProperty::module_directory())
@@ -1209,9 +1233,9 @@ void loading_contract() {
   check(failing->is_error() && failing->error_message_text().contains(L"init failure"));
   check(manager.is_error() && !static_cast<LoadTest*>(failing.get())->starting());
   for (int bad: {-1, INT_MAX}) { check(!first->set_argument_value({}, bad)); }
-  auto   data = common->get_data(common->get_default_area_name());
+  auto       data = common->get_data(common->get_default_area_name());
   std::array pair{1., 2.};
-  auto   values = first->create_real_array_value(pair);
+  auto       values = first->create_real_array_value(pair);
   data->set_value("key", values);
   pair[1]   = 9.;
   auto next = first->create_real_array_value(pair);
@@ -1528,7 +1552,7 @@ void kernels(Id n, bool shared) {
       auto const   bits  = rng();
       double const angle = shared ? static_cast<double>(bits % 360) : static_cast<double>(bits) * 0x1p-32 * 360.;
       [[maybe_unused]] auto const priority = rng();  // priority in density()
-      auto const k = i / 2 / capacity, j = i / 2 % capacity;
+      auto const                  k = i / 2 / capacity, j = i / 2 % capacity;
       if (i % 2) {
         auto& b      = test->direct[k];
         b.x[j]       = x;
@@ -1600,7 +1624,7 @@ void kernels(Id n, bool shared) {
 }  // namespace
 
 auto main(int argc, char** argv) -> int {
-  auto const arguments = engine::platform::normalize_arguments(argc, argv);
+  auto const                              arguments = engine::platform::normalize_arguments(argc, argv);
   std::span<std::string_view const> const options{arguments};
   if (options.size() > 1 && options[1] == "--stg-registry") {
     std::println("surface,index,name,arity,leaf,numeric,direct,literal,value,kind,dialects");

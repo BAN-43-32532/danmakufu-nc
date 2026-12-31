@@ -140,7 +140,43 @@ struct DrawSnapshot {
     valid = false;
   }
 
-  std::vector<ecs::MotionHistory>      history;
+  // Two generations keep the previous tick immutable during a reordered draw.
+  // At most half of the buckets are occupied, so every probe has a terminating empty slot.
+  struct History {
+    static constexpr auto           buckets = capacity * 2;
+    std::vector<unsigned>           index;
+    std::vector<ecs::MotionHistory> entries;
+
+    auto clear() -> void {
+      if (index.empty()) {
+        index.resize(buckets);
+        entries.reserve(capacity);
+      } else std::ranges::fill(index, 0u);
+      entries.clear();
+    }
+
+    [[nodiscard]] auto slot(ecs::PoseKey const& key) const noexcept -> std::size_t {
+      // Fibonacci hashing spreads consecutive IDs across the power-of-two table.
+      constexpr auto multiplier = 0x9e3779b97f4a7c15ULL;
+      auto           hash       = (key.manager ^ key.epoch) * multiplier;
+      hash                      = (hash ^ key.object.generation) * multiplier;
+      hash                      = (hash ^ key.primitive) * multiplier;
+      hash                      = (hash ^ key.sequence ^ key.object.id) * multiplier;
+      auto i =
+        static_cast<std::size_t>(hash >> (std::numeric_limits<decltype(hash)>::digits - std::countr_zero(buckets)));
+      while (index[i] && entries[index[i] - 1].key != key) i = (i + 1) % buckets;
+      return i;
+    }
+
+    [[nodiscard]] auto find(ecs::PoseKey const& key) const noexcept -> ecs::MotionHistory const* {
+      if (entries.empty()) return nullptr;
+      auto const at = index[slot(key)];
+      return at ? &entries[at - 1] : nullptr;
+    }
+  };
+
+  History history, prior;
+
   std::vector<Track>                   tracks;
   std::vector<gfx::SpriteInstance>     original, projected;
   gfx::RenderFrame                     scene, text, repeat;
@@ -157,23 +193,55 @@ struct DrawSnapshot {
   [[nodiscard]] auto resolve_player(ecs::Point next) noexcept -> bool {
     if (!player || !next.finite()) return false;
     if (resolved) return next.x == player->to.x && next.y == player->to.y;
+    if (player->hold) next = player->from;
     player->to = next;
-    for (auto const& beam: beams)
-      if (!ecs::safe_beam(*player, beam.nodes, beam.next, player->radius + beam.radius)) return false;
-    bool mapped{};
+    if (player->lethal) {
+      for (auto const& beam: beams) {
+        if (ecs::safe_beam(*player, beam.nodes, beam.next, player->radius + beam.radius)) continue;
+        for (auto& track: tracks) {
+          auto& pose = track.pose;
+          if (
+            pose.role == ecs::TrackRole::enemy_shot
+            && pose.key.manager == beam.nodes.front().key.manager
+            && pose.key.object == beam.nodes.front().key.object
+          )
+            pose.freeze();
+        }
+        player->to = player->from;
+      }
+      for (auto& track: tracks) {
+        auto& pose = track.pose;
+        if (!pose.lethal || (pose.role != ecs::TrackRole::enemy_shot && pose.role != ecs::TrackRole::enemy)) continue;
+        if (!ecs::safe(*player, pose, player->radius + pose.radius)) {
+          pose.freeze();
+          player->to = player->from;
+        }
+      }
+      // A changed player endpoint also changes the sweep for earlier threats.
+      if (player->to.x != next.x || player->to.y != next.y)
+        for (auto& track: tracks) {
+          auto& pose = track.pose;
+          if (
+            pose.lethal
+            && (pose.role == ecs::TrackRole::enemy_shot || pose.role == ecs::TrackRole::enemy)
+            && !ecs::safe(*player, pose, player->radius + pose.radius)
+          )
+            pose.freeze();
+        }
+    }
     for (auto& track: tracks) {
       auto& pose = track.pose;
-      if (pose.player) {
-        if (pose.key != player->key) return false;
-        pose.to = next;
-        mapped  = true;
-      } else if (!pose.item && !ecs::safe(*player, pose, player->radius + pose.radius)) return false;
+      if (pose.role != ecs::TrackRole::player) continue;
+      if (pose.key != player->key || player->hold) pose.freeze();
+      else pose.to = player->to;
     }
-    resolved = mapped || (next.x == player->from.x && next.y == player->from.y);
-    return resolved;
+    resolved = true;
+    return true;
   }
 
   auto begin(std::uint64_t anchor, std::uint64_t generation) -> void {
+    std::swap(history, prior);
+    history.clear();
     tick  = anchor;
     epoch = generation;
     tracks.clear();
@@ -198,10 +266,24 @@ struct DrawSnapshot {
       return;
     }
     auto value = pose;
-    if (experience && !pose.player && !pose.item && !pose.key.primitive) {
-      if (history.size() <= tracks.size()) history.resize(tracks.size() + 1);
-      auto const estimate = history[tracks.size()].push(pose, tick);
-      if (estimate && pose.from.x == pose.to.x && pose.from.y == pose.to.y) value.to = *estimate;
+    if (!pose.key.primitive) {
+      auto const hash = history.slot(pose.key);
+      if (!history.index[hash]) {
+        auto const* old     = prior.find(pose.key);
+        auto&       entry   = history.entries.emplace_back(old ? *old : ecs::MotionHistory{});
+        history.index[hash] = static_cast<unsigned>(history.entries.size());
+        auto const estimate = entry.push(pose, tick);
+        if (
+          experience
+          && !pose.hold
+          && pose.role != ecs::TrackRole::player
+          && pose.role != ecs::TrackRole::item
+          && estimate
+          && pose.from.x == pose.to.x
+          && pose.from.y == pose.to.y
+        )
+          value.to = *estimate;
+      }
     }
     tracks.push_back({value, instance, count});
   }

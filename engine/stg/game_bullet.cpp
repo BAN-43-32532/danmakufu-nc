@@ -1092,26 +1092,58 @@ auto ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
     } else {
       draw.pivot_offset = {};
     }
+    auto*               host     = context().services.graphics;
+    auto*               capture  = host && host->preview.capture && host->preview.valid ? &host->preview : nullptr;
+    auto const          id       = static_cast<unsigned>(object_id);
+    auto const          origin   = ecs::Point{draw.position.x, draw.position.y};
+    auto const          friendly = data.side[row] == OWNER_PLAYER;
+    ecs::MotionSnapshot pose{
+      .from   = origin,
+      .to     = origin,
+      .role   = friendly ? ecs::TrackRole::player_shot : ecs::TrackRole::enemy_shot,
+      .lethal = !friendly && data.rules[row].collision && draw.delay <= 0 && draw.fade < 0
+    };
+    if (capture) {
+      pose.key = {
+        .manager = reinterpret_cast<std::uintptr_t>(objects),
+        .epoch   = capture->epoch,
+        .object  = {id, objects->slot_ticket(id).generation}
+      };
+      for (auto const& circle: image->entry().collisions) {
+        auto const offset = std::hypot(static_cast<double>(circle.dx), static_cast<double>(circle.dy));
+        pose.radius       = ranges::max(pose.radius, offset + circle.radius);
+      }
+    }
     QuadBatchBuilder* selected{};
-    std::size_t       begin{};
-    bool              split{};
+    auto const        hold = [&] {
+      if (!selected || !capture) return;
+      auto const size = selected->vertices.size();
+      if (size % 6 || size / 6 < selected->motion.size() || size / 6 > session::DrawSnapshot::capacity)
+        return capture->reject(session::DrawSnapshot::Reason::geometry);
+      auto frozen = pose;
+      frozen.freeze();
+      selected->motion.resize(size / 6, frozen);
+    };
+    std::size_t begin{};
+    bool        split{};
     draw.render(
       image->entry(),
       {static_cast<float>(tex->get_width()), static_cast<float>(tex->get_height())},
       camera,
       [&](int mode) {
-      auto* prior = selected;
+      if (selected && capture) {
+        hold();
+        split = true;
+      }
       if (queue) selected = queue->select(mode, *tex, target, data.shader[row]);
       else if (auto* renderer = image->get_renderer_from_graphics_blend_type(mode)) selected = &renderer->batch;
-      if (selected && !prior) begin = selected->vertices.size();
-      if (prior && prior != selected) split = true;
+      if (selected) begin = selected->vertices.size();
       return selected;
     }
     );
-    auto* host = context().services.graphics;
-    if (!host || !host->preview.capture || !host->preview.valid) return;
-    auto& snapshot = host->preview;
-    if (split) return snapshot.reject(session::DrawSnapshot::Reason::shot);
+    if (!capture || !capture->valid) return;
+    auto& snapshot = *capture;
+    if (split) return hold();
     if (!selected || selected->vertices.size() == begin) return;
     bool const straight = draw.form == Beam::straight;
     bool const uniform =
@@ -1139,24 +1171,11 @@ auto ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
       || !parts || selected->motion.size()+parts > session::DrawSnapshot::capacity
       || !translation_only(camera)
     ) {
-      snapshot.reject(session::DrawSnapshot::Reason::shot);
-      return;
+      return hold();
     }
     auto const next = mover->preview();
-    if (!next) {
-      snapshot.reject(session::DrawSnapshot::Reason::shot);
-      return;
-    }
-    auto const          id = static_cast<unsigned>(object_id);
-    ecs::MotionSnapshot pose{
-      .key =
-        {.manager  = reinterpret_cast<std::uintptr_t>(objects),
-              .epoch    = snapshot.epoch,
-              .object   = {id, objects->slot_ticket(id).generation},
-              .sequence = static_cast<unsigned>(begin / 6)},
-      .from = {draw.position.x, draw.position.y},
-      .to   = {next->x, next->y}
-    };
+    if (!next) return hold();
+    pose.to = {next->x, next->y};
     if (straight || uniform) {
       // Only uniform curves retain every logical node. A push/pop or changing width
       // must wait for the next base. A source flare shares the straight beam's pose.
@@ -1167,7 +1186,7 @@ auto ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
         || (style && (style->scale_x != 1. || style->scale_y != 1.))
         || snapshot.beams.size() + parts > session::DrawSnapshot::capacity
       )
-        return snapshot.reject(session::DrawSnapshot::Reason::shot);
+        return hold();
       auto const& columns = draw.beams;
       // Include the entire visible ribbon and legacy integer endpoint rounding.
       auto const  bound   = ranges::max(
@@ -1190,9 +1209,9 @@ auto ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
         return ecs::MotionSnapshot{.key = key, .from = p, .to = p + delta};
       };
       auto const segments = straight ? 1uz : parts;
-      for (auto j = 0uz; j < segments; ++j) {
+      for (auto j = 0uz; pose.lethal && j < segments; ++j) {
         auto const a = node(j), b = node(j + 1);
-        if (!a.from.finite() || !b.from.finite()) return snapshot.reject(session::DrawSnapshot::Reason::shot);
+        if (!a.from.finite() || !b.from.finite()) return hold();
         snapshot.beams.push_back({
           {    a,     b},
           {a.key, b.key},
@@ -1201,7 +1220,7 @@ auto ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
       }
       for (auto j = 0uz; j < parts; ++j) {
         pose.key.primitive = static_cast<unsigned>(j + 1);
-        pose.key.sequence  = static_cast<unsigned>(selected->motion.size());
+        pose.lethal        = false;  // The capsule above covers the entire ribbon.
         selected->motion.push_back(pose);
       }
       return;
@@ -1210,14 +1229,8 @@ auto ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
       pose.to.x = queue ? std::round(static_cast<float>(pose.to.x)) : std::trunc(pose.to.x);
       pose.to.y = queue ? std::round(static_cast<float>(pose.to.y)) : std::trunc(pose.to.y);
     }
-    if (data.rules[row].custom || image->entry().collisions.empty()) {
-      snapshot.reject(session::DrawSnapshot::Reason::shot);
-      return;
-    }
-    for (auto const& circle: image->entry().collisions) {
-      auto const offset = std::hypot(static_cast<double>(circle.dx), static_cast<double>(circle.dy));
-      pose.radius       = ranges::max(pose.radius, offset + circle.radius);
-    }
+    if (data.rules[row].custom) return hold();
+    if (image->entry().collisions.empty()) pose.lethal = false;
     selected->motion.push_back(pose);
   };
   if (body && form() == Beam::loose && draw.delay > 0 && style && style->move) {
@@ -1529,13 +1542,18 @@ auto StgItemManager::render_frame(int target_priority) -> void {
     int  priority = number<int>(objects.items_.priority[row] * (objects.get_render_bucket_capacity() - 1) + .5);
     if (priority == target_priority) draw_item(id, mat_camera, subpixel, snap);
   }
+  auto const submit_builtin = [&](auto& list, auto& poses) {
+    if (session && session->preview.capture && session->preview.valid) session->preview.pending = poses;
+    list->render_frame();
+    if (session) session->preview.pending = {};
+    list->reset_vertex_count();
+    poses.clear();
+  };
   if (extended_shots()) {
     graphics->set_blend_mode(DirectGraphics::MODE_BLEND_ADD_ARGB);
-    list_sprite_digit_->render_frame();
-    list_sprite_digit_->reset_vertex_count();
+    submit_builtin(list_sprite_digit_, digit_motion_);
     graphics->set_blend_mode(DirectGraphics::MODE_BLEND_ALPHA);
-    list_sprite_item_->render_frame();
-    list_sprite_item_->reset_vertex_count();
+    submit_builtin(list_sprite_item_, icon_motion_);
     queue_.submit(true);
   } else {
     int  count_blend_type = StgItemDataList::RENDER_TYPE_COUNT;
@@ -1557,11 +1575,9 @@ auto StgItemManager::render_frame(int target_priority) -> void {
     for (int i_blend = 0; i_blend < count_blend_type; i_blend++) {
       graphics->set_blend_mode(static_cast<unsigned>(blend_setting[static_cast<std::size_t>(i_blend)]));
       if (blend_setting[static_cast<std::size_t>(i_blend)] == DirectGraphics::MODE_BLEND_ADD_ARGB) {
-        list_sprite_digit_->render_frame();
-        list_sprite_digit_->reset_vertex_count();
+        submit_builtin(list_sprite_digit_, digit_motion_);
       } else if (blend_setting[static_cast<std::size_t>(i_blend)] == DirectGraphics::MODE_BLEND_ALPHA) {
-        list_sprite_item_->render_frame();
-        list_sprite_item_->reset_vertex_count();
+        submit_builtin(list_sprite_item_, icon_motion_);
       }
       auto* list_renderer = list_item_data_->get_renderer_list(type_render[static_cast<std::size_t>(i_blend)]);
       int   i_render      = 0;
@@ -1710,22 +1726,35 @@ auto StgItemManager::resolve_preview(ecs::Point player) -> bool {
   if (!host) return false;
   for (auto& track: host->preview.tracks) {
     auto& pose = track.pose;
-    if (!pose.item) continue;
+    if (pose.role != ecs::TrackRole::item || pose.hold) continue;
     auto const id = pose.key.object.id;
     if (
       pose.key.manager != reinterpret_cast<std::uintptr_t>(&objects)
       || objects.slot_ticket(id).generation != pose.key.object.generation
-    )
-      return false;
-    auto* body = objects.movement_at(static_cast<int>(id));
-    if (!body || !body->process_movement || body->parent_id != -1 || !body->dependents.empty()) return false;
+    ) {
+      pose.freeze();
+      continue;
+    }
+    auto*      body    = objects.movement_at(static_cast<int>(id));
     auto const attract = objects.items_.flags[objects.row_index(id)].attract;
-    if (attract && (!body->get_pattern() || body->get_pattern()->type_code() != MovePattern::TYPE_OTHER)) return false;
+    if (
+      !body
+      || !body->process_movement
+      || body->parent_id != -1
+      || !body->dependents.empty()
+      || (attract && (!body->get_pattern() || body->get_pattern()->type_code() != MovePattern::TYPE_OTHER))
+    ) {
+      pose.freeze();
+      continue;
+    }
     auto const next = body->preview({
       .player = Position{player.x, player.y},
         .attracted = attract, .item_known = true
     });
-    if (!next) return false;
+    if (!next) {
+      pose.freeze();
+      continue;
+    }
     pose.to = pose.snap ? ecs::Point{std::trunc(next->x), std::trunc(next->y)} : ecs::Point{next->x, next->y};
   }
   return true;
@@ -1833,12 +1862,31 @@ auto StgItemManager::draw_item(int id, engine::math::Mat4 mat, bool subpixel, bo
     draw_user(id, mat, subpixel, snap);
     return;
   }
-  // The built-in digit list bakes a shared transform. Hold it with the group.
-  if (auto* host = context().services.graphics; host && host->preview.capture)
-    host->preview.reject(session::DrawSnapshot::Reason::item);
   auto*                 m = objects.movement_at(id);
   engine::stg::Position pos{m->get_position_x(), m->get_position_y()};
   if (snap) pos = {std::trunc(pos.x), std::trunc(pos.y)};
+  auto const record = [&](auto& poses, bool fixed) {
+    auto* host = context().services.graphics;
+    if (!host || !host->preview.capture || !host->preview.valid) return;
+    auto const index    = static_cast<unsigned>(id);
+    auto&      snapshot = host->preview;
+    if (poses.size() >= session::DrawSnapshot::capacity)
+      return snapshot.reject(session::DrawSnapshot::Reason::resource);
+    snapshot.has_items = true;
+    poses.push_back(
+      ecs::MotionSnapshot{
+        .key =
+          {.manager = reinterpret_cast<std::uintptr_t>(&objects),
+                .epoch   = snapshot.epoch,
+                .object  = {index, objects.slot_ticket(index).generation}},
+        .from = {pos.x, pos.y},
+        .to   = {pos.x, pos.y},
+        .role = ecs::TrackRole::item,
+        .hold = fixed,
+        .snap = snap
+    }
+    );
+  };
   if (items.type[row] != ITEM_SCORE) {
     auto   icon     = engine::stg::item_icon(items.type[row], pos);
     auto*  renderer = get_item_renderer();
@@ -1855,6 +1903,7 @@ auto StgItemManager::draw_item(int id, engine::math::Mat4 mat, bool subpixel, bo
     renderer->set_source_rectangle(src);
     renderer->set_destination_center();
     renderer->append_vertex();
+    record(icon_motion_, !translation_only(mat) || icon.y != pos.y);
     return;
   }
   auto* renderer         = get_digit_renderer();
@@ -1867,6 +1916,7 @@ auto StgItemManager::draw_item(int id, engine::math::Mat4 mat, bool subpixel, bo
     renderer->set_source_rectangle(src);
     renderer->set_destination_rect(dest);
     renderer->append_vertex();
+    record(digit_motion_, true);
   };
   engine::stg::digits(items.score[row], pos, emit);
 }
@@ -1906,30 +1956,30 @@ auto StgItemManager::draw_user(int id, engine::math::Mat4 mat, bool subpixel, bo
     );
   auto* host = context().services.graphics;
   if (!host || !host->preview.capture || !host->preview.valid || begin == batch->vertices.size()) return;
-  auto& snapshot = host->preview;
-  if (
-    batch->vertices.size() != begin + 6
-    || begin != batch->motion.size() * 6
-    || items.shader[r]
-    || object_table().slot_targets.contains(id)
-    || !translation_only(mat)
-    || batch->motion.size() >= session::DrawSnapshot::capacity
-  ) {
-    snapshot.reject(session::DrawSnapshot::Reason::item);
-    return;
-  }
+  auto&      snapshot = host->preview;
+  auto const count    = batch->vertices.size() / 6;
+  if (batch->vertices.size() % 6 || count > session::DrawSnapshot::capacity || begin != batch->motion.size() * 6)
+    return snapshot.reject(session::DrawSnapshot::Reason::geometry);
   auto const index = static_cast<unsigned>(id);
   auto const x = m->get_position_x(), y = m->get_position_y();
+  auto const p       = ecs::Point{snap ? std::trunc(x) : x, snap ? std::trunc(y) : y};
   snapshot.has_items = true;
-  batch->motion.push_back({
-    .key =
-      {.manager  = reinterpret_cast<std::uintptr_t>(&object_table()),
-            .epoch    = snapshot.epoch,
-            .object   = {index, object_table().slot_ticket(index).generation},
-            .sequence = static_cast<unsigned>(begin / 6)},
-    .from = {snap ? std::trunc(x) : x, snap ? std::trunc(y) : y},
-    .item = true,
-    .snap = snap
-  });
+  batch->motion.resize(
+    count,
+    ecs::MotionSnapshot{
+      .key =
+        {.manager = reinterpret_cast<std::uintptr_t>(&object_table()),
+              .epoch   = snapshot.epoch,
+              .object  = {index, object_table().slot_ticket(index).generation}},
+      .from = p,
+      .to   = p,
+      .role = ecs::TrackRole::item,
+      .hold = items.shader[r]
+           || object_table().slot_targets.contains(id)
+           || !translation_only(mat)
+           || batch->vertices.size() != begin + 6,
+      .snap = snap
+  }
+  );
 }
 }  // namespace engine::stg::game

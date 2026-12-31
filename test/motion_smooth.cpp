@@ -125,10 +125,43 @@ auto poses() -> void {
   check(safe_beam(player, beam, ids, 2));
   engine::session::DrawSnapshot group;
   group.begin(1, key.epoch);
-  group.player = player;
+  player.role   = TrackRole::player;
+  player.lethal = true;
+  group.player  = player;
   group.beams.push_back({beam, ids, 2});
-  check(!group.resolve_player({0, 6}));
+  check(group.resolve_player({0, 6}) && group.player->to.y == 0.);
+  group.resolved = false;
   check(group.resolve_player({0, 0}));
+  group.begin(2, key.epoch);
+  group.player  = player;
+  auto friendly = MotionSnapshot{
+    .key = key, .from = {-6, 0},
+         .to = { 6, 0},
+         .role = TrackRole::player_shot
+  };
+  auto pending = friendly;
+  pending.role = TrackRole::enemy_shot;
+  pending.freeze();
+  auto moving   = friendly;
+  moving.from.y = moving.to.y = 10;
+  moving.role                 = TrackRole::enemy_shot;
+  moving.lethal               = true;
+  group.mark(0, friendly);
+  group.mark(1, pending);
+  group.mark(2, moving);
+  check(group.resolve_player({0, 0}) && group.valid && !group.tracks.front().pose.hold);
+  check(group.tracks[1].pose.hold && group.tracks[2].pose.at(.5).x == 0.);
+  group.experience = true;
+  for (auto tick = 3u; tick <= 6; ++tick) {
+    group.begin(tick, key.epoch);
+    auto changing           = friendly;
+    changing.key.object.id += tick;
+    if (tick % 2) group.mark(0, changing);
+    moving.from.x = moving.to.x = tick;
+    moving.radius               = 4;
+    group.mark(group.tracks.size(), moving);
+  }
+  check(group.tracks.back().pose.to.x == 7.);
   ++ids[1].primitive;
   check(!safe_beam(player, beam, ids, 2));
 }

@@ -41,11 +41,19 @@ struct Point {
   [[nodiscard]] auto finite() const noexcept -> bool { return std::isfinite(x) && std::isfinite(y); }
 };
 
+enum class TrackRole : std::uint8_t { visual, player, enemy, enemy_shot, player_shot, item };
+
 struct MotionSnapshot {
-  PoseKey key{};
-  Point   from{}, to{};
-  double  radius{};
-  bool    player{}, item{}, snap{};
+  PoseKey   key{};
+  Point     from{}, to{};
+  double    radius{};
+  TrackRole role{TrackRole::visual};
+  bool      hold{}, lethal{}, snap{};
+
+  auto freeze() noexcept -> void {
+    hold = true;
+    to   = from;
+  }
 
   [[nodiscard]] auto at(double u) const noexcept -> Point {
     return {std::lerp(from.x, to.x, u), std::lerp(from.y, to.y, u)};

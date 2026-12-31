@@ -184,6 +184,25 @@ auto StgIntersectionManager::retain_shot(StgStageScriptObjectManager& objects, u
 }
 
 auto StgIntersectionManager::run_frame_step() -> void {
+  ++collision_tick_;
+  // Both absolute and translated relative circles have reached the collision index.
+  // Keep just the envelope on the live owner, stamped before any hit callback can recycle its ID.
+  for (auto const& entry: slots_ | views::take(used_)) {
+    auto const pin   = entry.object.lock();
+    auto*      enemy = pin ? pin->as_enemy() : nullptr;
+    if (!enemy || enemy->contact_tick_ == collision_tick_) continue;
+    enemy->contact_tick_       = collision_tick_;
+    enemy->contact_generation_ = enemy->trace_generation;
+    enemy->contact_radius_     = 0.;
+    auto const id              = static_cast<unsigned>(enemy->get_object_id());
+    auto const it              = enemy_circles_.find(key(id, enemy->trace_generation));
+    if (it == enemy_circles_.end()) continue;
+    for (auto const& [circle, flags]: it->second) {
+      if (!(flags & collision::enemy_to_player)) continue;
+      auto const offset      = std::hypot(circle.x - enemy->get_position_x(), circle.y - enemy->get_position_y());
+      enemy->contact_radius_ = ranges::max(enemy->contact_radius_, offset + circle.r);
+    }
+  }
   // A script can register an absolute enemy circle, then close its boss
   // before collision work. The circle still consumes player shots this
   // frame. Detach the retired receiver, never resolve a recycled object ID.
@@ -865,6 +884,21 @@ auto StgPlayerObject::stage_add_intersection() -> void {
   StgIntersectionManager* intersection_manager_ref = stage_controller_->get_intersection_manager();
   translate_targets(boxes_.find_state(), pos_x_, pos_y_);
   regist_intersection_relative_target(intersection_manager_ref);
+}
+
+auto StgPlayerObject::preview_radius() noexcept -> double {
+  auto* boxes = boxes_.find_state();
+  if (!boxes || core_.invincibility_frame > 0) return 0.;
+  auto radius = 0.;
+  auto index  = 0uz;
+  for (auto const& target: boxes->targets) {
+    if (target->get_shape() != StgIntersectionTarget::SHAPE_CIRCLE) continue;
+    auto const& c = boxes->circles[index++];
+    if (auto* own = target->as_player_target(); own && own->is_graze_hit()) continue;
+    radius = ranges::max(radius, std::hypot(static_cast<double>(c.x), static_cast<double>(c.y)) + c.r);
+  }
+  // Classic registration truncates both coordinates, at most one pixel per axis.
+  return radius > 0. && !core_.extended ? radius + std::numbers::sqrt2 : radius;
 }
 
 auto StgPlayerObject::stage_is_valid_spell() -> bool {
