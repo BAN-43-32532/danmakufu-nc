@@ -145,7 +145,7 @@ auto visual_presets() -> void {
     && resolve_sprite_sampler(sprite_filter::point, true) == sampler_mode::point_wrap
     && resolve_sprite_sampler(sprite_filter::bicubic, true) == sampler_mode::bicubic_wrap
   );
-  auto options = default_options();
+  auto           options              = default_options();
   // The original 38 settings plus input delay and prediction mode.
   constexpr auto default_option_count = 38uz + 2;
   check(match_visual_preset(options) == hd_smooth && options.size() == default_option_count);

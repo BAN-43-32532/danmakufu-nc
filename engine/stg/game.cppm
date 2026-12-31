@@ -359,9 +359,9 @@ object_leaf_dispatch(NumericBinding binding, void* owner, double const* args, wo
   case set_y       :
   case render_x_set:
   case render_y_set:
+  case position    : manager.mark_written(id); break;
   case scale       :
-  case position    :
-  case vertex      : manager.mark_written(id); break;
+  case vertex      : manager.mark_written(id, false); break;
   default          : break;
   }
   if (slot.kind() == engine::world::Kind::sprite) {
@@ -4882,7 +4882,9 @@ using StgSystemRuntime = engine::stg::SystemController<
 class StgSystemController: public StgSystemRuntime {
  public:
   struct Preparation;
-  std::shared_ptr<Preparation> preparing, hints;
+  std::shared_ptr<Preparation>       preparing, hints;
+  // A headless order-trace run can replay a single captured stage through the native decoder.
+  std::unique_ptr<ReplayInformation> trace_replay;
   auto commit_stage(bool wait, std::string_view key = {}, std::optional<std::string_view> area = {}) -> void;
   auto prime_script(std::string const& path, int kind) -> void;
   using StgSystemRuntime::StgSystemRuntime;

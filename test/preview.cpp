@@ -25,7 +25,11 @@ auto layered_preview() -> void {
   auto const id         = objects.insert();
   auto const clean      = objects.insert();
   auto const generation = objects.current(id).generation;
+  objects.mark_written(id, false);
+  check(objects.script_written(id, generation) && !objects.script_written(id, generation, true));
   objects.mark_written(id);
+  objects.mark_written(id, false);
+  check(objects.script_written(id, generation, true));
   check(objects.script_written(id, generation) && !objects.script_written(clean, objects.current(clean).generation));
   objects.begin_writes();
   check(!objects.script_written(id, generation));

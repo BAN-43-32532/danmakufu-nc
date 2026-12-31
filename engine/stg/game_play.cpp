@@ -55,6 +55,19 @@ auto StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
   std::shared_ptr<StgStageInformation>          prev_stage_data   = start_data->get_prev_stage_information();
   std::shared_ptr<StgPlayerInformation>         prev_player_info  = start_data->get_prev_player_information();
   info_stage_                                                     = std::move(info_stage);
+  if (!replay_stage_data && system_controller_->trace_replay) {
+    auto        candidate = system_controller_->trace_replay->get_stage_data(info_stage_->get_stage_index());
+    auto const& main      = info_stage_->get_main_script_information();
+    if (
+      candidate
+      && main
+      && candidate->get_main_script_id() == main->id_value()
+      && candidate->get_main_script_name() == PathProperty::get_file_name(main->get_script_path())
+    ) {
+      replay_stage_data = std::move(candidate);
+      info_system->set_active_replay_information(std::move(system_controller_->trace_replay));
+    }
+  }
   info_stage_->set_replay(replay_stage_data != nullptr);
   auto const info_main   = info_stage_->get_main_script_information();
   auto const info_parent = info_system->get_main_script_information();
@@ -422,7 +435,7 @@ auto render_anchor(StgStageController& stage, auto&& submit) -> void {
       pose.hold
       || pose.role == ecs::TrackRole::player
       || pose.key.manager != reinterpret_cast<std::uintptr_t>(manager.get())
-      || !manager->script_written(id, pose.key.object.generation)
+      || !manager->script_written(id, pose.key.object.generation, pose.role != ecs::TrackRole::visual)
     )
       continue;
     // A closed-form script may replace a stationary motion endpoint only.

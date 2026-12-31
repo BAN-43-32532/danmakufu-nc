@@ -150,6 +150,7 @@ class SlotTable {
   struct WriteStamp {
     std::uint64_t tick{};
     Id            generation{};
+    bool          motion{};
   };
 
   std::uint64_t           write_tick_{1};
@@ -193,12 +194,20 @@ class SlotTable {
 
   auto begin_writes() noexcept -> void { ++write_tick_; }
 
-  auto mark_written(Id id) noexcept -> void {
-    if (kind(id) != Kind::vacant) writes_[id] = {.tick = write_tick_, .generation = current(id).generation};
+  auto mark_written(Id id, bool motion = true) noexcept -> void {
+    if (kind(id) == Kind::vacant) return;
+    auto&      stamp      = writes_[id];
+    auto const generation = current(id).generation;
+    if (stamp.tick != write_tick_ || stamp.generation != generation)
+      stamp = {.tick = write_tick_, .generation = generation};
+    stamp.motion |= motion;
   }
 
-  [[nodiscard]] auto script_written(Id id, Id generation) const noexcept -> bool {
-    return valid(id, {generation}) && writes_[id].tick == write_tick_ && writes_[id].generation == generation;
+  [[nodiscard]] auto script_written(Id id, Id generation, bool motion_only = false) const noexcept -> bool {
+    return valid(id, {generation})
+        && writes_[id].tick == write_tick_
+        && writes_[id].generation == generation
+        && (!motion_only || writes_[id].motion);
   }
 
   auto kind(Id id) const noexcept -> Kind { return id < capacity() ? slots_[id].kind() : Kind::vacant; }

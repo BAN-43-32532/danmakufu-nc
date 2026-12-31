@@ -521,8 +521,10 @@ auto Application::launch(Info const& main, Info const& player, ReplayInformation
   info->set_main_script_information(main);
   auto next             = std::make_unique<System>();
   next->live_stage_seed = stage_seed;
-  next->game_mode       = game_mode;
-  next->replay_rng      = replay_rng;
+  if (headless && telemetry::Order::active() && telemetry::enabled("DNC_ORDER_PLAYBACK"))
+    next->trace_replay = ReplayInformation::create_from_file("replay/trace_replay01.dat");
+  next->game_mode  = game_mode;
+  next->replay_rng = replay_rng;
   next->initialize_state(std::move(info));
   next->start_scene(player, record);
   if (auto* active = next->get_system_information(); active->is_error()) {

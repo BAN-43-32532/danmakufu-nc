@@ -216,6 +216,68 @@ auto Application::probe_motion() -> void {
       output(row);
     }
   }
+  if (headless && telemetry::Order::active() && telemetry::enabled("DNC_ORDER_MOTION")) {
+    // Track the actual immutable and projected vertex streams outside the timed replay.
+    // Keep held geometry in the trace so a rejected primitive cannot raise coverage.
+    using Point = engine::ecs::Point;
+    auto row    = std::format("geometry {} {}", snapshot.tick, moved);
+    for (auto const& track: snapshot.tracks) {
+      auto const& p   = track.pose;
+      auto const& key = p.key;
+      Point       a{}, b{};
+      auto        low    = Point{std::numeric_limits<double>::max(), std::numeric_limits<double>::max()};
+      auto        high   = low * (-1.);
+      auto const  corner = [&](Point src, Point dst) {
+        a    = a + src;
+        b    = b + dst;
+        low  = {ranges::min(low.x, src.x), ranges::min(low.y, src.y)};
+        high = {ranges::max(high.x, src.x), ranges::max(high.y, src.y)};
+      };
+      auto count = track.count;
+      if (count) {
+        if (track.index + count > snapshot.vertices.size() || snapshot.slice.size() != snapshot.vertices.size())
+          continue;
+        for (auto i = track.index; i < track.index + count; ++i) {
+          auto const& v = snapshot.vertices[i];
+          auto const& w = snapshot.slice[i];
+          corner({v.x, v.y}, {w.x, w.y});
+        }
+      } else {
+        if (track.index >= snapshot.original.size() || snapshot.original.size() != snapshot.projected.size()) continue;
+        auto const& v = snapshot.original[track.index];
+        auto const& w = snapshot.projected[track.index];
+        corner({v.x, v.y}, {w.x, w.y});
+        count = 1;
+        if (v.mode == gfx::sprite_mode::transformed_quad) {
+          corner({v.z, v.w}, {w.z, w.w});
+          corner({v.h, v.origin_x}, {w.h, w.origin_x});
+          corner({v.origin_y, v.angle_rad}, {w.origin_y, w.angle_rad});
+          count = 4;
+        }
+      }
+      a = a * (1. / static_cast<double>(count));
+      b = b * (1. / static_cast<double>(count));
+      auto const visible =
+        high.x >= 0 && high.y >= 0 && low.x < graphics.device.width && low.y < graphics.device.height;
+      std::format_to(
+        std::back_inserter(row),
+        " {},{},{},{},{},{},{},{},{},{},{},{}",
+        key.manager,
+        key.object.id,
+        key.object.generation,
+        key.primitive,
+        key.sequence,
+        static_cast<unsigned>(p.role),
+        a.x,
+        a.y,
+        b.x,
+        b.y,
+        visible,
+        moved && !track.guarded && !p.hold
+      );
+    }
+    output(row + "\n");
+  }
   if (moved) ++coverage.accepted;
   auto reason = snapshot.reason;
   if (!moved && reason == Reason::none) reason = shown ? Reason::geometry : Reason::budget;
@@ -307,6 +369,23 @@ auto Application::logic_step(bool final_step, engine::platform::DisplaySlot cons
   // An offline order trace may pin file readiness at the next logical boundary.
   // Never park the display loop on the loader or alter normal replay scheduling.
   if (headless && telemetry::Order::active() && telemetry::enabled("DNC_ORDER_JOIN_LOADS")) files.wait();
+  // In sparse offscreen runs scripts can enqueue RT commands for hundreds of
+  // undisplayed ticks. Retire that prefix before the first measured logic step.
+  if (
+    headless
+    && warp
+    && warp_from > 0
+    && sampled_frame + 1 == warp_from
+    && telemetry::Order::active()
+    && telemetry::enabled("DNC_ORDER_MOTION")
+  ) {
+    graphics.flush();
+    graphics.collect();
+    if (!graphics.finish_retirements()) {
+      exit_code = 1;
+      return false;
+    }
+  }
   freeze_input();
   input_frozen = false;
   if (headless || sampling) {
@@ -713,6 +792,32 @@ auto Application::logic_step(bool final_step, engine::platform::DisplaySlot cons
           c.reasons
         )
       );
+    }
+    if (
+      !more
+      && !exit_code
+      && headless
+      && data
+      && !replay
+      && telemetry::Order::active()
+      && telemetry::enabled("DNC_ORDER_RECORD")
+    ) {
+      // Snapshot the terminal key stream after the final logical step. Avoid close_scene(),
+      // which also dispatches package callbacks and mutates the stage's wall clock.
+      auto  recording = stg->create_replay_information();
+      auto  source    = data->get_replay_data();
+      auto* stream    = stage->get_key_replay_manager();
+      if (!recording || !source || !stream) exit_code = 1;
+      else {
+        auto* record = source->get_replay_key_record();
+        record->clear_contents();
+        stream->write_record(*record);
+        source->end_frame  = static_cast<std::uint32_t>(stage_frames);
+        source->last_score = data->get_score();
+        recording->set_stage_data(data->get_stage_index(), source);
+        recording->set_total_score(data->get_score());
+        if (!recording->save_to_file("trace.dnh", 1)) exit_code = 1;
+      }
     }
     journal.write(summary);
     output(summary + "\n");

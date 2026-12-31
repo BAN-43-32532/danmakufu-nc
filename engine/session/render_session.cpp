@@ -597,7 +597,7 @@ auto RenderSession::prepare_frame() -> void {
     first.passes.insert_range(first.passes.begin(), initial_clears_);
     initial_clears_.clear();
   }
-  auto const snapshot_feedback = [&](gfx::RenderFrame& batch) {
+  auto const snapshot_feedback = [&](gfx::RenderFrame& batch, bool replay = false) {
     for (auto& pass: batch.passes)
       for (auto& run: pass.draws)
         if (run.instance_count) run.instances = std::span(instances_).subspan(run.instance_offset, run.instance_count);
@@ -609,7 +609,8 @@ auto RenderSession::prepare_frame() -> void {
       texture  = checked(with_renderer([&](auto& gpu) { return gpu.render_target_texture(target); }));
       return texture;
     }, [&](auto target) { return scratch_for(target); }, [&](auto target) {
-      return canvas_format_ == gfx::pixel_format::rgba16_float && target == canvas;
+      // Even an SDR destination inversion needs a private, ordered backdrop during replay.
+      return replay || (canvas_format_ == gfx::pixel_format::rgba16_float && target == canvas);
     });
   };
   for (auto& batch: batches_) {
@@ -626,6 +627,11 @@ auto RenderSession::prepare_frame() -> void {
   }
   batches_.clear();
   snapshot_feedback(frame);
+  // Trace authoritative submissions at the boundary before presentation-only
+  // feedback passes and history preservation copies are inserted.
+  if (hooks_.submitted && (!frame.passes.empty() || !frame.presents.empty())) hooks_.submitted(frame.passes.size());
+  if (preview.capture && preview.valid && canvas_format_ != gfx::pixel_format::rgba16_float)
+    snapshot_feedback(frame, true);
   if (relocate && preview.valid) {
     auto base = 0uz, run = 0uz;
     for (auto i = 0uz; i < frame.passes.size(); ++i) {
@@ -1276,7 +1282,6 @@ auto RenderSession::flush() -> void {
     preview.capture   = false;
   } else if (preview.capture && !frame.passes.empty()) preview.valid = false;
   if (!frame.passes.empty() || !frame.presents.empty()) {
-    if (hooks_.submitted) hooks_.submitted(frame.passes.size());
     if (!with_renderer([&](auto& gpu) { return gpu.submit(frame); })) {
       failed = true;
       if (!with_renderer([&](auto& gpu) { return gpu.telemetry(); }).device_removed)

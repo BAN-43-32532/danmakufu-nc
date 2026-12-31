@@ -913,6 +913,31 @@ auto main(int argc, char** argv) -> int {
       display.frames
     );
     check(total == 0 && display.frames == 1);
+    // Replay the same workload in adjacent Extra/Base pairs without an intervening drain.
+    // Report the actual next submission duration, including any driver-side back pressure.
+    auto base           = snapshot.scene;
+    base.samples        = nullptr;
+    base.tag            = {};
+    auto       admitted = 0uz;
+    auto const adapter  = owner.visit([](auto& gpu) { return gpu.telemetry().adapter_name; });
+    for (auto& sample: samples) {
+      if (submit()) ++admitted;
+      auto const start = Clock::now();
+      check(owner.visit([&](auto& gpu) { return static_cast<bool>(gpu.submit(base)); }));
+      sample = chrono::duration<double, std::micro>(Clock::now() - start).count();
+    }
+    drain();
+    ranges::sort(samples);
+    std::println(
+      "paired backend={} adapter={} extra={} pairs={} next_submit_us p50={} p99={} max={}",
+      name,
+      adapter,
+      admitted,
+      samples.size(),
+      samples[49],
+      samples[98],
+      samples.back()
+    );
     return 0;
   }
   if (options.size() == 2 && options[1] == "--preview") {
