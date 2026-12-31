@@ -506,9 +506,160 @@ auto inputs() -> void {
 }
 }  // namespace
 
+auto loose_and_linear_beams() -> void {
+  using namespace engine;
+  constexpr auto approx = [](double a, double b, double eps = 1e-4) { return std::abs(a - b) <= eps; };
+  auto const     key    = ecs::PoseKey{
+    .manager = 7, .epoch = 3, .object = {11, 2},
+            .primitive = 1
+  };
+  auto const make_quad = [](ecs::Point tail, ecs::Point head, float half_w) {
+    auto const dx  = head.x - tail.x;
+    auto const dy  = head.y - tail.y;
+    auto const len = std::hypot(dx, dy);
+    auto const nx  = static_cast<float>(-dy / len) * half_w;
+    auto const ny  = static_cast<float>(dx / len) * half_w;
+    auto const tx  = static_cast<float>(tail.x);
+    auto const ty  = static_cast<float>(tail.y);
+    auto const hx  = static_cast<float>(head.x);
+    auto const hy  = static_cast<float>(head.y);
+    return std::vector<graphics::Vertex2d>{
+      {.x = tx + nx, .y = ty + ny, .z = 0.f, .u = 0.f, .v = 0.f, .color = 0u},
+      {.x = tx - nx, .y = ty - ny, .z = 0.f, .u = 0.f, .v = 0.f, .color = 0u},
+      {.x = hx + nx, .y = hy + ny, .z = 0.f, .u = 0.f, .v = 0.f, .color = 0u},
+      {.x = hx + nx, .y = hy + ny, .z = 0.f, .u = 0.f, .v = 0.f, .color = 0u},
+      {.x = tx - nx, .y = ty - ny, .z = 0.f, .u = 0.f, .v = 0.f, .color = 0u},
+      {.x = hx - nx, .y = hy - ny, .z = 0.f, .u = 0.f, .v = 0.f, .color = 0u}
+    };
+  };
+  auto const run_case = [&](ecs::MotionSnapshot pose, std::vector<graphics::Vertex2d> verts, double u) {
+    session::DrawSnapshot snapshot;
+    snapshot.begin(1, key.epoch);
+    snapshot.vertices = std::move(verts);
+    snapshot.slice.resize(snapshot.vertices.size());
+    snapshot.mark(0, pose, snapshot.vertices.size());
+    check(snapshot.project(u));
+    return snapshot.slice;
+  };
+  // 1. Growing phase: tail pinned at (100,100), head (110,100) -> (130,100), ratio_x = 3.0.
+  {
+    auto const pose = ecs::MotionSnapshot{
+      .key          = key,
+      .from         = {100., 100.},
+      .to           = {100., 100.},
+      .role         = ecs::TrackRole::enemy_shot,
+      .pivot        = {100., 100.},
+      .ratio_x      = 3.,
+      .linear_scale = true
+    };
+    auto const quad = make_quad({100., 100.}, {110., 100.}, 4.f);
+    for (auto const u: {0.25, 0.5, 0.75}) {
+      auto const out    = run_case(pose, quad, u);
+      auto const head_x = 110. + 20. * u;
+      check(approx(out[0].x, 100.) && approx(out[0].y, 104.));
+      check(approx(out[1].x, 100.) && approx(out[1].y, 96.));
+      check(approx(out[2].x, head_x) && approx(out[2].y, 104.));
+      check(approx(out[5].x, head_x) && approx(out[5].y, 96.));
+    }
+  }
+  // 2. Transition tick: tail (100,100) -> (105,100), head (110,100) -> (130,100).
+  {
+    auto const pose = ecs::MotionSnapshot{
+      .key          = key,
+      .from         = {100., 100.},
+      .to           = {105., 100.},
+      .role         = ecs::TrackRole::enemy_shot,
+      .pivot        = {100., 100.},
+      .ratio_x      = 2.5,
+      .linear_scale = true
+    };
+    auto const quad = make_quad({100., 100.}, {110., 100.}, 4.f);
+    auto const out  = run_case(pose, quad, 0.5);
+    check(approx(out[0].x, 102.5) && approx(out[0].y, 104.));
+    check(approx(out[2].x, 120.) && approx(out[2].y, 104.));
+    check(approx(out[5].x, 120.) && approx(out[5].y, 96.));
+  }
+  // 3. Rigid flight phase: ratio_x = 1, both endpoints translate rigidly.
+  {
+    auto const pose = ecs::MotionSnapshot{
+      .key = key, .from = {100., 100.},
+           .to = {108.,  96.},
+           .role = ecs::TrackRole::enemy_shot, .pivot = {100., 100.}
+    };
+    auto const quad = make_quad({100., 100.}, {140., 100.}, 4.f);
+    auto const out  = run_case(pose, quad, 0.5);
+    check(approx(out[0].x, 104.) && approx(out[0].y, 102.));
+    check(approx(out[2].x, 144.) && approx(out[2].y, 102.));
+    check(approx(out[5].x, 144.) && approx(out[5].y, 94.));
+  }
+  // 4. Turning + growing extended loose laser.
+  {
+    constexpr auto deg_to_rad = std::numbers::pi / 180.;
+    constexpr auto dtheta     = 15. * deg_to_rad;
+    auto const     tail0      = ecs::Point{100., 100.};
+    auto const     tail1      = ecs::Point{102., 101.};
+    auto const     head0      = ecs::Point{120., 100.};
+    auto const     head1      = tail1 + ecs::Point{std::cos(dtheta) * 30., std::sin(dtheta) * 30.};
+    auto const     pose       = ecs::MotionSnapshot{
+      .key          = key,
+      .from         = tail0,
+      .to           = tail1,
+      .role         = ecs::TrackRole::enemy_shot,
+      .pivot        = tail0,
+      .omega        = dtheta,
+      .ratio_x      = 1.5,
+      .linear_scale = true
+    };
+    auto const quad  = make_quad(tail0, head0, 4.f);
+    auto const out   = run_case(pose, quad, 0.9999);
+    auto const mid_x = (out[2].x + out[5].x) * 0.5;
+    auto const mid_y = (out[2].y + out[5].y) * 0.5;
+    auto const width = std::hypot(out[2].x - out[5].x, out[2].y - out[5].y);
+    check(approx(mid_x, head1.x, 0.02) && approx(mid_y, head1.y, 0.02));
+    check(approx(width, 8., 1e-3));
+  }
+  // 5. Swept beam collision guard blocks when player crosses the capsule and clears when away.
+  {
+    session::DrawSnapshot snapshot;
+    snapshot.begin(2, key.epoch);
+    auto key_tail      = key;
+    key_tail.primitive = 2u;
+    snapshot.player    = ecs::MotionSnapshot{
+      .key    = {.manager = key.manager, .epoch = key.epoch, .object = {99, 1}},
+      .from   = {120., 100.},
+      .to     = {120., 100.},
+      .radius = 2.,
+      .role   = ecs::TrackRole::player,
+      .lethal = true
+    };
+    snapshot.beams.push_back({
+      {ecs::MotionSnapshot{.key = key, .from = {110., 100.}, .to = {130., 100.}},
+       ecs::MotionSnapshot{.key = key_tail, .from = {100., 100.}, .to = {100., 100.}}     },
+      {                                                                      key, key_tail},
+      6.
+    });
+    snapshot.mark(
+      0,
+      ecs::MotionSnapshot{
+        .key          = key,
+        .from         = {100., 100.},
+        .to           = {100., 100.},
+        .role         = ecs::TrackRole::enemy_shot,
+        .pivot        = {100., 100.},
+        .ratio_x      = 3.,
+        .linear_scale = true
+    }
+    );
+    check(snapshot.resolve_player({120., 100.}) && snapshot.tracks[0].guarded);
+    snapshot.player->from = {120., 200.};
+    check(snapshot.resolve_player({120., 200.}) && !snapshot.tracks[0].guarded);
+  }
+}
+
 auto motion_smooth() -> void {
   native();
   poses();
+  loose_and_linear_beams();
   inputs();
   scripts();
   suspended_loop();

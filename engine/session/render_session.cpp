@@ -932,8 +932,11 @@ auto DrawSnapshot::project(double u) noexcept -> bool {
     if (!offset.finite()) return false;
     auto const affine   = !fixed && (p.omega != 0. || p.ratio_x != 1. || p.ratio_y != 1.);
     auto const rotation = affine ? p.omega * u : 0.;
-    auto const sx       = affine ? ecs::interpolate_scale(1., p.ratio_x, u) : 1.;
-    auto const sy       = affine ? ecs::interpolate_scale(1., p.ratio_y, u) : 1.;
+    auto const scale_at = [&](double ratio) {
+      return p.linear_scale ? std::lerp(1., ratio, u) : ecs::interpolate_scale(1., ratio, u);
+    };
+    auto const sx = affine ? scale_at(p.ratio_x) : 1.;
+    auto const sy = affine ? scale_at(p.ratio_y) : 1.;
     auto       xx = 1., xy = 0., yx = 0., yy = 1.;
     if (affine) {
       auto const c = std::cos(p.angle), s = std::sin(p.angle);

@@ -1063,7 +1063,8 @@ auto ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
     .custom_delay_graphic = delay_graphic >= 0,
     .extended             = queue != nullptr
   };
-  if ((draw.style ? stg::enabled(draw.style->rounding, snap) : snap) && draw.form == Beam::normal) {
+  bool const snap_pos = (draw.style ? stg::enabled(draw.style->rounding, snap) : snap) && draw.form == Beam::normal;
+  if (snap_pos) {
     auto const round = [queue](double x) -> double {
       return queue ? std::round(static_cast<float>(x)) : std::trunc(x);
     };
@@ -1074,7 +1075,8 @@ auto ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
   if (queue && !objects->slot_targets.empty() && context().is_allow_render_target_change()) {
     if (auto it = objects->slot_targets.find(object_id); it != objects->slot_targets.end()) target = it->second;
   }
-  auto submit = [&](auto* image) {
+  std::optional<ecs::MotionSnapshot> end_pose;
+  auto                               submit = [&](auto* image) {
     auto const& tex = image->get_texture();
     if (!tex) return;
     if (subpixel && (draw.form == Beam::normal || draw.delay > 0)) {
@@ -1101,7 +1103,7 @@ auto ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
       .from   = origin,
       .to     = origin,
       .role   = friendly ? ecs::TrackRole::player_shot : ecs::TrackRole::enemy_shot,
-      .lethal = !friendly && data.rules[row].collision && draw.delay <= 0 && draw.fade < 0
+      .lethal = !friendly && data.rules[row].collision && data.delay[row] <= 0 && draw.fade < 0
     };
     if (capture) {
       pose.key = {
@@ -1145,41 +1147,155 @@ auto ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
     auto& snapshot = *capture;
     if (split) return hold();
     if (!selected || selected->vertices.size() == begin) return;
-    bool const straight = draw.form == Beam::straight;
-    bool const uniform =
+    constexpr auto deg_to_rad               = std::numbers::pi / 180.;
+    constexpr auto max_beam_turn            = std::numbers::pi / 4.;  // 45 deg/tick avoids 180-deg flip ambiguity.
+    constexpr auto endpoint_rounding_margin = 2.;                     // Legacy integer endpoint rounding margin.
+    constexpr auto direction_epsilon        = 1e-6;                   // Tolerance for zero classic heading delta.
+    constexpr auto collinear_epsilon        = 1e-4;                   // Tolerance for classic collinear tail motion.
+    constexpr auto alignment_epsilon        = 1e-2;                   // Tolerance for classic head-tail alignment.
+    constexpr auto angle_snap_epsilon       = 1e-9;                   // Ignore sub-nanoradian rotation noise.
+    constexpr auto scale_snap_epsilon       = 1e-9;                   // Ignore sub-nanoscale length ratio noise.
+    bool const     straight                 = draw.form == Beam::straight;
+    bool const     loose                    = draw.form == Beam::loose;
+    bool const     uniform =
       draw.form == Beam::curve && style && style->uniform_motion && draw.curve && draw.curve->size() > 1;
-    auto const parts = (selected->vertices.size() - begin) / 6;
-    auto*      mover = motion();
+    bool const beam          = straight || loose || uniform;
+    auto const parts         = (selected->vertices.size() - begin) / 6;
+    auto*      mover         = motion();
+    auto const style_blocked = [&] {
+      if (!style) return false;
+      if (style->next_transform < style->transforms.size()) return true;
+      if (draw.form == Beam::normal) return false;
+      if (style->custom_trim && (style->trim_start < 0. || style->trim_end < 0.)) return true;
+      if (uniform)
+        return style->extension != 0.f || style->laser_turn != 0. || style->tip_connect || !style->nodes.empty();
+      if (loose) return style->extension != 0.f || style->scale_x != 1. || style->scale_y != 1.;
+      // straight: allow graphic >= 0 (split into body_only/source_only), custom_trim >= 0, laser_turn, extension.
+      if (
+        style->extension != 0.f && (draw.source_only || (draw.beams.source[draw.slot] && !draw.body_only) || parts != 1)
+      )
+        return true;
+      if (style->laser_turn != 0.) {
+        if (std::abs(style->laser_turn * deg_to_rad) > max_beam_turn) return true;
+        if (parts > 1 && style->custom_spin && style->velocity != style->laser_turn) return true;
+      }
+      return false;
+    }();
     if (
       !mover
       || !mover->process_movement
-      || (draw.form != Beam::normal && !straight && !uniform)
+      || (draw.form != Beam::normal && !beam)
       || draw.delay > 0
       || draw.fade >= 0
-      || (style && !(uniform||straight))
-      || (style && (style->extension!=0 || style->laser_turn!=0 || style->next_transform<style->transforms.size()
-          || style->custom_trim || style->end || style->graphic>=0 || style->tip_connect || !style->nodes.empty()))
-      || (straight && draw.beams.growth[draw.slot]!=1.)
+      || style_blocked
+      || (beam && mover->parent_id >= 0)
+      || (loose && draw.age <= 0)
+      || (straight && draw.beams.growth[draw.slot] != 1.)
       || target
       || begin != selected->motion.size() * 6
-      || selected->vertices.size() != begin + parts*6
-      || (!straight && !uniform && parts!=1)
-      || (uniform && parts+1!=draw.curve->size())
-      || !parts || selected->motion.size()+parts > session::DrawSnapshot::capacity
+      || selected->vertices.size() != begin + parts * 6
+      || (!straight && !uniform && parts != 1)
+      || (uniform && parts + 1 != draw.curve->size())
+      || !parts
+      || selected->motion.size() + parts > session::DrawSnapshot::capacity
       || !translation_only(camera)
     ) {
       return hold();
     }
-    if (!straight && !uniform) {
+    if (!beam) {
+      bool const fixed_angle =
+        style ? stg::enabled(style->fixed, image->entry().fixed_angle) : image->entry().fixed_angle;
       pose.parent      = mover->parent_id;
       pose.cohort      = static_cast<unsigned>(data.age[row]) + 1u;
       pose.pivot       = origin + ecs::Point{camera.m[3][0], camera.m[3][1]};
-      pose.omega       = data.spin[row] * std::numbers::pi / 180.;
-      pose.native_spin = !image->entry().fixed_angle;
+      pose.omega       = data.spin[row] * deg_to_rad;
+      pose.native_spin = !fixed_angle;
+    } else if (loose) {
+      pose.native_spin = !draw.extended;
     }
     auto const next = mover->preview({}, &pose);
     if (!next) return hold();
     pose.to = {next->x, next->y};
+    if (loose) {
+      if (
+        pose.easing
+        || (pose.lethal && data.rules[row].custom)
+        || draw.scale.x != 1.f
+        || draw.scale.y != 1.f
+        || snapshot.beams.size() + 1 > session::DrawSnapshot::capacity
+      )
+        return hold();
+      auto const& columns = draw.beams;
+      auto const  tail    = ecs::Point{columns.tail_x[draw.slot], columns.tail_y[draw.slot]};
+      auto const  v0      = origin - tail;
+      auto const  d_now   = std::hypot(v0.x, v0.y);
+      if (!(d_now > 0.) || !tail.finite() || !pose.to.finite()) return hold();
+      auto const limit     = static_cast<double>(columns.length[draw.slot]);
+      auto const dist_next = std::hypot(tail.x - pose.to.x, tail.y - pose.to.y);
+      ecs::Point next_tail{tail};
+      if (draw.extended) {
+        if (dist_next >= limit) {
+          next_tail = {
+            pose.to.x - static_cast<float>(columns.length[draw.slot]) * columns.axis_x[draw.slot],
+            pose.to.y - static_cast<float>(columns.length[draw.slot]) * columns.axis_y[draw.slot]
+          };
+        }
+      } else if (dist_next > limit) {
+        // On the final frame of TYPE_LINE, classic speed zeroes before tail reads it.
+        if (mover->get_pattern() && mover->get_pattern()->type_code() == MovePattern::TYPE_LINE) return hold();
+        next_tail = tail + (pose.to - origin);
+      }
+      auto const v1     = pose.to - next_tail;
+      auto const d_next = std::hypot(v1.x, v1.y);
+      if (!(d_next > 0.) || !v1.finite()) return hold();
+      auto const theta0 = std::atan2(v0.y, v0.x);
+      auto const theta1 = std::atan2(v1.y, v1.x);
+      auto const dtheta = ecs::arc(theta1 - theta0);
+      if (!draw.extended) {
+        if (
+          std::abs(pose.omega) > direction_epsilon
+          || std::abs(dtheta) > collinear_epsilon
+          || std::abs(ecs::arc(theta0 - draw.direction * deg_to_rad)) > alignment_epsilon
+        )
+          return hold();
+      } else if (std::abs(dtheta) > max_beam_turn) {
+        return hold();
+      }
+      auto const bound = ranges::max(
+                           std::abs(static_cast<double>(columns.width[draw.slot])) * .5,
+                           std::abs(static_cast<double>(columns.hit_width[draw.slot]))
+                         )
+                       + endpoint_rounding_margin
+                       + ranges::max(d_now, d_next) * dtheta * dtheta / 8.;
+      if (pose.lethal) {
+        auto key0      = pose.key;
+        key0.primitive = 1u;
+        auto key1      = pose.key;
+        key1.primitive = 2u;
+        snapshot.beams.push_back({
+          {ecs::MotionSnapshot{.key = key0, .from = origin, .to = pose.to},
+           ecs::MotionSnapshot{.key = key1, .from = tail, .to = next_tail}      },
+          {                                                           key0, key1},
+          bound
+        });
+      }
+      pose.key.primitive = 1u;
+      pose.lethal        = false;
+      pose.from          = tail;
+      pose.to            = next_tail;
+      pose.pivot         = tail + ecs::Point{camera.m[3][0], camera.m[3][1]};
+      pose.angle         = theta0;
+      pose.omega         = std::abs(dtheta) > angle_snap_epsilon ? dtheta : 0.;
+      auto const ratio   = d_next / d_now;
+      pose.ratio_x       = std::abs(ratio - 1.) > scale_snap_epsilon ? ratio : 1.;
+      pose.ratio_y       = 1.;
+      pose.linear_scale  = pose.ratio_x != 1.;
+      pose.smooth        = false;
+      pose.easing        = 0;
+      pose.native_spin   = false;
+      selected->motion.push_back(pose);
+      return;
+    }
     if (straight || uniform) {
       // Only uniform curves retain every logical node. A push/pop or changing width
       // must wait for the next base. A source flare shares the straight beam's pose.
@@ -1191,36 +1307,90 @@ auto ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
         || snapshot.beams.size() + parts > session::DrawSnapshot::capacity
       )
         return hold();
-      auto const& columns = draw.beams;
-      // Include the entire visible ribbon and legacy integer endpoint rounding.
-      auto const  bound   = ranges::max(
-                              std::abs(static_cast<double>(columns.width[draw.slot])) * .5,
-                              std::abs(static_cast<double>(columns.hit_width[draw.slot]))
-                            )
-                          + 2.;
-      auto const  delta   = pose.to - pose.from;
-      auto        node    = [&](std::size_t j) {
-        auto p = pose.from;
+      auto const& columns  = draw.beams;
+      auto const  cur_len  = static_cast<double>(columns.length[draw.slot]);
+      auto        next_len = cur_len;
+      if (straight && style && style->extension != 0.f) {
+        auto length = style->length < 0.f ? static_cast<float>(columns.length[draw.slot]) : style->length;
+        length     += style->extension;
+        if (!std::isfinite(length)) {
+          length = 0.f;
+        } else {
+          auto const limit = static_cast<float>(style->limit);
+          length           = style->extension > 0.f ? ranges::min(length, limit) : ranges::max(length, limit);
+        }
+        next_len = static_cast<double>(static_cast<int>(ranges::clamp(static_cast<double>(length), 0., 2147483647.)));
+        if (!(cur_len > 0.) || !(next_len > 0.)) return hold();
+      }
+      auto const dtheta = straight && style ? style->laser_turn * deg_to_rad : 0.;
+      auto const theta0 = straight ? columns.direction[draw.slot] * deg_to_rad : 0.;
+      auto const theta1 = theta0 + dtheta;
+      auto const axis0  = simd::sincos(theta0);
+      auto const axis1  = simd::sincos(theta1);
+      // Include the entire visible ribbon, legacy integer endpoint rounding, and turn sagitta.
+      auto const bound  = ranges::max(
+                            std::abs(static_cast<double>(columns.width[draw.slot])) * .5,
+                            std::abs(static_cast<double>(columns.hit_width[draw.slot]))
+                          )
+                        + endpoint_rounding_margin
+                        + (straight ? ranges::max(cur_len, next_len) * dtheta * dtheta / 8. : 0.);
+      auto const delta  = pose.to - pose.from;
+      auto       node   = [&](std::size_t j) {
+        auto from = pose.from;
+        auto to   = pose.to;
         if (uniform) {
           auto const& v = (*draw.curve)[j];
-          p             = {v.x, v.y};
+          from          = {v.x, v.y};
+          to            = from + delta;
         } else if (j) {
-          auto const axis = simd::sincos(columns.direction[draw.slot] * std::numbers::pi / 180.);
-          p               = p + ecs::Point{axis.cosine, axis.sine} * static_cast<double>(columns.length[draw.slot]);
+          from = pose.from + ecs::Point{axis0.cosine, axis0.sine} * cur_len;
+          to   = pose.to + ecs::Point{axis1.cosine, axis1.sine} * next_len;
         }
         auto key      = pose.key;
         key.primitive = static_cast<unsigned>(j + 1);
-        return ecs::MotionSnapshot{.key = key, .from = p, .to = p + delta};
+        return ecs::MotionSnapshot{.key = key, .from = from, .to = to};
       };
       auto const segments = straight ? 1uz : parts;
-      for (auto j = 0uz; pose.lethal && j < segments; ++j) {
+      for (auto j = 0uz; pose.lethal && !draw.source_only && j < segments; ++j) {
         auto const a = node(j), b = node(j + 1);
-        if (!a.from.finite() || !b.from.finite()) return hold();
+        if (!a.from.finite() || !b.from.finite() || !a.to.finite() || !b.to.finite()) return hold();
         snapshot.beams.push_back({
           {    a,     b},
           {a.key, b.key},
           bound
         });
+      }
+      if (straight && style && style->end && !draw.source_only) {
+        auto const tip_from = origin + ecs::Point{axis0.cosine, axis0.sine} * cur_len;
+        auto const tip_to   = pose.to + ecs::Point{axis1.cosine, axis1.sine} * next_len;
+        auto       tip      = pose;
+        tip.key.primitive   = 2u;
+        tip.lethal          = false;
+        tip.from            = tip_from;
+        tip.to              = tip_to;
+        tip.pivot           = tip_from + ecs::Point{camera.m[3][0], camera.m[3][1]};
+        tip.angle           = theta0;
+        tip.omega           = style->custom_spin ? style->velocity * deg_to_rad : dtheta;
+        tip.ratio_x         = 1.;
+        tip.ratio_y         = 1.;
+        tip.linear_scale    = false;
+        tip.smooth          = false;
+        tip.easing          = 0;
+        end_pose            = tip;
+      }
+      if (straight) {
+        auto const ratio = cur_len > 0. ? next_len / cur_len : 1.;
+        auto const spin  = draw.source_only && style && style->custom_spin ? style->velocity * deg_to_rad : dtheta;
+        if (std::abs(spin) > angle_snap_epsilon || std::abs(ratio - 1.) > scale_snap_epsilon) {
+          pose.pivot        = origin + ecs::Point{camera.m[3][0], camera.m[3][1]};
+          pose.angle        = theta0;
+          pose.omega        = std::abs(spin) > angle_snap_epsilon ? spin : 0.;
+          pose.ratio_x      = std::abs(ratio - 1.) > scale_snap_epsilon ? ratio : 1.;
+          pose.ratio_y      = 1.;
+          pose.linear_scale = pose.ratio_x != 1.;
+          pose.smooth       = false;
+          pose.easing       = 0;
+        }
       }
       for (auto j = 0uz; j < parts; ++j) {
         pose.key.primitive = static_cast<unsigned>(j + 1);
@@ -1229,11 +1399,22 @@ auto ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
       }
       return;
     }
-    if (snap) {
+    if (style && style->angle_rounding > 0. && pose.omega != 0.) return hold();
+    if (snap_pos) {
       pose.to.x = queue ? std::round(static_cast<float>(pose.to.x)) : std::trunc(pose.to.x);
       pose.to.y = queue ? std::round(static_cast<float>(pose.to.y)) : std::trunc(pose.to.y);
     }
     if (pose.lethal && data.rules[row].custom) return hold();
+    if (pose.lethal && style) {
+      auto const hit_scale = ranges::max(std::abs(style->scale_x), std::abs(style->scale_y));
+      if (draw.extended) {
+        if (std::abs((style->scale_x + style->scale_y) * .5) < .01) pose.lethal = false;
+        else pose.radius *= hit_scale;
+      } else {
+        if (style->scale_x < .01 || style->scale_y < .01) pose.lethal = false;
+        else pose.radius *= hit_scale;
+      }
+    }
     if (image->entry().collisions.empty()) pose.lethal = false;
     selected->motion.push_back(pose);
   };
@@ -1256,17 +1437,52 @@ auto ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
       get_owner_type() == OWNER_PLAYER ? manager->get_player_shot_data_list() : manager->get_enemy_shot_data_list();
     auto  alternate = style->end_graphic >= 0 ? list->get_data(style->end_graphic) : nullptr;
     auto* image     = alternate ? alternate : shot;
-    if (auto const& tex = image->get_texture())
+    if (auto const& tex = image->get_texture()) {
+      QuadBatchBuilder* end_batch{};
+      std::size_t       end_begin{};
       draw.render_end(
         image->entry(),
         {static_cast<float>(tex->get_width()), static_cast<float>(tex->get_height())},
         camera,
         [&](int mode) {
-        if (queue) return queue->select(mode, *tex, target, data.shader[row]);
-        auto* renderer = image->get_renderer_from_graphics_blend_type(mode);
-        return renderer ? &renderer->batch : nullptr;
+        if (queue) end_batch = queue->select(mode, *tex, target, data.shader[row]);
+        else if (auto* renderer = image->get_renderer_from_graphics_blend_type(mode)) end_batch = &renderer->batch;
+        if (end_batch) end_begin = end_batch->vertices.size();
+        return end_batch;
       }
       );
+      auto* host = context().services.graphics;
+      if (host && host->preview.capture && host->preview.valid && end_batch && end_batch->vertices.size() > end_begin) {
+        auto const size = end_batch->vertices.size();
+        if (size % 6 || end_begin != end_batch->motion.size() * 6 || size / 6 > session::DrawSnapshot::capacity) {
+          host->preview.reject(session::DrawSnapshot::Reason::geometry);
+        } else {
+          auto const count = (size - end_begin) / 6;
+          if (count == 1 && end_pose) {
+            end_batch->motion.push_back(*end_pose);
+          } else {
+            auto const [sine, cosine] = simd::sincos(data.lasers.direction[slot()] * std::numbers::pi / 180.);
+            auto const tip            = ecs::Point{
+              draw.position.x + data.lasers.length[slot()] * cosine, draw.position.y + data.lasers.length[slot()] * sine
+            };
+            ecs::MotionSnapshot frozen{
+              .key =
+                {.manager = reinterpret_cast<std::uintptr_t>(objects),
+                      .epoch   = host->preview.epoch,
+                      .object =
+                   {static_cast<unsigned>(object_id),
+                    objects->slot_ticket(static_cast<unsigned>(object_id)).generation},
+                      .primitive = 2u},
+              .from = tip,
+              .to   = tip,
+              .role = data.side[row] == OWNER_PLAYER ? ecs::TrackRole::player_shot : ecs::TrackRole::enemy_shot
+            };
+            frozen.freeze();
+            end_batch->motion.resize(size / 6, frozen);
+          }
+        }
+      }
+    }
   }
 }
 
@@ -1874,7 +2090,7 @@ auto StgItemManager::draw_item(int id, engine::math::Mat4 mat, bool subpixel, bo
   auto*                 m = objects.movement_at(id);
   engine::stg::Position pos{m->get_position_x(), m->get_position_y()};
   if (snap) pos = {std::trunc(pos.x), std::trunc(pos.y)};
-  auto const record = [&](auto& poses, bool fixed) {
+  auto const record = [&](auto& poses, bool fixed, unsigned primitive = 0u) {
     auto* host = context().services.graphics;
     if (!host || !host->preview.capture || !host->preview.valid) return;
     auto const index    = static_cast<unsigned>(id);
@@ -1885,9 +2101,10 @@ auto StgItemManager::draw_item(int id, engine::math::Mat4 mat, bool subpixel, bo
     poses.push_back(
       ecs::MotionSnapshot{
         .key =
-          {.manager = reinterpret_cast<std::uintptr_t>(&objects),
-                .epoch   = snapshot.epoch,
-                .object  = {index, objects.slot_ticket(index).generation}},
+          {.manager   = reinterpret_cast<std::uintptr_t>(&objects),
+                .epoch     = snapshot.epoch,
+                .object    = {index, objects.slot_ticket(index).generation},
+                .primitive = primitive},
         .from = {pos.x, pos.y},
         .to   = {pos.x, pos.y},
         .role = ecs::TrackRole::item,
@@ -1919,13 +2136,14 @@ auto StgItemManager::draw_item(int id, engine::math::Mat4 mat, bool subpixel, bo
   renderer->scale_       = {1, 1, 1};
   renderer->buffer.color = items.color[row];
   renderer->set_position({});
-  auto emit = [&](auto digit) {
+  unsigned digit_index{};
+  auto     emit = [&](auto digit) {
     RECT_D src{static_cast<double>(digit.src.left), 0., static_cast<double>(digit.src.right), 31.};
     RECT_D dest{digit.left, digit.top, digit.right, digit.bottom};
     renderer->set_source_rectangle(src);
     renderer->set_destination_rect(dest);
     renderer->append_vertex();
-    record(digit_motion_, true);
+    record(digit_motion_, !translation_only(mat), ++digit_index);
   };
   engine::stg::digits(items.score[row], pos, emit);
 }

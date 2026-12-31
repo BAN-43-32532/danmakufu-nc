@@ -167,7 +167,7 @@ struct MotionSnapshot {
   double    angle{}, scale_x{1}, scale_y{1}, omega{}, ratio_x{1}, ratio_y{1}, padding{};
   int       easing{}, frame{}, duration{}, parent{-1};
   unsigned  cohort{};
-  bool      smooth{}, planned{}, native_spin{};
+  bool      smooth{}, planned{}, native_spin{}, linear_scale{};
 
   auto tangents(Point incoming) noexcept -> void {
     auto const d = to - from;
