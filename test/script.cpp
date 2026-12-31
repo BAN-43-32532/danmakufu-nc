@@ -77,7 +77,7 @@ class script_engine: public ::engine::script::CompiledScript {
     ::engine::script::DialectProfile profile = {}
   ):
     CompiledScript(script_hooks()) {
-    [[maybe_unused]] auto const compiled =
+    auto const _ =
       compile(*types, source, {functions, static_cast<std::size_t>(count)}, {}, profile);
   }
 
@@ -90,7 +90,7 @@ class script_engine: public ::engine::script::CompiledScript {
     ::engine::script::DialectProfile profile = {}
   ):
     CompiledScript(script_hooks()) {
-    [[maybe_unused]] auto const compiled =
+    auto const _ =
       compile(*types, source, {functions, static_cast<std::size_t>(count)}, std::move(cache), profile);
     need_source = CompiledScript::need_source();
   }
@@ -4775,7 +4775,7 @@ void routed_events() {
         }
       )");
       auto                        id     = ScriptValue::integer(peer->get_script_id());
-      [[maybe_unused]] auto const event  = caller->request_event(40, {&id, 1});
+      auto const _ = caller->request_event(40, {&id, 1});
       check(caller->paused() && !manager.is_error());
       caller->pause_script(false);
       check(caller->request_event(41).as_int() == 10);

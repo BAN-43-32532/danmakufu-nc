@@ -667,7 +667,7 @@ void tier(Isa target) {
   check(jobs.start().has_value());
   Native async;
   async.prepare(p, cache, {Jit::async, target, &jobs});
-  [[maybe_unused]] auto const queued = async.lookup({0, 1024});
+  auto const _ = async.lookup({0, 1024});
   jobs.stop();
   run(async, 1024);
   check(async.stats().compiled == 1);

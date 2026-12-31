@@ -597,7 +597,7 @@ auto Application::work() -> void {
   // A replacement queued during Work consumes its delay at the end of this same tick.
   bool const pending_scene = std::exchange(scene_pending, false);
   bool const skip_fade     = std::exchange(fade_pending, false) || pending_scene;
-  if (!skip_fade && !fade.ended()) { [[maybe_unused]] auto const ignored = fade.step(); }
+  if (!skip_fade && !fade.ended()) { auto const _ = fade.step(); }
 }
 
 auto Application::paint_scene() -> void {

@@ -282,10 +282,10 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
   engine::platform::SingleInstance instance;
   auto const                       root = PathProperty::module_directory();
   if (!headless && !allow_multiple && !instance.acquire("dnc", root)) {
-    [[maybe_unused]] auto const ignored = instance.activate_existing();
+    auto const _ = instance.activate_existing();
     return SDL_APP_SUCCESS;
   }
-  if (!headless) { [[maybe_unused]] auto const ignored = engine::jobs::apply_performance_qos(); }
+  if (!headless) { auto const _ = engine::jobs::apply_performance_qos(); }
   auto  settings = std::make_unique<Configuration>(PathProperty::module_directory(), codepage);
   auto* config   = settings.get();
   for (auto const& [key, setting]: config->graphics) options.try_emplace(key, setting);

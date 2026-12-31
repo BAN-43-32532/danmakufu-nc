@@ -123,7 +123,7 @@ struct Compiler {
     if (type == ScriptInformation::TYPE_PLAYER) return compile<engine::stg::game::StgStagePlayerScript>(path);
     auto stage = compile<engine::stg::game::StgStageScript>(path);
     if (type != ScriptInformation::TYPE_UNKNOWN) {
-      if (stage) { [[maybe_unused]] auto const ignored = compile<engine::stg::game::StgStageSystemScript>(path); }
+      if (stage) { auto const _ = compile<engine::stg::game::StgStageSystemScript>(path); }
       return stage;
     }
     // Cache every compatible registry, even after a successful probe.

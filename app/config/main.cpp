@@ -456,7 +456,7 @@ auto init(void** state, std::span<std::string_view const> args) -> SDL_AppResult
     return code ? SDL_APP_FAILURE : SDL_APP_SUCCESS;
   }
   if (!allow_multiple && !app.instance.acquire("dnc_config", app.instance_directory)) {
-    [[maybe_unused]] auto activated = app.instance.activate_existing();
+    auto const _ = app.instance.activate_existing();
     desktop::application.reset();
     return SDL_APP_SUCCESS;
   }

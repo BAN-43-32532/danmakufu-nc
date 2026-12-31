@@ -1527,7 +1527,7 @@ void kernels(Id n, bool shared) {
       auto const   x = 32. + static_cast<double>(rng() % 320), y = 32. + static_cast<double>(rng() % 384);
       auto const   bits  = rng();
       double const angle = shared ? static_cast<double>(bits % 360) : static_cast<double>(bits) * 0x1p-32 * 360.;
-      [[maybe_unused]] auto const priority = rng();  // priority in density()
+      auto const _ = rng();  // priority in density()
       auto const k = i / 2 / capacity, j = i / 2 % capacity;
       if (i % 2) {
         auto& b      = test->direct[k];
@@ -1614,7 +1614,7 @@ auto main(int argc, char** argv) -> int {
     return 0;
   }
   if (options.size() > 1 && options[1] == "--kernels") {
-    [[maybe_unused]] auto const policy = engine::jobs::apply_performance_qos();
+    auto const _ = engine::jobs::apply_performance_qos();
     std::println("kernels_us count angles tier coast polar constant_speed select run_selected");
     for (Id n: {4096u, 16384u})
       for (bool shared: {true, false}) kernels(n, shared);

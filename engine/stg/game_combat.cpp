@@ -666,7 +666,7 @@ auto StgEnemyBossSceneObject::activate_now() -> void {
       }
       std::vector<std::shared_ptr<StgEnemyBossObject>> list_enemy_object;
       list_enemy_object.reserve(data->get_life_list().size());
-      for ([[maybe_unused]] auto life: data->get_life_list()) {
+      for (auto const _: data->get_life_list()) {
         std::shared_ptr<StgEnemyBossObject> obj = std::make_unique<StgEnemyBossObject>(stage_controller_);
         if (object_manager->add_object(obj, false) < 0) return script_manager->record_error("Object pool exhausted");
         list_enemy_object.push_back(std::move(obj));

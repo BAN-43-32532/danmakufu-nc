@@ -287,7 +287,7 @@ auto Value::string_utf8(void* descriptor, std::string_view text) -> Value {
 
 auto Value::utf8() const -> std::string {
   std::string                 result;
-  [[maybe_unused]] auto const view{utf8({}, result)};
+  auto const _{utf8({}, result)};
   return result;
 }
 

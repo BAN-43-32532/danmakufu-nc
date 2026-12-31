@@ -1727,7 +1727,7 @@ struct Native::State {
     if (requested.load(std::memory_order_relaxed)) return nullptr;
     if (trips == 1 && !seen.exchange(true, std::memory_order_relaxed)) return nullptr;
     if (!requested.exchange(true)) {
-      auto work = [hold = lifetime] { [[maybe_unused]] auto const ignored{hold->build()}; };
+      auto work = [hold = lifetime] { auto const _{hold->build()}; };
       if (options.mode != Jit::async || !options.jobs || !options.jobs->post_compute(work)) work();
     }
     return active.load(std::memory_order_acquire);
@@ -1816,7 +1816,7 @@ auto Native::prepare(Program const& p, Cache const& cache, Options const& option
   state.requested = ready;
   if (!loaded && (options.mode == Jit::offline || options.mode == Jit::eager)) {
     state.requested = true;
-    [[maybe_unused]] auto const ignored{state.build()};
+    auto const _{state.build()};
   }
 }
 
@@ -1857,7 +1857,7 @@ auto ReadAhead::missed() -> void {
 auto ReadAhead::prime(Cache const& cache, Options const& mode) -> void {
   Program                     unused;
   Native                      none;
-  [[maybe_unused]] auto const ignored{take(cache, mode, unused, none, nullptr)};
+  auto const _{take(cache, mode, unused, none, nullptr)};
 }
 
 auto ReadAhead::take(Cache const& cache, Options const& mode, Program& p, Native& n, std::array<double, 16>* stats)
