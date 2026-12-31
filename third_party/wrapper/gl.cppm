@@ -47,6 +47,29 @@ inline auto anisotropy() -> int {
   return limit > 16 ? 16 : limit;
 }
 
+struct Completion {
+  GLsync value{};
+  auto release() noexcept -> void {
+    if (value) glDeleteSync(value);
+    value=nullptr;
+  }
+  auto submit() noexcept -> void {
+    release();
+    value=glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE,0);
+    glFlush();
+  }
+  [[nodiscard]] auto ready() const noexcept -> bool {
+    if (!value) return false;
+    auto const state=glClientWaitSync(value,0,0);
+    return state==GL_ALREADY_SIGNALED || state==GL_CONDITION_SATISFIED;
+  }
+};
+
+inline auto interval() -> int {
+  int value{};
+  return SDL_GL_GetSwapInterval(&value)?value:0;
+}
+
 // Timer queries are core in desktop GL 3.3. WebGL needs a separate disjoint extension.
 struct Elapsed {
   unsigned id{};

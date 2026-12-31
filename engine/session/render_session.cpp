@@ -1209,10 +1209,10 @@ auto RenderSession::try_present_extra(
       ))
     return skip();
   auto const shown = with_renderer([&](auto& gpu) {
-    if (!gpu.extra_ready(slot.pending)) return false;
-    slot.pending     = false;
-    auto&      scene = moving ? snapshot.scene : snapshot.repeat;
     auto const split = moving && snapshot.with_text;
+    if (!gpu.extra_ready(slot.pending, split)) return false;
+    slot.pending = false;
+    auto& scene  = moving ? snapshot.scene : snapshot.repeat;
     snapshot.measure(scene, true, true, !split);
     if (!gpu.submit(scene)) return false;
     if (split) {
@@ -1229,6 +1229,7 @@ auto RenderSession::try_present_extra(
     snapshot.cpu.record(chrono::duration_cast<chrono::nanoseconds>(submitted - start));
     snapshot.present.record(chrono::duration_cast<chrono::nanoseconds>(finished - submitted));
     if (!presented) failed = true;
+    if (device.window && presented.value_or(false)) slot.submitted();
     return presented.value_or(false);
   });
   if (!shown) return skip();
@@ -1848,10 +1849,17 @@ auto RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
       preview.reject(DrawSnapshot::Reason::geometry);
       return;
     }
-    auto const first = preview.tracks.size();
-    if (preview.drawing) preview.mark(total - next, *preview.drawing, next);
+    auto const first  = preview.tracks.size();
+    // The resolved pass is authoritative, including inherited effects. Custom vertex
+    // programs may still expect local positions and supply their own WORLD matrix.
+    auto       record = [&](std::size_t index, ecs::MotionSnapshot pose, std::size_t length) {
+      if (binding.vertex) pose.freeze();
+      pose.pivot = pose.pivot - ecs::Point{static_cast<double>(viewport.x), static_cast<double>(viewport.y)};
+      preview.mark(index, pose, length);
+    };
+    if (preview.drawing) record(total - next, *preview.drawing, next);
     else
-      for (auto j = 0uz; j < preview.pending.size(); ++j) preview.mark(total - next + j * 6, preview.pending[j], 6);
+      for (auto j = 0uz; j < preview.pending.size(); ++j) record(total - next + j * 6, preview.pending[j], 6);
     preview.meshes.push_back(
       {.pass = frame.passes.size() - 1, .draw = rows.size() - 1, .first = first, .count = preview.tracks.size() - first}
     );

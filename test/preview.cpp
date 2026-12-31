@@ -166,7 +166,11 @@ auto verify(std::string_view backend) -> void {
     return out;
   };
   check(replay(0.) == original);
+  check(display.try_present_extra(2, 2, .25, chrono::seconds{1}, {}, true));
+  auto const residual = pixels(display.output);
+  check(residual != original && pixels(history->rt) == saved && snap.last_phase == .25);
   auto const slice = replay(.5);
+  check(slice != residual);
   check(slice != original && replay(.5) == slice);
   auto const stats = owner.visit([](auto& gpu) { return gpu.telemetry(); });
   std::println(

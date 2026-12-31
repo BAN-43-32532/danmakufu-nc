@@ -990,7 +990,7 @@ class D3d12Backend {
   auto               destroy_render_target(RenderTargetHandle target) -> status;
   auto               submit(RenderFrame const& frame) -> status;
   auto               present() -> status;
-  [[nodiscard]] auto extra_ready(bool pending) noexcept -> bool;
+  [[nodiscard]] auto extra_ready(bool pending, bool split = false) noexcept -> bool;
   [[nodiscard]] auto present_extra() noexcept -> result<bool>;
   auto               wait_for_frame() -> status;
   auto               retirement_backlog() -> RetirementBacklog;
@@ -1047,7 +1047,7 @@ class D3d11Backend {
   auto destroy_render_target(RenderTargetHandle target) -> status;
   auto submit(RenderFrame const& frame) -> status;
   auto present() -> status;
-  [[nodiscard]] auto extra_ready(bool pending) noexcept -> bool;
+  [[nodiscard]] auto extra_ready(bool pending, bool split = false) noexcept -> bool;
   [[nodiscard]] auto present_extra() noexcept -> result<bool>;
   auto               wait_for_frame() -> status;
   auto               retirement_backlog() -> RetirementBacklog;
@@ -1125,7 +1125,7 @@ class VulkanBackend {
   auto               destroy_render_target(RenderTargetHandle target) -> status;
   auto               submit(RenderFrame const& frame) -> status;
   auto               present() -> status;
-  [[nodiscard]] auto extra_ready(bool pending) noexcept -> bool;
+  [[nodiscard]] auto extra_ready(bool pending, bool split = false) noexcept -> bool;
   [[nodiscard]] auto present_extra() noexcept -> result<bool>;
   auto               wait_for_frame() -> status;
   auto               retirement_backlog() -> RetirementBacklog;
@@ -1185,7 +1185,7 @@ class GlBackend {
   auto destroy_render_target(RenderTargetHandle target) -> status;
   auto submit(RenderFrame const& frame) -> status;
   auto present() -> status;
-  [[nodiscard]] auto extra_ready(bool pending) noexcept -> bool;
+  [[nodiscard]] auto extra_ready(bool pending, bool split = false) noexcept -> bool;
   [[nodiscard]] auto present_extra() noexcept -> result<bool>;
   auto               wait_for_frame() -> status;
   auto               retirement_backlog() -> RetirementBacklog;
@@ -1264,7 +1264,9 @@ class Renderer {
 
   auto present() -> status { return backend_.present(); }
 
-  [[nodiscard]] auto extra_ready(bool pending) noexcept -> bool { return backend_.extra_ready(pending); }
+  [[nodiscard]] auto extra_ready(bool pending, bool split = false) noexcept -> bool {
+    return backend_.extra_ready(pending, split);
+  }
 
   [[nodiscard]] auto present_extra() noexcept -> result<bool> { return backend_.present_extra(); }
 

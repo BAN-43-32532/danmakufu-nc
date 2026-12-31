@@ -1963,13 +1963,16 @@ auto D3d12Backend::submit(RenderFrame const& frame) -> status {
   return {};
 }
 
-auto D3d12Backend::extra_ready(bool pending) noexcept -> bool {
+auto D3d12Backend::extra_ready(bool pending, bool split) noexcept -> bool {
   if (!impl_ || !impl_->initialized || impl_->stats.device_removed) return false;
-  auto& d = *impl_;
+  auto&      d         = *impl_;
   // Every allocator owns its upload page and descriptor slice. Reserve the next
   // ring entry for Base as well, even when text requires two submissions.
+  auto const completed = ID3D12Fence_GetCompletedValue(d.graphics.fence.get());
+  auto const required  = split ? 2u : 1u;
   if (
-    ID3D12Fence_GetCompletedValue(d.graphics.fence.get()) < d.graphics.serial
+    completed > d.graphics.serial
+    || d.graphics.serial - completed + required >= ring_size
     || (d.copy.serial && ID3D12Fence_GetCompletedValue(d.copy.fence.get()) < d.copy.serial)
   )
     return false;

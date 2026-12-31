@@ -749,9 +749,12 @@ struct GlBackend::Impl {
   std::array<Timer, 6> timers{};
   std::size_t          timer_index{};
 
+  gl::Completion completion;
+
   ~Impl() {
     if (context) {
       if (SDL_GL_MakeCurrent(window, context)) {
+        completion.release();
         for (auto& timer: timers) timer.elapsed.release();
         for (auto& e: effects) e.release();
         for (auto& s: surfaces) s.release();
@@ -1437,6 +1440,7 @@ auto GlBackend::submit(RenderFrame const& frame) -> status {
     timer.tag     = frame.tag;
     g.timer_index = (g.timer_index + 1) % g.timers.size();
   }
+  if (!g.immediate && frame.samples) g.completion.submit();
   if (auto err = glGetError()) {
     SDL_Log("dnc OpenGL submission: %u", err);
     ++g.stats.debug_error_count;
@@ -1451,13 +1455,17 @@ auto GlBackend::present() -> status {
   return {};
 }
 
-auto GlBackend::extra_ready(bool) noexcept -> bool {
-  // SDL does not expose a nonblocking swap at positive or adaptive swap intervals.
-  return impl_ && impl_->activate() && impl_->immediate;
+auto GlBackend::extra_ready(bool, bool) noexcept -> bool {
+  return impl_ && impl_->activate() && (impl_->immediate || (gl::interval() != 0 && impl_->completion.ready()));
 }
 
 auto GlBackend::present_extra() noexcept -> result<bool> {
-  if (!present()) return std::unexpected(error::platform_unavailable);
+  if (!impl_ || !impl_->activate()) return std::unexpected(error::platform_unavailable);
+  auto const interval = impl_->immediate ? 0 : gl::interval();
+  if (interval && !SDL_GL_SetSwapInterval(0)) return false;
+  auto const shown = present();
+  if (interval && !SDL_GL_SetSwapInterval(interval)) return std::unexpected(error::platform_unavailable);
+  if (!shown) return std::unexpected(error::platform_unavailable);
   return true;
 }
 

@@ -542,7 +542,8 @@ constexpr auto blend_state(blend_mode mode, blend_profile profile, bool fused = 
 }  // namespace
 
 struct VulkanBackend::Impl: Device {
-  static constexpr unsigned                              ring_size = 3;
+  // One previous submission, scene, optional text, swap blit and a free Base entry.
+  static constexpr unsigned                              ring_size = 5;
   shader::Cache                                          disk_cache{};
   bool                                                   initialized{}, tearing{}, rebuild{}, preparing_depth{};
   unsigned                                               width{}, height{};
@@ -2021,7 +2022,9 @@ struct VulkanBackend::Impl: Device {
       static_cast<void>(check(end_command_buffer(cmd)));
       return false;
     }
-    if (swap.in_flight[i]) {
+    // Extra submits to the same ordered queue and waits on the acquire semaphore.
+    // It never needs a host wait on an earlier use of this acquired image.
+    if (!skipped && swap.in_flight[i]) {
       for (auto& frame: frames) {
         if (frame.serial == swap.in_flight[i] && !wait(frame)) {
           static_cast<void>(check(end_command_buffer(cmd)));
@@ -2393,12 +2396,11 @@ auto VulkanBackend::submit(RenderFrame const& frame) -> status {
   return {};
 }
 
-auto VulkanBackend::extra_ready(bool) noexcept -> bool {
+auto VulkanBackend::extra_ready(bool, bool split) noexcept -> bool {
   if (!impl_ || !impl_->valid() || impl_->rebuild) return false;
   impl_->update_retired_serial();
-  // Two ordered draws plus the swapchain blit can occupy all three entries.
-  // Acquire uses a zero timeout. Present semaphores remain indexed by swap image.
-  return impl_->retired_serial == impl_->submitted;
+  auto const required = (split ? 2u : 1u) + (impl_->surface ? 1u : 0u);
+  return impl_->submitted - impl_->retired_serial + required < impl_->frames.size();
 }
 
 auto VulkanBackend::present_extra() noexcept -> result<bool> {

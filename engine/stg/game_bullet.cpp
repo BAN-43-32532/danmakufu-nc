@@ -1161,7 +1161,6 @@ auto ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
           || style->custom_trim || style->end || style->graphic>=0 || style->tip_connect || !style->nodes.empty()))
       || (straight && draw.beams.growth[draw.slot]!=1.)
       || target
-      || data.shader[row]
       || begin != selected->motion.size() * 6
       || selected->vertices.size() != begin + parts*6
       || (!straight && !uniform && parts!=1)
@@ -1984,10 +1983,7 @@ auto StgItemManager::draw_user(int id, engine::math::Mat4 mat, bool subpixel, bo
       .from = p,
       .to   = p,
       .role = ecs::TrackRole::item,
-      .hold = items.shader[r]
-           || object_table().slot_targets.contains(id)
-           || !translation_only(mat)
-           || batch->vertices.size() != begin + 6,
+      .hold = object_table().slot_targets.contains(id) || !translation_only(mat) || batch->vertices.size() != begin + 6,
       .snap = snap
   }
   );

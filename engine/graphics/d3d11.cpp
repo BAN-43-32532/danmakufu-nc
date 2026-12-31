@@ -1575,7 +1575,7 @@ auto D3d11Backend::submit(RenderFrame const& frame) -> status {
   return {};
 }
 
-auto D3d11Backend::extra_ready(bool pending) noexcept -> bool {
+auto D3d11Backend::extra_ready(bool pending, bool) noexcept -> bool {
   if (!impl_ || !impl_->initialized || impl_->stats.device_removed) return false;
   auto& d = *impl_;
 
