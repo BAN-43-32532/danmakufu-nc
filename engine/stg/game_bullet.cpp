@@ -1153,8 +1153,6 @@ auto ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
     if (
       !mover
       || !mover->process_movement
-      || mover->parent_id != -1
-      || !mover->dependents.empty()
       || (draw.form != Beam::normal && !straight && !uniform)
       || draw.delay > 0
       || draw.fade >= 0
@@ -1173,7 +1171,14 @@ auto ShotView::render_on_shot_manager(engine::math::Mat4& camera, bool subpixel,
     ) {
       return hold();
     }
-    auto const next = mover->preview();
+    if (!straight && !uniform) {
+      pose.parent      = mover->parent_id;
+      pose.cohort      = static_cast<unsigned>(data.age[row]) + 1u;
+      pose.pivot       = origin + ecs::Point{camera.m[3][0], camera.m[3][1]};
+      pose.omega       = data.spin[row] * std::numbers::pi / 180.;
+      pose.native_spin = !image->entry().fixed_angle;
+    }
+    auto const next = mover->preview({}, &pose);
     if (!next) return hold();
     pose.to = {next->x, next->y};
     if (straight || uniform) {
@@ -1744,17 +1749,18 @@ auto StgItemManager::resolve_preview(ecs::Point player) -> bool {
     if (
       !body
       || !body->process_movement
-      || body->parent_id != -1
-      || !body->dependents.empty()
       || (attract && (!body->get_pattern() || body->get_pattern()->type_code() != MovePattern::TYPE_OTHER))
     ) {
       pose.freeze();
       continue;
     }
-    auto const next = body->preview({
-      .player = Position{player.x, player.y},
-        .attracted = attract, .item_known = true
-    });
+    auto const next = body->preview(
+      {
+        .player = Position{player.x, player.y},
+          .attracted = attract, .item_known = true
+    },
+      &pose
+    );
     if (!next) {
       pose.freeze();
       continue;

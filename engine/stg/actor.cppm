@@ -448,7 +448,8 @@ class MotionBody {
   static_assert(sizeof(Address) == 8);
   auto               add_pattern(int frame_delay, MovePattern pattern, bool force = false) -> void;
   auto               step(MotionContext const& context = {}) -> void;
-  [[nodiscard]] auto preview(MotionInput input = {}) const noexcept -> std::expected<Position, PreviewError>;
+  [[nodiscard]] auto preview(MotionInput input = {}, ecs::MotionSnapshot* pose = nullptr) const noexcept
+    -> std::expected<Position, PreviewError>;
 
   auto address() const noexcept -> Address { return slot_; }
 

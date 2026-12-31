@@ -3698,14 +3698,9 @@ class StgEnemyObject: public DxScriptPrimitiveObject2D, public StgMoveObject, pu
     ecs::MotionSnapshot pose{
       .key = key, .from = origin, .to = origin, .radius = radius, .role = ecs::TrackRole::enemy, .lethal = radius > 0.
     };
-    if (
-      process_movement
-      && parent_id == -1
-      && !moving_from_parent
-      && dependents.empty()
-      && (!delete_frame || *delete_frame > 0)
-    ) {
-      if (auto const next = preview()) {
+    if (process_movement && !moving_from_parent && (!delete_frame || *delete_frame > 0)) {
+      pose.parent = parent_id;
+      if (auto const next = preview({}, &pose)) {
         pose.to = {next->x, next->y};
         return pose;
       }
@@ -4555,8 +4550,7 @@ class StgPlayerObject: public DxScriptPrimitiveObject2D, public StgMoveObject, p
 
   [[nodiscard]] auto preview_player(std::optional<engine::stg::PlayerInput> keys) const noexcept
     -> std::expected<engine::stg::Position, engine::stg::PreviewError> {
-    if (parent_id != -1 || moving_from_parent || !dependents.empty())
-      return std::unexpected(engine::stg::PreviewError::topology);
+    if (parent_id != -1 || moving_from_parent) return std::unexpected(engine::stg::PreviewError::topology);
     return core_.preview({pos_x_, pos_y_}, keys, process_movement);
   }
 

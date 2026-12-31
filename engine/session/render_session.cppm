@@ -77,6 +77,7 @@ struct DrawSnapshot {
     ecs::MotionSnapshot pose;
     std::size_t         index{}, count{};
     bool                guarded{};
+    std::size_t         node{ecs::PoseNode::root}, ring{ecs::PoseNode::root};
   };
 
   struct Mesh {
@@ -176,7 +177,17 @@ struct DrawSnapshot {
     }
   };
 
-  History history, prior;
+  History                      history, prior;
+  std::vector<ecs::PoseNode>   nodes;
+  std::vector<ecs::Pose>       composed;
+  std::vector<ecs::Similarity> rings;
+  std::vector<std::size_t>     order;
+  std::vector<ecs::Point>      sources, destinations;
+
+  auto prepare_motion() -> void;
+  auto bind_followers() -> void;
+  auto attach(std::size_t child, ecs::MotionSnapshot const& parent, ecs::Point origin, double turn, bool inherit)
+    -> void;
 
   std::vector<Track>                   tracks;
   std::vector<gfx::SpriteInstance>     original, projected;
@@ -199,6 +210,10 @@ struct DrawSnapshot {
     tick  = anchor;
     epoch = generation;
     tracks.clear();
+    nodes.clear();
+    composed.clear();
+    rings.clear();
+    order.clear();
     meshes.clear();
     vertices.clear();
     beams.clear();
@@ -226,17 +241,50 @@ struct DrawSnapshot {
         auto const* old     = prior.find(pose.key);
         auto&       entry   = history.entries.emplace_back(old ? *old : ecs::MotionHistory{});
         history.index[hash] = static_cast<unsigned>(history.entries.size());
+        entry.track         = tracks.size();
         auto const estimate = entry.push(pose, tick);
+        if (entry.count > 1 && !pose.hold) {
+          auto const& last   = old->last;
+          auto const  visual = pose.role == ecs::TrackRole::visual;
+          if (
+            experience
+            && pose.role != ecs::TrackRole::player
+            && pose.role != ecs::TrackRole::item
+            && estimate
+            && pose.from.x == pose.to.x
+            && pose.from.y == pose.to.y
+          )
+            value.to = *estimate;
+          if (visual) {
+            auto const ratio = [](double a, double b) { return a * b > 0 ? b / a : 1.; };
+            entry.delta      = {
+              pose.from - last.center,
+              ecs::arc(pose.angle - last.angle),
+              ratio(last.scale_x, pose.scale_x),
+              ratio(last.scale_y, pose.scale_y)
+            };
+            if (entry.count >= 3) {
+              // Two consecutive float transform differences, each with two rounded inputs.
+              constexpr auto tolerance = 4. * std::numeric_limits<float>::epsilon();
+              if (std::abs(ecs::arc(entry.delta.angle - old->delta.angle)) <= tolerance)
+                value.omega = entry.delta.angle;
+              if (std::abs(entry.delta.sx - old->delta.sx) <= tolerance) value.ratio_x = entry.delta.sx;
+              if (std::abs(entry.delta.sy - old->delta.sy) <= tolerance) value.ratio_y = entry.delta.sy;
+            }
+          }
+          if (pose.role != ecs::TrackRole::player && pose.role != ecs::TrackRole::item)
+            value.tangents(pose.from - last.center);
+        }
+      } else {
+        auto const& first = tracks[history.entries[history.index[hash] - 1].track].pose;
         if (
-          experience
+          pose.role == first.role
           && !pose.hold
-          && pose.role != ecs::TrackRole::player
-          && pose.role != ecs::TrackRole::item
-          && estimate
-          && pose.from.x == pose.to.x
-          && pose.from.y == pose.to.y
+          && !first.hold
+          && pose.from.x == first.from.x
+          && pose.from.y == first.from.y
         )
-          value.to = *estimate;
+          value = first;
       }
     }
     tracks.push_back({value, instance, count});

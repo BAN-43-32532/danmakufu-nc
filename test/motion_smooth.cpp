@@ -100,6 +100,41 @@ auto poses() -> void {
   check(fit.has_value());
   auto const middle = fit->at(a.front(), b.front(), .5);
   check(std::abs(middle.dot(middle) - 1.) < 1e-12);
+  constexpr auto quarter = std::numbers::pi / 2.;
+  constexpr auto degree  = std::numbers::pi / 180.;
+  auto const     orbit   = Similarity{
+    {2., 0.},
+    {0., 2.},
+    quarter, 1.
+  };
+  auto const point = Point{3., 0.};
+  auto const half  = orbit.at(point, {0., 3.}, .5);
+  check(std::abs(half.x - 3. / std::sqrt(2.)) < 1e-12 && std::abs(half.y - half.x) < 1e-12);
+  auto const first   = orbit.at(point, {0., 3.}, .3);
+  auto const chained = orbit.at(first, {-first.y, first.x}, .4);
+  auto const direct  = orbit.at(point, {0., 3.}, .7);
+  check(std::hypot(chained.x - direct.x, chained.y - direct.y) < 1e-12);
+  auto mirror = std::array{
+    PoseNode{.first = {{}, 359. * degree, -1., 2.}, .last = {{}, degree, 1., 8.}}
+  };
+  check(
+    compose(mirror, out, .5) && std::abs(arc(out[0].angle)) < 1e-12 && out[0].scale_x == -1. && out[0].scale_y == 4.
+  );
+  mirror.front().omega = 3. * quarter;
+  check(compose(mirror, out, .5) && std::abs(out[0].angle - 359. * degree - 1.5 * quarter) < 1e-12);
+  MotionSnapshot accelerated{
+    .to = {4., 2.}
+  };
+  accelerated.tangents({2., 0.});
+  check(accelerated.smooth && accelerated.at(0.).x == 0. && accelerated.at(1.).x == 4.);
+  for (auto j = 0; j <= 100; ++j) {
+    auto const u     = j / 100.;
+    auto const error = accelerated.at(u) - accelerated.to * u;
+    check(std::hypot(error.x, error.y) <= accelerated.deviation());
+  }
+  accelerated.easing   = 3;
+  accelerated.duration = 1;
+  check(accelerated.at(.5).x == 1.);
   MotionHistory  history;
   MotionSnapshot sample{.key = key, .radius = 4};
   for (auto i = 1u; i <= 3; ++i) {
@@ -169,6 +204,33 @@ auto poses() -> void {
     group.mark(group.tracks.size(), moving);
   }
   check(group.tracks.back().pose.to.x == 7.);
+  auto child = key;
+  ++child.object.id;
+  for (auto tick = 7u; tick <= 9; ++tick) {
+    group.begin(tick, key.epoch);
+    auto const x = static_cast<double>(tick);
+    group.player = MotionSnapshot{
+      .key = key, .from = {x, 0},
+           .to = {x, 0},
+           .role = TrackRole::player
+    };
+    group.mark(
+      0,
+      {
+        .key     = child,
+        .from    = {x, 1},
+        .to      = {x, 1},
+        .pivot   = {x, 1},
+        .angle   = (x - 9.) * 2. * quarter,
+        .scale_x = std::pow(4., x - 9.)
+    }
+    );
+    group.prepare_motion();
+  }
+  group.original[0].x = 10.f;
+  group.original[0].y = 1.f;
+  check(group.resolve_player({13., 0.}) && group.project(.5));
+  check(group.projected[0].x == 11.f && group.projected[0].y == 3.f);
   ++ids[1].primitive;
   check(!safe_beam(player, beam, ids, 2));
 }

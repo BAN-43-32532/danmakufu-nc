@@ -408,6 +408,17 @@ auto render_anchor(StgStageController& stage, auto&& submit) -> void {
     auto&      pose = track.pose;
     auto const id   = pose.key.object.id;
     if (
+      !pose.hold
+      && pose.role == ecs::TrackRole::visual
+      && pose.key.manager == reinterpret_cast<std::uintptr_t>(manager.get())
+    ) {
+      if (auto* body = manager->movement_at(static_cast<int>(id))) {
+        pose.parent = body->parent_id;
+        if (auto const next = body->preview({}, &pose)) pose.to = {next->x, next->y};
+        else pose.freeze();
+      }
+    }
+    if (
       pose.hold
       || pose.role == ecs::TrackRole::player
       || pose.key.manager != reinterpret_cast<std::uintptr_t>(manager.get())
@@ -420,13 +431,51 @@ auto render_anchor(StgStageController& stage, auto&& submit) -> void {
       if (program) {
         auto const next = program->evaluate(1.);
         if (next && next->id == id) {
-          pose.to = {next->x, next->y};
+          pose.to     = {next->x, next->y};
+          pose.smooth = false;
+          pose.easing = 0;
           continue;
         }
       }
     }
-    if (!snapshot.experience) pose.freeze();
+    if (!snapshot.experience && pose.role != ecs::TrackRole::visual) pose.freeze();
   }
+  // Resolve parent groups by ticket, never by a recycled target ID.
+  for (auto i = 0uz; i < snapshot.tracks.size(); ++i) {
+    auto& pose = snapshot.tracks[i].pose;
+    if (pose.hold || pose.parent < 0) continue;
+    auto* group = manager->find_parent(pose.parent);
+    if (!group || (group->order != 1 && group->scale_x != group->scale_y)) {
+      pose.freeze();
+      continue;
+    }
+    auto const          origin = ecs::Point{group->position.x + group->offset.x, group->position.y + group->offset.y};
+    ecs::MotionSnapshot parent{
+      .key =
+        {.manager = pose.key.manager,
+              .epoch   = pose.key.epoch,
+              .object  = {static_cast<unsigned>(group->owner.id), group->owner.ticket.generation}},
+      .from = origin,
+      .to   = origin
+    };
+    if (auto* target = manager->resolve_motion(group->target)) {
+      parent.key.object = {static_cast<unsigned>(group->target.id), group->target.ticket.generation};
+      if (snapshot.player && snapshot.player->key == parent.key) parent = *snapshot.player;
+      else if (auto const* entry = snapshot.history.find(parent.key)) parent = snapshot.tracks[entry->track].pose;
+      else if (auto const end = target->preview()) {
+        parent.from = {target->get_position_x(), target->get_position_y()};
+        parent.to   = {end->x, end->y};
+      } else {
+        pose.freeze();
+        continue;
+      }
+    }
+    auto rate = group->velocity + group->acceleration;
+    if (group->acceleration > 0.) rate = ranges::min(rate, group->limit);
+    if (group->acceleration < 0.) rate = ranges::max(rate, group->limit);
+    snapshot.attach(i, parent, origin, rate * std::numbers::pi / 180., !group->move_child);
+  }
+  snapshot.prepare_motion();
 }
 }  // namespace
 

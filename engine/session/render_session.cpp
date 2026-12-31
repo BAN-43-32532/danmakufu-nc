@@ -777,43 +777,197 @@ auto DrawSnapshot::resolve_player(ecs::Point next, bool known) noexcept -> bool 
   return true;
 }
 
+auto
+DrawSnapshot::attach(std::size_t child, ecs::MotionSnapshot const& parent, ecs::Point origin, double turn, bool inherit)
+  -> void {
+  auto&      track = tracks[child];
+  auto&      p     = track.pose;
+  auto const local = p.from - origin, delta = inherit ? ecs::Point{} : p.to - p.from;
+  auto const center = origin + (parent.to - parent.from);
+  auto const base   = nodes.size();
+  nodes.push_back({
+    .key = parent.key, .first = {origin},
+         .last = {center, turn},
+         .omega = turn
+  });
+  nodes.push_back(
+    {.key        = p.key,
+     .parent_key = parent.key,
+     .first      = {local},
+     .last       = {local + ecs::Pose{{}, -turn}.transform(delta)},
+     .parent     = base}
+  );
+  track.node = base + 1;
+  composed.resize(nodes.size());
+  p.to      = ecs::Pose{center, turn}.transform(local) + delta;
+  p.smooth  = false;
+  p.easing  = 0;
+  // The linear-interpolation remainder is bounded by max |p''| / 8.
+  p.padding = (turn * turn * (std::hypot(local.x, local.y) + std::hypot(delta.x, delta.y))
+               + 2. * std::abs(turn) * std::hypot(delta.x, delta.y))
+            / 8.;
+}
+
+auto DrawSnapshot::bind_followers() -> void {
+  auto remember = [&](ecs::MotionSnapshot const& anchor) {
+    if (history.entries.size() >= capacity || history.find(anchor.key)) return;
+    auto const* old   = prior.find(anchor.key);
+    auto&       entry = history.entries.emplace_back(old ? *old : ecs::MotionHistory{});
+    entry.track       = tracks.size();
+    static_cast<void>(entry.push(anchor, tick));
+    history.index[history.slot(anchor.key)] = static_cast<unsigned>(history.entries.size());
+  };
+  if (player) remember(*player);
+  for (auto const& enemy: enemies) remember(enemy);
+  for (auto i = 0uz; i < tracks.size(); ++i) {
+    auto& track = tracks[i];
+    auto& pose  = track.pose;
+    if (pose.role != ecs::TrackRole::visual || pose.hold || track.node != ecs::PoseNode::root) continue;
+    auto const* h = history.find(pose.key);
+    if (!h || h->count < 3) continue;
+    auto const follows = [&](ecs::MotionSnapshot const& anchor) {
+      auto const* a = history.find(anchor.key);
+      if (!a || a->count < 3 || anchor.key.manager != pose.key.manager) return false;
+      auto const offset = pose.from - anchor.from;
+      auto       moved  = false;
+      for (auto j = 1uz; j + 1 < h->points.size(); ++j) {
+        auto const d = (h->points[j] - a->points[j]) - offset;
+        if (d.x != 0 || d.y != 0) return false;
+        moved |= a->points[j].x != anchor.from.x || a->points[j].y != anchor.from.y;
+      }
+      return moved || (offset.x == 0. && offset.y == 0.);
+    };
+    if (player && follows(*player)) attach(i, *player, player->from, 0., true);
+    else
+      for (auto const& enemy: enemies) {
+        if (!follows(enemy)) continue;
+        auto const* sample = history.find(enemy.key);
+        auto const& source = sample && sample->track < tracks.size() ? tracks[sample->track].pose : enemy;
+        attach(i, source, source.from, 0., true);
+        break;
+      }
+  }
+}
+
+auto DrawSnapshot::prepare_motion() -> void {
+  bind_followers();
+  for (auto i = 0uz; i < tracks.size(); ++i) {
+    auto const& p = tracks[i].pose;
+    if (p.cohort && !p.hold && !p.planned && !p.easing && tracks[i].node == ecs::PoseNode::root) order.push_back(i);
+  }
+  auto const group = [&](std::size_t i) {
+    auto const& p = tracks[i].pose;
+    return std::pair{p.role, p.cohort};
+  };
+  std::ranges::sort(order, {}, group);
+  for (auto remaining = std::span{order}; !remaining.empty();) {
+    auto const key   = group(remaining.front());
+    auto const size  = static_cast<std::size_t>(std::ranges::find_if(remaining, [&](auto i) {
+      return group(i) != key;
+    }) - remaining.begin());
+    auto const batch = remaining.first(size);
+    remaining        = remaining.subspan(size);
+    if (size < 3) continue;
+    sources.clear();
+    destinations.clear();
+    for (auto i: batch) {
+      sources.push_back(tracks[i].pose.from);
+      destinations.push_back(tracks[i].pose.to);
+    }
+    auto const fit = ecs::Similarity::fit(sources, destinations);
+    if (!fit || (fit->angle == 0. && fit->scale == 1.)) continue;
+    auto const map = ecs::Pose{fit->end, fit->angle, fit->scale};
+    // Accept only fits within float vertex rounding at the current raster magnitude.
+    if (!std::ranges::all_of(batch, [&](auto i) {
+      auto const& p     = tracks[i].pose;
+      auto const  error = map.transform(p.from - fit->start) - p.to;
+      return std::hypot(error.x, error.y) <= affine_tolerance * std::ranges::max(1., std::hypot(p.to.x, p.to.y));
+    }))
+      continue;
+    auto const rate  = std::hypot(std::log(fit->scale), fit->angle);
+    auto const chord = std::hypot(1. - fit->scale * std::cos(fit->angle), fit->scale * std::sin(fit->angle));
+    if (chord == 0.) continue;
+    for (auto i: batch) {
+      auto&      p      = tracks[i].pose;
+      auto const travel = map.transform(p.from - fit->start) - p.from;
+      auto const error  = p.to - p.from - travel;
+      auto const drift  = std::hypot(error.x, error.y) / fit->scale;
+      // Bound the exponential path's second derivative, including the blended residual.
+      p.padding         = std::ranges::max(1., fit->scale)
+                        * rate
+                        * (rate * (std::hypot(travel.x, travel.y) / chord + drift) + 2. * drift)
+                        / 8.;
+      p.smooth          = false;
+      tracks[i].ring    = rings.size();
+    }
+    rings.push_back(*fit);
+  }
+}
+
 auto DrawSnapshot::project(double u) noexcept -> bool {
   if (!valid || !(u >= last_phase && u < 1.) || projected.size() != original.size()) return false;
+  for (auto& node: nodes)
+    if (player && node.parent == ecs::PoseNode::root && node.key == player->key)
+      node.last.center = node.first.center + (player->to - player->from);
+  if (!ecs::compose(nodes, composed, u)) return false;
   for (auto const& track: tracks) {
-    auto const index = track.index;
+    auto const  index  = track.index;
+    auto const& p      = track.pose;
+    auto const  fixed  = track.guarded || p.hold || u == 0.;
+    auto        offset = ecs::Point{};
+    if (!fixed) {
+      if (track.node != ecs::PoseNode::root) offset = composed[track.node].center - p.from;
+      else if (track.ring != ecs::PoseNode::root) offset = rings[track.ring].at(p.from, p.to, u) - p.from;
+      else offset = p.at(u) - p.from;
+    }
+    if (!offset.finite()) return false;
+    auto const affine   = !fixed && (p.omega != 0. || p.ratio_x != 1. || p.ratio_y != 1.);
+    auto const rotation = affine ? p.omega * u : 0.;
+    auto const sx       = affine ? ecs::interpolate_scale(1., p.ratio_x, u) : 1.;
+    auto const sy       = affine ? ecs::interpolate_scale(1., p.ratio_y, u) : 1.;
+    auto       xx = 1., xy = 0., yx = 0., yy = 1.;
+    if (affine) {
+      auto const c = std::cos(p.angle), s = std::sin(p.angle);
+      auto const a = std::cos(p.angle + rotation), b = std::sin(p.angle + rotation);
+      xx = a * sx * c + b * sy * s;
+      xy = a * sx * s - b * sy * c;
+      yx = b * sx * c - a * sy * s;
+      yy = b * sx * s + a * sy * c;
+    }
+    auto const transform = [&](float& x, float& y) {
+      if (affine) {
+        auto const dx = x - p.pivot.x, dy = y - p.pivot.y;
+        x = static_cast<float>(p.pivot.x + offset.x + xx * dx + xy * dy);
+        y = static_cast<float>(p.pivot.y + offset.y + yx * dx + yy * dy);
+      } else {
+        x += static_cast<float>(offset.x);
+        y += static_cast<float>(offset.y);
+      }
+      return std::isfinite(x) && std::isfinite(y);
+    };
     if (track.count) {
       if (vertices.size() != slice.size() || index > slice.size() || track.count > slice.size() - index) return false;
-      auto const offset = track.guarded || track.pose.hold ? ecs::Point{} : (track.pose.to - track.pose.from) * u;
-      if (!offset.finite()) return false;
       for (auto j = index; j < index + track.count; ++j) {
         auto& dst = slice[j];
         dst       = vertices[j];
-        if (u == 0.) continue;
-        dst.x += static_cast<float>(offset.x);
-        dst.y += static_cast<float>(offset.y);
-        if (!std::isfinite(dst.x) || !std::isfinite(dst.y)) return false;
+        if (!fixed && !transform(dst.x, dst.y)) return false;
       }
       continue;
     }
     if (index >= original.size()) return false;
-    auto const& src = original[index];
-    auto&       dst = projected[index];
-    dst             = src;
-    if (u == 0.) continue;
-    auto const offset = track.guarded || track.pose.hold ? ecs::Point{} : (track.pose.to - track.pose.from) * u;
-    auto const dx = static_cast<float>(offset.x), dy = static_cast<float>(offset.y);
-    if (!std::isfinite(dx) || !std::isfinite(dy)) return false;
-    dst.x += dx;
-    dst.y += dy;
-    // A transformed quad packs its other three screen-space corners into the size,
-    // origin and angle fields of the regular sprite ABI.
-    if (src.mode == gfx::sprite_mode::transformed_quad) {
-      dst.z         += dx;
-      dst.w         += dy;
-      dst.h         += dx;
-      dst.origin_x  += dy;
-      dst.origin_y  += dx;
-      dst.angle_rad += dy;
+    auto& dst = projected[index];
+    dst       = original[index];
+    if (fixed) continue;
+    if (!transform(dst.x, dst.y)) return false;
+    if (dst.mode == gfx::sprite_mode::transformed_quad) {
+      if (!transform(dst.z, dst.w) || !transform(dst.h, dst.origin_x) || !transform(dst.origin_y, dst.angle_rad))
+        return false;
+    } else if (affine) {
+      dst.w         *= static_cast<float>(sx);
+      dst.h         *= static_cast<float>(sy);
+      dst.origin_x  *= static_cast<float>(sx);
+      dst.origin_y  *= static_cast<float>(sy);
+      dst.angle_rad += static_cast<float>(rotation);
     }
   }
   return true;

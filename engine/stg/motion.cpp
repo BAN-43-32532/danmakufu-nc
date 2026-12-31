@@ -359,13 +359,7 @@ auto MovePattern::move_line() -> void {
     }
     double t = static_cast<double>(duration_ - --frame_stop_) / duration_;
     speed_   = line_derivative(t) * speed_rate_;
-    switch (easing_) {
-    case 1 : t = t * t * (3. - 2. * t); break;
-    case 2 : t = t * t * t * (10. + t * (6. * t - 15.)); break;
-    case 3 : t *= t; break;
-    case 4 : t = t * (2. - t); break;
-    default: break;
-    }
+    t        = ecs::line_fraction(easing_, t);
     auto x = pos_to_.x + (to_x_ - pos_to_.x) * t, y = pos_to_.y + (to_y_ - pos_to_.y) * t;
     target_->set_position_x(x);
     target_->set_position_y(y);
@@ -629,7 +623,8 @@ auto MotionBody::valid_motion() const noexcept -> bool {
       && std::isfinite(p.max_speed_y_);
 }
 
-auto MotionBody::preview(MotionInput input) const noexcept -> std::expected<Position, PreviewError> {
+auto MotionBody::preview(MotionInput input, ecs::MotionSnapshot* pose) const noexcept
+  -> std::expected<Position, PreviewError> {
   // copy_motion materializes resident double lanes. The detached destination has no arena,
   // plan store, event sink or ECS slot. Only the local pattern may mutate this value.
   if (!valid_motion()) return std::unexpected(PreviewError::invalid);
@@ -665,6 +660,22 @@ auto MotionBody::preview(MotionInput input) const noexcept -> std::expected<Posi
     }, .attracted = [&](unsigned) { return input.attracted; }, .extended = extended_});
   }
   if (!std::isfinite(value.pos_x_) || !std::isfinite(value.pos_y_)) return std::unexpected(PreviewError::invalid);
+  if (pose) {
+    pose->planned = plan_due();
+    if (
+      pattern_
+      && !pose->planned
+      && pattern_->type_code() == MovePattern::TYPE_LINE
+      && pattern_->type_line_ == LineKind::frame
+      && pattern_->frame_stop_ > 0
+      && pattern_->duration_ > 0
+    ) {
+      pose->duration = pattern_->duration_;
+      pose->frame    = pose->duration - pattern_->frame_stop_;
+      pose->easing   = pattern_->easing_;
+    }
+    if (pose->native_spin) pose->omega += radians(value.get_direction_angle() - get_direction_angle());
+  }
   return Position{value.pos_x_, value.pos_y_};
 }
 
