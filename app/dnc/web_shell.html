@@ -23,12 +23,18 @@ canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; outline: n
   function waitForGesture() {
     canvas.focus();
     canvas.addEventListener("pointerdown", activate);
+    canvas.addEventListener("pointerup", activate);
     window.addEventListener("keydown", activate);
   }
 
   function activate(event) {
     if (event.repeat || event.key === "F11") return;
+    // Touch and pen acquire transient activation on release.
+    if (event.type === "pointerup" && event.pointerType === "mouse") return;
+    if (event.type === "pointerdown" && ["touch", "pen"].includes(event.pointerType) &&
+        !navigator.userActivation?.isActive) return;
     canvas.removeEventListener("pointerdown", activate);
+    canvas.removeEventListener("pointerup", activate);
     window.removeEventListener("keydown", activate);
     pick(true);
   }
@@ -39,6 +45,9 @@ canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; outline: n
       files.onchange = () => resolve(Array.from(files.files));
       files.oncancel = () => reject(new DOMException("Directory selection cancelled", "AbortError"));
       files.click();
+    }).finally(() => {
+      files.value = "";
+      files.onchange = files.oncancel = null;
     });
   }
 
@@ -75,8 +84,6 @@ canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; outline: n
       }
       // One immediate retry per gesture, even if a picker rejects synchronously.
       if (gesture && navigator.userActivation?.isActive) return pick();
-    } finally {
-      files.value = "";
     }
     waitForGesture();
   }

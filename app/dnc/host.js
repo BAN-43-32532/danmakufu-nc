@@ -100,9 +100,12 @@ globalThis.Dnc = (() => {
     const page = canvas.ownerDocument;
     const view = page.defaultView;
     const key = "data-dnc-" + crypto.randomUUID();
-    const original = {width: canvas.width, height: canvas.height};
-    const style = {width: canvas.style.width, height: canvas.style.height};
-    let windowId = 0, density, observer;
+    const original = {width: canvas.getAttribute("width"), height: canvas.getAttribute("height")};
+    const getContext = Object.getOwnPropertyDescriptor(canvas, "getContext");
+    const installedShim = canvas.getContextSafariWebGL2Fixed;
+    const {width, height, touchAction, cursor} = canvas.style;
+    const style = {width, height, touchAction, cursor};
+    let windowId = 0, observer, lockKeys, pixelWidth, pixelHeight;
     const events = new AbortController();
     const {signal} = events;
 
@@ -110,14 +113,17 @@ globalThis.Dnc = (() => {
       const box = canvas.getBoundingClientRect();
       const width = Math.round(box.width * view.devicePixelRatio);
       const height = Math.round(box.height * view.devicePixelRatio);
-      if (!width || !height || (windowId && width === canvas.width && height === canvas.height)) return;
+      if (!width || !height) return;
+      if (width === pixelWidth && height === pixelHeight && width === canvas.width && height === canvas.height) return;
       const id = module._dnc_web_resize(windowId, width, height);
-      if (!id && windowId) throw new Error("SDL window resize failed");
+      if (!id) throw new Error("SDL window resize failed");
       windowId = id;
+      pixelWidth = width;
+      pixelHeight = height;
     }
 
     function watchDensity() {
-      density = view.matchMedia("(resolution: " + view.devicePixelRatio + "dppx)");
+      const density = view.matchMedia("(resolution: " + view.devicePixelRatio + "dppx)");
       density.addEventListener("change", watchDensity, {once: true, signal});
       resize();
     }
@@ -135,15 +141,9 @@ globalThis.Dnc = (() => {
         for (const axis of ["width", "height"]) {
           if (probe[axis] !== box[axis] && box[axis]) canvas.style[axis] = box[axis] + "px";
         }
-        // SDL's window key listener cancels function keys. Let the browser
-        // perform its default F11 action without delivering it to SDL.
-        const browserKey = event => { if (event.key === "F11") event.stopPropagation(); };
-        page.addEventListener("keydown", browserKey, {signal});
-        page.addEventListener("keyup", browserKey, {signal});
       },
+      captureKeys() { lockKeys = page.sdlEventHandlerLockKeysCheck; },
       observe() {
-        resize();
-        if (!windowId) return;
         observer = new ResizeObserver(resize);
         observer.observe(canvas);
         view.addEventListener("resize", resize, {signal});
@@ -155,7 +155,18 @@ globalThis.Dnc = (() => {
         observer?.disconnect();
         canvas.removeAttribute(key);
         Object.assign(canvas.style, style);
-        Object.assign(canvas, original);
+        for (const [name, value] of Object.entries(original)) {
+          if (value === null) canvas.removeAttribute(name);
+          else canvas.setAttribute(name, value);
+        }
+        // The SDK installs a Safari context shim that closes over the module.
+        if (canvas.getContextSafariWebGL2Fixed && !installedShim) {
+          if (getContext) Object.defineProperty(canvas, "getContext", getContext);
+          else delete canvas.getContext;
+          delete canvas.getContextSafariWebGL2Fixed;
+        }
+        // SDL unregisters its key check but retains the closure on document.
+        if (lockKeys && page.sdlEventHandlerLockKeysCheck === lockKeys) delete page.sdlEventHandlerLockKeysCheck;
       }
     };
   }
@@ -331,9 +342,17 @@ globalThis.Dnc = (() => {
           display.bind();
         }
         state = "running";
-        const code = module.callMain(args);
+        // Emscripten prepends argv[0] to its input array.
+        let code;
+        try { code = module.callMain([...args]); }
+        finally { display?.captureKeys(); }
         if (code) throw new Error("dnc exited with code " + code);
-        display?.observe();
+        try { display?.observe(); }
+        catch (error) {
+          // A running SDL loop must release its GL context before a retry.
+          if (module._dnc_web_stop()) await done;
+          throw error;
+        }
         return game;
       } catch (error) {
         resolveExit(1);
