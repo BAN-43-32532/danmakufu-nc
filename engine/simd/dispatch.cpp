@@ -5,6 +5,8 @@ module;
 module dnc.engine.simd;
 import std;
 
+namespace ranges = std::ranges;
+
 namespace engine::simd {
 // Segment constants are prepared once. The inner loop only handles packed circle data.
 Segment::Segment(Point start, Point end, double thickness) noexcept:
@@ -140,7 +142,7 @@ auto detail::finish(Polar& b, Bounds const& r, Mask& outside, Mask const& pendin
 
 auto Plan::linear(Linear& b, Bounds const& r, Mask& m, std::size_t n, MotionMode mode) const noexcept -> void {
   m = {};
-  n = std::ranges::min(n, capacity);
+  n = ranges::min(n, capacity);
   dispatch(level_, [&](auto k) {
     if (mode.constant_speed && !mode.frozen) k.coast(b, r, m, n);
     else k.linear(b, r, m, n, mode);
@@ -150,12 +152,12 @@ auto Plan::linear(Linear& b, Bounds const& r, Mask& m, std::size_t n, MotionMode
 auto Plan::polar(Polar& b, Bounds const& r, Mask& m, std::size_t n, MotionMode mode) const noexcept -> Statistics {
   m = {};
   Statistics stats{};
-  dispatch(level_, [&](auto k) { stats = k.polar(b, r, m, std::ranges::min(n, capacity), mode); });
+  dispatch(level_, [&](auto k) { stats = k.polar(b, r, m, ranges::min(n, capacity), mode); });
   return stats;
 }
 
 auto Plan::sincos(Column const& a, Waves& result, std::size_t n) const noexcept -> Statistics {
-  n = std::ranges::min(n, capacity);
+  n = ranges::min(n, capacity);
   Mask uncertain{};
   dispatch(level_, [&](auto k) { k.candidate(a, result, uncertain, n); });
   return detail::finish(a, result, uncertain, n);
@@ -163,12 +165,12 @@ auto Plan::sincos(Column const& a, Waves& result, std::size_t n) const noexcept 
 
 auto Plan::circles(Circles const& c, Circle const& q, Hits& h, std::size_t n) const noexcept -> void {
   h.count = 0;
-  dispatch(level_, [&](auto k) { k.circles(c, q, h, std::ranges::min(n, capacity)); });
+  dispatch(level_, [&](auto k) { k.circles(c, q, h, ranges::min(n, capacity)); });
 }
 
 auto Plan::chain(Circles const& c, std::span<Segment const> lines, Hits& h, std::size_t n) const noexcept -> void {
   h.count = 0;
-  dispatch(level_, [&](auto k) { k.chain(c, lines, h, std::ranges::min(n, capacity)); });
+  dispatch(level_, [&](auto k) { k.chain(c, lines, h, ranges::min(n, capacity)); });
 }
 
 auto Plan::gain(std::span<float> rates) const noexcept -> void {

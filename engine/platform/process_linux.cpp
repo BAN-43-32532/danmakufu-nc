@@ -5,6 +5,8 @@ import dnc.engine.core.callback;
 import dnc.engine.core.vfs;
 import dnc.engine.platform.console;
 
+namespace views = std::views;
+
 namespace engine::platform::process {
 namespace fs = std::filesystem;
 
@@ -95,7 +97,7 @@ auto run(std::string const& dir, std::string const& exe, std::string const& args
     std::string{static_cast<char const*>(output.get()), length},
     static_cast<unsigned long>(code)
   };
-  for (auto line: result.text | std::views::split('\n')) {
+  for (auto line: result.text | views::split('\n')) {
     if (callbacks.stop.stop_requested()) return std::unexpected(ProcessError::cancelled);
     if (!line.empty()) callbacks.on_line(std::string_view{line});
   }

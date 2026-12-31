@@ -4,6 +4,8 @@ import dnc.engine.core.callback;
 import dnc.engine.core.math;
 import dnc.engine.simd;
 
+namespace ranges = std::ranges;
+
 namespace engine::stg {
 namespace {
 // Keep the two legacy truncations (offset, then endpoint) separate. Script
@@ -63,7 +65,7 @@ auto centered(RectI src) -> RectI {
   auto const h     = static_cast<std::int64_t>(src.bottom) - src.top;
   auto       upper = [](std::int64_t size) {
     return static_cast<int>(
-      std::ranges::min(size / 2 + (size % 2 == 1), std::int64_t{std::numeric_limits<int>::max()})
+      ranges::min(size / 2 + (size % 2 == 1), std::int64_t{std::numeric_limits<int>::max()})
     );
   };
   return {static_cast<int>(-w / 2), static_cast<int>(-h / 2), upper(w), upper(h)};
@@ -77,7 +79,7 @@ auto centered_f(RectI src) -> RectF {
 
 auto scale_alpha(Color c, float rate) noexcept -> Color {
   auto const alpha = static_cast<float>(c >> 24u) * rate;
-  auto const byte  = static_cast<Color>(alpha > 0.f ? std::ranges::min(255.f, alpha) : 0.f);
+  auto const byte  = static_cast<Color>(alpha > 0.f ? ranges::min(255.f, alpha) : 0.f);
   return (c & 0xffffffu) | (byte << 24u);
 }
 
@@ -85,7 +87,7 @@ auto modulate(Color c, double alpha, bool alpha_only) -> Color {
   if (alpha > 255.) alpha = 255.;
   auto channel = [&](unsigned shift) {
     return static_cast<Color>(
-             std::ranges::clamp(static_cast<double>((c >> shift) & 255u) * (alpha > 0. ? alpha : 0.), 0., 255.)
+             ranges::clamp(static_cast<double>((c >> shift) & 255u) * (alpha > 0. ? alpha : 0.), 0., 255.)
            )
         << shift;
   };
@@ -169,11 +171,11 @@ auto ShotDraw::render(
   double const alpha      = fade >= 0 ? static_cast<double>(fade) / fade_frames : def.alpha / 255.;
   auto const   alpha_rate = static_cast<float>(def.alpha)
                           / 255.f
-                          * (fade >= 0 ? std::ranges::clamp(static_cast<float>(fade) / fade_frames, 0.f, 1.f) : 1.f);
+                          * (fade >= 0 ? ranges::clamp(static_cast<float>(fade) / fade_frames, 0.f, 1.f) : 1.f);
   Color        tint       = delayed  ? def.delay_color
                           : extended ? scale_alpha(color, alpha_rate)
                                      : modulate(color, alpha, alpha_blend(alpha_mode));
-  auto         expansion  = std::ranges::min(regular ? 2. : 3.5, .5 + static_cast<double>(delay) / 30.f * 2);
+  auto         expansion  = ranges::min(regular ? 2. : 3.5, .5 + static_cast<double>(delay) / 30.f * 2);
   if (style && delayed) {
     if (regular || style->custom_size || style->mode)
       expansion = style->size.evaluate({.remaining = delay, .mode = style->mode});
@@ -185,7 +187,7 @@ auto ShotDraw::render(
       tint = result;
     }
     tint = modulate(
-      tint, std::ranges::clamp(style->alpha.evaluate({.remaining = delay, .mode = style->mode}), 0., 1.), true
+      tint, ranges::clamp(style->alpha.evaluate({.remaining = delay, .mode = style->mode}), 0., 1.), true
     );
   }
   auto const shifted_rect = [&](RectI r) -> RectF {
@@ -247,7 +249,7 @@ auto ShotDraw::render(
           if (caps[i] > 0) break;
           auto   p{point(i)}, q{point(i + 1)};
           double inc = std::hypot(q.x - p.x, q.y - p.y) * height / beams.width[slot];
-          caps[i]    = std::ranges::min(inc, left);
+          caps[i]    = ranges::min(inc, left);
           left      -= inc;
         }
         if (left > 0) {
@@ -274,7 +276,7 @@ auto ShotDraw::render(
         auto ramp = i * 256 / (count / 2);
         opacity   = static_cast<double>(ramp) + (255 - beams.tip[slot] * 255.);
       }
-      opacity      = std::ranges::max(0., opacity);
+      opacity      = ranges::max(0., opacity);
       auto segment = modulate(tint, opacity / 255., false);
       if (i) {
         v[0] = v[2];
@@ -295,14 +297,14 @@ auto ShotDraw::render(
                                    ? (middle == 1 ? 1. : 1. - static_cast<double>(ordinal) / static_cast<double>(middle - 1))
                                  : ordinal > middle ? static_cast<double>(ordinal - middle + 1) / static_cast<double>(middle)
                                                     : 0.;
-          auto const fade_factor = std::ranges::max(0., 1. - ratio * beams.tip[slot]);
+          auto const fade_factor = ranges::max(0., 1. - ratio * beams.tip[slot]);
           color_at_node =
             scale_alpha(dest->parameters ? 0xffffffffu : color, static_cast<float>(fade_factor) * alpha_rate);
         }
         auto cosine{c}, sine{s};
         if (style && node < style->nodes.size()) {
           auto const& data_node{style->nodes[node]};
-          half_width = std::copysign(std::ranges::max(1., std::abs(half_width) * data_node.width), half_width);
+          half_width = std::copysign(ranges::max(1., std::abs(half_width) * data_node.width), half_width);
           if (data_node.color != 0xffffffffu) {
             auto const base_color = color_at_node;
             color_at_node         = 0;
@@ -317,13 +319,13 @@ auto ShotDraw::render(
         }
         if (extended) {
           auto const multiplier     = style && node < style->nodes.size() ? style->nodes[node].width : 1.;
-          auto const radius_at_node = std::ranges::max(1., beams.width[slot] * .5 * multiplier);
+          auto const radius_at_node = ranges::max(1., beams.width[slot] * .5 * multiplier);
           half_width                = (j % 2 ? radius_at_node : -radius_at_node) * scale.x;
         }
         if (style && style->smooth > 0) {
-          auto const span{std::ranges::min(static_cast<std::size_t>(style->smooth), curve->size() - 1)};
-          auto const before{point(connected ? node + curve->size() - span : node - std::ranges::min(node, span))};
-          auto const after{point(connected ? node + span : std::ranges::min(node + span, curve->size() - 1))};
+          auto const span{ranges::min(static_cast<std::size_t>(style->smooth), curve->size() - 1)};
+          auto const before{point(connected ? node + curve->size() - span : node - ranges::min(node, span))};
+          auto const after{point(connected ? node + span : ranges::min(node + span, curve->size() - 1))};
           auto const norm{std::hypot(after.x - before.x, after.y - before.y)};
           if (norm > 0.) {
             // sx assigns the positive perpendicular to the left UV at smoothed nodes.
@@ -379,7 +381,7 @@ auto ShotDraw::render(
       auto const y    = straight ? axis.sine : dy / length;
       auto const span = length * scale.y;
       auto const extent =
-        straight ? std::ranges::max(2.f, std::abs(width) * static_cast<float>(beams.growth[slot])) : width;
+        straight ? ranges::max(2.f, std::abs(width) * static_cast<float>(beams.growth[slot])) : width;
       auto const local = centered_f(src);
       auto const w = local.right - local.left, h = local.bottom - local.top;
       if (!source_only && w != 0.f && h != 0.f && std::isfinite(span) && std::isfinite(extent * scale.x)) {
@@ -640,7 +642,7 @@ auto ShotGeometry::targets(HitShapes& out, ShotDataEntry const& entry, double sp
   } else if (form == Beam::straight) {
     if (beams.growth[i] < 1. && !player_owned) return;
     auto       d      = engine::simd::sincos(direction_vector(beams.direction[i]));
-    auto const length = std::ranges::max(static_cast<double>(beams.length[i]) - beams.trim_end[i], 0.);
+    auto const length = ranges::max(static_cast<double>(beams.length[i]) - beams.trim_end[i], 0.);
     line(
       legacy_pixel(x + beams.trim_start[i] * d.cosine),
       legacy_pixel(y + beams.trim_start[i] * d.sine),
@@ -650,7 +652,7 @@ auto ShotGeometry::targets(HitShapes& out, ShotDataEntry const& entry, double sp
   } else {
     auto ex = beams.tail_x[i], ey = beams.tail_y[i];
     int  length = legacy_pixel(std::sqrt(square(ex - x) + square(ey - y)));
-    int  start = std::ranges::min(length, beams.trim_start[i]), end = std::ranges::min(length, beams.trim_end[i]);
+    int  start = ranges::min(length, beams.trim_start[i]), end = ranges::min(length, beams.trim_end[i]);
     auto d = engine::simd::sincos(direction_vector(angle));
     line(
       legacy_pixel(x - start * d.cosine),

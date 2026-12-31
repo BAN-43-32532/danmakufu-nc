@@ -3,6 +3,8 @@ import std;
 import dnc.engine.core.callback;
 import dnc.engine.core.type;
 
+namespace ranges = std::ranges;
+
 export namespace engine::record {
 inline constexpr std::string_view header = "RecordBufferFile";
 using Bytes                              = std::span<char const>;
@@ -75,14 +77,14 @@ struct CommonValue {
   template<class T>
   static constexpr auto pack(T v) noexcept -> Payload {
     Payload out{};
-    std::ranges::copy(std::bit_cast<std::array<std::byte, sizeof(T)>>(v), out.begin());
+    ranges::copy(std::bit_cast<std::array<std::byte, sizeof(T)>>(v), out.begin());
     return out;
   }
 
   template<class T>
   static constexpr auto unpack(Payload const& storage) noexcept -> T {
     std::array<std::byte, sizeof(T)> raw{};
-    std::ranges::copy(std::span{storage}.first<sizeof(T)>(), raw.begin());
+    ranges::copy(std::span{storage}.first<sizeof(T)>(), raw.begin());
     return std::bit_cast<T>(raw);
   }
 
@@ -104,8 +106,8 @@ class CommonCursor {
 
  protected:
   explicit CommonCursor(std::uint32_t depth_limit, std::uint32_t budget) noexcept:
-    depth_limit_{std::ranges::min(depth_limit, limit::max_record_depth)},
-    budget_{std::ranges::min(budget, limit::max_record_items)} {}
+    depth_limit_{ranges::min(depth_limit, limit::max_record_depth)},
+    budget_{ranges::min(budget, limit::max_record_items)} {}
 
   [[nodiscard]] auto consume(std::uint32_t children) noexcept -> bool;
 
@@ -263,7 +265,7 @@ class FileCursor {
   [[nodiscard]] auto read(std::span<char> output, int length, engine::FunctionRef<std::size_t(std::span<char>)> fetch)
     -> std::size_t {
     if (offset_ >= length) return 0;
-    auto part = output.first(std::ranges::min(output.size(), static_cast<std::size_t>(length - offset_)));
+    auto part = output.first(ranges::min(output.size(), static_cast<std::size_t>(length - offset_)));
     auto n    = fetch(part);
     if (n > part.size()) return 0;
     offset_ += static_cast<int>(n);

@@ -5,6 +5,8 @@ import dnc.engine.core.directory;
 import dnc.engine.core.type;
 import dnc.engine.core.math;
 
+namespace ranges = std::ranges;
+
 namespace engine::dx {
 auto Texture::request(std::string const& path, ImageRequest mode) -> bool {
   data = device && device->image ? device->image(path, mode) : nullptr;
@@ -190,7 +192,7 @@ Label::Label() {
 
 auto Label::set_font_type(std::string_view name) -> void {
   options.font.family  = io::wide_path(name).substr(0, 31);
-  options.font.charset = std::ranges::all_of(
+  options.font.charset = ranges::all_of(
                            name,
                            [](char c) {
     return (c >= '0' && c <= '9')

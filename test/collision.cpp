@@ -1,6 +1,8 @@
 import std;
 import dnc.engine.sim.ecs;
 
+namespace ranges = std::ranges;
+
 namespace {
 using namespace engine::collision;
 using enum Channel;
@@ -75,7 +77,7 @@ void compare(engine::simd::Plan const& plan, unsigned rows, double pitch, bool o
   check(stats.indexed == (rows > 4 && pitch == 32 && !over));
   if (rows > 4 && !stats.indexed) check(stats.budget_exceeded);
   if (rows == 1) check(stats.candidates < 1025 && stats.batches > 4);
-  std::ranges::sort(actual);
+  ranges::sort(actual);
   check(!expected.empty() && actual == expected);
 }
 

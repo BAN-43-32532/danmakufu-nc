@@ -5,6 +5,9 @@ import dnc.engine.asset.unicode;
 import dnc.engine.platform.update;
 export import dnc.engine.graphics.backend;
 
+namespace ranges = std::ranges;
+namespace views = std::views;
+
 export namespace engine::presentation {
 enum class GameMode : std::uint8_t { automatic, ph3, woo, ph3sx_130, ph3sx, zlabel };
 inline constexpr auto game_modes =
@@ -184,13 +187,13 @@ struct WindowExtent {
 [[nodiscard]] inline auto fit_window(WindowExtent saved, WindowExtent bounds, std::span<WindowExtent const> sizes)
   -> WindowExtent {
   if (saved.fits(bounds)) return saved;
-  for (auto size: sizes | std::views::reverse)
+  for (auto size: sizes | views::reverse)
     if (size.fits(bounds) && size.fits(saved)) return size;
   double sx = static_cast<double>(bounds.width) / saved.width, sy = static_cast<double>(bounds.height) / saved.height;
   auto   scale = sx < sy ? sx : sy;
   return {
-    std::ranges::max(1, static_cast<int>(std::lround(saved.width * scale))),
-    std::ranges::max(1, static_cast<int>(std::lround(saved.height * scale)))
+    ranges::max(1, static_cast<int>(std::lround(saved.width * scale))),
+    ranges::max(1, static_cast<int>(std::lround(saved.height * scale)))
   };
 }
 
@@ -335,19 +338,19 @@ inline auto parse_game_fps(std::string_view value) noexcept -> int {
 }
 
 inline auto parse_audio_sample_rate(std::string_view value) noexcept -> std::uint32_t {
-  return std::ranges::contains(audio_rates, value) ? static_cast<std::uint32_t>(bounded_number(value, 44100, 192000))
+  return ranges::contains(audio_rates, value) ? static_cast<std::uint32_t>(bounded_number(value, 44100, 192000))
                                                    : 0;
 }
 
 [[nodiscard]] inline auto valid_option(std::string_view key, std::string_view value) noexcept -> bool {
   if (key == "logic_fps") return value == "auto" || parse_logic_fps(value) != 0;
   if (key == "game_fps") return parse_game_fps(value) != 0;
-  if (key == "audio_sample_rate") return std::ranges::contains(audio_rates, value);
-  if (key == "audio_speed") return std::ranges::contains(audio_speeds, value);
+  if (key == "audio_sample_rate") return ranges::contains(audio_rates, value);
+  if (key == "audio_speed") return ranges::contains(audio_speeds, value);
   if (key == "cas_sharpness" || key == "fxaa_strength") return parse_percent(value).has_value();
   if (key == "window_size") return value.empty() || parse_window_size(value).has_value();
   if (key == "legacy_multiline_string_line_offset") return value == "auto" || value == "on" || value == "off";
-  if (key == "game_mode") return std::ranges::contains(game_modes, value);
+  if (key == "game_mode") return ranges::contains(game_modes, value);
   if (key == "gpu") return known_gpu(value);
   if (key == "ignored_update_version") return value.empty() || update::parse_release_key(value).has_value();
   if (key == "ui_theme") return value == "auto" || value == "light" || value == "dark";
@@ -356,8 +359,8 @@ inline auto parse_audio_sample_rate(std::string_view value) noexcept -> std::uin
   if (key == "hdr_black_nits") return parse_black_nits(value).has_value();
   if (key == "hdr_display_id")
     return value.size() <= 48 && value.find_first_not_of("0123456789abcdefABCDEF:") == value.npos;
-  if (key == "hdr_mode") return std::ranges::contains(hdr_modes, value);
-  if (key == "hdr_style") return std::ranges::contains(hdr_styles, value);
+  if (key == "hdr_mode") return ranges::contains(hdr_modes, value);
+  if (key == "hdr_style") return ranges::contains(hdr_styles, value);
   for (auto setting: light_settings)
     if (key == setting.key) return light_is_auto(setting, value) || light_value(setting, value).has_value();
   if (key == "sprite_filter") return value == "linear" || value == "sharp" || value == "point" || value == "bicubic";
@@ -404,7 +407,7 @@ struct LaunchMode {
   graphics::PresentConfig cfg{};
   auto&                   h = cfg.hdr;
   h.mode                    = make_hdr_mode(options);
-  auto style                = std::ranges::find(hdr_styles, option_value(options, "hdr_style"));
+  auto style                = ranges::find(hdr_styles, option_value(options, "hdr_style"));
   if (style != std::end(hdr_styles)) h.style = static_cast<graphics::hdr_style>(style - hdr_styles.begin());
   auto number = [&](unsigned i) {
     auto setting = light_settings[i];

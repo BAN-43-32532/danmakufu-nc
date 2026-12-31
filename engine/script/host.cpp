@@ -4,6 +4,8 @@ import dnc.engine.asset.unicode;
 import dnc.engine.script;
 import dnc.engine.script.dialect;
 
+namespace ranges = std::ranges;
+
 namespace engine::script {
 auto LineMap::add(std::wstring path, int line_add, int line_count) -> bool {
   constexpr auto limit = std::numeric_limits<int>::max();
@@ -14,7 +16,7 @@ auto LineMap::add(std::wstring path, int line_add, int line_count) -> bool {
     entries_.push_back(std::move(replacement));
     return true;
   }
-  auto it = std::ranges::lower_bound(entries_, line_add, {}, &Entry::line_end);
+  auto it = ranges::lower_bound(entries_, line_add, {}, &Entry::line_end);
   if (it == entries_.end() || it->line_start > line_add || entries_.back().line_end > limit - (line_count - 1))
     return false;
   auto const old      = *it;
@@ -39,7 +41,7 @@ auto LineMap::add(std::wstring path, int line_add, int line_count) -> bool {
 
 auto LineMap::find(int line) const noexcept -> Entry const* {
   if (entries_.empty()) return nullptr;
-  auto const it = std::ranges::lower_bound(entries_, line, {}, &Entry::line_end);
+  auto const it = ranges::lower_bound(entries_, line, {}, &Entry::line_end);
   return it == entries_.end() || it->line_start > line ? &entries_.back() : &*it;
 }
 
@@ -64,10 +66,10 @@ auto encode(std::wstring_view text) -> std::vector<char> {
   bytes[0] = static_cast<char>(0xff);
   bytes[1] = static_cast<char>(0xfe);
   if constexpr (sizeof(wchar_t) == 2) {
-    std::ranges::copy(std::as_bytes(std::span{text}), std::as_writable_bytes(std::span{bytes}).subspan(2).begin());
+    ranges::copy(std::as_bytes(std::span{text}), std::as_writable_bytes(std::span{bytes}).subspan(2).begin());
   } else {
     auto const units = engine::text::utf16_units(text);
-    std::ranges::copy(std::as_bytes(std::span{units}), std::as_writable_bytes(std::span{bytes}).subspan(2).begin());
+    ranges::copy(std::as_bytes(std::span{units}), std::as_writable_bytes(std::span{bytes}).subspan(2).begin());
   }
   return bytes;
 }
@@ -105,12 +107,12 @@ auto splice(std::vector<char>& bytes, std::size_t start, std::size_t end, std::s
   auto const total = size - after + next;
   if (next > after) {
     bytes.resize(total);
-    std::ranges::move_backward(std::span{bytes}.subspan(after, size - after), bytes.end());
+    ranges::move_backward(std::span{bytes}.subspan(after, size - after), bytes.end());
   } else if (next < after) {
-    std::ranges::move(std::span{bytes}.subspan(after), bytes.data() + next);
+    ranges::move(std::span{bytes}.subspan(after), bytes.data() + next);
     bytes.resize(total);
   }
-  std::ranges::copy(replacement, bytes.data() + first);
+  ranges::copy(replacement, bytes.data() + first);
 }
 
 auto count_lines(std::span<char const> bytes) -> int {
@@ -338,7 +340,7 @@ auto IncludeExpander::expand(
     if (decoded.empty()) return std::unexpected(IncludeError{L"Invalid text encoding: " + path, 0, {}});
     source = decoded;
   }
-  out.root_lines = narrow ? 1 + static_cast<int>(std::ranges::count(source, '\n')) : count_lines(source);
+  out.root_lines = narrow ? 1 + static_cast<int>(ranges::count(source, '\n')) : count_lines(source);
   lines.clear();
   if (!lines.add(path, 1, out.root_lines)) return std::unexpected(IncludeError{L"Invalid root line count", 0, {}});
   if (!force_text && !cache.directory.empty() && !path.empty() && cache.read(manifest)) {
@@ -544,7 +546,7 @@ struct Decoder {
   template<class T>
   auto take() -> T {
     T value{};
-    std::ranges::copy(bytes.first(sizeof(T)), std::as_writable_bytes(std::span{&value, 1}).begin());
+    ranges::copy(bytes.first(sizeof(T)), std::as_writable_bytes(std::span{&value, 1}).begin());
     bytes = bytes.subspan(sizeof(T));
     return value;
   }
@@ -553,7 +555,7 @@ struct Decoder {
     if (depth > 128 || bytes.size() < (typed ? 1uz : sizeof(std::int32_t))) return {};
     Tag tag{};
     if (typed) {
-      auto const it = std::ranges::find(typed_tags, take<std::uint8_t>());
+      auto const it = ranges::find(typed_tags, take<std::uint8_t>());
       if (it == typed_tags.end()) return {};
       tag = static_cast<Tag>(it - typed_tags.begin());
     } else {

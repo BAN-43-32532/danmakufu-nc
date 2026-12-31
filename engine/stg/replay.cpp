@@ -7,6 +7,9 @@ import dnc.engine.asset.unicode;
 import dnc.engine.script;
 import dnc.engine.script.host;
 
+namespace ranges = std::ranges;
+namespace views = std::views;
+
 namespace engine::stg {
 namespace {
 namespace fs                     = std::filesystem;
@@ -51,7 +54,7 @@ struct Cursor {
 
   auto take(auto& value) noexcept -> bool {
     if (rest.size() < sizeof(value)) return false;
-    std::ranges::copy(rest.first(sizeof(value)), std::as_writable_bytes(std::span{&value, 1}).begin());
+    ranges::copy(rest.first(sizeof(value)), std::as_writable_bytes(std::span{&value, 1}).begin());
     rest = rest.subspan(sizeof(value));
     return true;
   }
@@ -130,7 +133,7 @@ struct Reader {
     auto data = get(key, tag<T>);
     if (!data) return optional && !fields.contains(key);
     if (data->size() != sizeof(T)) return false;
-    std::ranges::copy(*data, std::as_writable_bytes(std::span{&value, 1}).begin());
+    ranges::copy(*data, std::as_writable_bytes(std::span{&value, 1}).begin());
     if constexpr (std::same_as<T, double>) return std::isfinite(value);
     return true;
   }
@@ -139,7 +142,7 @@ struct Reader {
     if (auto data = get(key, Tag::wide)) {
       // SX RecordBuffer converts wide strings to UTF-8. Earlier dnc builds
       // emitted UTF-16LE, identifiable by embedded zero bytes in file names.
-      if (sx && !std::ranges::contains(*data, std::byte{})) {
+      if (sx && !ranges::contains(*data, std::byte{})) {
         auto             input = replay_chars(*data);
         std::string_view utf8{input.data(), input.size()};
         if (text::from_utf8(utf8)) {
@@ -180,7 +183,7 @@ struct Reader {
     )
       return false;
     target.resize(static_cast<std::size_t>(count));
-    std::ranges::copy(*data, std::as_writable_bytes(std::span{target}).begin());
+    ranges::copy(*data, std::as_writable_bytes(std::span{target}).begin());
     return true;
   }
 
@@ -205,7 +208,7 @@ struct Reader {
         || script::decode_record(item.data, {&type_token, array}).kind() == script::Kind::empty
       )
         return false;
-      dest.emplace(key, std::ranges::to<ReplayBytes>(item.data));
+      dest.emplace(key, ranges::to<ReplayBytes>(item.data));
     }
     return dest.size() == fields.size() - dest.size();
   }
@@ -247,7 +250,7 @@ struct Writer {
   }
 
   auto add(std::string const& key, Tag type, View data) -> bool {
-    return data.size() <= limit && fields.try_emplace(key, type, std::ranges::to<ReplayBytes>(data)).second;
+    return data.size() <= limit && fields.try_emplace(key, type, ranges::to<ReplayBytes>(data)).second;
   }
 
   template<class T>
@@ -326,7 +329,7 @@ auto stage_fields(auto& record, auto& stage) -> bool {
       && record.field("playerRebirthFrame", stage.rebirth_frame)
       && (record.sx || stage.end_frame <= std::numeric_limits<int>::max())
       && record.list({"countFramePerSecond", "listFramePerSecond"}, stage.fps)
-      && std::ranges::all_of(stage.fps, [](float fps) { return fps >= 0 && fps < 2147483648.0f; });
+      && ranges::all_of(stage.fps, [](float fps) { return fps >= 0 && fps < 2147483648.0f; });
 }
 
 // Upstream uses pack(2). The frame starts at byte two, with one trailing pad byte.
@@ -339,8 +342,8 @@ auto key_list(Writer& writer, std::vector<ReplayKey> const& keys) -> bool {
     if (!std::in_range<std::int16_t>(key.id)) return false;
     auto& row = packed.emplace_back();
     auto  id  = static_cast<std::int16_t>(key.id);
-    std::ranges::copy(raw(id), row.begin());
-    std::ranges::copy(raw(key.frame), row.begin() + 2);
+    ranges::copy(raw(id), row.begin());
+    ranges::copy(raw(key.frame), row.begin() + 2);
     row[6] = static_cast<std::byte>(key.state);
   }
   return writer.list({"count", "data"}, packed);
@@ -364,11 +367,11 @@ auto key_list(Reader& reader, std::vector<ReplayKey>& keys) -> bool {
 
 auto valid_keys(std::span<ReplayKey const> keys, bool sx) -> bool {
   if (sx) {
-    return std::ranges::is_sorted(keys, {}, [](ReplayKey key) { return static_cast<std::uint32_t>(key.frame); })
-        && std::ranges::all_of(keys, [](ReplayKey key) { return key.state >= 0 && key.state <= 3; });
+    return ranges::is_sorted(keys, {}, [](ReplayKey key) { return static_cast<std::uint32_t>(key.frame); })
+        && ranges::all_of(keys, [](ReplayKey key) { return key.state >= 0 && key.state <= 3; });
   }
-  return std::ranges::is_sorted(keys, {}, &ReplayKey::frame)
-      && std::ranges::all_of(keys, [](ReplayKey k) { return k.frame >= 0 && k.state >= 0 && k.state <= 3; });
+  return ranges::is_sorted(keys, {}, &ReplayKey::frame)
+      && ranges::all_of(keys, [](ReplayKey k) { return k.frame >= 0 && k.state >= 0 && k.state <= 3; });
 }
 
 auto read_file(std::string const& path) -> result<ReplayBytes> {
@@ -414,7 +417,7 @@ auto encode_replay(ReplayData const& data) -> result<ReplayBytes> {
     auto version = data.format_version ? data.format_version : (wide ? record::zlabel_version : record::ph3sx_version);
     auto encoded = record::encode_untyped_record({version, root.entries(), wide ? 8u : 4u}, sx_magic);
     if (!encoded) return std::unexpected{error::invalid_argument};
-    return std::ranges::to<ReplayBytes>(bytes(*encoded));
+    return ranges::to<ReplayBytes>(bytes(*encoded));
   }
   if (!append(result, bytes(magic)) || !root.pack(result)) return std::unexpected{error::invalid_argument};
   return result;
@@ -425,13 +428,13 @@ auto decode_replay(View source) -> std::optional<ReplayData> {
   ReplayData       data;
   std::vector<int> indices;
   if (source.size() > limit) return {};
-  if (std::ranges::starts_with(source, bytes(sx_magic))) {
+  if (ranges::starts_with(source, bytes(sx_magic))) {
     auto file = record::decode_untyped_record(replay_chars(source), sx_magic);
     if (!file) return {};
     data.format         = file->version_bytes == 8 ? ReplayFormat::zlabel : ReplayFormat::ph3sx;
     data.format_version = file->version;
     root.adopt(std::move(file->entries));
-  } else if (!std::ranges::starts_with(source, bytes(magic)) || !root.unpack(source.subspan(magic.size()))) return {};
+  } else if (!ranges::starts_with(source, bytes(magic)) || !root.unpack(source.subspan(magic.size()))) return {};
   if (
     !header(root, data) || !root.list({"stageCount", "stageIndexList"}, indices) || indices.size() > root.fields.size()
   )
@@ -454,7 +457,7 @@ auto decode_replay(View source) -> std::optional<ReplayData> {
       || !rec.nested("mapCommonData", areas)
     )
       return {};
-    for (auto const& name: areas.fields | std::views::keys) {
+    for (auto const& name: areas.fields | views::keys) {
       Reader area;
       if (!areas.nested(name, area) || !area.values(stage.common_data[name], format)) return {};
     }
@@ -528,7 +531,7 @@ auto ReplayCatalog::scan() const -> std::map<int, ReplayData> {
   if (!listing) return entries;
   for (auto const& item: *listing)
     if (item.is_regular_file && !item.is_reparse_point) names.push_back(item.name);
-  std::ranges::sort(names);
+  ranges::sort(names);
   for (auto const& name: names) {
     if (!name.starts_with(prefix) || name.size() <= prefix.size() + 4) continue;
     auto ext = name.substr(name.size() - 4);

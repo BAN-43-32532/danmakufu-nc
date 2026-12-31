@@ -19,6 +19,8 @@ import dnc.engine.stg.game;
 import dnc.engine.script.vm;
 import dnc.engine.asset.unicode;
 import dnc.engine.core.math;
+
+namespace fs = std::filesystem;
 using engine::config::Configuration;
 using engine::platform::desktop::output;
 using engine::utility::PathProperty;
@@ -91,7 +93,7 @@ void sound_bridge(Application& app) {
 
   auto& sink = app.core.context.log;
   auto  log_file =
-    std::filesystem::temp_directory_path() / ("dnc_adapters_" + std::to_string(test_files::process_id()) + ".log");
+    fs::temp_directory_path() / ("dnc_adapters_" + std::to_string(test_files::process_id()) + ".log");
   check(sink.open(log_file).has_value());
   journal.sink        = &sink;
   auto       listener = sink.add_sink([&](engine::log::Record const& event) {
@@ -99,11 +101,11 @@ void sound_bridge(Application& app) {
     if (text.contains("[/]")) ++log.roots;
     if (text.contains("packed.wav") && text.contains("invalid_stream") && !text.contains(":/")) ++log.archive_errors;
   });
-  auto const file     = std::filesystem::path(__FILE__).parent_path() / "packed.wav";
+  auto const file     = fs::path(__FILE__).parent_path() / "packed.wav";
   check(!mount(files, engine::io::utf8_path(file.native())) && sink.flush() && log.archive_errors == 1);
   auto const copy =
-    std::filesystem::temp_directory_path() / ("bridge_" + std::to_string(test_files::process_id()) + ".wav");
-  check(std::filesystem::copy_file(file, copy, std::filesystem::copy_options::overwrite_existing));
+    fs::temp_directory_path() / ("bridge_" + std::to_string(test_files::process_id()) + ".wav");
+  check(fs::copy_file(file, copy, fs::copy_options::overwrite_existing));
   auto const a = engine::io::utf8_path(file.generic_wstring()), b = engine::io::utf8_path(copy.generic_wstring());
   {
     DxSoundObject survivor;
@@ -254,9 +256,9 @@ void sound_bridge(Application& app) {
   sink.remove_sink(listener);
   journal.sink = nullptr;
   sink.close();
-  check(std::filesystem::remove(log_file));
+  check(fs::remove(log_file));
   check(!log.roots);
-  check(std::filesystem::remove(copy));
+  check(fs::remove(copy));
 }
 
 void check_texture_bindings(Application& app) {
@@ -284,14 +286,14 @@ void check_texture_bindings(Application& app) {
     return objects.sprite_row(id).get_texture();
   };
 
-  auto path = std::filesystem::temp_directory_path() / ("texture_" + std::to_string(test_files::process_id()) + ".bmp");
+  auto path = fs::temp_directory_path() / ("texture_" + std::to_string(test_files::process_id()) + ".bmp");
   auto bytes = engine::image::encode_bmp({4, 2, std::vector<std::uint8_t>(32, 255)});
   check(static_cast<bool>(bytes));
   test_files::write(path, std::as_bytes(std::span(*bytes)));
   auto                               name = path.generic_wstring();
-  std::vector<std::filesystem::path> preload_paths{path};
+  std::vector<fs::path> preload_paths{path};
   for (int i = 1; i < 4; ++i) {
-    auto copy = std::filesystem::temp_directory_path() / std::format("texture_{}_{}.bmp", test_files::process_id(), i);
+    auto copy = fs::temp_directory_path() / std::format("texture_{}_{}.bmp", test_files::process_id(), i);
     test_files::write(copy, std::as_bytes(std::span(*bytes)));
     preload_paths.push_back(std::move(copy));
   }
@@ -327,7 +329,7 @@ void check_texture_bindings(Application& app) {
   wait();
   core.content.close();
   check(queue.take_ready(16).empty());
-  for (auto const& item: std::span{preload_paths}.subspan(1)) std::filesystem::remove(item);
+  for (auto const& item: std::span{preload_paths}.subspan(1)) fs::remove(item);
   auto                            key  = script.create_string_value(name);
   std::weak_ptr<rt::TextureEntry> weak = bind(first, key);
   check(bind(second, key) == weak.lock() && script.paths() == 1);
@@ -401,7 +403,7 @@ void check_texture_bindings(Application& app) {
   auto wrapper = app.image(engine::io::utf8_path(name), background);
   files.wait();
   check(wrapper && wrapper->loaded() && wrapper->asset() && wrapper->get_width() == 4);
-  std::filesystem::remove(path);
+  fs::remove(path);
 }
 
 void graphics_pipeline(rt::GraphicsHost& session) {
@@ -503,8 +505,8 @@ void graphics_pipeline(rt::GraphicsHost& session) {
 
 void shader_file_cache(Application& app) {
   auto&      registry = app.programs;
-  auto const dir      = std::filesystem::path("script_shader_test");
-  check(std::filesystem::create_directory(dir));
+  auto const dir      = fs::path("script_shader_test");
+  check(fs::create_directory(dir));
   auto const path = dir / "cached.fx";
   auto const key  = engine::io::utf8_path(path.generic_wstring());
   test_files::write(path, R"(
@@ -526,14 +528,14 @@ void shader_file_cache(Application& app) {
   verify(key);
   auto id       = PathProperty::get_unique(key);
   auto original = registry.at(id);
-  check(original && std::filesystem::remove(path));
+  check(original && fs::remove(path));
   app.effects.clear();
   verify("script_shader_test\\unused\\..\\cached.fx");
   check(registry.at(id) == original);
   app.effects.clear();
   registry.clear();
   check(registry.empty() && !app.shader(key));
-  check(std::filesystem::remove(dir));
+  check(fs::remove(dir));
 }
 
 void check_async_and_render_object() {
@@ -642,14 +644,14 @@ void session_test_script_and_fps() {
   } mgr;
 
   auto path =
-    std::filesystem::temp_directory_path() / (L"dnc_bg_close_" + std::to_wstring(test_files::process_id()) + L".dnh");
+    fs::temp_directory_path() / (L"dnc_bg_close_" + std::to_wstring(test_files::process_id()) + L".dnh");
 
   struct Cleanup {
-    std::filesystem::path p;
+    fs::path p;
 
     ~Cleanup() {
       std::error_code ec;
-      std::filesystem::remove(p, ec);
+      fs::remove(p, ec);
     }
   } rm{path};
 

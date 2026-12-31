@@ -7,9 +7,11 @@ import dnc.engine.core.vfs;
 import dnc.engine.core.utility;
 import dnc.engine.script.vm;
 
+namespace ranges = std::ranges;
+
 namespace engine::dx {
 auto argb(int alpha, int red, int green, int blue) noexcept -> std::uint32_t {
-  auto channel{[](int value) { return static_cast<unsigned>(std::ranges::clamp(value, 0, 255)); }};
+  auto channel{[](int value) { return static_cast<unsigned>(ranges::clamp(value, 0, 255)); }};
   return (channel(alpha) << 24) | (channel(red) << 16) | (channel(green) << 8) | channel(blue);
 }
 

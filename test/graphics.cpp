@@ -3498,7 +3498,7 @@ auto check_present(hdr_mode mode = hdr_mode::off, gpu_preference adapter = gpu_p
       Backend::backend_name.data(),
       stats.adapter_name.c_str(),
       sync,
-      static_cast<long long>(sample.refresh_ns)
+      static_cast<long long>(sample.refresh.count())
     );
   }
 }

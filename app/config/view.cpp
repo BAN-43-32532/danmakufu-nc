@@ -5,6 +5,9 @@ import dnc.engine.platform.process;
 import dnc.vendor.imgui;
 import dnc.engine.graphics.imgui_host;
 
+namespace ranges = std::ranges;
+namespace views = std::views;
+
 namespace desktop {
 namespace visual = engine::presentation;
 namespace gfx    = engine::graphics;
@@ -31,7 +34,7 @@ auto rect() -> View::Rect {
 
 auto help_marker(char const* text) -> void {
   if (!text || !*text) return;
-  auto const wrap = std::ranges::min(gui::GetFontSize() * 26.f, gui::GetIO().DisplaySize.x * .6f);
+  auto const wrap = ranges::min(gui::GetFontSize() * 26.f, gui::GetIO().DisplaySize.x * .6f);
   gui::SameLine(0, gui::GetStyle().ItemInnerSpacing.x);
   gui::TextDisabled("(?)");
   if (gui::BeginItemTooltip()) {
@@ -122,8 +125,8 @@ auto View::field(char const* text, char const* preview, char const* help) const 
   if (preview) {
     auto const help_w = help && *help ? style.ItemInnerSpacing.x + gui::CalcTextSize("(?)").x : 0.f;
     auto const needed = gui::CalcTextSize(preview).x + 2 * style.FramePadding.x + gui::GetFrameHeight() + 1;
-    column            = std::ranges::max(
-      gui::CalcTextSize(text).x + help_w + style.ItemSpacing.x, std::ranges::min(column, width - needed)
+    column            = ranges::max(
+      gui::CalcTextSize(text).x + help_w + style.ItemSpacing.x, ranges::min(column, width - needed)
     );
   }
   auto const offset = gui::GetCursorPosX() + column;
@@ -154,11 +157,11 @@ auto View::device() -> void {
   auto sizes = visual::window_size_presets(logical.width, logical.height);
   sizes.append_range(custom_sizes);
   sizes.push_back(saved);
-  std::ranges::sort(sizes, {}, [](auto size) { return std::pair{size.width, size.height}; });
-  sizes.erase(std::ranges::unique(sizes).begin(), sizes.end());
+  ranges::sort(sizes, {}, [](auto size) { return std::pair{size.width, size.height}; });
+  sizes.erase(ranges::unique(sizes).begin(), sizes.end());
   window_enabled.resize(sizes.size());
   auto effective = visual::fit_window(saved, display_bounds, sizes);
-  auto current   = static_cast<std::size_t>(std::ranges::find(sizes, saved) - sizes.begin());
+  auto current   = static_cast<std::size_t>(ranges::find(sizes, saved) - sizes.begin());
   auto size_name = [](visual::WindowExtent extent) { return std::format("{} x {}", extent.width, extent.height); };
   std::vector<std::string> names;
   for (auto size: sizes) {
@@ -198,7 +201,7 @@ auto View::device() -> void {
   field(label(labels::game_mode_label), game_mode_preview.c_str());
   {
     auto const cur =
-      static_cast<std::size_t>(std::ranges::find(visual::game_modes, game_mode) - visual::game_modes.begin());
+      static_cast<std::size_t>(ranges::find(visual::game_modes, game_mode) - visual::game_modes.begin());
     gui::PushID("game_mode");
     auto const pick = select("##choice", cur, std::size(labels::game_modes), [&](auto i) {
       return label(labels::game_modes[i]);
@@ -210,7 +213,7 @@ auto View::device() -> void {
   field(label(labels::game_speed));
   {
     auto& speed_value = draft.graphics.at("game_fps");
-    auto  current_fps = std::ranges::max(visual::min_game_fps, visual::parse_game_fps(speed_value));
+    auto  current_fps = ranges::max(visual::min_game_fps, visual::parse_game_fps(speed_value));
     gui::BeginDisabled(current_fps == visual::default_game_fps);
     if (gui::Button("60")) {
       speed_value = "60";
@@ -232,7 +235,7 @@ auto View::device() -> void {
   field(label(labels::maintenance[0]), codepage_preview.c_str());
   {
     auto const cur =
-      static_cast<std::size_t>(std::ranges::find(labels::encodings, codepage) - labels::encodings.begin());
+      static_cast<std::size_t>(ranges::find(labels::encodings, codepage) - labels::encodings.begin());
     gui::PushID("script_codepage");
     auto const pick = select("##choice", cur, std::size(labels::pages), [&](auto i) {
       return label(labels::pages[i]);
@@ -249,7 +252,7 @@ auto View::device() -> void {
   mute_rect = rect();
   field(label(labels::sample_rate));
   auto&      rate       = draft.graphics.at("audio_sample_rate");
-  auto const rate_index = std::ranges::find(visual::audio_rates, rate) - visual::audio_rates.begin();
+  auto const rate_index = ranges::find(visual::audio_rates, rate) - visual::audio_rates.begin();
   auto const selected =
     select("##audio_rate", static_cast<std::size_t>(rate_index), visual::audio_rates.size(), [&](auto i) {
     return i ? visual::audio_rates[i].data() : label(labels::automatic);
@@ -267,7 +270,7 @@ auto View::device() -> void {
 auto View::choice(char const* id, std::span<labels::Text const> items, std::span<std::string_view const> values)
   -> void {
   auto& value   = draft.graphics.at(id);
-  auto  current = static_cast<std::size_t>(std::ranges::find(values, value) - values.begin());
+  auto  current = static_cast<std::size_t>(ranges::find(values, value) - values.begin());
   gui::PushID(id);
   auto next = select("##choice", current, values.size(), [&](auto i) { return label(items[i]); });
   if (next != current) value = values[next];
@@ -284,7 +287,7 @@ auto View::number(char const* key, int n, int low, int high, char const* unit) -
   auto& value       = draft.graphics.at(key);
   float input_width = std::ceil(gui::CalcTextSize("00000").x + 2 * gui::GetStyle().FramePadding.x);
   float reserved    = input_width
-                    + std::ranges::max(gui::CalcTextSize("nit").x, gui::CalcTextSize(unit).x)
+                    + ranges::max(gui::CalcTextSize("nit").x, gui::CalcTextSize(unit).x)
                     + 2 * gui::GetStyle().ItemSpacing.x
                     + 2;
   gui::PushID(key);
@@ -298,7 +301,7 @@ auto View::number(char const* key, int n, int low, int high, char const* unit) -
   int  typed = n;
   bool enter =
     gui::InputInt("##number", &typed, 0, 0, ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_EnterReturnsTrue);
-  if (enter || typed != n) value = std::to_string(std::ranges::clamp(typed, low, high));
+  if (enter || typed != n) value = std::to_string(ranges::clamp(typed, low, high));
   items.push_back(rect());
   gui::SameLine();
   gui::TextUnformatted(unit);
@@ -339,7 +342,7 @@ auto View::graphics() -> Action {
   auto const current   = static_cast<std::size_t>(labels::index(ids, backend));
   auto       effective = current;
   if (!enabled[current]) {
-    auto first      = std::ranges::find(enabled.begin() + 1, enabled.end(), true);
+    auto first      = ranges::find(enabled.begin() + 1, enabled.end(), true);
     effective       = first == enabled.end() ? 0 : static_cast<std::size_t>(first - enabled.begin());
     backend_preview = fallback(names[current], names[effective]);
   } else backend_preview = names[current];
@@ -460,16 +463,16 @@ auto View::pq_control(bool peak) -> void {
   if (peak && h.peak_nits > static_cast<float>(limit)) expand_peak_range = true;
   float lo       = gfx::nits_to_pq(peak ? 250.f : 0.f);
   float hi       = gfx::nits_to_pq(peak ? (expand_peak_range ? 10000.f : static_cast<float>(limit)) : 2.f);
-  auto  position = [&](float n) { return std::ranges::clamp((gfx::nits_to_pq(n) - lo) / (hi - lo), 0.f, 1.f); };
+  auto  position = [&](float n) { return ranges::clamp((gfx::nits_to_pq(n) - lo) / (hi - lo), 0.f, 1.f); };
   float n        = peak ? h.peak_nits : h.black_nits;
   float t        = position(n);
   auto  save     = [&](float f) {
     if (!std::isfinite(f)) return;
     if (peak) {
-      auto v = std::lround(std::ranges::clamp(f, 250.f, 10000.f));
+      auto v = std::lround(ranges::clamp(f, 250.f, 10000.f));
       if (v > limit) expand_peak_range = true;
       value = std::to_string(v);
-    } else value = visual::format_black_nits(std::ranges::clamp(f, 0.f, 2.f));
+    } else value = visual::format_black_nits(ranges::clamp(f, 0.f, 2.f));
   };
   field(label(peak ? labels::wizard_peak_label : labels::wizard_black_label));
   calibration_rects.push_back(rect());
@@ -528,17 +531,17 @@ auto View::wizard_controls() -> void {
       auto h = gfx::resolve_hdr(visual::make_present_config(options).hdr, display);
       if (calibration_step == 0) {
         auto n                    = h.black_nits + static_cast<float>(delta) * (io.KeyShift ? .05f : .01f);
-        options["hdr_black_nits"] = visual::format_black_nits(std::ranges::clamp(n, 0.f, 2.f));
+        options["hdr_black_nits"] = visual::format_black_nits(ranges::clamp(n, 0.f, 2.f));
       } else if (calibration_step == 1) {
         auto n = std::lround(h.peak_nits) + delta;
         if (!io.KeyCtrl) {
           auto step = std::lround(gfx::pq_to_nits(gfx::nits_to_pq(h.peak_nits) + static_cast<float>(delta) * .004f));
-          n         = delta > 0 ? std::ranges::max(n, step) : std::ranges::min(n, step);
+          n         = delta > 0 ? ranges::max(n, step) : ranges::min(n, step);
         }
-        options["hdr_peak_nits"] = std::to_string(std::ranges::clamp(n, 250L, 10000L));
+        options["hdr_peak_nits"] = std::to_string(ranges::clamp(n, 250L, 10000L));
       } else
         options["hdr_paper_white"] =
-          std::to_string(std::ranges::clamp(std::lround(h.paper_white_nits) + delta * (io.KeyCtrl ? 1 : 5), 80L, 500L));
+          std::to_string(ranges::clamp(std::lround(h.paper_white_nits) + delta * (io.KeyCtrl ? 1 : 5), 80L, 500L));
     }
   }
   gui::PushID(static_cast<int>(calibration_step));
@@ -618,7 +621,7 @@ auto View::calibration(visual::Output* output) -> void {
   }
   auto   screen = gui::GetIO().DisplaySize;
   ImVec2 size{
-    std::ranges::min(screen.x - 16 * scale, 860 * scale), std::ranges::min(screen.y - 16 * scale, 648 * scale)
+    ranges::min(screen.x - 16 * scale, 860 * scale), ranges::min(screen.y - 16 * scale, 648 * scale)
   };
   gui::SetNextWindowPos({(screen.x - size.x) / 2, (screen.y - size.y) / 2});
   gui::SetNextWindowSize(size);
@@ -659,7 +662,7 @@ auto View::calibration(visual::Output* output) -> void {
   auto peak = std::lround(display.max_nits), white = std::lround(display.sdr_white_nits);
   auto report = std::vformat(label(labels::wizard_hardware_info), std::make_format_args(display.min_nits, peak, white));
   float button = std::ceil(
-    std::ranges::max(
+    ranges::max(
       {gui::CalcTextSize(label(labels::main[2])).x,
        gui::CalcTextSize(label(labels::wizard_apply)).x,
        gui::CalcTextSize(label(labels::wizard_prev)).x,
@@ -677,7 +680,7 @@ auto View::calibration(visual::Output* output) -> void {
                     - (calibration_step == 2 ? 3 * row + gui::GetTextLineHeightWithSpacing() : 2 * row)
                     - style.ItemSpacing.y
                     - 4;
-  float image_width = std::floor(std::ranges::min(width, std::ranges::max(space, 48.f * scale) * 2.4f));
+  float image_width = std::floor(ranges::min(width, ranges::max(space, 48.f * scale) * 2.4f));
   if (output && !preview_failed) preview_failed = !render_preview(*output);
   if (!preview_failed) {
     gui::SetCursorPosX(left + (width - image_width) / 2);
@@ -857,10 +860,10 @@ auto View::measure_footer(float width) const -> FooterMetrics {
   auto const  left       = text_width(label(labels::main[0])) + text_width(label(labels::reset)) + 2 * padding + gap;
   auto const  right      = 2 * button + gap;
   auto const  combo      = padding + gui::GetFrameHeight();
-  auto const  lang_w     = combo + std::ranges::max(languages | std::views::transform(text_width));
+  auto const  lang_w     = combo + ranges::max(languages | views::transform(text_width));
   float       theme_w{};
   for (auto const& option: labels::themes)
-    for (auto word: option) theme_w = std::ranges::max(theme_w, combo + text_width(word.data()));
+    for (auto word: option) theme_w = ranges::max(theme_w, combo + text_width(word.data()));
   auto const middle  = text_width(label(labels::main[3]))
                      + text_width(label(labels::theme))
                      + lang_w

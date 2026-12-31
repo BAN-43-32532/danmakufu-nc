@@ -7,6 +7,9 @@ import dnc.engine.platform.process;
 import dnc.engine.core.config;
 import dnc.engine.platform.config_text;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+
 namespace desktop {
 namespace ui = engine::config_text;
 using engine::config::Configuration;
@@ -26,7 +29,7 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens,
       CacheJob        job;
       ui::CacheResult result{};
       if (!job.start(token == "--precompile-cache", options, ui::Report::cli)) return 1;
-      while (!job.poll(result)) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      while (!job.poll(result)) std::this_thread::sleep_for(chrono::milliseconds(10));
       auto const& detail = result.status[static_cast<std::size_t>(ui::index(ui::languages, options.at("ui_language")))];
       auto        message = std::string(result.success ? "cache ok=1\n" : "cache ok=0\n") + detail + "\n";
       return emit(message) && result.success ? 0 : 1;
@@ -102,10 +105,10 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens,
     )
       return 2;
     std::string key(std::from_range, arg.substr(2, pos - 2)), setting(std::from_range, arg.substr(pos + 1));
-    std::ranges::replace(key, '-', '_');
+    ranges::replace(key, '-', '_');
     if (key == "audio_rate") key = "audio_sample_rate";
     if (!draft.contains(key) || !engine::config::valid(key, setting)) return 2;
-    if (key == "backend" && !std::ranges::any_of(engine::config::choices(), [&](auto const& choice) {
+    if (key == "backend" && !ranges::any_of(engine::config::choices(), [&](auto const& choice) {
       return choice.available && choice.name == setting;
     }))
       return 2;

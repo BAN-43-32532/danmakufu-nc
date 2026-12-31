@@ -1,13 +1,15 @@
 export module dnc.engine.platform.config_text;
 import std;
 
+namespace ranges = std::ranges;
+
 export namespace engine::config_text {
 using Text                      = std::array<std::string_view, 3>;
 inline constexpr auto languages = std::to_array<std::string_view>({"en", "zh-CN", "ja"});
 inline constexpr auto encodings = std::to_array<std::string_view>({"auto", "utf8", "cp932", "cp936"});
 
 constexpr auto index(auto const& keys, std::string_view value) noexcept -> int {
-  auto it = std::ranges::find(keys, value);
+  auto it = ranges::find(keys, value);
   return it == std::end(keys) ? 0 : static_cast<int>(it - std::begin(keys));
 }
 

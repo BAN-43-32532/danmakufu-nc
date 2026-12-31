@@ -3,6 +3,8 @@ import dnc.engine.core.type;
 import dnc.engine.graphics.backend;
 import dnc.engine.core.vfs;
 
+namespace ranges = std::ranges;
+
 namespace engine::session {
 namespace chrono = std::chrono;
 namespace {
@@ -54,12 +56,12 @@ auto RenderSession::start() -> bool {
   current                     = {};
   device_owner_->reset();
   auto const profiling = hooks_.profiling && hooks_.profiling();
-  auto       begin     = profiling ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+  auto       begin     = profiling ? chrono::steady_clock::now() : chrono::steady_clock::time_point{};
   auto       record    = [&](char const* phase) {
     if (!profiling) return;
-    auto end = std::chrono::steady_clock::now();
+    auto end = chrono::steady_clock::now();
     io::diagnostic(
-      std::format("graphics {}={:.4f}\n", phase, std::chrono::duration<double, std::milli>(end - begin).count())
+      std::format("graphics {}={:.4f}\n", phase, chrono::duration<double, std::milli>(end - begin).count())
     );
     begin = end;
   };
@@ -160,7 +162,7 @@ auto RenderSession::resize(unsigned w, unsigned h, bool refresh) -> void {
   device.width         = w;
   device.height        = h;
   auto const old_scale = scale;
-  scale                = std::ranges::min(
+  scale                = ranges::min(
     static_cast<float>(w) / static_cast<float>(width), static_cast<float>(h) / static_cast<float>(height)
   );
   if (gfx::uses_logical_canvas(present.filter)) scale = 1;
@@ -173,7 +175,7 @@ auto RenderSession::resize(unsigned w, unsigned h, bool refresh) -> void {
       auto const logical_h{static_cast<float>(image->pixels.height)};
       auto const s{
         scale > 1.f && !gfx::uses_logical_canvas(present.filter)
-          ? std::ranges::max(1.f, std::ranges::min({scale, 4096.f / logical_w, 4096.f / logical_h}))
+          ? ranges::max(1.f, ranges::min({scale, 4096.f / logical_w, 4096.f / logical_h}))
           : 1.f
       };
       auto const new_w{static_cast<unsigned>(std::lround(logical_w * s))};
@@ -361,7 +363,7 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
       for (unsigned x{}; x < w; ++x) {
         auto const from{row + static_cast<std::size_t>(x) * p.width / w};
         auto const to{static_cast<std::size_t>(y) * w + x};
-        std::ranges::copy_n(p.rgba.data() + from * 4, 4, scaled.data() + to * 4);
+        ranges::copy_n(p.rgba.data() + from * 4, 4, scaled.data() + to * 4);
       }
     }
     p = {.width = w, .height = height_out, .rgba = std::move(scaled)};
@@ -369,12 +371,12 @@ auto RenderSession::resolve(std::shared_ptr<GpuImage> const& image, bool mip) ->
   // Invalidated targets keep their residency entry across resize.
   bool const add = !image->mip.generation
                 && !image->handle.generation
-                && (!image->auto_scale || !std::ranges::contains(images, image));
+                && (!image->auto_scale || !ranges::contains(images, image));
   if (image->target) {
     auto const s =
       image->auto_scale && scale > 1.f && !gfx::uses_logical_canvas(present.filter)
-        ? std::ranges::max(
-            1.f, std::ranges::min({scale, 4096.f / static_cast<float>(p.width), 4096.f / static_cast<float>(p.height)})
+        ? ranges::max(
+            1.f, ranges::min({scale, 4096.f / static_cast<float>(p.width), 4096.f / static_cast<float>(p.height)})
           )
         : 1.f;
     image->target_scale = s;
@@ -492,7 +494,7 @@ auto RenderSession::scratch_for(gfx::RenderTargetHandle target) -> gfx::RenderTa
     w = static_cast<unsigned>(std::lround(static_cast<float>(width) * scale));
     h = static_cast<unsigned>(std::lround(static_cast<float>(height) * scale));
   } else if (target != output) {
-    auto const it = std::ranges::find_if(images, [&](auto const& image) { return image->rt == target; });
+    auto const it = ranges::find_if(images, [&](auto const& image) { return image->rt == target; });
     if (it == images.end()) {
       if (hooks_.failure) hooks_.failure("Unknown snapshot target");
       return {};
@@ -554,7 +556,7 @@ auto RenderSession::transform_canvas(math::Mat4 const& matrix, bool effect) -> v
 }
 
 auto RenderSession::prepare_frame() -> void {
-  auto before = drill ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+  auto before = drill ? chrono::steady_clock::now() : chrono::steady_clock::time_point{};
   for (auto const& item: pending_) {
     auto& batch  = item.batch == batches_.size() ? frame : batches_[item.batch];
     auto& draw   = batch.passes[item.pass].draws[item.draw];
@@ -562,7 +564,7 @@ auto RenderSession::prepare_frame() -> void {
     if (!item.image->glyph) item.image->bind_texture(draw, item.mip);
   }
   if (drill) {
-    times.resolve += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - before).count();
+    times.resolve += chrono::duration<double, std::milli>(chrono::steady_clock::now() - before).count();
     for (auto& batch: batches_) batch.timings = &times;
     frame.timings = &times;
   }
@@ -702,7 +704,7 @@ auto RenderSession::repeat_present() -> bool {
   gfx::RenderFrame repeat;
   repeat.presents.push_back(*last_present_);
   if (failed || !with_renderer([&](auto& gpu) { return gpu.submit(repeat); })) return false;
-  auto const start = std::chrono::steady_clock::now();
+  auto const start = chrono::steady_clock::now();
   if (!present_frame()) return false;
   present_time = chrono::duration_cast<chrono::nanoseconds>(chrono::steady_clock::now() - start);
   if (device.window) slot.submitted();
@@ -732,7 +734,7 @@ auto RenderSession::flush() -> void {
     recycle(frame);
     spare_.clear();
     spare_.swap(returned_);
-    std::ranges::reverse(spare_);
+    ranges::reverse(spare_);
     queued_draws = 0;
     queued_bytes = 0;
     break_sprites();
@@ -748,13 +750,13 @@ auto RenderSession::readback(gfx::RenderTargetHandle handle, image::Image& image
   if (!with_renderer([&](auto& gpu) { return gpu.readback_rgba(handle, w, h, data); })) return false;
   // Only script targets expose logical pixels. Keep raw canvas/output captures physical.
   auto const it =
-    std::ranges::find_if(images, [&](auto const& item) { return item->rt == handle && item->target_scale > 1.f; });
+    ranges::find_if(images, [&](auto const& item) { return item->rt == handle && item->target_scale > 1.f; });
   if (it != images.end()) {
     auto const& target = **it;
     int const   right = static_cast<int>(target.pixels.width), bottom = static_cast<int>(target.pixels.height);
     auto const  crop = rect.value_or(gfx::Region{0, 0, right, bottom});
-    int const   x0 = std::ranges::max(0, crop.left), y0 = std::ranges::max(0, crop.top);
-    int const   x1 = std::ranges::min(right, crop.right), y1 = std::ranges::min(bottom, crop.bottom);
+    int const   x0 = ranges::max(0, crop.left), y0 = ranges::max(0, crop.top);
+    int const   x1 = ranges::min(right, crop.right), y1 = ranges::min(bottom, crop.bottom);
     if (x0 >= x1 || y0 >= y1 || w != target.rt_width || h != target.rt_height) return false;
     // Round absolute edges so adjacent crops share a boundary even at fractional scales.
     auto edge = [&](int n) { return static_cast<unsigned>(std::lround(static_cast<float>(n) * target.target_scale)); };
@@ -779,10 +781,10 @@ auto RenderSession::readback(gfx::RenderTargetHandle handle, image::Image& image
   }
   if (rect) {
     gfx::Region r{
-      std::ranges::max(0, rect->left),
-      std::ranges::max(0, rect->top),
-      std::ranges::min(static_cast<int>(w), rect->right),
-      std::ranges::min(static_cast<int>(h), rect->bottom)
+      ranges::max(0, rect->left),
+      ranges::max(0, rect->top),
+      ranges::min(static_cast<int>(w), rect->right),
+      ranges::min(static_cast<int>(h), rect->bottom)
     };
     if (r.left >= r.right || r.top >= r.bottom) return false;
     auto stride = w;
@@ -791,7 +793,7 @@ auto RenderSession::readback(gfx::RenderTargetHandle handle, image::Image& image
     for (unsigned y = 0; y < h; ++y) {
       auto const dst = 4uz * y * w;
       auto const src = 4uz * ((static_cast<unsigned>(r.top) + y) * stride + static_cast<unsigned>(r.left));
-      if (src != dst) std::ranges::copy(std::span{data}.subspan(src, 4uz * w), data.data() + dst);
+      if (src != dst) ranges::copy(std::span{data}.subspan(src, 4uz * w), data.data() + dst);
     }
     data.resize(4uz * w * h);
   }
@@ -820,9 +822,9 @@ auto RenderSession::report_capture(image::Image const& pixels, std::string& repo
     int r = data[i], g = data[i + 1], b = data[i + 2];
     nonblack += r + g + b != 0;
     grayscale = grayscale && r == g && g == b;
-    darkest   = std::ranges::min(darkest, r);
-    lightest  = std::ranges::max(lightest, r);
-    colored  += std::ranges::max({r, g, b}) - std::ranges::min({r, g, b}) > 8;
+    darkest   = ranges::min(darkest, r);
+    lightest  = ranges::max(lightest, r);
+    colored  += ranges::max({r, g, b}) - ranges::min({r, g, b}) > 8;
     sum      += static_cast<unsigned>(54 * r + 183 * g + 19 * b);
   }
   release_scratch();
@@ -917,7 +919,7 @@ auto trim_quad(gfx::SpriteInstance& q, GpuImage const& image) noexcept -> bool {
   // A non-affine quad has a discontinuity along the original triangle diagonal.
   // Moving that diagonal would change interpolation even inside the retained area.
   auto const affine{[](float a, float b, float c, float d) {
-    auto const scale{std::ranges::max({1.f, std::abs(a), std::abs(b), std::abs(c), std::abs(d)})};
+    auto const scale{ranges::max({1.f, std::abs(a), std::abs(b), std::abs(c), std::abs(d)})};
     return std::abs((a - b) + (d - c)) <= scale * affine_tolerance;
   }};
   if (!affine(q.x, q.z, q.h, q.origin_y) || !affine(q.y, q.w, q.origin_x, q.angle_rad)) return true;
@@ -934,10 +936,10 @@ auto trim_quad(gfx::SpriteInstance& q, GpuImage const& image) noexcept -> bool {
   auto const clip{[](Axis axis, Interval bounds, unsigned size) {
     auto const [lo, hi] = bounds;
     auto& [a, z]        = axis;
-    auto const lower{static_cast<float>(lo - std::ranges::min(lo, trim_margin_texels)) / static_cast<float>(size)};
-    auto const upper{static_cast<float>(std::ranges::min(size, hi + trim_margin_texels)) / static_cast<float>(size)};
-    a = std::ranges::clamp(a, lower, upper);
-    z = std::ranges::clamp(z, lower, upper);
+    auto const lower{static_cast<float>(lo - ranges::min(lo, trim_margin_texels)) / static_cast<float>(size)};
+    auto const upper{static_cast<float>(ranges::min(size, hi + trim_margin_texels)) / static_cast<float>(size)};
+    a = ranges::clamp(a, lower, upper);
+    z = ranges::clamp(z, lower, upper);
   }};
   auto const src{q};
   clip({q.u0, q.u1}, {box.min_x, box.max_x}, image.src_width);
@@ -1028,7 +1030,7 @@ auto RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
     else pending_.push_back({batches_.size(), frame.passes.size() - 1, rows.size() - 1, owner, mip});
   };
   auto sampler = format ? gfx::sampler_mode::anisotropic_wrap : gfx::resolve_sprite_sampler(sprite_filter, linear);
-  if (std::ranges::any_of(object_filters, [](int f) { return f >= 0; })) {
+  if (ranges::any_of(object_filters, [](int f) { return f >= 0; })) {
     unsigned const fallback  = format ? 3u : sampler == gfx::sampler_mode::point_wrap ? 1u : 2u;
     auto           filter_id = [&](unsigned i, unsigned default_mode) {
       auto const id = object_filters[i];
@@ -1231,12 +1233,12 @@ auto RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
     if (lighting) {
       auto const n      = math::mul(math::Vec4{v.normal.x, v.normal.y, v.normal.z, 0}, normal_mat);
       auto const normal = math::normalize(math::Vec3{n.x, n.y, n.z});
-      lambert           = std::ranges::max(0.f, -math::dot(normal, light_dir));
+      lambert           = ranges::max(0.f, -math::dot(normal, light_dir));
       if (specular && lambert > 0 && material.power > 0) {
         auto const half_vector = math::normalize(
           math::Vec3{-view.m[0][2] - light_dir.x, -view.m[1][2] - light_dir.y, -view.m[2][2] - light_dir.z}
         );
-        highlight = std::pow(std::ranges::max(0.f, math::dot(normal, half_vector)), material.power);
+        highlight = std::pow(ranges::max(0.f, math::dot(normal, half_vector)), material.power);
       }
     }
     auto channel = [&](float ColorValue::* component) {

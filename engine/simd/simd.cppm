@@ -1,6 +1,8 @@
 export module dnc.engine.simd;
 import std;
 
+namespace ranges = std::ranges;
+
 export namespace engine::simd {
 enum class tier : std::uint8_t { scalar, sse2, sse41, avx2, avx512 };
 
@@ -137,7 +139,7 @@ auto text_blocks(TextRun run, std::span<char const> bytes) noexcept -> std::size
   std::size_t    offset{};
   while (bytes.size() - offset >= Width) {
     std::array<char, Width> raw;
-    std::ranges::copy(bytes.subspan(offset, Width), raw.begin());
+    ranges::copy(bytes.subspan(offset, Width), raw.begin());
     auto const v    = std::bit_cast<Pack>(raw);
     auto       stop = v > 127;
     switch (run) {
@@ -279,7 +281,7 @@ struct Logic {
       else {
         alignas(64) std::array<double, width> tmp{};
         x.write(tmp.data());
-        std::ranges::copy_n(tmp.data(), static_cast<std::ptrdiff_t>(count), a.data() + i);
+        ranges::copy_n(tmp.data(), static_cast<std::ptrdiff_t>(count), a.data() + i);
       }
     }
 

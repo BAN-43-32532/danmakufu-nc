@@ -5,6 +5,9 @@ import dnc.engine.core.vfs;
 import dnc.engine.asset.unicode;
 import dnc.vendor.deflate;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+
 namespace engine::archive {
 namespace {
 static_assert(std::to_underlying(Format::auto_detect) == std::to_underlying(vfs::IndexEncoding::automatic));
@@ -49,7 +52,7 @@ auto component(std::string_view s) -> bool {
     || s.back() == '.'
     || s.back() == ' '
     || s.find_first_of("\\/:*?\"<>|") != s.npos
-    || std::ranges::any_of(s, [](unsigned char c) { return c < 32; })
+    || ranges::any_of(s, [](unsigned char c) { return c < 32; })
   )
     return false;
   auto stem = s.substr(0, s.find('.'));
@@ -136,7 +139,7 @@ struct Temporary {
   auto open(fs::path const& parent) -> bool {
     static std::atomic_uint64_t serial{};
     for (int attempt = 0; attempt < 4; ++attempt) {
-      auto const tick    = std::chrono::steady_clock::now().time_since_epoch().count();
+      auto const tick    = chrono::steady_clock::now().time_since_epoch().count();
       auto       name    = (parent / std::format(".dnc-{}-{}.tmp", tick, ++serial)).native();
       auto       created = io::File::create(name);
       if (!created) continue;
@@ -149,7 +152,7 @@ struct Temporary {
 
   auto write(std::uint64_t pos, io::Bytes data, std::stop_token const& stop) -> bool {
     while (!data.empty()) {
-      auto const n = std::ranges::min(data.size(), 4uz << 20u);
+      auto const n = ranges::min(data.size(), 4uz << 20u);
       if (stop.stop_requested() || !file.write(pos, data.first(n))) return false;
       pos += n;
       data = data.subspan(n);
@@ -202,7 +205,7 @@ struct Batch {
   auto run(unsigned threads, auto make_worker) -> status {
     callback(progress);
     unsigned const n =
-      std::ranges::clamp(threads ? threads : std::ranges::min(8u, std::thread::hardware_concurrency()), 1u, 32u);
+      ranges::clamp(threads ? threads : ranges::min(8u, std::thread::hardware_concurrency()), 1u, 32u);
     std::vector<std::jthread> workers;
     for (unsigned j = 0; j < n && j < progress.total_items && !cancelled(); ++j)
       workers.emplace_back([&] {
@@ -235,7 +238,7 @@ auto media(std::string const& name) -> bool {
     ".JPG", ".JPEG", ".PNG", ".WEBP", ".OGG", ".MP3", ".WAV", ".FLAC", ".ZIP", ".7Z"
   };
   auto const dot = name.rfind('.');
-  return dot != name.npos && std::ranges::contains(types, folded(name.substr(dot)));
+  return dot != name.npos && ranges::contains(types, folded(name.substr(dot)));
 }
 
 auto compressor(int level) {
@@ -259,7 +262,7 @@ struct TableWord {
 auto patch(Buffer& out, TableWord field) -> void {
   auto const [pos, value] = field;
   auto word               = std::bit_cast<std::array<std::byte, 4>>(static_cast<std::uint32_t>(value));
-  std::ranges::copy(word, out.begin() + static_cast<std::ptrdiff_t>(pos));
+  ranges::copy(word, out.begin() + static_cast<std::ptrdiff_t>(pos));
 }
 
 auto encode(Buffer& table, std::string const& value, Format format) -> bool {
@@ -276,7 +279,7 @@ auto encode(Buffer& table, std::string const& value, Format format) -> bool {
       number(table, native.size());
       append(table, std::as_bytes(std::span(native)));
     } else {
-      auto units = std::filesystem::path{value}.u16string();
+      auto units = fs::path{value}.u16string();
       number(table, units.size());
       append(table, std::as_bytes(std::span(units)));
     }

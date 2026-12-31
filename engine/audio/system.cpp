@@ -3,6 +3,8 @@ import std;
 import dnc.engine.core.type;
 import dnc.engine.audio.mixer;
 
+namespace ranges = std::ranges;
+
 namespace engine::audio {
 auto woo_gain(double rate) -> double {
   if (rate <= 0) return 0;
@@ -122,7 +124,7 @@ auto AudioSystem::play(VoiceHandle handle, PlayParams params) -> status {
     return std::unexpected{error::invalid_argument};
   if (params.loop_end == 0 || params.loop_end > duration) params.loop_end = duration;
   if (params.loop_enable) {
-    params.loop_start  = std::ranges::max(0.0, params.loop_start);
+    params.loop_start  = ranges::max(0.0, params.loop_start);
     auto const loop    = pcm_loop(state.stream, params.loop_start, params.loop_end);
     params.loop_enable = params.loop_start < params.loop_end && loop.begin < loop.end;
   }
@@ -136,7 +138,7 @@ auto AudioSystem::play(VoiceHandle handle, PlayParams params) -> status {
   // Do not round an out-of-range start straight back to EOF when the mixer converts to PCM.
   auto const end = params.loop_enable ? pcm_frame(state.stream, params.loop_end) : state.stream.frames;
   if (!end || !state.stream.sample_rate) return std::unexpected(error::invalid_stream);
-  start             = std::ranges::clamp(start, 0.0, static_cast<double>(end - 1) / state.stream.sample_rate);
+  start             = ranges::clamp(start, 0.0, static_cast<double>(end - 1) / state.stream.sample_rate);
   params.start_time = start;
   slot->paused      = false;
   slot->pcm.reset();
@@ -208,7 +210,7 @@ auto AudioSystem::set_volume(VoiceHandle handle, double percent) -> status {
   auto*           slot = impl_->find(handle);
   if (!slot) return std::unexpected(error::invalid_handle);
   if (!std::isfinite(percent)) return std::unexpected(error::invalid_argument);
-  slot->state.volume = std::ranges::clamp(percent, 0.0, 100.0);
+  slot->state.volume = ranges::clamp(percent, 0.0, 100.0);
   slot->reset_fade();
   impl_->signal();
   return {};
@@ -220,7 +222,7 @@ auto AudioSystem::set_frequency_ratio(VoiceHandle handle, float ratio) -> status
   auto*           slot = impl_->find(handle);
   if (!slot) return std::unexpected(error::invalid_handle);
   slot->state.frequency_ratio =
-    std::ranges::clamp(static_cast<float>(ratio), static_cast<float>(1.0 / 1024.0), static_cast<float>(1024.0));
+    ranges::clamp(static_cast<float>(ratio), static_cast<float>(1.0 / 1024.0), static_cast<float>(1024.0));
   impl_->signal();
   return {};
 }
@@ -232,7 +234,7 @@ auto AudioSystem::set_pan(VoiceHandle handle, double pan) -> status {
   if (!std::isfinite(pan)) return std::unexpected(error::invalid_argument);
   // Woo computes DirectSound pan in hundredths of a decibel at SetPanRate time.
   auto& s                = slot->state;
-  s.pan                  = std::ranges::clamp(pan, -100.0, 100.0);
+  s.pan                  = ranges::clamp(pan, -100.0, 100.0);
   auto const rate        = s.volume / 100.0 * impl_->divisions[std::to_underlying(s.division)] / 100.0;
   auto const span        = static_cast<std::int32_t>(10000 * rate) / 2;
   auto const attenuation = static_cast<std::int32_t>(span * std::abs(s.pan) / 100.0);
@@ -257,7 +259,7 @@ auto AudioSystem::set_division_volume(division division, double percent) -> stat
   std::lock_guard guard{impl_->mutex};
   auto const      index = std::to_underlying(division);
   if (index >= impl_->divisions.size() || !std::isfinite(percent)) return std::unexpected(error::invalid_argument);
-  impl_->divisions[index] = std::ranges::clamp(percent, 0.0, 100.0);
+  impl_->divisions[index] = ranges::clamp(percent, 0.0, 100.0);
   impl_->signal();
   return {};
 }
@@ -320,7 +322,7 @@ auto AudioSystem::render_offline(VoiceHandle handle, std::span<float> samples) -
   if (!slot) return std::unexpected(error::invalid_handle);
   auto const& s = slot->state;
   if (samples.size() % s.stream.channels) return std::unexpected(error::invalid_argument);
-  std::ranges::fill(samples, 0.F);
+  ranges::fill(samples, 0.F);
   if (impl_->suspended || !s.playing || samples.empty()) return 0;
   if (!slot->pcm) {
     auto const start = pcm_frame(s.stream, slot->playback.seconds);

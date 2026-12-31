@@ -6,6 +6,8 @@ import dnc.engine.sim.world;
 import dnc.engine.script;
 import dnc.engine.script.dialect;
 
+namespace ranges = std::ranges;
+
 export namespace engine::script {
 class LineMap {
  public:
@@ -546,7 +548,7 @@ class ScriptRegistry {
   auto running(Id id) const -> bool {
     std::lock_guard guard(mutex_);
     auto            includes = [id](auto const& queue) {
-      return std::ranges::any_of(queue, [id](auto const& item) { return Hooks::id(item) == id; });
+      return ranges::any_of(queue, [id](auto const& item) { return Hooks::id(item) == id; });
     };
     return includes(running_) || includes(ready_) || includes(starting_);
   }
@@ -599,10 +601,10 @@ class ScriptRegistry {
         continue;
       }
       bool const                           ending = Hooks::ended(owner);
-      std::ranges::range_difference_t<Run> position{};
-      if constexpr (std::ranges::random_access_range<Run>) position = it - running_.begin();
+      ranges::range_difference_t<Run> position{};
+      if constexpr (ranges::random_access_range<Run>) position = it - running_.begin();
       if (!dispatch(owner, ending)) return;
-      if constexpr (std::ranges::random_access_range<Run>) it = running_.begin() + position;
+      if constexpr (ranges::random_access_range<Run>) it = running_.begin() + position;
       if (ending) {
         std::lock_guard guard(mutex_);
         it = running_.erase(it);

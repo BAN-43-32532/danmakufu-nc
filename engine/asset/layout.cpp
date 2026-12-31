@@ -4,9 +4,11 @@ import dnc.engine.core.callback;
 import dnc.engine.core.math;
 import dnc.engine.asset.unicode;
 
+namespace ranges = std::ranges;
+
 namespace engine::text {
 auto clamp_pixel(std::int64_t pixel) noexcept -> int {
-  return static_cast<int>(std::ranges::clamp(
+  return static_cast<int>(ranges::clamp(
     pixel,
     static_cast<std::int64_t>(std::numeric_limits<int>::min()),
     static_cast<std::int64_t>(std::numeric_limits<int>::max())
@@ -21,7 +23,7 @@ constexpr auto space(wchar_t ch) noexcept -> bool { return ch == L' ' || ch == L
 auto skip(View& s) -> bool {
   while (!s.empty()) {
     if (space(s.front())) s.remove_prefix(1);
-    else if (s.starts_with(L"//")) s.remove_prefix(std::ranges::min(s.size(), s.find_first_of(L"\r\n")));
+    else if (s.starts_with(L"//")) s.remove_prefix(ranges::min(s.size(), s.find_first_of(L"\r\n")));
     else if (s.starts_with(L"/*")) {
       auto n = s.find(L"*/", 2);
       if (n == s.npos) {
@@ -86,7 +88,7 @@ auto color_value(View value) -> std::optional<std::uint32_t> {
       if ((end == View::npos) != (i == 2)) return {};
       auto channel = integer(value.substr(0, end));
       if (!channel) return {};
-      rgb = rgb * 256 + static_cast<std::uint32_t>(std::ranges::clamp(*channel, 0, 255));
+      rgb = rgb * 256 + static_cast<std::uint32_t>(ranges::clamp(*channel, 0, 255));
       if (end != View::npos) value.remove_prefix(end + 1);
     }
   } else {
@@ -143,7 +145,7 @@ struct Tag {
           else invalid = true;
         } else if (auto n = integer(value)) {
           auto shift   = key[1] == L'r' ? 16u : key[1] == L'g' ? 8u : 0u;
-          auto channel = static_cast<std::uint32_t>(std::ranges::clamp(*n, 0, 255));
+          auto channel = static_cast<std::uint32_t>(ranges::clamp(*n, 0, 255));
           dst          = (dst & ~(255u << shift)) | (channel << shift);
         } else invalid = true;
       } else if (key == L"it") font.italic = value == L"1" || value == L"true";
@@ -218,7 +220,7 @@ auto layout_text(View source, LayoutOptions const& options, Measure measure, eng
   Mark current{.font = options.font, .ruby = {}};
   auto border = options.font.inset();
   auto finish = [&](bool advance) {
-    info.width  = std::ranges::max(info.width, line.width);
+    info.width  = ranges::max(info.width, line.width);
     info.height = clamp_pixel(std::int64_t{info.height} + line.height + (advance ? options.leading : 0));
     info.lines.emplace_back(std::move(line));
     line = Line{};
@@ -240,7 +242,7 @@ auto layout_text(View source, LayoutOptions const& options, Measure measure, eng
       if (options.width > 0 && !line.codes.empty() && line.width + width + extra >= options.width) finish(true);
       if (options.height > 0 && std::int64_t{info.height} + extent.height > options.height) return false;
       line.width  = clamp_pixel(line.width + width);
-      line.height = std::ranges::max(line.height, extent.height);
+      line.height = ranges::max(line.height, extent.height);
       line.codes.push_back(code);
     }
     return true;
@@ -311,13 +313,13 @@ auto layout_text(View source, LayoutOptions const& options, Measure measure, eng
         visible    = append(tag.base);
         auto units = ruby_units(tag.ruby);
         if (visible && units > 0 && !tag.ruby.empty()) {
-          auto const half  = std::ranges::max(1, clamp_pixel(std::int64_t{options.font.height / 2} + tag.size_offset));
+          auto const half  = ranges::max(1, clamp_pixel(std::int64_t{options.font.height / 2} + tag.size_offset));
           auto const width = measure(tag.base, current.font).width;
-          auto       pitch = std::ranges::max(0, clamp_pixel(std::int64_t{width} / units - half));
+          auto       pitch = ranges::max(0, clamp_pixel(std::int64_t{width} / units - half));
           if (options.extended) {
-            auto const span = std::ranges::max(std::int64_t{}, std::int64_t{width} - half / 2);
+            auto const span = ranges::max(std::int64_t{}, std::int64_t{width} - half / 2);
             auto const gap  = span / units - half / 2;
-            pitch = clamp_pixel(std::ranges::clamp(gap, std::int64_t{}, std::int64_t{half} * 6 / 5) + tag.pitch);
+            pitch = clamp_pixel(ranges::clamp(gap, std::int64_t{}, std::int64_t{half} * 6 / 5) + tag.pitch);
           }
           auto line_at = [&](std::size_t i) -> Line& { return i < info.lines.size() ? info.lines[i] : line; };
           if (start < info.lines.size() && index == line_at(start).codes.size()) {
@@ -353,7 +355,7 @@ place_text(TextInfo const& info, LayoutOptions const& options, engine::FunctionR
   if (options.height > 0 && options.vertical == Align::center) y += std::int64_t{options.height / 2} - info.height / 2;
   if (options.height > 0 && options.vertical == Align::bottom) y += std::int64_t{options.height} - info.height;
   int height{};
-  for (int i = std::ranges::max(1, info.first) - 1; i < info.last && std::cmp_less(i, info.lines.size()); ++i) {
+  for (int i = ranges::max(1, info.first) - 1; i < info.last && std::cmp_less(i, info.lines.size()); ++i) {
     auto const&  line = info.lines[static_cast<std::size_t>(i)];
     std::int64_t x    = i ? 0 : options.left;
     if (options.horizontal == Align::left && i && info.indent) x = options.font.height;
@@ -445,7 +447,7 @@ auto rasterize(GlyphAtlas& atlas, GlyphCacheKey const& key, RasterMetrics metric
   style.charset       = f.charset;
   style.underline     = f.underline != 0;
   style.italic        = f.italic != 0;
-  style.font_size_px  = static_cast<float>(std::ranges::max(1, metrics.pixels));
+  style.font_size_px  = static_cast<float>(ranges::max(1, metrics.pixels));
   style.raster_scale  = metrics.scale;
   style.top_color     = math::Color::from_argb_u32(f.top);
   style.bottom_color  = math::Color::from_argb_u32(f.bottom);

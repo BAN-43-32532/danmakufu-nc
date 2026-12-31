@@ -9,6 +9,9 @@ import dnc.engine.core.math;
 import dnc.engine.script.client;
 import dnc.engine.script.bind;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+
 namespace {
 using namespace engine::script;
 static_assert(std::constructible_from<ScriptValue, TypeData*, bool>);
@@ -57,7 +60,7 @@ struct DxProbe {
   [[= ScriptFn{}]] auto Add(Args args) -> double { return args.whole + args.fraction; }
 
   [[= ScriptFn{.name = "Many"}]] auto variadic(int base, std::span<ScriptValue const> rest) -> double {
-    return base + std::ranges::fold_left(rest, 0., [](double total, ScriptValue const& value) {
+    return base + ranges::fold_left(rest, 0., [](double total, ScriptValue const& value) {
       return total + value.as_real();
     });
   }
@@ -1204,8 +1207,8 @@ void utf16_include_owner() {
   auto  result = expand(wide, woo, cache);
   check(result && result->used_fallback && !result->manifest_hit && fs::is_empty(dir));
   check(fs::remove(dir));
-  check(std::ranges::contains(reads, std::wstring{L"/img/stg/03_enmback.dnh"}));
-  check(std::ranges::contains(reads, std::wstring{L"/img/stg/04_enmback.dnh"}));
+  check(ranges::contains(reads, std::wstring{L"/img/stg/03_enmback.dnh"}));
+  check(ranges::contains(reads, std::wstring{L"/img/stg/04_enmback.dnh"}));
   auto const tail = lines.lookup(24);
   check(tail.path == L"/enm/lib_Control.dnh" && tail.line_start_original + 24 - tail.line_start == 24);
   check(!expand(root, woo) && !expand(wide, strict));
@@ -1218,7 +1221,7 @@ void utf16_include_owner() {
   files[L"/stg/03_enmback.dnh"] = "// preferred";
   auto preferred                = expand(wide, woo);
   check(
-    preferred && !preferred->used_fallback && !std::ranges::contains(reads, std::wstring{L"/img/stg/03_enmback.dnh"})
+    preferred && !preferred->used_fallback && !ranges::contains(reads, std::wstring{L"/img/stg/03_enmback.dnh"})
   );
   files.erase(L"/stg/03_enmback.dnh");
   files.erase(L"/img/stg/03_enmback.dnh");
@@ -1475,7 +1478,7 @@ void typed_cases(TypeRegistry& types, Runtime& runtime, fs::path const& path) {
   runtime.options.mode = Jit::off;
   Cache cache{path.wstring(), 456};
   typed_execution(types, sx, cache);
-  auto const file = std::ranges::find_if(fs::directory_iterator(path), [](auto const& entry) {
+  auto const file = ranges::find_if(fs::directory_iterator(path), [](auto const& entry) {
     return entry.path().extension() == ".ir";
   });
   check(file != fs::directory_iterator{});
@@ -1788,14 +1791,14 @@ int main(int argc, char** argv) {
   nested_events(types, Jit::off);
   nested_events(types, Jit::sync);
   auto const path =
-    fs::current_path() / std::format("vm-cache-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+    fs::current_path() / std::format("vm-cache-{}", chrono::steady_clock::now().time_since_epoch().count());
   check(fs::create_directory(path));
   typed_cases(types, runtime, path);
   event_storage();
   event_routes(types, path);
   Cache cache{path.wstring(), 123};
   execution(types, cache);
-  check(std::ranges::any_of(fs::directory_iterator(path), [](auto const& entry) {
+  check(ranges::any_of(fs::directory_iterator(path), [](auto const& entry) {
     return entry.path().extension() == ".ir";
   }));
   cache.manifest = true;

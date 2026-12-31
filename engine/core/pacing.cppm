@@ -2,6 +2,8 @@ export module dnc.engine.core.pacing;
 import std;
 import dnc.engine.core.type;
 
+namespace ranges = std::ranges;
+
 export namespace engine::pacing {
 // ceil(.99 n) = n - floor(n / 100). A 120-frame window only needs the largest
 // two observations, retaining their multiplicity when the maximum is repeated.
@@ -9,14 +11,14 @@ using FrameIntervals = std::array<std::int64_t, 120>;
 
 [[nodiscard]] constexpr auto p99(FrameIntervals const& samples, std::size_t count) noexcept -> std::int64_t {
   static_assert(FrameIntervals{}.size() < 200);
-  auto const n      = std::ranges::min(count, samples.size());
+  auto const n      = ranges::min(count, samples.size());
   auto const window = std::span{samples}.first(n);
-  if (n < 100) return n ? std::ranges::max(window) : 0;
+  if (n < 100) return n ? ranges::max(window) : 0;
   auto high   = std::numeric_limits<std::int64_t>::lowest();
   auto second = high;
   for (auto const value: window) {
-    second = std::ranges::max(second, std::ranges::min(high, value));
-    high   = std::ranges::max(high, value);
+    second = ranges::max(second, ranges::min(high, value));
+    high   = ranges::max(high, value);
   }
   return second;
 }
@@ -66,7 +68,7 @@ class BacklogPacer {
   auto discard(std::size_t count) noexcept -> void {
     while (count && head_ != tail_) {
       auto&      cohort = queue_[head_ % queue_.size()];
-      auto const n      = std::ranges::min(count, cohort.count);
+      auto const n      = ranges::min(count, cohort.count);
       count            -= n;
       cohort.count     -= n;
       if (!cohort.count) ++head_;
@@ -108,15 +110,15 @@ class BacklogPacer {
     s.production       = std::lerp(s.production, static_cast<double>(produced), policy_.ema_alpha);
     // Correct carry-over even below the soft watermark, otherwise a constant stream
     // can preserve the deficit from the first few EWMA samples indefinitely.
-    auto const backlog = ready_pending - std::ranges::min(ready_pending, produced);
-    auto const excess  = ready_pending - std::ranges::min(ready_pending, policy_.soft_backlog);
+    auto const backlog = ready_pending - ranges::min(ready_pending, produced);
+    auto const excess  = ready_pending - ranges::min(ready_pending, policy_.soft_backlog);
     auto const due     = quota(
-      std::ranges::max(
+      ranges::max(
         1.0, s.production + policy_.catchup_gain * (static_cast<double>(backlog) + static_cast<double>(excess))
       )
     );
     // Accrue once, even if no slack callback runs. A replan cannot charge the same frame twice.
-    s.debt   = due + std::ranges::min(s.debt, ready_pending - due);
+    s.debt   = due + ranges::min(s.debt, ready_pending - due);
     minimum_ = 0;
     if (ready_pending >= policy_.hard_backlog || s.oldest_age_frames >= policy_.max_age_frames) {
       minimum_ = due;
@@ -126,15 +128,15 @@ class BacklogPacer {
 
   [[nodiscard]] auto plan_budget(std::uint64_t slack_budget_ns) const noexcept -> Plan {
     auto const& s      = stats_;
-    auto const  floor  = minimum_ - std::ranges::min(minimum_, s.completed);
-    auto const  fit    = static_cast<double>(slack_budget_ns) / std::ranges::max(1.0, s.ewma_step_ns);
+    auto const  floor  = minimum_ - ranges::min(minimum_, s.completed);
+    auto const  fit    = static_cast<double>(slack_budget_ns) / ranges::max(1.0, s.ewma_step_ns);
     auto const  target = fit >= static_cast<double>(s.debt) ? s.debt : static_cast<std::size_t>(fit);
-    return {floor, std::ranges::max(floor, target), minimum_ != 0};
+    return {floor, ranges::max(floor, target), minimum_ != 0};
   }
 
   auto on_step_done(std::uint64_t step_ns) noexcept -> void {
     auto&      s    = stats_;
-    auto const cost = static_cast<double>(std::ranges::max(std::uint64_t{1}, step_ns));
+    auto const cost = static_cast<double>(ranges::max(std::uint64_t{1}, step_ns));
     s.ewma_step_ns  = s.ewma_step_ns > 0 ? std::lerp(s.ewma_step_ns, cost, policy_.ema_alpha) : cost;
     ++s.completed;
     if (s.debt) --s.debt;

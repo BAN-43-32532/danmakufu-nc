@@ -20,6 +20,8 @@ import dnc.engine.graphics.com;
 import dnc.engine.graphics.vk_instance;
 import dnc.engine.core.type;
 
+namespace ranges = std::ranges;
+
 namespace engine::graphics {
 using detail::Com;
 
@@ -67,7 +69,7 @@ auto system_white(std::wstring_view device, std::string& id) noexcept -> float {
       .SDRWhiteLevel = {}
     };
     if (DisplayConfigGetDeviceInfo(&white.header) == ERROR_SUCCESS && white.SDRWhiteLevel)
-      return std::ranges::clamp(static_cast<float>(white.SDRWhiteLevel) * 80.f / 1000.f, 80.f, 500.f);
+      return ranges::clamp(static_cast<float>(white.SDRWhiteLevel) * 80.f / 1000.f, 80.f, 500.f);
   }
   return 200;
 }

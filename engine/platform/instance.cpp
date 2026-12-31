@@ -2,12 +2,15 @@ module dnc.engine.platform;
 import std;
 import dnc.engine.platform.target;
 
+namespace fs = std::filesystem;
+namespace ranges = std::ranges;
+
 namespace engine::platform {
 auto instance_key(std::string_view app, std::string_view directory) -> std::string {
   std::string path{directory};
-  std::ranges::replace(path, '\\', '/');
+  ranges::replace(path, '\\', '/');
   auto normalized =
-    std::filesystem::path(std::u8string_view{reinterpret_cast<char8_t const*>(path.data()), path.size()})
+    fs::path(std::u8string_view{reinterpret_cast<char8_t const*>(path.data()), path.size()})
       .lexically_normal()
       .generic_u8string();
   while (normalized.size() > 1 && normalized.back() == '/') normalized.pop_back();

@@ -14,6 +14,8 @@ import dnc.vendor.intrinsic;
 #endif
 import dnc.engine.core.type;
 
+namespace ranges = std::ranges;
+
 namespace engine::image {
 namespace {
 using byte                       = std::uint8_t;
@@ -40,14 +42,14 @@ constexpr auto four_cc = 4u, texture_2d = 3u, cube = 4u;
 using Format = graphics::pixel_format;
 
 auto surface(bytes_view data) -> result<Surface> {
-  if (data.size() < legacy_size || !std::ranges::starts_with(data, std::string_view{"DDS "})) return invalid;
+  if (data.size() < legacy_size || !ranges::starts_with(data, std::string_view{"DDS "})) return invalid;
   auto const* p = data.data();
   if (le32(p + 4) != 124 || le32(p + 76) != 32) return invalid;
   if (le32(p + 112) || le32(p + 24) > 1 || !(le32(p + 80) & four_cc)) return std::unexpected(error::unsupported_format);
   auto w = le32(p + 16), h = le32(p + 12);
   if (!w || !h || std::uint64_t{w} * h > max_pixels) return invalid;
   auto const code   = data.subspan(84, 4);
-  auto const is     = [&](std::string_view tag) { return std::ranges::equal(code, tag); };
+  auto const is     = [&](std::string_view tag) { return ranges::equal(code, tag); };
   auto       offset = legacy_size;
   Surface    out{};
   auto&      f = out.format;
@@ -81,14 +83,14 @@ auto surface(bytes_view data) -> result<Surface> {
   else if (is("ATI1") || is("BC4U")) f = Format::bc4;
   else if (is("ATI2") || is("BC5U")) f = Format::bc5;
   else return std::unexpected(error::unsupported_format);
-  out.levels = std::ranges::max(1u, le32(p + 28));
+  out.levels = ranges::max(1u, le32(p + 28));
   if (!graphics::valid_chain(f, w, h, out.levels, data.size() - offset)) return invalid;
   for (unsigned i{}; i < out.levels; ++i) {
     auto& level = out.mip[i];
     level       = graphics::mip_layout(f, w, h, offset);
     offset     += level.slice_size;
-    w           = std::ranges::max(1u, w / 2);
-    h           = std::ranges::max(1u, h / 2);
+    w           = ranges::max(1u, w / 2);
+    h           = ranges::max(1u, h / 2);
   }
   return out;
 }
@@ -127,12 +129,12 @@ auto dds_header(bytes_view data) -> result<ImageInfo> {
 
 auto header(bytes_view data, Image* output) -> result<ImageInfo> {
   auto const* p = data.data();
-  if (std::ranges::starts_with(data, std::string_view{"DDS "})) return dds_header(data);
+  if (ranges::starts_with(data, std::string_view{"DDS "})) return dds_header(data);
   // RIFF size excludes its FourCC and size field. Only still images have a single texture payload.
   if (
     data.size() >= 12
-    && std::ranges::starts_with(data, std::string_view{"RIFF"})
-    && std::ranges::equal(data.subspan(8, 4), std::string_view{"WEBP"})
+    && ranges::starts_with(data, std::string_view{"RIFF"})
+    && ranges::equal(data.subspan(8, 4), std::string_view{"WEBP"})
   ) {
     if (le32(p + 4) != data.size() - 8) return invalid;
     WebPBitstreamFeatures features{};
@@ -147,12 +149,12 @@ auto header(bytes_view data, Image* output) -> result<ImageInfo> {
     };
   }
   if (
-    std::ranges::starts_with(data, std::string_view{"GIF87a"})
-    || std::ranges::starts_with(data, std::string_view{"GIF89a"})
+    ranges::starts_with(data, std::string_view{"GIF87a"})
+    || ranges::starts_with(data, std::string_view{"GIF89a"})
   )
     return decode_media(data, image_format::gif, output);
   constexpr auto signature = std::to_array<byte>({137, 80, 78, 71, 13, 10, 26, 10});
-  if (std::ranges::starts_with(data, signature)) {
+  if (ranges::starts_with(data, signature)) {
     if (data.size() < 33 || be32(p + 8) != 13 || be32(p + 12) != 0x49484452 || p[26] || p[27] || p[28] > 1)
       return invalid;
     constexpr auto channels = std::to_array<byte>({1, 0, 3, 1, 2, 0, 4});
@@ -194,7 +196,7 @@ auto header(bytes_view data, Image* output) -> result<ImageInfo> {
 }
 
 auto put(Image& image, unsigned x, unsigned y, pixel const& color) -> void {
-  std::ranges::copy(color, image.rgba.data() + 4uz * (y * image.width + x));
+  ranges::copy(color, image.rgba.data() + 4uz * (y * image.width + x));
 }
 
 auto expand5(unsigned value) -> byte { return static_cast<byte>((value << 3u) | (value >> 2u)); }
@@ -290,7 +292,7 @@ template<unsigned Count = 4>
 auto load_pixel(byte const* src) -> __m128i {
   int bits{};
   static_assert(Count <= sizeof bits);
-  std::ranges::copy(std::as_bytes(std::span(src, Count)), std::as_writable_bytes(std::span(&bits, 1)).begin());
+  ranges::copy(std::as_bytes(std::span(src, Count)), std::as_writable_bytes(std::span(&bits, 1)).begin());
   return _mm_cvtsi32_si128(bits);
 }
 
@@ -299,7 +301,7 @@ auto store_pixel(byte* dst, __m128i x) -> void {
   // A four-byte RGB store would overwrite the next residual for in-place rows.
   int const bits = _mm_cvtsi128_si32(x);
   static_assert(Stride <= sizeof bits);
-  std::ranges::copy(
+  ranges::copy(
     std::as_bytes(std::span(&bits, 1)).first(Stride), std::as_writable_bytes(std::span(dst, Stride)).begin()
   );
 }
@@ -308,17 +310,17 @@ auto store_pixel(byte* dst, __m128i x) -> void {
 // Copy the representation through byte spans so all row offsets stay valid.
 auto load_vector(byte const* src) noexcept -> __m128i {
   __m128i value{};
-  std::ranges::copy(std::as_bytes(std::span{src, sizeof(value)}), std::as_writable_bytes(std::span{&value, 1}).begin());
+  ranges::copy(std::as_bytes(std::span{src, sizeof(value)}), std::as_writable_bytes(std::span{&value, 1}).begin());
   return value;
 }
 
 auto store_vector(byte* dst, __m128i value) noexcept -> void {
-  std::ranges::copy(std::as_bytes(std::span{&value, 1}), std::as_writable_bytes(std::span{dst, sizeof(value)}).begin());
+  ranges::copy(std::as_bytes(std::span{&value, 1}), std::as_writable_bytes(std::span{dst, sizeof(value)}).begin());
 }
 
 auto unfilter_up_sse2(byte* dst, byte const* src, byte const* prev, std::size_t n) -> void {
   if (!prev) {
-    if (dst != src) std::ranges::copy_n(src, static_cast<std::ptrdiff_t>(n), dst);
+    if (dst != src) ranges::copy_n(src, static_cast<std::ptrdiff_t>(n), dst);
     return;
   }
   std::size_t i{};
@@ -332,7 +334,7 @@ auto unfilter_up_sse2(byte* dst, byte const* src, byte const* prev, std::size_t 
 
 template<unsigned Stride>
 auto unfilter_sub_sse2(byte* dst, byte const* src, std::size_t n) -> void {
-  if (dst != src) std::ranges::copy_n(src, Stride, dst);
+  if (dst != src) ranges::copy_n(src, Stride, dst);
   auto        a = load_pixel<Stride>(dst);
   std::size_t i = Stride;
   if constexpr (Stride == 4) {
@@ -423,10 +425,10 @@ auto unfilter(byte filter, byte* dst, bytes_view row, byte const* prev, unsigned
   } else
 #endif
     if (filter == 0) {
-    if (dst != src) std::ranges::copy_n(src, static_cast<std::ptrdiff_t>(n), dst);
+    if (dst != src) ranges::copy_n(src, static_cast<std::ptrdiff_t>(n), dst);
   } else if (filter == 2) {
     if (!prev) {
-      if (dst != src) std::ranges::copy_n(src, static_cast<std::ptrdiff_t>(n), dst);
+      if (dst != src) ranges::copy_n(src, static_cast<std::ptrdiff_t>(n), dst);
     } else {
       for (std::size_t i = 0; i < n; ++i) dst[i] = static_cast<byte>(src[i] + prev[i]);
     }
@@ -535,7 +537,7 @@ struct Png {
     auto const first = sample(0);
     if (type == 3) {
       if (first >= palette.size() / 3) return false;
-      std::ranges::copy_n(palette.data() + 3uz * first, 3, color.data());
+      ranges::copy_n(palette.data() + 3uz * first, 3, color.data());
       color[3] = first < alpha.size() ? alpha[first] : byte{255};
     } else {
       auto const gray = reduce(first);
@@ -600,7 +602,7 @@ struct Png {
       );
     if (consumed > compressed.size()) return fail("size_mismatch");
     // Some legacy encoders pad the IDAT payload after the Adler trailer.
-    if (!std::ranges::all_of(compressed.subspan(consumed), [](byte v) { return v == 0; }))
+    if (!ranges::all_of(compressed.subspan(consumed), [](byte v) { return v == 0; }))
       return fail("trailing_nonzero");
     image.rgba.resize(4ull * image.width * image.height);
     for (auto pass: layout) {
@@ -675,7 +677,7 @@ auto bmp_rle(bytes_view data, Image& image, std::span<pixel const> palette, bool
   if (!walk(false)) return false;
   image.rgba.resize(4uz * image.width * image.height);
   // Skipped pixels (delta, early end of line or bitmap) use palette entry zero.
-  for (std::size_t i{}; i < image.rgba.size(); i += 4) std::ranges::copy(palette.front(), image.rgba.data() + i);
+  for (std::size_t i{}; i < image.rgba.size(); i += 4) ranges::copy(palette.front(), image.rgba.data() + i);
   return walk(true);
 }
 
@@ -819,7 +821,7 @@ auto prepare_texture(std::span<std::byte const> bytes, bool keyed, DecodeDiagnos
   if (
     !keyed
     && bytes.size() >= legacy_size
-    && std::ranges::equal(bytes.first(4), std::as_bytes(std::span{"DDS ", 4}))
+    && ranges::equal(bytes.first(4), std::as_bytes(std::span{"DDS ", 4}))
     && (std::to_integer<unsigned>(bytes[80]) & four_cc)
   ) {
     auto const parsed = dds_surface(bytes);
@@ -861,14 +863,14 @@ auto analyze_alpha(Image& image) noexcept -> void {
       image.opaque &= alpha == 255;
       if (!alpha) continue;
       image.has_semi_alpha |= alpha != 255;
-      left                  = std::ranges::min(left, x);
+      left                  = ranges::min(left, x);
       right                 = x + 1;
     }
     if (!right) continue;
     if (!box.valid) box = {left, y, right, y + 1, true};
     else {
-      box.min_x = std::ranges::min(box.min_x, left);
-      box.max_x = std::ranges::max(box.max_x, right);
+      box.min_x = ranges::min(box.min_x, left);
+      box.max_x = ranges::max(box.max_x, right);
       box.max_y = y + 1;
     }
   }
@@ -918,13 +920,13 @@ auto decode(std::span<std::byte const> bytes, DecodeDiagnostic* diagnostic) -> r
     if (f == Format::rgba8_unorm || f == Format::bgra8_unorm) {
       image.rgba.assign_range(payload);
       if (f == Format::bgra8_unorm)
-        for (auto i = 0uz; i < payload.size(); i += 4) std::ranges::swap(image.rgba[i], image.rgba[i + 2]);
+        for (auto i = 0uz; i < payload.size(); i += 4) ranges::swap(image.rgba[i], image.rgba[i + 2]);
     } else if (f == Format::bc4 || f == Format::bc5) {
       // Each BC4 channel uses the BC3 alpha palette and 16 three-bit indices.
       auto const channel = [](byte const* p, unsigned n) -> byte {
         auto const a = unsigned{p[0]}, b = unsigned{p[1]};
         auto const bit   = n * 3;
-        auto const start = std::ranges::min(bit / 8, 4u);
+        auto const start = ranges::min(bit / 8, 4u);
         auto const index = (le16(p + 2 + start) >> (bit - start * 8)) & 7u;
         if (index < 2) return p[index];
         if (a > b) return static_cast<byte>(((8 - index) * a + (index - 1) * b) / 7);
@@ -1048,7 +1050,7 @@ auto encode_ppm(Image const& image) -> result<std::vector<std::byte>> {
   if (!w || !h || std::uint64_t{w} * h > max_pixels || image.rgba.size() != std::uint64_t{w} * h * 4) return invalid;
   auto const             header = std::format("P6\n{} {}\n255\n", w, h);
   std::vector<std::byte> out(header.size() + std::size_t{w} * h * 3);
-  std::ranges::copy(std::as_bytes(std::span(header)), out.begin());
+  ranges::copy(std::as_bytes(std::span(header)), out.begin());
   auto dst = header.size();
   for (std::size_t i = 0; i < image.rgba.size(); i += 4) {
     out[dst++] = static_cast<std::byte>(image.rgba[i + 0]);
@@ -1087,8 +1089,8 @@ auto dilate_alpha_edges(Image& image) -> void {
       if (dst[3]) continue;
       unsigned                count{};
       std::array<unsigned, 3> sum{};
-      for (auto j = y ? y - 1 : 0; j <= std::ranges::min(y + 1, image.height - 1); ++j)
-        for (auto i = x ? x - 1 : 0; i <= std::ranges::min(x + 1, image.width - 1); ++i) {
+      for (auto j = y ? y - 1 : 0; j <= ranges::min(y + 1, image.height - 1); ++j)
+        for (auto i = x ? x - 1 : 0; i <= ranges::min(x + 1, image.width - 1); ++i) {
           auto const* src = image.rgba.data() + 4uz * (j * image.width + i);
           if (src[3]) {
             ++count;

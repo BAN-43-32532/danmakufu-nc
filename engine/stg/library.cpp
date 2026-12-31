@@ -4,6 +4,8 @@ import std;
 import dnc.engine.core.utility;
 import dnc.engine.session.vfs_host;
 
+namespace ranges = std::ranges;
+
 namespace engine::stg {
 auto Paths::get_system_resource_directory() -> std::string { return module_directory() + "resource/"; }
 
@@ -33,7 +35,7 @@ auto Paths::get_common_data_path(std::string const& script_path, std::string_vie
 }
 
 auto Paths::extend_relative_to_full(std::string_view dir, std::string path) -> std::string {
-  std::ranges::replace(path, '\\', '/');
+  ranges::replace(path, '\\', '/');
   if (path.starts_with("./")) path = std::string(dir) + path.substr(2);
   // Legacy directives use a leading slash for game-relative paths. Preserve
   // drive and UNC paths, and paths already expanded against the POSIX game root.

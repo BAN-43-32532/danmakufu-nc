@@ -7,6 +7,9 @@ import dnc.engine.core.type;
 import dnc.engine.core.math;
 import dnc.engine.graphics.shader;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+
 namespace engine::graphics::detail {
 struct ReadbackSize {
   std::uint32_t& width;
@@ -72,12 +75,12 @@ inline constexpr double m1 = 2610.0 / 16384, m2 = 2523.0 / 32, c1 = 3424.0 / 409
 }  // namespace pq
 
 [[nodiscard]] constexpr auto nits_to_pq(float nits) noexcept -> float {
-  auto p = std::pow(static_cast<double>(std::ranges::clamp(nits, 0.f, 10000.f)) / 10000, pq::m1);
+  auto p = std::pow(static_cast<double>(ranges::clamp(nits, 0.f, 10000.f)) / 10000, pq::m1);
   return static_cast<float>(std::pow((pq::c1 + pq::c2 * p) / (1 + pq::c3 * p), pq::m2));
 }
 
 [[nodiscard]] constexpr auto pq_to_nits(float value) noexcept -> float {
-  auto p = std::pow(static_cast<double>(std::ranges::clamp(value, 0.f, 1.f)), 1 / pq::m2);
+  auto p = std::pow(static_cast<double>(ranges::clamp(value, 0.f, 1.f)), 1 / pq::m2);
   return static_cast<float>(10000 * std::pow((p > pq::c1 ? p - pq::c1 : 0.) / (pq::c2 - pq::c3 * p), 1 / pq::m1));
 }
 
@@ -87,13 +90,13 @@ inline constexpr double m1 = 2610.0 / 16384, m2 = 2523.0 / 32, c1 = 3424.0 / 409
     h.black_nits       = -1.f;
     h.paper_white_nits = h.peak_nits = h.ui_nits = 0.f;
   }
-  if (h.black_nits < 0) h.black_nits = display.max_nits > 0 ? std::ranges::clamp(display.min_nits, 0.f, 2.f) : 0.f;
+  if (h.black_nits < 0) h.black_nits = display.max_nits > 0 ? ranges::clamp(display.min_nits, 0.f, 2.f) : 0.f;
   if (h.paper_white_nits == 0.f)
     h.paper_white_nits = display.max_nits > 0 && display.sdr_white_nits > 0
-                         ? std::ranges::clamp(display.sdr_white_nits, 80.f, 500.f)
+                         ? ranges::clamp(display.sdr_white_nits, 80.f, 500.f)
                          : 200.f;
   if (h.peak_nits == 0.f)
-    h.peak_nits = display.max_nits > 0 ? std::ranges::clamp(display.max_nits, 250.f, 10000.f) : 1000.f;
+    h.peak_nits = display.max_nits > 0 ? ranges::clamp(display.max_nits, 250.f, 10000.f) : 1000.f;
   if (h.ui_nits == 0) h.ui_nits = h.paper_white_nits;
   return h;
 }
@@ -105,12 +108,12 @@ inline constexpr double m1 = 2610.0 / 16384, m2 = 2523.0 / 32, c1 = 3424.0 / 409
   if (raw <= 1.f) return 1.f;
   if (resolved.paper_white_nits <= 0.f || resolved.peak_nits <= 0.f) return raw;
 
-  float const headroom = std::ranges::max(1.f, resolved.peak_nits / std::ranges::max(80.f, resolved.paper_white_nits));
+  float const headroom = ranges::max(1.f, resolved.peak_nits / ranges::max(80.f, resolved.paper_white_nits));
   if (headroom <= 1.01f) return 1.f;
   // Above white, linear_light rises by 2.2 per unit of encoded gain.
   float const max_gain = 1.f + (headroom - 1.f) / 2.2f;
   float const over     = raw - 1.f;
-  float const room     = std::ranges::max(0.f, max_gain - 1.f);
+  float const room     = ranges::max(0.f, max_gain - 1.f);
   return 1.f + (room > 0.f ? room * over / (room + over) : 0.f);
 }
 
@@ -424,7 +427,7 @@ struct SkinVertex {
 static_assert(sizeof(SkinVertex) == 64);
 
 constexpr auto target_extent(unsigned logical, bool strict_gt = true) -> unsigned {
-  if (!strict_gt) return logical <= 16384 ? std::bit_ceil(std::ranges::max(logical, 1u)) : 0;
+  if (!strict_gt) return logical <= 16384 ? std::bit_ceil(ranges::max(logical, 1u)) : 0;
   return logical && logical < 16384 ? std::bit_ceil(logical + 1) : 0;
 }
 
@@ -467,7 +470,7 @@ class ScratchArena {
     if (!n || n > std::numeric_limits<std::size_t>::max() / sizeof(T)) return {};
     for (;; ++page_) {
       if (page_ == pages_.size()) {
-        auto const capacity = std::ranges::max(n, 65536uz / sizeof(T));
+        auto const capacity = ranges::max(n, 65536uz / sizeof(T));
         pages_.push_back({.data = std::make_unique_for_overwrite<T[]>(capacity), .capacity = capacity});
       }
       auto& page = pages_[page_];
@@ -526,10 +529,10 @@ inline auto sampling_bounds(Draw2d const& draw, bool quad_only = false) noexcept
   std::array<float, 4> bounds{1, 1, 0, 0};
   for (auto const& v: vertices) {
     if (v.u < -.0001f || v.u > 1.0001f || v.v < -.0001f || v.v > 1.0001f) return {};
-    bounds[0] = std::ranges::min(bounds[0], v.u);
-    bounds[1] = std::ranges::min(bounds[1], v.v);
-    bounds[2] = std::ranges::max(bounds[2], v.u);
-    bounds[3] = std::ranges::max(bounds[3], v.v);
+    bounds[0] = ranges::min(bounds[0], v.u);
+    bounds[1] = ranges::min(bounds[1], v.v);
+    bounds[2] = ranges::max(bounds[2], v.u);
+    bounds[3] = ranges::max(bounds[3], v.v);
   }
   if (vertices.size() == 6 || (draw.primitive == topology::triangle_strip && vertices.size() == 4)) {
     unsigned corners{};
@@ -640,13 +643,13 @@ auto snapshot_feedback(RenderFrame& frame, auto&& texture_for, auto&& scratch_fo
     };
     auto const reads_mesh = [&](DrawMesh3d const& draw) { return inverse(draw) || draw.texture == active; };
     auto const reads_draw = [&](auto const& draw) {
-      return inverse(draw) || draw.texture == active || std::ranges::contains(draw.shader.textures, active);
+      return inverse(draw) || draw.texture == active || ranges::contains(draw.shader.textures, active);
     };
     if (
       !active.generation
-      || (std::ranges::none_of(pass.meshes, reads_mesh)
-          && std::ranges::none_of(pass.draws, reads_draw)
-          && std::ranges::none_of(pass.sprites, reads_draw))
+      || (ranges::none_of(pass.meshes, reads_mesh)
+          && ranges::none_of(pass.draws, reads_draw)
+          && ranges::none_of(pass.sprites, reads_draw))
     ) {
       if (copies) split.push_back(std::move(pass));
       continue;
@@ -690,7 +693,7 @@ auto snapshot_feedback(RenderFrame& frame, auto&& texture_for, auto&& scratch_fo
         emit_copy();
         if (inverse(draw)) segment.backdrop = snapshot;
         if (draw.texture == active) draw.texture = snapshot;
-        std::ranges::replace(draw.shader.textures, active, snapshot);
+        ranges::replace(draw.shader.textures, active, snapshot);
       }
       segment.draws.push_back(std::move(draw));
     }
@@ -699,7 +702,7 @@ auto snapshot_feedback(RenderFrame& frame, auto&& texture_for, auto&& scratch_fo
         emit_copy();
         if (inverse(sprite)) segment.backdrop = snapshot;
         if (sprite.texture == active) sprite.texture = snapshot;
-        std::ranges::replace(sprite.shader.textures, active, snapshot);
+        ranges::replace(sprite.shader.textures, active, snapshot);
       }
       segment.sprites.push_back(std::move(sprite));
     }
@@ -730,7 +733,7 @@ struct MemoryBudget {
     if (!local) return page / 2;
     if (used >= local - local / reserve_divisor || (shared && shared_used >= shared - shared / reserve_divisor))
       return 0;
-    return std::ranges::min(cap, (local - used) / (uma ? shared_consumers : consumers));
+    return ranges::min(cap, (local - used) / (uma ? shared_consumers : consumers));
   }
 };
 
@@ -940,7 +943,7 @@ class D3d12Backend {
   ) -> result<TextureHandle>;
   auto create_mesh(std::span<Vertex3d const> vertices, std::span<std::uint32_t const> indices) -> result<MeshHandle>;
   auto create_shader(shader::Program const& program) -> result<ShaderHandle>;
-  [[nodiscard]] auto warm_shader(ShaderHandle id, std::chrono::steady_clock::time_point deadline) -> bool;
+  [[nodiscard]] auto warm_shader(ShaderHandle id, chrono::steady_clock::time_point deadline) -> bool;
   auto               destroy_shader(ShaderHandle handle) -> status;
   auto               destroy_mesh(MeshHandle mesh) -> status;
   auto               create_render_target(RenderTargetDesc desc) -> result<RenderTargetHandle>;
@@ -1071,7 +1074,7 @@ class VulkanBackend {
     shader::Program const&            program,
     decltype(shader::translate_dxbc)& translate = shader::translate_dxbc
   ) -> result<ShaderHandle>;
-  [[nodiscard]] auto warm_shader(ShaderHandle id, std::chrono::steady_clock::time_point deadline) -> bool;
+  [[nodiscard]] auto warm_shader(ShaderHandle id, chrono::steady_clock::time_point deadline) -> bool;
   auto               destroy_shader(ShaderHandle handle) -> status;
   auto               destroy_mesh(MeshHandle mesh) -> status;
   auto               create_render_target(RenderTargetDesc desc) -> result<RenderTargetHandle>;
@@ -1185,7 +1188,7 @@ class Renderer {
     return backend_.create_mesh(vertices, indices);
   }
 
-  [[nodiscard]] auto warm_shader(ShaderHandle id, std::chrono::steady_clock::time_point deadline) -> bool {
+  [[nodiscard]] auto warm_shader(ShaderHandle id, chrono::steady_clock::time_point deadline) -> bool {
     if constexpr (requires { backend_.warm_shader(id, deadline); }) return backend_.warm_shader(id, deadline);
     return true;
   }
@@ -1415,8 +1418,8 @@ struct Extent {
 
 [[nodiscard]] constexpr auto clamp_region(Region const& r, Extent bounds) noexcept -> Region {
   auto const w = static_cast<int>(bounds.width), h = static_cast<int>(bounds.height);
-  auto const left = std::ranges::clamp(r.left, 0, w), top = std::ranges::clamp(r.top, 0, h);
-  return {left, top, std::ranges::clamp(r.right, left, w), std::ranges::clamp(r.bottom, top, h)};
+  auto const left = ranges::clamp(r.left, 0, w), top = ranges::clamp(r.top, 0, h);
+  return {left, top, ranges::clamp(r.right, left, w), ranges::clamp(r.bottom, top, h)};
 }
 
 [[nodiscard]] constexpr auto nonempty(Region r) noexcept -> bool { return r.right > r.left && r.bottom > r.top; }
@@ -1429,10 +1432,10 @@ struct Extent {
 [[nodiscard]] constexpr auto draw_scissor(Region clip, Region draw) noexcept -> Region {
   if (!nonempty(draw)) return clip;
   return {
-    std::ranges::max(clip.left, draw.left),
-    std::ranges::max(clip.top, draw.top),
-    std::ranges::min(clip.right, draw.right),
-    std::ranges::min(clip.bottom, draw.bottom)
+    ranges::max(clip.left, draw.left),
+    ranges::max(clip.top, draw.top),
+    ranges::min(clip.right, draw.right),
+    ranges::min(clip.bottom, draw.bottom)
   };
 }
 
@@ -1468,11 +1471,11 @@ auto submit_inverse(auto& api, auto& backend, RenderFrame const& input) -> std::
     return pass.target.generation
         && !pass.backdrop.generation
         && hdr(pass.target)
-        && (std::ranges::any_of(pass.draws, inverse)
-            || std::ranges::any_of(pass.sprites, inverse)
-            || std::ranges::any_of(pass.meshes, inverse));
+        && (ranges::any_of(pass.draws, inverse)
+            || ranges::any_of(pass.sprites, inverse)
+            || ranges::any_of(pass.meshes, inverse));
   };
-  if (!std::ranges::any_of(input.passes, needs_snapshot)) return {};
+  if (!ranges::any_of(input.passes, needs_snapshot)) return {};
   auto                            frame = input;
   std::vector<RenderTargetHandle> scratch;
   bool                            failed{};
@@ -1564,7 +1567,7 @@ auto validate_frame(auto& backend, RenderFrame const& frame, std::size_t* index_
           binding.technique
           || binding.pass
           || !binding.cbuffer_bytes.empty()
-          || std::ranges::any_of(binding.textures, [](auto h) { return h != TextureHandle{}; })
+          || ranges::any_of(binding.textures, [](auto h) { return h != TextureHandle{}; })
         )
           return std::unexpected(error::invalid_argument);
         return {};
@@ -1746,15 +1749,15 @@ struct PresentViewport {
 present_viewport(PresentConfig const& config, float w, float h, float dw, float dh, Constants& values) noexcept
   -> PresentViewport {
   auto const sx = dw / w, sy = dh / h;
-  auto       scale   = std::ranges::min(sx, sy);
+  auto       scale   = ranges::min(sx, sy);
   auto const integer = config.filter == present_filter::integer_nearest;
   if (integer && scale >= 1) scale = std::floor(scale);
   values.control = {static_cast<unsigned>(config.filter), config.aa == present_aa::fxaa, config.enable_cas, 0};
   values.options = {
     config.stretch_fill ? sx : scale,
     config.stretch_fill ? sy : scale,
-    std::ranges::clamp(config.cas_sharpness, 0.f, 1.f),
-    std::ranges::clamp(config.fxaa_strength, 0.f, 1.f)
+    ranges::clamp(config.cas_sharpness, 0.f, 1.f),
+    ranges::clamp(config.fxaa_strength, 0.f, 1.f)
   };
   if (config.stretch_fill) return {0.f, 0.f, dw, dh};
   auto const x = (dw - w * scale) * .5f, y = (dh - h * scale) * .5f;
@@ -1795,11 +1798,11 @@ inline auto set_hdr(Constants& values, PresentConfig const& cfg, pixel_format fo
   values.control[3] = std::to_underlying(cfg.output_override.value_or(encoding(format)));
   values.hdr_params = {
     h.paper_white_nits / 80.f,
-    std::ranges::max(h.peak_nits, h.paper_white_nits) / 80.f,
+    ranges::max(h.peak_nits, h.paper_white_nits) / 80.f,
     h.black_nits / 80.f,
     h.saturation
   };
-  values.pixel_scale[2] = std::ranges::max(1.f, cfg.canvas_scale);
+  values.pixel_scale[2] = ranges::max(1.f, cfg.canvas_scale);
   values.pixel_scale[3] = static_cast<float>(cfg.calibration_step);
   values.hdr_balance    = {
     static_cast<float>(std::to_underlying(h.style)),
@@ -1853,13 +1856,13 @@ inline auto convert_readback(pixel_format format, std::vector<std::uint8_t>& byt
     std::vector<float> values;
     unpack_float(bytes, values);
     bytes.resize(values.size());
-    std::ranges::transform(values, bytes.begin(), [](float v) {
-      return static_cast<std::uint8_t>(std::lround(std::ranges::clamp(std::isfinite(v) ? v : 0.f, 0.f, 1.f) * 255.f));
+    ranges::transform(values, bytes.begin(), [](float v) {
+      return static_cast<std::uint8_t>(std::lround(ranges::clamp(std::isfinite(v) ? v : 0.f, 0.f, 1.f) * 255.f));
     });
   } else if (format == pixel_format::rgb10a2_unorm) {
     for (std::size_t i = 0; i < bytes.size(); i += 4) {
       std::array<std::uint8_t, 4> pixel{};
-      std::ranges::copy_n(bytes.data() + i, 4, pixel.begin());
+      ranges::copy_n(bytes.data() + i, 4, pixel.begin());
       auto bits = std::bit_cast<unsigned>(pixel);
       for (unsigned c = 0; c < 3; ++c)
         bytes[i + c] = static_cast<std::uint8_t>((((bits >> (10 * c)) & 1023u) * 255 + 511) / 1023);
@@ -1890,14 +1893,14 @@ static_assert(
 
 inline auto next_level(std::span<std::byte const> rgba, Extent parent, unsigned channels) -> std::vector<std::byte> {
   auto const [parent_width, parent_height] = parent;
-  auto const width = std::ranges::max(1u, parent_width / 2), height = std::ranges::max(1u, parent_height / 2);
+  auto const width = ranges::max(1u, parent_width / 2), height = ranges::max(1u, parent_height / 2);
   // Partition odd dimensions as well, so the last row and column contribute.
   std::vector<std::byte> filtered(std::size_t{width} * height * channels);
   for (unsigned y = 0; y < height; ++y)
     for (unsigned x = 0; x < width; ++x) {
       auto const left = x * parent_width / width, right = (x + 1) * parent_width / width;
       auto const top = y * parent_height / height, bottom = (y + 1) * parent_height / height;
-      auto const count = std::ranges::max(1u, (right - left) * (bottom - top));
+      auto const count = ranges::max(1u, (right - left) * (bottom - top));
       for (unsigned c = 0; c < channels; ++c) {
         unsigned sum{};
         for (auto j = top; j < bottom; ++j)

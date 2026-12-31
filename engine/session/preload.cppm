@@ -9,6 +9,9 @@ import dnc.engine.graphics;
 import dnc.engine.graphics.shader;
 import dnc.engine.asset.text;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+
 export namespace engine::preload {
 enum class MipmapMode : std::uint8_t { inherit, off, on };
 
@@ -245,7 +248,7 @@ struct Residency {
   std::size_t          glyph_scan_{};
 
   auto needs_eviction() const noexcept -> bool {
-    return resident_ > std::ranges::min(cache_limit, budget_.soft_limit()) && oldest_ < images.size();
+    return resident_ > ranges::min(cache_limit, budget_.soft_limit()) && oldest_ < images.size();
   }
 
   auto host_work() const noexcept -> std::size_t {
@@ -264,7 +267,7 @@ struct Residency {
     auto const outstanding = prev.pending + prev.waiting_fence + prev.cooling;
     auto const produced =
       static_cast<std::size_t>(retirement.pending)
-      - std::ranges::min(static_cast<std::size_t>(outstanding), static_cast<std::size_t>(retirement.pending));
+      - ranges::min(static_cast<std::size_t>(outstanding), static_cast<std::size_t>(retirement.pending));
     pacer.on_frame_begin(
       {.produced = produced, .ready_pending = ready, .waiting_fence = gpu.waiting_fence, .cooling = gpu.cooling}
     );
@@ -287,7 +290,7 @@ struct Residency {
   auto cache_alpha(auto& gpu, GpuImage& item) -> void {
     item.remember_alpha();
     auto const bytes{item.pixels.rgba.size()};
-    auto const limit{std::ranges::min(cache_limit, budget_.soft_limit())};
+    auto const limit{ranges::min(cache_limit, budget_.soft_limit())};
     if (
       !item.has_semi_alpha
       || item.premult_handle.generation
@@ -432,7 +435,7 @@ struct Residency {
         else {
           // Reclaim optional copies before selecting a cold original for LRU eviction.
           // Defer destruction to the next maintenance step, just like a mip chain.
-          if (resident_ > std::ranges::min(cache_limit, budget_.soft_limit())) drop_premult(*i);
+          if (resident_ > ranges::min(cache_limit, budget_.soft_limit())) drop_premult(*i);
           if (oldest_ >= images.size() || i->stamp.use < images[oldest_]->stamp.use) oldest_ = scan_;
         }
       }
@@ -449,7 +452,7 @@ struct Residency {
   }
 
   auto step(auto& gpu, auto on_error) -> bool {
-    auto const begin    = std::chrono::steady_clock::now();
+    auto const begin    = chrono::steady_clock::now();
     auto const progress = gpu.drain_retired_step() || maintain(gpu, [&](status result) {
       if (!result) on_error();
       else ++retirement.resources;
@@ -459,9 +462,9 @@ struct Residency {
     if (progress) {
       ++retirement.steps;
       retirement.last_ns = static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - begin).count()
+        chrono::duration_cast<chrono::nanoseconds>(chrono::steady_clock::now() - begin).count()
       );
-      retirement.peak_ns = std::ranges::max(retirement.last_ns, retirement.peak_ns);
+      retirement.peak_ns = ranges::max(retirement.last_ns, retirement.peak_ns);
     }
     return progress;
   }

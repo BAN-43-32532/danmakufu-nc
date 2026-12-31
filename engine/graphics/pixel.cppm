@@ -1,6 +1,8 @@
 export module dnc.engine.graphics.pixel;
 import std;
 
+namespace ranges = std::ranges;
+
 export namespace engine::graphics {
 enum class pixel_format : std::uint8_t {
   rgba8_unorm,
@@ -56,7 +58,7 @@ valid_chain(pixel_format f, unsigned w, unsigned h, unsigned levels, std::size_t
     || w > max_texture_dimension
     || h > max_texture_dimension
     || !levels
-    || std::cmp_greater(levels, std::bit_width(std::ranges::max(w, h)))
+    || std::cmp_greater(levels, std::bit_width(ranges::max(w, h)))
   )
     return false;
   if (generate && (levels != 1 || compressed(f) || f == pixel_format::rgba16_float)) return false;
@@ -64,8 +66,8 @@ valid_chain(pixel_format f, unsigned w, unsigned h, unsigned levels, std::size_t
     auto const level = mip_layout(f, w, h);
     if (level.slice_size > bytes) return false;
     bytes -= level.slice_size;
-    w      = std::ranges::max(1u, w / 2);
-    h      = std::ranges::max(1u, h / 2);
+    w      = ranges::max(1u, w / 2);
+    h      = ranges::max(1u, h / 2);
   }
   return !bytes;
 }

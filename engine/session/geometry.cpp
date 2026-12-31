@@ -3,6 +3,8 @@ import std;
 import dnc.engine.core.math;
 import dnc.engine.session.render_type;
 
+namespace ranges = std::ranges;
+
 namespace engine::session {
 namespace {
 using math::Mat4;
@@ -238,14 +240,14 @@ auto pack_argb(int a, int r, int g, int b) noexcept -> PackedColor {
 auto replace_rgb(PackedColor color, int r, int g, int b) noexcept -> PackedColor {
   return pack_argb(
     static_cast<int>(color >> 24u),
-    std::ranges::clamp(r, 0, 255),
-    std::ranges::clamp(g, 0, 255),
-    std::ranges::clamp(b, 0, 255)
+    ranges::clamp(r, 0, 255),
+    ranges::clamp(g, 0, 255),
+    ranges::clamp(b, 0, 255)
   );
 }
 
 auto replace_alpha(PackedColor color, int alpha) noexcept -> PackedColor {
-  return (color & 0xffffffu) | (static_cast<PackedColor>(std::ranges::clamp(alpha, 0, 255)) << 24u);
+  return (color & 0xffffffu) | (static_cast<PackedColor>(ranges::clamp(alpha, 0, 255)) << 24u);
 }
 
 auto centered(Rect src) noexcept -> Rect {
@@ -321,7 +323,7 @@ auto SpriteList2DBuffer::add_vertex(Extent size, Transform3D const& transform, b
   }
   auto start = count;
   auto out   = resize(count + 6);
-  if (start <= 4) std::ranges::copy_n(quad.begin(), static_cast<std::ptrdiff_t>(start), out.begin());
+  if (start <= 4) ranges::copy_n(quad.begin(), static_cast<std::ptrdiff_t>(start), out.begin());
   for (auto i: {0u, 2u, 1u, 1u, 2u, 3u}) out[start++] = corners[i];
 }
 
@@ -347,7 +349,7 @@ constexpr auto max_segments = static_cast<std::size_t>(std::numeric_limits<int>:
 
 constexpr auto trajectory_alpha(double value) noexcept -> int {
   // Only the integer envelope can overflow. Keep the original byte wrapping in pack_argb.
-  return static_cast<int>(std::ranges::clamp(
+  return static_cast<int>(ranges::clamp(
     value, static_cast<double>(std::numeric_limits<int>::min()), static_cast<double>(std::numeric_limits<int>::max())
   ));
 }

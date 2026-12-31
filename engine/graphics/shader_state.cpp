@@ -4,6 +4,8 @@ import dnc.engine.core.callback;
 import dnc.engine.core.math;
 import dnc.engine.graphics.shader;
 
+namespace ranges = std::ranges;
+
 namespace engine::shader {
 namespace {
 template<class map_type>
@@ -105,7 +107,7 @@ auto ShaderInstanceState::texture(std::string_view name) const -> TextureSlot co
 
 auto ShaderInstanceState::select(Program const& program) const -> std::optional<unsigned> {
   auto const& list = program.techniques;
-  auto        it   = technique_.empty() ? list.begin() : std::ranges::find(list, technique_, &Technique::name);
+  auto        it   = technique_.empty() ? list.begin() : ranges::find(list, technique_, &Technique::name);
   if (it == list.end() || std::cmp_greater(it - list.begin(), std::numeric_limits<unsigned>::max())) return {};
   return static_cast<unsigned>(it - list.begin());
 }
@@ -149,7 +151,7 @@ auto ShaderInstanceState::constants(Pass const& pass, bytecode& bytes, VertexCon
     if (auto const* value = integer(c.name)) {
       c.set_int(0, bytes, *value);
     } else if (auto const* integers = integer_array(c.name)) {
-      auto const columns = std::ranges::max(1u, c.columns);
+      auto const columns = ranges::max(1u, c.columns);
       for (std::size_t i{}; i < integers->size() && i < bytes.size() / 4; ++i)
         c.set_int(c.elements ? (i / columns) * 16 + (i % columns) * 4 : i * 4, bytes, (*integers)[i]);
     } else if (auto const* v = scalar(c.name)) {
@@ -164,7 +166,7 @@ auto ShaderInstanceState::constants(Pass const& pass, bytecode& bytes, VertexCon
     } else if (auto const* mats = matrix_array(c.name)) {
       for (std::size_t i = 0; i < mats->size() && i <= bytes.size() / 16; ++i) write_matrix((*mats)[i], i);
     } else if (auto const* arr = scalar_array(c.name)) {
-      auto const columns = std::ranges::max(1u, c.columns);
+      auto const columns = ranges::max(1u, c.columns);
       for (std::size_t i = 0; i < arr->size() && i < bytes.size() / 4; ++i)
         put(c.elements ? (i / columns) * 16 + (i % columns) * 4 : i * 4, (*arr)[i]);
     }

@@ -29,6 +29,9 @@ constexpr int KEY_FREE = 0, KEY_PUSH = 1, KEY_HOLD = 3, fullscreen = 0;
 import dnc.engine.core.directory;
 import dnc.engine.platform;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+
 namespace {
 namespace fs = std::filesystem;
 using Stage  = ReplayInformation::StageData;
@@ -73,7 +76,7 @@ void extended_record(fs::path const& root) {
     check(encode_common(target) == encoded);
     auto restored = decode_common(*encoded);
     check(restored && *encode_common(*restored) == *encoded);
-    values.emplace(std::to_string(i), std::ranges::to<ReplayBytes>(std::as_bytes(std::span(*encoded))));
+    values.emplace(std::to_string(i), ranges::to<ReplayBytes>(std::as_bytes(std::span(*encoded))));
     encoded->pop_back();
     check(!decode_common(*encoded));
   }
@@ -99,7 +102,7 @@ void extended_record(fs::path const& root) {
     constexpr auto golden =
       std::to_array<unsigned char>({16, 5, 0, 0, 0, 1,  255, 255, 255, 255, 255, 255, 255, 255, 2, 0, 0,
                                     0,  0, 0, 0, 9, 64, 4,   65,  0,   8,   1,   16,  0,   0,   0, 0});
-    check(std::ranges::equal(std::as_bytes(std::span{stream}), std::as_bytes(std::span{golden})));
+    check(ranges::equal(std::as_bytes(std::span{stream}), std::as_bytes(std::span{golden})));
     auto tree = decode_common(stream);
     check(tree && encode_common(*tree) == stream);
     CommonReader in{stream};
@@ -126,7 +129,7 @@ void extended_record(fs::path const& root) {
     check(!items.begin_array(max_record_items) && items.begin_array(max_record_items - 1));
     for (std::uint32_t i{1}; i < max_record_items; ++i) check(items.write_bool(true));
     check(items.budget() == 0 && items.finished() && valid_common(large));
-    std::ranges::copy(std::bit_cast<std::array<char, 4>>(max_record_items), large.begin() + 1);
+    ranges::copy(std::bit_cast<std::array<char, 4>>(max_record_items), large.begin() + 1);
     large.append_range(std::array<char, 2>{8, 1});
     CommonReader oversized{large};
     check(!oversized.read_array_len());
@@ -154,7 +157,7 @@ void extended_record(fs::path const& root) {
     constexpr std::string_view rpy{"DNHRPY\0\0", 8};
     constexpr std::string_view cfg{"DNHCNFG\0", 8};
     auto                       plain = encode_untyped_record(file, magic, Compression::plain).value();
-    std::ranges::copy(rpy, plain.begin());
+    ranges::copy(rpy, plain.begin());
     check(!decode_untyped_record(plain, rpy) && !decode_untyped_record(plain, rpy, Compression::plain));
     check(!encode_untyped_record(file, rpy, Compression::plain));
     auto bad_width          = file;
@@ -175,7 +178,7 @@ void extended_record(fs::path const& root) {
       damaged                              = packed_file;
       damaged[8 + file.version_bytes - 1] ^= 1;
       check(!decode_untyped_record(damaged, rpy));
-      std::ranges::copy(cfg, packed_file.begin());
+      ranges::copy(cfg, packed_file.begin());
       check(!decode_untyped_record(packed_file, cfg) && !decode_untyped_record(packed_file, cfg, codec));
     }
     auto oversized    = file;
@@ -215,7 +218,7 @@ void extended_record(fs::path const& root) {
     auto packed = encode_replay(data);
     check(
       packed
-      && std::ranges::starts_with(
+      && ranges::starts_with(
         *packed,
         std::as_bytes(
           std::span{
@@ -228,7 +231,7 @@ void extended_record(fs::path const& root) {
       {reinterpret_cast<char const*>(packed->data()), packed->size()}, std::string_view{"DNHRPY\0\0", 8}
     );
     check(raw.has_value());
-    auto user = std::ranges::find(raw->entries, std::string{"userName"}, &UntypedRecordEntry::key);
+    auto user = ranges::find(raw->entries, std::string{"userName"}, &UntypedRecordEntry::key);
     check(user != raw->entries.end() && std::string_view(user->data.data(), user->data.size()) == data.user_name);
     auto replay = decode_replay(*packed);
     check(replay && replay->user_name == data.user_name && replay->stages.at(4).main_id == "stage");
@@ -238,14 +241,14 @@ void extended_record(fs::path const& root) {
     check(stage.last_score == huge - 4 && stage.rand_seed == 0xffffffffu && stage.fps.size() == 2);
     check(stage.key_record.size() == 2 && stage.key_record[1].frame == 17 && stage.key_record[1].id == 0x1d);
     check(stage.common_data.at("area") == values && encode_replay(*replay) == packed);
-    auto user_data = std::ranges::find(raw->entries, std::string{"userData"}, &UntypedRecordEntry::key);
+    auto user_data = ranges::find(raw->entries, std::string{"userData"}, &UntypedRecordEntry::key);
     check(user_data != raw->entries.end());
     auto fields = decode_untyped_entries(user_data->data);
     check(fields && fields->front().data.size() == (wide ? 13u : 9u) && fields->front().data.front() == (wide ? 9 : 1));
     auto const format_on_disk = wide ? CommonEntryFormat::zlabel_sized : CommonEntryFormat::ph3sx_plain;
     check(decode_common_entry(fields->front().data, format_on_disk).has_value());
     auto  mismatched = *raw;
-    auto  bad_user   = std::ranges::find(mismatched.entries, std::string{"userData"}, &UntypedRecordEntry::key);
+    auto  bad_user   = ranges::find(mismatched.entries, std::string{"userData"}, &UntypedRecordEntry::key);
     auto& field      = fields->front().data;
     if (wide) field.erase(field.begin(), field.begin() + 4);
     else field.insert(field.begin(), {9, 0, 0, 0});
@@ -304,11 +307,11 @@ void extended_record(fs::path const& root) {
     check(store.get_data("A")->get_value("flag").as_boolean());
     auto saved = read_untyped_record(path, {.magic = magic});
     check(saved && saved->version == version && saved->version_bytes == file.version_bytes);
-    auto entry = std::ranges::find(saved->entries, std::string{"text"}, &UntypedRecordEntry::key);
+    auto entry = ranges::find(saved->entries, std::string{"text"}, &UntypedRecordEntry::key);
     check(entry != saved->entries.end());
     // Four UTF-16LE tk_char values in the file, three Unicode scalars in the VM.
     constexpr std::string_view wire{"\x11\0\0\0\x10\x04\0\0\0\x04\x41\0\x04\x3d\xd8\x04\0\xde\x04\x42\0", 21};
-    check(std::ranges::equal(entry->data, wire.substr(wide ? 0 : 4)));
+    check(ranges::equal(entry->data, wire.substr(wide ? 0 : 4)));
     auto check_values = [&](auto const& a) {
       check(a && a->get_value("minus").as_int() == -1 && a->get_value("score").as_int() == huge);
       check(a->get_value("text").utf8() == sample_text && a->get_value("flag").as_boolean());
@@ -323,15 +326,15 @@ void extended_record(fs::path const& root) {
       if (!wide) {
         if (legacy_field.key == "empty") check(bytes.empty());
         if (legacy_field.key == "minus")
-          check(std::ranges::equal(bytes, std::string_view{"\x01\xff\xff\xff\xff\xff\xff\xff\xff", 9}));
+          check(ranges::equal(bytes, std::string_view{"\x01\xff\xff\xff\xff\xff\xff\xff\xff", 9}));
         continue;
       }
       check(bytes.size() >= 4);
       auto size = static_cast<std::uint32_t>(bytes.size() - 4);
-      check(std::ranges::equal(std::span(bytes).first(4), std::bit_cast<std::array<char, 4>>(size)));
+      check(ranges::equal(std::span(bytes).first(4), std::bit_cast<std::array<char, 4>>(size)));
       if (legacy_field.key == "empty") check(!size);
       if (legacy_field.key == "minus")
-        check(std::ranges::equal(bytes, std::string_view{"\x09\0\0\0\x01\xff\xff\xff\xff\xff\xff\xff\xff", 13}));
+        check(ranges::equal(bytes, std::string_view{"\x09\0\0\0\x01\xff\xff\xff\xff\xff\xff\xff\xff", 13}));
       bytes.erase(bytes.begin(), bytes.begin() + 4);
     }
     auto old = encode_untyped_record(legacy, magic);
@@ -410,7 +413,7 @@ void malformed(fs::path const& valid, fs::path const& bad) {
   auto damage = [&](std::size_t i, int value) {
     auto copy = data;
     check(i + sizeof(value) <= copy.size());
-    std::ranges::copy(std::bit_cast<std::array<char, sizeof(value)>>(value), std::span{copy}.subspan(i).begin());
+    ranges::copy(std::bit_cast<std::array<char, sizeof(value)>>(value), std::span{copy}.subspan(i).begin());
     reject(bad, copy);
   };
   auto after = [&](std::string_view key) {
@@ -449,7 +452,7 @@ void nonfinite_floats(fs::path const& valid, fs::path const& bad) {
           -std::numeric_limits<double>::infinity()}) {
       auto copy = data;
       check(offset + sizeof(val) <= copy.size());
-      std::ranges::copy(std::bit_cast<std::array<char, sizeof(val)>>(val), std::span{copy}.subspan(offset).begin());
+      ranges::copy(std::bit_cast<std::array<char, sizeof(val)>>(val), std::span{copy}.subspan(offset).begin());
       reject(bad, copy);
     }
   }
@@ -550,7 +553,7 @@ void config_recovery(fs::path const& dir) {
   engine::config::Configuration migrated(folder);
   check(migrated.load_config_file() && migrated.get_window_size() == 2 && migrated.graphics == graphics);
   check(!fs::exists(cfg_path) && migrated.save_config_file(true) && bytes(native) == prior);
-  auto newer = [&] { fs::last_write_time(native, fs::last_write_time(cfg_path) + std::chrono::seconds(5)); };
+  auto newer = [&] { fs::last_write_time(native, fs::last_write_time(cfg_path) + chrono::seconds(5)); };
   legacy.set_record_as_integer("sizeWindow", 4);
   legacy.set_record_as_integer("fpsType", 1);
   legacy.set_record_as_integer("modeScreen", fullscreen);
@@ -633,7 +636,7 @@ void keys(RecordBuffer& rec) {
     if (mapped.contains(id)) mapped.at(id)->set_key_state(state);
   };
   auto target = [&](int code) {
-    return std::ranges::any_of(player.targets(), [&](int id) {
+    return ranges::any_of(player.targets(), [&](int id) {
       return mapped.contains(id) && mapped.at(id)->get_key_code() == code;
     });
   };
@@ -853,7 +856,7 @@ auto main(int argc, char** argv) -> int {
            : 1;
   }
   auto root =
-    fs::current_path() / std::format("replay-test-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+    fs::current_path() / std::format("replay-test-{}", chrono::steady_clock::now().time_since_epoch().count());
   check(fs::create_directory(root));
   extended_record(root);
   roundtrip(root);

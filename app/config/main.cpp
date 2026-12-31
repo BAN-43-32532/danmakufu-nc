@@ -15,6 +15,8 @@ import dnc.engine.session.presentation;
 import dnc.engine.platform.update;
 import dnc.config.cli;
 
+namespace ranges = std::ranges;
+
 static_assert(sizeof(void*) == 8);
 static_assert(SDL_SYSTEM_THEME_DARK == engine::config_ui::system_dark);
 
@@ -31,7 +33,7 @@ auto open_link(Action action) -> bool {
   return false;
 }
 
-auto window_scale(SDL_Window* window) -> float { return std::ranges::max(1.f, SDL_GetWindowDisplayScale(window)); }
+auto window_scale(SDL_Window* window) -> float { return ranges::max(1.f, SDL_GetWindowDisplayScale(window)); }
 
 auto size_window(SDL_Window* window, float dpi, bool initial) -> bool {
   auto const density = SDL_GetWindowPixelDensity(window);
@@ -41,16 +43,16 @@ auto size_window(SDL_Window* window, float dpi, bool initial) -> bool {
   if (auto display = SDL_GetDisplayForWindow(window); display && SDL_GetDisplayUsableBounds(display, &usable)) {
     int top{}, left{}, bottom{}, right{};
     SDL_GetWindowBordersSize(window, &top, &left, &bottom, &right);
-    max_w = std::ranges::max(1, usable.w - left - right);
-    max_h = std::ranges::max(1, usable.h - top - bottom);
+    max_w = ranges::max(1, usable.w - left - right);
+    max_h = ranges::max(1, usable.h - top - bottom);
   }
-  auto const min_w = std::ranges::clamp(static_cast<int>(880 * ratio), 1, max_w);
-  auto const min_h = std::ranges::clamp(static_cast<int>(640 * ratio), 1, max_h);
+  auto const min_w = ranges::clamp(static_cast<int>(880 * ratio), 1, max_w);
+  auto const min_h = ranges::clamp(static_cast<int>(640 * ratio), 1, max_h);
   if (!SDL_SetWindowMinimumSize(window, min_w, min_h)) return false;
   int w{}, h{};
   if (!SDL_GetWindowSize(window, &w, &h)) return false;
-  auto const target_w = std::ranges::clamp(initial ? static_cast<int>(920 * ratio) : w, min_w, max_w);
-  auto const target_h = std::ranges::clamp(initial ? static_cast<int>(688 * ratio) : h, min_h, max_h);
+  auto const target_w = ranges::clamp(initial ? static_cast<int>(920 * ratio) : w, min_w, max_w);
+  auto const target_h = ranges::clamp(initial ? static_cast<int>(688 * ratio) : h, min_h, max_h);
   return (w == target_w && h == target_h) || SDL_SetWindowSize(window, target_w, target_h);
 }
 
@@ -158,7 +160,7 @@ struct Session {
 
   auto refresh_pads() -> void {
     view.pads.clear();
-    for (std::size_t i = 0; i < std::ranges::min(hub.count(), std::size_t{engine::input::max_pads}); ++i)
+    for (std::size_t i = 0; i < ranges::min(hub.count(), std::size_t{engine::input::max_pads}); ++i)
       view.pads.push_back(hub.name(i).empty() ? std::string{} : std::format("{}  {}", i + 1, hub.name(i)));
   }
 
@@ -174,7 +176,7 @@ struct Session {
     view.logical        = {cfg.get_screen_width(), cfg.get_screen_height()};
   }
 
-  auto mark_dirty(int frames) -> void { dirty = std::ranges::max(dirty, frames); }
+  auto mark_dirty(int frames) -> void { dirty = ranges::max(dirty, frames); }
 
   auto sync_text_input() -> void {
     bool const want = focused && !view.capture && gui::GetIO().WantTextInput;

@@ -6,6 +6,8 @@ import dnc.engine.sim.ecs;
 import dnc.engine.script.vm;
 import dnc.engine.session.render_session;
 
+namespace ranges = std::ranges;
+
 namespace engine::dx {
 namespace {
 auto unpack(ScriptValue const& input) -> std::optional<math::Mat4> {
@@ -50,8 +52,8 @@ auto reduce(math::Mat4 matrix) -> Reduction {
       if (std::abs(a[i][k]) > std::abs(a[pivot][k])) pivot = i;
     if (a[pivot][k] == 0) return {.determinant = 0};
     if (pivot != k) {
-      std::ranges::swap(a[k], a[pivot]);
-      std::ranges::swap(b[k], b[pivot]);
+      ranges::swap(a[k], a[pivot]);
+      ranges::swap(b[k], b[pivot]);
       out.determinant = -out.determinant;
     }
     auto const factor{a[k][k]};
@@ -153,7 +155,7 @@ auto line_polygon(collision::Segment const& line, collision::polygon_view other)
 auto crosses(Point a, Point b, Point p, float r) -> bool {
   auto const x = b.x - a.x, y = b.y - a.y, len = norm_sq(x, y);
   if (len == 0) return false;
-  auto const t = std::ranges::clamp((x * (p.x - a.x) + y * (p.y - a.y)) / len, 0.f, 1.f);
+  auto const t = ranges::clamp((x * (p.x - a.x) + y * (p.y - a.y)) / len, 0.f, 1.f);
   return norm_sq(a.x + x * t - p.x, a.y + y * t - p.y) <= r * r;
 }
 

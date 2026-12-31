@@ -3,6 +3,8 @@ import std;
 import dnc.engine.script;
 import dnc.engine.session.presentation;
 
+namespace ranges = std::ranges;
+
 export namespace engine::script {
 enum class DetectedEngine : std::uint8_t { ph3, woo, ph3sx_130, ph3sx, zlabel };
 // The mask ABI reserves 32 slots, including future dialects.
@@ -214,7 +216,7 @@ template<class Entry>
   }
   for (auto const& spec: overlays) {
     if (!(profile.enabled & spec.dialects)) continue;
-    auto const it = std::ranges::find_if(result, [&](auto const& entry) {
+    auto const it = ranges::find_if(result, [&](auto const& entry) {
       if constexpr (requires {
                       entry.arguments;
                       entry.variadic;
@@ -406,7 +408,7 @@ template<class Entry>
      "GetAreaCommonData",
      "GetCommonData"}
   );
-  if (std::ranges::contains(state_reads, name)) return {state};
+  if (ranges::contains(state_reads, name)) return {state};
   if (name == "IsIntersected_Line_Circle") return {};
   if (name == "IntToString") return {none, none, true};
   if (
@@ -456,7 +458,7 @@ template<class Entry>
      "ObjShot_GetDamageReductionRate",
      "ObjStLaser_GetAngle"}
   );
-  if (std::ranges::contains(queries, name)) return {all, none, true};
+  if (ranges::contains(queries, name)) return {all, none, true};
   constexpr auto state_writes = std::to_array<std::string_view>(
     {"SetForbidPlayerShot",
      "SetForbidPlayerSpell",
@@ -473,7 +475,7 @@ template<class Entry>
      "SetShotAutoDeleteClip",
      "SetShotDelayRenderBlendType"}
   );
-  if (std::ranges::contains(state_writes, name)) return {all, state};
+  if (ranges::contains(state_writes, name)) return {all, state};
   constexpr auto object_writes = std::to_array<std::string_view>(
     {"ObjCrLaser_SetTipDecrement",
      "ObjEnemyBossScene_SetSpellTimer",
@@ -497,7 +499,7 @@ template<class Entry>
      "ObjSpell_SetEraseShot",
      "ObjSpell_SetPenetration"}
   );
-  if (std::ranges::contains(object_writes, name)) return {all, properties};
+  if (ranges::contains(object_writes, name)) return {all, properties};
   if (name == "ObjShot_SetSourceBlendType") return {identity, blend};
   if (name == "ObjStLaser_SetAngle") return {position, position};
   if (
@@ -527,7 +529,7 @@ template<class Entry>
      "ObjShot_AddShotA1",
      "ObjShot_AddShotA2"}
   );
-  if (std::ranges::contains(creations, name)) return {all, all, true, true};
+  if (ranges::contains(creations, name)) return {all, all, true, true};
   return Effects::unknown();
 }
 }  // namespace engine::script

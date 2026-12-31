@@ -3,6 +3,8 @@ import std;
 import dnc.engine.script.bind;
 import dnc.engine.script.dialect;
 
+namespace ranges = std::ranges;
+
 namespace engine::dx {
 namespace {
 constexpr std::array<script::BindingTrait, 79> dx_traits{
@@ -97,7 +99,7 @@ constexpr auto fixed_constants =
 // Screen dimensions can change after script compilation. Keep them out of the literal cache.
 constexpr auto constants = [] consteval {
   std::array<script::NativeFunction, fixed_constants.size() + 2> table{};
-  std::ranges::copy(fixed_constants, table.begin());
+  ranges::copy(fixed_constants, table.begin());
   for (auto const& entry: entries) {
     if (entry.name == "GetScreenWidth" || entry.name == "GetScreenHeight") {
       bool const width{entry.name == "GetScreenWidth"};
@@ -110,8 +112,8 @@ constexpr auto constants = [] consteval {
   return table;
 }();
 constexpr auto classic = [](auto const& entry) { return entry.dialects == std::to_underlying(script::Dialect::core); };
-static_assert(std::ranges::count_if(entries, classic) == 222);
-static_assert(std::ranges::count_if(constants, classic) == 175);
+static_assert(ranges::count_if(entries, classic) == 222);
+static_assert(ranges::count_if(constants, classic) == 175);
 static_assert(entries.size() == 450 && constants.size() == 255);
 }  // namespace
 

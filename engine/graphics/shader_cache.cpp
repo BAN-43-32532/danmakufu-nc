@@ -5,6 +5,9 @@ import dnc.engine.core.directory;
 import dnc.engine.graphics.spirv;
 import dnc.engine.core.type;
 
+namespace fs = std::filesystem;
+namespace ranges = std::ranges;
+
 namespace engine::shader {
 auto shader_compiler_version() noexcept -> std::uint64_t;
 
@@ -44,7 +47,7 @@ auto murmur64(Bytes data, std::uint64_t seed) noexcept -> std::uint64_t {
   auto           h          = seed ^ (data.size() * multiplier);
   while (data.size() >= sizeof h) {
     std::uint64_t word{};
-    std::ranges::copy(data.first(sizeof word), std::as_writable_bytes(std::span(&word, 1)).begin());
+    ranges::copy(data.first(sizeof word), std::as_writable_bytes(std::span(&word, 1)).begin());
     word *= multiplier;
     word ^= word >> 47u;
     h     = (h ^ (word * multiplier)) * multiplier;
@@ -52,7 +55,7 @@ auto murmur64(Bytes data, std::uint64_t seed) noexcept -> std::uint64_t {
   }
   if (!data.empty()) {
     std::uint64_t tail{};
-    std::ranges::copy(data, std::as_writable_bytes(std::span(&tail, 1)).begin());
+    ranges::copy(data, std::as_writable_bytes(std::span(&tail, 1)).begin());
     h = (h ^ tail) * multiplier;
   }
   h = (h ^ (h >> 47u)) * multiplier;
@@ -100,19 +103,19 @@ Cache::CleanupHistory Cache::cleanup_{};
 auto Cache::CleanupHistory::clean_stale(std::string const& folder) -> void {
   if (folder.empty()) return;
   std::error_code ec;
-  auto const      path = std::filesystem::path(io::native_path(folder));
-  if (!std::filesystem::is_directory(path, ec) || ec) return;
+  auto const      path = fs::path(io::native_path(folder));
+  if (!fs::is_directory(path, ec) || ec) return;
   {
     std::scoped_lock lock(gate);
     if (!visited.insert(folder).second) return;
   }
-  for (std::filesystem::directory_iterator it(path, ec), end; !ec && it != end; it.increment(ec)) {
+  for (fs::directory_iterator it(path, ec), end; !ec && it != end; it.increment(ec)) {
     auto const status = it->symlink_status(ec);
     if (ec) {
       ec.clear();
       continue;
     }
-    if (!std::filesystem::is_regular_file(status)) continue;
+    if (!fs::is_regular_file(status)) continue;
     auto const name = io::utf8_path(it->path().filename().native());
     if (!stale_name(name)) continue;
     auto file = io::File::reader(it->path().native());
@@ -122,7 +125,7 @@ auto Cache::CleanupHistory::clean_stale(std::string const& folder) -> void {
     if (!file->close()) continue;
     if (!valid || header.signature != magic || (header.target != dxbc_sm5 && header.target != spirv_13)) continue;
     if (header.revision != version || header.fingerprint != compiler_fingerprint(header.target))
-      std::filesystem::remove(it->path(), ec);
+      fs::remove(it->path(), ec);
     ec.clear();
   }
 }
@@ -174,7 +177,7 @@ struct Codec {
         valid = false;
         return;
       }
-      std::ranges::copy(rest.first(n), static_cast<std::byte*>(data));
+      ranges::copy(rest.first(n), static_cast<std::byte*>(data));
       rest = rest.subspan(n);
     }
   }
@@ -305,7 +308,7 @@ auto validate_cached(SpirvModule const& m) -> bool {
       || field.location >= 32
     )
       return false;
-    auto const found = std::ranges::find_if(table, [&](auto const& item) {
+    auto const found = ranges::find_if(table, [&](auto const& item) {
       return item.second == (builtin ? field.builtin : field.location) && incoming.contains(item.first) == field.input;
     });
     if (found == table.end()) return false;
@@ -348,7 +351,7 @@ auto deserialize_value(Bytes data, value_type& value) -> bool {
 auto deserialize_value(Bytes data, bytecode& value) -> bool {
   if (data.size() < 32 || std::string_view{reinterpret_cast<char const*>(data.data()), 4} != "DXBC") return false;
   std::uint32_t length{};
-  std::ranges::copy(data.subspan(24, sizeof length), std::as_writable_bytes(std::span{&length, 1}).begin());
+  ranges::copy(data.subspan(24, sizeof length), std::as_writable_bytes(std::span{&length, 1}).begin());
   if (length != data.size()) return false;
   value.assign(data.begin(), data.end());
   return true;

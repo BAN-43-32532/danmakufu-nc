@@ -2,6 +2,8 @@ module dnc.engine.stg.game;
 import std;
 import dnc.engine.core.type;
 
+namespace chrono = std::chrono;
+
 namespace engine::stg::game {
 auto StgPackageScript::next_stage_ready() -> bool {
   auto package = package_controller_;
@@ -73,7 +75,7 @@ auto StgPackageScript::Func_FinalizeStageScene() -> void {
 }
 
 auto StgPackageScript::Func_StartStageScene() -> void {
-  auto const started{std::chrono::steady_clock::now()};
+  auto const started{chrono::steady_clock::now()};
   if (!package_controller_) return;
   if (auto* owner = package_controller_->get_system_controller()) owner->commit_stage(true);
   StgPackageController* package_controller = package_controller_;
@@ -138,7 +140,7 @@ auto StgPackageScript::Func_StartStageScene() -> void {
   io::diagnostic(
     std::format(
       "stage_start_ms={}\n",
-      std::chrono::duration<double, std::milli>{std::chrono::steady_clock::now() - started}.count()
+      chrono::duration<double, std::milli>{chrono::steady_clock::now() - started}.count()
     )
   );
   if (info_system->is_error()) return report_script_error(script::to_script_text(info_system->error_message_text()));

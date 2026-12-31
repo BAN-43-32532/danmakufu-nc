@@ -4,6 +4,9 @@ import dnc.vendor.spdlog;
 import dnc.engine.core.type;
 import dnc.engine.asset.unicode;
 
+namespace fs = std::filesystem;
+namespace ranges = std::ranges;
+
 namespace engine::log {
 namespace chrono = std::chrono;
 auto to_local_time(chrono::sys_seconds time, std::tm& out) noexcept -> bool;
@@ -248,7 +251,7 @@ auto FileLog::open(io::Path path, std::uint64_t limit) -> status {
   auto next     = std::make_unique<Impl>(*this);
   next->path    = std::move(path);
   next->backup  = next->path;
-  next->backup += std::filesystem::path::value_type{'_'};
+  next->backup += fs::path::value_type{'_'};
   limit_        = limit;
   if (!next->start()) return std::unexpected(error::platform_unavailable);
   std::scoped_lock lock{mutex_};
@@ -304,7 +307,7 @@ auto FileLog::remove_sink(SinkId id) -> void {
   removed    = sinks_.extract(id);
   auto floor = Level::error;
   for (auto const& [key, observer]: sinks_)
-    if (observer.minimum) floor = std::ranges::min(floor, *observer.minimum);
+    if (observer.minimum) floor = ranges::min(floor, *observer.minimum);
   sink_floor_.store(floor);
 }
 

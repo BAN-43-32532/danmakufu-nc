@@ -5,6 +5,8 @@ module;
 module dnc.engine.platform;
 import std;
 
+namespace ranges = std::ranges;
+
 namespace engine::platform {
 namespace {
 auto WINAPI fatal_exception(EXCEPTION_POINTERS* info) noexcept -> LONG {
@@ -13,7 +15,7 @@ auto WINAPI fatal_exception(EXCEPTION_POINTERS* info) noexcept -> LONG {
   auto const           code   = record.ExceptionCode;
   std::array<char, 96> buffer{};
   auto*                next   = buffer.data();
-  auto                 append = [&](std::string_view text) { next = std::ranges::copy(text, next).out; };
+  auto                 append = [&](std::string_view text) { next = ranges::copy(text, next).out; };
   auto hex = [&](auto value) { next = std::to_chars(next, buffer.data() + buffer.size(), value, 16).ptr; };
   append("dnc fatal exception code=0x");
   hex(code);

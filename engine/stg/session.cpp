@@ -5,6 +5,8 @@ import dnc.engine.stg.replay;
 import dnc.engine.stg.metadata;
 import dnc.engine.stg.actor;
 
+namespace ranges = std::ranges;
+
 namespace engine::stg {
 auto Bounds::half_width() const noexcept -> int { return static_cast<int>((std::int64_t{right} - left) / 2); }
 
@@ -81,7 +83,7 @@ auto package_work(engine::FunctionRef<void()> work, engine::FunctionRef<bool()> 
 
 auto PseudoSlowInformation::add(int rate, SlowOwner owner, int target) -> void {
   auto index = std::to_underlying(owner);
-  if (index < sources_.size()) sources_[index][target] = std::ranges::clamp(rate, 1, standard_);
+  if (index < sources_.size()) sources_[index][target] = ranges::clamp(rate, 1, standard_);
 }
 
 auto PseudoSlowInformation::remove(SlowOwner owner, int target) -> void {
@@ -92,7 +94,7 @@ auto PseudoSlowInformation::remove(SlowOwner owner, int target) -> void {
 auto PseudoSlowInformation::fps() const noexcept -> int {
   int rate = standard_;
   for (auto const& source: sources_)
-    if (auto pos = source.find(all); pos != source.end()) rate = std::ranges::min(rate, pos->second);
+    if (auto pos = source.find(all); pos != source.end()) rate = ranges::min(rate, pos->second);
   return rate;
 }
 
@@ -170,16 +172,16 @@ auto SystemState::ranges(int capacity, engine::FunctionRef<void(PriorityRange)> 
     draw({0, capacity});
     return;
   }
-  draw({0, invalid.first <= 0 ? -1 : std::ranges::min(capacity, invalid.first - 1)});
+  draw({0, invalid.first <= 0 ? -1 : ranges::min(capacity, invalid.first - 1)});
   draw(
-    {invalid.last >= capacity ? capacity : std::ranges::max(0, invalid.last + 1),
+    {invalid.last >= capacity ? capacity : ranges::max(0, invalid.last + 1),
      invalid.last >= capacity ? -1 : capacity}
   );
 }
 
 auto render_layers(StageState const& stage, PriorityRange range, engine::FunctionRef<void(Layer, int)> draw) -> void {
   bool entered = false, exited = false;
-  for (std::int64_t i = std::ranges::max(0, range.first); i <= range.last; ++i) {
+  for (std::int64_t i = ranges::max(0, range.first); i <= range.last; ++i) {
     auto priority = static_cast<int>(i);
     if (!entered && priority >= stage.lower) {
       draw(Layer::enter, priority);

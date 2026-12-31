@@ -14,6 +14,8 @@ import dnc.engine.script.vm;
 import dnc.engine.script.client;
 import dnc.engine.stg.game;
 
+namespace ranges = std::ranges;
+
 namespace fs     = std::filesystem;
 namespace chrono = std::chrono;
 namespace game   = engine::stg::game;
@@ -167,7 +169,7 @@ auto collect(fs::path const& root, engine::runtime::VfsHost& files) -> std::set<
   if (metrics.active) {
     ++metrics.calls;
     metrics.live += n;
-    metrics.peak  = std::ranges::max(metrics.live, metrics.peak);
+    metrics.peak  = ranges::max(metrics.live, metrics.peak);
   }
   return h + 1;
 }

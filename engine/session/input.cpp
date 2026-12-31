@@ -1,6 +1,9 @@
 module dnc.engine.session.input;
 import std;
 
+namespace ranges = std::ranges;
+namespace views = std::views;
+
 namespace engine::runtime {
 auto InputHost::initialize(bool window) -> bool {
   if (!state || !pads) {
@@ -38,9 +41,9 @@ auto InputHost::reset_pads() -> void {
     pads_state = {};
     return;
   }
-  auto count = std::ranges::min(static_cast<std::size_t>(pads->count()), pads_state.size());
+  auto count = ranges::min(static_cast<std::size_t>(pads->count()), pads_state.size());
   // Woo resets only the first count buttons of each of the first count pads.
-  for (auto& row: pads_state | std::views::take(count)) std::ranges::fill(row | std::views::take(count), 0);
+  for (auto& row: pads_state | views::take(count)) ranges::fill(row | views::take(count), 0);
 }
 
 auto InputHost::update() -> void {

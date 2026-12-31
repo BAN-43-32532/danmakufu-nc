@@ -2,6 +2,8 @@ export module dnc.engine.asset.unicode;
 import std;
 import dnc.engine.core.type;
 
+namespace ranges = std::ranges;
+
 export namespace engine::text {
 enum class Encoding : std::uint8_t { utf8, utf8_bom, utf16_le, utf16_le_bom, utf16_be_bom, cp932, cp936 };
 enum class CodepagePreference : std::uint8_t { automatic, utf8, cp932, cp936 };
@@ -50,7 +52,7 @@ struct TimedToken {
 
 [[nodiscard]] constexpr auto utf16_unit_count(std::wstring_view text) noexcept -> std::size_t {
   if constexpr (sizeof(wchar_t) == 2) return text.size();
-  return text.size() + static_cast<std::size_t>(std::ranges::count_if(text, [](wchar_t ch) {
+  return text.size() + static_cast<std::size_t>(ranges::count_if(text, [](wchar_t ch) {
     return (static_cast<char32_t>(ch) >> 16u) != 0;
   }));
 }

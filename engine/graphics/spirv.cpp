@@ -2,6 +2,9 @@ module dnc.engine.graphics.shader;
 import std;
 import dnc.engine.graphics.spirv;
 
+namespace ranges = std::ranges;
+namespace views = std::views;
+
 namespace engine::shader {
 namespace {
 using spv::Op;
@@ -310,7 +313,7 @@ struct Builder {
     entry.insert(entry.end(), interfaces.begin(), interfaces.end());
     append(words, entry_point, entry);
     if (pixel) put(words, execution_mode, {main_id, 7});
-    if (std::ranges::any_of(result.interfaces, [](auto const& field) { return field.builtin == 22; }))
+    if (ranges::any_of(result.interfaces, [](auto const& field) { return field.builtin == 22; }))
       put(words, execution_mode, {main_id, 12});
     for (auto const* part: {&annotations, &types, &body}) words.insert(words.end(), part->begin(), part->end());
   }
@@ -923,7 +926,7 @@ struct Translator: Builder {
       }
       return;
     }
-    for (auto const& loop: std::views::reverse(blocks)) {
+    for (auto const& loop: views::reverse(blocks)) {
       if (!loop.header && !(loop.dispatch && (op == break_op || op == breakc_op))) continue;
       auto const target = op == break_op || op == breakc_op ? loop.merge : loop.next;
       if (op == break_op || op == continue_op) go(target);
@@ -1283,7 +1286,7 @@ auto detail::translate_builtin(std::span<std::byte const> bytes) -> std::expecte
   if (bytes.empty() || bytes.size() % 4 || bytes.size() > std::size_t{16} * 1024 * 1024)
     return std::unexpected(ShaderError{TranslationError::malformed_dxbc, 0, 0, "invalid DXBC size"});
   auto data = Words(bytes.size() / 4);
-  std::ranges::copy(bytes, std::as_writable_bytes(std::span(data)).begin());
+  ranges::copy(bytes, std::as_writable_bytes(std::span(data)).begin());
   Translator translator;
   translator.translate(data);
   if (!translator.error.message.empty()) return std::unexpected(std::move(translator.error));

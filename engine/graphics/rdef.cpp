@@ -2,6 +2,8 @@ module dnc.engine.graphics.effect;
 import std;
 import dnc.engine.graphics.shader;
 
+namespace ranges = std::ranges;
+
 namespace engine::shader::effect {
 namespace {
 using Bytes = std::span<std::byte const>;
@@ -42,7 +44,7 @@ struct Block {
       if (type == 2) {
         if (slot == 8 && id == "dnc_backdrop") continue;
         if (slot >= 8 || word(entry + 24) != 1) return false;
-        if (std::ranges::find(pass.textures, slot, &Texture::slot) == pass.textures.end())
+        if (ranges::find(pass.textures, slot, &Texture::slot) == pass.textures.end())
           pass.textures.push_back({std::string{id}, slot});
       } else if (type == 0) {
         if (slot == 0 && id == "DncScene") continue;
@@ -69,7 +71,7 @@ struct Block {
                    elements = word(t + 8) & 65535u;
         if (initial) {
           if (!fits(initial, length)) return false;
-          std::ranges::copy(data.subspan(initial, length), defaults.data() + start);
+          ranges::copy(data.subspan(initial, length), defaults.data() + start);
         }
         constants.push_back(
           {std::string{id},
@@ -119,7 +121,7 @@ auto reflect(Bytes bytes, Pass& pass, bool vertex) -> std::expected<void, std::s
       for (auto j = 0u; j < b.word(0); ++j) {
         auto const id = b.name(b.word(b.word(4) + j * stride + (stride == 24 ? 0 : 4)));
         if (id.empty()) return std::unexpected("Invalid semantic name");
-        if (std::ranges::equal(id, std::string_view{"BLENDWEIGHT"}, {}, [](char c) {
+        if (ranges::equal(id, std::string_view{"BLENDWEIGHT"}, {}, [](char c) {
           return c >= 'a' && c <= 'z' ? static_cast<char>(c - 32) : c;
         }))
           pass.skin = true;

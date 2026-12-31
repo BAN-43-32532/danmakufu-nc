@@ -7,6 +7,8 @@ import dnc.engine.script.vm;
 import dnc.engine.script.file;
 import dnc.engine.audio.sound;
 
+namespace ranges = std::ranges;
+
 namespace engine::dx {
 namespace {
 auto vertex_color(Objects& table, int id, int index) -> std::uint32_t {
@@ -41,7 +43,7 @@ struct Vector3 {
 template<class T>
 auto read_at(std::vector<T> const& values, int index) -> T {
   if (values.empty()) return {};
-  return values[std::ranges::min(static_cast<std::size_t>(index), values.size() - 1)];
+  return values[ranges::min(static_cast<std::size_t>(index), values.size() - 1)];
 }
 
 template<class T>
@@ -93,7 +95,7 @@ struct Spline {
     for (std::size_t i{1}; i < last; ++i) nodes[i].tangent = (nodes[i + 1].position - nodes[i - 1].position) * .5;
   }
 
-  static auto parameter(double t) -> double { return std::isnan(t) ? 0. : std::ranges::clamp(t, 0., 1.); }
+  static auto parameter(double t) -> double { return std::isnan(t) ? 0. : ranges::clamp(t, 0., 1.); }
 
   auto sample(double t) const -> SplineNode {
     if (nodes.empty()) return {};
@@ -146,7 +148,7 @@ struct Spline {
     build_arc();
     if (arc.empty() || !std::isfinite(arc.back())) return sample(0.);
     auto const distance{parameter(t) * arc.back()};
-    auto const high{std::ranges::lower_bound(arc, distance)};
+    auto const high{ranges::lower_bound(arc, distance)};
     if (high == arc.begin()) return sample(0.);
     auto const low{high - 1};
     auto const index{static_cast<double>(low - arc.begin()) + (distance - *low) / (*high - *low)};
@@ -215,7 +217,7 @@ struct SpringSystem {
   static auto spring_force(Vector3 delta, Vector3 velocity, double stiffness, double damping, double rest) -> Vector3 {
     constexpr double frame_step{1. / 60.};
     auto const       length{delta.length()};
-    auto const       divisor{std::ranges::max(length, .001)};
+    auto const       divisor{ranges::max(length, .001)};
     auto const       direction{delta * (1. / divisor)};
     auto const       elastic{delta * (stiffness * (rest - length) / divisor)};
     return (elastic - direction * (damping * velocity.dot(direction))) * frame_step;

@@ -9,10 +9,10 @@ import std;
 
 namespace engine::http {
 // Mbed TLS consumes a PEM bundle. Read the Windows ROOT store for each HTTPS session.
-auto system_ca_pem() -> std::optional<std::string> {
+auto system_ca_pem(std::string& pem) -> bool {
   auto store = CertOpenSystemStoreW(0, L"ROOT");
-  if (!store) return std::string{};
-  std::string    pem;
+  if (!store) return true;
+  pem.clear();
   PCCERT_CONTEXT cert{};
   while ((cert = CertEnumCertificatesInStore(store, cert))) {
     DWORD size{};
@@ -30,6 +30,6 @@ auto system_ca_pem() -> std::optional<std::string> {
     pem.resize(offset + size);
   }
   CertCloseStore(store, 0);
-  return pem;
+  return true;
 }
 }  // namespace engine::http

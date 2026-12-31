@@ -2,10 +2,12 @@ module dnc.engine.core.job;
 import std;
 import dnc.vendor.clock;
 
+namespace ranges = std::ranges;
+
 namespace engine::jobs::detail {
 [[nodiscard]] auto topology() -> Topology {
   Topology result;
-  result.logical     = std::ranges::max(1u, std::thread::hardware_concurrency());
+  result.logical     = ranges::max(1u, std::thread::hardware_concurrency());
   result.performance = result.logical;
   result.classes     = 1;
   return result;

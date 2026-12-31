@@ -2,6 +2,8 @@ module dnc.engine.session.entity;
 import std;
 import dnc.engine.core.directory;
 
+namespace views = std::views;
+
 // UTF-8 batch 2: preserve the reservation order of UTF-16 script paths.
 
 namespace engine::script {
@@ -32,7 +34,7 @@ auto SoundReservations::flush_sounds() -> bool {
   decltype(map_reserved_sound_) pending;
   pending.swap(map_reserved_sound_);
   bool ok = true;
-  for (auto& item: pending | std::views::values)
+  for (auto& item: pending | views::values)
     if (!item.player->start_voice_playback(item.style)) ok = false;
   return ok;
 }

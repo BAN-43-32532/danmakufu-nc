@@ -3,6 +3,8 @@ import std;
 import dnc.vendor.imgui;
 import dnc.engine.graphics.imgui_host;
 
+namespace ranges = std::ranges;
+
 namespace archiver_app {
 auto display_size(std::uint64_t bytes) -> std::string {
   if (bytes < 1024) return std::format("{} B", bytes);
@@ -171,7 +173,7 @@ auto View::table(float height) -> void {
     auto const hint  = label(browse ? l::drop_archive : l::drop_files);
     auto const width = gui::GetContentRegionAvail().x;
     auto const size  = gui::CalcTextSize(hint, nullptr, false, width);
-    gui::SetCursorPosY(std::ranges::max(0.f, (height - size.y) * .5f));
+    gui::SetCursorPosY(ranges::max(0.f, (height - size.y) * .5f));
     if (size.x < width) gui::SetCursorPosX(gui::GetCursorPosX() + (width - size.x) * .5f);
     gui::TextWrapped("%s", hint);
     gui::EndChild();
@@ -322,7 +324,7 @@ auto View::settings() -> void {
   if (!advanced) return;
   auto& options = model.options;
   gui::SetNextItemWidth(226 * scale);
-  auto const current = std::ranges::find(Model::formats, options.format);
+  auto const current = ranges::find(Model::formats, options.format);
   auto const selected =
     combo(label(l::format), static_cast<std::size_t>(current - Model::formats.begin()), [&](auto i) {
     return label(format_id(Model::formats[i]));
@@ -363,7 +365,7 @@ auto View::draw() -> labels::Id {
   auto const gap  = gui::GetStyle().ItemSpacing.x;
   auto const line = gui::GetFrameHeightWithSpacing();
   auto const button_width =
-    std::ranges::max(168 * scale, gui::CalcTextSize(label(l::close)).x + gui::GetStyle().FramePadding.x * 2);
+    ranges::max(168 * scale, gui::CalcTextSize(label(l::close)).x + gui::GetStyle().FramePadding.x * 2);
   ImVec2 tab{std::floor((gui::GetContentRegionAvail().x - gap) * .5f), 38 * scale};
   gui::BeginDisabled(busy || dialog);
   for (bool inspect: {false, true}) {
@@ -385,12 +387,12 @@ auto View::draw() -> labels::Id {
   auto        extra          = browse ? width_of(l::unpack_selected) + gap : 0.f;
   bool        completed      = (status == l::created || status == l::unpacked) && !output_path.empty();
   auto        output_width   = completed ? width_of(l::show_folder) + gap : 0.f;
-  auto        primary_width  = std::ranges::max(button_width, width_of(primary));
+  auto        primary_width  = ranges::max(button_width, width_of(primary));
   auto        lang_width     = 110 * scale;
   auto        language_space = gui::CalcTextSize(label(l::language)).x + style.ItemInnerSpacing.x + lang_width;
   auto        room           = area.x - primary_width - gap - extra - output_width;
   bool        stacked        = !busy && room - language_space - gap < 208 * scale;
-  auto        height         = std::ranges::max(line, area.y - line * (stacked ? 2 : 1) - style.ItemSpacing.y - 1);
+  auto        height         = ranges::max(line, area.y - line * (stacked ? 2 : 1) - style.ItemSpacing.y - 1);
   gui::PushStyleColor(ImGuiCol_ChildBg, color(palette.window_bg));
   gui::BeginChild("main", {left, height});
   filter_field();
@@ -417,7 +419,7 @@ auto View::draw() -> labels::Id {
     }
   } else settings();
   gui::BeginDisabled(browse && !model.pending_archive_path.empty());
-  table(std::ranges::max(line * 2, gui::GetContentRegionAvail().y));
+  table(ranges::max(line * 2, gui::GetContentRegionAvail().y));
   gui::EndDisabled();
   if (row_action == l::remove_selected) model.remove();
   else if (row_action != l::ready) action = row_action;
@@ -469,7 +471,7 @@ auto View::draw() -> labels::Id {
     auto const amount = progress.total_bytes
                         ? static_cast<double>(progress.completed_bytes) / static_cast<double>(progress.total_bytes)
                         : static_cast<double>(progress.completed_items)
-                            / static_cast<double>(std::ranges::max(std::uint64_t{1}, progress.total_items));
+                            / static_cast<double>(ranges::max(std::uint64_t{1}, progress.total_items));
     auto       detail = status == l::scanning
                         ? std::format("{}  {}", label(status), progress.completed_items)
                         : std::format("{}  {} / {}", label(status), progress.completed_items, progress.total_items);

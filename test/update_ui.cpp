@@ -6,6 +6,10 @@ import std;
 import dnc.engine.platform;
 import dnc.engine.platform.update;
 
+namespace chrono = std::chrono;
+namespace fs = std::filesystem;
+namespace ranges = std::ranges;
+
 namespace {
 using namespace engine::update;
 
@@ -149,16 +153,16 @@ struct Fixture {
     }
     auto offset = path.contains("dnc_config.exe") ? asset.size() : 0uz;
     auto limit = 2 * asset.size() * options.fail / 100;
-    auto start = std::chrono::steady_clock::now();
+    auto start = chrono::steady_clock::now();
     std::size_t sent{};
     auto        rate = static_cast<std::size_t>(options.rate) * 1024;
     while (!data.empty() && !stop.stop_requested()) {
       if (offset + sent >= limit) return;
-      auto count = std::ranges::min({data.size(), 16384uz, rate / 20, limit - offset - sent});
+      auto count = ranges::min({data.size(), 16384uz, rate / 20, limit - offset - sent});
       if (!client.write(data.substr(0, count))) return;
       sent += count;
       data.remove_prefix(count);
-      if (!data.empty()) std::this_thread::sleep_until(start + std::chrono::milliseconds{sent * 1000 / rate});
+      if (!data.empty()) std::this_thread::sleep_until(start + chrono::milliseconds{sent * 1000 / rate});
     }
   }
 };
@@ -183,13 +187,13 @@ auto run(Settings options) -> int {
     return 0;
   }
   std::error_code ec;
-  auto parent = std::filesystem::temp_directory_path(ec);
+  auto parent = fs::temp_directory_path(ec);
   if (ec) {
     if (options.headless) std::println("temporary directory lookup failed: {}", ec.message());
     return 1;
   }
   auto folder = parent / std::format("dnc-update-{}-{}", GetCurrentProcessId(), GetTickCount64());
-  if (!std::filesystem::create_directory(folder, ec)) {
+  if (!fs::create_directory(folder, ec)) {
     if (options.headless) std::println("temporary directory creation failed: {}", ec.message());
     return 1;
   }
@@ -198,7 +202,7 @@ auto run(Settings options) -> int {
   };
   Progress progress{};
   bool ok = options.headless ? runner(progress) : show_download_dialog(nullptr, *release, lang, runner);
-  std::filesystem::remove_all(folder, ec);
+  fs::remove_all(folder, ec);
   if (options.headless) std::println("local manifest targets={} download={} cleanup={}", release->has_target(), ok, !ec);
   return ok && !ec ? 0 : 1;
 }

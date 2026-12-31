@@ -11,6 +11,10 @@ import dnc.engine.core.type;
 import dnc.engine.core.job;
 import dnc.engine.script;
 
+namespace fs = std::filesystem;
+namespace meta = std::meta;
+namespace ranges = std::ranges;
+
 namespace engine::script {
 SigningKey::~SigningKey() { SecureZeroMemory(bytes.data(), bytes.size()); }
 
@@ -270,7 +274,7 @@ auto expressions(Program const& p) -> std::vector<Expression> {
         if (slot > static_cast<unsigned>(std::numeric_limits<std::int32_t>::max()) / 8 - 1) return false;
         if (!constant) {
           auto& count = captured ? x.extent : op.operand ? x.locals : x.globals;
-          count       = std::ranges::max(count, slot + 1);
+          count       = ranges::max(count, slot + 1);
         }
         x.steps.push_back({op.command, none, depth++, slot, !op.operand, captured});
         return true;
@@ -294,7 +298,7 @@ auto expressions(Program const& p) -> std::vector<Expression> {
       if (push(op)) continue;
       auto const inner = pure_body(p, op);
       if (!inner.empty() && depth >= op.arg) {
-        if (std::ranges::all_of(inner, push)) continue;
+        if (ranges::all_of(inner, push)) continue;
         reset();
         continue;
       }
@@ -359,13 +363,13 @@ constexpr auto typed_arithmetic(std::string_view name) -> bool {
      "negative", "remainder", "power",     "modc",    "compare",   "as_int",     "as_float", "successor", "predecessor",
      "bit_and",  "bit_or",    "bit_xor",   "bit_not", "bit_left",  "bit_right"}
   );
-  return std::ranges::contains(names, name);
+  return ranges::contains(names, name);
 }
 
 auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSymbols const& runtime) -> void {
   auto const expressions_end = result.size();
   bool const typed =
-    std::ranges::any_of(p.blocks, [](auto const& r) { return r.kind == Routine::builtin && r.name == "$add"; });
+    ranges::any_of(p.blocks, [](auto const& r) { return r.kind == Routine::builtin && r.name == "$add"; });
   constexpr auto max_depth = (4096u - 64u) / 8u;
   using enum SlotRepr;
   std::vector<unsigned> stack;
@@ -375,7 +379,7 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
     auto       flush = [&] {
       auto const& lines = block.flow.lines;
       if (!lines.empty() && (lines.size() > 1 || lines.front().code.size() > Trace::registers
-                             || (typed && std::ranges::any_of(lines.front().code, [](auto const& op) {
+                             || (typed && ranges::any_of(lines.front().code, [](auto const& op) {
                                    return op.arithmetic || op.direct || op.generic;
                                  }))))
         result.push_back(std::move(block));
@@ -488,7 +492,7 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
           )
             break;
           auto& count = i.operand ? locals : globals;
-          count       = std::ranges::max(count, i.arg + 1);
+          count       = ranges::max(count, i.arg + 1);
           pc         += 8;
           complete    = true;
         } else if (op == pc_push_variable || op == pc_push_value || op == pc_assign) {
@@ -501,7 +505,7 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
             if (parent && capture && capture != i.operand) break;
             if (parent) capture = i.operand;
             auto& count = parent ? extent : i.operand ? locals : globals;
-            count       = std::ranges::max(count, i.arg + 1);
+            count       = ranges::max(count, i.arg + 1);
             if (op == pc_push_variable && (runtime.value_assign || runtime.generic_leaf || runtime.array_index))
               i.repr = raw64;
           }
@@ -538,7 +542,7 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
             i.generic = i.arithmetic = true;
             i.repr                   = raw64;
           } else if (i.scalar != Scalar::none) {
-            if (!std::ranges::all_of(std::span(stack).subspan(start), number)) break;
+            if (!ranges::all_of(std::span(stack).subspan(start), number)) break;
           } else if (
             op == pc_call_and_push_result
             && callee.kind == Routine::builtin
@@ -551,7 +555,7 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
           ) {
             i.generic = true;
           } else if (numeric) {
-            if (i.arg > 6 || !runtime.numeric_bridge || !std::ranges::all_of(std::span(stack).subspan(start), number))
+            if (i.arg > 6 || !runtime.numeric_bridge || !ranges::all_of(std::span(stack).subspan(start), number))
               break;
             if (op != pc_call && i.inferred != Kind::real && i.inferred != Kind::boolean) break;
             if (i.inferred == Kind::boolean) i.repr = bool_flag;
@@ -572,7 +576,7 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
             && i.arg == p.blocks[i.operand].arguments
             && (op == pc_call || callee.scalar_overload || i.inferred == Kind::real || i.inferred == Kind::boolean)
           ) {
-            if (!std::ranges::all_of(std::span(stack).subspan(start), number)) break;
+            if (!ranges::all_of(std::span(stack).subspan(start), number)) break;
             i.direct = true;
             // The guarded scalar overload never allocates its array counterpart.
             if (!callee.scalar_overload && callee.effects.observable()) effect = true;
@@ -613,7 +617,7 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
             if (!((i.primitive >= add && i.primitive <= Primitive::div && i.arg == 2)
                   || ((i.primitive == negate || i.primitive == successor || i.primitive == predecessor) && i.arg == 1)))
               break;
-            if (!std::ranges::all_of(std::span(stack).subspan(start), number)) break;
+            if (!ranges::all_of(std::span(stack).subspan(start), number)) break;
           }
           stack.resize(start);
           if (op == pc_call) {
@@ -622,11 +626,11 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
           } else stack.push_back(pos);
         } else break;
         if (stack.size() > max_depth) break;
-        high = std::ranges::max(high, static_cast<unsigned>(stack.size()));
+        high = ranges::max(high, static_cast<unsigned>(stack.size()));
       }
       if (!complete) {
         flush();
-        pc = std::ranges::max(pc, line.pc + 1);
+        pc = ranges::max(pc, line.pc + 1);
         continue;
       }
       if (block.flow.lines.empty()) {
@@ -639,7 +643,7 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
       block.globals    = globals;
       block.extent     = extent;
       block.capture    = capture;
-      block.flow.depth = std::ranges::max(block.flow.depth, high);
+      block.flow.depth = ranges::max(block.flow.depth, high);
       line.next        = pc;
       block.flow.lines.push_back(std::move(line));
     }
@@ -650,7 +654,7 @@ auto regions(Program const& p, std::vector<Expression>& result, NativeRuntimeSym
   std::vector<bool> occupied(p.code.size());
   for (auto i = expressions_end; i < result.size(); ++i) occupied[result[i].pc] = true;
   auto end                 = result.begin() + static_cast<std::ptrdiff_t>(expressions_end);
-  auto [rm_first, rm_last] = std::ranges::remove_if(result.begin(), end, [&](auto const& e) { return occupied[e.pc]; });
+  auto [rm_first, rm_last] = ranges::remove_if(result.begin(), end, [&](auto const& e) { return occupied[e.pc]; });
   result.erase(rm_first, rm_last);
 }
 
@@ -705,7 +709,7 @@ struct Image {
   // Keep the user-scoped protection inside the machine envelope, including for roaming profiles.
   static auto local_key(std::wstring const& directory, Digest& key, bool reading) -> bool {
     if (directory.empty() || (!reading && !io::directories(directory))) return false;
-    auto const path     = (std::filesystem::path(directory) / io::native_key).native();
+    auto const path     = (fs::path(directory) / io::native_key).native();
     auto const physical = io::extended_path(path);
 
     // Serialize cold starts and replacement of foreign blobs. Re-read after acquiring the lock.
@@ -716,7 +720,7 @@ struct Image {
     auto const wait = WaitForSingleObject(mutex.get(), 5000);
     if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) return false;
     std::unique_ptr<void, decltype(&ReleaseMutex)> release(mutex.get(), ReleaseMutex);
-    auto const                                     parent = std::filesystem::path(directory).parent_path();
+    auto const                                     parent = fs::path(directory).parent_path();
     if (
       !parent.empty() && (GetFileAttributesW(io::extended_path(parent.native()).c_str()) & FILE_ATTRIBUTE_REPARSE_POINT)
     )
@@ -756,7 +760,7 @@ struct Image {
           && CryptUnprotectData(&user.value, nullptr, &entropy, nullptr, nullptr, silent, &plain.value)
           && plain.value.cbData == key.size()
         ) {
-          std::ranges::copy(std::span(plain.value.pbData, plain.value.cbData), key.begin());
+          ranges::copy(std::span(plain.value.pbData, plain.value.cbData), key.begin());
           return true;
         }
       }
@@ -832,7 +836,7 @@ struct Image {
   ) -> bool {
     if (stream.size() < sizeof(Header)) return false;
     Header h{};
-    std::ranges::copy(stream.first(sizeof h), std::as_writable_bytes(std::span(h)).begin());
+    ranges::copy(stream.first(sizeof h), std::as_writable_bytes(std::span(h)).begin());
     baseline = (h[1] & 2u) != 0;
     if (
       h[0] != abi
@@ -866,7 +870,7 @@ struct Image {
     auto       read = [&](auto& array, std::size_t count) {
       array.resize(count);
       auto bytes = std::as_writable_bytes(std::span(array));
-      std::ranges::copy(part.first(bytes.size()), bytes.begin());
+      ranges::copy(part.first(bytes.size()), bytes.begin());
       part = part.subspan(bytes.size());
     };
     read(fixups, h[3]);
@@ -888,9 +892,9 @@ struct Image {
       )
         return false;
       unsigned v;
-      std::ranges::copy(part.subspan(fix.field, sizeof v), std::as_writable_bytes(std::span(&v, 1)).begin());
+      ranges::copy(part.subspan(fix.field, sizeof v), std::as_writable_bytes(std::span(&v, 1)).begin());
       if (v || fix.field < 2) return false;
-      auto const next = std::ranges::upper_bound(starts, fix.field);
+      auto const next = ranges::upper_bound(starts, fix.field);
       if (next == starts.begin() || fix.field < *(next - 1) + 2 || (next != starts.end() && fix.field + 4 > *next))
         return false;
       auto const modrm = std::to_integer<unsigned>(part[fix.field - 1]);
@@ -900,7 +904,7 @@ struct Image {
       end = fix.field + 4;
     }
     auto pop = [&](auto& record) {
-      std::ranges::copy(metadata.first(sizeof record), std::as_writable_bytes(std::span(record)).begin());
+      ranges::copy(metadata.first(sizeof record), std::as_writable_bytes(std::span(record)).begin());
       metadata = metadata.subspan(sizeof record);
     };
     std::vector<Loop> saved(h[5]);
@@ -967,7 +971,7 @@ struct Image {
 
   auto constant(double v) -> void {
     auto const bits = std::bit_cast<std::uint64_t>(v);
-    auto const slot = static_cast<unsigned>(std::ranges::find(pool, bits) - pool.begin());
+    auto const slot = static_cast<unsigned>(ranges::find(pool, bits) - pool.begin());
     if (slot == pool.size()) pool.push_back(bits);
     fixups.push_back({pos(), slot});
     word(0);
@@ -1018,7 +1022,7 @@ struct Image {
     std::array<Node const*, Trace::registers> definitions{};
     for (auto const& x: loop.ops) {
       if (optimize && invariant(loop, x)) continue;
-      auto const common = std::ranges::find_if(definitions, [&](Node const* y) {
+      auto const common = ranges::find_if(definitions, [&](Node const* y) {
         return optimize
             && y
             && y->op == x.op
@@ -1060,9 +1064,9 @@ struct Image {
     // Batch is passed by address. Capture one lexical parent only after
     // checking its actual level and extent. Nested dynamic callers deopt.
     static_assert(
-      std::meta::offset_of(^^Batch::results).bytes == 24 && std::meta::offset_of(^^Batch::outer).bytes == 72
+      meta::offset_of(^^Batch::results).bytes == 24 && meta::offset_of(^^Batch::outer).bytes == 72
     );
-    if (e.capture) emit({0x49, 0x8b, 0x40, std::meta::offset_of(^^Batch::outer).bytes});  // mov rax,[r8+outer]
+    if (e.capture) emit({0x49, 0x8b, 0x40, meta::offset_of(^^Batch::outer).bytes});  // mov rax,[r8+outer]
     std::array<Step const*, 6> live{};
     for (auto const& s: e.steps) {
       auto const r = s.reg;
@@ -1105,7 +1109,7 @@ struct Image {
          0x0f,
          0x11,
          0x40 + r * 8,
-         static_cast<unsigned>(std::meta::offset_of(^^Batch::results).bytes) + r * 8}
+         static_cast<unsigned>(meta::offset_of(^^Batch::results).bytes) + r * 8}
       );
     emit({0xb8, 1, 0, 0, 0, 0xc3});
   }
@@ -1180,10 +1184,10 @@ auto Image::flow(Flow const& plan) -> void {
     }
   };
   auto base = [&](Instruction const& i) {
-    if (i.command == pc_push_value) return static_cast<unsigned>(std::meta::offset_of(^^Batch::constants).bytes);
-    if (!i.operand) return static_cast<unsigned>(std::meta::offset_of(^^Batch::globals).bytes);
+    if (i.command == pc_push_value) return static_cast<unsigned>(meta::offset_of(^^Batch::constants).bytes);
+    if (!i.operand) return static_cast<unsigned>(meta::offset_of(^^Batch::globals).bytes);
     return static_cast<unsigned>(
-      i.operand == plan.level ? std::meta::offset_of(^^Batch::locals).bytes : std::meta::offset_of(^^Batch::outer).bytes
+      i.operand == plan.level ? meta::offset_of(^^Batch::locals).bytes : meta::offset_of(^^Batch::outer).bytes
     );
   };
 
@@ -1209,7 +1213,7 @@ auto Image::flow(Flow const& plan) -> void {
   };
   auto patch = [&](unsigned at, unsigned to) {
     unsigned const d = to - at - 4;
-    std::ranges::copy(std::as_bytes(std::span(&d, 1)), text.data() + at);
+    ranges::copy(std::as_bytes(std::span(&d, 1)), text.data() + at);
   };
   // Each branch target starts with a canonical VM frame. Between targets
   // retain proven slot guards and the most recently assigned double in XMM5.
@@ -1224,7 +1228,7 @@ auto Image::flow(Flow const& plan) -> void {
         || i.command == pc_case_next
       )
         joins.push_back(i.operand);
-  std::ranges::sort(joins);
+  ranges::sort(joins);
   std::vector<std::uint64_t> guarded;
   auto const                 slot_key = [&](Instruction const& op) {
     return (static_cast<std::uint64_t>(base(op)) << 32U) | static_cast<std::uint32_t>(op.arg);
@@ -1243,7 +1247,7 @@ auto Image::flow(Flow const& plan) -> void {
     emit({0x4c, 0x8b, 0x94, 0x24});
     word(frame - 8);
     if (check) {
-      emit({0x41, 0x80, 0x7a, std::meta::offset_of(^^Batch::failed).bytes, 0, 0x0f, 0x85});
+      emit({0x41, 0x80, 0x7a, meta::offset_of(^^Batch::failed).bytes, 0, 0x0f, 0x85});
       exits.push_back(pos());
       word(0);
     }
@@ -1258,7 +1262,7 @@ auto Image::flow(Flow const& plan) -> void {
   };
   for (auto const& line: plan.lines) {
     labels.push_back({pos(), line.pc});
-    if (std::ranges::binary_search(joins, line.pc)) {
+    if (ranges::binary_search(joins, line.pc)) {
       constants_loaded = false;
       loaded           = ~0u;
       forwarded        = invalid;
@@ -1268,7 +1272,7 @@ auto Image::flow(Flow const& plan) -> void {
     for (auto const& i: line.code) {
       if (i.command != pc_push_variable && i.command != pc_assign) continue;
       if (i.command == pc_assign && i.repr != f64) continue;
-      if (std::ranges::find(guarded, slot_key(i)) != guarded.end()) continue;
+      if (ranges::find(guarded, slot_key(i)) != guarded.end()) continue;
       if (!mapped) {
         emit({0xb8});
         word(line.pc);
@@ -1319,11 +1323,11 @@ auto Image::flow(Flow const& plan) -> void {
     };
     auto save_args = [&] {
       if (!depth) return;
-      for (unsigned k = 0; k < std::ranges::min(depth - 1, kept); ++k) stack(true, {k + 2, k});
+      for (unsigned k = 0; k < ranges::min(depth - 1, kept); ++k) stack(true, {k + 2, k});
       stack(true, {0, depth - 1});
     };
     auto restore_prefix = [&] {
-      for (unsigned k = 0; k < std::ranges::min(depth, kept); ++k) stack(false, {k + 2, k});
+      for (unsigned k = 0; k < ranges::min(depth, kept); ++k) stack(false, {k + 2, k});
     };
     auto truth = [&](FlowOp const& src) {
       if (src.repr == bool_flag) return;
@@ -1425,7 +1429,7 @@ auto Image::flow(Flow const& plan) -> void {
         forwarded  = invalid;
         // Only materialize the forwarding register if the successor reads it.
         auto index = static_cast<std::size_t>(&line - plan.lines.data());
-        if (index + 1 < plan.lines.size() && std::ranges::any_of(plan.lines[index + 1].code, [&](auto const& read) {
+        if (index + 1 < plan.lines.size() && ranges::any_of(plan.lines[index + 1].code, [&](auto const& read) {
           return read.command == pc_push_variable && slot_key(read) == slot_key(i);
         })) {
           emit({0x66, 0x0f, 0x28, 0xe8});
@@ -1484,7 +1488,7 @@ auto Image::flow(Flow const& plan) -> void {
         } else if (i.scalar != Scalar::none) {
           depth -= i.arg;
           // Windows x64: only the live prefix needs spilling. Arguments stay in xmm0/1.
-          for (unsigned k = 0; k < std::ranges::min(depth, kept); ++k) stack(true, {k + 2, k});
+          for (unsigned k = 0; k < ranges::min(depth, kept); ++k) stack(true, {k + 2, k});
           if (i.arg == 2) {
             emit({0x66, 0x0f, 0x28, 0xc8});
             prefix(false, 0, depth);
@@ -1552,7 +1556,7 @@ auto Image::flow(Flow const& plan) -> void {
   }
   leave(plan.lines.back().next);
   for (auto edge: edges) {
-    auto label = std::ranges::lower_bound(labels, edge.pc, {}, &Edge::pc);
+    auto label = ranges::lower_bound(labels, edge.pc, {}, &Edge::pc);
     if (label != labels.end() && label->pc == edge.pc) patch(edge.at, label->at);
     else {
       patch(edge.at, pos());
@@ -1609,7 +1613,7 @@ struct Page {
     auto const data   = std::as_bytes(std::span(image.pool));
     auto const symbol = (code.size() + data.size() + 7u) & ~std::size_t{7};
     auto const info =
-      symbol + sizeof(std::uintptr_t) * static_cast<std::size_t>(std::ranges::count_if(image.fixups, [](auto const& r) {
+      symbol + sizeof(std::uintptr_t) * static_cast<std::size_t>(ranges::count_if(image.fixups, [](auto const& r) {
       return r.pool >= first_symbol;
     }));
     auto const size = info + plans.size() * 8;
@@ -1617,8 +1621,8 @@ struct Page {
     if (!size || size > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max())) return false;
     address = static_cast<std::byte*>(VirtualAlloc(nullptr, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
     if (!address) return false;
-    std::ranges::copy(code, address);
-    std::ranges::copy(data, address + code.size());
+    ranges::copy(code, address);
+    ranges::copy(data, address + code.size());
     auto linked = symbol;
     for (auto const r: image.fixups) {
       unsigned dest;
@@ -1626,12 +1630,12 @@ struct Page {
         auto const ordinal = bridge_symbol - r.pool;
         auto const target  = ordinal > scalar_base ? scalar_address(ordinal) : options.symbol(ordinal);
         if (!target) return false;
-        std::ranges::copy(std::as_bytes(std::span(&target, 1)), address + linked);
+        ranges::copy(std::as_bytes(std::span(&target, 1)), address + linked);
         dest    = static_cast<unsigned>(linked);
         linked += sizeof target;
       } else dest = static_cast<unsigned>(code.size()) + r.pool * 8;
       auto const displacement = dest - r.field - 4;
-      std::ranges::copy(std::as_bytes(std::span(&displacement, 1)), address + r.field);
+      ranges::copy(std::as_bytes(std::span(&displacement, 1)), address + r.field);
     }
     for (std::size_t i = 0; i < plans.size(); ++i) {
       auto const& flow = plans[i].flow;
@@ -1642,7 +1646,7 @@ struct Page {
         1, 7, 2, 0, 7, 1, static_cast<unsigned char>(slots), static_cast<unsigned char>(slots >> 8u)
       };
       auto const at = static_cast<DWORD>(info + unwind.size() * 8);
-      std::ranges::copy(std::as_bytes(std::span(rec)), address + at);
+      ranges::copy(std::as_bytes(std::span(rec)), address + at);
       auto const       end = i + 1 < plans.size() ? image.offsets[i + 1] : static_cast<unsigned>(code.size());
       RUNTIME_FUNCTION item{};
       item.BeginAddress = image.offsets[i];
@@ -1708,7 +1712,7 @@ struct Native::State {
   // builds private metadata once and never writes to shared bytecode.
   auto activate(Program const* p, unsigned pc, bool loop) -> bool {
     if (!deferred.load(std::memory_order_acquire)) return true;
-    if (!p || (loop && !std::ranges::binary_search(p->counters, pc))) return false;
+    if (!p || (loop && !ranges::binary_search(p->counters, pc))) return false;
     std::lock_guard guard(lowering);
     if (deferred.load(std::memory_order_relaxed)) {
       lower(*p);
@@ -1835,10 +1839,10 @@ ReadAhead::~ReadAhead() {
   // must not be starved just because the last run reached another scene.
   std::vector<std::uint64_t> merged;
   auto                       append = [&](auto const& route, std::size_t index) {
-    if (index < route.size() && merged.size() < limit && !std::ranges::contains(merged, route[index]))
+    if (index < route.size() && merged.size() < limit && !ranges::contains(merged, route[index]))
       merged.push_back(route[index]);
   };
-  for (std::size_t i = 0; i < std::ranges::max(seen_.size(), forecast_.size()); ++i) {
+  for (std::size_t i = 0; i < ranges::max(seen_.size(), forecast_.size()); ++i) {
     append(seen_, i);
     append(forecast_, i);
   }
@@ -1867,14 +1871,14 @@ auto ReadAhead::take(Cache const& cache, Options const& mode, Program& p, Native
     forecast_       = hints.forecast();
   }
   if (directory_ != cache.directory) return false;
-  if (cache.key && seen_.size() < hint_bytes / sizeof(std::uint64_t) && !std::ranges::contains(seen_, cache.key))
+  if (cache.key && seen_.size() < hint_bytes / sizeof(std::uint64_t) && !ranges::contains(seen_, cache.key))
     seen_.push_back(cache.key);
   auto node   = inflight_.extract(cache.key);
   // Two batches buffer the gap between loading and dispatch. Bound each
   // speculative read by a fair share of available physical memory.
   auto window = mode.jobs->compute_workers() * 2;
   if (cache.key && node.empty()) {
-    auto where = std::ranges::find(forecast_, cache.key);
+    auto where = ranges::find(forecast_, cache.key);
     if (where != forecast_.end() && static_cast<std::size_t>(where - forecast_.begin()) >= cursor_) {
       cursor_ = static_cast<std::size_t>(where - forecast_.begin()) + 1;
       inflight_.clear();
@@ -1887,7 +1891,7 @@ auto ReadAhead::take(Cache const& cache, Options const& mode, Program& p, Native
     auto budget = budget_;
     while (budget && cursor_ < forecast_.size() && inflight_.size() < window) {
       auto key = forecast_[cursor_++];
-      if (std::ranges::contains(seen_, key) || inflight_.contains(key)) continue;
+      if (ranges::contains(seen_, key) || inflight_.contains(key)) continue;
       Cache source{directory_, key};
       source.max_bytes           = budget;
       std::shared_ptr<Item> item = std::make_unique<Item>();
@@ -1931,7 +1935,7 @@ auto Native::lookup(Site request, Program const* program) -> Trace const* {
   auto const [pc, trips] = request;
   if (!state_ || !trips || !state_->activate(program, pc, true)) return nullptr;
   auto&      s     = *state_;
-  auto const where = std::ranges::lower_bound(s.loops, pc, {}, &Loop::pc);
+  auto const where = ranges::lower_bound(s.loops, pc, {}, &Loop::pc);
   if (where == s.loops.end() || where->pc != pc) return nullptr;
   auto* page = s.acquire(state_, trips);
   if (!page) return nullptr;

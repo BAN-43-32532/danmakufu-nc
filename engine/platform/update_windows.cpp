@@ -297,7 +297,7 @@ struct Extensions {
 
   auto insert(std::string_view name, std::string& scratch) -> bool {
     auto const inline_keys = std::span{keys}.first(count);
-    if (std::ranges::contains(inline_keys, name) || std::ranges::contains(extra, name)) return false;
+    if (ranges::contains(inline_keys, name) || ranges::contains(extra, name)) return false;
     if (!scratch.empty()) {
       escaped.push_back(std::make_unique<std::string>(std::move(scratch)));
       name = *escaped.back();

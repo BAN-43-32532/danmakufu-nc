@@ -10,6 +10,9 @@ import dnc.engine.session;
 import dnc.engine.session.render_session;
 import dnc.engine.core.utility;
 
+namespace ranges = std::ranges;
+namespace views = std::views;
+
 namespace fs  = std::filesystem;
 using Paths   = engine::stg::Paths;
 using Info    = std::shared_ptr<ScriptInformation const>;
@@ -206,11 +209,11 @@ struct Menu {
       if (static_cast<bool>(a.info) != static_cast<bool>(b.info)) return !a.info;
       return engine::platform::desktop::path_less(a.path, b.path);
     };
-    std::ranges::stable_sort(update, less);
-    entries.append_range(std::views::as_rvalue(update));
-    if (before) std::ranges::inplace_merge(entries, entries.begin() + before, less);
+    ranges::stable_sort(update, less);
+    entries.append_range(views::as_rvalue(update));
+    if (before) ranges::inplace_merge(entries, entries.begin() + before, less);
     if (!selected.empty())
-      if (auto it = std::ranges::find(entries, selected, &Entry::path); it != entries.end()) {
+      if (auto it = ranges::find(entries, selected, &Entry::path); it != entries.end()) {
         file = static_cast<std::size_t>(it - entries.begin());
         waiting.clear();
       }
@@ -261,9 +264,9 @@ struct Menu {
         if (++held <= 15 || held % 5 != 4) continue;
         held = 19;
       } else continue;
-      auto first = index / page * page, last = std::ranges::min(count, first + page) - 1;
-      if (i == 0) index = std::ranges::min(count - 1, index < page ? (count - 1) / page * page + index : index - page);
-      if (i == 1) index = std::ranges::min(count - 1, first + page >= count ? index % page : index + page);
+      auto first = index / page * page, last = ranges::min(count, first + page) - 1;
+      if (i == 0) index = ranges::min(count - 1, index < page ? (count - 1) / page * page + index : index - page);
+      if (i == 1) index = ranges::min(count - 1, first + page >= count ? index % page : index + page);
       if (i == 2) index = index == first ? last : index - 1;
       if (i == 3) index = index == last ? first : index + 1;
       pulse = 0;

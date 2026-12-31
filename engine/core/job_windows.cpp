@@ -4,6 +4,8 @@ module;
 module dnc.engine.core.job;
 import std;
 
+namespace ranges = std::ranges;
+
 namespace engine::jobs::detail {
 [[nodiscard]] auto topology() -> Topology {
   Topology   result;
@@ -37,7 +39,7 @@ namespace engine::jobs::detail {
       auto const& cpu = info->CpuSet;
       if (cpu.Allocated && !cpu.AllocatedToTargetProcess) continue;
       if (has_affinity) {
-        bool const in_group = groups.empty() ? (cpu.Group == 0) : std::ranges::contains(groups, cpu.Group);
+        bool const in_group = groups.empty() ? (cpu.Group == 0) : ranges::contains(groups, cpu.Group);
         if (!in_group || cpu.LogicalProcessorIndex >= sizeof(DWORD_PTR) * 8) continue;
         if ((proc_mask & (DWORD_PTR{1} << cpu.LogicalProcessorIndex)) == 0) continue;
       }
@@ -53,15 +55,15 @@ namespace engine::jobs::detail {
       }
     }
     if (result.logical) {
-      result.performance = std::ranges::max(1u, static_cast<std::uint32_t>(cores.size()));
-      result.classes     = std::ranges::max(1u, static_cast<std::uint32_t>(classes.size()));
+      result.performance = ranges::max(1u, static_cast<std::uint32_t>(cores.size()));
+      result.classes     = ranges::max(1u, static_cast<std::uint32_t>(classes.size()));
       if (result.classes < 2) result.preferred.clear();
     }
   }
   if (!result.logical) {
     auto const active =
       has_affinity ? static_cast<DWORD>(std::popcount(proc_mask)) : GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
-    result.logical     = std::ranges::max(1u, static_cast<std::uint32_t>(active));
+    result.logical     = ranges::max(1u, static_cast<std::uint32_t>(active));
     result.performance = result.logical;
     result.classes     = 1;
   }

@@ -6,6 +6,8 @@ module;
 module dnc.engine.core.archive;
 import std;
 
+namespace fs = std::filesystem;
+
 namespace engine::archive {
 namespace {
 auto own(int fd) -> file_owner {
@@ -23,7 +25,6 @@ auto Close::operator()(void* handle) const noexcept -> void {
 auto Unmap::operator()(void* view) const noexcept -> void { ::munmap(view, size); }
 
 auto kind(io::Path const& path) -> Kind {
-  namespace fs = std::filesystem;
   std::error_code ec;
   auto const      status = fs::symlink_status(path, ec);
   if (status.type() == fs::file_type::not_found) return Kind::missing;
@@ -48,7 +49,7 @@ auto publish(io::Path const& temp, io::Path const& to, bool overwrite, bool dura
   if (overwrite) return io::replace(temp, to, durable).has_value();
   if (::link(temp.c_str(), to.c_str()) != 0 || ::unlink(temp.c_str()) != 0) return false;
   if (!durable) return true;
-  auto const dir = pin_directory(std::filesystem::path{to}.parent_path().native());
+  auto const dir = pin_directory(fs::path{to}.parent_path().native());
   return dir && ::fsync(*static_cast<int*>(dir.get())) == 0;
 }
 

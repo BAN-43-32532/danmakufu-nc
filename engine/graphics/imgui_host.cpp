@@ -3,6 +3,9 @@ import std;
 import dnc.vendor.sdl;
 import dnc.vendor.imgui;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+
 namespace engine::imgui {
 namespace gfx = graphics;
 
@@ -82,7 +85,7 @@ auto apply_theme(config_ui::ThemeMode mode, float scale) -> void {
 }
 
 namespace {
-using Clock = std::chrono::steady_clock;
+using Clock = chrono::steady_clock;
 
 auto key(SDL_Scancode code) -> ImGuiKey {
   if (code >= SDL_SCANCODE_A && code <= SDL_SCANCODE_Z)
@@ -203,10 +206,10 @@ convert(ImDrawData const& data, std::vector<gfx::Vertex2d>& vertices, gfx::Rende
     for (auto const& cmd: list->CmdBuffer) {
       if (cmd.UserCallback || !cmd.ElemCount) continue;
       auto const& clip   = cmd.ClipRect;
-      int         x      = std::ranges::max(0, static_cast<int>(clip.x - data.DisplayPos.x)),
-                  y      = std::ranges::max(0, static_cast<int>(clip.y - data.DisplayPos.y));
-      int         right  = std::ranges::min(pass.viewport.right, static_cast<int>(clip.z - data.DisplayPos.x)),
-                  bottom = std::ranges::min(pass.viewport.bottom, static_cast<int>(clip.w - data.DisplayPos.y));
+      int         x      = ranges::max(0, static_cast<int>(clip.x - data.DisplayPos.x)),
+                  y      = ranges::max(0, static_cast<int>(clip.y - data.DisplayPos.y));
+      int         right  = ranges::min(pass.viewport.right, static_cast<int>(clip.z - data.DisplayPos.x)),
+                  bottom = ranges::min(pass.viewport.bottom, static_cast<int>(clip.w - data.DisplayPos.y));
       if (x >= right || y >= bottom) continue;
       auto& draw       = pass.draws.emplace_back();
       draw.texture     = std::bit_cast<gfx::TextureHandle>(cmd.GetTexID());
@@ -360,7 +363,7 @@ auto Host::begin(Display display) -> void {
   auto& io       = gui::GetIO();
   io.DisplaySize = {static_cast<float>(width), static_cast<float>(height)};
   auto now       = Clock::now();
-  io.DeltaTime   = std::ranges::clamp(std::chrono::duration<float>(now - s.last).count(), .001f, .25f);
+  io.DeltaTime   = ranges::clamp(chrono::duration<float>(now - s.last).count(), .001f, .25f);
   s.last         = now;
   gui::NewFrame();
 }

@@ -4,6 +4,8 @@ import dnc.engine.core.directory;
 import dnc.engine.asset.unicode;
 import dnc.engine.core.type;
 
+namespace ranges = std::ranges;
+
 namespace engine::stg::game {
 using script::common_key;
 
@@ -27,8 +29,8 @@ auto bounded_increment(CounterUpdate update) noexcept -> std::int64_t {
   auto [current, amount] = update;
   using Range            = std::numeric_limits<std::int64_t>;
   auto delta             = number<std::int64_t>(amount);
-  if (current > 0) return std::ranges::min(delta, Range::max() - current);
-  if (current < 0) return std::ranges::max(delta, Range::min() - current);
+  if (current > 0) return ranges::min(delta, Range::max() - current);
+  if (current < 0) return ranges::max(delta, Range::min() - current);
   return delta;
 }
 
@@ -265,7 +267,7 @@ auto StgControlScript::GetCurrentUpdateFps() -> double { return context().get_cu
 
 auto StgControlScript::SaveSnapShotA3(std::string const& path, int left, int top, int right, int bottom, int format)
   -> bool {
-  auto const clamped = std::ranges::clamp(format, 0, 5);
+  auto const clamped = ranges::clamp(format, 0, 5);
   if (auto& save{context().control.snapshot}; save) return save(path, {left, top, right, bottom}, clamped);
   if (
     !system_controller_
@@ -282,10 +284,10 @@ auto StgControlScript::SaveSnapShotA3(std::string const& path, int left, int top
   int max_priority = 100;
   if (auto* stage = system_controller_->get_stage_controller()) {
     if (auto manager = stage->get_main_object_manager())
-      max_priority = std::ranges::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
+      max_priority = ranges::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
   } else if (auto* package = system_controller_->get_package_controller()) {
     if (auto manager = package->get_main_object_manager())
-      max_priority = std::ranges::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
+      max_priority = ranges::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
   }
   graphics->with_render_target(texture, [&] {
     graphics->begin_scene(true);
@@ -677,10 +679,10 @@ auto StgControlScript::Func_SaveSnapShotA1(std::string const& path) -> ScriptVal
   int max_priority = 100;
   if (auto* stage = system_controller->get_stage_controller()) {
     if (auto manager = stage->get_main_object_manager())
-      max_priority = std::ranges::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
+      max_priority = ranges::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
   } else if (auto* package = system_controller->get_package_controller()) {
     if (auto manager = package->get_main_object_manager())
-      max_priority = std::ranges::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
+      max_priority = ranges::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
   }
   graphics->set_render_target(texture);
   graphics->begin_scene(true);
@@ -715,10 +717,10 @@ auto StgControlScript::Func_SaveSnapShotA2(SaveSnapShotA2Args const& params) -> 
   int max_priority = 100;
   if (auto* stage = system_controller->get_stage_controller()) {
     if (auto manager = stage->get_main_object_manager())
-      max_priority = std::ranges::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
+      max_priority = ranges::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
   } else if (auto* package = system_controller->get_package_controller()) {
     if (auto manager = package->get_main_object_manager())
-      max_priority = std::ranges::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
+      max_priority = ranges::max(0, static_cast<int>(manager->get_render_bucket_capacity()) - 1);
   }
   graphics->set_render_target(texture);
   graphics->begin_scene(true);

@@ -4,6 +4,8 @@ import dnc.engine.graphics;
 import dnc.engine.core.type;
 import dnc.engine.asset.image;
 
+namespace ranges = std::ranges;
+
 export namespace media {
 using namespace engine::graphics;
 
@@ -44,14 +46,14 @@ using namespace engine::graphics;
       auto* p = payload.data() + i * bytes;
       if (f == bc7 || f == bc7_srgb) {
         p[0] = std::byte{0xc0};
-        std::ranges::fill_n(p + 1, 7, std::byte{255});
+        ranges::fill_n(p + 1, 7, std::byte{255});
         p[8] = std::byte{1};
       } else if (f == bc4 || f == bc5) {
         p[0] = std::byte{255};
         if (f == bc5) p[8] = std::byte{255};
       } else if (f != bc6h_unsigned && f != bc6h_signed) {
         if (f == bc2 || f == bc3) {
-          if (f == bc2) std::ranges::fill_n(p, 8, std::byte{255});
+          if (f == bc2) ranges::fill_n(p, 8, std::byte{255});
           else p[0] = std::byte{255};
           p += 8;
         }

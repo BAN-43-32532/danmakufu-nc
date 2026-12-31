@@ -9,6 +9,8 @@ import dnc.engine.core.directory;
 import dnc.engine.core.type;
 import dnc.engine.core.utility;
 
+namespace ranges = std::ranges;
+
 using engine::utility::PathProperty;
 
 namespace {
@@ -221,7 +223,7 @@ auto run(std::string const& dir, std::string const& exe, std::string const& args
     }
     if (available) {
       if (!ReadFile(
-            input.h, buffer.data(), std::ranges::min(available, static_cast<DWORD>(buffer.size())), &n, nullptr
+            input.h, buffer.data(), ranges::min(available, static_cast<DWORD>(buffer.size())), &n, nullptr
           )) {
         if (GetLastError() != ERROR_BROKEN_PIPE) return pipe_error;
         break;

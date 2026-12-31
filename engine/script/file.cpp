@@ -4,6 +4,9 @@ import dnc.engine.core.directory;
 import dnc.engine.core.type;
 import dnc.engine.asset.unicode;
 
+namespace ranges = std::ranges;
+namespace views = std::views;
+
 namespace engine::script {
 namespace {
 namespace fs = std::filesystem;
@@ -205,7 +208,7 @@ auto ScriptBinaryFile::write_bytes(std::span<std::byte const> data) -> bool {
   }
   auto const end = cursor_ + data.size();
   if (end > size()) bytes_.resize(end);
-  std::ranges::copy(data, bytes_.begin() + static_cast<std::ptrdiff_t>(cursor_));
+  ranges::copy(data, bytes_.begin() + static_cast<std::ptrdiff_t>(cursor_));
   cursor_ = end;
   return true;
 }
@@ -230,7 +233,7 @@ auto ScriptBinaryFile::read_string(std::size_t bytes, text::CodePage page) -> st
   auto input = read_bytes(bytes);
   if (input.empty()) return {};
   if (page != text::CodePage::utf16_le && page != text::CodePage::utf16_be) {
-    auto const chars = input | std::views::transform([](std::byte value) { return std::bit_cast<char>(value); });
+    auto const chars = input | views::transform([](std::byte value) { return std::bit_cast<char>(value); });
     return text::from_codepage(std::string(std::from_range, chars), std::to_underlying(page));
   }
   return text::read_utf16(input.first(input.size() / 2 * 2), page == text::CodePage::utf16_be);

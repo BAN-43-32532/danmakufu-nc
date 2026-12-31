@@ -5,6 +5,8 @@ import std;
 import dnc.engine.asset.unicode;
 import dnc.engine.core.utility;
 
+namespace ranges = std::ranges;
+
 namespace engine::runtime {
 auto skin_source() noexcept -> std::string_view {
   return ""
@@ -206,8 +208,8 @@ auto VertexContext::constants(GraphicsHost const& host) const -> shader::VertexC
   auto const  left{static_cast<float>(vp.x)}, top{static_cast<float>(vp.y)};
   auto const  ortho{math::ortho_off_center_lh(
     left,
-    left + static_cast<float>(std::ranges::max(1, vp.width)),
-    top + static_cast<float>(std::ranges::max(1, vp.height)),
+    left + static_cast<float>(ranges::max(1, vp.width)),
+    top + static_cast<float>(ranges::max(1, vp.height)),
     top,
     0,
     1

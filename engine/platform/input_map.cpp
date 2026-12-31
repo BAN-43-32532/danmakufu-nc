@@ -3,6 +3,9 @@ import std;
 import dnc.engine.core.callback;
 import dnc.engine.core.record;
 
+namespace ranges = std::ranges;
+namespace views = std::views;
+
 namespace engine::input {
 auto
 KeyReplayManager::update(bool playing, engine::FunctionRef<int(int)> sample, engine::FunctionRef<void(int, int)> apply)
@@ -41,7 +44,7 @@ auto KeyReplayManager::valid(record::RecordBuffer const& data) -> bool {
     static_assert(
       std::is_standard_layout_v<Event> && std::is_trivially_copyable_v<Event> && alignof(Event) == alignof(int)
     );
-    std::ranges::copy(std::as_bytes(bytes.first(sizeof(e))), std::as_writable_bytes(std::span{&e, 1}).begin());
+    ranges::copy(std::as_bytes(bytes.first(sizeof(e))), std::as_writable_bytes(std::span{&e, 1}).begin());
     if (e.frame < previous || e.state < 0 || e.state > 3) return false;
     previous = e.frame;
     bytes    = bytes.subspan(sizeof(e));
@@ -54,7 +57,7 @@ auto KeyReplayManager::read(record::RecordBuffer const& data) -> bool {
   events_.resize(static_cast<std::size_t>(data.get_record_as_integer("count")));
   cursor_ = 0;
   frame_  = 0;
-  for (auto& value: states_ | std::views::values) value = 0;
+  for (auto& value: states_ | views::values) value = 0;
   return data.get_record("data", events_.data(), events_.size() * sizeof(Event));
 }
 

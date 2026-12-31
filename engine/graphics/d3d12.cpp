@@ -23,6 +23,9 @@ import dnc.engine.core.math;
 import dnc.engine.graphics.shader;
 import dnc.engine.asset.unicode;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+
 namespace engine::graphics {
 using namespace detail;
 
@@ -85,7 +88,7 @@ struct Slice {
     auto const padded = (required + 256 + 255) & ~std::size_t{255};
     if (padded <= bytes) return S_OK;
     auto const          grown = bytes <= std::numeric_limits<std::size_t>::max() / 2 ? bytes * 2 : padded;
-    auto const          size  = std::ranges::max({std::size_t{tile}, padded, grown});
+    auto const          size  = ranges::max({std::size_t{tile}, padded, grown});
     Com<ID3D12Resource> next;
     auto                hr = buffer(device, size, D3D12_HEAP_TYPE_UPLOAD, next);
     if (FAILED(hr)) return hr;
@@ -153,10 +156,10 @@ struct Queue {
 
   auto begin(ID3D12Device* device, std::size_t bytes, SubmissionTimes* times = nullptr) -> HRESULT {
     auto& slot  = current();
-    auto  start = times ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    auto  start = times ? chrono::steady_clock::now() : chrono::steady_clock::time_point{};
     auto  hr    = wait(slot.fence_value);
     if (times) {
-      times->fence  += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+      times->fence  += chrono::duration<double, std::milli>(chrono::steady_clock::now() - start).count();
       times->growth += bytes > slot.bytes;
       times->bytes  += bytes;
     }
@@ -351,7 +354,7 @@ struct Effect {
 constexpr unsigned shader_slots = 8;
 constexpr auto     depth_format = DXGI_FORMAT_D24_UNORM_S8_UINT;
 constexpr auto     color_format = DXGI_FORMAT_R8G8B8A8_UNORM;
-using clock_type                = std::chrono::steady_clock;
+using clock_type                = chrono::steady_clock;
 }  // namespace
 
 struct D3d12Backend::Impl {
@@ -655,10 +658,10 @@ struct D3d12Backend::Impl {
   auto warm_effect(
     ShaderHandle                          id,
     pixel_format                          format,
-    std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max()
+    chrono::steady_clock::time_point deadline = chrono::steady_clock::time_point::max()
   ) -> bool {
     return prewarm_effect(id, effects[id.index].program, format, [&](PipelineKey key, ShaderBinding const& b) {
-      if (deadline != std::chrono::steady_clock::time_point::max() && std::chrono::steady_clock::now() >= deadline)
+      if (deadline != chrono::steady_clock::time_point::max() && chrono::steady_clock::now() >= deadline)
         return false;
       bool const skin = effects[id.index].program.techniques[b.technique].passes[b.pass].skin;
       if (skin) {
@@ -973,7 +976,7 @@ struct D3d12Backend::Impl {
     auto const alloc = ID3D12Device_GetResourceAllocationInfo(device.get(), 0, 1, &desc);
     if (alloc.SizeInBytes == std::numeric_limits<std::uint64_t>::max() || !alloc.Alignment) return check(E_INVALIDARG);
     auto const fallback  = s.samples > 1 ? std::uint64_t{D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT} : tile;
-    auto const alignment = std::ranges::max(fallback, alloc.Alignment);
+    auto const alignment = ranges::max(fallback, alloc.Alignment);
     s.tiles              = (alloc.SizeInBytes + alignment - 1) / alignment;
     for (s.page = 0; s.page < pages.size(); ++s.page) {
       auto const& page = pages[s.page];
@@ -985,7 +988,7 @@ struct D3d12Backend::Impl {
       Page page;
       page.target    = s.target;
       page.alignment = alignment;
-      page.used.resize(std::ranges::max(static_cast<std::size_t>(16uz * 1024 * 1024 / alignment), s.tiles));
+      page.used.resize(ranges::max(static_cast<std::size_t>(16uz * 1024 * 1024 / alignment), s.tiles));
       D3D12_HEAP_DESC heap{
         page.used.size() * alignment,
         {D3D12_HEAP_TYPE_DEFAULT, D3D12_CPU_PAGE_PROPERTY_UNKNOWN, D3D12_MEMORY_POOL_UNKNOWN, 1, 1},
@@ -994,7 +997,7 @@ struct D3d12Backend::Impl {
       };
       if (!check(ID3D12Device_CreateHeap(device.get(), &heap, IID_ID3D12Heap, page.heap.address()))) return false;
       s.offset        = 0;
-      auto empty_slot = std::ranges::find_if(pages, [](auto const& p) { return !p.heap.get(); });
+      auto empty_slot = ranges::find_if(pages, [](auto const& p) { return !p.heap.get(); });
       if (empty_slot != pages.end()) {
         s.page      = static_cast<std::size_t>(empty_slot - pages.begin());
         *empty_slot = std::move(page);
@@ -1014,7 +1017,7 @@ struct D3d12Backend::Impl {
           s.resource.address()
         )))
       return false;
-    std::ranges::fill_n(page.used.data() + s.offset, static_cast<std::ptrdiff_t>(s.tiles), 1);
+    ranges::fill_n(page.used.data() + s.offset, static_cast<std::ptrdiff_t>(s.tiles), 1);
     flush_heaps = false;
     if (page.trim_after != 0) {
       page.trim_after = {};
@@ -1025,7 +1028,7 @@ struct D3d12Backend::Impl {
   }
 
   auto spare_count(bool target) const -> std::size_t {
-    return static_cast<std::size_t>(std::ranges::count_if(pages, [target](auto const& p) {
+    return static_cast<std::size_t>(ranges::count_if(pages, [target](auto const& p) {
       return p.heap.get() && !p.live_tiles && p.target == target;
     }));
   }
@@ -1036,7 +1039,7 @@ struct D3d12Backend::Impl {
     if (!s.resource.get()) return;
     s.resource.reset();
     auto& page = pages[s.page];
-    std::ranges::fill_n(page.used.data() + s.offset, static_cast<std::ptrdiff_t>(s.tiles), 0);
+    ranges::fill_n(page.used.data() + s.offset, static_cast<std::ptrdiff_t>(s.tiles), 0);
     page.live_tiles -= s.tiles;
     if (page.live_tiles == 0) {
       auto const spares = spare_count(page.target);
@@ -1199,7 +1202,7 @@ struct D3d12Backend::Impl {
       key.pass      = binding.pass;
       if (!binding.cbuffer_bytes.empty()) {
         cursor.offset = (cursor.offset + 255) & ~std::size_t{255};
-        std::ranges::copy(binding.cbuffer_bytes, slot.mapped + cursor.offset);
+        ranges::copy(binding.cbuffer_bytes, slot.mapped + cursor.offset);
         ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(
           list, 2, ID3D12Resource_GetGPUVirtualAddress(slot.upload.get()) + cursor.offset
         );
@@ -1232,7 +1235,7 @@ struct D3d12Backend::Impl {
     auto&          slot   = graphics.current();
     constexpr auto stride = sizeof(items.front());
     auto const     bytes  = items.size() * stride;
-    std::ranges::copy(std::as_bytes(std::span(items)), slot.mapped + cursor.offset);
+    ranges::copy(std::as_bytes(std::span(items)), slot.mapped + cursor.offset);
     D3D12_VERTEX_BUFFER_VIEW vertices{
       ID3D12Resource_GetGPUVirtualAddress(slot.upload.get()) + cursor.offset, static_cast<unsigned>(bytes), stride
     };
@@ -1393,7 +1396,7 @@ struct D3d12Backend::Impl {
         draw.projected
         && !draw.shader.shader.generation
         && (draw.depth_test || draw.depth_write)
-        && std::ranges::all_of(draw.camera.projection.m, [](auto const& row) { return row[2] == row[3]; });
+        && ranges::all_of(draw.camera.projection.m, [](auto const& row) { return row[2] == row[3]; });
       if (far_plane) {
         auto fixed     = vp;
         fixed.MinDepth = 1;
@@ -1436,7 +1439,7 @@ struct D3d12Backend::Impl {
       if (!draw.indices.empty()) {
         auto&      slot  = graphics.current();
         auto const bytes = std::as_bytes(draw.indices);
-        std::ranges::copy(bytes, slot.mapped + cursor.offset);
+        ranges::copy(bytes, slot.mapped + cursor.offset);
         D3D12_INDEX_BUFFER_VIEW const indices{
           ID3D12Resource_GetGPUVirtualAddress(slot.upload.get()) + cursor.offset,
           static_cast<unsigned>(bytes.size()),
@@ -1614,7 +1617,7 @@ auto D3d12Backend::create_textures(std::span<TextureUpload const> uploads) -> re
     if (!valid_chain(format, width, height, desc.levels, rgba.size(), desc.generate_mipmaps)) return bad_argument;
     // Direct3D requires a block-aligned base level. Tail levels may be smaller than a block.
     if (compressed(format) && (width % 4 || height % 4)) return std::unexpected(error::unsupported_format);
-    auto const levels = desc.generate_mipmaps ? std::bit_width(std::ranges::max(width, height)) : desc.levels;
+    auto const levels = desc.generate_mipmaps ? std::bit_width(ranges::max(width, height)) : desc.levels;
     auto       handle = d.allocate(width, height, native, false, levels);
     if (!handle) return std::unexpected(handle.error());
     d.surfaces[handle->index].format = format;
@@ -1669,7 +1672,7 @@ auto D3d12Backend::create_textures(std::span<TextureUpload const> uploads) -> re
         auto const part = mip_layout(uploads[first].format, fp.Width, fp.Height);
         auto const row  = part.row_pitch;
         for (unsigned y = 0; y < part.slice_size / row; ++y)
-          std::ranges::copy(rgba.subspan(row * y, row), slot.mapped + layout.Offset + std::size_t{y} * fp.RowPitch);
+          ranges::copy(rgba.subspan(row * y, row), slot.mapped + layout.Offset + std::size_t{y} * fp.RowPitch);
         if (!uploads[first].desc.generate_mipmaps) rgba = rgba.subspan(part.slice_size);
         D3D12_TEXTURE_COPY_LOCATION src{};
         src.pResource        = slot.upload.get();
@@ -1722,7 +1725,7 @@ auto D3d12Backend::create_shader(shader::Program const& program) -> result<Shade
   return id;
 }
 
-auto D3d12Backend::warm_shader(ShaderHandle id, std::chrono::steady_clock::time_point deadline) -> bool {
+auto D3d12Backend::warm_shader(ShaderHandle id, chrono::steady_clock::time_point deadline) -> bool {
   if (!impl_ || !impl_->valid_shader(id) || !impl_->defer_effects || !impl_->prewarm_enabled) return true;
   return impl_->warm_effect(id, pixel_format::rgba8_unorm, deadline)
       && (impl_->stats.active_hdr == hdr_output::sdr || impl_->warm_effect(id, pixel_format::rgba16_float, deadline));
@@ -1744,7 +1747,7 @@ auto D3d12Backend::create_mesh(std::span<Vertex3d const> vertices, std::span<std
     || indices.size() % 3
     || vertices.size_bytes() > std::numeric_limits<unsigned>::max()
     || indices.size_bytes() > std::numeric_limits<unsigned>::max()
-    || std::ranges::any_of(indices, [&](unsigned index) { return index >= vertices.size(); })
+    || ranges::any_of(indices, [&](unsigned index) { return index >= vertices.size(); })
   )
     return bad_argument;
   auto&    d = *impl_;
@@ -1760,8 +1763,8 @@ auto D3d12Backend::create_mesh(std::span<Vertex3d const> vertices, std::span<std
   )
     return unavailable;
   auto& slot = d.copy.current();
-  std::ranges::copy(std::as_bytes(vertices), slot.mapped);
-  std::ranges::copy(std::as_bytes(indices), slot.mapped + vertices.size_bytes());
+  ranges::copy(std::as_bytes(vertices), slot.mapped);
+  ranges::copy(std::as_bytes(indices), slot.mapped + vertices.size_bytes());
   ID3D12GraphicsCommandList_CopyBufferRegion(slot.commands.get(), resource.get(), 0, slot.upload.get(), 0, total);
   if (!d.check(d.copy.execute(d.device.get()))) return unavailable;
   auto const address = ID3D12Resource_GetGPUVirtualAddress(resource.get());
@@ -1834,7 +1837,7 @@ auto D3d12Backend::retirement_backlog() -> RetirementBacklog {
   auto& d = *impl_;
 
   // Entries follow queue submission order. Probe only the completed prefix, without a flush or wait.
-  auto const        first = std::ranges::partition_point(d.retired, [&](auto const& item) {
+  auto const        first = ranges::partition_point(d.retired, [&](auto const& item) {
     return d.graphics.complete(item.graphics) && d.copy.complete(item.copy);
   });
   RetirementBacklog result{
@@ -1886,7 +1889,7 @@ auto D3d12Backend::submit(RenderFrame const& frame) -> status {
   auto  start = times ? clock_type::now() : clock_type::time_point{};
   auto  split = [&](double& dest) {
     auto now = clock_type::now();
-    dest    += std::chrono::duration<double, std::milli>(now - start).count();
+    dest    += chrono::duration<double, std::milli>(now - start).count();
     start    = now;
   };
   auto bytes = validate_frame(d, frame);
@@ -1941,7 +1944,7 @@ auto D3d12Backend::present() -> status {
   auto&      stats = d.stats;
   auto const count = stats.frames_presented++;
   if (count) {
-    auto const ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now - d.previous).count();
+    auto const ns = chrono::duration_cast<chrono::nanoseconds>(now - d.previous).count();
     if (ns > 20'830'000) ++stats.present_spikes_over_20_83ms;
     d.intervals[(count - 1) % d.intervals.size()] = ns;
     stats.present_p99_ns                          = pacing::p99(d.intervals, count);
@@ -1975,7 +1978,7 @@ auto D3d12Backend::read_pixels(RenderTargetHandle target, ReadbackSize size, std
   void* data{};
   if (!d.check(ID3D12Resource_Map(readback.get(), 0, nullptr, &data))) return unavailable;
   for (unsigned y = 0; y < s->height; ++y)
-    std::ranges::copy_n(
+    ranges::copy_n(
       static_cast<std::uint8_t const*>(data) + std::size_t{y} * pitch,
       static_cast<std::ptrdiff_t>(row),
       out.data() + y * row

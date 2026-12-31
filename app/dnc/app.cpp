@@ -10,6 +10,9 @@ import dnc.engine.session.dx;
 import dnc.engine.session.render_session;
 import dnc.engine.core.utility;
 import dnc.engine.core.type;
+
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
 Journal journal;
 
 auto Journal::write(std::string const& text, Level level, bool script) const -> void {
@@ -241,7 +244,7 @@ auto Application::connect() -> void {
       p->motion_fallback += v.motion_fallback;
       p->candidates      += v.candidates;
       p->batches         += v.batches;
-      for (std::size_t i = 0; i < std::ranges::min(v.slow_types.size(), p->slow_types.size()); ++i)
+      for (std::size_t i = 0; i < ranges::min(v.slow_types.size(), p->slow_types.size()); ++i)
         p->slow_types[i] += v.slow_types[i];
     }
   });
@@ -311,7 +314,7 @@ auto Application::connect() -> void {
   api.control.render_time.emplace([this] { return last_render_time; });
   api.control.milliseconds.emplace([] {
     return static_cast<std::int64_t>(
-      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()
+      chrono::duration_cast<chrono::milliseconds>(chrono::steady_clock::now().time_since_epoch()).count()
     );
   });
   api.control.snapshot.emplace([this](std::string const& path, engine::dx::Rectangle rect, int format) {
@@ -330,7 +333,7 @@ auto Application::connect() -> void {
   });
   api.map_key.emplace([this](int id, engine::input::VirtualKey value) { bindings.insert_or_assign(id, value); });
   api.target_key.emplace([this](int code) {
-    return std::ranges::any_of(bindings, [&](auto& v) { return v.second.get_key_code() == code; });
+    return ranges::any_of(bindings, [&](auto& v) { return v.second.get_key_code() == code; });
   });
   api.key.emplace([this](int id) {
     auto it = bindings.find(id);
@@ -385,7 +388,7 @@ auto Application::finish() -> void {
       if (lifetime) {
         std::vector<engine::audio::VoiceActivity> activity;
         core.context.audio.read_activity(activity);
-        output(std::format("audio_shutdown live={}\n", std::ranges::count_if(activity, [](auto const& v) {
+        output(std::format("audio_shutdown live={}\n", ranges::count_if(activity, [](auto const& v) {
           return v.generation != 0;
         })));
       }

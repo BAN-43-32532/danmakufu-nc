@@ -7,6 +7,8 @@ module dnc.engine.graphics.shader;
 import std;
 import dnc.engine.graphics.effect;
 
+namespace views = std::views;
+
 namespace engine::shader {
 namespace {
 template<class value_type>
@@ -105,7 +107,7 @@ auto preprocess(view source, include_resolver resolver, view path) -> result<std
   if (text.ends_with('\0')) text.remove_suffix(1);
   if (text.size() > 16uz * 1024 * 1024) return std::unexpected("Expanded shader too large");
   std::string expanded;
-  for (auto line: text | std::views::split('\n')) {
+  for (auto line: text | views::split('\n')) {
     auto part = view{line};
     if (auto pos = part.find_first_not_of(" \t"); pos != none && part[pos] == '#') continue;
     expanded.append(part).push_back('\n');

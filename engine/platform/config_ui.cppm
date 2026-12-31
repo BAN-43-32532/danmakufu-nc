@@ -2,6 +2,8 @@ export module dnc.engine.platform.config_ui;
 import std;
 import dnc.engine.core.config;
 
+namespace ranges = std::ranges;
+
 export namespace engine::config_ui {
 enum class Language : std::uint8_t { en, zh_cn, ja };
 enum class ConfigTab : std::uint8_t { device, graphics, key, option };
@@ -255,7 +257,7 @@ struct ConfigModel {
   }
 
   auto set_pad_index(int index) noexcept -> void {
-    pad_index = std::ranges::max(0, index);
+    pad_index = ranges::max(0, index);
     for (auto& key: keys) key.set_pad_index(pad_index);
   }
 

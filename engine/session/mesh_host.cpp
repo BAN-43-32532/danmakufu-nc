@@ -5,6 +5,8 @@ import dnc.engine.core.directory;
 import dnc.engine.core.type;
 import dnc.engine.core.math;
 
+namespace ranges = std::ranges;
+
 namespace engine::runtime {
 namespace {
 auto rgba(math::Vec4 v) -> session::ColorValue { return {v.x, v.y, v.z, v.w}; }
@@ -194,7 +196,7 @@ auto MeshInstance::draw(
           }
           auto const c         = part.colors[i];
           auto const n         = math::normalize(math::Vec3{normal.x, normal.y, normal.z});
-          auto const intensity = std::ranges::max(0.f, -math::dot(n, math::normalize(device.light.direction)));
+          auto const intensity = ranges::max(0.f, -math::dot(n, math::normalize(device.light.direction)));
           auto const channel   = [&](float session::ColorValue::* component, float vertex) {
             auto const lighting =
               device.lighting ? device.light.ambient.*component + intensity * (device.light.diffuse.*component) : 1.f;

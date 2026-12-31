@@ -4,6 +4,8 @@ import dnc.vendor.audio;
 import dnc.vendor.sdl;
 import dnc.engine.audio;
 
+namespace ranges = std::ranges;
+
 namespace engine::audio {
 struct Mixer::Device {
   Mixer&                       owner;
@@ -29,7 +31,7 @@ struct Mixer::Device {
   }
 
   auto render(std::span<float> target) -> void {
-    std::ranges::fill(target, 0.f);
+    ranges::fill(target, 0.f);
     auto const      frames = target.size() / 2;
     std::lock_guard lock{owner.mutex};
     if (owner.closing || owner.suspended) return;
@@ -70,7 +72,7 @@ struct Mixer::Device {
     for (std::size_t i{}; i < owner.divisions.size(); ++i)
       status.division_gains[i] = static_cast<float>(woo_gain(owner.divisions[i] / 100.));
     limiter.process(target);
-    if (owner.muted) std::ranges::fill(target, 0.f);
+    if (owner.muted) ranges::fill(target, 0.f);
     status.frames_played += frames;
     ++status.buffers_submitted;
     ++status.commits;
@@ -80,7 +82,7 @@ struct Mixer::Device {
     auto&          self   = *static_cast<Device*>(data);
     constexpr auto stride = 2 * static_cast<int>(sizeof(float));
     while (additional > 0) {
-      auto const frames = std::ranges::min(static_cast<unsigned>((additional - 1) / stride + 1), block);
+      auto const frames = ranges::min(static_cast<unsigned>((additional - 1) / stride + 1), block);
       auto const target = std::span{self.stereo}.first(frames * 2);
       self.render(target);
       auto const size = static_cast<int>(target.size_bytes());
@@ -96,7 +98,7 @@ Mixer::Mixer(audio_output_mode mode, simd::Plan selected, bool mute, std::uint32
   offline{mode == audio_output_mode::offline_pcm},
   realtime{mode == audio_output_mode::auto_xaudio2},
   requested_rate{rate >= 1000 && rate <= 200000 ? rate : 0},
-  tempo{std::isfinite(speed) ? std::ranges::clamp(speed, .25, 5.) : 1.} {
+  tempo{std::isfinite(speed) ? ranges::clamp(speed, .25, 5.) : 1.} {
   output.sample_rate = requested_rate;
   output.mode        = mode;
   if (!realtime) return;

@@ -3,6 +3,8 @@ import std;
 export import dnc.engine.core.archive;
 import dnc.engine.asset.unicode;
 
+namespace ranges = std::ranges;
+
 export namespace archiver_app {
 namespace arc = engine::archive;
 
@@ -13,7 +15,7 @@ inline auto path_text(fs::path const& path) -> std::string { return engine::io::
 inline auto gui_paths(std::span<std::string_view const> args) -> std::vector<std::string> {
   static constexpr auto commands =
     std::to_array<std::string_view>({"pack", "unpack", "inspect", "verify", "list", "help"});
-  if (args.empty() || std::ranges::contains(commands, args.front())) return {};
+  if (args.empty() || ranges::contains(commands, args.front())) return {};
   std::vector<std::string> result;
   for (auto arg: args) {
     if (arg.empty() || arg.starts_with('-')) return {};
@@ -141,7 +143,7 @@ inline auto scan_folder(
   }
   // Reserve actual directory names first. Two archives with the same stem must
   // never write into one another's output, even on case-insensitive volumes.
-  std::ranges::sort(result.packages, {}, &Package::relative);
+  ranges::sort(result.packages, {}, &Package::relative);
   for (auto& item: result.packages) {
     auto file = fs::path{engine::io::native_path(item.relative)};
     file.replace_extension();
@@ -191,7 +193,7 @@ inline auto process_folder(
     auto path   = path_text(root / engine::io::native_path(item.relative));
     auto update = [&](arc::Progress const& inner) {
       auto current             = progress;
-      current.completed_bytes += std::ranges::min(inner.completed_bytes, item.raw);
+      current.completed_bytes += ranges::min(inner.completed_bytes, item.raw);
       notify(current);
     };
     if (verify) {
@@ -299,7 +301,7 @@ struct Model {
       return i <=> j;
     };
     if (order.column)
-      std::ranges::sort(browse ? visible : source_visible, [&](auto i, auto j) {
+      ranges::sort(browse ? visible : source_visible, [&](auto i, auto j) {
         auto result = compare(i, j);
         return result == 0 ? i < j : order.descending ? result > 0 : result < 0;
       });
@@ -316,12 +318,12 @@ struct Model {
   auto choose(std::size_t row, bool ctrl, bool shift) -> void {
     if (row >= source_visible.size()) return;
     auto index  = source_visible[row];
-    auto anchor = std::ranges::find(source_visible, anchor_source.value_or(sources.size()));
+    auto anchor = ranges::find(source_visible, anchor_source.value_or(sources.size()));
     if (!ctrl)
       for (auto& source: sources) source.selected = false;
     if (shift && anchor != source_visible.end()) {
       auto start = static_cast<std::size_t>(anchor - source_visible.begin());
-      for (auto i = std::ranges::min(start, row); i <= std::ranges::max(start, row); ++i)
+      for (auto i = ranges::min(start, row); i <= ranges::max(start, row); ++i)
         sources[source_visible[i]].selected = true;
     } else {
       sources[index].selected = !ctrl || !sources[index].selected;
@@ -330,7 +332,7 @@ struct Model {
   }
 
   auto has_selection() const -> bool {
-    return std::ranges::any_of(source_visible, [&](auto i) { return sources[i].selected; });
+    return ranges::any_of(source_visible, [&](auto i) { return sources[i].selected; });
   }
 
   auto include_visible(bool value) -> void {
@@ -342,7 +344,7 @@ struct Model {
     std::vector<std::string>    existing;
     for (auto const& path: roots) {
       std::error_code ec;
-      if (std::filesystem::exists(engine::io::extended_path(engine::io::native_path(path)), ec))
+      if (fs::exists(engine::io::extended_path(engine::io::native_path(path)), ec))
         existing.push_back(path);
       if (ec) {
         last_error = engine::error::read_failed;
@@ -374,7 +376,7 @@ struct Model {
     auto previous    = roots.size();
     auto old_removed = removed;
     for (auto const& path: paths) {
-      if (!std::ranges::contains(roots, path)) roots.push_back(path);
+      if (!ranges::contains(roots, path)) roots.push_back(path);
       removed.erase({path, {}});
     }
     if (rescan()) return true;
@@ -389,7 +391,7 @@ struct Model {
     for (std::size_t row = 0; row < source_visible.size(); ++row) {
       auto const& source = sources[source_visible[row]];
       if (!source.selected) continue;
-      next = std::ranges::min(next, row);
+      next = ranges::min(next, row);
       discard.insert(source_key(source.input));
     }
     if (discard.empty()) return;
@@ -399,7 +401,7 @@ struct Model {
     anchor_source.reset();
     filter_sources(source_filter);
     if (!source_visible.empty()) {
-      anchor_source                    = source_visible[std::ranges::min(next, source_visible.size() - 1)];
+      anchor_source                    = source_visible[ranges::min(next, source_visible.size() - 1)];
       sources[*anchor_source].selected = true;
     }
   }
@@ -558,10 +560,10 @@ struct Model {
     if (!can_process() || row >= visible.size()) return;
     auto index  = visible[row];
     bool value  = !checked[index];
-    auto anchor = std::ranges::find(visible, anchor_entry.value_or(names.size()));
+    auto anchor = ranges::find(visible, anchor_entry.value_or(names.size()));
     if (shift && anchor != visible.end()) {
       auto start = static_cast<std::size_t>(anchor - visible.begin());
-      for (auto i = std::ranges::min(row, start); i <= std::ranges::max(row, start); ++i) checked[visible[i]] = value;
+      for (auto i = ranges::min(row, start); i <= ranges::max(row, start); ++i) checked[visible[i]] = value;
     } else {
       anchor_entry   = index;
       checked[index] = value;

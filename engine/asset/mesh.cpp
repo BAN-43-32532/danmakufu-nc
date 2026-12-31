@@ -3,6 +3,8 @@ import std;
 import dnc.engine.core.parse;
 import dnc.engine.asset.unicode;
 
+namespace ranges = std::ranges;
+
 namespace engine::mesh {
 namespace {
 using View = std::string_view;
@@ -19,7 +21,7 @@ struct Tokens: parse::Cursor {
 
   auto word() -> View {
     trim();
-    auto const n    = std::ranges::min(rest.size(), rest.find_first_of(" \t\r(){}"));
+    auto const n    = ranges::min(rest.size(), rest.find_first_of(" \t\r(){}"));
     auto const name = rest.substr(0, n);
     rest.remove_prefix(n);
     return name;

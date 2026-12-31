@@ -23,6 +23,8 @@ export import dnc.engine.script.dialect;
 export import dnc.engine.script.native;
 import dnc.engine.sim.world;
 
+namespace ranges = std::ranges;
+
 export namespace engine::script {
 class TypeData {
  public:
@@ -348,7 +350,7 @@ struct EventRouter {
   [[nodiscard]] auto find(int code) const noexcept -> EventArm const* {
     auto const key = static_cast<unsigned>(code);
     if (key >= system_event_limit || ((system_mask[key / 64] >> (key % 64)) & 1u)) {
-      auto it = std::ranges::lower_bound(arms, code, {}, &EventArm::code);
+      auto it = ranges::lower_bound(arms, code, {}, &EventArm::code);
       if (it != arms.end() && it->code == code) return &*it;
     }
     return others ? &*others : nullptr;

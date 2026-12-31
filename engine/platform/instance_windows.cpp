@@ -12,6 +12,8 @@ import dnc.engine.asset.unicode;
 import dnc.engine.core.directory;
 import dnc.engine.core.callback;
 
+namespace fs = std::filesystem;
+
 namespace engine::platform {
 auto instance_key(std::string_view app, std::string_view directory) -> std::string;
 
@@ -88,7 +90,7 @@ struct SingleInstance::Impl {
             auto end = bytes.find('\0');
             if (!end || end == bytes.npos || paths.size() >= 4096) return FALSE;
             auto path = bytes.substr(0, end);
-            if (!text::from_utf8(path) || !std::filesystem::path{io::native_path(path)}.is_absolute()) return FALSE;
+            if (!text::from_utf8(path) || !fs::path{io::native_path(path)}.is_absolute()) return FALSE;
             paths.emplace_back(path);
             bytes.remove_prefix(end + 1);
           }

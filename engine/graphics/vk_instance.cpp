@@ -7,6 +7,8 @@ import std;
 import dnc.vendor.sdl;
 import dnc.engine.core.type;
 
+namespace ranges = std::ranges;
+
 namespace engine::graphics::vk {
 Instance::~Instance() {
   if (surface) destroy_surface(instance, surface, nullptr);
@@ -21,7 +23,7 @@ auto Instance::layers() const -> bool {
   std::uint32_t                          count{};
   if (!load(enumerate, "vkEnumerateInstanceLayerProperties") || enumerate(&count, nullptr) != VK_SUCCESS) return false;
   std::vector<VkLayerProperties> list(count);
-  return enumerate(&count, list.data()) == VK_SUCCESS && std::ranges::any_of(list, [](auto const& layer) {
+  return enumerate(&count, list.data()) == VK_SUCCESS && ranges::any_of(list, [](auto const& layer) {
     return std::string_view{layer.layerName} == "VK_LAYER_KHRONOS_validation";
   });
 }
@@ -33,7 +35,7 @@ auto Instance::supports_extension(std::string_view name) const -> bool {
     return false;
   std::vector<VkExtensionProperties> extensions(count);
   return enumerate(nullptr, &count, extensions.data()) == VK_SUCCESS
-      && std::ranges::any_of(extensions, [&](auto const& ext) { return std::string_view{ext.extensionName} == name; });
+      && ranges::any_of(extensions, [&](auto const& ext) { return std::string_view{ext.extensionName} == name; });
 }
 
 static VKAPI_ATTR auto VKAPI_CALL report(
@@ -154,7 +156,7 @@ auto Instance::select_device(Preference preference) -> bool {
       std::vector<VkExtensionProperties> available(count);
       if (
         extensions(gpu, nullptr, &count, available.data()) != VK_SUCCESS
-        || !std::ranges::any_of(available, [](auto const& ext) {
+        || !ranges::any_of(available, [](auto const& ext) {
         return std::string_view{ext.extensionName} == VK_KHR_SWAPCHAIN_EXTENSION_NAME;
       })
       )

@@ -12,6 +12,8 @@ import dnc.vendor.sdl;
 import dnc.engine.core.type;
 import dnc.engine.asset.unicode;
 
+namespace ranges = std::ranges;
+
 namespace engine::platform {
 namespace {
 constexpr int copy_error = 100, open_log = 101;
@@ -24,7 +26,7 @@ auto copy_report(HWND owner, std::string const& report) -> bool {
   auto       memory = GlobalAlloc(GMEM_MOVEABLE, size);
   if (!memory) return false;
   if (auto data = GlobalLock(memory)) {
-    *std::ranges::copy(*text, static_cast<wchar_t*>(data)).out = L'\0';
+    *ranges::copy(*text, static_cast<wchar_t*>(data)).out = L'\0';
     GlobalUnlock(memory);
     // EmptyClipboard needs a real owner even when SDL has no video subsystem.
     auto window =

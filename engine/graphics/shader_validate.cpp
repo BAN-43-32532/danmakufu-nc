@@ -2,6 +2,8 @@ module dnc.engine.graphics.shader;
 import std;
 import dnc.engine.graphics.spirv;
 
+namespace ranges = std::ranges;
+
 namespace engine::shader {
 namespace {
 using spv::Op;
@@ -45,7 +47,7 @@ struct Verifier {
   }
 
   [[nodiscard]] auto values(View args) const noexcept -> bool {
-    return std::ranges::all_of(args, [&](Word id) { return is(id, Role::value); });
+    return ranges::all_of(args, [&](Word id) { return is(id, Role::value); });
   }
 
   auto advance(Word rank) noexcept -> bool {

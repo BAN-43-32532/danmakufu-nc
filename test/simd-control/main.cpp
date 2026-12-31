@@ -3,6 +3,9 @@
 import std;
 import dnc.test.control;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+
 int main() {
   if (!__builtin_cpu_supports("avx2")) return 77;
   Block        b{};
@@ -19,11 +22,11 @@ int main() {
   auto time = [&](auto op) {
     std::array<double, 101> times{};
     for (auto& t: times) {
-      auto start = std::chrono::steady_clock::now();
+      auto start = chrono::steady_clock::now();
       for (int j = 0; j < 128; ++j) op(b);
-      t = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() / 128.;
+      t = chrono::duration<double, std::micro>(chrono::steady_clock::now() - start).count() / 128.;
     }
-    std::ranges::sort(times);
+    ranges::sort(times);
     return times[50];
   };
   auto          move   = time([](Block& a) { move_batch(a); });

@@ -2,6 +2,8 @@ export module dnc.engine.audio.spectrum;
 import std;
 import dnc.engine.audio;
 
+namespace ranges = std::ranges;
+
 export namespace engine::audio {
 // Input is interleaved decoded PCM. Short reads are zero-filled after the last
 // complete frame. The transform length is determined by the requested interval.
@@ -25,7 +27,7 @@ auto radix_two(std::span<Complex> bins, bool inverse) -> void {
     auto bit{size / 2};
     for (; j & bit; bit >>= 1u) j ^= bit;
     j ^= bit;
-    if (i < j) std::ranges::swap(bins[i], bins[j]);
+    if (i < j) ranges::swap(bins[i], bins[j]);
   }
   for (std::size_t width{2}; width <= size; width *= 2) {
     auto const step{std::polar(1., (inverse ? tau : -tau) / static_cast<double>(width))};
@@ -71,28 +73,28 @@ auto sample_value(std::span<float const> frame, unsigned bits) -> double {
   // The original stereo loader reads the first two bytes of each frame.
   // For 16-bit audio both bytes belong to the left channel.
   if (bits == 8) {
-    auto const byte = [](float x) { return static_cast<int>(std::ranges::clamp(x * 128.F + 128.F, 0.F, 255.F)); };
+    auto const byte = [](float x) { return static_cast<int>(ranges::clamp(x * 128.F + 128.F, 0.F, 255.F)); };
     auto       v    = byte(frame[0]);
     if (frame.size() == 2) v += byte(frame[1]) * 256;
     return static_cast<double>(v > 127 ? v - 256 : v) / 128.;
   }
   if (frame.size() == 1 || bits == 16) return frame[0];
   auto const scale = bits == 24 ? 8388608. : 2147483648.;
-  auto const word  = static_cast<std::int64_t>(std::ranges::clamp(frame[0], -1.F, 1.F) * scale);
+  auto const word  = static_cast<std::int64_t>(ranges::clamp(frame[0], -1.F, 1.F) * scale);
   return static_cast<double>(static_cast<std::uint16_t>(word)) / scale;
 }
 }  // namespace
 
 auto Spectrum::analyze(std::span<float const> samples, std::span<double> result) const -> void {
   if (frames < 4 || frames > max_decoder_sample_rate / 4 || !channels || channels > 2 || samples.size() < channels) {
-    std::ranges::fill(result, 0.);
+    ranges::fill(result, 0.);
     return;
   }
   auto const high{std::bit_ceil(frames)}, low{high / 2};
   auto const count = high - frames < frames - low ? frames : low;
   // ph3sx bounds the read by the byte length of the locked buffer. zlabel
   // passes the sample count. Always honor the bounds of the decoded source.
-  auto const valid = std::ranges::min({count, zlabel ? frames : frames / channels, samples.size() / channels});
+  auto const valid = ranges::min({count, zlabel ? frames : frames / channels, samples.size() / channels});
   std::vector<Complex> bins(count);
   for (std::size_t i{}; i < valid; ++i) {
     auto const phase  = tau * static_cast<double>(i) / static_cast<double>(count - 1);
@@ -108,7 +110,7 @@ auto Spectrum::analyze(std::span<float const> samples, std::span<double> result)
     if (logarithmic) pos = 2. * (std::pow(10., 1.69460519893 * pos) - 1.) / 99.;
     pos            *= static_cast<double>(last);
     auto const from = static_cast<std::size_t>(pos);
-    auto const to   = std::ranges::min(from + 1, last);
+    auto const to   = ranges::min(from + 1, last);
     auto const f    = pos - static_cast<double>(from);
     auto const a    = bins[from].real();
     result[i]       = a + f * f * (3. - 2. * f) * (bins[to].real() - a);

@@ -3,6 +3,9 @@ import std;
 import dnc.vendor.sdl;
 import dnc.engine.core.callback;
 
+namespace chrono = std::chrono;
+namespace fs = std::filesystem;
+
 export namespace engine::limit {
 // Updater wire budgets. Three decimal components fit the release tag field.
 inline constexpr std::size_t   max_version_bytes         = 32;
@@ -122,7 +125,7 @@ struct TransferMetrics {
 [[nodiscard]] auto format_transfer_progress(TransferMetrics metrics) -> std::string;
 
 class SpeedTracker {
-  using Clock = std::chrono::steady_clock;
+  using Clock = chrono::steady_clock;
 
   struct Sample {
     Clock::time_point at;
@@ -134,12 +137,12 @@ class SpeedTracker {
  public:
   [[nodiscard]] auto sample(std::uint64_t bytes, Clock::time_point now = Clock::now()) -> std::optional<double> {
     if (!samples_.empty() && (bytes < samples_.back().bytes || now < samples_.back().at)) samples_.clear();
-    while (!samples_.empty() && now - samples_.front().at > std::chrono::seconds{1}) samples_.pop_front();
-    if (samples_.empty() || now - samples_.back().at >= std::chrono::milliseconds{50})
+    while (!samples_.empty() && now - samples_.front().at > chrono::seconds{1}) samples_.pop_front();
+    if (samples_.empty() || now - samples_.back().at >= chrono::milliseconds{50})
       samples_.push_back({.at = now, .bytes = bytes});
     auto const elapsed = now - samples_.front().at;
-    if (elapsed < std::chrono::milliseconds{500}) return {};
-    return static_cast<double>(bytes - samples_.front().bytes) / std::chrono::duration<double>{elapsed}.count();
+    if (elapsed < chrono::milliseconds{500}) return {};
+    return static_cast<double>(bytes - samples_.front().bytes) / chrono::duration<double>{elapsed}.count();
   }
 };
 
@@ -158,7 +161,7 @@ struct DeleteFont {
 using MessageFont = std::unique_ptr<void, DeleteFont>;
 [[nodiscard]] auto message_font(unsigned dpi) -> MessageFont;
 
-using Path    = std::filesystem::path;
+using Path    = fs::path;
 using Options = std::map<std::string, std::string>;
 using Save    = Callback<bool()>;
 

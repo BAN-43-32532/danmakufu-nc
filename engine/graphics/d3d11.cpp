@@ -21,6 +21,9 @@ import dnc.engine.core.math;
 import dnc.engine.graphics.shader;
 import dnc.engine.asset.unicode;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+
 namespace engine::graphics {
 using namespace detail;
 
@@ -62,7 +65,7 @@ constexpr auto blend_state(blend_mode mode, blend_profile profile = {}, bool fus
 constexpr unsigned shader_slots = 8;
 constexpr auto     depth_format = DXGI_FORMAT_D24_UNORM_S8_UINT;
 constexpr auto     color_format = DXGI_FORMAT_R8G8B8A8_UNORM;
-using clock_type                = std::chrono::steady_clock;
+using clock_type                = chrono::steady_clock;
 
 constexpr unsigned back_count = 2;
 
@@ -252,10 +255,10 @@ struct D3d11Backend::Impl {
     return false;
   }
 
-  using Timeline = std::chrono::steady_clock;
+  using Timeline = chrono::steady_clock;
 
   static auto duration(Timeline::time_point start) -> double {
-    return std::chrono::duration<double, std::milli>(Timeline::now() - start).count();
+    return chrono::duration<double, std::milli>(Timeline::now() - start).count();
   }
 
   auto select(DeviceConfig const& config) -> bool {
@@ -662,7 +665,7 @@ struct D3d11Backend::Impl {
       auto const hr =
         ID3D11DeviceContext_GetData(context.get(), reinterpret_cast<ID3D11Asynchronous*>(fence.get()), nullptr, 0, 0);
       if (hr != S_FALSE) return check(hr);
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      std::this_thread::sleep_for(chrono::milliseconds(1));
     }
   }
 
@@ -826,7 +829,7 @@ struct D3d11Backend::Impl {
       desc.BindFlags = usage;
       auto const grown =
         capacity <= std::numeric_limits<unsigned>::max() / 2 ? capacity * 2 : static_cast<unsigned>(bytes);
-      desc.ByteWidth      = std::ranges::max({65536u, static_cast<unsigned>(bytes), grown});
+      desc.ByteWidth      = ranges::max({65536u, static_cast<unsigned>(bytes), grown});
       desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
       desc.Usage          = D3D11_USAGE_DYNAMIC;
       Com<ID3D11Buffer> fresh;
@@ -849,7 +852,7 @@ struct D3d11Backend::Impl {
   auto upload(RenderFrame const& frame, UploadSize sizes) -> bool {
     auto const [bytes, index_bytes] = sizes;
     auto pack                       = [&](std::byte* dst, bool indices) {
-      auto append = [&](auto const& items) { dst = std::ranges::copy(std::as_bytes(std::span(items)), dst).out; };
+      auto append = [&](auto const& items) { dst = ranges::copy(std::as_bytes(std::span(items)), dst).out; };
       for (auto const& pass: frame.passes) {
         auto const&   target = *destination(pass.target);
         auto const    clip   = pass_scissor(pass.viewport, {target.width, target.height});
@@ -901,7 +904,7 @@ struct D3d11Backend::Impl {
 
   auto end_target(RenderTargetHandle handle) -> void {
     auto& target = *destination(handle);
-    if (std::ranges::any_of(views, [](auto* p) { return p != nullptr; })) {
+    if (ranges::any_of(views, [](auto* p) { return p != nullptr; })) {
       views.fill(nullptr);
       set_resources();
     }
@@ -1061,7 +1064,7 @@ struct D3d11Backend::Impl {
         draw.projected
         && !draw.shader.shader.generation
         && (draw.depth_test || draw.depth_write)
-        && std::ranges::all_of(draw.camera.projection.m, [](auto const& row) { return row[2] == row[3]; });
+        && ranges::all_of(draw.camera.projection.m, [](auto const& row) { return row[2] == row[3]; });
       if (far_plane) {
         auto fixed     = vp;
         fixed.MinDepth = 1;
@@ -1251,7 +1254,7 @@ auto D3d11Backend::create_texture(
   if (!valid_chain(format, width, height, desc.levels, rgba.size(), desc.generate_mipmaps)) return bad_argument;
   // Direct3D requires a block-aligned base level. Tail levels may be smaller than a block.
   if (compressed(format) && (width % 4 || height % 4)) return std::unexpected(error::unsupported_format);
-  auto const           levels = desc.generate_mipmaps ? std::bit_width(std::ranges::max(width, height)) : desc.levels;
+  auto const           levels = desc.generate_mipmaps ? std::bit_width(ranges::max(width, height)) : desc.levels;
   D3D11_TEXTURE2D_DESC info{
     width, height, levels, 1, native, {1, 0},
          D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0
@@ -1263,16 +1266,16 @@ auto D3d11Backend::create_texture(
       auto const level = mip_layout(format, width, height);
       data[i]          = {rgba.data(), level.row_pitch, static_cast<UINT>(level.slice_size)};
       rgba             = rgba.subspan(level.slice_size);
-      width            = std::ranges::max(1u, width / 2);
-      height           = std::ranges::max(1u, height / 2);
+      width            = ranges::max(1u, width / 2);
+      height           = ranges::max(1u, height / 2);
       continue;
     }
     auto const channels = format == pixel_format::r8_unorm ? 1u : 4u;
     if (i) {
       chain[i] = next_level(rgba, {width, height}, channels);
       rgba     = chain[i];
-      width    = std::ranges::max(1u, width / 2);
-      height   = std::ranges::max(1u, height / 2);
+      width    = ranges::max(1u, width / 2);
+      height   = ranges::max(1u, height / 2);
     }
     data[i] = {rgba.data(), width * channels, 0};
   }
@@ -1372,7 +1375,7 @@ auto D3d11Backend::create_mesh(std::span<Vertex3d const> vertices, std::span<std
     || indices.size() % 3
     || vertices.size_bytes() > std::numeric_limits<unsigned>::max()
     || indices.size_bytes() > std::numeric_limits<unsigned>::max()
-    || std::ranges::any_of(indices, [&](unsigned index) { return index >= vertices.size(); })
+    || ranges::any_of(indices, [&](unsigned index) { return index >= vertices.size(); })
   )
     return bad_argument;
   auto& d = *impl_;
@@ -1470,7 +1473,7 @@ auto D3d11Backend::retirement_backlog() -> RetirementBacklog {
   auto& d = *impl_;
 
   // Entries follow queue submission order. Probe only the completed prefix, without a flush or wait.
-  auto const first = std::ranges::partition_point(d.retired, [&](auto const& item) { return d.signalled(item); });
+  auto const first = ranges::partition_point(d.retired, [&](auto const& item) { return d.signalled(item); });
   RetirementBacklog result{
     static_cast<std::size_t>(first - d.retired.begin()), static_cast<std::size_t>(d.retired.end() - first)
   };
@@ -1542,7 +1545,7 @@ auto D3d11Backend::present() -> status {
   auto&      stats = d.stats;
   auto const count = stats.frames_presented++;
   if (count) {
-    auto const ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now - d.previous).count();
+    auto const ns = chrono::duration_cast<chrono::nanoseconds>(now - d.previous).count();
     if (ns > 20'830'000) ++stats.present_spikes_over_20_83ms;
     d.intervals[(count - 1) % d.intervals.size()] = ns;
     stats.present_p99_ns                          = pacing::p99(d.intervals, count);
@@ -1571,7 +1574,7 @@ auto D3d11Backend::read_pixels(RenderTargetHandle target, ReadbackSize size, std
   out.resize(stride * s->height);
   if (!d.check(ID3D11DeviceContext_Map(list, dst, 0, D3D11_MAP_READ, 0, &mapped))) return unavailable;
   for (unsigned y = 0; y < s->height; ++y)
-    std::ranges::copy_n(
+    ranges::copy_n(
       static_cast<std::uint8_t const*>(mapped.pData) + std::size_t{mapped.RowPitch} * y,
       static_cast<std::ptrdiff_t>(stride),
       out.data() + stride * y

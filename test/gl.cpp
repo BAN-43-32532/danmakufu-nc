@@ -7,6 +7,8 @@ import dnc.engine.graphics.skin;
 import dnc.engine.graphics.shader;
 import dnc.vendor.sdl;
 
+namespace ranges = std::ranges;
+
 namespace {
 using namespace engine::graphics;
 
@@ -29,8 +31,8 @@ constexpr auto channels(unsigned i) {
     over,
     over,
     s + d * (1 - s),
-    std::ranges::min(s, d),
-    std::ranges::max(s, d),
+    ranges::min(s, d),
+    ranges::max(s, d),
     d - s,
     s - d,
     d + s * (1 - b),
@@ -97,7 +99,7 @@ auto verify() -> int {
     draw.blend = static_cast<blend_mode>(index);
     if (!api.submit(frame) || !api.readback_rgba(*a, w, h, pixels)) return 7;
     for (unsigned i{}; i < 4; ++i) {
-      auto const value = std::lround(std::ranges::clamp(channels(i)[index], 0., 1.) * 255.);
+      auto const value = std::lround(ranges::clamp(channels(i)[index], 0., 1.) * 255.);
       if (std::abs(value - channel(10, 10, i)) > 1) {
         std::println(std::cerr, "blend {} channel {} expected {} got {}", index, i, value, channel(10, 10, i));
         return 16;

@@ -10,6 +10,8 @@ import dnc.engine.core.utility;
 import dnc.engine.asset.text;
 import dnc.engine.session.render_type;
 
+namespace ranges = std::ranges;
+
 namespace engine::dx {
 namespace {
 auto coordinate(double n) noexcept -> float {
@@ -284,7 +286,7 @@ auto Text::get_text_count_cu() -> std::vector<int> {
   result.reserve(text_info_.lines.size());
   for (auto const& line: text_info_.lines)
     result.push_back(
-      static_cast<int>(std::ranges::min(line.codes.size(), static_cast<std::size_t>(std::numeric_limits<int>::max())))
+      static_cast<int>(ranges::min(line.codes.size(), static_cast<std::size_t>(std::numeric_limits<int>::max())))
     );
   return result;
 }
@@ -366,9 +368,9 @@ auto Object::draw_object() -> void {
   auto bind_instance = [&](ParticleInstance const& instance) {
     if (!shader || !shader->effect) return false;
     auto const& techniques = shader->effect->program.techniques;
-    bool const  instanced  = std::ranges::any_of(techniques, [](auto const& technique) {
-      return std::ranges::any_of(technique.passes, [](auto const& pass) {
-        return std::ranges::any_of(pass.constants, [](auto const& field) { return field.name == "i_xyz_pos_x_scale"; });
+    bool const  instanced  = ranges::any_of(techniques, [](auto const& technique) {
+      return ranges::any_of(technique.passes, [](auto const& pass) {
+        return ranges::any_of(pass.constants, [](auto const& field) { return field.name == "i_xyz_pos_x_scale"; });
       });
     });
     auto const& pose       = instance.pose;
@@ -395,7 +397,7 @@ auto Object::draw_object() -> void {
     auto* texture = prim->image ? prim->image->data.get() : nullptr;
     auto  draw    = [&](session::VertexStream stream, runtime::VertexContext context = {}) {
       if (!prim->indices.empty()) {
-        if (std::ranges::any_of(prim->indices, [&](std::uint16_t i) {
+        if (ranges::any_of(prim->indices, [&](std::uint16_t i) {
           return std::cmp_greater_equal(i, prim->get_vertex_count());
         }))
           return;
@@ -626,7 +628,7 @@ auto Objects::drain_transient() -> void {
     if (obj->kind == Class::list) {
       auto& list = static_cast<List&>(*obj);
       if (list.auto_clear) {
-        std::ranges::swap(list.previous, list.buffer);
+        ranges::swap(list.previous, list.buffer);
         list.reset_vertex_count();
       }
     }
@@ -659,7 +661,7 @@ auto Objects::draw_sprite(unsigned id) -> void {
   graphics.fog.enabled = false;
   graphics.lighting = graphics.write_depth = graphics.depth = false;
   graphics.set_blend(static_cast<unsigned>(sprites_.blend[row]));
-  graphics.cull = static_cast<unsigned>(std::ranges::max(1, sprites_.flags[row].cull));
+  graphics.cull = static_cast<unsigned>(ranges::max(1, sprites_.flags[row].cull));
   auto* camera  = device->services.camera2d;
   bool  permit  = camera && camera->b_enable_ && sprites_.camera[row];
   if (untransformed.contains(static_cast<int>(id))) permit = false;

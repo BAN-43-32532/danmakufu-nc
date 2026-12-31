@@ -3,6 +3,8 @@ import std;
 import dnc.engine.script.bind;
 import dnc.engine.script.dialect;
 
+namespace ranges = std::ranges;
+
 namespace engine::stg::game {
 namespace {
 auto make_const = [](std::string_view name, auto n) { return script::dx_constant<decltype(n)::value>(name); };
@@ -256,8 +258,8 @@ static_assert(ctrl_fns.size() == 70);
 static_assert(ctrl_consts.size() == 16 && ctrl_consts_tail.size() == 39);
 static_assert(pkg_fns.size() == 12 && pkg_consts.size() == 4);
 constexpr auto classic = [](auto const& entry) { return entry.dialects == std::to_underlying(script::Dialect::core); };
-static_assert(std::ranges::count_if(stage_fns, classic) == 185);
-static_assert(std::ranges::count_if(stage_consts, classic) == 82);
+static_assert(ranges::count_if(stage_fns, classic) == 185);
+static_assert(ranges::count_if(stage_consts, classic) == 82);
 static_assert(stage_fns.size() == 372 && stage_consts.size() == 151);
 static_assert(sys_consts.size() == 1 && item_consts.size() == 5);
 static_assert(shot_fns.size() == 1 && shot_consts.size() == 3);

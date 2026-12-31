@@ -2,6 +2,8 @@ export module dnc.engine.stg.data;
 import std;
 import dnc.engine.core.callback;
 
+namespace ranges = std::ranges;
+
 export namespace engine::stg {
 struct RectI {
   int  left{}, top{}, right{}, bottom{};
@@ -60,7 +62,7 @@ class DataIndex {
       if (direct_.size() <= id) direct_.resize(id + 1);
       direct_[id] = std::move(value);
     } else sparse_.insert_or_assign(id, std::move(value));
-    extent_ = std::ranges::max(extent_, id + 1);
+    extent_ = ranges::max(extent_, id + 1);
   }
 
   [[nodiscard]] auto empty() const noexcept -> bool { return !extent_; }

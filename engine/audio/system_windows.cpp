@@ -15,6 +15,10 @@ module dnc.engine.audio.mixer;
 import std;
 import dnc.engine.audio;
 
+namespace chrono = std::chrono;
+namespace meta = std::meta;
+namespace ranges = std::ranges;
+
 namespace engine::audio {
 namespace {
 // This is the Windows IXAPO ABI. Only the audio processor touches the envelope.
@@ -107,7 +111,7 @@ struct PeakLimiter {
       3, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71}
     };
     GUID subtype{};
-    std::ranges::copy(
+    ranges::copy(
       std::as_bytes(std::span(&ex.SubFormat, 1)), std::as_writable_bytes(std::span(&subtype, 1)).begin()
     );
     return subtype == ieee_float && ex.Samples.wValidBitsPerSample == 32;
@@ -124,7 +128,7 @@ struct PeakLimiter {
       return S_OK;
     if (suggestion) {
       auto const& base  = fixed ? *fixed : *asked;
-      auto const  count = std::ranges::clamp(base.nChannels, WORD{1}, WORD{8});
+      auto const  count = ranges::clamp(base.nChannels, WORD{1}, WORD{8});
       auto const  rate  = base.nSamplesPerSec >= 1000 && base.nSamplesPerSec <= 200000 ? base.nSamplesPerSec : 48000UL;
       *suggestion       = static_cast<WAVEFORMATEX*>(CoTaskMemAlloc(sizeof(WAVEFORMATEX)));
       if (!*suggestion) return E_OUTOFMEMORY;
@@ -185,7 +189,7 @@ struct PeakLimiter {
   }
 };
 
-static_assert(std::is_standard_layout_v<PeakLimiter> && std::meta::offset_of(^^PeakLimiter::interface_).bytes == 0);
+static_assert(std::is_standard_layout_v<PeakLimiter> && meta::offset_of(^^PeakLimiter::interface_).bytes == 0);
 }  // namespace
 
 // Expose only the native COM factory to the ABI test. The portable audio
@@ -440,7 +444,7 @@ struct Channel {
     if (!job.decoder->seek(pcm_frame(s.stream, s.position))) return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
     revision = job.revision;
     for (auto& block: buffers)
-      block.resize(std::ranges::max(std::size_t{1}, static_cast<std::size_t>(rate) / 50) * channels);
+      block.resize(ranges::max(std::size_t{1}, static_cast<std::size_t>(rate) / 50) * channels);
     return S_OK;
   }
 
@@ -513,7 +517,7 @@ Mixer::Mixer(audio_output_mode mode, simd::Plan selected, bool mute, std::uint32
   offline(mode == audio_output_mode::offline_pcm),
   realtime(mode == audio_output_mode::auto_xaudio2),
   requested_rate(rate >= XAUDIO2_MIN_SAMPLE_RATE && rate <= XAUDIO2_MAX_SAMPLE_RATE ? rate : 0),
-  tempo(std::isfinite(speed) ? std::ranges::clamp(speed, .25, 5.) : 1.) {
+  tempo(std::isfinite(speed) ? ranges::clamp(speed, .25, 5.) : 1.) {
   output.sample_rate = requested_rate;
   if (offline) output.mode = mode;
   background_decode = realtime;
@@ -745,15 +749,15 @@ auto Mixer::mix(std::stop_token const& stop) -> HRESULT {
   std::vector<Playback>                 work;
   std::vector<float>                    gains;
   std::vector<std::unique_ptr<Decoder>> retired;
-  auto                                  last = std::chrono::steady_clock::now();
+  auto                                  last = chrono::steady_clock::now();
   while (!stop.stop_requested()) {
     hr = endpoint.events.failure.load();
     if (FAILED(hr)) return hr;
     work.clear();
     retired.clear();
     std::array<double, 3> rates{};
-    auto const            now = std::chrono::steady_clock::now();
-    auto const            dt  = std::chrono::duration<double>(now - last).count();
+    auto const            now = chrono::steady_clock::now();
+    auto const            dt  = chrono::duration<double>(now - last).count();
     last                      = now;
     {
       std::unique_lock guard{mutex};
@@ -766,7 +770,7 @@ auto Mixer::mix(std::stop_token const& stop) -> HRESULT {
         guard.unlock();
         hr = IXAudio2_StartEngine(endpoint.device);
         if (FAILED(hr)) return hr;
-        last = std::chrono::steady_clock::now();
+        last = chrono::steady_clock::now();
         continue;
       }
       rates = divisions;
@@ -914,25 +918,25 @@ auto Mixer::mix(std::stop_token const& stop) -> HRESULT {
 }
 
 auto Mixer::run(std::stop_token const& stop) -> void {
-  auto next_retry = std::chrono::steady_clock::time_point{};
-  auto last_retry = std::chrono::steady_clock::time_point{};
+  auto next_retry = chrono::steady_clock::time_point{};
+  auto last_retry = chrono::steady_clock::time_point{};
   while (!stop.stop_requested()) {
-    auto const now    = std::chrono::steady_clock::now();
-    bool       do_try = (next_retry == std::chrono::steady_clock::time_point{}) || now >= next_retry;
+    auto const now    = chrono::steady_clock::now();
+    bool       do_try = (next_retry == chrono::steady_clock::time_point{}) || now >= next_retry;
     if (!do_try) {
       bool hint{};
       {
         std::lock_guard guard{mutex};
         hint = std::exchange(retry_on_play, false);
       }
-      if (hint && now - last_retry >= std::chrono::milliseconds(200)) do_try = true;
+      if (hint && now - last_retry >= chrono::milliseconds(200)) do_try = true;
     }
     if (do_try) {
       {
         std::lock_guard guard{mutex};
         retry_on_play = false;
       }
-      last_retry    = std::chrono::steady_clock::now();
+      last_retry    = chrono::steady_clock::now();
       auto const hr = mix(stop);
       if (SUCCEEDED(hr) || stop.stop_requested()) return;
       {
@@ -946,17 +950,17 @@ auto Mixer::run(std::stop_token const& stop) -> void {
         output.hresult = hr;
         output.ready   = true;
       }
-      next_retry = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+      next_retry = chrono::steady_clock::now() + chrono::seconds(1);
     }
     {
       std::unique_lock guard{mutex};
       wake.wait(guard, [&] { return !suspended || stop.stop_requested(); });
       if (stop.stop_requested()) return;
     }
-    auto const before = std::chrono::steady_clock::now();
+    auto const before = chrono::steady_clock::now();
     wait(stop);
-    auto const after = std::chrono::steady_clock::now();
-    advance(std::chrono::duration<double>(after - before).count());
+    auto const after = chrono::steady_clock::now();
+    advance(chrono::duration<double>(after - before).count());
   }
 }
 }  // namespace engine::audio

@@ -23,6 +23,8 @@ import dnc.engine.session.vfs_host;
 export import dnc.engine.asset.elfreina;
 export import dnc.engine.asset.gltf;
 
+namespace ranges = std::ranges;
+
 // --- merged from engine/session/render_session.cppm ---
 
 namespace chrono = std::chrono;
@@ -200,11 +202,11 @@ struct RenderSession: engine::preload::Residency {
     }
     if (!warm_requested_ || uploaded_batch_ || remaining < upload_estimate_ + 500'000) return false;
     uploaded_batch_  = true;
-    auto const start = std::chrono::steady_clock::now();
+    auto const start = chrono::steady_clock::now();
     with_renderer([&](auto& gpu) { static_cast<void>(consume(gpu, atlas, 4)); });
     auto const elapsed =
-      std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count();
-    upload_estimate_ = std::ranges::clamp(
+      chrono::duration_cast<chrono::nanoseconds>(chrono::steady_clock::now() - start).count();
+    upload_estimate_ = ranges::clamp(
       (upload_estimate_ * 3 + static_cast<std::uint64_t>(elapsed)) / 4, std::uint64_t{250'000}, std::uint64_t{4'000'000}
     );
     resume_warmup();
@@ -293,16 +295,16 @@ struct RenderSession: engine::preload::Residency {
 
   auto text_scale() const noexcept -> float {
     if (!gfx::uses_logical_canvas(present.filter) || !present.separate_text || width <= 0 || height <= 0) return 1.f;
-    float const fit = std::ranges::min(
+    float const fit = ranges::min(
       static_cast<float>(device.width) / static_cast<float>(width),
       static_cast<float>(device.height) / static_cast<float>(height)
     );
-    return std::ranges::max(1.f, present.filter == gfx::present_filter::integer_nearest ? std::floor(fit) : fit);
+    return ranges::max(1.f, present.filter == gfx::present_filter::integer_nearest ? std::floor(fit) : fit);
   }
 
   auto raster_scale() const -> float {
     if (!present.separate_text && gfx::uses_logical_canvas(present.filter)) return 1.f;
-    return std::ranges::max({1.f, dpi, scale, text_scale()});
+    return ranges::max({1.f, dpi, scale, text_scale()});
   }
 
   template<class Point>
@@ -347,7 +349,7 @@ struct RenderSession: engine::preload::Residency {
 
 export namespace engine::session {
 [[nodiscard]] constexpr auto set_color_a(PackedColor color, int value) noexcept -> PackedColor {
-  return (color & ~(PackedColor{255} << 24u)) | (static_cast<PackedColor>(std::ranges::clamp(value, 0, 255)) << 24u);
+  return (color & ~(PackedColor{255} << 24u)) | (static_cast<PackedColor>(ranges::clamp(value, 0, 255)) << 24u);
 }
 
 [[nodiscard]] constexpr auto get_color_a(PackedColor color) noexcept -> std::uint8_t {
@@ -355,7 +357,7 @@ export namespace engine::session {
 }
 
 [[nodiscard]] constexpr auto set_color_r(PackedColor color, int value) noexcept -> PackedColor {
-  return (color & ~(PackedColor{255} << 16u)) | (static_cast<PackedColor>(std::ranges::clamp(value, 0, 255)) << 16u);
+  return (color & ~(PackedColor{255} << 16u)) | (static_cast<PackedColor>(ranges::clamp(value, 0, 255)) << 16u);
 }
 
 [[nodiscard]] constexpr auto get_color_r(PackedColor color) noexcept -> std::uint8_t {
@@ -363,7 +365,7 @@ export namespace engine::session {
 }
 
 [[nodiscard]] constexpr auto set_color_g(PackedColor color, int value) noexcept -> PackedColor {
-  return (color & ~(PackedColor{255} << 8u)) | (static_cast<PackedColor>(std::ranges::clamp(value, 0, 255)) << 8u);
+  return (color & ~(PackedColor{255} << 8u)) | (static_cast<PackedColor>(ranges::clamp(value, 0, 255)) << 8u);
 }
 
 [[nodiscard]] constexpr auto get_color_g(PackedColor color) noexcept -> std::uint8_t {
@@ -371,7 +373,7 @@ export namespace engine::session {
 }
 
 [[nodiscard]] constexpr auto set_color_b(PackedColor color, int value) noexcept -> PackedColor {
-  return (color & ~(PackedColor{255} << 0u)) | (static_cast<PackedColor>(std::ranges::clamp(value, 0, 255)) << 0u);
+  return (color & ~(PackedColor{255} << 0u)) | (static_cast<PackedColor>(ranges::clamp(value, 0, 255)) << 0u);
 }
 
 [[nodiscard]] constexpr auto get_color_b(PackedColor color) noexcept -> std::uint8_t {
@@ -420,7 +422,7 @@ struct SpriteRowView {
     cols.flags[row].pivot_offset = {};
     cols.vertex_count[row]       = count;
     cols.extra[row].resize(count > 4 ? static_cast<unsigned>(count) : 0u);
-    std::ranges::fill(vertices(), white_vertex());
+    ranges::fill(vertices(), white_vertex());
   }
 
   auto set_primitive_type(int type) -> void { cols.primitive[row] = type; }
@@ -510,8 +512,8 @@ class SceneBuckets {
 
   auto set_shader_indices(ShaderRef shader, int first, int last) -> void {
     if (first < 0 || last < first || std::cmp_greater_equal(first, size())) return;
-    auto const limit{std::ranges::min(static_cast<std::size_t>(last) + 1, size())};
-    std::ranges::fill(shaders_.begin() + first, shaders_.begin() + static_cast<std::ptrdiff_t>(limit), shader);
+    auto const limit{ranges::min(static_cast<std::size_t>(last) + 1, size())};
+    ranges::fill(shaders_.begin() + first, shaders_.begin() + static_cast<std::ptrdiff_t>(limit), shader);
   }
 
   auto set_shader_range(ShaderRef shader, double min_p, double max_p, bool sx = false) -> void {
@@ -521,22 +523,22 @@ class SceneBuckets {
       auto const count{static_cast<double>(size())};
       if (min_p >= 1) return;
       return set_shader_indices(
-        shader, static_cast<int>(min_p * count), static_cast<int>(std::ranges::min(1., max_p) * count)
+        shader, static_cast<int>(min_p * count), static_cast<int>(ranges::min(1., max_p) * count)
       );
     }
     auto const last = static_cast<double>(size() - 1);
     auto const lo = std::trunc(min_p * last + .5), hi = std::trunc(max_p * last + .5);
     if (lo < 0 || lo > last || hi < lo) return;
-    std::ranges::fill(
+    ranges::fill(
       shaders_.begin() + static_cast<std::ptrdiff_t>(lo),
-      shaders_.begin() + static_cast<std::ptrdiff_t>(std::ranges::min(hi, last)) + 1,
+      shaders_.begin() + static_cast<std::ptrdiff_t>(ranges::min(hi, last)) + 1,
       shader
     );
   }
 
   auto reset_shader_range(double min_p, double max_p) -> void { set_shader_range({}, min_p, max_p); }
 
-  auto reset_all_shaders() -> void { std::ranges::fill(shaders_, ShaderRef{}); }
+  auto reset_all_shaders() -> void { ranges::fill(shaders_, ShaderRef{}); }
 
   auto shader_at(int priority) const -> ShaderRef {
     return static_cast<unsigned>(priority) < size() ? shaders_[static_cast<std::size_t>(priority)] : ShaderRef{};
@@ -570,7 +572,7 @@ class ScenePool {
   using Expansion = void                                                              (*)(int, int);
   Expansion                                                                           expanded{};
 
-  explicit ScenePool(int initial = 65536): limit_(std::ranges::max(initial, 1)) {}
+  explicit ScenePool(int initial = 65536): limit_(ranges::max(initial, 1)) {}
 
   auto grow(std::size_t n) -> void {
     world_.grow(n);
@@ -589,7 +591,7 @@ class ScenePool {
     if (!world_.capacity()) grow(static_cast<std::size_t>(limit_));
     if (world_.unused() <= world_.capacity() / 2) {
       int old = limit_;
-      set_limit(old + std::ranges::max(1, old / 2));
+      set_limit(old + ranges::max(1, old / 2));
       if (expanded) expanded(old, limit_);
     }
   }
@@ -829,12 +831,12 @@ class RenderQueue {
     auto  gap   = items.size();
     bool  swapped{};
     do {
-      gap = std::ranges::max(1uz, (gap / 13) * 10 + ((gap % 13) * 10 + 3) / 13);
+      gap = ranges::max(1uz, (gap / 13) * 10 + ((gap % 13) * 10 + 3) / 13);
       if (gap == 9 || gap == 10) gap = 11;
       swapped = false;
       for (auto j = gap; j < items.size(); ++j)
         if (depth(items[j]) > depth(items[j - gap])) {
-          std::ranges::swap(items[j - gap], items[j]);
+          ranges::swap(items[j - gap], items[j]);
           swapped = true;
         }
     } while (gap > 1 || swapped);
@@ -1233,7 +1235,7 @@ class TextureCatalog {
 
   [[nodiscard]] auto loading() const -> bool {
     // The final reference can reenter the index when a resident is released.
-    return std::ranges::any_of(snapshot(false), [](auto const& entry) { return !entry->loaded(); });
+    return ranges::any_of(snapshot(false), [](auto const& entry) { return !entry->loaded(); });
   }
 
   TextureCatalog() = default;

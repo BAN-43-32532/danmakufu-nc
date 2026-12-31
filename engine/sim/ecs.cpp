@@ -1,6 +1,10 @@
 module dnc.engine.sim.ecs;
 import std;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+namespace views = std::views;
+
 namespace engine::ecs {
 constexpr unsigned mask_bits = std::numeric_limits<std::uint64_t>::digits;
 
@@ -194,9 +198,9 @@ auto MotionCost::profitable(std::size_t workers, Id linear, Id polar) const noex
   // Greedy scheduling on p workers including the caller: W/p + (1-1/p)*longest.
   // Only the remaining divisible work can amortize a measured fork and join.
   double const work    = linear * linear_ns + polar * polar_ns;
-  double const longest = std::ranges::max(
-    static_cast<double>(std::ranges::min(simd::capacity, static_cast<std::size_t>(linear))) * linear_ns,
-    static_cast<double>(std::ranges::min(simd::capacity, static_cast<std::size_t>(polar))) * polar_ns
+  double const longest = ranges::max(
+    static_cast<double>(ranges::min(simd::capacity, static_cast<std::size_t>(linear))) * linear_ns,
+    static_cast<double>(ranges::min(simd::capacity, static_cast<std::size_t>(polar))) * polar_ns
   );
   double const helpers = static_cast<double>(workers);
   return dispatch_ns >= 0 && (work - longest) * helpers / (helpers + 1.) > dispatch_ns;
@@ -206,7 +210,7 @@ auto MotionFeedback::Window::push(double value) noexcept -> void { data[count++ 
 
 auto MotionFeedback::Window::median() const noexcept -> double {
   auto sorted = data;
-  std::ranges::sort(sorted);
+  ranges::sort(sorted);
   return sorted[sorted.size() / 2];
 }
 
@@ -258,15 +262,15 @@ auto MotionFeedback::parallel(Load load, double elapsed_ns) noexcept -> void {
   auto const l = linear_.median(), p = polar_.median();
   auto const work = linear * l + polar * p;
   if (!(work > 0.)) return;
-  auto const longest = std::ranges::max(
-    static_cast<double>(std::ranges::min(simd::capacity, static_cast<std::size_t>(linear))) * l,
-    static_cast<double>(std::ranges::min(simd::capacity, static_cast<std::size_t>(polar))) * p
+  auto const longest = ranges::max(
+    static_cast<double>(ranges::min(simd::capacity, static_cast<std::size_t>(linear))) * l,
+    static_cast<double>(ranges::min(simd::capacity, static_cast<std::size_t>(polar))) * p
   );
   // Charge everything above the greedy compute bound to dispatch, including
   // cache movement, contention and wake-up latency. Normalize for changing load.
   auto const ideal = longest + (work - longest) / (static_cast<double>(workers) + 1.);
   ratio_.push(elapsed_ns / work);
-  excess_.push(std::ranges::max(0., elapsed_ns - ideal));
+  excess_.push(ranges::max(0., elapsed_ns - ideal));
   if (!ratio_.ready()) return;
   overhead_           = excess_.median();
   auto const relative = ratio_.median();
@@ -293,13 +297,13 @@ auto Motion::step(
     auto const i = subset ? pool.active[k] : k;
     auto&      m = pool.meta[i];
     auto&      p = *pool.chunks[i];
-    auto const n = std::ranges::min(simd::capacity, pool.owners.size() - i * simd::capacity);
+    auto const n = ranges::min(simd::capacity, pool.owners.size() - i * simd::capacity);
     if (!subset || n == m.count) {
       // Writable rate access invalidates the summary. Recheck once after
       // edits, never scan acceleration columns on an unchanged coast frame.
       if (m.rates_dirty) {
         auto zero = [n](auto const& col) {
-          return std::ranges::all_of(col | std::views::take(n), [](double v) { return v == 0.; });
+          return ranges::all_of(col | views::take(n), [](double v) { return v == 0.; });
         };
         if constexpr (requires { p.ax; }) m.constant_speed = zero(p.ax) && zero(p.ay);
         else {
@@ -338,8 +342,8 @@ auto Motion::step(
           return true;
         }
       } else {
-        using Clock         = std::chrono::steady_clock;
-        auto const elapsed  = [](auto a, auto b) { return std::chrono::duration<double, std::nano>(b - a).count(); };
+        using Clock         = chrono::steady_clock;
+        auto const elapsed  = [](auto a, auto b) { return chrono::duration<double, std::nano>(b - a).count(); };
         auto const use_pool = feedback_.probe({workers, linear_count, polar_count});
         auto const start    = Clock::now();
         if (use_pool) {
@@ -376,7 +380,7 @@ auto Motion::step(
   };
   collect(linear_);
   collect(polar_);
-  std::ranges::sort(events_, {}, &Event::rank);
+  ranges::sort(events_, {}, &Event::rank);
   if (ordered) { reset_selection(); }
   return parallel;
 }
@@ -428,7 +432,7 @@ auto Grid::configure(double pitch, Box domain, std::size_t max_cells) noexcept -
   auto const h = std::ceil((domain.bottom - domain.top) / pitch);
   // Cell IDs and link heads must fit their index types, independent of pixel resolution.
   auto const bound =
-    static_cast<double>(std::ranges::min(max_cells, static_cast<std::size_t>(std::numeric_limits<Id>::max())));
+    static_cast<double>(ranges::min(max_cells, static_cast<std::size_t>(std::numeric_limits<Id>::max())));
   if (!(w >= 1 && h >= 1 && w * h <= bound)) return false;
   width_  = static_cast<std::size_t>(w);
   height_ = static_cast<std::size_t>(h);
@@ -440,7 +444,7 @@ auto Grid::configure(double pitch, Box domain, std::size_t max_cells) noexcept -
 
 auto Grid::cells(Box b, auto visit) const -> void {
   auto const cell = [&](double x, double origin, std::size_t n) {
-    return static_cast<std::size_t>(std::ranges::clamp((x - origin) / pitch_, 0., static_cast<double>(n - 1)));
+    return static_cast<std::size_t>(ranges::clamp((x - origin) / pitch_, 0., static_cast<double>(n - 1)));
   };
   auto const right = cell(b.right, left_, width_), bottom = cell(b.bottom, top_, height_);
   auto const left = cell(b.left, left_, width_);
@@ -474,7 +478,7 @@ auto Grid::reset() -> void {
 
 auto Grid::append(Box input, std::size_t link_budget) -> bool {
   if (!width_) return false;
-  link_budget  = std::ranges::min(link_budget, static_cast<std::size_t>(std::numeric_limits<Id>::max()));
+  link_budget  = ranges::min(link_budget, static_cast<std::size_t>(std::numeric_limits<Id>::max()));
   auto const b = conservative(input);
   if (boxes_.empty() && (!links_.empty() || heads_.size() != cell_count())) reset();
   auto const id = static_cast<Id>(boxes_.size());

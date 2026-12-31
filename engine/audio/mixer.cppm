@@ -2,6 +2,9 @@ export module dnc.engine.audio.mixer;
 import std;
 export import dnc.engine.audio;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+
 export namespace engine::audio {
 // DirectSound takes integer hundredths of a dB, truncated after combining the
 // player and division levels. Express this step in rate units so the scalar
@@ -18,11 +21,11 @@ export namespace engine::audio {
 [[nodiscard]] auto pcm_frame(StreamInfo const& stream, double time) noexcept -> std::uint64_t {
   if (!(time > 0.0) || stream.sample_rate == 0) return 0;
   auto const max_frame = static_cast<double>(
-    std::ranges::min(stream.frames, static_cast<std::uint64_t>(std::numeric_limits<long long>::max()))
+    ranges::min(stream.frames, static_cast<std::uint64_t>(std::numeric_limits<long long>::max()))
   );
   auto const scaled = time * static_cast<double>(stream.sample_rate);
   if (!(scaled < max_frame)) return stream.frames;
-  return std::ranges::min(stream.frames, static_cast<std::uint64_t>(std::llround(scaled)));
+  return ranges::min(stream.frames, static_cast<std::uint64_t>(std::llround(scaled)));
 }
 
 [[nodiscard]] auto pcm_loop(StreamInfo const& stream, double loop_start, double loop_end) noexcept -> Loop {
@@ -46,9 +49,9 @@ class PcmStream {
   auto append(Decoder& decoder) -> status {
     auto const center = static_cast<std::uint64_t>(std::llround(static_cast<double>(synthesized_) * tempo_));
     auto const first =
-      std::ranges::min(center > radius_ ? center - radius_ : 0, length_ > 2 * hop_ ? length_ - 2 * hop_ : 0);
-    auto const end  = std::ranges::min(length_, center + radius_ + 2 * hop_);
-    auto const drop = std::ranges::min(first - base_, static_cast<std::uint64_t>(input_.size() / channels_));
+      ranges::min(center > radius_ ? center - radius_ : 0, length_ > 2 * hop_ ? length_ - 2 * hop_ : 0);
+    auto const end  = ranges::min(length_, center + radius_ + 2 * hop_);
+    auto const drop = ranges::min(first - base_, static_cast<std::uint64_t>(input_.size() / channels_));
     input_.erase(input_.begin(), input_.begin() + static_cast<std::ptrdiff_t>(drop * channels_));
     base_         += drop;
     auto const old = input_.size();
@@ -62,14 +65,14 @@ class PcmStream {
     auto const available = input_.size() / channels_;
     if (!available) return std::unexpected(error::read_failed);
     auto const  limit = available > 2 * hop_ ? available - 2 * hop_ : 0;
-    std::size_t best  = std::ranges::min(static_cast<std::size_t>(center - base_), limit);
+    std::size_t best  = ranges::min(static_cast<std::size_t>(center - base_), limit);
     if (!tail_.empty()) {
       // Shared channel alignment preserves the stereo image. Coarse search then
       // refine in single samples, bounding the cost even on high-rate sources.
       double score    = -std::numeric_limits<double>::infinity();
       auto   consider = [&](std::size_t pos) {
         double     dot{}, power{};
-        auto const stride = std::ranges::max(std::size_t{1}, hop_ / 64) * channels_;
+        auto const stride = ranges::max(std::size_t{1}, hop_ / 64) * channels_;
         for (std::size_t i = 0; i < tail_.size(); i += stride) {
           for (std::size_t c = 0; c < channels_; ++c) {
             auto const x = input_[pos * channels_ + i + c];
@@ -84,9 +87,9 @@ class PcmStream {
         }
       };
       consider(best);
-      auto const step = std::ranges::max(std::size_t{1}, radius_ / 32);
+      auto const step = ranges::max(std::size_t{1}, radius_ / 32);
       for (std::size_t i = 0; i <= limit; i += step) consider(i);
-      auto const hi = std::ranges::min(limit, best + step);
+      auto const hi = ranges::min(limit, best + step);
       for (auto i = best > step ? best - step : 0; i <= hi; ++i) consider(i);
     }
     auto const offset = ready_.size();
@@ -117,9 +120,9 @@ class PcmStream {
     loop_                = pcm_loop(s);
     tempo_               = s.tempo;
     length_              = loop_.end ? std::numeric_limits<std::uint64_t>::max() : s.stream.frames - start;
-    hop_                 = std::ranges::max(
+    hop_                 = ranges::max(
       std::size_t{1},
-      static_cast<std::size_t>(std::ranges::min(static_cast<std::uint64_t>(s.stream.sample_rate / 100), length_ / 4))
+      static_cast<std::size_t>(ranges::min(static_cast<std::uint64_t>(s.stream.sample_rate / 100), length_ / 4))
     );
     radius_ = hop_ / 2;
   }
@@ -142,7 +145,7 @@ class PcmStream {
       auto const frame = static_cast<std::uint64_t>(cursor_);
       while (synthesized_ <= frame + 1 && static_cast<double>(synthesized_) * tempo_ < static_cast<double>(length_)) {
         std::uint64_t const buffered = ready_.size() / channels_;
-        auto const          drop     = std::ranges::min(frame - (synthesized_ - buffered), buffered);
+        auto const          drop     = ranges::min(frame - (synthesized_ - buffered), buffered);
         ready_.erase(ready_.begin(), ready_.begin() + static_cast<std::ptrdiff_t>(drop * channels_));
         if (tempo_ == 1.) {
           auto old = ready_.size();
@@ -217,7 +220,7 @@ struct Mixer {
     auto tick(double dt_sec, bool drained = false, bool hardware = false) -> std::unique_ptr<Decoder> {
       if (state.fade_rate != 0) {
         fade.tick(hardware ? dt_sec / state.frequency_ratio : dt_sec);
-        state.volume = std::ranges::clamp(initial_volume + state.fade_rate * fade.seconds, 0.0, 100.0);
+        state.volume = ranges::clamp(initial_volume + state.fade_rate * fade.seconds, 0.0, 100.0);
         if (state.fade_delete && state.volume == 0) { return release(); }
       }
       if (!state.playing) return {};
@@ -282,7 +285,7 @@ struct Mixer {
 
   auto wait(std::stop_token const& stop) -> void {
     std::unique_lock lock{mutex};
-    wake.wait_for(lock, std::chrono::milliseconds(4), [&] { return pending || stop.stop_requested(); });
+    wake.wait_for(lock, chrono::milliseconds(4), [&] { return pending || stop.stop_requested(); });
     pending = false;
   }
 

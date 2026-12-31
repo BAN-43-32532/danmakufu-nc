@@ -6,6 +6,11 @@ import dnc.engine.simd;
 import dnc.engine.core.job;
 import dnc.engine.core.math;
 
+namespace chrono = std::chrono;
+namespace fs = std::filesystem;
+namespace ranges = std::ranges;
+namespace views = std::views;
+
 extern "C" double cr_pow(double, double);
 
 namespace {
@@ -13,7 +18,7 @@ using namespace engine::simd;
 static_assert(media_tier(tier::avx2, {.sse2 = true, .sse41 = true, .avx2 = true}) == tier::sse41);
 static_assert(media_tier(tier::avx512, {.sse2 = true, .avx2 = true, .avx512 = true}) == tier::sse2);
 static_assert(media_tier(tier::avx2, {.avx2 = true, .fma = true}) == tier::avx2);
-using Clock = std::chrono::steady_clock;
+using Clock = chrono::steady_clock;
 using Word  = std::uint64_t;
 
 void check(bool ok, std::source_location loc = std::source_location::current()) {
@@ -27,7 +32,7 @@ auto bits(double x) { return std::bit_cast<Word>(x); }
 
 auto same_columns(auto const& lhs, auto const& rhs) -> bool {
   auto as_bytes = [](auto const& value) { return std::as_bytes(std::span(&value, 1)); };
-  return std::ranges::equal(as_bytes(lhs), as_bytes(rhs));
+  return ranges::equal(as_bytes(lhs), as_bytes(rhs));
 }
 
 void power_bits() {
@@ -115,8 +120,8 @@ auto accuracy(std::vector<Plan> const& paths, bool full, std::string_view fixtur
     input.push_back(x);
   for (int i = 0; i < 128; ++i) input.push_back(std::bit_cast<double>(rng()));
   auto const hard_start = input.size();
-  auto const cases      = test_files::read(std::filesystem::path{fixture});
-  for (auto line: cases | std::views::split('\n')) {
+  auto const cases      = test_files::read(fs::path{fixture});
+  for (auto line: cases | views::split('\n')) {
     std::string_view text{line};
     auto const       first = text.find_first_not_of(" \t\r\n");
     if (first == text.npos || text[first] == '#') continue;
@@ -164,7 +169,7 @@ auto accuracy(std::vector<Plan> const& paths, bool full, std::string_view fixtur
     Column a{};
     Waves  w{};
     // Tail lanes must not write past n, including when the final mask crosses a word.
-    std::ranges::copy_n(input.data(), capacity, a.data());
+    ranges::copy_n(input.data(), capacity, a.data());
     for (std::size_t n = 0; n <= capacity; ++n) {
       w.sine.fill(7.);
       w.cosine.fill(9.);
@@ -175,8 +180,8 @@ auto accuracy(std::vector<Plan> const& paths, bool full, std::string_view fixtur
     auto test = [&](std::size_t first, std::size_t last) {
       std::size_t fallback = 0;
       while (first < last) {
-        auto n = std::ranges::min(last - first, capacity);
-        std::ranges::copy(std::span{input}.subspan(first, n), a.data());
+        auto n = ranges::min(last - first, capacity);
+        ranges::copy(std::span{input}.subspan(first, n), a.data());
         fallback += plan.sincos(a, w, n).fallback;
         for (std::size_t j = 0; j < n; ++j) {
           auto g = expected[first + j];
@@ -296,7 +301,7 @@ void logic(Plan p, Plan scalar) {
     }
     Hits h{}, g{};
     auto compare = [&] {
-      check(g.count == h.count && std::ranges::equal(std::span(g.ids).first(g.count), std::span(h.ids).first(h.count)));
+      check(g.count == h.count && ranges::equal(std::span(g.ids).first(g.count), std::span(h.ids).first(h.count)));
     };
     scalar.circles(circles, {5, 0, 3}, g, n);
     p.circles(circles, {5, 0, 3}, h, n);
@@ -319,14 +324,14 @@ struct Errors {
   void add(float value, double ref) {
     check(std::isfinite(value) && std::isfinite(ref));
     auto diff    = std::abs(static_cast<double>(value) - ref);
-    absolute     = std::ranges::max(absolute, diff);
-    relative     = std::ranges::max(relative, diff / std::ranges::max(std::abs(ref), 1e-4));
+    absolute     = ranges::max(absolute, diff);
+    relative     = ranges::max(relative, diff / ranges::max(std::abs(ref), 1e-4));
     auto ordered = [](float x) {
       auto b = std::bit_cast<unsigned>(x);
       return b >> 31 ? 0x80000000u - (b & 0x7fffffffu) : 0x80000000u + b;
     };
     auto a = ordered(value), b = ordered(static_cast<float>(ref));
-    ulp = std::ranges::max(ulp, std::ranges::max(a, b) - std::ranges::min(a, b));
+    ulp = ranges::max(ulp, ranges::max(a, b) - ranges::min(a, b));
   }
 };
 
@@ -337,11 +342,11 @@ void media(Plan p) {
   gains.fill(.25F);
   check(p.mix({std::span(source).subspan(1, 32), std::span(gains).subspan(1, 32), std::span(output).subspan(1, 32)}));
   check(output.front() == 0.F && output.back() == 0.F);
-  check(std::ranges::all_of(std::span(output).subspan(1, 32), [](float x) { return x == .5F; }));
+  check(ranges::all_of(std::span(output).subspan(1, 32), [](float x) { return x == .5F; }));
   Errors             audio, visual;
   std::vector<float> invalid_rates(33, std::numeric_limits<float>::quiet_NaN());
   p.gain(invalid_rates);
-  check(std::ranges::all_of(invalid_rates, [](float rate) { return rate == 0; }));
+  check(ranges::all_of(invalid_rates, [](float rate) { return rate == 0; }));
   std::mt19937 rng(13);
   for (unsigned n = 1; n <= 259; ++n) {
     std::vector<float>  x(n), y(n), z(n), u(n), v(n), w(n), gain(n), out(n);
@@ -402,11 +407,11 @@ auto throughput(std::vector<Plan> const& paths) -> void {
       auto start = Clock::now();
       for (std::size_t i = 0; i < inputs.size(); ++i) fn(inputs[i], outputs[i]);
       auto stop = Clock::now();
-      if (r) times.push_back(std::chrono::duration<double, std::nano>(stop - start).count() / 8192.);
+      if (r) times.push_back(chrono::duration<double, std::nano>(stop - start).count() / 8192.);
       for (auto const& w: outputs)
         for (unsigned i = 0; i < capacity; ++i) checksum = checksum * 31 + bits(w.sine[i]) + bits(w.cosine[i]);
     }
-    std::ranges::sort(times);
+    ranges::sort(times);
     std::print("speed {} ns={:.3f} p99={:.3f} checksum={:d}\n", label, times[50], times[99], checksum);
   };
   measure("ucrt", [](Column const& a, Waves& w) {

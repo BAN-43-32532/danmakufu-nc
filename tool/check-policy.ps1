@@ -78,8 +78,12 @@ foreach ($tree in 'app','engine','test') {
         if ($source -cmatch '(?<!operator )(?<![:<\w])(?:bool|char|wchar_t|int|unsigned|long|float|double|std::(?:u?int\d+_t|size_t))\s*\((?!\s*\*)') {
             throw "$path function-style scalar cast $($Matches[0])"
         }
+        $noAliases = $source -creplace '\bnamespace\s+(?:chrono|fs|meta|ranges|views)\s*=\s*std\s*::\s*(?:chrono|filesystem|meta|ranges|views)\s*;', ''
+        if ($noAliases -cmatch '\bstd\s*::\s*(?:chrono|ranges|views|filesystem|meta)\s*::') {
+            throw "$path use short namespace alias instead of $($Matches[0])"
+        }
         if ($tree -eq 'test') { continue }
-        if ($source -cmatch '\busing\s+(?:namespace\s+)?(?:::\s*)?std\s*::\s*(?!\s*literals\b)\w+') {
+        if ($source -cmatch '\busing\s+(?:namespace\s+)?(?:::\s*)?std\s*::\s*(?!\s*(?:literals|chrono_literals|string_literals|string_view_literals)\b)\w+') {
             throw "$path unrestricted std declaration $($Matches[0])"
         }
         if ($source -cmatch '\bstd\s*::\s*(?:stable_sort|sort|min_element|max_element|minmax_element|swap_ranges|copy_if|copy_n|copy|fill|fill_n|move_backward|partition|lower_bound|upper_bound|find_if|find|transform|rotate|reverse|mismatch|equal|iota|remove_if|remove|count_if|count|clamp|min|max|minmax|binary_search|all_of|any_of|none_of|for_each|generate|copy_backward|nth_element|search|is_sorted|equal_range|unique|unique_copy)\s*(?:<[^<>;]*>)?\s*\(') {

@@ -1,6 +1,8 @@
 export module dnc.engine.stg.metadata;
 import std;
 
+namespace ranges = std::ranges;
+
 export namespace engine::stg {
 enum class ScriptType : std::uint8_t { unknown, player, single, plural, stage, package };
 
@@ -34,8 +36,8 @@ struct PlayerPaths {
 [[nodiscard]] auto find_players(std::string const& root, bool extended = false) -> std::vector<ScriptMetadata>;
 [[nodiscard]] auto player_paths(PlayerPaths source) -> std::vector<std::string>;
 
-template<class Range, class Projection, class Compare = std::ranges::less>
+template<class Range, class Projection, class Compare = ranges::less>
 auto sort_players(Range& players, Projection path, Compare less = {}) -> void {
-  std::ranges::sort(players, less, path);
+  ranges::sort(players, less, path);
 }
 }  // namespace engine::stg

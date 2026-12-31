@@ -5,6 +5,8 @@ import dnc.engine.core.math;
 import dnc.engine.asset.unicode;
 import dnc.engine.session.render_type;
 
+namespace ranges = std::ranges;
+
 namespace engine::mesh {
 using math::Mat4;
 using math::Vec3;
@@ -37,13 +39,13 @@ struct Parser {
         continue;
       }
       if (rest.starts_with("//")) {
-        rest.remove_prefix(std::ranges::min(rest.size(), rest.find_first_of("\n\r")));
+        rest.remove_prefix(ranges::min(rest.size(), rest.find_first_of("\n\r")));
         continue;
       }
       if (rest.starts_with("/*")) {
         auto end = rest.find("*/", 2);
         if (end == rest.npos) return fail(L"Unclosed comment");
-        line += static_cast<int>(std::ranges::count(rest.substr(0, end), '\n'));
+        line += static_cast<int>(ranges::count(rest.substr(0, end), '\n'));
         rest.remove_prefix(end + 2);
         continue;
       }
@@ -52,7 +54,7 @@ struct Parser {
         auto end = rest.find('"', 1);
         if (end == rest.npos || rest.find_first_of("\r\n") < end) return fail(L"Unclosed string");
         n = end + 1;
-      } else if (auto end = rest.find_first_of(" \t\r\n{}=,:;\"/"); end != 0) n = std::ranges::min(end, rest.size());
+      } else if (auto end = rest.find_first_of(" \t\r\n{}=,:;\"/"); end != 0) n = ranges::min(end, rest.size());
       token = rest.substr(0, n);
       rest.remove_prefix(n);
       return;
@@ -226,7 +228,7 @@ struct Parser {
       if (values.empty()) continue;
       auto& dest = part.vertices[i].weights;
       if (values.size() > dest.size()) {
-        std::ranges::stable_sort(values, std::greater{}, &Influence::weight);
+        ranges::stable_sort(values, std::greater{}, &Influence::weight);
         values.resize(dest.size());
       }
       double sum{};
@@ -352,7 +354,7 @@ struct Parser {
 
   auto bone_index() -> int {
     auto id = name();
-    auto it = std::ranges::find(model.bones, id, &Bone::name);
+    auto it = ranges::find(model.bones, id, &Bone::name);
     if (it == model.bones.end()) {
       fail(L"Unknown bone");
       return -1;
@@ -496,7 +498,7 @@ auto evaluate(Curve const& curve, float time, Vec4 fallback, bool rotate = false
   auto const  key   = [&](std::size_t i) { return v[cubic ? 3 * i + 1 : i]; };
   if (time <= times.front()) return key(0);
   if (time >= times.back()) return key(times.size() - 1);
-  auto const b = static_cast<std::size_t>(std::ranges::upper_bound(times, time) - times.begin());
+  auto const b = static_cast<std::size_t>(ranges::upper_bound(times, time) - times.begin());
   auto const a = b - 1;
   auto const x = key(a), y = key(b);
   if (curve.interpolation == Interpolation::step) return x;
@@ -512,7 +514,7 @@ auto evaluate(Curve const& curve, float time, Vec4 fallback, bool rotate = false
   if (!rotate) return x * (1 - t) + y * t;
   auto const cosine = math::dot(x, y);
   auto const end    = cosine < 0 ? y * -1.f : y;
-  auto const angle  = std::acos(std::ranges::min(1.f, std::abs(cosine)));
+  auto const angle  = std::acos(ranges::min(1.f, std::abs(cosine)));
   // As for ELEM, use normalized lerp within one milliradian.
   if (angle < 0.001f) return x * (1 - t) + end * t;
   return (x * std::sin((1 - t) * angle) + end * std::sin(t * angle)) * (1.f / std::sin(angle));
@@ -550,7 +552,7 @@ auto sample(Track const& track, SampleTime tick) -> Mat4 {
     return q * (1.f / std::sqrt(n));
   };
   auto  a = safe(track.rotation[prev]), b = safe(track.rotation[next]);
-  float d = math::dot(a, b), angle = std::acos(std::ranges::min(1.f, std::abs(d)));
+  float d = math::dot(a, b), angle = std::acos(ranges::min(1.f, std::abs(d)));
   float s = 1 - t, u = t;
   if (angle > 0.001f) {
     s = std::sin((1 - t) * angle) / std::sin(angle);
@@ -565,7 +567,7 @@ auto parse_elfreina(std::span<std::byte const> source) -> std::expected<Elfreina
   if (source.empty()) return parse_elfreina(std::string_view{});
   std::string chars;
   chars.resize_and_overwrite(source.size(), [&](char* out, std::size_t) {
-    std::ranges::transform(source, out, [](std::byte byte) { return std::bit_cast<char>(byte); });
+    ranges::transform(source, out, [](std::byte byte) { return std::bit_cast<char>(byte); });
     return source.size();
   });
   return parse_elfreina(std::string_view(chars));
@@ -582,8 +584,8 @@ auto Track::valid() const noexcept -> bool {
   return times.size() == translation.size()
       && times.size() == rotation.size()
       && times.size() == scale.size()
-      && std::ranges::all_of(times, [](float t) { return t >= 0 && t <= 1; })
-      && std::ranges::is_sorted(times);
+      && ranges::all_of(times, [](float t) { return t >= 0 && t <= 1; })
+      && ranges::is_sorted(times);
 }
 
 auto Animation::time(double frame) const noexcept -> int {
@@ -591,7 +593,7 @@ auto Animation::time(double frame) const noexcept -> int {
   double t = std::trunc(1000.0 / fps * frame);
   if (!std::isfinite(t)) return 0;
   if (loop) t = std::fmod(t, duration);
-  else t = std::ranges::min(t, static_cast<double>(duration));
+  else t = ranges::min(t, static_cast<double>(duration));
   return std::isfinite(t) && t >= 0 && t <= integer_limit ? static_cast<int>(t) : 0;
 }
 
@@ -630,7 +632,7 @@ auto Elfreina::matrices(Pose pose) const -> result<std::vector<Mat4>> {
 }
 
 auto Elfreina::bone_matrix(Pose pose, std::wstring_view name, Placement transform) const -> std::optional<Mat4> {
-  auto bone = std::ranges::find(bones, name, &Bone::name);
+  auto bone = ranges::find(bones, name, &Bone::name);
   if (bone == bones.end()) return {};
   auto values = matrices(pose);
   if (!values) return {};

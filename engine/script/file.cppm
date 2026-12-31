@@ -3,6 +3,8 @@ import std;
 import dnc.engine.core.type;
 import dnc.engine.asset.unicode;
 
+namespace ranges = std::ranges;
+
 export namespace engine::text {
 enum class CodePage : std::uint16_t { system = 0, shift_jis = 932, utf8 = 65001, utf16_le = 1200, utf16_be = 1201 };
 }  // namespace engine::text
@@ -83,7 +85,7 @@ class ScriptBinaryFile {
     auto input = read_bytes(sizeof(U));
     if (input.empty()) return {};
     U n{};
-    std::ranges::copy(input, std::as_writable_bytes(std::span{&n, 1}).begin());
+    ranges::copy(input, std::as_writable_bytes(std::span{&n, 1}).begin());
     if constexpr (sizeof(U) > 1)
       if ((order_ == ByteOrder::big) != (std::endian::native == std::endian::big)) return std::byteswap(n);
     return n;
@@ -142,7 +144,7 @@ class ScriptBinaryFile {
 
   [[nodiscard]] auto position() const noexcept -> std::size_t { return cursor_; }
 
-  auto seek(std::size_t pos) noexcept -> void { cursor_ = std::ranges::min(size(), pos); }
+  auto seek(std::size_t pos) noexcept -> void { cursor_ = ranges::min(size(), pos); }
 
   [[nodiscard]] auto readable(std::size_t n) const noexcept -> bool { return n <= size() - cursor_; }
 
@@ -151,7 +153,7 @@ class ScriptBinaryFile {
   [[nodiscard]] auto byte_order() const noexcept -> ByteOrder { return order_; }
 
   auto read_bytes(std::size_t n) noexcept -> std::span<std::byte const> {
-    n          = std::ranges::min(n, size() - cursor_);
+    n          = ranges::min(n, size() - cursor_);
     last_read_ = n;
     return std::span(bytes_).subspan(std::exchange(cursor_, cursor_ + n), n);
   }

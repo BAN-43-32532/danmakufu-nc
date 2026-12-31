@@ -5,6 +5,8 @@ import dnc.engine.asset.unicode;
 import dnc.engine.core.log;
 import dnc.engine.core.vfs;
 
+namespace ranges = std::ranges;
+
 export namespace engine::utility {
 [[nodiscard]] auto split(std::wstring_view source, std::wstring_view separators) -> std::vector<std::wstring>;
 [[nodiscard]] auto split(std::string_view source, std::string_view separators) -> std::vector<std::string>;
@@ -102,14 +104,14 @@ class PathProperty {
 
   [[nodiscard]] static auto replace_yen_to_slash(std::string_view path) -> std::string {
     std::string result{path};
-    std::ranges::replace(result, '\\', '/');
+    ranges::replace(result, '\\', '/');
     return result;
   }
 
   [[nodiscard]] static auto get_unique(std::string_view path) -> std::string {
     if (path.empty()) return {};
     std::string normalized{path};
-    std::ranges::replace(normalized, '/', '\\');
+    ranges::replace(normalized, '/', '\\');
     return replace_yen_to_slash(canonicalize(normalized));
   }
 

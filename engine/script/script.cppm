@@ -2,6 +2,9 @@ export module dnc.engine.script;
 import std;
 import dnc.engine.core.callback;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+
 export namespace engine::script {
 static_assert(
   std::numeric_limits<double>::is_iec559 && sizeof(double) == 8 && std::numeric_limits<double>::digits == 53
@@ -18,11 +21,11 @@ struct SlotPages {
   auto take(std::size_t count) -> Cell* {
     if (!count) return nullptr;
     if (count > capacity - used) {
-      pages.emplace_back(std::ranges::max(capacity, count));
+      pages.emplace_back(ranges::max(capacity, count));
       used = 0;
     }
     auto* result = pages.back().data() + used;
-    used         = std::ranges::min(capacity, used + count);
+    used         = ranges::min(capacity, used + count);
     return result;
   }
 
@@ -53,7 +56,7 @@ class Slots {
   auto operator=(Slots const&) -> Slots& = delete;
 
   auto expand(unsigned need = 0) -> void {
-    auto const size = std::ranges::max(need, capacity * 2);
+    auto const size = ranges::max(need, capacity * 2);
     auto*      next = spill_->take(size);
     for (unsigned i = 0; i < length; ++i) next[i] = std::move(at[i]);
     capacity = size;
@@ -99,11 +102,11 @@ class TaskQueue {
       return;
     }
     if (gap_ > at)
-      std::ranges::move_backward(
+      ranges::move_backward(
         std::span{rows_}.subspan(at, gap_ - at), std::span{rows_}.subspan(gap_ + spare).begin()
       );
     else if (gap_ < at)
-      std::ranges::move(std::span{rows_}.subspan(gap_ + spare, at - gap_), std::span{rows_}.subspan(gap_).begin());
+      ranges::move(std::span{rows_}.subspan(gap_ + spare, at - gap_), std::span{rows_}.subspan(gap_).begin());
     gap_ = at;
   }
 
@@ -188,10 +191,10 @@ struct FlatTask {
     auto const level = caller->sub->level;
     auto const n     = caller->display.length;
     while (display.capacity <= level || display.capacity < n) display.expand();
-    std::ranges::copy_n(caller->display.at, static_cast<std::ptrdiff_t>(n), display.at);
-    if (n < level) std::ranges::fill(display.at + n, display.at + level, nullptr);
+    ranges::copy_n(caller->display.at, static_cast<std::ptrdiff_t>(n), display.at);
+    if (n < level) ranges::fill(display.at + n, display.at + level, nullptr);
     display.at[level] = caller;
-    display.length    = std::ranges::max(static_cast<unsigned>(n), static_cast<unsigned>(level + 1));
+    display.length    = ranges::max(static_cast<unsigned>(n), static_cast<unsigned>(level + 1));
   }
 
   auto owner(unsigned level) noexcept -> FlatTask* {
@@ -736,7 +739,7 @@ struct Expansion {
 
 // Borrowed only during synchronous loading. No profiling accesses on worker threads.
 struct CacheTimer {
-  using Clock = std::chrono::steady_clock;
+  using Clock = chrono::steady_clock;
   double*           output;
   Clock::time_point start{};
 
@@ -745,7 +748,7 @@ struct CacheTimer {
   }
 
   ~CacheTimer() {
-    if (output) *output += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    if (output) *output += chrono::duration<double, std::milli>(Clock::now() - start).count();
   }
 };
 

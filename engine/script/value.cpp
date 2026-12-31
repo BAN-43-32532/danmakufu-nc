@@ -2,6 +2,8 @@ module dnc.engine.script;
 import std;
 import dnc.engine.asset.unicode;
 
+namespace ranges = std::ranges;
+
 namespace engine::script {
 struct ArrayStorage {
   enum class StorageMode : std::uint8_t { empty, real, small_real, character, array };
@@ -145,7 +147,7 @@ struct ArrayStorage {
     }
     auto const total = small_numbers().size + data.size();
     if (total <= small_numbers().values.size()) {
-      std::ranges::copy(data, std::span{small_numbers().values}.subspan(small_numbers().size).begin());
+      ranges::copy(data, std::span{small_numbers().values}.subspan(small_numbers().size).begin());
       small_numbers().size = total;
       return;
     }
@@ -304,7 +306,7 @@ auto Value::utf8(std::span<char> buffer, std::string& overflow) const -> std::st
     if (buffer.size() - used < bytes) {
       // Preserve the encoded prefix and reserve enough space for every remaining scalar.
       overflow.resize(used + 4 * (text.size() - i));
-      if (used) std::ranges::copy(buffer.first(used), overflow.begin());
+      if (used) ranges::copy(buffer.first(used), overflow.begin());
       buffer = std::span<char>{overflow};
     }
     auto* next = buffer.data() + used;
@@ -382,7 +384,7 @@ auto Value::element_kind() const noexcept -> Kind {
     if (values.empty()) return Kind::empty;
     auto const kind = values.front().kind();
     if (kind != Kind::integer && kind != Kind::boolean) return Kind::array;
-    return std::ranges::all_of(values, [kind](Value const& v) { return v.kind() == kind; }) ? kind : Kind::array;
+    return ranges::all_of(values, [kind](Value const& v) { return v.kind() == kind; }) ? kind : Kind::array;
   }
   case ArrayStorage::StorageMode::empty: return Kind::empty;
   }

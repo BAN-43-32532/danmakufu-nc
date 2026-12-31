@@ -11,6 +11,9 @@ import dnc.vendor.imgui;
 import dnc.engine.session.presentation;
 import dnc.archiver.view;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+
 namespace {
 namespace arc    = engine::archive;
 namespace fs     = std::filesystem;
@@ -158,7 +161,7 @@ auto round_trip(fs::path const& root, arc::Format format, bool compressed) -> vo
   std::string              conflict;
   check(host.mount(path, conflict).value_or(false));
   auto const& nested =
-    std::ranges::max_element(items, {}, [](auto const& item) { return item.directory.size(); })->directory;
+    ranges::max_element(items, {}, [](auto const& item) { return item.directory.size(); })->directory;
   auto const prefix = nested.substr(0, nested.find_first_of("/\\"));
   check(!prefix.empty() && mounted.has_directory(prefix) && host.has_directory(prefix + "/"));
   check(host.has_directory(nested) && host.has_directory(module + "\\" + nested + "./"));
@@ -466,7 +469,7 @@ auto capture_archive() -> void {
         summary.total_stored_bytes = 12 * 2048 + 4096;
         model.install("D:/project/game.dat", std::move(summary));
         view.expand_key = true;
-        std::ranges::copy(std::string_view{"stage"}, view.query.begin());
+        ranges::copy(std::string_view{"stage"}, view.query.begin());
         model.filter(view.query.data());
         model.toggle(0, false);
         model.toggle(2, false);
@@ -720,7 +723,7 @@ auto model_and_view(fs::path const& root) -> void {
   view.loaded(model.drop(std::array{keyed}, "wrong"));
   check(model.pending_archive_path == keyed && model.last_error && view.expand_key && !view.error_detail.empty());
   check(!model.can_process() && !model.retry_folder() && model.retry_target() == keyed);
-  std::ranges::copy(std::string_view{"fixture secret"}, view.archive_key.begin());
+  ranges::copy(std::string_view{"fixture secret"}, view.archive_key.begin());
   view.loaded(model.retry(view.archive_key.data()));
   check(
     !model.last_error && model.pending_archive_path.empty() && model.archive_path == keyed && view.error_detail.empty()
@@ -761,7 +764,7 @@ auto model_and_view(fs::path const& root) -> void {
     matches(ImGuiCol_HeaderHovered, view.palette.control_active);
     matches(ImGuiCol_CheckboxSelectedBg, view.palette.control_active);
     auto fg = luminance(colors[ImGuiCol_Text]), bar = luminance(colors[ImGuiCol_PlotHistogram]);
-    check((std::ranges::max(fg, bar) + .05) / (std::ranges::min(fg, bar) + .05) >= 4.5);
+    check((ranges::max(fg, bar) + .05) / (ranges::min(fg, bar) + .05) >= 4.5);
     if (theme == engine::config_ui::ThemeMode::dark) {
       check(luminance(colors[ImGuiCol_HeaderHovered]) > luminance(colors[ImGuiCol_Header]));
       check(luminance(colors[ImGuiCol_HeaderActive]) > luminance(colors[ImGuiCol_HeaderHovered]));
@@ -822,7 +825,7 @@ auto main(int argc, char** argv) -> int {
   check(header.back() == std::byte{15} && base == 194);
   engine::vfs::shift_block(table, base, step);
   check(table == std::array{std::byte{194}, std::byte{117}, std::byte{40}});
-  auto root = fs::absolute(std::format("archive-test-{}", std::chrono::steady_clock::now().time_since_epoch().count()));
+  auto root = fs::absolute(std::format("archive-test-{}", chrono::steady_clock::now().time_since_epoch().count()));
   check(fs::create_directory(root));
   for (auto format:
        {arc::Format::classic_utf16,

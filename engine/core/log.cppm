@@ -3,18 +3,22 @@ import std;
 import dnc.engine.core.callback;
 import dnc.engine.core.type;
 
+namespace chrono = std::chrono;
+namespace fs = std::filesystem;
+namespace ranges = std::ranges;
+
 export namespace engine::log {
 enum class Level : std::uint8_t { debug, info, warn, error };
 
 struct Record {
-  std::chrono::system_clock::time_point timestamp;
+  chrono::system_clock::time_point timestamp;
   Level                                 level{Level::info};
   std::string                           channel;
   std::string                           message;
   bool                                  to_file{true};  // Snapshot the file threshold before asynchronous dispatch.
 };
 
-[[nodiscard]] auto local_timestamp(std::chrono::system_clock::time_point timestamp) -> std::string;
+[[nodiscard]] auto local_timestamp(chrono::system_clock::time_point timestamp) -> std::string;
 
 struct LogPath {
   std::string_view path, root;
@@ -41,7 +45,7 @@ class Ring {
   // The consumer copies only new records and never holds this lock while drawing.
   auto read(std::uint64_t cursor, auto&& receive) const -> std::uint64_t {
     std::lock_guard lock{mutex_};
-    if (next_ > capacity) cursor = std::ranges::max(cursor, next_ - capacity);
+    if (next_ > capacity) cursor = ranges::max(cursor, next_ - capacity);
     for (; cursor < next_; ++cursor) receive(cursor, entries_[cursor % capacity]);
     return next_;
   }
@@ -63,7 +67,7 @@ class FileLog {
   FileLog(FileLog const&)                                  = delete;
   auto               operator=(FileLog const&) -> FileLog& = delete;
   [[nodiscard]] auto open(std::string_view path, std::uint64_t limit = 10ULL * 1024 * 1024) -> status;
-  [[nodiscard]] auto open(std::filesystem::path::string_type path, std::uint64_t limit = 10ULL * 1024 * 1024) -> status;
+  [[nodiscard]] auto open(fs::path::string_type path, std::uint64_t limit = 10ULL * 1024 * 1024) -> status;
   auto               set_limit(std::uint64_t bytes) noexcept -> void;
   auto               set_min_level(Level level) noexcept -> void;
   auto               write(std::string_view message, Level level = Level::info, std::string_view channel = {}) -> void;

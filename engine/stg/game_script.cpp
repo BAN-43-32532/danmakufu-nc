@@ -2,6 +2,8 @@ module dnc.engine.stg.game;
 import std;
 import dnc.engine.core.type;
 
+namespace ranges = std::ranges;
+
 namespace engine::stg::game {
 namespace { thread_local Services* bound{}; }  // namespace
 
@@ -496,8 +498,8 @@ auto StgStageScriptObjectManager::update_parent(MoveParent& p) -> void {
   auto const owner    = p.owner;
   auto const children = p.children;
   p.velocity         += p.acceleration;
-  if (p.acceleration > 0.) p.velocity = std::ranges::min(p.velocity, p.limit);
-  if (p.acceleration < 0.) p.velocity = std::ranges::max(p.velocity, p.limit);
+  if (p.acceleration > 0.) p.velocity = ranges::min(p.velocity, p.limit);
+  if (p.acceleration < 0.) p.velocity = ranges::max(p.velocity, p.limit);
   p.angle = std::fmod(p.angle + p.velocity, 360.);
   if (p.angle < 0.) p.angle += 360.;
   auto   a = p.angle * std::numbers::pi / 180.;

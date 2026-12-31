@@ -5,6 +5,8 @@ import dnc.engine.asset.unicode;
 import dnc.engine.core.vfs;
 import dnc.engine.core.type;
 
+namespace ranges = std::ranges;
+
 namespace engine::stg {
 namespace {
 using Word = std::string_view;
@@ -178,7 +180,7 @@ auto parse_metadata(MetadataSource source) -> std::expected<ScriptMetadata, Meta
         scanner.fail("Invalid script header");
         break;
       }
-      auto match = std::ranges::find(types, name);
+      auto match = ranges::find(types, name);
       if (match != types.end() && match != types.begin()) data.type = static_cast<ScriptType>(match - types.begin());
       else if (!source.require_header) {
         scanner.fail("Unknown script type");
@@ -186,11 +188,11 @@ auto parse_metadata(MetadataSource source) -> std::expected<ScriptMetadata, Meta
       }
     } else if (key == "Player") data.players = scanner.player_list();
     else if (key == "BGM" && source.extended) continue;
-    else if (auto it = std::ranges::find(directives, key, &Directive::name); it != std::ranges::end(directives))
+    else if (auto it = ranges::find(directives, key, &Directive::name); it != ranges::end(directives))
       data.*(it->field) = scanner.parse_field();
   }
   if (!scanner.error.empty()) {
-    auto lines = std::ranges::count(scanner.input.substr(0, scanner.pos), '\n');
+    auto lines = ranges::count(scanner.input.substr(0, scanner.pos), '\n');
     return std::unexpected(MetadataError{static_cast<std::size_t>(lines) + 1, std::move(scanner.error)});
   }
   if (!found || (source.extended && data.title.empty())) return std::unexpected(MetadataError{});
@@ -225,7 +227,7 @@ auto excluded_extension(Word extension, bool extended) noexcept -> bool {
       std::to_array<Word>({".dat",  ".ttf",  ".otf", ".mid",  ".wav", ".mp3", ".ogg", ".opus",
                            ".flac", ".webp", ".glb", ".gltf", ".dxt", ".bmp", ".jpg", ".jpeg",
                            ".tga",  ".png",  ".ppm", ".dib",  ".hdr", ".pfm", ".mqo", ".elem"});
-    return std::ranges::contains(extensions, extension);
+    return ranges::contains(extensions, extension);
   }
   // The original extension table contains "jpg" without a leading dot.
   constexpr auto excluded = std::to_array<Word>(
@@ -245,7 +247,7 @@ auto excluded_extension(Word extension, bool extended) noexcept -> bool {
      ".mqo",
      ".elem"}
   );
-  return std::ranges::contains(excluded, extension);
+  return ranges::contains(excluded, extension);
 }
 
 auto scan_metadata(std::string const& path, bool require_header, bool extended) -> std::vector<ScriptMetadata> {
@@ -258,10 +260,10 @@ auto scan_metadata(std::string const& path, bool require_header, bool extended) 
     src.extended = extended;
     if (auto data = parse_metadata(src)) result.emplace_back(std::move(*data));
   };
-  if (std::ranges::equal(header, std::as_bytes(std::span(magic)))) {
+  if (ranges::equal(header, std::as_bytes(std::span(magic)))) {
     auto entries = vfs::index_archive(path);
     if (!entries) return result;
-    std::ranges::stable_sort(*entries, {}, &vfs::Entry::name);
+    ranges::stable_sort(*entries, {}, &vfs::Entry::name);
     auto base = directory(path);
     for (auto const& entry: *entries) {
       auto name = base + entry.directory + entry.name;
@@ -303,7 +305,7 @@ auto player_paths(PlayerPaths source) -> std::vector<std::string> {
   std::vector<std::string> paths;
   auto                     base = directory(source.script);
   for (auto name: source.names) {
-    std::ranges::replace(name, '\\', '/');
+    ranges::replace(name, '\\', '/');
     if (name.starts_with("./")) name.replace(0, 2, base);
     if (vfs::split_path(name).drive.empty() && !name.starts_with('/')) name.insert(0, source.module);
     paths.emplace_back(std::move(name));

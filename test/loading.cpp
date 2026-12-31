@@ -10,6 +10,8 @@ import dnc.engine.core;
 import dnc.engine.session.vfs_host;
 import dnc.engine.core.callback;
 
+namespace fs = std::filesystem;
+
 namespace {
 std::string contents(engine::runtime::ResourceReader& reader) {
   std::string s(static_cast<std::size_t>(reader.size()), '\0');
@@ -45,7 +47,7 @@ auto zlib_stored(std::string_view s) -> std::string {
   return z;
 }
 
-void write_bytes(std::filesystem::path const& path, std::string_view data) { test_files::write(path, data); }
+void write_bytes(fs::path const& path, std::string_view data) { test_files::write(path, data); }
 
 void check_reader_bounds(engine::result<engine::runtime::ResourceReader> reader, std::string_view expected) {
   if (!reader || !reader->open()) std::terminate();
@@ -67,7 +69,6 @@ void check_reader_bounds(engine::result<engine::runtime::ResourceReader> reader,
 }
 
 void check_vfs_and_reader_bounds() {
-  namespace fs    = std::filesystem;
   auto const root = fs::current_path() / std::format("loading-{}-{}", GetCurrentProcessId(), GetTickCount64());
   if (!fs::create_directory(root) || !fs::create_directory(root / "dir")) std::terminate();
 

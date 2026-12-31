@@ -4,7 +4,7 @@ import dnc.vendor.curl;
 import dnc.engine.core.callback;
 
 namespace engine::http {
-auto system_ca_pem() -> std::optional<std::string>;
+auto system_ca_pem(std::string& pem) -> bool;
 
 namespace {
 namespace chrono                = std::chrono;
@@ -102,9 +102,10 @@ auto fetch(Request request, std::stop_token stop, FunctionRef<bool(std::span<cha
   )
     return std::unexpected(Error::setup);
   if (secure) {
-    if (auto pem = system_ca_pem()) {
-      curl_blob bundle{pem->data(), pem->size(), curl_blob_copy};
-      if (pem->empty() || !option(CURLOPT_CAINFO_BLOB, &bundle)) return std::unexpected(Error::setup);
+    std::string pem;
+    if (system_ca_pem(pem)) {
+      curl_blob bundle{pem.data(), pem.size(), curl_blob_copy};
+      if (pem.empty() || !option(CURLOPT_CAINFO_BLOB, &bundle)) return std::unexpected(Error::setup);
     }
   }
   if (curl_multi_add_handle(multi.get(), handle) != CURLM_OK) return std::unexpected(Error::setup);

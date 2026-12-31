@@ -15,6 +15,10 @@ import dnc.engine.graphics.vk_instance;
 import dnc.engine.core.type;
 import dnc.engine.graphics.shader;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+namespace views = std::views;
+
 namespace engine::graphics {
 using namespace detail;
 
@@ -68,7 +72,7 @@ constexpr auto color         = VK_IMAGE_ASPECT_COLOR_BIT;
 constexpr auto sampled       = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 constexpr auto transfer_src  = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
 constexpr auto transfer_dst  = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-using Clock                  = std::chrono::steady_clock;
+using Clock                  = chrono::steady_clock;
 using Size                   = VkDeviceSize;
 
 template<class T>
@@ -251,11 +255,11 @@ struct Device: vk::Instance {
     ) {
       std::vector<VkExtensionProperties> available(count);
       if (enumerate(physical, nullptr, &count, available.data()) != VK_SUCCESS) return false;
-      if (std::ranges::any_of(available, [](auto const& ext) {
+      if (ranges::any_of(available, [](auto const& ext) {
         return std::string_view{ext.extensionName} == VK_KHR_SAMPLER_MIRROR_CLAMP_TO_EDGE_EXTENSION_NAME;
       }))
         extensions.push_back(VK_KHR_SAMPLER_MIRROR_CLAMP_TO_EDGE_EXTENSION_NAME);
-      if (std::ranges::any_of(available, [](auto const& ext) {
+      if (ranges::any_of(available, [](auto const& ext) {
         return std::string_view{ext.extensionName} == VK_KHR_MAINTENANCE_4_EXTENSION_NAME;
       })) {
         auto supported  = info<VkPhysicalDeviceFeatures2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2);
@@ -470,7 +474,7 @@ struct DescriptorScratch {
 };
 
 auto insert(auto& slots, auto& item, auto free_slot) -> unsigned {
-  auto const found = std::ranges::find_if(slots, free_slot);
+  auto const found = ranges::find_if(slots, free_slot);
   auto const index = static_cast<unsigned>(found - slots.begin());
   if (found == slots.end()) slots.emplace_back();
   item.generation = slots[index].generation;
@@ -649,13 +653,13 @@ struct VulkanBackend::Impl: Device {
     auto                            ci = info<VkPipelineCacheCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO);
     VkPipelineCacheHeaderVersionOne header{};
     if (bytes.size() >= sizeof header) {
-      std::ranges::copy(std::span{bytes}.first(sizeof header), std::as_writable_bytes(std::span{&header, 1}).begin());
+      ranges::copy(std::span{bytes}.first(sizeof header), std::as_writable_bytes(std::span{&header, 1}).begin());
       if (
         header.headerSize == sizeof header
         && header.headerVersion == VK_PIPELINE_CACHE_HEADER_VERSION_ONE
         && header.vendorID == properties.vendorID
         && header.deviceID == properties.deviceID
-        && std::ranges::equal(header.pipelineCacheUUID, properties.pipelineCacheUUID)
+        && ranges::equal(header.pipelineCacheUUID, properties.pipelineCacheUUID)
       ) {
         ci.initialDataSize = bytes.size();
         ci.pInitialData    = bytes.data();
@@ -726,7 +730,7 @@ struct VulkanBackend::Impl: Device {
   [[nodiscard]] auto buffer(Size bytes, Buffer& out, VkBufferUsageFlags usage) -> bool {
     if (out.size >= bytes) return true;
     Size const grown  = out.size <= std::numeric_limits<Size>::max() / 2 ? out.size * 2 : bytes;
-    Size const target = std::ranges::max({Size{65536}, bytes, grown});
+    Size const target = ranges::max({Size{65536}, bytes, grown});
     release(out);
     auto ci  = info<VkBufferCreateInfo>(VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO);
     ci.size  = target;
@@ -802,10 +806,10 @@ struct VulkanBackend::Impl: Device {
         continue;
       }
       if (fence_status != VK_NOT_READY) static_cast<void>(check(fence_status));
-      min_pending = std::ranges::min(min_pending, frame.serial);
+      min_pending = ranges::min(min_pending, frame.serial);
     }
     auto const water_mark = min_pending == std::numeric_limits<std::uint64_t>::max() ? submitted : min_pending - 1;
-    retired_serial        = std::ranges::max(retired_serial, water_mark);
+    retired_serial        = ranges::max(retired_serial, water_mark);
   }
 
   [[nodiscard]] auto wait(Frame& frame) -> bool {
@@ -831,7 +835,7 @@ struct VulkanBackend::Impl: Device {
     if (
       bytes
       && !buffer(
-        std::bit_ceil(std::ranges::max(bytes, Size{65536})),
+        std::bit_ceil(ranges::max(bytes, Size{65536})),
         f.stream,
         VkBufferUsageFlags{VK_BUFFER_USAGE_VERTEX_BUFFER_BIT}
           | VK_BUFFER_USAGE_INDEX_BUFFER_BIT
@@ -943,14 +947,14 @@ struct VulkanBackend::Impl: Device {
     unsigned                   supplied = 1
   ) -> bool {
     auto& img  = out.image;
-    img.levels = mip ? static_cast<unsigned>(std::bit_width(std::ranges::max(out.width, out.height))) : supplied;
+    img.levels = mip ? static_cast<unsigned>(std::bit_width(ranges::max(out.width, out.height))) : supplied;
     if (!image(img, {out.width, out.height}, format, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT))
       return false;
     // Each VkBufferImageCopy begins at the next four-byte boundary.
     Size required = bytes.size();
     for (unsigned level = 1; mip && level < img.levels; ++level) {
-      Size const level_width  = std::ranges::max(1u, out.width >> level);
-      Size const level_height = std::ranges::max(1u, out.height >> level);
+      Size const level_width  = ranges::max(1u, out.width >> level);
+      Size const level_height = ranges::max(1u, out.height >> level);
       required                = align_up(required, 4) + level_width * level_height * channels;
     }
     if (!begin(required)) return false;
@@ -961,7 +965,7 @@ struct VulkanBackend::Impl: Device {
     for (unsigned i = 0; i < img.levels; ++i) {
       auto const copy  = region(size.width, size.height, i, offset);
       auto const count = mip ? bytes.size() : mip_layout(out.format, size.width, size.height).slice_size;
-      std::ranges::copy(bytes.first(count), current->stream.mapped + offset);
+      ranges::copy(bytes.first(count), current->stream.mapped + offset);
       cmd_copy_buffer_to_image(cmd, current->stream.handle, img.handle, transfer_dst, 1, &copy);
       if (i + 1 < img.levels) {
         offset = align_up(offset + count, 4);
@@ -969,7 +973,7 @@ struct VulkanBackend::Impl: Device {
           mip_bytes = next_level(bytes, size, channels);
           bytes     = mip_bytes;
         } else bytes = bytes.subspan(count);
-        size = {std::ranges::max(1u, size.width / 2), std::ranges::max(1u, size.height / 2)};
+        size = {ranges::max(1u, size.width / 2), ranges::max(1u, size.height / 2)};
       }
     }
     move_image(img, sampled);
@@ -1141,7 +1145,7 @@ struct VulkanBackend::Impl: Device {
     ci.mipmapMode                     = s.mip_linear ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
     ci.maxLod                         = s.mip_enabled ? VK_LOD_CLAMP_NONE : 0;
     ci.anisotropyEnable               = (anisotropic || s.anisotropic) && features.samplerAnisotropy;
-    ci.maxAnisotropy = ci.anisotropyEnable ? std::ranges::min(16.f, properties.limits.maxSamplerAnisotropy) : 1.f;
+    ci.maxAnisotropy = ci.anisotropyEnable ? ranges::min(16.f, properties.limits.maxSamplerAnisotropy) : 1.f;
     return check(create_sampler(device, &ci, nullptr, &out));
   }
 
@@ -1176,7 +1180,7 @@ struct VulkanBackend::Impl: Device {
     disk_cache      = config.shader_cache;
     if (!connect(config)) return false;
     open_cache();
-    alignment             = std::ranges::max(Size{16}, properties.limits.minUniformBufferOffsetAlignment);
+    alignment             = ranges::max(Size{16}, properties.limits.minUniformBufferOffsetAlignment);
     auto pool             = info<VkCommandPoolCreateInfo>(VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO);
     pool.queueFamilyIndex = family;
     pool.flags            = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
@@ -1363,13 +1367,13 @@ struct VulkanBackend::Impl: Device {
   auto warm_effect(
     ShaderHandle                          id,
     pixel_format                          format,
-    std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max()
+    chrono::steady_clock::time_point deadline = chrono::steady_clock::time_point::max()
   ) -> bool {
     return prewarm_effect(id, effects[id.index].program, format, [&](PipelineKey key, ShaderBinding const& b) {
-      if (deadline != std::chrono::steady_clock::time_point::max() && std::chrono::steady_clock::now() >= deadline)
+      if (deadline != chrono::steady_clock::time_point::max() && chrono::steady_clock::now() >= deadline)
         return false;
       auto const& vs   = effects[id.index].stages[b.technique][b.pass].vertex;
-      bool        skin = std::ranges::any_of(vs.fields, [](auto const& field) {
+      bool        skin = ranges::any_of(vs.fields, [](auto const& field) {
         return field.input && field.semantic == "BLENDWEIGHT";
       });
       if (skin) {
@@ -1487,7 +1491,7 @@ struct VulkanBackend::Impl: Device {
 
   [[nodiscard]] auto append(Size align, void const* data, Size size) -> Size {
     auto const offset = align_up(current->cursor, align);
-    std::ranges::copy(std::span(static_cast<std::byte const*>(data), size), current->stream.mapped + offset);
+    ranges::copy(std::span(static_cast<std::byte const*>(data), size), current->stream.mapped + offset);
     current->cursor = offset + size;
     return offset;
   }
@@ -1504,11 +1508,11 @@ struct VulkanBackend::Impl: Device {
         for (auto vertex: data) {
           bool clamp = true;
           if constexpr (requires { vertex.mode; }) clamp = vertex.mode != sprite_mode::transformed_quad;
-          if (clamp) vertex.z = std::ranges::clamp(vertex.z, 0.f, 1.f);
-          dest = std::ranges::copy(std::as_bytes(std::span(&vertex, 1)), dest).out;
+          if (clamp) vertex.z = ranges::clamp(vertex.z, 0.f, 1.f);
+          dest = ranges::copy(std::as_bytes(std::span(&vertex, 1)), dest).out;
         }
-      } else std::ranges::copy(bytes, dest);
-    } else std::ranges::copy(bytes, dest);
+      } else ranges::copy(bytes, dest);
+    } else ranges::copy(bytes, dest);
     cmd_bind_vertex_buffers(cmd, 0, 1, &current->stream.handle, &offset);
   }
 
@@ -1605,11 +1609,11 @@ struct VulkanBackend::Impl: Device {
         {},
         {s.width, s.height}
       };
-    auto const x = std::ranges::max(0, r.left), y = std::ranges::max(0, r.top);
+    auto const x = ranges::max(0, r.left), y = ranges::max(0, r.top);
     return {
       {x, y},
-      {static_cast<unsigned>(std::ranges::max(0, std::ranges::min(r.right, static_cast<int>(s.width)) - x)),
-       static_cast<unsigned>(std::ranges::max(0, std::ranges::min(r.bottom, static_cast<int>(s.height)) - y))}
+      {static_cast<unsigned>(ranges::max(0, ranges::min(r.right, static_cast<int>(s.width)) - x)),
+       static_cast<unsigned>(ranges::max(0, ranges::min(r.bottom, static_cast<int>(s.height)) - y))}
     };
   }
 
@@ -1769,7 +1773,7 @@ struct VulkanBackend::Impl: Device {
         draw.projected
         && !draw.shader.shader.generation
         && (draw.depth_test || draw.depth_write)
-        && std::ranges::all_of(draw.camera.projection.m, [](auto const& row) { return row[2] == row[3]; });
+        && ranges::all_of(draw.camera.projection.m, [](auto const& row) { return row[2] == row[3]; });
       if (far_plane) {
         auto fixed     = vp;
         fixed.minDepth = 1;
@@ -1908,14 +1912,14 @@ struct VulkanBackend::Impl: Device {
     if (!check(get_physical_device_surface_present_modes_khr(physical, surface, &n, modes.data()))) return false;
     auto ci          = info<VkSwapchainCreateInfoKHR>(VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR);
     ci.surface       = surface;
-    ci.minImageCount = std::ranges::max(2u, caps.minImageCount);
-    if (caps.maxImageCount) ci.minImageCount = std::ranges::min(ci.minImageCount, caps.maxImageCount);
+    ci.minImageCount = ranges::max(2u, caps.minImageCount);
+    if (caps.maxImageCount) ci.minImageCount = ranges::min(ci.minImageCount, caps.maxImageCount);
     ci.imageFormat     = static_cast<VkFormat>(selected->format);
     ci.imageColorSpace = static_cast<VkColorSpaceKHR>(selected->color_space);
     ci.imageExtent     = caps.currentExtent;
     if (ci.imageExtent.width == std::numeric_limits<std::uint32_t>::max()) {
-      ci.imageExtent.width  = std::ranges::clamp(width, caps.minImageExtent.width, caps.maxImageExtent.width);
-      ci.imageExtent.height = std::ranges::clamp(height, caps.minImageExtent.height, caps.maxImageExtent.height);
+      ci.imageExtent.width  = ranges::clamp(width, caps.minImageExtent.width, caps.maxImageExtent.width);
+      ci.imageExtent.height = ranges::clamp(height, caps.minImageExtent.height, caps.maxImageExtent.height);
     }
     if (!ci.imageExtent.width || !ci.imageExtent.height) {
       rebuild = true;
@@ -1929,8 +1933,8 @@ struct VulkanBackend::Impl: Device {
     );
     ci.presentMode = VK_PRESENT_MODE_FIFO_KHR;
     if (tearing) {
-      if (std::ranges::contains(modes, VK_PRESENT_MODE_IMMEDIATE_KHR)) ci.presentMode = VK_PRESENT_MODE_IMMEDIATE_KHR;
-      else if (std::ranges::contains(modes, VK_PRESENT_MODE_MAILBOX_KHR)) ci.presentMode = VK_PRESENT_MODE_MAILBOX_KHR;
+      if (ranges::contains(modes, VK_PRESENT_MODE_IMMEDIATE_KHR)) ci.presentMode = VK_PRESENT_MODE_IMMEDIATE_KHR;
+      else if (ranges::contains(modes, VK_PRESENT_MODE_MAILBOX_KHR)) ci.presentMode = VK_PRESENT_MODE_MAILBOX_KHR;
     }
     ci.clipped      = VK_TRUE;
     ci.oldSwapchain = swap.chain;
@@ -2156,7 +2160,7 @@ auto VulkanBackend::create_render_target(unsigned w, unsigned h) -> result<Rende
 auto VulkanBackend::create_render_target(RenderTargetDesc desc) -> result<RenderTargetHandle> {
   if (target_format(encoding(desc.format)) != desc.format) return bad_argument;
   if (!impl_ || !impl_->valid()) return unavailable;
-  auto const limit = std::ranges::min(16384u, impl_->properties.limits.maxImageDimension2D);
+  auto const limit = ranges::min(16384u, impl_->properties.limits.maxImageDimension2D);
   if (
     !desc.width
     || !desc.height
@@ -2203,7 +2207,7 @@ auto VulkanBackend::create_mesh(std::span<Vertex3d const> vertices, std::span<un
     || indices.size() % 3
     || vertices.size_bytes() > std::numeric_limits<unsigned int>::max()
     || indices.size_bytes() > std::numeric_limits<unsigned int>::max()
-    || std::ranges::any_of(indices, [&](auto i) { return i >= vertices.size(); })
+    || ranges::any_of(indices, [&](auto i) { return i >= vertices.size(); })
   )
     return bad_argument;
   Mesh item;
@@ -2216,8 +2220,8 @@ auto VulkanBackend::create_mesh(std::span<Vertex3d const> vertices, std::span<un
         VkBufferUsageFlags{VK_BUFFER_USAGE_VERTEX_BUFFER_BIT} | VK_BUFFER_USAGE_INDEX_BUFFER_BIT
       ))
     return unavailable;
-  std::ranges::copy(std::as_bytes(vertices), item.data.mapped);
-  std::ranges::copy(std::as_bytes(indices), item.data.mapped + item.offset);
+  ranges::copy(std::as_bytes(vertices), item.data.mapped);
+  ranges::copy(std::as_bytes(indices), item.data.mapped + item.offset);
   auto const i = insert(d.meshes, item, [](auto const& s) { return !s.data.handle; });
   ++d.stats.mesh_uploads;
   return MeshHandle{i, d.meshes[i].generation};
@@ -2269,7 +2273,7 @@ auto VulkanBackend::create_shader(shader::Program const& program, decltype(shade
   return id;
 }
 
-auto VulkanBackend::warm_shader(ShaderHandle id, std::chrono::steady_clock::time_point deadline) -> bool {
+auto VulkanBackend::warm_shader(ShaderHandle id, chrono::steady_clock::time_point deadline) -> bool {
   if (!impl_ || !impl_->valid_shader(id) || !impl_->defer_effects || !impl_->prewarm_enabled) return true;
   return impl_->warm_effect(id, pixel_format::rgba8_unorm, deadline)
       && (impl_->stats.active_hdr == hdr_output::sdr || impl_->warm_effect(id, pixel_format::rgba16_float, deadline));
@@ -2286,7 +2290,7 @@ auto VulkanBackend::retirement_backlog() -> RetirementBacklog {
   if (!d.retired.empty()) d.update_retired_serial();
   // Entries follow queue submission order. Probe only the completed prefix, without a flush or wait.
   auto const first =
-    std::ranges::partition_point(d.retired, [&](auto const& item) { return item.serial <= d.retired_serial; });
+    ranges::partition_point(d.retired, [&](auto const& item) { return item.serial <= d.retired_serial; });
   RetirementBacklog result{
     static_cast<std::size_t>(first - d.retired.begin()), static_cast<std::size_t>(d.retired.end() - first)
   };
@@ -2342,7 +2346,7 @@ auto VulkanBackend::submit(RenderFrame const& frame) -> status {
   for (auto const& pass: frame.presents) d.record(pass);
   d.recording = nullptr;
   if (!d.send()) {
-    for (auto const& change: d.changes | std::views::reverse) change.image->layout = change.before;
+    for (auto const& change: d.changes | views::reverse) change.image->layout = change.before;
     return unavailable;
   }
   d.fresh.clear();
@@ -2363,7 +2367,7 @@ auto VulkanBackend::present() -> status {
   auto&      stats = d.stats;
   auto const count = stats.frames_presented++;
   if (count) {
-    auto const ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now - d.previous).count();
+    auto const ns = chrono::duration_cast<chrono::nanoseconds>(now - d.previous).count();
     if (ns > 20'830'000) ++stats.present_spikes_over_20_83ms;
     d.intervals[(count - 1) % d.intervals.size()] = ns;
     stats.present_p99_ns                          = pacing::p99(d.intervals, count);
@@ -2393,7 +2397,7 @@ auto VulkanBackend::read_pixels(RenderTargetHandle h, ReadbackSize size, std::ve
   size.width  = s->width;
   size.height = s->height;
   out.resize(bytes);
-  std::ranges::copy(std::span(d.readback.mapped, bytes), std::as_writable_bytes(std::span(out)).begin());
+  ranges::copy(std::span(d.readback.mapped, bytes), std::as_writable_bytes(std::span(out)).begin());
   return {};
 }
 

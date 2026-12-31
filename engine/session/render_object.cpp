@@ -6,6 +6,9 @@ import dnc.engine.core.type;
 import dnc.engine.core.math;
 import dnc.engine.asset.mesh;
 
+namespace ranges = std::ranges;
+namespace views = std::views;
+
 namespace engine::session {
 auto Matrices::set_size(int size) -> void {
   bones_.assign(size > 0 ? static_cast<std::size_t>(size) : 0, math::identity());
@@ -21,14 +24,14 @@ auto Matrices::get_matrix(int index) const noexcept -> math::Mat4 {
 
 auto Matrices::palette(math::Mat4 const& world) const -> std::vector<math::Mat4> {
   return bones_
-       | std::views::transform([&](auto const& bone) { return math::mul(bone, world); })
-       | std::ranges::to<std::vector>();
+       | views::transform([&](auto const& bone) { return math::mul(bone, world); })
+       | ranges::to<std::vector>();
 }
 
 auto SkinBatch::valid() const noexcept -> bool {
   return !vertices.empty()
       && indices.size() <= std::numeric_limits<int>::max()
-      && std::ranges::all_of(indices, [&](std::uint16_t index) {
+      && ranges::all_of(indices, [&](std::uint16_t index) {
     return static_cast<unsigned short>(index) < vertices.size();
   });
 }
@@ -36,12 +39,12 @@ auto SkinBatch::valid() const noexcept -> bool {
 auto Fade::start(int frames, FadeDirection direction) noexcept -> void {
   bool out = direction == FadeDirection::out;
   alpha_   = out ? 255 : 0;
-  delta_   = (out ? -255.0 : 255.0) / std::ranges::max(frames, 1);
+  delta_   = (out ? -255.0 : 255.0) / ranges::max(frames, 1);
   if (frames <= 0) alpha_ = out ? 0 : 255;
 }
 
 auto Fade::step() noexcept -> int {
-  alpha_ = std::ranges::clamp(alpha_ + delta_, 0., 255.);
+  alpha_ = ranges::clamp(alpha_ + delta_, 0., 255.);
   return alpha();
 }
 
@@ -51,7 +54,7 @@ auto hsv(PackedColor color, Hsv input) noexcept -> PackedColor {
   auto  sector  = std::floor(h);
   auto  f       = h - sector;
   auto  rounded = [](float n) {
-    return static_cast<int>(std::ranges::clamp(std::floor(static_cast<double>(n) + 0.5), 0., 255.));
+    return static_cast<int>(ranges::clamp(std::floor(static_cast<double>(n) + 0.5), 0., 255.));
   };
   int p = rounded(v * (1 - s)), q = rounded(v * (1 - s * f)), t = rounded(v * (1 - s * (1 - f)));
   int a = input.value;
@@ -71,7 +74,7 @@ auto hsv(PackedColor color, Hsv input) noexcept -> PackedColor {
 auto fade_color(PackedColor color, Opacity opacity) noexcept -> PackedColor {
   double scale = opacity.scale;
   if (!std::isfinite(scale)) return 0;
-  auto channel = [&](int value) { return static_cast<int>(std::ranges::clamp(value * scale, 0., 255.)); };
+  auto channel = [&](int value) { return static_cast<int>(ranges::clamp(value * scale, 0., 255.)); };
   auto result  = set_color_a(color, channel(get_color_a(color)));
   result       = set_color_r(result, channel(get_color_r(color)));
   result       = set_color_g(result, channel(get_color_g(color)));
@@ -98,9 +101,9 @@ auto tint(Material base, PackedColor color) noexcept -> Material {
 }
 
 auto lit_color(ColorValue base, ColorValue light, PackedColor color) noexcept -> ColorValue {
-  base.r = std::ranges::min(base.r + light.r, 1.f);
-  base.g = std::ranges::min(base.g + light.g, 1.f);
-  base.b = std::ranges::min(base.b + light.b, 1.f);
+  base.r = ranges::min(base.r + light.r, 1.f);
+  base.g = ranges::min(base.g + light.g, 1.f);
+  base.b = ranges::min(base.b + light.b, 1.f);
   return tint(base, color);
 }
 

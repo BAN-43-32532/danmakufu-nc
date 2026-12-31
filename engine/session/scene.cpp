@@ -2,6 +2,8 @@ module dnc.engine.session.render_session;
 import std;
 import dnc.engine.session.render_type;
 
+namespace ranges = std::ranges;
+
 namespace engine::session {
 auto white_vertex() noexcept -> TransformedVertex {
   return {
@@ -63,7 +65,7 @@ constexpr auto min_symmetry_gain{0.02};
   auto const bytes{decoded->rgba.capacity()};
   if (scratch && bytes <= limit::max_pivot_bytes) {
     auto oldest{[&]() -> PivotSource::Slot& {
-      return *std::ranges::min_element(scratch->slots, {}, [](auto const& slot) {
+      return *ranges::min_element(scratch->slots, {}, [](auto const& slot) {
         return slot.image_id ? slot.used : std::numeric_limits<std::uint64_t>::max();
       });
     }};
@@ -72,7 +74,7 @@ constexpr auto min_symmetry_gain{0.02};
       scratch->bytes -= victim.pixels.rgba.capacity();
       victim          = {};
     }
-    auto& slot{*std::ranges::min_element(scratch->slots, {}, &PivotSource::Slot::used)};
+    auto& slot{*ranges::min_element(scratch->slots, {}, &PivotSource::Slot::used)};
     scratch->bytes -= slot.pixels.rgba.capacity();
     slot = {.image_id = image.image_id, .used = ++scratch->clock, .keyed = image.keyed, .pixels = std::move(*decoded)};
     scratch->bytes += bytes;
@@ -88,9 +90,9 @@ constexpr auto min_symmetry_gain{0.02};
 
 [[nodiscard]] constexpr auto clipped_extent(int start, int end, std::uint32_t size) noexcept -> int {
   auto const bound = static_cast<int>(
-    std::ranges::min(size, static_cast<std::remove_cv_t<decltype(size)>>(std::numeric_limits<int>::max()))
+    ranges::min(size, static_cast<std::remove_cv_t<decltype(size)>>(std::numeric_limits<int>::max()))
   );
-  return std::ranges::clamp(end, 0, bound) - std::ranges::clamp(start, 0, bound);
+  return ranges::clamp(end, 0, bound) - ranges::clamp(start, 0, bound);
 }
 
 [[nodiscard]] auto
@@ -158,7 +160,7 @@ build_premul_rect(image::Image const& img, std::array<int, 4> bounds, std::vecto
         for (auto i{0}; i < w; ++i)
           diff += premul_l1(sample_premul(premul, w, h, i, j), sample_premul(premul, w, h, twice_cx - 1 - i, mj));
         // Every remaining L1 term is nonnegative. The unshifted score is needed in full.
-        if ((dx_half || dy_half) && diff * inv_norm >= std::ranges::min(s_best, max_point_error)) break;
+        if ((dx_half || dy_half) && diff * inv_norm >= ranges::min(s_best, max_point_error)) break;
       }
       auto const score{diff * inv_norm};
       if (dx_half == 0 && dy_half == 0) s0 = score;
@@ -199,7 +201,7 @@ build_premul_rect(image::Image const& img, std::array<int, 4> bounds, std::vecto
           auto const mj{horizontal ? j : twice - 1 - j};
           diff += premul_l1(sample_premul(premul, w, h, i, j), sample_premul(premul, w, h, mi, mj));
         }
-        if (half && diff * inv_norm >= std::ranges::min(m_best, max_axis_error)) break;
+        if (half && diff * inv_norm >= ranges::min(m_best, max_axis_error)) break;
       }
       auto const score{diff * inv_norm};
       if (half == 0) m0 = score;
@@ -229,8 +231,8 @@ auto pivot_offset(preload::GpuImage const* image, Rect src, PivotSource* scratch
   auto const oy1{to_pixel_coord(src.bottom)};
   if (!ox0 || !oy0 || !ox1 || !oy1) return zero;
   auto x0{*ox0}, y0{*oy0}, x1{*ox1}, y1{*oy1};
-  if (x0 > x1) std::ranges::swap(x0, x1);
-  if (y0 > y1) std::ranges::swap(y0, y1);
+  if (x0 > x1) ranges::swap(x0, x1);
+  if (y0 > y1) ranges::swap(y0, y1);
   if (x1 - x0 < 3 || y1 - y0 < 3) return zero;
   auto const key{
     preload::GpuImage::PivotKey{x0, y0, x1, y1, image->keyed}
@@ -260,10 +262,10 @@ auto pivot_offset(preload::GpuImage const* image, Rect src, PivotSource* scratch
   if (!img) return cache_return(zero);
   auto const tw{static_cast<int>(img->width)};
   auto const th{static_cast<int>(img->height)};
-  x0 = std::ranges::clamp(x0, 0, tw);
-  x1 = std::ranges::clamp(x1, 0, tw);
-  y0 = std::ranges::clamp(y0, 0, th);
-  y1 = std::ranges::clamp(y1, 0, th);
+  x0 = ranges::clamp(x0, 0, tw);
+  x1 = ranges::clamp(x1, 0, tw);
+  y0 = ranges::clamp(y0, 0, th);
+  y1 = ranges::clamp(y1, 0, th);
   auto const w{x1 - x0};
   auto const h{y1 - y0};
   auto const min_bytes{static_cast<std::size_t>(tw) * static_cast<std::size_t>(th) * 4uz};

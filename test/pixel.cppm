@@ -1,6 +1,8 @@
 export module dnc.test.pixel;
 import std;
 
+namespace ranges = std::ranges;
+
 export struct PixelComparison {
   std::vector<std::vector<std::uint8_t>> frames;
   std::size_t                            index{}, channels{};
@@ -27,8 +29,8 @@ export struct PixelComparison {
     for (std::size_t i = 0; i < image.size(); i += 4) {
       int delta{};
       for (unsigned c = 0; c < 4; ++c)
-        delta = std::ranges::max(delta, std::abs(static_cast<int>(image[i + c]) - static_cast<int>(expected[i + c])));
-      peak       = std::ranges::max(peak, delta);
+        delta = ranges::max(delta, std::abs(static_cast<int>(image[i + c]) - static_cast<int>(expected[i + c])));
+      peak       = ranges::max(peak, delta);
       different += delta != 0;
       beyond    += delta > 1;
     }
@@ -41,7 +43,7 @@ export struct PixelComparison {
       std::println("vulkan vs d3d12 {} {} max_diff={} LSB pixels={}/{} beyond_one={}",
                    index, label, peak, different, image.size() / 4, beyond);
     }
-    maximum   = std::ranges::max(maximum, peak);
+    maximum   = ranges::max(maximum, peak);
     channels += image.size();
   }
 

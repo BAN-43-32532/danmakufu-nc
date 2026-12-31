@@ -5,6 +5,9 @@ import dnc.engine.asset.unicode;
 import dnc.engine.sim.world;
 import dnc.engine.simd;
 
+namespace ranges = std::ranges;
+namespace views = std::views;
+
 namespace engine::script {
 enum TokenKind : std::uint8_t {
   tk_end,
@@ -199,7 +202,7 @@ constexpr auto digit_edges = std::to_array<std::uint16_t>({
 // clang-format on
 
 auto classified(wchar_t ch, std::span<std::uint16_t const> boundaries) -> bool {
-  return (std::ranges::upper_bound(boundaries, ch) - boundaries.begin()) % 2 != 0;
+  return (ranges::upper_bound(boundaries, ch) - boundaries.begin()) % 2 != 0;
 }
 
 auto identifier_start(wchar_t ch) -> bool {
@@ -380,7 +383,7 @@ auto Lexer::index_from_current_char(int index) -> wchar_t {
   if (current == end_point || index >= (end_point - current) / units) return 0;
   if (units == 1) return current[index];
   std::uint16_t result;
-  std::ranges::copy(
+  ranges::copy(
     std::as_bytes(std::span(current + static_cast<std::ptrdiff_t>(index) * 2, 2)),
     std::as_writable_bytes(std::span(&result, 1)).begin()
   );
@@ -389,7 +392,7 @@ auto Lexer::index_from_current_char(int index) -> wchar_t {
 }
 
 auto Lexer::next_char() -> wchar_t {
-  if (current != end_point) current += std::ranges::min(end_point - current, std::ptrdiff_t{encoding ? 2 : 1});
+  if (current != end_point) current += ranges::min(end_point - current, std::ptrdiff_t{encoding ? 2 : 1});
   return current_char();
 }
 
@@ -407,7 +410,7 @@ auto Lexer::skip() -> void {
           ++i;
         constexpr std::wstring_view directive = L"include";
         if (
-          std::ranges::all_of(directive, [&](wchar_t c) { return index_from_current_char(i++) == c; })
+          ranges::all_of(directive, [&](wchar_t c) { return index_from_current_char(i++) == c; })
           && !identifier_part(index_from_current_char(i))
           && !classified(index_from_current_char(i), digit_edges)
         )
@@ -505,7 +508,7 @@ auto Lexer::number() -> void {
     if (parsed.ec != std::errc{} || parsed.ptr != end) return fail(L"Invalid floating point literal");
   } else {
     // An explicit i uses only the leading decimal digits, including before an exponent.
-    auto const last   = force_integer ? token.data() + std::ranges::min(token.size(), token.find_first_of(".e")) : end;
+    auto const last   = force_integer ? token.data() + ranges::min(token.size(), token.find_first_of(".e")) : end;
     integer_value     = 0;
     auto const parsed = std::from_chars(token.data(), last, integer_value);
     if (parsed.ec == std::errc::result_out_of_range) integer_value = std::numeric_limits<std::int64_t>::max();
@@ -1046,7 +1049,7 @@ struct Operation {
   constexpr Operation() = default;
 
   consteval explicit Operation(std::string_view name) {
-    auto it = std::ranges::find(operation_names, name);
+    auto it = ranges::find(operation_names, name);
     if (it == operation_names.end()) std::unreachable();
     index = static_cast<std::uint8_t>(it - operation_names.begin());
   }
@@ -1342,7 +1345,7 @@ struct TokenStream: TokenStorage {
       auto const old = output.size();
       output.resize(old + bytes.size() / stride);
       if constexpr (sizeof(wchar_t) == 2 && std::endian::native == std::endian::little) {
-        std::ranges::copy(
+        ranges::copy(
           std::as_bytes(std::span{bytes}), std::as_writable_bytes(std::span{output}.subspan(old)).begin()
         );
       } else {
@@ -1845,7 +1848,7 @@ auto Parser::signature(TokenCursor& scan) -> Signature {
      "ObjShot_GetDamageReductionRate",
      "ObjShot_SetDamageReductionRate"}
   );
-  if (std::ranges::contains(common, name)) return true;
+  if (ranges::contains(common, name)) return true;
   if (active == Dialect::ph3_woo) return name == "ObjShot_SetGrazeInvalidFrame";
   constexpr auto typed = std::to_array<std::string_view>(
     {"abs",
@@ -1864,11 +1867,11 @@ auto Parser::signature(TokenCursor& scan) -> Signature {
      "SetRenderTarget",
      "StartShotScript"}
   );
-  if (std::ranges::contains(typed, name)) return true;
+  if (ranges::contains(typed, name)) return true;
   constexpr auto standard = std::to_array<std::string_view>(
     {"ObjPatternShot_SetAutoDelete", "ObjPatternShot_SetExtraData", "ObjPatternShot_SetShotParent"}
   );
-  return active == Dialect::ph3sx && std::ranges::contains(standard, name);
+  return active == Dialect::ph3sx && ranges::contains(standard, name);
 }
 
 auto Parser::scan_current_scope(int level, std::vector<SymbolId> const* args, bool adding_result) -> void {
@@ -2145,8 +2148,8 @@ auto Parser::parse_clause(CompiledScript::Block* block) -> void {
     }
     if (!target || lex->next != tk_close_par) return fail(L"Invalid function reference", *lex);
     // Preserve the upstream marker and arity, using the stable block index in place of a truncated host pointer.
-    auto index = std::ranges::distance(
-      engine->blocks.begin(), std::ranges::find_if(engine->blocks, [target](auto const& b) { return &b == target; })
+    auto index = ranges::distance(
+      engine->blocks.begin(), ranges::find_if(engine->blocks, [target](auto const& b) { return &b == target; })
     );
     if (!std::in_range<std::uint16_t>(target->arguments) || !std::in_range<std::uint32_t>(index))
       return fail(L"Invalid function reference", *lex);
@@ -2669,7 +2672,7 @@ auto Parser::parse_for(CompiledScript::Block* parent) -> void {
   parse_inline_block(block, CompiledScript::bk_loop);
   if (error) return;
   auto tail = std::span{block->codes}.subspan(start);
-  std::ranges::rotate(tail, tail.begin() + static_cast<std::ptrdiff_t>(step_end - start));
+  ranges::rotate(tail, tail.begin() + static_cast<std::ptrdiff_t>(step_end - start));
   block->codes.emplace_back(lex->line, CompiledScript::pc_loop_back, ip);
   leave();
   parent->codes.emplace_back(lex->line, CompiledScript::pc_call, block, 0);
@@ -2687,7 +2690,7 @@ auto Parser::parse_statements(CompiledScript::Block* block, bool single) -> void
       parse_for(block);
       need_semicolon = false;
     } else if (lex->next == tk_continue) {
-      auto enclosing = std::ranges::find_if(frame | std::views::reverse, [](auto const& item) {
+      auto enclosing = ranges::find_if(frame | views::reverse, [](auto const& item) {
         return item.kind != CompiledScript::bk_normal;
       });
       if (enclosing == frame.rend() || enclosing->kind != CompiledScript::bk_loop)
@@ -3092,7 +3095,7 @@ auto Parser::parse_statements(CompiledScript::Block* block, bool single) -> void
       block->codes.push_back(Code(lex->line, CompiledScript::pc_case_end));
       need_semicolon = false;
     } else if (lex->next == tk_break) {
-      auto enclosing = std::ranges::find_if(frame | std::views::reverse, [](auto const& item) {
+      auto enclosing = ranges::find_if(frame | views::reverse, [](auto const& item) {
         return item.kind != CompiledScript::bk_normal;
       });
       // Classic Script.cpp resolves break on the executing call chain.

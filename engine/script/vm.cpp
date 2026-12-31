@@ -5,6 +5,8 @@ import dnc.engine.core.math;
 import dnc.engine.asset.unicode;
 import dnc.engine.sim.world;
 
+namespace ranges = std::ranges;
+
 namespace engine::script {
 namespace {
 struct PhaseScope {
@@ -567,8 +569,8 @@ auto slice(VirtualMachine* machine, int argc, ScriptValue const* argv) -> Script
       machine->raise_error(L"Array index out of bounds.");
       return {};
     }
-    auto       i{std::ranges::min(a, size)};
-    auto const end{std::ranges::min(b, size)};
+    auto       i{ranges::min(a, size)};
+    auto const end{ranges::min(b, size)};
     while (i != end) {
       result.append(type, argv[0].index_as_array(static_cast<unsigned>(step > 0 ? i : i - 1)));
       if (step > 0 ? step >= end - i : step <= end - i) break;
@@ -839,7 +841,7 @@ auto arithmetic(VirtualMachine* vm, int argc, V const* args) -> V {
     // Upstream retains the left array's shape, including an unmatched tail.
     auto       out = V::from_cell(Value::sequence(a.get_type()));
     auto const count =
-      b.owns_array() ? std::ranges::min(a.length_as_array(), b.length_as_array()) : a.length_as_array();
+      b.owns_array() ? ranges::min(a.length_as_array(), b.length_as_array()) : a.length_as_array();
     for (unsigned i = 0; i < count; ++i) {
       std::array operands{a.index_as_array(i), b.owns_array() ? b.index_as_array(i) : b};
       auto       item = arithmetic<op>(vm, argc, operands.data());
@@ -1121,7 +1123,7 @@ auto collection(Collection op, VirtualMachine* vm, int argc, V const* a) -> V {
     return convert_element(vm, v, type->get_element());
   };
   if (op == resize || op == generate) {
-    auto n = std::ranges::max(std::int64_t{0}, a[op == generate ? 0 : 1].as_int());
+    auto n = ranges::max(std::int64_t{0}, a[op == generate ? 0 : 1].as_int());
     if (n > max_count) return invalid_call(vm);
     V fill;
     if (n > count) {
@@ -1172,7 +1174,7 @@ auto collection(Collection op, VirtualMachine* vm, int argc, V const* a) -> V {
       }
     }
     items.resize(kept);
-  } else if (op == reverse) std::ranges::reverse(items);
+  } else if (op == reverse) ranges::reverse(items);
   else {
     // Match upstream selection order, including ties and unordered float values.
     bool descending = argc == 2 && a[1].as_boolean();
@@ -1824,8 +1826,8 @@ auto CompiledScript::link(bool cached) -> void {
     b.fast        = r.kind == Routine::task ? r.synchronous() : b.borrowed;
     b.scalar_task = b.fast && r.kind == Routine::task && scalar_update(b.body, b.level);
   };
-  if (cached) std::ranges::for_each(restored, bind);
-  else std::ranges::for_each(blocks, bind);
+  if (cached) ranges::for_each(restored, bind);
+  else ranges::for_each(blocks, bind);
   constants.reserve(program.literals.size());
   for (auto const& l: program.literals) {
     switch (l.kind) {
@@ -1969,7 +1971,7 @@ auto CompiledScript::route_events() -> void {
   router_.dynamic_fallback = false;
   // The Woo sender may run its suspended scope even when its switch has no matching arm.
   // Index possible senders once. Only the active sender needs delivery on a miss.
-  router_.woo_sender = dialect_.active == Dialect::ph3_woo && std::ranges::any_of(program.code, [this](auto const& op) {
+  router_.woo_sender = dialect_.active == Dialect::ph3_woo && ranges::any_of(program.code, [this](auto const& op) {
     return op.command == pc_call && targets[op.operand]->woo_broadcast;
   });
 }
@@ -2017,7 +2019,7 @@ auto CompiledScript::compile(
   // Code and block addresses are immutable once published. A manifest miss
   // precedes block creation, so the caller may retry with expanded text.
   if (main_block) return false;
-  if (!hooks_.object_leaf && std::ranges::any_of(functions, [](NativeFunction const& f) {
+  if (!hooks_.object_leaf && ranges::any_of(functions, [](NativeFunction const& f) {
     return f.numeric > NumericBinding::atan2;
   })) {
     error_         = true;
@@ -2418,7 +2420,7 @@ auto VirtualMachine::has_event(std::string_view event_name) -> bool {
 auto VirtualMachine::get_directory_line() -> int {
   auto const  line   = get_current_line();
   auto const& breaks = engine->program.literal_newlines;
-  return line - static_cast<int>(std::ranges::upper_bound(breaks, line) - breaks.begin());
+  return line - static_cast<int>(ranges::upper_bound(breaks, line) - breaks.begin());
 }
 
 auto VirtualMachine::get_current_line() -> int {
@@ -2835,7 +2837,7 @@ slow_operand:
             auto  next  = std::move(stack.back());
             stack.pop_back();
             auto const index   = static_cast<unsigned>(stack.back().as_real());
-            auto       pending = std::ranges::find(writes_, current, &PendingWrite::frame);
+            auto       pending = ranges::find(writes_, current, &PendingWrite::frame);
             if (pending == writes_.end()) {
               raise_error(L"Missing array destination");
               break;
@@ -2895,7 +2897,7 @@ slow_operand:
                 break;
               }
               auto       rest = e->sub->body.subspan(e->ip);
-              auto const end  = std::ranges::find(rest, CompiledScript::pc_loop_back, &Instruction::command);
+              auto const end  = ranges::find(rest, CompiledScript::pc_loop_back, &Instruction::command);
               if (end == rest.end()) raise_error(L"Missing loop terminator");
               else e->ip += static_cast<unsigned>(end - rest.begin()) + 1;
               break;
@@ -3318,7 +3320,7 @@ slow:
               } else {
                 auto const first = engine->program.switch_arms.begin() + static_cast<std::ptrdiff_t>(sw.arms_begin);
                 auto const end   = first + static_cast<std::ptrdiff_t>(sw.arms_count);
-                auto       it    = std::ranges::lower_bound(first, end, sel, {}, &SwitchArm::key);
+                auto       it    = ranges::lower_bound(first, end, sel, {}, &SwitchArm::key);
                 if (it != end && it->key == sel) ip = it->target;
               }
               break;

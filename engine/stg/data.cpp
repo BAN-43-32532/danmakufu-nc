@@ -2,6 +2,8 @@ module dnc.engine.stg.data;
 import std;
 import dnc.engine.asset.unicode;
 
+namespace ranges = std::ranges;
+
 namespace engine::stg {
 auto AnimatedEntry::rect_at(int frame) const noexcept -> RectI {
   if (!total_frames) return rect;
@@ -343,10 +345,10 @@ struct Scanner {
         auto r      = entry.rect;
         auto w      = std::abs(static_cast<std::int64_t>(r.right) - r.left);
         auto h      = std::abs(static_cast<std::int64_t>(r.bottom) - r.top);
-        auto side   = std::ranges::min(w, h);
+        auto side   = ranges::min(w, h);
         auto radius = extended
                       ? (!entry.total_frames && entry.frames.empty() ? 0.f : static_cast<float>(side) / 3.f - 3.f)
-                      : static_cast<double>(std::ranges::max(std::int64_t{3}, static_cast<std::int64_t>(side / 3 - 3)));
+                      : static_cast<double>(ranges::max(std::int64_t{3}, static_cast<std::int64_t>(side / 3 - 3)));
         entry.collisions.push_back({radius});
       }
     } else if (entry.type_item < 0) entry.type_item = id;
@@ -401,7 +403,7 @@ auto parse(
     // The top-level reader consumes the separator after each identifier.
     if (scan.more()) scan.next();
   }
-  out.error_line += static_cast<int>(std::ranges::count(scan.input.substr(0, scan.pos), '\n'));
+  out.error_line += static_cast<int>(ranges::count(scan.input.substr(0, scan.pos), '\n'));
   if (!scan.error.empty()) return std::unexpected(std::move(scan.error));
   if (image.empty()) return std::unexpected(shot ? "Shot texture must be set." : "Item texture must be set.");
   auto const directory = source_path.substr(0, source_path.find_last_of("/\\") + 1);

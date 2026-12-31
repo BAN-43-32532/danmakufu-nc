@@ -2,6 +2,8 @@ module dnc.engine.stg.actor;
 import std;
 import dnc.engine.core.callback;
 
+namespace ranges = std::ranges;
+
 namespace engine::stg {
 auto EnemyCore::begin_frame() -> void {
   intersected_player_shot_count = 0;
@@ -81,16 +83,16 @@ auto PlayerCore::move(Position pos, PlayerInput keys) const -> Position {
     }
   }
   pos.x =
-    std::ranges::min(std::ranges::max(pos.x + sx, static_cast<double>(clip.left)), static_cast<double>(clip.right));
+    ranges::min(ranges::max(pos.x + sx, static_cast<double>(clip.left)), static_cast<double>(clip.right));
   pos.y =
-    std::ranges::min(std::ranges::max(pos.y + sy, static_cast<double>(clip.top)), static_cast<double>(clip.bottom));
+    ranges::min(ranges::max(pos.y + sy, static_cast<double>(clip.top)), static_cast<double>(clip.bottom));
   return pos;
 }
 
 auto PlayerCore::accept_spell(PlayerStats& stats) -> void {
   if (state != PlayerState::hit) return;
   state               = PlayerState::normal;
-  stats.rebirth_frame = std::ranges::max(stats.rebirth_frame - rebirth_loss_frame, 0);
+  stats.rebirth_frame = ranges::max(stats.rebirth_frame - rebirth_loss_frame, 0);
 }
 
 auto PlayerCore::tick(PlayerStats& stats, PlayerCallbacks cb, bool notify_shootdown) -> void {

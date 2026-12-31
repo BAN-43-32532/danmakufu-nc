@@ -6,6 +6,9 @@ import dnc.engine.core.type;
 import dnc.engine.script.vm;
 import dnc.engine.stg.game;
 
+namespace chrono = std::chrono;
+namespace ranges = std::ranges;
+
 export namespace telemetry {
 using engine::platform::desktop::environment;
 
@@ -110,7 +113,7 @@ struct Order {
     auto value = environment("DNC_ORDER_SEED");
     if (!value.empty()) {
       std::string digits(value.size(), '0');
-      std::ranges::transform(value, digits.begin(), [](char c) {
+      ranges::transform(value, digits.begin(), [](char c) {
         return c >= '0' && c <= '9' ? static_cast<char>(c) : '0';
       });
       unsigned n{};
@@ -159,7 +162,7 @@ struct Profile {
     count
   };
 
-  using Clock = std::chrono::steady_clock;
+  using Clock = chrono::steady_clock;
   bool                            legacy{enabled("DNC_PROFILE_STEADY")};
   bool                            tsc{};
   std::int64_t                    last{};
@@ -260,7 +263,7 @@ struct Profile {
         all += static_cast<double>(rows[i].ticks) * tick_ms;
         order.push_back(i);
       }
-      std::ranges::sort(order, {}, [&](auto i) { return -rows[i].ticks; });
+      ranges::sort(order, {}, [&](auto i) { return -rows[i].ticks; });
       unsigned rank{};
       for (auto i: order) {
         auto const& name{names[i]};

@@ -10,6 +10,8 @@ import dnc.engine.script.vm;
 import dnc.engine.stg.shot;
 import dnc.engine.sim.ecs;
 
+namespace ranges = std::ranges;
+
 // --- merged from engine/stg/session.cppm ---
 
 export namespace engine::stg {
@@ -441,9 +443,9 @@ auto control_scene(auto& system, auto& package, auto& stage, auto& end, auto& sa
 }
 
 auto finalize_scripts(auto& running, auto report) -> void {
-  auto snapshot = running | std::ranges::to<std::vector>();
+  auto snapshot = running | ranges::to<std::vector>();
   for (auto& entry: snapshot) {
-    if (entry == nullptr || std::ranges::find(running, entry) == running.end()) continue;
+    if (entry == nullptr || ranges::find(running, entry) == running.end()) continue;
     if (entry->is_event_exists("Finalize") && !entry->run_script("Finalize")) {
       report(entry->error_message_text());
       return;

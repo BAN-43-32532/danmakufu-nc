@@ -14,6 +14,10 @@ import dnc.engine.platform.console;
 import dnc.engine.platform.desktop;
 import dnc.archiver.view;
 
+namespace chrono = std::chrono;
+namespace fs = std::filesystem;
+namespace ranges = std::ranges;
+
 static_assert(sizeof(void*) == 8);
 
 namespace archiver_app {
@@ -22,7 +26,7 @@ namespace model = engine::config_ui;
 namespace gfx   = engine::graphics;
 using Backends  = gfx::Backends;
 
-auto window_scale(SDL_Window* window) -> float { return std::ranges::max(1.f, SDL_GetWindowDisplayScale(window)); }
+auto window_scale(SDL_Window* window) -> float { return ranges::max(1.f, SDL_GetWindowDisplayScale(window)); }
 
 auto size_window(SDL_Window* window, float dpi, bool initial) -> bool {
   auto const density = SDL_GetWindowPixelDensity(window);
@@ -32,16 +36,16 @@ auto size_window(SDL_Window* window, float dpi, bool initial) -> bool {
   if (auto display = SDL_GetDisplayForWindow(window); display && SDL_GetDisplayUsableBounds(display, &usable)) {
     int top{}, left{}, bottom{}, right{};
     SDL_GetWindowBordersSize(window, &top, &left, &bottom, &right);
-    max_w = std::ranges::max(1, usable.w - left - right);
-    max_h = std::ranges::max(1, usable.h - top - bottom);
+    max_w = ranges::max(1, usable.w - left - right);
+    max_h = ranges::max(1, usable.h - top - bottom);
   }
-  auto const min_w = std::ranges::clamp(static_cast<int>(600 * ratio), 1, max_w);
-  auto const min_h = std::ranges::clamp(static_cast<int>(420 * ratio), 1, max_h);
+  auto const min_w = ranges::clamp(static_cast<int>(600 * ratio), 1, max_w);
+  auto const min_h = ranges::clamp(static_cast<int>(420 * ratio), 1, max_h);
   if (!SDL_SetWindowMinimumSize(window, min_w, min_h)) return false;
   int w{}, h{};
   if (!SDL_GetWindowSize(window, &w, &h)) return false;
-  auto const target_w = std::ranges::clamp(initial ? static_cast<int>(720 * ratio) : w, min_w, max_w);
-  auto const target_h = std::ranges::clamp(initial ? static_cast<int>(520 * ratio) : h, min_h, max_h);
+  auto const target_w = ranges::clamp(initial ? static_cast<int>(720 * ratio) : w, min_w, max_w);
+  auto const target_h = ranges::clamp(initial ? static_cast<int>(520 * ratio) : h, min_h, max_h);
   return (w == target_w && h == target_h) || SDL_SetWindowSize(window, target_w, target_h);
 }
 
@@ -205,11 +209,11 @@ struct Session {
                            target     = std::move(destination),
                            options    = view.job_options(pack),
                            path       = state.archive_path](std::stop_token stop) mutable {
-      auto next   = std::chrono::steady_clock::now();
+      auto next   = chrono::steady_clock::now();
       auto notify = [&](arc::Progress const& progress) {
-        auto now = std::chrono::steady_clock::now();
+        auto now = chrono::steady_clock::now();
         if (now < next && progress.completed_items != progress.total_items) return;
-        next = now + std::chrono::milliseconds(40);
+        next = now + chrono::milliseconds(40);
         {
           std::scoped_lock lock{mail->mutex};
           mail->progress = progress;
@@ -352,7 +356,7 @@ struct Session {
       std::scoped_lock lock{box.mutex};
       if (view.busy) {
         view.progress = box.progress;
-        dirty         = std::ranges::max(dirty, 1);
+        dirty         = ranges::max(dirty, 1);
         if (box.result != labels::ready) {
           if (box.result == labels::scanning) found = std::exchange(box.folder, {});
           if (box.result == labels::retry) {
@@ -392,7 +396,7 @@ struct Session {
       || pending == labels::unpack_one
     ) {
       auto& path = reply.front();
-      if (pending == labels::start && !std::filesystem::path(engine::io::native_path(path)).has_extension())
+      if (pending == labels::start && !fs::path(engine::io::native_path(path)).has_extension())
         path += ".dat";
       if (pending == labels::start) recent_save = parent(path);
       else recent_extract = path;
@@ -443,7 +447,7 @@ struct Session {
     case SDL_EVENT_WINDOW_MOUSE_LEAVE:
     case SDL_EVENT_MOUSE_WHEEL:
       host.event(event);
-      dirty = std::ranges::max(dirty, 1);
+      dirty = ranges::max(dirty, 1);
       return;
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
     case SDL_EVENT_KEY_UP                   :

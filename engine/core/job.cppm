@@ -2,6 +2,8 @@ export module dnc.engine.core.job;
 import std;
 export import dnc.engine.core.type;
 
+namespace ranges = std::ranges;
+
 export namespace engine::jobs {
 namespace detail {
 struct Completion {
@@ -296,9 +298,9 @@ class JobSystem {
   template<class F>
   auto parallel_for(std::size_t count, std::size_t grain, F&& fn) -> void {
     if (!count) return;
-    grain             = std::ranges::max(grain, std::size_t{1});
+    grain             = ranges::max(grain, std::size_t{1});
     auto const chunks = 1 + (count - 1) / grain;
-    auto const n      = chunks == 1 ? 0 : std::ranges::min(chunks - 1, helpers());
+    auto const n      = chunks == 1 ? 0 : ranges::min(chunks - 1, helpers());
     if (!n) {
       for (std::size_t i = 0; i < count; ++i) fn(i);
       return;
@@ -317,7 +319,7 @@ class JobSystem {
           auto const ticket = next.fetch_add(1, std::memory_order_relaxed);
           if (ticket >= limit) break;
           auto const first = ticket * step;
-          auto const end   = first + std::ranges::min(step, total - first);
+          auto const end   = first + ranges::min(step, total - first);
           for (auto i = first; i < end; ++i) body(i);
         }
       }

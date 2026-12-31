@@ -15,6 +15,10 @@ import dnc.engine.platform.config_text;
 import dnc.engine.session.presentation;
 import dnc.engine.core.diag;
 
+namespace chrono = std::chrono;
+namespace fs = std::filesystem;
+namespace ranges = std::ranges;
+
 namespace {
 void check(bool ok, std::source_location loc = std::source_location::current()) {
   if (!ok) {
@@ -25,7 +29,6 @@ void check(bool ok, std::source_location loc = std::source_location::current()) 
 
 void theme_options(std::string_view program) {
   using namespace engine;
-  namespace fs = std::filesystem;
   check(config::defaults().at("ui_theme") == "auto");
   check(presentation::is_flag("socd_last_input"));
   check(presentation::default_options().at("socd_last_input") == "0");
@@ -94,7 +97,7 @@ void theme_options(std::string_view program) {
   for (auto style: presentation::hdr_styles) check(config::valid("hdr_style", style));
   for (auto value: {"", "bogus", "Dark", "1"}) check(!config::valid("ui_theme", value));
 
-  auto dir = fs::path(std::format("theme-test-{}", std::chrono::steady_clock::now().time_since_epoch().count()));
+  auto dir = fs::path(std::format("theme-test-{}", chrono::steady_clock::now().time_since_epoch().count()));
   check(fs::create_directory(dir));
   config::Configuration initial_config(engine::io::utf8_path(dir.wstring()));
   check(initial_config.is_log_file() && initial_config.graphics.at("pause_on_blur") == "1");
@@ -322,7 +325,7 @@ void theme_options(std::string_view program) {
   check(legacy.write_to_file(engine::io::utf8_path(file)) && cfg.load_config_file());
   check(!cfg.graphics.contains("gpu_boost") && !cfg.is_log_file() && cfg.graphics.at("pause_on_blur") == "0");
   auto aligned = [](auto const& keys, int pad) {
-    return std::ranges::all_of(keys, [&](auto const& key) { return key.get_pad_index() == pad; });
+    return ranges::all_of(keys, [&](auto const& key) { return key.get_pad_index() == pad; });
   };
   check(!cfg.get_pad_index() && aligned(cfg.keys(), 0));
   check(cfg.save_config_file(true) && legacy.read_from_file(engine::io::utf8_path(file)) && !legacy.is_exists("gpu_boost"));
@@ -575,9 +578,9 @@ auto main(int argc, char** argv) -> int {
   }
   using namespace engine;
   using namespace engine::config_ui;
-  auto const probe_start = std::chrono::steady_clock::now();
+  auto const probe_start = chrono::steady_clock::now();
   auto const real        = config::choices(true);
-  auto const elapsed     = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - probe_start);
+  auto const elapsed     = chrono::duration<double, std::milli>(chrono::steady_clock::now() - probe_start);
   std::println("config::choices(true) {:.3f} ms", elapsed.count());
   using namespace graphics;
   auto const inspected = BackendList<D3d12Backend, D3d11Backend, VulkanBackend>::enumerate({}, true);
@@ -605,7 +608,7 @@ auto main(int argc, char** argv) -> int {
   bool                 warp_capture = arguments_view.size() == 2 && arguments_view[1] == "--capture-warp";
   if (warp_capture) {
     std::error_code ec;
-    std::filesystem::create_directories("build/ux", ec);
+    fs::create_directories("build/ux", ec);
     check(!ec);
   }
   bool                 capture = arguments_view.size() == 2 && arguments_view[1] == "--capture";
@@ -1157,7 +1160,7 @@ auto main(int argc, char** argv) -> int {
               draw();
             }
           }
-          click(*std::ranges::min_element(std::span(view.calibration_rects).last(4), {}, &desktop::View::Rect::min_x));
+          click(*ranges::min_element(std::span(view.calibration_rects).last(4), {}, &desktop::View::Rect::min_x));
           check(!view.popup_open && options == saved);
           if (interact) {
             view.open_calibration = true;

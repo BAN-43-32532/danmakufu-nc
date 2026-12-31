@@ -1,6 +1,8 @@
 export module dnc.engine.sim.world;
 import std;
 
+namespace ranges = std::ranges;
+
 export namespace engine::world {
 // Script ids are scoped to one manager. The generation is internal.
 using Id = std::uint32_t;
@@ -37,7 +39,7 @@ class ShotReservations {
     // Past deadlines never spawn, but still belong to the parent until its destruction.
     auto& list  = child.frame < clock_ ? missed_ : entries_;
     auto  begin = list.begin() + static_cast<std::ptrdiff_t>(child.frame < clock_ ? 0 : first_);
-    list.insert(std::ranges::upper_bound(begin, list.end(), child.frame, {}, &Child::frame), child);
+    list.insert(ranges::upper_bound(begin, list.end(), child.frame, {}, &Child::frame), child);
   }
 
   auto step(auto&& emit) -> void {
@@ -366,7 +368,7 @@ class CompactingSoA {
 
   auto compact(auto&& move, auto&& relocate) -> bool {
     // Amortize one scan over 10% churn; cap the number of unreclaimed holes.
-    if (deleted_ <= std::ranges::min(std::size_t{2000}, static_cast<std::size_t>(count() / 10))) return false;
+    if (deleted_ <= ranges::min(std::size_t{2000}, static_cast<std::size_t>(count() / 10))) return false;
     Id dst{};
     each([&](Id id, Id src) {
       if (src != dst) {
@@ -463,7 +465,7 @@ class ObjPropStore {
       for (auto& cell: block.cells) {
         if (cell.key != key) continue;
         cell = Cell{};
-        if (std::ranges::none_of(block.cells, [](Cell const& c) { return c.key != 0; })) {
+        if (ranges::none_of(block.cells, [](Cell const& c) { return c.key != 0; })) {
           if (previous) pool_[previous].next = block.next;
           else head = block.next;
           block.next = std::exchange(free_, p);
@@ -761,15 +763,15 @@ class CurveHistory {
   auto operator[](std::size_t i) const noexcept -> Point const& { return points_[(head_ + i) % points_.size()]; }
 
   auto trim(int length) noexcept -> void {
-    count_ = std::ranges::min(count_, static_cast<std::size_t>(std::ranges::max(0, length)));
+    count_ = ranges::min(count_, static_cast<std::size_t>(ranges::max(0, length)));
   }
 
   auto push(Point point, int length, bool truncate_all = true) -> void {
     if (truncate_all) trim(length);
-    auto next = count_ + static_cast<std::size_t>(count_ < static_cast<std::size_t>(std::ranges::max(length, 0)));
+    auto next = count_ + static_cast<std::size_t>(count_ < static_cast<std::size_t>(ranges::max(length, 0)));
     if (!next) return;
     if (next > points_.size()) {
-      std::vector<Point> larger(std::ranges::max(next, points_.size() * 2));
+      std::vector<Point> larger(ranges::max(next, points_.size() * 2));
       for (std::size_t i = 0; i < count_; ++i) larger[i] = (*this)[i];
       points_.swap(larger);
       head_ = 0;
@@ -877,7 +879,7 @@ class LaserColumns {
 // in place. Only explicit row compaction moves live objects.
 template<class T>
 class PagedRows {
-  static constexpr auto       width = std::bit_floor(std::ranges::max(std::size_t{1}, 16384 / sizeof(T)));
+  static constexpr auto       width = std::bit_floor(ranges::max(std::size_t{1}, 16384 / sizeof(T)));
   std::vector<std::vector<T>> pages_;
   std::size_t                 size_{};
 
@@ -1106,7 +1108,7 @@ class CallSites {
     FieldSlotCache<Value>      field;
   };
 
-  static constexpr auto entries = std::ranges::max(std::size_t{1}, 4096 / sizeof(Entry));
+  static constexpr auto entries = ranges::max(std::size_t{1}, 4096 / sizeof(Entry));
   using Page                    = std::array<Entry, entries>;
   std::vector<std::unique_ptr<Page>> pages_;
 
@@ -1273,11 +1275,11 @@ struct Events {
     auto const size = values.size();
     if (size <= local_.size()) {
       for (std::size_t i{}; i < size; ++i) local_[i] = values[i];
-      for (auto i = size; i < std::ranges::min(args.size(), local_.size()); ++i) local_[i] = T{};
+      for (auto i = size; i < ranges::min(args.size(), local_.size()); ++i) local_[i] = T{};
       overflow_.clear();
       args = std::span{local_}.first(size);
     } else {
-      if (overflow_.empty()) std::ranges::fill(local_, T{});
+      if (overflow_.empty()) ranges::fill(local_, T{});
       if (size > overflow_.size()) overflow_.resize(size);
       for (std::size_t i{}; i < size; ++i) overflow_[i] = values[i];
       overflow_.resize(size);

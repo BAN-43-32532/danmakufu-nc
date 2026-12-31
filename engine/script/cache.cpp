@@ -3,6 +3,11 @@ import std;
 import dnc.engine.core.directory;
 import dnc.engine.core.type;
 
+namespace chrono = std::chrono;
+namespace fs = std::filesystem;
+namespace meta = std::meta;
+namespace ranges = std::ranges;
+
 namespace engine::script {
 auto fingerprint(std::span<std::byte const> bytes, std::uint64_t seed) noexcept -> std::uint64_t {
   // MurmurHash64A (Austin Appleby, public domain). The Win64 cache
@@ -11,7 +16,7 @@ auto fingerprint(std::span<std::byte const> bytes, std::uint64_t seed) noexcept 
   auto           h          = seed ^ (bytes.size() * multiplier);
   while (bytes.size() >= sizeof h) {
     std::uint64_t word;
-    std::ranges::copy(bytes.first(sizeof word), std::as_writable_bytes(std::span(&word, 1)).begin());
+    ranges::copy(bytes.first(sizeof word), std::as_writable_bytes(std::span(&word, 1)).begin());
     word *= multiplier;
     word ^= word >> 47u;
     h     = (h ^ (word * multiplier)) * multiplier;
@@ -19,7 +24,7 @@ auto fingerprint(std::span<std::byte const> bytes, std::uint64_t seed) noexcept 
   }
   if (!bytes.empty()) {
     std::uint64_t tail{};
-    std::ranges::copy(bytes, std::as_writable_bytes(std::span(&tail, 1)).begin());
+    ranges::copy(bytes, std::as_writable_bytes(std::span(&tail, 1)).begin());
     h = (h ^ tail) * multiplier;
   }
   h = (h ^ (h >> 47u)) * multiplier;
@@ -41,7 +46,7 @@ auto supported(std::wstring_view suffix, std::uint64_t version) -> bool {
 }
 
 auto ir_revision(Program const& program) -> std::uint64_t {
-  if (!program.literal_newlines.empty() || std::ranges::any_of(program.blocks, &Region::lexical_parent))
+  if (!program.literal_newlines.empty() || ranges::any_of(program.blocks, &Region::lexical_parent))
     return scope_revision;
   for (auto const& x: program.literals)
     if (x.kind == Kind::integer) return revision;
@@ -73,19 +78,19 @@ Cache::CleanupHistory Cache::cleanup_{};
 auto Cache::CleanupHistory::clean_stale(std::wstring const& folder) -> void {
   if (folder.empty()) return;
   std::error_code ec;
-  auto const      path = std::filesystem::path(io::native_path(folder));
-  if (!std::filesystem::is_directory(path, ec) || ec) return;
+  auto const      path = fs::path(io::native_path(folder));
+  if (!fs::is_directory(path, ec) || ec) return;
   {
     std::scoped_lock lock(gate);
     if (!visited.insert(folder).second) return;
   }
-  for (std::filesystem::directory_iterator it(path, ec), end; !ec && it != end; it.increment(ec)) {
+  for (fs::directory_iterator it(path, ec), end; !ec && it != end; it.increment(ec)) {
     auto const status = it->symlink_status(ec);
     if (ec) {
       ec.clear();
       continue;
     }
-    if (!std::filesystem::is_regular_file(status)) continue;
+    if (!fs::is_regular_file(status)) continue;
     auto const name = io::wide_path(it->path().filename().native());
     auto const dot  = name.rfind(L'.');
     if (dot == name.npos) continue;
@@ -101,7 +106,7 @@ auto Cache::CleanupHistory::clean_stale(std::wstring const& folder) -> void {
     auto const   modern = file->read_exact(0, std::as_writable_bytes(std::span(&current, 1))).has_value();
     if (!file->close()) continue;
     if (legacy && old.signature == magic && !supported(suffix, old.version)) {
-      std::filesystem::remove(it->path(), ec);
+      fs::remove(it->path(), ec);
       ec.clear();
       continue;
     }
@@ -109,7 +114,7 @@ auto Cache::CleanupHistory::clean_stale(std::wstring const& folder) -> void {
     bool const expired =
       ((suffix == L".ir" || suffix == L".sse2" || suffix == L".avx2") && current.build != DNC_NATIVE_BUILD);
     if (expired) {
-      std::filesystem::remove(it->path(), ec);
+      fs::remove(it->path(), ec);
       ec.clear();
     }
   }
@@ -146,7 +151,7 @@ struct Reader {
       valid = false;
       return;
     }
-    std::ranges::copy(rest.first(sizeof x), std::as_writable_bytes(std::span(&x, 1)).begin());
+    ranges::copy(rest.first(sizeof x), std::as_writable_bytes(std::span(&x, 1)).begin());
     rest = rest.subspan(sizeof x);
   }
 
@@ -159,7 +164,7 @@ struct Reader {
     }
     seq.resize(n);
     auto const bytes = n * sizeof(seq[0]);
-    std::ranges::copy(rest.first(bytes), std::as_writable_bytes(std::span(seq)).begin());
+    ranges::copy(rest.first(bytes), std::as_writable_bytes(std::span(seq)).begin());
     rest = rest.subspan(bytes);
   }
 };
@@ -191,10 +196,10 @@ auto decode(std::span<std::byte const> bytes, Program& p, bool scoped) -> bool {
   if (
     !d.valid
     || indexed > 1
-    || !std::ranges::is_sorted(p.counters)
-    || std::ranges::any_of(p.heads, invalid)
-    || std::ranges::any_of(p.counters, invalid)
-    || std::ranges::any_of(p.leaves, invalid)
+    || !ranges::is_sorted(p.counters)
+    || ranges::any_of(p.heads, invalid)
+    || ranges::any_of(p.counters, invalid)
+    || ranges::any_of(p.leaves, invalid)
   )
     return false;
   // Native appends regions after individual expression sites. Heads are marked by
@@ -275,8 +280,8 @@ auto decode(std::span<std::byte const> bytes, Program& p, bool scoped) -> bool {
       return false;
     auto valid_char = [](double n) { return n >= 0 && n <= 0x10ffff && n == std::trunc(n); };
     if (x.kind == Kind::character && !valid_char(x.number)) return false;
-    if (x.form == Form::char_array && !std::ranges::all_of(x.numbers, valid_char)) return false;
-    if (x.form == Form::bool_array && !std::ranges::all_of(x.numbers, [](double n) { return n == 0 || n == 1; }))
+    if (x.form == Form::char_array && !ranges::all_of(x.numbers, valid_char)) return false;
+    if (x.form == Form::bool_array && !ranges::all_of(x.numbers, [](double n) { return n == 0 || n == 1; }))
       return false;
   }
   if (scoped) {
@@ -315,7 +320,7 @@ auto decode(std::span<std::byte const> bytes, Program& p, bool scoped) -> bool {
       case Op::pc_assign_writable:
       case Op::pc_push_variable_writable:
         if (op.operand > r.level || op.arg >= 65535u) return false;
-        if (op.operand == r.level) locals = std::ranges::max(locals, std::ranges::min(op.arg, 65534u) + 1);
+        if (op.operand == r.level) locals = ranges::max(locals, ranges::min(op.arg, 65534u) + 1);
         break;
       case Op::pc_dup: {
         if (!op.arg) break;
@@ -357,7 +362,7 @@ auto decode(std::span<std::byte const> bytes, Program& p, bool scoped) -> bool {
               return false;
           }
         }
-        if (!slots.empty() && static_cast<std::size_t>(std::ranges::count(slots, ~0u)) + slice.size() != slots.size())
+        if (!slots.empty() && static_cast<std::size_t>(ranges::count(slots, ~0u)) + slice.size() != slots.size())
           return false;
         arms  += sw.arms_count;
         dense += sw.dense_count;
@@ -413,7 +418,7 @@ auto read_file(Cache const& cache, auto& cleanup, wchar_t const* suffix, Input& 
     && supported(suffix, h.version)
     && h.build == (std::wstring_view(suffix) == L".src" || std::wstring_view(suffix) == L".seq" ? 0 : DNC_NATIVE_BUILD)
     && h.key == cache.key
-    && h.length <= std::ranges::min(max_i32, cache.max_bytes)
+    && h.length <= ranges::min(max_i32, cache.max_bytes)
     && h.length + sizeof h == *size;
   if (ok) {
     input.version = h.version;
@@ -424,7 +429,7 @@ auto read_file(Cache const& cache, auto& cleanup, wchar_t const* suffix, Input& 
   if (!file->close()) return false;
   if (!ok) return false;
   if (io.output) {
-    *io.output += std::chrono::duration<double, std::milli>(CacheTimer::Clock::now() - io.start).count();
+    *io.output += chrono::duration<double, std::milli>(CacheTimer::Clock::now() - io.start).count();
     io.output   = nullptr;
   }
   CacheTimer hashing(cache.times, 1);
@@ -515,13 +520,13 @@ auto Cache::write(Program const& p) const -> void {
   for (auto pc: p.heads) {
     if (pc >= p.code.size()) return;
     auto const offset =
-      e.data.size() - (p.code.size() - pc) * sizeof(Instruction) + std::meta::offset_of(^^Instruction::numeric).bytes;
+      e.data.size() - (p.code.size() - pc) * sizeof(Instruction) + meta::offset_of(^^Instruction::numeric).bytes;
     e.data[offset] &= static_cast<std::byte>(expression_head - 1);
   }
   for (auto pc: p.leaves) {
     if (pc >= p.code.size()) return;
     auto const offset =
-      e.data.size() - (p.code.size() - pc) * sizeof(Instruction) + std::meta::offset_of(^^Instruction::numeric).bytes;
+      e.data.size() - (p.code.size() - pc) * sizeof(Instruction) + meta::offset_of(^^Instruction::numeric).bytes;
     e.data[offset] = std::byte{};
   }
   e.sequence(p.leaves);
@@ -568,7 +573,7 @@ auto Cache::forecast() const -> std::vector<std::uint64_t> {
   Input data;
   if (!read_file(*this, cleanup_, L".seq", data) || data.payload.size() % sizeof(std::uint64_t)) return {};
   std::vector<std::uint64_t> keys(data.payload.size() / sizeof(std::uint64_t));
-  std::ranges::copy(data.payload, std::as_writable_bytes(std::span(keys)).begin());
+  ranges::copy(data.payload, std::as_writable_bytes(std::span(keys)).begin());
   return keys;
 }
 

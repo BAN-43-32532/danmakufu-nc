@@ -2,6 +2,8 @@ module dnc.engine.simd;
 import std;
 import dnc.vendor.xsimd_avx2_logic;
 
+namespace ranges = std::ranges;
+
 namespace engine::simd::detail {
 template<>
 struct Implementation<tier::avx2>: Logic<lanes::D> {};
@@ -17,7 +19,7 @@ auto scan_avx2(TextRun run, std::span<char const> bytes) noexcept -> std::size_t
   std::size_t offset{};
   while (bytes.size() - offset >= width) {
     std::array<char, width> raw;
-    std::ranges::copy(bytes.subspan(offset, width), raw.begin());
+    ranges::copy(bytes.subspan(offset, width), raw.begin());
     auto const v    = std::bit_cast<Pack>(raw);
     auto       stop = v > 127;
     switch (run) {

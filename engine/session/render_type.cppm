@@ -2,6 +2,8 @@ export module dnc.engine.session.render_type;
 import std;
 import dnc.engine.core.math;
 
+namespace ranges = std::ranges;
+
 export namespace engine::session {
 // On LLP64 the host exposes these fields by unsigned long reference.
 using PackedColor = std::conditional_t<sizeof(unsigned long) == 4, unsigned long, std::uint32_t>;
@@ -51,8 +53,8 @@ inline auto inverse(math::Mat4* out, std::nullptr_t, math::Mat4 const* matrix) -
       if (std::abs(a.m[j][i]) > std::abs(a.m[k][i])) k = j;
     if (a.m[k][i] == 0) return nullptr;
     if (i != k) {
-      std::ranges::swap(a.m[i], a.m[k]);
-      std::ranges::swap(inv.m[i], inv.m[k]);
+      ranges::swap(a.m[i], a.m[k]);
+      ranges::swap(inv.m[i], inv.m[k]);
     }
     float divisor = a.m[i][i];
     for (std::size_t j = 0; j < 4; ++j) {

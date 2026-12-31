@@ -2,6 +2,8 @@ module dnc.engine.core.job;
 import std;
 import dnc.engine.platform.target;
 
+namespace ranges = std::ranges;
+
 namespace engine::jobs {
 namespace {
 using detail::apply;
@@ -144,7 +146,7 @@ auto JobSystem::start(JobConfig config) -> status {
   }
   s.cpu            = topology();
   auto const count = config.compute_workers ? config.compute_workers
-                   : s.cpu.performance > 1  ? std::ranges::clamp(s.cpu.performance - 1u, 1u, 8u)
+                   : s.cpu.performance > 1  ? ranges::clamp(s.cpu.performance - 1u, 1u, 8u)
                                             : 1u;
   if (count > 256) return std::unexpected(error::invalid_argument);
   {
@@ -153,7 +155,7 @@ auto JobSystem::start(JobConfig config) -> status {
   }
   {
     std::lock_guard const lock{s.compute.mutex};
-    auto const            slots = std::ranges::max(64uz, static_cast<std::size_t>(count) * 4);
+    auto const            slots = ranges::max(64uz, static_cast<std::size_t>(count) * 4);
     if (s.compute.tasks.buf.size() < slots) s.compute.tasks.buf.resize(slots);
   }
   s.loading_completed.store(0, std::memory_order_relaxed);

@@ -1,6 +1,8 @@
 export module dnc.engine.audio.limiter;
 import std;
 
+namespace ranges = std::ranges;
+
 export namespace engine::audio {
 class PeakLimiterDsp {
   static constexpr float ceiling = 1.0f;
@@ -14,7 +16,7 @@ class PeakLimiterDsp {
 
  public:
   explicit PeakLimiterDsp(std::uint32_t sample_rate = 48000) noexcept:
-    coefficient(std::exp(-1.0f / (static_cast<float>(std::ranges::max(1u, sample_rate)) * 0.060f))) {}
+    coefficient(std::exp(-1.0f / (static_cast<float>(ranges::max(1u, sample_rate)) * 0.060f))) {}
 
   auto reset() noexcept -> void { gain = 1; }
 
@@ -29,12 +31,12 @@ class PeakLimiterDsp {
       auto const frame = std::span(samples, channels);
       for (auto& sample: frame) {
         if (!std::isfinite(sample)) sample = 0;
-        peak = std::ranges::max(peak, std::abs(sample));
+        peak = ranges::max(peak, std::abs(sample));
       }
-      if (peak > ceiling) gain = std::ranges::min(gain, ceiling / peak);
+      if (peak > ceiling) gain = ranges::min(gain, ceiling / peak);
       else if (gain < 1) relax(coefficient);
       if (gain < 1)
-        for (auto& sample: frame) sample = std::ranges::clamp(sample * gain, -ceiling, ceiling);
+        for (auto& sample: frame) sample = ranges::clamp(sample * gain, -ceiling, ceiling);
     }
   }
 };

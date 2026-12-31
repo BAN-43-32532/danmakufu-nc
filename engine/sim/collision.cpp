@@ -1,6 +1,8 @@
 module dnc.engine.sim.ecs;
 import std;
 
+namespace ranges = std::ranges;
+
 namespace engine::collision {
 namespace {
 constexpr auto point(double x, double y) noexcept -> Point { return {static_cast<float>(x), static_cast<float>(y)}; }
@@ -74,8 +76,8 @@ auto intersect(polygon_view a, polygon_view b) noexcept -> bool {
         Projection span;
         for (auto p: vertices) {
           auto const t = (y.y - x.y) * p.x + (x.x - y.x) * p.y;
-          span.low     = std::ranges::min(span.low, t);
-          span.high    = std::ranges::max(span.high, t);
+          span.low     = ranges::min(span.low, t);
+          span.high    = ranges::max(span.high, t);
         }
         return span;
       };
@@ -129,17 +131,17 @@ auto bounds(Circle const& c) noexcept -> Box { return {c.x - c.r, c.y - c.r, c.x
 
 auto bounds(Segment const& s) noexcept -> Box {
   return {
-    std::ranges::min(s.x, s.u) - s.width,
-    std::ranges::min(s.y, s.v) - s.width,
-    std::ranges::max(s.x, s.u) + s.width,
-    std::ranges::max(s.y, s.v) + s.width
+    ranges::min(s.x, s.u) - s.width,
+    ranges::min(s.y, s.v) - s.width,
+    ranges::max(s.x, s.u) + s.width,
+    ranges::max(s.y, s.v) + s.width
   };
 }
 
 auto clipped(Box b, double width, double height) noexcept -> Box {
   if (height < 0) height = width;
   auto const pixel = [](double v, double limit) {
-    auto const p = std::ranges::clamp(v, 0., limit);
+    auto const p = ranges::clamp(v, 0., limit);
     return p <= std::numeric_limits<int>::max() ? static_cast<double>(static_cast<int>(p)) : std::trunc(p);
   };
   return {pixel(b.left, width), pixel(b.top, height), pixel(b.right, width), pixel(b.bottom, height)};
@@ -173,10 +175,10 @@ auto extended_bounds(Segment const& s) noexcept -> Box {
   auto const a = point(s.x, s.y), b = point(s.u, s.v);
   auto const w = static_cast<float>(s.width) * .5f;
   return {
-    std::trunc(std::ranges::min(a.x, b.x) - w),
-    std::trunc(std::ranges::min(a.y, b.y) - w),
-    std::trunc(std::ranges::max(a.x, b.x) + w),
-    std::trunc(std::ranges::max(a.y, b.y) + w)
+    std::trunc(ranges::min(a.x, b.x) - w),
+    std::trunc(ranges::min(a.y, b.y) - w),
+    std::trunc(ranges::max(a.x, b.x) + w),
+    std::trunc(ranges::max(a.y, b.y) + w)
   };
 }
 
@@ -329,8 +331,8 @@ auto Frame::build(Space const& space) -> bool {
   if (estimated >= pairs / batch) return false;
   auto&      grid  = scratch_->grid;
   auto const heads = cols * (sizeof(Box) / sizeof(Id));
-  auto const links = std::ranges::min(pairs, 4 * (rows + cols));
-  if (!grid.configure(pitch_, field_, std::ranges::min(heads, pairs - estimated))) {
+  auto const links = ranges::min(pairs, 4 * (rows + cols));
+  if (!grid.configure(pitch_, field_, ranges::min(heads, pairs - estimated))) {
     stats_.budget_exceeded = true;
     return false;
   }
@@ -355,7 +357,7 @@ auto Frame::key(Space const& space, Id a, Id b) const noexcept -> Key {
     box              = clipped(box, width_, height_);
     auto const coord = [](double p, double extent) {
       auto const shifted = static_cast<float>(static_cast<float>(p) + margin);
-      return static_cast<Id>(std::ranges::clamp(shifted / ((extent + 2 * margin) / 16.), 0., 15.));
+      return static_cast<Id>(ranges::clamp(shifted / ((extent + 2 * margin) / 16.), 0., 15.));
     };
     auto const x = coord(box.left, width_), y = coord(box.top, height_);
     auto const diff = (x ^ coord(box.right, width_)) | (y ^ coord(box.bottom, height_));
@@ -457,7 +459,7 @@ auto Frame::gather(Channel channel, simd::Plan const& plan, std::optional<Key> c
     auto const& cols    = reverse ? a : b;
     for (auto row: rows.circle_ids) {
       for (std::size_t base = 0; base < cols.circle_ids.size(); base += capacity) {
-        auto const count = std::ranges::min(capacity, cols.circle_ids.size() - base);
+        auto const count = ranges::min(capacity, cols.circle_ids.size() - base);
         batch(rows, row, cols.circles[base / capacity], count, [&](Id k) {
           auto const col = cols.circle_ids[base + k];
           if (reverse) emit(col, row);
@@ -497,6 +499,6 @@ auto Frame::gather(Channel channel, simd::Plan const& plan, std::optional<Key> c
       flush();
     }
   }
-  std::ranges::sort(s.pairs, {}, &Pair::key);
+  ranges::sort(s.pairs, {}, &Pair::key);
 }
 }  // namespace engine::collision

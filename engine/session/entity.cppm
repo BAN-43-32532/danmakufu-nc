@@ -11,6 +11,8 @@ export import dnc.engine.script.client;
 export import dnc.engine.platform.input_map;
 export import dnc.engine.core.callback;
 
+namespace ranges = std::ranges;
+
 // --- merged from engine/script/dx_objects.cppm ---
 
 export namespace engine::script {
@@ -28,13 +30,13 @@ struct DxVertices {
       v.diffuse_color =
         session::set_color_b(session::set_color_g(session::set_color_r(v.diffuse_color, rgb[0]), rgb[1]), rgb[2]);
     };
-    if (!index) std::ranges::for_each(vertices, color);
+    if (!index) ranges::for_each(vertices, color);
     else if (valid(*index)) color(vertices[static_cast<unsigned>(*index)]);
   }
 
   auto alpha(int a, std::optional<int> index = {}) const noexcept -> void {
     auto apply = [&](Vertex& v) { v.diffuse_color = session::set_color_a(v.diffuse_color, a); };
-    if (!index) std::ranges::for_each(vertices, apply);
+    if (!index) ranges::for_each(vertices, apply);
     else if (valid(*index)) apply(vertices[static_cast<unsigned>(*index)]);
   }
 
@@ -294,7 +296,7 @@ struct DxTextFileState {
   ScriptTextFile file_;
 
   [[nodiscard]] auto get_line_count() const -> int {
-    return static_cast<int>(std::ranges::min(
+    return static_cast<int>(ranges::min(
       static_cast<std::size_t>(file_.line_count()), static_cast<std::size_t>(std::numeric_limits<int>::max())
     ));
   }

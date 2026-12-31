@@ -3,6 +3,9 @@ import std;
 import dnc.engine.core.callback;
 import dnc.engine.asset.unicode;
 
+namespace ranges = std::ranges;
+namespace views = std::views;
+
 namespace engine::script {
 namespace {
 using enum Op;
@@ -92,7 +95,7 @@ auto inline_scopes(Program& p) -> bool {
   for (std::size_t id = 0; id < original.size(); ++id) {
     auto const& b = original[id];
     if (!b.level || b.arguments || (b.kind != Routine::loop && b.kind != Routine::normal)) continue;
-    leaf[id] = std::ranges::all_of(std::span(p.code).subspan(b.begin, b.length), [&](Instruction const& c) {
+    leaf[id] = ranges::all_of(std::span(p.code).subspan(b.begin, b.length), [&](Instruction const& c) {
       switch (c.command) {
       case pc_push_variable         :
       case pc_push_variable_writable:
@@ -385,7 +388,7 @@ auto build_switches(Program& p) -> void {
           break;
         auto const& fallback = p.literals[body[cursor].operand];
         if (fallback.kind != Kind::boolean || fallback.number != 0. || body[test].operand <= test + 1) break;
-        if (std::ranges::any_of(std::span{jumps}.subspan(pc + 1, test - pc - 1), [](auto count) { return count != 0; }))
+        if (ranges::any_of(std::span{jumps}.subspan(pc + 1, test - pc - 1), [](auto count) { return count != 0; }))
           break;
         for (auto key: keys) arms.try_emplace(key, test + 1);
         labels += static_cast<unsigned>(keys.size());
@@ -404,7 +407,7 @@ auto build_switches(Program& p) -> void {
       if (integers) {
         auto const low   = static_cast<std::int32_t>(arms.begin()->first);
         auto const width = static_cast<std::int64_t>(arms.rbegin()->first) - low + 1;
-        if (width <= std::ranges::min(std::int64_t{256}, static_cast<std::int64_t>(std::ssize(arms) * 2))) {
+        if (width <= ranges::min(std::int64_t{256}, static_cast<std::int64_t>(std::ssize(arms) * 2))) {
           sw.dense_base  = low;
           sw.dense_begin = static_cast<unsigned>(p.switch_dense.size());
           sw.dense_count = static_cast<unsigned>(width);
@@ -519,7 +522,7 @@ auto captures(Program const& p) -> Captures {
 
 auto infer(Program& p, Region& r, Captures const& writes) -> std::expected<void, Diagnostic> {
   auto code = std::span(p.code).subspan(r.begin, r.length);
-  if (std::ranges::none_of(code, [](Instruction const& op) {
+  if (ranges::none_of(code, [](Instruction const& op) {
     return op.command == pc_case_begin
         || op.command == pc_loop_ascent
         || op.command == pc_loop_descent
@@ -994,7 +997,7 @@ auto analyze_assets(Program const& program, engine::FunctionRef<std::string(int)
   if (program.blocks.empty()) return result;
   std::set<std::pair<std::string, AssetRole>> paths;
   std::set<std::string>                       writes;
-  auto const                                  menu = std::ranges::any_of(program.code, [&](auto const& op) {
+  auto const                                  menu = ranges::any_of(program.code, [&](auto const& op) {
     return (op.command == pc_call || op.command == pc_call_and_push_result)
         && program.blocks[op.operand].name == "SetStagePlayerScript";
   });
@@ -1063,7 +1066,7 @@ auto analyze_assets(Program const& program, engine::FunctionRef<std::string(int)
     stack.clear();
     if (revisit) {
       frames[i].clear();
-      stack.assign_range(arguments[i] | std::views::reverse);
+      stack.assign_range(arguments[i] | views::reverse);
     } else if (!ambiguous[i] && parameter[i]) stack.push_back(parameter[i]);
     auto& locals = frames[i];
     locals.resize(region.local_slots);
@@ -1099,7 +1102,7 @@ auto analyze_assets(Program const& program, engine::FunctionRef<std::string(int)
         stack.pop_back();
       } else if (op.command == pc_call || op.command == pc_call_and_push_result) {
         auto const& name     = program.blocks[op.operand].name;
-        auto const  base     = stack.size() - std::ranges::min(stack.size(), static_cast<std::size_t>(op.arg));
+        auto const  base     = stack.size() - ranges::min(stack.size(), static_cast<std::size_t>(op.arg));
         auto const  argument = [&](unsigned slot) -> Word {
           if (slot >= op.arg || stack.size() < op.arg) return {};
           return stack[base + slot];
@@ -1250,7 +1253,7 @@ auto analyze(Program& program, bool diagnostics, bool early_int_division) -> std
         && (op.command == pc_assign || op.command == pc_push_variable || op.command == pc_push_variable_writable)
       )
         r.local_slots = static_cast<std::uint16_t>(
-          std::ranges::max(static_cast<unsigned>(r.local_slots), std::ranges::min(op.arg, 65534u) + 1)
+          ranges::max(static_cast<unsigned>(r.local_slots), ranges::min(op.arg, 65534u) + 1)
         );
     }
   }
@@ -1272,7 +1275,7 @@ auto analyze(Program& program, bool diagnostics, bool early_int_division) -> std
   auto equal = [](Literal const* a, Literal const* b) {
     return a->form == b->form
         && a->integers == b->integers
-        && std::ranges::equal(std::as_bytes(std::span(a->numbers)), std::as_bytes(std::span(b->numbers)));
+        && ranges::equal(std::as_bytes(std::span(a->numbers)), std::as_bytes(std::span(b->numbers)));
   };
   std::unordered_map<Literal const*, unsigned, decltype(hash), decltype(equal)> arrays;
   std::vector<Literal>                                                          unique;

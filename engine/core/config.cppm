@@ -6,6 +6,8 @@ import dnc.engine.script.dialect;
 export import dnc.engine.platform.input_map;
 export import dnc.engine.session.presentation;
 
+namespace ranges = std::ranges;
+
 export namespace engine::config {
 using Options = presentation::Options;
 [[nodiscard]] auto valid(std::string_view key, std::string_view value) -> bool;
@@ -90,7 +92,7 @@ class Configuration {
   [[nodiscard]] auto get_pad_index() const -> int { return pad_index_; }
 
   auto set_pad_index(int index) noexcept -> void {
-    pad_index_ = std::ranges::max(0, index);
+    pad_index_ = ranges::max(0, index);
     for (auto& key: keys_) key.set_pad_index(pad_index_);
   }
 

@@ -1,6 +1,9 @@
 module dnc.engine.core.log;
 import std;
 
+namespace ranges = std::ranges;
+namespace views = std::views;
+
 namespace engine::log {
 auto path_prefix_matches(std::string_view value, std::string_view base) -> bool;
 
@@ -10,7 +13,7 @@ auto sanitize_path(LogPath target) -> std::string {
   // or pull the filesystem and locale backends into the configuration utility.
   auto normalize          = [](std::string_view input) {
     std::string text(input);
-    std::ranges::replace(text, '\\', '/');
+    ranges::replace(text, '\\', '/');
     std::string_view rest(text);
     bool const       unc = rest.starts_with("//");
     std::string      result;
@@ -22,7 +25,7 @@ auto sanitize_path(LogPath target) -> std::string {
     } else if (rest.starts_with('/')) result = "/";
     auto const                    boundary = result.size();
     std::vector<std::string_view> parts;
-    for (auto part: rest | std::views::split('/')) {
+    for (auto part: rest | views::split('/')) {
       std::string_view name(part);
       if (name.empty() || name == ".") continue;
       if (name == "..") {
@@ -51,7 +54,7 @@ auto sanitize_path(LogPath target) -> std::string {
   if (value.starts_with('/') || (value.size() > 1 && value[1] == ':') || value.starts_with("../") || value == "..") {
     if (
       (path.starts_with("//") || path.starts_with("\\\\"))
-      && std::ranges::count(value, '/') < (value.starts_with("//") ? 4 : 3)
+      && ranges::count(value, '/') < (value.starts_with("//") ? 4 : 3)
     )
       return "<external>";
     auto file = value.substr(value.find_last_of("/:") + 1);

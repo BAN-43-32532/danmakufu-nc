@@ -5,6 +5,8 @@ module dnc.engine.platform.console;
 import std;
 import dnc.engine.asset.unicode;
 
+namespace ranges = std::ranges;
+
 namespace engine::platform::console {
 auto emit(std::string_view text, bool failure) -> bool {
   // Preserve redirected streams even if attaching a parent console replaces the process handles.
@@ -34,7 +36,7 @@ auto emit(std::string_view text, bool failure) -> bool {
       !WriteFile(
         handle,
         text.data(),
-        static_cast<DWORD>(std::ranges::min(text.size(), static_cast<std::size_t>(MAXDWORD))),
+        static_cast<DWORD>(ranges::min(text.size(), static_cast<std::size_t>(MAXDWORD))),
         &sent,
         nullptr
       )

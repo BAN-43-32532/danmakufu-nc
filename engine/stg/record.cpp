@@ -3,6 +3,9 @@ import dnc.engine.platform.input_map;
 import dnc.engine.core.type;
 import dnc.engine.core.record;
 
+namespace ranges = std::ranges;
+namespace views = std::views;
+
 namespace engine::stg {
 using record::RecordBuffer;
 using record::RecordEntry;
@@ -29,7 +32,7 @@ auto snapshot(ScriptCommonData& area, ReplayValues& values, bool typed) -> bool 
     auto* entry = record.get_entry(key);
     if (!entry) return false;
     auto& bytes = entry->get_buffer_ref();
-    values[key] = std::ranges::to<ReplayBytes>(
+    values[key] = ranges::to<ReplayBytes>(
       std::as_bytes(std::span(bytes.get_pointer(), static_cast<std::size_t>(bytes.get_size())))
     );
   }
@@ -62,7 +65,7 @@ ReplayInformation::StageData::StageData() {
 }
 
 auto ReplayInformation::get_stage_index_list() -> std::vector<int> {
-  return map_stage_data_ | std::views::keys | std::ranges::to<std::vector<int>>();
+  return map_stage_data_ | views::keys | ranges::to<std::vector<int>>();
 }
 
 auto ReplayInformation::get_date_as_string() -> std::string { return date.format(); }
@@ -146,7 +149,7 @@ auto ReplayInformation::StageData::export_areas(StageReplayData& target, bool ty
 }
 
 auto ReplayInformation::StageData::get_common_data_area_list() -> std::set<std::string> {
-  return areas_ | std::views::keys | std::ranges::to<std::set<std::string>>();
+  return areas_ | views::keys | ranges::to<std::set<std::string>>();
 }
 
 auto ReplayInformation::StageData::get_common_data(std::string const& area)
@@ -172,7 +175,7 @@ auto ReplayInformationManager::update_information_list(std::string const& script
 }
 
 auto ReplayInformationManager::get_index_list() -> std::vector<int> {
-  return map_info_ | std::views::keys | std::ranges::to<std::vector<int>>();
+  return map_info_ | views::keys | ranges::to<std::vector<int>>();
 }
 
 auto ReplayInformationManager::get_information(int index) const -> ReplayInformation* {

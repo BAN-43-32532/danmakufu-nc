@@ -3,6 +3,9 @@ import std;
 import dnc.vendor.sdl;
 import dnc.engine.asset.unicode;
 
+namespace ranges = std::ranges;
+namespace views = std::views;
+
 namespace engine::preload {
 auto Queue::start(
   PreloadManifest    manifest,
@@ -109,7 +112,7 @@ auto Queue::configure(jobs::JobSystem& jobs, content::Catalog& catalog, vfs::Fil
   auto bytes = vfs::read_file_bytes(name);
   if (!bytes || bytes->empty()) return;
   PreloadManifest   manifest;
-  std::string const content(std::from_range, *bytes | std::views::transform([](std::byte b) {
+  std::string const content(std::from_range, *bytes | views::transform([](std::byte b) {
     return std::bit_cast<char>(b);
   }));
   std::string_view  input{content};
@@ -129,7 +132,7 @@ auto Queue::take_matching(std::string const& path, std::vector<std::byte> const&
   std::scoped_lock control{control_};
   if (!state_) return {};
   std::scoped_lock lock{state_->mutex};
-  auto             it = std::ranges::find(state_->ready, path, &DecodedTexture::path);
+  auto             it = ranges::find(state_->ready, path, &DecodedTexture::path);
   if (it == state_->ready.end() || it->encoded != bytes || !catalog_->valid(it->ticket)) return {};
   state_->bytes -= it->pixels.rgba.size() + it->encoded.size();
   auto item      = std::make_unique<GpuImage>();

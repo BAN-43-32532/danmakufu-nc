@@ -5,11 +5,14 @@ import dnc.engine.core.type;
 import dnc.engine.core.utility;
 import dnc.engine.asset.unicode;
 
+namespace ranges = std::ranges;
+namespace views = std::views;
+
 namespace engine::runtime {
 using utility::PathProperty;
 
 SoundBus::~SoundBus() {
-  for (auto handle: live | std::views::values) {
+  for (auto handle: live | views::values) {
     auto result = system.destroy_voice(handle);
     if (!result && result.error() != error::invalid_handle && events.failure)
       events.failure(std::string{}, static_cast<int>(result.error()));
@@ -160,7 +163,7 @@ auto SoundCatalog::remember(std::string const& path, Cached entry) -> void {
   if (size > limit::max_static_audio_cache_bytes) return;
   while (cache_.size() >= limit::max_static_audio_cache_entries
          || stats_.bytes > limit::max_static_audio_cache_bytes - size) {
-    auto oldest   = std::ranges::min_element(cache_, {}, [](auto const& item) { return item.second.touched; });
+    auto oldest   = ranges::min_element(cache_, {}, [](auto const& item) { return item.second.touched; });
     stats_.bytes -= oldest->second.pcm->bytes();
     cache_.erase(oldest);
   }
@@ -244,7 +247,7 @@ SoundCatalog::acquire(std::string_view path, bool unique, engine::FunctionRef<re
           player->reported_.store(false);
           ++stats_.reuses;
           // StopSound selects the oldest managed player, including a reused voice.
-          std::ranges::rotate(pos, pos + 1, row.end());
+          ranges::rotate(pos, pos + 1, row.end());
           return row.back();
         }
       }
@@ -329,7 +332,7 @@ auto SoundCatalog::clear() -> bool {
     stats_ = {};
   }
   bool ok = true;
-  for (auto const& player: old | std::views::values | std::views::join)
+  for (auto const& player: old | views::values | views::join)
     if (player->sample_rate() && !player->stop_voice_playback()) ok = false;
   return ok;
 }
@@ -338,7 +341,7 @@ auto SoundCatalog::fade_all() -> bool {
   std::vector<Player> snapshot;
   {
     std::scoped_lock lock{bus_->gate};
-    snapshot.append_range(players_ | std::views::values | std::views::join);
+    snapshot.append_range(players_ | views::values | views::join);
   }
   bool ok = true;
   for (auto const& p: snapshot)

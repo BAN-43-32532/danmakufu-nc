@@ -5,6 +5,9 @@ import dnc.engine.core.type;
 import dnc.engine.asset.unicode;
 import dnc.engine.core.vfs;
 
+namespace ranges = std::ranges;
+namespace views = std::views;
+
 namespace engine::utility {
 auto canonicalize_native(std::string_view path) -> std::string;
 auto equal_path_native(std::string_view a, std::string_view b) -> bool;
@@ -32,8 +35,8 @@ auto split(std::wstring_view source, std::wstring_view separators) -> std::vecto
 
 auto split(std::string_view source, std::string_view separators) -> std::vector<std::string> {
   return split(text::from_codepage(source, script_page()), text::from_codepage(separators, script_page()))
-       | std::views::transform([](auto const& s) { return text::to_codepage(s, script_page()); })
-       | std::ranges::to<std::vector>();
+       | views::transform([](auto const& s) { return text::to_codepage(s, script_page()); })
+       | ranges::to<std::vector>();
 }
 
 auto split_pattern(std::wstring_view source, std::wstring_view pattern) -> std::vector<std::wstring> {
@@ -472,7 +475,7 @@ auto Scanner::check_identifier(Token& tok, std::wstring_view id) -> void {
 auto Scanner::line_index_now() const -> int {
   return 1
        + static_cast<int>(
-           std::ranges::count(std::wstring_view(source_).substr(0, static_cast<std::size_t>(pointer_ / 2 - 1)), L'\n')
+           ranges::count(std::wstring_view(source_).substr(0, static_cast<std::size_t>(pointer_ / 2 - 1)), L'\n')
        );
 }
 
@@ -506,7 +509,7 @@ auto PropertyFile::load(std::string_view path) -> bool {
 
 auto Scanner::read_line() -> std::wstring_view {
   auto const start = static_cast<std::size_t>(pointer_ / 2 - 1);
-  auto const end   = std::ranges::min(source_.find_first_of(L"\r\n", start), source_.size());
+  auto const end   = ranges::min(source_.find_first_of(L"\r\n", start), source_.size());
   pointer_         = static_cast<int>((end + 1) * 2);
   return std::wstring_view{source_}.substr(start, end - start);
 }

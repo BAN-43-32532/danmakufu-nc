@@ -2,6 +2,8 @@ module dnc.engine.session.render_session;
 import std;
 import dnc.vendor.sdl;
 
+namespace ranges = std::ranges;
+
 namespace engine::runtime {
 namespace chrono = std::chrono;
 auto GraphicsHost::current_monitor() const -> session::Extent {
@@ -56,7 +58,7 @@ auto use_fullscreen_display(GraphicsHost const& host) noexcept -> bool {
 
 auto GraphicsHost::finish(bool display) -> bool {
   auto&      session    = *this;
-  auto const slot_begin = std::chrono::steady_clock::now();
+  auto const slot_begin = chrono::steady_clock::now();
   if (display) {
     session.wait_for_slot();
     auto const  full{use_fullscreen_display(*this)};
@@ -71,14 +73,14 @@ auto GraphicsHost::finish(bool display) -> bool {
     if (matrix.has_value()) pass_present.stretch_fill = true;
     session.frame.presents.push_back({session.canvas, session.output, pass_present});
   }
-  auto const waited = std::chrono::steady_clock::now() - slot_begin;
-  if (session.drill) session.times.slot += std::chrono::duration<double, std::milli>(waited).count();
+  auto const waited = chrono::steady_clock::now() - slot_begin;
+  if (session.drill) session.times.slot += chrono::duration<double, std::milli>(waited).count();
   session.flush();
-  auto const begin = std::chrono::steady_clock::now();
+  auto const begin = chrono::steady_clock::now();
   auto const ok    = !session.failed && (!display || session.present_frame());
   session.present_time = chrono::duration_cast<chrono::nanoseconds>(chrono::steady_clock::now() - begin + waited);
-  auto cleanup = session.drill ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-  if (session.drill) session.times.present = std::chrono::duration<double, std::milli>(cleanup - begin).count();
+  auto cleanup = session.drill ? chrono::steady_clock::now() : chrono::steady_clock::time_point{};
+  if (session.drill) session.times.present = chrono::duration<double, std::milli>(cleanup - begin).count();
   if (display && ok && session.device.window) session.slot.submitted();
   if (ok && antialias != canvas_antialias) resize(device.width, device.height, true);
   if (!ok || session.failed) return false;
@@ -90,7 +92,7 @@ auto GraphicsHost::finish(bool display) -> bool {
   ++session.frames;
   if (session.drill)
     session.times.cleanup =
-      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - cleanup).count();
+      chrono::duration<double, std::milli>(chrono::steady_clock::now() - cleanup).count();
   return true;
 }
 
@@ -162,9 +164,9 @@ auto GraphicsHost::presentation_rect(session::Extent client) const noexcept -> g
   if (width <= 0 || height <= 0 || client.width <= 0 || client.height <= 0) return {};
   if (use_fullscreen_display(*this) ? display_transform : windowed_transform)
     return {0, 0, client.width, client.height};
-  auto ratio = std::ranges::min(static_cast<double>(client.width) / width, static_cast<double>(client.height) / height);
-  auto w     = static_cast<int>(std::ranges::min(width * ratio + .5, static_cast<double>(client.width)));
-  auto h     = static_cast<int>(std::ranges::min(height * ratio + .5, static_cast<double>(client.height)));
+  auto ratio = ranges::min(static_cast<double>(client.width) / width, static_cast<double>(client.height) / height);
+  auto w     = static_cast<int>(ranges::min(width * ratio + .5, static_cast<double>(client.width)));
+  auto h     = static_cast<int>(ranges::min(height * ratio + .5, static_cast<double>(client.height)));
   int  x = (client.width - w) / 2, y = (client.height - h) / 2;
   return {x, y, x + w, y + h};
 }
