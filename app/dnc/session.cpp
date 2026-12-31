@@ -141,6 +141,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
     return ok ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
   }
   bool                    headless = false, warp = false, dump_layers = false;
+  auto                    motion_probe = Application::MotionProbe::off;
   int                     warp_from{}, warp_scale{1}, stage_seed{};
   bool                    sample_only{}, hold_shot{}, through_stages{};
   std::map<int, int>      captures, stage_captures;
@@ -189,6 +190,8 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
     } else if (arg == "--live-stage") live_stage = true;
     else if (arg == "--invincible") invincible = true;
     else if (arg == "--menu-only") menu_only = true;
+    else if (arg == "--motion-probe=repeat") motion_probe = Application::MotionProbe::repeat;
+    else if (arg == "--motion-probe=smooth") motion_probe = Application::MotionProbe::smooth;
     else if (arg == "--warp-render") warp = true;
     else if (arg == "--sample-only") sample_only = true;
     else if (arg == "--through-stages") through_stages = true;
@@ -223,7 +226,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
       if (key == "stage_clear") {
         if (val != "priority" && val != "enter") return SDL_APP_FAILURE;
       } else if (key == "backend") strict = true;
-      else if (engine::config::is_flag(key) && key != "high_refresh") {
+      else if (engine::config::is_flag(key) && key != "high_refresh" && key != "dynamic_frame_delay") {
         if (!engine::text::parse_bool_flag(val)) return SDL_APP_FAILURE;
       } else if (!engine::config::valid(key, val)) return SDL_APP_FAILURE;
       options[std::move(key)] = val;
@@ -259,6 +262,7 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
       }
     } else if (arg.starts_with("--") && arg != "--no-update") return SDL_APP_FAILURE;
   }
+  if (motion_probe != Application::MotionProbe::off && (!warp || !headless)) return SDL_APP_FAILURE;
   if ((!warp && !dump.empty()) || (!headless && (warp || (!sampling && (!keys.empty() || stage_limit)))))
     return SDL_APP_FAILURE;
   if (loading_bench && (headless || ranges::contains(args, std::string_view{"--frame-samples"})))
@@ -399,24 +403,32 @@ auto initialize(void** state, std::span<std::string_view const> arguments) -> SD
     app->api.stage_clear = game::StageClear::enter;
     journal.write("Stage clear on entry enabled.");
   }
-  app->backend_request  = std::move(effective);
-  app->headless         = headless;
-  app->sampling         = sampling;
-  app->loading_bench    = loading_bench;
-  app->pause_on_blur    = engine::presentation::option_flag(options, "pause_on_blur", true);
-  app->skip_key_enabled = engine::presentation::option_flag(options, "skip_key", true);
-  app->socd_last_input  = engine::presentation::option_flag(options, "socd_last_input", false);
-  app->pulse            = pulse;
-  app->warp             = warp;
-  app->dump             = std::move(dump);
-  app->warp_from        = warp_from;
-  app->warp_scale       = warp_scale;
-  app->sample_only      = sample_only;
-  app->hold_shot        = hold_shot;
-  app->through_stages   = through_stages;
-  app->stage_seed       = stage_seed;
-  app->game_mode        = effective_mode;
-  app->dialect          = engine::script::resolve_dialect(
+  app->backend_request            = std::move(effective);
+  app->headless                   = headless;
+  app->sampling                   = sampling;
+  app->loading_bench              = loading_bench;
+  app->pause_on_blur              = engine::presentation::option_flag(options, "pause_on_blur", true);
+  app->skip_key_enabled           = engine::presentation::option_flag(options, "skip_key", true);
+  app->timing.dynamic_frame_delay = engine::presentation::option_flag(options, "dynamic_frame_delay", true);
+  app->experience                 = options.at("high_refresh_mode") == "experience";
+  journal.write(
+    std::format(
+      "dynamic_frame_delay={:d} high_refresh_mode={}", app->timing.dynamic_frame_delay, options.at("high_refresh_mode")
+    )
+  );
+  app->socd_last_input = engine::presentation::option_flag(options, "socd_last_input", false);
+  app->pulse           = pulse;
+  app->motion_probe    = motion_probe;
+  app->warp            = warp;
+  app->dump            = std::move(dump);
+  app->warp_from       = warp_from;
+  app->warp_scale      = warp_scale;
+  app->sample_only     = sample_only;
+  app->hold_shot       = hold_shot;
+  app->through_stages  = through_stages;
+  app->stage_seed      = stage_seed;
+  app->game_mode       = effective_mode;
+  app->dialect         = engine::script::resolve_dialect(
     requested, config->detected_engine(), options.at("legacy_multiline_string_line_offset")
   );
   app->replay_rng     = replay_rng;
@@ -597,6 +609,7 @@ auto executor::iterate(void* state) -> SDL_AppResult {
         return pause;
       };
       if (pause_for_blur()) return SDL_APP_CONTINUE;
+      if (!fps->dynamic_frame_delay) app->freeze_input();
       auto release = [&] { app->instance.release(); };
       auto recover = [&] {
         if (!app->instance_directory.empty() && app->instance.acquire("dnc", app->instance_directory))
@@ -616,9 +629,12 @@ auto executor::iterate(void* state) -> SDL_AppResult {
       auto*         gfx     = app;
       auto&         session = gfx->graphics;
       app->sync_display_hz  = app->backend_request.vsync ? core.metrics.rate.hz : 0;
-      if (!core.pacer.present_throttled(
-            {app->sync_display_hz, fps->fast ? fps->fast_hz() : fps->effective_logic_hz(), fps->fast}
-          ))
+      if (
+        !core.pacer.split()
+        && !core.pacer.present_throttled(
+          {app->sync_display_hz, fps->fast ? fps->fast_hz() : fps->effective_logic_hz(), fps->fast}
+        )
+      )
         session.wait_for_slot();
       auto         drain  = stamp();
       auto&        frames = host.retired;
@@ -631,6 +647,12 @@ auto executor::iterate(void* state) -> SDL_AppResult {
           app->resume_timing();
         else
           fps->wait([&](std::uint64_t remaining) {
+            if (
+              fps->dynamic_frame_delay
+              && !app->input_frozen
+              && core.pacer.now() >= app->sample_time
+            )
+              app->freeze_input();
             auto start    = stamp();
             bool progress = session.slack_step(remaining) || frames.drain_one();
             maintenance  += stamp() - start;
@@ -661,6 +683,13 @@ auto executor::iterate(void* state) -> SDL_AppResult {
         fps->reset();
       }
       if (pause_for_blur()) return SDL_APP_CONTINUE;
+      // Slack callbacks stop before the final sleep. A slot can cross sample_time during that sleep.
+      if (
+        fps->dynamic_frame_delay
+        && !app->input_frozen
+        && core.pacer.now() >= app->sample_time
+      )
+        app->freeze_input();
     }
     auto const running = app->iterate();
     if (!app->headless) core.window.set_ime_text_input(core.overlay.wants_text_input());

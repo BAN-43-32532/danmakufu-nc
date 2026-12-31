@@ -60,7 +60,7 @@ class FrameControl {
   FrameStats stats;
   unsigned   resume_guard{};
   int        base_fps{60}, target_fps{60}, skip_rate{20};
-  bool       high_refresh{true}, sx_skip{};
+  bool       high_refresh{true}, sx_skip{}, dynamic_frame_delay{true};
 
   [[nodiscard]] auto effective_logic_hz() const noexcept -> double {
     return static_cast<double>(base_fps) * target_fps / 60.;

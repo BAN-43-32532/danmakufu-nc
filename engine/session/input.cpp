@@ -46,6 +46,28 @@ auto InputHost::reset_pads() -> void {
   for (auto& row: pads_state | views::take(count)) ranges::fill(row | views::take(count), 0);
 }
 
+auto InputHost::peek(int code, PadButton binding, bool last_input) const noexcept -> int {
+  if (!state) return 0;
+  auto const edge = [](int before, bool down) {
+    return down ? (before == 0 ? 1 : 3) : (before == 1 || before == 3 ? 2 : 0);
+  };
+  auto const keyboard = edge(
+    key(code),
+    code >= 0
+      && std::cmp_less(code, keys.size())
+      && state->peek_key(platform::dik_to_scancode(static_cast<std::uint8_t>(code)))
+  );
+  auto const controller = edge(
+    pad(binding),
+    binding.slot >= 0
+      && binding.code >= 0
+      && std::cmp_less(binding.code, pads_state.front().size())
+      && state->peek_pad(static_cast<unsigned>(binding.slot), static_cast<unsigned>(binding.code))
+  );
+  if (last_input && keyboard == 2 && (controller == 1 || controller == 3)) return controller;
+  return keyboard ? keyboard : controller;
+}
+
 auto InputHost::update() -> void {
   if (!state || !pads) return;
   pads->poll(*state);

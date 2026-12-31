@@ -288,6 +288,13 @@ inline constexpr Text gpu_label{"GPU", "图形设备", "GPU"};
 inline constexpr Text separate_text{"High-Res Text Rendering", "高清文字渲染", "高解像度テキスト描画"};
 inline constexpr Text subpixel{"Subpixel Positioning", "亚像素优化", "サブピクセル描画"};
 inline constexpr Text fxaa{"FXAA Anti-Aliasing", "FXAA 抗锯齿", "FXAA アンチエイリアス"};
+inline constexpr Text dynamic_delay{"Late input sampling", "延后采样输入", "入力を遅く取得"};
+inline constexpr Text experience{"Predict motion", "尝试预测运动", "動きを予測"};
+inline constexpr Text prediction_tip{
+  "May overshoot on abrupt changes.",
+  "急停或转向时，预测位置可能有偏差。",
+  "急な方向転換で位置がずれる場合があります。"
+};
 inline constexpr Text high_refresh{"High Refresh Rate Rendering", "高刷屏平滑渲染", "高リフレッシュレート描画"};
 inline constexpr Text logic_fps{"Logic Frame Rate", "逻辑帧率", "ロジックフレームレート"};
 inline constexpr Text game_speed{"Game Speed", "游戏速度", "ゲーム速度"};

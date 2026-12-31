@@ -47,6 +47,69 @@ inline auto anisotropy() -> int {
   return limit > 16 ? 16 : limit;
 }
 
+struct Completion {
+  GLsync value{};
+  auto release() noexcept -> void {
+    if (value) glDeleteSync(value);
+    value=nullptr;
+  }
+  auto submit() noexcept -> void {
+    release();
+    value=glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE,0);
+    glFlush();
+  }
+  [[nodiscard]] auto ready() const noexcept -> bool {
+    if (!value) return false;
+    auto const state=glClientWaitSync(value,0,0);
+    return state==GL_ALREADY_SIGNALED || state==GL_CONDITION_SATISFIED;
+  }
+};
+
+inline auto interval() -> int {
+  int value{};
+  return SDL_GL_GetSwapInterval(&value)?value:0;
+}
+
+// Timer queries are core in desktop GL 3.3. WebGL needs a separate disjoint extension.
+struct Elapsed {
+  unsigned id{};
+  auto prepare() -> void {
+#ifndef __EMSCRIPTEN__
+    if(!id)glGenQueries(1,&id);
+#endif
+  }
+  auto read(double& ns) const -> bool {
+#ifndef __EMSCRIPTEN__
+    GLint ready{};
+    glGetQueryObjectiv(id,GL_QUERY_RESULT_AVAILABLE,&ready);
+    if(ready){
+      GLuint64 result{};
+      glGetQueryObjectui64v(id,GL_QUERY_RESULT,&result);
+      ns=static_cast<double>(result);
+      return true;
+    }
+#else
+    static_cast<void>(ns);
+#endif
+    return false;
+  }
+  auto begin() const -> void {
+#ifndef __EMSCRIPTEN__
+    glBeginQuery(GL_TIME_ELAPSED,id);
+#endif
+  }
+  auto end() const -> void {
+#ifndef __EMSCRIPTEN__
+    glEndQuery(GL_TIME_ELAPSED);
+#endif
+  }
+  auto release() -> void {
+#ifndef __EMSCRIPTEN__
+    if(id)glDeleteQueries(1,&id);
+#endif
+  }
+};
+
 using ::glActiveTexture;
 using ::glBindSampler;
 using ::glDeleteSamplers;

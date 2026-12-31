@@ -70,6 +70,7 @@ export auto cli(Configuration& config, std::span<std::string_view const> tokens,
     if (token == "--get-timing")
       return print({"high_refresh", "logic_fps", "game_fps", "audio_sample_rate", "audio_speed"});
     if (token == "--get-skip-key") return print({"skip_key"});
+    if (token == "--get-motion") return print({"dynamic_frame_delay", "high_refresh_mode"});
     if (token == "--get-socd-last-input") return print({"socd_last_input"});
     if (token == "--get-ime") return print({"disable_ime"});
     if (token == "--get-mute") return print({"mute"});

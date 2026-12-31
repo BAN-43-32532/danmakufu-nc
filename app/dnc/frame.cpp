@@ -73,15 +73,234 @@ auto Application::dump_projected_layers(std::string const& path) -> void {
 
 auto Application::resume_timing() -> void {
   timing.resume();
+  sample_time           = chrono::nanoseconds::max();
+  input_frozen          = false;
   graphics.present_time = {};
 }
 
 // Script update and draw durations use 100 ns units, matching the desktop timer ABI.
 using ScriptTime = chrono::duration<std::int64_t, std::ratio<1, 10'000'000>>;
 
+auto Application::show_extra(engine::platform::DisplaySlot const& schedule) -> bool {
+  auto& snapshot = graphics.preview;
+  auto* stage    = system ? system->get_stage_controller() : nullptr;
+  if (stage && snapshot.valid && !snapshot.tracks.empty()) {
+    auto const& data = stage->get_stage_information();
+    if (!data || data->is_pause() || data->is_end()) snapshot.valid = false;
+    if (auto* player = stage->borrow_player(); player && snapshot.valid) {
+      auto const predict = experience && !input_frozen && !data->is_replay();
+      auto const peek    = [&](int id, bool resolve) {
+        auto it = bindings.find(id);
+        if (it == bindings.end()) return 0;
+        auto const& binding = it->second;
+        return input.peek(binding.get_key_code(), {binding.get_pad_index(), binding.get_pad_button()}, resolve);
+      };
+      engine::input::SocdResolver::Directions predicted{};
+      if (predict) {
+        auto resolver = socd_resolver;
+        for (auto i = 0uz; i < predicted.size(); ++i) predicted[i] = peek(static_cast<int>(i), socd_last_input);
+        predicted = resolver.step(socd_last_input, predicted);
+      }
+      auto const read = [&](int id) -> std::optional<int> {
+        if (data->is_replay()) {
+          auto* replay = stage->get_key_replay_manager();
+          return replay ? replay->peek(id) : std::nullopt;
+        }
+        if (motion_probe != MotionProbe::off) {
+          auto state = KEY_FREE;
+          auto step  = [&](auto const& timeline, int tick) {
+            if (auto it = timeline.find(tick); it != timeline.end() && it->second == id) state = KEY_PULL;
+            if (auto it = timeline.find(tick + 1); it != timeline.end() && it->second == id) state = KEY_PUSH;
+          };
+          step(keys, frames + 1);
+          if (sampled_frame >= 0) step(stage_keys, sampled_frame);
+          return state;
+        }
+        if (input_frozen) return key(id);
+        if (predict) return id == game::Services::KEY_SLOWMOVE ? peek(id, false) : predicted[static_cast<unsigned>(id)];
+        return {};
+      };
+      bool       known = true;
+      auto const down  = [&](int id) {
+        auto const state = read(id);
+        known           &= state.has_value();
+        return state == KEY_HOLD || state == KEY_PUSH;
+      };
+      engine::stg::PlayerInput keys_next{
+        down(game::Services::KEY_LEFT),
+        down(game::Services::KEY_RIGHT),
+        down(game::Services::KEY_UP),
+        down(game::Services::KEY_DOWN),
+        down(game::Services::KEY_SLOWMOVE)
+      };
+      if (snapshot.player) {
+        auto target = snapshot.player->from;
+        if (known) {
+          auto const next = player->preview_player(keys_next);
+          if (next) target = {next->x, next->y};
+          else known = false;
+        }
+        if (!snapshot.resolve_player(target, known)) return false;
+        if (snapshot.has_items) {
+          auto* items = stage->get_item_manager();
+          if (!items || !items->resolve_preview(snapshot.player->to))
+            for (auto& track: snapshot.tracks)
+              if (track.pose.role == engine::ecs::TrackRole::item) track.guarded = true;
+        }
+      }
+    }
+  }
+  // Initial estimates are the 10k preview CPU and GPU targets from the motion study.
+  constexpr auto cpu = chrono::microseconds{500}, gpu = chrono::microseconds{2000};
+  auto const     remaining =
+    headless ? schedule.remaining : schedule.remaining - (core.pacer.now() - schedule.time);
+  return graphics.try_present_extra(
+    schedule.tick,
+    schedule.epoch,
+    schedule.alpha,
+    remaining,
+    {.cpu = cpu, .gpu = gpu, .present = cpu, .safety = cpu},
+    schedule.kind == engine::platform::SlotKind::base
+  );
+}
+
+auto Application::probe_motion() -> void {
+  using Reason        = engine::session::DrawSnapshot::Reason;
+  auto&      snapshot = graphics.preview;
+  auto const before   = snapshot.submitted;
+  auto const shown    = show_extra(
+    {.kind        = engine::platform::SlotKind::extra,
+     .tier        = engine::platform::PhaseTier::fixed,
+     .tick        = snapshot.tick,
+     .epoch       = snapshot.epoch,
+     .remaining   = chrono::seconds{1},
+     .logic_steps = 0,
+     .alpha       = .5}
+  );
+  ++coverage.anchors;
+  auto const moved = snapshot.submitted != before;
+  // Offscreen audit only. The denominator must include shots whose group was
+  // rejected before any draw was recorded. Keep sampling outside the Extra timer.
+  if (auto* stage = system ? system->get_stage_controller() : nullptr) {
+    auto  manager = stage->get_main_object_manager();
+    auto* shots   = stage->get_shot_manager();
+    if (manager && shots) {
+      std::string row =
+        std::format("shot_sample {} {} {}", snapshot.tick, moved, static_cast<unsigned>(snapshot.reason));
+      using Identity = std::pair<unsigned, unsigned>;
+      std::vector<Identity> identities;
+      identities.reserve(snapshot.tracks.size());
+      for (auto const& track: snapshot.tracks) {
+        auto const& key = track.pose.key;
+        if (key.manager == reinterpret_cast<std::uintptr_t>(manager.get()))
+          identities.emplace_back(key.object.id, key.object.generation);
+      }
+      ranges::sort(identities);
+      for (auto id: shots->shot_ids(game::ShotView::OWNER_NULL)) {
+        auto* body = manager->movement_at(id);
+        if (!body) continue;
+        auto const index      = static_cast<unsigned>(id);
+        auto const generation = manager->slot_ticket(index).generation;
+        auto const mapped     = ranges::binary_search(identities, Identity{index, generation});
+        std::format_to(
+          std::back_inserter(row),
+          " {},{},{},{},{}",
+          id,
+          generation,
+          body->get_position_x(),
+          body->get_position_y(),
+          mapped
+        );
+      }
+      row += '\n';
+      output(row);
+    }
+  }
+  if (headless && telemetry::Order::active() && telemetry::enabled("DNC_ORDER_MOTION")) {
+    // Track the actual immutable and projected vertex streams outside the timed replay.
+    // Keep held geometry in the trace so a rejected primitive cannot raise coverage.
+    using Point = engine::ecs::Point;
+    auto row    = std::format("geometry {} {}", snapshot.tick, moved);
+    for (auto const& track: snapshot.tracks) {
+      auto const& p   = track.pose;
+      auto const& key = p.key;
+      Point       a{}, b{};
+      auto        low    = Point{std::numeric_limits<double>::max(), std::numeric_limits<double>::max()};
+      auto        high   = low * (-1.);
+      auto const  corner = [&](Point src, Point dst) {
+        a    = a + src;
+        b    = b + dst;
+        low  = {ranges::min(low.x, src.x), ranges::min(low.y, src.y)};
+        high = {ranges::max(high.x, src.x), ranges::max(high.y, src.y)};
+      };
+      auto count = track.count;
+      if (count) {
+        if (track.index + count > snapshot.vertices.size() || snapshot.slice.size() != snapshot.vertices.size())
+          continue;
+        for (auto i = track.index; i < track.index + count; ++i) {
+          auto const& v = snapshot.vertices[i];
+          auto const& w = snapshot.slice[i];
+          corner({v.x, v.y}, {w.x, w.y});
+        }
+      } else {
+        if (track.index >= snapshot.original.size() || snapshot.original.size() != snapshot.projected.size()) continue;
+        auto const& v = snapshot.original[track.index];
+        auto const& w = snapshot.projected[track.index];
+        corner({v.x, v.y}, {w.x, w.y});
+        count = 1;
+        if (v.mode == gfx::sprite_mode::transformed_quad) {
+          corner({v.z, v.w}, {w.z, w.w});
+          corner({v.h, v.origin_x}, {w.h, w.origin_x});
+          corner({v.origin_y, v.angle_rad}, {w.origin_y, w.angle_rad});
+          count = 4;
+        }
+      }
+      a = a * (1. / static_cast<double>(count));
+      b = b * (1. / static_cast<double>(count));
+      auto const visible =
+        high.x >= 0 && high.y >= 0 && low.x < graphics.device.width && low.y < graphics.device.height;
+      std::format_to(
+        std::back_inserter(row),
+        " {},{},{},{},{},{},{},{},{},{},{},{}",
+        key.manager,
+        key.object.id,
+        key.object.generation,
+        key.primitive,
+        key.sequence,
+        static_cast<unsigned>(p.role),
+        a.x,
+        a.y,
+        b.x,
+        b.y,
+        visible,
+        moved && !track.guarded && !p.hold
+      );
+    }
+    output(row + "\n");
+  }
+  if (moved) ++coverage.accepted;
+  auto reason = snapshot.reason;
+  if (!moved && reason == Reason::none) reason = shown ? Reason::geometry : Reason::budget;
+  ++coverage.reasons[static_cast<std::size_t>(reason)];
+  for (auto const& track: snapshot.tracks) {
+    ++coverage.tracks;
+    // An unresolved player/item has no authoritative endpoint yet.
+    if (
+      (track.pose.role == engine::ecs::TrackRole::player || track.pose.role == engine::ecs::TrackRole::item)
+      && !snapshot.resolved
+    )
+      continue;
+    if (track.guarded || track.pose.hold) continue;
+    auto const d       = track.pose.to - track.pose.from;
+    auto const length  = std::hypot(d.x, d.y);
+    coverage.distance += length;
+    if (moved) coverage.projected += length;
+  }
+}
+
 auto Application::iterate() -> bool {
   if (!running) return false;
-  engine::platform::FrameSchedule schedule;
+  engine::platform::DisplaySlot schedule;
   if (!headless) {
     auto*      stage  = system ? system->get_stage_controller() : nullptr;
     auto const data   = stage ? stage->get_stage_information() : nullptr;
@@ -92,22 +311,27 @@ auto Application::iterate() -> bool {
     if (!timing.begin({.limit = limit, .display_hz = core.metrics.rate.hz})) return false;
     schedule = core.pacer.schedule();
   }
-  graphics.interpolation_alpha = static_cast<float>(schedule.alpha);
-  if (!schedule.logic_steps) {
-    bool const shown = graphics.repeat_present();
-    if (!shown) {
+  graphics.extra_slot          = schedule.kind == engine::platform::SlotKind::extra;
+  graphics.interpolation_alpha = graphics.extra_slot ? schedule.alpha : 0.;
+  if (graphics.extra_slot) {
+    auto const shown = show_extra(schedule);
+    if (graphics.failed) {
       recover();
       resume_timing();
       return running;
     }
-    timing.end(std::exchange(graphics.present_time, {}), backend_request.vsync, true, false, [] {
-    }, 0);
+    timing.end(std::exchange(graphics.present_time, {}), backend_request.vsync, shown, false, [] {}, 0);
     return running;
   }
+  if (core.pacer.split() && !headless && !stage_paused) {
+    graphics.preview.begin(schedule.tick, schedule.epoch);
+    graphics.preview.experience = experience;
+  } else graphics.preview.capture = graphics.preview.committed = false;
+  sample_time = chrono::nanoseconds::max();
   for (unsigned i = 0; i < schedule.logic_steps; ++i) {
     bool const paused = stage_paused;
     auto const start  = headless ? chrono::nanoseconds{} : core.pacer.now();
-    if (!logic_step(i + 1 == schedule.logic_steps, schedule.logic_steps)) return false;
+    if (!logic_step(i + 1 == schedule.logic_steps, schedule)) return false;
     if (!headless && core.pacer.recover_heavy_step(core.pacer.now() - start)) {
       // Intermediate logic steps already advanced skip state but have not closed the timing slot.
       if (i + 1 < schedule.logic_steps && !(paused && !stage_paused)) timing.end({}, false, false, false, [] {}, i + 1);
@@ -115,10 +339,22 @@ auto Application::iterate() -> bool {
     }
     if (paused && !stage_paused) break;  // Discard catch-up steps from the paused clock.
   }
+  if (
+    schedule.tier != engine::platform::PhaseTier::direct
+    && timing.dynamic_frame_delay
+    && schedule.epoch == core.pacer.epoch()
+    && !stage_paused
+  ) {
+    if (auto const cost = std::exchange(graphics.preview.samples.base.ready, {}); cost.count() > 0)
+      core.pacer.record_base_gpu(cost);
+    auto const quota = core.pacer.work_p99() + core.pacer.gpu_p99();
+    sample_time      = schedule.time + schedule.remaining - quota;
+  }
   return running;
 }
 
-auto Application::logic_step(bool final_step, unsigned steps) -> bool {
+auto Application::logic_step(bool final_step, engine::platform::DisplaySlot const& schedule) -> bool {
+  auto const steps = schedule.logic_steps;
   if (frames == std::numeric_limits<int>::max() || sampled_frame == std::numeric_limits<int>::max()) return false;
   if (!running || !core.begin_frame()) return false;
   auto*                                               probe = sampling ? telemetry::Profile::get() : nullptr;
@@ -130,7 +366,28 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
     start  = probe->last;
     before = probe->ticks;
   }
-  if (!headless && !sampling) update_input();
+  // An offline order trace may pin file readiness at the next logical boundary.
+  // Never park the display loop on the loader or alter normal replay scheduling.
+  if (headless && telemetry::Order::active() && telemetry::enabled("DNC_ORDER_JOIN_LOADS")) files.wait();
+  // In sparse offscreen runs scripts can enqueue RT commands for hundreds of
+  // undisplayed ticks. Retire that prefix before the first measured logic step.
+  if (
+    headless
+    && warp
+    && warp_from > 0
+    && sampled_frame + 1 == warp_from
+    && telemetry::Order::active()
+    && telemetry::enabled("DNC_ORDER_MOTION")
+  ) {
+    graphics.flush();
+    graphics.collect();
+    if (!graphics.finish_retirements()) {
+      exit_code = 1;
+      return false;
+    }
+  }
+  freeze_input();
+  input_frozen = false;
   if (headless || sampling) {
     clear_keys();
     auto inject = [this](int id, int state) {
@@ -195,9 +452,9 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
     auto* collisions = stage ? stage->get_intersection_manager() : nullptr;
     if (collisions) collisions->observing = core.overlay.wants_info();
     if (core.overlay.wants_info()) {
-      auto& view     = core.overlay.snapshot;
-      view           = {timing.stats.render_fps, session.atlas.rasterizations(), task_count()};
-      view.logic_fps = timing.stats.work_fps;
+      auto& view       = core.overlay.snapshot;
+      view             = {timing.stats.render_fps, session.atlas.rasterizations(), task_count()};
+      view.logic_fps   = timing.stats.work_fps;
       view.present_fps = timing.stats.present_fps;
       view.retirements(session.retirement.pending, session.pacer.telemetry());
       if (auto* package = system ? system->get_package_controller() : nullptr)
@@ -236,9 +493,14 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
   if (draw) {
     telemetry::Measure timer(telemetry::Profile::rendering);
     telemetry::Part    submit(telemetry::Profile::submit);
-    auto&              meter = graphics.times;
+    auto&              meter      = graphics.times;
     auto const         start_draw = graphics.drill ? chrono::steady_clock::now() : chrono::steady_clock::time_point{};
-    meter                 = {};
+    meter                         = {};
+    if (motion_probe != MotionProbe::off) {
+      graphics.preview.begin(static_cast<std::uint64_t>(frames + 1), core.pacer.epoch());
+      graphics.preview.experience = experience;
+      graphics.preview.valid      = motion_probe == MotionProbe::smooth;
+    }
     begin();
     auto const render_start = chrono::steady_clock::now();
     this->render();
@@ -246,7 +508,12 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
     if (graphics.drill)
       meter.build = chrono::duration<double, std::milli>(chrono::steady_clock::now() - start_draw).count();
     if (dump_layers && sampled_frame + 1 == stage_limit) dump_projected_layers(dump);
-    end(screenshot, display);
+    end(
+      screenshot,
+      display,
+      display && final_step && graphics.preview.capture && schedule.residual > 0. ? &schedule : nullptr
+    );
+    if (motion_probe != MotionProbe::off) probe_motion();
     auto save = [&](char const* suffix, int n) {
       return capture(graphics.output, dump + suffix + std::to_string(n) + ".bmp", {});
     };
@@ -510,6 +777,46 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
       auto rng = data->get_mersenne_twister();
       summary +=
         std::format(" seed={} input_hash={:016x} paused={:d}", rng ? rng->get_seed() : 0, input_hash, data->is_pause());
+    }
+    if (motion_probe != MotionProbe::off) {
+      auto const& c = coverage;
+      output(
+        std::format(
+          "motion anchors={} accepted={} tracks={} distance={} projected={} reasons={}\n",
+          c.anchors,
+          c.accepted,
+          c.tracks,
+          c.distance,
+          c.projected,
+          c.reasons
+        )
+      );
+    }
+    if (
+      !more
+      && !exit_code
+      && headless
+      && data
+      && !replay
+      && telemetry::Order::active()
+      && telemetry::enabled("DNC_ORDER_RECORD")
+    ) {
+      // Snapshot the terminal key stream after the final logical step. Avoid close_scene(),
+      // which also dispatches package callbacks and mutates the stage's wall clock.
+      auto  recording = stg->create_replay_information();
+      auto  source    = data->get_replay_data();
+      auto* stream    = stage->get_key_replay_manager();
+      if (!recording || !source || !stream) exit_code = 1;
+      else {
+        auto* record = source->get_replay_key_record();
+        record->clear_contents();
+        stream->write_record(*record);
+        source->end_frame  = static_cast<std::uint32_t>(stage_frames);
+        source->last_score = data->get_score();
+        recording->set_stage_data(data->get_stage_index(), source);
+        recording->set_total_score(data->get_score());
+        if (!recording->save_to_file("trace.dnh", 1)) exit_code = 1;
+      }
     }
     journal.write(summary);
     output(summary + "\n");

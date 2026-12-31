@@ -101,6 +101,7 @@ using Options = std::map<std::string, std::string>;
       || key == "subpixel"
       || key == "separate_text"
       || key == "high_refresh"
+      || key == "dynamic_frame_delay"
       || key == "cas"
       || key == "fxaa"
       || key == "pause_on_blur"
@@ -296,6 +297,8 @@ inline auto reset_hdr(Options& options) -> void {
     {                      "sprite_filter",        "bicubic"},
     {                             "filter", "sharp_bilinear"},
     {                           "subpixel",              "1"},
+    {                "dynamic_frame_delay",              "1"},
+    {                  "high_refresh_mode",         "strict"},
     {                       "high_refresh",              "1"},
     {                          "logic_fps",           "auto"},
     {                           "game_fps",             "60"},
@@ -343,6 +346,7 @@ inline auto parse_audio_sample_rate(std::string_view value) noexcept -> std::uin
 }
 
 [[nodiscard]] inline auto valid_option(std::string_view key, std::string_view value) noexcept -> bool {
+  if (key == "high_refresh_mode") return value == "strict" || value == "experience";
   if (key == "logic_fps") return value == "auto" || parse_logic_fps(value) != 0;
   if (key == "game_fps") return parse_game_fps(value) != 0;
   if (key == "audio_sample_rate") return ranges::contains(audio_rates, value);

@@ -22,6 +22,7 @@ struct InputHost {
   bool                               woo_reset{};
   [[nodiscard]] auto                 initialize(bool window) -> bool;
   auto                               update() -> void;
+  [[nodiscard]] auto                 peek(int code, PadButton button, bool last_input) const noexcept -> int;
   auto                               reset_pads() -> void;
   [[nodiscard]] auto                 key(int code) const noexcept -> int;
   [[nodiscard]] auto                 button(int code) const noexcept -> int;

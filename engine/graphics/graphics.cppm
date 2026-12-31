@@ -621,10 +621,50 @@ struct SubmissionTimes {
   std::uint64_t bytes{}, growth{}, draws{}, submits{};
 };
 
+// Query results are consumed only after retirement, with the role saved at issue time.
+// A split text pass contributes to the same observation as its scene.
+struct GpuSample {
+  using Duration = chrono::nanoseconds;
+
+  struct Tag {
+    std::uint64_t serial{};
+    bool          extra{}, first{}, last{};
+  };
+
+  struct Channel {
+    Duration      partial{}, ready{};
+    std::uint64_t serial{};
+
+    auto receive(Tag tag, Duration cost) noexcept -> void {
+      if (tag.first) {
+        serial  = tag.serial;
+        partial = {};
+      }
+      if (!serial || tag.serial != serial) return;
+      partial += cost;
+      if (tag.last) {
+        ready  = partial;
+        serial = 0;
+      }
+    }
+  };
+
+  Channel       base, extra;
+  std::uint64_t issued{};
+
+  auto receive(Tag tag, double ns) noexcept -> void {
+    // Discard unavailable/disjoint counters and samples beyond the pacer's stall recovery horizon.
+    if (!tag.serial || !(ns > 0 && ns < 1e9)) return;
+    (tag.extra ? extra : base).receive(tag, Duration{static_cast<std::int64_t>(ns)});
+  }
+};
+
 struct RenderFrame {
   std::vector<RenderPass>  passes{};
   std::vector<PresentPass> presents{};
   SubmissionTimes*         timings{};
+  GpuSample*               samples{};
+  GpuSample::Tag           tag{};
 };
 
 // Run after resolving texture handles. A draw reads the color produced by all preceding draws,
@@ -953,6 +993,8 @@ class D3d12Backend {
   auto               destroy_render_target(RenderTargetHandle target) -> status;
   auto               submit(RenderFrame const& frame) -> status;
   auto               present() -> status;
+  [[nodiscard]] auto extra_ready(bool pending, bool split = false) noexcept -> bool;
+  [[nodiscard]] auto present_extra() noexcept -> result<bool>;
   auto               wait_for_frame() -> status;
   auto               retirement_backlog() -> RetirementBacklog;
   auto               pending_retirements() const noexcept -> std::size_t;
@@ -1008,11 +1050,13 @@ class D3d11Backend {
   auto destroy_render_target(RenderTargetHandle target) -> status;
   auto submit(RenderFrame const& frame) -> status;
   auto present() -> status;
-  auto wait_for_frame() -> status;
-  auto retirement_backlog() -> RetirementBacklog;
-  auto pending_retirements() const noexcept -> std::size_t;
-  auto wait_idle() -> status;
-  auto drain_retired_step() -> bool;
+  [[nodiscard]] auto extra_ready(bool pending, bool split = false) noexcept -> bool;
+  [[nodiscard]] auto present_extra() noexcept -> result<bool>;
+  auto               wait_for_frame() -> status;
+  auto               retirement_backlog() -> RetirementBacklog;
+  auto               pending_retirements() const noexcept -> std::size_t;
+  auto               wait_idle() -> status;
+  auto               drain_retired_step() -> bool;
   auto
   readback_rgba(RenderTargetHandle target, std::uint32_t& width, std::uint32_t& height, std::vector<std::uint8_t>& out)
     -> status;
@@ -1084,6 +1128,8 @@ class VulkanBackend {
   auto               destroy_render_target(RenderTargetHandle target) -> status;
   auto               submit(RenderFrame const& frame) -> status;
   auto               present() -> status;
+  [[nodiscard]] auto extra_ready(bool pending, bool split = false) noexcept -> bool;
+  [[nodiscard]] auto present_extra() noexcept -> result<bool>;
   auto               wait_for_frame() -> status;
   auto               retirement_backlog() -> RetirementBacklog;
   auto               pending_retirements() const noexcept -> std::size_t;
@@ -1142,11 +1188,13 @@ class GlBackend {
   auto destroy_render_target(RenderTargetHandle target) -> status;
   auto submit(RenderFrame const& frame) -> status;
   auto present() -> status;
-  auto wait_for_frame() -> status;
-  auto retirement_backlog() -> RetirementBacklog;
-  auto pending_retirements() const noexcept -> std::size_t;
-  auto wait_idle() -> status;
-  auto drain_retired_step() -> bool;
+  [[nodiscard]] auto extra_ready(bool pending, bool split = false) noexcept -> bool;
+  [[nodiscard]] auto present_extra() noexcept -> result<bool>;
+  auto               wait_for_frame() -> status;
+  auto               retirement_backlog() -> RetirementBacklog;
+  auto               pending_retirements() const noexcept -> std::size_t;
+  auto               wait_idle() -> status;
+  auto               drain_retired_step() -> bool;
   auto
   readback_rgba(RenderTargetHandle target, std::uint32_t& width, std::uint32_t& height, std::vector<std::uint8_t>& out)
     -> status;
@@ -1218,6 +1266,12 @@ class Renderer {
   auto submit(RenderFrame const& frame) -> status { return backend_.submit(frame); }
 
   auto present() -> status { return backend_.present(); }
+
+  [[nodiscard]] auto extra_ready(bool pending, bool split = false) noexcept -> bool {
+    return backend_.extra_ready(pending, split);
+  }
+
+  [[nodiscard]] auto present_extra() noexcept -> result<bool> { return backend_.present_extra(); }
 
   auto wait_for_frame() -> status { return backend_.wait_for_frame(); }
 

@@ -11,10 +11,27 @@ constexpr auto max_refresh  = chrono::milliseconds{100};
 // Match fractional video standards (e.g. 59.94/60) without locking a requested
 // 61 or 121 Hz logic clock to a 60 Hz display.
 constexpr std::int64_t cadence_precision = 500;
-constexpr auto         ns_per_second     = chrono::duration<double>{chrono::seconds{1}}.count() * 1e9;
+constexpr auto         ns_per_second     = chrono::nanoseconds{chrono::seconds{1}}.count();
+// Microhertz resolves the fractional display modes and keeps the scaled second in int64.
+constexpr auto         frequency_unit    = std::micro::den;
 
 [[nodiscard]] auto hz_period(double hz) noexcept -> chrono::nanoseconds {
   return chrono::round<chrono::nanoseconds>(chrono::duration<double>{1. / hz});
+}
+
+struct Cadence {
+  unsigned p{}, q{};
+};
+
+[[nodiscard]] auto lock_rational_cadence(double ratio) noexcept -> Cadence {
+  // Bound the repeat cycle to 32 display slots and eight logical frames.
+  constexpr auto max_slots = 32u, max_ticks = 8u;
+  for (auto q = 1u; q <= max_ticks; ++q) {
+    auto const p = std::round(ratio * q);
+    if (p >= q && p <= max_slots && std::abs(ratio * q - p) <= p / cadence_precision)
+      return {.p = static_cast<unsigned>(p), .q = q};
+  }
+  return {};
 }
 }  // namespace
 
@@ -44,7 +61,21 @@ auto FramePacer::configure(Pacing config) -> status {
                              && !config.fast_mode
                              && !config.uncapped
                              && config.display_hz > hz + 1.;
-  auto const period           = hz_period(split ? config.display_hz : hz);
+  auto const match            = !config.external_clock
+                             && !config.fast_mode
+                             && !config.uncapped
+                             && config.high_refresh
+                             && std::abs(config.display_hz - hz) <= hz / cadence_precision;
+  auto const rate             = split || match ? config.display_hz : hz;
+  auto const period           = hz_period(rate);
+  bool const cadence_changed  = split != split_
+                             || config.display_hz != config_.display_hz
+                             || config.tick_hz != config_.tick_hz
+                             || config.pseudo_slow != config_.pseudo_slow
+                             || config.fast_mode != config_.fast_mode
+                             || config.high_refresh != config_.high_refresh
+                             || config.uncapped != config_.uncapped
+                             || config.external_clock != config_.external_clock;
   bool const only_fast_toggle = config.fast_mode != config_.fast_mode
                              && config.high_refresh == config_.high_refresh
                              && config.display_hz == config_.display_hz
@@ -62,6 +93,17 @@ auto FramePacer::configure(Pacing config) -> status {
     && (period != period_ || config.fast_mode != config_.fast_mode || config.pseudo_slow != config_.pseudo_slow)
   )
     reset_phase();  // Preserve normal-speed measurements across short speed changes.
+  if (cadence_changed) {
+    auto const lock = split ? lock_rational_cadence(rate / hz) : Cadence{};
+    numerator_      = lock.p;
+    denominator_    = lock.q;
+    logic_period_   = lock.p ? chrono::nanoseconds{std::llround(static_cast<double>(ns_per_second) * lock.p / (rate * lock.q))}
+                             : hz_period(hz);
+    slot_divisor_   = std::llround(rate * frequency_unit);
+    slot_remainder_ = split || match ? ns_per_second * frequency_unit - slot_divisor_ * period.count() : 0;
+    carry_          = 0;
+    if (split && !clear_history && last_slot_) reset_phase();
+  }
   split_  = split;
   period_ = period;
   config_ = config;
@@ -83,39 +125,89 @@ auto FramePacer::recover_heavy_step(chrono::nanoseconds elapsed) noexcept -> boo
   return true;
 }
 
-auto FramePacer::schedule() noexcept -> FrameSchedule {
-  if (!split_ && (!config_.external_clock || config_.uncapped)) return {};
-  auto last = std::exchange(last_slot_, start_);
+auto FramePacer::schedule() noexcept -> DisplaySlot {
+  auto const now = start_;
+  if (!split_ && (!config_.external_clock || config_.uncapped))
+    return {.tick = ++tick_, .epoch = generation_, .time = now};
+  auto const last  = std::exchange(last_slot_, start_);
+  auto const hz    = config_.fast_mode ? config_.fast_hz : config_.tick_hz * config_.pseudo_slow;
+  auto const scale = hz / static_cast<double>(ns_per_second);
+  auto       steps = 1u;
   if (!last || start_ < *last) {
-    phase_ = 0;
-    return {.logic_steps = 1, .alpha = 0};
+    if (last) ++generation_;
+    phase_num_ = 0;
+    phase_     = 0;
+    last_jitter_.reset();
+    variable_ = !numerator_ || previous_.variable;
+  } else {
+    auto const     elapsed        = start_ - *last;
+    // Match the 2% vblank jitter envelope. Relock only after one stable tick.
+    constexpr auto jitter_divisor = 50;
+    if (chrono::abs(elapsed - period_) > period_ / jitter_divisor || previous_.variable) last_jitter_ = start_;
+    if (last_jitter_ && start_ - *last_jitter_ >= logic_period_) last_jitter_.reset();
+    if (numerator_ && !last_jitter_) {
+      // Round the prior fractional position once when returning from wall time.
+      // Include any carry in this slot's step count, even at the wrap boundary.
+      if (variable_) phase_num_ = static_cast<unsigned>(std::round(phase_ * numerator_));
+      phase_num_ += denominator_;
+      steps       = phase_num_ / numerator_;
+      phase_num_ %= numerator_;
+      variable_   = false;
+    } else {
+      if (!variable_) phase_ = static_cast<double>(phase_num_) / numerator_;
+      variable_                  = true;
+      phase_                    += static_cast<double>(elapsed.count()) * scale;
+      auto const whole           = ranges::max(0., std::floor(phase_ + scale));
+      phase_                    -= whole;
+      // Retain the scheduler's original browser fast-forward and desktop debt caps.
+      constexpr auto browser_cap = 64., desktop_cap = 8.;
+      steps = static_cast<unsigned>(ranges::min(whole, config_.fast_mode ? browser_cap : desktop_cap));
+      if (whole > steps) ++generation_;
+    }
   }
-  auto const hz     = config_.fast_mode ? config_.fast_hz : config_.tick_hz * config_.pseudo_slow;
-  phase_           += chrono::duration<double>{start_ - *last}.count() * hz;
-  // A rounded nanosecond timestamp can land just below an exact tick boundary.
-  auto const whole  = ranges::max(0., std::floor(phase_ + hz / ns_per_second));
-  phase_           -= whole;
-  // Fast forward can request 1200 Hz even on a 30 Hz browser. Drop excess debt.
-  auto const budget = config_.fast_mode ? 64. : 8.;
+  auto const residual = variable_ ? ranges::max(0., phase_) : static_cast<double>(phase_num_) / numerator_;
+  auto const remaining =
+    variable_ ? (1. - residual) / scale
+              : (numerator_ - phase_num_) * static_cast<double>(ns_per_second) / (config_.display_hz * denominator_);
+  extra_ = steps == 0;
+  tick_ += steps;
   return {
-    .logic_steps = static_cast<unsigned>(ranges::min(whole, budget)), .alpha = ranges::clamp(phase_, 0., 1.)
+    .kind        = extra_ ? SlotKind::extra : SlotKind::base,
+    .tier        = variable_ ? PhaseTier::continuous : PhaseTier::fixed,
+    .tick        = tick_,
+    .epoch       = generation_,
+    .time        = now,
+    .remaining   = chrono::nanoseconds{static_cast<std::int64_t>(remaining)},
+    .residual    = residual,
+    .logic_steps = steps,
+    .alpha       = residual
   };
 }
 
+auto FramePacer::record_base_gpu(chrono::nanoseconds cost) noexcept -> void {
+  if (cost.count() < 0 || config_.fast_mode || config_.pseudo_slow != 1) return;
+  gpu_samples_[gpu_cursor_] = cost.count();
+  gpu_cursor_               = (gpu_cursor_ + 1) % gpu_samples_.size();
+  gpu_count_                = ranges::min(gpu_count_ + 1, gpu_samples_.size());
+  gpu_p99_                  = chrono::nanoseconds{pacing::p99(gpu_samples_, gpu_count_)};
+}
+
 auto FramePacer::target_delay() const -> chrono::nanoseconds {
+  auto const budget = split_ ? logic_period_ : period_;
   if (
     config_.uncapped
     || !config_.frame_delay
     || config_.fast_mode
     || config_.pseudo_slow != 1
     || !count_
-    || p99_ >= period_
+    || p99_ >= budget
+    || gpu_p99_ >= budget - p99_
   )
     return {};
   auto const max_delay = chrono::round<chrono::nanoseconds>(
-    chrono::duration<double, std::nano>{static_cast<double>(period_.count()) * config_.policy.delay_cap_ratio}
+    chrono::duration<double, std::nano>{static_cast<double>(budget.count()) * config_.policy.delay_cap_ratio}
   );
-  return ranges::clamp(period_ - p99_ - config_.safety_margin, chrono::nanoseconds::zero(), max_delay);
+  return ranges::clamp(budget - p99_ - gpu_p99_ - config_.safety_margin, chrono::nanoseconds::zero(), max_delay);
 }
 
 auto FramePacer::record_work(chrono::nanoseconds work_and_render) -> void {
@@ -165,6 +257,7 @@ auto FramePacer::begin_at(chrono::nanoseconds now) -> void {
 
 auto FramePacer::correction(chrono::nanoseconds target, VBlankSample sample, chrono::nanoseconds now)
   -> chrono::nanoseconds {
+  if (sample.variable) previous_ = sample;
   auto const refresh = sample.refresh;
   if (
     config_.uncapped
@@ -252,12 +345,22 @@ auto FramePacer::finish_at(chrono::nanoseconds end, chrono::nanoseconds present,
     origin_ = end + period_;
     return config_.uncapped || config_.external_clock ? end : origin_;
   }
+  if (extra_) rendered = false;
   if (rendered || (!split_ && !config_.external_clock))
     work_ = elapsed - ranges::clamp(present, chrono::nanoseconds::zero(), elapsed);
   if (rendered) record_work(work_);
   if (config_.uncapped || config_.external_clock) return end;
   // Apply the delay as a phase offset, never as an extra wait on every tick.
-  origin_             += period_;
+  origin_ += period_;
+  // Add the signed remainder of the rounded period, carrying at half a nanosecond.
+  carry_  += slot_remainder_;
+  if (2 * carry_ >= slot_divisor_) {
+    origin_ += chrono::nanoseconds{1};
+    carry_  -= slot_divisor_;
+  } else if (2 * carry_ < -slot_divisor_) {
+    origin_ -= chrono::nanoseconds{1};
+    carry_  += slot_divisor_;
+  }
   bool const acquiring = !anchored_;
   origin_             += correction(origin_, sample, end);
   if (acquiring && anchored_) {

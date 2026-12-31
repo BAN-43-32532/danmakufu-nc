@@ -2,6 +2,7 @@ export module dnc.engine.sim.ecs;
 import std;
 export import dnc.engine.simd;
 export import dnc.engine.core.job;
+namespace ranges = std::ranges;
 
 // --- merged from engine/ecs/ecs.cppm ---
 
@@ -15,6 +16,284 @@ struct Handle {
 };
 
 static_assert(sizeof(Handle) == 8);
+
+// Anchors never own live ECS rows. A manager address is an opaque cookie scoped by epoch.
+struct PoseKey {
+  std::uintptr_t manager{};
+  std::uint64_t  epoch{};
+  Handle         object{};
+  std::uint32_t  primitive{}, sequence{};
+  auto           operator==(PoseKey const&) const noexcept -> bool = default;
+};
+
+struct Point {
+  double x{}, y{};
+
+  [[nodiscard]] constexpr auto operator+(Point p) const noexcept -> Point { return {x + p.x, y + p.y}; }
+
+  [[nodiscard]] constexpr auto operator-(Point p) const noexcept -> Point { return {x - p.x, y - p.y}; }
+
+  [[nodiscard]] constexpr auto operator*(double s) const noexcept -> Point { return {x * s, y * s}; }
+
+  [[nodiscard]] constexpr auto dot(Point p) const noexcept -> double { return x * p.x + y * p.y; }
+
+  [[nodiscard]] constexpr auto cross(Point p) const noexcept -> double { return x * p.y - y * p.x; }
+
+  [[nodiscard]] auto finite() const noexcept -> bool { return std::isfinite(x) && std::isfinite(y); }
+};
+
+struct Pose {
+  Point  center{};
+  double angle{}, scale_x{1}, scale_y{scale_x};
+
+  [[nodiscard]] auto transform(Point p) const noexcept -> Point {
+    auto const c = std::cos(angle), s = std::sin(angle);
+    p = {p.x * scale_x, p.y * scale_y};
+    return center + Point{c * p.x - s * p.y, s * p.x + c * p.y};
+  }
+};
+
+struct PoseNode {
+  static constexpr auto root = std::numeric_limits<std::size_t>::max();
+  PoseKey               key{}, parent_key{};
+  Pose                  first{}, last{};
+  std::size_t           parent{root};
+  std::optional<double> omega{};
+};
+
+[[nodiscard]] inline auto arc(double a) noexcept -> double { return std::remainder(a, 2. * std::numbers::pi); }
+
+[[nodiscard]] inline auto interpolate_scale(double a, double b, double u) noexcept -> double {
+  if (a == b || !(a * b > 0)) return a;
+  return a * std::pow(b / a, u);
+}
+
+struct PoseDelta {
+  Point  offset{};
+  double angle{}, sx{1}, sy{1};
+};
+
+// Parent-before-child order is the topological certificate. Lagged reads use a distinct node
+// with the parent version captured at the read, identified by its sequence.
+[[nodiscard]] inline auto compose(std::span<PoseNode const> nodes, std::span<Pose> out, double u) noexcept -> bool {
+  if (out.size() < nodes.size() || !(u >= 0 && u <= 1)) return false;
+  for (auto i = 0uz; i < nodes.size(); ++i) {
+    auto const& n = nodes[i];
+    auto&       p = out[i];
+    p             = {
+      n.first.center + (n.last.center - n.first.center) * u,
+      n.first.angle + n.omega.value_or(arc(n.last.angle - n.first.angle)) * u,
+      interpolate_scale(n.first.scale_x, n.last.scale_x, u),
+      interpolate_scale(n.first.scale_y, n.last.scale_y, u)
+    };
+    if (n.parent != PoseNode::root) {
+      if (n.parent >= i || nodes[n.parent].key != n.parent_key || n.key.epoch != n.parent_key.epoch) return false;
+      auto const& parent = out[n.parent];
+      p.center           = parent.transform(p.center);
+      p.angle           += parent.angle;
+      p.scale_x         *= parent.scale_x;
+      p.scale_y         *= parent.scale_y;
+    }
+    if (!p.center.finite() || !std::isfinite(p.angle) || !std::isfinite(p.scale_x) || !std::isfinite(p.scale_y))
+      return false;
+  }
+  return true;
+}
+
+// Least-squares 2D similarity in complex coordinates. Remove the fitted rotation and
+// scale before blending residuals to keep rotating rings from contracting along chords.
+struct Similarity {
+  Point  start{}, end{};
+  double angle{}, scale{};
+
+  [[nodiscard]] static auto fit(std::span<Point const> a, std::span<Point const> b) noexcept
+    -> std::optional<Similarity> {
+    if (a.size() != b.size() || a.empty()) return {};
+    Point x{}, y{};
+    for (auto i = 0uz; i < a.size(); ++i) {
+      x = x + a[i];
+      y = y + b[i];
+    }
+    auto const inverse = 1. / static_cast<double>(a.size());
+    x                  = x * inverse;
+    y                  = y * inverse;
+    auto dot = 0., cross = 0., norm = 0.;
+    for (auto i = 0uz; i < a.size(); ++i) {
+      auto const p = a[i] - x, q = b[i] - y;
+      dot   += p.dot(q);
+      cross += p.cross(q);
+      norm  += p.dot(p);
+    }
+    if (!(norm > 0)) return {};
+    auto const r = std::hypot(dot, cross) / norm;
+    if (!(r > 0 && std::isfinite(r))) return {};
+    return Similarity{x, y, std::atan2(cross, dot), r};
+  }
+
+  [[nodiscard]] auto at(Point a, Point b, double u) const noexcept -> Point {
+    if (u == 0) return a;
+    if (u == 1) return b;
+    // Below sqrt(epsilon), subtracting the distant fixed point loses half the mantissa.
+    constexpr auto eps = 0x1p-26;
+    if (std::abs(angle) <= eps && std::abs(scale - 1.) <= eps) return a + (b - a) * u;
+    auto const delta    = end - start;
+    auto const z        = Point{1. - scale * std::cos(angle), scale * std::sin(angle)};
+    auto const center   = start + Point{z.x * delta.x - z.y * delta.y, z.y * delta.x + z.x * delta.y} * (1. / z.dot(z));
+    auto const residual = Pose{{}, -angle, 1. / scale}.transform(b - end) - (a - start);
+    return Pose{center, u * angle, std::pow(scale, u)}.transform(a - center + residual * u);
+  }
+};
+
+enum class TrackRole : std::uint8_t { visual, player, enemy, enemy_shot, player_shot, item };
+
+// Polynomial definitions shared by logical motion and fractional presentation.
+[[nodiscard]] constexpr auto line_fraction(int kind, double t) noexcept -> double {
+  switch (kind) {
+  case 1 : return t * t * (3. - 2. * t);
+  case 2 : return t * t * t * (10. + t * (6. * t - 15.));
+  case 3 : return t * t;
+  case 4 : return t * (2. - t);
+  default: return t;
+  }
+}
+
+struct MotionSnapshot {
+  PoseKey   key{};
+  Point     from{}, to{};
+  double    radius{};
+  TrackRole role{TrackRole::visual};
+  bool      hold{}, lethal{}, snap{};
+  Point     vel_from{}, vel_to{}, pivot{};
+  double    angle{}, scale_x{1}, scale_y{1}, omega{}, ratio_x{1}, ratio_y{1}, padding{};
+  int       easing{}, frame{}, duration{}, parent{-1};
+  unsigned  cohort{};
+  bool      smooth{}, planned{}, native_spin{};
+
+  auto tangents(Point incoming) noexcept -> void {
+    auto const d = to - from;
+    // A stop, reversal or scheduled change starts a new linear piece.
+    smooth       = !hold && !planned && !easing && incoming.dot(d) > 0 && (incoming.x != d.x || incoming.y != d.y);
+    vel_from     = smooth ? incoming : d;
+    vel_to       = d;
+  }
+
+  [[nodiscard]] auto deviation() const noexcept -> double {
+    if (hold) return 0.;
+    auto const d = to - from;
+    if (easing) return std::hypot(d.x, d.y);
+    if (!smooth) return padding;
+    auto const a = vel_from - d, b = vel_to - d;
+    // Subtract the linear chord's Bezier controls. End controls vanish.
+    return ranges::max(std::hypot(a.x, a.y), std::hypot(b.x, b.y)) / 3.;
+  }
+
+  auto freeze() noexcept -> void {
+    hold = true;
+    to   = from;
+  }
+
+  [[nodiscard]] auto at(double u) const noexcept -> Point {
+    if (hold || u == 0.) return from;
+    if (u == 1.) return to;
+    auto const d = to - from;
+    if (easing && duration > 0) {
+      auto const t     = [&](double phase) { return line_fraction(easing, (frame + phase) / duration); };
+      auto const start = t(0.), span = t(1.) - start;
+      if (span > 0.) u = ranges::clamp((t(u) - start) / span, 0., 1.);
+    } else if (smooth) {
+      auto const cubic = vel_from + vel_to - d * 2., quadratic = d * 3. - vel_from * 2. - vel_to;
+      return from + (vel_from + (quadratic + cubic * u) * u) * u;
+    }
+    return from + d * u;
+  }
+};
+
+// A history sample is reusable only across consecutive logical frames with the same draw owner.
+struct MotionHistory {
+  PoseKey              key{};
+  std::uint64_t        tick{};
+  std::array<Point, 4> points{};
+  Pose                 last{};
+  PoseDelta            delta{};
+  std::size_t          track{};
+  std::size_t          count{};
+
+  [[nodiscard]] auto push(MotionSnapshot const& pose, std::uint64_t anchor) noexcept -> std::optional<Point> {
+    if (key != pose.key || tick + 1 != anchor) count = 0;
+    key  = pose.key;
+    tick = anchor;
+    ranges::move(std::span{points}.subspan(1), points.begin());
+    points.back() = pose.from;
+    count         = ranges::min(count + 1, points.size());
+    last          = {pose.from, pose.angle, pose.scale_x, pose.scale_y};
+    if (count != points.size()) return {};
+    auto const v0 = points[1] - points[0], v1 = points[2] - points[1], v2 = points[3] - points[2];
+    auto const a = v2 - v1, jerk = a - (v1 - v0);
+    auto const speed     = std::hypot(v2.x, v2.y);
+    // Reserve half the collision radius for a curve's sagitta and one quarter of a step
+    // for variation in acceleration. Never bridge a stop, reversal or topology change.
+    // Visual-only tracks use one raster pixel as the error budget.
+    auto const radius    = pose.radius > 0. ? pose.radius : 1.;
+    auto const tolerance = ranges::min(.5 * radius, .25 * speed);
+    if (speed == 0.) return pose.from;
+    if (
+      v1.dot(v2) <= 0
+      || v0.dot(v1) <= 0
+      || std::hypot(jerk.x, jerk.y) > tolerance
+      || std::abs(v1.cross(v2)) > speed * tolerance
+      || std::hypot(a.x, a.y) > radius
+    )
+      return {};
+    auto const next = pose.from + v2 + a;
+    return next.finite() ? std::optional{next} : std::nullopt;
+  }
+};
+
+[[nodiscard]] inline auto clear_segment(Point q, Point d, double radius) noexcept -> bool {
+  if (!q.finite() || !d.finite() || !(radius >= 0 && std::isfinite(radius))) return false;
+  auto const end = q + d;
+  if (
+    ranges::min(q.x, end.x) > radius
+    || ranges::max(q.x, end.x) < -radius
+    || ranges::min(q.y, end.y) > radius
+    || ranges::max(q.y, end.y) < -radius
+  )
+    return true;
+  auto const n = d.dot(d);
+  if (!std::isfinite(n)) return false;
+  auto const p = q + d * (n > 0 ? ranges::clamp(-q.dot(d) / n, 0., 1.) : 0.);
+  return p.dot(p) > radius * radius;
+}
+
+[[nodiscard]] inline auto safe(MotionSnapshot const& player, MotionSnapshot const& shot, double radius) noexcept
+  -> bool {
+  auto const q = shot.from - player.from;
+  return clear_segment(q, (shot.to - player.to) - q, radius + player.deviation() + shot.deviation());
+}
+
+// A changing segment is enclosed by the initial capsule inflated by the larger
+// relative endpoint displacement. This bound includes every intermediate normal.
+[[nodiscard]] inline auto safe_beam(
+  MotionSnapshot const&           player,
+  std::span<MotionSnapshot const> nodes,
+  std::span<PoseKey const>        successor,
+  double                          radius
+) noexcept -> bool {
+  if (nodes.size() < 2 || nodes.size() != successor.size() || !(radius >= 0)) return false;
+  for (auto i = 0uz; i < nodes.size(); ++i) {
+    if (nodes[i].key != successor[i] || !nodes[i].to.finite()) return false;
+    if (!i) continue;
+    auto const drift = [&](MotionSnapshot const& n) {
+      auto const d = (n.to - player.to) - (n.from - player.from);
+      return std::hypot(d.x, d.y);
+    };
+    auto const& a = nodes[i - 1];
+    auto const& b = nodes[i];
+    if (!clear_segment(a.from - player.from, b.from - a.from, radius + ranges::max(drift(a), drift(b))))
+      return false;
+  }
+  return true;
+}
 
 enum class Field : std::uint8_t { x, y, speed, angle, accel, turn, limit, limit_y };
 

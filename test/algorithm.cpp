@@ -3,6 +3,7 @@
 #include <cstring>
 import std;
 import dnc.engine.platform;
+import dnc.engine.session.render_session;
 import dnc.engine.core.job;
 import dnc.engine.simd;
 
@@ -838,8 +839,148 @@ void motion(engine::jobs::JobSystem& jobs, unsigned n, int rounds, engine::simd:
 [[gnu::noipa]] void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
 auto main(int argc, char** argv) -> int {
-  auto const arguments = engine::platform::normalize_arguments(argc, argv);
+  auto const                              arguments = engine::platform::normalize_arguments(argc, argv);
   std::span<std::string_view const> const options{arguments};
+  if (options.size() == 2 && options[1].starts_with("--preview-backend=")) {
+    using namespace engine;
+    auto const            name = options[1].substr(std::string_view{"--preview-backend="}.size());
+    presentation::Output  owner;
+    runtime::GraphicsHost display{{}};
+    display.bind(owner);
+    display.request.name   = name;
+    display.request.strict = display.request.offscreen = true;
+    display.device.prefer_warp                         = name.starts_with("d3d");
+    display.device.prewarm                             = false;
+    display.present.filter                             = graphics::present_filter::compat_bilinear;
+    check(display.open(nullptr, {640, 480}, {640, 480}));
+    display.reset_state(math::identity());
+    auto& snapshot = display.preview;
+    snapshot.begin(1, 2);
+    display.pass().clear = {
+      {0, 0, 0, 1},
+      true
+    };
+    // 100 by 100 non-overlapping four-pixel quads in a logical 640 by 480 canvas.
+    constexpr auto count = 10'000u;
+    for (auto i = 0u; i < count; ++i) {
+      auto const x = static_cast<float>(i % 100) * 6, y = static_cast<float>(i / 100) * 4;
+      auto const vertices = std::array{
+        session::TransformedVertex{        {x, y, 0, 1}, 0xffffffff, {0, 0}},
+        session::TransformedVertex{    {x + 4, y, 0, 1}, 0xffffffff, {1, 0}},
+        session::TransformedVertex{    {x, y + 4, 0, 1}, 0xffffffff, {0, 1}},
+        session::TransformedVertex{{x + 4, y + 4, 0, 1}, 0xffffffff, {1, 1}}
+      };
+      ecs::MotionSnapshot const pose{
+        .key = {.epoch = 2, .object = {i, 1}},
+          .from = {         x,                y},
+          .to = {     x + 6,            y + 3}
+      };
+      snapshot.pending = std::span{&pose, 1};
+      display.submit_vertices({session::Primitive::triangle_strip, 2, vertices.data(), {}, 0, true, false}, {});
+    }
+    snapshot.pending = {};
+    check(display.finish(true) && snapshot.valid && snapshot.tracks.size() == count);
+    auto drain = [&] { check(owner.visit([](auto& gpu) { return static_cast<bool>(gpu.wait_idle()); })); };
+    drain();
+    auto submit = [&] { return display.try_present_extra(1, 2, .5, chrono::seconds{5}, {}); };
+    // Two rotations of the largest timer ring before measuring application allocations.
+    for (auto i = 0; i < 12; ++i) {
+      check(submit());
+      drain();
+    }
+    Word                    total{};
+    std::array<double, 100> samples{};
+    for (auto& sample: samples) {
+      auto const before = allocations;
+      auto const start  = Clock::now();
+      auto const ok     = submit();
+      sample            = chrono::duration<double, std::micro>(Clock::now() - start).count();
+      total            += allocations - before;
+      check(ok);
+      drain();
+    }
+    ranges::sort(samples);
+    std::println(
+      "extra backend={} quads={} samples={} allocations={} cpu_us p50={} p95={} p99={} gpu_p99_ns={} frames={}",
+      name,
+      count,
+      samples.size(),
+      total,
+      samples[49],
+      samples[94],
+      samples[98],
+      snapshot.gpu.p99.count(),
+      display.frames
+    );
+    check(total == 0 && display.frames == 1);
+    // Replay the same workload in adjacent Extra/Base pairs without an intervening drain.
+    // Report the actual next submission duration, including any driver-side back pressure.
+    auto base           = snapshot.scene;
+    base.samples        = nullptr;
+    base.tag            = {};
+    auto       admitted = 0uz;
+    auto const adapter  = owner.visit([](auto& gpu) { return gpu.telemetry().adapter_name; });
+    for (auto& sample: samples) {
+      if (submit()) ++admitted;
+      auto const start = Clock::now();
+      check(owner.visit([&](auto& gpu) { return static_cast<bool>(gpu.submit(base)); }));
+      sample = chrono::duration<double, std::micro>(Clock::now() - start).count();
+    }
+    drain();
+    ranges::sort(samples);
+    std::println(
+      "paired backend={} adapter={} extra={} pairs={} next_submit_us p50={} p99={} max={}",
+      name,
+      adapter,
+      admitted,
+      samples.size(),
+      samples[49],
+      samples[98],
+      samples.back()
+    );
+    return 0;
+  }
+  if (options.size() == 2 && options[1] == "--preview") {
+    engine::session::DrawSnapshot snapshot;
+    constexpr auto                count = 10'000uz;
+    snapshot.begin(1, 2);
+    snapshot.original.resize(count);
+    for (auto i = 0uz; i < count; ++i) {
+      snapshot.original[i].mode = engine::graphics::sprite_mode::transformed_quad;
+      snapshot.mark(
+        i,
+        {
+          .key = {.epoch = 2},
+            .from = {0, 0},
+            .to = {6, 3}
+      }
+      );
+    }
+    snapshot.projected = snapshot.original;
+    check(snapshot.project(0.));
+    // A thousand samples gives ten observations in the upper percentile.
+    std::array<double, 1000> samples{};
+    auto const               before = allocations;
+    for (auto& sample: samples) {
+      auto start = Clock::now();
+      check(snapshot.project(.5));
+      sample = chrono::duration<double, std::micro>(Clock::now() - start).count();
+      check(snapshot.projected.back().x == 3);
+    }
+    auto const used = allocations - before;
+    ranges::sort(samples);
+    std::println(
+      "preview quads={} samples={} allocations={} us p50={} p95={} p99={}",
+      count,
+      samples.size(),
+      used,
+      samples[499],
+      samples[949],
+      samples[989]
+    );
+    check(!used);
+    return 0;
+  }
   bool bench      = options.size() == 2 && options[1] == "--bench";
   bool refine     = options.size() == 3 && options[2] == "--refine";
   bool vector_run = (options.size() == 2 || refine) && options[1].starts_with("--simd=");

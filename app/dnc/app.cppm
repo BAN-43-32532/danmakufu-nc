@@ -137,21 +137,36 @@ export struct Application {
   auto render() -> void;
   auto start(SDL_Window*) -> bool;
   auto start_system() -> bool;
-  auto iterate() -> bool;
-  auto logic_step(bool final_step, unsigned steps) -> bool;
-  auto finish() -> void;
-  auto reset_input() -> void;
-  auto resume_timing() -> void;
-  bool stage_paused{};
-  bool invincible{};
-  auto clear_keys() -> void;
-  auto reset_keys() -> void;
-  auto key(int) const -> int;
-  auto update_input() -> void;
-  auto skip() const -> bool;
-  auto fps() const -> float;
-  auto begin(bool clear = true) -> void;
-  auto end(bool snapshot = false, bool display = true) -> void;
+  enum class MotionProbe : std::uint8_t { off, repeat, smooth };
+  MotionProbe motion_probe{};
+
+  struct Coverage {
+    std::uint64_t anchors{}, tracks{}, accepted{};
+    double        distance{}, projected{};
+    std::array<std::uint64_t, static_cast<std::size_t>(engine::session::DrawSnapshot::Reason::count)> reasons{};
+  } coverage;
+
+  auto                show_extra(engine::platform::DisplaySlot const& schedule) -> bool;
+  auto                probe_motion() -> void;
+  auto                iterate() -> bool;
+  auto                logic_step(bool final_step, engine::platform::DisplaySlot const& schedule) -> bool;
+  auto                finish() -> void;
+  auto                reset_input() -> void;
+  auto                resume_timing() -> void;
+  bool                stage_paused{};
+  bool                invincible{};
+  auto                clear_keys() -> void;
+  auto                reset_keys() -> void;
+  auto                key(int) const -> int;
+  auto                update_input() -> void;
+  bool                experience{}, input_frozen{};
+  chrono::nanoseconds sample_time{chrono::nanoseconds::max()};
+  auto                freeze_input() -> void;
+  auto                skip() const -> bool;
+  auto                fps() const -> float;
+  auto                begin(bool clear = true) -> void;
+  auto end(bool snapshot = false, bool display = true, engine::platform::DisplaySlot const* projection = nullptr)
+    -> void;
   auto resize(unsigned, unsigned, float, bool refresh = false) -> void;
   auto recover() -> void;
   auto capture(

@@ -76,6 +76,35 @@ auto buffer(ID3D12Device* device, std::uint64_t size, D3D12_HEAP_TYPE type, Com<
 
 // A ring slice owns both the allocator and its mapped upload storage until its fence completes.
 struct Slice {
+  // Each query pair is owned by this allocator until Queue::begin retires its fence.
+  Com<ID3D12QueryHeap> stamps;
+  Com<ID3D12Resource>  ticks;
+  GpuSample::Tag       tag{};
+  std::uint64_t        frequency{};
+
+  auto prepare_clock(ID3D12Device* device, ID3D12CommandQueue* queue) -> void {
+    if (frequency) return;
+    D3D12_QUERY_HEAP_DESC desc{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, 2, 0};
+    if (
+      FAILED(ID3D12Device_CreateQueryHeap(device, &desc, IID_ID3D12QueryHeap, stamps.address()))
+      || FAILED(buffer(device, 2 * sizeof(std::uint64_t), D3D12_HEAP_TYPE_READBACK, ticks))
+      || FAILED(ID3D12CommandQueue_GetTimestampFrequency(queue, &frequency))
+    )
+      frequency = 0;
+  }
+
+  auto read_clock(GpuSample& samples) -> void {
+    if (!tag.serial || !frequency) return;
+    void* data{};
+    if (SUCCEEDED(ID3D12Resource_Map(ticks.get(), 0, nullptr, &data))) {
+      auto const* pair = static_cast<std::uint64_t const*>(data);
+      samples.receive(tag, static_cast<double>(pair[1] - pair[0]) * 1e9 / static_cast<double>(frequency));
+      D3D12_RANGE const empty{};
+      ID3D12Resource_Unmap(ticks.get(), 0, &empty);
+    }
+    tag = {};
+  }
+
   Com<ID3D12CommandAllocator>    allocator;
   Com<ID3D12GraphicsCommandList> commands;
   Com<ID3D12Resource>            upload;
@@ -1910,16 +1939,57 @@ auto D3d12Backend::submit(RenderFrame const& frame) -> status {
     split(times->prepare);
     times->prepare -= times->fence - fence;
   }
-  auto* list = q.current().commands.get();
+  auto* list  = q.current().commands.get();
+  auto& slice = q.current();
+  if (frame.samples) {
+    if (!frame.tag.extra)
+      for (auto& entry: q.ring) entry.prepare_clock(d.device.get(), q.queue.get());
+    slice.read_clock(*frame.samples);
+    if (slice.frequency) ID3D12GraphicsCommandList_EndQuery(list, slice.stamps.get(), D3D12_QUERY_TYPE_TIMESTAMP, 0);
+  }
   auto* heap = d.visible.heap.get();
   ID3D12GraphicsCommandList_SetDescriptorHeaps(list, 1, &heap);
   Impl::Cursor cursor{0, static_cast<unsigned>(q.serial % ring_size) * capacity * (shader_slots + 1)};
   for (auto const& pass: frame.passes) d.record(pass, cursor);
   for (auto const& pass: frame.presents) d.record(pass, cursor);
+  slice.tag = {};
+  if (frame.samples && slice.frequency) {
+    ID3D12GraphicsCommandList_EndQuery(list, slice.stamps.get(), D3D12_QUERY_TYPE_TIMESTAMP, 1);
+    ID3D12GraphicsCommandList_ResolveQueryData(
+      list, slice.stamps.get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, 2, slice.ticks.get(), 0
+    );
+    slice.tag = frame.tag;
+  }
   if (times) split(times->record);
   if (!d.check(q.execute(d.device.get()))) return unavailable;
   if (times) split(times->execute);
   return {};
+}
+
+auto D3d12Backend::extra_ready(bool pending, bool split) noexcept -> bool {
+  if (!impl_ || !impl_->initialized || impl_->stats.device_removed) return false;
+  auto&      d         = *impl_;
+  // Every allocator owns its upload page and descriptor slice. Reserve the next
+  // ring entry for Base as well, even when text requires two submissions.
+  auto const completed = ID3D12Fence_GetCompletedValue(d.graphics.fence.get());
+  auto const required  = split ? 2u : 1u;
+  if (
+    completed > d.graphics.serial
+    || d.graphics.serial - completed + required >= ring_size
+    || (d.copy.serial && ID3D12Fence_GetCompletedValue(d.copy.fence.get()) < d.copy.serial)
+  )
+    return false;
+  return !pending || (d.latency && WaitForSingleObject(d.latency, 0) == WAIT_OBJECT_0);
+}
+
+auto D3d12Backend::present_extra() noexcept -> result<bool> {
+  auto& d = *impl_;
+  if (!d.swap.get()) return true;
+  auto const flags = DXGI_PRESENT_DO_NOT_WAIT | (d.vsync_off && d.tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
+  auto const hr    = IDXGISwapChain3_Present(d.swap.get(), d.vsync_off ? 0 : 1, flags);
+  if (hr == DXGI_ERROR_WAS_STILL_DRAWING || hr == DXGI_STATUS_OCCLUDED) return false;
+  if (!d.check(hr)) return std::unexpected(error::platform_unavailable);
+  return true;
 }
 
 auto D3d12Backend::wait_for_frame() -> status {

@@ -1,5 +1,6 @@
 module dnc.engine.session.entity;
 import std;
+import dnc.engine.sim.ecs;
 import dnc.engine.core.callback;
 import dnc.engine.script.dialect;
 import dnc.engine.core.directory;
@@ -650,6 +651,20 @@ auto Objects::draw_slot(int id, engine::FunctionRef<void()> draw) -> void {
   filters = saved;
 }
 
+namespace {
+auto visual_pose(ecs::PoseKey key, session::Transform3D const& t, math::Mat4 camera) -> ecs::MotionSnapshot {
+  auto const          position = ecs::Point{t.position_.x, t.position_.y};
+  ecs::MotionSnapshot result{.key = key, .from = position, .to = position};
+  result.pivot   = position + ecs::Point{camera.m[3][0], camera.m[3][1]};
+  camera.m[3][0] = camera.m[3][1] = 0;
+  result.angle                    = t.angle_.z * std::numbers::pi / 180.;
+  result.scale_x                  = t.scale_.x;
+  result.scale_y                  = t.scale_.y;
+  if (t.angle_.x != 0 || t.angle_.y != 0 || camera.m != math::identity().m) result.freeze();
+  return result;
+}
+}  // namespace
+
 auto Objects::draw_sprite(unsigned id) -> void {
   if (!device || !device->services.graphics || !is_sprite_slot(id)) return;
   auto sprite = sprite_row(id);
@@ -675,6 +690,18 @@ auto Objects::draw_sprite(unsigned id) -> void {
   auto src = session::Primitive2DBuffer::expand(
     sprite.vertices(), scratch, pose, permit ? &matrix : nullptr, true, subpixel, sprites_.flags[row].pivot_offset
   );
+  auto& preview = graphics.preview;
+  if (preview.capture && preview.valid) {
+    preview.drawing = visual_pose(
+      {
+        .manager = reinterpret_cast<std::uintptr_t>(this),
+        .epoch   = preview.epoch,
+        .object  = {id, world_.current(id).generation}
+    },
+      pose,
+      matrix
+    );
+  }
   auto effect        = sprites_.shader[row];
   auto topology      = static_cast<session::Primitive>(type);
   auto saved_filters = graphics.object_filters;
@@ -685,6 +712,7 @@ auto Objects::draw_sprite(unsigned id) -> void {
     sprites_.texture[row].get(),
     effect
   );
+  preview.drawing.reset();
   graphics.object_filters = saved_filters;
   if (fog) graphics.fog.enabled = true;
 }
@@ -706,7 +734,48 @@ auto Objects::draw_priority_bucket(int index, bool* cleared) -> void {
         *cleared              = true;
       }
     }
-    obj->render_frame();
+    auto& preview = graphics.preview;
+    if (
+      preview.capture
+      && preview.valid
+      && (obj->stg_tag == Object::StgTag::player || obj->stg_tag == Object::StgTag::enemy || obj->kind == Class::plane)
+    ) {
+      if (obj->stg_tag == Object::StgTag::player) preview.drawing = preview.player;
+      else if (obj->stg_tag != Object::StgTag::enemy) {
+        auto*      camera    = device->services.camera2d;
+        auto*      primitive = obj->prim_part();
+        auto const matrix    = camera && camera->b_enable_ && primitive && static_cast<Plane*>(primitive)->camera
+                               ? camera->matrix(graphics.subpixel_rendering())
+                               : math::identity();
+        preview.drawing      = visual_pose(
+          {
+            .manager = reinterpret_cast<std::uintptr_t>(this),
+            .epoch   = preview.epoch,
+            .object  = {id, world_.current(id).generation}
+        },
+          obj->transform(),
+          matrix
+        );
+      } else {
+        auto const it =
+          ranges::lower_bound(preview.enemies, id, {}, [](auto const& pose) { return pose.key.object.id; });
+        if (it != preview.enemies.end()) preview.drawing = *it;
+      }
+      if (
+        !preview.drawing
+        || preview.drawing->key.object.id != id
+        || preview.drawing->key.object.generation != world_.current(id).generation
+      )
+        preview.drawing = ecs::MotionSnapshot{
+          .key =
+            {.manager = reinterpret_cast<std::uintptr_t>(this),
+                  .epoch   = preview.epoch,
+                  .object  = {id, world_.current(id).generation}},
+          .hold = true
+        };
+      obj->render_frame();
+      preview.drawing.reset();
+    } else obj->render_frame();
   });
   graphics.break_sprites();
 }

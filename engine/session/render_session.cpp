@@ -478,6 +478,16 @@ auto RenderSession::pass(bool clearing) -> gfx::RenderPass& {
 
 auto RenderSession::release_scratch() noexcept -> void {
   last_present_.reset();
+  for (auto target: {preview.canvas, preview.layer})
+    if (target.generation)
+      release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(target); }));
+  for (auto const& entry: replicas_)
+    for (auto value: {entry.private_target, entry.history})
+      if (value.generation)
+        release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(value); }));
+  replicas_.clear();
+  active_replicas_ = 0;
+  preview          = {};
   for (auto const& entry: scratch_)
     if (!with_renderer([&](auto& gpu) { return gpu.destroy_render_target(entry.target); })) failed = true;
   scratch_.clear();
@@ -557,6 +567,7 @@ auto RenderSession::transform_canvas(math::Mat4 const& matrix, bool effect) -> v
 
 auto RenderSession::prepare_frame() -> void {
   auto before = drill ? chrono::steady_clock::now() : chrono::steady_clock::time_point{};
+  if (preview.capture && !batches_.empty()) preview.valid = false;
   for (auto const& item: pending_) {
     auto& batch  = item.batch == batches_.size() ? frame : batches_[item.batch];
     auto& draw   = batch.passes[item.pass].draws[item.draw];
@@ -569,13 +580,27 @@ auto RenderSession::prepare_frame() -> void {
     frame.timings = &times;
   }
   pending_.clear();
+  // A feedback copy can split one pass into many. Convert tracked draw addresses
+  // to stream ordinals first. Clear and copy passes add no draw commands.
+  auto const relocate = preview.capture && preview.valid && !preview.meshes.empty();
+  if (relocate) {
+    auto base = 0uz, run = 0uz;
+    for (auto i = 0uz; i < frame.passes.size(); ++i) {
+      while (run < preview.meshes.size() && preview.meshes[run].pass == i) {
+        auto& mesh  = preview.meshes[run++];
+        mesh.offset = base + mesh.draw;
+      }
+      base += frame.passes[i].draws.size();
+    }
+    if (run != preview.meshes.size()) preview.reject(DrawSnapshot::Reason::geometry);
+  }
   // Only change pass indices after all pending draws have been resolved.
   if (!initial_clears_.empty()) {
     auto& first = batches_.empty() ? frame : batches_.front();
     first.passes.insert_range(first.passes.begin(), initial_clears_);
     initial_clears_.clear();
   }
-  auto const snapshot_feedback = [&](gfx::RenderFrame& batch) {
+  auto const snapshot_feedback = [&](gfx::RenderFrame& batch, bool replay = false) {
     for (auto& pass: batch.passes)
       for (auto& run: pass.draws)
         if (run.instance_count) run.instances = std::span(instances_).subspan(run.instance_offset, run.instance_count);
@@ -587,7 +612,8 @@ auto RenderSession::prepare_frame() -> void {
       texture  = checked(with_renderer([&](auto& gpu) { return gpu.render_target_texture(target); }));
       return texture;
     }, [&](auto target) { return scratch_for(target); }, [&](auto target) {
-      return canvas_format_ == gfx::pixel_format::rgba16_float && target == canvas;
+      // Even an SDR destination inversion needs a private, ordered backdrop during replay.
+      return replay || (canvas_format_ == gfx::pixel_format::rgba16_float && target == canvas);
     });
   };
   for (auto& batch: batches_) {
@@ -604,6 +630,24 @@ auto RenderSession::prepare_frame() -> void {
   }
   batches_.clear();
   snapshot_feedback(frame);
+  // Trace authoritative submissions at the boundary before presentation-only
+  // feedback passes and history preservation copies are inserted.
+  if (hooks_.submitted && (!frame.passes.empty() || !frame.presents.empty())) hooks_.submitted(frame.passes.size());
+  if (preview.capture && preview.valid && canvas_format_ != gfx::pixel_format::rgba16_float)
+    snapshot_feedback(frame, true);
+  if (relocate && preview.valid) {
+    auto base = 0uz, run = 0uz;
+    for (auto i = 0uz; i < frame.passes.size(); ++i) {
+      auto const end = base + frame.passes[i].draws.size();
+      while (run < preview.meshes.size() && preview.meshes[run].offset < end) {
+        auto& mesh = preview.meshes[run++];
+        mesh.pass  = i;
+        mesh.draw  = mesh.offset - base;
+      }
+      base = end;
+    }
+    if (run != preview.meshes.size()) preview.reject(DrawSnapshot::Reason::geometry);
+  }
 }
 
 // Scale the scene once, then continue the ordered 2D draw stream at output resolution.
@@ -690,10 +734,519 @@ auto RenderSession::compose_text() -> void {
   // Keep the intermediate in canvas space. Apply HDR encoding only once, after text.
   scene_pass.config.output_override  = gfx::hdr_output::sdr;
   scene_pass.config.calibration_step = 0;
+  if (preview.capture) preview.measure(frame, false, true, false);
+  capture_draws(frame, false);
   if (!with_renderer([&](auto& gpu) { return gpu.submit(frame); })) failed = true;
   passes += frame.passes.size();
   recycle(frame);
   frame = std::move(tail);
+}
+
+auto DrawSnapshot::resolve_player(ecs::Point next, bool known) noexcept -> bool {
+  if (!player || (known && !next.finite())) return false;
+  input_pending = !known || player->hold;
+  player->to    = input_pending ? player->from : next;
+  // Contact guards apply only to this display slot. Keep the native endpoint intact
+  // so the next sampled direction can release a guard without rerunning game logic.
+  for (auto& track: tracks) track.guarded = false;
+  auto const sweep = [&] {
+    auto blocked = false;
+    for (auto const& beam: beams) {
+      if (ecs::safe_beam(*player, beam.nodes, beam.next, player->radius + beam.radius)) continue;
+      auto const& key = beam.nodes.front().key;
+      for (auto& track: tracks) {
+        auto const& pose = track.pose;
+        if (pose.role == ecs::TrackRole::enemy_shot && pose.key.manager == key.manager && pose.key.object == key.object)
+          track.guarded = true;
+      }
+      blocked = true;
+    }
+    for (auto& track: tracks) {
+      auto const& pose = track.pose;
+      if (!pose.lethal || (pose.role != ecs::TrackRole::enemy_shot && pose.role != ecs::TrackRole::enemy)) continue;
+      if (!ecs::safe(*player, pose, player->radius + pose.radius)) {
+        track.guarded = true;
+        blocked       = true;
+      }
+    }
+    return blocked;
+  };
+  if (player->lethal && sweep() && (player->to.x != player->from.x || player->to.y != player->from.y)) {
+    player->to    = player->from;
+    input_pending = true;
+    sweep();
+  }
+  for (auto& track: tracks) {
+    auto& pose = track.pose;
+    if (pose.role != ecs::TrackRole::player) continue;
+    if (pose.key != player->key || pose.hold) track.guarded = true;
+    else pose.to = player->to;
+  }
+  resolved = true;
+  return true;
+}
+
+auto
+DrawSnapshot::attach(std::size_t child, ecs::MotionSnapshot const& parent, ecs::Point origin, double turn, bool inherit)
+  -> void {
+  auto&      track = tracks[child];
+  auto&      p     = track.pose;
+  auto const local = p.from - origin, delta = inherit ? ecs::Point{} : p.to - p.from;
+  auto const center = origin + (parent.to - parent.from);
+  auto const base   = nodes.size();
+  nodes.push_back({
+    .key = parent.key, .first = {origin},
+         .last = {center, turn},
+         .omega = turn
+  });
+  nodes.push_back(
+    {.key        = p.key,
+     .parent_key = parent.key,
+     .first      = {local},
+     .last       = {local + ecs::Pose{{}, -turn}.transform(delta)},
+     .parent     = base}
+  );
+  track.node = base + 1;
+  composed.resize(nodes.size());
+  p.to      = ecs::Pose{center, turn}.transform(local) + delta;
+  p.smooth  = false;
+  p.easing  = 0;
+  // The linear-interpolation remainder is bounded by max |p''| / 8.
+  p.padding = (turn * turn * (std::hypot(local.x, local.y) + std::hypot(delta.x, delta.y))
+               + 2. * std::abs(turn) * std::hypot(delta.x, delta.y))
+            / 8.;
+}
+
+auto DrawSnapshot::bind_followers() -> void {
+  auto remember = [&](ecs::MotionSnapshot const& anchor) {
+    if (history.entries.size() >= capacity || history.find(anchor.key)) return;
+    auto const* old   = prior.find(anchor.key);
+    auto&       entry = history.entries.emplace_back(old ? *old : ecs::MotionHistory{});
+    entry.track       = tracks.size();
+    static_cast<void>(entry.push(anchor, tick));
+    history.index[history.slot(anchor.key)] = static_cast<unsigned>(history.entries.size());
+  };
+  if (player) remember(*player);
+  for (auto const& enemy: enemies) remember(enemy);
+  for (auto i = 0uz; i < tracks.size(); ++i) {
+    auto& track = tracks[i];
+    auto& pose  = track.pose;
+    if (pose.role != ecs::TrackRole::visual || pose.hold || track.node != ecs::PoseNode::root) continue;
+    auto const* h = history.find(pose.key);
+    if (!h || h->count < 3) continue;
+    auto const follows = [&](ecs::MotionSnapshot const& anchor) {
+      auto const* a = history.find(anchor.key);
+      if (!a || a->count < 3 || anchor.key.manager != pose.key.manager) return false;
+      auto const offset = pose.from - anchor.from;
+      auto       moved  = false;
+      for (auto j = 1uz; j + 1 < h->points.size(); ++j) {
+        auto const d = (h->points[j] - a->points[j]) - offset;
+        if (d.x != 0 || d.y != 0) return false;
+        moved |= a->points[j].x != anchor.from.x || a->points[j].y != anchor.from.y;
+      }
+      return moved || (offset.x == 0. && offset.y == 0.);
+    };
+    if (player && follows(*player)) attach(i, *player, player->from, 0., true);
+    else
+      for (auto const& enemy: enemies) {
+        if (!follows(enemy)) continue;
+        auto const* sample = history.find(enemy.key);
+        auto const& source = sample && sample->track < tracks.size() ? tracks[sample->track].pose : enemy;
+        attach(i, source, source.from, 0., true);
+        break;
+      }
+  }
+}
+
+auto DrawSnapshot::prepare_motion() -> void {
+  bind_followers();
+  for (auto i = 0uz; i < tracks.size(); ++i) {
+    auto const& p = tracks[i].pose;
+    if (p.cohort && !p.hold && !p.planned && !p.easing && tracks[i].node == ecs::PoseNode::root) order.push_back(i);
+  }
+  auto const group = [&](std::size_t i) {
+    auto const& p = tracks[i].pose;
+    return std::pair{p.role, p.cohort};
+  };
+  ranges::sort(order, {}, group);
+  for (auto remaining = std::span{order}; !remaining.empty();) {
+    auto const key   = group(remaining.front());
+    auto const size  = static_cast<std::size_t>(ranges::find_if(remaining, [&](auto i) {
+      return group(i) != key;
+    }) - remaining.begin());
+    auto const batch = remaining.first(size);
+    remaining        = remaining.subspan(size);
+    if (size < 3) continue;
+    sources.clear();
+    destinations.clear();
+    for (auto i: batch) {
+      sources.push_back(tracks[i].pose.from);
+      destinations.push_back(tracks[i].pose.to);
+    }
+    auto const fit = ecs::Similarity::fit(sources, destinations);
+    if (!fit || (fit->angle == 0. && fit->scale == 1.)) continue;
+    auto const map = ecs::Pose{fit->end, fit->angle, fit->scale};
+    // Accept only fits within float vertex rounding at the current raster magnitude.
+    if (!ranges::all_of(batch, [&](auto i) {
+      auto const& p     = tracks[i].pose;
+      auto const  error = map.transform(p.from - fit->start) - p.to;
+      return std::hypot(error.x, error.y) <= affine_tolerance * ranges::max(1., std::hypot(p.to.x, p.to.y));
+    }))
+      continue;
+    auto const rate  = std::hypot(std::log(fit->scale), fit->angle);
+    auto const chord = std::hypot(1. - fit->scale * std::cos(fit->angle), fit->scale * std::sin(fit->angle));
+    if (chord == 0.) continue;
+    for (auto i: batch) {
+      auto&      p      = tracks[i].pose;
+      auto const travel = map.transform(p.from - fit->start) - p.from;
+      auto const error  = p.to - p.from - travel;
+      auto const drift  = std::hypot(error.x, error.y) / fit->scale;
+      // Bound the exponential path's second derivative, including the blended residual.
+      p.padding         = ranges::max(1., fit->scale)
+                        * rate
+                        * (rate * (std::hypot(travel.x, travel.y) / chord + drift) + 2. * drift)
+                        / 8.;
+      p.smooth          = false;
+      tracks[i].ring    = rings.size();
+    }
+    rings.push_back(*fit);
+  }
+}
+
+auto DrawSnapshot::project(double u) noexcept -> bool {
+  if (!valid || !(u >= last_phase && u < 1.) || projected.size() != original.size()) return false;
+  for (auto& node: nodes)
+    if (player && node.parent == ecs::PoseNode::root && node.key == player->key)
+      node.last.center = node.first.center + (player->to - player->from);
+  if (!ecs::compose(nodes, composed, u)) return false;
+  for (auto const& track: tracks) {
+    auto const  index  = track.index;
+    auto const& p      = track.pose;
+    auto const  fixed  = track.guarded || p.hold || u == 0.;
+    auto        offset = ecs::Point{};
+    if (!fixed) {
+      if (track.node != ecs::PoseNode::root) offset = composed[track.node].center - p.from;
+      else if (track.ring != ecs::PoseNode::root) offset = rings[track.ring].at(p.from, p.to, u) - p.from;
+      else offset = p.at(u) - p.from;
+    }
+    if (!offset.finite()) return false;
+    auto const affine   = !fixed && (p.omega != 0. || p.ratio_x != 1. || p.ratio_y != 1.);
+    auto const rotation = affine ? p.omega * u : 0.;
+    auto const sx       = affine ? ecs::interpolate_scale(1., p.ratio_x, u) : 1.;
+    auto const sy       = affine ? ecs::interpolate_scale(1., p.ratio_y, u) : 1.;
+    auto       xx = 1., xy = 0., yx = 0., yy = 1.;
+    if (affine) {
+      auto const c = std::cos(p.angle), s = std::sin(p.angle);
+      auto const a = std::cos(p.angle + rotation), b = std::sin(p.angle + rotation);
+      xx = a * sx * c + b * sy * s;
+      xy = a * sx * s - b * sy * c;
+      yx = b * sx * c - a * sy * s;
+      yy = b * sx * s + a * sy * c;
+    }
+    auto const transform = [&](float& x, float& y) {
+      if (affine) {
+        auto const dx = x - p.pivot.x, dy = y - p.pivot.y;
+        x = static_cast<float>(p.pivot.x + offset.x + xx * dx + xy * dy);
+        y = static_cast<float>(p.pivot.y + offset.y + yx * dx + yy * dy);
+      } else {
+        x += static_cast<float>(offset.x);
+        y += static_cast<float>(offset.y);
+      }
+      return std::isfinite(x) && std::isfinite(y);
+    };
+    if (track.count) {
+      if (vertices.size() != slice.size() || index > slice.size() || track.count > slice.size() - index) return false;
+      for (auto j = index; j < index + track.count; ++j) {
+        auto& dst = slice[j];
+        dst       = vertices[j];
+        if (!fixed && !transform(dst.x, dst.y)) return false;
+      }
+      continue;
+    }
+    if (index >= original.size()) return false;
+    auto& dst = projected[index];
+    dst       = original[index];
+    if (fixed) continue;
+    if (!transform(dst.x, dst.y)) return false;
+    if (dst.mode == gfx::sprite_mode::transformed_quad) {
+      if (!transform(dst.z, dst.w) || !transform(dst.h, dst.origin_x) || !transform(dst.origin_y, dst.angle_rad))
+        return false;
+    } else if (affine) {
+      dst.w         *= static_cast<float>(sx);
+      dst.h         *= static_cast<float>(sy);
+      dst.origin_x  *= static_cast<float>(sx);
+      dst.origin_y  *= static_cast<float>(sy);
+      dst.angle_rad += static_cast<float>(rotation);
+    }
+  }
+  return true;
+}
+
+auto RenderSession::capture_draws(gfx::RenderFrame& src, bool tail) -> void {
+  auto& snapshot = preview;
+  if (!snapshot.capture || !snapshot.valid || snapshot.tracks.empty()) return;
+  auto reject = [&] { snapshot.reject(DrawSnapshot::Reason::resource); };
+  if (src.presents.size() != 1 || src.passes.empty() || instances_.size() > DrawSnapshot::capacity) return reject();
+  auto const& present_pass = src.presents.front();
+  auto const  split        = !tail && text_layer_.generation && present_pass.destination == text_layer_;
+  auto const  source       = tail ? text_layer_ : canvas;
+  if (present_pass.source != source || (!split && present_pass.destination != output)) return reject();
+  if (!tail) {
+    snapshot.original  = instances_;
+    snapshot.projected = snapshot.original;
+    snapshot.with_text = split;
+  }
+  auto allocate = [&](gfx::RenderTargetHandle& target, gfx::RenderTargetDesc desc) {
+    if (target.generation) return true;
+    auto result = with_renderer([&](auto& gpu) { return gpu.create_render_target(desc); });
+    if (!result) return false;
+    target = *result;
+    return true;
+  };
+  if (!allocate(
+        snapshot.canvas,
+        {static_cast<unsigned>(std::lround(static_cast<float>(width) * scale)),
+         static_cast<unsigned>(std::lround(static_cast<float>(height) * scale)),
+         true,
+         static_cast<std::uint8_t>(canvas_antialias ? 4 : 1),
+         canvas_format_}
+      ))
+    return reject();
+  if (split && !allocate(snapshot.layer, {device.width, device.height, false, 1, canvas_format_})) return reject();
+  auto& copy                   = tail ? snapshot.text : snapshot.scene;
+  copy                         = src;
+  copy.timings                 = nullptr;
+  auto const target            = tail ? snapshot.layer : snapshot.canvas;
+  copy.presents.front().source = target;
+  if (split) copy.presents.front().destination = snapshot.layer;
+  // Replay the original pass order. A render target handle includes its generation.
+  // Establish all aliases first, so a read before the first write can see H[k-1].
+  if (!tail) active_replicas_ = 0;
+  auto find = [&](gfx::RenderTargetHandle logical) -> Replica* {
+    for (auto& entry: std::span{replicas_}.first(active_replicas_))
+      if (entry.logical == logical) return &entry;
+    return nullptr;
+  };
+  auto texture = [&](gfx::RenderTargetHandle value) {
+    return with_renderer([&](auto& gpu) { return gpu.render_target_texture(value); }).value_or(gfx::TextureHandle{});
+  };
+  auto seen_canvas = tail;
+  for (auto const& pass: src.passes) {
+    if (pass.target == source) {
+      // Device::clear_render_target materializes the full canvas rectangle.
+      // Both the implicit and explicit full clear erase the previous slice.
+      auto const full = area({0, 0, width, height});
+      if (!seen_canvas && (!pass.clear.enabled || (pass.clear_rect != gfx::Region{} && pass.clear_rect != full)))
+        return reject();
+      seen_canvas = true;
+      continue;
+    }
+    if (tail || !pass.target.generation || pass.target == output) return reject();
+    if (find(pass.target)) continue;
+    gfx::RenderTargetDesc desc{};
+    auto const persistent = ranges::find_if(images, [&](auto const& image) { return image->rt == pass.target; });
+    if (persistent != images.end()) {
+      auto const& image = **persistent;
+      desc              = {image.rt_width, image.rt_height, true, 1, image.rt_format};
+    } else {
+      auto const scratch = ranges::find(scratch_, pass.target, &Snapshot::target);
+      if (scratch == scratch_.end() || !pass.copy_source.generation) return reject();
+      desc = {scratch->width, scratch->height, false, 1, scratch->format};
+    }
+    if (active_replicas_ >= gfx::submission_capacity) return reject();
+    if (active_replicas_ == replicas_.size()) replicas_.emplace_back();
+    auto& entry = replicas_[active_replicas_++];
+    if (entry.logical != pass.target) {
+      for (auto old: {entry.private_target, entry.history})
+        if (old.generation) release_resource(with_renderer([&](auto& gpu) { return gpu.destroy_render_target(old); }));
+      entry = {.logical = pass.target, .desc = desc};
+    }
+    if (!allocate(entry.private_target, desc)) return reject();
+    entry.original    = texture(pass.target);
+    entry.replacement = texture(entry.private_target);
+    if (!entry.original.generation || !entry.replacement.generation) return reject();
+    entry.version = 0;
+    entry.seed    = !pass.copy_source.generation && (!pass.clear.enabled || pass.clear_rect != gfx::Region{});
+  }
+  if (!seen_canvas) return reject();
+  auto const canvas_texture = texture(canvas);
+  auto const local_canvas   = texture(snapshot.canvas);
+  auto       remap          = [&](gfx::TextureHandle& handle) {
+    if (!handle.generation) return;
+    if (handle == canvas_texture) {
+      handle = local_canvas;
+      return;
+    }
+    for (auto& entry: std::span{replicas_}.first(active_replicas_)) {
+      if (entry.original != handle) continue;
+      if (!entry.version) entry.seed = true;
+      handle = entry.replacement;
+      return;
+    }
+  };
+  for (auto& pass: copy.passes) {
+    for (auto& mesh: pass.meshes) {
+      if (mesh.blend == gfx::blend_mode::inv_destrgb && !pass.backdrop.generation) return reject();
+      remap(mesh.texture);
+    }
+    if (pass.copy_source == canvas) pass.copy_source = snapshot.canvas;
+    else if (auto* entry = find(pass.copy_source)) {
+      if (!entry->version) entry->seed = true;
+      pass.copy_source = entry->private_target;
+    }
+    auto* writer = find(pass.target);
+    pass.target  = writer ? writer->private_target : target;
+    remap(pass.backdrop);
+    for (auto& group: pass.sprites) {
+      if (group.blend == gfx::blend_mode::inv_destrgb && !pass.backdrop.generation) return reject();
+      for (auto& input: group.shader.textures) remap(input);
+      remap(group.texture);
+    }
+    for (auto& draw: pass.draws) {
+      remap(draw.texture);
+      // Projected background vertices, skin palettes and shader constants are
+      // owned by the copied draw. Index spans can still alias an external arena.
+      for (auto& input: draw.shader.textures) remap(input);
+      if (!draw.indices.empty() || (draw.blend == gfx::blend_mode::inv_destrgb && !pass.backdrop.generation))
+        return reject();
+      if (!draw.scratch.empty()) {
+        draw.vertices.assign_range(draw.scratch);
+        draw.scratch = {};
+      }
+      if (!draw.instances.empty()) {
+        if (
+          draw.instance_offset > snapshot.projected.size()
+          || draw.instances.size() > snapshot.projected.size() - draw.instance_offset
+        )
+          return reject();
+        draw.instances = std::span{snapshot.projected}.subspan(draw.instance_offset, draw.instances.size());
+      }
+    }
+    if (writer) ++writer->version;
+  }
+  if (tail) return;
+  // A triangle merge can move the entire run. Bind only after the last merge, in
+  // pass order, and copy any untracked triangles interleaved with tracked ones too.
+  auto run = 0uz;
+  for (auto i = 0uz; i < copy.passes.size() && run < snapshot.meshes.size(); ++i) {
+    auto& rows = copy.passes[i].draws;
+    for (auto j = 0uz; j < rows.size() && run < snapshot.meshes.size(); ++j) {
+      auto&      draw  = rows[j];
+      auto const begin = snapshot.vertices.size();
+      while (run < snapshot.meshes.size()) {
+        auto& mesh = snapshot.meshes[run];
+        if (mesh.pass != i || mesh.draw != j) break;
+        if (snapshot.vertices.size() == begin) {
+          if (draw.vertices.empty() || draw.vertices.size() > DrawSnapshot::capacity * 6 - snapshot.vertices.size())
+            return reject();
+          snapshot.vertices.append_range(draw.vertices);
+        }
+        for (auto& track: std::span{snapshot.tracks}.subspan(mesh.first, mesh.count)) {
+          if (track.index > draw.vertices.size() || track.count > draw.vertices.size() - track.index) return reject();
+          track.index += begin;
+        }
+        mesh.offset = begin;
+        ++run;
+      }
+    }
+  }
+  if (run != snapshot.meshes.size()) return reject();
+  snapshot.slice = snapshot.vertices;
+  for (auto const& mesh: snapshot.meshes) {
+    auto& draw = copy.passes[mesh.pass].draws[mesh.draw];
+    if (draw.vertices.empty()) continue;
+    draw.scratch = std::span{snapshot.slice}.subspan(mesh.offset, draw.vertices.size());
+    draw.vertices.clear();
+  }
+  // Seed a private history exactly once per logic anchor, before its first overwrite.
+  // Every display slice starts from the same immutable surface, including after a failed present.
+  std::vector<gfx::RenderPass> preserve, restore;
+  for (auto& entry: std::span{replicas_}.first(active_replicas_)) {
+    if (!entry.seed) continue;
+    auto desc       = entry.desc;
+    desc.with_depth = false;
+    if (!allocate(entry.history, desc)) return reject();
+    auto blit = [](auto from, auto to) {
+      return gfx::RenderPass{
+        .target = to, .clear = {.enabled = false}, .clear_depth = {.enabled = false}, .copy_source = from
+      };
+    };
+    preserve.push_back(blit(entry.logical, entry.history));
+    restore.push_back(blit(entry.history, entry.private_target));
+  }
+  if (!preserve.empty()) {
+    src.passes.insert_range(src.passes.begin(), preserve);
+    copy.passes.insert_range(copy.passes.begin(), restore);
+  }
+}
+
+auto RenderSession::try_present_extra(
+  std::uint64_t            tick,
+  std::uint64_t            epoch,
+  double                   u,
+  chrono::nanoseconds remaining,
+  ExtraBudget              budget,
+  bool                     base
+) -> bool {
+  namespace chrono = std::chrono;
+  auto& snapshot   = preview;
+  snapshot.gpu.record(std::exchange(snapshot.samples.extra.ready, {}));
+  budget.cpu     = ranges::max(budget.cpu, snapshot.cpu.p99);
+  budget.gpu     = ranges::max(budget.gpu, snapshot.gpu.p99);
+  budget.present = ranges::max(budget.present, snapshot.present.p99);
+  auto skip      = [&] {
+    ++snapshot.skipped;
+    return false;
+  };
+  if (
+    failed
+    || !last_present_
+    || !snapshot.committed
+    || snapshot.tick != tick
+    || snapshot.epoch != epoch
+    || !budget.admits(remaining)
+    || (overlay && overlay->visible())
+  )
+    return skip();
+  auto const start  = chrono::steady_clock::now();
+  auto const moving = snapshot.valid && !snapshot.tracks.empty();
+  if (base && !moving) return skip();
+  if (moving && !snapshot.project(u)) return skip();
+  if (!moving && snapshot.last_phase > 0) return skip();
+  if (!budget.admits(
+        remaining - chrono::duration_cast<chrono::nanoseconds>(chrono::steady_clock::now() - start)
+      ))
+    return skip();
+  auto const shown = with_renderer([&](auto& gpu) {
+    auto const split = moving && snapshot.with_text;
+    if (!gpu.extra_ready(slot.pending, split)) return false;
+    slot.pending = false;
+    auto& scene  = moving ? snapshot.scene : snapshot.repeat;
+    snapshot.measure(scene, true, true, !split);
+    if (!gpu.submit(scene)) return false;
+    if (split) {
+      snapshot.measure(snapshot.text, true, false, true);
+      if (!gpu.submit(snapshot.text)) return false;
+    }
+    auto const submitted = chrono::steady_clock::now();
+    if (base) {
+      snapshot.cpu.record(chrono::duration_cast<chrono::nanoseconds>(submitted - start));
+      return true;
+    }
+    auto const presented = gpu.present_extra();
+    auto const finished  = chrono::steady_clock::now();
+    snapshot.cpu.record(chrono::duration_cast<chrono::nanoseconds>(submitted - start));
+    snapshot.present.record(chrono::duration_cast<chrono::nanoseconds>(finished - submitted));
+    if (!presented) failed = true;
+    if (device.window && presented.value_or(false)) slot.submitted();
+    return presented.value_or(false);
+  });
+  if (!shown) return skip();
+  if (moving) {
+    snapshot.last_phase = u;
+    ++snapshot.submitted;
+  } else ++snapshot.held;
+  return true;
 }
 
 // A display-only slot must not re-enter script rendering or lose the composited text layer.
@@ -701,8 +1254,8 @@ auto RenderSession::repeat_present() -> bool {
   if (!last_present_ || failed) return false;
   wait_for_slot();
   if (!last_present_ || failed) return false;
-  gfx::RenderFrame repeat;
-  repeat.presents.push_back(*last_present_);
+  auto& repeat = preview.repeat;
+  repeat.presents.assign(1, *last_present_);
   if (failed || !with_renderer([&](auto& gpu) { return gpu.submit(repeat); })) return false;
   auto const start = chrono::steady_clock::now();
   if (!present_frame()) return false;
@@ -721,10 +1274,17 @@ auto RenderSession::flush() -> void {
     && device.height > static_cast<unsigned>(height)
   )
     compose_text();
-  if (frame.presents.size() == 1 && frame.presents.front().destination == output)
+  if (frame.presents.size() == 1 && frame.presents.front().destination == output) {
     last_present_ = frame.presents.front();
+    if (preview.capture) {
+      preview.measure(frame, false, frame.presents.front().source != text_layer_, true);
+      preview.repeat.presents.assign(1, *last_present_);
+      capture_draws(frame, preview.with_text);
+    }
+    preview.committed = preview.capture;
+    preview.capture   = false;
+  } else if (preview.capture && !frame.passes.empty()) preview.valid = false;
   if (!frame.passes.empty() || !frame.presents.empty()) {
-    if (hooks_.submitted) hooks_.submitted(frame.passes.size());
     if (!with_renderer([&](auto& gpu) { return gpu.submit(frame); })) {
       failed = true;
       if (!with_renderer([&](auto& gpu) { return gpu.telemetry(); }).device_removed)
@@ -1134,7 +1694,15 @@ auto RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
           v[0].diffuse_color,
           gfx::sprite_mode::transformed_quad
         };
-        if (!trim || trim_quad(quad, *image)) instances_.push_back(quad);
+        if (!trim || trim_quad(quad, *image)) {
+          if (preview.drawing) preview.mark(instances_.size(), *preview.drawing);
+          else if (!preview.pending.empty()) {
+            auto const index = static_cast<std::size_t>(j) / 2;
+            if (index >= preview.pending.size()) preview.valid = false;
+            else preview.mark(instances_.size(), preview.pending[index]);
+          }
+          instances_.push_back(quad);
+        }
       }
       if (instances_.size() == start) return;
       if (!can_merge()) {
@@ -1282,13 +1850,37 @@ auto RenderSession::submit_vertices(VertexStream stream, std::shared_ptr<GpuImag
         break;
       case Primitive::points: emit(i); break;
       }
+  auto capture_mesh = [&] {
+    if (!preview.valid || (!preview.drawing && preview.pending.empty())) return;
+    auto const total = rows.back().scratch.size();
+    if (format || !next || total < next || (!preview.drawing && preview.pending.size() * 6 != next)) {
+      preview.reject(DrawSnapshot::Reason::geometry);
+      return;
+    }
+    auto const first  = preview.tracks.size();
+    // The resolved pass is authoritative, including inherited effects. Custom vertex
+    // programs may still expect local positions and supply their own WORLD matrix.
+    auto       record = [&](std::size_t index, ecs::MotionSnapshot pose, std::size_t length) {
+      if (binding.vertex) pose.freeze();
+      pose.pivot = pose.pivot - ecs::Point{static_cast<double>(viewport.x), static_cast<double>(viewport.y)};
+      preview.mark(index, pose, length);
+    };
+    if (preview.drawing) record(total - next, *preview.drawing, next);
+    else
+      for (auto j = 0uz; j < preview.pending.size(); ++j) record(total - next + j * 6, preview.pending[j], 6);
+    preview.meshes.push_back(
+      {.pass = frame.passes.size() - 1, .draw = rows.size() - 1, .first = first, .count = preview.tracks.size() - first}
+    );
+  };
   if (image) image->bind_texture(draw, mip);
   if (previous && rows.size() > 1 && gfx::merge_triangles(arena_, rows[rows.size() - 2], draw)) {
     if (image && !image->glyph && draw.texture.generation) epoch_.touch(image->stamp);
     rows.pop_back();
+    capture_mesh();
     adjacent_sprite = true;
     return;
   }
+  capture_mesh();
   publish(draw);
   meshes  += format >= 2;
   shaders += static_cast<bool>(binding.shader.generation);

@@ -114,9 +114,17 @@ struct DelayPolicy {
   double fall_ratio{1.0};
 };
 
-struct FrameSchedule {
-  unsigned logic_steps{1};
-  double   alpha{1};
+enum class SlotKind : std::uint8_t { base, extra };
+enum class PhaseTier : std::uint8_t { direct, fixed, continuous };
+
+struct DisplaySlot {
+  SlotKind                 kind{SlotKind::base};
+  PhaseTier                tier{PhaseTier::direct};
+  std::uint64_t            tick{}, epoch{};
+  chrono::nanoseconds time{}, remaining{};
+  double                   residual{};
+  unsigned                 logic_steps{1};
+  double                   alpha{1};
 };
 
 struct Pacing {
@@ -137,7 +145,9 @@ class FramePacer {
  public:
   auto configure(Pacing config) -> status;
 
-  [[nodiscard]] auto schedule() noexcept -> FrameSchedule;
+  [[nodiscard]] auto schedule() noexcept -> DisplaySlot;
+
+  [[nodiscard]] auto split() const noexcept -> bool { return split_; }
 
   auto period() const -> chrono::nanoseconds { return period_; }
 
@@ -147,12 +157,18 @@ class FramePacer {
 
   auto work_p99() const -> chrono::nanoseconds { return p99_; }
 
+  [[nodiscard]] auto epoch() const noexcept -> std::uint64_t { return generation_; }
+
+  [[nodiscard]] auto gpu_p99() const noexcept -> chrono::nanoseconds { return gpu_p99_; }
+
+  auto record_base_gpu(chrono::nanoseconds cost) noexcept -> void;
   auto dynamic_delay() const -> chrono::nanoseconds;
 
   auto reset_deadline() -> void {
     reset_phase();
     warmup_ = warmup_frames;
-    count_ = cursor_ = 0;
+    count_ = cursor_ = gpu_count_ = gpu_cursor_ = 0;
+    gpu_p99_                                    = {};
     start_ = work_ = p99_ = delay_ = {};
     // record_work only examines the populated prefix, so old samples are unreachable.
   }
@@ -160,7 +176,12 @@ class FramePacer {
  private:
   auto reset_phase() -> void {
     last_slot_.reset();
-    phase_    = 0;
+    phase_     = 0;
+    phase_num_ = 0;
+    carry_     = 0;
+    variable_  = false;
+    last_jitter_.reset();
+    extra_    = false;
     origin_   = {};
     anchored_ = false;
     previous_ = {};
@@ -223,7 +244,16 @@ class FramePacer {
   std::uint64_t                      generation_{};
   Pacing                             config_;
   std::optional<chrono::nanoseconds> last_slot_;
+  std::optional<chrono::nanoseconds> last_jitter_;
   double                             phase_{};
+  std::uint64_t                      tick_{};
+  unsigned                           numerator_{}, denominator_{}, phase_num_{};
+  chrono::nanoseconds                logic_period_{};
+  std::int64_t                       slot_divisor_{1}, slot_remainder_{}, carry_{};
+  bool                               variable_{}, extra_{};
+  pacing::FrameIntervals             gpu_samples_{};
+  std::size_t                        gpu_count_{}, gpu_cursor_{};
+  chrono::nanoseconds                gpu_p99_{};
   bool                               split_{};
   chrono::nanoseconds                period_{16'666'667};
   chrono::nanoseconds                origin_{};
@@ -357,6 +387,13 @@ class InputState {
   auto reset_mouse() -> void;
   auto reset_pads() -> void;
   auto key(std::size_t scan) const -> key_state;
+
+  [[nodiscard]] auto peek_key(std::size_t scan) const noexcept -> bool { return keys_.peek(scan); }
+
+  [[nodiscard]] auto peek_pad(std::size_t slot, std::size_t button) const noexcept -> bool {
+    return slot < pads_.size() && pads_[slot].peek(button);
+  }
+
   auto held_frames(std::size_t scan) const -> std::uint32_t;
   auto released_frames(std::size_t scan) const -> std::uint32_t;
   auto mouse_button(std::size_t button) const -> key_state;
@@ -381,6 +418,10 @@ class InputState {
       if (index >= capacity) return;
       live.reset(index);
       tapped.reset(index);
+    }
+
+    [[nodiscard]] auto peek(std::size_t index) const noexcept -> bool {
+      return index < capacity && (live[index] || tapped[index]);
     }
 
     auto commit() -> void {

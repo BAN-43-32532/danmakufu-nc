@@ -2,6 +2,9 @@
 set_property(SOURCE replay.cpp component.cpp APPEND PROPERTY COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU>:-fno-module-lazy>")
 add_test(NAME legacy_boundary COMMAND pwsh -NoProfile -File "${PROJECT_SOURCE_DIR}/test/legacy.ps1"
     -Database "${PROJECT_BINARY_DIR}/compile_commands.json")
+foreach(backend IN ITEMS d3d11 d3d12 vulkan)
+    add_test(NAME preview_${backend} COMMAND dnc_preview_test ${backend})
+endforeach()
 foreach(name IN ITEMS audio pacing text platform overlay graphics shader vulkan log unicode job latency resource residency replay algorithm simd ecs collision script diagnostic jit world vm scene stg component)
     set(target dnc_${name}_test)
     string(REGEX REPLACE "^ecs$" "ecs_native" unit "${name}")

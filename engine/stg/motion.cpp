@@ -359,13 +359,7 @@ auto MovePattern::move_line() -> void {
     }
     double t = static_cast<double>(duration_ - --frame_stop_) / duration_;
     speed_   = line_derivative(t) * speed_rate_;
-    switch (easing_) {
-    case 1 : t = t * t * (3. - 2. * t); break;
-    case 2 : t = t * t * t * (10. + t * (6. * t - 15.)); break;
-    case 3 : t *= t; break;
-    case 4 : t = t * (2. - t); break;
-    default: break;
-    }
+    t        = ecs::line_fraction(easing_, t);
     auto x = pos_to_.x + (to_x_ - pos_to_.x) * t, y = pos_to_.y + (to_y_ - pos_to_.y) * t;
     target_->set_position_x(x);
     target_->set_position_y(y);
@@ -449,7 +443,7 @@ auto MovePattern::set_at_speed(Position destination, double speed) -> void {
   frame_stop_    = static_cast<int>(frames);
   if (extended_) {
     frame_stop_ = static_cast<int>(ranges::min(frames + .001, static_cast<double>(std::numeric_limits<int>::max())));
-    speed_ = frame_stop_ ? dist / frame_stop_ : 0.;
+    speed_      = frame_stop_ ? dist / frame_stop_ : 0.;
   }
 }
 
@@ -627,6 +621,62 @@ auto MotionBody::valid_motion() const noexcept -> bool {
       && std::isfinite(p.angular_velocity_)
       && std::isfinite(p.max_speed_)
       && std::isfinite(p.max_speed_y_);
+}
+
+auto MotionBody::preview(MotionInput input, ecs::MotionSnapshot* pose) const noexcept
+  -> std::expected<Position, PreviewError> {
+  // copy_motion materializes resident double lanes. The detached destination has no arena,
+  // plan store, event sink or ECS slot. Only the local pattern may mutate this value.
+  if (!valid_motion()) return std::unexpected(PreviewError::invalid);
+  MotionBody value;
+  value.copy_motion(*this);
+  if (pending_ && (pattern_ || extended_)) {
+    // Bound FIFO inspection to one cache line of plan references per object.
+    constexpr auto plan_limit = 64uz / sizeof(MovePattern const*);
+    auto           count      = 0uz;
+    auto           error      = PreviewError::capacity;
+    if (!domain_->plans.inspect_due(
+          motion_id_, {.frame = static_cast<int>(frame_pattern_), .extended = extended_}, [&](MovePattern next) {
+      if (++count > plan_limit) return false;
+      if (extended_ && next.id_shot_data_ != MovePattern::NO_CHANGE) {
+        error = PreviewError::image;
+        return false;
+      }
+      next.target_   = &value;
+      next.resident_ = false;
+      value.attach_reserved_pattern(next);
+      return true;
+    }
+        ))
+      return std::unexpected(error);
+  }
+  if (auto* pattern = value.pattern_) {
+    if (pattern->relative_pending()) return std::unexpected(PreviewError::relative);
+    if (pattern->type_code() == MovePattern::TYPE_OTHER && (!input.item_known || (input.player_alive && !input.player)))
+      return std::unexpected(PreviewError::input);
+    if (!value.valid_motion()) return std::unexpected(PreviewError::invalid);
+    pattern->apply_movement({.player_position = [&] { return input.player; }, .player_alive = [&] {
+      return input.player_alive;
+    }, .attracted = [&](unsigned) { return input.attracted; }, .extended = extended_});
+  }
+  if (!std::isfinite(value.pos_x_) || !std::isfinite(value.pos_y_)) return std::unexpected(PreviewError::invalid);
+  if (pose) {
+    pose->planned = plan_due();
+    if (
+      pattern_
+      && !pose->planned
+      && pattern_->type_code() == MovePattern::TYPE_LINE
+      && pattern_->type_line_ == LineKind::frame
+      && pattern_->frame_stop_ > 0
+      && pattern_->duration_ > 0
+    ) {
+      pose->duration = pattern_->duration_;
+      pose->frame    = pose->duration - pattern_->frame_stop_;
+      pose->easing   = pattern_->easing_;
+    }
+    if (pose->native_spin) pose->omega += radians(value.get_direction_angle() - get_direction_angle());
+  }
+  return Position{value.pos_x_, value.pos_y_};
 }
 
 auto MotionBody::step(MotionContext const& context) -> void {

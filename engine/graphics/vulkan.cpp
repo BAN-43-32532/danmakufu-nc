@@ -108,6 +108,11 @@ struct Device: vk::Instance {
   PFN_vkBeginCommandBuffer                      begin_command_buffer{};
   PFN_vkEndCommandBuffer                        end_command_buffer{};
   PFN_vkQueueSubmit                             queue_submit{};
+  PFN_vkCreateQueryPool                         create_query_pool{};
+  PFN_vkDestroyQueryPool                        destroy_query_pool{};
+  PFN_vkGetQueryPoolResults                     get_query_results{};
+  PFN_vkCmdResetQueryPool                       reset_queries{};
+  PFN_vkCmdWriteTimestamp                       write_timestamp{};
   PFN_vkCreateFence                             create_fence{};
   PFN_vkDestroyFence                            destroy_fence{};
   PFN_vkResetFences                             reset_fences{};
@@ -290,6 +295,11 @@ struct Device: vk::Instance {
           && entry(begin_command_buffer, "vkBeginCommandBuffer")
           && entry(end_command_buffer, "vkEndCommandBuffer")
           && entry(queue_submit, "vkQueueSubmit")
+          && entry(create_query_pool, "vkCreateQueryPool")
+          && entry(destroy_query_pool, "vkDestroyQueryPool")
+          && entry(get_query_results, "vkGetQueryPoolResults")
+          && entry(reset_queries, "vkCmdResetQueryPool")
+          && entry(write_timestamp, "vkCmdWriteTimestamp")
           && entry(create_fence, "vkCreateFence")
           && entry(destroy_fence, "vkDestroyFence")
           && entry(reset_fences, "vkResetFences")
@@ -437,6 +447,8 @@ struct Retired {
 };
 
 struct Frame {
+  VkQueryPool                  timer{};
+  GpuSample::Tag               tag{};
   VkCommandBuffer              cmd{};
   VkFence                      fence{};
   VkSemaphore                  acquired{};
@@ -534,7 +546,8 @@ constexpr auto blend_state(blend_mode mode, blend_profile profile, bool fused = 
 }  // namespace
 
 struct VulkanBackend::Impl: Device {
-  static constexpr unsigned                              ring_size = 3;
+  // One previous submission, scene, optional text, swap blit and a free Base entry.
+  static constexpr unsigned                              ring_size = 5;
   shader::Cache                                          disk_cache{};
   bool                                                   initialized{}, tearing{}, rebuild{}, preparing_depth{};
   unsigned                                               width{}, height{};
@@ -693,6 +706,7 @@ struct VulkanBackend::Impl: Device {
     if (commands) destroy_command_pool(device, commands, nullptr);
     for (auto& frame: frames) {
       if (frame.pool) destroy_descriptor_pool(device, frame.pool, nullptr);
+      if (frame.timer) destroy_query_pool(device, frame.timer, nullptr);
       if (frame.fence) destroy_fence(device, frame.fence, nullptr);
       if (frame.acquired) destroy_semaphore(device, frame.acquired, nullptr);
       release(frame.stream);
@@ -1981,7 +1995,7 @@ struct VulkanBackend::Impl: Device {
     return ok;
   }
 
-  [[nodiscard]] auto display() -> bool {
+  [[nodiscard]] auto display(bool* skipped = nullptr) -> bool {
     if (rebuild) {
       stats.display_hdr   = query_display_hdr(target_window);
       auto prior_encoding = stats.active_hdr;
@@ -1994,8 +2008,14 @@ struct VulkanBackend::Impl: Device {
     if (rebuild) return true;
     if (!begin()) return false;
     unsigned   i{};
-    auto const acquired =
-      acquire_next_image_khr(device, swap.chain, std::numeric_limits<std::uint64_t>::max(), current->acquired, {}, &i);
+    auto const acquired = acquire_next_image_khr(
+      device, swap.chain, skipped ? 0 : std::numeric_limits<std::uint64_t>::max(), current->acquired, {}, &i
+    );
+    if (skipped && (acquired == VK_TIMEOUT || acquired == VK_NOT_READY || acquired == VK_ERROR_OUT_OF_DATE_KHR)) {
+      *skipped = true;
+      rebuild  = acquired == VK_ERROR_OUT_OF_DATE_KHR;
+      return check(end_command_buffer(cmd));
+    }
     if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
       static_cast<void>(check(end_command_buffer(cmd)));
       rebuild = true;
@@ -2006,7 +2026,9 @@ struct VulkanBackend::Impl: Device {
       static_cast<void>(check(end_command_buffer(cmd)));
       return false;
     }
-    if (swap.in_flight[i]) {
+    // Extra submits to the same ordered queue and waits on the acquire semaphore.
+    // It never needs a host wait on an earlier use of this acquired image.
+    if (!skipped && swap.in_flight[i]) {
       for (auto& frame: frames) {
         if (frame.serial == swap.in_flight[i] && !wait(frame)) {
           static_cast<void>(check(end_command_buffer(cmd)));
@@ -2338,6 +2360,29 @@ auto VulkanBackend::submit(RenderFrame const& frame) -> status {
     || !d.begin(*bytes + draws * (sizeof(Constants) + 2 * d.alignment))
   )
     return unavailable;
+  // A timer belongs to the same fence as its command buffer. Only read retired pairs.
+  auto& slot = *d.current;
+  if (frame.samples && !frame.tag.extra && d.properties.limits.timestampComputeAndGraphics) {
+    auto ci       = info<VkQueryPoolCreateInfo>(VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO);
+    ci.queryType  = VK_QUERY_TYPE_TIMESTAMP;
+    ci.queryCount = 2;
+    for (auto& page: d.frames) {
+      if (!page.timer && d.create_query_pool(d.device, &ci, nullptr, &page.timer) != VK_SUCCESS) page.timer = {};
+    }
+  }
+  if (slot.timer && frame.samples) {
+    std::array<std::uint64_t, 2> ticks{};
+    if (
+      slot.tag.serial
+      && d.get_query_results(
+           d.device, slot.timer, 0, 2, sizeof(ticks), ticks.data(), sizeof(ticks.front()), VK_QUERY_RESULT_64_BIT
+         ) == VK_SUCCESS
+    )
+      frame.samples->receive(slot.tag, static_cast<double>(ticks[1] - ticks[0]) * d.properties.limits.timestampPeriod);
+    d.reset_queries(d.cmd, slot.timer, 0, 2);
+    d.write_timestamp(d.cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, slot.timer, 0);
+  }
+  slot.tag = {};
   d.changes.clear();
   d.recording = &d.changes;
   for (auto h: d.fresh)
@@ -2345,12 +2390,27 @@ auto VulkanBackend::submit(RenderFrame const& frame) -> status {
   for (auto const& pass: frame.passes) d.record(pass);
   for (auto const& pass: frame.presents) d.record(pass);
   d.recording = nullptr;
+  if (slot.timer && frame.samples) d.write_timestamp(d.cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, slot.timer, 1);
   if (!d.send()) {
     for (auto const& change: d.changes | views::reverse) change.image->layout = change.before;
     return unavailable;
   }
+  if (slot.timer && frame.samples) slot.tag = frame.tag;
   d.fresh.clear();
   return {};
+}
+
+auto VulkanBackend::extra_ready(bool, bool split) noexcept -> bool {
+  if (!impl_ || !impl_->valid() || impl_->rebuild) return false;
+  impl_->update_retired_serial();
+  auto const required = (split ? 2u : 1u) + (impl_->surface ? 1u : 0u);
+  return impl_->submitted - impl_->retired_serial + required < impl_->frames.size();
+}
+
+auto VulkanBackend::present_extra() noexcept -> result<bool> {
+  bool skipped{};
+  if (impl_->surface && !impl_->display(&skipped)) return std::unexpected(error::platform_unavailable);
+  return !skipped;
 }
 
 auto VulkanBackend::wait_for_frame() -> status {

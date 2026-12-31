@@ -59,6 +59,243 @@ struct PivotSource {
   std::vector<std::array<float, 4>> premul;
 };
 
+struct ExtraBudget {
+  using Duration = chrono::nanoseconds;
+  Duration cpu{}, gpu{}, present{}, safety{};
+
+  [[nodiscard]] constexpr auto admits(Duration remaining) const noexcept -> bool {
+    for (auto cost: {cpu, gpu, present, safety}) {
+      if (cost < Duration::zero() || cost >= remaining) return false;
+      remaining -= cost;
+    }
+    return true;
+  }
+};
+
+struct DrawSnapshot {
+  // Bounded by the maximum quad run in a legacy batch. Excess invalidates the group.
+  static constexpr auto capacity = 65536uz;
+
+  struct Track {
+    ecs::MotionSnapshot pose;
+    std::size_t         index{}, count{};
+    bool                guarded{};
+    std::size_t         node{ecs::PoseNode::root}, ring{ecs::PoseNode::root};
+  };
+
+  struct Mesh {
+    std::size_t pass{}, draw{}, offset{}, first{}, count{};
+  };
+
+  struct Beam {
+    std::array<ecs::MotionSnapshot, 2> nodes;
+    std::array<ecs::PoseKey, 2>        next;
+    double                             radius{};
+  };
+
+  std::vector<Beam>          beams;
+  std::vector<Mesh>          meshes;
+  std::vector<gfx::Vertex2d> vertices, slice;
+
+  struct Costs {
+    // One hundred slots give an exact nearest-rank upper percentile.
+    std::array<ExtraBudget::Duration, 100> window{};
+    std::size_t                            count{};
+    ExtraBudget::Duration                  p99{};
+
+    auto record(ExtraBudget::Duration value) noexcept -> void {
+      if (value <= ExtraBudget::Duration::zero()) return;
+      window[count++ % window.size()] = value;
+      auto       sorted               = window;
+      auto const n                    = ranges::min(count, window.size());
+      auto const rank                 = (99 * n - 1) / 100;
+      auto       values               = std::span{sorted}.first(n);
+      ranges::nth_element(values, values.begin() + static_cast<std::ptrdiff_t>(rank));
+      p99 = sorted[rank];
+    }
+  };
+
+  Costs          cpu, gpu, present;
+  gfx::GpuSample samples;
+
+  auto measure(gfx::RenderFrame& frame, bool extra, bool first, bool last) noexcept -> void {
+    if (first) ++samples.issued;
+    frame.samples = &samples;
+    frame.tag     = {samples.issued, extra, first, last};
+  }
+
+  enum class Reason : std::uint8_t {
+    none,
+    geometry,
+    enemy,
+    shot,
+    player,
+    item,
+    script,
+    input,
+    contact,
+    resource,
+    budget,
+    count
+  };
+  Reason reason{};
+
+  auto reject(Reason why) noexcept -> void {
+    if (valid) reason = why;
+    valid = false;
+  }
+
+  // Two generations keep the previous tick immutable during a reordered draw.
+  // At most half of the buckets are occupied, so every probe has a terminating empty slot.
+  struct History {
+    static constexpr auto           buckets = capacity * 2;
+    std::vector<unsigned>           index;
+    std::vector<ecs::MotionHistory> entries;
+
+    auto clear() -> void {
+      if (index.empty()) {
+        index.resize(buckets);
+        entries.reserve(capacity);
+      } else ranges::fill(index, 0u);
+      entries.clear();
+    }
+
+    [[nodiscard]] auto slot(ecs::PoseKey const& key) const noexcept -> std::size_t {
+      // Fibonacci hashing spreads consecutive IDs across the power-of-two table.
+      constexpr auto multiplier = 0x9e3779b97f4a7c15ULL;
+      auto           hash       = (key.manager ^ key.epoch) * multiplier;
+      hash                      = (hash ^ key.object.generation) * multiplier;
+      hash                      = (hash ^ key.primitive) * multiplier;
+      hash                      = (hash ^ key.sequence ^ key.object.id) * multiplier;
+      auto i =
+        static_cast<std::size_t>(hash >> (std::numeric_limits<decltype(hash)>::digits - std::countr_zero(buckets)));
+      while (index[i] && entries[index[i] - 1].key != key) i = (i + 1) % buckets;
+      return i;
+    }
+
+    [[nodiscard]] auto find(ecs::PoseKey const& key) const noexcept -> ecs::MotionHistory const* {
+      if (entries.empty()) return nullptr;
+      auto const at = index[slot(key)];
+      return at ? &entries[at - 1] : nullptr;
+    }
+  };
+
+  History                      history, prior;
+  std::vector<ecs::PoseNode>   nodes;
+  std::vector<ecs::Pose>       composed;
+  std::vector<ecs::Similarity> rings;
+  std::vector<std::size_t>     order;
+  std::vector<ecs::Point>      sources, destinations;
+
+  auto prepare_motion() -> void;
+  auto bind_followers() -> void;
+  auto attach(std::size_t child, ecs::MotionSnapshot const& parent, ecs::Point origin, double turn, bool inherit)
+    -> void;
+
+  std::vector<Track>                   tracks;
+  std::vector<gfx::SpriteInstance>     original, projected;
+  gfx::RenderFrame                     scene, text, repeat;
+  gfx::RenderTargetHandle              canvas{}, layer{};
+  std::span<ecs::MotionSnapshot const> pending{};
+  std::uint64_t                        tick{}, epoch{}, submitted{}, held{}, skipped{};
+  bool                                 experience{}, capture{}, valid{}, with_text{}, committed{};
+  double                               last_phase{};
+  std::optional<ecs::MotionSnapshot>   player;
+  std::vector<ecs::MotionSnapshot>     enemies;
+  std::optional<ecs::MotionSnapshot>   drawing;
+  bool                                 resolved{}, has_items{}, input_pending{};
+
+  [[nodiscard]] auto resolve_player(ecs::Point next, bool known = true) noexcept -> bool;
+
+  auto begin(std::uint64_t anchor, std::uint64_t generation) -> void {
+    std::swap(history, prior);
+    history.clear();
+    tick  = anchor;
+    epoch = generation;
+    tracks.clear();
+    nodes.clear();
+    composed.clear();
+    rings.clear();
+    order.clear();
+    meshes.clear();
+    vertices.clear();
+    beams.clear();
+    reason = Reason::none;
+    player.reset();
+    enemies.clear();
+    drawing.reset();
+    resolved = has_items = input_pending = false;
+    pending                              = {};
+    capture = valid = true;
+    committed = with_text = false;
+    last_phase            = 0.;
+  }
+
+  auto mark(std::size_t instance, ecs::MotionSnapshot const& pose, std::size_t count = 0) -> void {
+    if (!valid) return;
+    if (tracks.size() >= capacity || pose.key.epoch != epoch || !pose.from.finite() || !pose.to.finite()) {
+      valid = false;
+      return;
+    }
+    auto value = pose;
+    if (!pose.key.primitive) {
+      auto const hash = history.slot(pose.key);
+      if (!history.index[hash]) {
+        auto const* old     = prior.find(pose.key);
+        auto&       entry   = history.entries.emplace_back(old ? *old : ecs::MotionHistory{});
+        history.index[hash] = static_cast<unsigned>(history.entries.size());
+        entry.track         = tracks.size();
+        auto const estimate = entry.push(pose, tick);
+        if (entry.count > 1 && !pose.hold) {
+          auto const& last   = old->last;
+          auto const  visual = pose.role == ecs::TrackRole::visual;
+          if (
+            experience
+            && pose.role != ecs::TrackRole::player
+            && pose.role != ecs::TrackRole::item
+            && estimate
+            && pose.from.x == pose.to.x
+            && pose.from.y == pose.to.y
+          )
+            value.to = *estimate;
+          if (visual) {
+            auto const ratio = [](double a, double b) { return a * b > 0 ? b / a : 1.; };
+            entry.delta      = {
+              pose.from - last.center,
+              ecs::arc(pose.angle - last.angle),
+              ratio(last.scale_x, pose.scale_x),
+              ratio(last.scale_y, pose.scale_y)
+            };
+            if (entry.count >= 3) {
+              // Two consecutive float transform differences, each with two rounded inputs.
+              constexpr auto tolerance = 4. * std::numeric_limits<float>::epsilon();
+              if (std::abs(ecs::arc(entry.delta.angle - old->delta.angle)) <= tolerance)
+                value.omega = entry.delta.angle;
+              if (std::abs(entry.delta.sx - old->delta.sx) <= tolerance) value.ratio_x = entry.delta.sx;
+              if (std::abs(entry.delta.sy - old->delta.sy) <= tolerance) value.ratio_y = entry.delta.sy;
+            }
+          }
+          if (pose.role != ecs::TrackRole::player && pose.role != ecs::TrackRole::item)
+            value.tangents(pose.from - last.center);
+        }
+      } else {
+        auto const& first = tracks[history.entries[history.index[hash] - 1].track].pose;
+        if (
+          pose.role == first.role
+          && !pose.hold
+          && !first.hold
+          && pose.from.x == first.from.x
+          && pose.from.y == first.from.y
+        )
+          value = first;
+      }
+    }
+    tracks.push_back({value, instance, count});
+  }
+
+  [[nodiscard]] auto project(double u) noexcept -> bool;
+};
+
 struct RenderSession: engine::preload::Residency {
   PivotSource pivot_source;
 
@@ -122,11 +359,23 @@ struct RenderSession: engine::preload::Residency {
   gfx::pixel_format               canvas_format_{};
   gfx::RenderTargetHandle         text_layer_{};
   std::optional<gfx::PresentPass> last_present_;
+  auto                            capture_draws(gfx::RenderFrame& src, bool tail) -> void;
   auto                            compose_text() -> void;
-  std::vector<Snapshot>           scratch_;
-  unsigned long long              snapshots_{};
-  auto                            scratch_for(gfx::RenderTargetHandle target) -> gfx::RenderTargetHandle;
-  auto                            release_scratch() noexcept -> void;
+
+  struct Replica {
+    gfx::RenderTargetHandle logical{}, private_target{}, history{};
+    gfx::RenderTargetDesc   desc{};
+    gfx::TextureHandle      original{}, replacement{};
+    std::size_t             version{};
+    bool                    seed{};
+  };
+
+  std::vector<Replica>  replicas_;
+  std::size_t           active_replicas_{};
+  std::vector<Snapshot> scratch_;
+  unsigned long long    snapshots_{};
+  auto                  scratch_for(gfx::RenderTargetHandle target) -> gfx::RenderTargetHandle;
+  auto                  release_scratch() noexcept -> void;
 
   auto with_renderer(auto&& fn) -> decltype(auto) { return device_owner_->visit(std::forward<decltype(fn)>(fn)); }
 
@@ -154,12 +403,20 @@ struct RenderSession: engine::preload::Residency {
     return !gfx::uses_logical_canvas(present.filter) && active_scale() > 1.f;
   }
 
-  float interpolation_alpha{1.f};
+  bool   extra_slot{};
+  double interpolation_alpha{};
 
-  [[nodiscard]] auto interpolation_active() const noexcept -> bool {
-    return present.high_refresh && interpolation_alpha < 1.f;
-  }
+  [[nodiscard]] auto interpolation_active() const noexcept -> bool { return present.high_refresh && extra_slot; }
 
+  DrawSnapshot       preview;
+  [[nodiscard]] auto try_present_extra(
+    std::uint64_t            tick,
+    std::uint64_t            epoch,
+    double                   u,
+    chrono::nanoseconds remaining,
+    ExtraBudget              budget,
+    bool                     base = false
+  ) -> bool;
   [[nodiscard]] auto repeat_present() -> bool;
 
   [[nodiscard]] auto subpixel_rendering() const noexcept -> bool { return present.subpixel && scaled_canvas(); }
@@ -1304,7 +1561,7 @@ struct GraphicsHost: session::RenderSession {
   std::vector<std::shared_ptr<preload::GpuImage>> stack;
   std::shared_ptr<preload::GpuImage>              target;
   [[nodiscard]] auto open(SDL_Window* window, session::Extent logical, session::Extent client) -> bool;
-  [[nodiscard]] auto finish(bool display) -> bool;
+  [[nodiscard]] auto finish(bool display, std::optional<engine::FunctionRef<void()>> before_present = {}) -> bool;
   auto               reset_state(math::Mat4 const& camera) -> void;
   auto               clear_area(graphics::Region rect, std::optional<math::Color> color = {}) -> void;
   [[nodiscard]] auto select_target(std::shared_ptr<preload::GpuImage> const& image) -> bool;

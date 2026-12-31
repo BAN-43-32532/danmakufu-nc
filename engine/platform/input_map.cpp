@@ -7,6 +7,15 @@ namespace ranges = std::ranges;
 namespace views = std::views;
 
 namespace engine::input {
+auto KeyReplayManager::peek(int id) const noexcept -> std::optional<int> {
+  auto const it = states_.find(id);
+  if (it == states_.end()) return {};
+  auto state = it->second;
+  for (auto i = cursor_; i < events_.size() && events_[i].frame <= frame_; ++i)
+    if (events_[i].id == id) state = events_[i].state;
+  return state;
+}
+
 auto
 KeyReplayManager::update(bool playing, engine::FunctionRef<int(int)> sample, engine::FunctionRef<void(int, int)> apply)
   -> void {

@@ -57,7 +57,7 @@ auto use_fullscreen_display(GraphicsHost const& host) noexcept -> bool {
 }
 }  // namespace
 
-auto GraphicsHost::finish(bool display) -> bool {
+auto GraphicsHost::finish(bool display, std::optional<engine::FunctionRef<void()>> before_present) -> bool {
   auto&      session    = *this;
   auto const slot_begin = chrono::steady_clock::now();
   if (display) {
@@ -77,11 +77,16 @@ auto GraphicsHost::finish(bool display) -> bool {
   auto const waited = chrono::steady_clock::now() - slot_begin;
   if (session.drill) session.times.slot += chrono::duration<double, std::milli>(waited).count();
   session.flush();
+  // The authoritative canvas and feedback history are committed. Replace only the output,
+  // then present exactly once through the regular Base path.
+  if (display && before_present && !session.failed && session.preview.committed && session.preview.valid)
+    (*before_present)();
   auto const begin = chrono::steady_clock::now();
   auto const ok    = !session.failed && (!display || session.present_frame());
   session.present_time = chrono::duration_cast<chrono::nanoseconds>(chrono::steady_clock::now() - begin + waited);
   auto cleanup = session.drill ? chrono::steady_clock::now() : chrono::steady_clock::time_point{};
   if (session.drill) session.times.present = chrono::duration<double, std::milli>(cleanup - begin).count();
+  if (!ok || !display) session.preview.committed = false;
   if (display && ok && session.device.window) session.slot.submitted();
   if (ok && antialias != canvas_antialias) resize(device.width, device.height, true);
   if (!ok || session.failed) return false;

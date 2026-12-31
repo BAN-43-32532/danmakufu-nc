@@ -28,9 +28,10 @@ void check(bool ok, std::source_location loc = std::source_location::current()) 
 void start(unsigned failure) {
   fault = failure;
   void*                            state{};
-  std::array<std::string_view, 11> args{
+  std::array<std::string_view, 14> args{
     "session.exe",
     "--headless",
+    "--mute=1",
     "--frames",
     "4",
     "--pause-on-blur=1",
@@ -39,6 +40,8 @@ void start(unsigned failure) {
     "--game-fps=75",
     "--audio-rate=96000",
     "--high-refresh=1",
+    "--dynamic-frame-delay=0",
+    "--high-refresh-mode=experience",
     "--audio-speed=follow"
   };
   auto result = executor::init(&state, args);
@@ -46,6 +49,11 @@ void start(unsigned failure) {
   if (fault) check(result == SDL_APP_FAILURE);
   else {
     check(!journal.dialog_log_path().empty());
+    check(starting && !starting->timing.dynamic_frame_delay && starting->experience);
+    starting->input_frozen = true;
+    starting->sample_time  = {};
+    starting->resume_timing();
+    check(!starting->input_frozen && starting->sample_time == chrono::nanoseconds::max());
     for (int i = 0; i != 4; ++i) {
       check(result == SDL_APP_CONTINUE);
       result = executor::iterate(state);
@@ -112,13 +120,29 @@ auto display_matrix() -> void {
 auto stopped_session(bool startup) -> void {
   startup_error = startup;
   void*                                     state{};
-  constexpr std::array<std::string_view, 3> args{"session.exe", "--headless", "--pause-on-blur=1"};
+  constexpr std::array<std::string_view, 4> args{"session.exe", "--headless", "--mute=1", "--pause-on-blur=1"};
   auto const                                result = executor::init(&state, args);
   check(state && starting && starting->instance.locked());
+  check(starting->timing.dynamic_frame_delay && !starting->experience);
   if (startup) {
     check(result == SDL_APP_SUCCESS && !starting->running && !starting->system);
   } else {
     check(result == SDL_APP_CONTINUE && starting->running);
+    auto const                    deadline = starting->sample_time;
+    engine::session::DrawSnapshot preview;
+    preview.begin(1, 1);
+    preview.player = engine::ecs::MotionSnapshot{.key = {.epoch = 1}, .role = engine::ecs::TrackRole::player};
+    preview.mark(
+      0,
+      {
+        .key  = {.epoch = 1, .object = {1, 1}},
+        .from = {        10,                0},
+        .to   = {        14,                0},
+        .role = engine::ecs::TrackRole::enemy_shot
+    }
+    );
+    check(preview.resolve_player({}, false) && preview.tracks.front().pose.at(.5).x == 12.);
+    check(!starting->input_frozen && starting->sample_time == deadline);
     starting->headless = false;
     starting->running  = false;
     check(executor::iterate(state) == SDL_APP_SUCCESS && !starting->blur_paused);
@@ -170,6 +194,10 @@ auto main(int argc, char** argv) -> int {
     constexpr std::array<std::string_view, 2> invalid{"session.exe", "--unknown-option"};
     check(executor::init(&state, invalid) == SDL_APP_FAILURE);
     check(!state && !journal.suppress_dialog);
+    for (auto option: {"--high-refresh-mode=guess", "--dynamic-frame-delay=2"}) {
+      std::array<std::string_view, 4> const flags{"session.exe", "--headless", "--mute=1", option};
+      check(executor::init(&state, flags) == SDL_APP_FAILURE && !state);
+    }
   }
   using namespace engine;
   runtime::FrameControl timing;
@@ -192,6 +220,7 @@ auto main(int argc, char** argv) -> int {
   session::Config cfg{};
   cfg.output_sample_rate = 96000;
   cfg.headless           = true;
+  cfg.mute               = true;
   session::EngineCore core(cfg, {});
   check(!core.output.present());
   check(core.context.audio.output_status().sample_rate == 96000);
@@ -214,6 +243,7 @@ auto main(int argc, char** argv) -> int {
     check(first.rgba.front() > 200);
     auto const passes = display.passes;
     for (float alpha: {.25f, .5f, .75f}) {
+      display.extra_slot          = true;
       display.interpolation_alpha = alpha;
       check(display.interpolation_active() && display.repeat_present());
       check(display.readback(display.output, repeated, {}) && repeated.rgba == first.rgba);
@@ -261,6 +291,8 @@ auto main(int argc, char** argv) -> int {
     check(!app->layout_faces.contains(spec.font));
 
     app->graphics.interpolation_alpha = .25f;
+    check(!app->graphics.interpolation_active());
+    app->graphics.extra_slot = true;
     check(app->graphics.interpolation_active());
     app->graphics.present.high_refresh = false;
     check(!app->graphics.interpolation_active());

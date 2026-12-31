@@ -893,6 +893,7 @@ auto DxScript::Func_Obj_GetType(int id) -> int {
 }
 
 auto DxScript::Func_ObjRender_SetX(int id, double setting) -> void {
+  object_table().mark_written(id);
   auto& manager = object_table();
   if (manager.is_sprite_slot(static_cast<unsigned>(id)))
     manager.sprites_.position[manager.row_index(static_cast<unsigned>(id))].x = number<float>(setting);
@@ -901,6 +902,7 @@ auto DxScript::Func_ObjRender_SetX(int id, double setting) -> void {
 }
 
 auto DxScript::Func_ObjRender_SetY(int id, double setting) -> void {
+  object_table().mark_written(id);
   auto& manager = object_table();
   if (manager.is_sprite_slot(static_cast<unsigned>(id)))
     manager.sprites_.position[manager.row_index(static_cast<unsigned>(id))].y = number<float>(setting);
@@ -909,6 +911,7 @@ auto DxScript::Func_ObjRender_SetY(int id, double setting) -> void {
 }
 
 auto DxScript::Func_ObjRender_SetZ(int id, double setting) -> void {
+  object_table().mark_written(id, false);
   auto& manager = object_table();
   if (manager.is_sprite_slot(static_cast<unsigned>(id)))
     manager.sprites_.position[manager.row_index(static_cast<unsigned>(id))].z = number<float>(setting);
@@ -919,6 +922,7 @@ auto DxScript::Func_ObjRender_SetZ(int id, double setting) -> void {
 }
 
 auto DxScript::Func_ObjRender_SetPosition(int id, double x, double y, double z) -> void {
+  object_table().mark_written(id);
   auto& manager = object_table();
   if (manager.is_sprite_slot(static_cast<unsigned>(id)))
     manager.sprites_.position[manager.row_index(static_cast<unsigned>(id))] =
@@ -936,6 +940,7 @@ auto DxScript::Func_ObjRender_SetPosition(int id, double x, double y, double z) 
 }
 
 auto DxScript::Func_ObjRender_SetAngleX(int id, double setting) -> void {
+  object_table().mark_written(id, false);
   auto& manager = object_table();
   if (manager.is_sprite_slot(static_cast<unsigned>(id)))
     manager.sprites_.angle[manager.row_index(static_cast<unsigned>(id))].x = number<float>(setting);
@@ -946,6 +951,7 @@ auto DxScript::Func_ObjRender_SetAngleX(int id, double setting) -> void {
 }
 
 auto DxScript::Func_ObjRender_SetAngleY(int id, double setting) -> void {
+  object_table().mark_written(id, false);
   auto& manager = object_table();
   if (manager.is_sprite_slot(static_cast<unsigned>(id)))
     manager.sprites_.angle[manager.row_index(static_cast<unsigned>(id))].y = number<float>(setting);
@@ -956,6 +962,7 @@ auto DxScript::Func_ObjRender_SetAngleY(int id, double setting) -> void {
 }
 
 auto DxScript::Func_ObjRender_SetAngleZ(int id, double setting) -> void {
+  object_table().mark_written(id, false);
   auto& manager = object_table();
   if (manager.is_sprite_slot(static_cast<unsigned>(id)))
     manager.sprites_.angle[manager.row_index(static_cast<unsigned>(id))].z = number<float>(setting);
@@ -966,6 +973,7 @@ auto DxScript::Func_ObjRender_SetAngleZ(int id, double setting) -> void {
 }
 
 auto DxScript::Func_ObjRender_SetAngleXYZ(int id, double x, double y, double z) -> void {
+  object_table().mark_written(id, false);
   auto& manager = object_table();
   if (manager.is_sprite_slot(static_cast<unsigned>(id)))
     manager.sprites_.angle[manager.row_index(static_cast<unsigned>(id))] =
@@ -981,6 +989,7 @@ auto DxScript::Func_ObjRender_SetAngleXYZ(int id, double x, double y, double z) 
 }
 
 auto DxScript::Func_ObjRender_SetScaleX(int id, double setting) -> void {
+  object_table().mark_written(id, false);
   auto& manager = object_table();
   if (manager.is_sprite_slot(static_cast<unsigned>(id)))
     manager.sprites_.scale[manager.row_index(static_cast<unsigned>(id))].x = number<float>(setting);
@@ -991,6 +1000,7 @@ auto DxScript::Func_ObjRender_SetScaleX(int id, double setting) -> void {
 }
 
 auto DxScript::Func_ObjRender_SetScaleY(int id, double setting) -> void {
+  object_table().mark_written(id, false);
   auto& manager = object_table();
   if (manager.is_sprite_slot(static_cast<unsigned>(id)))
     manager.sprites_.scale[manager.row_index(static_cast<unsigned>(id))].y = number<float>(setting);
@@ -1001,6 +1011,7 @@ auto DxScript::Func_ObjRender_SetScaleY(int id, double setting) -> void {
 }
 
 auto DxScript::Func_ObjRender_SetScaleZ(int id, double setting) -> void {
+  object_table().mark_written(id, false);
   auto& manager = object_table();
   if (manager.is_sprite_slot(static_cast<unsigned>(id)))
     manager.sprites_.scale[manager.row_index(static_cast<unsigned>(id))].z = number<float>(setting);
@@ -1011,6 +1022,7 @@ auto DxScript::Func_ObjRender_SetScaleZ(int id, double setting) -> void {
 }
 
 auto DxScript::Func_ObjRender_SetScaleXYZ(int id, double x, double y, double z) -> void {
+  object_table().mark_written(id, false);
   auto& manager = object_table();
   if (manager.is_sprite_slot(static_cast<unsigned>(id)))
     manager.sprites_.scale[manager.row_index(static_cast<unsigned>(id))] =
@@ -1501,7 +1513,8 @@ auto DxScript::Func_ObjPrimitive_GetVertexCount(int id) -> int {
 
 auto DxScript::Func_ObjPrimitive_SetVertexPosition(ObjPrimitive_SetVertexPositionArgs params) -> void {
   auto& [id, index, x, y, z] = params;
-  auto& manager              = object_table();
+  object_table().mark_written(id);
+  auto& manager = object_table();
   manager.apply_primitive(id, [&](auto* obj) {
     obj->set_vertex_coordinates(index, number<float>(x), number<float>(y), number<float>(z));
   });

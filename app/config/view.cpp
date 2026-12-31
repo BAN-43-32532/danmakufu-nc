@@ -188,6 +188,12 @@ auto View::device() -> void {
   flag(labels::high_refresh, "high_refresh");
   high_refresh_rect = rect();
   help_marker(label(labels::high_refresh_tip));
+  flag(labels::dynamic_delay, "dynamic_frame_delay");
+  gui::SameLine(column);
+  auto& motion_mode = draft.graphics.at("high_refresh_mode");
+  auto  predict     = motion_mode == "experience";
+  if (gui::Checkbox(label(labels::experience), &predict)) motion_mode = predict ? "experience" : "strict";
+  help_marker(label(labels::prediction_tip));
   end_group();
   group(labels::game_section);
   auto& game_mode = draft.graphics.at("game_mode");

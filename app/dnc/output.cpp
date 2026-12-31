@@ -55,7 +55,14 @@ auto Application::update_audio() -> void {
   }
 }
 
+auto Application::freeze_input() -> void {
+  if (input_frozen || headless || sampling) return;
+  update_input();
+  input_frozen = true;
+}
+
 auto Application::reset_input() -> void {
+  input_frozen = false;
   core.input.reset_mouse();
   core.input.reset_keyboard();
   input.mouse = {};
@@ -118,7 +125,7 @@ auto Application::begin(bool clear) -> void {
   graphics.view = api.projection().view();
 }
 
-auto Application::end(bool snapshot, bool display) -> void {
+auto Application::end(bool snapshot, bool display, engine::platform::DisplaySlot const* projection) -> void {
   if (graphics.target) return;
   if (snapshot) {
     auto const n    = engine::platform::desktop::local_time();
@@ -134,7 +141,12 @@ auto Application::end(bool snapshot, bool display) -> void {
     );
     if (!capture(graphics.canvas, PathProperty::module_directory() + name)) warn("Screenshot failed");
   }
-  if (!graphics.finish(display)) recover();
+  if (!projection) {
+    if (!graphics.finish(display)) recover();
+    return;
+  }
+  auto project = [&] { show_extra(*projection); };
+  if (!graphics.finish(display, project)) recover();
 }
 
 auto Application::recover() -> void {

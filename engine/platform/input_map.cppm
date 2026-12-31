@@ -132,6 +132,7 @@ class KeyReplayManager {
 
   [[nodiscard]] auto targets() const noexcept -> std::span<int const> { return targets_; }
 
+  [[nodiscard]] auto peek(int id) const noexcept -> std::optional<int>;
   auto update(bool playing, engine::FunctionRef<int(int)> sample, engine::FunctionRef<void(int, int)> apply) -> void;
   [[nodiscard]] static auto valid(record::RecordBuffer const& data) -> bool;
   [[nodiscard]] auto        read(record::RecordBuffer const& data) -> bool;

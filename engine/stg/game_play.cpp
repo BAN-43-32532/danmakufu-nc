@@ -55,6 +55,19 @@ auto StgStageController::initialize_state(std::shared_ptr<StgStageStartData> con
   std::shared_ptr<StgStageInformation>          prev_stage_data   = start_data->get_prev_stage_information();
   std::shared_ptr<StgPlayerInformation>         prev_player_info  = start_data->get_prev_player_information();
   info_stage_                                                     = std::move(info_stage);
+  if (!replay_stage_data && system_controller_->trace_replay) {
+    auto        candidate = system_controller_->trace_replay->get_stage_data(info_stage_->get_stage_index());
+    auto const& main      = info_stage_->get_main_script_information();
+    if (
+      candidate
+      && main
+      && candidate->get_main_script_id() == main->id_value()
+      && candidate->get_main_script_name() == PathProperty::get_file_name(main->get_script_path())
+    ) {
+      replay_stage_data = std::move(candidate);
+      info_system->set_active_replay_information(std::move(system_controller_->trace_replay));
+    }
+  }
   info_stage_->set_replay(replay_stage_data != nullptr);
   auto const info_main   = info_stage_->get_main_script_information();
   auto const info_parent = info_system->get_main_script_information();
@@ -349,10 +362,141 @@ auto StgStageController::run_frame_step() -> void {
   });
 }
 
+namespace {
+auto render_anchor(StgStageController& stage, auto&& submit) -> void {
+  auto* host = context().services.graphics;
+  if (!host || !host->preview.capture || !host->preview.valid) return submit();
+  {
+    auto& preview = host->preview;
+    auto* enemies = stage.get_enemy_manager();
+    auto  manager = stage.get_main_object_manager();
+    if (enemies) {
+      auto const* hits = stage.get_intersection_manager();
+      for (auto const& enemy: enemies->get_enemy_list()) {
+        if (!enemy || !enemy->is_visible()) continue;
+        auto const id   = static_cast<unsigned>(enemy->get_object_id());
+        auto       pose = enemy->preview_enemy(
+          {
+            .manager = reinterpret_cast<std::uintptr_t>(manager.get()),
+            .epoch   = preview.epoch,
+            .object  = {id, manager->slot_ticket(id).generation}
+        },
+          hits ? hits->collision_tick() : 0
+        );
+        if (preview.enemies.size() >= session::DrawSnapshot::capacity) {
+          preview.reject(session::DrawSnapshot::Reason::enemy);
+          break;
+        }
+        preview.enemies.push_back(pose);
+      }
+      ranges::sort(preview.enemies, {}, [](auto const& pose) { return pose.key.object.id; });
+    }
+    if (auto* player = stage.borrow_player()) {
+      auto const id     = static_cast<unsigned>(manager->get_player_object_id());
+      auto const radius = player->preview_radius();
+      auto const origin = ecs::Point{player->x_value(), player->y_value()};
+      preview.player    = ecs::MotionSnapshot{
+        .key =
+          {.manager = reinterpret_cast<std::uintptr_t>(manager.get()),
+                .epoch   = preview.epoch,
+                .object  = {id, manager->slot_ticket(id).generation}},
+        .from   = origin,
+        .to     = origin,
+        .radius = radius,
+        .role   = ecs::TrackRole::player,
+        .lethal = radius > 0.
+      };
+    }
+  }
+  submit();
+  if (!host->preview.valid) return;
+  auto& snapshot = host->preview;
+  auto* scripts  = stage.get_script_manager_p();
+  if (!scripts) return;
+  auto manager = stage.get_main_object_manager();
+  if (snapshot.has_items && !snapshot.player)
+    for (auto& track: snapshot.tracks)
+      if (track.pose.role == ecs::TrackRole::item) track.pose.freeze();
+  for (auto& track: snapshot.tracks) {
+    auto&      pose = track.pose;
+    auto const id   = pose.key.object.id;
+    if (
+      !pose.hold
+      && pose.role == ecs::TrackRole::visual
+      && pose.key.manager == reinterpret_cast<std::uintptr_t>(manager.get())
+    ) {
+      if (auto* body = manager->movement_at(static_cast<int>(id))) {
+        pose.parent = body->parent_id;
+        if (auto const next = body->preview({}, &pose)) pose.to = {next->x, next->y};
+        else pose.freeze();
+      }
+    }
+    if (
+      pose.hold
+      || pose.role == ecs::TrackRole::player
+      || pose.key.manager != reinterpret_cast<std::uintptr_t>(manager.get())
+      || !manager->script_written(id, pose.key.object.generation, pose.role != ecs::TrackRole::visual)
+    )
+      continue;
+    // A closed-form script may replace a stationary motion endpoint only.
+    if (!pose.key.primitive && pose.from.x == pose.to.x && pose.from.y == pose.to.y) {
+      auto const program = scripts->preview_program({id, pose.from.x, pose.from.y});
+      if (program) {
+        auto const next = program->evaluate(1.);
+        if (next && next->id == id) {
+          pose.to     = {next->x, next->y};
+          pose.smooth = false;
+          pose.easing = 0;
+          continue;
+        }
+      }
+    }
+    if (!snapshot.experience && pose.role != ecs::TrackRole::visual) pose.freeze();
+  }
+  // Resolve parent groups by ticket, never by a recycled target ID.
+  for (auto i = 0uz; i < snapshot.tracks.size(); ++i) {
+    auto& pose = snapshot.tracks[i].pose;
+    if (pose.hold || pose.parent < 0) continue;
+    auto* group = manager->find_parent(pose.parent);
+    if (!group || (group->order != 1 && group->scale_x != group->scale_y)) {
+      pose.freeze();
+      continue;
+    }
+    auto const          origin = ecs::Point{group->position.x + group->offset.x, group->position.y + group->offset.y};
+    ecs::MotionSnapshot parent{
+      .key =
+        {.manager = pose.key.manager,
+              .epoch   = pose.key.epoch,
+              .object  = {static_cast<unsigned>(group->owner.id), group->owner.ticket.generation}},
+      .from = origin,
+      .to   = origin
+    };
+    if (auto* target = manager->resolve_motion(group->target)) {
+      parent.key.object = {static_cast<unsigned>(group->target.id), group->target.ticket.generation};
+      if (snapshot.player && snapshot.player->key == parent.key) parent = *snapshot.player;
+      else if (auto const* entry = snapshot.history.find(parent.key)) parent = snapshot.tracks[entry->track].pose;
+      else if (auto const end = target->preview()) {
+        parent.from = {target->get_position_x(), target->get_position_y()};
+        parent.to   = {end->x, end->y};
+      } else {
+        pose.freeze();
+        continue;
+      }
+    }
+    auto rate = group->velocity + group->acceleration;
+    if (group->acceleration > 0.) rate = ranges::min(rate, group->limit);
+    if (group->acceleration < 0.) rate = ranges::max(rate, group->limit);
+    snapshot.attach(i, parent, origin, rate * std::numbers::pi / 180., !group->move_child);
+  }
+  snapshot.prepare_motion();
+}
+}  // namespace
+
 auto StgStageController::render_frame() -> void {
   info_stage_->render([&](engine::stg::Phase op) {
-    if (op == engine::stg::Phase::render) object_manager_main_->render_object();
-    else pause_manager_->render_frame();
+    if (op == engine::stg::Phase::render) {
+      render_anchor(*this, [&] { object_manager_main_->render_object(); });
+    } else pause_manager_->render_frame();
   });
 }
 
@@ -566,6 +710,13 @@ auto StgSystemController::run_frame_step() -> FrameAction {
   auto action{FrameAction::proceed};
   if (!info_system_) return action;
   commit_stage(false);
+  // Advance before package and focus callbacks, not on display-only slots.
+  if (stage_controller_) {
+    if (auto manager = stage_controller_->get_main_object_manager()) manager->begin_writes();
+  }
+  if (package_controller_) {
+    if (auto manager = package_controller_->get_main_object_manager()) manager->begin_writes();
+  }
   if (auto event{context().control.focus_event()}) {
     if (auto* package{get_package_controller()}) {
       if (auto manager{package->get_script_manager()}) manager->request_event_all(event);
@@ -632,7 +783,12 @@ auto StgSystemController::render_script_object() -> void {
     capacity = ranges::max(
       capacity, static_cast<int>(package_controller_->get_main_object_manager()->get_render_bucket_capacity()) - 1
     );
-  info_system_->ranges(capacity, [&](flow::PriorityRange r) { render_script_object(r.first, r.last, true); });
+  auto draw = [&] {
+    info_system_->ranges(capacity, [&](flow::PriorityRange r) { render_script_object(r.first, r.last, true); });
+  };
+  // Package playback interleaves priorities. Bind the whole group before the first bucket.
+  if (stage) render_anchor(*stage_controller_, draw);
+  else draw();
 }
 
 auto StgSystemController::render_script_object(int pri_min, int pri_max, bool main_pass) -> void {

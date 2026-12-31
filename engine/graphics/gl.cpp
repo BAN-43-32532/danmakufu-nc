@@ -715,6 +715,7 @@ auto upload(unsigned type, unsigned name, auto const& data, unsigned hint = gl::
 }  // namespace
 
 struct GlBackend::Impl {
+  bool                 immediate{};
   SDL_Window*          window{};
   SDL_GLContext        context{};
   bool                 owns{};
@@ -739,9 +740,22 @@ struct GlBackend::Impl {
   FrameTelemetry             stats{};
   std::vector<std::uint32_t> indices;
 
+  struct Timer {
+    gl::Elapsed    elapsed{};
+    GpuSample::Tag tag{};
+  };
+
+  // Keep scene and text pairs for three in-flight frames.
+  std::array<Timer, 6> timers{};
+  std::size_t          timer_index{};
+
+  gl::Completion completion;
+
   ~Impl() {
     if (context) {
       if (SDL_GL_MakeCurrent(window, context)) {
+        completion.release();
+        for (auto& timer: timers) timer.elapsed.release();
         for (auto& e: effects) e.release();
         for (auto& s: surfaces) s.release();
         for (auto& m: meshes) m.release();
@@ -1094,8 +1108,9 @@ auto GlBackend::initialize(DeviceConfig const& cfg) -> status {
   if (!g->window || !gl::prepare_window(g->window)) return std::unexpected(error::platform_unavailable);
   g->context = SDL_GL_CreateContext(g->window);
   if (!g->activate()) return std::unexpected(error::platform_unavailable);
-  SDL_GL_SetSwapInterval(cfg.allow_tearing ? 0 : 1);
-  g->program = build_program();
+  auto const swapped = SDL_GL_SetSwapInterval(cfg.allow_tearing ? 0 : 1);
+  g->immediate       = g->owns || (swapped && cfg.allow_tearing);
+  g->program         = build_program();
   if (!g->program) return std::unexpected(error::platform_unavailable);
   glGenTextures(1, &g->empty_texture);
   glBindTexture(gl::k_texture_2d, g->empty_texture);
@@ -1406,11 +1421,26 @@ auto GlBackend::submit(RenderFrame const& frame) -> status {
   auto& g     = *impl_;
   auto  valid = validate_frame(g, frame);
   if (!valid) return std::unexpected(valid.error());
+  auto& timer = g.timers[g.timer_index];
+  if (frame.samples && !frame.tag.extra)
+    for (auto& entry: g.timers) entry.elapsed.prepare();
+  double     elapsed{};
+  auto const measuring = frame.samples && timer.elapsed.id && (!timer.tag.serial || timer.elapsed.read(elapsed));
+  if (measuring) {
+    frame.samples->receive(timer.tag, elapsed);
+    timer.elapsed.begin();
+  }
   glUseProgram(g.program);
   glBindVertexArray(g.vao);
   glActiveTexture(gl::k_texture0);
   for (auto const& pass: frame.passes) g.record(pass);
   for (auto const& pass: frame.presents) g.record(pass);
+  if (measuring) {
+    timer.elapsed.end();
+    timer.tag     = frame.tag;
+    g.timer_index = (g.timer_index + 1) % g.timers.size();
+  }
+  if (!g.immediate && frame.samples) g.completion.submit();
   if (auto err = glGetError()) {
     SDL_Log("dnc OpenGL submission: %u", err);
     ++g.stats.debug_error_count;
@@ -1423,6 +1453,20 @@ auto GlBackend::present() -> status {
   if (!impl_ || !impl_->activate() || !SDL_GL_SwapWindow(impl_->window))
     return std::unexpected(error::platform_unavailable);
   return {};
+}
+
+auto GlBackend::extra_ready(bool, bool) noexcept -> bool {
+  return impl_ && impl_->activate() && (impl_->immediate || (gl::interval() != 0 && impl_->completion.ready()));
+}
+
+auto GlBackend::present_extra() noexcept -> result<bool> {
+  if (!impl_ || !impl_->activate()) return std::unexpected(error::platform_unavailable);
+  auto const interval = impl_->immediate ? 0 : gl::interval();
+  if (interval && !SDL_GL_SetSwapInterval(0)) return false;
+  auto const shown = present();
+  if (interval && !SDL_GL_SetSwapInterval(interval)) return std::unexpected(error::platform_unavailable);
+  if (!shown) return std::unexpected(error::platform_unavailable);
+  return true;
 }
 
 auto GlBackend::wait_for_frame() -> status { return {}; }

@@ -352,6 +352,18 @@ object_leaf_dispatch(NumericBinding binding, void* owner, double const* args, wo
   auto const slot    = manager.resolve_slot(static_cast<unsigned>(id));
   if (guard && !guard->accept(static_cast<unsigned>(id), slot, (tag >> 8u) != 0)) return 0.;
   if (binding == deleted) return slot.kind() == engine::world::Kind::vacant;
+  switch (binding) {
+  case set_speed   :
+  case set_angle   :
+  case set_x       :
+  case set_y       :
+  case render_x_set:
+  case render_y_set:
+  case position    : manager.mark_written(id); break;
+  case scale       :
+  case vertex      : manager.mark_written(id, false); break;
+  default          : break;
+  }
   if (slot.kind() == engine::world::Kind::sprite) {
     auto  view = manager.sprite_row(slot);
     auto& cols = view.cols;
@@ -3498,6 +3510,7 @@ class StgIntersectionManager {
     std::vector<collision::TargetIndex>    indices;
   };
 
+  std::uint64_t                  collision_tick_{};
   std::vector<Slot>              slots_;
   unsigned                       used_{};
   engine::simd::Plan             fallback_;
@@ -3602,6 +3615,8 @@ class StgIntersectionManager {
   auto add_enemy_target_to_shot(collision::Circle c, Weak const& obj) -> void;
   auto add_enemy_target_to_player(collision::Circle c, Weak const& obj) -> void;
 
+  [[nodiscard]] auto collision_tick() const noexcept -> std::uint64_t { return collision_tick_; }
+
   auto get_all_enemy_target_point(bool positions = true) -> std::vector<engine::stg::IntersectionPoint> const*;
   std::vector<engine::stg::IntersectionPoint> enabled_points;
 
@@ -3666,6 +3681,33 @@ class StgEnemyObject: public DxScriptPrimitiveObject2D, public StgMoveObject, pu
   auto regist_intersection_target() -> void;
 
   auto get_own_object() -> std::shared_ptr<StgEnemyObject>;
+
+ private:
+  friend class StgIntersectionManager;
+  std::uint64_t contact_tick_{};
+  unsigned      contact_generation_{};
+  double        contact_radius_{};
+
+ public:
+  [[nodiscard]] auto preview_enemy(ecs::PoseKey key, std::uint64_t collision_tick) -> ecs::MotionSnapshot {
+    auto const radius =
+      collision_tick && contact_tick_ == collision_tick && contact_generation_ == key.object.generation
+        ? contact_radius_
+        : 0.;
+    ecs::Point const    origin{get_position_x(), get_position_y()};
+    ecs::MotionSnapshot pose{
+      .key = key, .from = origin, .to = origin, .radius = radius, .role = ecs::TrackRole::enemy, .lethal = radius > 0.
+    };
+    if (process_movement && !moving_from_parent && (!delete_frame || *delete_frame > 0)) {
+      pose.parent = parent_id;
+      if (auto const next = preview({}, &pose)) {
+        pose.to = {next->x, next->y};
+        return pose;
+      }
+    }
+    pose.freeze();
+    return pose;
+  }
 
   auto get_life() -> double { return core_.life; }
 
@@ -4293,9 +4335,10 @@ class StgItemManager {
 
   auto object_table() -> StgStageScriptObjectManager& { return *objects_; }
 
-  auto advance_single_item(int id) -> void;
-  auto apply_clip(int id) -> void;
-  auto clip_bounds() -> engine::simd::Bounds;
+  [[nodiscard]] auto resolve_preview(ecs::Point player) -> bool;
+  auto               advance_single_item(int id) -> void;
+  auto               apply_clip(int id) -> void;
+  auto               clip_bounds() -> engine::simd::Bounds;
 
   struct ImageSelection {
     int id{}, image{};
@@ -4344,6 +4387,7 @@ class StgItemManager {
 
  private:
   StgStageController*              stage_controller_{};
+  std::vector<ecs::MotionSnapshot> icon_motion_, digit_motion_;
   std::unique_ptr<SpriteList2D>    list_sprite_item_;
   std::unique_ptr<SpriteList2D>    list_sprite_digit_;
   std::unique_ptr<StgItemDataList> list_item_data_;
@@ -4501,6 +4545,14 @@ class StgPlayerObject: public DxScriptPrimitiveObject2D, public StgMoveObject, p
   auto x_value() -> double { return pos_x_; }
 
   auto y_value() -> double { return pos_y_; }
+
+  [[nodiscard]] auto preview_radius() noexcept -> double;
+
+  [[nodiscard]] auto preview_player(std::optional<engine::stg::PlayerInput> keys) const noexcept
+    -> std::expected<engine::stg::Position, engine::stg::PreviewError> {
+    if (parent_id != -1 || moving_from_parent) return std::unexpected(engine::stg::PreviewError::topology);
+    return core_.preview({pos_x_, pos_y_}, keys, process_movement);
+  }
 
   auto get_fast_speed() -> double { return core_.fast_speed; }
 
@@ -4830,7 +4882,9 @@ using StgSystemRuntime = engine::stg::SystemController<
 class StgSystemController: public StgSystemRuntime {
  public:
   struct Preparation;
-  std::shared_ptr<Preparation> preparing, hints;
+  std::shared_ptr<Preparation>       preparing, hints;
+  // A headless order-trace run can replay a single captured stage through the native decoder.
+  std::unique_ptr<ReplayInformation> trace_replay;
   auto commit_stage(bool wait, std::string_view key = {}, std::optional<std::string_view> area = {}) -> void;
   auto prime_script(std::string const& path, int kind) -> void;
   using StgSystemRuntime::StgSystemRuntime;

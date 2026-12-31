@@ -357,6 +357,27 @@ auto Application::connect() -> void {
     return seed ? telemetry::Order::clock_seed(engine::platform::desktop::ticks()) : engine::platform::desktop::ticks();
   });
   api.date.emplace([] { return engine::platform::desktop::local_time(); });
+  // Inject the same external readings into all three offscreen order-trace baselines.
+  // Keep the real profiler and budget clocks independent of this script-facing clock.
+  if (headless && telemetry::Order::active() && telemetry::enabled("DNC_ORDER_FIXED_TIME")) {
+    auto const milliseconds = [this] {
+      namespace chrono = std::chrono;
+      return chrono::duration_cast<chrono::milliseconds>(
+               chrono::duration<double>{static_cast<double>(frames) / timing.base_fps}
+      )
+        .count();
+    };
+    api.control.milliseconds.emplace(milliseconds);
+    api.control.update_time.emplace([] { return std::int64_t{}; });
+    api.control.render_time.emplace([] { return std::int64_t{}; });
+    api.fps.emplace([this](bool) { return static_cast<float>(timing.base_fps); });
+    api.clock.emplace([milliseconds](bool seed) {
+      auto const ticks = static_cast<std::uint32_t>(milliseconds());
+      return seed ? telemetry::Order::clock_seed(ticks) : ticks;
+    });
+    // Unix epoch, Thursday, using the legacy Sunday-based weekday number.
+    api.date.emplace([] { return engine::stg::ReplayDate{.year = 1970, .month = 1, .weekday = 4, .day = 1}; });
+  }
 
   api.list.emplace([](std::string const& path) {
     std::vector<std::string> names;

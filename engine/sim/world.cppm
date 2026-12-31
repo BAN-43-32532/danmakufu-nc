@@ -148,6 +148,15 @@ class SlotTable {
   std::vector<Slot>       slots_;
   std::vector<Activation> active_;
   std::vector<Id>         work_, pins_;
+
+  struct WriteStamp {
+    std::uint64_t tick{};
+    Id            generation{};
+    bool          motion{};
+  };
+
+  std::uint64_t           write_tick_{1};
+  std::vector<WriteStamp> writes_;
   enum class Activity : unsigned char { absent, suspended, active };
   std::vector<unsigned char> queued_;
   std::vector<Activity>      activity_;
@@ -161,6 +170,7 @@ class SlotTable {
     serial_             = serial_ % mask + 1;
     ++revision_;
     slots_[id]    = Slot{serial_ | (static_cast<Id>(kind) << 24U), row};
+    writes_[id]   = {};
     pins_[id]     = 0;
     queued_[id]   = 0;
     activity_[id] = Activity::absent;
@@ -183,6 +193,24 @@ class SlotTable {
   [[nodiscard]] auto resolve(Id id) const noexcept -> Slot { return id < slots_.size() ? slots_[id] : Slot{}; }
 
   auto current(Id id) const noexcept -> Handle { return {slots_[id].generation()}; }
+
+  auto begin_writes() noexcept -> void { ++write_tick_; }
+
+  auto mark_written(Id id, bool motion = true) noexcept -> void {
+    if (kind(id) == Kind::vacant) return;
+    auto&      stamp      = writes_[id];
+    auto const generation = current(id).generation;
+    if (stamp.tick != write_tick_ || stamp.generation != generation)
+      stamp = {.tick = write_tick_, .generation = generation};
+    stamp.motion |= motion;
+  }
+
+  [[nodiscard]] auto script_written(Id id, Id generation, bool motion_only = false) const noexcept -> bool {
+    return valid(id, {generation})
+        && writes_[id].tick == write_tick_
+        && writes_[id].generation == generation
+        && (!motion_only || writes_[id].motion);
+  }
 
   auto kind(Id id) const noexcept -> Kind { return id < capacity() ? slots_[id].kind() : Kind::vacant; }
 
@@ -213,6 +241,7 @@ class SlotTable {
     if (n <= capacity()) return;
     slots_.resize(n);
     pins_.resize(n);
+    writes_.resize(n);
     activity_.resize(n);
     // Woo rebuilds free ids in ascending order on growth, excluding retained tombstones.
     free_.reset(n);
@@ -227,6 +256,7 @@ class SlotTable {
     active_.clear();
     work_.clear();
     pins_.clear();
+    writes_.clear();
     activity_.clear();
     dirty_ = false;
     grow(n);
@@ -704,6 +734,19 @@ class MovePatternStore {
       overflow_[slot]                       = {.frame = entry.frame, .pattern = std::move(entry.pattern)};
       tail                                  = slot;
     }
+  }
+
+  // Visit only the prefix that step() would consume. Never unlink a plan or retarget its owner.
+  [[nodiscard]] auto inspect_due(Id id, Clock now, auto&& inspect) const -> bool {
+    if (!pending(id)) return true;
+    auto const* entry = &active_[index_[id] - 1].first;
+    while (now.extended ? static_cast<unsigned>(entry->frame) <= static_cast<unsigned>(now.frame)
+                        : entry->frame == now.frame) {
+      if (!inspect(entry->pattern)) return false;
+      if (!entry->next) break;
+      entry = &overflow_[entry->next];
+    }
+    return true;
   }
 
   auto take(Id id, int frame, bool extended = false) -> std::optional<Pattern> {
