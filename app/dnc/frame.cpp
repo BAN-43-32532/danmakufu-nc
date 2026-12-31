@@ -296,6 +296,9 @@ auto Application::logic_step(bool final_step, unsigned steps) -> bool {
     start  = probe->last;
     before = probe->ticks;
   }
+  // An offline order trace may pin file readiness at the next logical boundary.
+  // Never park the display loop on the loader or alter normal replay scheduling.
+  if (headless && telemetry::Order::active() && telemetry::enabled("DNC_ORDER_JOIN_LOADS")) files.wait();
   freeze_input();
   input_frozen = false;
   if (headless || sampling) {
