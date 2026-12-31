@@ -1,14 +1,9 @@
-module;
-#ifdef _WIN32
-#  include <version>  // Initialize libstdc++ outside the Windows SDK extern C block.
-#  include <windows.h>
-#endif
-
 module dnc.engine.core.log;
 import std;
-import dnc.engine.asset.unicode;
 
 namespace engine::log {
+auto path_prefix_matches(std::string_view value, std::string_view base) -> bool;
+
 auto sanitize_path(LogPath target) -> std::string {
   auto const [path, root] = target;
   // Only lexical reduction is needed. Do not consult the process working directory
@@ -47,13 +42,7 @@ auto sanitize_path(LogPath target) -> std::string {
   while (base.size() > 1 && base.ends_with('/')) base.pop_back();
   auto matches = [&] {
     if (base.empty() || base.size() > value.size()) return false;
-#ifdef _WIN32
-    auto prefix    = text::from_utf8(std::string_view{value}.substr(0, base.size()));
-    auto directory = text::from_utf8(base);
-    return prefix && directory && CompareStringOrdinal(prefix->c_str(), -1, directory->c_str(), -1, TRUE) == CSTR_EQUAL;
-#else
-    return value.starts_with(base);
-#endif
+    return path_prefix_matches(value, base);
   };
   if (matches()) {
     if (value.size() == base.size()) return ".";

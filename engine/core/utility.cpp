@@ -1,9 +1,3 @@
-module;
-#ifdef _WIN32
-#  include <version>
-#  include <shlwapi.h>
-#  include <windows.h>
-#endif
 module dnc.engine.core.utility;
 import std;
 import dnc.engine.core.directory;
@@ -12,6 +6,10 @@ import dnc.engine.asset.unicode;
 import dnc.engine.core.vfs;
 
 namespace engine::utility {
+auto canonicalize_native(std::string_view path) -> std::string;
+auto equal_path_native(std::string_view a, std::string_view b) -> bool;
+auto relative_native(std::string_view from, std::string_view to) -> std::string;
+
 namespace {
 auto script_page() noexcept -> unsigned {
   return text::script_codepage() == text::CodepagePreference::cp936 ? 936u : 932u;
@@ -84,28 +82,10 @@ auto ascii_case(std::string_view value, bool upper) -> std::string {
   return result;
 }
 
-auto PathProperty::canonicalize(std::string_view path) -> std::string {
-#ifdef _WIN32
-  auto         native = io::native_path(path);
-  std::wstring result(MAX_PATH, L'\0');
-  if (native.size() < MAX_PATH && PathCanonicalizeW(result.data(), native.c_str())) return io::utf8_path(result.data());
-#endif
-  return vfs::canonicalize_path(path);
-}
+auto PathProperty::canonicalize(std::string_view path) -> std::string { return canonicalize_native(path); }
 
 namespace {
-auto equal_path(std::string_view a, std::string_view b) -> bool {
-  if (a == b) return true;
-#ifdef _WIN32
-  auto left  = io::native_path(a);
-  auto right = io::native_path(b);
-  return !left.empty()
-      && !right.empty()
-      && CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_EQUAL;
-#else
-  return ascii_case(a, true) == ascii_case(b, true);
-#endif
-}
+auto equal_path(std::string_view a, std::string_view b) -> bool { return equal_path_native(a, b); }
 
 auto strip_module(std::string path) -> std::string {
   auto dir        = PathProperty::replace_yen_to_slash(PathProperty::module_directory());
@@ -125,20 +105,7 @@ auto PathProperty::get_path_without_module_directory(std::string_view path) -> s
 
 auto PathProperty::get_relative_directory(RelativePath paths) -> std::string {
   auto const [from, to] = paths;
-#ifdef _WIN32
-  auto         start    = io::native_path(from);
-  auto         end_path = io::native_path(to);
-  std::wstring result(MAX_PATH, L'\0');
-  if (
-    start.size() < MAX_PATH
-    && end_path.size() < MAX_PATH
-    && PathRelativePathToW(
-      result.data(), start.c_str(), FILE_ATTRIBUTE_DIRECTORY, end_path.c_str(), FILE_ATTRIBUTE_DIRECTORY
-    )
-  )
-    return get_file_directory(io::utf8_path(result.data()));
-
-#endif
+  if (auto native = relative_native(from, to); !native.empty()) return native;
   auto const canon_from = vfs::canonicalize_path(from);
   auto const canon_to   = vfs::canonicalize_path(to);
   auto const from_parts = vfs::split_path(canon_from);

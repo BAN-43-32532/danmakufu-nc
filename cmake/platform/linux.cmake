@@ -29,7 +29,7 @@ list(APPEND dnc_engine_libraries OpenGL::GL)
 list(APPEND dnc_vendor_modules third_party/wrapper/gl.cppm)
 list(APPEND dnc_platform_sources engine/graphics/gl.cpp)
 list(APPEND dnc_platform_sources engine/platform/config_time_portable.cpp
-    engine/platform/console_portable.cpp engine/platform/dialog_portable.cpp
+    engine/platform/console_portable.cpp engine/platform/dialog_linux.cpp
     engine/platform/identity_posix.cpp engine/platform/update_portable.cpp)
 list(APPEND dnc_platform_sources engine/graphics/probe_portable.cpp engine/graphics/shader_portable.cpp)
 # Read little-endian SPIR-V words without requiring a host shader compiler.
@@ -56,5 +56,8 @@ set(dnc_shader_dependencies spirv_cross)
 set(dnc_network_dependencies mbedtls curl)
 
 list(APPEND dnc_platform_sources engine/core/job_posix.cpp engine/platform/instance_posix.cpp
-    engine/platform/clock_posix.cpp engine/platform/window_posix.cpp)
+    engine/platform/clock_posix.cpp engine/platform/window_posix.cpp
+    engine/platform/crash_linux.cpp engine/platform/order_portable.cpp
+    engine/platform/http_posix.cpp engine/platform/log_path_portable.cpp
+    engine/core/utility_portable.cpp engine/script/script_host_portable.cpp)
 set(dnc_log_adapter engine/core/log_posix.cpp)

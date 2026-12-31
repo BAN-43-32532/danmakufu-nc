@@ -4,13 +4,9 @@ import dnc.vendor.sdl;
 
 namespace engine::platform {
 auto show_script_dialog(ScriptDialog request) -> int {
-  auto const title = std::string{request.title.empty() ? "dnc" : request.title};
-  auto const body  = std::string{request.body};
-#ifdef __EMSCRIPTEN__
-  SDL_Log("%s: %s", title.c_str(), body.c_str());
-  return 0;
-#else
-  auto const                              type = request.flags & 15u;
+  auto const                              title = std::string{request.title.empty() ? "dnc" : request.title};
+  auto const                              body  = std::string{request.body};
+  auto const                              type  = request.flags & 15u;
   std::array<SDL_MessageBoxButtonData, 3> buttons{};
   int                                     count{};
   auto const                              append = [&](int id, char const* label) {
@@ -31,15 +27,11 @@ auto show_script_dialog(ScriptDialog request) -> int {
   int                      selected{};
   SDL_MessageBoxData const box{0, nullptr, title.c_str(), body.c_str(), count, buttons.data(), nullptr};
   return SDL_ShowMessageBox(&box, &selected) ? selected : 0;
-#endif
 }
 
 auto show_error_dialog(ErrorDialogSpec const& spec) -> DialogAction {
   if (spec.headless) return DialogAction::suppressed;
-  auto const report = format_error_clipboard(spec);
-#ifdef __EMSCRIPTEN__
-  SDL_Log("%s", report.c_str());
-#else
+  auto const               report  = format_error_clipboard(spec);
   auto const               title   = std::string{spec.title.empty() ? default_error_title() : spec.title};
   auto const               copy    = std::string{spec.copy_label.empty() ? "Copy Error" : spec.copy_label};
   auto const               close   = std::string{spec.close_label.empty() ? "Close" : spec.close_label};
@@ -52,7 +44,6 @@ auto show_error_dialog(ErrorDialogSpec const& spec) -> DialogAction {
     sdl::messagebox_error, spec.owner, title.c_str(), report.c_str(), 2, buttons.data(), nullptr
   };
   if (SDL_ShowMessageBox(&box, &selected) && selected == 1) SDL_SetClipboardText(report.c_str());
-#endif
   return DialogAction::closed;
 }
 }  // namespace engine::platform

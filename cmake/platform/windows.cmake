@@ -73,5 +73,8 @@ list(APPEND dnc_platform_sources third_party/wrapper/dxbc.cpp)
 set(dnc_network_dependencies mbedtls curl)
 
 list(APPEND dnc_platform_sources engine/core/job_windows.cpp engine/platform/instance_windows.cpp
-    engine/platform/clock_windows.cpp engine/platform/window_windows.cpp)
+    engine/platform/clock_windows.cpp engine/platform/window_windows.cpp
+    engine/platform/crash_windows.cpp engine/platform/order_windows.cpp
+    engine/platform/http_windows.cpp engine/platform/log_path_windows.cpp
+    engine/core/utility_windows.cpp engine/script/script_host_windows.cpp)
 set(dnc_log_adapter engine/core/log_windows.cpp)

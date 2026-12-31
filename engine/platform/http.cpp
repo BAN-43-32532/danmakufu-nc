@@ -1,17 +1,11 @@
-module;
-#ifdef _WIN32
-#  include <version>
-#  include <windows.h>
-
-// Certificate declarations use Win32 types.
-#  include <wincrypt.h>
-#endif
 module dnc.engine.platform.http;
 import std;
 import dnc.vendor.curl;
 import dnc.engine.core.callback;
 
 namespace engine::http {
+auto system_ca_pem() -> std::optional<std::string>;
+
 namespace {
 namespace chrono                = std::chrono;
 // Match the existing connect, manifest and full archive budgets.
@@ -23,32 +17,6 @@ constexpr auto max_redirects    = 3L;
 constexpr auto first_success    = 200L;
 constexpr auto partial          = 206L;
 
-#ifdef _WIN32
-// Mbed TLS consumes a PEM bundle. Read the Windows ROOT store for each HTTPS session.
-auto roots() -> std::string {
-  auto store = CertOpenSystemStoreW(0, L"ROOT");
-  if (!store) return {};
-  std::string    pem;
-  PCCERT_CONTEXT cert{};
-  while ((cert = CertEnumCertificatesInStore(store, cert))) {
-    DWORD size{};
-    if (
-      !CryptBinaryToStringA(cert->pbCertEncoded, cert->cbCertEncoded, CRYPT_STRING_BASE64HEADER, nullptr, &size)
-      || !size
-    )
-      continue;
-    auto const offset = pem.size();
-    pem.resize(offset + size);
-    if (!CryptBinaryToStringA(
-          cert->pbCertEncoded, cert->cbCertEncoded, CRYPT_STRING_BASE64HEADER, pem.data() + offset, &size
-        ))
-      size = 0;
-    pem.resize(offset + size);
-  }
-  CertCloseStore(store, 0);
-  return pem;
-}
-#endif
 struct Transfer {
   CURL*                              handle;
   std::stop_token                    stop;
@@ -133,13 +101,12 @@ auto fetch(Request request, std::stop_token stop, FunctionRef<bool(std::span<cha
     || !option(CURLOPT_XFERINFODATA, &transfer)
   )
     return std::unexpected(Error::setup);
-#ifdef _WIN32
   if (secure) {
-    auto      pem = roots();
-    curl_blob bundle{pem.data(), pem.size(), curl_blob_copy};
-    if (pem.empty() || !option(CURLOPT_CAINFO_BLOB, &bundle)) return std::unexpected(Error::setup);
+    if (auto pem = system_ca_pem()) {
+      curl_blob bundle{pem->data(), pem->size(), curl_blob_copy};
+      if (pem->empty() || !option(CURLOPT_CAINFO_BLOB, &bundle)) return std::unexpected(Error::setup);
+    }
   }
-#endif
   if (curl_multi_add_handle(multi.get(), handle) != CURLM_OK) return std::unexpected(Error::setup);
   Active             active{multi.get(), handle};
   std::stop_callback wake{stop, [&] { curl_multi_wakeup(multi.get()); }};

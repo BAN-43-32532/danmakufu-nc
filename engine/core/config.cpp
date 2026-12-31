@@ -4,6 +4,7 @@ import dnc.engine.graphics.backend;
 import dnc.engine.core.directory;
 import dnc.engine.core.vfs;
 import dnc.engine.platform;
+import dnc.engine.platform.target;
 import dnc.engine.core.type;
 import dnc.engine.core.utility;
 import dnc.engine.core.record;
@@ -618,13 +619,8 @@ auto classify_executable(fs::path const& file) -> std::optional<script::Detected
 
 auto detect_directory_executables(std::string const& root) -> std::optional<script::DetectedEngine> {
   std::error_code ec;
-#ifdef __EMSCRIPTEN__
-  // Host supplies only PE header and marker evidence outside the script-visible game directory.
-  static_cast<void>(root);
-  auto const root_path = fs::path{"/dnc-pe"};
-#else
-  auto const root_path = fs::path{io::native_path(root)};
-#endif
+  // Host supplies only PE header and marker evidence outside the script-visible game directory on browser builds.
+  auto const root_path = target::browser ? fs::path{"/dnc-pe"} : fs::path{io::native_path(root)};
   if (!fs::is_directory(root_path, ec) || ec) return std::nullopt;
 
   auto const excluded = [](std::string_view name) {
